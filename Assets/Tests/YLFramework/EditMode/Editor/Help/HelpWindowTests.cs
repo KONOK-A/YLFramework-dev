@@ -15,6 +15,11 @@ namespace YLFramework.Tests.Help
 
     public sealed class HelpWindowTests
     {
+        private static readonly string[] _editorPackageReferences =
+        {
+            "YLFramework.Runtime", "UnityEngine.UI", "Unity.Addressables", "Unity.Addressables.Editor", "Unity.ResourceManager"
+        };
+
         private const string First = "__helpkit_test_first";
         private const string Second = "__helpkit_test_second";
 
@@ -328,8 +333,10 @@ namespace YLFramework.Tests.Help
             var menu = type.GetMethod("OpenMenu", BindingFlags.NonPublic | BindingFlags.Static).GetCustomAttribute<MenuItem>();
             Assert.That(menu.menuItem, Is.EqualTo("YLFramework/帮助"));
             var references = type.Assembly.GetReferencedAssemblies().Select(assembly => assembly.Name).ToArray();
-            Assert.That(references.All(name => new[] { "mscorlib", "netstandard", "System", "System.Core", "System.Xml", "System.Xml.Linq",
-                "Newtonsoft.Json", "YLFramework.Runtime" }.Contains(name) || name.StartsWith("UnityEngine.", StringComparison.Ordinal) ||
+            CollectionAssert.IsSubsetOf(_editorPackageReferences, references);
+            Assert.That(references.All(name => _editorPackageReferences.Contains(name) ||
+                new[] { "mscorlib", "netstandard", "System", "System.Core", "System.Xml", "System.Xml.Linq",
+                    "Newtonsoft.Json" }.Contains(name) || name.StartsWith("UnityEngine.", StringComparison.Ordinal) ||
                 name.StartsWith("UnityEditor.", StringComparison.Ordinal)), Is.True, string.Join(", ", references));
         }
 
@@ -344,7 +351,7 @@ namespace YLFramework.Tests.Help
             Assert.That(AssetDatabase.AssetPathToGUID("Packages/com.kano.ylframework/Editor/Help/HelpWindow.cs"),
                 Is.EqualTo("e42278efa6283704aa34a807cacdfff0"));
             var definition = JsonUtility.FromJson<HelpAssemblyDefinition>(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical("Packages/com.kano.ylframework/Editor/YLFramework.Editor.asmdef")));
-            CollectionAssert.AreEquivalent(new[] { "YLFramework.Runtime", "UnityEngine.UI" }, definition.references);
+            CollectionAssert.AreEquivalent(_editorPackageReferences, definition.references);
             CollectionAssert.AreEqual(new[] { "Editor" }, definition.includePlatforms);
             Assert.That(definition.overrideReferences, Is.True);
             CollectionAssert.AreEqual(new[] { "Newtonsoft.Json.dll" }, definition.precompiledReferences);
