@@ -123,6 +123,7 @@ function Assert-YLUnityResponseIdentity {
         'Discover' { 'Completed' }
         'Run' { 'Passed' }
         'PrepareSamples' { 'Prepared' }
+        'PrepareInput' { 'Prepared' }
         default { throw 'Unknown native request action.' }
     }
     foreach ($field in @('hostId', 'inputHash', 'status', 'unityVersion')) {
@@ -577,6 +578,16 @@ function Invoke-YLUnitySuite {
             } else {
                 Write-YLTestJson -Path $sampleReceiptPath -Value @{
                     schemaVersion = 1; purpose = 'YLTesting.Samples'; hostId = $hostRecord.id; inputHash = $identity.sha256; files = $sampleFiles
+                }
+            }
+        }
+        if ($Module -ceq 'Core') {
+            $settings = Get-YLHostManagedPath $hostRecord 'ProjectSettings/ProjectSettings.asset'
+            # Changing input handling changes the compiled test set on the next Editor launch.
+            if (-not [IO.File]::Exists($settings) -or [IO.File]::ReadAllText($settings) -cnotmatch '(?m)^  activeInputHandler: 2\r?$') {
+                $null = Invoke-NativeOperation -Operation PrepareInput
+                if (-not [IO.File]::Exists($settings) -or [IO.File]::ReadAllText($settings) -cnotmatch '(?m)^  activeInputHandler: 2\r?$') {
+                    throw 'The owned Core host did not persist Both input handling before discovery.'
                 }
             }
         }

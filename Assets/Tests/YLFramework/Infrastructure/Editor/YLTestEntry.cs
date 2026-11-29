@@ -38,6 +38,12 @@ namespace YLFramework.Testing.Editor
                 }
                 _request = ReadRequest(arguments[index + 1]);
                 PrepareHostProfile();
+                if (_request.action == "PrepareInput")
+                {
+                    Complete("Prepared", null, 0);
+                    EditorApplication.Exit(0);
+                    return;
+                }
                 if (_request.action == "PrepareSamples")
                 {
                     PrepareSamples();
@@ -358,7 +364,8 @@ namespace YLFramework.Testing.Editor
             var workspace = Directory.GetParent(global::YLFramework.Testing.PackageTestPaths.Physical(owner.path))?.Parent;
             if (workspace == null || request.schemaVersion != 1 || request.hostId != owner.id ||
                 request.workspaceId != owner.workspaceId || request.expectedUnityVersion != Application.unityVersion ||
-                (request.action != "Discover" && request.action != "Run" && request.action != "PrepareSamples") ||
+                (request.action != "Discover" && request.action != "Run" &&
+                    request.action != "PrepareSamples" && request.action != "PrepareInput") ||
                 (string.IsNullOrEmpty(request.category) == (request.assemblies == null || request.assemblies.Length == 0)))
             {
                 throw new InvalidOperationException("Request identity, action or actual Unity version does not match.");

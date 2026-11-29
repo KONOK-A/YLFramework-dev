@@ -81,6 +81,14 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Clean -Suite Daily
 - `Special/PoolingPlayer` 和 `Special/PoolingIL2CPP` 分别用 Mono 与 IL2CPP 测同一负载。Release 记录耗时，Development 记录校准后的 `GC.Alloc` 事件数。详见[Pooling 验收夹具](../../Assets/Tests/YLFramework/Fixtures/Pooling/Editor/PoolingPlayerTests.cs)。
 - Packed Catalog 默认覆盖 Unity 2022 的 JSON 和 Unity 6 的二进制编码。Unity 2022 的显式二进制用 `Special/ResourcePackedCatalogBinary`。
 
+### UI 窗口与原生输入
+
+`Daily/Core` 执行开窗、资源、排序和作者工具的 EditMode / PlayMode 用例。`Special/Core` 在禁用 Domain Reload 的独立宿主中进入和退出 Play 两次。新宿主先保存 Both 输入设置，下一次 Editor 启动按实际编译的输入后端发现用例。两类入口的 `summary.json` 均给出本轮 `host.path`。
+
+在该测试宿主关闭 Editor 后，可用同版本 Unity 加 `-batchmode -quit -buildTarget Win64 -projectPath <host> -executeMethod YLFramework.Editor.UIPanelAcceptanceBuild.BuildWindows64IL2CPP` 构建图形验收。向该进程传入 `YL_TEST_OUTPUT_ROOT`，将 Player 写入指定结果目录下的 `UI.Panel.IL2CPP/UIAcceptance.exe`。构建器设置 Development、IL2CPP、Medium stripping 和场景探针符号。已安装 TMP 时，验收使用官方 TMP Essential Resources。`Special/Core` 在工具自己的宿主中等待官方资源导入完成。单独构建时，先在构建宿主导入已安装包的 `TMP Essential Resources.unitypackage`。普通运行使用图形窗口，核对 `ROOT_HUD_MODAL_PASS`、`NESTED_PANEL_OWNERSHIP_PASS`、`OPEN_CLOSE_ORDER_PASS`、实际下拉框点击、文本焦点与输入系统交接记录、`UI34 PLAYER_PASS`、`UI34 QUIT_PENDING_PASS` 和自然退出码 0。 [构建入口](../../Assets/Tests/YLFramework/EditMode/Editor/Core/UIPanelAcceptanceBuild.cs)
+
+另外启动同一 Player，传入 `-ylUiBenchmark <新的绝对 JSON 路径>`。基准分别记录 8、32、128 个窗口处于稳定显示、每窗一个控件且无手势捕获时的 `YL.UI.Display`、`YL.UI.Reconcile` 和每帧 GC 分配字节数，输出原始帧、P50 与 P95。比较时固定场景、分辨率和设备，轮流运行两个版本。 [性能夹具](../../Assets/Tests/YLFramework/Acceptance/Core/UIPanelReconcileBenchmark.cs)
+
 ### Resource Addressables Win64 Player
 
 [Player 入口](Invoke-YLResourceAddressablesPlayer.ps1)默认执行 Win64 Release IL2CPP。`-Profile Unity2022` 和 `-Profile Unity6` 各自配对应 Editor。`-ScopeCloseBenchmark` 和 `-EncryptedRemoteGroup` 都使用 `Release -Graphics`。加密交付按需选后端与布局。

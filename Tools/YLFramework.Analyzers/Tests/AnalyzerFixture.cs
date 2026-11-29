@@ -89,9 +89,10 @@ namespace YLFramework.Core {
    public static LoadViewArgs New()=>_pool.Allocate();
  }
   public class LoadViewRequest<T> { private LoadViewArgs _args; }
-  public class PanelManager { internal sealed class PanelOperation { internal LoadViewArgs Args; } }
-  public class Panel : View {}
-  public class LoadPanelRequest<T> {}
+  public abstract class PanelBase : View {}
+  public abstract class Panel : PanelBase {}
+  public abstract class Panel<TArgs> : PanelBase {}
+  public class OpenPanelRequest<T> where T:PanelBase {}
   public abstract class Module {
    public T LoadView<T>(string assetName,UnityEngine.Transform parent=null,LoadViewArgs loadViewArgs=null) where T:View=>default;
    public T LoadView<T>(UnityEngine.GameObject prefab,UnityEngine.Transform parent=null,LoadViewArgs loadViewArgs=null) where T:View=>default;
@@ -100,8 +101,11 @@ namespace YLFramework.Core {
    public LoadViewRequest<T> LoadViewAsync<T>(UnityEngine.Transform parent=null,LoadViewArgs loadViewArgs=null) where T:View=>default;
    public View LoadView(string assetName,UnityEngine.Transform parent=null,LoadViewArgs loadViewArgs=null)=>default;
    public LoadViewRequest<View> LoadViewAsync(string assetName,UnityEngine.Transform parent=null,LoadViewArgs loadViewArgs=null)=>default;
-   public T LoadPanel<T>(string assetName,LoadViewArgs loadViewArgs=null) where T:Panel=>default;
-   public LoadPanelRequest<T> LoadPanelAsync<T>(string assetName,LoadViewArgs loadViewArgs=null) where T:Panel=>default;
+   public T OpenPanel<T>(T prefab) where T:Panel=>default;
+   public T OpenPanel<T,A>(T prefab,A data) where T:Panel<A> =>default;
+   public OpenPanelRequest<T> OpenPanelAsync<T>(string path) where T:Panel=>default;
+   public OpenPanelRequest<T> OpenPanelAsync<T,A>(string path,A data) where T:Panel<A> =>default;
+   public T AttachPanel<T>(T panel) where T:Panel=>panel;
    public T AttachView<T>(T view,LoadViewArgs loadViewArgs=null) where T:View=>view;
    public T GetView<T>(string assetName) where T:View=>default;
    public System.Collections.Generic.List<T> GetViews<T>() where T:View=>default;

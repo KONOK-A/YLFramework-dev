@@ -359,12 +359,16 @@ namespace YLFramework.Core
             var errors = new List<Exception>();
             module.ViewLifecycle = null;
             var pendingViews = new List<IPendingViewRequest>(module.PendingViews);
-            // 这里只撤销请求输入；完成通知留到注销后，避免回调在旧归属仍有效时重启模块。
+            // 必须先冻结全部终态。任一 Provider 的 Dispose 都可能同步取消同批的另一消费者。
+            foreach (var pending in pendingViews)
+            {
+                pending.MarkOwnerClosed();
+            }
             foreach (var pending in pendingViews)
             {
                 try
                 {
-                    pending.Invalidate();
+                    pending.ReleaseInvalidatedInputs();
                 }
                 catch (Exception error)
                 {

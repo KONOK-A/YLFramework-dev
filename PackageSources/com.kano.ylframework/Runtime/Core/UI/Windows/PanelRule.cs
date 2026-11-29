@@ -4,10 +4,10 @@ using UnityEngine;
 
 namespace YLFramework.Core
 {
-    /// <summary>业务已解析的资源规则。完整地址或 Prefab 引用二选一，不是必须注册的窗口定义。</summary>
+    /// <summary>按 OpenPanel 使用的项目内路径或直接 Prefab 引用匹配的可选显示规则。</summary>
     public readonly struct PanelRule
     {
-        /// <summary>严格区分大小写的完整地址；直接规则为 null。</summary>
+        /// <summary>与 OpenPanel 的 assetPath 完全一致，严格区分大小写。直接 Prefab 规则为 null。</summary>
         public string AssetName
         {
             get;
@@ -65,7 +65,7 @@ namespace YLFramework.Core
                 bool named = row.AssetName != null;
                 if (named ? string.IsNullOrWhiteSpace(row.AssetName) || !ReferenceEquals(row.Prefab, null) : ReferenceEquals(row.Prefab, null) || !row.Prefab)
                 {
-                    throw new ArgumentException("PanelRule 必须指定非空完整地址或存活 Prefab，且只能指定一种身份。");
+                    throw new ArgumentException("PanelRule 必须指定与 OpenPanel 相同的项目内路径或存活 Prefab，且只能指定一种身份。");
                 }
 
                 if (named && !names.Add(row.AssetName))
@@ -89,7 +89,7 @@ namespace YLFramework.Core
             return values.Count == 0 ? Empty : new PanelRuleSnapshot(values.ToArray());
         }
 
-        /// <summary>按完整地址或存活 Prefab 引用寻找唯一规则；两种身份命中不同规则时拒绝猜测。</summary>
+        /// <summary>按项目内路径或存活 Prefab 引用寻找唯一规则；两种身份命中不同规则时拒绝猜测。</summary>
         internal int Match(string assetName, GameObject prefab)
         {
             int match = -1;

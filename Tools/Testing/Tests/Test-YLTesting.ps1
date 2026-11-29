@@ -1868,9 +1868,9 @@ try {
                 $response = ConvertFrom-Json -InputObject (ConvertTo-Json -InputObject $invalid)
                 Assert-Rejected { Assert-YLUnityResponseIdentity -Response $response -Request $request -UnityVersion '2022.3.62f3' } 'identity|type|mismatch'
             }
-            foreach ($action in @('Discover', 'Run', 'PrepareSamples')) {
+            foreach ($action in @('Discover', 'Run', 'PrepareSamples', 'PrepareInput')) {
                 $request.action = $action
-                $expected = switch -CaseSensitive ($action) { Discover { 'Completed' }; Run { 'Passed' }; PrepareSamples { 'Prepared' } }
+                $expected = switch -CaseSensitive ($action) { Discover { 'Completed' }; Run { 'Passed' }; PrepareSamples { 'Prepared' }; PrepareInput { 'Prepared' } }
                 foreach ($status in @('Completed', 'Passed', 'Prepared', 'Failed')) {
                     $candidate = $valid.Clone(); $candidate.status = $status
                     $response = ConvertFrom-Json -InputObject (ConvertTo-Json -InputObject $candidate)

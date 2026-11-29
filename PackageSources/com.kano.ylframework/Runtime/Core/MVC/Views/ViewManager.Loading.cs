@@ -80,9 +80,9 @@ namespace YLFramework.Core
                     assetName = prefab.name;
                 }
                 var sourceView = ValidateView<T>(prefab);
-                if (sourceView is Panel)
+                if (sourceView is PanelBase)
                 {
-                    throw new InvalidOperationException("根 View 是 Panel，请使用 Module.LoadPanel/LoadPanelAsync。");
+                    throw new InvalidOperationException("根 View 是 Panel，请使用 Module.OpenPanel/OpenPanelAsync。");
                 }
                 // 后端可能先触发Awake/OnEnable；取得实例也属于同步事务，不能在此关闭owner。
                 module.ViewTransactions++;
@@ -97,6 +97,11 @@ namespace YLFramework.Core
                 }
 
                 var view = ValidateView<T>(instance);
+                if (view is PanelBase)
+                {
+                    throw new InvalidOperationException("根 View 是 Panel，请使用 Module.OpenPanel/OpenPanelAsync。");
+                }
+
                 EnsureOwner(module);
                 if (!ReferenceEquals(parent, null) && !parent)
                 {
@@ -104,7 +109,8 @@ namespace YLFramework.Core
                 }
 
                 instance.transform.localPosition = Vector3.zero;
-                InitializeHierarchy(module, new List<View>(instance.GetComponentsInChildren<View>(true)), view, assetName, args, instanceLease: instanceLease);
+                InitializeHierarchy(module, new List<View>(instance.GetComponentsInChildren<View>(true)), view, assetName,
+                    args, ref instanceLease);
                 return view;
             }
             catch (Exception error)
@@ -342,9 +348,9 @@ namespace YLFramework.Core
             LoadViewArgs args, Action validate, CorePrefabLease prefabLease = null, PanelManager.PanelOperation panelOperation = null) where T : View
         {
             var sourceView = ValidateView<T>(prefab);
-            if (sourceView is Panel && panelOperation == null)
+            if (sourceView is PanelBase && panelOperation == null)
             {
-                throw new InvalidOperationException("根 View 是 Panel，请使用 Module.LoadPanel/LoadPanelAsync。");
+                throw new InvalidOperationException("根 View 是 Panel，请使用 Module.OpenPanel/OpenPanelAsync。");
             }
 
             GameObject instance = null;
@@ -370,6 +376,11 @@ namespace YLFramework.Core
 
                 validate();
                 var view = ValidateView<T>(instance);
+                if (view is PanelBase && panelOperation == null)
+                {
+                    throw new InvalidOperationException("根 View 是 Panel，请使用 Module.OpenPanel/OpenPanelAsync。");
+                }
+
                 panelOperation?.ValidateAcquired(view);
                 if (!parent && instance.scene != scene)
                 {
@@ -377,12 +388,13 @@ namespace YLFramework.Core
                 }
 
                 instance.transform.localPosition = Vector3.zero;
-                InitializeHierarchy(module, new List<View>(instance.GetComponentsInChildren<View>(true)), view, assetName, args, validate, instanceLease, panelOperation);
+                InitializeHierarchy(module, new List<View>(instance.GetComponentsInChildren<View>(true)), view, assetName,
+                    args, ref instanceLease, validate, panelOperation);
                 return view;
             }
             catch (Exception error)
             {
-                panelOperation?.MarkFailing();
+                panelOperation?.MarkFailing(error);
                 if (instanceLease != null)
                 {
                     try
@@ -423,7 +435,34 @@ namespace YLFramework.Core
                     throw new InvalidOperationException("Cannot initialize an existing View session.");
                 }
 
-                InitializeHierarchy(module, new List<View>(view.GetComponentsInChildren<View>(true)), view, prefabName, loadViewArgs);
+                CoreInstanceLease instanceLease = null;
+                var lastSession = view.LastSession;
+                try
+                {
+                    InitializeHierarchy(module, new List<View>(view.GetComponentsInChildren<View>(true)), view, prefabName,
+                        loadViewArgs, ref instanceLease);
+                }
+                catch (Exception error)
+                {
+                    // InitView 的取得根没有租约；一旦建过会话，实例已由该会话结算。
+                    if (view && view.Session == null && ReferenceEquals(view.LastSession, lastSession))
+                    {
+                        view.IsRemoving = true;
+                        try
+                        {
+                            DiscardInstance(view.gameObject);
+                        }
+                        catch (Exception cleanupError)
+                        {
+                            StartUpModuleRequest.AttachCleanupError(error, cleanupError);
+                        }
+                        finally
+                        {
+                            view.IsRemoving = false;
+                        }
+                    }
+                    throw;
+                }
             }
             finally
             {
@@ -439,8 +478,9 @@ namespace YLFramework.Core
         }
 
         /// <summary>为单个组件建立会话并执行加载钩子；失败只回滚本次会话，参数读取权限限于回调窗口。</summary>
-        private static void InitializeView(Module module, View view, string prefabName, LoadViewArgs args,
-            View backendRoot = null, bool backend = false, Action validate = null, CoreInstanceLease instanceLease = null, PanelManager.PanelOperation panelOperation = null, Action onFailure = null)
+        private static long InitializeView(Module module, View view, string prefabName, LoadViewArgs args,
+            View backendRoot, bool backend, Action validate, ref CoreInstanceLease instanceLease,
+            PanelManager.PanelOperation hierarchyOperation, PanelOpenData openData)
         {
             if (!view)
             {
@@ -456,6 +496,8 @@ namespace YLFramework.Core
             GameObject instance = view.gameObject;
             bool transaction = false;
             bool defaultArgs = false;
+            long openGeneration = 0;
+            var panelOperation = backend ? hierarchyOperation : null;
             var previousInitialization = InitializingView;
             try
             {
@@ -465,14 +507,21 @@ namespace YLFramework.Core
                 session = view.Session;
                 view.UsesBackend = backend;
                 view.BackendInstance = backend ? instance : null;
-                view.BackendLease = backend ? instanceLease : null;
+                if (backend)
+                {
+                    // 这之后由已登记的精确会话结算租约，即使初始化后续步骤失败。
+                    view.BackendLease = instanceLease;
+                    instanceLease = null;
+                }
+
                 view.BackendRoot = backendRoot;
                 view.BackendRootSession = backendRoot != null ? backendRoot.Session : null;
                 view.IsInitializing = true;
                 InitializingView = new KeyValuePair<View, object>(view, session);
                 module.ViewTransactions++;
                 transaction = true;
-                if (view is Panel panel)
+                var panel = view as PanelBase;
+                if (panel)
                 {
                     panel.DefersEvents = true;
                     panel.InitialOpen = panelOperation;
@@ -482,35 +531,39 @@ namespace YLFramework.Core
                 view.BeforeOnLoaded();
                 validate?.Invoke();
                 ValidateInitialization(module, view, session);
-                if (view is Panel committing)
+                if (panel)
                 {
-                    committing.InitialOpen?.BeginCommit?.Invoke();
+                    panelOperation?.BeginCommit();
+                    panel.OnLoaded(null);
+                }
+                else
+                {
+                    if (args == null)
+                    {
+                        args = LoadViewArgs.New();
+                        args.Claim();
+                        defaultArgs = true;
+                    }
+                    args.BeginRead();
+                    try
+                    {
+                        view.OnLoaded(args);
+                    }
+                    finally
+                    {
+                        args.EndRead();
+                    }
                 }
 
-                if (args == null)
-                {
-                    args = LoadViewArgs.New();
-                    args.Claim();
-                    defaultArgs = true;
-                }
-                args.BeginRead();
-                try
-                {
-                    view.OnLoaded(args);
-                }
-                finally
-                {
-                    args.EndRead();
-                }
                 validate?.Invoke();
                 ValidateInitialization(module, view, session);
                 view.IsSessionLoaded = true;
-                if (view is Panel opened)
+                if (panel)
                 {
-                    opened.Open(args);
+                    panel.Open(openData, panel.EffectiveSettings, out openGeneration);
                     validate?.Invoke();
                     ValidateInitialization(module, view, session);
-                    opened.DefersEvents = false;
+                    panel.DefersEvents = false;
                 }
                 view.ResumeEvents();
                 validate?.Invoke();
@@ -518,9 +571,9 @@ namespace YLFramework.Core
             }
             catch (Exception initializationError)
             {
-                onFailure?.Invoke();
+                hierarchyOperation?.MarkFailing(initializationError);
                 view.IsInitializing = false;
-                if (view is Panel ended)
+                if (view is PanelBase ended)
                 {
                     ended.DefersEvents = false;
                     ended.InitialOpen = null;
@@ -536,27 +589,11 @@ namespace YLFramework.Core
                     else
                     {
                         view.AssetName = null;
-                        if (backend && view)
-                        {
-                            DiscardInstance(view.gameObject);
-                        }
                     }
                 }
                 catch (Exception cleanupError)
                 {
                     StartUpModuleRequest.AttachCleanupError(initializationError, cleanupError);
-                }
-                // 组件可能已销毁而取得根对象仍存活；不能因fake-null跳过根实例处理。
-                if (backend && !view && instance)
-                {
-                    try
-                    {
-                        DiscardInstance(instance);
-                    }
-                    catch (Exception cleanupError)
-                    {
-                        StartUpModuleRequest.AttachCleanupError(initializationError, cleanupError);
-                    }
                 }
                 throw;
             }
@@ -568,7 +605,7 @@ namespace YLFramework.Core
                 }
 
                 view.IsInitializing = false;
-                if (view is Panel completedPanel)
+                if (view is PanelBase completedPanel)
                 {
                     completedPanel.DefersEvents = false;
                     completedPanel.InitialOpen = null;
@@ -588,13 +625,14 @@ namespace YLFramework.Core
                     }
                 }
             }
+            return openGeneration;
         }
 
         /// <summary>业务回调返回后复检实例、会话、数据绑定及 Panel 准备结果，拒绝提交已失效的初始化。</summary>
         private static void ValidateInitialization(Module module, View view, object session)
         {
             if (!view || !HasRegistration(module, view, session) || !view.HasValidModelBinding ||
-                (view is Panel panel && (!panel.Canvas || !PanelManager.IsPreparedValid(panel))))
+                (view is PanelBase panel && (!panel.Canvas || !PanelManager.IsPreparedValid(panel))))
             {
                 throw new InvalidOperationException("View initialization invalidated its instance, registration, Model binding or Panel Canvas.");
             }
@@ -610,7 +648,12 @@ namespace YLFramework.Core
             module?.BeginObjectTransaction();
             try
             {
-                InitializeHierarchy(module, new List<View> { view }, null, null, args);
+                if (view is PanelBase)
+                {
+                    throw new InvalidOperationException("场景 Panel 请使用 Module.AttachPanel。");
+                }
+
+                InitializeHierarchy(module, new List<View> { view }, null, args);
             }
             finally
             {
@@ -625,6 +668,36 @@ namespace YLFramework.Core
             }
         }
 
+        internal static void AttachPanel(Module module, PanelBase panel, PanelOpenData openData)
+        {
+            if (!panel)
+            {
+                throw new ArgumentNullException(nameof(panel));
+            }
+
+            module?.BeginObjectTransaction();
+            try
+            {
+                InitializeHierarchy(module, new List<View> { panel }, null, null, attachedOpenData: openData);
+            }
+            finally
+            {
+                module?.EndObjectTransaction();
+            }
+        }
+
+        /// <summary>正在打开的同模块 Panel 不能在数据钩子中重入其他 Panel 的打开。</summary>
+        internal static void EnsurePanelOpenAllowed(Module module)
+        {
+            foreach (var view in module.OwnedViews.Values)
+            {
+                if (view is PanelBase panel && panel.OpeningSession != null && ReferenceEquals(panel.OpeningSession, panel.Session))
+                {
+                    throw new InvalidOperationException("OnOpen 期间不能重入本 Module 的 Panel 打开。");
+                }
+            }
+        }
+
         internal static List<View> AttachViews(Module module, GameObject root)
         {
             EnsureOwner(module);
@@ -634,7 +707,7 @@ namespace YLFramework.Core
             }
 
             var views = new List<View>(root.GetComponentsInChildren<View>(true));
-            InitializeHierarchy(module, views, null, null, null);
+            InitializeHierarchy(module, views, null, null, filterImplicitPanels: true);
             return views;
         }
 
@@ -652,7 +725,7 @@ namespace YLFramework.Core
                 views.AddRange(root.GetComponentsInChildren<View>(true));
             }
 
-            InitializeHierarchy(module, views, null, null, null);
+            InitializeHierarchy(module, views, null, null, filterImplicitPanels: true);
             return views;
         }
 
@@ -687,12 +760,37 @@ namespace YLFramework.Core
             return null;
         }
 
+        /// <summary>尚无会话的有参 Panel 必须显式传参，批量纳管也跳过该 Panel 的子树。</summary>
+        private static bool RequiresExplicitPanelAttach(View view, View acquiredRoot)
+        {
+            for (var parent = view.transform; parent && (!acquiredRoot || parent != acquiredRoot.transform); parent = parent.parent)
+            {
+                if (parent.TryGetComponent<PanelBase>(out var panel) && panel.OpenArgsType != null && panel.Session == null)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>挂载已有对象，使用相同的批次事务但不接管实例租约。</summary>
+        private static void InitializeHierarchy(Module module, List<View> views, string assetName, LoadViewArgs args,
+            PanelOpenData attachedOpenData = null, bool filterImplicitPanels = false)
+        {
+            CoreInstanceLease instanceLease = null;
+            InitializeHierarchy(module, views, null, assetName, args, ref instanceLease,
+                attachedOpenData: attachedOpenData, filterImplicitPanels: filterImplicitPanels);
+        }
+
         /// <summary>预检整批层级后只初始化未注册会话；失败逆序撤销本批新增会话，不撤销已有会话。</summary>
         private static void InitializeHierarchy(Module module, List<View> views, View acquiredRoot, string assetName,
-            LoadViewArgs args, Action validate = null, CoreInstanceLease instanceLease = null, PanelManager.PanelOperation panelOperation = null)
+            LoadViewArgs args, ref CoreInstanceLease instanceLease, Action validate = null,
+            PanelManager.PanelOperation panelOperation = null, PanelOpenData attachedOpenData = null,
+            bool filterImplicitPanels = false)
         {
             var added = new List<KeyValuePair<View, object>>();
             var roots = new Dictionary<View, View>();
+            List<(PanelBase Panel, long Generation)> opened = null;
             View outerRoot = null;
             bool guarded = false;
             try
@@ -701,6 +799,27 @@ namespace YLFramework.Core
                 if (acquiredRoot != null)
                 {
                     outerRoot = FindBackendRoot(module, acquiredRoot.transform);
+                    if (acquiredRoot.BackendTemplatePanels == null)
+                    {
+                        acquiredRoot.BackendTemplatePanels = new HashSet<PanelBase>();
+                        foreach (var view in views)
+                        {
+                            if (view is PanelBase panel && panel != acquiredRoot && panel.Session == null)
+                            {
+                                acquiredRoot.BackendTemplatePanels.Add(panel);
+                            }
+                        }
+                    }
+                }
+
+                if (acquiredRoot != null || filterImplicitPanels)
+                {
+                    views.RemoveAll(view => view && RequiresExplicitPanelAttach(view, acquiredRoot));
+                }
+
+                if (panelOperation == null && views.Exists(view => view is PanelBase panel && panel && panel.Session == null))
+                {
+                    EnsurePanelOpenAllowed(module);
                 }
 
                 foreach (var view in views)
@@ -720,10 +839,16 @@ namespace YLFramework.Core
                         throw new InvalidOperationException("Cannot attach during a View lifecycle transaction.");
                     }
 
-                    if (view is Panel attached)
+                    if (view is PanelBase panel)
                     {
-                        PanelManager.RequireAttachedRoot(attached).GetLayer(ReferenceEquals(view, acquiredRoot) && panelOperation != null ?
-                            panelOperation.Settings.layer : attached.Session != null ? attached.EffectiveSettings.layer : attached.Defaults.layer);
+                        bool openingRoot = ReferenceEquals(view, acquiredRoot) && panelOperation != null;
+                        if (panel.Session == null)
+                        {
+                            panel.ValidateOpenData(openingRoot ? panelOperation.OpenData : attachedOpenData ?? PanelOpenData.None);
+                        }
+
+                        PanelManager.RequireAttachedRoot(panel).GetLayer(openingRoot ? panelOperation.Settings.layer :
+                            panel.Session != null ? panel.EffectiveSettings.layer : panel.Defaults.layer);
                     }
 
                     if (view.Session != null || view.Module != null)
@@ -750,11 +875,16 @@ namespace YLFramework.Core
                     }
 
                     bool root = ReferenceEquals(view, acquiredRoot);
-                    InitializeView(module, view, root ? assetName : null,
+                    long generation = InitializeView(module, view, root ? assetName : null,
                         root || views.Count == 1 ? args : null,
-                          root ? outerRoot : roots[view], root, validate, root ? instanceLease : null, root ? panelOperation : null,
-                          panelOperation != null ? (Action)panelOperation.MarkFailing : null);
+                        root ? outerRoot : roots[view], root, validate, ref instanceLease, panelOperation,
+                        (root ? panelOperation?.OpenData : attachedOpenData) ?? PanelOpenData.None);
                     added.Add(new KeyValuePair<View, object>(view, view.Session));
+                    if (view is PanelBase panel)
+                    {
+                        opened ??= new List<(PanelBase, long)>();
+                        opened.Add((panel, generation));
+                    }
                 }
                 foreach (var entry in added)
                 {
@@ -762,19 +892,30 @@ namespace YLFramework.Core
                 }
 
                 validate?.Invoke();
+                if (opened != null)
+                {
+                    foreach (var entry in opened)
+                    {
+                        entry.Panel.CommitOpen(entry.Generation);
+                    }
+                }
             }
             catch (Exception error)
             {
-                panelOperation?.MarkFailing();
+                panelOperation?.MarkFailing(error);
                 // 批次没有提交，不派发成功退出通知；已有绑定与activeSelf保持不变。
                 foreach (var entry in added)
                 {
-                    entry.Key.IsSessionLoaded = false;
-                }
+                    if (!ReferenceEquals(entry.Key.Session, entry.Value))
+                    {
+                        continue;
+                    }
 
-                if (acquiredRoot != null)
-                {
-                    acquiredRoot.DiscardOnExit = true;
+                    entry.Key.IsSessionLoaded = false;
+                    if (ReferenceEquals(entry.Key, acquiredRoot))
+                    {
+                        entry.Key.DiscardOnExit = true;
+                    }
                 }
 
                 for (int i = added.Count - 1; i >= 0; i--)
@@ -783,17 +924,6 @@ namespace YLFramework.Core
                     try
                     {
                         RemoveViewCore(module, entry.Key, entry.Value, !entry.Key, !entry.Key.UsesBackend, true);
-                    }
-                    catch (Exception cleanupError)
-                    {
-                        StartUpModuleRequest.AttachCleanupError(error, cleanupError);
-                    }
-                }
-                if (acquiredRoot && acquiredRoot.Session == null)
-                {
-                    try
-                    {
-                        DiscardInstance(acquiredRoot.gameObject);
                     }
                     catch (Exception cleanupError)
                     {

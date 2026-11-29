@@ -31,7 +31,7 @@ namespace YLFramework.Core.Tests
         public static string Result;
         private static GameObject _previousRoot;
         private static ColorSelectorWindow _previousWindow;
-        private static LoadPanelRequest<ColorSelectorWindow> _previousPending;
+        private static OpenPanelRequest<ColorSelectorWindow> _previousPending;
         private static UITipHandle _previousTip;
         private static int _oldHookCalls;
         private static int _oldColorCalls;
@@ -49,6 +49,7 @@ namespace YLFramework.Core.Tests
         private InputActionAsset _actions;
         private UnityEngine.InputSystem.Utilities.ReadOnlyArray<InputDevice>? _previousDevices;
         private int _changes;
+        private ColorSelectorWindow ColorPrefab => colorPrefab.GetComponent<ColorSelectorWindow>();
 
         private IEnumerator Start()
         {
@@ -101,7 +102,7 @@ namespace YLFramework.Core.Tests
             Check(ModuleManager.GetModule(typeof(AcceptanceModule)) == null, "previous owner not registered");
             if (_previousPending != null)
             {
-                Check(_previousPending.IsDone && _previousPending.Status == LoadViewStatus.Invalidated, "exit invalidates pending request");
+                Check(_previousPending.IsDone && _previousPending.Status == PanelOpenStatus.Invalidated, "exit invalidates pending request");
                 Check(_previousTip.IsDone && _oldTipCalls == _expectedTipCalls, "exit completes old Tips exactly once");
                 Check(_oldHookCalls == 0 && _oldColorCalls == 0, "old closures never invoked by next Play");
                 Check(_wasExitAcquisitionRejected, "pending completion cannot acquire UI during exit");
@@ -109,6 +110,7 @@ namespace YLFramework.Core.Tests
             var startup = ModuleManager.StartUpModule(_owner);
             yield return startup;
             Check(startup.Exception == null && _owner.State == ModuleState.Running, "explicit owner started");
+            using var invalidInput = UIInputAcceptance.CreateInvalidSystem();
             _rootObject = Instantiate(rootPrefab);
             _rootObject.name = "UI34.OwnedRoot";
             _root = _rootObject.GetComponentInChildren<UIRootContext>();
@@ -117,15 +119,17 @@ namespace YLFramework.Core.Tests
             _root.Canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             _root.Canvas.worldCamera = null;
             _root.GetComponent<AutomaticAdaptationCanvasScaler>().Configure(new Vector2(1280, 720), false, 0.5f);
-            _first = _owner.LoadPanel<ColorSelectorWindow>(colorPrefab,
-                ColorSelectorWindow.Arguments(new Color(1, 0, 0, 0.4f), _ => _changes++), _root, Multiple);
-            _second = _owner.LoadPanel<ColorSelectorWindow>(colorPrefab, ColorSelectorWindow.Arguments(Color.blue), _root, Multiple);
+            VerifyMissingLayerDiagnostic();
+            _first = _owner.OpenPanel(ColorPrefab,
+                new ColorSelectorArgs(new Color(1, 0, 0, 0.4f), _ => _changes++), _root, Multiple);
+            _second = _owner.OpenPanel(ColorPrefab, new ColorSelectorArgs(Color.blue), _root, Multiple);
             _first.GetComponent<RectTransform>().anchoredPosition = new Vector2(-250, 0);
             _second.GetComponent<RectTransform>().anchoredPosition = new Vector2(250, 0);
             Check(_first != _second && _first.CurrentColor.r == 1 && _second.CurrentColor.b == 1, "independent initial colors");
             var system = EventSystem.current;
             yield return null;
             Check(system && system.currentInputModule is InputSystemUIInputModule, "Both selects real InputSystemUIInputModule");
+            invalidInput.Verify(system);
             var input = (InputSystemUIInputModule)system.currentInputModule;
             // 仅过滤本验收场景自建输入模块的非持久 runtime actions；不触碰原游戏输入。
             _actions = input.actionsAsset;
@@ -160,14 +164,18 @@ namespace YLFramework.Core.Tests
             var focus = _first.GetComponentInChildren<Button>();
             Check(PanelManager.GetFocusedPanel(_root) == _first, "focus restoration target is the current navigable window");
             system.SetSelectedGameObject(focus.gameObject);
-            var modal = _owner.LoadPanel<ColorSelectorWindow>(colorPrefab, ColorSelectorWindow.Arguments(Color.white), _root,
+            var modal = _owner.OpenPanel(ColorPrefab, new ColorSelectorArgs(Color.white), _root,
                 new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Modal = true, Layer = 1 });
             yield return null;
             Check(_first.IsInputBlocked && !focus.IsInteractable() && system.currentSelectedGameObject != focus.gameObject, "modal blocks navigation and focus");
             Check(UIPointer.CheckPositionOnUI(new Vector2(5, 5)), "formal mask blocks outside content");
             modal.Close();
             Check(!_first.IsInputBlocked && focus.IsInteractable() && system.currentSelectedGameObject == focus.gameObject, "modal restores valid focus");
+            yield return VerifyRootHudModal();
+            yield return VerifyNestedPanelOwnership();
+            yield return VerifyOpenAndCloseOrder();
             yield return VerifyNativeCaptureGate();
+            yield return UIInputAcceptance.Run(_owner, _root, ColorPrefab, _first, _second, input, _mouse);
             system.SetSelectedGameObject(focus.gameObject);
             InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.Enter));
             yield return null;
@@ -175,7 +183,7 @@ namespace YLFramework.Core.Tests
             yield return null;
             Check(_first.Module == null, "real keyboard Submit closes focused window");
             int oldChanges = _changes;
-            _first = _owner.LoadPanel<ColorSelectorWindow>(colorPrefab, ColorSelectorWindow.Arguments(Color.red), _root, Multiple);
+            _first = _owner.OpenPanel(ColorPrefab, new ColorSelectorArgs(Color.red), _root, Multiple);
             Check(_first.CurrentColor == Color.red, "new session resets initial color");
             Check(_changes == oldChanges, "initial synchronization does not invoke old callback");
             _first.GetComponent<RectTransform>().anchoredPosition = new Vector2(-250, 0);
@@ -212,18 +220,19 @@ namespace YLFramework.Core.Tests
             QueueMouse(closePoint, false);
             yield return null;
             Check(_first.Module == null, "module-dispatched close button");
-            var pending = _owner.LoadPanelAsync<ColorSelectorWindow>(colorPrefab, root: _root, overrides: Multiple);
+            var pending = _owner.OpenPanelAsync(ColorPrefab, new ColorSelectorArgs(Color.white), root: _root, overrides: Multiple);
             pending.Abort();
-            Check(pending.Status == LoadViewStatus.Canceled, "pending Abort stable terminal state");
-            pending = _owner.LoadPanelAsync<ColorSelectorWindow>(colorPrefab, root: _root, overrides: Multiple);
+            Check(pending.Status == PanelOpenStatus.Canceled, "pending Abort stable terminal state");
+            pending = _owner.OpenPanelAsync(ColorPrefab, new ColorSelectorArgs(Color.white), root: _root, overrides: Multiple);
             _owner.Close();
-            Check(pending.Status == LoadViewStatus.Invalidated && _second.Module == null, "owner exit invalidates pending and both window sessions");
+            Check(pending.Status == PanelOpenStatus.Invalidated && _second.Module == null, "owner exit invalidates pending and both window sessions");
             var restart = ModuleManager.StartUpModule(_owner);
             yield return restart;
             Check(_owner.State == ModuleState.Running, "owner restarts without stale key");
-            _first = _owner.LoadPanel<ColorSelectorWindow>(colorPrefab, ColorSelectorWindow.Arguments(Color.magenta), _root, Multiple);
+            _first = _owner.OpenPanel(ColorPrefab, new ColorSelectorArgs(Color.magenta), _root, Multiple);
             Check(_first.CurrentColor == Color.magenta, "window safely rebuilt after owner restart");
             ReleaseDevices();
+            yield return UIInputAcceptance.VerifyExternalHandoff(_root, _first);
             Result = "READY round=" + Round;
             Debug.Log("UI34 " + Result + " platform=" + Application.platform + " input=InputSystemUIInputModule");
             if (!Application.isEditor)
@@ -235,11 +244,11 @@ namespace YLFramework.Core.Tests
                 Check(!_rootObject && !EventSystem.current, "last owned root releases input host in Player");
                 var lastStartup = ModuleManager.StartUpModule(_owner);
                 yield return lastStartup;
-                var quitting = _owner.LoadPanelAsync<ColorSelectorWindow>(colorPrefab, overrides: Multiple);
+                var quitting = _owner.OpenPanelAsync(ColorPrefab, new ColorSelectorArgs(Color.white), overrides: Multiple);
                 Check(!quitting.IsDone, "Player quit probe is genuinely pending");
                 quitting.AddCompleteEvent(request =>
                 {
-                    Check(request.Status == LoadViewStatus.Invalidated, "actual Player quit invalidates pending");
+                    Check(request.Status == PanelOpenStatus.Invalidated, "actual Player quit invalidates pending");
                     Result = "PLAYER_PASS";
                     Debug.Log("UI34 " + Result);
                     Debug.Log("UI34 QUIT_PENDING_PASS");
@@ -256,14 +265,14 @@ namespace YLFramework.Core.Tests
             Check(Application.isPlaying && _first.IsLoaded, "exit probe requires live session");
             _first.Close();
             _wasExitAcquisitionRejected = false;
-            _previousPending = _owner.LoadPanelAsync<ColorSelectorWindow>(colorPrefab,
-                ColorSelectorWindow.Arguments(Color.red, _ => _oldColorCalls++), _root, Multiple);
+            _previousPending = _owner.OpenPanelAsync(ColorPrefab,
+                new ColorSelectorArgs(Color.red, _ => _oldColorCalls++), _root, Multiple);
             Check(!_previousPending.IsDone, "exit probe is genuinely pending");
             _previousPending.AddCompleteEvent(_ =>
             {
                 try
                 {
-                    _owner.LoadPanel<ColorSelectorWindow>(colorPrefab, root: _root, overrides: Multiple);
+                    _owner.OpenPanel(ColorPrefab, new ColorSelectorArgs(Color.white), root: _root, overrides: Multiple);
                 }
                 catch (InvalidOperationException error)
                 {
@@ -280,7 +289,7 @@ namespace YLFramework.Core.Tests
 
         public static string VerifyExit()
         {
-            Check(_previousPending.IsDone && _previousPending.Status == LoadViewStatus.Invalidated, "real Play exit terminates pending");
+            Check(_previousPending.IsDone && _previousPending.Status == PanelOpenStatus.Invalidated, "real Play exit terminates pending");
             Check(_previousTip.IsDone && _oldTipCalls == _expectedTipCalls, "real Play exit terminates Tips exactly once");
             Check(!_previousRoot && !_previousWindow && PanelManager.CanvasCreated == null, "real Play exit destroys own root and clears hook");
             Check(_wasExitAcquisitionRejected, "real Play exit rejects callback acquisition");
@@ -293,6 +302,227 @@ namespace YLFramework.Core.Tests
         private static PanelOverrides Multiple => new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple };
 
         // 同一个入口在 Editor 和 Windows64 IL2CPP 中运行；私有指针布局不匹配必须明确失败。
+        private IEnumerator VerifyRootHudModal()
+        {
+            var hud = new GameObject("Launcher", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
+            var template = new GameObject("HudModal", typeof(RectTransform));
+            template.SetActive(false);
+            var prefab = template.AddComponent<UIAcceptanceDropdownModal>();
+            var confirm = new GameObject("Confirm", typeof(RectTransform), typeof(Image), typeof(Button));
+            confirm.transform.SetParent(template.transform, false);
+            var open = new GameObject("Open A", typeof(RectTransform), typeof(Image), typeof(Button));
+            UIAcceptanceDropdownModal modal = null;
+            try
+            {
+                hud.transform.SetParent(_root.transform, false);
+                hud.GetComponent<Canvas>().overrideSorting = true;
+                hud.GetComponent<Canvas>().sortingOrder = 30000;
+                open.transform.SetParent(hud.transform, false);
+                int opens = 0, submits = 0;
+                var options = new PanelOverrides { Modal = true, ParticipatesInTop = false, Layer = 1, InstanceMode = PanelInstanceMode.Multiple };
+                open.GetComponent<Button>().onClick.AddListener(() =>
+                {
+                    opens++;
+                    modal = _owner.OpenPanel(prefab, _root, options);
+                    modal.gameObject.SetActive(true);
+                    modal.GetComponentInChildren<Button>().onClick.AddListener(() => submits++);
+                });
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(EventCamera, open.transform.position);
+                QueueMouse(point, false);
+                yield return null;
+                QueueMouse(point, true);
+                yield return null;
+                QueueMouse(point, false);
+                yield return null;
+                Check(opens == 1 && modal && EventSystem.current.currentSelectedGameObject == modal.GetComponentInChildren<Button>().gameObject,
+                    "native launcher click gives the modal navigation focus");
+                InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.Enter));
+                yield return null;
+                InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+                yield return null;
+                Check(opens == 1 && submits == 1, "Submit reaches only modal");
+                modal.Close();
+                Check(EventSystem.current.currentSelectedGameObject == open, "launcher focus restored");
+                QueueMouse(point, true);
+                yield return null;
+                modal = _owner.OpenPanel(prefab, _root, options);
+                modal.gameObject.SetActive(true);
+                modal.Close();
+                QueueMouse(point, false);
+                yield return null;
+                Check(opens == 1, "old HUD press cannot click through modal close");
+                Debug.Log("UI34 ROOT_HUD_MODAL_PASS");
+            }
+            finally
+            {
+                if (modal && modal.IsLoaded)
+                {
+                    modal.Close();
+                }
+                hud.SetActive(false);
+                Destroy(hud);
+                Destroy(template);
+            }
+        }
+
+        private void VerifyMissingLayerDiagnostic()
+        {
+            const int layer = 99;
+            try
+            {
+                _owner.OpenPanel(ColorPrefab, new ColorSelectorArgs(Color.white), _root, new PanelOverrides { Layer = layer });
+                throw new InvalidOperationException("Opening a Panel in an unconfigured layer unexpectedly succeeded.");
+            }
+            catch (ArgumentOutOfRangeException error)
+            {
+                Check(error.Message.Contains($"Panel Layer {layer}") && error.Message.Contains($"「{_root.name}」"),
+                    "missing layer reports the requested number and the actual root");
+                Debug.Log("UI34 MISSING_LAYER_DIAGNOSTIC_PASS " + error.Message);
+            }
+        }
+
+        private IEnumerator VerifyOpenAndCloseOrder()
+        {
+            var template = new GameObject("OpenOrder", typeof(RectTransform));
+            template.SetActive(false);
+            var prefab = template.AddComponent<UIAcceptanceNestedPanel>();
+            try
+            {
+                var first = _owner.OpenPanel(prefab, 1, _root);
+                var firstHandle = first.CaptureHandle();
+                var reopen = _owner.OpenPanelAsync(prefab, 2, _root, new PanelOverrides { Modal = true, Layer = 1 });
+                yield return reopen;
+                Check(reopen.Status == PanelOpenStatus.Succeeded && reopen.Panel == first && !firstHandle.IsValid &&
+                    first.OpenTarget.layer == 1 && first.OpenTarget.modal && first.DisplayInHook.layer == 0 && first.EffectiveSettings.layer == 1,
+                    "OnOpen receives this request's configuration before the previous display is replaced");
+                var before = _owner.OpenPanelAsync(prefab, 3, _root);
+                OpenPanelRequest<UIAcceptanceNestedPanel> after = null;
+                first.Removing = () =>
+                {
+                    _owner.OpenPanel(prefab, 4, _root);
+                    after = _owner.OpenPanelAsync(prefab, 5, _root);
+                };
+                first.Close();
+                yield return before;
+                yield return after;
+                Check(before.Status == PanelOpenStatus.Invalidated && after != null && after.Status == PanelOpenStatus.Succeeded &&
+                    after.Panel.Token == 5 && !reopen.Handle.TryClose() && after.Handle.TryClose(),
+                    "only consumers accepted before close are invalidated");
+                Debug.Log("UI34 OPEN_CLOSE_ORDER_PASS");
+            }
+            finally
+            {
+                Destroy(template);
+            }
+        }
+
+        private IEnumerator VerifyNestedPanelOwnership()
+        {
+            var simpleTemplate = new GameObject("ReparentWindow", typeof(RectTransform));
+            simpleTemplate.SetActive(false);
+            var source = simpleTemplate.AddComponent<UIAcceptanceNestedPanel>();
+            var nestedTemplate = new GameObject("CachedWindow", typeof(RectTransform));
+            nestedTemplate.SetActive(false);
+            var nestedSource = nestedTemplate.AddComponent<UIAcceptanceNestedPanel>();
+            var typedChild = new GameObject("TypedChild", typeof(RectTransform));
+            typedChild.SetActive(false);
+            typedChild.transform.SetParent(nestedTemplate.transform, false);
+            typedChild.AddComponent<UIAcceptanceNestedPanel>();
+            var control = new GameObject("Action", typeof(RectTransform), typeof(Image), typeof(Button));
+            control.transform.SetParent(typedChild.transform, false);
+            ((RectTransform)control.transform).sizeDelta = new Vector2(150, 70);
+
+            try
+            {
+                for (int step = 0; step < 2; step++)
+                {
+                    var a = _owner.OpenPanel(source, 0, _root, Multiple);
+                    var b = _owner.OpenPanel(source, 1, _root, Multiple);
+                    var external = new GameObject("BorrowedChild", typeof(RectTransform));
+                    try
+                    {
+                        external.transform.SetParent(a.transform, false);
+                        var borrowed = _owner.AttachPanel(external.AddComponent<UIAcceptanceNestedPanel>(), 7);
+                        var captured = borrowed.CaptureHandle();
+                        external.transform.SetParent(b.transform, false);
+                        if (step == 0)
+                        {
+                            a.Close();
+                            Check(captured.IsValid && borrowed.RemovedCount == 0, "closing the former parent preserves the moved child");
+                        }
+                        b.Close();
+                        if (step == 1)
+                        {
+                            a.Close();
+                        }
+                        Check(!captured.IsValid && borrowed.Module == null && borrowed.RemovedCount == 1 &&
+                              !external.activeSelf && external.transform.parent == _root.GetLayer(0),
+                            "closing the current parent retires borrowed child once and leaves it outside the pool");
+                    }
+                    finally
+                    {
+                        a.Close();
+                        b.Close();
+                        Destroy(external);
+                    }
+                }
+
+                var parent = _owner.OpenPanel(nestedSource, 0, _root);
+                var child = parent.transform.Find("TypedChild").GetComponent<UIAcceptanceNestedPanel>();
+                var button = child.GetComponentInChildren<Button>(true);
+                int clicks = 0;
+                button.onClick.AddListener(() => clicks++);
+                _owner.AttachPanel(child, 19);
+                child.UpdateDisplay(new PanelOverrides { Priority = int.MaxValue });
+                child.gameObject.SetActive(true);
+                var handle = child.CaptureHandle();
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                var point = RectTransformUtility.WorldToScreenPoint(EventCamera, button.transform.position);
+                yield return Click(point);
+                Check(clicks == 1 && EventSystem.current.currentSelectedGameObject == button.gameObject,
+                    "first typed child accepts an actual pointer click");
+                parent.Close();
+                Check(_owner.OpenPanel(nestedSource, 1, _root) == parent && !handle.IsValid && child.RemovedCount == 1,
+                    "parent reuses its instance after retiring the typed child session");
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                yield return Click(point);
+                InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.Enter));
+                yield return null;
+                InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+                yield return null;
+                Check(clicks == 1 && !child.gameObject.activeSelf && !child.IsVisible,
+                    "cached typed child receives neither click nor Submit until it is explicitly attached");
+                _owner.AttachPanel(child, 29);
+                child.UpdateDisplay(new PanelOverrides { Priority = int.MaxValue });
+                child.gameObject.SetActive(true);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                yield return Click(point);
+                Check(clicks == 2 && child.Token == 29 && !handle.TryClose(), "new attachment receives input and new data only");
+                parent.Close();
+                Debug.Log("UI34 NESTED_PANEL_OWNERSHIP_PASS");
+            }
+            finally
+            {
+                Destroy(simpleTemplate);
+                Destroy(nestedTemplate);
+            }
+
+            IEnumerator Click(Vector2 point)
+            {
+                QueueMouse(point, false);
+                yield return null;
+                QueueMouse(point, true);
+                yield return null;
+                QueueMouse(point, false);
+                yield return null;
+            }
+        }
+
         private IEnumerator VerifyNativeCaptureGate()
         {
             var container = new GameObject("UIAcceptance.NativeLayout", typeof(RectTransform), typeof(HorizontalLayoutGroup));
@@ -323,7 +553,7 @@ namespace YLFramework.Core.Tests
                 yield return null;
                 QueueNativeButton(point, (MouseButton)button, true);
                 yield return null;
-                var modal = _owner.LoadPanel<ColorSelectorWindow>(colorPrefab, ColorSelectorWindow.Arguments(Color.white), _root,
+                var modal = _owner.OpenPanel(ColorPrefab, new ColorSelectorArgs(Color.white), _root,
                     new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Modal = true, Layer = 1 });
                 yield return null;
                 Check(control.GetComponent<Button>().interactable && control.GetComponent<Button>().enabled, "gate preserves business control fields");
@@ -376,7 +606,7 @@ namespace YLFramework.Core.Tests
                     QueueNativeButton(point + new Vector2(120, -120), MouseButton.Left, true);
                     yield return null;
                 }
-                var modal = _owner.LoadPanel<ColorSelectorWindow>(colorPrefab, ColorSelectorWindow.Arguments(Color.white), _root,
+                var modal = _owner.OpenPanel(ColorPrefab, new ColorSelectorArgs(Color.white), _root,
                     new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Modal = true, Layer = 1 });
                 var stopped = contentRect.anchoredPosition;
                 var dragProbe = viewport.GetComponent<UIPanelAcceptanceDragProbe>();
@@ -478,6 +708,37 @@ namespace YLFramework.Core.Tests
             public override void OnStart()
             {
             }
+        }
+    }
+
+    public sealed class UIAcceptanceNestedPanel : Panel<int>
+    {
+        internal int Token
+        {
+            get; private set;
+        }
+        internal int RemovedCount
+        {
+            get; private set;
+        }
+
+        internal PanelConfig OpenTarget;
+        internal PanelConfig DisplayInHook;
+        internal Action Removing;
+
+        protected override void OnOpen(int token)
+        {
+            Token = token;
+            OpenTarget = OpeningSettings;
+            DisplayInHook = EffectiveSettings;
+        }
+
+        public override void OnRemove()
+        {
+            RemovedCount++;
+            var callback = Removing;
+            Removing = null;
+            callback?.Invoke();
         }
     }
 }

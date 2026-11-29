@@ -5,38 +5,44 @@ using YLFramework.Core;
 
 namespace YLFramework.UI
 {
+    /// <summary>取色窗口的初始颜色和本次会话的颜色回调。</summary>
+    public readonly struct ColorSelectorArgs
+    {
+        /// <summary>打开窗口时交给选择器的初始颜色。</summary>
+        public Color Initial
+        {
+            get;
+        }
+        /// <summary>本次会话的同步颜色回调，可为 null。</summary>
+        public Action<Color> Changed
+        {
+            get;
+        }
+
+        public ColorSelectorArgs(Color initial, Action<Color> changed = null)
+        {
+            Initial = initial;
+            Changed = changed;
+        }
+    }
+
     /// <summary>按需打开的取色工具窗口；复用 Core 的 Module/Panel 生命周期，不创建全局 UI Manager。</summary>
-    public sealed class ColorSelectorWindow : Panel
+    public sealed class ColorSelectorWindow : Panel<ColorSelectorArgs>
     {
         [SerializeField] private ColorSelector selector;
         [SerializeField] private Button closeButton;
         /// <summary>读取已绑定选择器的当前颜色，不启动会话或触发颜色通知。</summary>
         public Color CurrentColor => selector.CurrentColor;
 
-        /// <summary>在主线程借用并填充本次打开参数，不创建窗口，也不立即校验初始颜色。</summary>
-        /// <param name="initial">窗口 OnOpen 时交给选择器的初始颜色，届时按 BeginSession 的范围校验。</param>
-        /// <param name="changed">本次取色会话的同步颜色回调，可为 null。</param>
-        /// <returns>直接交给本次 Panel 加载操作的参数；由加载操作接管后不得跨请求保存或复用。</returns>
-        public static LoadViewArgs Arguments(Color initial, Action<Color> changed = null)
-        {
-            var args = LoadViewArgs.New();
-            args.SetObject("initialColor", initial);
-            args.SetObject("colorChanged", changed);
-            return args;
-        }
-
-        /// <summary>在每次打开回调中借读本次参数，重置选择器的初始颜色与通知对象。</summary>
-        protected override void OnOpen(LoadViewArgs args) => Configure(args);
-        /// <summary>校验必要的组件绑定，并用打开参数或白色默认值开始取色会话。</summary>
-        private void Configure(LoadViewArgs args)
+        /// <summary>每次打开都按本次参数开始取色会话。</summary>
+        protected override void OnOpen(ColorSelectorArgs args)
         {
             if (!selector || !closeButton)
             {
                 throw new InvalidOperationException("ColorSelectorWindow requires selector and close button bindings.");
             }
 
-            selector.BeginSession(args.GetObject("initialColor") is Color initial ? initial : Color.white,
-                args.GetObject("colorChanged") as Action<Color>);
+            selector.BeginSession(args.Initial, args.Changed);
         }
 
         /// <summary>仅在窗口已加载且输入未被阻挡时响应关闭按钮。</summary>

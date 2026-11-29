@@ -35,15 +35,29 @@ namespace YLFramework.Core
                 return Reject("BackgroundAdaptation requires a Canvas RectTransform.");
             }
 
-            Vector2 size = canvasRect.rect.size;
-            Vector2 contentSize = _rect.rect.size;
-            if (!IsPositiveFinite(size) || !IsPositiveFinite(contentSize))
+            var viewport = canvasRect.rect;
+            var content = _rect.rect;
+            if (!IsPositiveFinite(viewport.size) || !IsPositiveFinite(content.size))
             {
                 return Reject("BackgroundAdaptation requires positive finite Canvas and content sizes.");
             }
 
-            float scale = Mathf.Max(1, Mathf.Max(size.x / contentSize.x, size.y / contentSize.y));
-            if (float.IsInfinity(scale))
+            // 先把 Canvas 四角变换到内容缩放前的局部坐标，再从内容 pivot 计算覆盖倍率。
+            var canvasToParent = _rect.parent.worldToLocalMatrix * canvasRect.localToWorldMatrix;
+            var inverseRotation = Quaternion.Inverse(_rect.localRotation);
+            var pivot = _rect.localPosition;
+            float scale = 1;
+            for (int i = 0; i < 4; i++)
+            {
+                var corner = new Vector3((i & 1) == 0 ? viewport.xMin : viewport.xMax,
+                    (i & 2) == 0 ? viewport.yMin : viewport.yMax);
+                var local = inverseRotation * (canvasToParent.MultiplyPoint3x4(corner) - pivot);
+                float horizontal = RequiredScale(local.x, content.xMin, content.xMax);
+                float vertical = RequiredScale(local.y, content.yMin, content.yMax);
+                scale = Mathf.Max(scale, Mathf.Max(horizontal, vertical));
+            }
+
+            if (!IsFinite(scale) || canvasToParent.determinant == 0)
             {
                 return Reject("BackgroundAdaptation cover scale is not finite.");
             }
@@ -73,6 +87,23 @@ namespace YLFramework.Core
         /// <summary>检查 Canvas 与内容尺寸能否参与有限的覆盖比例计算。</summary>
         private static bool IsPositiveFinite(Vector2 value) => value.x > 0 && value.y > 0 &&
             !float.IsInfinity(value.x) && !float.IsInfinity(value.y);
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+
+        private static float RequiredScale(float coordinate, float min, float max)
+        {
+            if (!IsFinite(coordinate))
+            {
+                return float.PositiveInfinity;
+            }
+
+            if (coordinate < 0)
+            {
+                return min < 0 ? coordinate / min : float.PositiveInfinity;
+            }
+
+            return coordinate == 0 ? 0 : max > 0 ? coordinate / max : float.PositiveInfinity;
+        }
 
         /// <summary>启用时按当前父 Canvas 更新背景覆盖。</summary>
         private void OnEnable() => Refresh();

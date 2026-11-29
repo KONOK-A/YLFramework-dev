@@ -30,7 +30,7 @@
 
 ## 设置与生成
 
-Module 生成器输出到 `Assets/YLFrameworkData/Generated/Modules`，namespace 与程序集身份为 `YLFramework.Core.Examples.<ModuleName>`。任意位置存在同名 asmdef、已加载同名程序集或类型时，写入前拒绝并指出来源；不能通过另选输出目录创建第二个同名身份。
+Module 生成器输出到 `Assets/YLFrameworkData/Generated/Modules`，生成脚本位于 `YLFramework.Core.Examples` 命名空间，程序集名为 `YLFramework.Core.Examples.<ModuleName>`。调用方可将启动脚本放入该程序集，或从自己的 asmdef 显式引用它。任意位置存在同名 asmdef、已加载同名程序集或类型时，写入前拒绝并指出来源；不能通过另选输出目录创建第二个同名身份。
 
 Resource 生成器有独立的专属目录与输出保护，见[地址常量生成](Resource/Authoring.md#常量与图集)。修改生成器时改源模板和输入，再验证正式输出与消费者，不手补生成代码。
 

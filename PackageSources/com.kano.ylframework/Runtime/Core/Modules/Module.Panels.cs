@@ -16,36 +16,58 @@ namespace YLFramework.Core
         /// <summary>完整复制并校验已解析规则后原子替换。枚举或校验失败保留旧快照；null/空集合清除可选规则。</summary>
         public void BindPanelRules(IEnumerable<PanelRule> rules) => PanelRules = PanelRuleSnapshot.Capture(rules);
 
-        /// <summary>仅以 typeof(T).Name 作为地址打开 Panel。无需窗口目录，但 Core provider 的资源目录必须精确登记该地址或显式别名；不猜完整路径或文件名。</summary>
-        public T LoadPanel<T>(LoadViewArgs loadViewArgs = null, UIRootContext root = null, PanelOverrides overrides = default) where T : Panel
-            => LoadPanel<T>(typeof(T).Name, loadViewArgs, root, overrides);
-        /// <summary>按完整资源地址打开或有效重开 Panel，参数由本次请求接管并归还。</summary>
-        public T LoadPanel<T>(string assetName, LoadViewArgs loadViewArgs = null, UIRootContext root = null, PanelOverrides overrides = default) where T : Panel
-            => PanelManager.Load<T>(this, assetName, null, loadViewArgs, root, overrides);
-        /// <summary>直接 Prefab 打开，不依赖资源 provider；与解析到同一 Prefab 的命名请求共享单实例范围。</summary>
-        public T LoadPanel<T>(GameObject prefab, LoadViewArgs loadViewArgs = null, UIRootContext root = null, PanelOverrides overrides = default) where T : Panel
-            => PanelManager.Load<T>(this, null, prefab, loadViewArgs, root, overrides);
-        /// <summary>非泛型完整地址入口，返回实际根 Panel。</summary>
-        public Panel LoadPanel(string assetName, LoadViewArgs loadViewArgs = null, UIRootContext root = null, PanelOverrides overrides = default)
-            => LoadPanel<Panel>(assetName, loadViewArgs, root, overrides);
-        /// <summary>非泛型直接 Prefab 入口，返回实际根 Panel。</summary>
-        public Panel LoadPanel(GameObject prefab, LoadViewArgs loadViewArgs = null, UIRootContext root = null, PanelOverrides overrides = default)
-            => LoadPanel<Panel>(prefab, loadViewArgs, root, overrides);
+        /// <summary>从 Prefab 根组件同步打开无参 Panel。</summary>
+        public TPanel OpenPanel<TPanel>(TPanel prefab, UIRootContext root = null, PanelOverrides overrides = default)
+            where TPanel : Panel
+            => PanelManager.Load<TPanel>(this, null, prefab, PanelOpenData.None, root, overrides);
 
-        /// <summary>仅以 typeof(T).Name 为资源地址异步打开，须由 provider 精确登记；接受后先 Pending，最早下一帧执行数据回调，不扫描或猜路径。</summary>
-        public LoadPanelRequest<T> LoadPanelAsync<T>(LoadViewArgs loadViewArgs = null, UIRootContext root = null, PanelOverrides overrides = default) where T : Panel
-            => LoadPanelAsync<T>(typeof(T).Name, loadViewArgs, root, overrides);
-        /// <summary>按完整地址异步打开；每次调用有独立终态、参数与提交前 Abort 权限。</summary>
-        public LoadPanelRequest<T> LoadPanelAsync<T>(string assetName, LoadViewArgs loadViewArgs = null, UIRootContext root = null, PanelOverrides overrides = default) where T : Panel
-            => PanelManager.Start<T>(this, assetName, null, loadViewArgs, root, overrides);
-        /// <summary>直接 Prefab 异步打开，缓存/已有单实例也遵守下一帧协议。</summary>
-        public LoadPanelRequest<T> LoadPanelAsync<T>(GameObject prefab, LoadViewArgs loadViewArgs = null, UIRootContext root = null, PanelOverrides overrides = default) where T : Panel
-            => PanelManager.Start<T>(this, null, prefab, loadViewArgs, root, overrides);
-        /// <summary>非泛型命名异步入口。</summary>
-        public LoadPanelRequest<Panel> LoadPanelAsync(string assetName, LoadViewArgs loadViewArgs = null, UIRootContext root = null, PanelOverrides overrides = default)
-            => LoadPanelAsync<Panel>(assetName, loadViewArgs, root, overrides);
-        /// <summary>非泛型直接 Prefab 异步入口。</summary>
-        public LoadPanelRequest<Panel> LoadPanelAsync(GameObject prefab, LoadViewArgs loadViewArgs = null, UIRootContext root = null, PanelOverrides overrides = default)
-            => LoadPanelAsync<Panel>(prefab, loadViewArgs, root, overrides);
+        /// <summary>从 Prefab 根组件同步打开 Panel 并传入强类型参数。</summary>
+        public TPanel OpenPanel<TPanel, TArgs>(TPanel prefab, TArgs args, UIRootContext root = null,
+            PanelOverrides overrides = default) where TPanel : Panel<TArgs>
+            => PanelManager.Load<TPanel>(this, null, prefab, new PanelOpenData<TArgs>(args), root, overrides);
+
+        /// <summary>按项目内路径同步打开资源已就绪的无参 Panel。</summary>
+        public TPanel OpenPanel<TPanel>(string assetPath, UIRootContext root = null, PanelOverrides overrides = default)
+            where TPanel : Panel
+            => PanelManager.Load<TPanel>(this, assetPath, null, PanelOpenData.None, root, overrides);
+
+        /// <summary>按项目内路径同步打开资源已就绪的 Panel，并传入强类型参数。</summary>
+        public TPanel OpenPanel<TPanel, TArgs>(string assetPath, TArgs args, UIRootContext root = null,
+            PanelOverrides overrides = default) where TPanel : Panel<TArgs>
+            => PanelManager.Load<TPanel>(this, assetPath, null, new PanelOpenData<TArgs>(args), root, overrides);
+
+        /// <summary>从 Prefab 根组件异步打开无参 Panel。</summary>
+        public OpenPanelRequest<TPanel> OpenPanelAsync<TPanel>(TPanel prefab, UIRootContext root = null,
+            PanelOverrides overrides = default) where TPanel : Panel
+            => PanelManager.Start<TPanel>(this, null, prefab, PanelOpenData.None, root, overrides);
+
+        /// <summary>从 Prefab 根组件异步打开 Panel 并传入强类型参数。</summary>
+        public OpenPanelRequest<TPanel> OpenPanelAsync<TPanel, TArgs>(TPanel prefab, TArgs args, UIRootContext root = null,
+            PanelOverrides overrides = default) where TPanel : Panel<TArgs>
+            => PanelManager.Start<TPanel>(this, null, prefab, new PanelOpenData<TArgs>(args), root, overrides);
+
+        /// <summary>按项目内路径异步解析和打开无参 Panel。</summary>
+        public OpenPanelRequest<TPanel> OpenPanelAsync<TPanel>(string assetPath, UIRootContext root = null,
+            PanelOverrides overrides = default) where TPanel : Panel
+            => PanelManager.Start<TPanel>(this, assetPath, null, PanelOpenData.None, root, overrides);
+
+        /// <summary>按项目内路径异步解析和打开 Panel，并传入强类型参数。</summary>
+        public OpenPanelRequest<TPanel> OpenPanelAsync<TPanel, TArgs>(string assetPath, TArgs args, UIRootContext root = null,
+            PanelOverrides overrides = default) where TPanel : Panel<TArgs>
+            => PanelManager.Start<TPanel>(this, assetPath, null, new PanelOpenData<TArgs>(args), root, overrides);
+
+        /// <summary>原位挂载已有场景的无参 Panel，使用它所在的实际 UI 根。</summary>
+        public TPanel AttachPanel<TPanel>(TPanel panel) where TPanel : Panel
+        {
+            ViewManager.AttachPanel(this, panel, PanelOpenData.None);
+            return panel;
+        }
+
+        /// <summary>为已有场景 Panel 提供首次展示数据，并原位挂载到它所在的实际 UI 根。</summary>
+        public TPanel AttachPanel<TPanel, TArgs>(TPanel panel, TArgs args) where TPanel : Panel<TArgs>
+        {
+            ViewManager.AttachPanel(this, panel, new PanelOpenData<TArgs>(args));
+            return panel;
+        }
     }
 }

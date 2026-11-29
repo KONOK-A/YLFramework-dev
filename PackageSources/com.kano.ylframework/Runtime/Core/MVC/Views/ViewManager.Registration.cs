@@ -217,15 +217,18 @@ namespace YLFramework.Core
             {
                 EnsureNoOpeningPanelRetired(module, view, session);
             }
+            if (!rollback && view is PanelBase closingPanel)
+            {
+                PanelManager.MarkRequestsBeforeClose(closingPanel, session);
+            }
 
             bool notify = view.IsSessionLoaded;
             view.IsRemoving = true;
             view.IsSessionLoaded = false;
             module.ViewTransactions++;
             var errors = new List<Exception>();
-            bool damaged = view.DiscardOnExit || (view is Panel policy && !policy.EffectiveSettings.cacheOnClose);
+            bool damaged = view.DiscardOnExit || (view is PanelBase policy && !policy.EffectiveSettings.cacheOnClose);
             bool backend = view.UsesBackend;
-            bool nestedBackend = backend && !ReferenceEquals(view.BackendRoot, null);
             GameObject instance = backend ? view.BackendInstance : (!destroyed && view ? view.gameObject : null);
             var instanceLease = view.BackendLease;
             // 卸载中的场景实例可能尚未变为 fake-null，但已不能归还缓存。
@@ -236,21 +239,7 @@ namespace YLFramework.Core
 
             if (backend)
             {
-                foreach (var child in Snapshot(module))
-                {
-                    if (!ReferenceEquals(child.Key, view) && ReferenceEquals(child.Key.BackendRoot, view) &&
-                        ReferenceEquals(child.Key.BackendRootSession, session))
-                    {
-                        try
-                        {
-                            RemoveViewCore(module, child.Key, child.Value, !child.Key, !child.Key.UsesBackend, rollback);
-                        }
-                        catch (Exception error)
-                        {
-                            errors.Add(error);
-                        }
-                    }
-                }
+                RetireBackendChildren(view, session, rollback, errors);
             }
 
             try
@@ -298,75 +287,49 @@ namespace YLFramework.Core
             List<CorePrefabLease> panelSources = null;
             try
             {
-                PanelManager.ReleaseView(view, out panelSources, rollback);
+                PanelManager.ReleaseView(view, out panelSources);
             }
             catch (Exception error)
             {
                 errors.Add(error);
                 damaged = true;
             }
-            damaged |= view.DiscardOnExit;
-            if (damaged && !backend && !ReferenceEquals(view.BackendRoot, null) &&
-                ReferenceEquals(view.BackendRoot.Session, view.BackendRootSession))
+            if (backend && view)
             {
-                view.BackendRoot.DiscardOnExit = true;
+                // 用户钩子或原生回调可能把另一会话移入，归还前再按当前层级结算。
+                RetireBackendChildren(view, session, rollback, errors);
+                damaged |= MissingTemplatePanel(view);
+            }
+
+            damaged |= view.DiscardOnExit;
+            var currentBackend = GetRetiringBackend(view);
+            bool nestedBackend = backend && !ReferenceEquals(currentBackend, null);
+            if (damaged && !backend && !ReferenceEquals(currentBackend, null))
+            {
+                currentBackend.DiscardOnExit = true;
+            }
+
+            var borrowedPanel = !backend && instance ? view as PanelBase : null;
+            bool detachBorrowed = borrowedPanel && currentBackend &&
+                currentBackend.BackendTemplatePanels?.Contains(borrowedPanel) != true;
+            bool suspendTypedChild = borrowedPanel && currentBackend && borrowedPanel.OpenArgsType != null && !rollback;
+            var panelRoot = borrowedPanel ? borrowedPanel.Root : null;
+            int panelLayer = borrowedPanel ? borrowedPanel.EffectiveSettings.layer : 0;
+            if (detachBorrowed && !rollback)
+            {
+                // 借用子窗自己的退出钩子也可能移入其他仍受该 checkout 管理的 View。
+                RetireBackendChildren(currentBackend, currentBackend.Session, false, errors, borrowedPanel);
             }
 
             // 撤销当前会话后仍保持Removing，直到实例处理结束，禁止OnDisable重入复活。
             DetachIndexes(module, view, session);
-            try
+            if (detachBorrowed && !rollback)
             {
-                if (!preserveInstance)
-                {
-                    // 独立取得、挂在另一取得根下的实例仍独立归还，不能留在外层缓存子树中被再次纳管。
-                    if (nestedBackend && instance)
-                    {
-                        instance.transform.SetParent(null, true);
-                    }
-
-                    if (backend && instanceLease != null)
-                    {
-                        if (damaged)
-                        {
-                            instanceLease.Discard();
-                        }
-                        else
-                        {
-                            instanceLease.Return();
-                        }
-                    }
-                    else if (instance)
-                    {
-                        instance.SetActive(false);
-                        if (backend && damaged)
-                        {
-                            UnityEngine.Object.Destroy(instance);
-                        }
-                    }
-                }
+                RetireBorrowedPanel(borrowedPanel, panelRoot, panelLayer, errors);
             }
-            catch (Exception error)
+            else if (!preserveInstance || suspendTypedChild)
             {
-                errors.Add(error);
-                try
-                {
-                    instanceLease?.Discard();
-                }
-                catch (Exception discardError)
-                {
-                    errors.Add(discardError);
-                }
-                if (backend && instance)
-                {
-                    try
-                    {
-                        UnityEngine.Object.Destroy(instance);
-                    }
-                    catch (Exception discardError)
-                    {
-                        errors.Add(discardError);
-                    }
-                }
+                ReleaseInstance(instance, instanceLease, backend, nestedBackend, damaged, errors);
             }
             try
             {
@@ -405,6 +368,203 @@ namespace YLFramework.Core
                 }
             }
             ThrowCleanupErrors(errors);
+        }
+
+        /// <summary>从真实父链取得最近的 checkout。销毁中的组件用最后已知的精确 checkout 身份清理。</summary>
+        private static View GetRetiringBackend(View view)
+        {
+            if (view)
+            {
+                var parent = FindLiveBackendAncestor(view.transform.parent);
+                view.BackendRoot = parent;
+                view.BackendRootSession = parent ? parent.Session : null;
+                return parent;
+            }
+
+            var previous = view.BackendRoot;
+            return !ReferenceEquals(previous, null) && ReferenceEquals(previous.Session, view.BackendRootSession)
+                ? previous : null;
+        }
+
+        private static View FindLiveBackendAncestor(Transform parent)
+        {
+            for (; parent; parent = parent.parent)
+            {
+                if (parent.TryGetComponent<View>(out var view) && view.UsesBackend && view.Session != null)
+                {
+                    return view;
+                }
+            }
+
+            return null;
+        }
+
+        private static void RetireBackendChildren(View backend, object session, bool rollback, List<Exception> errors, View subtree = null)
+        {
+            var parent = subtree ? subtree.gameObject : backend.BackendInstance;
+            if (parent)
+            {
+                var children = parent.GetComponentsInChildren<View>(true);
+                // 后代先退出，借用父 Panel 脱离时不会带走仍登记的普通子 View。
+                for (int i = children.Length - 1; i >= 0; i--)
+                {
+                    var child = children[i];
+                    if (!child || child == backend || child == subtree || child.IsRemoving || child.Session == null)
+                    {
+                        continue;
+                    }
+
+                    var current = GetRetiringBackend(child);
+                    if (ReferenceEquals(current, backend) || (!backend && !current && child.transform.IsChildOf(parent.transform)))
+                    {
+                        Retire(child, child.Session);
+                    }
+                }
+            }
+
+            if (!subtree)
+            {
+                List<(View View, object Session)> destroyed = null;
+                foreach (var child in backend.Module.OwnedViews.Values)
+                {
+                    if (!child && ReferenceEquals(child.BackendRoot, backend) && ReferenceEquals(child.BackendRootSession, session))
+                    {
+                        (destroyed ??= new List<(View, object)>()).Add((child, child.Session));
+                    }
+                }
+
+                if (destroyed != null)
+                {
+                    foreach (var child in destroyed)
+                    {
+                        Retire(child.View, child.Session);
+                    }
+                }
+            }
+
+            void Retire(View child, object childSession)
+            {
+                var owner = child.Module;
+                try
+                {
+                    owner?.BeginObjectTransaction();
+                    try
+                    {
+                        RemoveViewCore(owner, child, childSession, !child, !child.UsesBackend, rollback);
+                    }
+                    finally
+                    {
+                        owner?.EndObjectTransaction();
+                    }
+                }
+                catch (Exception error)
+                {
+                    errors.Add(error);
+                }
+            }
+        }
+
+        private static bool MissingTemplatePanel(View backend)
+        {
+            foreach (var panel in backend.BackendTemplatePanels)
+            {
+                if (!panel || !panel.transform.IsChildOf(backend.transform))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>外借子窗结束会话后仍归调用方持有，移出后端实例再让其回池。</summary>
+        private static void RetireBorrowedPanel(PanelBase panel, UIRootContext root, int layer, List<Exception> errors)
+        {
+            if (!panel)
+            {
+                return;
+            }
+
+            try
+            {
+                panel.gameObject.SetActive(false);
+                if (!panel)
+                {
+                    return;
+                }
+
+                var backend = FindLiveBackendAncestor(panel.transform.parent);
+                if (!backend || backend.BackendTemplatePanels?.Contains(panel) == true || !panel.gameObject.scene.isLoaded)
+                {
+                    return;
+                }
+
+                Transform parent = root && root.HasValidStructure ? root.GetLayer(layer) : null;
+                if (!parent || FindLiveBackendAncestor(parent))
+                {
+                    parent = root && !FindLiveBackendAncestor(root.transform) ? root.transform : null;
+                }
+                PanelInputGate.Reparent(panel, parent);
+            }
+            catch (Exception error)
+            {
+                errors.Add(error);
+            }
+        }
+
+        private static void ReleaseInstance(GameObject instance, CoreInstanceLease lease, bool backend, bool nestedBackend,
+            bool damaged, List<Exception> errors)
+        {
+            // 独立取得的实例需要脱离外层缓存子树，即使脱离失败也要结算本次实例责任。
+            if (nestedBackend && instance)
+            {
+                try
+                {
+                    instance.transform.SetParent(null, true);
+                }
+                catch (Exception error)
+                {
+                    errors.Add(error);
+                    damaged = true;
+                }
+            }
+
+            if (lease != null && !damaged)
+            {
+                try
+                {
+                    lease.Return();
+                    return;
+                }
+                catch (Exception error)
+                {
+                    errors.Add(error);
+                }
+            }
+
+            try
+            {
+                if (lease != null)
+                {
+                    // 租约结算可以重入后端，抛错后也由后端负责物理实例。
+                    lease.Discard();
+                }
+                else if (instance)
+                {
+                    if (backend && damaged)
+                    {
+                        DiscardInstance(instance);
+                    }
+                    else
+                    {
+                        instance.SetActive(false);
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                errors.Add(error);
+            }
         }
 
         /// <summary>只撤销仍匹配的旧会话索引与引用；保留 LastSession 以识别后续通知中的重新进入。</summary>
@@ -452,7 +612,7 @@ namespace YLFramework.Core
             view.DiscardOnExit = false;
             view.Module = null;
             view.Session = null;
-            if (view is Panel panel)
+            if (view is PanelBase panel)
             {
                 panel.EndPanelSession();
             }
@@ -485,7 +645,7 @@ namespace YLFramework.Core
         {
             foreach (var candidate in module.OwnedViews.Values)
             {
-                if (!(candidate is Panel panel) || panel.OpeningSession == null || !ReferenceEquals(panel.OpeningSession, panel.Session))
+                if (!(candidate is PanelBase panel) || panel.OpeningSession == null || !ReferenceEquals(panel.OpeningSession, panel.Session))
                 {
                     continue;
                 }
@@ -499,13 +659,13 @@ namespace YLFramework.Core
                         throw new InvalidOperationException("OnOpen 期间不能关闭当前 Panel 或退役其 backend 祖先。");
                     }
 
-                    var parent = current.BackendRoot;
-                    if (ReferenceEquals(parent, null) || !ReferenceEquals(parent.Session, current.BackendRootSession))
+                    var parent = GetRetiringBackend(current);
+                    if (ReferenceEquals(parent, null))
                     {
                         break;
                     }
 
-                    currentSession = current.BackendRootSession;
+                    currentSession = parent.Session;
                     current = parent;
                 }
             }

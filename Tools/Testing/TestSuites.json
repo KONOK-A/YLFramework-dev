@@ -628,6 +628,8 @@
         "Assets/Tests/YLFramework/Fixtures/Core",
         "Assets/Editor/YLFrameworkDev",
         "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptanceEntry.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIInputAcceptance.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIPanelReconcileBenchmark.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptance.unity"
       ],
       "editTests": [

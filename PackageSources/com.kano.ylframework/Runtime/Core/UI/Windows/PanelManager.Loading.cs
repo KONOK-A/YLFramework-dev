@@ -1,6 +1,5 @@
 using System;
 using UnityEngine;
-using YLFramework.Foundation;
 using YLFramework.Async;
 
 namespace YLFramework.Core
@@ -8,13 +7,13 @@ namespace YLFramework.Core
     public partial class PanelManager
     {
         /// <summary>同步解析并提交打开请求，交付前复核原会话及资源；无论成败都释放本请求输入。</summary>
-        internal static T Load<T>(Module owner, string name, GameObject prefab, LoadViewArgs args, UIRootContext root, PanelOverrides overrides) where T : Panel
+        internal static T Load<T>(Module owner, string name, PanelBase prefab, PanelOpenData data, UIRootContext root, PanelOverrides overrides) where T : PanelBase
         {
             PanelOperation operation = null;
             owner?.BeginObjectTransaction();
             try
             {
-                operation = Accept(owner, name, prefab, args, root, overrides, typeof(T), false);
+                operation = Accept(owner, name, prefab, data, root, overrides, typeof(T), false);
                 operation.ResolveSync();
                 Instance.Execute(operation);
                 if (operation.Failure != null)
@@ -22,19 +21,26 @@ namespace YLFramework.Core
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(operation.Failure).Throw();
                 }
 
-                if (!operation.Result || !operation.Result.IsLoaded || !ReferenceEquals(operation.Result.Session, operation.DeliveredSession) ||
-                    operation.Result.Module != owner || !Instance._states.TryGetValue(operation.Result, out var current) || !AreResourcesValid(current))
+                if (operation.Status != PanelOpenStatus.Succeeded)
                 {
                     throw new InvalidOperationException("同步 Panel 交付前原 Session 已结束。");
                 }
 
                 return (T)operation.Result;
             }
+            catch (Exception error)
+            {
+                if (operation?.IsPending == true)
+                {
+                    operation.Fail(error);
+                }
+                throw;
+            }
             finally
             {
                 try
                 {
-                    operation?.ReleaseInputs();
+                    operation?.CompleteIfInterrupted();
                 }
                 finally
                 {
@@ -44,23 +50,21 @@ namespace YLFramework.Core
         }
 
         /// <summary>接受独立异步消费者并启动协程；启动失败也通过该消费者的终态交付。</summary>
-        internal static LoadPanelRequest<T> Start<T>(Module owner, string name, GameObject prefab, LoadViewArgs args, UIRootContext root, PanelOverrides overrides) where T : Panel
+        internal static OpenPanelRequest<T> Start<T>(Module owner, string name, PanelBase prefab, PanelOpenData data, UIRootContext root, PanelOverrides overrides) where T : PanelBase
         {
             owner?.BeginObjectTransaction();
             try
             {
-                var operation = Accept(owner, name, prefab, args, root, overrides, typeof(T), true);
-                var request = new LoadPanelRequest<T>(operation);
+                var operation = Accept(owner, name, prefab, data, root, overrides, typeof(T), true);
+                var request = new OpenPanelRequest<T>(operation);
                 try
                 {
-                    if (CoroutineStarter.Start(operation.Run()) == null)
-                    {
-                        operation.Finish(null, null, new InvalidOperationException("Panel 加载需要有效协程宿主。"), LoadViewStatus.Failed);
-                    }
+                    operation.SetCoroutine(CoroutineStarter.Start(operation.Run()));
                 }
                 catch (Exception error)
                 {
-                    operation.Finish(null, null, error, LoadViewStatus.Failed);
+                    operation.Fail(error);
+                    operation.CompleteIfInterrupted();
                 }
                 return request;
             }
@@ -71,61 +75,38 @@ namespace YLFramework.Core
         }
 
         /// <summary>接管参数、校验打开入口，并固定本次请求的 owner 代次、根与规则快照。</summary>
-        private static PanelOperation Accept(Module owner, string name, GameObject prefab, LoadViewArgs args, UIRootContext root,
+        private static PanelOperation Accept(Module owner, string name, PanelBase prefab, PanelOpenData data, UIRootContext root,
             PanelOverrides overrides, Type expected, bool asynchronous)
         {
-            args = args ?? LoadViewArgs.New();
-            args.Claim(); // Claim 失败不进入清理，不能释放另一请求的输入。
+            ViewManager.EnsureOwner(owner);
+            ViewManager.EnsurePanelOpenAllowed(owner);
+
+            bool named = name != null;
+            if (named ? string.IsNullOrWhiteSpace(name) || !ReferenceEquals(prefab, null) : !prefab)
+            {
+                throw new ArgumentException("Panel 入口需要非空项目内路径或存活 Prefab。");
+            }
+
+            overrides.Validate();
+            owner.ViewTransactions++;
             try
             {
-                ViewManager.EnsureOwner(owner);
-                foreach (var view in owner.OwnedViews.Values)
+                // 只有真正的 null 才继续回退；已销毁的显式根和绑定根均报错。
+                var selected = !ReferenceEquals(root, null) ? root : !ReferenceEquals(owner.PanelRoot, null) ? owner.PanelRoot :
+                    YLFrameworkRoot.Instance.GetPanelRoot();
+                if (!selected)
                 {
-                    if (view is Panel panel && panel.OpeningSession != null && ReferenceEquals(panel.OpeningSession, panel.Session))
-                    {
-                        throw new InvalidOperationException("OnOpen 期间不能重入本 Module 的 Panel 打开。");
-                    }
+                    throw new InvalidOperationException("显式或 Module 绑定的 Panel 根已销毁，不能回退默认根。");
                 }
 
-                bool named = name != null;
-                if (named ? string.IsNullOrWhiteSpace(name) || !ReferenceEquals(prefab, null) : !prefab)
-                {
-                    throw new ArgumentException("Panel 入口需要非空完整地址或存活 Prefab。");
-                }
-
-                overrides.Validate();
-                owner.ViewTransactions++;
-                try
-                {
-                    // 优先显式根，再用 Module 绑定；只有引用真正为 null 才继续回退，fake-null 必须报错。
-                    var selected = !ReferenceEquals(root, null) ? root : !ReferenceEquals(owner.PanelRoot, null) ? owner.PanelRoot :
-                        YLFrameworkRoot.Instance.GetPanelRoot();
-                    if (!selected)
-                    {
-                        throw new InvalidOperationException("显式或 Module 绑定的 Panel 根已销毁，不能回退默认根。");
-                    }
-
-                    selected.ValidateStructure();
-                    RegisterRoot(selected);
-                    return new PanelOperation(owner, name, prefab, args, selected, owner.PanelRules, overrides,
-                        expected, checked(++Instance._sequence), asynchronous);
-                }
-                finally
-                {
-                    owner.EndViewTransaction();
-                }
+                selected.ValidateStructure(overrides.Layer);
+                RegisterRoot(selected);
+                return new PanelOperation(owner, name, named ? null : prefab.gameObject, data, selected, owner.PanelRules, overrides,
+                    expected, checked(++Instance._sequence), asynchronous);
             }
-            catch (Exception error)
+            finally
             {
-                try
-                {
-                    args.Release();
-                }
-                catch (Exception cleanup)
-                {
-                    StartUpModuleRequest.AttachCleanupError(error, cleanup);
-                }
-                throw;
+                owner.EndViewTransaction();
             }
         }
 
@@ -157,7 +138,7 @@ namespace YLFramework.Core
         }
         internal static void RootChanged() => _instance?.Reconcile();
         /// <summary>从已有面板的真实祖先查找根；显式挂载不使用 Module 绑定或宿主默认根。</summary>
-        internal static UIRootContext RequireAttachedRoot(Panel panel)
+        internal static UIRootContext RequireAttachedRoot(PanelBase panel)
         {
             var root = panel.GetComponentInParent<UIRootContext>(true);
             if (!root)

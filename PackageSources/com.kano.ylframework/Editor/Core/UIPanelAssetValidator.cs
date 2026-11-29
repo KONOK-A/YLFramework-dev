@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.UI;
 using YLFramework.Core;
@@ -7,7 +9,7 @@ using YLFramework.UI;
 
 namespace YLFramework.Editor.Core
 {
-    /// <summary>只读核验正式 UPM 模板的组件、层与引用，不保存资产或修补身份。</summary>
+    /// <summary>只读核验项目选中的 UI 与正式 UPM 模板。</summary>
     public static class UIPanelAssetValidator
     {
         /// <summary>默认 UI 根资产路径。</summary>
@@ -21,8 +23,48 @@ namespace YLFramework.Editor.Core
         /// <summary>正式取色窗口资产路径。</summary>
         public const string ColorPath = "Packages/com.kano.ylframework/Prefabs/ColorSelector.prefab";
 
+        private const string SelectionMenu = "YLFramework/Core/UI Panel/核验选中资产";
+
         [MenuItem("YLFramework/Core/UI Panel/核验正式资产")]
         private static void ValidateMenu() => Debug.Log(ValidateAssets());
+
+        [MenuItem(SelectionMenu, true)]
+        private static bool CanValidateSelection() => Array.Exists(Selection.gameObjects, IsProjectSelection);
+
+        [MenuItem(SelectionMenu)]
+        private static void ValidateSelectionMenu()
+        {
+            foreach (var target in Selection.gameObjects)
+            {
+                if (!IsProjectSelection(target))
+                {
+                    continue;
+                }
+
+                var issues = ValidateSelection(target);
+                if (issues.Length == 0)
+                {
+                    Debug.Log($"UI 资产核验通过：{Location(target)}", target);
+                }
+                else
+                {
+                    Debug.LogError(string.Join("\n", issues), target);
+                }
+            }
+        }
+
+        internal static string[] ValidateSelection(GameObject target)
+        {
+            var issues = new List<string>();
+            CollectIssues(target, issues);
+            if (!target.GetComponent<PanelBase>() && !target.GetComponentInChildren<UIRootContext>(true) &&
+                !target.GetComponentInChildren<UITipsPresenter>(true))
+            {
+                AddIssue(issues, target, "PanelBase / UIRootContext", "需要根 Panel 组件、UI 根或短提示 Presenter。");
+            }
+
+            return issues.ToArray();
+        }
 
         /// <summary>校验组件、层映射和提示身份，不写入包、场景或 Prefab。</summary>
         public static string ValidateAssets()
@@ -32,19 +74,12 @@ namespace YLFramework.Editor.Core
             var tips = Required(TipsPath);
             var variant = Required(TipsVariantPath);
             var color = Required(ColorPath);
+            var issues = new List<string>();
             foreach (var prefab in new[] { basic, template, tips, variant, color })
             {
-                foreach (var transform in prefab.GetComponentsInChildren<Transform>(true))
-                {
-                    foreach (var component in transform.GetComponents<Component>())
-                    {
-                        if (!component)
-                        {
-                            throw new InvalidOperationException("Package asset contains a missing script: " + prefab.name);
-                        }
-                    }
-                }
+                CollectIssues(prefab, issues);
             }
+
             var contexts = template.GetComponentsInChildren<UIRootContext>(true);
             if (!template.GetComponent<YLFrameworkRoot>() || contexts.Length != 1 || !basic.GetComponent<UIRootContext>() ||
                 !color.GetComponent<ColorSelectorWindow>() || !tips.GetComponent<UITipsItem>())
@@ -53,35 +88,201 @@ namespace YLFramework.Editor.Core
             }
             foreach (var context in new[] { basic.GetComponent<UIRootContext>(), contexts[0] })
             {
-                if (!context.GetComponent<Canvas>() || !context.GetComponent<CanvasScaler>() || !context.GetComponent<GraphicRaycaster>())
+                if (!context.GetComponent<CanvasScaler>())
                 {
-                    throw new InvalidOperationException("The UI root is missing native Canvas components.");
-                }
-                var layers = new SerializedObject(context).FindProperty("uiLayers");
-                if (layers.arraySize == 0)
-                {
-                    throw new InvalidOperationException("The UI root has no explicit layer mapping.");
-                }
-                for (int i = 0; i < layers.arraySize; i++)
-                {
-                    var layer = layers.GetArrayElementAtIndex(i);
-                    var root = layer.FindPropertyRelative("root").objectReferenceValue as Transform;
-                    var mask = layer.FindPropertyRelative("maskImage").objectReferenceValue as Image;
-                    if (!root || !root.IsChildOf(context.transform) ||
-                        (layer.FindPropertyRelative("enableMask").boolValue && (!mask || !mask.transform.IsChildOf(root))))
-                    {
-                        throw new InvalidOperationException("The UI layer or mask is outside its root.");
-                    }
+                    AddIssue(issues, context.gameObject, "CanvasScaler", "正式模板需要 CanvasScaler。");
                 }
             }
+
             var presenters = template.GetComponentsInChildren<UITipsPresenter>(true);
             if (presenters.Length != 1 || !presenters[0].transform.IsChildOf(contexts[0].transform) ||
                 new SerializedObject(presenters[0]).FindProperty("uiTipItemPrefab").objectReferenceValue != variant ||
                 PrefabUtility.GetPrefabAssetType(variant) != PrefabAssetType.Variant || PrefabUtility.GetCorrespondingObjectFromSource(variant) != tips)
             {
-                throw new InvalidOperationException("The tips Variant or presenter binding does not match the shipped template.");
+                AddIssue(issues, template, "UITipsPresenter.uiTipItemPrefab", "正式模板需要指向与默认提示身份对应的 Variant。");
             }
+
+            if (issues.Count != 0)
+            {
+                throw new InvalidOperationException(string.Join("\n", issues));
+            }
+
             return "UI Panel package assets validated read-only. This is not PlayMode, input or Player acceptance.";
+        }
+
+        private static void CollectIssues(GameObject target, List<string> issues)
+        {
+            foreach (var transform in target.GetComponentsInChildren<Transform>(true))
+            {
+                int missing = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(transform.gameObject);
+                if (missing > 0)
+                {
+                    AddIssue(issues, transform.gameObject, "m_Script", $"有 {missing} 个 Missing Script 组件。");
+                }
+            }
+
+            foreach (var context in target.GetComponentsInChildren<UIRootContext>(true))
+            {
+                CheckRoot(context, issues);
+            }
+
+            foreach (var panel in target.GetComponentsInChildren<PanelBase>(true))
+            {
+                var defaults = panel.Defaults;
+                var root = panel.GetComponentInParent<UIRootContext>(true);
+                if (defaults.layer < 0 || (root && defaults.layer >= new SerializedObject(root).FindProperty("uiLayers").arraySize))
+                {
+                    AddIssue(issues, panel.gameObject, "settings.layer", "层索引无效或超出所属 UI 根的映射。");
+                }
+
+                if (defaults.instanceMode != PanelInstanceMode.Single && defaults.instanceMode != PanelInstanceMode.Multiple)
+                {
+                    AddIssue(issues, panel.gameObject, "settings.instanceMode", "应为 Single 或 Multiple。");
+                }
+
+                if (panel is ColorSelectorWindow window)
+                {
+                    CheckColorWindow(window, issues);
+                }
+
+                if (panel is UITipsItem item)
+                {
+                    CheckTipsItem(item, issues);
+                }
+            }
+
+            foreach (var presenter in target.GetComponentsInChildren<UITipsPresenter>(true))
+            {
+                CheckTipsPresenter(presenter, issues);
+            }
+        }
+
+        private static void CheckRoot(UIRootContext context, List<string> issues)
+        {
+            if (!context.HasValidComponents)
+            {
+                var canvas = context.Canvas;
+                if (!canvas || canvas.gameObject != context.gameObject)
+                {
+                    AddIssue(issues, context.gameObject, "canvas", "根对象需要自己的 Canvas。");
+                }
+
+                var raycaster = context.Raycaster;
+                if (!raycaster || raycaster.gameObject != context.gameObject)
+                {
+                    AddIssue(issues, context.gameObject, "graphicRaycaster", "根对象需要自己的 GraphicRaycaster。");
+                }
+            }
+
+            var layers = new SerializedObject(context).FindProperty("uiLayers");
+            if (layers.arraySize == 0)
+            {
+                AddIssue(issues, context.gameObject, "uiLayers", "需要显式配置 Layer 0。");
+            }
+
+            for (int i = 0; i < layers.arraySize; i++)
+            {
+                var layer = layers.GetArrayElementAtIndex(i);
+                var container = layer.FindPropertyRelative("root").objectReferenceValue as Transform;
+                var mask = layer.FindPropertyRelative("maskImage").objectReferenceValue as Image;
+                if (!context.OwnsLayer(container))
+                {
+                    AddIssue(issues, context.gameObject, $"uiLayers[{i}].root", "层容器必须是此 UI 根下的后代。");
+                }
+
+                if (mask ? !context.OwnsMask(container, mask) : layer.FindPropertyRelative("enableMask").boolValue)
+                {
+                    AddIssue(issues, context.gameObject, $"uiLayers[{i}].maskImage", "遮罩 Image 必须位于所属层和 UI 根内。");
+                }
+            }
+        }
+
+        private static void CheckColorWindow(ColorSelectorWindow window, List<string> issues)
+        {
+            var data = new SerializedObject(window);
+            var selector = RequireLocalComponent<ColorSelector>(data, "selector", issues);
+            RequireLocalComponent<Button>(data, "closeButton", issues);
+            if (selector && !selector.GetComponent<ColorWheelGraphic>())
+            {
+                AddIssue(issues, selector.gameObject, "ColorWheelGraphic", "取色组件需要同对象上的色轮。");
+            }
+        }
+
+        private static void CheckTipsItem(UITipsItem item, List<string> issues)
+        {
+            var data = new SerializedObject(item);
+            RequireLocalComponent<Image>(data, "bg", issues);
+            RequireLocalComponent<Text>(data, "text", issues);
+        }
+
+        private static void CheckTipsPresenter(UITipsPresenter presenter, List<string> issues)
+        {
+            var data = new SerializedObject(presenter);
+            var prefab = data.FindProperty("uiTipItemPrefab").objectReferenceValue as GameObject;
+            if (!prefab || !PrefabUtility.IsPartOfPrefabAsset(prefab) || !prefab.GetComponent<UITipsItem>())
+            {
+                AddIssue(issues, presenter.gameObject, "uiTipItemPrefab", "需要根对象带有 UITipsItem 的 Prefab 资产。");
+            }
+
+            var root = presenter.GetComponentInParent<UIRootContext>(true);
+            foreach (string field in new[] { "leftTopTipRoot", "leftDownTipRoot", "rightTopTipRoot", "rightDownTipRoot", "middleTipRoot", "uiTipItemPool" })
+            {
+                var container = data.FindProperty(field).objectReferenceValue as Transform;
+                if (!container || !root || !root.OwnsLayer(container))
+                {
+                    AddIssue(issues, presenter.gameObject, field, "容器必须是此 Presenter 所属 UI 根下的后代。");
+                }
+            }
+        }
+
+        private static T RequireLocalComponent<T>(SerializedObject data, string field, List<string> issues) where T : Component
+        {
+            var owner = (Component)data.targetObject;
+            var binding = data.FindProperty(field).objectReferenceValue as T;
+            if (!binding || !binding.transform.IsChildOf(owner.transform))
+            {
+                AddIssue(issues, owner.gameObject, field, $"需要此对象或其后代上的 {typeof(T).Name}。");
+            }
+
+            return binding;
+        }
+
+        private static bool IsProjectSelection(GameObject target)
+        {
+            string assetPath = AssetDatabase.GetAssetPath(target);
+            if (string.IsNullOrEmpty(assetPath))
+            {
+                assetPath = PrefabStageUtility.GetPrefabStage(target)?.assetPath;
+            }
+
+            if (!string.IsNullOrEmpty(assetPath))
+            {
+                return assetPath.StartsWith("Assets/", StringComparison.Ordinal) &&
+                    assetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase);
+            }
+
+            return target.scene.IsValid() && !EditorSceneManager.IsPreviewScene(target.scene) &&
+                (target.GetComponentInChildren<UIRootContext>(true) || target.GetComponentInChildren<UITipsPresenter>(true));
+        }
+
+        private static void AddIssue(List<string> issues, GameObject target, string field, string message) =>
+            issues.Add($"{Location(target)} [{field}] {message}");
+
+        private static string Location(GameObject target)
+        {
+            string path = AssetDatabase.GetAssetPath(target);
+            if (string.IsNullOrEmpty(path))
+            {
+                path = PrefabStageUtility.GetPrefabStage(target)?.assetPath ?? target.scene.path;
+            }
+
+            var names = new Stack<string>();
+            for (var current = target.transform; current; current = current.parent)
+            {
+                names.Push(current.name);
+            }
+
+            return $"{(string.IsNullOrEmpty(path) ? "(未保存场景)" : path)} / {string.Join("/", names)}";
         }
 
         private static GameObject Required(string path) => AssetDatabase.LoadAssetAtPath<GameObject>(path) ??

@@ -18,7 +18,7 @@ namespace YLFramework.Core.Tests
         [Test]
         public void ConvenienceTypesUseUiNamespaceWithoutLegacyAliases()
         {
-            foreach (var type in new[] { typeof(ColorSelector), typeof(ColorSelectorWindow), typeof(ColorSelectorCursor), typeof(ColorWheelGraphic) })
+            foreach (var type in new[] { typeof(ColorSelector), typeof(ColorSelectorWindow), typeof(ColorSelectorArgs), typeof(ColorSelectorCursor), typeof(ColorWheelGraphic) })
             {
                 Assert.That(type.Namespace, Is.EqualTo("YLFramework.UI"));
                 Assert.That(type.Assembly.GetName().Name, Is.EqualTo("YLFramework.Runtime"));
@@ -44,17 +44,17 @@ using UnityEngine;
 using YLFramework.Core; using YLFramework.UI;
 public static class ColorToolConsumer
 {
-    public static LoadViewArgs Use(ColorSelector selector, Color initial, Action<Color> changed)
+    public static ColorSelectorWindow Use(Module owner, ColorSelectorWindow prefab, ColorSelector selector, Color initial, Action<Color> changed)
     {
         selector.BeginSession(initial, changed);
         var current = selector.CurrentColor;
         selector.EndSession();
-        return ColorSelectorWindow.Arguments(current, changed);
+        return owner.OpenPanel(prefab, new ColorSelectorArgs(current, changed));
     }
 }");
                 var output = Path.Combine(folder, "ColorToolConsumer.dll");
                 var ui = typeof(Graphic).Assembly.Location;
-                var runtime = typeof(Panel).Assembly.Location;
+                var runtime = typeof(PanelBase).Assembly.Location;
                 var editor = (flags & AssemblyBuilderFlags.EditorAssembly) != 0;
                 var trusted = Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical(EditorApplication.applicationContentsPath)) + Path.DirectorySeparatorChar;
                 var builder = new AssemblyBuilder(output, new[] { source })
@@ -108,7 +108,7 @@ public static class ColorToolConsumer
                 int changes = 0;
                 selector.BeginSession(Color.red, _ => changes++);
                 selector.OnPointerDown(Pointer(rect, new Vector2(-0.44f, 0.7621024f), 1));
-                Assert.That(root.GetComponent<Panel>().IsLoaded, Is.False);
+                Assert.That(root.GetComponent<PanelBase>().IsLoaded, Is.False);
                 AssertColor(selector.CurrentColor, Color.red);
                 Assert.That(changes, Is.Zero);
                 Assert.That(gate.reads, Is.Zero);
@@ -160,7 +160,7 @@ public static class ColorToolConsumer
             {
                 host.transform.SetParent(root.transform);
                 go.transform.SetParent(host.transform);
-                var nearest = host.GetComponent<Panel>();
+                var nearest = host.GetComponent<PanelBase>();
                 var selector = go.AddComponent<ColorSelector>();
                 var rect = go.GetComponent<RectTransform>();
                 rect.sizeDelta = new Vector2(300, 300);
@@ -200,10 +200,10 @@ public static class ColorToolConsumer
                 var data = Pointer(rect, new Vector2(-0.44f, 0.7621024f), 1);
                 selector.OnPointerDown(data);
                 AssertColor(selector.CurrentColor, Color.red);
-                UnityEngine.Object.DestroyImmediate(root.GetComponent<Panel>());
+                UnityEngine.Object.DestroyImmediate(root.GetComponent<PanelBase>());
                 selector.OnPointerDown(data);
                 AssertColor(selector.CurrentColor, Color.green);
-                host.GetComponent<Panel>().enabled = false;
+                host.GetComponent<PanelBase>().enabled = false;
                 selector.BeginSession(Color.red, null);
                 selector.OnPointerDown(data);
                 AssertColor(selector.CurrentColor, Color.red, "Disabled Panel components remain eligible hosts under Unity's ancestor lookup.");

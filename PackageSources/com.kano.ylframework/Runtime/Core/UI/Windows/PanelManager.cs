@@ -26,16 +26,17 @@ namespace YLFramework.Core
         private EventSystem _releasedSelectionSystem;
         private long _sequence;
         private readonly HashSet<UIRootContext> _registeredRoots = new HashSet<UIRootContext>();
-        private readonly Dictionary<Panel, PanelState> _states = new Dictionary<Panel, PanelState>();
+        private readonly Dictionary<PanelBase, PanelState> _states = new Dictionary<PanelBase, PanelState>();
 
         /// <summary>一个精确 Panel 会话的显示意图和派生状态，不以可复用组件引用代替会话身份。</summary>
         private sealed class PanelState
         {
-            internal Panel Panel;
+            internal PanelBase Panel;
             internal object Session;
             internal UIRootContext Root;
             internal long Sequence;
             internal long IntentSequence;
+            internal ulong VisibilityRevision;
             internal int Order;
             internal bool WantsVisible = true;
             internal bool IsActive;
@@ -93,6 +94,11 @@ namespace YLFramework.Core
                     state.Input.Restore(true);
                 }
                 manager._states.Clear();
+                foreach (var input in manager._backgrounds.Values)
+                {
+                    input.Restore(true);
+                }
+                manager._backgrounds.Clear();
                 manager._registeredRoots.Clear();
             }
             CanvasCreated = null;

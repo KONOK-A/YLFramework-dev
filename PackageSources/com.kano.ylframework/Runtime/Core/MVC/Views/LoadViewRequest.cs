@@ -28,8 +28,10 @@ namespace YLFramework.Core
     /// <summary>将模块关闭时的输入释放与完成通知分开，允许关闭管线先撤销全部业务归属。</summary>
     internal interface IPendingViewRequest
     {
-        /// <summary>标记所属模块失效并释放输入，暂不派发完成通知。</summary>
-        void Invalidate();
+        /// <summary>冻结所属模块的失效结果；本阶段不可调用业务或后端。</summary>
+        void MarkOwnerClosed();
+        /// <summary>同批请求全部标记后，释放可以立即交还的输入。</summary>
+        void ReleaseInvalidatedInputs();
         /// <summary>在模块收尾后提交此前保存的失效结果。</summary>
         void PublishInvalidation();
     }
@@ -71,6 +73,7 @@ namespace YLFramework.Core
         private bool _hasDirectPrefab;
         private bool _isExecuting;
         private bool _isClosingOwner;
+        private bool _ownerInvalidated;
         private bool _isTerminal;
         private Exception _interruption;
         private LoadViewStatus _interruptedStatus;
@@ -190,7 +193,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>记录所属生命周期失效并释放输入责任，终态通知留待所属模块完成清理后发布。</summary>
-        void IPendingViewRequest.Invalidate()
+        void IPendingViewRequest.MarkOwnerClosed()
         {
             if (_isTerminal)
             {
@@ -198,8 +201,17 @@ namespace YLFramework.Core
             }
 
             _isClosingOwner = true;
-            _interruption = new InvalidOperationException("View owner lifecycle has ended.");
+            _ownerInvalidated = true;
+            _interruption ??= new InvalidOperationException("View owner lifecycle has ended.");
             _interruptedStatus = LoadViewStatus.Invalidated;
+        }
+
+        void IPendingViewRequest.ReleaseInvalidatedInputs()
+        {
+            if (_isTerminal || _isExecuting)
+            {
+                return;
+            }
             try
             {
                 ReleaseInputs();
@@ -215,7 +227,10 @@ namespace YLFramework.Core
         void IPendingViewRequest.PublishInvalidation()
         {
             _isClosingOwner = false;
-            Finish(null, _interruption, _interruptedStatus);
+            if (!_isExecuting)
+            {
+                Finish(null, _interruption, _interruptedStatus);
+            }
         }
 
         /// <summary>先撤销监听和持有引用，再释放本请求的资源租约及参数；不接管已交付实例的退出。</summary>
@@ -356,6 +371,11 @@ namespace YLFramework.Core
             }
             if (!_isTerminal && !_isClosingOwner)
             {
+                if (_ownerInvalidated && failure != null && !ReferenceEquals(failure, _interruption))
+                {
+                    StartUpModuleRequest.AttachCleanupError(_interruption, failure);
+                    failure = _interruption;
+                }
                 Finish(null, failure ?? _interruption ?? new InvalidOperationException("View producer stopped without a result."),
                     _interruption != null && (failure == null || ReferenceEquals(failure, _interruption))
                         ? _interruptedStatus : LoadViewStatus.Failed);

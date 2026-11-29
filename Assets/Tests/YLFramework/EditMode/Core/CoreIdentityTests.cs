@@ -175,7 +175,7 @@ namespace YLFramework.Core.Tests
 
         [TestCase(typeof(StartUpModuleRequest))]
         [TestCase(typeof(LoadViewRequest<View>))]
-        [TestCase(typeof(LoadPanelRequest<Panel>))]
+        [TestCase(typeof(OpenPanelRequest<Panel>))]
         public void RequestsBelongToCoreAndInheritYLFoundation(Type requestType)
         {
             Assert.That(requestType.Assembly.GetName().Name, Is.EqualTo("YLFramework.Runtime"));

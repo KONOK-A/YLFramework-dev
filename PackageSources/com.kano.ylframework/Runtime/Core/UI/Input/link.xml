@@ -4,4 +4,123 @@
       <property name="drivenProperties" accessors="get" />
     </type>
   </assembly>
+  <assembly fullname="UnityEngine.UI">
+    <type fullname="UnityEngine.EventSystems.EventSystem" preserve="nothing">
+      <field name="m_EventSystems" />
+    </type>
+    <type fullname="UnityEngine.EventSystems.PointerEventData" preserve="nothing">
+      <property name="lastPress" accessors="set" />
+    </type>
+    <type fullname="UnityEngine.EventSystems.PointerInputModule" preserve="nothing">
+      <method signature="UnityEngine.EventSystems.PointerEventData GetLastPointerEventData(System.Int32)" />
+    </type>
+    <type fullname="UnityEngine.UI.InputField" preserve="nothing">
+      <field name="m_ShouldActivateNextUpdate" />
+    </type>
+    <type fullname="UnityEngine.UI.Dropdown" preserve="nothing">
+      <field name="m_Dropdown" />
+      <field name="m_Blocker" />
+      <method signature="System.Void ImmediateDestroyDropdownList()" />
+      <method signature="System.Void DestroyBlocker(UnityEngine.GameObject)" />
+    </type>
+  </assembly>
+  <assembly fullname="Unity.TextMeshPro" ignoreIfMissing="1">
+    <type fullname="TMPro.TMP_InputField" preserve="nothing">
+      <field name="m_ShouldActivateNextUpdate" />
+      <property name="isFocused" accessors="get" />
+      <field name="m_SoftKeyboard" />
+      <method signature="System.Void DeactivateInputField(System.Boolean)" />
+    </type>
+    <type fullname="TMPro.TMP_Dropdown" preserve="nothing">
+      <field name="m_Template" />
+      <field name="m_Dropdown" />
+      <field name="m_Blocker" />
+      <method signature="System.Void ImmediateDestroyDropdownList()" />
+      <method signature="System.Void DestroyBlocker(UnityEngine.GameObject)" />
+    </type>
+  </assembly>
+  <assembly fullname="Unity.InputSystem" ignoreIfMissing="1">
+    <type fullname="UnityEngine.InputSystem.DefaultInputActions" preserve="nothing">
+      <method signature="System.Void .ctor()" />
+      <property name="asset" accessors="get" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.InputActionAsset" preserve="nothing">
+      <method signature="UnityEngine.InputSystem.InputAction FindAction(System.String,System.Boolean)" />
+      <property name="bindingMask" accessors="get" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.InputActionReference" preserve="nothing">
+      <method name="Create" />
+      <property name="action" accessors="get" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.InputAction" preserve="nothing">
+      <property name="enabled" accessors="get" />
+      <property name="controls" accessors="get" />
+      <property name="bindings" accessors="get" />
+      <property name="bindingMask" accessors="get" />
+      <property name="actionMap" accessors="get" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.InputActionMap" preserve="nothing">
+      <property name="devices" accessors="get" />
+      <property name="bindingMask" accessors="get" />
+      <property name="asset" accessors="get" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.Utilities.ReadOnlyArray`1" preserve="nothing">
+      <property name="Count" accessors="get" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.InputBinding" preserve="nothing">
+      <property name="effectivePath" accessors="get" />
+      <property name="isComposite" accessors="get" />
+      <property name="isPartOfComposite" accessors="get" />
+      <property name="groups" />
+      <method signature="System.Boolean Matches(UnityEngine.InputSystem.InputBinding)" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.InputDevice" preserve="nothing">
+      <property name="added" accessors="get" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.UI.ExtendedPointerEventData" preserve="nothing">
+      <property name="device" accessors="get" />
+      <property name="touchId" accessors="get" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.UI.InputSystemUIInputModule" preserve="nothing">
+      <method signature="System.Void .ctor()" />
+      <field name="m_PointerStates" />
+      <property name="actionsAsset" />
+      <property name="point" />
+      <property name="leftClick" />
+      <property name="rightClick" />
+      <property name="middleClick" />
+      <property name="scrollWheel" />
+      <property name="move" />
+      <property name="submit" />
+      <property name="cancel" />
+      <property name="trackedDevicePosition" />
+      <property name="trackedDeviceOrientation" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.Utilities.InlinedArray`1" preserve="nothing">
+      <field name="length" />
+      <field name="firstValue" />
+      <field name="additionalValues" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.UI.PointerModel" preserve="nothing">
+      <field name="eventData" />
+      <field name="m_ScreenPosition" />
+      <field name="m_ScrollDelta" />
+      <field name="leftButton" />
+      <field name="rightButton" />
+      <field name="middleButton" />
+    </type>
+    <type fullname="UnityEngine.InputSystem.UI.PointerModel/ButtonState" preserve="nothing">
+      <field name="m_IsPressed" />
+      <field name="m_PressObject" />
+      <field name="m_RawPressObject" />
+      <field name="m_LastPressObject" />
+      <field name="m_DragObject" />
+      <field name="m_Dragging" />
+      <field name="m_IgnoreNextClick" />
+      <field name="m_ClickedOnSameGameObject" />
+      <field name="m_ClickCount" />
+      <field name="m_ClickTime" />
+      <field name="m_PressRaycast" />
+    </type>
+  </assembly>
 </linker>

@@ -66,15 +66,21 @@ namespace YLFramework.Core.Tests
                 var foreign = ConfigureRoot(other, out var foreignLayer);
                 Assert.That(context.GetLayer(0), Is.SameAs(layer));
                 Assert.Throws<ArgumentOutOfRangeException>(() => context.GetLayer(-1));
-                Assert.Throws<ArgumentOutOfRangeException>(() => context.GetLayer(1));
+                var unavailable = Assert.Throws<ArgumentOutOfRangeException>(() => context.GetLayer(1));
+                StringAssert.Contains("Panel Layer 1", unavailable.Message);
+                StringAssert.Contains(go.name, unavailable.Message);
+                StringAssert.DoesNotContain("uiLayers[0].root", unavailable.Message);
                 Assert.That(go.transform.childCount, Is.EqualTo(1), "Missing layers must not be synthesized at runtime.");
 
                 layer.SetParent(foreignLayer, false);
-                Assert.Throws<ArgumentOutOfRangeException>(() => context.GetLayer(0));
+                var foreignBinding = Assert.Throws<ArgumentOutOfRangeException>(() => context.GetLayer(0));
+                StringAssert.Contains(go.name, foreignBinding.Message);
+                StringAssert.DoesNotContain("uiLayers[0].root", foreignBinding.Message);
                 Assert.That(foreign.GetLayer(0), Is.SameAs(foreignLayer));
                 Assert.That(layer.parent, Is.SameAs(foreignLayer), "A rejected mapping must not move the external object.");
                 UnityEngine.Object.DestroyImmediate(layer.gameObject);
-                Assert.Throws<ArgumentOutOfRangeException>(() => context.GetLayer(0));
+                var destroyedBinding = Assert.Throws<ArgumentOutOfRangeException>(() => context.GetLayer(0));
+                StringAssert.Contains("uiLayers[0].root", destroyedBinding.Message);
                 Assert.That(go.transform.childCount, Is.Zero);
             }
             finally
@@ -85,7 +91,7 @@ namespace YLFramework.Core.Tests
         }
 
         [Test]
-        public void UnconfiguredRootReportsMigrationInsteadOfAddingLayersOrScaler()
+        public void MissingLayerZeroPointsToItsInspectorBindingAndCanBeConfigured()
         {
             var go = new GameObject("YLRoot.Unconfigured", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
             try
@@ -94,9 +100,60 @@ namespace YLFramework.Core.Tests
                 var context = go.AddComponent<UIRootContext>();
                 var error = Assert.Throws<InvalidOperationException>(() => context.GetLayer(0));
                 StringAssert.Contains("Layer 0", error.Message);
+                StringAssert.Contains(go.name, error.Message);
+                StringAssert.Contains("Inspector", error.Message);
+                StringAssert.Contains("uiLayers[0].root", error.Message);
+                StringAssert.DoesNotContain("迁移", error.Message);
                 Assert.That(go.transform.childCount, Is.Zero);
                 Assert.That(go.GetComponent<CanvasScaler>(), Is.Null);
                 Assert.That(go.GetComponent<AutomaticAdaptationCanvasScaler>(), Is.Null);
+
+                var higherLayer = Assert.Throws<InvalidOperationException>(() => context.GetLayer(7));
+                StringAssert.Contains("Panel Layer 7", higherLayer.Message);
+                StringAssert.Contains(go.name, higherLayer.Message);
+                StringAssert.Contains("uiLayers[0].root", higherLayer.Message);
+
+                using (var inspector = new UnityEditor.SerializedObject(context))
+                {
+                    var layers = inspector.FindProperty("uiLayers");
+                    layers.arraySize = 1;
+                    inspector.ApplyModifiedPropertiesWithoutUndo();
+                    var missingBinding = Assert.Throws<InvalidOperationException>(() => PanelManager.RegisterRoot(context));
+                    Assert.That(missingBinding.Message, Is.EqualTo(error.Message));
+                    var lookup = Assert.Throws<ArgumentOutOfRangeException>(() => context.GetLayer(0));
+                    StringAssert.Contains(error.Message, lookup.Message);
+
+                    var container = new GameObject("Layer 0", typeof(RectTransform)).transform;
+                    container.SetParent(go.transform, false);
+                    layers.GetArrayElementAtIndex(0).FindPropertyRelative("root").objectReferenceValue = container;
+                    inspector.ApplyModifiedPropertiesWithoutUndo();
+                    Assert.That(context.GetLayer(0), Is.SameAs(container));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void RegisteringRootIdentifiesItsUnboundLayerSlot()
+        {
+            var go = new GameObject("YLRoot.UnboundInventoryLayer", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
+            try
+            {
+                go.SetActive(false);
+                var context = ConfigureRoot(go, out var layer);
+                using var inspector = new UnityEditor.SerializedObject(context);
+                var layers = inspector.FindProperty("uiLayers");
+                layers.arraySize = 2;
+                layers.GetArrayElementAtIndex(1).FindPropertyRelative("root").objectReferenceValue = null;
+                inspector.ApplyModifiedPropertiesWithoutUndo();
+
+                var error = Assert.Throws<InvalidOperationException>(() => PanelManager.RegisterRoot(context));
+                StringAssert.Contains(go.name, error.Message);
+                StringAssert.Contains("Panel Layer 1", error.Message);
+                Assert.That(context.GetLayer(0), Is.SameAs(layer));
             }
             finally
             {

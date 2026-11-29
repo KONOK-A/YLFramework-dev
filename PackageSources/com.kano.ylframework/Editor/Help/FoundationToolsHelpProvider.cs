@@ -65,7 +65,7 @@ namespace YLFramework.Editor.Help
                           "不替代 com.kano.ylframework.state-machine 的可视化状态机。ZipTool也归Runtime主体，源码仍BCL-only；Zip/GZip的reader以using管理寿命。" +
                          "这些工具不强制依赖 Core Module，也不把 Save/HTTP 改为另一套 JSON 内核。"),
                     HelpBlock.Paragraph("取色便利工具", "ColorSelector 的控件、渲染与窗口统一位于 Utilities/UI/ColorSelector，不是 Foundation 基础机制。" +
-                        "窗口通过 Module.LoadPanel/LoadPanelAsync 显式打开，按 Prefab 默认、规则快照和本次覆盖合成；控件读取最近 Panel 的 IsLoaded/IsInputBlocked，无 Panel 时沿默认输入行为。" +
+                        "窗口通过 Module.OpenPanel/OpenPanelAsync 显式打开，按 Prefab 默认、规则快照和本次覆盖合成；控件读取最近 Panel 的 IsLoaded/IsInputBlocked，无 Panel 时沿默认输入行为。" +
                         "IUIInputGate 与自定义宿主门禁已退出，不新增 Manager 或要求控件脱离 Core 编译。"),
                     HelpBlock.Paragraph("Editor 入口", "YLFramework/Resource/Workbench 用于配置资源项目、分析分包、构建与本地发布、版本交付和诊断。一个资源项目可登记多个已有来源目录及各自的地址前缀，无需把资源搬到统一专用根；组的选择项决定构建内容，图集生成目录按需单独登记。现有Editor配置已统一为此模型；从外部导入的旧单根配置不保证自动读取或迁移。" +
                         "YLFramework/Toolkit 下保留日志清理、打开目录与帮助。生成物与构建操作不从 Help 执行。" +

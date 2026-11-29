@@ -23,6 +23,22 @@ namespace YLFramework.Core.Tests
         protected override void OnClose() => CloseAction?.Invoke();
     }
 
+    public interface IPanelTestItem
+    {
+    }
+    public sealed class PanelTestItem : IPanelTestItem
+    {
+    }
+
+    public sealed class InterfaceItemPanel : Panel<IPanelTestItem>
+    {
+        public IPanelTestItem Item
+        {
+            get; private set;
+        }
+        protected override void OnOpen(IPanelTestItem item) => Item = item;
+    }
+
     public sealed class YLCoreUnobservedView : View
     {
     }
@@ -42,6 +58,16 @@ namespace YLFramework.Core.Tests
                 Module.LoadView<YLCoreTypedInitializationView>("must-not-reach-resource-loading", loadViewArgs: args));
             StringAssert.Contains("Claimed LoadViewArgs", reclaim.Message);
         }
+    }
+
+    public sealed class YLCoreAttachWithoutArgsPanel : Panel
+    {
+        public int OpenCount
+        {
+            get; private set;
+        }
+
+        protected override void OnOpen() => OpenCount++;
     }
 
     public sealed class YLCoreSelectionInputProbe : MonoBehaviour, UnityEngine.EventSystems.ICancelHandler, UnityEngine.EventSystems.IDeselectHandler, UnityEngine.EventSystems.ISelectHandler
@@ -96,6 +122,8 @@ namespace YLFramework.Core.Tests
     public sealed class YLCoreLegacyPointerInput : UnityEngine.EventSystems.BaseInput
     {
         private Vector2 _position;
+        private Vector2 _scroll;
+        private int _scrollFrame = -1;
         private readonly bool[] _pressed = new bool[3];
         private readonly int[] _downFrame = { -1, -1, -1 };
         private readonly int[] _upFrame = { -1, -1, -1 };
@@ -119,8 +147,15 @@ namespace YLFramework.Core.Tests
                 _pressed[button] = next[button];
             }
         }
+        public void SetScroll(Vector2 position, Vector2 scroll)
+        {
+            Set(position, false);
+            _scroll = scroll;
+            _scrollFrame = Time.frameCount + 1;
+        }
         public override bool mousePresent => true;
         public override Vector2 mousePosition => _position;
+        public override Vector2 mouseScrollDelta => Time.frameCount == _scrollFrame ? _scroll : Vector2.zero;
         public override bool touchSupported => false;
         public override bool GetMouseButton(int button) => _pressed[button];
         public override bool GetMouseButtonDown(int button) => Time.frameCount == _downFrame[button];
@@ -346,7 +381,7 @@ namespace YLFramework.Core.Tests
             SetPrivate(prefab.GetComponent<YLCoreSmokePanel>(), "settings", defaults);
             _module.BindPanelRules(new[] { new PanelRule(prefab, new PanelOverrides { Priority = 17, Modal = true,
                 CoversRoot = true, ParticipatesInTop = false, InstanceMode = PanelInstanceMode.Single, CacheOnClose = false, Layer = 0 }) });
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root, overrides: new PanelOverrides { Priority = 0, Modal = false }));
+            var panel = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root, overrides: new PanelOverrides { Priority = 0, Modal = false }));
             Assert.That(panel.EffectiveSettings.priority, Is.Zero);
             Assert.That(panel.EffectiveSettings.modal, Is.False);
             Assert.That(panel.EffectiveSettings.coversRoot, Is.True);
@@ -357,12 +392,10 @@ namespace YLFramework.Core.Tests
             Assert.That(panel.Root, Is.SameAs(root));
             Assert.That(panel.transform.parent, Is.SameAs(root.GetLayer(0)));
             Assert.That(panel.LoadedCount, Is.EqualTo(1));
-            Assert.That(panel.ArgsCount, Is.EqualTo(1));
             Assert.That(panel.OpenCount, Is.EqualTo(1));
             int initial = panel.LoadedCount;
-            Assert.That(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root), Is.SameAs(panel));
+            Assert.That(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root), Is.SameAs(panel));
             Assert.That(panel.LoadedCount, Is.EqualTo(initial));
-            Assert.That(panel.ArgsCount, Is.EqualTo(1));
             Assert.That(panel.OpenCount, Is.EqualTo(2));
             Assert.That(panel.EffectiveSettings.priority, Is.EqualTo(17), "临时覆盖不能成为重开默认。");
             Assert.That(panel.EffectiveSettings.modal, Is.True);
@@ -373,20 +406,51 @@ namespace YLFramework.Core.Tests
                 throw new InvalidOperationException("rule enumeration failed");
             }
             Assert.Throws<InvalidOperationException>(() => _module.BindPanelRules(BrokenRules()));
-            Assert.That(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root).EffectiveSettings.priority, Is.EqualTo(17));
-            var pending = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, root: root);
+            Assert.That(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root).EffectiveSettings.priority, Is.EqualTo(17));
+            var pending = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
             _module.BindPanelRules(new[] { new PanelRule(prefab, new PanelOverrides { Priority = 34 }) });
             Assert.That(panel.EffectiveSettings.priority, Is.EqualTo(17), "重绑不能刷新现有会话。");
             yield return pending;
-            Assert.That(pending.Status, Is.EqualTo(LoadViewStatus.Succeeded));
+            Assert.That(pending.Status, Is.EqualTo(PanelOpenStatus.Succeeded));
             Assert.That(pending.Panel, Is.SameAs(panel));
             Assert.That(panel.EffectiveSettings.priority, Is.EqualTo(17), "在途请求固定接受时规则快照。");
-            Assert.That(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root).EffectiveSettings.priority, Is.EqualTo(34));
+            Assert.That(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root).EffectiveSettings.priority, Is.EqualTo(34));
             _module.BindPanelRules(null);
             Assert.That(panel.EffectiveSettings.priority, Is.EqualTo(34));
-            Assert.That(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root).EffectiveSettings, Is.EqualTo(defaults));
+            Assert.That(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root).EffectiveSettings, Is.EqualTo(defaults));
             Assert.That(panel.transform.parent, Is.SameAs(root.GetLayer(1)));
             Assert.That(prefab.GetComponent<YLCoreSmokePanel>().EffectiveSettings, Is.EqualTo(default(PanelConfig)), "源 Prefab 不得被写成会话配置。");
+        }
+
+        [UnityTest]
+        public IEnumerator MissingPanelLayerIdentifiesTheRequestedLayerAndActualRoot()
+        {
+            yield return StartModule();
+            var defaultRoot = PolicyRoot("YLPanel.DefaultInventoryRoot");
+            var explicitRoot = PolicyRoot("YLPanel.ExplicitInventoryRoot");
+            _module.PanelRoot = defaultRoot;
+            var prefab = Template<YLCoreSmokePanel>("YLPanel.InventoryPrefab", true).GetComponent<YLCoreSmokePanel>();
+            var window = Track(_module.OpenPanel(prefab, 1, root: explicitRoot));
+            var handle = window.CaptureHandle();
+            var missingLayer = new PanelOverrides { Layer = 99 };
+
+            var error = Assert.Throws<ArgumentOutOfRangeException>(() =>
+                _module.OpenPanel(prefab, 2, root: explicitRoot, overrides: missingLayer));
+            StringAssert.Contains("Panel Layer 99", error.Message);
+            StringAssert.Contains(explicitRoot.name, error.Message);
+            StringAssert.DoesNotContain(defaultRoot.name, error.Message);
+            Assert.That(handle.IsValid, Is.True);
+            Assert.That(window.Token, Is.EqualTo(1));
+
+            var invalidRootObject = new GameObject("YLPanel.EmptyInventoryRoot", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.GraphicRaycaster));
+            _objects.Add(invalidRootObject);
+            invalidRootObject.SetActive(false);
+            var invalidRoot = invalidRootObject.AddComponent<UIRootContext>();
+            var invalid = Assert.Throws<InvalidOperationException>(() =>
+                _module.OpenPanel(prefab, 3, root: invalidRoot, overrides: missingLayer));
+            StringAssert.Contains("Panel Layer 99", invalid.Message);
+            StringAssert.Contains(invalidRootObject.name, invalid.Message);
+            StringAssert.Contains("uiLayers[0].root", invalid.Message);
         }
 
         [UnityTest]
@@ -395,32 +459,31 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLPanel.ConsumerRoot");
             var prefab = Template<YLCoreSmokePanel>("YLPanel.ConsumerPrefab", true);
-            var firstArgs = NewArgs();
-            firstArgs.SetInt("token", 11);
-            var latestArgs = NewArgs();
-            latestArgs.SetInt("token", 22);
-            var a = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, firstArgs, root);
-            var b = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, latestArgs, root);
-            Assert.That(a.Status, Is.EqualTo(LoadViewStatus.Pending));
-            Assert.That(b.Status, Is.EqualTo(LoadViewStatus.Pending));
+            var a = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 11, root);
+            var b = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 22, root);
+            Assert.That(a.Status, Is.EqualTo(PanelOpenStatus.Pending));
+            Assert.That(b.Status, Is.EqualTo(PanelOpenStatus.Pending));
             YLCoreSmokePanel replacement = null;
             object originalSession = null;
-            a.AddCompleteEvent(done =>
+            b.AddCompleteEvent(done =>
             {
                 Assert.That(done.Panel.Token, Is.EqualTo(22), "合流批次使用最新有效参数。");
                 Assert.That(done.Panel.OpenCount, Is.EqualTo(1));
                 originalSession = ViewSession(done.Panel);
-                AssertArgsReleased(firstArgs);
-                AssertArgsReleased(latestArgs);
+                Assert.That(done.Handle.IsValid, Is.True);
                 Track(done.Panel).Close();
-                replacement = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+                replacement = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             });
             yield return a;
             yield return b;
-            Assert.That(a.Status, Is.EqualTo(LoadViewStatus.Succeeded));
-            Assert.That(replacement, Is.SameAs(a.Panel));
+            Assert.That(a.Status, Is.EqualTo(PanelOpenStatus.Superseded));
+            Assert.That(a.Panel, Is.Null);
+            Assert.That(a.Handle, Is.EqualTo(default(PanelHandle)));
+            Assert.That(b.Status, Is.EqualTo(PanelOpenStatus.Succeeded));
+            Assert.That(replacement, Is.SameAs(b.Panel));
             Assert.That(ViewSession(replacement), Is.Not.SameAs(originalSession));
-            Assert.That(b.Status, Is.EqualTo(LoadViewStatus.Invalidated), "不能把同一 GameObject 的新 Session 交给旧消费者。");
+            Assert.That(b.Handle.IsValid, Is.False, "成功终态保留，原展示句柄随会话关闭失效。");
+            Assert.That(replacement.CaptureHandle().IsValid, Is.True);
         }
 
         [UnityTest]
@@ -429,8 +492,6 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLPanel.CallbackRoot");
             var prefab = Template<YLCoreSmokePanel>("YLPanel.CallbackPrefab", true);
-            var input = NewArgs();
-            input.SetInt("token", 73);
             var calls = new List<string>();
             YLCoreSmokePanel.LoadingProbe = panel =>
             {
@@ -443,17 +504,10 @@ namespace YLFramework.Core.Tests
                 Assert.That(panel.EventCount, Is.Zero);
                 calls.Add("loaded");
             };
-            YLCoreSmokePanel.ArgsProbe = (_, args) =>
-            {
-                Assert.That(args, Is.SameAs(input));
-                Assert.That(args.GetInt("token"), Is.EqualTo(73));
-                calls.Add("args");
-            };
             YLCoreSmokePanel.UpdateProbe = (panel, args) =>
             {
                 Assert.That(panel.IsLoaded, Is.True);
-                Assert.That(args, Is.SameAs(input));
-                Assert.That(args.GetInt("token"), Is.EqualTo(73));
+                Assert.That(args, Is.EqualTo(73));
                 Assert.Throws<InvalidOperationException>(panel.Hide);
                 Assert.Throws<InvalidOperationException>(panel.Show);
                 Assert.Throws<InvalidOperationException>(panel.BringToFront);
@@ -461,12 +515,12 @@ namespace YLFramework.Core.Tests
                 Assert.Throws<InvalidOperationException>(panel.Close);
                 Assert.Throws<InvalidOperationException>(_module.Close);
                 Assert.Throws<InvalidOperationException>(ModuleManager.Shutdown);
-                Assert.Throws<InvalidOperationException>(() => _module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+                Assert.Throws<InvalidOperationException>(() => _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 calls.Add("open");
             };
             YLCoreSmokePanel.EnabledProbe = panel =>
             {
-                Assert.Throws<InvalidOperationException>(() => input.GetInt("token"));
+                Assert.That(panel.Token, Is.EqualTo(73));
                 Assert.Throws<InvalidOperationException>(panel.Close);
                 Assert.Throws<InvalidOperationException>(_module.Close);
                 panel.UpdateDisplay(new PanelOverrides { Priority = 23 });
@@ -474,9 +528,8 @@ namespace YLFramework.Core.Tests
                 panel.Hide();
                 calls.Add("enabled");
             };
-            var result = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, input, root));
-            Assert.That(calls, Is.EqualTo(new[] { "loaded", "args", "open", "enabled" }));
-            AssertArgsReleased(input);
+            var result = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 73, root));
+            Assert.That(calls, Is.EqualTo(new[] { "loaded", "open", "enabled" }));
             Assert.That(result.IsLoaded, Is.True);
             Assert.That(result.IsVisible, Is.False);
             Assert.That(result.EffectiveSettings.priority, Is.EqualTo(23));
@@ -486,9 +539,101 @@ namespace YLFramework.Core.Tests
             Assert.Throws<ArgumentException>(() => result.UpdateDisplay(new PanelOverrides { CacheOnClose = true }));
             result.Show();
             Assert.That(result.IsVisible, Is.True);
-            Assert.That(calls, Has.Count.EqualTo(4), "显示调整不能重放数据或启用轮次。");
+            Assert.That(calls, Has.Count.EqualTo(3), "显示调整不能重放数据或启用轮次。");
             EventBus.Default.Send(YLCoreSmokePanel.ProbeEvent);
             Assert.That(result.EventCount, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator OnOpenReadsThisDisplaySettingsBeforeReopenCommitsThem()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("YLPanel.OpeningSettingsRoot");
+            var prefab = Template<YLCoreSmokePanel>("YLPanel.OpeningSettings", true).GetComponent<YLCoreSmokePanel>();
+            var openingSettings = typeof(PanelBase)
+                .GetProperty("OpeningSettings", BindingFlags.Instance | BindingFlags.NonPublic);
+            PanelConfig? firstSettings = null;
+            PanelConfig? nextSettings = null;
+            YLCoreSmokePanel.LoadingProbe = panel =>
+                panel.UpdateDisplay(new PanelOverrides { Layer = 1, Priority = 7 });
+            YLCoreSmokePanel.UpdateProbe = (panel, _) => firstSettings = (PanelConfig?)openingSettings?.GetValue(panel);
+
+            var first = Track(_module.OpenPanel(prefab, 10, root, new PanelOverrides { Priority = 3 }));
+            var firstHandle = first.CaptureHandle();
+            var firstOrder = first.SortingOrder;
+            PanelHandle nextHandle = default;
+            YLCoreSmokePanel.UpdateProbe = (panel, token) =>
+            {
+                Assert.That(token, Is.EqualTo(20));
+                nextSettings = (PanelConfig?)openingSettings?.GetValue(panel);
+                Assert.That(panel.EffectiveSettings.layer, Is.EqualTo(1));
+                Assert.That(panel.EffectiveSettings.priority, Is.EqualTo(7));
+                Assert.That(panel.EffectiveSettings.modal, Is.False);
+                Assert.That(panel.SortingOrder, Is.EqualTo(firstOrder));
+                Assert.That(panel.transform.parent, Is.SameAs(root.GetLayer(1)));
+                Assert.That(firstHandle.IsValid, Is.True);
+                nextHandle = panel.CaptureHandle();
+                Assert.That(nextHandle.IsValid, Is.False);
+            };
+
+            var overrides = new PanelOverrides { Layer = 0, Priority = 9, Modal = true };
+            var second = _module.OpenPanel(prefab, 20, root, overrides);
+
+            Assert.That(firstSettings.HasValue, Is.True, "首次 OnOpen 必须可读当前展示的配置。");
+            Assert.That(firstSettings.Value.layer, Is.EqualTo(1));
+            Assert.That(firstSettings.Value.priority, Is.EqualTo(7));
+            Assert.That(nextSettings.HasValue, Is.True, "重开的 OnOpen 必须可读本次目标配置。");
+            Assert.That(nextSettings.Value.layer, Is.EqualTo(0));
+            Assert.That(nextSettings.Value.priority, Is.EqualTo(9));
+            Assert.That(nextSettings.Value.modal, Is.True);
+            Assert.That(second, Is.SameAs(first));
+            Assert.That(second.EffectiveSettings.layer, Is.EqualTo(0));
+            Assert.That(second.EffectiveSettings.priority, Is.EqualTo(9));
+            Assert.That(second.EffectiveSettings.modal, Is.True);
+            Assert.That(second.transform.parent, Is.SameAs(root.GetLayer(0)));
+            Assert.That(PanelManager.GetModalPanel(root), Is.SameAs(second));
+            Assert.That(firstHandle.IsValid, Is.False);
+            Assert.That(nextHandle.IsValid, Is.True);
+            var outsideOpen = Assert.Throws<TargetInvocationException>(() => openingSettings.GetValue(second));
+            Assert.That(outsideOpen.InnerException, Is.TypeOf<InvalidOperationException>());
+        }
+
+        [UnityTest]
+        public IEnumerator ThrowingOnOpenClearsOpeningSettingsAndDoesNotCommitDisplay()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("YLPanel.FailedOpeningSettingsRoot");
+            var prefab = Template<YLCoreSmokePanel>("YLPanel.FailedOpen", true).GetComponent<YLCoreSmokePanel>();
+            var openingSettings = typeof(PanelBase)
+                .GetProperty("OpeningSettings", BindingFlags.Instance | BindingFlags.NonPublic);
+            var first = Track(_module.OpenPanel(prefab, 10, root));
+            var firstHandle = first.CaptureHandle();
+            var rejectedHandle = default(PanelHandle);
+            PanelConfig? rejectedSettings = null;
+            var failure = new InvalidOperationException("Cannot apply the next display data.");
+            YLCoreSmokePanel.UpdateProbe = (panel, _) =>
+            {
+                rejectedSettings = (PanelConfig?)openingSettings?.GetValue(panel);
+                Assert.That(panel.transform.parent, Is.SameAs(root.GetLayer(0)));
+                Assert.That(panel.EffectiveSettings.modal, Is.False);
+                Assert.That(PanelManager.GetModalPanel(root), Is.Null);
+                rejectedHandle = panel.CaptureHandle();
+                throw failure;
+            };
+
+            var error = Assert.Throws<InvalidOperationException>(() =>
+                _module.OpenPanel(prefab, 20, root, new PanelOverrides { Layer = 1, Modal = true }));
+
+            Assert.That(error, Is.SameAs(failure));
+            Assert.That(rejectedSettings.HasValue, Is.True, "OnOpen 抛错前仍可读取本次目标配置。");
+            Assert.That(rejectedSettings.Value.layer, Is.EqualTo(1));
+            Assert.That(rejectedSettings.Value.modal, Is.True);
+            Assert.That(PanelManager.GetModalPanel(root), Is.Null);
+            Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.Empty);
+            Assert.That(firstHandle.IsValid, Is.False);
+            Assert.That(rejectedHandle.IsValid, Is.False);
+            var outsideOpen = Assert.Throws<TargetInvocationException>(() => openingSettings.GetValue(first));
+            Assert.That(outsideOpen.InnerException, Is.TypeOf<InvalidOperationException>());
         }
 
         [UnityTest]
@@ -498,7 +643,7 @@ namespace YLFramework.Core.Tests
             var root = PolicyRoot("YLPanel.OpenClearRoot");
             var sibling = Track(_module.LoadView<YLCoreSmokeView>(Template<YLCoreSmokeView>("YLPanel.ClearSibling", true), root.GetLayer(0), loadViewArgs: null));
             var source = Template<YLCoreSmokePanel>("YLPanel.ClearCurrent", true);
-            var current = Track(_module.LoadPanel<YLCoreSmokePanel>(source, root: root));
+            var current = Track(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             object session = ViewSession(current);
             int removed = current.RemovedCount, closed = current.ClosedCount;
             YLCoreSmokePanel.UpdateProbe = (panel, args) =>
@@ -512,7 +657,7 @@ namespace YLFramework.Core.Tests
                 Assert.That(panel.ClosedCount, Is.EqualTo(closed));
                 Assert.That(sibling.Module, Is.SameAs(_module), "批量移除须在任何退出副作用前拒绝。");
             };
-            Assert.That(_module.LoadPanel<YLCoreSmokePanel>(source, root: root), Is.SameAs(current));
+            Assert.That(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root), Is.SameAs(current));
         }
 
         [UnityTest]
@@ -527,7 +672,7 @@ namespace YLFramework.Core.Tests
             var parent = Track(_module.LoadView<YLCoreSmokeView>(source, loadViewArgs: null));
             var root = parent.GetComponentInChildren<UIRootContext>(true);
             var panelSource = Template<YLCoreSmokePanel>("YLPanel.NestedOpen", true);
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(panelSource, root: root));
+            var panel = Track(_module.OpenPanel(panelSource.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             var parentLease = (CoreInstanceLease)typeof(View).GetField("BackendLease", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(parent);
             Assert.That(typeof(View).GetField("BackendRoot", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(panel), Is.SameAs(parent));
             YLCoreSmokePanel.UpdateProbe = (current, args) =>
@@ -538,7 +683,7 @@ namespace YLFramework.Core.Tests
                 Assert.That(parentLease.IsValid, Is.True);
                 Assert.That(current.RemovedCount, Is.Zero);
             };
-            Assert.That(_module.LoadPanel<YLCoreSmokePanel>(panelSource, root: root), Is.SameAs(panel));
+            Assert.That(_module.OpenPanel(panelSource.GetComponent<YLCoreSmokePanel>(), 0, root: root), Is.SameAs(panel));
             Assert.That(parentLease.IsValid && panel.IsLoaded, Is.True);
         }
 
@@ -557,13 +702,13 @@ namespace YLFramework.Core.Tests
             var target = CorePanelTestRoots.Create(targetHost, 1);
             var prefab = Template<YLCoreSmokePanel>("YLPanel.ParentCallbackPanel", true);
             prefab.AddComponent<YLCoreParentChangeProbe>();
-            var original = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+            var original = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             object firstSession = ViewSession(original);
             YLCoreSmokePanel replacement = null;
             original.ClosedAction = () =>
             {
                 original.ClosedAction = null;
-                replacement = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: target,
+                replacement = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: target,
                     overrides: new PanelOverrides { Layer = 0, Priority = 41, Modal = true }));
             };
             var probe = original.GetComponent<YLCoreParentChangeProbe>();
@@ -575,7 +720,7 @@ namespace YLFramework.Core.Tests
             var changes = new PanelOverrides { Layer = 1, Priority = 999, Modal = false };
             if (reopen)
             {
-                Assert.Throws<InvalidOperationException>(() => _module.LoadPanel<YLCoreSmokePanel>(prefab, root: root, overrides: changes));
+                Assert.Throws<InvalidOperationException>(() => _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root, overrides: changes));
             }
             else
             {
@@ -1339,9 +1484,9 @@ namespace YLFramework.Core.Tests
             instanceField.SetValue(null, manager);
             var states = (IDictionary)type.GetField("_states", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager);
             UIRootContext root = null;
-            List<Panel> Queue()
+            List<PanelBase> Queue()
             {
-                var panels = new List<Panel>();
+                var panels = new List<PanelBase>();
                 PanelManager.GetAllPanels(root, panels);
                 return panels;
             }
@@ -1351,9 +1496,9 @@ namespace YLFramework.Core.Tests
                 for (int phase = 0; phase < 2; phase++)
                 {
                     var prefab = Template<YLCoreSmokePanel>("YLCorePanelCleanupPrefab" + phase, true);
-                    var previous = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                    var previous = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                         overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
-                    var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                    var panel = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                         overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
                     Assert.That(states.Contains(previous), Is.True);
                     Assert.That(states.Contains(panel), Is.True);
@@ -1370,7 +1515,7 @@ namespace YLFramework.Core.Tests
                         }
 
                         Assert.That(states.Contains(panel), Is.False);
-                        Assert.That(Queue(), Is.EqualTo(new Panel[] { previous }));
+                        Assert.That(Queue(), Is.EqualTo(new PanelBase[] { previous }));
                         Assert.That(PanelManager.GetTopPanel(previous.Root), Is.SameAs(previous));
                         Assert.That(previous.Canvas.enabled, Is.True);
                         Assert.That(panel.Module, Is.Null);
@@ -1389,7 +1534,7 @@ namespace YLFramework.Core.Tests
                         Assert.That(panel.Module, Is.Null);
                         Assert.That(panel.gameObject.activeSelf, Is.False);
                         Assert.That(states.Contains(panel), Is.False);
-                        Assert.That(Queue(), Is.EqualTo(new Panel[] { previous }));
+                        Assert.That(Queue(), Is.EqualTo(new PanelBase[] { previous }));
                         Assert.That(PanelManager.GetTopPanel(previous.Root), Is.SameAs(previous));
                         Assert.That(previous.Canvas.enabled, Is.True);
                     });
@@ -1408,7 +1553,7 @@ namespace YLFramework.Core.Tests
                         broadcastToken.Unregister();
                         followingToken.Unregister();
                     }
-                    Assert.That(Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                    Assert.That(Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                         overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true })), Is.SameAs(panel));
                     panel.Close();
                     previous.Close();
@@ -1675,9 +1820,9 @@ namespace YLFramework.Core.Tests
             {
                 var prefab = Template<YLCoreSmokePanel>("YLCorePanelUpdateRound", true);
                 var root = PolicyRoot("YLCore.LateRoundRoot");
-                var previous = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var previous = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
-                var current = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var current = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
                 current.enabled = false;
                 current.gameObject.SetActive(false);
@@ -1759,9 +1904,9 @@ namespace YLFramework.Core.Tests
             {
                 var prefab = Template<YLCoreSmokePanel>("YLCorePanelLateFallback", true);
                 var root = PolicyRoot("YLCore.LateFallbackRoot");
-                var previous = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var previous = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
-                var current = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var current = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
                 Assert.That(previous.Canvas.enabled, Is.False);
                 // 停用保留会话；Late 扫描也必须收敛到实际可见性。
@@ -1789,7 +1934,7 @@ namespace YLFramework.Core.Tests
             {
                 var prefab = Template<YLCoreSmokePanel>("YLCoreInactivePanelPrefab", true);
                 var root = PolicyRoot("YLCore.InactiveRoot");
-                var visible = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+                var visible = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 var parent = new GameObject("YLCoreInactivePanelParent");
                 _objects.Add(parent);
                 parent.transform.SetParent(root.transform, false);
@@ -1799,7 +1944,7 @@ namespace YLFramework.Core.Tests
                 obj.transform.SetParent(parent.transform);
                 var inactive = obj.AddComponent<YLCoreSmokePanel>();
                 SetPrivate(inactive, "settings", new PanelOverrides { CoversRoot = true }.ApplyTo(PanelConfig.Default));
-                _module.AttachView(inactive);
+                _module.AttachPanel(inactive, 0);
                 Assert.That(inactive.IsLoaded, Is.True);
                 Assert.That(inactive.gameObject.activeSelf, Is.True);
                 Assert.That(inactive.gameObject.activeInHierarchy, Is.False);
@@ -1846,7 +1991,7 @@ namespace YLFramework.Core.Tests
             {
                 var prefab = Template<YLCoreSmokePanel>("YLCoreSharedPanelEventPrefab", true);
                 var root = PolicyRoot("YLCore.SharedEventRoot");
-                var first = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
                 YLCoreSmokePanel.InvisibleProbe = panel =>
                 {
@@ -1856,7 +2001,7 @@ namespace YLFramework.Core.Tests
                     YLCoreSmokePanel.InvisibleProbe = null;
                     activating.gameObject.SetActive(false);
                 };
-                var second = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var second = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
                 Assert.That(second.IsLoaded, Is.True);
                 Assert.That(second.gameObject.activeSelf, Is.False);
@@ -1876,18 +2021,15 @@ namespace YLFramework.Core.Tests
         public IEnumerator DirectPanelUsesInheritedViewPrefabContractAndInitializesCanvasOnlyOnce()
         {
             yield return StartModule();
-            foreach (var name in new[] { nameof(Panel.EffectiveSettings), nameof(Panel.Root), nameof(Panel.Canvas), nameof(Panel.SortingOrder) })
+            foreach (var name in new[] { nameof(PanelBase.EffectiveSettings), nameof(PanelBase.Root), nameof(PanelBase.Canvas), nameof(PanelBase.SortingOrder) })
             {
-                Assert.That(typeof(Panel).GetProperty(name).GetSetMethod(), Is.Null, name + " 不能提供公开写入口。");
+                Assert.That(typeof(PanelBase).GetProperty(name).GetSetMethod(), Is.Null, name + " 不能提供公开写入口。");
             }
 
             var prefab = Template<YLCoreSmokePanel>("YLCoreDirectPanelPrefab", true);
             var parent = PolicyRoot("YLCoreDirectPanelParent");
             parent.gameObject.SetActive(false);
-            var args = LoadViewArgs.New();
-            _classPool.Track(args);
-            args.SetInt("token", 17);
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, args, root: parent));
+            var panel = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 17, root: parent));
             Assert.That(panel.IsLoaded, Is.True);
             Assert.That(panel.gameObject.activeInHierarchy, Is.False);
             parent.gameObject.SetActive(true);
@@ -1901,13 +2043,13 @@ namespace YLFramework.Core.Tests
             var canvas = panel.Canvas;
             panel.Close();
             Assert.That(panel.RemovedCount, Is.EqualTo(1));
-            var reused = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: parent));
+            var reused = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: parent));
             Assert.That(reused, Is.SameAs(panel));
             Assert.That(reused.Canvas, Is.SameAs(canvas));
             Assert.That(reused.GetComponents<Canvas>(), Has.Length.EqualTo(1));
             Assert.That(reused.LoadedCount, Is.EqualTo(2));
-            Assert.That(reused.ArgsCount, Is.EqualTo(2));
             Assert.That(reused.OpenCount, Is.EqualTo(2));
+            Assert.That(reused.Token, Is.Zero, "新会话使用本次数据。");
             yield return null;
             Assert.That(reused.LoadedCount, Is.EqualTo(2));
         }
@@ -1943,7 +2085,7 @@ namespace YLFramework.Core.Tests
                     wrongCallbacks++;
                 }
             };
-            var result = Track(_module.LoadPanel<YLCoreSmokePanel>(expected, root: root));
+            var result = Track(_module.OpenPanel(expected.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             Assert.That(result, Is.Not.SameAs(wrongPanel));
             Assert.That(wrongCallbacks, Is.Zero, "不能先初始化错源实例再事后修正来源。");
             Assert.That(typeof(View).GetField("DirectSource", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(result), Is.SameAs(expected));
@@ -1960,7 +2102,7 @@ namespace YLFramework.Core.Tests
             var prefab = Template<YLCoreSmokePanel>("YLCore.PanelThroughView", true);
             var args = NewArgs();
             var error = Assert.Throws<InvalidOperationException>(() => _module.LoadView<View>(prefab, loadViewArgs: args));
-            StringAssert.Contains("LoadPanel", error.Message);
+            StringAssert.Contains("OpenPanel", error.Message);
             AssertArgsReleased(args);
             args = NewArgs();
             // 普通 View 没有公开 direct Async 重载，直接覆盖已有生产内核的同一拒绝边界。
@@ -1970,7 +2112,7 @@ namespace YLFramework.Core.Tests
             yield return pending;
             Assert.That(pending.Status, Is.EqualTo(LoadViewStatus.Failed));
             Assert.That(pending.Exception, Is.TypeOf<InvalidOperationException>());
-            StringAssert.Contains("LoadPanel", pending.Exception.Message);
+            StringAssert.Contains("OpenPanel", pending.Exception.Message);
             AssertArgsReleased(args);
             Assert.That(prefab.GetComponent<YLCoreSmokePanel>().LoadedCount, Is.Zero);
             Assert.That(_module.GetViews<View>(), Is.Empty);
@@ -2219,9 +2361,8 @@ namespace YLFramework.Core.Tests
             args.SetObject("retained", prefab);
             Assert.Throws<InvalidOperationException>(() => _module.LoadView(prefab, loadViewArgs: args));
             AssertArgsReleased(args);
-            args = NewArgs();
-            Assert.Throws<InvalidOperationException>(() => _module.LoadPanel("unused", loadViewArgs: args));
-            AssertArgsReleased(args);
+            Assert.Throws<InvalidOperationException>(() => _module.OpenPanel<YLCoreSmokePanel, int>("unused", 17));
+            Assert.That(_module.GetViews<PanelBase>(), Is.Empty);
             yield return StartModule();
             args = NewArgs();
             Assert.Throws<ArgumentNullException>(() => _module.LoadView((GameObject)null, loadViewArgs: args));
@@ -2276,7 +2417,7 @@ namespace YLFramework.Core.Tests
                 Assert.Throws<InvalidOperationException>(() => _module.LoadView(prefab, loadViewArgs: args));
                 EventBus.Default.Send(YLCoreSmokeView.ProbeEvent);
                 Assert.That(view.EventCount, Is.Zero);
-                var sibling = Track(_module.LoadPanel<YLCoreSmokePanel>(siblingPrefab, root: siblingRoot));
+                var sibling = Track(_module.OpenPanel(siblingPrefab.GetComponent<YLCoreSmokePanel>(), 0, root: siblingRoot));
                 Assert.That(sibling.IsLoaded, Is.True, "Other valid objects may initialize inside the transaction.");
             };
             YLCoreSmokeView.ArgsProbe = (view, borrowed) =>
@@ -2373,22 +2514,20 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
-        public IEnumerator FrameworkPreparationFailureReleasesArgsAndDoesNotLeaveTemporaryRegistration()
+        public IEnumerator FrameworkPreparationFailureSkipsOpenAndLeavesNoTemporaryRegistration()
         {
             yield return StartModule();
             var prefab = Template<YLCoreSmokePanel>("YLCoreInvalidCanvasPrefab", true);
             prefab.AddComponent<Canvas>();
             var root = PolicyRoot("YLCore.InvalidCanvasRoot");
             root.Canvas.sortingOrder = short.MaxValue;
-            var args = NewArgs();
-            Assert.Throws<ArgumentOutOfRangeException>(() => _module.LoadPanel<YLCoreSmokePanel>(prefab, args, root));
-            AssertArgsReleased(args);
+            Assert.Throws<ArgumentOutOfRangeException>(() => _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 17, root));
             Assert.That(_module.GetViews<View>(), Is.Empty);
             var all = Resources.FindObjectsOfTypeAll<YLCoreSmokePanel>().Where(view => view && view.gameObject.scene.IsValid() &&
                 view.gameObject.name == prefab.name + "(Clone)").ToArray();
             Assert.That(all, Is.Empty, "排序空间预校验必须先于实例取得。初始化中失败的回滚由独立用例覆盖。");
             Assert.That(prefab.GetComponent<YLCoreSmokePanel>().LoadedCount, Is.Zero);
-            Assert.That(prefab.GetComponent<YLCoreSmokePanel>().ArgsCount, Is.Zero);
+            Assert.That(prefab.GetComponent<YLCoreSmokePanel>().OpenCount, Is.Zero);
             yield return null;
         }
 
@@ -2655,6 +2794,92 @@ namespace YLFramework.Core.Tests
             Assert.That(_module.AttachViews(root.gameObject).Count, Is.EqualTo(3));
             Assert.That(existing.LoadedCount, Is.EqualTo(1));
             Assert.That(root.gameObject.activeSelf, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator HierarchyAttachSkipsUnopenedTypedPanels() => AssertImplicitPanelAttach(false);
+
+        [UnityTest]
+        public IEnumerator InterfacePanelAcceptsTypedVariableExplicitTypeArgumentsAndTypedNull()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("InterfacePanelRoot");
+            var prefab = Template<InterfaceItemPanel>("InterfaceItem", true).GetComponent<InterfaceItemPanel>();
+            var concrete = new PanelTestItem();
+            IPanelTestItem argument = concrete;
+            var panel = Track(_module.OpenPanel(prefab, argument, root));
+            Assert.That(panel.Item, Is.SameAs(concrete));
+            var second = new PanelTestItem();
+            Assert.That(_module.OpenPanel<InterfaceItemPanel, IPanelTestItem>(prefab, second, root).Item, Is.SameAs(second));
+            Assert.That(_module.OpenPanel(prefab, (IPanelTestItem)null, root).Item, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator SceneAttachSkipsUnopenedTypedPanels() => AssertImplicitPanelAttach(true);
+
+        private IEnumerator AssertImplicitPanelAttach(bool scanScene)
+        {
+            yield return StartModule();
+            var root = PolicyRoot("YLCore.AttachPanels");
+            var layer = root.GetLayer(0);
+            var ordinary = Template<YLCoreSmokeView>("OrdinaryView").GetComponent<YLCoreSmokeView>();
+            ordinary.transform.SetParent(layer, false);
+            var withoutArgs = Template<YLCoreAttachWithoutArgsPanel>("WithoutArgs", true).GetComponent<YLCoreAttachWithoutArgsPanel>();
+            withoutArgs.transform.SetParent(layer, false);
+            var required = Template<YLCoreSmokePanel>("RequiredArgs", true).GetComponent<YLCoreSmokePanel>();
+            required.transform.SetParent(layer, false);
+            var child = Template<YLCoreSmokeView>("RequiredPanelChild").GetComponent<YLCoreSmokeView>();
+            child.transform.SetParent(required.transform, false);
+            child.gameObject.SetActive(true);
+            var deeper = Template<YLCoreSmokePanel>("DeeperTyped", true).GetComponent<YLCoreSmokePanel>();
+            deeper.transform.SetParent(child.transform, false);
+
+            var scene = scanScene ? OwnScene("YLCore.AttachPanelsScene") : root.gameObject.scene;
+            if (scanScene)
+            {
+                SceneManager.MoveGameObjectToScene(root.gameObject, scene);
+            }
+
+            List<View> Attach() => scanScene ? _module.AttachViews(scene) : _module.AttachViews(root.gameObject);
+
+            Assert.That(Attach(), Is.EquivalentTo(new View[] { ordinary, withoutArgs }));
+            Assert.That(ordinary.IsLoaded && withoutArgs.IsLoaded, Is.True);
+            Assert.That(withoutArgs.OpenCount, Is.EqualTo(1));
+            Assert.That(required.Module, Is.Null);
+            Assert.That(child.Module, Is.Null);
+            Assert.That(child.LoadedCount, Is.Zero);
+            Assert.That(required.gameObject.activeSelf, Is.False);
+            Assert.That(child.gameObject.activeSelf, Is.True);
+            Assert.That(child.gameObject.activeInHierarchy, Is.False);
+
+            Assert.That(_module.AttachPanel(required, 37), Is.SameAs(required));
+            Assert.That(required.transform.parent, Is.SameAs(layer));
+            Assert.That(required.Root, Is.SameAs(root));
+            Assert.That(required.Token, Is.EqualTo(37));
+            var handle = required.CaptureHandle();
+            Assert.That(_module.AttachPanel(required, 88), Is.SameAs(required));
+            Assert.That(required.Token, Is.EqualTo(37));
+            Assert.That(handle.IsValid, Is.True);
+            Assert.That(required.OpenCount, Is.EqualTo(1));
+            Assert.That(required.gameObject.activeSelf, Is.False);
+
+            Assert.That(_module.AttachViews(required.gameObject), Is.EquivalentTo(new View[] { required, child }));
+            Assert.That(Attach(), Is.EquivalentTo(new View[] { ordinary, withoutArgs, required, child }));
+            Assert.That(deeper.IsLoaded, Is.False);
+            Assert.That(child.Module, Is.SameAs(_module));
+            Assert.That(child.IsLoaded, Is.True);
+            Assert.That(child.LoadedCount, Is.EqualTo(1));
+            Assert.That(child.gameObject.activeInHierarchy, Is.False);
+            Assert.That(withoutArgs.OpenCount, Is.EqualTo(1));
+            Assert.That(required.OpenCount, Is.EqualTo(1));
+
+            _module.Close();
+            Assert.That(_module.GetViews<View>(), Is.Empty);
+            foreach (var view in new View[] { ordinary, withoutArgs, required, child })
+            {
+                Assert.That(view && !view.IsLoaded, Is.True);
+                Assert.That(view.Module, Is.Null);
+            }
         }
 
         [UnityTest]
@@ -3057,9 +3282,9 @@ namespace YLFramework.Core.Tests
                 Assert.That(request.Error, Is.Null.Or.Empty);
                 var root = PolicyRoot("YLPolicy.SharedRoot");
                 var prefab = Template<YLCoreSmokePanel>("YLPolicy.Order", true);
-                var high = Track(other.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var high = Track(other.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { Priority = 210, CoversRoot = true, InstanceMode = PanelInstanceMode.Multiple }));
-                var low = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var low = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { Priority = 50, CoversRoot = true, InstanceMode = PanelInstanceMode.Multiple }));
                 Assert.That(high.Canvas.sortingOrder, Is.GreaterThan(low.Canvas.sortingOrder));
                 Assert.That(high.IsTop(), Is.True);
@@ -3069,14 +3294,14 @@ namespace YLFramework.Core.Tests
                 Assert.That(low.IsVisible, Is.False, "跨 Module 的固定 Priority 高于接受顺序。");
                 low.BringToFront();
                 Assert.That(high.IsTop(), Is.True, "BringToFront 不跨固定 Priority。");
-                var third = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var third = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
                 var stable = high.Canvas.sortingOrder;
                 Assert.That(third.IsVisible, Is.False);
                 third.Close();
                 int visibleAtActivation = 0, hiddenAfterTransition = 0;
                 YLCoreSmokePanel.VisibleProbe = _ => visibleAtActivation++;
-                third = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                third = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
                 Assert.That(third.IsVisible, Is.False, "低优先级窗口首开即受覆盖，不能短暂发布 Visible。");
                 Assert.That(visibleAtActivation, Is.Zero);
@@ -3122,12 +3347,12 @@ namespace YLFramework.Core.Tests
                 _objects.Add(container);
                 container.transform.SetParent(rootB.transform, false);
                 var prefab = Template<YLCoreSmokePanel>("YLPolicy.RootWindow", true);
-                var a = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: rootA,
+                var a = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: rootA,
                     overrides: new PanelOverrides { CoversRoot = true }));
                 var obj = Object.Instantiate(prefab, container.transform, false);
-                var b = Track(_module.AttachView(obj.GetComponent<YLCoreSmokePanel>()));
+                var b = Track(_module.AttachPanel(obj.GetComponent<YLCoreSmokePanel>(), 0));
                 obj.SetActive(true);
-                Assert.That(b.transform.parent, Is.SameAs(container.transform), "Attach 原位，不偷偷使用 LoadPanel 的层容器。");
+                Assert.That(b.transform.parent, Is.SameAs(container.transform), "Attach 原位，不偷偷使用 OpenPanel 的层容器。");
                 Assert.That(b.Root, Is.SameAs(rootB));
                 Assert.That(a.Canvas.enabled, Is.True, "A different effective root cannot occlude this Panel.");
                 Assert.That(b.Canvas, Is.SameAs(b.GetComponent<Canvas>()), "A nested root container is not another Panel's Canvas.");
@@ -3149,10 +3374,10 @@ namespace YLFramework.Core.Tests
             var root = PolicyRoot("YLPolicy.PresetRoot");
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.Preset", true);
             prefab.AddComponent<Canvas>();
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var panel = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Priority = int.MaxValue }));
             Assert.That(panel.EffectiveSettings.priority, Is.EqualTo(int.MaxValue), "业务 Priority 不受 Canvas 的 short 排序空间限制。");
-            var sibling = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var sibling = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Priority = int.MaxValue }));
             Assert.That(sibling.Canvas.sortingOrder, Is.GreaterThan(panel.Canvas.sortingOrder));
             Assert.That(sibling.IsTop(), Is.True, "同 Priority 按接受顺序排序，而非 Dictionary 顺序。");
@@ -3185,13 +3410,13 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLPolicy.ModalRoot");
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.Modal", true);
-            var content = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var content = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
-            var first = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Modal = true }));
-            var second = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var second = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Modal = true }));
-            var overlay = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var overlay = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Layer = 1, ParticipatesInTop = false }));
             Assert.That(content.IsVisible, Is.True, "Modal does not imply full-screen rendering occlusion.");
             Assert.That(content.IsInputBlocked, Is.True);
@@ -3212,7 +3437,7 @@ namespace YLFramework.Core.Tests
             PanelManager.CullCoveredPanels = false;
             try
             {
-                first = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Modal = true }));
                 Assert.That(content.IsInputBlocked, Is.True);
                 first.enabled = false;
@@ -3234,18 +3459,18 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLPolicy.BorrowRoot");
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.BorrowOwner", true);
-            var owner = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var owner = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true }));
             var childObject = new GameObject("YLPolicy.BorrowedChild", typeof(RectTransform));
             _objects.Add(childObject);
             childObject.transform.SetParent(owner.transform, false);
-            var child = _module.AttachView(childObject.AddComponent<YLCoreSmokePanel>());
+            var child = _module.AttachPanel(childObject.AddComponent<YLCoreSmokePanel>(), 0);
             Assert.That(child.Canvas, Is.Not.SameAs(owner.Canvas));
             Assert.That(child.Root, Is.SameAs(root));
             Assert.That(child.EffectiveSettings.coversRoot, Is.False);
             child.UpdateDisplay(new PanelOverrides { Priority = int.MaxValue });
             Assert.That(child.IsTop(), Is.True);
-            var covering = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var covering = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Layer = 1, CoversRoot = true }));
             Assert.That(owner.IsVisible, Is.False);
             Assert.That(child.IsVisible, Is.False, "独立子 Panel 仍受同根实际更高的 CoversRoot 遮挡。");
@@ -3268,7 +3493,7 @@ namespace YLFramework.Core.Tests
             var root = CorePanelTestRoots.Create(host, activate: false);
             Assert.That(typeof(UIRootContext).GetField("canvas", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(root), Is.Null,
                 "必须覆盖从未 OnEnable 的根，不能以先激活再停用代替首次 inactive 使用。");
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLPanel.InitiallyInactive", true), root: root));
+            var panel = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLPanel.InitiallyInactive", true).GetComponent<YLCoreSmokePanel>(), 0, root: root));
             var session = ViewSession(panel);
             Assert.That(panel.IsLoaded, Is.True);
             Assert.That(panel.Root, Is.SameAs(root));
@@ -3329,10 +3554,10 @@ namespace YLFramework.Core.Tests
                 Assert.That(rootB.gameObject.scene, Is.EqualTo(sceneB));
                 SceneManager.SetActiveScene(sceneA);
                 _module.PanelRoot = rootA;
-                var a = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab));
+                var a = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0));
                 _module.PanelRoot = rootB;
-                var b = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab));
-                var d = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: persistent,
+                var b = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0));
+                var d = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: persistent,
                     overrides: new PanelOverrides { Priority = 100, CoversRoot = true }));
                 Assert.That(a.Root, Is.SameAs(rootA), "重新绑定只影响之后接受的请求。");
                 Assert.That(b.Root, Is.SameAs(rootB));
@@ -3370,8 +3595,8 @@ namespace YLFramework.Core.Tests
             var rootA = PolicyRoot("YLPolicy.MovingRootA");
             var rootB = PolicyRoot("YLPolicy.MovingRootB");
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.Moving", true);
-            var moving = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: rootA));
-            var other = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: rootB));
+            var moving = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: rootA));
+            var other = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: rootB));
             var session = ViewSession(moving);
             moving.transform.SetParent(rootB.GetLayer(0), false);
             Object.DestroyImmediate(rootA.gameObject);
@@ -3392,8 +3617,6 @@ namespace YLFramework.Core.Tests
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.Initialization", true);
             var failure = new InvalidOperationException("YLPolicy.InitializationSortingFailure");
             YLCoreSmokePanel prepared = null;
-            var args = NewArgs();
-            args.SetObject("retained", _module);
             root.Canvas.sortingOrder = 98;
             YLCoreSmokePanel.SortingProbe = (_, order) =>
             {
@@ -3409,11 +3632,12 @@ namespace YLFramework.Core.Tests
             };
             try
             {
-                Assert.That(Assert.Throws<InvalidOperationException>(() => _module.LoadPanel<YLCoreSmokePanel>(prefab, args, root)), Is.SameAs(failure));
+                Assert.That(Assert.Throws<InvalidOperationException>(() => _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 17, root)), Is.SameAs(failure));
                 Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.Empty);
                 Assert.That(prepared.IsLoaded, Is.False);
                 Assert.That(prepared.RemovedCount, Is.EqualTo(1));
-                AssertArgsReleased(args);
+                Assert.That(prepared.OpenCount, Is.Zero);
+                Assert.That(prepared.CaptureHandle().IsValid, Is.False);
             }
             finally
             {
@@ -3442,13 +3666,13 @@ namespace YLFramework.Core.Tests
                 {
                     outer = Track(panel);
                     LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("InvalidOperationException: YLPolicy.OuterObserver"));
-                    child = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                    child = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                         overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Priority = -100 }));
                 }
             };
             try
             {
-                var loaded = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var loaded = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
                 Assert.That(loaded, Is.SameAs(outer));
                 Assert.That(outer.IsLoaded && child.IsLoaded, Is.True);
@@ -3484,7 +3708,7 @@ namespace YLFramework.Core.Tests
                 prefab.AddComponent<CanvasGroup>().alpha = .6f;
                 prefab.AddComponent<UnityEngine.UI.Button>();
             }
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+            var panel = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             var rect = (RectTransform)panel.transform;
             rect.anchorMin = new Vector2(.1f, .3f);
             rect.anchorMax = new Vector2(.6f, .8f);
@@ -3496,7 +3720,7 @@ namespace YLFramework.Core.Tests
             var changes = new PanelOverrides { Layer = 1, Priority = 23, Modal = true };
             if (reopen)
             {
-                Assert.That(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root, overrides: changes), Is.SameAs(panel));
+                Assert.That(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root, overrides: changes), Is.SameAs(panel));
             }
             else
             {
@@ -3533,8 +3757,8 @@ namespace YLFramework.Core.Tests
             var rootA = PolicyRoot("YLPolicy.AtomicRootA");
             var rootB = PolicyRoot("YLPolicy.AtomicRootB");
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.Atomic", true);
-            var a = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: rootA));
-            var b = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: rootB));
+            var a = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: rootA));
+            var b = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: rootB));
             var rect = (RectTransform)a.transform;
             rect.anchorMin = new Vector2(.2f, .3f);
             rect.anchorMax = new Vector2(.7f, .9f);
@@ -3572,17 +3796,17 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var rootA = PolicyRoot("YLPolicy.ChildMovingRoot");
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.BorrowMoving", true);
-            var a = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: rootA,
+            var a = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: rootA,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
-            var b = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: rootA,
+            var b = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: rootA,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             var obj = new GameObject("YLPolicy.LiveBorrowed", typeof(RectTransform));
             _objects.Add(obj);
             obj.transform.SetParent(a.transform, false);
-            var child = _module.AttachView(obj.AddComponent<YLCoreSmokePanel>());
+            var child = _module.AttachPanel(obj.AddComponent<YLCoreSmokePanel>(), 0);
             var canvas = child.Canvas;
             var session = ViewSession(child);
-            var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: rootA,
+            var modal = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: rootA,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Modal = true }));
             obj.transform.SetParent(b.transform, false);
             yield return null;
@@ -3599,16 +3823,261 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
+        public IEnumerator BorrowedPanelReparentClosesWithNewParentWhenOldParentClosesFirst() => VerifyBorrowedPanelReparent(true);
+
+        [UnityTest]
+        public IEnumerator BorrowedPanelReparentClosesWithNewParentWhenNewParentClosesFirst() => VerifyBorrowedPanelReparent(false);
+
+        private IEnumerator VerifyBorrowedPanelReparent(bool closeOldFirst)
+        {
+            yield return StartModule();
+            var root = PolicyRoot("YLPolicy.Reparent");
+            var source = Template<YLCoreSmokePanel>("FormerParent", true).GetComponent<YLCoreSmokePanel>();
+            var target = Template<YLCoreSmokePanel>("CurrentParent", true).GetComponent<YLCoreSmokePanel>();
+            var a = Track(_module.OpenPanel(source, 0, root));
+            var b = Track(_module.OpenPanel(target, 0, root));
+            var container = new GameObject("Container", typeof(RectTransform));
+            _objects.Add(container);
+            container.transform.SetParent(a.transform, false);
+            var child = Template<YLCoreSmokePanel>("BorrowedChild", true).GetComponent<YLCoreSmokePanel>();
+            child.transform.SetParent(container.transform, false);
+            _module.AttachPanel(child, 17);
+            child.gameObject.SetActive(true);
+            var handle = child.CaptureHandle();
+
+            container.transform.SetParent(b.transform, false);
+            if (closeOldFirst)
+            {
+                a.Close();
+                Assert.That(handle.IsValid, Is.True);
+                Assert.That(child.RemovedCount, Is.Zero);
+                Assert.That(child.Token, Is.EqualTo(17));
+                Assert.That(child.transform.IsChildOf(b.transform), Is.True);
+            }
+
+            b.Close();
+            Assert.That(child.RemovedCount, Is.EqualTo(1));
+            Assert.That(handle.IsValid, Is.False);
+            Assert.That(child.Module, Is.Null);
+            Assert.That(child.gameObject.activeSelf, Is.False);
+            Assert.That(child.transform.parent, Is.SameAs(root.GetLayer(0)));
+            if (!closeOldFirst)
+            {
+                a.Close();
+            }
+
+            Assert.That(Track(_module.OpenPanel(source, 1, root)), Is.SameAs(a));
+            Assert.That(Track(_module.OpenPanel(target, 2, root)), Is.SameAs(b));
+            Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.EquivalentTo(new[] { a, b }));
+            Assert.That(child.RemovedCount, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator MovingTemplatePanelDiscardsItsIncompleteFormerParent()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("YLPolicy.MovedTemplate");
+            var source = Template<YLCoreSmokePanel>("SourceWithChild", true).GetComponent<YLCoreSmokePanel>();
+            var target = Template<YLCoreSmokePanel>("TargetWithoutChild", true).GetComponent<YLCoreSmokePanel>();
+            var templateChild = Template<YLCoreSmokePanel>("TemplateChild", true).GetComponent<YLCoreSmokePanel>();
+            templateChild.transform.SetParent(source.transform, false);
+            var a = Track(_module.OpenPanel(source, 0, root));
+            var b = Track(_module.OpenPanel(target, 0, root));
+            var child = a.transform.Find("TemplateChild").GetComponent<YLCoreSmokePanel>();
+            _module.AttachPanel(child, 8);
+            child.gameObject.SetActive(true);
+            var handle = child.CaptureHandle();
+
+            child.transform.SetParent(b.transform, false);
+            a.Close();
+            Assert.That(handle.IsValid, Is.True);
+            var freshA = Track(_module.OpenPanel(source, 1, root));
+            Assert.That(freshA, Is.Not.SameAs(a));
+            Assert.That(freshA.transform.Find("TemplateChild"), Is.Not.Null);
+            b.Close();
+            Assert.That(child.RemovedCount, Is.EqualTo(1));
+            Assert.That(child.transform.parent, Is.SameAs(root.GetLayer(0)));
+            Assert.That(Track(_module.OpenPanel(target, 2, root)), Is.SameAs(b));
+            Assert.That(b.GetComponentsInChildren<YLCoreSmokePanel>(true), Is.EqualTo(new[] { b }));
+        }
+
+        [UnityTest]
+        public IEnumerator ReparentedIndependentPanelReturnsToItsOwnPoolOnce()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("YLPolicy.IndependentReparent");
+            var parent = Template<YLCoreSmokePanel>("IndependentParent", true).GetComponent<YLCoreSmokePanel>();
+            var source = Template<YLCoreSmokePanel>("IndependentChild", true).GetComponent<YLCoreSmokePanel>();
+            var multiple = new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple };
+            var a = Track(_module.OpenPanel(parent, 0, root, multiple));
+            var b = Track(_module.OpenPanel(parent, 0, root, multiple));
+            var child = Track(_module.OpenPanel(source, 7, root));
+            var handle = child.CaptureHandle();
+            child.transform.SetParent(a.transform, false);
+            child.transform.SetParent(b.transform, false);
+
+            a.Close();
+            Assert.That(handle.IsValid, Is.True);
+            b.Close();
+            Assert.That(handle.IsValid, Is.False);
+            Assert.That(child.RemovedCount, Is.EqualTo(1));
+            Assert.That(child.transform.IsChildOf(b.transform), Is.False);
+            Assert.That(Track(_module.OpenPanel(source, 8, root, multiple)), Is.SameAs(child));
+            Assert.That(Track(_module.OpenPanel(source, 9, root, multiple)), Is.Not.SameAs(child));
+            Assert.That(child.Token, Is.EqualTo(8));
+        }
+
+        [UnityTest]
+        public IEnumerator ParentCloseRecapturesChildMovedInByOnRemove()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("YLPolicy.OnRemoveReparent");
+            var source = Template<YLCoreSmokePanel>("Parent", true).GetComponent<YLCoreSmokePanel>();
+            var multiple = new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple };
+            var a = Track(_module.OpenPanel(source, 0, root, multiple));
+            var b = Track(_module.OpenPanel(source, 1, root, multiple));
+            var child = Template<YLCoreSmokePanel>("BorrowedChild", true).GetComponent<YLCoreSmokePanel>();
+            child.transform.SetParent(a.transform, false);
+            _module.AttachPanel(child, 7);
+            var handle = child.CaptureHandle();
+            b.RemoveAction = () => child.transform.SetParent(b.transform, false);
+
+            b.Close();
+            b.RemoveAction = null;
+            Assert.That(child.RemovedCount, Is.EqualTo(1));
+            Assert.That(child.transform.parent, Is.SameAs(root.GetLayer(0)));
+            Assert.That(handle.IsValid, Is.False);
+            Assert.That(a.IsLoaded, Is.True);
+            a.Close();
+            Assert.That(child.RemovedCount, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator LayerChangeToRootEndsParentCascadeWithoutEndingChildSession()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("YLPolicy.LiftedBorrowedChild");
+            var source = Template<YLCoreSmokePanel>("Parent", true).GetComponent<YLCoreSmokePanel>();
+            var parent = Track(_module.OpenPanel(source, 0, root));
+            var child = Template<YLCoreSmokePanel>("BorrowedChild", true).GetComponent<YLCoreSmokePanel>();
+            child.transform.SetParent(parent.transform, false);
+            _module.AttachPanel(child, 7);
+            child.gameObject.SetActive(true);
+            var handle = child.CaptureHandle();
+
+            child.UpdateDisplay(new PanelOverrides { Layer = 1 });
+            parent.Close();
+            Assert.That(child.transform.parent, Is.SameAs(root.GetLayer(1)));
+            Assert.That(child.RemovedCount, Is.Zero);
+            Assert.That(handle.IsValid, Is.True);
+            Assert.That(handle.TryClose(), Is.True);
+            Assert.That(child.RemovedCount, Is.EqualTo(1));
+        }
+
+#if ENABLE_LEGACY_INPUT_MANAGER
+        [UnityTest]
+        public IEnumerator CachedTypedChildNeedsNewDataBeforeReceivingLegacyClicks() => VerifyCachedTypedChildInput(true);
+#endif
+#if ENABLE_INPUT_SYSTEM
+        [UnityTest]
+        public IEnumerator CachedTypedChildNeedsNewDataBeforeReceivingInputSystemClicks() => VerifyCachedTypedChildInput(false);
+#endif
+        private IEnumerator VerifyCachedTypedChildInput(bool legacy)
+        {
+            yield return StartModule();
+            using (var pointer = CreateNativePointer(legacy))
+            {
+                var root = PolicyRoot("YLPolicy.CachedTypedChild");
+                var source = Template<YLCoreSmokePanel>("Parent", true).GetComponent<YLCoreSmokePanel>();
+                var templateChild = Template<YLCoreSmokePanel>("TypedChild", true).GetComponent<YLCoreSmokePanel>();
+                templateChild.transform.SetParent(source.transform, false);
+                var control = new GameObject("Action", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
+                control.transform.SetParent(templateChild.transform, false);
+                ((RectTransform)control.transform).sizeDelta = new Vector2(150, 70);
+                var parent = Track(_module.OpenPanel(source, 0, root));
+                var child = parent.transform.Find("TypedChild").GetComponent<YLCoreSmokePanel>();
+                var button = child.GetComponentInChildren<UnityEngine.UI.Button>(true);
+                int clicks = 0;
+                button.onClick.AddListener(() => clicks++);
+                _module.AttachPanel(child, 17);
+                child.gameObject.SetActive(true);
+                var old = child.CaptureHandle();
+                yield return null;
+                yield return null;
+                pointer.Bind();
+                Canvas.ForceUpdateCanvases();
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(null, button.transform.position);
+                yield return Click();
+                Assert.That(clicks, Is.EqualTo(1));
+                var system = UnityEngine.EventSystems.EventSystem.current;
+                Assert.That(system.currentSelectedGameObject, Is.SameAs(button.gameObject));
+
+                var other = new YLCoreConsumerModule();
+                try
+                {
+                    parent.Close();
+                    Assert.That(old.IsValid, Is.False);
+                    Assert.That(child.RemovedCount, Is.EqualTo(1));
+                    var capture = button.GetComponent("PanelInputCapture");
+                    Assert.That(capture, Is.Not.Null);
+                    Assert.That(capture.GetType().GetField("_frameOwner", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(capture),
+                        Is.Null, "休眠的缓存控件不能继续持有上一个根和输入会话。");
+                    var request = ModuleManager.StartUpModule(other);
+                    yield return request;
+                    Assert.That(request.Error, Is.Null.Or.Empty);
+                    Assert.That(Track(other.OpenPanel(source, 1, root)), Is.SameAs(parent));
+                    yield return null;
+                    Canvas.ForceUpdateCanvases();
+                    yield return Click();
+                    Assert.That(clicks, Is.EqualTo(1), "缓存子窗在获得本轮数据前不能收到原生点击。");
+                    Assert.That(child.gameObject.activeSelf, Is.False);
+                    Assert.That(child.IsVisible, Is.False);
+                    Assert.That(system.currentSelectedGameObject, Is.Not.SameAs(button.gameObject));
+
+                    other.AttachPanel(child, 29);
+                    child.gameObject.SetActive(true);
+                    yield return null;
+                    Canvas.ForceUpdateCanvases();
+                    yield return Click();
+                    Assert.That(clicks, Is.EqualTo(2));
+                    Assert.That(child.Token, Is.EqualTo(29));
+                    Assert.That(child.OpenCount, Is.EqualTo(2));
+                    Assert.That(old.TryClose(), Is.False);
+                    Assert.That(child.Module, Is.SameAs(other));
+                }
+                finally
+                {
+                    if (ReferenceEquals(ModuleManager.GetModule(other.ModuleName), other))
+                    {
+                        other.Close();
+                    }
+
+                    _classPool.Restore(new Module[] { other });
+                }
+
+                IEnumerator Click()
+                {
+                    pointer.Queue(point, 0);
+                    yield return null;
+                    pointer.Queue(point, 1);
+                    yield return null;
+                    pointer.Queue(point, 0);
+                    yield return null;
+                }
+            }
+        }
+
+        [UnityTest]
         public IEnumerator PanelPolicyHighModalPriorityDoesNotConsumeGeneratedSortingSpace()
         {
             yield return StartModule();
             var root = PolicyRoot("YLPolicy.PriorityGroupRoot");
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.PriorityGroup", true);
-            var content = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var content = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
-            var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var modal = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Modal = true, Priority = int.MaxValue }));
-            var next = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var next = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             Assert.That(next.SortingOrder, Is.GreaterThan(content.SortingOrder));
             Assert.That(modal.SortingOrder, Is.GreaterThan(next.SortingOrder));
@@ -3623,7 +4092,7 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLPolicy.SortingLayerRoot");
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.DefaultLayer", true);
-            var low = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var low = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { Priority = int.MaxValue, CoversRoot = true }));
             var layeredPrefab = Template<YLCoreSmokePanel>("YLPolicy.UpperLayer", true);
             var layer = SortingLayer.layers.FirstOrDefault(candidate =>
@@ -3634,12 +4103,12 @@ namespace YLFramework.Core.Tests
             root.Canvas.sortingLayerID = layer;
             Assert.That(root.Canvas.sortingLayerID, Is.EqualTo(layer), "先确认原生根接受 SortingLayer，不能用忽略该属性的屏幕空间根作输入。");
             layeredPrefab.AddComponent<Canvas>().sortingLayerID = 0;
-            var high = Track(_module.LoadPanel<YLCoreSmokePanel>(layeredPrefab, root: root,
+            var high = Track(_module.OpenPanel(layeredPrefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { Layer = 1, Priority = int.MinValue, CoversRoot = true }));
             Assert.That(high.IsTop(), Is.True);
             Assert.That(low.IsVisible, Is.False);
             Assert.That(high.IsVisible, Is.True);
-            var next = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLPolicy.NextLayer", true), root: root,
+            var next = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLPolicy.NextLayer", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { Priority = int.MaxValue }));
             Assert.That(next.SortingOrder, Is.GreaterThan(low.SortingOrder).And.LessThan(high.SortingOrder));
             Assert.That(low.Canvas.sortingLayerID, Is.EqualTo(layer));
@@ -3655,7 +4124,7 @@ namespace YLFramework.Core.Tests
             _objects.Add(bare);
             var barePanel = new GameObject("YLPolicy.BarePanel", typeof(RectTransform), typeof(YLCoreSmokePanel));
             barePanel.transform.SetParent(bare.transform, false);
-            Assert.Throws<InvalidOperationException>(() => _module.AttachView(barePanel.GetComponent<YLCoreSmokePanel>()));
+            Assert.Throws<InvalidOperationException>(() => _module.AttachPanel(barePanel.GetComponent<YLCoreSmokePanel>(), 0));
             Assert.That(barePanel != null, Is.True, "拒绝裸 Canvas 不销毁调用方的外部对象。");
             Assert.That(bare.GetComponent<UIRootContext>(), Is.Null, "Attach 不自动补上下文。");
             var outer = PolicyRoot("YLPolicy.OuterRoot");
@@ -3666,8 +4135,8 @@ namespace YLFramework.Core.Tests
             PanelManager.RegisterRoot(firstRoot);
             PanelManager.RegisterRoot(secondRoot);
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.ExplicitRootPanel", true);
-            var a = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: firstRoot, overrides: new PanelOverrides { CoversRoot = true }));
-            var b = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: secondRoot, overrides: new PanelOverrides { CoversRoot = true }));
+            var a = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: firstRoot, overrides: new PanelOverrides { CoversRoot = true }));
+            var b = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: secondRoot, overrides: new PanelOverrides { CoversRoot = true }));
             Assert.That(a.Root, Is.SameAs(firstRoot));
             Assert.That(b.Root, Is.SameAs(secondRoot));
             Assert.That(a.IsVisible && b.IsVisible && a.IsTop() && b.IsTop(), Is.True);
@@ -3680,9 +4149,9 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLPolicy.SortObserverRoot");
             var prefab = Template<YLCoreSmokePanel>("YLPolicy.SortObserver", true);
-            var first = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Priority = 100 }));
-            var second = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var second = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Priority = 100 }));
             int following = 0;
             YLCoreSmokePanel.SortingProbe = (panel, _) =>
@@ -3700,7 +4169,7 @@ namespace YLFramework.Core.Tests
             try
             {
                 LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("InvalidOperationException: YLPolicy.SortObserverFailure"));
-                var third = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var third = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
                 Assert.That(following, Is.EqualTo(1));
                 Assert.That(first.IsLoaded && second.IsLoaded && third.IsLoaded, Is.True);
@@ -3718,10 +4187,10 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLWindow.UniqueRoot");
             var prefab = Template<YLCoreSmokePanel>("YLWindow.Unique", true);
-            var first = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+            var first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             Assert.That(first.gameObject.activeSelf && first.IsVisible, Is.True, "Open must show even an initially inactive prefab.");
             var session = ViewSession(first);
-            var again = _module.LoadPanel<YLCoreSmokePanel>(prefab, root: root);
+            var again = _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
             Assert.That(again, Is.SameAs(first));
             Assert.That(ViewSession(again), Is.SameAs(session));
             Assert.That(_module.GetViews<YLCoreSmokePanel>(), Has.Count.EqualTo(1));
@@ -3729,7 +4198,7 @@ namespace YLFramework.Core.Tests
             Assert.That(first.OpenCount, Is.EqualTo(2));
             first.Close();
             Assert.That(first.Module, Is.Null);
-            var reopened = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+            var reopened = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             Assert.That(reopened, Is.SameAs(first));
             Assert.That(ViewSession(reopened), Is.Not.SameAs(session));
             Assert.That(reopened.Module, Is.SameAs(_module));
@@ -3741,52 +4210,51 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLWindow.AsyncRoot");
             var prefab = Template<YLCoreSmokePanel>("YLWindow.Async", true);
-            var request = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, root: root);
-            Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Pending));
-            var rejectedArgs = NewArgs();
-            Assert.Throws<InvalidOperationException>(() => _module.LoadPanel<YLCoreSmokePanel>(prefab, rejectedArgs, root));
-            AssertArgsReleased(rejectedArgs);
-            Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Pending));
+            var request = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
+            Assert.That(request.Status, Is.EqualTo(PanelOpenStatus.Pending));
+            Assert.Throws<InvalidOperationException>(() => _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 17, root));
+            Assert.That(request.Status, Is.EqualTo(PanelOpenStatus.Pending));
             Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.Empty, "同步拒绝不能接管异步生产或交付半初始化对象。");
-            var nextArgs = NewArgs();
-            nextArgs.SetInt("token", 42);
-            var next = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, nextArgs, root);
+            var next = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 42, root);
             Assert.That(((IEnumerable)typeof(Module).GetField("PendingViews", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_module)).Cast<object>().Count(), Is.EqualTo(2));
             request.Abort();
             request.Abort();
-            Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Canceled));
-            Assert.That(next.Status, Is.EqualTo(LoadViewStatus.Pending));
+            Assert.That(request.Status, Is.EqualTo(PanelOpenStatus.Canceled));
+            Assert.That(next.Status, Is.EqualTo(PanelOpenStatus.Pending));
             yield return next;
-            Assert.That(next.Status, Is.EqualTo(LoadViewStatus.Succeeded), next.Error);
+            Assert.That(next.Status, Is.EqualTo(PanelOpenStatus.Succeeded), next.Error);
             var panel = Track(next.Panel);
             Assert.That(panel.Token, Is.EqualTo(42));
-            AssertArgsReleased(nextArgs);
+            Assert.That(next.Handle.IsValid, Is.True);
             Assert.That(panel.gameObject.activeSelf && panel.IsVisible, Is.True);
             var session = ViewSession(panel);
-            var again = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, root: root);
-            Assert.That(again.Status, Is.EqualTo(LoadViewStatus.Pending), "有效实例也先返回 Pending，数据回调最早下一帧。");
+            var again = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
+            Assert.That(again.Status, Is.EqualTo(PanelOpenStatus.Pending), "有效实例也先返回 Pending，数据回调最早下一帧。");
             Assert.That(panel.OpenCount, Is.EqualTo(1));
             yield return again;
-            Assert.That(again.Status, Is.EqualTo(LoadViewStatus.Succeeded));
+            Assert.That(again.Status, Is.EqualTo(PanelOpenStatus.Succeeded));
             Assert.That(again.Panel, Is.SameAs(panel));
+            Assert.That(again.Handle.IsValid, Is.True);
+            Assert.That(next.Status, Is.EqualTo(PanelOpenStatus.Succeeded));
+            Assert.That(next.Handle.TryClose(), Is.False);
             Assert.That(ViewSession(panel), Is.SameAs(session));
             Assert.That(panel.LoadedCount, Is.EqualTo(1));
             Assert.That(panel.OpenCount, Is.EqualTo(2));
             panel.Close();
-            var canceledArgs = NewArgs();
-            var canceled = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, canceledArgs, root);
+            var canceled = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 93, root);
             canceled.Abort();
             yield return null;
-            Assert.That(canceled.Status, Is.EqualTo(LoadViewStatus.Canceled));
+            Assert.That(canceled.Status, Is.EqualTo(PanelOpenStatus.Canceled));
             Assert.That(canceled.Panel, Is.Null);
-            AssertArgsReleased(canceledArgs);
+            Assert.That(canceled.Handle, Is.EqualTo(default(PanelHandle)));
+            Assert.That(panel.Token, Is.Zero);
             Assert.That(panel.OpenCount, Is.EqualTo(2), "全部消费者提交前取消不能调用业务钩子。");
             Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.Empty);
-            var pending = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, root: root);
-            var pendingSibling = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, root: root);
+            var pending = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
+            var pendingSibling = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
             _module.Close();
-            Assert.That(pending.Status, Is.EqualTo(LoadViewStatus.Invalidated));
-            Assert.That(pendingSibling.Status, Is.EqualTo(LoadViewStatus.Invalidated));
+            Assert.That(pending.Status, Is.EqualTo(PanelOpenStatus.Invalidated));
+            Assert.That(pendingSibling.Status, Is.EqualTo(PanelOpenStatus.Invalidated));
             Assert.That(((IEnumerable)typeof(Module).GetField("PendingViews", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_module)).Cast<object>().Count(), Is.Zero);
             yield return null;
             Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.Empty);
@@ -3798,10 +4266,10 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLWindow.DeadPrefabRoot");
             var prefab = Template<YLCoreSmokePanel>("YLWindow.DeadPrefab", true);
-            var request = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, root: root);
+            var request = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
             Object.DestroyImmediate(prefab);
             yield return request;
-            Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Invalidated));
+            Assert.That(request.Status, Is.EqualTo(PanelOpenStatus.Invalidated));
             Assert.That(request.Panel, Is.Null);
         }
 
@@ -3812,8 +4280,8 @@ namespace YLFramework.Core.Tests
             var root = PolicyRoot("YLWindow.MultiRoot");
             var prefab = Template<YLCoreSmokePanel>("YLWindow.Multi", true);
             _module.BindPanelRules(new[] { new PanelRule(prefab, new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CacheOnClose = false }) });
-            var first = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
-            var second = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+            var first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
+            var second = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             Assert.That(first, Is.Not.SameAs(second));
             first.Close();
             Assert.That(first.Module, Is.Null);
@@ -3866,9 +4334,9 @@ namespace YLFramework.Core.Tests
             Assert.That(next.Item, Is.SameAs(first.Item));
             first.Dispose();
             Assert.That(next.IsDone, Is.False, "Old handle cannot close the reused item.");
-            var window = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLTips.RealWindow", true), root: root));
+            var window = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLTips.RealWindow", true).GetComponent<YLCoreSmokePanel>(), 0, root: root));
             Assert.That(window.Module, Is.SameAs(_module));
-            Assert.That(_module.GetViews<Panel>(), Has.Count.EqualTo(2), "Tips 原位 Attach 会话不占用资源 Single 范围。");
+            Assert.That(_module.GetViews<PanelBase>(), Has.Count.EqualTo(2), "Tips 原位 Attach 会话不占用资源 Single 范围。");
             _module.Close();
             Assert.That(next.IsDone, Is.True);
             Assert.That(presenter.ActiveCount, Is.Zero);
@@ -3986,8 +4454,8 @@ namespace YLFramework.Core.Tests
                     prefab.SetActive(false);
                 }
                 int changes = 0;
-                var window = Track(_module.LoadPanel<ColorSelectorWindow>(prefab,
-                    ColorSelectorWindow.Arguments(Color.red, _ => changes++), root));
+                var window = Track(_module.OpenPanel(prefab.GetComponent<ColorSelectorWindow>(),
+                    new ColorSelectorArgs(Color.red, _ => changes++), root));
                 window.gameObject.SetActive(true);
                 yield return null;
                 Canvas.ForceUpdateCanvases();
@@ -4004,7 +4472,7 @@ namespace YLFramework.Core.Tests
                 selector.OnPointerDown(data);
                 Assert.That(window.CurrentColor.g, Is.EqualTo(1).Within(.001f), "An unrelated denying gate on the Panel must not change its original priority.");
                 Assert.That(changes, Is.EqualTo(1));
-                var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLColor.MixedModal" + order, true), root: root,
+                var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLColor.MixedModal" + order, true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
                 modal.gameObject.SetActive(true);
                 modal.UpdateDisplay(new PanelOverrides { Modal = true });
@@ -4050,8 +4518,8 @@ namespace YLFramework.Core.Tests
             canvas.worldCamera = camera;
             canvas.planeDistance = 1;
             int old = 0, current = 0;
-            var first = Track(_module.LoadPanel<ColorSelectorWindow>(prefab,
-                ColorSelectorWindow.Arguments(new Color(1, 0, 0, 0.35f), _ => old++), root));
+            var first = Track(_module.OpenPanel(prefab.GetComponent<ColorSelectorWindow>(),
+                new ColorSelectorArgs(new Color(1, 0, 0, 0.35f), _ => old++), root));
             first.gameObject.SetActive(true);
             first.GetComponent<RectTransform>().anchoredPosition = new Vector2(120, -80);
             first.transform.localScale = new Vector3(0.8f, 0.8f, 1);
@@ -4090,8 +4558,8 @@ namespace YLFramework.Core.Tests
             Assert.That(first.CurrentColor.a, Is.EqualTo(0.35f));
             Assert.That(old, Is.EqualTo(1));
             first.Close();
-            var second = Track(_module.LoadPanel<ColorSelectorWindow>(prefab,
-                ColorSelectorWindow.Arguments(Color.blue, _ => current++), root));
+            var second = Track(_module.OpenPanel(prefab.GetComponent<ColorSelectorWindow>(),
+                new ColorSelectorArgs(Color.blue, _ => current++), root));
             second.gameObject.SetActive(true);
             Assert.That(second, Is.SameAs(first));
             Assert.That(second.CurrentColor, Is.EqualTo(Color.blue));
@@ -4111,7 +4579,7 @@ namespace YLFramework.Core.Tests
         {
             yield return StartModule();
             var root = PolicyRoot("YLInput.ModalRoot");
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.Lower", true), root: root,
+            var lower = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.Lower", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             lower.gameObject.SetActive(true);
             var buttonObject = new GameObject("LowerButton", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
@@ -4130,7 +4598,7 @@ namespace YLFramework.Core.Tests
                 system = input.GetComponent<UnityEngine.EventSystems.EventSystem>();
             }
             system.SetSelectedGameObject(buttonObject);
-            var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.Modal", true), root: root,
+            var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.Modal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             modal.gameObject.SetActive(true);
             modal.UpdateDisplay(new PanelOverrides { Modal = true });
@@ -4164,20 +4632,20 @@ namespace YLFramework.Core.Tests
                 var child = new GameObject(name, typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(YLCoreSelectionInputProbe));
                 child.transform.SetParent(prefab.transform, false);
             }
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var lower = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             lower.gameObject.SetActive(true);
             var system = UnityEngine.EventSystems.EventSystem.current;
             var buttons = lower.GetComponentsInChildren<UnityEngine.UI.Button>();
             buttons[0].GetComponent<YLCoreSelectionInputProbe>().Deselected = lower.Close;
             system.SetSelectedGameObject(buttons[0].gameObject);
-            var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.ReentrantModal", true), root: root,
+            var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.ReentrantModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             modal.gameObject.SetActive(true);
             modal.UpdateDisplay(new PanelOverrides { Modal = true });
             Assert.That(lower.Module, Is.Null);
             modal.Close();
-            var next = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var next = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             Assert.That(next, Is.SameAs(lower));
             next.gameObject.SetActive(true);
@@ -4194,13 +4662,13 @@ namespace YLFramework.Core.Tests
         {
             yield return StartModule();
             var root = PolicyRoot("YLInput.NestedRoot");
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.NestedLower", true), root: root,
+            var lower = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.NestedLower", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             lower.gameObject.SetActive(true);
             var modalPrefab = Template<YLCoreSmokePanel>("YLInput.NestedModal", true);
             modalPrefab.AddComponent<Canvas>();
             var modalObject = Object.Instantiate(modalPrefab, lower.transform, false);
-            var modal = Track(_module.AttachView(modalObject.GetComponent<YLCoreSmokePanel>()));
+            var modal = Track(_module.AttachPanel(modalObject.GetComponent<YLCoreSmokePanel>(), 0));
             var button = new GameObject("NestedModalButton", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(YLCoreSelectionInputProbe));
             button.transform.SetParent(modal.transform, false);
             int deselections = 0;
@@ -4220,14 +4688,14 @@ namespace YLFramework.Core.Tests
         {
             yield return StartModule();
             var root = PolicyRoot("YLInput.SelectCloseRoot");
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.SelectCloseLower", true), root: root,
+            var lower = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.SelectCloseLower", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             lower.gameObject.SetActive(true);
             var previous = new GameObject("Previous", typeof(RectTransform), typeof(UnityEngine.UI.Button));
             previous.transform.SetParent(lower.transform, false);
             var system = UnityEngine.EventSystems.EventSystem.current;
             system.SetSelectedGameObject(previous);
-            var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.SelectCloseModal", true), root: root,
+            var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.SelectCloseModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             var selected = new GameObject("CloseOnSelect", typeof(RectTransform), typeof(UnityEngine.UI.Button), typeof(YLCoreSelectionInputProbe));
             selected.transform.SetParent(modal.transform, false);
@@ -4245,7 +4713,7 @@ namespace YLFramework.Core.Tests
         {
             yield return StartModule();
             var root = PolicyRoot("YLInput.SelectableBoundaryRoot");
-            var outer = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.SelectableBoundaryOuter", true), root: root,
+            var outer = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.SelectableBoundaryOuter", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             var parent = new GameObject("ParentSelectable", typeof(RectTransform), typeof(UnityEngine.UI.Button));
             parent.transform.SetParent(outer.transform, false);
@@ -4253,7 +4721,7 @@ namespace YLFramework.Core.Tests
             child.SetActive(false);
             child.transform.SetParent(parent.transform, false);
             new GameObject("ChildButton", typeof(RectTransform), typeof(UnityEngine.UI.Button)).transform.SetParent(child.transform, false);
-            var error = Assert.Throws<InvalidOperationException>(() => _module.AttachView(child.GetComponent<YLCoreSmokePanel>()));
+            var error = Assert.Throws<InvalidOperationException>(() => _module.AttachPanel(child.GetComponent<YLCoreSmokePanel>(), 0));
             StringAssert.Contains("Selectable", error.Message);
             Assert.That(child.GetComponent<YLCoreSmokePanel>().Module, Is.Null);
             Assert.That(parent.GetComponent<UnityEngine.UI.Button>().interactable, Is.True);
@@ -4265,7 +4733,7 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLInput.LayoutReentryRoot");
             var prefab = Template<YLCoreSmokePanel>("YLInput.LayoutReentryPanel", true);
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+            var panel = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             var surfaceObject = new GameObject("LayoutSurface", typeof(RectTransform), typeof(UnityEngine.UI.HorizontalLayoutGroup));
             surfaceObject.transform.SetParent(panel.transform, false);
             var surface = (RectTransform)surfaceObject.transform;
@@ -4324,7 +4792,7 @@ namespace YLFramework.Core.Tests
                     target.anchoredPosition = expectedPosition;
                 };
                 panel.Close();
-                replacement = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+                replacement = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             };
             void AssertReopenedLayout()
             {
@@ -4368,7 +4836,7 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLInput.GateCleanupRoot");
             var prefab = Template<YLCoreSmokePanel>("YLInput.GateCleanupPanel", true);
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+            var panel = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             foreach (bool destroyButton in new[] { false, true })
             {
                 string phase = destroyButton ? "Retire" : "ReleaseMount";
@@ -4450,7 +4918,7 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLInput.BusinessLayoutRoot");
             var prefab = Template<YLCoreSmokePanel>("YLInput.BusinessLayoutPanel", true);
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+            var panel = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             foreach (var groupType in new[] { typeof(UnityEngine.UI.HorizontalLayoutGroup), typeof(UnityEngine.UI.VerticalLayoutGroup), typeof(UnityEngine.UI.GridLayoutGroup), typeof(YLCoreDerivedHorizontalLayoutGroup) })
             {
@@ -4541,7 +5009,7 @@ namespace YLFramework.Core.Tests
                 yield return null;
                 Compare();
                 Assert.That(panel.IsLoaded, Is.True);
-                var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.LayoutModal", true), root: root,
+                var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.LayoutModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { Modal = true }));
                 Assert.That(controls[2].IsInteractable(), Is.False);
                 Compare();
@@ -4571,7 +5039,7 @@ namespace YLFramework.Core.Tests
                 var retainedGate = controls[0].GetComponent<CanvasGroup>();
                 var previous = panel;
                 panel.Close();
-                panel = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+                panel = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 Assert.That(panel, Is.SameAs(previous));
                 Assert.That(controls[0].GetComponent<CanvasGroup>(), Is.SameAs(retainedGate));
                 Assert.That(panel.IsLoaded && controls[2].IsInteractable(), Is.True);
@@ -4603,12 +5071,12 @@ namespace YLFramework.Core.Tests
             nativeHost.SetActive(false);
             if (!nativeCanGate)
             {
-                Assert.Throws<InvalidOperationException>(() => _module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+                Assert.Throws<InvalidOperationException>(() => _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.Empty, "原生准备已不能隔离时，首次打开必须原子拒绝。");
                 Assert.That(child.GetComponent<CanvasGroup>().ignoreParentGroups, Is.True);
                 child.GetComponent<CanvasGroup>().ignoreParentGroups = false;
             }
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+            var lower = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             lower.gameObject.SetActive(true);
             yield return null;
             var business = lower.GetComponentInChildren<UnityEngine.UI.Button>().GetComponent<CanvasGroup>();
@@ -4617,7 +5085,7 @@ namespace YLFramework.Core.Tests
                 business.ignoreParentGroups = true;
                 LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("InvalidOperationException: .*ignoreParentGroups"));
             }
-            var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.IgnoreGroupModal", true), root: root,
+            var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.IgnoreGroupModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { Modal = true, Layer = 1 }));
             modal.gameObject.SetActive(true);
             if (nativeCanGate)
@@ -4643,7 +5111,7 @@ namespace YLFramework.Core.Tests
         {
             yield return StartModule();
             var root = PolicyRoot("YLInput.BusinessWritesRoot");
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.BusinessWritesLower", true), root: root,
+            var lower = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.BusinessWritesLower", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             lower.gameObject.SetActive(true);
             var nested = new GameObject("NestedSortingCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.GraphicRaycaster));
@@ -4655,7 +5123,7 @@ namespace YLFramework.Core.Tests
             var graphic = child.GetComponent<UnityEngine.UI.Image>();
             var raycaster = lower.GetComponent<UnityEngine.UI.GraphicRaycaster>();
             var nestedRaycaster = nested.GetComponent<UnityEngine.UI.GraphicRaycaster>();
-            var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.BusinessWritesModal", true), root: root,
+            var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.BusinessWritesModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             modal.gameObject.SetActive(true);
             modal.UpdateDisplay(new PanelOverrides { Modal = true });
@@ -4688,7 +5156,7 @@ namespace YLFramework.Core.Tests
             button.interactable = true;
             raycaster.enabled = true;
             graphic.raycastTarget = true;
-            modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.BusinessWritesModal2", true), root: root,
+            modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.BusinessWritesModal2", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             modal.gameObject.SetActive(true);
             modal.UpdateDisplay(new PanelOverrides { Modal = true });
@@ -4717,7 +5185,7 @@ namespace YLFramework.Core.Tests
         {
             yield return StartModule();
             var root = PolicyRoot("YLInput.ControlMoveRoot");
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.ControlMoveLower", true), root: root,
+            var lower = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.ControlMoveLower", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             lower.gameObject.SetActive(true);
             var child = new GameObject("MovedButton", typeof(RectTransform), typeof(CanvasGroup), typeof(UnityEngine.UI.Button));
@@ -4726,7 +5194,7 @@ namespace YLFramework.Core.Tests
             var business = child.GetComponent<CanvasGroup>();
             business.alpha = .4f;
             business.blocksRaycasts = false;
-            var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.ControlMoveModal", true), root: root,
+            var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.ControlMoveModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             modal.gameObject.SetActive(true);
             modal.UpdateDisplay(new PanelOverrides { Modal = true });
@@ -4752,8 +5220,8 @@ namespace YLFramework.Core.Tests
             var first = PolicyRoot("YLInput.MoveRootA");
             var second = PolicyRoot("YLInput.MoveRootB");
             var prefab = Template<YLCoreSmokePanel>("YLInput.MovedPanel", true);
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: first));
-            var survivor = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: second));
+            var panel = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: first));
+            var survivor = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: second));
             panel.gameObject.SetActive(true);
             var system = UnityEngine.EventSystems.EventSystem.current;
             panel.transform.SetParent(second.GetLayer(0), false);
@@ -4820,8 +5288,8 @@ namespace YLFramework.Core.Tests
             _objects.Add(prefab);
             _prefabKeys.Add(prefab.GetHashCode());
             int changes = 0;
-            var window = Track(_module.LoadPanel<ColorSelectorWindow>(prefab,
-                ColorSelectorWindow.Arguments(new Color(1, 0, 0, 0.4f), _ => changes++), root));
+            var window = Track(_module.OpenPanel(prefab.GetComponent<ColorSelectorWindow>(),
+                new ColorSelectorArgs(new Color(1, 0, 0, 0.4f), _ => changes++), root));
             window.gameObject.SetActive(true);
             yield return null;
             Canvas.ForceUpdateCanvases();
@@ -4918,7 +5386,7 @@ namespace YLFramework.Core.Tests
             using (var pointer = CreateNativePointer(false))
             {
                 var root = PolicyRoot("YLInput.ChildNativeRoot");
-                var parent = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.ChildNativeParent", true), root: root));
+                var parent = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.ChildNativeParent", true).GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 var childObject = new GameObject("IndependentChild", typeof(RectTransform));
                 childObject.SetActive(false);
                 childObject.transform.SetParent(parent.transform, false);
@@ -4927,10 +5395,10 @@ namespace YLFramework.Core.Tests
                 var button = new GameObject("Button", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(YLCorePointerClickProbe));
                 button.transform.SetParent(child.transform, false);
                 ((RectTransform)button.transform).sizeDelta = new Vector2(150, 70);
-                _module.AttachView(child);
+                _module.AttachPanel(child, 0);
                 parent.gameObject.SetActive(true);
                 childObject.SetActive(true);
-                var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.ChildNativeModal", true), root: root,
+                var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.ChildNativeModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { Modal = true }));
                 modal.gameObject.SetActive(true);
                 yield return null;
@@ -4967,7 +5435,7 @@ namespace YLFramework.Core.Tests
             buttonObject.transform.SetParent(source.transform, false);
             ((RectTransform)buttonObject.transform).sizeDelta = new Vector2(100, 80);
             ((RectTransform)buttonObject.transform).anchoredPosition = new Vector2(-120, 0);
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(source, root: root));
+            var panel = Track(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             panel.gameObject.SetActive(true);
             var external = new GameObject("ExternalButton", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(YLCorePointerClickProbe));
             external.transform.SetParent(externalRoot.GetLayer(0), false);
@@ -5002,7 +5470,7 @@ namespace YLFramework.Core.Tests
                 Assert.That(ownProbe.Downs.Count, Is.EqualTo(1));
                 Assert.That(externalProbe.Downs.Count, Is.EqualTo(1));
                 var originalData = ownProbe.Downs[0];
-                var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.TouchModal", true), root: root,
+                var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.TouchModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { Modal = true, Layer = 1 }));
                 modal.gameObject.SetActive(true);
                 Canvas.ForceUpdateCanvases();
@@ -5050,6 +5518,7 @@ namespace YLFramework.Core.Tests
         private sealed class NativePointerDriver : IDisposable
         {
             internal Action<Vector2, ushort> Queue;
+            internal Action<Vector2, Vector2> QueueScroll;
             internal Action Bind;
             internal Action Release;
             public void Dispose() => Release?.Invoke();
@@ -5068,6 +5537,7 @@ namespace YLFramework.Core.Tests
                 return new NativePointerDriver
                 {
                     Queue = (point, mask) => input.Set(point, (mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0),
+                    QueueScroll = input.SetScroll,
                     Bind = () => Assert.That(UnityEngine.EventSystems.EventSystem.current.currentInputModule, Is.SameAs(nativeModule))
                 };
             }
@@ -5083,6 +5553,13 @@ namespace YLFramework.Core.Tests
                     var state = Activator.CreateInstance(stateType);
                     stateType.GetField("position").SetValue(state, point);
                     stateType.GetField("buttons").SetValue(state, mask);
+                    QueueInputState(inputType, stateType, mouse, state);
+                },
+                QueueScroll = (point, delta) =>
+                {
+                    var state = Activator.CreateInstance(stateType);
+                    stateType.GetField("position").SetValue(state, point);
+                    stateType.GetField("scroll").SetValue(state, delta);
                     QueueInputState(inputType, stateType, mouse, state);
                 },
                 Bind = () =>
@@ -5108,7 +5585,7 @@ namespace YLFramework.Core.Tests
                 var target = new GameObject("Button", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(YLCorePointerClickProbe));
                 target.transform.SetParent(source.transform, false);
                 ((RectTransform)target.transform).sizeDelta = new Vector2(200, 80);
-                var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(source, root: root));
+                var lower = Track(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 lower.gameObject.SetActive(true);
                 yield return null;
                 yield return null;
@@ -5125,7 +5602,7 @@ namespace YLFramework.Core.Tests
                     yield return null;
                     pointer.Queue(point, mask);
                     yield return null;
-                    var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.ButtonModal" + index, true), root: root,
+                    var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.ButtonModal" + index, true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                         overrides: new PanelOverrides { Modal = true, Layer = 1 }));
                     modal.gameObject.SetActive(true);
                     Assert.That(button.interactable && button.enabled, Is.True);
@@ -5169,7 +5646,7 @@ namespace YLFramework.Core.Tests
                 label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
                 ((RectTransform)text.transform).sizeDelta = new Vector2(350, 45);
                 field.GetComponent<UnityEngine.UI.InputField>().textComponent = label;
-                var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(source, root: root));
+                var lower = Track(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 lower.gameObject.SetActive(true);
                 yield return null;
                 yield return null;
@@ -5184,7 +5661,7 @@ namespace YLFramework.Core.Tests
                 yield return null;
                 yield return null;
                 Assert.That(scrollbar.value, Is.GreaterThan(0), "必须先证明原生点击持续滚动实际发生。");
-                var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.StandardModal", true), root: root, overrides: new PanelOverrides { Modal = true, Layer = 1 }));
+                var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.StandardModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root, overrides: new PanelOverrides { Modal = true, Layer = 1 }));
                 modal.gameObject.SetActive(true);
                 float blockedValue = scrollbar.value;
                 yield return null;
@@ -5205,7 +5682,7 @@ namespace YLFramework.Core.Tests
                 Assert.That(input.isFocused, Is.True, "必须由真实模块激活 InputField。");
                 int edits = 0;
                 input.onEndEdit.AddListener(_ => edits++);
-                modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.FieldModal", true), root: root, overrides: new PanelOverrides { Modal = true, Layer = 1 }));
+                modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.FieldModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root, overrides: new PanelOverrides { Modal = true, Layer = 1 }));
                 modal.gameObject.SetActive(true);
                 Assert.That(input.isFocused, Is.False);
                 Assert.That(edits, Is.EqualTo(1), "EndEdit 必须在应用物理门禁前正常收尾。");
@@ -5239,7 +5716,7 @@ namespace YLFramework.Core.Tests
                 configured.content = contentRect;
                 configured.movementType = movement;
                 configured.inertia = true;
-                var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(source, root: root));
+                var lower = Track(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 lower.gameObject.SetActive(true);
                 yield return null;
                 yield return null;
@@ -5265,7 +5742,7 @@ namespace YLFramework.Core.Tests
                     pointer.Queue(point + new Vector2(180, -180), 1);
                     yield return null;
                 }
-                var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.InertiaModal", true), root: root, overrides: new PanelOverrides { Modal = true, Layer = 1 }));
+                var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.InertiaModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root, overrides: new PanelOverrides { Modal = true, Layer = 1 }));
                 modal.gameObject.SetActive(true);
                 Vector2 stopped = scroll.content.anchoredPosition;
                 int stoppedDrags = dragProbe.drags;
@@ -5318,7 +5795,7 @@ namespace YLFramework.Core.Tests
                 other.transform.SetParent(source.transform, false);
                 ((RectTransform)other.transform).sizeDelta = new Vector2(100, 50);
                 ((RectTransform)other.transform).anchoredPosition = new Vector2(0, -100);
-                var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(source, root: root));
+                var lower = Track(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 lower.gameObject.SetActive(true);
                 yield return null;
                 yield return null;
@@ -5335,7 +5812,7 @@ namespace YLFramework.Core.Tests
                     }
 
                     firstSelect = false;
-                    modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.PendingFieldModal", true), root: root,
+                    modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.PendingFieldModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                         overrides: new PanelOverrides { Modal = true, Layer = 1 }));
                     modal.gameObject.SetActive(true);
                     Assert.That(input.IsInteractable(), Is.False);
@@ -5367,7 +5844,7 @@ namespace YLFramework.Core.Tests
                     }
 
                     onEndEdit = false;
-                    modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.EndEditSelectionModal", true), root: root,
+                    modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.EndEditSelectionModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                         overrides: new PanelOverrides { Modal = true, Layer = 1 }));
                     modal.gameObject.SetActive(true);
                 });
@@ -5467,7 +5944,7 @@ namespace YLFramework.Core.Tests
             var b = new GameObject("To", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(YLCoreSelectionInputProbe));
             a.transform.SetParent(source.transform, false);
             b.transform.SetParent(source.transform, false);
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(source, root: root));
+            var lower = Track(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             lower.gameObject.SetActive(true);
             yield return null;
             yield return null;
@@ -5485,7 +5962,7 @@ namespace YLFramework.Core.Tests
                     return;
                 }
 
-                modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.SelectSubmitModal", true), root: root,
+                modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.SelectSubmitModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { Modal = true, Layer = 1 }));
                 modal.gameObject.SetActive(true);
                 Assert.That(lower.IsInputBlocked, Is.True);
@@ -5552,7 +6029,7 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLInput.ScrollRoot");
             root.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.ScrollLower", true), root: root,
+            var lower = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.ScrollLower", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             lower.GetComponent<RectTransform>().sizeDelta = new Vector2(400, 400);
             var scroll = lower.gameObject.AddComponent<UnityEngine.UI.ScrollRect>();
@@ -5586,7 +6063,7 @@ namespace YLFramework.Core.Tests
                 QueueMouse(inputType, mouseType, mouse, point + new Vector2(60, 60), true);
                 yield return null;
                 Assert.That(contentRect.anchoredPosition.sqrMagnitude, Is.GreaterThan(1));
-                var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.ScrollModal", true), root: root,
+                var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.ScrollModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
                 modal.gameObject.SetActive(true);
                 modal.UpdateDisplay(new PanelOverrides { Modal = true });
@@ -5649,7 +6126,7 @@ namespace YLFramework.Core.Tests
                 bar.targetGraphic = handle.GetComponent<UnityEngine.UI.Image>();
                 bar.size = .1f;
             }
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(source, root: root));
+            var panel = Track(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             panel.gameObject.SetActive(true);
             yield return null;
             yield return null;
@@ -5770,7 +6247,7 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLInput.RemovedDeviceRoot");
             root.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.RemovedDeviceLower", true), root: root,
+            var lower = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.RemovedDeviceLower", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             var sliderObject = new GameObject("CapturedSlider", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Slider));
             sliderObject.transform.SetParent(lower.transform, false);
@@ -5793,7 +6270,7 @@ namespace YLFramework.Core.Tests
                 yield return null;
                 QueueMouse(inputType, stateType, mouse, point, true);
                 yield return null;
-                var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(Template<YLCoreSmokePanel>("YLInput.RemovedDeviceModal", true), root: root,
+                var modal = Track(_module.OpenPanel(Template<YLCoreSmokePanel>("YLInput.RemovedDeviceModal", true).GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
                 modal.gameObject.SetActive(true);
                 modal.UpdateDisplay(new PanelOverrides { Modal = true });
@@ -5826,7 +6303,7 @@ namespace YLFramework.Core.Tests
             var child = new GameObject("Button", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
             child.GetComponent<RectTransform>().sizeDelta = new Vector2(100, 100);
             child.transform.SetParent(prefab.transform, false);
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var lower = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             lower.gameObject.SetActive(true);
             int clicks = 0;
@@ -5848,7 +6325,7 @@ namespace YLFramework.Core.Tests
                 QueueMouse(inputType, mouseType, mouse, point, true);
                 yield return null;
                 lower.Close();
-                var next = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                var next = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
                 Assert.That(next, Is.SameAs(lower));
                 next.gameObject.SetActive(true);
@@ -5882,7 +6359,7 @@ namespace YLFramework.Core.Tests
             var child = new GameObject("Button", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(YLCoreSelectionInputProbe));
             child.GetComponent<RectTransform>().sizeDelta = new Vector2(100, 100);
             child.transform.SetParent(prefab.transform, false);
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+            var lower = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
             lower.gameObject.SetActive(true);
             int clicks = 0;
@@ -5892,7 +6369,7 @@ namespace YLFramework.Core.Tests
             button.GetComponent<YLCoreSelectionInputProbe>().Selected = () =>
             {
                 lower.Close();
-                replacement = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root,
+                replacement = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root,
                     overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
                 replacement.GetComponentInChildren<YLCoreSelectionInputProbe>().Selected = null;
                 replacement.gameObject.SetActive(true);
@@ -5939,7 +6416,7 @@ namespace YLFramework.Core.Tests
             _objects.Add(host);
             var context = host.GetComponentInChildren<UIRootContext>();
             var prefab = Template<YLCoreSmokePanel>("YLInput.NavigationWindow", true);
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: context,
+            var lower = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: context,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Layer = 0 }));
             lower.gameObject.SetActive(true);
             var lowerButton = new GameObject("LowerButton", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
@@ -5952,7 +6429,7 @@ namespace YLFramework.Core.Tests
             var system = UnityEngine.EventSystems.EventSystem.current;
             yield return null;
             system.SetSelectedGameObject(lowerButton);
-            var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: context,
+            var modal = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: context,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Layer = 3, Modal = true }));
             var modalButton = new GameObject("ModalButton", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(YLCoreSelectionInputProbe));
             modalButton.transform.SetParent(modal.transform, false);
@@ -6026,6 +6503,104 @@ namespace YLFramework.Core.Tests
 #endif
         }
 #endif
+
+#if ENABLE_INPUT_SYSTEM
+        [UnityTest]
+        public IEnumerator InputSystemModalOpenedInPointerEnterCancelsBufferedScroll() => DriveBufferedScrollCancellation(false);
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+        [UnityTest]
+        public IEnumerator StandaloneModalOpenedInPointerEnterCancelsBufferedScroll() => DriveBufferedScrollCancellation(true);
+#endif
+
+        private IEnumerator DriveBufferedScrollCancellation(bool legacy)
+        {
+            yield return StartModule();
+            using (var pointer = CreateNativePointer(legacy))
+            {
+                var root = PolicyRoot("YLInput.BufferedScrollRoot");
+                var otherRoot = PolicyRoot("YLInput.BufferedScrollOtherRoot");
+                otherRoot.Canvas.sortingOrder = 100;
+                var source = Template<YLCoreSmokePanel>("YLInput.BufferedScrollLower", true).GetComponent<YLCoreSmokePanel>();
+                var lower = Track(_module.OpenPanel(source, 0, root: root));
+                lower.gameObject.SetActive(true);
+                var modalSource = Template<YLCoreSmokePanel>("YLInput.BufferedScrollModal", true).GetComponent<YLCoreSmokePanel>();
+                var lowerScroll = CreateScroll(lower.transform, "LowerScroll", -100);
+                var backgroundScroll = CreateScroll(root.GetLayer(0), "BackgroundScroll", 0);
+                var otherScroll = CreateScroll(otherRoot.GetLayer(0), "OtherScroll", 100);
+                var wheel = new Vector2(0, -120);
+                yield return null;
+                yield return null;
+                pointer.Bind();
+                Canvas.ForceUpdateCanvases();
+
+                foreach (var scroll in new[] { lowerScroll, backgroundScroll })
+                {
+                    Vector2 point = RectTransformUtility.WorldToScreenPoint(null, scroll.transform.position);
+                    Vector2 otherPoint = RectTransformUtility.WorldToScreenPoint(null, otherScroll.transform.position);
+                    Vector2 initial = scroll.content.anchoredPosition;
+                    pointer.QueueScroll(point, wheel);
+                    yield return null;
+                    Assert.That(scroll.content.anchoredPosition, Is.Not.EqualTo(initial), "原生滚轮必须先实际移动测试目标。");
+                    pointer.Queue(otherPoint, 0);
+                    yield return null;
+
+                    YLCoreSmokePanel modal = null;
+                    var trigger = scroll.gameObject.AddComponent<UnityEngine.EventSystems.EventTrigger>();
+                    var enter = new UnityEngine.EventSystems.EventTrigger.Entry
+                    {
+                        eventID = UnityEngine.EventSystems.EventTriggerType.PointerEnter
+                    };
+                    enter.callback.AddListener(_ =>
+                    {
+                        modal = Track(_module.OpenPanel(modalSource, 0, root: root,
+                            overrides: new PanelOverrides { Modal = true, Layer = 1 }));
+                        modal.gameObject.SetActive(true);
+                    });
+                    trigger.triggers.Add(enter);
+
+                    Vector2 beforeModal = scroll.content.anchoredPosition;
+                    pointer.QueueScroll(point, wheel);
+                    yield return null;
+                    Assert.That(modal, Is.Not.Null, $"{scroll.name} 必须在真实 PointerEnter 中同步打开模态。");
+                    Assert.That(lower.IsInputBlocked, Is.True);
+                    Assert.That(scroll.content.anchoredPosition, Is.EqualTo(beforeModal),
+                        $"{scroll.name} 不得接收模态生效后的已缓存滚轮。");
+                    Assert.That(scroll.enabled && scroll.IsActive(), Is.True);
+
+                    Vector2 otherBefore = otherScroll.content.anchoredPosition;
+                    pointer.QueueScroll(otherPoint, wheel);
+                    yield return null;
+                    Assert.That(otherScroll.content.anchoredPosition, Is.Not.EqualTo(otherBefore), "其它根继续接收原生滚轮。");
+
+                    trigger.triggers.Remove(enter);
+                    modal.Close();
+                    pointer.Queue(point, 0);
+                    yield return null;
+                    pointer.QueueScroll(point, wheel);
+                    yield return null;
+                    Assert.That(scroll.content.anchoredPosition, Is.Not.EqualTo(beforeModal), "模态解除后新滚轮必须恢复。");
+                }
+            }
+
+            static UnityEngine.UI.ScrollRect CreateScroll(Transform parent, string name, float x)
+            {
+                var viewport = new GameObject(name, typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.ScrollRect));
+                var rect = (RectTransform)viewport.transform;
+                rect.SetParent(parent, false);
+                rect.sizeDelta = new Vector2(80, 80);
+                rect.anchoredPosition = new Vector2(x, 0);
+                var content = (RectTransform)new GameObject("Content", typeof(RectTransform)).transform;
+                content.SetParent(rect, false);
+                content.sizeDelta = new Vector2(300, 300);
+                var scroll = viewport.GetComponent<UnityEngine.UI.ScrollRect>();
+                scroll.viewport = rect;
+                scroll.content = content;
+                scroll.inertia = false;
+                scroll.movementType = UnityEngine.UI.ScrollRect.MovementType.Unrestricted;
+                return scroll;
+            }
+        }
 #endif
 
         [UnityTest]
@@ -6042,9 +6617,9 @@ namespace YLFramework.Core.Tests
             var panelPrefab = Template<YLCoreSmokePanel>("YLWindow.LayerTemplate", true);
             panelPrefab.AddComponent<UnityEngine.UI.Image>();
             panelPrefab.SetActive(true);
-            var lower = Track(_module.LoadPanel<YLCoreSmokePanel>(panelPrefab, root: context,
+            var lower = Track(_module.OpenPanel(panelPrefab.GetComponent<YLCoreSmokePanel>(), 0, root: context,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Layer = 0, Priority = int.MaxValue }));
-            var modal = Track(_module.LoadPanel<YLCoreSmokePanel>(panelPrefab, root: context,
+            var modal = Track(_module.OpenPanel(panelPrefab.GetComponent<YLCoreSmokePanel>(), 0, root: context,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Layer = 3, Modal = true }));
             Assert.That(modal.Root, Is.SameAs(lower.Root));
             Assert.That(modal.SortingOrder, Is.GreaterThan(lower.SortingOrder), "业务 Priority 不得跨配置 Layer。");
@@ -6073,16 +6648,14 @@ namespace YLFramework.Core.Tests
             Assert.That(mask.gameObject.activeSelf, Is.False);
             Assert.That(lower.IsInputBlocked, Is.False);
             lower.Close();
-            modal = Track(_module.LoadPanel<YLCoreSmokePanel>(panelPrefab, root: context,
+            modal = Track(_module.OpenPanel(panelPrefab.GetComponent<YLCoreSmokePanel>(), 0, root: context,
                 overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Layer = 3, Modal = true }));
             int order = modal.SortingOrder;
             context.Canvas.sortingOrder = short.MaxValue - 2;
             modal.UpdateDisplay(default);
             order = modal.SortingOrder;
-            var other = NewArgs();
-            Assert.Throws<ArgumentOutOfRangeException>(() => _module.LoadPanel<YLCoreSmokePanel>(panelPrefab, other, context,
+            Assert.Throws<ArgumentOutOfRangeException>(() => _module.OpenPanel(panelPrefab.GetComponent<YLCoreSmokePanel>(), 17, context,
                 new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, Layer = 0 }));
-            AssertArgsReleased(other);
             Assert.That(modal.SortingOrder, Is.EqualTo(order), "模态遮罩空间不足应在新实例提交前拒绝。");
             modal.Close();
             foreach (var component in instance.GetComponentsInChildren<MonoBehaviour>(true))
@@ -6099,10 +6672,9 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLWindow.ActivationRoot");
             var prefab = Template<YLCoreSmokePanel>("YLWindow.Activation", true);
-            var old = NewArgs();
-            old.SetInt("token", 11);
-            var first = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, old, root));
+            var first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 11, root));
             var session = ViewSession(first);
+            var handle = first.CaptureHandle();
             first.gameObject.SetActive(false);
             YLCoreSmokePanel replacement = null;
             int updates = 0;
@@ -6111,9 +6683,7 @@ namespace YLFramework.Core.Tests
             {
                 YLCoreSmokePanel.EnabledProbe = null;
                 panel.Close();
-                var next = NewArgs();
-                next.SetInt("token", 22);
-                replacement = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, next, root));
+                replacement = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 22, root));
             };
             try
             {
@@ -6122,7 +6692,8 @@ namespace YLFramework.Core.Tests
                 Assert.That(ViewSession(replacement), Is.Not.SameAs(session));
                 Assert.That(replacement.Token, Is.EqualTo(22));
                 Assert.That(updates, Is.EqualTo(1), "只执行 replacement 本次 OnOpen，旧激活栈不能重放数据。");
-                AssertArgsReleased(old);
+                Assert.That(handle.TryClose(), Is.False);
+                Assert.That(replacement.CaptureHandle().IsValid, Is.True);
             }
             finally
             {
@@ -6138,12 +6709,12 @@ namespace YLFramework.Core.Tests
             var b = PolicyRoot("YLWindow.PendingB");
             var prefab = Template<YLCoreSmokePanel>("YLWindow.PendingMigration", true);
             _module.PanelRoot = a;
-            var pending = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab);
+            var pending = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 0);
             _module.PanelRoot = b;
-            var current = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab));
+            var current = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0));
             Object.DestroyImmediate(a.gameObject);
             yield return pending;
-            Assert.That(pending.Status, Is.EqualTo(LoadViewStatus.Invalidated));
+            Assert.That(pending.Status, Is.EqualTo(PanelOpenStatus.Invalidated));
             Assert.That(pending.Panel, Is.Null);
             Assert.That(_module.GetViews<YLCoreSmokePanel>(), Has.Count.EqualTo(1));
             Assert.That(current.Root, Is.SameAs(b));
@@ -6162,19 +6733,19 @@ namespace YLFramework.Core.Tests
                 var prefab = Template<YLCoreSmokePanel>("YLWindow.Offset", true);
                 _module.BindPanelRules(new[] { new PanelRule(prefab, new PanelOverrides { Priority = 10 }) });
                 other.BindPanelRules(new[] { new PanelRule(prefab, new PanelOverrides { Priority = 20 }) });
-                var first = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
-                var second = Track(other.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+                var first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
+                var second = Track(other.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 first.gameObject.SetActive(true);
                 second.gameObject.SetActive(true);
                 Assert.That(second.IsTop(), Is.True);
-                _module.LoadPanel<YLCoreSmokePanel>(prefab, root: root);
+                _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
                 Assert.That(second.IsTop(), Is.True, "重开不能跨其他 Module 的固定更高 Priority。");
                 _module.BindPanelRules(new[] { new PanelRule(prefab, new PanelOverrides { Priority = 20 }) });
-                _module.LoadPanel<YLCoreSmokePanel>(prefab, root: root);
+                _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
                 Assert.That(first.IsTop(), Is.True);
                 second.BringToFront();
                 Assert.That(second.IsTop(), Is.True);
-                _module.LoadPanel<YLCoreSmokePanel>(prefab, root: root);
+                _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
                 Assert.That(first.IsTop(), Is.True);
             }
             finally
@@ -6210,26 +6781,113 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var root = PolicyRoot("YLWindow.UpdateExitRoot");
             var prefab = Template<YLCoreSmokePanel>("YLWindow.UpdateExit", true);
-            var first = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+            var first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             YLCoreSmokePanel.UpdateProbe = (panel, _) => panel.Close();
             try
             {
-                var request = _module.LoadPanelAsync<YLCoreSmokePanel>(prefab, root: root);
-                Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Pending));
+                var request = _module.OpenPanelAsync(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root);
+                Assert.That(request.Status, Is.EqualTo(PanelOpenStatus.Pending));
                 yield return request;
-                Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Failed));
+                Assert.That(request.Status, Is.EqualTo(PanelOpenStatus.Failed));
                 Assert.That(request.Exception, Is.TypeOf<InvalidOperationException>());
                 Assert.That(request.Panel, Is.Null);
                 Assert.That(first.Module, Is.Null);
                 Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.Empty);
                 YLCoreSmokePanel.UpdateProbe = null;
-                var replacement = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, root: root));
+                var replacement = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
                 Assert.That(replacement.IsLoaded && replacement.IsVisible, Is.True, "OnOpen 标记失败后必须准确解除。");
             }
             finally
             {
                 YLCoreSmokePanel.ResetProbes();
             }
+        }
+
+        [UnityTest]
+        public IEnumerator ModalTakesRootHudSelectionAndRestoresItAfterLastModal()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("RootHud");
+            var other = PolicyRoot("OtherHud");
+            UnityEngine.UI.Button Button(Transform parent, string name)
+            {
+                var go = new GameObject(name, typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
+                go.transform.SetParent(parent, false);
+                return go.GetComponent<UnityEngine.UI.Button>();
+            }
+
+            var launcher = Button(root.transform, "Launcher");
+            var external = Button(other.transform, "Other launcher");
+            var prefab = Template<YLCoreSmokePanel>("ModalPrefab", true);
+            var pointerOnly = Button(prefab.transform, "Pointer only");
+            pointerOnly.navigation = new UnityEngine.UI.Navigation { mode = UnityEngine.UI.Navigation.Mode.None };
+            Button(prefab.transform, "Confirm");
+            var options = new PanelOverrides { Modal = true, ParticipatesInTop = false, InstanceMode = PanelInstanceMode.Multiple };
+            var system = UnityEngine.EventSystems.EventSystem.current;
+            system.SetSelectedGameObject(launcher.gameObject);
+            var first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 1, root, options));
+            first.gameObject.SetActive(true);
+            var confirm = first.transform.Find("Confirm").gameObject;
+            Assert.That(system.currentSelectedGameObject, Is.SameAs(confirm), "A modal outside the Top query still receives navigation.");
+            Assert.That(launcher.IsInteractable(), Is.False);
+            Assert.That(external.IsInteractable(), Is.True);
+            int clicks = 0;
+            confirm.GetComponent<UnityEngine.UI.Button>().onClick.AddListener(() => clicks++);
+            UnityEngine.EventSystems.ExecuteEvents.Execute(system.currentSelectedGameObject, new UnityEngine.EventSystems.BaseEventData(system),
+                UnityEngine.EventSystems.ExecuteEvents.submitHandler);
+            Assert.That(clicks, Is.EqualTo(1));
+            var second = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 2, root, options));
+            second.gameObject.SetActive(true);
+            Assert.That(system.currentSelectedGameObject, Is.SameAs(second.transform.Find("Confirm").gameObject));
+            second.Close();
+            Assert.That(system.currentSelectedGameObject, Is.SameAs(confirm));
+            Assert.That(launcher.IsInteractable(), Is.False);
+            first.Close();
+            Assert.That(system.currentSelectedGameObject, Is.SameAs(launcher.gameObject));
+            Assert.That(launcher.IsInteractable(), Is.True);
+            system.SetSelectedGameObject(external.gameObject);
+            var third = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 3, root, options));
+            third.gameObject.SetActive(true);
+            Assert.That(system.currentSelectedGameObject, Is.SameAs(external.gameObject));
+            third.Close();
+            Assert.That(system.currentSelectedGameObject, Is.SameAs(external.gameObject));
+        }
+
+        [UnityTest]
+        public IEnumerator ModalWithoutNavigableControlsEndsRootHudEditingAndFiltersGraphics()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("EditingHud");
+            var hud = new GameObject("HudInput", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.InputField));
+            hud.transform.SetParent(root.transform, false);
+            var field = hud.GetComponent<UnityEngine.UI.InputField>();
+            var text = new GameObject("Text", typeof(RectTransform), typeof(UnityEngine.UI.Text));
+            text.transform.SetParent(hud.transform, false);
+            field.textComponent = text.GetComponent<UnityEngine.UI.Text>();
+            field.textComponent.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var system = UnityEngine.EventSystems.EventSystem.current;
+            system.SetSelectedGameObject(hud);
+            field.ActivateInputField();
+            yield return null;
+            yield return null;
+            Assert.That(field.isFocused, Is.True);
+            int ends = 0;
+            field.onEndEdit.AddListener(_ => ends++);
+            var prefab = Template<YLCoreSmokePanel>("EmptyModal", true);
+            var modal = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root,
+                new PanelOverrides { Modal = true }));
+            modal.gameObject.SetActive(true);
+            yield return null;
+            Assert.That(system.currentSelectedGameObject, Is.Null);
+            Assert.That(field.isFocused, Is.False);
+            Assert.That(ends, Is.EqualTo(1));
+            Canvas.ForceUpdateCanvases();
+            var hits = new List<UnityEngine.EventSystems.RaycastResult>();
+            system.RaycastAll(new UnityEngine.EventSystems.PointerEventData(system)
+            {
+                position = RectTransformUtility.WorldToScreenPoint(null, hud.transform.position)
+            }, hits);
+            Assert.That(hits.Any(hit => hit.gameObject && hit.gameObject.transform.IsChildOf(hud.transform)), Is.False);
         }
 
         private UIRootContext PolicyRoot(string name)

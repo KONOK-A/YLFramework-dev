@@ -40,7 +40,7 @@ namespace YLFramework.Analyzers
                     start.RegisterSyntaxNodeAction(c => InjectionRules.EventFields(c, symbols), SyntaxKind.EventFieldDeclaration);
                 }
 
-                if (symbols.Module != null && symbols.Panel != null)
+                if (symbols.Module != null && symbols.PanelBase != null)
                 {
                     start.RegisterOperationAction(c => PanelLoadingRules.Invocation(c, symbols), OperationKind.Invocation);
                 }

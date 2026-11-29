@@ -31,7 +31,7 @@ git -C YLFrameworkDev lfs pull
 1. 打开自己的 Unity 工程，在 `Window > Package Manager` 中选择 `Add package from disk...`（Unity 版本不同，可能显示为 `Install package from disk...`）。
 2. 选择源码中的 `PackageSources/com.kano.ylframework/package.json`，等待依赖解析和 Unity 编译。
 3. 若业务使用 asmdef，显式引用 `YLFramework.Runtime`；仅 Editor 扩展引用 `YLFramework.Editor`。
-4. 按[快速开始](QuickStart.md)运行示例，不需要先摆放 Root 或创建 Module。
+4. 在 Package Manager 的 YLFramework → Samples 导入 [Basic Panels](../Samples~/BasicPanels/README.md) 试用窗口。实例事件入门见[快速开始](QuickStart.md)。
 
 也可编辑使用工程的 `Packages/manifest.json`。例如将源码与游戏工程并排放置：
 
@@ -124,7 +124,7 @@ HybridCLR 的官方 SDK 还需独立来源。当前 native 构建门禁要求精
 
 ## 样例与项目数据
 
-- 在 Package Manager 的 Samples 中选择性导入 `Resource Startup`；HybridCLR 样例在其所属包。隐藏的 `Samples~` 在显式导入前不参与使用工程编译。
+- 在 Package Manager 的 YLFramework → Samples 按需导入 Basic Panels 或 Resource Startup。HybridCLR 样例在其所属包。隐藏的 `Samples~` 在显式导入前不参与使用工程编译。
 - Canvas、EventSystem、ScreenTransition 与 UI Prefab 是正式运行资产，不需要靠导入样例才能获得。
 - 安装包是输入，配置、工作簿和生成代码由项目拥有。Module 默认输出 `Assets/YLFrameworkData/Generated/Modules`，SO 创建助手默认输出 `Assets/YLFrameworkData/ScriptableObjects`，见 [Editor](Modules/Editor.md#设置与生成)。
 - 移除包不负责清理项目数据、SDK、资源发布目录或冻结基座；先处理自己的业务引用和运行责任，再移除不需要的依赖。

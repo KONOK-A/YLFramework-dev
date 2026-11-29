@@ -13,6 +13,6 @@
 
 生成器 API `LocalizationSampleBuilder.Create(folder, englishFont, frenchFont)` 可借用两份已导入、许可适用的项目 Font，自动创建官方字体表项及绑定。不复制或发行操作系统字体；不指定时使用 Unity 自带 UGUI 字体，用户可在生成资产的官方表中配置自己的字体。
 
-`LocalizedCounterPanel.prefab` 是实际 Core Panel 模板：由应用通过已有 `Module.LoadPanel<LocalizedCounterPanel>(prefab, root: uiRoot)` 打开。示例 `OnOpen` 只调用 `BeginSession(this, configure)`；不在 OnOpen 调用 Hide/Show，也不缓存 LoadViewArgs。应用仍负责正常启动 Module 与准备 UIRootContext，样例不自动接管业务启动。
+`LocalizedCounterPanel.prefab` 是实际 Core Panel 模板：由应用通过已启动的 Module 调用 `owner.OpenPanel(prefab, root: uiRoot)` 打开，`prefab` 为序列化绑定的 `LocalizedCounterPanel` 组件。每次 `OnOpen()` 调用 `BeginSession(this, configure)` 装配本轮绑定。应用仍负责正常启动 Module 与准备 UIRootContext，样例不自动接管业务启动。
 
 Player 前按官方 Addressables 工作流构建内容。编辑器 AssetDatabase 快速模式不是 Player 内容可用的证明。

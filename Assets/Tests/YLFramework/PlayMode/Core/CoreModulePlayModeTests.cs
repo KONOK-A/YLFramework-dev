@@ -991,7 +991,7 @@ namespace YLFramework.Core.Tests
                 Assert.Throws<InvalidOperationException>(() => module.CreateController<YLCoreProbeController>());
                 Assert.Throws<InvalidOperationException>(() => module.LoadView<YLCoreSmokeView>((GameObject)null, loadViewArgs: null));
                 Assert.Throws<InvalidOperationException>(() => module.LoadViewAsync<YLCoreSmokeView>("blocked", loadViewArgs: null));
-                Assert.Throws<InvalidOperationException>(() => module.LoadPanel<YLCoreSmokePanel>("blocked", loadViewArgs: null));
+                Assert.Throws<InvalidOperationException>(() => module.OpenPanel<YLCoreSmokePanel, int>("blocked", 0));
                 Assert.Throws<InvalidOperationException>(() => ModuleManager.StartUpModule(module));
                 Assert.Throws<InvalidOperationException>(() => ModuleManager.Shutdown());
                 module.Close();

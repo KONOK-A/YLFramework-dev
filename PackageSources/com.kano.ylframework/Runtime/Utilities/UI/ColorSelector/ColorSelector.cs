@@ -12,7 +12,7 @@ namespace YLFramework.UI
         [SerializeField] private RectTransform outerCursor;
         [SerializeField] private RectTransform innerCursor;
         private ColorWheelGraphic _wheel;
-        private Panel _inputPanel;
+        private PanelBase _inputPanel;
         private Action<Color> _changed;
         private float _hue;
         private float _saturation;
@@ -48,7 +48,7 @@ namespace YLFramework.UI
             }
 
             _wheel = GetComponent<ColorWheelGraphic>();
-            _inputPanel = GetComponentInParent<Panel>();
+            _inputPanel = GetComponentInParent<PanelBase>();
             Color.RGBToHSV(initial, out _hue, out _saturation, out _value);
             if (_saturation == 0)
             {

@@ -20,23 +20,18 @@ namespace YLFramework.Core.Tests
         }
     }
 
-    public sealed class YLCoreSmokePanel : YLFramework.Core.Panel
+    public sealed class YLCoreSmokePanel : YLFramework.Core.Panel<int>
     {
         public static System.Action<YLCoreSmokePanel> LoadingProbe;
-        public static System.Action<YLCoreSmokePanel, LoadViewArgs> ArgsProbe;
         public static System.Action<YLCoreSmokePanel, int> SortingProbe;
         public static System.Action<YLCoreSmokePanel> VisibleProbe;
         public static System.Action<YLCoreSmokePanel> InvisibleProbe;
         public static System.Action<YLCoreSmokePanel> EnabledProbe;
-        public static System.Action<YLCoreSmokePanel, LoadViewArgs> UpdateProbe;
+        public static System.Action<YLCoreSmokePanel, int> UpdateProbe;
         public const string ProbeEvent = "YLCoreSmoke.PanelEvent";
         public static bool UseSharedHandler;
         public static int SharedEventCount;
         public int LoadedCount
-        {
-            get; private set;
-        }
-        public int ArgsCount
         {
             get; private set;
         }
@@ -72,13 +67,10 @@ namespace YLFramework.Core.Tests
         private static void SharedHandler() => SharedEventCount++;
         private void HandleEvent() => EventCount++;
 
-        public override void OnLoaded(LoadViewArgs args)
+        protected override void OnPanelLoaded()
         {
             LoadedCount++;
             LoadingProbe?.Invoke(this);
-            ArgsCount++;
-            Token = args.GetInt("token");
-            ArgsProbe?.Invoke(this, args);
         }
 
         protected override void OnSortingOrderChange(int sortingOrder) => SortingProbe?.Invoke(this, sortingOrder);
@@ -90,11 +82,11 @@ namespace YLFramework.Core.Tests
             ClosedAction?.Invoke();
         }
         protected override void OnViewEnabled() => EnabledProbe?.Invoke(this);
-        protected override void OnOpen(LoadViewArgs args)
+        protected override void OnOpen(int token)
         {
             OpenCount++;
-            Token = args.GetInt("token");
-            UpdateProbe?.Invoke(this, args);
+            Token = token;
+            UpdateProbe?.Invoke(this, token);
         }
 
         public override void OnRemove()
@@ -106,7 +98,6 @@ namespace YLFramework.Core.Tests
         public static void ResetProbes()
         {
             LoadingProbe = null;
-            ArgsProbe = null;
             SortingProbe = null;
             VisibleProbe = null;
             InvisibleProbe = null;

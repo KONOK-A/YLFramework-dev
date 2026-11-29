@@ -56,6 +56,8 @@ namespace YLFramework.Core.Tests
         [UnityTest]
         public IEnumerator OriginalUIInputAndPendingOwnershipSurviveTwoActualPlaysWithoutDomainReload()
         {
+            yield return (IEnumerator)Type.GetType("YLFramework.Editor.UIPanelAcceptanceBuild, YLFramework.Core.Editor.Tests", true)
+                .GetMethod("PrepareTextResources").Invoke(null, null);
             Assert.That(EditorSettings.enterPlayModeOptionsEnabled &&
                 (EditorSettings.enterPlayModeOptions & EnterPlayModeOptions.DisableDomainReload) != 0, Is.True,
                 "The explicit owned session profile must prepare Domain Reload settings before discovery.");
@@ -1059,31 +1061,39 @@ namespace YLFramework.Core.Tests
                     rootObject.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
                     root = CorePanelTestRoots.Create(rootObject);
                 }
-                var args = LoadViewArgs.New();
-                args.SetObject("retained", module);
+                LoadViewArgs args = null;
                 LoadViewRequest<YLCoreSmokeView> viewRequest = null;
-                LoadPanelRequest<YLCoreSmokePanel> panelRequest = null;
+                OpenPanelRequest<YLCoreSmokePanel> panelRequest = null;
+                object panelOperation = null;
+                FieldInfo panelData = null;
                 Task childTask;
                 string address = panel ? "YL.CoreSession.WaitingAbortPanel" : "YL.CoreSession.WaitingAbortView";
                 if (panel)
                 {
-                    panelRequest = module.LoadPanelAsync<YLCoreSmokePanel>(address, loadViewArgs: args, root: root);
+                    panelRequest = module.OpenPanelAsync<YLCoreSmokePanel, int>(address, 17, root: root);
+                    const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic;
+                    panelOperation = panelRequest.GetType().GetField("_operation", Fields).GetValue(panelRequest);
+                    panelData = panelOperation.GetType().GetField("OpenData", Fields);
                     childTask = panelRequest.AsTask();
                     abort = panelRequest.Abort;
                 }
                 else
                 {
+                    args = LoadViewArgs.New();
+                    args.SetObject("retained", module);
                     viewRequest = module.LoadViewAsync<YLCoreSmokeView>(address, loadViewArgs: args);
                     childTask = viewRequest.AsTask();
                     abort = viewRequest.Abort;
                 }
                 object childNotification = null;
                 Exception argsAtChildNotification = null;
+                bool panelDataReleasedAtChildNotification = false;
                 Action<object> childCompleted = done =>
                 {
                     childCallbacks++;
                     childNotification = done;
-                    argsAtChildNotification = CaptureArgsReadError(args);
+                    argsAtChildNotification = panel ? null : CaptureArgsReadError(args);
+                    panelDataReleasedAtChildNotification = panel && panelData.GetValue(panelOperation) == null;
                 };
                 if (panel)
                 {
@@ -1111,9 +1121,17 @@ namespace YLFramework.Core.Tests
                 Assert.That(startup.IsDone, Is.False);
                 Assert.That(startupTask.IsCompleted, Is.False);
                 Assert.That(childTask.IsCompleted, Is.False);
-                Assert.That(panel ? panelRequest.Status : viewRequest.Status, Is.EqualTo(LoadViewStatus.Pending));
-                Assert.That(CaptureArgsReadError(args), Is.TypeOf<InvalidOperationException>(),
-                    "The request must own its args, not return them before Abort.");
+                if (panel)
+                {
+                    Assert.That(panelRequest.Status, Is.EqualTo(PanelOpenStatus.Pending));
+                    Assert.That(panelData.GetValue(panelOperation), Is.Not.Null);
+                }
+                else
+                {
+                    Assert.That(viewRequest.Status, Is.EqualTo(LoadViewStatus.Pending));
+                    Assert.That(CaptureArgsReadError(args), Is.TypeOf<InvalidOperationException>(),
+                        "The request must own its args, not return them before Abort.");
+                }
                 Assert.That(module.GetViews<View>(), Is.Empty);
                 Assert.That(UnityEngine.Object.FindObjectsByType<View>(FindObjectsInactive.Include, FindObjectsSortMode.None), Is.Empty,
                     "No prefab was supplied, so no View or Panel instance may exist.");
@@ -1125,6 +1143,7 @@ namespace YLFramework.Core.Tests
                 bool closedBeforeNotification = false;
                 bool disposeActionReturned = false;
                 Exception argsAtStartupNotification = null;
+                bool panelDataReleasedAtStartupNotification = false;
                 StartUpModuleRequest startupNotification = null;
                 Exception notificationFailure = null;
                 startup.AddCompleteEvent(done =>
@@ -1133,7 +1152,8 @@ namespace YLFramework.Core.Tests
                     startupNotification = done;
                     notificationFailure = done.Exception;
                     notifiedDuringAbort = aborting;
-                    argsAtStartupNotification = CaptureArgsReadError(args);
+                    argsAtStartupNotification = panel ? null : CaptureArgsReadError(args);
+                    panelDataReleasedAtStartupNotification = panel && panelData.GetValue(panelOperation) == null;
                     allInputsBeforeNotification = disposeActionReturned && provider.Text.IsDisposed && provider.Prefab.IsDisposed &&
                         provider.Text.DisposeCalls == 1 && provider.Prefab.DisposeCalls == 1;
                     closedBeforeNotification = module.State == ModuleState.Closed && module.CloseCount == 1 &&
@@ -1145,6 +1165,7 @@ namespace YLFramework.Core.Tests
                 int closesInsideDispose = -1;
                 int notificationsInsideDispose = -1;
                 Exception argsInsideDispose = null;
+                bool panelDataReleasedInsideDispose = false;
                 Exception firstFailure = null;
                 provider.Prefab.DisposeAction = () =>
                 {
@@ -1154,7 +1175,8 @@ namespace YLFramework.Core.Tests
                     stateInsideDispose = module.State;
                     closesInsideDispose = module.CloseCount;
                     notificationsInsideDispose = startupCallbacks;
-                    argsInsideDispose = CaptureArgsReadError(args);
+                    argsInsideDispose = panel ? null : CaptureArgsReadError(args);
+                    panelDataReleasedInsideDispose = panel && panelData.GetValue(panelOperation) == null;
                     firstFailure = startup.Exception;
                     disposeActionReturned = true;
                 };
@@ -1167,8 +1189,15 @@ namespace YLFramework.Core.Tests
                 Assert.That(stateInsideDispose, Is.EqualTo(ModuleState.Starting));
                 Assert.That(closesInsideDispose, Is.Zero);
                 Assert.That(notificationsInsideDispose, Is.Zero);
-                Assert.That(argsInsideDispose, Is.TypeOf<InvalidOperationException>(),
-                    "The still-owned args must remain unreturned while prefab Dispose is executing.");
+                if (panel)
+                {
+                    Assert.That(panelDataReleasedInsideDispose, Is.True);
+                }
+                else
+                {
+                    Assert.That(argsInsideDispose, Is.TypeOf<InvalidOperationException>(),
+                        "The still-owned args must remain unreturned while prefab Dispose is executing.");
+                }
                 AssertTerminalStartup(startup, startupTask);
                 Assert.That(startup.Exception, Is.TypeOf<InvalidOperationException>());
                 Assert.That(startup.Exception, Is.SameAs(firstFailure));
@@ -1183,9 +1212,6 @@ namespace YLFramework.Core.Tests
                 Assert.That(provider.Prefab.DisposeCalls, Is.EqualTo(1));
                 Assert.That(provider.Prefab.TakeCalls, Is.Zero);
                 Assert.That(provider.Prefab.Status, Is.EqualTo(CoreResourceStatus.Canceled));
-                Assert.That(CaptureArgsReadError(args), Is.TypeOf<ObjectDisposedException>(), "Abort must return its args synchronously.");
-                Assert.That(argsAtStartupNotification, Is.TypeOf<ObjectDisposedException>(),
-                    "All inputs, including args, must be returned before startup completion observers run.");
                 Assert.That(startupCallbacks, Is.EqualTo(1));
                 Assert.That(startupNotification, Is.SameAs(startup));
                 Assert.That(notifiedDuringAbort, Is.True, "Transaction exit must settle startup before Abort returns, not on another frame.");
@@ -1193,11 +1219,14 @@ namespace YLFramework.Core.Tests
                 Assert.That(closedBeforeNotification, Is.True);
                 Assert.That(childTask.Status, Is.EqualTo(TaskStatus.RanToCompletion));
                 Assert.That(childCallbacks, Is.EqualTo(1));
-                Assert.That(argsAtChildNotification, Is.TypeOf<ObjectDisposedException>());
                 if (panel)
                 {
+                    Assert.That(panelData.GetValue(panelOperation), Is.Null);
+                    Assert.That(panelDataReleasedAtStartupNotification, Is.True);
+                    Assert.That(panelDataReleasedAtChildNotification, Is.True);
                     Assert.That(panelRequest.IsDone, Is.True);
-                    Assert.That(panelRequest.Status, Is.EqualTo(LoadViewStatus.Canceled));
+                    Assert.That(panelRequest.Status, Is.EqualTo(PanelOpenStatus.Canceled));
+                    Assert.That(panelRequest.Handle, Is.EqualTo(default(PanelHandle)));
                     Assert.That(panelRequest.Exception, Is.TypeOf<OperationCanceledException>());
                     Assert.That(panelRequest.Panel, Is.Null);
                     Assert.That(panelRequest.AsTask(), Is.SameAs(childTask));
@@ -1206,6 +1235,10 @@ namespace YLFramework.Core.Tests
                 }
                 else
                 {
+                    Assert.That(CaptureArgsReadError(args), Is.TypeOf<ObjectDisposedException>(), "Abort must return its args synchronously.");
+                    Assert.That(argsAtStartupNotification, Is.TypeOf<ObjectDisposedException>(),
+                        "All inputs, including args, must be returned before startup completion observers run.");
+                    Assert.That(argsAtChildNotification, Is.TypeOf<ObjectDisposedException>());
                     Assert.That(viewRequest.IsDone, Is.True);
                     Assert.That(viewRequest.Status, Is.EqualTo(LoadViewStatus.Canceled));
                     Assert.That(viewRequest.Exception, Is.TypeOf<OperationCanceledException>());
