@@ -1,0 +1,5 @@
+{
+  "name": "YLFramework.BasicPanels.Sample",
+  "rootNamespace": "YLFramework.Samples.BasicPanels",
+  "references": ["YLFramework.Runtime", "UnityEngine.UI"]
+}

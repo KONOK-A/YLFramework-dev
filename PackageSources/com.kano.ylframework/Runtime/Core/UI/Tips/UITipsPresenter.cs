@@ -93,19 +93,23 @@ namespace YLFramework.Core
             try
             {
                 tip.transform.SetParent(parent, false);
-                var args = LoadViewArgs.New();
-                args.SetObject("presenter", this);
-                args.SetObject("handle", handle);
-                args.SetString("content", content);
-                args.SetFloat("duration", duration);
-                args.SetBool("fade", fade);
-                args.SetObject("textColor", textColor);
-                args.SetObject("sprite", sprite);
-                owner.AttachView(tip, args);
-                tip.gameObject.SetActive(true);
-                if (duration == 0)
+                if (!tip || handle.IsDone)
                 {
-                    handle.Finish(UITipResult.Completed);
+                    throw new InvalidOperationException("Tips host ended before the item was attached.");
+                }
+
+                owner.AttachPanel(tip, new UITipArgs(this, handle, content, duration, fade, textColor, sprite));
+                if (!handle.IsDone && _isEnding)
+                {
+                    handle.Finish(UITipResult.HostEnded);
+                }
+                else if (!handle.IsDone && tip && ReferenceEquals(tip.Session, handle.Session))
+                {
+                    tip.gameObject.SetActive(true);
+                    if (duration == 0)
+                    {
+                        handle.Finish(UITipResult.Completed);
+                    }
                 }
 
                 return handle;
@@ -118,7 +122,14 @@ namespace YLFramework.Core
                     _activeTips.Remove(tip);
                     handle.End();
                     handle.Callback = null;
-                    _pool.Discard(tip);
+                    try
+                    {
+                        _pool.Discard(tip);
+                    }
+                    finally
+                    {
+                        CompleteEnd();
+                    }
                 }
                 throw;
             }
@@ -127,22 +138,34 @@ namespace YLFramework.Core
         /// <summary>仅接收仍匹配的原借用，先归还或丢弃物理项，再通知该句柄的回调。</summary>
         internal void Return(UITipsItem tip, UITipHandle handle)
         {
-            if (!_activeTips.TryGetValue(tip, out var current) || !ReferenceEquals(current, handle))
+            if (handle == null || !_activeTips.TryGetValue(tip, out var current) || !ReferenceEquals(current, handle))
             {
                 return;
             }
 
             _activeTips.Remove(tip);
-            if (tip && !_isEnding)
+            try
             {
-                _pool.Recycle(tip);
+                if (tip && !_isEnding)
+                {
+                    _pool.Recycle(tip);
+                }
+                else
+                {
+                    _pool.Discard(tip);
+                }
             }
-            else
+            finally
             {
-                _pool.Discard(tip);
+                try
+                {
+                    handle.Notify();
+                }
+                finally
+                {
+                    CompleteEnd();
+                }
             }
-
-            handle.Notify();
         }
 
         /// <summary>Presenter 停用时结束活动提示，不让它们继续占用会话或池借用。</summary>
@@ -152,7 +175,7 @@ namespace YLFramework.Core
         /// <summary>允许清理完成后的宿主再次显示提示，不在尚未结束的清理栈中重新开放。</summary>
         private void OnEnable()
         {
-            if (!_isCleanupRunning)
+            if (!_isCleanupRunning && _activeTips.Count == 0)
             {
                 _isEnding = false;
             }
@@ -170,6 +193,13 @@ namespace YLFramework.Core
             var errors = new List<Exception>();
             foreach (var handle in new List<UITipHandle>(_activeTips.Values))
             {
+                var tip = handle.Item;
+                if (tip.IsRemoving || tip.IsInitializing || tip.IsAttaching || (handle.IsDone && tip.AwaitsReturn(handle)))
+                {
+                    // 加载、移除或全局 ViewRemoved 仍在栈上，原调用会继续归还借用。
+                    continue;
+                }
+
                 try
                 {
                     handle.Finish(UITipResult.HostEnded);
@@ -178,36 +208,62 @@ namespace YLFramework.Core
                 {
                     errors.Add(error);
                 }
-                finally
+
+                try
                 {
-                    // 宿主 OnDestroy 时 Unity fake-null 可使项跳过 Return；仍释放本宿主的原借用。
-                    if (_activeTips.TryGetValue(handle.Item, out var current) && ReferenceEquals(current, handle))
+                    // 无会话或项已失效时，由宿主兜底丢弃原借用。
+                    if (_activeTips.TryGetValue(tip, out var current) && ReferenceEquals(current, handle))
                     {
-                        _activeTips.Remove(handle.Item);
                         handle.End();
-                        handle.Callback = null;
-                        try
+                        if (handle.Session == null)
                         {
-                            _pool.Discard(handle.Item);
+                            handle.Callback = null;
                         }
-                        catch (Exception error)
-                        {
-                            errors.Add(error);
-                        }
+
+                        Return(tip, handle);
                     }
                 }
+                catch (Exception error)
+                {
+                    errors.Add(error);
+                }
             }
-            _pool?.Dispose();
-            _pool = null;
             _isCleanupRunning = false;
-            if (this && isActiveAndEnabled)
+            try
             {
-                _isEnding = false;
+                CompleteEnd();
+            }
+            catch (Exception error)
+            {
+                errors.Add(error);
             }
 
             if (errors.Count != 0)
             {
                 Debug.LogException(new AggregateException("Tips host cleanup failed.", errors));
+            }
+        }
+
+        /// <summary>最后一个活动借用完成清理才关闭池，可在宿主已重新启用时恢复入口。</summary>
+        private void CompleteEnd()
+        {
+            if (!_isEnding || _isCleanupRunning || _activeTips.Count != 0)
+            {
+                return;
+            }
+
+            var pool = _pool;
+            _pool = null;
+            try
+            {
+                pool?.Dispose();
+            }
+            finally
+            {
+                if (this && isActiveAndEnabled)
+                {
+                    _isEnding = false;
+                }
             }
         }
     }

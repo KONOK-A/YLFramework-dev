@@ -94,18 +94,18 @@ namespace YLFramework.Analyzers.Tests
             Assert.That(diagnostics.Select(d => d.Id), Is.EqualTo(violation ? new[] { "YL0005" } : new string[0]));
         }
 
-        [TestCase("internal", "Args", "PanelManager", false)]
-        [TestCase("public", "Args", "PanelManager", true)]
-        [TestCase("private", "Args", "PanelManager", true)]
-        [TestCase("internal static", "Args", "PanelManager", true)]
-        [TestCase("internal", "args", "PanelManager", true)]
-        [TestCase("internal", "Args", "OtherManager", true)]
-        public async Task PanelConsumerOwnerIsOneExactNestedCoreMember(string modifiers, string name, string manager, bool violation)
+        [TestCase("internal", "Args", "PanelManager")]
+        [TestCase("public", "Args", "PanelManager")]
+        [TestCase("private", "Args", "PanelManager")]
+        [TestCase("internal static", "Args", "PanelManager")]
+        [TestCase("internal", "args", "PanelManager")]
+        [TestCase("internal", "Args", "OtherManager")]
+        public async Task PanelConsumersCannotStorePooledViewArguments(string modifiers, string name, string manager)
         {
             var source = "namespace YLFramework.Core{[RoslynAnalyzers.MethodLocalOnly]public class LoadViewArgs{}public class " + manager +
                 "{internal sealed class PanelOperation{" + modifiers + " LoadViewArgs " + name + ";}}}";
             var diagnostics = await AnalyzerFixture.Diagnostics(AnalyzerFixture.CoreCompilation(source));
-            Assert.That(diagnostics.Select(d => d.Id), Is.EqualTo(violation ? new[] { "YL0005" } : new string[0]));
+            Assert.That(diagnostics.Select(d => d.Id), Is.EqualTo(new[] { "YL0005" }));
         }
 
         [Test]

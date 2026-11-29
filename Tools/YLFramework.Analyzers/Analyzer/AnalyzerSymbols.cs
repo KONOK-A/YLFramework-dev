@@ -18,11 +18,10 @@ namespace YLFramework.Analyzers
         internal readonly INamedTypeSymbol View;
         internal readonly INamedTypeSymbol Inject;
         internal readonly INamedTypeSymbol Module;
-        internal readonly INamedTypeSymbol Panel;
+        internal readonly INamedTypeSymbol PanelBase;
         internal readonly INamedTypeSymbol AudioRequest;
         private readonly IFieldSymbol _poolOwner;
         private readonly IFieldSymbol _requestOwner;
-        private readonly IFieldSymbol _panelConsumerOwner;
         private readonly bool[] _inherited;
         private readonly ConcurrentDictionary<ISymbol, ImmutableArray<AttributeData>>[] _attributes;
         private readonly ConcurrentDictionary<AttributeData, ImmutableArray<string>> _strings = new ConcurrentDictionary<AttributeData, ImmutableArray<string>>();
@@ -34,7 +33,7 @@ namespace YLFramework.Analyzers
             View = core.GetTypeByMetadataName("YLFramework.Core.View");
             Inject = core.GetTypeByMetadataName("YLFramework.DependencyInjection.InjectAttribute");
             Module = core.GetTypeByMetadataName("YLFramework.Core.Module");
-            Panel = core.GetTypeByMetadataName("YLFramework.Core.Panel");
+            PanelBase = core.GetTypeByMetadataName("YLFramework.Core.PanelBase");
             AudioRequest = core.GetTypeByMetadataName("YLFramework.Audio.AudioPlayRequest");
             var names = new[] { "MustCallBase", "RestrictedCall", "WarnInClasses", "DisableNew", "MethodLocalOnly", "ProtectedHierarchy" };
             Markers = names.Select(n => core.GetTypeByMetadataName("YLFramework.Core.RoslynAnalyzers." + n + "Attribute")).ToArray();
@@ -80,15 +79,6 @@ namespace YLFramework.Analyzers
             {
                 _requestOwner = field;
             }
-
-            var consumer = core.GetTypeByMetadataName("YLFramework.Core.PanelManager+PanelOperation");
-            candidates = consumer?.GetMembers("Args").OfType<IFieldSymbol>().ToArray();
-            field = candidates?.Length == 1 ? candidates[0] : null;
-            if (consumer?.Arity == 0 && field != null && field.DeclaredAccessibility == Accessibility.Internal && !field.IsStatic &&
-                SymbolEqualityComparer.Default.Equals(field.Type, args))
-            {
-                _panelConsumerOwner = field;
-            }
         }
 
         internal static AnalyzerSymbols Create(Compilation compilation)
@@ -111,8 +101,8 @@ namespace YLFramework.Analyzers
         }
 
         internal bool IsOwner(ISymbol member) => member is IFieldSymbol field &&
-            (SymbolEqualityComparer.Default.Equals(field.OriginalDefinition, _poolOwner) || SymbolEqualityComparer.Default.Equals(field.OriginalDefinition, _requestOwner) ||
-             SymbolEqualityComparer.Default.Equals(field.OriginalDefinition, _panelConsumerOwner));
+            (SymbolEqualityComparer.Default.Equals(field.OriginalDefinition, _poolOwner) ||
+             SymbolEqualityComparer.Default.Equals(field.OriginalDefinition, _requestOwner));
 
         internal (INamedTypeSymbol type, AttributeData attribute) Marked(ITypeSymbol type, int rule, CancellationToken token)
         {

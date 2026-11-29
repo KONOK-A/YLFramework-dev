@@ -60,7 +60,7 @@ public sealed class LocalizedCountExample : MonoBehaviour
 给面板加 `LocalizationGroup`，Content 必须是专属**子** CanvasGroup，不是 Panel 根组。内容保持 active；loading/error 节点放在门外。Panel 关闭 AutoStart，在 `OnOpen` 同步配置：
 
 ```csharp
-protected override void OnOpen(LoadViewArgs args)
+protected override void OnOpen()
 {
     group.BeginSession(this, _ =>
         counter.StringBinding.BindVariable("count", model.Count));

@@ -10,7 +10,8 @@
         ] },
         { "name": "YLFramework.Actions.DOTween", "path": "Runtime/Systems/Action/Integration/DOTween/YLFramework.Actions.DOTween.asmdef", "player": true, "defineConstraints": ["DOTWEEN"], "versionDefines": [] },
         { "name": "YLFramework.ResourceStartup.Sample", "path": "Samples~/ResourceStartup/Runtime/YLFramework.ResourceStartup.Sample.asmdef", "player": true, "defineConstraints": [], "versionDefines": [] },
-        { "name": "YLFramework.ResourceStartup.Sample.Editor", "path": "Samples~/ResourceStartup/Editor/YLFramework.ResourceStartup.Sample.Editor.asmdef", "player": false, "defineConstraints": [], "versionDefines": [] }
+        { "name": "YLFramework.ResourceStartup.Sample.Editor", "path": "Samples~/ResourceStartup/Editor/YLFramework.ResourceStartup.Sample.Editor.asmdef", "player": false, "defineConstraints": [], "versionDefines": [] },
+        { "name": "YLFramework.BasicPanels.Sample", "path": "Samples~/BasicPanels/Runtime/YLFramework.BasicPanels.Sample.asmdef", "player": true, "defineConstraints": [], "versionDefines": [] }
       ],
       "requiredFiles": [
         "Runtime/Core/Resources/YLFramework/Core/Canvas.prefab",
@@ -23,9 +24,16 @@
         "Plugins/BouncyCastle/SOURCE.txt",
         "Runtime/Core/Analyzers/YLFramework.Analyzers.dll",
         "Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs",
-        "Samples~/ResourceStartup/Editor/ResourceStartupExampleEditor.cs"
+        "Samples~/ResourceStartup/Editor/ResourceStartupExampleEditor.cs",
+        "Samples~/BasicPanels/BasicPanels.unity",
+        "Samples~/BasicPanels/Prefabs/GuidePanel.prefab",
+        "Samples~/BasicPanels/Prefabs/RecordPanel.prefab",
+        "Samples~/BasicPanels/README.md",
+        "Samples~/BasicPanels/Runtime/BasicPanelsDemo.cs",
+        "Samples~/BasicPanels/Runtime/GuidePanel.cs",
+        "Samples~/BasicPanels/Runtime/RecordPanel.cs"
       ],
-      "samples": ["Samples~/ResourceStartup"]
+      "samples": ["Samples~/ResourceStartup", "Samples~/BasicPanels"]
     },
     {
       "id": "com.kano.ylframework.resource-encryption",

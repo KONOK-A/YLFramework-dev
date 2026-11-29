@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.IO;
 using UnityEditor;
 using UnityEditor.Build;
@@ -13,6 +14,46 @@ namespace YLFramework.Editor
     public static class UIPanelAcceptanceBuild
     {
         public const string ScenePath = "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptance.unity";
+
+        [Serializable]
+        private sealed class HostMarker
+        {
+            public string purpose;
+            public string kind;
+            public string path;
+        }
+
+        /// <summary>实际 TMP 文本组件需要官方设置及字体。只在验证工具拥有的宿主中首次导入。</summary>
+        public static IEnumerator PrepareTextResources()
+        {
+            var type = Type.GetType("TMPro.TMP_Settings, Unity.TextMeshPro");
+            if (type == null || Resources.Load("TMP Settings", type))
+            {
+                yield break;
+            }
+            var root = Directory.GetParent(Application.dataPath).FullName;
+            var markerPath = Path.Combine(root, ".yl-owner.json");
+            var marker = Application.isBatchMode && File.Exists(markerPath)
+                ? JsonUtility.FromJson<HostMarker>(File.ReadAllText(markerPath)) : null;
+            if (marker == null || marker.purpose != "YLTesting.Directory" || marker.kind != "Host" ||
+                !string.Equals(Path.GetFullPath(marker.path), root, StringComparison.OrdinalIgnoreCase) ||
+                AssetDatabase.IsValidFolder("Assets/TextMesh Pro"))
+            {
+                throw new InvalidOperationException("UI 验收缺少 TMP Settings。请通过 TextMesh Pro 菜单导入 TMP Essential Resources。");
+            }
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(type.Assembly);
+            var source = Path.Combine(package.resolvedPath, "Package Resources", "TMP Essential Resources.unitypackage");
+            AssetDatabase.ImportPackage(source, false);
+            double deadline = EditorApplication.timeSinceStartup + 90;
+            while (!Resources.Load("TMP Settings", type))
+            {
+                if (EditorApplication.timeSinceStartup >= deadline)
+                {
+                    throw new InvalidOperationException("官方 TMP Essential Resources 导入后仍缺少 TMP Settings：" + source);
+                }
+                yield return null;
+            }
+        }
 
         /// <summary>使用 Medium stripping 构建真实输入关口，结束后恢复原后端和裁剪设置；不保存用户场景。</summary>
         [MenuItem("YLFramework/Core/UI Panel/构建 Windows64 IL2CPP 验收")]
@@ -43,6 +84,11 @@ namespace YLFramework.Editor
             }
 
             var moduleType = Type.GetType("UnityEngine.InputSystem.UI.InputSystemUIInputModule, Unity.InputSystem", true);
+            var tmpSettings = Type.GetType("TMPro.TMP_Settings, Unity.TextMeshPro");
+            if (tmpSettings != null && !Resources.Load("TMP Settings", tmpSettings))
+            {
+                throw new InvalidOperationException("先运行 Special/Core 或在宿主导入 TMP Essential Resources，再构建含真实文本输入框的验收 Player。");
+            }
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(moduleType.Assembly);
             Debug.Log("UI Panel 实际加载 Input System：" + (package == null ? moduleType.Assembly.FullName : package.name + "@" + package.version));
             var target = NamedBuildTarget.Standalone;
@@ -52,13 +98,19 @@ namespace YLFramework.Editor
             {
                 PlayerSettings.SetScriptingBackend(target, ScriptingImplementation.IL2CPP);
                 PlayerSettings.SetManagedStrippingLevel(target, ManagedStrippingLevel.Medium);
-                var output = Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(Application.dataPath, "../Temp/UI.Panel.IL2CPP/UIAcceptance.exe")));
-                Directory.CreateDirectory(global::YLFramework.Testing.PackageTestPaths.Physical(Path.GetDirectoryName(output)));
+                string outputRoot = Environment.GetEnvironmentVariable("YL_TEST_OUTPUT_ROOT");
+                if (string.IsNullOrEmpty(outputRoot))
+                {
+                    outputRoot = Path.Combine(Application.dataPath, "../Temp");
+                }
+                var output = Path.GetFullPath(Path.Combine(outputRoot, "UI.Panel.IL2CPP", "UIAcceptance.exe"));
+                Directory.CreateDirectory(Path.GetDirectoryName(output));
                 var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
                     scenes = new[] { ScenePath },
                     target = BuildTarget.StandaloneWindows64,
                     locationPathName = output,
+                    extraScriptingDefines = new[] { "YL_UI_ACCEPTANCE" },
                     options = BuildOptions.Development
                 });
                 if (report.summary.result != BuildResult.Succeeded)

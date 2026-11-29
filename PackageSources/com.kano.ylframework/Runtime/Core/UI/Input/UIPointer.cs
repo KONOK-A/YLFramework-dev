@@ -75,7 +75,7 @@ namespace YLFramework.Core
 #if ENABLE_INPUT_SYSTEM
             var current = EventSystem.current;
             var module = current ? current.currentInputModule : null;
-            if (module && module.GetType().FullName == "UnityEngine.InputSystem.UI.InputSystemUIInputModule")
+            if (InputSystemBridge.IsInputSystemModule(module))
             {
                 return InputSystemBridge.TryGetMousePosition(out var position) && CheckPositionOnUI(position);
             }

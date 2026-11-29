@@ -362,6 +362,7 @@ namespace YLFramework.Core.Tests
             internal bool Revoked;
             internal int Returns;
             internal int Discards;
+            internal Action AfterDiscard;
             internal RevocableInstanceLease(CoreInstanceLease inner) => this._inner = inner;
             public override GameObject Instance => _inner.Instance;
             public override bool IsValid => !Revoked && _inner.IsValid;
@@ -374,6 +375,137 @@ namespace YLFramework.Core.Tests
             {
                 Discards++;
                 _inner.Discard();
+                AfterDiscard?.Invoke();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator PanelOnOpenAndBackendDiscardFailuresKeepFirstErrorAndSettleOnce()
+        {
+            yield return StartModule();
+            LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
+            var root = PanelRoot();
+            var failure = new InvalidOperationException("Panel OnOpen");
+            var discardFailure = new InvalidOperationException("Panel checkout discard");
+            var probe = new InspectingProvider(_provider);
+            RevocablePrefabLease source = null;
+            YLCoreSmokePanel failedPanel = null;
+            PanelHandle prepared = default;
+            probe.Decorate = lease => source = new RevocablePrefabLease(lease);
+            CoreResourceAccess.Bind(probe);
+            YLCoreSmokePanel.UpdateProbe = (panel, _) =>
+            {
+                failedPanel = Track(panel);
+                prepared = panel.CaptureHandle();
+                source.Created.AfterDiscard = () => throw discardFailure;
+                throw failure;
+            };
+            try
+            {
+                var error = Assert.Throws<InvalidOperationException>(() =>
+                    _module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 7, root));
+
+                Assert.That(error, Is.SameAs(failure));
+                Assert.That(error.Data["YLFramework.Core.CleanupException"], Is.SameAs(discardFailure));
+                Assert.That(source.Created.Discards, Is.EqualTo(1));
+                Assert.That(source.Created.Returns, Is.Zero);
+                Assert.That(source.Created.IsValid, Is.False);
+                Assert.That(failedPanel.Module, Is.Null);
+                Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.Empty);
+                Assert.That(prepared.IsValid, Is.False);
+                yield return null;
+                Assert.That(failedPanel == null, Is.True);
+            }
+            finally
+            {
+                YLCoreSmokePanel.UpdateProbe = null;
+                _resources.BindCoreResourceProvider();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator NamedSynchronousViewRollbackSettlesItsTransferredCheckoutOnce()
+        {
+            yield return StartModule();
+            LoadFixture<GameObject>(nameof(YLCoreSmokeView));
+            var failure = new InvalidOperationException("View OnLoaded");
+            var discardFailure = new InvalidOperationException("View checkout discard");
+            var probe = new InspectingProvider(_provider);
+            RevocablePrefabLease source = null;
+            probe.Decorate = lease => source = new RevocablePrefabLease(lease);
+            CoreResourceAccess.Bind(probe);
+            YLCoreSmokeView.LoadingProbe = view =>
+            {
+                Track(view);
+                source.Created.AfterDiscard = () => throw discardFailure;
+                throw failure;
+            };
+            try
+            {
+                var error = Assert.Throws<InvalidOperationException>(() =>
+                    _module.LoadView<YLCoreSmokeView>(nameof(YLCoreSmokeView)));
+
+                Assert.That(error, Is.SameAs(failure));
+                Assert.That(error.Data["YLFramework.Core.CleanupException"], Is.SameAs(discardFailure));
+                Assert.That(source.Created.Discards, Is.EqualTo(1));
+                Assert.That(source.Created.Returns, Is.Zero);
+                Assert.That(source.Created.IsValid, Is.False);
+                Assert.That(_module.GetViews<YLCoreSmokeView>(), Is.Empty);
+            }
+            finally
+            {
+                YLCoreSmokeView.LoadingProbe = null;
+                _resources.BindCoreResourceProvider();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator PreviousHandleCannotCloseWhileReopenReparentsThroughNativeCallback()
+        {
+            yield return StartModule();
+            var root = PanelRoot();
+            var source = LoadFixture<GameObject>(nameof(YLCoreSmokePanel)).GetComponent<YLCoreSmokePanel>();
+            var panel = Track(_module.OpenPanel(source, 1, root));
+            var previous = panel.CaptureHandle();
+            Assert.That(previous.IsValid, Is.True);
+
+            var native = panel.gameObject.AddComponent<YLCoreNativeLayoutReentryProbe>();
+            var pending = default(PanelHandle);
+            bool pendingWasValidInOnOpen = true;
+            bool pendingWasValidOnReparent = true;
+            bool closedOnReparent = true;
+            int nativeCallbacks = 0;
+            YLCoreSmokePanel.UpdateProbe = (opening, _) =>
+            {
+                pending = opening.CaptureHandle();
+                pendingWasValidInOnOpen = pending.IsValid;
+            };
+            native.ParentChanged = () =>
+            {
+                native.ParentChanged = null;
+                nativeCallbacks++;
+                pendingWasValidOnReparent = pending.IsValid;
+                closedOnReparent = previous.TryClose();
+            };
+
+            try
+            {
+                var reopened = _module.OpenPanel(source, 2, root, new PanelOverrides { Layer = 1 });
+
+                Assert.That(reopened, Is.SameAs(panel));
+                Assert.That(nativeCallbacks, Is.EqualTo(1));
+                Assert.That(pendingWasValidInOnOpen || pendingWasValidOnReparent || closedOnReparent, Is.False);
+                Assert.That(reopened.transform.parent, Is.SameAs(root.GetLayer(1)));
+                Assert.That(reopened.Token, Is.EqualTo(2));
+                Assert.That(previous.IsValid, Is.False);
+                Assert.That(pending.IsValid, Is.True);
+                Assert.That(pending.TryClose(), Is.True);
+                Assert.That(reopened.Module, Is.Null);
+            }
+            finally
+            {
+                YLCoreSmokePanel.UpdateProbe = null;
+                native.ParentChanged = null;
             }
         }
 
@@ -391,10 +523,10 @@ namespace YLFramework.Core.Tests
             CoreResourceAccess.Bind(probe);
             try
             {
-                var panel = Track(directSource ? _module.LoadPanel<YLCoreSmokePanel>(prefab) : _module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel)));
+                var panel = Track(directSource ? _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0) : _module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0));
                 if (directSource)
                 {
-                    Assert.That(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel)), Is.SameAs(panel));
+                    Assert.That(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0), Is.SameAs(panel));
                 }
 
                 int opens = panel.OpenCount;
@@ -409,7 +541,7 @@ namespace YLFramework.Core.Tests
 
                 Assert.That(panel && panel.IsLoaded, Is.True, "仅撤销真实lease契约，保持真实Unity实例存活以暴露提交前漏检。");
                 // 不 yield：下一轮 LateUpdate 尚未清理，必须由本次重开边界自己检查。
-                Assert.Throws<InvalidOperationException>(() => _module.LoadPanel<YLCoreSmokePanel>(prefab));
+                Assert.Throws<InvalidOperationException>(() => _module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0));
                 Assert.That(panel.OpenCount, Is.EqualTo(opens), "不能先跑业务 OnOpen 再发现既有资源责任已失效。");
                 Assert.That(panel.Module, Is.Null);
                 Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.Empty);
@@ -445,7 +577,7 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
-        public IEnumerator PanelTypeShorthandUsesOnlyTheExactRegisteredAddressAndExplicitAliases()
+        public IEnumerator PanelExplicitPathUsesOnlyTheExactRegisteredAddressAndExplicitAliases()
         {
             yield return StartModule();
             _module.PanelRoot = PanelRoot();
@@ -461,17 +593,17 @@ namespace YLFramework.Core.Tests
             CoreResourceAccess.Bind(probe);
             try
             {
-                var shorthand = Track(_module.LoadPanel<YLCoreSmokePanel>());
+                var registered = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0));
                 Assert.That(addresses, Is.Not.Empty);
-                Assert.That(addresses.All(address => address == typeof(YLCoreSmokePanel).Name), Is.True);
-                shorthand.Close();
+                Assert.That(addresses.All(address => address == nameof(YLCoreSmokePanel)), Is.True);
+                registered.Close();
                 addresses.Clear();
                 const string FullPath = "ui/panels/YLCoreSmokePanel.prefab";
-                var cold = Assert.Throws<CoreResourceException>(() => _module.LoadPanel<YLCoreSmokePanel>(FullPath));
+                var cold = Assert.Throws<CoreResourceException>(() => _module.OpenPanel<YLCoreSmokePanel, int>(FullPath, 0));
                 Assert.That(cold.Kind, Is.EqualTo(CoreResourceError.InProgress));
-                var missing = _module.LoadPanelAsync<YLCoreSmokePanel>(FullPath);
+                var missing = _module.OpenPanelAsync<YLCoreSmokePanel, int>(FullPath, 0);
                 yield return Await(() => missing.IsDone, "unregistered full Panel address");
-                AssertTerminal(missing, LoadViewStatus.Failed);
+                AssertTerminal(missing, PanelOpenStatus.Failed);
                 Assert.That(missing.Exception, Is.TypeOf<InvalidOperationException>());
                 Assert.That(missing.Exception.InnerException, Is.TypeOf<CoreResourceException>());
                 Assert.That(((CoreResourceException)missing.Exception.InnerException).Kind, Is.EqualTo(CoreResourceError.Missing));
@@ -484,7 +616,7 @@ namespace YLFramework.Core.Tests
                     addresses.Add(address);
                     return address == FullPath ? nameof(YLCoreSmokePanel) : address;
                 };
-                var aliased = Track(_module.LoadPanel<YLCoreSmokePanel>(FullPath));
+                var aliased = Track(_module.OpenPanel<YLCoreSmokePanel, int>(FullPath, 0));
                 Assert.That(aliased.IsLoaded, Is.True);
                 Assert.That(addresses.All(address => address == FullPath), Is.True);
             }
@@ -531,18 +663,16 @@ namespace YLFramework.Core.Tests
             }
 
             var root = PanelRoot();
-            var panelArgs = NewArgs();
-            panelArgs.SetObject("retained", _module);
             var namedPanelError = Assert.Throws<CoreResourceException>(() =>
-                _module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: panelArgs, root: root));
+                _module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 13, root: root));
             Assert.That(namedPanelError.Kind, Is.EqualTo(CoreResourceError.Unavailable));
-            AssertReleasedArgs(panelArgs);
-            var panelRequest = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), root: root);
+            Assert.That(_module.GetViews<PanelBase>(), Is.Empty);
+            var panelRequest = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: root);
             yield return Await(() => panelRequest.IsDone, "unbound named Panel failure");
-            AssertTerminal(panelRequest, LoadViewStatus.Failed);
+            AssertTerminal(panelRequest, PanelOpenStatus.Failed);
             Assert.That(((CoreResourceException)panelRequest.Exception).Kind, Is.EqualTo(CoreResourceError.Unavailable));
             var panelPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(YLCoreSmokeModule.FixtureRoot + "/" + nameof(YLCoreSmokePanel) + ".prefab");
-            var directPanel = Track(_module.LoadPanel<YLCoreSmokePanel>(panelPrefab, root: root));
+            var directPanel = Track(_module.OpenPanel(panelPrefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             Assert.That(directPanel.IsLoaded, Is.True);
             Assert.That(directPanel.Root, Is.SameAs(root));
             directPanel.Close();
@@ -554,7 +684,7 @@ namespace YLFramework.Core.Tests
             var externalPanelObject = Own(new GameObject("YLCore86.UnboundPanelAttach", typeof(RectTransform)));
             externalPanelObject.SetActive(false);
             externalPanelObject.transform.SetParent(root.GetLayer(0), false);
-            var externalPanel = _module.AttachView(externalPanelObject.AddComponent<YLCoreSmokePanel>());
+            var externalPanel = _module.AttachPanel(externalPanelObject.AddComponent<YLCoreSmokePanel>(), 0);
             Assert.That(externalPanel.IsLoaded, Is.True);
             Assert.That(externalPanel.Root, Is.SameAs(root));
             externalPanel.Close();
@@ -1503,21 +1633,21 @@ namespace YLFramework.Core.Tests
             Assert.That(prefab.GetComponent<RectTransform>(), Is.Not.Null);
             var root = PanelRoot();
             int loadingProbes = 0;
-            int argsProbes = 0;
+            int openProbes = 0;
             YLCoreSmokePanel.LoadingProbe = panel =>
             {
                 loadingProbes++;
                 AssertPreparedPanel(panel, root);
             };
-            YLCoreSmokePanel.ArgsProbe = (panel, _) =>
+            YLCoreSmokePanel.UpdateProbe = (panel, token) =>
             {
-                argsProbes++;
-                AssertPreparedPanel(panel, root);
+                openProbes++;
+                Assert.That(panel.IsLoaded, Is.True);
+                Assert.That(panel.Root, Is.SameAs(root));
+                Assert.That(panel.Token, Is.EqualTo(token));
             };
-            var args = NewArgs();
-            args.SetInt("token", 17);
-            var first = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel),
-                loadViewArgs: args, root: root));
+            var first = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel),
+                17, root: root));
             AssertPanel(first, 17, 1);
             Assert.That(first.OpenCount, Is.EqualTo(1));
             first.UpdateDisplay(new PanelOverrides { Priority = -37 });
@@ -1528,7 +1658,7 @@ namespace YLFramework.Core.Tests
             var siblingObject = Own(new GameObject("YLCoreSmoke.InactiveOrderSibling", typeof(RectTransform)));
             siblingObject.SetActive(false);
             siblingObject.transform.SetParent(first.transform.parent);
-            var sibling = _module.AttachView(siblingObject.AddComponent<YLCoreSmokePanel>());
+            var sibling = _module.AttachPanel(siblingObject.AddComponent<YLCoreSmokePanel>(), 0);
             Assert.That(PanelOrders(root).Contains(first), Is.True,
                 "An inactive but registered Panel must not be pruned while calculating the next order.");
             Assert.That(sibling.SortingOrder, Is.GreaterThan(first.SortingOrder));
@@ -1550,11 +1680,9 @@ namespace YLFramework.Core.Tests
             first.Close();
             AssertRemoved(first, nameof(YLCoreSmokePanel));
             Assert.That(PanelOrders(root).Contains(first), Is.False);
-            var nextArgs = NewArgs();
-            nextArgs.SetInt("token", 29);
-            var request = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel),
-                loadViewArgs: nextArgs, root: root);
-            Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Pending));
+            var request = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel),
+                29, root: root);
+            Assert.That(request.Status, Is.EqualTo(PanelOpenStatus.Pending));
             Assert.That(PendingViewCount(), Is.EqualTo(1));
             int callbacks = 0;
             bool completeState = false;
@@ -1564,9 +1692,9 @@ namespace YLFramework.Core.Tests
                 completeState = done.IsDone && done.Progress == 1f && !done.keepWaiting && string.IsNullOrEmpty(done.Error);
                 Track(done.Panel);
             });
-            yield return Await(() => request.IsDone, "Core named LoadPanelAsync");
+            yield return Await(() => request.IsDone, "Core named OpenPanelAsync");
             Assert.That(request.Error, Is.Null.Or.Empty);
-            AssertTerminal(request, LoadViewStatus.Succeeded);
+            AssertTerminal(request, PanelOpenStatus.Succeeded);
             Assert.That(callbacks, Is.EqualTo(1));
             Assert.That(completeState, Is.True);
             Assert.That(request.Panel, Is.SameAs(first));
@@ -1575,7 +1703,7 @@ namespace YLFramework.Core.Tests
             AssertPanel(first, 29, 2);
             Assert.That(first.GetComponents<UnityEngine.UI.GraphicRaycaster>(), Has.Length.EqualTo(1));
             Assert.That(loadingProbes, Is.EqualTo(3));
-            Assert.That(argsProbes, Is.EqualTo(3));
+            Assert.That(openProbes, Is.EqualTo(3));
             _module.Close();
             Assert.That(first.RemovedCount, Is.EqualTo(2));
             Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.Empty);
@@ -1588,79 +1716,74 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var prefab = LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
             var root = PanelRoot();
-            var firstArgs = NewArgs();
-            firstArgs.SetInt("token", 11);
-            var first = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: firstArgs, root: root);
-            var secondArgs = NewArgs();
-            secondArgs.SetInt("token", 22);
-            var second = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: secondArgs, root: root);
-            var canceledArgs = NewArgs();
-            canceledArgs.SetInt("token", 33);
-            var canceled = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: canceledArgs, root: root);
-            Assert.That(first.Status, Is.EqualTo(LoadViewStatus.Pending));
-            Assert.That(second.Status, Is.EqualTo(LoadViewStatus.Pending));
+            var first = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 11, root: root);
+            var second = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 22, root: root);
+            var canceled = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 33, root: root);
+            Assert.That(first.Status, Is.EqualTo(PanelOpenStatus.Pending));
+            Assert.That(second.Status, Is.EqualTo(PanelOpenStatus.Pending));
             Assert.That(PendingViewCount(), Is.EqualTo(3));
-            var initializedTokens = new List<int>();
+            var firstOperation = Field(first, "_operation");
+            var secondOperation = Field(second, "_operation");
+            var canceledOperation = Field(canceled, "_operation");
+            int initializations = 0;
             var openedTokens = new List<int>();
-            YLCoreSmokePanel.ArgsProbe = (_, borrowed) => initializedTokens.Add(borrowed.GetInt("token"));
-            YLCoreSmokePanel.UpdateProbe = (panel, borrowed) =>
+            YLCoreSmokePanel.LoadingProbe = _ => initializations++;
+            YLCoreSmokePanel.UpdateProbe = (panel, token) =>
             {
                 Assert.That(panel.IsLoaded, Is.True, "OnOpen follows View initialization but precedes request publication.");
-                openedTokens.Add(borrowed.GetInt("token"));
+                openedTokens.Add(token);
             };
             int canceledCallbacks = 0;
             canceled.AddCompleteEvent(_ => canceledCallbacks++);
             canceled.Abort();
             canceled.Abort();
-            AssertTerminal(canceled, LoadViewStatus.Canceled);
-            AssertReleasedArgs(canceledArgs);
+            AssertTerminal(canceled, PanelOpenStatus.Canceled);
+            AssertPanelInputsReleased(canceledOperation);
             Assert.That(PendingViewCount(), Is.EqualTo(2));
             yield return Await(() => first.IsDone && second.IsDone, "coalesced named Singles choose latest valid intent");
-            AssertTerminal(first, LoadViewStatus.Succeeded);
-            AssertTerminal(second, LoadViewStatus.Succeeded);
-            var panel = Track(first.Panel);
-            Assert.That(second.Panel, Is.SameAs(panel));
+            AssertTerminal(first, PanelOpenStatus.Superseded);
+            AssertTerminal(second, PanelOpenStatus.Succeeded);
+            AssertPanelInputsReleased(firstOperation);
+            AssertPanelInputsReleased(secondOperation);
+            var panel = Track(second.Panel);
+            Assert.That(second.Handle.IsValid, Is.True);
             Assert.That(panel.Token, Is.EqualTo(22));
             Assert.That(panel.EffectiveSettings.instanceMode, Is.EqualTo(PanelInstanceMode.Single));
             Assert.That(panel.LoadedCount, Is.EqualTo(1));
             Assert.That(panel.OpenCount, Is.EqualTo(1));
-            Assert.That(initializedTokens, Is.EqualTo(new[] { 22 }));
+            Assert.That(initializations, Is.EqualTo(1));
             Assert.That(openedTokens, Is.EqualTo(new[] { 22 }));
             Assert.That(FixtureInstanceCount(prefab), Is.EqualTo(1));
             Assert.That(canceledCallbacks, Is.EqualTo(1));
             Assert.That(PendingViewCount(), Is.Zero);
-            AssertReleasedArgs(firstArgs);
-            AssertReleasedArgs(secondArgs);
         }
 
         [UnityTest]
-        public IEnumerator CompletionCloseAndCachedObjectReuseInvalidateOtherConsumersOfTheOriginalSession()
+        public IEnumerator SuccessfulConsumerRetainsItsResultAcrossCompletionCloseAndCachedObjectReuse()
         {
             yield return StartModule();
             LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
             var root = PanelRoot();
-            var first = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), root: root);
-            var second = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), root: root);
+            var first = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: root);
+            var second = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: root);
             YLCoreSmokePanel original = null;
             YLCoreSmokePanel fresh = null;
             int firstCallbacks = 0;
             int secondCallbacks = 0;
-            first.AddCompleteEvent(done =>
-            {
-                firstCallbacks++;
-                AssertTerminal(done, LoadViewStatus.Succeeded);
-                Assert.That(PendingViewCount(), Is.Zero, "Every coalesced consumer releases its inputs before any publication callback.");
-                original = Track(done.Panel);
-                original.Close();
-                var args = NewArgs();
-                args.SetInt("token", 99);
-                fresh = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: args, root: root));
-                AssertReleasedArgs(args);
-            });
             second.AddCompleteEvent(done =>
             {
                 secondCallbacks++;
-                AssertTerminal(done, LoadViewStatus.Invalidated);
+                AssertTerminal(done, PanelOpenStatus.Succeeded);
+                Assert.That(PendingViewCount(), Is.Zero, "Every coalesced consumer releases its inputs before any publication callback.");
+                original = Track(done.Panel);
+                original.Close();
+                fresh = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 99, root: root));
+                Assert.That(done.Handle.TryClose(), Is.False);
+            });
+            first.AddCompleteEvent(done =>
+            {
+                firstCallbacks++;
+                AssertTerminal(done, PanelOpenStatus.Superseded);
             });
             yield return Await(() => first.IsDone && second.IsDone, "coalesced delivery after completion closes and reuses instance");
             Assert.That(firstCallbacks, Is.EqualTo(1));
@@ -1671,24 +1794,23 @@ namespace YLFramework.Core.Tests
             Assert.That(fresh.LoadedCount, Is.EqualTo(2));
             Assert.That(fresh.OpenCount, Is.EqualTo(2));
             Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.EqualTo(new[] { fresh }));
-            AssertTerminal(first, LoadViewStatus.Succeeded);
-            AssertTerminal(second, LoadViewStatus.Invalidated);
+            AssertTerminal(first, PanelOpenStatus.Superseded);
+            AssertTerminal(second, PanelOpenStatus.Succeeded);
+            Assert.That(fresh.CaptureHandle().IsValid, Is.True);
         }
 
         [UnityTest]
-        public IEnumerator NamedRequestsJoiningDirectSingleKeepSourceLeasesUntilDiscardAndReleaseOnlyTheirArgs()
+        public IEnumerator NamedRequestsJoiningDirectSingleKeepSourceLeasesUntilDiscard()
         {
             yield return StartModule();
             var prefab = LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
             int independentLeases = ConsumerLeaseCount();
             var root = PanelRoot();
             _module.PanelRoot = root;
-            var directArgs = NewArgs();
-            directArgs.SetInt("token", 11);
-            var direct = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, loadViewArgs: directArgs));
+            var direct = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 11));
             var instance = (CoreInstanceLease)Field(direct, "BackendLease");
             Assert.That(instance.IsValid, Is.True);
-            AssertReleasedArgs(directArgs);
+            Assert.That(direct.Token, Is.EqualTo(11));
             var probe = new InspectingProvider(_provider);
             probe.BeforePrefabDispose = () =>
             {
@@ -1699,28 +1821,24 @@ namespace YLFramework.Core.Tests
             CoreResourceAccess.Bind(probe);
             try
             {
-                var namedArgs = NewArgs();
-                namedArgs.SetInt("token", 22);
-                Assert.That(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: namedArgs), Is.SameAs(direct));
-                AssertReleasedArgs(namedArgs);
+                Assert.That(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 22), Is.SameAs(direct));
+                Assert.That(direct.Token, Is.EqualTo(22));
+                var priorHandle = direct.CaptureHandle();
                 Assert.That(probe.PrefabDisposals, Is.Zero, "A completed request cannot release the direct session's source pin.");
                 Assert.That(ConsumerLeaseCount(), Is.EqualTo(independentLeases + 1));
 
-                var asyncArgs = NewArgs();
-                asyncArgs.SetInt("token", 33);
-                asyncArgs.SetObject("retained", _module);
-                var request = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: asyncArgs);
-                Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Pending));
-                Assert.Throws<InvalidOperationException>(() => _module.LoadPanel<YLCoreSmokePanel>(prefab, loadViewArgs: asyncArgs));
-                Assert.Throws<InvalidOperationException>(() => asyncArgs.GetObject("retained"));
-                Assert.That(PendingViewCount(), Is.EqualTo(1), "A failed duplicate Claim must leave the original consumer intact.");
+                var request = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 33);
+                Assert.That(request.Status, Is.EqualTo(PanelOpenStatus.Pending));
+                Assert.That(direct.Token, Is.EqualTo(22));
+                Assert.That(priorHandle.IsValid, Is.True);
+                Assert.That(PendingViewCount(), Is.EqualTo(1));
                 yield return Await(() => request.IsDone, "named request joins direct Single session");
-                AssertTerminal(request, LoadViewStatus.Succeeded);
+                AssertTerminal(request, PanelOpenStatus.Succeeded);
                 Assert.That(request.Panel, Is.SameAs(direct));
-                AssertReleasedArgs(asyncArgs);
+                Assert.That(priorHandle.TryClose(), Is.False);
+                Assert.That(request.Handle.IsValid, Is.True);
                 Assert.That(direct.Token, Is.EqualTo(33));
                 Assert.That(direct.LoadedCount, Is.EqualTo(1));
-                Assert.That(direct.ArgsCount, Is.EqualTo(1));
                 Assert.That(direct.OpenCount, Is.EqualTo(3));
                 Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.EqualTo(new[] { direct }));
                 Assert.That(probe.PrefabDisposals, Is.Zero);
@@ -1734,7 +1852,7 @@ namespace YLFramework.Core.Tests
                 Assert.That(probe.PrefabDisposals, Is.EqualTo(1));
                 Assert.That(instance.IsValid, Is.False);
                 Assert.That(ConsumerLeaseCount(), Is.EqualTo(independentLeases));
-                Assert.That(_module.GetViews<Panel>(), Is.Empty);
+                Assert.That(_module.GetViews<PanelBase>(), Is.Empty);
                 yield return null;
                 Assert.That(direct == null, Is.True, "A direct cache cannot retain an instance whose provider source pin was released.");
                 Assert.That(FixtureInstanceCount(prefab), Is.Zero);
@@ -1752,14 +1870,14 @@ namespace YLFramework.Core.Tests
             var prefab = LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
             int baseline = ConsumerLeaseCount();
             _module.PanelRoot = PanelRoot();
-            var direct = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab));
+            var direct = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0));
             var instance = (CoreInstanceLease)Field(direct, "BackendLease");
             var probe = new InspectingProvider(_provider);
             CoreResourceAccess.Bind(probe);
             try
             {
                 probe.BeforePrefabDispose = () => Assert.That(instance.IsValid, Is.False);
-                Assert.That(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel)), Is.SameAs(direct));
+                Assert.That(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0), Is.SameAs(direct));
                 typeof(PanelManager).GetMethod("ResetSession", StaticPrivate).Invoke(null, null);
                 Assert.That(instance.IsValid, Is.True);
                 Assert.That(probe.PrefabDisposals, Is.Zero, "协调器不是来源责任 owner，先 reset 不得先释放 pin。");
@@ -1776,12 +1894,57 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
+        public IEnumerator OfficialProviderResolvesTheProjectKeyWhilePanelRulesMatchTheCallPath()
+        {
+            const string path = "ui/Menu.prefab";
+            const string key = "game/ui/Menu.prefab";
+            var consumer = new YLCoreDirectViewModule { ProjectName = "game" };
+            var locations = Addressables.LoadResourceLocationsAsync(Key(nameof(YLCoreSmokePanel)), typeof(GameObject));
+            var locator = new ResourceLocationMap("MenuPanelRules");
+            try
+            {
+                yield return Await(() => locations.IsDone, "fixture prefab location");
+                locator.Add(key, locations.Result.Single());
+                Addressables.AddResourceLocator(locator);
+                var start = ModuleManager.StartUpModule(consumer);
+                yield return Await(() => start.IsDone, "menu module startup");
+                Assert.That(start.Error, Is.Null.Or.Empty);
+                consumer.PanelRoot = PanelRoot();
+                var first = consumer.OpenPanelAsync<YLCoreSmokePanel, int>(path, 1);
+                yield return Await(() => first.IsDone, "menu prefab");
+                Assert.That(first.Status, Is.EqualTo(PanelOpenStatus.Succeeded), first.Exception?.ToString());
+                int initial = first.Panel.EffectiveSettings.priority;
+                first.Panel.Close();
+                consumer.BindPanelRules(new[] { new PanelRule(key, new PanelOverrides { Priority = initial + 1 }) });
+                var wrong = consumer.OpenPanelAsync<YLCoreSmokePanel, int>(path, 2);
+                yield return Await(() => wrong.IsDone, "full key rule");
+                Assert.That(wrong.Status, Is.EqualTo(PanelOpenStatus.Succeeded), wrong.Exception?.ToString());
+                Assert.That(wrong.Panel.EffectiveSettings.priority, Is.EqualTo(initial));
+                wrong.Panel.Close();
+                consumer.BindPanelRules(new[] { new PanelRule(path, new PanelOverrides { Priority = initial + 1 }) });
+                var correct = consumer.OpenPanelAsync<YLCoreSmokePanel, int>(path, 3);
+                yield return Await(() => correct.IsDone, "project-relative rule");
+                Assert.That(correct.Status, Is.EqualTo(PanelOpenStatus.Succeeded), correct.Exception?.ToString());
+                Assert.That(correct.Panel.EffectiveSettings.priority, Is.EqualTo(initial + 1));
+            }
+            finally
+            {
+                if (consumer.State == ModuleState.Running)
+                {
+                    consumer.Close();
+                }
+                Addressables.RemoveResourceLocator(locator);
+                Addressables.Release(locations);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator UnknownAliasResolvedAfterCloseCannotReopenOrAcquireTheReusedSession()
         {
             yield return StartModule();
             _module.PanelRoot = PanelRoot();
             var prefab = LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
-            var original = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab));
+            var original = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0));
             object originalSession = Field(original, "Session");
             YLCoreSmokePanel replacement = null;
             var probe = new InspectingProvider(_provider)
@@ -1792,29 +1955,78 @@ namespace YLFramework.Core.Tests
             {
                 probe.AfterAcquire = null;
                 original.Close();
-                var args = NewArgs();
-                args.SetInt("token", 91);
-                replacement = Track(_module.LoadPanel<YLCoreSmokePanel>(prefab, args));
+                replacement = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 91));
             };
             CoreResourceAccess.Bind(probe);
             try
             {
-                var args = NewArgs();
-                args.SetInt("token", 3);
-                var old = _module.LoadPanelAsync<YLCoreSmokePanel>("ui/late-alias.prefab", args);
-                Assert.That(old.Status, Is.EqualTo(LoadViewStatus.Pending));
+                var old = _module.OpenPanelAsync<YLCoreSmokePanel, int>("ui/late-alias.prefab", 3);
+                Assert.That(old.Status, Is.EqualTo(PanelOpenStatus.Pending));
                 yield return Await(() => old.IsDone, "unknown alias resolved after Single scope Close");
-                Assert.That(old.Status, Is.EqualTo(LoadViewStatus.Invalidated));
+                Assert.That(old.Status, Is.EqualTo(PanelOpenStatus.Invalidated));
                 Assert.That(old.Panel, Is.Null);
                 Assert.That(replacement, Is.SameAs(original), "真实池复用同一对象才能覆盖原 Session 屏障。");
                 Assert.That(Field(replacement, "Session"), Is.Not.SameAs(originalSession));
                 Assert.That(replacement.Token, Is.EqualTo(91));
                 Assert.That(replacement.OpenCount, Is.EqualTo(2));
                 Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.EqualTo(new[] { replacement }));
-                AssertReleasedArgs(args);
+                Assert.That(old.Handle, Is.EqualTo(default(PanelHandle)));
             }
             finally
             {
+                _resources.BindCoreResourceProvider();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SingleCloseInvalidatesTheOldAliasAndPreservesTheRequestForTheReplacement()
+        {
+            yield return StartModule();
+            _module.PanelRoot = PanelRoot();
+            var prefab = LoadFixture<GameObject>(nameof(YLCoreSmokePanel)).GetComponent<YLCoreSmokePanel>();
+            var original = Track(_module.OpenPanel(prefab, 1));
+            var originalHandle = original.CaptureHandle();
+            YLCoreSmokePanel replacement = null;
+            PanelHandle replacementHandle = default;
+            OpenPanelRequest<YLCoreSmokePanel> fresh = null;
+            original.RemoveAction = () =>
+            {
+                original.RemoveAction = null;
+                replacement = Track(_module.OpenPanel(prefab, 2));
+                replacementHandle = replacement.CaptureHandle();
+                fresh = _module.OpenPanelAsync(prefab, 3);
+            };
+
+            const string alias = "ui/close-reentry-alias.prefab";
+            var probe = new InspectingProvider(_provider)
+            {
+                ResolveAddress = address => address == alias ? nameof(YLCoreSmokePanel) : address
+            };
+            probe.AfterAcquire = _ =>
+            {
+                probe.AfterAcquire = null;
+                original.Close();
+            };
+            CoreResourceAccess.Bind(probe);
+            try
+            {
+                var old = _module.OpenPanelAsync<YLCoreSmokePanel, int>(alias, 4);
+                yield return Await(() => old.IsDone && fresh != null && fresh.IsDone,
+                    "old alias and request for the replacement finish independently");
+
+                AssertTerminal(old, PanelOpenStatus.Invalidated);
+                AssertTerminal(fresh, PanelOpenStatus.Succeeded);
+                Assert.That(replacement, Is.Not.SameAs(original));
+                Assert.That(fresh.Panel, Is.SameAs(replacement));
+                Assert.That(fresh.Panel.Token, Is.EqualTo(3));
+                Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.EqualTo(new[] { replacement }));
+                Assert.That(originalHandle.TryClose(), Is.False);
+                Assert.That(replacementHandle.TryClose(), Is.False);
+                Assert.That(fresh.Handle.IsValid, Is.True);
+            }
+            finally
+            {
+                original.RemoveAction = null;
                 _resources.BindCoreResourceProvider();
             }
         }
@@ -1838,7 +2050,7 @@ namespace YLFramework.Core.Tests
             CoreResourceAccess.Bind(probe);
             try
             {
-                var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), root: root));
+                var panel = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: root));
                 Assert.That(panel, Is.SameAs(prepared));
                 Assert.That(probe.PrefabDisposals, Is.EqualTo(1), "Only direct sessions need to retain a joined named source lease.");
                 Assert.That(ConsumerLeaseCount(), Is.EqualTo(independentLeases + 1));
@@ -1878,7 +2090,7 @@ namespace YLFramework.Core.Tests
                         _module.LoadView<View>(nameof(YLCoreSmokePanel), loadViewArgs: rejected);
                     }
                 });
-                StringAssert.Contains("LoadPanel", error.Message);
+                StringAssert.Contains("OpenPanel", error.Message);
                 AssertReleasedArgs(rejected);
             }
             var asyncArgs = NewArgs();
@@ -1887,26 +2099,25 @@ namespace YLFramework.Core.Tests
             yield return Await(() => rejectedAsync.IsDone, "ordinary View rejects actual root Panel");
             AssertTerminal(rejectedAsync, LoadViewStatus.Failed);
             Assert.That(rejectedAsync.Exception, Is.TypeOf<InvalidOperationException>());
-            StringAssert.Contains("LoadPanel", rejectedAsync.Exception.Message);
+            StringAssert.Contains("OpenPanel", rejectedAsync.Exception.Message);
             AssertReleasedArgs(asyncArgs);
             Assert.That(FixtureInstanceCount(prefab), Is.Zero, "Migration validation must precede instance checkout.");
             Assert.That(_module.GetViews<View>(), Is.Empty);
             var invalidObject = Own(new GameObject("YLCore.PanelInvalidCanvas", typeof(RectTransform), typeof(Canvas)));
             invalidObject.SetActive(false);
             var invalid = invalidObject.AddComponent<YLCoreSmokePanel>();
-            var args = NewArgs();
-            args.SetObject("retained", _module);
-            var attachError = Assert.Throws<InvalidOperationException>(() => _module.AttachView(invalid, args));
+            var attachError = Assert.Throws<InvalidOperationException>(() => _module.AttachPanel(invalid, 17));
             StringAssert.Contains("UIRootContext", attachError.Message);
             Assert.That(invalid.LoadedCount, Is.Zero);
             Assert.That(invalidObject && !invalidObject.activeSelf, Is.True);
             Assert.That(invalidObject.transform.parent, Is.Null);
-            AssertReleasedArgs(args);
+            Assert.That(invalid.OpenCount, Is.Zero);
             AssertPanelReleased(invalid);
             var root = PanelRoot();
             invalidObject.transform.SetParent(root.GetLayer(0), false);
             YLCoreSmokePanel.LoadingProbe = panel => AssertPreparedPanel(panel, root);
-            _module.AttachView(invalid);
+            _module.AttachPanel(invalid, 19);
+            Assert.That(invalid.Token, Is.EqualTo(19));
             Assert.That(invalid.IsLoaded, Is.True);
             Assert.That(invalid.GetComponents<Canvas>(), Has.Length.EqualTo(1));
             invalid.Close();
@@ -1921,14 +2132,14 @@ namespace YLFramework.Core.Tests
                 AssertPreparedPanel(panel, expected);
                 Assert.That(panel.Canvas, Is.Not.SameAs(expected.Canvas), "Each Panel must own its Canvas, not borrow its root's.");
             };
-            var shared = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: null, root: root));
+            var shared = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: root));
             var ownCanvas = shared.Canvas;
             shared.Close();
             AssertPanelReleased(shared);
             expected = secondRoot;
-            var reused = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: null, root: secondRoot);
+            var reused = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: secondRoot);
             yield return Await(() => reused.IsDone, "Panel cache reuse under a different actual root");
-            AssertTerminal(reused, LoadViewStatus.Succeeded);
+            AssertTerminal(reused, PanelOpenStatus.Succeeded);
             Assert.That(reused.Panel, Is.SameAs(shared));
             Assert.That(shared.Canvas, Is.SameAs(ownCanvas));
             Assert.That(shared.Root, Is.SameAs(secondRoot));
@@ -1947,38 +2158,30 @@ namespace YLFramework.Core.Tests
             var root = PanelRoot();
             foreach (string name in new[] { "YLCoreMissingPanel_" + Guid.NewGuid().ToString("N"), nameof(YLCoreSmokeView) })
             {
-                var args = NewArgs();
-                args.SetObject("retained", _module);
-                var request = _module.LoadPanelAsync<YLCoreSmokePanel>(name, loadViewArgs: args, root: root);
+                var request = _module.OpenPanelAsync<YLCoreSmokePanel, int>(name, 17, root: root);
                 Assert.That(PendingViewCount(), Is.EqualTo(1), "Each Panel consumer owns exactly one pending record.");
+                var operation = Field(request, "_operation");
                 int callbacks = 0;
                 request.AddCompleteEvent(done =>
                 {
                     callbacks++;
-                    AssertTerminal(done, LoadViewStatus.Failed);
+                    AssertTerminal(done, PanelOpenStatus.Failed);
+                    AssertPanelInputsReleased(operation);
                     Assert.That(_module.GetViews<View>(), Is.Empty);
                     Assert.That(PendingViewCount(), Is.Zero);
-                    AssertReleasedArgs(args);
                 });
                 yield return Await(() => request.IsDone, "Panel resource/type failure " + name);
                 Assert.That(request.Exception, name == nameof(YLCoreSmokeView)
                     ? Is.TypeOf<InvalidCastException>() : Is.TypeOf<InvalidOperationException>());
                 Assert.That(callbacks, Is.EqualTo(1));
                 request.Abort();
-                AssertTerminal(request, LoadViewStatus.Failed);
+                AssertTerminal(request, PanelOpenStatus.Failed);
             }
-            var syncArgs = NewArgs();
-            syncArgs.SetObject("retained", _module);
-            Assert.Throws<InvalidCastException>(() => _module.LoadPanel<YLCoreIncompatiblePanel>(nameof(YLCoreSmokePanel),
-                loadViewArgs: syncArgs, root: root));
-            AssertReleasedArgs(syncArgs);
-            var asyncArgs = NewArgs();
-            asyncArgs.SetObject("retained", _module);
-            var mismatch = _module.LoadPanelAsync<YLCoreIncompatiblePanel>(nameof(YLCoreSmokePanel), loadViewArgs: asyncArgs, root: root);
+            Assert.Throws<InvalidCastException>(() => _module.OpenPanel<YLCoreIncompatiblePanel>(nameof(YLCoreSmokePanel), root: root));
+            var mismatch = _module.OpenPanelAsync<YLCoreIncompatiblePanel>(nameof(YLCoreSmokePanel), root: root);
             yield return Await(() => mismatch.IsDone, "Panel generic mismatch");
-            AssertTerminal(mismatch, LoadViewStatus.Failed);
+            AssertTerminal(mismatch, PanelOpenStatus.Failed);
             Assert.That(mismatch.Exception, Is.TypeOf<InvalidCastException>());
-            AssertReleasedArgs(asyncArgs);
             Assert.That(_module.GetViews<View>(), Is.Empty);
             Assert.That(PendingViewCount(), Is.Zero);
             Assert.That(FixtureInstanceCount(AssetDatabase.LoadAssetAtPath<GameObject>(
@@ -1991,14 +2194,12 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
             var root = PanelRoot();
-            for (int phase = 0; phase < 5; phase++)
+            for (int phase = 0; phase < 4; phase++)
             {
                 var failure = new InvalidOperationException("YLCore Panel transaction failure " + phase);
                 var cleanupFailure = new InvalidOperationException("YLCore Panel rollback failure " + phase);
-                var args = NewArgs();
-                args.SetObject("retained", _module);
                 YLCoreSmokePanel failedPanel = null;
-                LoadPanelRequest<YLCoreSmokePanel> request = null;
+                OpenPanelRequest<YLCoreSmokePanel> request = null;
                 void Fail(YLCoreSmokePanel panel)
                 {
                     failedPanel = Track(panel);
@@ -2011,7 +2212,7 @@ namespace YLFramework.Core.Tests
                 }
                 YLCoreSmokePanel.SortingProbe = (panel, order) =>
                 {
-                    if (phase == 0 || (phase == 3 && panel.EffectiveSettings.modal))
+                    if (phase == 0 || (phase == 2 && panel.EffectiveSettings.modal))
                     {
                         Fail(panel);
                     }
@@ -2023,26 +2224,31 @@ namespace YLFramework.Core.Tests
                         Fail(panel);
                     }
 
-                    if (phase == 3)
+                    if (phase == 2)
                     {
                         panel.UpdateDisplay(new PanelOverrides { Layer = 1, Modal = true });
                     }
                 };
-                YLCoreSmokePanel.ArgsProbe = phase == 2 ? (Action<YLCoreSmokePanel, LoadViewArgs>)((panel, _) => Fail(panel)) : null;
-                YLCoreSmokePanel.UpdateProbe = phase == 4 ? (Action<YLCoreSmokePanel, LoadViewArgs>)((panel, _) => Fail(panel)) : null;
-                request = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: args, root: root);
+                YLCoreSmokePanel.UpdateProbe = phase == 3 ? (panel, token) =>
+                {
+                    Assert.That(token, Is.EqualTo(17));
+                    Fail(panel);
+                } : null;
+                request = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 17, root: root);
+                var operation = Field(request, "_operation");
                 int callbacks = 0;
                 request.AddCompleteEvent(done =>
                 {
                     callbacks++;
-                    AssertTerminal(done, LoadViewStatus.Failed);
+                    AssertTerminal(done, PanelOpenStatus.Failed);
+                    AssertPanelInputsReleased(operation);
                     Assert.That(done.Exception, Is.SameAs(failure));
                     Assert.That(done.Exception.Data["YLFramework.Core.CleanupException"], Is.SameAs(cleanupFailure));
                     AssertPanelReleased(failedPanel);
                     Assert.That(failedPanel.IsLoaded, Is.False);
                     Assert.That(failedPanel.RemovedCount, Is.EqualTo(1));
                     Assert.That(failedPanel.ClosedCount, Is.Zero);
-                    AssertReleasedArgs(args);
+                    Assert.That(failedPanel.CaptureHandle().IsValid, Is.False);
                     Assert.That(PendingViewCount(), Is.Zero);
                 });
                 yield return Await(() => request.IsDone, "Panel transaction rollback " + phase);
@@ -2061,8 +2267,8 @@ namespace YLFramework.Core.Tests
             LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
             var root = PanelRoot();
             var multiple = new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple };
-            var first = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), root: root, overrides: multiple));
-            var second = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), root: root, overrides: multiple));
+            var first = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: root, overrides: multiple));
+            var second = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: root, overrides: multiple));
             var otherRoot = PanelRoot("YLCore.SortingReentryOtherRoot");
             otherRoot.Canvas.sortingOrder = 1000;
             YLCoreSmokePanel fresh = null;
@@ -2076,7 +2282,7 @@ namespace YLFramework.Core.Tests
 
                 reentered = true;
                 first.Close();
-                fresh = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), root: otherRoot, overrides: multiple));
+                fresh = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: otherRoot, overrides: multiple));
                 Assert.That(fresh, Is.SameAs(first), "Exercise a new business session on the same healthy cached component.");
             };
             first.BringToFront();
@@ -2091,7 +2297,7 @@ namespace YLFramework.Core.Tests
             YLCoreSmokePanel.ResetProbes();
             fresh.Close();
             second.Close();
-            Assert.That(_module.GetViews<Panel>(), Is.Empty);
+            Assert.That(_module.GetViews<PanelBase>(), Is.Empty);
             Assert.That(PanelOrders(root), Is.Empty);
             Assert.That(PanelOrders(otherRoot), Is.Empty);
         }
@@ -2103,8 +2309,8 @@ namespace YLFramework.Core.Tests
             LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
             var root = PanelRoot();
             var multiple = new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple };
-            var panel = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), root: root, overrides: multiple));
-            var second = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), root: root, overrides: multiple));
+            var panel = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: root, overrides: multiple));
+            var second = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: root, overrides: multiple));
             var failure = new InvalidOperationException("YLCore existing sorting observer failure");
             YLCoreSmokePanel.SortingProbe = (changed, _) =>
             {
@@ -2132,7 +2338,7 @@ namespace YLFramework.Core.Tests
             LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
             var root = PanelRoot();
             var multiple = new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CoversRoot = true };
-            var previous = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), root: root, overrides: multiple));
+            var previous = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 0, root: root, overrides: multiple));
             var failure = new InvalidOperationException("YLCore Panel Invisible preparation failure");
             int restored = 0;
             YLCoreSmokePanel.VisibleProbe = panel =>
@@ -2149,17 +2355,16 @@ namespace YLFramework.Core.Tests
                 Assert.That(panel, Is.SameAs(previous));
                 throw failure;
             };
-            var args = NewArgs();
-            args.SetObject("retained", _module);
             LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: YLCore Panel Invisible preparation failure"));
-            var request = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: args, root: root, overrides: multiple);
+            var request = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 17, root: root, overrides: multiple);
             yield return Await(() => request.IsDone, "Panel queue preparation rollback");
-            AssertTerminal(request, LoadViewStatus.Succeeded);
+            AssertTerminal(request, PanelOpenStatus.Succeeded);
             Assert.That(request.Exception, Is.Null);
             Assert.That(failedPanel, Is.Not.Null);
             Assert.That(request.Panel, Is.SameAs(failedPanel));
             Assert.That(failedPanel.LoadedCount, Is.EqualTo(1), "Queue activation runs after business initialization, within the final Loaded transaction.");
-            Assert.That(failedPanel.ArgsCount, Is.EqualTo(1));
+            Assert.That(failedPanel.OpenCount, Is.EqualTo(1));
+            Assert.That(failedPanel.Token, Is.EqualTo(17));
             Assert.That(failedPanel.IsLoaded, Is.True);
             Assert.That(previous.Module, Is.SameAs(_module));
             Assert.That(previous.IsLoaded, Is.True);
@@ -2170,7 +2375,7 @@ namespace YLFramework.Core.Tests
             Assert.That(PanelOrders(root).Contains(previous), Is.True, "Covered Panels retain their registered sessions.");
             Assert.That(PanelManager.GetTopPanel(root), Is.SameAs(failedPanel));
             Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.EquivalentTo(new[] { previous, failedPanel }));
-            AssertReleasedArgs(args);
+            Assert.That(request.Handle.IsValid, Is.True);
             Assert.That(PendingViewCount(), Is.Zero);
             YLCoreSmokePanel.ResetProbes();
             YLCoreSmokePanel.VisibleProbe = panel =>
@@ -2188,87 +2393,110 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
-        public IEnumerator PanelWaitingAbortDuplicateClaimAndLateBorrowedArgsAbortKeepStableOwnership()
+        public IEnumerator AbortInsideOnPanelLoadedDoesNotCancelTheCommittedOpen()
+        {
+            yield return StartModule();
+            LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
+            var root = PanelRoot();
+            OpenPanelRequest<YLCoreSmokePanel> request = null;
+            YLCoreSmokePanel initialized = null;
+            int notifications = 0;
+            YLCoreSmokePanel.LoadingProbe = panel =>
+            {
+                initialized = Track(panel);
+                Assert.That(panel.IsLoaded, Is.False);
+                request.Abort();
+                Assert.That(request.IsDone, Is.False);
+                Assert.That(request.Status, Is.EqualTo(PanelOpenStatus.Pending));
+                Assert.That(notifications, Is.Zero);
+            };
+
+            request = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 41, root: root);
+            var operation = Field(request, "_operation");
+            request.AddCompleteEvent(_ => notifications++);
+            yield return Await(() => request.IsDone, "Panel Abort during OnPanelLoaded");
+            AssertTerminal(request, PanelOpenStatus.Succeeded);
+            AssertPanelInputsReleased(operation);
+            Assert.That(request.Panel, Is.SameAs(initialized));
+            Assert.That(notifications, Is.EqualTo(1));
+            Assert.That(request.Handle.IsValid, Is.True);
+            AssertPanel(initialized, 41, 1);
+            Assert.That(initialized.OpenCount, Is.EqualTo(1));
+            Assert.That(initialized.RemovedCount, Is.Zero);
+            Assert.That(PendingViewCount(), Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator PanelWaitingAndOnOpenAbortRespectCommitCutoffAndStableOwnership()
         {
             yield return StartModule();
             var prefab = LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
             var root = PanelRoot();
-            var rejectedArgs = NewArgs();
-            rejectedArgs.SetObject("retained", _module);
-            Assert.Throws<ArgumentException>(() => _module.LoadPanelAsync<YLCoreSmokePanel>(string.Empty,
-                loadViewArgs: rejectedArgs, root: root));
-            AssertReleasedArgs(rejectedArgs);
+            Assert.Throws<ArgumentException>(() => _module.OpenPanelAsync<YLCoreSmokePanel, int>(string.Empty,
+                17, root: root));
             Assert.That(PendingViewCount(), Is.Zero);
 
-            var args = NewArgs();
-            args.SetObject("retained", _module);
-            var waiting = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: args, root: root);
-            Assert.That(waiting.Status, Is.EqualTo(LoadViewStatus.Pending));
+            var waiting = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 60, root: root);
+            Assert.That(waiting.Status, Is.EqualTo(PanelOpenStatus.Pending));
             var waitingTask = waiting.AsTask();
             Assert.That(waitingTask.IsCompleted, Is.False);
-            Assert.Throws<InvalidOperationException>(() => _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel),
-                loadViewArgs: args, root: root));
-            Assert.Throws<InvalidOperationException>(() => args.GetObject("retained"));
+            Assert.That(waiting.Handle, Is.EqualTo(default(PanelHandle)));
             Assert.That(PendingViewCount(), Is.EqualTo(1));
             int waitingCallbacks = 0;
             waiting.AddCompleteEvent(_ => waitingCallbacks++);
-            YLFramework.Async.CustomAsyncOperation<LoadPanelRequest<YLCoreSmokePanel>> foundation = waiting;
+            YLFramework.Async.CustomAsyncOperation<OpenPanelRequest<YLCoreSmokePanel>> foundation = waiting;
             foundation.Abort();
             waiting.Abort();
-            AssertTerminal(waiting, LoadViewStatus.Canceled);
+            AssertTerminal(waiting, PanelOpenStatus.Canceled);
             Assert.That(waitingTask.Status, Is.EqualTo(TaskStatus.RanToCompletion));
             Assert.That(waitingTask.Result, Is.SameAs(waiting));
             Assert.That(waiting.Exception, Is.TypeOf<OperationCanceledException>());
             Assert.That(waitingCallbacks, Is.EqualTo(1));
-            AssertReleasedArgs(args);
             Assert.That(PendingViewCount(), Is.Zero);
             Assert.That(FixtureInstanceCount(prefab), Is.Zero);
 
-            args = NewArgs();
-            args.SetInt("token", 61);
-            args.SetObject("retained", _module);
-            LoadPanelRequest<YLCoreSmokePanel> borrowedRequest = null;
-            LoadPanelRequest<YLCoreSmokePanel> next = null;
+            OpenPanelRequest<YLCoreSmokePanel> opening = null;
+            OpenPanelRequest<YLCoreSmokePanel> next = null;
             YLCoreSmokePanel openedPanel = null;
-            bool borrowedAfterAbort = false;
-            YLCoreSmokePanel.ArgsProbe = (panel, borrowed) =>
+            bool openContinuedAfterAbort = false;
+            YLCoreSmokePanel.UpdateProbe = (panel, token) =>
             {
                 openedPanel = Track(panel);
-                AssertPreparedPanel(panel, root);
-                Assert.Throws<InvalidOperationException>(() => _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel),
-                    loadViewArgs: borrowed, root: root));
-                borrowedRequest.Abort();
-                borrowedRequest.Abort();
-                borrowedAfterAbort = !borrowedRequest.IsDone && borrowedRequest.Status == LoadViewStatus.Pending &&
-                    borrowed.GetInt("token") == 61 && PendingViewCount() == 1;
-                YLCoreSmokePanel.ArgsProbe = null;
+                Assert.That(panel.IsLoaded, Is.True);
+                Assert.That(panel.Root, Is.SameAs(root));
+                Assert.That(panel.CaptureHandle().IsValid, Is.False);
+                Assert.Throws<InvalidOperationException>(() => _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel),
+                    token, root: root));
+                opening.Abort();
+                opening.Abort();
+                openContinuedAfterAbort = !opening.IsDone && opening.Status == PanelOpenStatus.Pending &&
+                    token == 61 && PendingViewCount() == 1;
+                YLCoreSmokePanel.UpdateProbe = null;
             };
-            borrowedRequest = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: args, root: root);
+            opening = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 61, root: root);
             int callbacks = 0;
-            borrowedRequest.AddCompleteEvent(done =>
+            opening.AddCompleteEvent(done =>
             {
                 callbacks++;
-                AssertTerminal(done, LoadViewStatus.Succeeded);
+                AssertTerminal(done, PanelOpenStatus.Succeeded);
                 Assert.That(done.Panel, Is.SameAs(openedPanel));
                 Assert.That(openedPanel.IsLoaded, Is.True, "Abort after the first business callback is past the Panel commit cutoff.");
                 Assert.That(openedPanel.RemovedCount, Is.Zero);
                 Assert.That(openedPanel.ClosedCount, Is.Zero);
-                AssertReleasedArgs(args);
                 Assert.That(PendingViewCount(), Is.Zero);
-                var nextArgs = NewArgs();
-                nextArgs.SetInt("token", 62);
-                next = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel), loadViewArgs: nextArgs, root: root);
+                next = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 62, root: root);
             });
-            yield return Await(() => borrowedRequest.IsDone && next != null && next.IsDone, "Panel borrowed Abort and reentrant load");
-            Assert.That(borrowedAfterAbort, Is.True);
+            yield return Await(() => opening.IsDone && next != null && next.IsDone, "Panel Abort during OnOpen and reentrant completion");
+            Assert.That(openContinuedAfterAbort, Is.True);
             Assert.That(callbacks, Is.EqualTo(1));
-            AssertTerminal(borrowedRequest, LoadViewStatus.Succeeded);
-            AssertTerminal(next, LoadViewStatus.Succeeded);
+            AssertTerminal(opening, PanelOpenStatus.Succeeded);
+            AssertTerminal(next, PanelOpenStatus.Succeeded);
             var freshPanel = Track(next.Panel);
             Assert.That(freshPanel, Is.SameAs(openedPanel));
             Assert.That(freshPanel.Token, Is.EqualTo(62));
             Assert.That(freshPanel.LoadedCount, Is.EqualTo(1), "A valid Single reopen does not start a new View session.");
-            Assert.That(freshPanel.ArgsCount, Is.EqualTo(1));
+            Assert.That(opening.Handle.TryClose(), Is.False);
+            Assert.That(next.Handle.IsValid, Is.True);
             Assert.That(freshPanel.OpenCount, Is.EqualTo(2));
             Assert.That(freshPanel.Module, Is.SameAs(_module));
             Assert.That(_module.GetViews<YLCoreSmokePanel>(), Is.EqualTo(new[] { freshPanel }));
@@ -2289,8 +2517,8 @@ namespace YLFramework.Core.Tests
                 probes++;
                 AssertPreparedPanel(panel, root);
             };
-            var oldPanel = Track(_module.LoadPanel<YLCoreSmokePanel>(nameof(YLCoreSmokePanel),
-                loadViewArgs: null, root: root));
+            var oldPanel = Track(_module.OpenPanel<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel),
+                0, root: root));
             Assert.That(oldPanel.gameObject.scene.name, Is.EqualTo("DontDestroyOnLoad"));
             var consumer = new YLCoreConsumerModule();
             try
@@ -2300,10 +2528,8 @@ namespace YLFramework.Core.Tests
                 Assert.That(consumerStartup.Error, Is.Null.Or.Empty);
                 Assert.That(oldPanel.Module, Is.SameAs(_module));
                 Assert.That(consumer.GetViews<View>(), Is.Empty);
-                var args = NewArgs();
-                args.SetObject("retained", _module);
-                var pending = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel),
-                    loadViewArgs: args, root: root);
+                var pending = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel),
+                    77, root: root);
                 var operation = Field(pending, "_operation");
                 var lifecycle = typeof(Module).GetField("ViewLifecycle", InstancePrivate).GetValue(_module);
                 var oldRow = _row;
@@ -2311,25 +2537,24 @@ namespace YLFramework.Core.Tests
                 oldPanel.RemoveAction = () =>
                 {
                     releasedBeforeExit = _module.State == ModuleState.Closing && !pending.IsDone &&
-                        PendingViewCount() == 0 && Field(operation, "Args") == null && Field(operation, "Lease") == null;
-                    AssertReleasedArgs(args);
+                        PendingViewCount() == 0 && Field(operation, "OpenData") == null && Field(operation, "Lease") == null;
                 };
                 StartUpModuleRequest restarted = null;
-                LoadPanelRequest<YLCoreSmokePanel> fresh = null;
+                OpenPanelRequest<YLCoreSmokePanel> fresh = null;
                 int callbacks = 0;
                 pending.AddCompleteEvent(done =>
                 {
                     callbacks++;
-                    AssertTerminal(done, LoadViewStatus.Invalidated);
+                    AssertTerminal(done, PanelOpenStatus.Invalidated);
                     Assert.That(_module.State, Is.EqualTo(ModuleState.Closed));
                     Assert.That(ModuleManager.GetModule<YLCoreSmokeModule>(), Is.Null);
                     Assert.That(oldRow.Module, Is.Null);
                     Assert.That(oldRow.ExitCount, Is.EqualTo(1));
                     AssertPanelReleased(oldPanel);
-                    AssertReleasedArgs(args);
+                    AssertPanelInputsReleased(operation);
                     Assert.That(PendingViewCount(), Is.Zero);
-                    _module.StartAction = () => fresh = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel),
-                        loadViewArgs: null, root: root);
+                    _module.StartAction = () => fresh = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel),
+                        0, root: root);
                     restarted = ModuleManager.StartUpModule(_module);
                 });
                 _module.Close();
@@ -2340,12 +2565,13 @@ namespace YLFramework.Core.Tests
                     "DDOL Panel restarted owner session");
                 Assert.That(restarted.Error, Is.Null.Or.Empty);
                 Assert.That(typeof(Module).GetField("ViewLifecycle", InstancePrivate).GetValue(_module), Is.Not.SameAs(lifecycle));
-                AssertTerminal(pending, LoadViewStatus.Invalidated);
-                AssertTerminal(fresh, LoadViewStatus.Succeeded);
+                AssertTerminal(pending, PanelOpenStatus.Invalidated);
+                AssertTerminal(fresh, PanelOpenStatus.Succeeded);
                 var panel = Track(fresh.Panel);
                 Assert.That(panel, Is.SameAs(oldPanel));
                 Assert.That(panel.Module, Is.SameAs(_module));
                 Assert.That(panel.Root, Is.SameAs(root));
+                Assert.That(panel.Token, Is.Zero);
                 Assert.That(panel.GetComponents<Canvas>(), Has.Length.EqualTo(1));
                 Assert.That(PanelOrders(root)[panel], Is.EqualTo(panel.SortingOrder));
                 Assert.That(probes, Is.EqualTo(2));
@@ -2368,42 +2594,41 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var prefab = LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
             var root = PanelRoot("YLCore.PanelDestroyedRoot");
-            var args = NewArgs();
-            args.SetObject("retained", root);
-            var invalidated = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel),
-                loadViewArgs: args, root: root);
+            var invalidated = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel),
+                77, root: root);
+            var invalidatedOperation = Field(invalidated, "_operation");
             Object.DestroyImmediate(root.gameObject);
             yield return Await(() => invalidated.IsDone, "Panel destroyed pending root");
-            AssertTerminal(invalidated, LoadViewStatus.Invalidated);
-            AssertReleasedArgs(args);
+            AssertTerminal(invalidated, PanelOpenStatus.Invalidated);
+            AssertPanelInputsReleased(invalidatedOperation);
             Assert.That(_module.GetViews<View>(), Is.Empty);
             Assert.That(PendingViewCount(), Is.Zero);
             Assert.That(FixtureInstanceCount(prefab), Is.Zero);
 
-            args = NewArgs();
-            args.SetInt("token", 95);
-            var request = _module.LoadPanelAsync<YLCoreSmokePanel>(nameof(YLCoreSmokePanel),
-                loadViewArgs: args, root: PanelRoot());
+            var request = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel),
+                95, root: PanelRoot());
+            var operation = Field(request, "_operation");
             int callbacks = 0;
             request.AddCompleteEvent(done =>
             {
                 callbacks++;
-                AssertTerminal(done, LoadViewStatus.Succeeded);
+                AssertTerminal(done, PanelOpenStatus.Succeeded);
+                AssertPanelInputsReleased(operation);
                 Assert.That(PendingViewCount(), Is.Zero);
-                AssertReleasedArgs(args);
+                Assert.That(done.Handle.IsValid, Is.True);
                 done.Abort();
                 throw new InvalidOperationException("YLCore Panel completion subscriber failure");
             });
             LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: YLCore Panel completion subscriber failure"));
             yield return Await(() => request.IsDone, "Panel throwing completion subscriber");
-            AssertTerminal(request, LoadViewStatus.Succeeded);
+            AssertTerminal(request, PanelOpenStatus.Succeeded);
             var panel = Track(request.Panel);
             AssertPanel(panel, 95, 1);
             request.Abort();
             int late = 0;
             request.AddCompleteEvent(_ => late++);
             yield return null;
-            AssertTerminal(request, LoadViewStatus.Succeeded);
+            AssertTerminal(request, PanelOpenStatus.Succeeded);
             Assert.That(request.Panel, Is.SameAs(panel));
             Assert.That(callbacks, Is.EqualTo(1));
             Assert.That(late, Is.EqualTo(1));
@@ -2746,7 +2971,6 @@ namespace YLFramework.Core.Tests
             Assert.That(panel.Module, Is.SameAs(_module));
             Assert.That(panel.Token, Is.EqualTo(token));
             Assert.That(panel.LoadedCount, Is.EqualTo(loads));
-            Assert.That(panel.ArgsCount, Is.EqualTo(loads));
             Assert.That(_ownedRoots, Has.Member(panel.Root));
             Assert.That(panel.transform.parent, Is.SameAs(panel.Root.GetLayer(panel.EffectiveSettings.layer)));
             Assert.That(panel.Canvas, Is.SameAs(panel.GetComponent<Canvas>()));
@@ -2762,9 +2986,9 @@ namespace YLFramework.Core.Tests
 
         private static IDictionary PanelOrders(UIRootContext root)
         {
-            var panels = new List<Panel>();
+            var panels = new List<PanelBase>();
             PanelManager.GetAllPanels(root, panels);
-            var orders = new Dictionary<Panel, int>();
+            var orders = new Dictionary<PanelBase, int>();
             foreach (var panel in panels)
             {
                 orders.Add(panel, panel.SortingOrder);
@@ -2924,14 +3148,14 @@ namespace YLFramework.Core.Tests
             Assert.That((IDictionary)Field(args, "_ints"), Is.Empty);
         }
 
-        private static void AssertTerminal<T>(LoadPanelRequest<T> request, LoadViewStatus status) where T : Panel
+        private static void AssertTerminal<T>(OpenPanelRequest<T> request, PanelOpenStatus status) where T : PanelBase
         {
             Assert.That(request.IsDone, Is.True);
             Assert.That(request.keepWaiting, Is.False);
             Assert.That(request.Progress, Is.EqualTo(1f));
             Assert.That(request.Status, Is.EqualTo(status));
             Assert.That(Field(request, "_operation"), Is.Null, "Terminal Panel request must release its owned operation.");
-            if (status == LoadViewStatus.Succeeded)
+            if (status == PanelOpenStatus.Succeeded)
             {
                 Assert.That(request.Panel, Is.Not.Null);
                 Assert.That(request.Exception, Is.Null);
@@ -2940,9 +3164,24 @@ namespace YLFramework.Core.Tests
             else
             {
                 Assert.That(request.Panel, Is.Null);
-                Assert.That(request.Exception, Is.Not.Null);
-                Assert.That(request.Error, Is.Not.Null.And.Not.Empty);
+                Assert.That(request.Handle, Is.EqualTo(default(PanelHandle)));
+                if (status == PanelOpenStatus.Superseded)
+                {
+                    Assert.That(request.Exception, Is.Null);
+                    Assert.That(request.Error, Is.Null.Or.Empty);
+                }
+                else
+                {
+                    Assert.That(request.Exception, Is.Not.Null);
+                    Assert.That(request.Error, Is.Not.Null.And.Not.Empty);
+                }
             }
+        }
+
+        private static void AssertPanelInputsReleased(object operation)
+        {
+            Assert.That(Field(operation, "OpenData"), Is.Null, "Terminal Panel operation must release typed open data.");
+            Assert.That(Field(operation, "Lease"), Is.Null, "Terminal Panel operation must release its temporary source lease.");
         }
 
         private static int FixtureInstanceCount(GameObject prefab)

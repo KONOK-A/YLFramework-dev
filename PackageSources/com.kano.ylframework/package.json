@@ -31,6 +31,7 @@
     "com.unity.modules.unitywebrequest": "1.0.0"
   },
   "samples": [
-    { "displayName": "Resource Startup", "description": "Explicit resource and application startup examples.", "path": "Samples~/ResourceStartup" }
+    { "displayName": "Resource Startup", "description": "Explicit resource and application startup examples.", "path": "Samples~/ResourceStartup" },
+    { "displayName": "Basic Panels", "description": "Open directly referenced UI panels and safely reuse a window with typed data.", "path": "Samples~/BasicPanels" }
   ]
 }

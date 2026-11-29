@@ -17,27 +17,37 @@ namespace YLFramework.Analyzers.Tests
         [TestCase("owner.LoadViewAsync<P>((UnityEngine.Transform)null,(LoadViewArgs)null)")]
         public Task AllFiveTypedGenericLoadingOverloadsRejectPanelTypes(string call)
             => AnalyzerFixture.Check("using YLFramework.Core;class P:Panel{}class C{void M(Module owner){var p={|YL0009:" +
-                call + "|};}}", "LoadPanel");
+                call + "|};}}", "OpenPanel");
+
+        [Test]
+        public Task AttachingASceneWindowUsesItsTypedPanelEntrypoint()
+            => AnalyzerFixture.Check(@"using YLFramework.Core;
+class Detail:Panel<int>{}
+class C{void Bind(Module owner, Detail detail, View ordinary){
+ {|YL0009:owner.AttachView(detail)|};
+ owner.AttachView(ordinary);
+}}", "AttachPanel");
 
         [Test]
         public Task EffectivePanelConstraintsAreProvableThroughTypeParameters()
             => AnalyzerFixture.Check(@"using YLFramework.Core;
-class C{void M<TPanel,TDerived>(Module owner) where TPanel:Panel where TDerived:TPanel {
+class C{void M<TPanel,TDerived>(Module owner) where TPanel:Panel<int> where TDerived:TPanel {
  var p={|YL0009:owner.LoadView<TDerived>(""name"",loadViewArgs:null)|};
  var r={|YL0009:owner.LoadViewAsync<TPanel>(""name"",loadViewArgs:null)|};
-}}", "LoadPanel");
+}}", "OpenPanel");
 
         [Test]
         public Task UnknownViewTypesAndLegalPanelEntrypointsStayQuiet()
-            => AnalyzerFixture.Check(@"using YLFramework.Core;class P:Panel{}
-class C{void M<TView>(Module owner) where TView:View {
+            => AnalyzerFixture.Check(@"using YLFramework.Core;class P:Panel{} class Detail:Panel<int>{}
+class C{void M<TView>(Module owner, P prefab, Detail detail) where TView:View {
  owner.LoadView<View>(""name"",loadViewArgs:null);
  owner.LoadView<TView>(""name"",loadViewArgs:null);
  owner.LoadViewAsync<TView>(""name"",loadViewArgs:null);
  owner.LoadView(""name"",loadViewArgs:null);
  owner.LoadViewAsync(""name"",loadViewArgs:null);
- owner.LoadPanel<P>(""name"");owner.LoadPanelAsync<P>(""name"");
- owner.GetView<P>(""name"");owner.GetViews<P>();owner.AttachView<P>(null);
+ owner.OpenPanel(prefab);owner.OpenPanelAsync<P>(""ui/name"");
+ owner.OpenPanel(detail,42);owner.OpenPanelAsync<Detail,int>(""ui/detail"",42);
+ owner.GetView<P>(""name"");owner.GetViews<P>();owner.AttachPanel(prefab);
 }}");
 
         [Test]

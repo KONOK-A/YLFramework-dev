@@ -7,6 +7,7 @@ namespace YLFramework.Core
     /// <summary>以框架自有 CanvasGroup 阻挡单个 Selectable，已有业务组时使用独立布局挂载层。</summary>
     [AddComponentMenu("")]
     [DisallowMultipleComponent]
+    [DefaultExecutionOrder(10000)]
     internal sealed class PanelInputGate : MonoBehaviour
     {
         private Selectable _target;
@@ -17,6 +18,7 @@ namespace YLFramework.Core
         private PanelInputGateLayout _layout;
         private bool _isInstallingSelf;
         private bool _isCreatingMount;
+        private bool _isTextInput;
         internal ulong BindingVersion
         {
             get; private set;
@@ -25,6 +27,10 @@ namespace YLFramework.Core
         /// <summary>取得当前会话的门禁绑定并准备自有组；原生回调改变绑定时返回 false。</summary>
         internal bool Bind(PanelInputState state, Selectable selectable)
         {
+            if (_target != selectable)
+            {
+                _isTextInput = InputSystemBridge.IsTextInput(selectable);
+            }
             _target = selectable;
             if (!ReferenceEquals(_owner, state))
             {
@@ -98,10 +104,35 @@ namespace YLFramework.Core
 
             if (_group)
             {
+                if (blocked && _isTextInput)
+                {
+                    InputSystemBridge.CancelPendingTextActivation(_target);
+                }
                 _group.interactable = !blocked;
             }
 
             return IsBound(state);
+        }
+
+        // 两种原生输入框会在 LateUpdate 的 OnSelect 返回后继续写入焦点。门禁在文本 LateUpdate 后复核。
+        private void LateUpdate()
+        {
+            var owner = _owner;
+            if (_isTextInput && owner != null && owner.IsBlocked && IsBound(owner) && _target && owner.Owns(gameObject))
+            {
+                InputSystemBridge.DeactivateBlockedTextInput(_target);
+            }
+        }
+
+        internal static Transform GetMountParent(PanelBase panel)
+        {
+            var parent = panel.transform.parent;
+            if (panel.TryGetComponent<PanelInputGate>(out var gate) && gate._slot && gate._frame && parent == gate._frame)
+            {
+                return gate._slot.parent;
+            }
+
+            return parent;
         }
 
         /// <summary>解除匹配会话并开放自有组，不销毁组或改写业务 CanvasGroup。</summary>
@@ -183,7 +214,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>切层时连同门禁占位一起移动，未装占位时直接重挂面板，均保留局部布局。</summary>
-        internal static void Reparent(Panel panel, Transform parent)
+        internal static void Reparent(PanelBase panel, Transform parent)
         {
             var gate = panel.GetComponent<PanelInputGate>();
             if (gate)

@@ -51,7 +51,7 @@ namespace YLFramework.Core.Editor.Tests
                 string guid = AssetDatabase.AssetPathToGUID(path);
                 var metadata = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path + ".meta"));
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-                Assert.That(prefab.GetComponent<Panel>(), Is.Not.Null, "The current script reference must survive.");
+                Assert.That(prefab.GetComponent<PanelBase>(), Is.Not.Null, "The current script reference must survive.");
                 var selector = prefab.GetComponentInChildren<ColorSelector>(true);
                 Assert.That(selector, Is.Not.Null);
                 var cursor = new SerializedObject(selector).FindProperty("outerCursor").objectReferenceValue as Transform;
@@ -59,7 +59,7 @@ namespace YLFramework.Core.Editor.Tests
                     "The local fileID reference must resolve inside the independently copied prefab.");
                 Assert.That(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(cursor, out string cursorGuid, out long cursorId), Is.True);
                 Assert.That(GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(prefab), Is.Zero);
-                var serialized = new SerializedObject(prefab.GetComponent<Panel>());
+                var serialized = new SerializedObject(prefab.GetComponent<PanelBase>());
                 var settings = serialized.FindProperty("settings");
                 foreach (var value in values)
                 {
@@ -80,7 +80,7 @@ namespace YLFramework.Core.Editor.Tests
                 Assert.That(AssetDatabase.AssetPathToGUID(path), Is.EqualTo(guid));
                 Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path + ".meta")), Is.EqualTo(metadata));
                 prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-                serialized = new SerializedObject(prefab.GetComponent<Panel>());
+                serialized = new SerializedObject(prefab.GetComponent<PanelBase>());
                 cursor = new SerializedObject(prefab.GetComponentInChildren<ColorSelector>(true)).FindProperty("outerCursor").objectReferenceValue as Transform;
                 Assert.That(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(cursor, out string afterGuid, out long afterId), Is.True);
                 Assert.That(afterGuid, Is.EqualTo(cursorGuid));
@@ -204,7 +204,7 @@ namespace YLFramework.Core.Editor.Tests
                 Assert.That(source, Is.Not.Null);
                 var original = (GameObject)PrefabUtility.InstantiatePrefab(source, preview);
                 original.SetActive(false);
-                var configured = new SerializedObject(original.GetComponent<Panel>());
+                var configured = new SerializedObject(original.GetComponent<PanelBase>());
                 var defaults = configured.FindProperty("settings");
                 defaults.FindPropertyRelative("layer").intValue = 0;
                 defaults.FindPropertyRelative("priority").intValue = 11;
@@ -215,10 +215,10 @@ namespace YLFramework.Core.Editor.Tests
                 string basePath = folder + "/Base.prefab", variantPath = folder + "/Variant.prefab";
                 Assert.That(PrefabUtility.SaveAsPrefabAsset(original, basePath), Is.Not.Null);
                 var baseAsset = AssetDatabase.LoadAssetAtPath<GameObject>(basePath);
-                var reloaded = new SerializedObject(baseAsset.GetComponent<Panel>()).FindProperty("settings");
+                var reloaded = new SerializedObject(baseAsset.GetComponent<PanelBase>()).FindProperty("settings");
                 Assert.That(reloaded.FindPropertyRelative("participatesInTop").boolValue && reloaded.FindPropertyRelative("cacheOnClose").boolValue, Is.True);
                 var instance = (GameObject)PrefabUtility.InstantiatePrefab(baseAsset, preview);
-                var changed = new SerializedObject(instance.GetComponent<Panel>());
+                var changed = new SerializedObject(instance.GetComponent<PanelBase>());
                 var overrides = changed.FindProperty("settings");
                 overrides.FindPropertyRelative("priority").intValue = 0;
                 foreach (var field in new[] { "modal", "participatesInTop", "cacheOnClose" })
@@ -232,14 +232,14 @@ namespace YLFramework.Core.Editor.Tests
                 Assert.That(PrefabUtility.GetPrefabAssetType(variant), Is.EqualTo(PrefabAssetType.Variant));
                 Assert.That(PrefabUtility.GetCorrespondingObjectFromSource(variant), Is.SameAs(baseAsset));
                 var clone = (GameObject)PrefabUtility.InstantiatePrefab(variant, preview);
-                var values = new SerializedObject(clone.GetComponent<Panel>()).FindProperty("settings");
+                var values = new SerializedObject(clone.GetComponent<PanelBase>()).FindProperty("settings");
                 Assert.That(values.FindPropertyRelative("priority").intValue, Is.Zero);
                 foreach (var field in new[] { "modal", "participatesInTop", "cacheOnClose" })
                 {
                     Assert.That(values.FindPropertyRelative(field).boolValue, Is.False, field);
                 }
 
-                var saved = new SerializedObject(variant.GetComponent<Panel>()).FindProperty("settings");
+                var saved = new SerializedObject(variant.GetComponent<PanelBase>()).FindProperty("settings");
                 foreach (var field in new[] { "priority", "modal", "participatesInTop", "cacheOnClose" })
                 {
                     Assert.That(saved.FindPropertyRelative(field).prefabOverride, Is.True, field);

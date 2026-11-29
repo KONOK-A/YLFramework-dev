@@ -25,11 +25,11 @@ using YLFramework.Core;
 
 namespace YLFramework.Core.Examples
 {
-    /// <summary>业务模块入口；资源会话由应用先行启动，本脚本不负责初始化全局资源服务。</summary>
+    /// <summary>业务模块入口。应用按需装配资源服务，直接打开 Prefab 可使用默认的空启动配置。</summary>
     public class {ModuleName} : global::YLFramework.Core.SingletonModule<{ModuleName}>
     {
         // ProjectName 是官方 Addressables address 的业务命名空间；Core 将项目/路径投影为 project/path。
-        // 应用先创建 new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: true)，
+        // 加载命名资源、预载配置或指定启动场景时，应用先创建 new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: true)，
         // await startup.StartAsync() 成功后再启动本 Module；本模块不重复初始化或覆盖全局 Provider。
         // Settings/Groups/Labels/Profiles/AssetReference 是唯一作者事实，完整例见 Samples~/ResourceStartup。
         // 业务默认以 startup.Resources.CreateScope(label).LoadAsync<T>(key) 借用；冷同步加载明确拒绝。
@@ -74,7 +74,8 @@ namespace YLFramework.Core.Examples
             // IMGUI 会随界面事件反复调用这里；只有按钮点击才进入生成分支。
             EditorGUILayout.LabelField("Output", OutputRoot);
             _moduleName = EditorGUILayout.TextField(new GUIContent("ModuleName", "C# class name"), _moduleName);
-            _projectName = EditorGUILayout.TextField(new GUIContent("ProjectName", "官方 address 的业务命名空间；应用先启动 ResourceStartup，Core 默认绑定"), _projectName);
+            _projectName = EditorGUILayout.TextField(new GUIContent("ProjectName", "命名加载时传给 Core Provider 的项目名。"), _projectName);
+            EditorGUILayout.HelpBox("使用官方 Provider 时，ProjectName 必须非空，只能包含 ASCII 字母（A–Z、a–z）、数字（0–9）、点（.）、下划线（_）和连字符（-）。单独的 . 或 .. 无效。示例 My.Game-2_0。", MessageType.Info);
             _isBaseModule = EditorGUILayout.Toggle(new GUIContent("IsBaseModule", "基础模块不能通过普通 Close 关闭；使用 ModuleManager.Shutdown 统一结束"), _isBaseModule);
             _defaultStartUpScene = EditorGUILayout.TextField("DefaultStartUpScene", _defaultStartUpScene);
             EditorGUILayout.HelpBox("生成独立 YL Module 和 Runtime asmdef。命名加载前由应用初始化 YL Resource 并绑定 Core Provider；生成器不修改资源项目或场景。已有目录不会被覆盖。", MessageType.Info);

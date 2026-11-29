@@ -32,6 +32,8 @@ namespace YLFramework.Core
         internal GameObject DirectSource;
         internal View BackendRoot;
         internal object BackendRootSession;
+        // 物理实例首次纳管时的 Panel 子树，跨池复用保留，识别后续借用和缺件。
+        internal HashSet<PanelBase> BackendTemplatePanels;
         internal int SceneHandle;
         internal bool IsAttaching;
         internal bool DiscardOnExit;
@@ -236,7 +238,7 @@ namespace YLFramework.Core
         /// </summary>
         public void Close()
         {
-            if (this is Panel panel && panel.OpeningSession != null && ReferenceEquals(panel.OpeningSession, Session))
+            if (this is PanelBase panel && panel.OpeningSession != null && ReferenceEquals(panel.OpeningSession, Session))
             {
                 throw new InvalidOperationException("OnOpen 期间不能关闭当前 Panel。");
             }
@@ -555,7 +557,7 @@ namespace YLFramework.Core
         /// <summary>为可用表现会话建立一轮精确订阅，并在本轮激活失败时撤销对应监听。</summary>
         private void RegisterEvents()
         {
-            if (!IsSessionLoaded || IsRemoving || !isActiveAndEnabled || _hasRegisteredEvents || (this is Panel panel && panel.DefersEvents))
+            if (!IsSessionLoaded || IsRemoving || !isActiveAndEnabled || _hasRegisteredEvents || (this is PanelBase panel && panel.DefersEvents))
             {
                 return;
             }

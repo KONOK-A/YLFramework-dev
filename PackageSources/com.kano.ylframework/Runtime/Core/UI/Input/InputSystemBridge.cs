@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 using YLFramework.Singletons;
 
 namespace YLFramework.Core
@@ -15,145 +16,230 @@ namespace YLFramework.Core
     internal static class InputSystemBridge
     {
         private const string InputSystemAssembly = "Unity.InputSystem";
-        private const string InputSystemModuleTypeName = "UnityEngine.InputSystem.UI.InputSystemUIInputModule, " + InputSystemAssembly;
+        private const string InputSystemModuleName = "UnityEngine.InputSystem.UI.InputSystemUIInputModule";
+        private const string InputSystemModuleTypeName = InputSystemModuleName + ", " + InputSystemAssembly;
         private const string MouseTypeName = "UnityEngine.InputSystem.Mouse, " + InputSystemAssembly;
         private const string Vector2ControlTypeName = "UnityEngine.InputSystem.Controls.Vector2Control, " + InputSystemAssembly;
 
         private static bool _hasWarnedAboutInputModuleFallback;
         private static bool _hasWarnedAboutMouseReflection;
         private static readonly FieldInfo _activeSystems = typeof(EventSystem).GetField("m_EventSystems", BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly (string Property, string Action)[] _uiActions =
+        {
+            ("point", "Point"), ("leftClick", "Click"), ("rightClick", "RightClick"),
+            ("middleClick", "MiddleClick"), ("scrollWheel", "ScrollWheel"), ("move", "Navigate"),
+            ("submit", "Submit"), ("cancel", "Cancel"), ("trackedDevicePosition", "TrackedDevicePosition"),
+            ("trackedDeviceOrientation", "TrackedDeviceOrientation")
+        };
 
         // UGUI 没有公开 active 系统枚举 API。仅只读现有小集合，避免自建系统服务时每帧全场景扫描。
-        internal static EventSystem FindExternalSystem(EventSystem owned)
+        internal static EventSystem FindExternalSystem(GameObject owned, List<BaseInputModule> modules, out int externalCount)
         {
             if (_activeSystems == null)
             {
                 throw new MissingFieldException(typeof(EventSystem).FullName, "m_EventSystems");
             }
 
+            externalCount = 0;
+            EventSystem usable = null;
             var systems = (List<EventSystem>)_activeSystems.GetValue(null);
             foreach (var candidate in systems)
             {
-                if (candidate && candidate != owned && candidate.isActiveAndEnabled)
+                if (!candidate || candidate.gameObject == owned || !candidate.isActiveAndEnabled)
                 {
-                    return candidate;
+                    continue;
+                }
+
+                externalCount++;
+                if (!usable && HasUsableModule(candidate, modules))
+                {
+                    usable = candidate;
                 }
             }
 
-            return null;
+            modules.Clear();
+            return usable;
         }
 
-        /// <summary>停用自有系统；与外部模块共享默认 actions 时，在自身 OnDisable 期间临时保护其所有权。</summary>
-        internal static void DisableOwnedSystem(GameObject owned)
+        /// <summary>按后端和模块配置判断 UGUI 能否安全地使用此系统。</summary>
+        private static bool HasUsableModule(EventSystem system, List<BaseInputModule> modules)
+        {
+            system.GetComponents(modules);
+            bool usable = false;
+            foreach (var module in modules)
+            {
+                if (!module || !module.isActiveAndEnabled)
+                {
+                    continue;
+                }
+
+                // EventSystem 也会 Tick 和探测非当前的启用模块，混入无法保证精确捕获的模块仍会影响输入。
+                if (!SupportsPointerCapture(module))
+                {
+                    return false;
+                }
+                if (!IsModuleSupported(module))
+                {
+                    continue;
+                }
+
+                if (IsInputSystemModule(module) && !HasEnabledInputAction(system, module))
+                {
+                    return false;
+                }
+
+                usable = true;
+            }
+
+            modules.Clear();
+            return usable;
+        }
+
+        private static bool IsModuleSupported(BaseInputModule module)
+        {
+#if ENABLE_LEGACY_INPUT_MANAGER
+#pragma warning disable CS0618
+            if (module is TouchInputModule touch)
+            {
+                // 直接判断原生条件。TouchInputModule.IsModuleSupported 访问 input 时可能懒挂 BaseInput。
+                return touch.forceModuleActive || (touch.inputOverride ? touch.inputOverride.touchSupported : Input.touchSupported);
+            }
+#pragma warning restore CS0618
+#endif
+            return module.IsModuleSupported();
+        }
+
+        internal static bool IsInputSystemModule(BaseInputModule module)
+        {
+            for (var type = module ? module.GetType() : null; type != null; type = type.BaseType)
+            {
+                if (type.FullName == InputSystemModuleName)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsLegacyPointerModule(BaseInputModule module)
+        {
+#pragma warning disable CS0618
+            // UGUI 仍允许运行旧场景所带的 TouchInputModule，其捕获直接存放在 PointerEventData。
+            return module is StandaloneInputModule || module is TouchInputModule;
+#pragma warning restore CS0618
+        }
+
+        internal static bool SupportsPointerCapture(BaseInputModule module)
+        {
+#if ENABLE_LEGACY_INPUT_MANAGER
+            if (IsLegacyPointerModule(module))
+            {
+                return true;
+            }
+#endif
+#if ENABLE_INPUT_SYSTEM
+            return IsInputSystemModule(module);
+#else
+            return false;
+#endif
+        }
+
+        private static bool HasEnabledInputAction(EventSystem system, BaseInputModule module)
         {
 #if ENABLE_INPUT_SYSTEM
-            foreach (var module in owned.GetComponents<BaseInputModule>())
+            var type = module.GetType();
+            foreach (var binding in _uiActions)
             {
-                var type = module.GetType();
-                if (type.FullName != "UnityEngine.InputSystem.UI.InputSystemUIInputModule" || !module.isActiveAndEnabled)
+                if (!system.sendNavigationEvents && (binding.Property == "move" || binding.Property == "submit" || binding.Property == "cancel"))
                 {
                     continue;
                 }
 
-                var asset = type.GetProperty("actionsAsset").GetValue(module) as UnityEngine.Object;
-                var systems = (List<EventSystem>)_activeSystems.GetValue(null);
-                bool shared = false;
-                foreach (var system in systems)
+                var reference = type.GetProperty(binding.Property).GetValue(module) as UnityEngine.Object;
+                var action = reference ? reference.GetType().GetProperty("action").GetValue(reference) : null;
+                if (action != null && (bool)action.GetType().GetProperty("enabled").GetValue(action) && HasEffectiveBinding(action))
                 {
-                    if (system && system.gameObject != owned)
-                    {
-                        foreach (var other in system.GetComponents<BaseInputModule>())
-                        {
-                            if (other.isActiveAndEnabled && other.GetType() == type &&
-                                (UnityEngine.Object)type.GetProperty("actionsAsset").GetValue(other) == asset)
-                            {
-                                shared = true;
-                            }
-                        }
-                    }
-                }
-
-                if (!shared)
-                {
-                    continue;
-                }
-                // 1.14 的 UnassignActions 无条件 Dispose static defaultActions，即使另一 active 模块仍引用它。
-                // 先完成自身 PointerExit 回调，再临时摘下默认资源所有权；仅模块 OnDisable 期间保护共享资产。
-                var defaultsField = type.GetField("defaultActions", BindingFlags.Static | BindingFlags.NonPublic);
-                var resetPointers = type.GetMethod("ResetPointers", BindingFlags.Instance | BindingFlags.NonPublic);
-                if (defaultsField == null || resetPointers == null)
-                {
-                    throw new MissingMemberException(type.FullName, "defaultActions/ResetPointers");
-                }
-
-                resetPointers.Invoke(module, null);
-                var defaults = defaultsField.GetValue(null);
-                if (defaults == null)
-                {
-                    continue;
-                }
-
-                defaultsField.SetValue(null, null);
-                try
-                {
-                    module.enabled = false;
-                }
-                finally
-                {
-                    if (defaultsField.GetValue(null) == null)
-                    {
-                        defaultsField.SetValue(null, defaults);
-                    }
-                    else
-                    {
-                        Debug.LogError("[InputSystemBridge] Default UI actions changed during owned module shutdown; retained the new owner's defaults.");
-                    }
+                    return true;
                 }
             }
 #endif
-            owned.SetActive(false);
+            return false;
         }
 
-        /// <summary>从扩展指针数据解析鼠标按钮、笔尖或对应触点的按压控件，无法取得时返回 null。</summary>
-        internal static object GetPointerButton(PointerEventData data)
-        {
 #if ENABLE_INPUT_SYSTEM
-            var device = data.GetType().GetProperty("device")?.GetValue(data);
-            if (device == null)
+        private static bool HasEffectiveBinding(object action)
+        {
+            var actionType = action.GetType();
+            var actionMask = actionType.GetProperty("bindingMask").GetValue(action);
+            var map = actionType.GetProperty("actionMap").GetValue(action);
+            var mapMask = map?.GetType().GetProperty("bindingMask").GetValue(map);
+            var asset = map?.GetType().GetProperty("asset").GetValue(map);
+            var assetMask = asset?.GetType().GetProperty("bindingMask").GetValue(asset);
+            // map.devices 的 getter 已合并其 asset 的设备范围。未限定设备时保留热插拔能力。
+            if (map?.GetType().GetProperty("devices").GetValue(map) != null)
             {
-                return null;
-            }
-
-            var buttonName = data.button == PointerEventData.InputButton.Right ? "rightButton" :
-                data.button == PointerEventData.InputButton.Middle ? "middleButton" : "leftButton";
-            var button = device.GetType().GetProperty(buttonName)?.GetValue(device);
-            if (button != null)
-            {
-                return button;
-            }
-
-            button = device.GetType().GetProperty("tip")?.GetValue(device);
-            if (button != null)
-            {
-                return button;
-            }
-
-            var touches = device.GetType().GetProperty("touches")?.GetValue(device) as IEnumerable;
-            var touchId = data.GetType().GetProperty("touchId")?.GetValue(data);
-            if (touches != null && touchId != null)
-            {
-                foreach (var touch in touches)
+                var controls = actionType.GetProperty("controls").GetValue(action);
+                if ((int)controls.GetType().GetProperty("Count").GetValue(controls) == 0)
                 {
-                    var id = touch.GetType().GetProperty("touchId").GetValue(touch);
-                    if (Equals(id.GetType().GetMethod("ReadValue").Invoke(id, null), touchId))
-                    {
-                        return touch.GetType().GetProperty("press").GetValue(touch);
-                    }
+                    return false;
                 }
             }
-#endif
-            return null;
+            var bindings = (IEnumerable)actionType.GetProperty("bindings").GetValue(action);
+            bool hasComposite = false;
+            foreach (var binding in bindings)
+            {
+                var type = binding.GetType();
+                var path = (string)type.GetProperty("effectivePath").GetValue(binding);
+                if ((bool)type.GetProperty("isComposite").GetValue(binding))
+                {
+                    hasComposite = !string.IsNullOrEmpty(path);
+                    continue;
+                }
+
+                bool isPart = (bool)type.GetProperty("isPartOfComposite").GetValue(binding);
+                if (!isPart)
+                {
+                    hasComposite = false;
+                }
+
+                // 沿用 InputBinding 自身的 mask 匹配规则，无需等待任何物理设备在线。
+                if (!string.IsNullOrEmpty(path) && (!isPart || hasComposite) &&
+                    MatchesBindingMask(binding, assetMask) && MatchesBindingMask(binding, mapMask) && MatchesBindingMask(binding, actionMask))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
+
+        private static bool MatchesBindingMask(object binding, object mask)
+        {
+            if (mask == null)
+            {
+                return true;
+            }
+
+            // Resolver 把无 group 的绑定视为匹配任意 group，其他筛选仍由公开 Matches 判断。
+            var type = binding.GetType();
+            var groups = type.GetProperty("groups");
+            var maskGroups = groups.GetValue(mask);
+            if (string.IsNullOrEmpty((string)groups.GetValue(binding)))
+            {
+                groups.SetValue(mask, null);
+            }
+            try
+            {
+                var matches = type.GetMethod("Matches", new[] { type });
+                return (bool)matches.Invoke(mask, new[] { binding });
+            }
+            finally
+            {
+                groups.SetValue(mask, maskGroups);
+            }
+        }
+#endif
 
         internal static object GetPointerDevice(PointerEventData data) => data.GetType().GetProperty("device")?.GetValue(data);
         internal static int GetTouchId(PointerEventData data) => (int?)data.GetType().GetProperty("touchId")?.GetValue(data) ?? 0;
@@ -183,8 +269,11 @@ namespace YLFramework.Core
             internal readonly FieldInfo First;
             internal readonly FieldInfo Additional;
             internal readonly FieldInfo EventData;
+            internal readonly FieldInfo ScreenPosition;
+            internal readonly FieldInfo ScrollDelta;
             internal readonly FieldInfo[] Buttons;
             internal readonly FieldInfo[] Objects;
+            internal readonly FieldInfo Pressed;
             internal readonly FieldInfo Dragging;
             internal readonly FieldInfo IgnoreClick;
             internal readonly FieldInfo ClickCount;
@@ -202,9 +291,12 @@ namespace YLFramework.Core
                 Additional = Field(States.FieldType, "additionalValues");
                 var pointer = First.FieldType;
                 EventData = Field(pointer, "eventData");
+                ScreenPosition = Field(pointer, "m_ScreenPosition");
+                ScrollDelta = Field(pointer, "m_ScrollDelta");
                 Buttons = new[] { Field(pointer, "leftButton"), Field(pointer, "rightButton"), Field(pointer, "middleButton") };
                 var button = Buttons[0].FieldType;
                 Objects = new[] { Field(button, "m_PressObject"), Field(button, "m_RawPressObject"), Field(button, "m_LastPressObject"), Field(button, "m_DragObject") };
+                Pressed = Field(button, "m_IsPressed");
                 Dragging = Field(button, "m_Dragging");
                 IgnoreClick = Field(button, "m_IgnoreNextClick");
                 ClickCount = Field(button, "m_ClickCount");
@@ -213,28 +305,209 @@ namespace YLFramework.Core
                 PressRaycast = Field(button, "m_PressRaycast");
                 if (!States.FieldType.IsValueType || !pointer.IsValueType || !button.IsValueType ||
                     Additional.FieldType.GetElementType() != pointer || Length.FieldType != typeof(int) ||
-                    !typeof(PointerEventData).IsAssignableFrom(EventData.FieldType) || Array.Exists(Buttons, member => member.FieldType != button) ||
+                    !typeof(PointerEventData).IsAssignableFrom(EventData.FieldType) || ScreenPosition.FieldType != typeof(Vector2) ||
+                    ScrollDelta.FieldType != typeof(Vector2) || Array.Exists(Buttons, member => member.FieldType != button) ||
                     Array.Exists(Objects, member => member.FieldType != typeof(GameObject)) || SameObject.FieldType != typeof(bool) ||
                     ClickCount.FieldType != typeof(int) || ClickTime.FieldType != typeof(float) ||
-                    Dragging.FieldType != typeof(bool) || IgnoreClick.FieldType != typeof(bool) || PressRaycast.FieldType != typeof(RaycastResult))
+                    Pressed.FieldType != typeof(bool) || Dragging.FieldType != typeof(bool) || IgnoreClick.FieldType != typeof(bool) ||
+                    PressRaycast.FieldType != typeof(RaycastResult))
                 {
                     throw new InvalidOperationException("Input System 指针布局不匹配；需要核实实际包版本和 IL2CPP 保留结果，不能回退为业务字段覆盖。");
                 }
             }
         }
         private static PointerAdapter _pointerAdapter;
-        private static FieldInfo _pendingInputFieldActivation;
+#if ENABLE_LEGACY_INPUT_MANAGER
+        private static readonly MethodInfo _getLegacyPointerData = typeof(PointerInputModule)
+            .GetMethod("GetLastPointerEventData", BindingFlags.Instance | BindingFlags.NonPublic);
+#endif
+        private static readonly MethodInfo _setLastPress = typeof(PointerEventData).GetProperty("lastPress")?.GetSetMethod(true);
+        private static readonly Type _tmpInputField = Type.GetType("TMPro.TMP_InputField, Unity.TextMeshPro");
+        private static readonly FieldInfo _pendingInputActivation = typeof(InputField)
+            .GetField("m_ShouldActivateNextUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly FieldInfo _pendingTmpActivation = _tmpInputField?
+            .GetField("m_ShouldActivateNextUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly PropertyInfo _tmpIsFocused = _tmpInputField?.GetProperty("isFocused");
+        private static readonly FieldInfo _tmpKeyboard = _tmpInputField?
+            .GetField("m_SoftKeyboard", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly MethodInfo _deactivateTmp = _tmpInputField?
+            .GetMethod("DeactivateInputField", new[] { typeof(bool) });
 
-        /// <summary>清除 InputField 已排队的下一帧激活，防止门禁生效后旧选择重新激活输入框。</summary>
-        internal static void CancelPendingInputFieldActivation(UnityEngine.UI.InputField input)
+        internal static bool IsTextInput(Selectable selectable) =>
+            selectable is InputField || (_tmpInputField != null && _tmpInputField.IsInstanceOfType(selectable));
+
+        internal static bool IsTextFocused(Selectable selectable)
         {
-            var field = _pendingInputFieldActivation ?? (_pendingInputFieldActivation = typeof(UnityEngine.UI.InputField).GetField("m_ShouldActivateNextUpdate", BindingFlags.NonPublic | BindingFlags.Instance));
-            if (field == null || field.FieldType != typeof(bool))
+            if (selectable is InputField input)
             {
-                throw new InvalidOperationException("UGUI InputField 延迟激活布局不匹配，不能完成门禁收尾。");
+                return input.isFocused;
             }
 
-            field.SetValue(input, false);
+            if (!IsTextInput(selectable))
+            {
+                return false;
+            }
+            if (_tmpIsFocused == null)
+            {
+                throw new MissingMemberException(_tmpInputField.FullName, "isFocused");
+            }
+
+            return (bool)_tmpIsFocused.GetValue(selectable);
+        }
+
+        /// <summary>清除两个原生文本输入控件已排队的下一帧激活。</summary>
+        internal static void CancelPendingTextActivation(Selectable selectable)
+        {
+            if (!IsTextInput(selectable))
+            {
+                return;
+            }
+
+            var field = selectable is InputField ? _pendingInputActivation : _pendingTmpActivation;
+            if (field == null || field.FieldType != typeof(bool))
+            {
+                throw new InvalidOperationException("文本输入控件延迟激活布局不匹配，不能完成门禁收尾。");
+            }
+
+            field.SetValue(selectable, false);
+        }
+
+        /// <summary>补收尾在选择回调开出模态后，才完成自身激活的文本控件。</summary>
+        internal static void DeactivateBlockedTextInput(Selectable selectable)
+        {
+            CancelPendingTextActivation(selectable);
+            // 原生 Deactivate 在 IsInteractable 已关闭时不关闭软键盘，仍需释放该控件自己打开的键盘。
+            TouchScreenKeyboard keyboard;
+            if (selectable is InputField input)
+            {
+                keyboard = input.touchScreenKeyboard;
+                if (input.isFocused)
+                {
+                    input.DeactivateInputField();
+                }
+            }
+            else
+            {
+                if (_deactivateTmp == null || _tmpKeyboard == null)
+                {
+                    throw new MissingMemberException(_tmpInputField.FullName, "DeactivateInputField/m_SoftKeyboard");
+                }
+
+                keyboard = (TouchScreenKeyboard)_tmpKeyboard.GetValue(selectable);
+                if (IsTextFocused(selectable))
+                {
+                    _deactivateTmp.Invoke(selectable, new object[] { false });
+                }
+            }
+
+            if (keyboard != null && keyboard.active)
+            {
+                keyboard.active = false;
+            }
+        }
+
+        private static PointerAdapter GetPointerAdapter(BaseInputModule module)
+        {
+            if (_pointerAdapter == null)
+            {
+                var type = module.GetType();
+                while (type.FullName != InputSystemModuleName)
+                {
+                    type = type.BaseType;
+                }
+
+                _pointerAdapter = new PointerAdapter(type);
+            }
+
+            return _pointerAdapter;
+        }
+
+        private static int FindPointer(PointerAdapter adapter, object states, PointerEventData data, out object pointer)
+        {
+            int count = (int)adapter.Length.GetValue(states);
+            var additional = (Array)adapter.Additional.GetValue(states);
+            for (int i = 0; i < count; i++)
+            {
+                pointer = i == 0 ? adapter.First.GetValue(states) : additional.GetValue(i - 1);
+                if (ReferenceEquals(adapter.EventData.GetValue(pointer), data))
+                {
+                    return i;
+                }
+            }
+
+            pointer = null;
+            return -1;
+        }
+
+        /// <summary>撤销仍路由到被阻挡 ScrollRect 的原生滚轮，保留同模块其它窗口和根的输入。</summary>
+        internal static void CancelBlockedScroll(PanelInputState owner)
+        {
+            var system = EventSystem.current;
+            var module = system ? system.currentInputModule : null;
+            if (!module || !module.isActiveAndEnabled)
+            {
+                return;
+            }
+
+#if ENABLE_LEGACY_INPUT_MANAGER
+            if (module is StandaloneInputModule)
+            {
+                if (_getLegacyPointerData == null || _getLegacyPointerData.ReturnType != typeof(PointerEventData))
+                {
+                    throw new InvalidOperationException("Legacy 输入模块的鼠标事件缓存布局不匹配，不能取消已缓存的滚轮。");
+                }
+
+                var data = (PointerEventData)_getLegacyPointerData.Invoke(module, new object[] { PointerInputModule.kMouseLeftId });
+                if (data != null && data.scrollDelta != Vector2.zero && OwnsScrollTarget(owner, data))
+                {
+                    data.scrollDelta = Vector2.zero;
+                }
+                return;
+            }
+#endif
+            if (!IsInputSystemModule(module))
+            {
+                return;
+            }
+
+            var adapter = GetPointerAdapter(module);
+            object states = adapter.States.GetValue(module);
+            int count = (int)adapter.Length.GetValue(states);
+            var additional = (Array)adapter.Additional.GetValue(states);
+            for (int i = 0; i < count; i++)
+            {
+                var pointer = i == 0 ? adapter.First.GetValue(states) : additional.GetValue(i - 1);
+                if ((Vector2)adapter.ScrollDelta.GetValue(pointer) == Vector2.zero)
+                {
+                    continue;
+                }
+
+                var data = (PointerEventData)adapter.EventData.GetValue(pointer);
+                // 其它指针可能已有新位置、仍在等待本帧 Raycast。旧命中不能吞掉它移往另一根时的滚轮。
+                if (data == null || (Cursor.lockState != CursorLockMode.Locked &&
+                    !data.position.Equals((Vector2)adapter.ScreenPosition.GetValue(pointer))) || !OwnsScrollTarget(owner, data))
+                {
+                    continue;
+                }
+
+                adapter.ScrollDelta.SetValue(pointer, Vector2.zero);
+                if (i == 0)
+                {
+                    adapter.First.SetValue(states, pointer);
+                    adapter.States.SetValue(module, states);
+                }
+                else
+                {
+                    additional.SetValue(pointer, i - 1);
+                }
+            }
+        }
+
+        private static bool OwnsScrollTarget(PanelInputState owner, PointerEventData data)
+        {
+            // PointerEnter/Exit 正在派发时 pointerEnter 可能仍是旧值，当前 Raycast 决定该轮滚动目标。
+            var target = ExecuteEvents.GetEventHandler<IScrollHandler>(data.pointerCurrentRaycast.gameObject);
+            return target && target.TryGetComponent<ScrollRect>(out var scroll) && scroll.IsActive() && owner.Owns(target);
         }
 
         /// <summary>只撤销匹配设备、触点、按钮及目标的捕获，返回是否已找到可清理的原状态。</summary>
@@ -248,62 +521,49 @@ namespace YLFramework.Core
             }
 
             bool matched = false;
-            if (module.GetType().FullName == "UnityEngine.InputSystem.UI.InputSystemUIInputModule")
+            if (IsInputSystemModule(module))
             {
-                var adapter = _pointerAdapter ?? (_pointerAdapter = new PointerAdapter(module.GetType()));
+                var adapter = GetPointerAdapter(module);
                 object states = adapter.States.GetValue(module);
-                int length = (int)adapter.Length.GetValue(states);
-                var additional = (Array)adapter.Additional.GetValue(states);
-                for (int i = 0; i < length; i++)
+                int index = FindPointer(adapter, states, data, out var pointer);
+                if (index >= 0)
                 {
-                    object pointer = i == 0 ? adapter.First.GetValue(states) : additional.GetValue(i - 1);
-                    if (!ReferenceEquals(adapter.EventData.GetValue(pointer), data))
-                    {
-                        continue;
-                    }
-
                     var field = adapter.Buttons[(int)button];
                     object state = field.GetValue(pointer);
                     bool owns = acceptingDown;
-                    foreach (var member in adapter.Objects)
-                    {
-                        owns |= (GameObject)member.GetValue(state) == target;
-                    }
+                    owns |= HasNativeCapture(adapter, state, target);
 
-                    if (!owns)
+                    if (owns)
                     {
-                        continue;
-                    }
+                        foreach (var member in adapter.Objects)
+                        {
+                            member.SetValue(state, null);
+                        }
 
-                    foreach (var member in adapter.Objects)
-                    {
-                        member.SetValue(state, null);
-                    }
+                        adapter.Dragging.SetValue(state, false);
+                        adapter.IgnoreClick.SetValue(state, true);
+                        adapter.SameObject.SetValue(state, false);
+                        adapter.ClickCount.SetValue(state, 0);
+                        adapter.ClickTime.SetValue(state, 0f);
+                        adapter.PressRaycast.SetValue(state, default(RaycastResult));
+                        field.SetValue(pointer, state);
+                        if (index == 0)
+                        {
+                            adapter.First.SetValue(states, pointer);
+                        }
+                        else
+                        {
+                            ((Array)adapter.Additional.GetValue(states)).SetValue(pointer, index - 1);
+                        }
 
-                    adapter.Dragging.SetValue(state, false);
-                    adapter.IgnoreClick.SetValue(state, true);
-                    adapter.SameObject.SetValue(state, false);
-                    adapter.ClickCount.SetValue(state, 0);
-                    adapter.ClickTime.SetValue(state, 0f);
-                    adapter.PressRaycast.SetValue(state, default(RaycastResult));
-                    field.SetValue(pointer, state);
-                    if (i == 0)
-                    {
-                        adapter.First.SetValue(states, pointer);
+                        adapter.States.SetValue(module, states);
+                        matched = true;
                     }
-                    else
-                    {
-                        additional.SetValue(pointer, i - 1);
-                    }
-
-                    adapter.States.SetValue(module, states);
-                    matched = true;
-                    break;
                 }
             }
-            else if (!(module is StandaloneInputModule))
+            else if (!IsLegacyPointerModule(module))
             {
-                throw new InvalidOperationException("Panel 捕获取消仅支持 StandaloneInputModule 和经版本校验的 InputSystemUIInputModule；请配置标准输入模块。");
+                throw new InvalidOperationException("Panel 捕获取消需要可用的标准 Legacy 指针模块或 InputSystemUIInputModule。");
             }
 
             if (data.button == button && (acceptingDown || data.pointerPress == target || data.rawPointerPress == target || data.pointerDrag == target))
@@ -317,35 +577,48 @@ namespace YLFramework.Core
                 data.clickCount = 0;
                 data.clickTime = 0;
                 data.pointerPressRaycast = default;
-                var property = typeof(PointerEventData).GetProperty("lastPress");
-                var lastPress = property?.GetSetMethod(true);
-                if (lastPress == null || property.PropertyType != typeof(GameObject))
+                if (_setLastPress == null)
                 {
                     throw new InvalidOperationException("UGUI PointerEventData.lastPress 布局不匹配，不能完成捕获取消。");
                 }
 
-                lastPress.Invoke(data, new object[] { null });
+                _setLastPress.Invoke(data, new object[] { null });
                 matched = true;
             }
             return matched;
         }
 
-        /// <summary>读取原按压控件或 Legacy 指针的真实按压状态；无法查询的自定义模块不臆造释放。</summary>
-        internal static bool PointerStillPressed(BaseInputModule module, object buttonControl, int pointerId, PointerEventData.InputButton button)
+        private static bool HasNativeCapture(PointerAdapter adapter, object state, GameObject target)
         {
-            if (buttonControl != null)
+            return (GameObject)adapter.Objects[0].GetValue(state) == target ||
+                (GameObject)adapter.Objects[1].GetValue(state) == target ||
+                (GameObject)adapter.Objects[3].GetValue(state) == target;
+        }
+
+        /// <summary>读取模块对同一指针和逻辑按钮的按压状态，保留尚待模块派发 Up 的原捕获。</summary>
+        internal static bool PointerStillPressed(BaseInputModule module, PointerEventData data, int pointerId,
+            PointerEventData.InputButton button, GameObject target)
+        {
+            if (IsInputSystemModule(module))
             {
-                var device = buttonControl.GetType().GetProperty("device").GetValue(buttonControl);
-                if (!(bool)device.GetType().GetProperty("added").GetValue(device))
+                var adapter = GetPointerAdapter(module);
+                object states = adapter.States.GetValue(module);
+                if (FindPointer(adapter, states, data, out var pointer) < 0)
                 {
                     return false;
                 }
 
-                return (bool)buttonControl.GetType().GetProperty("isPressed").GetValue(buttonControl);
+                object state = adapter.Buttons[(int)button].GetValue(pointer);
+                return (bool)adapter.Pressed.GetValue(state) || HasNativeCapture(adapter, state, target);
             }
 #if ENABLE_LEGACY_INPUT_MANAGER
-            if (module is StandaloneInputModule)
+            if (IsLegacyPointerModule(module))
             {
+                if (data.pointerPress == target || data.rawPointerPress == target || data.pointerDrag == target)
+                {
+                    return true;
+                }
+
                 if (pointerId < 0)
                 {
                     return module.input.GetMouseButton((int)button);
@@ -371,7 +644,6 @@ namespace YLFramework.Core
         {
             _hasWarnedAboutInputModuleFallback = _hasWarnedAboutMouseReflection = false;
             _pointerAdapter = null;
-            _pendingInputFieldActivation = null;
 #if ENABLE_INPUT_SYSTEM
             _hasInitializedMouseReflection = false;
             _mouseCurrentProperty = _mousePositionProperty = null;
@@ -390,7 +662,7 @@ namespace YLFramework.Core
         /// 为框架自建 EventSystem 补充缺少的输入模块。
         /// 仅供自建系统配置；已有模块不替换。Both 优先 Input System，只有 Legacy 可用时才允许回退。
         /// </summary>
-        public static void EnsureEventSystemInputModule(EventSystem eventSystem)
+        public static List<UnityEngine.Object> EnsureEventSystemInputModule(EventSystem eventSystem)
         {
             if (!eventSystem)
             {
@@ -399,17 +671,18 @@ namespace YLFramework.Core
 
             if (eventSystem.GetComponent<BaseInputModule>() != null)
             {
-                return;
+                return null;
             }
 
 #if ENABLE_INPUT_SYSTEM
-            if (TryAddInputSystemModule(eventSystem))
+            if (TryAddInputSystemModule(eventSystem, out var resources))
             {
-                return;
+                return resources;
             }
 #endif
 #if ENABLE_LEGACY_INPUT_MANAGER
             eventSystem.gameObject.AddComponent<StandaloneInputModule>();
+            return null;
 #else
             throw new InvalidOperationException("Input System-only UI requires an available InputSystemUIInputModule; no Legacy fallback is permitted.");
 #endif
@@ -460,7 +733,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>按当前运行模式销毁本次尝试创建的组件，供输入模块安装失败时收尾。</summary>
-        private static void DestroyComponent(Component component)
+        private static void DestroyObject(UnityEngine.Object component)
         {
             if (component == null)
             {
@@ -474,6 +747,19 @@ namespace YLFramework.Core
             else
             {
                 UnityEngine.Object.DestroyImmediate(component);
+            }
+        }
+
+        internal static void ReleaseInputResources(List<UnityEngine.Object> resources)
+        {
+            if (resources == null)
+            {
+                return;
+            }
+
+            foreach (var resource in resources)
+            {
+                DestroyObject(resource);
             }
         }
 
@@ -503,8 +789,9 @@ namespace YLFramework.Core
 
 #if ENABLE_INPUT_SYSTEM
         /// <summary>反射安装 Input System UI 模块，必要时分配默认 actions；失败则销毁本次组件并报告原因。</summary>
-        private static bool TryAddInputSystemModule(EventSystem eventSystem)
+        private static bool TryAddInputSystemModule(EventSystem eventSystem, out List<UnityEngine.Object> resources)
         {
+            resources = null;
             var moduleType = Type.GetType(InputSystemModuleTypeName);
             if (moduleType == null)
             {
@@ -512,35 +799,44 @@ namespace YLFramework.Core
                 return false;
             }
 
-            Component module = null;
+            BaseInputModule module = null;
             try
             {
-                module = eventSystem.gameObject.AddComponent(moduleType);
-                var assignDefaultActions = moduleType.GetMethod("AssignDefaultActions", BindingFlags.Public | BindingFlags.Instance);
-                if (assignDefaultActions == null)
+                module = (BaseInputModule)eventSystem.gameObject.AddComponent(moduleType);
+                if (!Application.isPlaying)
                 {
-                    DestroyComponent(module);
-                    WarnInputModuleFallbackOnce("找不到方法 AssignDefaultActions");
-                    return false;
+                    // Editor 预览只验证原生组件装配，独立 action 的寿命由运行时协调器管理。
+                    return true;
                 }
 
-                // 新模块 OnEnable 已配置默认 actions；只在 inactive 对象未初始化时补齐，避免重复分配引用。
-                var asset = moduleType.GetProperty("actionsAsset", BindingFlags.Public | BindingFlags.Instance);
-                if (asset == null)
+                // 在自有对象启用前安装私有 actions。外部默认模块禁用时可销毁它的包级默认资产。
+                var defaultsType = moduleType.Assembly.GetType("UnityEngine.InputSystem.DefaultInputActions", true);
+                var defaults = Activator.CreateInstance(defaultsType);
+                var asset = (UnityEngine.Object)defaultsType.GetProperty("asset").GetValue(defaults);
+                resources = new List<UnityEngine.Object>(_uiActions.Length + 1) { asset };
+                moduleType.GetProperty("actionsAsset").SetValue(module, asset);
+                var findAction = asset.GetType().GetMethod("FindAction", new[] { typeof(string), typeof(bool) });
+                var referenceType = moduleType.GetProperty("leftClick").PropertyType;
+                var createReference = referenceType.GetMethod("Create", BindingFlags.Public | BindingFlags.Static);
+                foreach (var binding in _uiActions)
                 {
-                    throw new MissingMemberException(moduleType.FullName, "actionsAsset");
-                }
-
-                if (asset.GetValue(module) == null)
-                {
-                    assignDefaultActions.Invoke(module, null);
+                    var action = findAction.Invoke(asset, new object[] { "UI/" + binding.Action, true });
+                    var reference = (UnityEngine.Object)createReference.Invoke(null, new[] { action });
+                    resources.Add(reference);
+                    moduleType.GetProperty(binding.Property).SetValue(module, reference);
                 }
 
                 return true;
             }
             catch (Exception e)
             {
-                DestroyComponent(module);
+                if (module)
+                {
+                    module.enabled = false;
+                    DestroyObject(module);
+                }
+                ReleaseInputResources(resources);
+                resources = null;
                 WarnInputModuleFallbackOnce(e.Message);
                 return false;
             }

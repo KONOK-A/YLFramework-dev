@@ -4,7 +4,7 @@ using YLFramework.Core;
 
 namespace YLFramework.Localization.Samples
 {
-    /// <summary>Core Panel 接入范式：由应用通过 Module.LoadPanel 打开，不声明竞争的 Unity 消息。</summary>
+    /// <summary>由应用通过 Module.OpenPanel 打开的计数器窗口。</summary>
     public sealed class LocalizedCounterPanel : Panel
     {
         [SerializeField] private LocalizationGroup _group;
@@ -12,7 +12,7 @@ namespace YLFramework.Localization.Samples
         private readonly BindableProperty<int> _count = new BindableProperty<int>(1);
 
         /// <inheritdoc/>
-        protected override void OnOpen(LoadViewArgs args)
+        protected override void OnOpen()
         {
             _group.BeginSession(this, _ => _counter.StringBinding.BindVariable("count", _count));
         }

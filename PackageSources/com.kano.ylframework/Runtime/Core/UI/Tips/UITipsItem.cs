@@ -78,8 +78,32 @@ namespace YLFramework.Core
         }
     }
 
+    /// <summary>Presenter 为一次提示打开传入的样式与借用身份。</summary>
+    public readonly struct UITipArgs
+    {
+        internal readonly UITipsPresenter Presenter;
+        internal readonly UITipHandle Handle;
+        internal readonly string Content;
+        internal readonly float Duration;
+        internal readonly bool Fade;
+        internal readonly Color? TextColor;
+        internal readonly Sprite Sprite;
+
+        internal UITipArgs(UITipsPresenter presenter, UITipHandle handle, string content, float duration, bool fade,
+            Color? textColor, Sprite sprite)
+        {
+            Presenter = presenter;
+            Handle = handle;
+            Content = content;
+            Duration = duration;
+            Fade = fade;
+            TextColor = textColor;
+            Sprite = sprite;
+        }
+    }
+
     /// <summary>正式短提示呈现项；每次显示沿 Module/View 会话退出，池归还仅在框架收尾后发生。</summary>
-    public sealed class UITipsItem : Panel
+    public sealed class UITipsItem : Panel<UITipArgs>
     {
         [SerializeField] private Image bg;
         [SerializeField] private Text text;
@@ -94,8 +118,10 @@ namespace YLFramework.Core
         private UITipHandle _handle;
         private UITipsPresenter _presenter;
 
-        /// <summary>借读本次显示参数，绑定句柄会话并恢复实例默认样式，不保留参数容器。</summary>
-        public override void OnLoaded(LoadViewArgs args)
+        internal bool AwaitsReturn(UITipHandle handle) => ReferenceEquals(_handle, handle);
+
+        /// <summary>核验表现绑定并保存实例默认样式。</summary>
+        protected override void OnPanelLoaded()
         {
             if (!bg || !text)
             {
@@ -115,20 +141,25 @@ namespace YLFramework.Core
 
                 _isPrepared = true;
             }
-            _presenter = (UITipsPresenter)args.GetObject("presenter");
-            _handle = (UITipHandle)args.GetObject("handle");
-            _handle.Session = Session;
-            _duration = args.GetFloat("duration");
-            _elapsed = 0;
-            _fade = args.GetBool("fade");
-            text.text = args.GetString("content");
-            text.color = args.GetObject("textColor") is Color color ? color : _originalTextColor;
-            bg.sprite = args.GetObject("sprite") as Sprite;
-            if (!bg.sprite)
+        }
+
+        /// <summary>绑定本次借用并应用样式，不保存打开参数。</summary>
+        protected override void OnOpen(UITipArgs args)
+        {
+            if (!args.Presenter || args.Handle == null || !ReferenceEquals(args.Handle.Item, this))
             {
-                bg.sprite = _originalSprite;
+                throw new ArgumentException("UITipsItem must be opened by its presenter.", nameof(args));
             }
 
+            _presenter = args.Presenter;
+            _handle = args.Handle;
+            _handle.Session = Session;
+            _duration = args.Duration;
+            _elapsed = 0;
+            _fade = args.Fade;
+            text.text = args.Content;
+            text.color = args.TextColor ?? _originalTextColor;
+            bg.sprite = args.Sprite ? args.Sprite : _originalSprite;
             bg.color = _originalBgColor;
             text.raycastTarget = bg.raycastTarget = false;
             _group.blocksRaycasts = false;
@@ -169,20 +200,16 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>框架完成会话与实例收尾后向 Presenter 归还借用，宿主已失效时直接通知原句柄。</summary>
+        /// <summary>框架完成会话与实例收尾后向 Presenter 归还借用。</summary>
         protected override void OnClosed()
         {
             var previous = _handle;
             var host = _presenter;
             _handle = null;
             _presenter = null;
-            if (host)
+            if (!ReferenceEquals(host, null))
             {
                 host.Return(this, previous);
-            }
-            else
-            {
-                previous?.Notify();
             }
         }
     }

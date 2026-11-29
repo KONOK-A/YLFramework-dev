@@ -322,7 +322,7 @@ namespace YLFramework.Tests.Localization
                 yield return startup;
                 Assert.That(startup.Exception, Is.Null);
                 var settings = new PanelOverrides { Layer = 0, InstanceMode = PanelInstanceMode.Single, CacheOnClose = true };
-                var panel = module.LoadPanel<PresentationPanel>(surface.Root, root: root, overrides: settings);
+                var panel = module.OpenPanel(surface.Root.GetComponent<PresentationPanel>(), root: root, overrides: settings);
                 for (var frame = 0; frame < 4; frame++)
                     yield return null;
                 Assert.That(panel.Scope.IsReady, Is.True);
@@ -337,13 +337,13 @@ namespace YLFramework.Tests.Localization
                 panel.Show();
                 Assert.That(panel.Scope, Is.SameAs(firstScope));
                 Assert.That(panel.IsVisible, Is.True);
-                var single = module.LoadPanel<PresentationPanel>(surface.Root, root: root, overrides: settings);
+                var single = module.OpenPanel(surface.Root.GetComponent<PresentationPanel>(), root: root, overrides: settings);
                 Assert.That(single, Is.SameAs(panel));
                 Assert.That(firstScope.IsDisposed, Is.True);
                 var secondScope = single.Scope;
                 single.Close();
                 Assert.That(secondScope.IsDisposed, Is.True);
-                var reopened = module.LoadPanel<PresentationPanel>(surface.Root, root: root, overrides: settings);
+                var reopened = module.OpenPanel(surface.Root.GetComponent<PresentationPanel>(), root: root, overrides: settings);
                 Assert.That(reopened.gameObject, Is.SameAs(panel.gameObject));
                 Assert.That(reopened.Scope, Is.Not.SameAs(secondScope));
                 for (var frame = 0; frame < 4; frame++)
@@ -417,7 +417,7 @@ namespace YLFramework.Tests.Localization
             {
                 get; private set;
             }
-            protected override void OnOpen(LoadViewArgs args) => Scope = GetComponent<LocalizationGroup>().BeginSession(this);
+            protected override void OnOpen() => Scope = GetComponent<LocalizationGroup>().BeginSession(this);
         }
     }
 }

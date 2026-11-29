@@ -74,7 +74,7 @@ Editor 内可从 `YLFramework/Core/帮助` 阅读规则和接入摘要；`YLFram
 | <a id="yl0006"></a>YL0006 | `ProtectedHierarchy` 检查指定类型层级对受保护实例 field/property/indexer 的写入和可写 ref 暴露；例如 View 读取 Model 状态，修改通过 Model 的受管方法进行。 |
 | <a id="yl0007"></a>YL0007 | 真实 Core View 派生声明无参、非 static、非 generic 的 `void OnEnable/OnDisable/OnDestroy` 会竞争 private 框架消息；改用 `OnViewEnabled/OnViewDisabled/OnClosed`。不要求新 marker，不禁止 Awake/其他 Unity 消息。 |
 | <a id="yl0008"></a>YL0008 | 真实 `InjectAttribute`（包括派生特性）用于 static 成员、const/readonly 字段、无 setter 属性或 indexer；改用构造注入、显式 Resolve 或可写实例成员。允许 private setter，不猜容器扫描模式或注册完整性。 |
-| <a id="yl0009"></a>YL0009 | 真实 `Module.LoadView<T>` / `LoadViewAsync<T>` 的 T 确定为 Panel 或其派生/类约束时，改用 `LoadPanel` / `LoadPanelAsync`。覆盖全部现用 LoadViewArgs 泛型入口，不把 Transform parent 自动替换成 UIRootContext root。 |
+| <a id="yl0009"></a>YL0009 | 真实 `Module.LoadView<T>`、`LoadViewAsync<T>` 或 `AttachView<T>` 的 T 确定派生自 PanelBase（包括有参窗口和类约束）时，使用 `OpenPanel`、`OpenPanelAsync` 或 `AttachPanel`。覆盖可静态判定窗口类型的泛型入口，不把 Transform parent 自动替换成 UIRootContext root。 |
 | <a id="yl0010"></a>YL0010 | 非泛型 `IEnumerator` 协程直接 `yield return AudioPlayRequest` 不会按 Unity 协议等待请求；显式选择等待开始或结束。普通泛型数据枚举、object 擦除不追踪；自定义调度器可局部抑制。 |
 | <a id="yl0011"></a>YL0011 | 真实框架四种池的 `Rent` 返回租约被表达式语句或 `_ =` 直接丢弃；用 `using var rental = ...`，或显式保存/转移并管理 Dispose/Discard。实际名为 `_` 的变量不是 discard，不推断跨方法释放。 |
 
@@ -130,14 +130,15 @@ class Presenter
 不可变依赖应考虑构造函数注入，不要为了消警删除 readonly。非公开实例成员能否被扫描取决于 `MemberSearchModes`；只看到 private 不报告。值类型 owner、依赖注册与名称解析仍由 IOC 运行时契约处理，详见 [IOC](IOC.md#成员注入)。
 
 ```csharp
-// SettingsPanel 为业务 Panel 子类；以下为方法内调用片段。
-owner.LoadView<SettingsPanel>("ui/settings", loadViewArgs: args); // YL0009
-owner.LoadPanel<SettingsPanel>("ui/settings", loadViewArgs: args); // 正式入口
-owner.LoadPanelAsync<SettingsPanel>("ui/settings", loadViewArgs: args); // 异步正式入口
-owner.GetView<SettingsPanel>("ui/settings"); // 查询合法，不是加载
+// SettingsPanel 继承 Panel。对同一个窗口选择下面一种调用方式。
+owner.LoadView<SettingsPanel>("ui/settings"); // 触发 YL0009
+// 直接使用 Inspector 绑定的 SettingsPanel Prefab。
+var settings = owner.OpenPanel(settingsPrefab);
+// 若按项目内资源路径加载，则使用异步入口。
+var request = owner.OpenPanelAsync<SettingsPanel>("ui/settings");
 ```
 
-`where T : Panel` 或沿类型参数约束可证明为 Panel 的调用同样报告；仅有 `where T : View` 不报告。非泛型 `LoadView(string/prefab)` 无法仅靠类型判断根组件，不扫描 Prefab，也不误报 `AttachView` 纳管。
+`where T : PanelBase` 或沿类型参数约束可证明为窗口的调用同样报告；仅有 `where T : View` 不报告。非泛型 `LoadView(string/prefab)` 无法仅靠类型判断根组件，普通 View 的挂载仍使用 `AttachView`。
 
 ```csharp
 // 三个独立协程示例；没有 AudioPlayRequest.Wait() 这样的框架 API。
@@ -169,15 +170,15 @@ using var rental = ListPool<int>.Rent(out var owned); // 正常作用域归还
 
 ### 匹配与边界
 
-- marker/View/ObjectPool/Inject/Module/Panel/AudioPlayRequest 必须解析到真实 `YLFramework.Runtime` 的符号；支持主体自身 source compilation 与引用主体的 metadata consumer，短名或同 namespace 的异程序集类型不替代它们。方法 marker 只按真实 AttributeUsage 和 override 链取得，接口只在调用的静态目标本身带标记时生效，不叠加任意实现接口的契约。
+- marker/View/ObjectPool/Inject/Module/PanelBase/AudioPlayRequest 必须解析到真实 `YLFramework.Runtime` 的符号；支持主体自身 source compilation 与引用主体的 metadata consumer，短名或同 namespace 的异程序集类型不替代它们。方法 marker 只按真实 AttributeUsage 和 override 链取得，接口只在调用的静态目标本身带标记时生效，不叠加任意实现接口的契约。
 - caller 选择器为 `Method`、`Type.Method`、`Namespace.Outer.Type.Method`，区分大小写并使用声明类型，泛型 arity 不写入选择器。accessor 可用 `get_P`/`set_P`、限定的 `Type.P`；构造器可显式用 `.ctor`/`.cctor`。Lambda/local 没有可冒充外层的选择器，field/property initializer 不借用外层方法。null/空调用者被忽略，空名单不允许调用；Warn 的空类型名单不匹配。
 - 开放泛型类型匹配原定义，闭合类型按完整构造符号比较；只从有效类/类型参数约束确定受管类型，不因 `IEnumerable<Args>` 等接口签名钻入隐藏内容。
 - 存储 profiles 包括实际 framework 的持有容器/对应只读集合、字典键和值、Tuple/ValueTuple/Rest、KeyValuePair、Task/ValueTask 结果、Memory/ReadOnlyMemory、ConcurrentQueue/Stack/Bag/Dictionary 及真实 Foundation ObjectPool；ArraySegment 和含值槽的 Nullable 结构也按真实存储识别。`IEnumerable`、`IEnumerator`、comparer/delegate 的签名本身不是实例持有证据，伪同名第三方容器不因名称进入 BCL profile。
 - 自有泛型摘要只沿含参数的实例 field、auto-property backing 与构造 BaseType 证明内容位，有限定义图按固定点收敛。`Box<Box<Args>>` 有值槽则报告，phantom/static-only wrapper 不报告；互环无叶不误判，有叶正确传播，未知 metadata 不猜持有。入口不全对象图扫描无关 non-generic 成员；这不是通用泄漏/closure 逃逸检查。
-- YL0005 仅豁免实际 Core 的精确 owner 字段：`LoadViewArgs._pool` 的 private static readonly 真实 `ObjectPool<LoadViewArgs>`、`LoadViewRequest<T>._args` 的 private instance，以及 `PanelManager.PanelOperation.Args` 的 internal instance。后者一对一对应 Module pending 消费者，不是给业务保存参数的公开权限。同名伪类型、其他成员/public/static/错误嵌套或泛型形态不自动豁免。故意契约测试使用声明级局部 pragma，不排除整个 Editor/Test/Core。
+- YL0005 仅豁免实际 Core 的精确 owner 字段：`LoadViewArgs._pool` 的 private static readonly 真实 `ObjectPool<LoadViewArgs>`和 `LoadViewRequest<T>._args` 的 private instance。窗口使用自身声明的参数类型。同名伪类型、其他成员/public/static/错误嵌套或泛型形态不自动豁免。故意契约测试使用声明级局部 pragma，不排除整个 Editor/Test/Core。
 - YL0006 包含 compound/coalesce/inc/dec/deconstruction 各左值叶、ref/out/ref local/ref return 的可写暴露；读取、`in`/`ref readonly`、static 成员和 event subscription 不报。结构体值链写回外层保护成员，引用对象内部 mutation 不当成外层写；保护层级自身仍可修改状态。不追任意被调副作用或 ref 别名后续写入。
 - YL0007 是声明级提示，普通 MonoBehaviour、非 Core 的 View 或伪同名 View、普通 nested helper、static/有参/generic/非 void overload 不报。消息遮蔽可能破坏订阅轮次，使 OnDestroy 的及时关闭延后到兜底扫描；不等于必然永久泄漏，也不改变 Runtime 可见性。
-- YL0008 不检查 init-only **属性**的构造期约束，不推断 private 扫描、容器配置或依赖是否能解析；显式 field-target 按实际字段检查，包括属性/record 参数的 readonly backing field 与 static 事件字段。`[property: Inject]` 的合法可写或 init 属性不等同于 readonly 字段。YL0009 只匹配真实 Module 的两个泛型方法族，同名业务包装方法不是自动受管入口。
+- YL0008 不检查 init-only **属性**的构造期约束，不推断 private 扫描、容器配置或依赖是否能解析；显式 field-target 按实际字段检查，包括属性/record 参数的 readonly backing field 与 static 事件字段。`[property: Inject]` 的合法可写或 init 属性不等同于 readonly 字段。YL0009 按实际 `Module` 方法符号识别 `LoadView<T>`、`LoadViewAsync<T>` 和 `AttachView<T>`。
 - YL0010 只看 yield 所直接归属方法/局部函数的非泛型 `System.Collections.IEnumerator` 返回类型和表达式原始静态类型，不把外层协程身份套给内部泛型数据迭代器。自定义调度器可自定义对象等待协议，因此这条规则按标准 Unity 协程解释，不推测调用者意图。
 - YL0011只匹配真实ObjectPool/SafeObjectPool/ListPool/DictionaryPool的Rent方法符号与PoolLease返回类型，覆盖void方法/Lambda/local body和for中的直接弃值、内置转换后的discard。合法using、命名变量/成员保存、返回或作为参数传递不报；用户转换可能接管所有权，不展开。不会检查全部执行路径、tuple内弃值或租约/对象逃逸，不等于证明调用方已正确释放。故意失联测试用单ID局部pragma解释，不全局关闭。
 - object/接口擦除、反射/Activator/dynamic、无约束泛型工厂、所有执行路径和跨过程所有权不保证。错误符号交给编译器，不吞异常或把 analyzer failure 当无诊断；这些 Warning 不是运行时安全边界。
