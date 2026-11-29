@@ -42,15 +42,21 @@ namespace YLFramework.Tests.Resource
 
         [TestCase("Unity.Addressables", false)]
         [TestCase("Unity.ResourceManager", false)]
-        [TestCase("Unity.Profiling.Core", false)]
+        [TestCase(ProfilingCoreAssembly, false)]
         [TestCase("Unity.Addressables", true)]
         [TestCase("Unity.ResourceManager", true)]
-        [TestCase("Unity.Profiling.Core", true)]
+        [TestCase(ProfilingCoreAssembly, true)]
         [TestCase("Unity.Addressables.Editor", true)]
         [TestCase("Unity.ScriptableBuildPipeline", true)]
         [TestCase("Unity.ScriptableBuildPipeline.Editor", true)]
         public void OfficialAddressablesReferencesUseTheActualCompiledPackageOutput(string name, bool editor)
         {
+            if (name == ProfilingCoreAssembly && !AssertAddressablesProfilingCoreGraph(
+                CompilationPipeline.GetAssemblies(editor ? AssembliesType.Editor : AssembliesType.PlayerWithoutTestAssemblies)))
+            {
+                return;
+            }
+
             var graph = CompilationPipeline.GetAssemblies(AssembliesType.Editor).Single(assembly => assembly.name == name);
             var loaded = System.Reflection.Assembly.Load(name);
             Assert.That(Path.GetFullPath(loaded.Location), Is.EqualTo(Path.GetFullPath(graph.outputPath)).IgnoreCase);
@@ -58,6 +64,15 @@ namespace YLFramework.Tests.Resource
             Assert.That(IsAllowedReference(loaded.Location, EditorApplication.applicationContentsPath,
                 typeof(UnityEngine.UI.Image).Assembly.Location, editor), Is.True, name);
             TestContext.WriteLine(name + " actualOutput=" + graph.outputPath + " loaded=" + loaded.Location);
+        }
+
+        private static bool AssertAddressablesProfilingCoreGraph(Assembly[] assemblies)
+        {
+            bool required = AddressablesRequiresProfilingCore();
+            var manager = assemblies.Single(assembly => assembly.name == "Unity.ResourceManager");
+            Assert.That(manager.assemblyReferences.Count(assembly => assembly.name == ProfilingCoreAssembly),
+                Is.EqualTo(required ? 1 : 0), "ResourceManager must match the locked official Addressables dependency.");
+            return required;
         }
 
         [Test]
@@ -69,11 +84,14 @@ namespace YLFramework.Tests.Resource
             {
                 var contents = EditorApplication.applicationContentsPath;
                 var ui = typeof(UnityEngine.UI.Image).Assembly.Location;
-                var names = new[] { "Unity.Addressables", "Unity.ResourceManager", "Unity.Profiling.Core", "Unity.Addressables.Editor",
+                bool requiresProfilingCore = AddressablesRequiresProfilingCore();
+                var names = new[] { "Unity.Addressables", "Unity.ResourceManager", ProfilingCoreAssembly, "Unity.Addressables.Editor",
                     "Unity.ScriptableBuildPipeline", "Unity.ScriptableBuildPipeline.Editor" };
                 foreach (var name in names)
                 {
-                    var actual = System.Reflection.Assembly.Load(name).Location;
+                    // Addressables 1.25 has no Profiling Core dependency. Exercise the reserved filename in that profile too.
+                    var actual = System.Reflection.Assembly.Load(name == ProfilingCoreAssembly && !requiresProfilingCore
+                        ? "Unity.Addressables" : name).Location;
                     var copy = Path.Combine(directory, name + ".dll");
                     File.Copy(actual, copy);
                     Assert.That(IsAllowedReference(copy, contents, ui, true), Is.False, "Even byte-identical local copies are not compiler provenance: " + copy);
@@ -91,6 +109,15 @@ namespace YLFramework.Tests.Resource
                     Assert.That(IsAllowedReference(copy, contents, ui, true), Is.False, name);
                     Assert.That(IsAllowedReference(copy, contents, ui, false), Is.False, name);
                 }
+                Assert.That(IsAllowedReference(Path.Combine(contents, "Managed/UnityEngine", UnityTestProtocolFile), contents, ui, true),
+                    Is.False, "The Editor SDK test protocol module is not a product dependency.");
+                Assert.That(IsAllowedReference(Path.Combine(contents, "PlaybackEngines/WindowsStandaloneSupport/Variations/mono/Managed", UnityTestProtocolFile),
+                    contents, ui, false), Is.False, "The Player SDK test protocol module is not a product dependency.");
+                var protocolCopy = Path.Combine(directory, UnityTestProtocolFile);
+                File.Copy(Path.Combine(directory, "Unity.Addressables.dll"), protocolCopy);
+                Assert.That(IsUnityTestProtocolSdkInput(protocolCopy, contents, true), Is.False);
+                Assert.That(IsUnityTestProtocolSdkInput(protocolCopy, contents, false), Is.False);
+
                 foreach (var name in new[] { "UnityEditor.TestRunner", "UnityEngine.TestRunner", "nunit.framework" })
                 {
                     var actual = AppDomain.CurrentDomain.GetAssemblies().Single(assembly => assembly.GetName().Name == name).Location;
@@ -232,6 +259,7 @@ namespace YLFramework.Tests.Resource
             {
                 Assert.That(IsAllowedReference(reference, EditorApplication.applicationContentsPath,
                     typeof(UnityEngine.UI.Image).Assembly.Location, editor, typeof(Newtonsoft.Json.JsonConvert).Assembly.Location) ||
+                    IsUnityTestProtocolSdkInput(reference, EditorApplication.applicationContentsPath, editor) ||
                     (editor && name == "YLFramework.Editor" && IsApprovedEditorSdkReference(reference)),
                     Is.True, reference);
             }
@@ -514,6 +542,7 @@ namespace YLFramework.Tests.Resource
             try
             {
                 var profiles = CompilationPipeline.GetAssemblies(editor ? AssembliesType.Editor : AssembliesType.PlayerWithoutTestAssemblies);
+                bool requiresProfilingCore = AssertAddressablesProfilingCoreGraph(profiles);
                 string runtimeOutput = null;
                 foreach (var name in editor ? new[] { "YLFramework.Runtime", "YLFramework.Editor" } : new[] { "YLFramework.Runtime" })
                 {
@@ -571,7 +600,9 @@ namespace YLFramework.Tests.Resource
                         .Contains(Path.GetFileName(p), StringComparer.OrdinalIgnoreCase)), Is.False);
                     Assert.That(effective.Count(p => Path.GetFileName(p) == "UnityEngine.UI.dll"), Is.EqualTo(1));
                     Assert.That(effective.Count(p => Path.GetFileName(p) == "Newtonsoft.Json.dll"), Is.EqualTo(1));
-                    foreach (var required in new[] { "Unity.Addressables.dll", "Unity.ResourceManager.dll", "Unity.Profiling.Core.dll" }
+                    Assert.That(effective.Count(path => Path.GetFileName(path) == ProfilingCoreAssembly + ".dll"),
+                        Is.EqualTo(requiresProfilingCore ? 1 : 0), ProfilingCoreAssembly);
+                    foreach (var required in new[] { "Unity.Addressables.dll", "Unity.ResourceManager.dll" }
                         .Concat(name == "YLFramework.Editor" ? new[] { "Unity.Addressables.Editor.dll", "Unity.ScriptableBuildPipeline.dll", "Unity.ScriptableBuildPipeline.Editor.dll" } : Array.Empty<string>()))
                     {
                         Assert.That(effective.Count(path => Path.GetFileName(path) == required), Is.EqualTo(1), required);

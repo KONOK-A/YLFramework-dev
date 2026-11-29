@@ -15,6 +15,12 @@ namespace YLFramework.Tests
 {
     internal static class TestDependencyGuard
     {
+        internal const string ProfilingCoreAssembly = "Unity.Profiling.Core";
+        private const string UnityTestProtocolAssembly = "UnityEngine.UnityTestProtocolModule";
+        internal const string UnityTestProtocolFile = UnityTestProtocolAssembly + ".dll";
+        private const string ProfilingCorePackage = "com.unity.profiling.core";
+        private const string AddressablesPackage = "com.unity.addressables";
+
         internal static bool IsAllowedReference(string path, string unityContents, string ui, bool editor, string json = null)
         {
             var absolute = Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical(path));
@@ -24,11 +30,12 @@ namespace YLFramework.Tests
                 return true;
             }
             var name = Path.GetFileName(absolute);
-            if (OfficialPackage(Path.GetFileNameWithoutExtension(name), editor) != null && IsApprovedOfficialOutput(absolute, editor))
+            if (OfficialPackage(Path.GetFileNameWithoutExtension(name), true) != null)
             {
-                return true;
+                return IsApprovedOfficialOutput(absolute, editor);
             }
-            if ((name == "UnityEngine.dll" || name.StartsWith("UnityEngine.", StringComparison.Ordinal)) && name != "UnityEngine.TestRunner.dll")
+            if ((name == "UnityEngine.dll" || name.StartsWith("UnityEngine.", StringComparison.Ordinal)) &&
+                name != "UnityEngine.TestRunner.dll" && name != UnityTestProtocolFile)
             {
                 return IsInsideFolder(absolute, Path.Combine(unityContents, "Managed/UnityEngine")) ||
                     IsInsideFolder(absolute, Path.Combine(unityContents, "PlaybackEngines")) ||
@@ -93,16 +100,16 @@ namespace YLFramework.Tests
 
         private static string OfficialPackage(string name, bool editor) => name switch
         {
-            "Unity.Addressables" or "Unity.ResourceManager" => "com.unity.addressables",
-            "Unity.Profiling.Core" => "com.unity.profiling.core",
-            "Unity.Addressables.Editor" when editor => "com.unity.addressables",
+            "Unity.Addressables" or "Unity.ResourceManager" => AddressablesPackage,
+            ProfilingCoreAssembly => ProfilingCorePackage,
+            "Unity.Addressables.Editor" when editor => AddressablesPackage,
             "Unity.ScriptableBuildPipeline" or "Unity.ScriptableBuildPipeline.Editor" when editor => "com.unity.scriptablebuildpipeline",
             _ => null
         };
 
         private static string EditorSdkPackage(string name) => name switch
         {
-            "Unity.Addressables.DocExampleCode.Editor.Tests" => "com.unity.addressables",
+            "Unity.Addressables.DocExampleCode.Editor.Tests" => AddressablesPackage,
             "UnityEngine.TestRunner" or "UnityEditor.TestRunner" => "com.unity.test-framework",
             _ => null
         };
@@ -112,6 +119,16 @@ namespace YLFramework.Tests
             var path = Path.Combine(Application.dataPath, "../Packages", file);
             RejectLinks(path);
             return JObject.Parse(File.ReadAllText(path));
+        }
+
+        internal static bool AddressablesRequiresProfilingCore()
+        {
+            var addressables = PackageInfo.GetAllRegisteredPackages().SingleOrDefault(package => package.name == AddressablesPackage);
+            if (!IsOfficialRegistryIdentity(addressables, ReadProfile("manifest.json"), ReadProfile("packages-lock.json")))
+            {
+                throw new InvalidOperationException("Cannot determine dependencies without the locked official Addressables package.");
+            }
+            return addressables.dependencies.Any(dependency => dependency.name == ProfilingCorePackage);
         }
 
         // PackageInfo owns package sources; CompilationPipeline owns copied ScriptAssemblies outputs.
@@ -170,7 +187,7 @@ namespace YLFramework.Tests
             var builtin = editorSdk && editor && packageName == "com.unity.test-framework" && package?.source == PackageSource.BuiltIn;
             if (builtin ? !HasPackageIdentity(package, manifest, locked, "builtin") : !IsOfficialRegistryIdentity(package, manifest, locked))
                 return false;
-            var aa = packages.SingleOrDefault(value => value.name == "com.unity.addressables");
+            var aa = packages.SingleOrDefault(value => value.name == AddressablesPackage);
             if (!IsOfficialRegistryIdentity(aa, manifest, locked))
                 return false;
             if (packageName != aa.name && !aa.dependencies.Any(value => value.name == packageName))
@@ -202,6 +219,20 @@ namespace YLFramework.Tests
                 }
             }
             return true;
+        }
+
+        // Unity 2022 supplies this built-in module in raw compiler inputs. Product references still reject it.
+        internal static bool IsUnityTestProtocolSdkInput(string path, string unityContents, bool editor)
+        {
+            if (Path.GetFileName(path) != UnityTestProtocolFile)
+            {
+                return false;
+            }
+
+            var sdkRoot = Path.Combine(unityContents, editor ? "Managed/UnityEngine" : "PlaybackEngines/WindowsStandaloneSupport");
+            var input = global::YLFramework.Testing.PackageTestPaths.Physical(path);
+            return IsInsideFolder(input, sdkRoot) && File.Exists(input) &&
+                System.Reflection.AssemblyName.GetAssemblyName(input).Name == UnityTestProtocolAssembly;
         }
 
         // These are compiler-injected Editor SDK inputs only, never direct product or Player references.
