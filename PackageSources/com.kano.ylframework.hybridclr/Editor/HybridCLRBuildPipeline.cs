@@ -1319,12 +1319,11 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             }
         }
 
-        // 旧 Recipe 只供迁移读取，绝不回退到旧作者事实或替用户切换官方设置。
         internal static void ValidateResourceInputs(HybridCLRBuildProfile profile)
         {
-            if (!profile || profile.schemaVersion != 2 || profile.recipe)
+            if (!profile || profile.schemaVersion != 2)
             {
-                throw new InvalidDataException("A schema 2 Addressables HybridCLR profile is required. Migrate explicitly and build a new native base; legacy recipes/baselines are not upgraded in place.");
+                throw new InvalidDataException("A schema 2 Addressables HybridCLR profile is required. Create one to build a new native base.");
             }
             if (!profile.addressableSettings || !profile.codeGroup || profile.codeGroup.Settings != profile.addressableSettings ||
                 !profile.addressableSettings.groups.Contains(profile.codeGroup) || profile.codeGroup.ReadOnly)

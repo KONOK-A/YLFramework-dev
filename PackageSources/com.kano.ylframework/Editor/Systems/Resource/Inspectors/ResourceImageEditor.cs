@@ -30,12 +30,6 @@ namespace YLFramework.Editor.Resource
             {
                 EditorGUILayout.PropertyField(serializedObject.FindProperty("assetReference"), new GUIContent("官方资产引用", "优先使用有效 AssetReference；子 Sprite 使用官方子对象选择。"));
                 EditorGUILayout.PropertyField(serializedObject.FindProperty("address"), new GUIContent("官方资源地址", "没有有效 AssetReference 时使用此精确 Addressables address。"));
-                var legacyProject = serializedObject.FindProperty("projectId");
-                var legacySubAsset = serializedObject.FindProperty("subAsset");
-                if (!string.IsNullOrEmpty(legacyProject.stringValue) || !string.IsNullOrEmpty(legacySubAsset.stringValue))
-                {
-                    EditorGUILayout.HelpBox("仍有旧版图片输入，需通过迁移流程转换为官方 address/AssetReference 后再加载。旧字段保留用于核验，不在运行时拼接地址。", MessageType.Warning);
-                }
 
                 if (source.hasMultipleDifferentValues || source.enumValueIndex == (int)ResourceImage.ImageSource.Atlas)
                 {

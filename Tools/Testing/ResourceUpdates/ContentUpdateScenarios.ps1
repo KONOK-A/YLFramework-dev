@@ -1415,45 +1415,41 @@ function Read-UpdateCheckpoint([object] $Context, [object] $Artifact, [switch] $
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($record), [Text.UTF8Encoding]::new($false, $true))
     try {
         $version = $reader.ReadInt32()
+        if ($version -ne 2) { throw 'Unexpected checkpoint version.' }
         $source = $reader.ReadString()
         $digest = $reader.ReadString()
         $length = $reader.ReadInt64()
-        $baseOffsetPosition = $reader.BaseStream.Position
         $offset = $reader.ReadInt64()
+        if ($offset -ne 0) { throw 'The checkpoint header must start at offset zero.' }
         $tag = $reader.ReadString()
-        $fileIdentity = $null
-        if ($version -eq 2) {
-            $fileId = $reader.ReadUInt64()
-            $volumeSerial = $reader.ReadUInt32()
-            $creation = $reader.ReadUInt64()
-            $fileIdentity = [YLTesting.UpdateFileEvidence]::Read($part)
-            if ($fileIdentity.FileId -ne $fileId -or $fileIdentity.Volume -ne $volumeSerial -or $fileIdentity.Created -ne $creation) {
-                throw 'The persisted checkpoint does not identify the actual staged file.'
-            }
+        $fileId = $reader.ReadUInt64()
+        $volumeSerial = $reader.ReadUInt32()
+        $creation = $reader.ReadUInt64()
+        $fileIdentity = [YLTesting.UpdateFileEvidence]::Read($part)
+        if ($fileIdentity.FileId -ne $fileId -or $fileIdentity.Volume -ne $volumeSerial -or $fileIdentity.Created -ne $creation) {
+            throw 'The persisted checkpoint does not identify the actual staged file.'
         }
         $headerLength = $reader.BaseStream.Position
+        if ($reader.BaseStream.Length - $headerLength -ne 96) { throw 'Unexpected checkpoint trailer length.' }
         $revision = 0L
-        if ($version -eq 2) {
-            if ($reader.BaseStream.Length - $headerLength -gt 96) { throw 'Unexpected checkpoint trailer length.' }
-            for ($slot = 0; $slot -lt 2; $slot++) {
-                $bytes = $reader.ReadBytes(48)
-                if ($bytes.Length -ne 48) { break }
-                $sequence = [BitConverter]::ToInt64($bytes, 0)
-                $slotOffset = [BitConverter]::ToInt64($bytes, 8)
-                $expectedHash = [Security.Cryptography.SHA256]::HashData([byte[]]$bytes[0..15])
-                if ($sequence -gt $revision -and ($sequence - 1) % 2 -eq $slot -and
-                    $slotOffset -ge -1 -and $slotOffset -le $length -and
-                    [Convert]::ToHexString($expectedHash) -ceq [Convert]::ToHexString([byte[]]$bytes[16..47])) {
-                    $revision = $sequence
-                    $offset = $slotOffset
-                }
+        for ($slot = 0; $slot -lt 2; $slot++) {
+            $bytes = $reader.ReadBytes(48)
+            if ($bytes.Length -ne 48) { throw 'Incomplete checkpoint slot.' }
+            $sequence = [BitConverter]::ToInt64($bytes, 0)
+            $slotOffset = [BitConverter]::ToInt64($bytes, 8)
+            $expectedHash = [Security.Cryptography.SHA256]::HashData([byte[]]$bytes[0..15])
+            if ($sequence -gt $revision -and ($sequence - 1) % 2 -eq $slot -and
+                $slotOffset -ge -1 -and $slotOffset -le $length -and
+                [Convert]::ToHexString($expectedHash) -ceq [Convert]::ToHexString([byte[]]$bytes[16..47])) {
+                $revision = $sequence
+                $offset = $slotOffset
             }
         }
         $partBytes = [IO.FileInfo]::new($part).Length
         $matchingPrefix = $offset -gt 0 -and $partBytes -eq $offset
         $pendingSlot = $AllowUncommitted -and $offset -ge 0 -and $offset -lt $partBytes -and $partBytes -eq $length
         $retired = $AllowRetired -and $offset -eq -1 -and $partBytes -eq $length -and $revision -gt 0
-        if ($version -notin @(1,2) -or $source -cne $Artifact.source -or $digest -cne $Artifact.sha256 -or
+        if ($source -cne $Artifact.source -or $digest -cne $Artifact.sha256 -or
             $length -ne $Artifact.length -or $offset -gt $length -or -not ($matchingPrefix -or $pendingSlot -or $retired) -or
             $tag -cne ('"' + $digest + '"') -or
             $reader.BaseStream.Position -ne $reader.BaseStream.Length) {
@@ -1461,32 +1457,8 @@ function Read-UpdateCheckpoint([object] $Context, [object] $Artifact, [switch] $
         }
         return [ordered]@{ path = $part; marker = $record; published = $published; source = $source
             sha256 = $digest; length = $length; offset = $offset; tag = $tag; version = $version
-            revision = $revision; partBytes = $partBytes; baseOffsetPosition = $baseOffsetPosition; headerLength = $headerLength
-            fileIdentity = $(if ($null -ne $fileIdentity) { $fileIdentity.Key }) }
+            revision = $revision; partBytes = $partBytes; headerLength = $headerLength; fileIdentity = $fileIdentity.Key }
     } finally { $reader.Dispose() }
-}
-
-function Convert-UpdateCheckpointToLegacy([object] $Context, [object] $Artifact, [object] $Checkpoint, [ValidateSet(1, 2)][int] $Version = 1) {
-    if ($Checkpoint.version -ne 2) { throw 'The compatibility test requires an actual persisted v2 checkpoint.' }
-    $stream = [IO.File]::Open($Checkpoint.marker, 'Open', 'ReadWrite', 'None')
-    try {
-        if ($stream.Length -le 24) { throw 'The persisted checkpoint has no identity tail to remove.' }
-        $versionBytes = [BitConverter]::GetBytes($Version)
-        $stream.Write($versionBytes, 0, $versionBytes.Length)
-        $stream.Position = $Checkpoint.baseOffsetPosition
-        $offsetBytes = [BitConverter]::GetBytes([long]$Checkpoint.offset)
-        $stream.Write($offsetBytes, 0, $offsetBytes.Length)
-        # The v1 layout shares the v2 fields before the file ID, volume serial and creation time.
-        $stream.SetLength($Checkpoint.headerLength - $(if ($Version -eq 1) { 20 } else { 0 }))
-        $stream.Flush($true)
-    } finally { $stream.Dispose() }
-    $legacy = Read-UpdateCheckpoint $Context $Artifact
-    if ($legacy.version -ne $Version -or $legacy.offset -ne $Checkpoint.offset -or $legacy.revision -ne 0 -or
-        ($Version -eq 1 -and $legacy.fileIdentity) -or
-        ($Version -eq 2 -and $legacy.fileIdentity -cne $Checkpoint.fileIdentity)) {
-        throw 'The rewritten record does not carry the expected original checkpoint layout.'
-    }
-    return $legacy
 }
 
 function Save-UpdateTransferMeasurement([object] $Context, [string] $Name, [string] $Target, [object] $Expected, [string] $Outcome,
@@ -1856,35 +1828,6 @@ function Invoke-UpdateContinuation([object] $Context, [string] $Target, [object]
     }
 }
 
-function Invoke-UpdateLegacyPrefixReplacement([object] $Context, [string] $Target, [object] $Artifact,
-        [object] $Checkpoint, [long] $Rate) {
-    $legacy = Convert-UpdateCheckpointToLegacy $Context $Artifact $Checkpoint
-    $replacement = Join-Path ([IO.Path]::GetDirectoryName($legacy.path)) 'foreign-prefix.fixture'
-    [IO.File]::Copy($legacy.path, $replacement, $false)
-    Flip-UpdateArtifactByte $replacement
-    $external = [YLTesting.UpdateFileEvidence]::Read($replacement).Key
-    $externalSha256 = Get-YLFrozenFileSha256 $replacement
-    if ($external -ceq $Checkpoint.fileIdentity -or [IO.FileInfo]::new($replacement).Length -ne $legacy.offset -or
-        $externalSha256 -ceq (Get-YLFrozenFileSha256 $legacy.path)) {
-        throw 'The replacement must be different bytes on a different file identity, at the old prefix length.'
-    }
-    [IO.File]::Move($replacement, $legacy.path, $true)
-    if ([YLTesting.UpdateFileEvidence]::Read($legacy.path).Key -cne $external) {
-        throw 'The test did not place the replacement identity at the old checkpoint path.'
-    }
-
-    $Context.server.ShapeTransfer($Target, $Rate, 0, $Artifact.sha256)
-    $null = Invoke-UpdateRun $Context 'resume-v1-foreign-replacement-full-retry' -Operation prepare -ObserveTransfers -Outcome Prepared
-    $retry = Save-UpdateTransferMeasurement $Context 'resume-v1-foreign-replacement-full-retry' $Target $Artifact 'Prepared'
-    if ([YLTesting.UpdateFileEvidence]::Read($legacy.path).Key -cne $external -or
-        [IO.FileInfo]::new($legacy.path).Length -ne $legacy.offset -or
-        (Get-YLFrozenFileSha256 $legacy.path) -cne $externalSha256) {
-        throw 'Retry rewrote or removed the externally replaced legacy partial file.'
-    }
-    return @{ checkpoint = $legacy; originalFileIdentity = $Checkpoint.fileIdentity
-        externalFileIdentity = $external; externalSha256 = $externalSha256; fullRetry = $retry }
-}
-
 function Invoke-UpdateResumeContracts([object] $Context) {
     if (-not $Context.tuned -or $Context.encrypted) { throw 'Resume contracts require the tuned ordinary transfer route.' }
     Register-UpdateArtifacts $Context
@@ -1902,8 +1845,7 @@ function Invoke-UpdateResumeContracts([object] $Context) {
     try {
         $faults = @('complete-restart','uncommitted-record-restart','torn-record-restart','bad-prefix','bad-prefix-busy',
             'same-session-resume','ignore-range','changed-entity','bad-range','short-range','observer-cancel',
-            'weak-etag','missing-etag','unsatisfiable','bad-encoding','changed-range','invalid-owned-low-space',
-            'legacy-v1-complete','legacy-v1-foreign-prefix','legacy-v2-partial')
+            'weak-etag','missing-etag','unsatisfiable','bad-encoding','changed-range','invalid-owned-low-space')
         $iteration = 0
         foreach ($fault in $faults) {
             Set-UpdateOnline $Context $false
@@ -1914,7 +1856,7 @@ function Invoke-UpdateResumeContracts([object] $Context) {
             Set-UpdateOnline $Context $true
             $options = @{ Operation = 'prepare'; ObserveTransfers = $true }
             $observe = [ordered]@{}
-            if ($fault -cin @('complete-restart','uncommitted-record-restart','torn-record-restart','legacy-v1-complete')) {
+            if ($fault -cin @('complete-restart','uncommitted-record-restart','torn-record-restart')) {
                 $Context.server.ShapeTransfer($target, $rate, 0, $artifact.sha256)
                 $stop = if ($fault -cin @('uncommitted-record-restart', 'torn-record-restart')) { 'before-checkpoint-record' }
                     else { 'before-verified-publish' }
@@ -1924,9 +1866,6 @@ function Invoke-UpdateResumeContracts([object] $Context) {
                 $transfers = @($killed.requests | Where-Object target -CEQ $target)
                 if ($transfers.Count -ne 1 -or $transfers[0].bytes -ne $artifact.length) {
                     throw 'The forced publication stop did not receive a full signed representation.'
-                }
-                if ($fault -ceq 'legacy-v1-complete') {
-                    $observe['legacyCheckpoint'] = Convert-UpdateCheckpointToLegacy $Context $artifact $checkpoint
                 }
                 if ($fault -ceq 'torn-record-restart') {
                     $stream = [IO.File]::Open($checkpoint.marker, 'Open', 'ReadWrite', 'None')
@@ -1997,13 +1936,7 @@ function Invoke-UpdateResumeContracts([object] $Context) {
                     $observe['checkpoint'] = $checkpoint
                     if ($fault -ceq 'invalid-owned-low-space') {
                         $observe['reclaim'] = Invoke-UpdateOwnedPrefixReclaim $Context $target $artifact $checkpoint $rate
-                    } elseif ($fault -ceq 'legacy-v1-foreign-prefix') {
-                        $observe['legacyReplacement'] = Invoke-UpdateLegacyPrefixReplacement $Context $target $artifact $checkpoint $rate
                     } else {
-                        if ($fault -ceq 'legacy-v2-partial') {
-                            $checkpoint = Convert-UpdateCheckpointToLegacy $Context $artifact $checkpoint -Version 2
-                            $observe['legacyCheckpoint'] = $checkpoint
-                        }
                         Invoke-UpdateContinuation $Context $target $artifact $checkpoint $rate $fault $observe
                     }
                     if ((Get-YLFrozenFileSha256 $checkpoint.published) -cne $artifact.sha256) {

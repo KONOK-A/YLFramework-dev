@@ -37,7 +37,7 @@ namespace YLFramework.Tests.Audio
                 "Systems/Audio", "Systems/Action", "Foundation", "Core",
                 "Systems/Resource/Catalog", "Systems/Resource/Loading", "Systems/Resource/Lifetime",
                 "Systems/Resource/Sources", "Systems/Resource/Instances", "Systems/Resource/Scenes", "Systems/Resource/Integration",
-                "Systems/Resource/Content", "Systems/Resource/Updates", "Systems/Resource/Diagnostics"
+                "Systems/Resource/Updates", "Systems/Resource/Diagnostics"
             };
             var files = new[]
             {

@@ -44,7 +44,7 @@ namespace YLFramework.Editor.Resource
                             ReadAssemblyName(File.ReadAllText(configuration)) == AssemblyName)
                         {
                             throw new InvalidOperationException("生成程序集 " + AssemblyName + " 已存在于其他位置：" + configuration +
-                                "\n保留原生成物及 .meta；请按 Documentation~/Modules/Resource.md 人工迁移，不能创建第二份同名 asmdef。");
+                                "\n请保留原文件及 .meta，按 Documentation~/Modules/Resource/Authoring.md 核对程序集归属并处理冲突。");
                         }
                         throw new InvalidOperationException("生成位置已有上级程序集配置，请先确定消费者承载：" + configuration);
                     }
@@ -83,7 +83,7 @@ namespace YLFramework.Editor.Resource
 
             if (hadSource != hadAssembly || (!hadSource && (File.Exists(path + ".meta") || File.Exists(asmdef + ".meta"))))
             {
-                throw new InvalidOperationException("生成物/程序集不完整或属于旧承载，请先确认迁移：" + directory);
+                throw new InvalidOperationException("生成文件或程序集配置不完整，请先核对目录归属：" + directory);
             }
 
             if (hadSource)
@@ -113,7 +113,7 @@ namespace YLFramework.Editor.Resource
                 if (ReadAssemblyName(asset.text) == AssemblyName)
                 {
                     throw new InvalidOperationException("生成程序集 " + AssemblyName + " 已存在于其他位置：" + other +
-                        "\n保留原生成物及 .meta；请按 Documentation~/Modules/Resource.md 人工迁移，不能创建第二份同名 asmdef。");
+                        "\n请保留原文件及 .meta，按 Documentation~/Modules/Resource/Authoring.md 核对程序集归属并处理冲突。");
                 }
             }
             // 无变化也必须先查程序集占用，不能因提前返回接受重复身份。

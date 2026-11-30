@@ -519,8 +519,8 @@ namespace YLFramework.Resource
 
         internal static string ProjectKey(ResourceAddress address)
         {
-            if (!address.IsValid || !string.IsNullOrEmpty(address.SubAsset))
-                throw new ResourceException(ResourceError.InvalidAddress, "Use an official AssetReference for subobjects.");
+            if (!address.IsValid)
+                throw new ResourceException(ResourceError.InvalidAddress, "A project identifier and resource path are required.");
             return address.ProjectId + "/" + address.Path;
         }
 

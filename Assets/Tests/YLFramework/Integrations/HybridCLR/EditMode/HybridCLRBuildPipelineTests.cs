@@ -186,7 +186,6 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             using (var serialized = new SerializedObject(reloaded))
             {
                 Assert.That(serialized.FindProperty("schemaVersion").intValue, Is.EqualTo(2));
-                Assert.That(serialized.FindProperty("recipe").objectReferenceValue, Is.Null);
                 Assert.That(serialized.FindProperty("addressableSettings").objectReferenceValue, Is.SameAs(_profile.addressableSettings));
                 Assert.That(serialized.FindProperty("codeGroup").objectReferenceValue, Is.SameAs(_profile.codeGroup));
                 Assert.That(serialized.FindProperty("baseProfile").objectReferenceValue, Is.SameAs(_profile));

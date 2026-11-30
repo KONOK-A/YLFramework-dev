@@ -21,12 +21,12 @@ namespace YLFramework.Tests.ResourceBuild
     public class ResourceStartupCompilationTests
     {
         private static readonly string[] RuntimeFiles = { "ResourceStartupExample.cs", "ResourceStartupExampleData.cs" };
-        private static readonly string[] EditorFiles = { "ResourceStartupExampleEditor.cs", "ResourceBuildRecipeExample.cs" };
+        private static readonly string[] EditorFiles = { "ResourceStartupExampleEditor.cs", "ResourceContentBuildExample.cs" };
 
         [Test]
-        public void SignedStartupReusesOriginalStorageUntilThePlayerSelectsAnotherBaseline()
+        public void SignedStartupUsesAStableDirectoryForEveryPlayerBaseline()
         {
-            var original = Path.Combine(Path.GetTempPath(), "yl-sample-storage-" + Guid.NewGuid().ToString("N"));
+            var storageRoot = Path.Combine(Path.GetTempPath(), "yl-sample-storage-" + Guid.NewGuid().ToString("N"));
             var publisher = new Uri("https://example.invalid/content/");
             var announcement = new Uri(publisher, "announcement.json");
             using var rsa = new RSACryptoServiceProvider(3072) { PersistKeyInCsp = false };
@@ -36,17 +36,17 @@ namespace YLFramework.Tests.ResourceBuild
 
             string Root(ResourceContentUpdates updates) => updates.InspectCacheAsync().GetAwaiter().GetResult().Root;
             string SampleRoot(uint generation) =>
-                Root(ResourceStartupExample.CreateSignedUpdates(trust, announcement, original, generation));
+                Root(ResourceStartupExample.CreateSignedUpdates(trust, announcement, storageRoot, generation));
 
-            var legacy = Root(new ResourceContentUpdates(trust, announcement, original));
-            var next = SampleRoot(1);
-            Assert.That(SampleRoot(0), Is.EqualTo(legacy));
-            var expected = new ResourceContentUpdates(trust, announcement, Path.Combine(original, "player-1"));
-            Assert.That(next, Is.EqualTo(Root(expected)));
-            Assert.That(next, Is.Not.EqualTo(legacy));
-            Assert.That(SampleRoot(1), Is.EqualTo(next));
-            Assert.That(SampleRoot(2), Is.Not.EqualTo(next));
-            Assert.That(Directory.Exists(original), Is.False);
+            var roots = new[] { SampleRoot(0), SampleRoot(1), SampleRoot(2) };
+            var expected = new[] { "player-0", "player-1", "player-2" }
+                .Select(directory => Root(new ResourceContentUpdates(trust, announcement, Path.Combine(storageRoot, directory))))
+                .ToArray();
+            CollectionAssert.AreEqual(expected, roots);
+            CollectionAssert.AllItemsAreUnique(roots);
+            CollectionAssert.AreEqual(roots, new[] { SampleRoot(0), SampleRoot(1), SampleRoot(2) });
+            Assert.Throws<ArgumentException>(() => ResourceStartupExample.CreateSignedUpdates(trust, announcement, "relative", 0));
+            Assert.That(Directory.Exists(storageRoot), Is.False);
         }
 
         [Test]

@@ -15,10 +15,10 @@ function Read-YLRegistryAuthoringReceipt {
         $receipt['entryPackage'] -cne $Request.entryPackage -or $receipt['packageOrigin'] -cne $Request.packageOrigin -or
         $receipt['releaseManifestSha256'] -cne $Request.releaseManifestSha256 -or $receipt['catalogSha256'] -cne $Request.catalogSha256 -or $receipt['files'] -isnot [array] -or
         $receipt['files'].Count -eq 0 -or $receipt['directories'] -isnot [array] -or $receipt['directories'].Count -eq 0) { throw 'Authoring receipt ownership/source/input identity is invalid.' }
-    $prefix = if ($Purpose -ceq 'YLTesting.Samples') { 'Assets/Samples/' } else { $Request.assetDirectory + '/' }
+    $roots = @(if ($Purpose -ceq 'YLTesting.Samples') { 'Assets/Samples' } else { $Request.assetDirectory, 'Assets/AddressableAssetsData' })
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($file in $receipt['files']) {
-        if ($file['path'] -isnot [string] -or -not $file['path'].StartsWith($prefix, [StringComparison]::Ordinal) -or
+        if ($file['path'] -isnot [string] -or -not $roots.Where({ $file['path'].StartsWith($_ + '/', [StringComparison]::Ordinal) }, 'First').Count -or
             $file['sha256'] -isnot [string] -or $file['sha256'] -cnotmatch '^[0-9a-f]{64}$' -or
             $file['guid'] -isnot [string] -or $file['guid'] -cnotmatch '^[0-9a-f]{32}$' -or
             $file['type'] -isnot [string] -or [string]::IsNullOrWhiteSpace($file['type']) -or -not $seen.Add($file['path'])) { throw 'Invalid actual authoring file/meta/type/GUID evidence.' }
@@ -29,7 +29,8 @@ function Read-YLRegistryAuthoringReceipt {
         if ($directory['path'] -isnot [string] -or $directory['guid'] -isnot [string] -or $directory['guid'] -cnotmatch '^[0-9a-f]{32}$' -or
             $directory['type'] -cne 'UnityEditor.DefaultAsset' -or $directory['metaSha256'] -isnot [string] -or $directory['metaSha256'] -cnotmatch '^[0-9a-f]{64}$' -or
             -not $seen.Add($directory['path'])) { throw 'Invalid/duplicate authoring directory/meta evidence.' }
-        $allowed = if ($Purpose -ceq 'YLTesting.Samples') { $directory['path'] -ceq 'Assets/Samples' -or $directory['path'].StartsWith('Assets/Samples/', [StringComparison]::Ordinal) } else { $directory['path'] -ceq 'Assets/YLFrameworkData' -or $directory['path'] -ceq $Request.assetDirectory -or $directory['path'].StartsWith($prefix, [StringComparison]::Ordinal) }
+        $allowed = $roots.Where({ $directory['path'] -ceq $_ -or $directory['path'].StartsWith($_ + '/', [StringComparison]::Ordinal) }, 'First').Count -ne 0 -or
+            ($Purpose -ceq 'YLTesting.RegistryAuthoring.Outputs' -and $directory['path'] -ceq 'Assets/YLFrameworkData')
         if (-not $allowed) { throw 'Authoring directory receipt escaped its managed output boundary.' }
         $actual = Get-YLHostManagedPath $HostRecord $directory['path']
         if (-not [IO.Directory]::Exists($actual) -or (Get-FileHash -LiteralPath ($actual + '.meta') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $directory['metaSha256']) { throw 'Authoring directory/meta changed.' }
@@ -139,18 +140,25 @@ function Invoke-YLRegistryAuthoring {
         Assert-YLUnityHostIdle $hostRecord
         $catalogPath = Join-Path $Workspace.repository 'Tools/Packaging/PackageCatalog.json'
         $null = Read-YLPackageCatalog -Path $catalogPath
-        $identity = Get-YLTestInputIdentity -Repository $Workspace.repository -Paths @('Tools/Testing/RegistryAuthoringEntry.cs', 'Tools/Testing/PackageCatalogContract.cs', 'Tools/Testing/Common/RegistryAuthoring.ps1', 'Tools/Packaging/PackageCatalog.json',
-            'Tools/Testing/Common/Packages.ps1', 'Tools/Testing/Common/Workspace.ps1', 'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Results.ps1', 'Tools/Testing/UnityHost.ps1') -Toolchain @($Unity) -Profile ('RegistryAuthoring-v1-' + $Editor.productVersion + '-' + $EntryPackage + '-' + $Source.packageOrigin + '-' + $release.sha256 + '-' + $token)
+        $inputPaths = @('Tools/Testing/RegistryAuthoringEntry.cs', 'Tools/Testing/PackageCatalogContract.cs', 'Tools/Testing/Common/RegistryAuthoring.ps1', 'Tools/Packaging/PackageCatalog.json',
+            'Tools/Testing/Common/Packages.ps1', 'Tools/Testing/Common/Workspace.ps1', 'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Results.ps1', 'Tools/Testing/UnityHost.ps1')
+        $neutralScene = 'Assets/Tests/YLFramework/Fixtures/CommonSystem/Scenes/CommonNeutral.unity'
+        if ($EntryPackage -ceq 'com.kano.ylframework') { $inputPaths += @($neutralScene, ($neutralScene + '.meta')) }
+        $identity = Get-YLTestInputIdentity -Repository $Workspace.repository -Paths $inputPaths -Toolchain @($Unity) -Profile ('RegistryAuthoring-v1-' + $Editor.productVersion + '-' + $EntryPackage + '-' + $Source.packageOrigin + '-' + $release.sha256 + '-' + $token)
         $outcome.inputIdentity = $identity
         $files = [ordered]@{}
         $files['Assets/RegistryAuthoring/Editor/RegistryAuthoringEntry.cs'] = [IO.File]::ReadAllBytes((Join-Path $Workspace.repository 'Tools/Testing/RegistryAuthoringEntry.cs'))
         $files['Assets/RegistryAuthoring/Editor/PackageCatalogContract.cs'] = [IO.File]::ReadAllBytes((Join-Path $Workspace.repository 'Tools/Testing/PackageCatalogContract.cs'))
-        $asmdef = @{ name = 'RegistryAuthoring.Editor'; references = @(); includePlatforms = @('Editor'); excludePlatforms = @(); allowUnsafeCode = $false
+        $asmdef = @{ name = 'RegistryAuthoring.Editor'; references = @('Unity.Addressables.Editor'); includePlatforms = @('Editor'); excludePlatforms = @(); allowUnsafeCode = $false
             overrideReferences = $true; precompiledReferences = @('Newtonsoft.Json.dll'); autoReferenced = $false; defineConstraints = @(); versionDefines = @(); noEngineReferences = $false }
         $files['Assets/RegistryAuthoring/Editor/RegistryAuthoring.asmdef'] = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $asmdef -Depth 8))
         foreach ($relative in @($files.Keys)) {
             $importer = if ($relative.EndsWith('.cs')) { "MonoImporter:`n  externalObjects: {}`n  serializedVersion: 2`n  defaultReferences: []`n  executionOrder: 0`n  icon: {instanceID: 0}`n" } else { "AssemblyDefinitionImporter:`n  externalObjects: {}`n" }
             $files[$relative + '.meta'] = [Text.Encoding]::UTF8.GetBytes("fileFormatVersion: 2`nguid: $([Guid]::NewGuid().ToString('N'))`n" + $importer + "  userData: `n  assetBundleName: `n  assetBundleVariant: `n")
+        }
+        if ($EntryPackage -ceq 'com.kano.ylframework') {
+            $files['Assets/RegistryAuthoring/Neutral.unity'] = [IO.File]::ReadAllBytes((Join-Path $Workspace.repository $neutralScene))
+            $files['Assets/RegistryAuthoring/Neutral.unity.meta'] = [IO.File]::ReadAllBytes((Join-Path $Workspace.repository ($neutralScene + '.meta')))
         }
         foreach ($folder in @('Assets/RegistryAuthoring', 'Assets/RegistryAuthoring/Editor')) { $files[$folder + '.meta'] = [Text.Encoding]::UTF8.GetBytes("fileFormatVersion: 2`nguid: $([Guid]::NewGuid().ToString('N'))`nfolderAsset: yes`nDefaultImporter:`n  externalObjects: {}`n  userData: `n  assetBundleName: `n  assetBundleVariant: `n") }
         $files['YLTesting/PackageCatalog.json'] = [IO.File]::ReadAllBytes($catalogPath)

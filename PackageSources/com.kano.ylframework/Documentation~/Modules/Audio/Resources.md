@@ -83,7 +83,7 @@ Exclusive 的最新有效命名请求撤销同拓扑旧 pending，旧播放保�
 
 ## 租约与缓存
 
-`ResourceAudioClipProvider` 固定借用所属全局 ResourceSystem/ProjectId，不拥有服务停止权，也不另建资产缓存。每次后端成功取得独立 `AssetLease<AudioClip>`，再包装为 `AudioClipLease`；同 System/Project 复用 Provider 引用，会话关闭后旧 Provider 失效，不重新绑定新会话。`ProjectId/key` 是官方主资产地址，不是 Bundle 文件名、Resources 物理路径或 SubAsset 选择表达式。
+`ResourceAudioClipProvider` 固定借用所属全局 ResourceSystem/ProjectId，不拥有服务停止权，也不另建资产缓存。每次后端成功取得独立 `AssetLease<AudioClip>`，再包装为 `AudioClipLease`；同 System/Project 复用 Provider 引用，会话关闭后旧 Provider 失效，不重新绑定新会话。`ProjectId/key` 对应 AudioClip 主资产的官方地址。
 
 | 持有者 | 何时保活或归还 |
 |---|---|

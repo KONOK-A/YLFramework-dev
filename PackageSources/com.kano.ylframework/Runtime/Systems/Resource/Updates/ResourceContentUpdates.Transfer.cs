@@ -29,6 +29,7 @@ namespace YLFramework.Resource
         private const string ResumePrefix = ".resume-";
         private const string PartSuffix = ".part";
         private const string MarkSuffix = ".mark";
+        private const int CheckpointVersion = 2;
         private const int MaximumCheckpointBytes = 16 * 1024;
         private const int CheckpointSlotPayloadBytes = 2 * sizeof(long);
         private const int CheckpointSlotBytes = CheckpointSlotPayloadBytes + 32;
@@ -57,12 +58,11 @@ namespace YLFramework.Resource
 
         private sealed class ResumeCheckpoint
         {
-            internal ResumeCheckpoint(string source, string sha256, long length, long offset, EntityTagHeaderValue tag)
+            internal ResumeCheckpoint(string source, string sha256, long length, EntityTagHeaderValue tag)
             {
                 Source = source;
                 Sha256 = sha256;
                 Length = length;
-                Offset = offset;
                 Tag = tag;
             }
 
@@ -98,11 +98,7 @@ namespace YLFramework.Resource
             {
                 get; set;
             }
-            internal FileIdentity? PartIdentity
-            {
-                get; set;
-            }
-            internal FileIdentity ObservedPart
+            internal FileIdentity PartIdentity
             {
                 get; set;
             }
@@ -300,7 +296,7 @@ namespace YLFramework.Resource
                 var tag = response.Headers.ETag;
                 checkpoint = IsStrongTag(tag) && !ResumeNamesOccupied(path) &&
                     _utf8.GetByteCount(artifact.Source) + _utf8.GetByteCount(tag.Tag) + 128 <= MaximumCheckpointBytes
-                    ? new ResumeCheckpoint(artifact.Source, artifact.Sha256, artifact.Length, 0, tag) : null;
+                    ? new ResumeCheckpoint(artifact.Source, artifact.Sha256, artifact.Length, tag) : null;
                 await ReceiveOrdinaryAsync(response, uri, path, checkpoint, 0, artifact.Length, deadline, cancellation).ConfigureAwait(false);
                 if (checkpoint != null)
                     PublishCheckpoint(path, artifact, checkpoint, cancellation);
@@ -336,7 +332,7 @@ namespace YLFramework.Resource
                 using (var output = stage?.Stream ?? ResourceContentFileIO.OpenReadWriteStage(temporary))
                 {
                     var identity = stage?.Identity ?? ResourceContentFileIO.ReadFileIdentity(output);
-                    if (output.Length != start || (start != 0 && identity != checkpoint.ObservedPart))
+                    if (output.Length != start || (start != 0 && identity != checkpoint.PartIdentity))
                     {
                         invalidBody = true;
                         throw new InvalidDataException("The staged file changed after checking the checkpoint.");
@@ -349,7 +345,7 @@ namespace YLFramework.Resource
                     }
                     if (checkpoint != null && stage != null)
                     {
-                        checkpoint.PartIdentity = checkpoint.ObservedPart = identity;
+                        checkpoint.PartIdentity = identity;
                         // 先记录实际创建的文件身份，即使在第一次刷入正文前退出也能认领。
                         FlushCheckpoint(output, path, checkpoint, 0);
                         stage.Preserve();
@@ -424,7 +420,7 @@ namespace YLFramework.Resource
             {
                 BeforeVerifiedArtifactPublish?.Invoke(part);
                 ResourceContentFileIO.VerifyAndPublishStage(part, path, artifact.Length, artifact.Sha256,
-                    cancellation, checkpoint.ObservedPart);
+                    cancellation, checkpoint.PartIdentity);
             }
             catch (InvalidDataException)
             {
@@ -464,8 +460,8 @@ namespace YLFramework.Resource
             using (var file = stage.Stream)
             {
                 using var writer = new BinaryWriter(file, _utf8, leaveOpen: true);
-                var part = checkpoint.PartIdentity.Value;
-                writer.Write(2);
+                var part = checkpoint.PartIdentity;
+                writer.Write(CheckpointVersion);
                 writer.Write(checkpoint.Source);
                 writer.Write(checkpoint.Sha256);
                 writer.Write(checkpoint.Length);
@@ -514,9 +510,6 @@ namespace YLFramework.Resource
                 saved = ReadResumeMarker(path);
                 if (saved == null)
                     return null;
-                // v1 部分前缀无法确定文件身份，保留原位并改用独立暂存接收。
-                if (!saved.PartIdentity.HasValue && saved.Offset != saved.Length)
-                    return null;
                 part = ReadResumeStamp(ResumePath(path, PartSuffix));
             }
             catch (Exception error) when (ResourceCacheUsageScan.IsObservationFailure(error))
@@ -526,7 +519,6 @@ namespace YLFramework.Resource
             }
             if (saved.Source == artifact.Source && saved.Length == artifact.Length && IsUsableCheckpoint(saved, part))
             {
-                saved.ObservedPart = IdentityOf(part.Value);
                 saved.ObservedOffset = part.Value.Item1;
                 return saved;
             }
@@ -561,24 +553,25 @@ namespace YLFramework.Resource
             {
                 using var data = new MemoryStream(contents, writable: false);
                 using var reader = new BinaryReader(data, _utf8);
-                int version = reader.ReadInt32();
-                if (version is not (1 or 2))
+                if (reader.ReadInt32() != CheckpointVersion)
                     return null;
                 string source = ReadCheckpointString(reader);
                 string sha = ReadCheckpointString(reader);
                 long length = reader.ReadInt64();
-                long offset = reader.ReadInt64();
-                if (length <= 0 || offset < 0 || offset > length || (version == 1 && offset == 0) ||
+                // The header starts at offset zero. Only the validated slots can advance it.
+                if (length <= 0 || reader.ReadInt64() != 0 ||
                     !ResourceContentStore.IsDigest(sha) ||
                     !EntityTagHeaderValue.TryParse(ReadCheckpointString(reader), out var tag) || !IsStrongTag(tag))
                     return null;
-                var checkpoint = new ResumeCheckpoint(source, sha, length, offset, tag);
-                if (version == 1)
-                    return data.Position == data.Length ? checkpoint : null;
-                checkpoint.PartIdentity = (reader.ReadUInt64(), reader.ReadUInt32(), reader.ReadUInt64());
-                checkpoint.HeaderLength = checked((int)data.Position);
-                if (checkpoint.HeaderLength > MaximumCheckpointBytes || data.Length - data.Position > CheckpointTrailerBytes)
+                var part = (reader.ReadUInt64(), reader.ReadUInt32(), reader.ReadUInt64());
+                int headerLength = checked((int)data.Position);
+                if (headerLength > MaximumCheckpointBytes || data.Length - data.Position != CheckpointTrailerBytes)
                     return null;
+                var checkpoint = new ResumeCheckpoint(source, sha, length, tag)
+                {
+                    PartIdentity = part,
+                    HeaderLength = headerLength
+                };
                 ReadCheckpointOffsets(contents, checkpoint);
                 return checkpoint;
             }
@@ -590,14 +583,10 @@ namespace YLFramework.Resource
 
         private static void ReadCheckpointOffsets(byte[] contents, ResumeCheckpoint checkpoint)
         {
-            if (contents.Length - checkpoint.HeaderLength < CheckpointSlotBytes)
-                return;
             using var hash = SHA256.Create();
             for (int slot = 0; slot < 2; slot++)
             {
                 int start = checkpoint.HeaderLength + slot * CheckpointSlotBytes;
-                if (contents.Length - start < CheckpointSlotBytes)
-                    break;
                 var record = contents.AsSpan(start, CheckpointSlotBytes);
                 long revision = BinaryPrimitives.ReadInt64LittleEndian(record);
                 long offset = BinaryPrimitives.ReadInt64LittleEndian(record.Slice(sizeof(long)));
@@ -636,9 +625,8 @@ namespace YLFramework.Resource
             if (checkpoint.Offset == RetiredCheckpointOffset || part is not FileStamp current)
                 return false;
             long length = current.Item1;
-            if (checkpoint.PartIdentity is FileIdentity owner)
-                return owner == IdentityOf(current) && (length == checkpoint.Length || (checkpoint.Offset > 0 && length == checkpoint.Offset));
-            return length == checkpoint.Length && checkpoint.Offset == length;
+            return checkpoint.PartIdentity == IdentityOf(current) &&
+                (length == checkpoint.Length || (checkpoint.Offset > 0 && length == checkpoint.Offset));
         }
 
         private static string ReadCheckpointString(BinaryReader reader)
@@ -722,8 +710,7 @@ namespace YLFramework.Resource
                 return 0;
 
             cancellation.ThrowIfCancellationRequested();
-            if (checkpoint.PartIdentity is not FileIdentity owned)
-                return RemoveResumeMarker(path, checkpoint, CancellationToken.None) ? 1 : 0;
+            var owned = checkpoint.PartIdentity;
 
             // Flush retirement before trying to reclaim the part. A busy part keeps its ownership record.
             if (checkpoint.Offset != RetiredCheckpointOffset)

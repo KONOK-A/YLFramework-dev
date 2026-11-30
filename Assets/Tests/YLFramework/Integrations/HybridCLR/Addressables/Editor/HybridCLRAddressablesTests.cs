@@ -48,7 +48,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         public void TearDown() => AssetDatabase.DeleteAsset(_root);
 
         [Test]
-        public void LegacyProfileIsRejectedWithoutReadingItsRecipeOrChangingData()
+        public void UnsupportedProfileSchemaIsRejectedWithoutChangingData()
         {
             _profile.schemaVersion = 1;
             var before = EditorJsonUtility.ToJson(_profile);

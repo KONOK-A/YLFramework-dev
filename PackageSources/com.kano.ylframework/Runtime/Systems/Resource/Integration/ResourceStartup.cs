@@ -48,7 +48,7 @@ namespace YLFramework.Resource
         {
             ContentUpdates = contentUpdates ?? throw new ArgumentNullException(nameof(contentUpdates));
             if (_configuration.EnableStartupCatalogUpdates)
-                throw new ArgumentException("The signed startup owns the Catalog. Disable the legacy Catalog Apply option.", nameof(configuration));
+                throw new ArgumentException($"Signed startup owns the Catalog. Set {nameof(ResourceConfiguration.EnableStartupCatalogUpdates)} to false.", nameof(configuration));
         }
 
         /// <summary>应用显式启用的签名内容事务。</summary>

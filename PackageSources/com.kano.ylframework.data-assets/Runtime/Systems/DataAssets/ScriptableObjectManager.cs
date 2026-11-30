@@ -70,7 +70,7 @@ namespace YLFramework.DataAssets
             }
 
             var generation = DataAssetLifetime.Generation;
-            if (!address.IsValid || address.SubAsset != null)
+            if (!address.IsValid)
             {
                 throw new ResourceException(ResourceError.InvalidAddress, "A configuration root requires an exact project/path address.");
             }

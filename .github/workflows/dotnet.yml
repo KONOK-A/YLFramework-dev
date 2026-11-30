@@ -137,7 +137,7 @@ jobs:
           if ($changes.Count -ne 0) { throw "CI changed repository paths: $($changes -join '; ')" }
 
   registry:
-    name: Package and resource migration contracts
+    name: Package registry contracts
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -146,12 +146,6 @@ jobs:
       - *binaries
       - name: Check UPM source packages and cross-package asset identities
         run: pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLUpmPackages.ps1
-      - name: Test migration preview, apply and recovery
-        run: pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLResourceMigration.ps1 -TemporaryRoot $env:RUNNER_TEMP
-      - name: Test Windows migration deletion on real files
-        run: pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLResourceMigrationDeletion.ps1 -TemporaryRoot $env:RUNNER_TEMP
-      - name: Test Atlas supplement identity and recovery inputs
-        run: pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLResourceSupplement.ps1 -TemporaryRoot $env:RUNNER_TEMP
 
       - name: Package catalog
         run: pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLPackageCatalogNoUnity.ps1 -TemporaryRoot $env:RUNNER_TEMP

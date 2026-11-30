@@ -64,25 +64,10 @@ MonoBehaviour:
   m_GroupAssets:
   - {fileID: 11400000, guid: 951a3ace4b0dfb749906f3f7590832ab, type: 2}
   - {fileID: 11400000, guid: 4954718592637ce44823eafef3ab109d, type: 2}
-  - {fileID: 11400000, guid: d88cf5f6e62da284fb2874af3db4076b, type: 2}
-  - {fileID: 11400000, guid: 92499b69f34ec4b4ca3878d6b1531429, type: 2}
-  - {fileID: 11400000, guid: 604f3707e7ca68947b85dd9a502260ad, type: 2}
-  - {fileID: 11400000, guid: 98fe280ac77a4c24fb840c8460efdfca, type: 2}
-  - {fileID: 11400000, guid: e2e2d92833276c344a6485c0ce511813, type: 2}
-  - {fileID: 11400000, guid: 0404e4fa0fc0df545ac7abd96b1c148f, type: 2}
-  - {fileID: 11400000, guid: 553b06990dd51b145b6e94a9b0f7a5ac, type: 2}
   - {fileID: 11400000, guid: cad8507df2ffda348b4edfbfe16eaa4c, type: 2}
   - {fileID: 11400000, guid: 0e3a2950daf2f11469b5a1213ffe4f6e, type: 2}
-  - {fileID: 11400000, guid: 9707b3b92af68aa44991d3fb07ab0654, type: 2}
-  - {fileID: 11400000, guid: 36cc5adba1a4c5742bc23456fbc2aacc, type: 2}
-  - {fileID: 11400000, guid: 2c743429c3c88af4bbcfb15648113ffa, type: 2}
   - {fileID: 11400000, guid: 3a55f3eee1ed41843818a4cce5ff293a, type: 2}
   - {fileID: 11400000, guid: 2db38f1db28c0194fb50cbac26e6b5da, type: 2}
-  - {fileID: 11400000, guid: 35c51679f8a0fd8429cae647b45765ca, type: 2}
-  - {fileID: 11400000, guid: abdc4af67a3377b41ab8f10360113643, type: 2}
-  - {fileID: 11400000, guid: 247832c763f04d341b18bbaffdd106bb, type: 2}
-  - {fileID: 11400000, guid: ec1bc4c1d98e8294c817beee97f66653, type: 2}
-  - {fileID: 11400000, guid: fbc3ec69e62b8794b936ad11d212276b, type: 2}
   m_BuildSettings:
     m_LogResourceManagerExceptions: 1
     m_BundleBuildPath: Temp/com.unity.addressables/AssetBundles
@@ -127,21 +112,6 @@ MonoBehaviour:
     - yl-core-resource/scenes
     - yl-core-resource/panels
     - yl-core-resource/views
-    - yl-multidirectory-legacy-20261018/atlases
-    - yl-multidirectory-legacy-20261018/main
-    - yl-resource-multidirectory-modern-20261018/main
-    - yl-resource-multidirectory-modern-20261018/other
-    - yl-resource-multidirectory-modern-20261018/scenes
-    - yl-workbench-final-ui-20261018/atlases
-    - yl-workbench-polish-20261018/messages
-    - yl-workbench-polish-20261018/optional
-    - ux1-workbench-20261017/data-directory
-    - ux1-workbench-20261017/views
-    - ux1-workbench-20261017/long-paths
-    - yl-workbench-ux2to5-20261017/cards
-    - yl-workbench-ux2to5-20261017/atlases
-    - yl-workbench-ux2to5-20261017/scenes
-    - yl-workbench-ux2to5-20261017/messages
   m_SchemaTemplates: []
   m_GroupTemplateObjects:
   - {fileID: 11400000, guid: 4dc757280e8aabe4391130146ee9749a, type: 2}

@@ -134,7 +134,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 result.Warnings.Add("Save the selected profile explicitly before a formal build.");
             }
-            result.Warnings.Add("Inspection is not compilation, a content build, or native Player verification. Old native bases must be rebuilt.");
+            result.Warnings.Add("Run the formal build and verify the native Player separately from this inspection.");
             return result;
         }
 

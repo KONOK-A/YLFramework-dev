@@ -54,7 +54,7 @@ Runtime 的 Native 入口也仅供 Windows IL2CPP 使用，Mono Player 或其他
 
 | 字段 | 当前含义 |
 | --- | --- |
-| `schemaVersion` | 当前为 `2`；旧配方字段是迁移输入，不允许参与构建 |
+| `schemaVersion` | Addressables 构建配置的格式版本，必须为 `2` |
 | `addressableSettings` / `codeGroup` | 当前官方默认 Settings 及其明确选择的可写代码 Group |
 | `projectId` / `target` / `appContentCompatibilityId` | 规范地址前缀、构建目标和原生基座兼容身份 |
 | `development` | 与当前 Editor / Player 选项精确匹配的 Development 标记 |

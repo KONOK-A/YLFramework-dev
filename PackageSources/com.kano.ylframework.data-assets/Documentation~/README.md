@@ -120,7 +120,7 @@ var root = registration.Config; // registration 独立保活，不借用 warm �
 - Resource Scope 只管理其接纳的资源租约，不是业务 registry。关闭 Scope 不等于 `ScriptableObjectManager.Clear()`，也不能把 `ScriptableObjectRegistration` 或 `ScriptableObjectAsset<T>` 当成可交给 `Scope.Own` 的资源租约；业务 owner 仍负责注销。
 - 在 Unity 主线程使用这些 API。根和条目都是 Unity 对象，不提供后台访问或复制隔离。
 - 注册失败、重复 ID、名称歧义或失效登记会明确报错。异步加载成功取得资源后仍可能因登记校验失败而 `Failed`，并归还本次根租约；这不撤销其他 owner 的成功登记。加载未完成时 Dispose 只撤销本消费者等待，不取消其他消费者，也不让迟到结果重新登记。
-- 配置根要求精确的主资产地址，不支持附加 SubAsset 选择。官方地址未找到、类型不符或资源会话不可用时检查 `Error`；同步热路径的 `InProgress` 不能当成“配置不存在”。
+- 配置根要求精确的主资产地址。官方地址未找到、类型不符或资源会话不可用时检查 `Error`；同步热路径的 `InProgress` 不能当成“配置不存在”。
 - 资源通过官方 Addressables 内容流程与 Player 一起构建、发布和验证，不手工维护私有 Catalog 或摘要，也不能把一次 Editor 读取当成 Player / AOT 验证。
 - 自定义派生类型、反射成员及其 IL2CPP 保留由应用负责；仅登记根类型不等于保留全部业务子类。
 
