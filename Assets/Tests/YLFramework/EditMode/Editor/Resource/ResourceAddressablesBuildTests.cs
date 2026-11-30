@@ -169,6 +169,140 @@ namespace YLFramework.Tests.Resource
             Assert.Throws<ArgumentException>(() => ResourceEditorOperations.BuildContentUpdate(_settings, liveState));
         }
 
+        [Test]
+        [Category(PackedContract)]
+        public void SignedContentRequiresAWindows64BitTarget()
+        {
+            Assert.DoesNotThrow(() => ResourceContentUpdateAuthoring.RequireSignedBuildTarget(BuildTarget.StandaloneWindows64));
+            Assert.Throws<PlatformNotSupportedException>(() => ResourceContentUpdateAuthoring.RequireSignedBuildTarget(BuildTarget.Android));
+            Assert.Throws<PlatformNotSupportedException>(() => ResourceContentUpdateAuthoring.RequireSignedBuildTarget(BuildTarget.StandaloneLinux64));
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void LinkedOfficialOutputCanBeArchivedButCannotBeSealed()
+        {
+            var scratch = Path.GetFullPath("Temp/LinkedBaseline-" + Guid.NewGuid().ToString("N"));
+            var linkedOutput = Path.Combine(scratch, "linked-output");
+            string originalSettings = null;
+            try
+            {
+                var archive = Directory.CreateDirectory(Path.Combine(scratch, "archive")).FullName;
+                ConfigureSignedCatalog(scratch);
+                Add("baseline", "signed/text");
+                SaveSettings();
+
+                BuildScript.buildCompleted += ObserveBuild;
+                var report = ResourceEditorOperations.BuildContent(_settings, Path.Combine(archive, "addressables_content_state.bin"));
+                Assert.That(Path.GetDirectoryName(report.Result.OutputPath), Is.EqualTo(linkedOutput));
+                Assert.That(ContentUpdateScript.LoadContentState(report.ContentStatePath), Is.Not.Null);
+                var settingsBytes = File.ReadAllBytes(originalSettings);
+
+                var rejection = Assert.Throws<InvalidDataException>(() => ResourceContentUpdateAuthoring.PrepareBaseline(_settings, report));
+                Assert.That(rejection.InnerException?.Message, Does.Contain("junction").And.Contain(linkedOutput));
+                Assert.That(Directory.GetFiles(archive), Is.EqualTo(new[] { report.ContentStatePath }));
+                CollectionAssert.AreEqual(settingsBytes, File.ReadAllBytes(originalSettings));
+            }
+            finally
+            {
+                BuildScript.buildCompleted -= ObserveBuild;
+                if (Directory.Exists(linkedOutput))
+                {
+                    Directory.Delete(linkedOutput);
+                }
+                if (Directory.Exists(scratch))
+                {
+                    Directory.Delete(scratch, true);
+                }
+            }
+
+            void ObserveBuild(AddressableAssetBuildResult result)
+            {
+                if (!string.IsNullOrEmpty(result.Error))
+                {
+                    return;
+                }
+                originalSettings = Path.GetFullPath(result.OutputPath);
+                CreateOutputJunction(linkedOutput, Path.GetDirectoryName(originalSettings));
+                result.OutputPath = Path.Combine(linkedOutput, Path.GetFileName(originalSettings));
+            }
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void PrepareBaselineRejectsAnOlderBuildReportAfterTheCatalogChanges()
+        {
+            var scratch = Path.GetFullPath("Temp/SignedBaseline-" + Guid.NewGuid().ToString("N"));
+            string CreateFolder(string name) => Directory.CreateDirectory(Path.Combine(scratch, name)).FullName;
+            try
+            {
+                var firstArchive = CreateFolder("first-archive");
+                var secondArchive = CreateFolder("second-archive");
+                ConfigureSignedCatalog(scratch);
+                var entry = Add("baseline", "signed/text");
+                SaveSettings();
+                var first = ResourceEditorOperations.BuildContent(_settings, Path.Combine(firstArchive, "addressables_content_state.bin"));
+                var firstState = File.ReadAllBytes(first.ContentStatePath);
+                var runtime = JsonUtility.FromJson<ResourceManagerRuntimeData>(File.ReadAllText(first.Result.OutputPath));
+                var catalog = runtime.CatalogLocations.Single(location => location.Keys.Contains(ResourceManagerRuntimeData.kCatalogAddress));
+                var catalogPath = Path.Combine(Path.GetDirectoryName(first.Result.OutputPath), Path.GetFileName(catalog.InternalId));
+                var firstCatalog = File.ReadAllBytes(catalogPath);
+
+                File.WriteAllText(entry.AssetPath, "updated baseline");
+                AssetDatabase.ImportAsset(entry.AssetPath, ImportAssetOptions.ForceSynchronousImport);
+                var second = ResourceEditorOperations.BuildContent(_settings, Path.Combine(secondArchive, "addressables_content_state.bin"));
+                var secondSettings = File.ReadAllBytes(second.Result.OutputPath);
+                Assert.That(second.Result.OutputPath, Is.EqualTo(first.Result.OutputPath));
+                CollectionAssert.AreNotEqual(firstCatalog, File.ReadAllBytes(catalogPath));
+
+                Assert.Throws<InvalidDataException>(() => ResourceContentUpdateAuthoring.PrepareBaseline(_settings, first));
+                Assert.That(Directory.GetFiles(firstArchive), Is.EqualTo(new[] { first.ContentStatePath }));
+                CollectionAssert.AreEqual(firstState, File.ReadAllBytes(first.ContentStatePath));
+                CollectionAssert.AreEqual(secondSettings, File.ReadAllBytes(second.Result.OutputPath));
+
+                var baseline = ResourceContentUpdateAuthoring.PrepareBaseline(_settings, second);
+                Assert.That(ResourceContentUpdateAuthoring.ReadBaseline(baseline.ReceiptPath).ContentStateSha256,
+                    Is.EqualTo(baseline.ContentStateSha256));
+                CollectionAssert.AreEqual(File.ReadAllBytes(catalogPath), File.ReadAllBytes(baseline.CatalogPath));
+            }
+            finally
+            {
+                if (Directory.Exists(scratch))
+                    Directory.Delete(scratch, true);
+            }
+        }
+
+        private void ConfigureSignedCatalog(string scratch)
+        {
+            string CreateFolder(string name) => Directory.CreateDirectory(Path.Combine(scratch, name)).FullName.Replace('\\', '/');
+            _settings.BuildRemoteCatalog = true;
+            _settings.BuildAddressablesWithPlayerBuild = AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
+            _settings.OverridePlayerVersion = "signed-baseline";
+            _settings.ContentStateBuildPath = CreateFolder("official-state");
+            const string BuildVariable = "BaselineTest.RemoteBuild";
+            const string LoadVariable = "BaselineTest.RemoteLoad";
+            _settings.profileSettings.CreateValue(BuildVariable, CreateFolder("remote"));
+            _settings.profileSettings.CreateValue(LoadVariable, "https://example.invalid/content");
+            _settings.RemoteCatalogBuildPath.SetVariableByName(_settings, BuildVariable);
+            _settings.RemoteCatalogLoadPath.SetVariableByName(_settings, LoadVariable);
+        }
+
+        private static void CreateOutputJunction(string link, string target)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c mklink /J \"" + link + "\" \"" + target + "\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var process = System.Diagnostics.Process.Start(start);
+            var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            Assert.That(process.ExitCode, Is.EqualTo(0), output);
+            Assert.That((File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, Is.True);
+        }
+
 #if UNITY_6000_3_OR_NEWER
         [Test]
         [Category(PackedContract)]

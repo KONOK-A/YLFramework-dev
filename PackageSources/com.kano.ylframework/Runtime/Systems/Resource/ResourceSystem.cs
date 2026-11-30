@@ -332,6 +332,7 @@ namespace YLFramework.Resource
                         var missing = new ResourceException(ResourceError.AddressNotFound, "An asset key must resolve to exactly one location: " + key);
                         if (scope != null)
                             throw new ScopedAssetContentFailure(missing);
+                        request.MissingAssetLocationError = missing;
                         throw missing;
                     }
                     throw CreateAmbiguousAssetError(key, typeof(T), locations);
@@ -788,6 +789,7 @@ namespace YLFramework.Resource
                 if (!_closingScopes)
                 {
                     _closingScopes = true;
+                    _stopOwnsSceneCleanup = true;
                     RetrySceneCleanup();
                     foreach (var scope in _scopes.ToArray())
                         scope.Dispose();

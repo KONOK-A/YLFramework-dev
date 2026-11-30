@@ -85,7 +85,8 @@ namespace YLFramework.Resource
                 var installedVersion = VersionOf(_installed);
                 if (state != null && _installed.Sequence > state.HighestSequence ||
                     state != null && installedVersion.Sequence == state.HighestSequence && !installedVersion.Equals(state.Highest))
-                    throw new InvalidDataException("The installed baseline differs from the recorded application content history.");
+                    throw new InvalidDataException("The installed baseline differs from the recorded application content history. " +
+                        "A Player shipping a new signed baseline must select its own content storage directory at startup.");
 
                 if (journal.Attempt != null)
                 {

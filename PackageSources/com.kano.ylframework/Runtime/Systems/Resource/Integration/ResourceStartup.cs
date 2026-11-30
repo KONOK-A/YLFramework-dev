@@ -85,7 +85,7 @@ namespace YLFramework.Resource
                     Resources = done.TakeResult();
                     var audioProviders = _audioProjects.ToDictionary(project => project, project => Resources.GetAudioClipProvider(project), StringComparer.Ordinal);
                     if (_bindCore)
-                        CoreProvider = Resources.BindCoreResourceProvider();
+                        CoreProvider = Resources.BindCoreResourceProvider(replaceExisting: false);
                     AudioProviders = audioProviders;
                     _started = true;
                 }

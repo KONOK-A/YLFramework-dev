@@ -72,6 +72,12 @@ function Assert-YLResourceAddressablesPlayerReport {
     if ($null -ne $publicationHash) { $required += 'PackedPublishedKeys' }
     $hasSprite = $Build.Contains('packedSpriteGuid') -or $Build.Contains('packedSpriteFixture')
     if ($hasSprite) { $required += 'PackedSpriteTypedOwnership', 'PackedSpriteBroadAmbiguity' }
+    if ($Build.Contains('packedResourceImageTypedTargets')) {
+        if (-not $hasSprite -or $Build.packedResourceImageTypedTargets -isnot [bool] -or -not $Build.packedResourceImageTypedTargets) {
+            throw 'Packed ResourceImage assertion identity is invalid.'
+        }
+        $required += 'PackedResourceImageTypedTargets'
+    }
     if ($Report.checks -isnot [Array] -or $Report.checks.Count -ne $required.Count -or
         @($Report.checks | Select-Object -Unique).Count -ne $required.Count -or
         @($required | Where-Object { $_ -cnotin $Report.checks }).Count) { throw 'The Player did not execute every required assertion group.' }
@@ -401,7 +407,7 @@ function Invoke-YLResourceAddressablesPlayerRuns {
         )
         $manifest = Read-YLPackageEvidenceJson (Join-Path $build.playerRoot '.yl-resource-addressables-player.json')
         foreach ($field in @('buildToken', 'inputHash', 'contentHash', 'unityVersion', 'addressablesVersion', 'stripping', 'buildFlavor',
-                'publishedSourceSha256', 'guidOnlyKey', 'suppressedGuidKey', 'packedSpriteGuid')) {
+                'publishedSourceSha256', 'guidOnlyKey', 'suppressedGuidKey', 'packedSpriteGuid', 'packedResourceImageTypedTargets')) {
             if ($manifest[$field] -cne $build[$field]) { throw "The actual Player identity differs from its build report: $field" }
         }
         $publishedSource = Get-YLTestPath (Join-Path $HostRecord.path 'Assets/Acceptance/Runtime/PublishedResourceNames.cs')

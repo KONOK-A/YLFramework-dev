@@ -18,6 +18,7 @@ using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using UnityEngine.SceneManagement;
 using UnityEngine.Scripting;
+using UnityEngine.UI;
 using YLFramework.Resource;
 using Stopwatch = System.Diagnostics.Stopwatch;
 
@@ -55,7 +56,7 @@ namespace YLFramework.Acceptance
             public string buildToken, inputHash, contentHash, unityVersion, addressablesVersion;
             public string stripping, playerRoot, hostId, resultId, workspaceId, buildFlavor;
             public string publishedSourceSha256, guidOnlyKey, suppressedGuidKey, packedSpriteGuid;
-            public bool graphics, scopeCloseBenchmark, encryptedRemoteGroup, verifiedSizeSnapshot;
+            public bool graphics, scopeCloseBenchmark, encryptedRemoteGroup, verifiedSizeSnapshot, packedResourceImageTypedTargets;
             public string heldDownload;
         }
 
@@ -694,6 +695,10 @@ namespace YLFramework.Acceptance
 
                 evidence.spriteUsesAcquiredTexture = sprite != null && texture != null && sprite.Asset.texture == texture.Asset;
                 evidence.namedSpriteMatches = sprite != null && namedSprite != null && sprite.Asset == namedSprite.Asset;
+                if (sprite != null && texture != null)
+                {
+                    yield return VerifyPackedSpriteTargets(address, evidence.guid, sprite.Asset, texture.Asset);
+                }
                 if (sprite != null)
                 {
                     using var retained = sprite.Retain("packed Sprite retained pin");
@@ -754,6 +759,38 @@ namespace YLFramework.Acceptance
                 after.Errors.SequenceEqual(before.Errors), "Packed PNG acquisition did not return ownership to its starting state.");
             _checks.Add("PackedSpriteTypedOwnership");
             _checks.Add("PackedSpriteBroadAmbiguity");
+        }
+
+        private IEnumerator VerifyPackedSpriteTargets(string address, string guid, Sprite expectedSprite, Texture2D expectedTexture)
+        {
+            var imageView = new GameObject("Packed Sprite Image", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            var rawView = new GameObject("Packed Sprite RawImage", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
+            var image = imageView.AddComponent<ResourceImage>();
+            var raw = rawView.AddComponent<ResourceImage>();
+            int leasesBefore = _system.GetDiagnostics().LeaseCount;
+            try
+            {
+                image.SetAddress(address);
+                raw.SetImage(new AssetReference(guid));
+                yield return Until(() => !image.IsLoading && !raw.IsLoading);
+                Require(image.Status == ResourceRequestStatus.Succeeded && imageView.GetComponent<Image>().sprite == expectedSprite,
+                    "Image did not borrow the imported Sprite at the packed address: " + image.Error);
+                Require(raw.Status == ResourceRequestStatus.Succeeded && rawView.GetComponent<RawImage>().texture == expectedTexture,
+                    "RawImage did not borrow the Texture2D at the packed GUID: " + raw.Error);
+                Require(_system.GetDiagnostics().LeaseCount == leasesBefore + 2,
+                    "Each ResourceImage target must hold its own image lease.");
+
+                image.Clear();
+                raw.Clear();
+                Require(_system.GetDiagnostics().LeaseCount == leasesBefore && expectedSprite && expectedTexture,
+                    "Clearing ResourceImage targets must return their leases without destroying borrowed objects.");
+                _checks.Add("PackedResourceImageTypedTargets");
+            }
+            finally
+            {
+                Destroy(imageView);
+                Destroy(rawView);
+            }
         }
 
         private static IEnumerator ObservePackedSpriteLocations(PackedSpriteQuery row, Type type)
@@ -1464,6 +1501,7 @@ namespace YLFramework.Acceptance
                 !string.IsNullOrEmpty(_build.publishedSourceSha256) && owner.publishedSourceSha256 == _build.publishedSourceSha256 &&
                 owner.guidOnlyKey == _build.guidOnlyKey && owner.suppressedGuidKey == _build.suppressedGuidKey &&
                 !string.IsNullOrEmpty(_build.packedSpriteGuid) && owner.packedSpriteGuid == _build.packedSpriteGuid &&
+                _build.packedResourceImageTypedTargets && owner.packedResourceImageTypedTargets &&
                 _build.buildFlavor == (Debug.isDebugBuild ? "Development" : "Release"),
                 "The Player identity is not the generated owned build.");
             var argv = Environment.GetCommandLineArgs();

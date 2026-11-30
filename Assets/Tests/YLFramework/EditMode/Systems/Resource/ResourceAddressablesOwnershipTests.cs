@@ -177,6 +177,50 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator CachedAssetCannotBeBorrowedAfterBoundOwnerIsDestroyedBeforeTheNextTick()
+        {
+            const string Key = "ownership/message";
+            using var startup = new ResourceStartup(bindCoreResourceProvider: false);
+            using var start = startup.StartAsync();
+            yield return Wait(start);
+            var resources = start.TakeResult().Resources;
+            var owner = new GameObject("scope borrow owner");
+            using var scope = resources.CreateScope("cached borrow before automatic close").BindToDestroy(owner);
+            try
+            {
+                using var load = scope.LoadAsync<TextAsset>(Key);
+                yield return Wait(load);
+                var asset = load.TakeResult();
+                owner.SetActive(false);
+                Assert.That(scope.TryGetLoaded<TextAsset>(Key, out var cached), Is.True);
+                Assert.That(cached, Is.SameAs(asset));
+
+                UnityEngine.Object.DestroyImmediate(owner);
+                Assert.That(scope.IsDisposed, Is.False, "The test must borrow before the automatic close tick.");
+                var syncError = Assert.Throws<ResourceException>(() => scope.TryGetLoaded<TextAsset>(Key, out _));
+                Assert.That(syncError.Kind, Is.EqualTo(ResourceError.SessionUnavailable));
+                using var asynchronous = scope.LoadAsync<TextAsset>(Key);
+                var asyncError = Assert.Throws<ResourceException>(() => asynchronous.TakeResult());
+                Assert.That(asyncError.Kind, Is.EqualTo(syncError.Kind));
+            }
+            finally
+            {
+                if (owner)
+                {
+                    UnityEngine.Object.DestroyImmediate(owner);
+                }
+            }
+
+            using var close = scope.CloseAsync();
+            yield return Wait(close);
+            Assert.That(close.TakeResult(), Is.True);
+            Assert.That(Count(resources), Is.Zero);
+            using var stop = startup.StopAsync();
+            yield return Wait(stop);
+            Assert.That(stop.TakeResult(), Is.True);
+        }
+
+        [UnityTest]
         public IEnumerator DisableDoesNotCloseScopeAndCachedPreCancellationDoesNotTakeAHold()
         {
             var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);

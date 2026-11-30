@@ -24,6 +24,32 @@ namespace YLFramework.Tests.ResourceBuild
         private static readonly string[] EditorFiles = { "ResourceStartupExampleEditor.cs", "ResourceBuildRecipeExample.cs" };
 
         [Test]
+        public void SignedStartupReusesOriginalStorageUntilThePlayerSelectsAnotherBaseline()
+        {
+            var original = Path.Combine(Path.GetTempPath(), "yl-sample-storage-" + Guid.NewGuid().ToString("N"));
+            var publisher = new Uri("https://example.invalid/content/");
+            var announcement = new Uri(publisher, "announcement.json");
+            using var rsa = new RSACryptoServiceProvider(3072) { PersistKeyInCsp = false };
+            var trust = new ResourceContentManifestTrust("sample", "release", "StandaloneWindows64", "v1",
+                new string('a', 64), new Dictionary<string, RSAParameters> { { "release", rsa.ExportParameters(false) } },
+                new[] { publisher });
+
+            string Root(ResourceContentUpdates updates) => updates.InspectCacheAsync().GetAwaiter().GetResult().Root;
+            string SampleRoot(uint generation) =>
+                Root(ResourceStartupExample.CreateSignedUpdates(trust, announcement, original, generation));
+
+            var legacy = Root(new ResourceContentUpdates(trust, announcement, original));
+            var next = SampleRoot(1);
+            Assert.That(SampleRoot(0), Is.EqualTo(legacy));
+            var expected = new ResourceContentUpdates(trust, announcement, Path.Combine(original, "player-1"));
+            Assert.That(next, Is.EqualTo(Root(expected)));
+            Assert.That(next, Is.Not.EqualTo(legacy));
+            Assert.That(SampleRoot(1), Is.EqualTo(next));
+            Assert.That(SampleRoot(2), Is.Not.EqualTo(next));
+            Assert.That(Directory.Exists(original), Is.False);
+        }
+
+        [Test]
         public void SamplePlayerGraphExcludesEditorAndOptionalBackends()
         {
             var players = CompilationPipeline.GetAssemblies(AssembliesType.Player);

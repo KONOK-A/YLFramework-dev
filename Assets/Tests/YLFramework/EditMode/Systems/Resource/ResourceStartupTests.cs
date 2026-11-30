@@ -247,6 +247,43 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator DefaultStartupRejectsAnExistingCoreBindingAndCanRetry()
+        {
+            yield return new EnterPlayMode();
+            yield return ExistingCoreBindingCase();
+            yield return new ExitPlayMode();
+        }
+
+        private IEnumerator ExistingCoreBindingCase()
+        {
+            _foreign = new ForeignCore();
+            CoreResourceAccess.Bind(_foreign);
+            _owner = new ResourceStartup();
+
+            using var first = _owner.StartAsync();
+            yield return ResourceSessionTests.Wait(() => first.IsDone, "startup with an existing Core binding");
+            Assert.That(first.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(first.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
+            Assert.That(_owner.CoreProvider, Is.Null);
+            Assert.That(CoreResourceAccess.Provider, Is.SameAs(_foreign));
+
+            using var retry = _owner.StartAsync();
+            yield return ResourceSessionTests.Wait(() => retry.IsDone, "startup retry with an existing Core binding");
+            Assert.That(retry.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(retry.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
+            Assert.That(CoreResourceAccess.Provider, Is.SameAs(_foreign));
+            yield return ResourceSessionTests.Stop(_owner);
+            Assert.That(CoreResourceAccess.Provider, Is.SameAs(_foreign));
+
+            Assert.That(CoreResourceAccess.Unbind(_foreign), Is.True);
+            _foreign = null;
+            yield return ResourceSessionTests.Start(_owner);
+            Assert.That(_owner.CoreProvider, Is.Not.Null);
+            Assert.That(CoreResourceAccess.Provider, Is.SameAs(_owner.CoreProvider));
+            yield return ResourceSessionTests.Stop(_owner);
+        }
+
+        [UnityTest]
         public IEnumerator FailedOptionalAssemblyCannotPretendSuccessOnRetryOrLoseItsCleanupResponsibility()
         {
             yield return new EnterPlayMode();

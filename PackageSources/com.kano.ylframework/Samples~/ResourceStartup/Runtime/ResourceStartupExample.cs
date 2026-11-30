@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -46,6 +48,19 @@ namespace YLFramework.Samples.Resource
         public Exception LastFailure => _session?.StartFailure ?? _session?.CleanupError ?? _session?.BusinessError;
         public static int PendingShutdownCount => _pendingShutdowns.Count;
         public static string PendingShutdownDetails => string.Join("\n", _pendingShutdowns.Select(session => session.Result));
+
+        /// <summary>构造签名更新服务。第 0 代沿用原目录，每次更换随包签名基线时由发布方指定新的目录代次。</summary>
+        public static ResourceContentUpdates CreateSignedUpdates(ResourceContentManifestTrust trust, Uri announcementUri,
+            string originalStorageDirectory, uint playerBaselineGeneration, IResourceContentExtension extension = null)
+        {
+            if (string.IsNullOrWhiteSpace(originalStorageDirectory) || !Path.IsPathFullyQualified(originalStorageDirectory))
+            {
+                throw new ArgumentException("Supply the original absolute content storage directory.", nameof(originalStorageDirectory));
+            }
+            var storage = playerBaselineGeneration == 0 ? originalStorageDirectory : Path.Combine(originalStorageDirectory,
+                "player-" + playerBaselineGeneration.ToString(CultureInfo.InvariantCulture));
+            return new ResourceContentUpdates(trust, announcementUri, storage, extension);
+        }
 
         /// <summary>只检查明确序列化的引用，不初始化、不加载、不修复官方配置。</summary>
         public void ValidateReferences()

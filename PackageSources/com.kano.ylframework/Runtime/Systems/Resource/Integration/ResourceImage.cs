@@ -237,8 +237,19 @@ namespace YLFramework.Resource
                         // Only a Sprite query selects AtlasSpriteProvider, which owns the returned Sprite clone.
                         Observe(system.AcquireAsync<Sprite>(key));
                     }
+                    else if (acceptedTarget is RawImage)
+                    {
+                        Observe(system.AcquireAsync<Texture>(key), LoadUnfiltered);
+                    }
                     else
-                        Observe(system.AcquireAsync<UnityEngine.Object>(key));
+                    {
+                        Observe(system.AcquireAsync<Sprite>(key), LoadTexture2D);
+                    }
+
+                    void LoadTexture2D() => Observe(system.AcquireAsync<Texture2D>(key), LoadUnfiltered);
+
+                    // 已无匹配的图片类型时检查普通位置，保持旧目录的宽类型和错误行为。
+                    void LoadUnfiltered() => Observe(system.AcquireAsync<UnityEngine.Object>(key));
                 }
             }
             catch (ArgumentException error)
@@ -246,10 +257,10 @@ namespace YLFramework.Resource
                 Fail(new ResourceException(ResourceError.InvalidAddress, "Invalid image resource address.", error));
             }
 
-            void Observe<T>(ResourceRequest<AssetLease<T>> request) where T : UnityEngine.Object
+            void Observe<T>(ResourceRequest<AssetLease<T>> request, Action onMissingLocation = null) where T : UnityEngine.Object
             {
                 _pendingRequest = request;
-                request.Completed += value => Apply(value, accepted, acceptedTarget, acceptedSource, acceptedSpriteName);
+                request.Completed += value => Apply(value, accepted, acceptedTarget, acceptedSource, acceptedSpriteName, onMissingLocation);
             }
         }
 
@@ -277,7 +288,7 @@ namespace YLFramework.Resource
 
         /// <summary>只接受当前代且目标未变的完成结果，交割租约并应用图片；失配或失败时归还本次责任。</summary>
         private void Apply<T>(ResourceRequest<AssetLease<T>> request, int accepted, Graphic acceptedTarget,
-            ImageSource acceptedSource, string acceptedSpriteName) where T : UnityEngine.Object
+            ImageSource acceptedSource, string acceptedSpriteName, Action onMissingLocation) where T : UnityEngine.Object
         {
             if (accepted != _generation || !isActiveAndEnabled)
             {
@@ -306,6 +317,11 @@ namespace YLFramework.Resource
             {
                 if (request.Status != ResourceRequestStatus.Succeeded)
                 {
+                    if (onMissingLocation != null && request.IsAssetLocationMissing)
+                    {
+                        onMissingLocation();
+                        return;
+                    }
                     Status = request.Status;
                     Error = request.Error;
                     Notify();

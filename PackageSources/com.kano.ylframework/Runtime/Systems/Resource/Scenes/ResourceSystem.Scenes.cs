@@ -15,6 +15,7 @@ namespace YLFramework.Resource
         private readonly SceneProvider _sceneProvider = new();
         private readonly HashSet<SceneLease> _sceneLeases = new();
         private long _nextSceneSequence;
+        private bool _stopOwnsSceneCleanup;
 
         internal bool UsesSignedContent => _startup.ContentUpdates != null;
 
@@ -137,14 +138,18 @@ namespace YLFramework.Resource
             }
         }
 
-        internal ResourceException CheckSceneUnload(SceneLease target)
+        internal bool CanSubmitSceneUnload(SceneLease target, out ResourceException failure)
         {
             foreach (var lease in _sceneLeases)
             {
-                if (lease.HasActivationGate)
-                {
-                    return new ResourceException(ResourceError.Busy, "Activate or close the deferred scene before unloading another scene.");
-                }
+                if (!lease.HasActivationGate)
+                    continue;
+                // 全局停止已接管清理。各 Scope 先归还实例，再推进本方激活门。
+                // 激活失败由原所有者报告。重试间隔也继续等待，避免派生的 Busy 覆盖原错误。
+                failure = State == ResourceSystemState.ShuttingDown && _stopOwnsSceneCleanup
+                    ? null
+                    : new ResourceException(ResourceError.Busy, "Activate or close the deferred scene before unloading another scene.");
+                return false;
             }
 
             var remaining = 0;
@@ -165,8 +170,9 @@ namespace YLFramework.Resource
                 if (!pending)
                     remaining++;
             }
-            return remaining > 1 ? null : new ResourceException(ResourceError.Busy,
+            failure = remaining > 1 ? null : new ResourceException(ResourceError.Busy,
                 "Unity cannot unload the last scene. Load a non-Resource neutral scene and retry; the scene load handle remains owned.");
+            return failure == null;
         }
 
         internal AsyncOperation SubmitResourceSceneUnload(Scene scene) => SceneUnloader == null
