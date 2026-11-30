@@ -246,7 +246,8 @@ namespace YLFramework.Testing
                     resultId = Text(request, "resultId"), workspaceId = Text(request, "workspaceId"), buildFlavor = BuildFlavor(request),
                     scopeCloseBenchmark = benchmarkClose, encryptedRemoteGroup = encryptedRemoteGroup,
                     verifiedSizeSnapshot = verifiedSizeSnapshot, heldDownload = heldDownload, publishedSourceSha256 = Hash(generatedPath),
-                    guidOnlyKey = guidOnly.guid, suppressedGuidKey = addressOnly.guid, packedSpriteGuid = packedSprite.guid
+                    guidOnlyKey = guidOnly.guid, suppressedGuidKey = addressOnly.guid, packedSpriteGuid = packedSprite.guid,
+                    packedResourceImageTypedTargets = true
                 };
                 var boot = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 new GameObject("Resource Addressables IL2CPP acceptance").AddComponent<ResourceAddressablesPlayerProbe>().Configure(identity);

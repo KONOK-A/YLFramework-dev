@@ -9,14 +9,21 @@ namespace YLFramework.Resource
     {
         private CoreResourceProvider _coreProvider;
 
-        /// <summary>应用在显式初始化后、启动 Module 前装配。成功关闭或会话退出时仅解绑自己的绑定。</summary>
+        /// <summary>在显式初始化后、启动 Module 前，将 Core 后端切换为本服务的适配器。</summary>
         /// <returns>借用当前资源权威的 Core 适配器；绑定本身不增加资产或实例持有责任。</returns>
-        public CoreResourceProvider BindCoreResourceProvider()
+        public CoreResourceProvider BindCoreResourceProvider() => BindCoreResourceProvider(replaceExisting: true);
+
+        internal CoreResourceProvider BindCoreResourceProvider(bool replaceExisting)
         {
             CheckThread();
             if (!IsAvailable)
             {
                 throw new ResourceException(ResourceError.SessionUnavailable, "ResourceSystem is not available.");
+            }
+
+            if (!replaceExisting && CoreResourceAccess.Provider is { } current && !ReferenceEquals(current, _coreProvider))
+            {
+                throw new ResourceException(ResourceError.ConfigurationConflict, "A different Core resource provider is already bound.");
             }
 
             _coreProvider ??= new CoreResourceProvider(this);

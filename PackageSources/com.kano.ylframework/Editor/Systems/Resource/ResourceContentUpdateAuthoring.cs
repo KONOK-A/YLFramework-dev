@@ -142,14 +142,39 @@ namespace YLFramework.Editor.Resource
         private const string BaselineReceiptName = "resource-content-baseline.json";
         private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
+        internal static void RecordBaselineInputs(AddressableAssetSettings settings, ResourceEditorBuildReport build, byte[] originalState)
+        {
+            if (!settings.BuildRemoteCatalog || build.Target != BuildTarget.StandaloneWindows64)
+            {
+                return;
+            }
+
+            try
+            {
+                var settingsPath = Path.GetFullPath(build.Result.OutputPath);
+                var (data, settingsSha256) = ReadSettings(settingsPath, includeHash: true);
+                var catalog = FindStartupCatalog(data, null);
+                var catalogPath = Path.Combine(Path.GetDirectoryName(settingsPath), Path.GetFileName(catalog.InternalId));
+                build.BaselineInputs = (settingsPath, settingsSha256, Sha256File(catalogPath), Sha256(originalState));
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+                InvalidOperationException or ArgumentException or NotSupportedException)
+            {
+                // 普通内容归档仍可使用官方允许的输出。仅签名封存需要核对本次构建的可信身份。
+                build.BaselineInputsError = error;
+            }
+        }
+
         /// <summary>先构建并封存内容，再由调用方用该启动配置构建 Player。</summary>
         public static ResourceContentBaseline BuildBaseline(AddressableAssetSettings settings, string archivePath,
             CancellationToken cancellation = default)
         {
             cancellation.ThrowIfCancellationRequested();
+            RequireSignedBuildTarget(EditorUserBuildSettings.activeBuildTarget);
             ResourceEditorOperations.ValidateBuild(settings);
             RequirePlayerBuildSettings(settings);
             RequireArchivePaths(archivePath);
+            ResourcePathValidation.RejectLinks(Path.Combine(Addressables.BuildPath, StartupSettingsName));
             var build = ResourceEditorOperations.BuildContent(settings, archivePath, cancellation);
             return PrepareBaseline(settings, build);
         }
@@ -165,11 +190,11 @@ namespace YLFramework.Editor.Resource
             }
 
             RequirePlayerBuildSettings(settings);
-            var settingsPath = Path.GetFullPath(build.Result.OutputPath);
-            var data = ReadSettings(settingsPath);
-            var catalog = FindStartupCatalog(data, null);
-            return PrepareBaseline(settings, settingsPath,
-                Path.Combine(Path.GetDirectoryName(settingsPath), Path.GetFileName(catalog.InternalId)), build.ContentStatePath, build);
+            if (build.BaselineInputsError != null)
+            {
+                throw new InvalidDataException("The official build outputs cannot be used for signed baseline sealing.", build.BaselineInputsError);
+            }
+            return PrepareBaseline(settings, Path.GetFullPath(build.Result.OutputPath), null, build.ContentStatePath, build);
         }
 
         /// <summary>封存选装构建器已生成的正式制品。制品所在目录可由该构建器私有管理。</summary>
@@ -182,6 +207,8 @@ namespace YLFramework.Editor.Resource
         private static ResourceContentBaseline PrepareBaseline(AddressableAssetSettings settings, string builtSettingsPath,
             string builtCatalogPath, string contentStateArchivePath, ResourceEditorBuildReport build)
         {
+            var target = EditorUserBuildSettings.activeBuildTarget;
+            RequireSignedBuildTarget(target);
             if (!settings || !settings.BuildRemoteCatalog)
             {
                 throw new InvalidOperationException("The sealed baseline must come from an official Build Remote Catalog content build.");
@@ -189,8 +216,22 @@ namespace YLFramework.Editor.Resource
 
             var statePath = Path.GetFullPath(contentStateArchivePath);
             var receiptPath = RequireArchivePaths(statePath);
+            var contentStateSha256 = Sha256File(statePath);
+            var (originalSettings, originalSettingsSha256) = ReadSettings(builtSettingsPath, includeHash: build != null);
+            if (build != null)
+            {
+                var inputs = build.BaselineInputs;
+                if (inputs.SettingsPath == null || !SamePath(inputs.SettingsPath, builtSettingsPath) ||
+                    inputs.SettingsSha256 != originalSettingsSha256 || inputs.StateSha256 != contentStateSha256)
+                {
+                    throw new InvalidDataException("The startup settings or archived state no longer match this content build. Build and seal a fresh baseline.");
+                }
+
+                var catalog = FindStartupCatalog(originalSettings, null);
+                builtCatalogPath = Path.Combine(Path.GetDirectoryName(builtSettingsPath), Path.GetFileName(catalog.InternalId));
+            }
+
             var state = ReadOfficialState(statePath);
-            var target = EditorUserBuildSettings.activeBuildTarget;
             var packageVersion = GetAddressablesVersion();
             if (state.editorVersion != Application.unityVersion ||
                 state.remoteCatalogLoadPath != settings.RemoteCatalogLoadPath.GetValue(settings))
@@ -198,7 +239,6 @@ namespace YLFramework.Editor.Resource
                 throw new InvalidDataException("The official state does not match the current Editor or logical remote Catalog path.");
             }
 
-            var originalSettings = ReadSettings(builtSettingsPath);
             if (originalSettings.BuildTarget != target.ToString() || originalSettings.AddressablesVersion != packageVersion)
             {
                 throw new InvalidDataException("The official startup settings have a different build target or Addressables version.");
@@ -213,9 +253,14 @@ namespace YLFramework.Editor.Resource
             {
                 throw new InvalidDataException("The official packed Catalog is empty.");
             }
+            var catalogSha256 = Sha256(catalogBytes);
+            if (build != null && build.BaselineInputs.CatalogSha256 != catalogSha256)
+            {
+                throw new InvalidDataException("The startup Catalog no longer matches this content build. Build and seal a fresh baseline.");
+            }
 
-            var baseline = new ResourceContentBaseline(build, receiptPath, statePath, Sha256File(statePath),
-                Sha256(settingsBytes), catalogRoute, Sha256(catalogBytes), state.editorVersion, packageVersion,
+            var baseline = new ResourceContentBaseline(build, receiptPath, statePath, contentStateSha256,
+                Sha256(settingsBytes), catalogRoute, catalogSha256, state.editorVersion, packageVersion,
                 state.playerVersion, state.remoteCatalogLoadPath,
                 AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(settings)), settings.activeProfileId, target);
 
@@ -303,6 +348,7 @@ namespace YLFramework.Editor.Resource
             }
 
             cancellation.ThrowIfCancellationRequested();
+            RequireSignedBuildTarget(EditorUserBuildSettings.activeBuildTarget);
             ResourceEditorOperations.ValidateBuild(settings);
             VerifyArchive(baseline);
             if (baseline.EditorVersion != Application.unityVersion || baseline.AddressablesVersion != GetAddressablesVersion() ||
@@ -361,6 +407,14 @@ namespace YLFramework.Editor.Resource
             return new ResourceContentUpdateBuild(build, baseline, catalogPath);
         }
 
+        internal static void RequireSignedBuildTarget(BuildTarget target)
+        {
+            if (target != BuildTarget.StandaloneWindows64)
+            {
+                throw new PlatformNotSupportedException("Signed content builds require the Windows 64-bit Player target (StandaloneWindows64).");
+            }
+        }
+
         private static void RequirePlayerBuildSettings(AddressableAssetSettings settings)
         {
             if (!settings.BuildRemoteCatalog ||
@@ -380,11 +434,18 @@ namespace YLFramework.Editor.Resource
             return ResourceContentCatalog.RuntimeToken + "/" + name;
         }
 
-        private static ResourceManagerRuntimeData ReadSettings(string path)
+        private static ResourceManagerRuntimeData ReadSettings(string path) => ReadSettings(path, includeHash: false).Data;
+
+        private static (ResourceManagerRuntimeData Data, string Sha256) ReadSettings(string path, bool includeHash)
         {
             ResourcePathValidation.RejectLinks(path);
-            return JsonUtility.FromJson<ResourceManagerRuntimeData>(File.ReadAllText(path, StrictUtf8)) ??
+            using var stream = File.OpenRead(path);
+            var sha256 = includeHash ? ResourceContentFileIO.Hash(stream) : null;
+            stream.Position = 0;
+            using var reader = new StreamReader(stream, StrictUtf8);
+            var data = JsonUtility.FromJson<ResourceManagerRuntimeData>(reader.ReadToEnd()) ??
                 throw new InvalidDataException("Missing official Addressables runtime settings.");
+            return (data, sha256);
         }
 
         private static ResourceLocationData FindStartupCatalog(ResourceManagerRuntimeData data, string catalogName)

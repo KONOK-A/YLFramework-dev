@@ -39,6 +39,14 @@ namespace YLFramework.Editor.Resource
         {
             get; internal set;
         }
+        internal (string SettingsPath, string SettingsSha256, string CatalogSha256, string StateSha256) BaselineInputs
+        {
+            get; set;
+        }
+        internal Exception BaselineInputsError
+        {
+            get; set;
+        }
         public string Summary => "Addressables " + (IsContentUpdate ? "Content Update" : "Full Build") +
             "\nTarget=" + Target + " / Profile=" + ProfileId + "\nOutput=" + Result.OutputPath +
             "\nContentState=" + ContentStatePath;
@@ -121,12 +129,15 @@ namespace YLFramework.Editor.Resource
                 }
                 ResourcePathValidation.RejectLinks(state);
                 ResourcePathValidation.RejectLinks(archive);
+                var originalState = File.ReadAllBytes(state);
+                var report = Report(settings, result, target, profile, archive, false);
+                ResourceContentUpdateAuthoring.RecordBaselineInputs(settings, report, originalState);
                 File.Copy(state, archive, false);
-                if (!File.ReadAllBytes(state).SequenceEqual(File.ReadAllBytes(archive)))
+                if (!File.ReadAllBytes(archive).SequenceEqual(originalState))
                 {
                     throw new IOException("The archived official content state does not match the build output.");
                 }
-                return Report(settings, result, target, profile, archive, false);
+                return report;
             }
             finally
             {

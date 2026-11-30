@@ -59,12 +59,16 @@ UnityEngine.Debug.Log(report.Summary);
 
 ### 签名版本发布
 
+签名基线及配套的内容更新以 `StandaloneWindows64` 为构建目标。更换随 Player 安装的签名基线时，还需在构建中固定新的兼容标识和存储目录，见[签名内容更新与重启回滚](Delivery.md#签名内容更新与重启回滚)。
+
 使用事务启动的普通交付分两步构建。先构建安装基线 A 和一次 Player，后续版本 B 只构建官方内容更新。发布端的 Editor 脚本引用 `YLFramework.Editor`、`YLFramework.Runtime` 和 Addressables 程序集。加密交付由选装包构建器封装制品并沿用同一份清单协议。
 
 1. 在 A 的官方 Settings 开启 **Build Remote Catalog**，填好远端 Catalog 的构建及加载路径。保留 **Only update catalogs manually**，把 **Build Addressables on Player Build** 设为 **Do not Build Addressables content on Player Build**。以已保存的目标平台和 Profile 构建 A。为官方内容状态和封存文件准备独立的归档目录。
 2. 调用 `BuildBaseline`。它保留官方内容状态的原样字节和随包 Catalog，原位改写 Player 将复制的构建输出 `settings.json`。结果只有一个本地 Catalog 入口，且该入口没有远端、持久缓存或本地 hash 依赖。归档记录包含启动配置摘要、Catalog 摘要、官方状态摘要及构建身份。使用默认 Catalog 格式，Unity 2022.3 / Addressables 1.25.0 为 JSON，Unity 6.3 / Addressables 2.10.3 为二进制。
 3. 把 A 的所有 Bundle 放入约定的安装源根。可用 `InspectCatalog(baseline.CatalogPath, Addressables.RuntimePath)` 获取准确的 Bundle 路由和依赖，再用 `DescribeInstalledArtifacts` 对照实际待安装的目录及相对路径生成 A 的制品表。以 `ResourceContentManifestWriter.Serialize` 生成 A 的清单，为需要离线启动的 Bundle 填写启动根，签名验证会展开这些根的依赖。A 的清单和分离签名随 Player 安装。核对实际安装的 `settings.json`、Catalog 和 Bundle 与封存值一致。
 4. 保存 A 的归档、已签清单、实际包解析、BuildReport、Build Layout 及安装文件清点，再制作 B 的资源。保持 A 的 Editor、Addressables、平台、Settings、Profile、官方 Player 内容版本及逻辑远端 Catalog 加载路径。将 B 的 Catalog 构建路径设置为新建的私有空目录。Bundle 构建路径使用该目录或官方本地构建临时目录。
+
+若分两步调用 `BuildContent` 和 `PrepareBaseline(settings, report)`，须在下一次内容构建前封存。封存会核对报告记录的启动设置、Catalog 和内容状态摘要。输出已经变化时，请使用新构建的配套报告和独立归档目录。
 
 以下为发布端 Editor 方法体中的基线和更新调用。示例的目录由发布任务预先创建，B 在更新后的内容与 Profile 已保存后执行。
 

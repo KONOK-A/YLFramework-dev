@@ -109,6 +109,17 @@ foreach ($field in @('texture', 'sprite', 'namedSprite')) {
 }
 Assert-YLResourceAddressablesPlayerReport -Report $spriteReport -Build $spriteBuild -Process $process -Quit $quit -Round 1
 $checks++
+$typedTargetsBuild = Clone $spriteBuild
+$typedTargetsBuild.packedResourceImageTypedTargets = $true
+Reject { Assert-YLResourceAddressablesPlayerReport -Report $spriteReport -Build $typedTargetsBuild -Process $process -Quit $quit -Round 1 } 'every required assertion group'
+$typedTargetsReport = Clone $spriteReport
+$typedTargetsReport.checks += 'PackedResourceImageTypedTargets'
+Assert-YLResourceAddressablesPlayerReport -Report $typedTargetsReport -Build $typedTargetsBuild -Process $process -Quit $quit -Round 1
+$checks++
+Reject { Assert-YLResourceAddressablesPlayerReport -Report $typedTargetsReport -Build $spriteBuild -Process $process -Quit $quit -Round 1 } 'every required assertion group'
+$invalidTypedTargetsBuild = Clone $typedTargetsBuild
+$invalidTypedTargetsBuild.packedResourceImageTypedTargets = 'true'
+Reject { Assert-YLResourceAddressablesPlayerReport -Report $typedTargetsReport -Build $invalidTypedTargetsBuild -Process $process -Quit $quit -Round 1 } 'assertion identity is invalid'
 $alternate = Clone $spriteReport
 $alternate.packedSprite.broad.error = 'Object is ambiguous (Sprite, Texture2D). Request a more specific type.'
 Assert-YLResourceAddressablesPlayerReport -Report $alternate -Build $spriteBuild -Process $process -Quit $quit -Round 1

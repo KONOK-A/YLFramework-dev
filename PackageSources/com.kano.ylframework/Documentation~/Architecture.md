@@ -92,7 +92,7 @@ Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消�
 | OpenPanelRequest / PanelManager | 每个请求独立取消和交付；同源 Single 按提交时最新有效参数创建或更新一次展示 |
 | PanelHandle | 标识窗口的业务会话与展示代次；成功重开或关闭使旧回调失去关闭权 |
 | PanelManager / UIRootContext | 按实际根协调层、遮罩、排序与输入；资源租约沿 Core 原有所有权归还 |
-| SceneController | 经 `ICoreResourceProvider` 提交场景请求；成功 Scene 的卸载权由接收方持有 |
+| SceneController | 经 `ICoreResourceProvider` 提交场景请求。使用 YL 资源适配器时，应用场景 Scope 持有卸载责任，Core 接收方只观察加载结果 |
 | CoreEvents | 领域事件键；View 使用 Foundation EventBus 的共享上下文 |
 | 默认资源与 Analyzer marker | Core 的配置和编译元数据；Analyzer DLL 是编译器输入，不是运行时系统 |
 

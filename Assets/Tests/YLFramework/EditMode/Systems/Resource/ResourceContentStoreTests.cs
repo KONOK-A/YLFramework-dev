@@ -116,6 +116,28 @@ namespace YLFramework.Tests.Resource
         }
 
         [Test]
+        public void NewPlayerStorageKeepsThePreviousInstallAndItsRollbackHistory()
+        {
+            var original = Open();
+            using (var writer = Acquire(original))
+            {
+                Assert.That(writer.TryCommit(0, new State(1, Baseline, null, Baseline)), Is.True);
+                Assert.That(writer.TryCommit(1, new State(2, Candidate, Baseline, Candidate)), Is.True);
+            }
+            string newRoot = Path.Combine(_storageRoot, "player-1");
+            var nextInstall = new ResourceContentStore(newRoot, Application, Channel);
+            Assert.That(nextInstall.ReadState(), Is.Null);
+            using (var writer = Acquire(nextInstall))
+            {
+                Assert.That(writer.TryCommit(0, new State(1, Uncommitted, null, Uncommitted)), Is.True);
+            }
+
+            AssertState(Open().ReadState(), 2, Candidate, Baseline, Candidate);
+            var restarted = new ResourceContentStore(newRoot, Application, Channel);
+            AssertState(restarted.ReadState(), 1, Uncommitted, null, Uncommitted);
+        }
+
+        [Test]
         public void CanceledJournalWritePreservesThePreviouslyScheduledCandidate()
         {
             var store = Open();

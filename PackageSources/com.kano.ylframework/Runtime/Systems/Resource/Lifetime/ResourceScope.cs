@@ -81,7 +81,7 @@ namespace YLFramework.Resource
         /// <summary>只借读本 Scope 已经持有的就绪内容，不加载、不增持。</summary>
         public bool TryGetLoaded<T>(string key, out T value) where T : UnityEngine.Object
         {
-            CheckAvailable();
+            CheckBorrowAvailable();
             if (_entries.TryGetValue((key, typeof(T)), out var entry) && ((Entry<T>)entry).Ready)
             {
                 value = ((Entry<T>)entry).Value;

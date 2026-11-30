@@ -530,6 +530,100 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator CatalogAddressWithSpriteAndTexture_UsesTheTypeRequiredByTheTarget()
+        {
+            yield return Start();
+            const string Address = "image/sprite-and-texture";
+            var texture = Keep(new Texture2D(5, 3));
+            var sprite = Keep(Sprite.Create(texture, new Rect(0, 0, 5, 3), Vector2.one * .5f));
+            RegisterAsset(Address, sprite, texture);
+            var image = NewTarget<Image>("Sprite viewer");
+            var raw = NewTarget<RawImage>("Texture viewer");
+            var spriteResource = image.gameObject.AddComponent<ResourceImage>();
+            var textureResource = raw.gameObject.AddComponent<ResourceImage>();
+
+            spriteResource.SetAddress(Address);
+            textureResource.SetAddress(Address);
+            yield return Until(() => !spriteResource.IsLoading && !textureResource.IsLoading);
+            Assert.That(spriteResource.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), spriteResource.Error?.ToString());
+            Assert.That(textureResource.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), textureResource.Error?.ToString());
+            Assert.That(image.sprite, Is.SameAs(sprite));
+            Assert.That(raw.texture, Is.SameAs(texture));
+
+            spriteResource.Clear();
+            textureResource.Clear();
+            yield return Until(() => _provider.Releases == 2);
+            Assert.That(sprite && texture, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator TextureOnlyCatalogAddress_ImageOwnsAndClearsItsSpriteClone()
+        {
+            yield return Start();
+            const string Address = "image/texture-only";
+            var texture = Keep(new Texture2D(5, 3));
+            RegisterAsset(Address, texture);
+            var target = NewTarget<Image>("Texture fallback viewer");
+            var component = target.gameObject.AddComponent<ResourceImage>();
+
+            component.SetAddress(Address);
+            yield return Until(() => !component.IsLoading);
+            Assert.That(component.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), component.Error?.ToString());
+            var sprite = target.sprite;
+            Assert.That(sprite.texture, Is.SameAs(texture));
+
+            component.Clear();
+            yield return null;
+            Assert.That(!sprite && texture, Is.True);
+            Assert.That(_provider.Releases, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator AmbiguousSpriteLocations_DoNotFallBackToTexture()
+        {
+            yield return Start();
+            const string Address = "image/ambiguous-sprites";
+            var texture = Keep(new Texture2D(5, 3));
+            var first = Keep(Sprite.Create(texture, new Rect(0, 0, 2, 3), Vector2.one * .5f));
+            var second = Keep(Sprite.Create(texture, new Rect(2, 0, 3, 3), Vector2.one * .5f));
+            RegisterAsset(Address, first, second, texture);
+            var target = NewTarget<Image>("Ambiguous sprite viewer");
+            var component = target.gameObject.AddComponent<ResourceImage>();
+
+            component.SetAddress(Address);
+            yield return Until(() => !component.IsLoading);
+            Assert.That(component.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(component.Error?.Kind, Is.EqualTo(ResourceError.InvalidAddress));
+            Assert.That(target.sprite == null, Is.True);
+            Assert.That(_provider.Releases, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator SpriteProviderForwardingAnotherRequestsMissingLocation_DoesNotFallBackToTexture()
+        {
+            yield return Start();
+            const string Address = "image/sprite-with-missing-dependency";
+            var texture = Keep(new Texture2D(5, 3));
+            var sprite = Keep(Sprite.Create(texture, new Rect(0, 0, 5, 3), Vector2.one * .5f));
+            RegisterAsset(Address, sprite, texture);
+            using var dependency = _startup.Resources.AcquireAsync<Sprite>("image/absent-dependency");
+            yield return Until(() => dependency.IsDone);
+            Assert.That(dependency.Error?.Kind, Is.EqualTo(ResourceError.AddressNotFound));
+            var cause = dependency.Error;
+            _provider.SpriteLoadFailure = cause;
+            ExpectProviderFailure(cause.Message);
+            var target = NewTarget<Image>("Provider dependency error viewer");
+            var component = target.gameObject.AddComponent<ResourceImage>();
+
+            component.SetAddress(Address);
+            yield return Until(() => !component.IsLoading);
+            Assert.That(component.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(component.Error, Is.SameAs(cause));
+            Assert.That(target.sprite == null, Is.True);
+            Assert.That(_provider.Releases, Is.Zero);
+        }
+
+        [UnityTest]
         public IEnumerator OfficialSpriteAddress_ClearDoesNotDestroyBorrowedSprite()
         {
             yield return Start();
@@ -689,7 +783,8 @@ namespace YLFramework.Tests.Resource
             var texture = Keep(new Texture2D(5, 3));
             var sprite = Keep(Sprite.Create(texture, new Rect(0, 0, 5, 3), Vector2.one * .5f));
             RegisterAsset("image/target-sprite", sprite);
-            var request = Own(_startup.Resources.AcquireAsync<Object>("image/target-sprite"));
+            // Use the same requested type as the UI so the independent lease pins its official operation.
+            var request = Own(_startup.Resources.AcquireAsync<Sprite>("image/target-sprite"));
             yield return Until(() => request.IsDone);
             Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), request.Error?.ToString());
             var independent = Own(request.TakeResult());
@@ -1278,26 +1373,36 @@ namespace YLFramework.Tests.Resource
             Assert.That(_startup.Resources.CachedImageCount, Is.Zero);
         }
 
-        private void RegisterAsset(string address, Object asset)
+        private void RegisterAsset(string address, params Object[] assets)
         {
-            _provider = new BorrowedImageProvider(asset);
+            _provider = new BorrowedImageProvider();
             Addressables.ResourceManager.ResourceProviders.Add(_provider);
             _locator = new ResourceLocationMap("YL image regression " + Guid.NewGuid());
-            _locator.Add(address, new ResourceLocationBase(address, address, _provider.ProviderId, asset.GetType()));
+            for (var index = 0; index < assets.Length; index++)
+            {
+                var asset = assets[index];
+                var location = new ResourceLocationBase(address, $"{address}/{index}", _provider.ProviderId, asset.GetType());
+                location.Data = asset;
+                _locator.Add(address, location);
+            }
             Addressables.AddResourceLocator(_locator);
         }
 
         private sealed class BorrowedImageProvider : ResourceProviderBase
         {
-            private readonly Object _asset;
             internal int Releases;
-            internal BorrowedImageProvider(Object asset)
+            internal ResourceException SpriteLoadFailure;
+            internal BorrowedImageProvider() => m_ProviderId = "YL image fixture " + Guid.NewGuid();
+            public override bool CanProvide(Type type, IResourceLocation location) => type.IsInstanceOfType(location.Data);
+            public override void Provide(ProvideHandle handle)
             {
-                _asset = asset;
-                m_ProviderId = "YL image fixture " + Guid.NewGuid();
+                if (handle.Type == typeof(Sprite) && SpriteLoadFailure != null)
+                {
+                    handle.Complete<Sprite>(null, false, SpriteLoadFailure);
+                    return;
+                }
+                handle.Complete((Object)handle.Location.Data, true, null);
             }
-            public override bool CanProvide(Type type, IResourceLocation location) => type.IsInstanceOfType(_asset);
-            public override void Provide(ProvideHandle handle) => handle.Complete(_asset, true, null);
             public override void Release(IResourceLocation location, object asset) => Releases++;
         }
 

@@ -2,7 +2,7 @@
 
 > [文档首页](../README.md) · [安装](../Installation.md) · [资源制作](Resource/Authoring.md) · [内容交付](Resource/Delivery.md) · [音频](Audio/Resources.md)
 
-YL Resource 以官方 Addressables 为唯一资源内核。官方负责定位、依赖、加载、Bundle、Catalog、缓存和内容构建；YL 负责业务 Scope、独立 Lease、实例复用、框架接入与责任诊断。不维护另一份资源目录、Bundle 依赖图或版本存储。
+YL Resource 以官方 Addressables 为资源内核。官方负责定位、依赖、加载、Bundle、Catalog、缓存和内容构建。YL 负责业务 Scope、独立 Lease、实例复用、框架接入与责任诊断。显式启用 Win64 签名更新时，YL 另行保存本应用和渠道的版本记录及已验证制品，每次进程启动选用一份官方 Catalog。
 
 Runtime namespace 为 `YLFramework.Resource`，Editor 为 `YLFramework.Editor.Resource`，属于主包。主包正式依赖 Addressables；安装包、构造配置、读取 `ResourceSystem.Current` 或打开工作台都不会初始化资源。操作及 Unity 对象访问在主线程，不把 `Task.Run` 当加载入口。
 
@@ -164,7 +164,9 @@ Core 的默认 Module 场景与 SceneController 默认仍为 Single，不等于 
 
 `AcquireImageAsync` 通过受限官方 Provider 加载完整 HTTP(S) URL 或绝对本地 PNG/JPEG，仍使用同一 Handle/Lease。默认编码上限 32 MiB、16M 像素、并发 4；空闲缓存为 128 项、32 MiB RGBA 估计、30 秒 TTL。`ClearIdleImageCache()` 只归还空闲缓存引用，保留活跃租约。加载不改全局下载并发/证书策略；换代用版本 URL，不保证同 URL 强制刷新。
 
-`ResourceImage` 隔离替换、停用、销毁与晚回调；placeholder 借用，自建 Sprite 克隆自己销毁，不能销毁共享 Texture。直接指定图集及 Sprite 名时，先销毁组件自建的克隆，再归还 Atlas Lease。`AssetReferenceAtlasedSprite` 按 `Sprite` 查询，图集子对象由官方 Provider 持有和释放。
+`ResourceImage` 的 Catalog 地址按目标控件解析。`Image` 优先读取 `Sprite`，若目录中没有匹配的 Sprite，则尝试用 `Texture2D` 创建 Sprite。`RawImage` 读取 `Texture`。同类型有多个候选时报告地址歧义。
+
+`ResourceImage` 在替换、停用和销毁时归还旧请求和租约。组件借用占位图和共享 Texture，负责销毁自己创建的 Sprite。直接指定图集及 Sprite 名时，先销毁组件自建的克隆，再归还 Atlas Lease。`AssetReferenceAtlasedSprite` 按 `Sprite` 查询，图集子对象由官方 Provider 持有和释放。
 
 Core 通过 `ICoreResourceProvider` 消费资源；应用用 `ResourceStartup` 的 `bindCoreResourceProvider: true` 装配主包适配，之后再按 [UI 文档](UI.md)启动业务。`CorePrefabLease.Rent` 允许后端复用实例，不消费 Prefab 租约。Audio 播放、缓存和交叉淡化尾轨各持独立 Clip 责任，见[命名音频接入](Audio/Resources.md)。DataAssets/Gameplay 的配置根由领域 owner 持有，条目只借读；Scope 不能替代业务登记注销。Localization 走官方包，与 YL 共享官方设施而不共享释放权。详见[选装手册](../README.md#选装能力)。
 

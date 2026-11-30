@@ -547,12 +547,14 @@ namespace YLFramework.Resource
                 // A scene in an external unload is not proof of its actual end. Await its event.
                 return;
             }
-            var failure = System.CheckSceneUnload(this);
-            if (failure != null)
+            if (!System.CanSubmitSceneUnload(this, out var failure))
             {
-                _trace.StartWork(ResourceEventPhase.SceneCleanup).Record(ResourceEventKind.Work,
-                    ResourceRequestStatus.Failed, failure.Kind, _loadWaitEnded);
-                FailRound(failure);
+                if (failure != null)
+                {
+                    _trace.StartWork(ResourceEventPhase.SceneCleanup).Record(ResourceEventKind.Work,
+                        ResourceRequestStatus.Failed, failure.Kind, _loadWaitEnded);
+                    FailRound(failure);
+                }
                 return;
             }
             _unloadWork = _trace.StartWork(ResourceEventPhase.SceneUnload);

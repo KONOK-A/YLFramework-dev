@@ -908,6 +908,85 @@ namespace YLFramework.Tests.Resource
             Assert.That(owned.IsValid(), Is.False);
         }
 
+        [UnityTest]
+        public IEnumerator StopDrainsDeferredSceneInAnotherScopeAfterIndependentLeaseIsReturned()
+        {
+            var bootstrap = SceneManager.GetActiveScene();
+            using var assetRequest = _system.AcquireAsync<TextAsset>("ownership/message");
+            yield return Wait(() => assetRequest.IsDone);
+            using var independent = assetRequest.TakeResult();
+
+            using var loadedScope = _system.CreateScope("loaded scene");
+            using var loadedRequest = loadedScope.LoadSceneAsync(SceneAddress);
+            yield return Wait(() => loadedRequest.IsDone);
+            var loaded = loadedRequest.TakeResult();
+
+            using var deferredScope = _system.CreateScope("deferred scene");
+            using var deferredRequest = _system.LoadSceneAsync(SceneAddress, activateOnLoad: false);
+            yield return Wait(() => deferredRequest.IsDone);
+            var deferred = deferredScope.Own(Take(deferredRequest));
+            var scene = deferred.Scene;
+            var handle = LoadHandle(deferred);
+            Assert.That(loaded.isLoaded, Is.True);
+            Assert.That(scene.isLoaded, Is.False);
+
+            var activations = 0;
+            _system.SceneActivator = instance =>
+            {
+                activations++;
+                return instance.ActivateAsync();
+            };
+            using var blocked = _startup.StopAsync();
+            yield return Wait(() => blocked.IsDone);
+            Assert.That(blocked.Error?.Kind, Is.EqualTo(ResourceError.Busy));
+            Assert.That(loaded.isLoaded && handle.IsValid(), Is.True);
+            Assert.That(loadedScope.IsDisposed || deferredScope.IsDisposed, Is.False);
+            Assert.That(activations, Is.Zero);
+
+            independent.Dispose();
+            using var stop = _startup.StopAsync();
+            yield return Wait(() => stop.IsDone);
+            Assert.That(stop.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), stop.Error?.ToString());
+            Assert.That(activations, Is.EqualTo(1));
+            Assert.That(loaded.IsValid() || scene.IsValid() || handle.IsValid(), Is.False);
+            Assert.That(bootstrap.isLoaded, Is.True);
+            Assert.That(Owners(), Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator StopReportsDeferredActivationFailureAndAllowsLaterRetryAcrossScopes()
+        {
+            using var loadedScope = _system.CreateScope("loaded scene");
+            using var loadedRequest = loadedScope.LoadSceneAsync(SceneAddress);
+            yield return Wait(() => loadedRequest.IsDone);
+            var loaded = loadedRequest.TakeResult();
+            using var deferredScope = _system.CreateScope("deferred scene");
+            using var deferredRequest = _system.LoadSceneAsync(SceneAddress, activateOnLoad: false);
+            yield return Wait(() => deferredRequest.IsDone);
+            var deferred = deferredScope.Own(Take(deferredRequest));
+            var handle = LoadHandle(deferred);
+
+            _system.SceneActivator = _ => null;
+            using var rejected = _startup.StopAsync();
+            yield return Wait(() => rejected.IsDone);
+            var activationError = deferred.CleanupError;
+            yield return null;
+            yield return null;
+            var loadedScopeError = loadedScope.CloseError;
+            var heldOnFailure = loaded.isLoaded && handle.IsValid();
+
+            _system.SceneActivator = null;
+            using var retry = _startup.StopAsync();
+            yield return Wait(() => retry.IsDone);
+            Assert.That(retry.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), retry.Error?.ToString());
+            Assert.That(rejected.Error?.Kind, Is.EqualTo(ResourceError.LoadFailed));
+            Assert.That(rejected.Error, Is.SameAs(activationError));
+            Assert.That(loadedScopeError, Is.Null, "The first scope must keep waiting for the other scope's gate during the retry interval.");
+            Assert.That(heldOnFailure, Is.True);
+            Assert.That(deferred.IsSettled && !loaded.IsValid() && !handle.IsValid(), Is.True);
+            Assert.That(Owners(), Is.Empty);
+        }
+
         private static SceneLease Take(ResourceRequest<SceneLease> request)
         {
             Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), request.Error?.ToString());

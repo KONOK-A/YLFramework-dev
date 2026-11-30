@@ -56,6 +56,8 @@ Addressables 可能回退到缓存或内置目录。远端 hash 缺失、读取�
 
 ## 签名内容更新与重启回滚
 
+主包的签名更新支持 Win64 Player。安装内容和持久记录都需要位于本地 Windows 卷，普通签名制品与加密签名制品适用同一限制。其他目标可按本文开头的官方 Addressables 流程交付内容。
+
 会话由 `ResourceStartup` 在首次初始化 Addressables 前选定一份业务 Catalog。组合根先启动资源服务，再启用直接使用 Addressables 的功能和 Core、Audio、Localization 等消费者。每个进程只选一次，已有业务租约继续读取它所属的目录。普通内容只安装主包。加密内容在构建 A 时装入扩展，并在组合根向同一事务提供 `EncryptedResourceContentExtension`。
 
 发布首个支持该协议的 A 时，在 Player 中预置受信 RSA-3072 公钥、应用、渠道、平台、兼容标识、启动配置摘要和发布来源。发布端签名覆盖清单的原始 UTF-8 字节，私钥留在发布端。安装目录的 `StreamingAssets/aa` 包含固定的 `settings.json`、A 的 Catalog 和本地制品，以及 `yl-content-manifest.json` 和分离签名 `yl-content-manifest.sig`。先按[签名版本发布](Authoring.md#签名版本发布)构建和核对这些文件，再构建 A。
@@ -72,6 +74,17 @@ var boot = updates.LastStartup;
 var content = updates.ReadState();
 // 此时可以开放业务，并按 boot.Status 和 boot.Rejection 展示启动结果。
 ```
+
+**更换 Player 基线。** 只要 Player 仍携带同一份封存的安装清单，升级客户端代码和发布内容补丁都继续使用原来的 `storageDirectory`、兼容标识和版本记录。重新封存随包基线时，即使业务 API 仍兼容，也应在新 Player 中固定新的目录代次和兼容标识。以后发给这条基线的补丁共用其目录。旧目录保留原客户端的活动版、回滚点和最高成功序号。新目录首次启动读取新版自带的签名基线，远端可选内容按需重新下载。
+
+例如首代使用上例的 `storage`，第二代 Player 的组合根可改为以下代码。目录名由 Player 固定；应用补丁版本、远端公告、启动失败都不能触发换目录。若先前使用了自定义的绝对根路径，沿用那一路径作为 `storage`。
+
+```csharp
+var nextStorage = System.IO.Path.Combine(storage, "player-1");
+var updates = new ResourceContentUpdates(newPlayerTrust, announcementUri, nextStorage);
+```
+
+导入 [Resource Startup 样例](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)后，可调用 `ResourceStartupExample.CreateSignedUpdates(trust, announcementUri, storage, playerBaselineGeneration)`。原安装传 `0`，首次切换到独立目录传 `1`。不同基线的更新公告须匹配各自的信任配置，回滚只在当前基线内进行。
 
 | 阶段 | 入口与结果 |
 | --- | --- |
