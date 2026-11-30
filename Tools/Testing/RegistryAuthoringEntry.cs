@@ -12,8 +12,12 @@ using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
+using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.Compilation;
 using UnityEditor.PackageManager;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using PackageInfo = UnityEditor.PackageManager.PackageInfo;
 
@@ -23,6 +27,7 @@ namespace YLFramework.Testing
     public static class RegistryAuthoringEntry
     {
         private const string Flag = "-ylRegistryAuthoringRequest";
+        private const string StartupExampleRoot = "Assets/YLResourceStartupExample";
         private static Context current;
         private static int stableTicks;
 
@@ -146,55 +151,90 @@ namespace YLFramework.Testing
             var typeName = hybrid ? "YLFramework.Samples.HybridCLR.Editor.HybridCLRExampleAssets" : "YLFramework.Samples.Resource.Editor.ResourceStartupExampleEditor";
             var assembly = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == assemblyName);
             var type = assembly.GetType(typeName, true);
-            var signature = hybrid ? new[] { typeof(string), typeof(string) } : Type.EmptyTypes;
+            var signature = hybrid
+                ? new[] { typeof(string), typeof(string), typeof(AddressableAssetSettings), typeof(AddressableAssetGroup), typeof(AddressableAssetGroup) }
+                : new[] { typeof(AddressableAssetSettings) };
             var factory = type.GetMethod("Create", BindingFlags.Public | BindingFlags.Static, null, signature, null) ?? throw new InvalidOperationException("The real sample authoring factory is unavailable.");
+            if (AddressableAssetSettingsDefaultObject.GetSettings(false))
+                throw new InvalidOperationException("Preserve unknown default Addressables settings.");
+            var settings = AddressableAssetSettingsDefaultObject.GetSettings(true);
+            if (!settings)
+                throw new InvalidOperationException("Could not create owned official Addressables settings.");
+            settings.DisableCatalogUpdateOnStartup = true;
+            EditorUtility.SetDirty(settings);
+            AssetDatabase.SaveAssetIfDirty(settings);
+
             string creationPath = target;
             string creationGuid;
+            var settingsPath = AssetDatabase.GetAssetPath(settings);
+            var methodArguments = new JArray();
             if (!hybrid)
             {
-                creationPath = "Assets/YLResourceStartupExample";
+                creationPath = StartupExampleRoot;
                 if (Directory.Exists(Child(Text(request, "hostRoot"), creationPath)) || File.Exists(Child(Text(request, "hostRoot"), creationPath + ".meta")))
                     throw new InvalidOperationException("Preserve an unknown ResourceStartup factory output.");
-                var result = factory.Invoke(null, System.Array.Empty<object>());
+                const string neutralScenePath = "Assets/RegistryAuthoring/Neutral.unity";
+                var neutralScene = EditorSceneManager.OpenScene(neutralScenePath, OpenSceneMode.Single);
+                if (!neutralScene.IsValid() || neutralScene.isDirty || neutralScene.path != neutralScenePath)
+                    throw new InvalidOperationException("Could not open the owned saved scene for Resource Startup authoring.");
+                var result = factory.Invoke(null, new object[] { settings });
                 if (!(result is string created) || created != creationPath) throw new InvalidOperationException("The actual ResourceStartup factory returned a different output.");
                 creationGuid = AssetDatabase.AssetPathToGUID(creationPath);
                 AssetDatabase.CreateFolder("Assets", "YLFrameworkData");
                 var error = AssetDatabase.MoveAsset(created, target);
                 if (!string.IsNullOrEmpty(error)) throw new IOException("Could not move the actual project-owned sample output: " + error);
                 if (creationGuid != AssetDatabase.AssetPathToGUID(target)) throw new InvalidOperationException("Moving actual authored assets changed their GUID.");
+                methodArguments.Add(settingsPath);
             }
             else
             {
                 AssetDatabase.CreateFolder("Assets", "YLFrameworkData");
-                var result = factory.Invoke(null, new object[] { target, baseline }) as UnityEngine.Object;
+                var code = settings.CreateGroup("RegistryAuthoringCode", false, false, false, null,
+                    typeof(BundledAssetGroupSchema), typeof(ContentUpdateGroupSchema));
+                var sample = settings.CreateGroup("RegistryAuthoringSample", false, false, false, null,
+                    typeof(BundledAssetGroupSchema), typeof(ContentUpdateGroupSchema));
+                var result = factory.Invoke(null, new object[] { target, baseline, settings, code, sample }) as UnityEngine.Object;
                 if (!result || result.GetType().FullName != "YLFramework.Integrations.HybridCLR.Editor.HybridCLRBuildProfile" || AssetDatabase.GetAssetPath(result) != target + "/Profile.asset")
                     throw new InvalidOperationException("The actual HybridCLR factory returned no saved sample profile.");
                 if ((string)result.GetType().GetField("baselineDirectory").GetValue(result) != baseline ||
-                    (string)result.GetType().GetField("generatedAssetDirectory").GetValue(result) != target + "/Generated") throw new InvalidOperationException("The real HybridCLR profile did not retain its explicit authoring paths.");
+                    (string)result.GetType().GetField("generatedAssetDirectory").GetValue(result) != target + "/Generated" ||
+                    !Equals(result.GetType().GetField("addressableSettings").GetValue(result), settings) ||
+                    !Equals(result.GetType().GetField("codeGroup").GetValue(result), code)) throw new InvalidOperationException("The real HybridCLR profile did not retain its explicit authoring inputs.");
                 creationGuid = AssetDatabase.AssetPathToGUID(target);
+                methodArguments.Add(target);
+                methodArguments.Add(baseline);
+                methodArguments.Add(settingsPath);
+                methodArguments.Add(AssetDatabase.GetAssetPath(code));
+                methodArguments.Add(AssetDatabase.GetAssetPath(sample));
             }
+            AssetDatabase.SaveAssets();
             if (Directory.Exists(Safe(baseline)) || File.Exists(Safe(baseline))) throw new InvalidOperationException("Asset authoring unexpectedly created a native/build baseline.");
             AssertGeneratedTypes(context);
             return new JObject { ["status"] = "Generated", ["sentinel"] = false, ["factoryType"] = type.FullName, ["factoryAssembly"] = assembly.GetName().Name,
-                ["factoryMethod"] = hybrid ? "Create(System.String,System.String)" : "Create()", ["creationPath"] = creationPath, ["creationGuid"] = creationGuid,
+                ["factoryMethod"] = "Create(" + string.Join(",", signature.Select(parameter => parameter.FullName)) + ")", ["creationPath"] = creationPath, ["creationGuid"] = creationGuid,
                 ["assetDirectory"] = target, ["baselineDirectory"] = baseline, ["baselineCreated"] = false,
-                ["methodArguments"] = hybrid ? new JArray(target, baseline) : new JArray() };
+                ["methodArguments"] = methodArguments };
         }
 
         private static void AssertGeneratedTypes(Context context)
         {
             var root = Text(context.request, "assetDirectory");
             var expected = Hybrid(context)
-                ? new[] { new[] { "Project.asset", "YLFramework.Editor.Resource.ResourceProject" }, new[] { "Recipe.asset", "YLFramework.Editor.Resource.ResourceBuildRecipe" },
-                    new[] { "Profile.asset", "YLFramework.Integrations.HybridCLR.Editor.HybridCLRBuildProfile" }, new[] { "Data/message.json", "UnityEngine.TextAsset" }, new[] { "Data/HotView.prefab", "UnityEngine.GameObject" } }
-                : new[] { new[] { "Project.asset", "YLFramework.Editor.Resource.ResourceProject" }, new[] { "Content/Data.asset", "YLFramework.Samples.Resource.ResourceStartupExampleData" },
-                    new[] { "Content/Message.txt", "UnityEngine.TextAsset" }, new[] { "Content/Tone.wav", "UnityEngine.AudioClip" }, new[] { "Example.unity", "UnityEditor.SceneAsset" } };
+                ? new[] { new[] { "Profile.asset", "YLFramework.Integrations.HybridCLR.Editor.HybridCLRBuildProfile" },
+                    new[] { "Data/message.json", "UnityEngine.TextAsset" }, new[] { "Data/HotView.prefab", "UnityEngine.GameObject" } }
+                : new[] { new[] { "Content/Data.asset", "YLFramework.Samples.Resource.ResourceStartupExampleData" },
+                    new[] { "Content/Message.txt", "UnityEngine.TextAsset" }, new[] { "Content/Cue.wav", "UnityEngine.AudioClip" },
+                    new[] { "Content/Preview.png", "UnityEngine.Texture2D" }, new[] { "Content/ScopedPrefab.prefab", "UnityEngine.GameObject" },
+                    new[] { "Content/Business.unity", "UnityEditor.SceneAsset" }, new[] { "Bootstrap.unity", "UnityEditor.SceneAsset" } };
             foreach (var pair in expected)
             {
                 var path = root + "/" + pair[0];
                 if (!File.Exists(Child(Text(context.request, "hostRoot"), path)) || AssetDatabase.GetMainAssetTypeAtPath(path)?.FullName != pair[1] ||
                     !AssetDatabase.LoadMainAssetAtPath(path)) throw new InvalidOperationException("Actual sample-generated asset/type is missing: " + path);
             }
+            var settings = AddressableAssetSettingsDefaultObject.GetSettings(false);
+            if (!settings || AssetDatabase.GetAssetPath(settings) != AddressableAssetSettingsDefaultObject.DefaultAssetPath)
+                throw new InvalidOperationException("Actual owned official Addressables settings did not load.");
             if (Hybrid(context))
             {
                 var prefab = AssetDatabase.LoadMainAssetAtPath(root + "/Data/HotView.prefab") as GameObject;
@@ -350,9 +390,11 @@ namespace YLFramework.Testing
         private static JObject Snapshot(Context context, string relative, bool generated)
         {
             var host = Text(context.request, "hostRoot"); var root = Child(host, relative);
-            var directories = new List<string> { root }; directories.AddRange(TreeDirectories(root));
+            var roots = new List<string> { root };
+            if (generated) roots.Add(Child(host, AddressableAssetSettingsDefaultObject.kDefaultConfigFolder));
+            var directories = roots.Concat(roots.SelectMany(TreeDirectories)).ToList();
             if (generated) directories.Add(Child(host, "Assets/YLFrameworkData"));
-            var files = new JArray(TreeFiles(root).OrderBy(p => p, StringComparer.Ordinal).Select(path =>
+            var files = new JArray(roots.SelectMany(TreeFiles).OrderBy(p => p, StringComparer.Ordinal).Select(path =>
             {
                 var asset = path.EndsWith(".meta", StringComparison.Ordinal) ? path.Substring(0, path.Length - 5) : path;
                 var assetRelative = Relative(host, asset); var meta = asset + ".meta";
@@ -508,19 +550,21 @@ namespace YLFramework.Testing
                 for (var directory = importing; Inside(directory, Child(host, "Assets")); directory = Path.GetDirectoryName(directory))
                 { allowedDirectories.Add(directory); allowed.Add(directory + ".meta"); }
             }
+            var authoringRoots = new[] { Text(request, "assetDirectory"), StartupExampleRoot, AddressableAssetSettingsDefaultObject.kDefaultConfigFolder }
+                .Select(relative => Child(host, relative)).ToArray();
             foreach (var file in TreeFiles(Child(host, "Assets")))
             {
                 if (allowed.Contains(file)) continue;
                 if (importing != null && Inside(file, importing)) continue;
-                if (!initial && context.authorIssued && (Inside(file, Child(host, Text(request, "assetDirectory"))) || file == Child(host, Text(request, "assetDirectory") + ".meta") ||
-                    file == Child(host, "Assets/YLFrameworkData.meta") || Inside(file, Child(host, "Assets/YLResourceStartupExample")) || file == Child(host, "Assets/YLResourceStartupExample.meta"))) continue;
+                if (!initial && context.authorIssued && (authoringRoots.Any(root => file == root + ".meta" || Inside(file, root)) ||
+                    file == Child(host, "Assets/YLFrameworkData.meta"))) continue;
                 throw new InvalidOperationException("Unknown Assets content must not be adopted, overwritten or deleted: " + Relative(host, file));
             }
             foreach (var directory in TreeDirectories(Child(host, "Assets")))
             {
                 if (allowedDirectories.Contains(directory) || (importing != null && Inside(directory, importing))) continue;
-                if (!initial && context.authorIssued && (directory == Child(host, "Assets/YLFrameworkData") || directory == Child(host, Text(request, "assetDirectory")) ||
-                    Inside(directory, Child(host, Text(request, "assetDirectory"))) || directory == Child(host, "Assets/YLResourceStartupExample") || Inside(directory, Child(host, "Assets/YLResourceStartupExample")))) continue;
+                if (!initial && context.authorIssued && (authoringRoots.Any(root => directory == root || Inside(directory, root)) ||
+                    directory == Child(host, "Assets/YLFrameworkData"))) continue;
                 throw new InvalidOperationException("Unknown empty/user directory must not be adopted or overwritten: " + Relative(host, directory));
             }
             if (initial && phase == "Author" && (Directory.Exists(Child(host, "Assets/YLFrameworkData")) || File.Exists(Child(host, "Assets/YLFrameworkData.meta")))) throw new InvalidOperationException("Preserve unknown output directory.");

@@ -64,7 +64,7 @@ namespace YLFramework.Core.Tests
         public void ScriptableObjectGenerationRejectsAnInstalledPackageEvenWhenItIsLocallyWritable()
         {
             var folder = FrameworkPackagePaths.AssetPath(typeof(YLFrameworkRoot).Assembly, "Prefabs");
-            var instance = ScriptableObject.CreateInstance<global::YLFramework.Editor.Resource.ResourceProject>();
+            var instance = ScriptableObject.CreateInstance<global::YLFramework.Audio.AudioMixerConfig>();
             try
             {
                 Assert.Throws<ArgumentException>(() => instance.CreateAsset(folder));

@@ -251,7 +251,7 @@ namespace YLFramework.Equipment
                 throw new ArgumentNullException(nameof(resources));
             }
 
-            if (!address.IsValid || address.SubAsset != null)
+            if (!address.IsValid)
             {
                 throw new ResourceException(ResourceError.InvalidAddress, "An Equipment config requires an exact project/path address.");
             }

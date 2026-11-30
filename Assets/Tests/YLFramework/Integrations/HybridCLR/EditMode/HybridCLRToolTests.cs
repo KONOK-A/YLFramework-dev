@@ -32,7 +32,6 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             {
                 var profile = (HybridCLRBuildProfile)ProfileTool("Create", root + "/Game.asset");
                 Assert.That(profile.schemaVersion, Is.EqualTo(2));
-                Assert.That(profile.recipe, Is.Null);
                 Assert.That(profile.addressableSettings, Is.SameAs(AddressableAssetSettingsDefaultObject.GetSettings(false)));
                 Assert.That(profile.codeGroup, Is.Null, "The tool must not silently choose an official code group.");
                 Assert.That(profile.target, Is.EqualTo(BuildTarget.StandaloneWindows64));
@@ -56,7 +55,6 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 Assert.That((bool)profile || (bool)official || (bool)code, Is.False);
                 var restored = AssetDatabase.LoadAssetAtPath<HybridCLRBuildProfile>(paths[0]);
                 Assert.That(restored.schemaVersion, Is.EqualTo(2));
-                Assert.That(restored.recipe, Is.Null);
                 Assert.That(restored.projectId, Is.EqualTo(projectId));
                 Assert.That(restored.development, Is.EqualTo(development));
                 Assert.That(restored.baseProfile, Is.Null);
@@ -407,7 +405,6 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 var official = CreateOfficialSettings(officialRoot, out var code, out var sample);
                 var profile = HybridCLRExampleAssets.Create(root, Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical("Build/HybridCLR/ToolTest-" + Guid.NewGuid().ToString("N"))), official, code, sample);
                 Assert.That(profile.schemaVersion, Is.EqualTo(2));
-                Assert.That(profile.recipe, Is.Null);
                 Assert.That(profile.addressableSettings, Is.SameAs(official));
                 Assert.That(profile.codeGroup, Is.SameAs(code));
                 Assert.That(profile.appContentCompatibilityId, Is.EqualTo("hybridclr-aa-base-v2"));

@@ -56,7 +56,7 @@ namespace YLFramework.Editor.Resource
             using var scroll = new EditorGUILayout.ScrollViewScope(_scroll);
             _scroll = scroll.scrollPosition;
             GUILayout.Label("Addressables Authoring", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Settings, Groups, Labels, Profiles and AssetReference are the only authoring authority. This window never builds a private Catalog or publishes snapshots.", MessageType.Info);
+            EditorGUILayout.HelpBox("The Workbench uses official Addressables Settings, Groups, Labels, Profiles and AssetReference.", MessageType.Info);
             settings = (AddressableAssetSettings)EditorGUILayout.ObjectField("Official Settings", settings, typeof(AddressableAssetSettings), false);
             if (GUILayout.Button("Open Official Addressables Groups"))
             {

@@ -81,7 +81,7 @@ Debug.Log(anotherOwner.Asset.text);
 
 若同一 PNG 的地址在打包目录中同时匹配 `Sprite` 和 `Texture2D`，`AcquireAsync<UnityEngine.Object>` 会返回 `InvalidAddress` 并列出候选类型。按用途改用 `AcquireAsync<Sprite>` 或 `AcquireAsync<Texture2D>`；若同一类型仍有多个位置，改用唯一地址、修正 Label，或在确实需要多项时使用 `AcquireBatchAsync<T>`。
 
-`ResourceAddress(projectId, path)` 用于表达框架模块的业务命名空间，投影为官方地址 `projectId/path`，不挂载私有 Catalog。子对象用明确的官方 `AssetReference`，不能把 localId 字符串当作官方子对象名。
+`ResourceAddress(projectId, path)` 将模块的业务命名空间和资源路径组合为官方地址 `projectId/path`。通过官方 `AssetReference` 选择具体子对象。
 
 ## 必需资源批量
 

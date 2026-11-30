@@ -125,4 +125,4 @@ pwsh -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLDocumentationNo
 
 ## CI 边界
 
-[Repository Tooling (No Unity)](../../.github/workflows/dotnet.yml) 校验仓库工具、包和迁移合同，并核对固定提交打包。Unity、Player 和设备验收走本页对应入口。合入证据应标明实际运行范围和结果路径。
+[Repository Tooling (No Unity)](../../.github/workflows/dotnet.yml) 校验仓库工具和包合同，并核对固定提交打包。Unity、Player 和设备验收走本页对应入口。合入证据应标明实际运行范围和结果路径。

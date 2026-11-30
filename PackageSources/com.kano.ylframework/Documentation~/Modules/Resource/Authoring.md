@@ -22,7 +22,7 @@
 
 **目录格式选择：** 如果使用 `1.25.0` 并依赖 Build Settings 场景键，请保留默认 JSON，不添加 `ENABLE_BINARY_CATALOG`。在 Unity 2022.3 的实建二进制目录中，启用 `IncludeBuildSettingsScenes` 后，官方定位器查询场景键可能抛异常，即使 Bundle 地址与场景键不重名。YL 作者预检通过不代表官方定位器一定能读取它。关闭该选项会停止发布这些内建场景键，并非等价修复；这个非默认组合尚无 Win64 Player 验证。`2.10.3` 默认使用二进制目录，不需要此宏。两版各自的默认目录均已通过 Win64 IL2CPP Player 验证。
 
-官方支持的 Folder、AssetReference 子对象、共享依赖、分包和 Analyze/Build Report 按实际安装版本使用。子对象不能靠旧框架 localId 拼接猜名称；名称重名或身份无法表达时必须修正真实引用。
+官方支持的 Folder、AssetReference 子对象、共享依赖、分包和 Analyze/Build Report 按实际安装版本使用。通过官方 AssetReference 选择子对象，遇到名称冲突时修正资产引用。
 
 ## 常量与图集
 
@@ -32,7 +32,7 @@
 
 工作台用 **Generate Official Address / Label Constants** 生成 `YLResourceReferences.cs`；默认目录为 `Assets/YLFrameworkData/Generated/ResourceReferences`，自有 asmdef 引用生成的 `YLFramework.Generated.ResourceNames`。目录有未知文件、已有生成物被改写或其他位置已存在同名 asmdef 时会拒绝覆盖。先保留原文件及 `.meta`，由项目所有者核对实际消费者和程序集归属，处理冲突后重新生成，不另建同名程序集。
 
-图集使用 Unity `SpriteAtlas`，准备 Packables 与目标平台设置，登记为官方 Entry。YL 的作者辅助不保留私有 Atlas Runtime 或分包算法。需要读取具体 Sprite 时持有 Atlas Lease，销毁自己得到的 Sprite 克隆后再归还 Atlas。
+图集使用 Unity `SpriteAtlas`，准备 Packables 与目标平台设置，登记为官方 Entry。需要读取具体 Sprite 时持有 Atlas Lease，销毁自己得到的 Sprite 克隆后再归还 Atlas。
 
 共享对象和 SpriteAtlas 原资产不因预览、显示或 Runtime 消费被修改。Player 中图集像素、裁剪、依赖和释放必须实测；Editor 构建或 AssetDatabase 预览不是目标平台运行证明。
 
@@ -102,5 +102,3 @@ var signature = ResourceContentManifestWriter.Sign(payload, keyId, signingKey);
 3. 用 **Stop Or Retry Example Shutdown** 等待正常关闭；Player 验证则先按上述流程构建正式内容。源码见[样例运行组件](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)。
 
 若需复查进入 Play 时很快结束的请求，先选 **YLFramework → Resource → Record Next Play**，复现后打开 **Workbench → Runtime Diagnostics** 查看请求事件。录制周期、指纹与手动快照的区别见[停止与诊断](../Resource.md#停止与诊断)。
-
-旧私有资源配置与制品不是官方 Addressables 构建输入。保留项目原资产与 `.meta`，在官方 Groups 中登记源资产并重新构建配套内容；不能把旧 Catalog、Bundle 或 HybridCLR 基座当作本次构建输出。

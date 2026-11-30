@@ -100,12 +100,11 @@ namespace YLFramework.Tests.ResourceBuild
 
         [Test]
         [Category("YL.UPM.Generators")]
-        public void ResourceAuthorWindowUsesOfficialSettingsWithoutPrivateBuildRecipeFields()
+        public void ResourceAuthorWindowUsesOfficialSettings()
         {
             AssertOwnedHost();
             var fields = typeof(ResourceWorkbenchWindow).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
             Assert.That(fields.Single(field => field.Name == "settings").FieldType, Is.EqualTo(typeof(AddressableAssetSettings)));
-            Assert.That(fields.Any(field => field.FieldType == typeof(ResourceProject) || field.FieldType == typeof(ResourceBuildRecipe)), Is.False);
             ResourceAddressablesTestContent.BuildForConsumers();
             var window = ScriptableObject.CreateInstance<ResourceWorkbenchWindow>();
             var copy = ScriptableObject.CreateInstance<ResourceWorkbenchWindow>();

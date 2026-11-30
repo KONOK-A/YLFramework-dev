@@ -2,7 +2,6 @@ using System;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
-using YLFramework.Editor.Resource;
 
 namespace YLFramework.Integrations.HybridCLR.Editor
 {
@@ -10,14 +9,11 @@ namespace YLFramework.Integrations.HybridCLR.Editor
     [CreateAssetMenu(menuName = "YLFramework/HybridCLR/Build Profile", fileName = "HybridCLRBuildProfile")]
     public sealed class HybridCLRBuildProfile : ScriptableObject
     {
-        /// <summary>旧资产的迁移输入；非空时拒绝构建，不自动改写旧配方。</summary>
-        [HideInInspector]
-        public ResourceBuildRecipe recipe;
-        /// <summary>新版基座合同；旧配置须明确迁移并重新构建，不兼容旧冻结基座。</summary>
+        /// <summary>Addressables 构建配置的格式版本。</summary>
         public int schemaVersion = 2;
         public AddressableAssetSettings addressableSettings;
         public AddressableAssetGroup codeGroup;
-        /// <summary>仅作为规范 address 的业务命名空间，不表示私有 Catalog。</summary>
+        /// <summary>官方 Addressables 地址使用的业务命名空间。</summary>
         public string projectId;
         public BuildTarget target = BuildTarget.StandaloneWindows64;
         public string appContentCompatibilityId = "aa-base-v2";

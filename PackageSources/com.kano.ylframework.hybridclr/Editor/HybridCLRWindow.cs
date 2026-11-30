@@ -7,7 +7,7 @@ using YLFramework.Editor.Resource;
 
 namespace YLFramework.Integrations.HybridCLR.Editor
 {
-    /// <summary>显式编排新版基座和内容更新；不安装运行库、不改旧配方、不执行私有发布或部署。</summary>
+    /// <summary>编排 Addressables 原生基座及内容更新构建。</summary>
     public sealed class HybridCLRWindow : EditorWindow
     {
         [SerializeField] private HybridCLRBuildProfile profile;
@@ -23,7 +23,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             using var scroll = new EditorGUILayout.ScrollViewScope(_scroll);
             _scroll = scroll.scrollPosition;
-            EditorGUILayout.HelpBox("Schema 2 uses official Addressables entries and content builds. Legacy profiles and native bases are rejected, never upgraded in place. Downloading new DLLs does not make loaded code replaceable; changing code after load requires restart.", MessageType.Info);
+            EditorGUILayout.HelpBox("Build with a schema 2 profile and official Addressables entries. Content updates require its compatible frozen native base. Changing code after load requires restart.", MessageType.Info);
             if (GUILayout.Button("Official HybridCLR Settings"))
             {
                 SettingsService.OpenProjectSettings("Project/HybridCLR Settings");

@@ -7,6 +7,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
+using YLFramework.Audio;
 using YLFramework.Editor.Core;
 using YLFramework.Editor.Resource;
 
@@ -126,7 +127,7 @@ namespace YLFramework.Tests.ResourceEditor
                     CreateModuleCommand.CreateModule(SessionState.GetString(StateKey + ".Module", ""), "Project", false, "");
                     break;
                 case 'S':
-                    var asset = ScriptableObject.CreateInstance<ResourceProject>();
+                    var asset = ScriptableObject.CreateInstance<AudioMixerConfig>();
                     try
                     {
                         asset.CreateAsset();
@@ -202,7 +203,7 @@ namespace YLFramework.Tests.ResourceEditor
             var error = Assert.Throws<InvalidOperationException>(() => GenerateReferences("legacy.key"));
 
             Assert.That(error.Message.Replace('\\', '/'), Does.Contain(assembly));
-            Assert.That(error.Message, Does.Contain(AssemblyName).And.Contain("Documentation~/Modules/Resource.md"));
+            Assert.That(error.Message, Does.Contain(AssemblyName).And.Contain("Documentation~/Modules/Resource/Authoring.md"));
             Assert.That(Directory.Exists(LegacyRoot + "/Generated"), Is.False);
             for (int index = 0; index < paths.Length; index++)
             {
@@ -238,7 +239,7 @@ namespace YLFramework.Tests.ResourceEditor
 
             var error = Assert.Throws<InvalidOperationException>(() => GenerateReferences("key"));
 
-            Assert.That(error.Message, Does.Contain(assembly).And.Contain("Documentation~/Modules/Resource.md"));
+            Assert.That(error.Message, Does.Contain(assembly).And.Contain("Documentation~/Modules/Resource/Authoring.md"));
             Assert.That(Directory.Exists(LegacyRoot + "/Generated"), Is.False);
             CollectionAssert.AreEqual(before, File.ReadAllBytes(assembly));
             CollectionAssert.AreEqual(meta, File.ReadAllBytes(assembly + ".meta"));

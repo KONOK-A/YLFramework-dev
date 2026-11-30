@@ -10,7 +10,7 @@
 2. **构建配套内容。** 选择实际 Player 平台和 Profile，按[正式内容构建](Authoring.md#正式内容构建)归档本次官方状态。若显式构建内容后再构建 Player，选择 **Do not Build Addressables content on Player Build**，避免重建成不配套的版本。如果允许 Player 自动重建，则以 Player 实际使用的构建与其内容状态为准。
 3. **部署并运行。** 上传远端组生成的 Bundle；启用远端 Catalog 时再部署对应 Catalog 和 hash。不要上传私有状态归档，也不把开发机输出绝对路径写进 Player。安装、Editor 的 **Use Asset Database** 和内容构建都不能证明 Player 能访问所配置的 URL。
 
-只将官方 Addressables 制品当作当前资源输入。普通交付不依赖加密扩展、Windows 原生插件或旧私有资源快照。默认 SceneProvider 路径不支持自定义场景 Provider；其他 SDK 或 Provider 要分别核对平台、AOT、内容格式与释放。
+普通交付直接使用官方 Addressables 制品。需要加密时，按[可选的 Bundle 加密](#可选的-bundle-加密)安装扩展。默认 SceneProvider 路径不支持自定义场景 Provider；其他 SDK 或 Provider 要分别核对平台、AOT、内容格式与释放。
 
 ## API 边界
 
@@ -65,8 +65,11 @@ Addressables 可能回退到缓存或内置目录。远端 hash 缺失、读取�
 Player 的 `ResourceContentManifestTrust` 接收内置公钥的 `RSAParameters`（模数、指数）和允许下载的 HTTPS 目录。公告 URL 也须位于受信目录。组合根可使用下面的主线程方法体。`trust`、`announcementUri` 和 `startup` 由应用持有。
 
 ```csharp
-string storage = System.IO.Path.Combine(UnityEngine.Application.persistentDataPath, "resource-content");
-var updates = new ResourceContentUpdates(trust, announcementUri, storage);
+const uint playerBaselineGeneration = 0;
+string storageRoot = System.IO.Path.Combine(UnityEngine.Application.persistentDataPath, "resource-content");
+string storageDirectory = System.IO.Path.Combine(storageRoot,
+    "player-" + playerBaselineGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture));
+var updates = new ResourceContentUpdates(trust, announcementUri, storageDirectory);
 startup = new ResourceStartup(configuration: null, bindCoreResourceProvider: true,
     audioProjects: null, contentUpdates: updates);
 await startup.StartAsync();
@@ -75,16 +78,9 @@ var content = updates.ReadState();
 // 此时可以开放业务，并按 boot.Status 和 boot.Rejection 展示启动结果。
 ```
 
-**更换 Player 基线。** 只要 Player 仍携带同一份封存的安装清单，升级客户端代码和发布内容补丁都继续使用原来的 `storageDirectory`、兼容标识和版本记录。重新封存随包基线时，即使业务 API 仍兼容，也应在新 Player 中固定新的目录代次和兼容标识。以后发给这条基线的补丁共用其目录。旧目录保留原客户端的活动版、回滚点和最高成功序号。新目录首次启动读取新版自带的签名基线，远端可选内容按需重新下载。
+**更换 Player 基线。** 用同一绝对 `storageRoot` 存放各代基线，首代使用 `player-0`。携带同一份封存安装清单的 Player 共用目录代次、兼容标识和版本记录。重新封存随包基线时，在新 Player 中固定下一代目录及其兼容标识，例如第二代使用 `player-1`。各代目录分别保存对应基线的活动版、回滚点和最高成功序号。新目录首次启动读取随包的签名基线，远端可选内容按需下载。
 
-例如首代使用上例的 `storage`，第二代 Player 的组合根可改为以下代码。目录名由 Player 固定；应用补丁版本、远端公告、启动失败都不能触发换目录。若先前使用了自定义的绝对根路径，沿用那一路径作为 `storage`。
-
-```csharp
-var nextStorage = System.IO.Path.Combine(storage, "player-1");
-var updates = new ResourceContentUpdates(newPlayerTrust, announcementUri, nextStorage);
-```
-
-导入 [Resource Startup 样例](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)后，可调用 `ResourceStartupExample.CreateSignedUpdates(trust, announcementUri, storage, playerBaselineGeneration)`。原安装传 `0`，首次切换到独立目录传 `1`。不同基线的更新公告须匹配各自的信任配置，回滚只在当前基线内进行。
+导入 [Resource Startup 样例](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)后，可调用 `ResourceStartupExample.CreateSignedUpdates(trust, announcementUri, storageRoot, playerBaselineGeneration)`。应用可指定自己的绝对存储根路径。不同基线的更新公告须匹配各自的信任配置，回滚在对应基线的目录内完成。
 
 | 阶段 | 入口与结果 |
 | --- | --- |
@@ -101,9 +97,9 @@ var updates = new ResourceContentUpdates(newPlayerTrust, announcementUri, nextSt
 
 普通签名补丁在有正文进展时可持续接收。服务器返回强 `ETag` 时可以保存已刷盘的前缀，下次携带 `Range` 与 `If-Range` 请求剩余字节。客户端收到完整 `200` 时从头接收，制品通过整文件长度与 SHA-256 验证后才发布。
 
-强退后读取最近一份完整的断点记录。归属已确认且已收全的暂存可直接在本地校验全长和摘要，通过后无需请求该制品。摘要不符时先记录断点失效，再尝试回收。如果坏暂存仍被占用，新的下载从零写入独立暂存。重试会在写者锁内先回收归属可查的失效断点，再检查目标卷余量。旧格式的部分断点缺少文件身份，重试时从零接收。旧格式的完整候选仍可在本地核验后发布。
+强退后读取双槽中最近一份校验通过的断点记录，并核对暂存文件身份。归属已确认且已收全的暂存可直接在本地校验全长和摘要，通过后无需请求该制品。摘要不符时先记录断点失效，再尝试回收。坏暂存仍被占用或记录无法确认归属时，新的下载从零写入独立暂存。重试会在写者锁内先回收归属可查的失效断点，再检查目标卷余量。
 
-应用须保留自有数据目录，包括按应用和渠道隔离的持久记录。记录损坏、当前版本不可读或官方初始化后的提交失败会关闭本次资源启动。保留现场并让用户退出重启，按具体启动错误诊断。普通旧安装继续使用前面的官方交付入口。签名模式的版本检查和激活统一走 `ResourceContentUpdates`。
+应用须保留自有数据目录，包括按应用和渠道隔离的持久记录。记录损坏、当前版本不可读或官方初始化后的提交失败会关闭本次资源启动。保留现场并让用户退出重启，按具体启动错误诊断。普通资源交付使用官方 Addressables 的[内置与远端内容流程](#内置与远端内容)。签名模式的版本检查和激活统一走 `ResourceContentUpdates`。
 
 ### 查询本应用的补丁缓存
 

@@ -241,7 +241,7 @@ namespace YLFramework.Mission
         {
             if (resources == null)
                 throw new ArgumentNullException(nameof(resources));
-            if (!address.IsValid || address.SubAsset != null)
+            if (!address.IsValid)
             {
                 throw new ResourceException(ResourceError.InvalidAddress, "A Mission config requires an exact project/path address.");
             }

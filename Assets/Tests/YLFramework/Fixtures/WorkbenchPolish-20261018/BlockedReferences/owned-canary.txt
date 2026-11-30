@@ -1,1 +1,0 @@
-Owned conflict for partial-success GUI. Do not replace with generated source.

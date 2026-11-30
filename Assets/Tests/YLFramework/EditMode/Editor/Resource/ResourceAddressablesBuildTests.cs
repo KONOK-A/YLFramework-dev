@@ -514,14 +514,14 @@ namespace YLFramework.Tests.Resource
         public void EditorOnlyAssetCannotBeSilentlyOmittedFromAnExplicitOfficialBuild()
         {
             var path = _root + "/EditorOnly.asset";
-            var recipe = ScriptableObject.CreateInstance<ResourceBuildRecipe>();
-            AssetDatabase.CreateAsset(recipe, path);
+            var editorAsset = ScriptableObject.CreateInstance<AddressableAssetSettingsDefaultObject>();
+            AssetDatabase.CreateAsset(editorAsset, path);
             var guid = AssetDatabase.AssetPathToGUID(path);
             var group = _settings.DefaultGroup;
             var entry = _settings.CreateOrMoveEntry(guid, group);
             Assert.That(entry, Is.Not.Null, "The official settings must actually contain the selected Editor-only asset.");
             entry.SetAddress("demo/editor-only");
-            Assert.That(entry.MainAssetType, Is.EqualTo(typeof(ResourceBuildRecipe)));
+            Assert.That(entry.MainAssetType, Is.EqualTo(typeof(AddressableAssetSettingsDefaultObject)));
             SaveSettings();
             var bytes = File.ReadAllBytes(path);
             var meta = File.ReadAllBytes(path + ".meta");
@@ -546,7 +546,8 @@ namespace YLFramework.Tests.Resource
                 Assert.That(Path.GetFileNameWithoutExtension(CompilationPipeline.GetAssemblyNameFromScriptPath(asset)), Is.EqualTo("YLFramework.Editor"), file);
             }
             var assembly = typeof(ResourceEditorOperations).Assembly;
-            foreach (string type in new[] { "BuildScript", "AssetBundleExporter", "ResourceBuildMap", "ResourceBundleBuilder", "ResourceCatalogBuilder", "ResourcePublisher", "ResourceEditorSimulation" })
+            foreach (string type in new[] { "BuildScript", "AssetBundleExporter", "ResourceBuildMap", "ResourceBundleBuilder",
+                "ResourceCatalogBuilder", "ResourcePublisher", "ResourceEditorSimulation", "ResourceProject", "ResourceBuildRecipe", "ResourceAtlasConfiguration" })
             {
                 Assert.That(assembly.GetType("YLFramework.Editor.Resource." + type), Is.Null, type);
             }

@@ -15,30 +15,19 @@ namespace YLFramework.Resource
         {
             get;
         }
-        /// <summary>可选子资产身份；主资产为 null，正式 Bundle 目录使用 localId 的固定十进制表示。</summary>
-        public string SubAsset
-        {
-            get;
-        }
         /// <summary>是否由构造器建立了项目和路径；不检查目录登记、资源存在或会话状态。</summary>
         public bool IsValid => ProjectId != null && Path != null;
 
-        /// <summary>校验并原样保存地址三元组，不裁剪空白、不折叠路径或大小写。</summary>
+        /// <summary>校验并原样保存项目标识和逻辑路径。</summary>
         /// <param name="projectId">仅含允许 ASCII 字符的稳定项目标识。</param>
         /// <param name="path">使用正斜杠且不含空段、当前目录段或父目录段的逻辑路径。</param>
-        /// <param name="subAsset">可选的精确子资产键；不是附加在 path 中解析的片段。</param>
-        public ResourceAddress(string projectId, string path, string subAsset = null)
+        public ResourceAddress(string projectId, string path)
         {
             ValidateId(projectId, nameof(projectId));
             ValidatePath(path, nameof(path));
-            if (subAsset != null)
-            {
-                ValidatePath(subAsset, nameof(subAsset));
-            }
 
             ProjectId = projectId;
             Path = path;
-            SubAsset = subAsset;
         }
 
         /// <summary>拒绝空标识、特殊目录名及约定字符集之外的字符。</summary>
@@ -84,23 +73,23 @@ namespace YLFramework.Resource
             }
         }
 
-        /// <summary>按区分大小写的项目、路径和子资产三元组比较身份。</summary>
-        public bool Equals(ResourceAddress other) => ProjectId == other.ProjectId && Path == other.Path && SubAsset == other.SubAsset;
-        /// <summary>仅与相同地址类型按三元组比较。</summary>
+        /// <summary>按区分大小写的项目标识和路径比较地址。</summary>
+        public bool Equals(ResourceAddress other) => ProjectId == other.ProjectId && Path == other.Path;
+        /// <summary>按项目标识和路径比较同一类型的地址。</summary>
         public override bool Equals(object obj) => obj is ResourceAddress other && Equals(other);
-        /// <summary>为三元组生成集合散列值，不作为跨进程的持久摘要。</summary>
+        /// <summary>为项目标识和路径生成集合散列值，不作为跨进程的持久摘要。</summary>
         public override int GetHashCode()
         {
             unchecked
             {
-                return ((ProjectId?.GetHashCode() ?? 0) * 397 ^ (Path?.GetHashCode() ?? 0)) * 397 ^ (SubAsset?.GetHashCode() ?? 0);
+                return (ProjectId?.GetHashCode() ?? 0) * 397 ^ (Path?.GetHashCode() ?? 0);
             }
         }
         /// <summary>判断两个地址是否具有相同的精确身份。</summary>
         public static bool operator ==(ResourceAddress left, ResourceAddress right) => left.Equals(right);
         /// <summary>判断两个地址的精确身份是否不同。</summary>
         public static bool operator !=(ResourceAddress left, ResourceAddress right) => !left.Equals(right);
-        /// <summary>生成便于诊断的项目、路径及可选子资产文本，不提供反向解析协议。</summary>
-        public override string ToString() => SubAsset == null ? $"{ProjectId}:{Path}" : $"{ProjectId}:{Path}#{SubAsset}";
+        /// <summary>生成用于诊断的项目标识和路径文本。</summary>
+        public override string ToString() => $"{ProjectId}:{Path}";
     }
 }

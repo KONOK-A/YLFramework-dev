@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
+using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Settings;
 
 namespace UnityEngine
 {
@@ -24,6 +26,7 @@ namespace UnityEngine
     }
     public class TextAsset : Object { }
     public class AudioClip : Object { }
+    public class Texture2D : Object { }
     public static class Application
     {
         public static string dataPath;
@@ -31,14 +34,81 @@ namespace UnityEngine
         public static bool isBatchMode = true;
     }
 }
-namespace YLFramework.Editor.Resource
+namespace UnityEngine.SceneManagement
 {
-    public class ResourceProject : UnityEngine.ScriptableObject { }
-    public class ResourceBuildRecipe : UnityEngine.ScriptableObject { }
+    public struct Scene
+    {
+        public string path;
+        public bool isDirty => false;
+        public bool IsValid() => !string.IsNullOrEmpty(path);
+    }
+}
+namespace UnityEditor.SceneManagement
+{
+    public enum OpenSceneMode { Single }
+    public static class EditorSceneManager
+    {
+        public static string ActiveSceneFile;
+        public static UnityEngine.SceneManagement.Scene OpenScene(string path, OpenSceneMode mode)
+        {
+            var file = AssetDatabase.Full(path);
+            if (!File.Exists(file) || !File.Exists(file + ".meta")) throw new IOException("The saved neutral scene and its metadata are required.");
+            ActiveSceneFile = file;
+            return new UnityEngine.SceneManagement.Scene { path = path };
+        }
+    }
+}
+namespace UnityEditor.AddressableAssets
+{
+    public class AddressableAssetSettingsDefaultObject : UnityEngine.ScriptableObject
+    {
+        public const string kDefaultConfigFolder = "Assets/AddressableAssetsData";
+        public static string DefaultAssetPath => kDefaultConfigFolder + "/AddressableAssetSettings.asset";
+        public static AddressableAssetSettings GetSettings(bool create)
+        {
+            if (create && !Directory.Exists(AssetDatabase.Full(kDefaultConfigFolder)))
+            {
+                AssetDatabase.CreateFolder("Assets", "AddressableAssetsData");
+                AssetDatabase.Put(DefaultAssetPath, typeof(AddressableAssetSettings).FullName);
+                AssetDatabase.Put(kDefaultConfigFolder + "/DefaultObject.asset", typeof(AddressableAssetSettingsDefaultObject).FullName);
+            }
+            return AssetDatabase.LoadMainAssetAtPath(DefaultAssetPath) as AddressableAssetSettings;
+        }
+    }
+}
+namespace UnityEditor.AddressableAssets.Settings
+{
+    public class AddressableAssetSettings : UnityEngine.ScriptableObject
+    {
+        public bool DisableCatalogUpdateOnStartup;
+
+        public AddressableAssetGroup CreateGroup(string name, bool setAsDefault, bool readOnly, bool postEvent, object source, params Type[] schemas)
+        {
+            var groupDirectory = AddressableAssetSettingsDefaultObject.kDefaultConfigFolder + "/AssetGroups";
+            AssetDatabase.CreateFolder(AddressableAssetSettingsDefaultObject.kDefaultConfigFolder, "AssetGroups");
+            var path = groupDirectory + "/" + name + ".asset";
+            AssetDatabase.Put(path, typeof(AddressableAssetGroup).FullName);
+            var group = (AddressableAssetGroup)AssetDatabase.LoadMainAssetAtPath(path);
+            group.Settings = this;
+            return group;
+        }
+    }
+    public class AddressableAssetGroup : UnityEngine.ScriptableObject { public AddressableAssetSettings Settings; }
+}
+namespace UnityEditor.AddressableAssets.Settings.GroupSchemas
+{
+    public class BundledAssetGroupSchema { }
+    public class ContentUpdateGroupSchema { }
 }
 namespace YLFramework.Integrations.HybridCLR.Editor
 {
-    public class HybridCLRBuildProfile : UnityEngine.ScriptableObject { public string baselineDirectory; public string generatedAssetDirectory; }
+    public class HybridCLRBuildProfile : UnityEngine.ScriptableObject
+    {
+        public string baselineDirectory;
+        public string generatedAssetDirectory;
+        public AddressableAssetSettings addressableSettings;
+        public AddressableAssetGroup codeGroup;
+    }
 }
 namespace UnityEditor
 {
@@ -47,7 +117,11 @@ namespace UnityEditor
     public class DefaultAsset : UnityEngine.Object { }
     public class SceneAsset : UnityEngine.Object { }
     public class MonoScript : UnityEngine.Object { }
-    public static class EditorUtility { public static bool scriptCompilationFailed; }
+    public static class EditorUtility
+    {
+        public static bool scriptCompilationFailed;
+        public static void SetDirty(UnityEngine.Object value) { }
+    }
     public static class GameObjectUtility { public static int GetMonoBehavioursWithMissingScriptCount(UnityEngine.GameObject value) => 0; }
     public static class EditorApplication
     {
@@ -63,6 +137,8 @@ namespace UnityEditor
     public static class AssetDatabase
     {
         public static string Host;
+        public static void SaveAssets() { }
+        public static void SaveAssetIfDirty(UnityEngine.Object value) { }
         private static readonly Dictionary<string, UnityEngine.Object> values = new Dictionary<string, UnityEngine.Object>(StringComparer.OrdinalIgnoreCase);
         public static string Full(string path) => Path.Combine(Host, path.Replace('/', Path.DirectorySeparatorChar));
         public static string AssetPathToGUID(string path)
@@ -121,29 +197,38 @@ namespace UnityEditor
     {
         public static int FactoryCalls;
         public static string Fault;
-        public static string CreateResource()
+        public static string CreateResource(AddressableAssetSettings settings)
         {
+            if (settings != AddressableAssetSettingsDefaultObject.GetSettings(false) || !settings.DisableCatalogUpdateOnStartup)
+                throw new ArgumentException("Expected the official default settings with controlled Catalog startup.");
+            if (SceneManagement.EditorSceneManager.ActiveSceneFile != AssetDatabase.Full("Assets/RegistryAuthoring/Neutral.unity"))
+                throw new ArgumentException("Expected the host's saved neutral scene before authoring additive sample scenes.");
             FactoryCalls++;
             var root = "Assets/YLResourceStartupExample"; AssetDatabase.CreateFolder("Assets", "YLResourceStartupExample");
             if (Fault == "factory-empty") return root;
             AssetDatabase.CreateFolder(root, "Content");
-            AssetDatabase.Put(root + "/Project.asset", Fault == "wrong-type" ? "UnityEngine.TextAsset" : "YLFramework.Editor.Resource.ResourceProject");
-            AssetDatabase.Put(root + "/Content/Data.asset", "YLFramework.Samples.Resource.ResourceStartupExampleData");
-            AssetDatabase.Put(root + "/Content/Message.txt", "UnityEngine.TextAsset"); AssetDatabase.Put(root + "/Content/Tone.wav", "UnityEngine.AudioClip");
-            AssetDatabase.Put(root + "/Example.unity", "UnityEditor.SceneAsset");
+            AssetDatabase.Put(root + "/Content/Data.asset", Fault == "wrong-type" ? "UnityEngine.TextAsset" : "YLFramework.Samples.Resource.ResourceStartupExampleData");
+            AssetDatabase.Put(root + "/Content/Message.txt", "UnityEngine.TextAsset");
+            AssetDatabase.Put(root + "/Content/Cue.wav", "UnityEngine.AudioClip");
+            AssetDatabase.Put(root + "/Content/Preview.png", "UnityEngine.Texture2D");
+            AssetDatabase.Put(root + "/Content/ScopedPrefab.prefab", "UnityEngine.GameObject");
+            AssetDatabase.Put(root + "/Content/Business.unity", "UnityEditor.SceneAsset");
+            AssetDatabase.Put(root + "/Bootstrap.unity", "UnityEditor.SceneAsset");
             if (Fault == "factory-cache-write") File.AppendAllText(Path.Combine(AssetDatabase.Host, "Library/PackageCache/com.kano.ylframework/package.json"), "\n");
             return root;
         }
-        public static UnityEngine.Object CreateHybrid(string root, string baseline)
+        public static UnityEngine.Object CreateHybrid(string root, string baseline, AddressableAssetSettings settings, AddressableAssetGroup code, AddressableAssetGroup sample)
         {
+            if (code.Settings != settings || sample.Settings != settings || sample == code) throw new ArgumentException("Expected two owned official groups.");
             FactoryCalls++;
             AssetDatabase.CreateFolder("Assets/YLFrameworkData", Path.GetFileName(root));
             AssetDatabase.CreateFolder(root, "Generated"); AssetDatabase.CreateFolder(root + "/Generated", "hybridclr"); AssetDatabase.CreateFolder(root, "Data");
-            AssetDatabase.Put(root + "/Project.asset", "YLFramework.Editor.Resource.ResourceProject"); AssetDatabase.Put(root + "/Recipe.asset", "YLFramework.Editor.Resource.ResourceBuildRecipe");
             AssetDatabase.Put(root + "/Profile.asset", "YLFramework.Integrations.HybridCLR.Editor.HybridCLRBuildProfile");
             AssetDatabase.Put(root + "/Data/message.json", "UnityEngine.TextAsset"); AssetDatabase.Put(root + "/Data/HotView.prefab", "UnityEngine.GameObject");
             var profile = (YLFramework.Integrations.HybridCLR.Editor.HybridCLRBuildProfile)AssetDatabase.LoadMainAssetAtPath(root + "/Profile.asset");
             profile.baselineDirectory = baseline; profile.generatedAssetDirectory = root + "/Generated";
+            profile.addressableSettings = settings;
+            profile.codeGroup = code;
             return profile;
         }
     }

@@ -24,7 +24,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLRegistr
 
 入口要求 Windows PowerShell Core `7.6+`，将当前 `PackageSources` 复制到自有临时夹具，检查白名单、必需文档、依赖、元数据、GUID 与负载。它会创建工具自己的临时目录，不覆盖给定父目录的其他内容。
 
-本地可用 `-NodeRoot` 为工作区夹具额外运行固定版本的真实 npm pack。CI 的包与资源迁移组运行夹具合同，也运行 [Test-YLUpmPackages.ps1](../Testing/Tests/Test-YLUpmPackages.ps1)，检查来源包的文档、元数据、资产 GUID 和样例布局。CI 在固定提交候选任务中执行真实 npm pack。
+本地可用 `-NodeRoot` 为工作区夹具额外运行固定版本的真实 npm pack。CI 的 `Package registry contracts` 任务运行夹具合同和 [Test-YLUpmPackages.ps1](../Testing/Tests/Test-YLUpmPackages.ps1)，检查来源包的文档、元数据、资产 GUID 和样例布局。CI 在固定提交候选任务中执行真实 npm pack。
 
 ## 构建固定提交候选
 

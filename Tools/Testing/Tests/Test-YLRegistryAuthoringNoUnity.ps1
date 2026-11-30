@@ -35,11 +35,11 @@ try {
     $null = [Reflection.Assembly]::LoadFrom($stubAssembly)
     $sampleAssemblies = [ordered]@{
         'YLFramework.ResourceStartup.Sample' = 'namespace YLFramework.Samples.Resource { public class ResourceStartupExampleData : UnityEngine.ScriptableObject {} }'
-        'YLFramework.ResourceStartup.Sample.Editor' = 'namespace YLFramework.Samples.Resource.Editor { public static class ResourceStartupExampleEditor { public static string Create() => UnityEditor.ContractAssets.CreateResource(); } }'
+        'YLFramework.ResourceStartup.Sample.Editor' = 'using UnityEditor.AddressableAssets.Settings; namespace YLFramework.Samples.Resource.Editor { public static class ResourceStartupExampleEditor { public static string Create(AddressableAssetSettings settings) => UnityEditor.ContractAssets.CreateResource(settings); } }'
         'YLFramework.HybridCLR.Sample.Support' = 'namespace SampleSupport { public class Marker {} }'
         'YLFramework.HybridCLR.Sample.Entry' = 'namespace YLFramework.Samples.HybridCLR.HotUpdate { public class ExampleBehaviour : UnityEngine.Component {} }'
         'YLFramework.HybridCLR.Sample.Host' = 'namespace SampleHost { public class Marker {} }'
-        'YLFramework.HybridCLR.Sample.Editor' = 'namespace YLFramework.Samples.HybridCLR.Editor { public static class HybridCLRExampleAssets { public static UnityEngine.Object Create(string assets, string baseline) => UnityEditor.ContractAssets.CreateHybrid(assets, baseline); } }'
+        'YLFramework.HybridCLR.Sample.Editor' = 'using UnityEditor.AddressableAssets.Settings; namespace YLFramework.Samples.HybridCLR.Editor { public static class HybridCLRExampleAssets { public static UnityEngine.Object Create(string assets, string baseline, AddressableAssetSettings settings, AddressableAssetGroup code, AddressableAssetGroup sample) => UnityEditor.ContractAssets.CreateHybrid(assets, baseline, settings, code, sample); } }'
     }
     foreach ($name in $sampleAssemblies.Keys) {
         $dll = Join-Path $root ($name + '.dll')
@@ -118,6 +118,7 @@ try {
     function Get-YLHybridClrRegistrySdk { param($Approval, $Output, $RegistryUrl); return @{ dependencies = @{}; files = @(); evidence = @{ fixture = $true }; source = 'Registry'; version = '9.0.3' } }
     function Assert-YLHybridClrRegistryInstalled { param($Sdk, $Root) }
     $script:fault = ''; $script:catalogGuardsChecked = $false; $script:starts = [Collections.Generic.List[object]]::new()
+    $settingsPath = 'Assets/AddressableAssetsData/AddressableAssetSettings.asset'
     $script:realIdle = (Get-Command Assert-YLUnityHostIdle).ScriptBlock; $script:idleCounts = @{}
     function Assert-YLUnityHostIdle([object] $HostRecord) {
         & $script:realIdle $HostRecord
@@ -130,7 +131,7 @@ try {
         }
         $receiptPath = Join-Path $HostRecord.path '.yl-authoring-outputs.json'
         if ($script:fault -ceq 'rewrite-output-receipt' -and [IO.File]::Exists($receiptPath)) {
-            $receipt = Read-YLPackageEvidenceJson $receiptPath; $file = @($receipt.files | Where-Object { $_.path.EndsWith('/Project.asset') })[0]
+            $receipt = Read-YLPackageEvidenceJson $receiptPath; $file = @($receipt.files | Where-Object path -CEQ $settingsPath)[0]
             [IO.File]::AppendAllText((Join-Path $HostRecord.path $file.path), 'external asset edit'); $file.sha256 = Hash (Join-Path $HostRecord.path $file.path)
             Save $receiptPath $receipt
         }
@@ -192,7 +193,9 @@ try {
             if ($script:fault -ceq 'unknown-empty-sample' -and $request.phase -ceq 'Import') { $null = [IO.Directory]::CreateDirectory((Join-Path $hostRoot 'Assets/Samples/UserEmpty')) }
             if ($script:fault -ceq 'unknown-empty-folder' -and $request.phase -ceq 'Import') { $null = [IO.Directory]::CreateDirectory((Join-Path $hostRoot 'Assets/UserEmpty')) }
             if ($script:fault -ceq 'unknown-output' -and $request.phase -ceq 'Author') { $p = Join-Path $hostRoot 'Assets/YLFrameworkData'; $null = [IO.Directory]::CreateDirectory($p); [IO.File]::WriteAllText((Join-Path $p 'user.txt'), 'must survive') }
-            if ($script:fault -ceq 'reopen-drift' -and $request.phase -ceq 'Reopen') { [IO.File]::AppendAllText((Join-Path $hostRoot ($request.assetDirectory + '/Project.asset')), 'external edit') }
+            if ($script:fault -ceq 'unknown-settings' -and $request.phase -ceq 'Author') { $p = Join-Path $hostRoot 'Assets/AddressableAssetsData'; $null = [IO.Directory]::CreateDirectory($p); [IO.File]::WriteAllText((Join-Path $p 'user.txt'), 'must survive') }
+            if ($script:fault -ceq 'reopen-drift' -and $request.phase -ceq 'Reopen') { [IO.File]::AppendAllText((Join-Path $hostRoot ($request.assetDirectory + '/Content/Data.asset')), 'external edit') }
+            if ($script:fault -ceq 'settings-reopen-drift' -and $request.phase -ceq 'Reopen') { [IO.File]::AppendAllText((Join-Path $hostRoot $settingsPath), 'external edit') }
             if ($script:fault -ceq 'sample-drift' -and $request.phase -ceq 'Author') { $p = [UnityEditor.PackageManager.UI.Sample]::Current.importPath; [IO.File]::AppendAllText((Join-Path $p 'Editor/Example.cs'), 'external edit') }
             if ($script:fault -ceq 'package-drift' -and $request.phase -ceq 'Author') { [IO.File]::AppendAllText((Join-Path $hostRoot 'Library/PackageCache/com.kano.ylframework/package.json'), ' ') }
             if ($script:fault -ceq 'cache-environment') { [Environment]::SetEnvironmentVariable('UPM_CACHE_PATH', (Join-Path $root 'foreign-cache')) }
@@ -244,7 +247,7 @@ try {
                 $script:catalogGuardsChecked = $true
             }
             try { Call-Entry $argv } catch {
-                if ($script:fault -cnotin @('owner', 'interactive', 'cache-environment', 'sample-drift', 'reopen-drift', 'unknown-output', 'unknown-sample', 'unknown-empty-sample', 'unknown-empty-folder', 'wrong-editor', 'manifest-extra', 'input-bytes', 'duplicate-request')) { throw }
+                if ($script:fault -cnotin @('owner', 'interactive', 'cache-environment', 'sample-drift', 'reopen-drift', 'settings-reopen-drift', 'unknown-output', 'unknown-settings', 'unknown-sample', 'unknown-empty-sample', 'unknown-empty-folder', 'wrong-editor', 'manifest-extra', 'input-bytes', 'duplicate-request')) { throw }
                 Check ([UnityEditor.EditorApplication]::ExitCodes.Count -eq 0) 'Invalid authority/output acquired permission to exit.'
                 return [pscustomobject]@{ status = 'NonZeroExit'; pid = $PID; observedExit = $true; exitCode = 1; timedOut = $false; cancelled = $false; forcedCleanup = $false; observerError = $null; cleanupError = $null; jobAssigned = $true; activeProcesses = 0; streamsDrained = $true }
             }
@@ -280,13 +283,22 @@ try {
         Check ($outcome.coldInstallCount -eq 1 -and $outcome.reopen.meaning -ceq 'SameVersionWarmReopenNotUpgrade') 'Warm reopen was misclassified as another cold install or an upgrade.'
         Check ([UnityEditor.ContractAssets]::FactoryCalls -eq ($beforeCalls + 1)) 'An actual reflected sample factory was skipped or re-executed on warm reopen.'
         Check ($outcome.sampleReceipt.files.Count -gt 0 -and $outcome.managedOutputs.files.Count -gt 4 -and $outcome.managedOutputs.directories.Count -gt 0) 'Actual imported/generated files, metas and directories were not registered.'
-        Check ($outcome.managedOutputs.files.path -ccontains ($outcome.assetDirectory + '/Project.asset.meta')) 'The generated project meta was not registered.'
-        Check ($outcome.managedOutputs.files.type -ccontains 'YLFramework.Editor.Resource.ResourceProject') 'Generated assets do not carry actual loaded type evidence.'
+        $generatedAsset = if ($entryPackage.EndsWith('.hybridclr')) { 'Profile.asset' } else { 'Content/Data.asset' }
+        $generatedPath = $outcome.assetDirectory + '/' + $generatedAsset
+        Check ($outcome.managedOutputs.files.path -ccontains ($generatedPath + '.meta')) 'The generated sample asset meta was not registered.'
+        $settingsRow = @($outcome.managedOutputs.files | Where-Object path -CEQ $settingsPath)
+        Check ($settingsRow.Count -eq 1 -and $settingsRow[0].type -ceq 'UnityEditor.AddressableAssets.Settings.AddressableAssetSettings' -and
+            $outcome.managedOutputs.files.path -ccontains ($settingsPath + '.meta')) 'Official settings bytes, meta and actual type must remain tracked across reopen.'
         Check ($outcome.boundaries.native -ceq 'NotRun' -and $outcome.boundaries.playerHotUpdate -ceq 'NotVerified') 'Asset generation was mislabeled as native or Player validation.'
         Check ($outcome.inputIdentity.sha256 -ceq $outcome.producerInputs.inputHash -and $outcome.sourceCommit -ceq ('a' * 40) -and
             $outcome.sampleReceipt.sourceCommit -ceq ('a' * 40) -and $outcome.managedOutputs.sourceCommit -ceq ('a' * 40)) 'Source/producer identities are missing from actual output evidence.'
         Check ($outcome.inputIdentity.files.path -ccontains 'Tools/Packaging/PackageCatalog.json' -and
             $outcome.producerInputs.files.path -ccontains 'YLTesting/PackageCatalog.json') 'The catalog must participate in both producer and host input identities.'
+        if (-not $entryPackage.EndsWith('.hybridclr')) {
+            Check ($outcome.inputIdentity.files.path -ccontains 'Assets/Tests/YLFramework/Fixtures/CommonSystem/Scenes/CommonNeutral.unity.meta' -and
+                $outcome.producerInputs.files.path -ccontains 'Assets/RegistryAuthoring/Neutral.unity' -and
+                $outcome.producerInputs.files.path -ccontains 'Assets/RegistryAuthoring/Neutral.unity.meta') 'The saved neutral scene and its metadata must remain pinned as producer inputs.'
+        }
         $sampleReceiptPath = Join-Path $outcome.host.path '.yl-samples.json'; $managedPath = Join-Path $outcome.host.path '.yl-authoring-outputs.json'
         Check ([IO.File]::Exists($sampleReceiptPath) -and [IO.File]::Exists($managedPath)) 'Host-managed import/output receipts are missing.'
         foreach ($file in $outcome.managedOutputs.files) { Check ((Hash (Join-Path $outcome.host.path $file.path)) -ceq $file.sha256) 'A managed output receipt does not bind the actual bytes.' }
@@ -298,8 +310,8 @@ try {
                 'schema-type' { $bad.schemaVersion = $true }
                 'schema-version' { $bad.schemaVersion = 2 }
                 'duplicate-file-guid' {
-                    $project = @($bad.files | Where-Object path -CEQ ($outcome.assetDirectory + '/Project.asset'))[0]
-                    $project.guid = @($bad.files | Where-Object guid -CNE $project.guid)[0].guid
+                    $asset = @($bad.files | Where-Object path -CEQ $generatedPath)[0]
+                    $asset.guid = @($bad.files | Where-Object guid -CNE $asset.guid)[0].guid
                 }
                 'duplicate-directory-guid' { $bad.directories[1].guid = $bad.directories[0].guid }
                 'duplicate-directory' { $bad.directories += Copy-Value $bad.directories[0] }
@@ -311,12 +323,11 @@ try {
         $context = [Activator]::CreateInstance($contextType, $true)
         $contextType.GetField('request').SetValue($context, [Newtonsoft.Json.Linq.JObject]::Parse((ConvertTo-Json -InputObject @{ hostRoot = $outcome.host.path })))
         $snapshot = $entryType.GetMethod('Snapshot', [Reflection.BindingFlags]'NonPublic,Static')
-        $projectMeta = Join-Path $outcome.host.path ($outcome.assetDirectory + '/Project.asset.meta')
-        $otherAsset = if ($entryPackage.EndsWith('.hybridclr')) { 'Recipe.asset.meta' } else { 'Example.unity.meta' }
-        foreach ($relative in @(($outcome.assetDirectory + '/' + $otherAsset), ($outcome.assetDirectory + '.meta'))) {
+        $generatedMeta = Join-Path $outcome.host.path ($generatedPath + '.meta')
+        foreach ($relative in @(($settingsPath + '.meta'), ($outcome.assetDirectory + '.meta'))) {
             $target = Join-Path $outcome.host.path $relative; $bytes = [IO.File]::ReadAllBytes($target)
             try {
-                [IO.File]::WriteAllBytes($target, [IO.File]::ReadAllBytes($projectMeta))
+                [IO.File]::WriteAllBytes($target, [IO.File]::ReadAllBytes($generatedMeta))
                 Reject { try { $null = $snapshot.Invoke($null, [object[]]@($context, $outcome.assetDirectory, $true)) } catch { throw $_.Exception.GetBaseException() } } 'duplicate.*GUID|GUID.*duplicate'
             } finally { [IO.File]::WriteAllBytes($target, $bytes) }
         }
@@ -340,7 +351,7 @@ try {
         $import = $reloaded.phases[1].report.sample
         Check ($import.returnObserved -eq ($reloadCase -ceq 'reload-observed')) 'An unobserved import return was fabricated as an observed success.'
     }
-    foreach ($faultName in @('compile', 'compiled-before-import', 'import-false', 'missing-sample-assembly', 'wrong-sample-source', 'factory-empty', 'wrong-type', 'factory-cache-write', 'unknown-sample', 'unknown-empty-sample', 'unknown-empty-folder', 'unknown-output', 'sample-drift', 'package-drift', 'reopen-drift', 'cache-environment', 'owner', 'interactive', 'wrong-editor', 'manifest-extra', 'input-bytes', 'duplicate-request', 'reload-false', 'reload-wrong-api', 'rewrite-producer-receipt', 'rewrite-output-receipt', 'report-provenance')) {
+    foreach ($faultName in @('compile', 'compiled-before-import', 'import-false', 'missing-sample-assembly', 'wrong-sample-source', 'factory-empty', 'wrong-type', 'factory-cache-write', 'unknown-sample', 'unknown-empty-sample', 'unknown-empty-folder', 'unknown-output', 'unknown-settings', 'sample-drift', 'package-drift', 'reopen-drift', 'settings-reopen-drift', 'cache-environment', 'owner', 'interactive', 'wrong-editor', 'manifest-extra', 'input-bytes', 'duplicate-request', 'reload-false', 'reload-wrong-api', 'rewrite-producer-receipt', 'rewrite-output-receipt', 'report-provenance')) {
         $script:fault = $faultName
         $beforeImports = [UnityEditor.PackageManager.UI.Sample]::ImportCalls
         $failed = Invoke-YLRegistryAuthoring @invoke
@@ -350,6 +361,7 @@ try {
         if ($faultName -cin @('unknown-empty-sample', 'unknown-empty-folder')) { Check ([UnityEditor.PackageManager.UI.Sample]::ImportCalls -eq $beforeImports) 'Unknown empty user directories were adopted before the Samples API call.' }
         if ($faultName -ceq 'factory-cache-write') { Check (@($failed.phases | Where-Object { $_.phase -ceq 'Author' -and $_.status -ceq 'Completed' }).Count -eq 0) 'Author phase claimed success before checking that the real factory left installation bytes unchanged.' }
         if ($faultName -ceq 'unknown-output') { Check ([IO.File]::ReadAllText((Join-Path $failed.host.path 'Assets/YLFrameworkData/user.txt')) -ceq 'must survive') 'Unknown output was overwritten/deleted.' }
+        if ($faultName -ceq 'unknown-settings') { Check ([IO.File]::ReadAllText((Join-Path $failed.host.path 'Assets/AddressableAssetsData/user.txt')) -ceq 'must survive') 'Unknown Addressables data was overwritten/deleted.' }
     }
     $script:fault = 'registry-unavailable'; $starts.Clear()
     $blocked = Invoke-YLRegistryAuthoring @invoke

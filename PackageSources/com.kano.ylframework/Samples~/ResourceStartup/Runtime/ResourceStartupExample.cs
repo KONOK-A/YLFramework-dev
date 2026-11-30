@@ -49,17 +49,17 @@ namespace YLFramework.Samples.Resource
         public static int PendingShutdownCount => _pendingShutdowns.Count;
         public static string PendingShutdownDetails => string.Join("\n", _pendingShutdowns.Select(session => session.Result));
 
-        /// <summary>构造签名更新服务。第 0 代沿用原目录，每次更换随包签名基线时由发布方指定新的目录代次。</summary>
+        /// <summary>在同一绝对存储根下为每条随包签名基线使用独立的 player-N 目录。</summary>
         public static ResourceContentUpdates CreateSignedUpdates(ResourceContentManifestTrust trust, Uri announcementUri,
-            string originalStorageDirectory, uint playerBaselineGeneration, IResourceContentExtension extension = null)
+            string storageRoot, uint playerBaselineGeneration, IResourceContentExtension extension = null)
         {
-            if (string.IsNullOrWhiteSpace(originalStorageDirectory) || !Path.IsPathFullyQualified(originalStorageDirectory))
+            if (string.IsNullOrWhiteSpace(storageRoot) || !Path.IsPathFullyQualified(storageRoot))
             {
-                throw new ArgumentException("Supply the original absolute content storage directory.", nameof(originalStorageDirectory));
+                throw new ArgumentException("Supply an absolute content storage root.", nameof(storageRoot));
             }
-            var storage = playerBaselineGeneration == 0 ? originalStorageDirectory : Path.Combine(originalStorageDirectory,
+            var storageDirectory = Path.Combine(storageRoot,
                 "player-" + playerBaselineGeneration.ToString(CultureInfo.InvariantCulture));
-            return new ResourceContentUpdates(trust, announcementUri, storage, extension);
+            return new ResourceContentUpdates(trust, announcementUri, storageDirectory, extension);
         }
 
         /// <summary>只检查明确序列化的引用，不初始化、不加载、不修复官方配置。</summary>

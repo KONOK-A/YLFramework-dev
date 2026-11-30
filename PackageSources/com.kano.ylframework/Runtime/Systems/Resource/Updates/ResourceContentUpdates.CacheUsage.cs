@@ -185,17 +185,9 @@ namespace YLFramework.Resource
                         string partPath = ResumePath(destination, PartSuffix);
                         var part = ReadResumeStamp(partPath);
                         bool usable = IsUsableCheckpoint(checkpoint, part);
-                        if (usable && !checkpoint.PartIdentity.HasValue)
-                        {
-                            // 旧版完整前缀只有通过整件摘要核验才能归属。
-                            using var input = ResourceContentFileIO.OpenRead(partPath);
-                            usable = ResourceContentFileIO.ReadFileStamp(input) == part.Value &&
-                                ResourceContentFileIO.Hash(input, cancellation) == checkpoint.Sha256;
-                        }
                         bool marker = Path.GetExtension(path) == MarkSuffix;
-                        bool ownedPart = checkpoint.PartIdentity is FileIdentity owner && part is FileStamp stamp &&
-                            IdentityOf(stamp) == owner;
-                        if (marker || ownedPart || usable)
+                        bool ownedPart = part is FileStamp stamp && IdentityOf(stamp) == checkpoint.PartIdentity;
+                        if (marker || ownedPart)
                         {
                             var retention = usable && idle ? ResourceCacheRetention.Resumable : ResourceCacheRetention.None;
                             if (idle && (HasOpenCacheHandle(path) ||

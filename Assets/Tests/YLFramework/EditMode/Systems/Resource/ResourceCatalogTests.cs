@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using YLFramework.Resource;
@@ -24,8 +23,6 @@ namespace YLFramework.Tests.Resource
             Assert.That(error.InnerException, Is.SameAs(cause));
         }
 
-        // Private Catalog alias/physical identity/dependency-graph protocols are retired, not emulated here.
-        // Their exact originals and hashes are preserved in LocalArchives/ResourceLegacy/T9SessionTests-20261117-e16c1562.
         [Test]
         public void AssetLeaseTypesMustBeCompiledUnityObjects()
         {
@@ -36,19 +33,16 @@ namespace YLFramework.Tests.Resource
         }
 
         [Test]
-        public void AddressesPreserveOrdinalProjectPathAndSubAssetIdentity()
+        public void AddressesPreserveOrdinalProjectAndPathIdentity()
         {
-            var type = Type.GetType("YLFramework.Resource.ResourceAddress, YLFramework.Runtime");
-            Assert.That(type, Is.Not.Null, "The formal immutable resource address is missing.");
-            var first = Activator.CreateInstance(type, "fixture", "Text/Message", null);
-            var same = Activator.CreateInstance(type, "fixture", "Text/Message", null);
-            var differentCase = Activator.CreateInstance(type, "fixture", "text/Message", null);
-            var differentProjectCase = Activator.CreateInstance(type, "Fixture", "Text/Message", null);
-            var subAsset = Activator.CreateInstance(type, "fixture", "Text/Message", "part");
+            var type = typeof(ResourceAddress);
+            var first = new ResourceAddress("fixture", "Text/Message");
+            var same = new ResourceAddress("fixture", "Text/Message");
+            var differentCase = new ResourceAddress("fixture", "text/Message");
+            var differentProjectCase = new ResourceAddress("Fixture", "Text/Message");
             Assert.That(first, Is.EqualTo(same));
             Assert.That(first, Is.Not.EqualTo(differentCase));
             Assert.That(first, Is.Not.EqualTo(differentProjectCase));
-            Assert.That(first, Is.Not.EqualTo(subAsset));
             Assert.That(first.GetHashCode(), Is.EqualTo(same.GetHashCode()));
             Assert.That(type.IsValueType, Is.True);
             Assert.That(default(ResourceAddress).IsValid, Is.False);
@@ -65,10 +59,7 @@ namespace YLFramework.Tests.Resource
         [TestCase("fixture", "folder\\text")]
         public void InvalidAddressesAreRejectedRatherThanNormalized(string project, string path)
         {
-            var type = Type.GetType("YLFramework.Resource.ResourceAddress, YLFramework.Runtime");
-            Assert.That(type, Is.Not.Null, "The formal immutable resource address is missing.");
-            var error = Assert.Throws<TargetInvocationException>(() => Activator.CreateInstance(type, project, path, null));
-            Assert.That(error.InnerException, Is.InstanceOf<ArgumentException>());
+            Assert.Throws<ArgumentException>(() => new ResourceAddress(project, path));
         }
     }
 }

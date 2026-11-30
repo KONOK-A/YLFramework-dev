@@ -27,9 +27,7 @@ namespace YLFramework.Resource
         [SerializeField] private ImageSource source;
         [SerializeField, Tooltip("完整 HTTP(S) URL 或绝对本地 PNG/JPEG 路径；保留大小写和 query。")]
         private string location;
-        [SerializeField] private string projectId;
         [SerializeField] private string address;
-        [SerializeField] private string subAsset;
         [SerializeField] private AssetReference assetReference;
         [SerializeField, Tooltip("显式SpriteAtlas中唯一的Sprite名称；克隆由此组件拥有，Atlas仍由原AssetLease保活。")]
         private string spriteName;
@@ -105,7 +103,6 @@ namespace YLFramework.Resource
 
             source = ImageSource.Catalog;
             address = imageAddress;
-            projectId = subAsset = null;
             assetReference = null;
             Refresh();
         }
@@ -119,7 +116,7 @@ namespace YLFramework.Resource
             }
             source = ImageSource.Catalog;
             assetReference = reference;
-            address = projectId = subAsset = null;
+            address = null;
             Refresh();
         }
 
@@ -137,7 +134,6 @@ namespace YLFramework.Resource
 
             source = ImageSource.Atlas;
             address = atlasAddress;
-            projectId = subAsset = null;
             assetReference = null;
             spriteName = name;
             Refresh();
@@ -156,7 +152,7 @@ namespace YLFramework.Resource
             }
             source = ImageSource.Atlas;
             assetReference = reference;
-            address = projectId = subAsset = null;
+            address = null;
             spriteName = name;
             Refresh();
         }
@@ -202,11 +198,6 @@ namespace YLFramework.Resource
             if (source == ImageSource.Atlas && (!(target is Image) || string.IsNullOrWhiteSpace(spriteName)))
             {
                 Fail(new ResourceException(ResourceError.InvalidConfiguration, "Atlas sprites require an Image target and a unique Sprite name."));
-                return;
-            }
-            if (source != ImageSource.Location && (!string.IsNullOrEmpty(projectId) || !string.IsNullOrEmpty(subAsset)))
-            {
-                Fail(new ResourceException(ResourceError.InvalidConfiguration, "Migrate this legacy image input to an exact Addressables address or AssetReference before loading."));
                 return;
             }
             var system = ResourceSystem.Current;
@@ -270,7 +261,6 @@ namespace YLFramework.Resource
             location = null;
             address = null;
             assetReference = null;
-            projectId = subAsset = null;
             var accepted = _generation + 1;
             try
             {

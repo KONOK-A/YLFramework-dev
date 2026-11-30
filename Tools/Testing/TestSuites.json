@@ -98,31 +98,6 @@
       "sampleInputs": []
     },
     {
-      "name": "ResourceAddressablesMigration",
-      "shortHostKey": true,
-      "category": "YL.Resource.Addressables.Migration",
-      "assemblies": [],
-      "modes": ["EditMode"],
-      "nativeLayout": "Framework",
-      "graphics": false,
-      "sortingLayer": "",
-      "excludedCategories": [],
-      "description": "Owned native candidate conversion, exact identity, certified field rewrites and foreign official configuration preservation.",
-      "suites": ["Daily"],
-      "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
-      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared/ResourceMigrationProbe.cs"],
-      "nativeFixtureInputs": ["Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs", "Assets/Tests/YLFramework/Fixtures/Shared/ResourceMigrationProbe.cs"],
-      "editTests": [
-        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceAddressablesMigration.cs",
-        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceAddressablesCandidateValidation.cs",
-        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceAddressablesMigrationTests.cs"
-      ],
-      "playTests": [],
-      "assemblyMetadata": ["Assets/Tests/YLFramework/EditMode/YLFramework.Tests.EditMode.asmdef", "Assets/Tests/YLFramework/Fixtures/Shared/YLFramework.Tests.Fixtures.asmdef"],
-      "packageInputs": ["com.kano.ylframework"],
-      "sampleInputs": []
-    },
-    {
       "name": "ResourceAddressablesConsumers",
       "shortHostKey": true,
       "category": "YL.Resource.Addressables.Consumers",
@@ -1743,7 +1718,7 @@
       "graphics": true,
       "sortingLayer": "",
       "excludedCategories": [],
-      "description": "Official packed content read by two independent Windows Players without changing frozen migration fixtures.",
+      "description": "Official packed content read by two independent Windows Players.",
       "suites": ["Special"],
       "outputEnvironment": ["YL_TEST_OUTPUT_ROOT"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],

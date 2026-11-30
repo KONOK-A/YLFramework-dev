@@ -106,7 +106,6 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             Assert.That(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(restored, out string afterGuid, out long afterId), Is.True);
             Assert.That(afterGuid, Is.EqualTo(guid));
             Assert.That(afterId, Is.EqualTo(localId));
-            Assert.That(restored.recipe, Is.Null);
             Assert.That(restored.schemaVersion, Is.EqualTo(2));
             Assert.That(restored.appContentCompatibilityId, Is.EqualTo("inputs-v2"));
             foreach (var identity in identities)

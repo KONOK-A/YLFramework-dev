@@ -83,7 +83,7 @@ namespace YLFramework.Editor.Equipment
             serialized.FindProperty(path).stringValue = value;
             serialized.ApplyModifiedProperties();
         }
-        /// <summary>绘制地址命名空间，选项来自官方 project/path 条目，不依赖旧 ResourceProject。</summary>
+        /// <summary>绘制地址命名空间，选项来自官方 project/path 条目。</summary>
         internal static void DrawProject(SerializedProperty property)
         {
             EditorGUILayout.PropertyField(property);

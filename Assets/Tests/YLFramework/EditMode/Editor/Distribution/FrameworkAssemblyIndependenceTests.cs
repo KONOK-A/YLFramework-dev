@@ -519,7 +519,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(typeof(ResourceSystem).Assembly.GetType("YLFramework.Resource." + name), Is.Null, name);
             }
 
-            Assert.That(typeof(YLFramework.Editor.Resource.ResourceProject).Assembly
+            Assert.That(typeof(YLFramework.Editor.Resource.ResourceEditorOperations).Assembly
                 .GetType("YLFramework.Editor.Resource.SubProjectData"), Is.Null);
         }
 

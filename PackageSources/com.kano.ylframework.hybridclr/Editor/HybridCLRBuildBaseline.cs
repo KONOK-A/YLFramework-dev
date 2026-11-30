@@ -29,7 +29,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
     {
         internal static readonly string[] GeneratedNames = { "AssemblyManifest.inc", "MethodBridge.inc", "UnityVersion.inc", "link.xml" };
         internal const string ContentStateFile = "Addressables/addressables_content_state.bin";
-        /// <summary>Addressables 基座格式；旧私有 Resource 基座必须重新构建。</summary>
+        /// <summary>Addressables 基座的回执格式版本。</summary>
         public int SchemaVersion = 2;
         public string ResourceBackend = "addressables-v2";
         /// <summary>直接基座拥有者的 Profile 资产 GUID。</summary>
