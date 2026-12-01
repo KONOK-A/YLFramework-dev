@@ -75,10 +75,10 @@ namespace YLFramework.Tests.Resource
                 Assert.That(AddressableAssetSettingsDefaultObject.SettingsExists, Is.False);
 
                 var settingsAssets = AssetDatabase.FindAssets("t:AddressableAssetSettings");
-                const string projectSettings = "ProjectSettings/EditorBuildSettings.asset";
-                const string playModeCache = "Library/AddressablesConfig.dat";
-                var configBytes = ReadOptionalBytes(projectSettings);
-                var cacheBytes = ReadOptionalBytes(playModeCache);
+                const string ProjectSettings = "ProjectSettings/EditorBuildSettings.asset";
+                const string PlayModeCache = "Library/AddressablesConfig.dat";
+                var configBytes = ReadOptionalBytes(ProjectSettings);
+                var cacheBytes = ReadOptionalBytes(PlayModeCache);
                 var buildTarget = EditorUserBuildSettings.activeBuildTarget;
                 Assert.That(ResourceSystem.Current, Is.Null);
 
@@ -93,22 +93,28 @@ namespace YLFramework.Tests.Resource
 
                 Assert.That(AddressableAssetSettingsDefaultObject.SettingsExists, Is.False);
                 Assert.That(AssetDatabase.FindAssets("t:AddressableAssetSettings"), Is.EquivalentTo(settingsAssets));
-                Assert.That(ReadOptionalBytes(projectSettings), Is.EqualTo(configBytes));
-                Assert.That(ReadOptionalBytes(playModeCache), Is.EqualTo(cacheBytes));
+                Assert.That(ReadOptionalBytes(ProjectSettings), Is.EqualTo(configBytes));
+                Assert.That(ReadOptionalBytes(PlayModeCache), Is.EqualTo(cacheBytes));
                 Assert.That(EditorUserBuildSettings.activeBuildTarget, Is.EqualTo(buildTarget));
                 Assert.That(ResourceSystem.Current, Is.Null);
             }
             finally
             {
                 if (window)
+                {
                     window.Close();
+                }
                 Selection.objects = previousSelection;
                 EditorBuildSettings.RemoveConfigObject(DefaultRegistration);
                 EditorBuildSettings.RemoveConfigObject(LegacyRegistration);
                 if (previousRegistration)
+                {
                     EditorBuildSettings.AddConfigObject(DefaultRegistration, previousRegistration, true);
+                }
                 if (previousLegacyRegistration)
+                {
                     EditorBuildSettings.AddConfigObject(LegacyRegistration, previousLegacyRegistration, true);
+                }
                 defaultCache.SetValue(null, previousCache);
             }
         }
@@ -137,7 +143,9 @@ namespace YLFramework.Tests.Resource
                 dirtyScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
                 Assert.That(EditorSceneManager.SaveScene(dirtyScene, root + "/Authoring.unity"), Is.True);
                 foreach (var asset in new Object[] { settings, otherGroup, group, schema })
+                {
                     AssetDatabase.SaveAssetIfDirty(asset);
+                }
 
                 EditorUtility.SetDirty(group);
                 EditorUtility.SetDirty(schema);
@@ -170,20 +178,30 @@ namespace YLFramework.Tests.Resource
                 var filesAfter = ReadAuthoringFiles(root);
                 Assert.That(filesAfter.Keys, Is.EquivalentTo(pathsAndBytes.Keys));
                 foreach (var file in pathsAndBytes)
+                {
                     Assert.That(filesAfter[file.Key], Is.EqualTo(file.Value), file.Key);
+                }
                 Assert.That(ResourceSystem.Current, Is.Null);
             }
             finally
             {
                 if (window)
+                {
                     window.Close();
+                }
                 Selection.objects = previousSelection;
                 if (dirtyScene.IsValid() && dirtyScene.isLoaded)
+                {
                     EditorSceneManager.CloseScene(dirtyScene, true);
+                }
                 if (previousScene.IsValid() && previousScene.isLoaded && SceneManager.GetActiveScene() != previousScene)
+                {
                     SceneManager.SetActiveScene(previousScene);
+                }
                 if (AssetDatabase.IsValidFolder(root))
+                {
                     AssetDatabase.DeleteAsset(root);
+                }
             }
         }
 
@@ -324,7 +342,9 @@ namespace YLFramework.Tests.Resource
                 }
                 var tags = entries.Q("workbench-cell-labels");
                 foreach (var label in labels)
+                {
                     Assert.That(tags.tooltip, Does.Contain(label));
+                }
                 var shownLabels = tags.Query<Label>(className: "yl-tag").ToList()
                     .Where(label => !label.ClassListContains("yl-tag-overflow")).ToArray();
                 Assert.That(shownLabels, Is.Not.Empty);
@@ -348,8 +368,8 @@ namespace YLFramework.Tests.Resource
 
                 var header = entries.Q(className: "unity-multi-column-header");
                 Assert.That(header, Is.Not.Null);
-                yield return VerifyTheme(windowRoot, header, searchElement, dark: true);
-                yield return VerifyTheme(windowRoot, header, searchElement, dark: false);
+                yield return VerifyTheme(windowRoot, header, searchElement, isDark: true);
+                yield return VerifyTheme(windowRoot, header, searchElement, isDark: false);
                 windowRoot.EnableInClassList("yl-dark", EditorGUIUtility.isProSkin);
                 windowRoot.EnableInClassList("yl-light", !EditorGUIUtility.isProSkin);
 
@@ -368,7 +388,9 @@ namespace YLFramework.Tests.Resource
                 windowRoot.style.width = 600;
                 yield return WaitFor(() => cards[2].worldBound.yMin > cards[0].worldBound.yMin);
                 foreach (var endCard in new[] { cards[1], cards[3] })
+                {
                     Assert.That(endCard.worldBound.xMax, Is.EqualTo(settingsCard.worldBound.xMax).Within(1f / EditorGUIUtility.pixelsPerPoint));
+                }
                 windowRoot.style.width = 1280;
                 yield return WaitFor(() => cards[2].worldBound.yMin == cards[0].worldBound.yMin);
                 VerifyActionWidths(windowRoot.Q("workbench-official-tools"));
@@ -411,10 +433,14 @@ namespace YLFramework.Tests.Resource
             finally
             {
                 if (window)
+                {
                     window.Close();
+                }
                 Selection.objects = previousSelection;
                 if (AssetDatabase.IsValidFolder(root))
+                {
                     AssetDatabase.DeleteAsset(root);
+                }
             }
         }
 
@@ -454,7 +480,9 @@ namespace YLFramework.Tests.Resource
             finally
             {
                 if (window)
+                {
                     window.Close();
+                }
                 Selection.objects = previousSelection;
                 Object.DestroyImmediate(ordinary);
             }
@@ -472,24 +500,26 @@ namespace YLFramework.Tests.Resource
             Assert.That(defaultCache, Is.Not.Null);
             var previousCache = defaultCache.GetValue(null);
             string root = "Assets/YLWorkbenchOwner-" + Guid.NewGuid().ToString("N");
-            const string defaultFolder = AddressableAssetSettingsDefaultObject.kDefaultConfigFolder;
-            const string defaultObject = defaultFolder + "/DefaultObject.asset";
+            const string DefaultFolder = AddressableAssetSettingsDefaultObject.kDefaultConfigFolder;
+            const string DefaultObject = DefaultFolder + "/DefaultObject.asset";
             string hiddenDefault = root + "/HostDefaultObject.asset";
-            bool hadDefaultFolder = AssetDatabase.IsValidFolder(defaultFolder);
-            bool hiddenExistingDefault = false;
-            bool installedLegacyRegistration = false;
+            bool hasDefaultFolder = AssetDatabase.IsValidFolder(DefaultFolder);
+            bool hasHiddenExistingDefault = false;
+            bool hasInstalledLegacyRegistration = false;
             ResourceWorkbenchWindow window = null;
             try
             {
                 Assert.That(AssetDatabase.CreateFolder("Assets", Path.GetFileName(root)), Is.Not.Empty);
                 Assert.That(AssetDatabase.CreateFolder(root, "Configuration"), Is.Not.Empty);
                 Assert.That(AssetDatabase.CreateFolder(root, "Folder"), Is.Not.Empty);
-                if (!hadDefaultFolder)
-                    Assert.That(AssetDatabase.CreateFolder("Assets", Path.GetFileName(defaultFolder)), Is.Not.Empty);
-                if (File.Exists(defaultObject))
+                if (!hasDefaultFolder)
                 {
-                    Assert.That(AssetDatabase.MoveAsset(defaultObject, hiddenDefault), Is.Empty);
-                    hiddenExistingDefault = true;
+                    Assert.That(AssetDatabase.CreateFolder("Assets", Path.GetFileName(DefaultFolder)), Is.Not.Empty);
+                }
+                if (File.Exists(DefaultObject))
+                {
+                    Assert.That(AssetDatabase.MoveAsset(DefaultObject, hiddenDefault), Is.Empty);
+                    hasHiddenExistingDefault = true;
                 }
 
                 var settings = AddressableAssetSettings.Create(root + "/Configuration", "Settings", true, true);
@@ -507,9 +537,9 @@ namespace YLFramework.Tests.Resource
                 var ownedQuery = new ResourceWorkbenchQuery(settings);
                 Assert.That(ownedQuery.FindSourceFolder(group, childGuid)?.AssetGuid, Is.EqualTo(folderGuid));
 
-                const string previousName = "saved";
+                const string PreviousName = "saved";
                 var unrelated = ScriptableObject.CreateInstance<ContentUpdateGroupSchema>();
-                unrelated.name = previousName;
+                unrelated.name = PreviousName;
                 string unrelatedPath = root + "/Unrelated.asset";
                 AssetDatabase.CreateAsset(unrelated, unrelatedPath);
                 AssetDatabase.SaveAssetIfDirty(settings);
@@ -526,7 +556,7 @@ namespace YLFramework.Tests.Resource
                 EditorBuildSettings.RemoveConfigObject(DefaultRegistration);
                 EditorBuildSettings.RemoveConfigObject(LegacyRegistration);
                 EditorBuildSettings.AddConfigObject(LegacyRegistration, settings, true);
-                installedLegacyRegistration = true;
+                hasInstalledLegacyRegistration = true;
                 defaultCache.SetValue(null, null);
                 Assert.That(AddressableAssetSettingsDefaultObject.SettingsExists, Is.False);
                 unrelated.name = "edited";
@@ -534,8 +564,8 @@ namespace YLFramework.Tests.Resource
 
                 var bytes = File.ReadAllBytes(unrelatedPath);
                 var groupBytes = File.ReadAllBytes(AssetDatabase.GetAssetPath(group));
-                const string projectSettings = "ProjectSettings/EditorBuildSettings.asset";
-                var registrationBytes = ReadOptionalBytes(projectSettings);
+                const string ProjectSettings = "ProjectSettings/EditorBuildSettings.asset";
+                var registrationBytes = ReadOptionalBytes(ProjectSettings);
                 Selection.activeObject = settings;
                 ResourceWorkbenchWindow.OpenWorkbench();
                 window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
@@ -571,8 +601,8 @@ namespace YLFramework.Tests.Resource
                 Assert.That(AddressableAssetSettingsDefaultObject.SettingsExists, Is.False);
                 Assert.That(EditorBuildSettings.TryGetConfigObject(LegacyRegistration, out Object legacy), Is.True);
                 Assert.That(legacy, Is.SameAs(settings));
-                Assert.That(File.Exists(defaultObject), Is.False);
-                Assert.That(ReadOptionalBytes(projectSettings), Is.EqualTo(registrationBytes));
+                Assert.That(File.Exists(DefaultObject), Is.False);
+                Assert.That(ReadOptionalBytes(ProjectSettings), Is.EqualTo(registrationBytes));
                 Assert.That(File.ReadAllBytes(AssetDatabase.GetAssetPath(group)), Is.EqualTo(groupBytes));
                 Assert.That(File.ReadAllBytes(unrelatedPath), Is.EqualTo(bytes));
                 Assert.That(EditorUtility.IsDirty(unrelated), Is.True);
@@ -580,23 +610,303 @@ namespace YLFramework.Tests.Resource
             finally
             {
                 if (window)
+                {
                     window.Close();
+                }
                 Selection.objects = previousSelection;
                 EditorBuildSettings.RemoveConfigObject(DefaultRegistration);
                 EditorBuildSettings.RemoveConfigObject(LegacyRegistration);
-                if (installedLegacyRegistration && File.Exists(defaultObject))
-                    AssetDatabase.DeleteAsset(defaultObject);
-                if (hiddenExistingDefault)
-                    Assert.That(AssetDatabase.MoveAsset(hiddenDefault, defaultObject), Is.Empty);
+                if (hasInstalledLegacyRegistration && File.Exists(DefaultObject))
+                {
+                    AssetDatabase.DeleteAsset(DefaultObject);
+                }
+                if (hasHiddenExistingDefault)
+                {
+                    Assert.That(AssetDatabase.MoveAsset(hiddenDefault, DefaultObject), Is.Empty);
+                }
                 if (previousRegistration)
+                {
                     EditorBuildSettings.AddConfigObject(DefaultRegistration, previousRegistration, true);
+                }
                 if (previousLegacyRegistration)
+                {
                     EditorBuildSettings.AddConfigObject(LegacyRegistration, previousLegacyRegistration, true);
+                }
                 defaultCache.SetValue(null, previousCache);
                 if (AssetDatabase.IsValidFolder(root))
+                {
                     AssetDatabase.DeleteAsset(root);
-                if (!hadDefaultFolder && Directory.Exists(defaultFolder) && !Directory.EnumerateFileSystemEntries(defaultFolder).Any())
-                    AssetDatabase.DeleteAsset(defaultFolder);
+                }
+                if (!hasDefaultFolder && Directory.Exists(DefaultFolder) && !Directory.EnumerateFileSystemEntries(DefaultFolder).Any())
+                {
+                    AssetDatabase.DeleteAsset(DefaultFolder);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator GroupCreationPreviewListsMissingDirectoriesSeparatelyFromAssets()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            const string GroupName = "Preview Standard Group";
+            var previousSelection = Selection.objects;
+            var root = "Assets/WorkbenchGroupPaths" + Guid.NewGuid().ToString("N");
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                var settings = AddressableAssetSettings.Create(root, "Settings", createDefaultGroups: false, isPersisted: true);
+                var groupDirectory = root + "/AssetGroups";
+                var schemaDirectory = groupDirectory + "/Schemas";
+                Assert.That(settings.groups, Is.Empty);
+                Assert.That(Directory.Exists(groupDirectory), Is.False);
+                Assert.That(Directory.Exists(schemaDirectory), Is.False);
+                var settingsPath = AssetDatabase.GetAssetPath(settings);
+                var savedBefore = File.ReadAllBytes(settingsPath);
+
+                Selection.activeObject = settings;
+                ResourceWorkbenchWindow.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var view = window.rootVisualElement;
+                yield return WaitFor(() => view.Q<Button>("workbench-new-group") != null);
+                Submit(view.Q<Button>("workbench-new-group"));
+                var dialog = view.Q("workbench-group-lifecycle");
+                dialog.Q<TextField>("workbench-group-name").value = GroupName;
+                Submit(dialog.Q<Button>("workbench-group-lifecycle-recheck"));
+
+                var paths = dialog.Q("workbench-group-lifecycle-paths");
+                Assert.That(paths, Is.Not.Null);
+                Assert.That(LabelsIn("workbench-group-lifecycle-settings-asset"), Is.EqualTo(new[]
+                {
+                    "更新资源设置", settingsPath
+                }));
+                var assets = LabelsIn("workbench-group-lifecycle-group-assets");
+                Assert.That(assets[0], Is.EqualTo("创建分组和标准 Schema"));
+                Assert.That(assets.Skip(1), Is.EquivalentTo(new[]
+                {
+                    groupDirectory + "/" + GroupName + ".asset",
+                    schemaDirectory + "/" + GroupName + "_BundledAssetGroupSchema.asset",
+                    schemaDirectory + "/" + GroupName + "_ContentUpdateGroupSchema.asset"
+                }));
+                Assert.That(LabelsIn("workbench-group-lifecycle-new-folders"), Is.EqualTo(new[]
+                {
+                    "新建目录", groupDirectory, schemaDirectory
+                }));
+                var listedPaths = paths.Query<Label>(className: "yl-policy-path-value").ToList().Select(label => label.text);
+                Assert.That(listedPaths, Is.Unique);
+                Assert.That(Directory.Exists(groupDirectory), Is.False);
+                Assert.That(Directory.Exists(schemaDirectory), Is.False);
+                Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(savedBefore));
+
+                string[] LabelsIn(string sectionName)
+                {
+                    var section = paths.Q(sectionName);
+                    Assert.That(section, Is.Not.Null, sectionName);
+                    return section.Query<Label>().ToList().Select(label => label.text).ToArray();
+                }
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = previousSelection;
+                if (AssetDatabase.IsValidFolder(root))
+                {
+                    AssetDatabase.DeleteAsset(root);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator GroupLifecycleKeepsDraftDuringRecheckAndUpdatesDefaultBadges()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            const string GroupName = "Workbench Lifecycle Test";
+            var previousSelection = Selection.objects;
+            EditorBuildSettings.TryGetConfigObject(DefaultRegistration, out Object previousRegistration);
+            EditorBuildSettings.TryGetConfigObject(LegacyRegistration, out Object previousLegacyRegistration);
+            var defaultCache = typeof(AddressableAssetSettingsDefaultObject)
+                .GetField("s_DefaultSettingsObject", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(defaultCache, Is.Not.Null);
+            var previousCache = defaultCache.GetValue(null);
+            var previousSettings = previousRegistration ? AddressableAssetSettingsDefaultObject.GetSettings(false) : null;
+            var root = "Assets/WorkbenchLifecycleView" + Guid.NewGuid().ToString("N");
+            var sentinelPath = root + "/Other.asset";
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                Directory.CreateDirectory(root);
+                AssetDatabase.Refresh();
+                var settings = AddressableAssetSettings.Create(root, "Settings", true, true);
+                var original = settings.DefaultGroup;
+
+                // Write a separate registration to keep the former default asset intact.
+                var registration = ScriptableObject.CreateInstance<AddressableAssetSettingsDefaultObject>();
+                using (var data = new SerializedObject(registration))
+                {
+                    data.FindProperty("m_AddressableAssetSettingsGuid").stringValue =
+                        AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(settings));
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                }
+                AssetDatabase.CreateAsset(registration, root + "/DefaultObject.asset");
+                EditorBuildSettings.RemoveConfigObject(LegacyRegistration);
+                EditorBuildSettings.AddConfigObject(DefaultRegistration, registration, true);
+                defaultCache.SetValue(null, settings);
+                Assert.That(AddressableAssetSettingsDefaultObject.GetSettings(false), Is.SameAs(settings));
+                Assert.That(ResourcePlayModeScripts.IsProjectDefault(settings), Is.True);
+
+                var sentinel = ScriptableObject.CreateInstance<ContentUpdateGroupSchema>();
+                sentinel.name = "Saved";
+                AssetDatabase.CreateAsset(sentinel, sentinelPath);
+                AssetDatabase.SaveAssets();
+                yield return null;
+
+                var saved = File.ReadAllBytes(sentinelPath);
+                var groupsBefore = settings.groups.Count;
+                var previousGroups = previousSettings ? previousSettings.groups.ToArray() : null;
+                string previousSettingsPath = previousSettings ? AssetDatabase.GetAssetPath(previousSettings) : null;
+                var previousSettingsBytes = previousSettings ? ReadOptionalBytes(previousSettingsPath) : null;
+                sentinel.name = "Edited";
+                EditorUtility.SetDirty(sentinel);
+                Selection.activeObject = settings;
+                ResourceWorkbenchWindow.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var view = window.rootVisualElement;
+                yield return WaitFor(() => view.Q<Button>("workbench-new-group") != null);
+                var create = view.Q<Button>("workbench-new-group");
+                Assert.That(create.ClassListContains("yl-sidebar-action"), Is.True);
+                Assert.That(view.Q<Button>("workbench-label-reset").ClassListContains("yl-sidebar-action"), Is.True);
+                Assert.That(view.Q<Button>("workbench-group-" + original.Guid)
+                    .Q<Label>("workbench-group-default-badge").text, Is.EqualTo("默认分组"));
+                Submit(create);
+
+                var dialog = view.Q("workbench-group-lifecycle");
+                Assert.That(dialog.ClassListContains("yl-entry-edit-dialog"), Is.True);
+                var nameField = dialog.Q<TextField>("workbench-group-name");
+                var pathField = dialog.Q<PopupField<ResourceGroupPolicyEdits.PathTemplate>>("workbench-group-initial-path");
+                var packingField = dialog.Q<PopupField<BundledAssetGroupSchema.BundlePackingMode>>("workbench-group-initial-packing");
+                nameField.value = GroupName;
+                pathField.value = ResourceGroupPolicyEdits.PathTemplate.Remote;
+                packingField.value = BundledAssetGroupSchema.BundlePackingMode.PackSeparately;
+                var apply = dialog.Q<Button>("workbench-group-lifecycle-apply");
+                var recheck = dialog.Q<Button>("workbench-group-lifecycle-recheck");
+                Assert.That(apply.enabledSelf, Is.False);
+                Submit(recheck);
+                Assert.That(recheck.text, Is.EqualTo("重新检查"));
+                Assert.That(apply.enabledSelf, Is.False);
+                Assert.That(File.ReadAllBytes(sentinelPath), Is.EqualTo(saved));
+                Assert.That(EditorUtility.IsDirty(sentinel), Is.True);
+                Assert.That(settings.groups.Count, Is.EqualTo(groupsBefore));
+
+                var locate = dialog.Query<Button>("workbench-group-lifecycle-locate").ToList()
+                    .Single(button => button.tooltip == sentinelPath);
+                Assert.That(locate.text, Is.EqualTo("在项目中定位"));
+                Submit(locate);
+                Assert.That(Selection.activeObject, Is.SameAs(sentinel));
+
+                const string BuildSettingsPath = "ProjectSettings/EditorBuildSettings.asset";
+                var buildSettings = Resources.FindObjectsOfTypeAll<Object>().Single(asset =>
+                    asset && AssetDatabase.GetAssetPath(asset) == BuildSettingsPath);
+                Assert.That(EditorUtility.IsDirty(buildSettings), Is.False);
+                var settingsBytes = File.ReadAllBytes(BuildSettingsPath);
+                try
+                {
+                    // 仅在隔离宿主标记这份干净配置，验证选中操作保留待保存状态。
+                    EditorUtility.SetDirty(buildSettings);
+                    Submit(recheck);
+                    var select = dialog.Query<Button>("workbench-group-lifecycle-locate").ToList()
+                        .Single(button => button.tooltip.StartsWith(BuildSettingsPath, StringComparison.Ordinal));
+                    Assert.That(select.text, Is.EqualTo("选中资产"));
+                    Assert.That(select.tooltip, Does.Contain("File → Save Project"));
+                    Submit(select);
+                    Assert.That(Selection.activeObject, Is.SameAs(buildSettings));
+                    Assert.That(EditorUtility.IsDirty(buildSettings), Is.True);
+                    Assert.That(File.ReadAllBytes(BuildSettingsPath), Is.EqualTo(settingsBytes));
+                }
+                finally
+                {
+                    EditorUtility.ClearDirty(buildSettings);
+                }
+
+                AssetDatabase.SaveAssetIfDirty(sentinel);
+                Submit(recheck);
+                Assert.That(view.Q("workbench-group-lifecycle"), Is.SameAs(dialog));
+                Assert.That(nameField.value, Is.EqualTo(GroupName));
+                Assert.That(pathField.value, Is.EqualTo(ResourceGroupPolicyEdits.PathTemplate.Remote));
+                Assert.That(packingField.value, Is.EqualTo(BundledAssetGroupSchema.BundlePackingMode.PackSeparately));
+                Assert.That(dialog.Q("workbench-group-lifecycle-paths"), Is.Not.Null);
+                Assert.That(apply.enabledSelf, Is.True);
+                Submit(apply);
+
+                yield return WaitFor(() => settings.FindGroup(GroupName) && view.Q("workbench-group-lifecycle") == null,
+                    () => string.Join(" · ", dialog.Query<Label>().ToList().Select(label => label.text)));
+                var created = settings.FindGroup(GroupName);
+                if (previousSettings)
+                {
+                    Assert.That(previousSettings.groups, Is.EqualTo(previousGroups));
+                    Assert.That(ReadOptionalBytes(previousSettingsPath), Is.EqualTo(previousSettingsBytes));
+                    Assert.That(EditorUtility.IsDirty(previousSettings), Is.False);
+                }
+                Assert.That(view.Q<Label>("group-policy-title").text, Is.EqualTo(GroupName));
+                Assert.That(created.GetSchema<BundledAssetGroupSchema>().BundleMode,
+                    Is.EqualTo(BundledAssetGroupSchema.BundlePackingMode.PackSeparately));
+                Submit(view.Q<Button>("group-policy-set-default"));
+                dialog = view.Q("workbench-group-lifecycle");
+                Assert.That(dialog.Query<Label>().ToList().Any(label =>
+                    label.text.Contains(original.Name + " → " + GroupName)), Is.True);
+                Submit(dialog.Q<Button>("workbench-group-lifecycle-apply"));
+                yield return WaitFor(() => view.Q("workbench-group-lifecycle") == null &&
+                    view.Q<Label>("group-policy-default-badge")?.text == "默认分组");
+                Assert.That(view.Q<Button>("workbench-group-" + created.Guid)
+                    .Q<Label>("workbench-group-default-badge").text, Is.EqualTo("默认分组"));
+                Assert.That(view.Q<Button>("workbench-group-" + original.Guid)
+                    .Q<Label>("workbench-group-default-badge"), Is.Null);
+                Assert.That(view.Q<Button>("group-policy-delete").enabledSelf, Is.False);
+
+                Submit(view.Q<Button>("workbench-group-" + original.Guid));
+                EditorUtility.SetDirty(original);
+                Submit(view.Q<Button>("group-policy-delete"));
+                dialog = view.Q("workbench-group-lifecycle");
+                apply = dialog.Q<Button>("workbench-group-lifecycle-apply");
+                Assert.That(apply.enabledSelf, Is.False);
+                AssetDatabase.SaveAssetIfDirty(original);
+                Submit(dialog.Q<Button>("workbench-group-lifecycle-recheck"));
+                Assert.That(view.Q("workbench-group-lifecycle"), Is.SameAs(dialog));
+                Assert.That(apply.enabledSelf, Is.True);
+                Submit(dialog.Q<Button>("workbench-group-lifecycle-cancel"));
+                Assert.That(view.Q("workbench-group-lifecycle"), Is.Null);
+                Assert.That(settings.groups, Does.Contain(original));
+                Assert.That(File.Exists(AssetDatabase.GetAssetPath(original)), Is.True);
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = previousSelection;
+                EditorBuildSettings.RemoveConfigObject(DefaultRegistration);
+                defaultCache.SetValue(null, null);
+                try
+                {
+                    if (AssetDatabase.IsValidFolder(root))
+                    {
+                        AssetDatabase.DeleteAsset(root);
+                    }
+                }
+                finally
+                {
+                    if (previousRegistration)
+                    {
+                        EditorBuildSettings.AddConfigObject(DefaultRegistration, previousRegistration, true);
+                    }
+                    if (previousLegacyRegistration)
+                    {
+                        EditorBuildSettings.AddConfigObject(LegacyRegistration, previousLegacyRegistration, true);
+                    }
+                    defaultCache.SetValue(null, previousCache);
+                }
             }
         }
 
@@ -774,29 +1084,41 @@ namespace YLFramework.Tests.Resource
             var start = handle.worldBound.center;
             var finish = start + new Vector2(distance, 0);
             using var down = PointerDownEvent.GetPooled(new Event
-                { type = EventType.MouseDown, mousePosition = start, button = 0 });
+            {
+                type = EventType.MouseDown,
+                mousePosition = start,
+                button = 0
+            });
             down.target = handle;
             handle.SendEvent(down);
             using var move = PointerMoveEvent.GetPooled(new Event
-                { type = EventType.MouseDrag, mousePosition = finish, button = 0 });
+            {
+                type = EventType.MouseDrag,
+                mousePosition = finish,
+                button = 0
+            });
             move.target = handle;
             handle.SendEvent(move);
             Assert.That(handle.ClassListContains("yl-split-dragging"), Is.True);
             using var up = PointerUpEvent.GetPooled(new Event
-                { type = EventType.MouseUp, mousePosition = finish, button = 0 });
+            {
+                type = EventType.MouseUp,
+                mousePosition = finish,
+                button = 0
+            });
             up.target = handle;
             handle.SendEvent(up);
         }
 
-        private static IEnumerator VerifyTheme(VisualElement root, VisualElement header, VisualElement search, bool dark)
+        private static IEnumerator VerifyTheme(VisualElement root, VisualElement header, VisualElement search, bool isDark)
         {
-            root.EnableInClassList("yl-dark", dark);
-            root.EnableInClassList("yl-light", !dark);
-            ColorUtility.TryParseHtmlString(dark ? "#22252A" : "#F5F6F7", out var headerColor);
-            ColorUtility.TryParseHtmlString(dark ? "#1B1D21" : "#FFFFFF", out var searchColor);
+            root.EnableInClassList("yl-dark", isDark);
+            root.EnableInClassList("yl-light", !isDark);
+            ColorUtility.TryParseHtmlString(isDark ? "#22252A" : "#F5F6F7", out var headerColor);
+            ColorUtility.TryParseHtmlString(isDark ? "#1B1D21" : "#FFFFFF", out var searchColor);
             yield return WaitFor(() => header.resolvedStyle.backgroundColor == headerColor &&
                 search.resolvedStyle.backgroundColor == searchColor,
-                () => $"Dark theme {dark}, header {header.resolvedStyle.backgroundColor}, search {search.resolvedStyle.backgroundColor}.");
+                () => $"Dark theme {isDark}, header {header.resolvedStyle.backgroundColor}, search {search.resolvedStyle.backgroundColor}.");
         }
 
         private static void Navigate(VisualElement root, string page)
@@ -872,7 +1194,9 @@ namespace YLFramework.Tests.Resource
         {
             var timeout = EditorApplication.timeSinceStartup + 10d;
             while (!condition() && EditorApplication.timeSinceStartup < timeout)
+            {
                 yield return null;
+            }
             Assert.That(condition(), Is.True,
                 () => $"Workbench view did not reach the expected state at line {callerLine}. {describeActual?.Invoke()}");
         }

@@ -28,7 +28,7 @@ namespace YLFramework.Editor.Resource
                 return null;
             }
 
-            // Group.Settings may fill in a missing owner by invoking the default Settings loader.
+            // 官方 Group.Settings 可能加载默认 Settings 来填充缺失的归属。
             using var serialized = new SerializedObject(group);
             return serialized.FindProperty("m_Settings")?.objectReferenceValue as AddressableAssetSettings;
         }
@@ -40,12 +40,12 @@ namespace YLFramework.Editor.Resource
                 return null;
             }
 
-            // The official getter can initialize a missing Profile. Use its stored value for browsing.
+            // 官方取值会初始化缺失的 Profile，浏览时只读已存值。
             using var serialized = new SerializedObject(settings);
             return serialized.FindProperty("m_ActiveProfileId")?.stringValue;
         }
 
-        private readonly struct PathPair
+        internal readonly struct PathPair
         {
             internal readonly string BuildId;
             internal readonly string LoadId;
@@ -77,17 +77,50 @@ namespace YLFramework.Editor.Resource
             private BundledAssetGroupSchema.DefaultSchemaSettings _inheritedValues;
 #endif
 
-            internal PathTemplate Path { get; set; }
-            internal PackingMode Packing { get; set; }
-            internal CompressionMode Compression { get; set; }
-            internal bool InBuild { get; set; }
-            internal bool AddressKey { get; set; }
-            internal bool GuidKey { get; set; }
-            internal bool LabelKey { get; set; }
-            internal bool InheritsDefaults { get; }
-            internal bool OverrideDefaults { get; private set; }
-            internal string NotificationWarning { get; private set; }
-            internal bool CanOverrideDefaults { get; }
+            internal PathTemplate Path
+            {
+                get; set;
+            }
+            internal PackingMode Packing
+            {
+                get; set;
+            }
+            internal CompressionMode Compression
+            {
+                get; set;
+            }
+            internal bool InBuild
+            {
+                get; set;
+            }
+            internal bool AddressKey
+            {
+                get; set;
+            }
+            internal bool GuidKey
+            {
+                get; set;
+            }
+            internal bool LabelKey
+            {
+                get; set;
+            }
+            internal bool InheritsDefaults
+            {
+                get;
+            }
+            internal bool OverrideDefaults
+            {
+                get; private set;
+            }
+            internal string NotificationWarning
+            {
+                get; private set;
+            }
+            internal bool CanOverrideDefaults
+            {
+                get;
+            }
 
             internal Draft(AddressableAssetGroup group)
             {
@@ -115,7 +148,7 @@ namespace YLFramework.Editor.Resource
                     _remote.Available && _current.Matches(_remote) ? PathTemplate.Remote : PathTemplate.Existing;
                 Path = _initialPath;
                 Packing = _schema.BundleMode;
-                // The official getter can display a platform default while the Packed builder uses this stored field.
+                // 官方取值可显示平台默认值，Packed 构建器使用这里的存储字段。
                 Compression = (CompressionMode)Property(serialized, "m_Compression").intValue;
                 InBuild = _schema.IncludeInBuild;
                 AddressKey = _schema.IncludeAddressInCatalog;
@@ -230,8 +263,7 @@ namespace YLFramework.Editor.Resource
                     throw new InvalidOperationException("请先明确选择改用本组压缩设置。");
                 }
 
-                // Stage the complete edit in one serialized object. The two public path setters each
-                // notify listeners synchronously, which would expose an intermediate path pair.
+                // 一次提交完整序列化变更，避免两个公开路径 setter 同步通知出不完整的路径对。
                 if (!_current.Matches(pair))
                 {
                     var buildPath = Property(serialized, "m_BuildPath.m_Id");
@@ -264,14 +296,14 @@ namespace YLFramework.Editor.Resource
                 Undo.IncrementCurrentGroup();
                 int undoGroup = Undo.GetCurrentGroup();
                 Undo.SetCurrentGroupName(UndoLabel);
-                bool changed = serialized.ApplyModifiedProperties();
+                bool hasChanges = serialized.ApplyModifiedProperties();
                 Undo.CollapseUndoOperations(undoGroup);
-                if (changed)
+                if (hasChanges)
                 {
                     NotifyAddressables();
                 }
 
-                return changed;
+                return hasChanges;
             }
 
 #if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
@@ -326,14 +358,6 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-            private static PathPair GetPair(List<(string Name, string Id)> variables, PathTemplate template)
-            {
-                string build = template == PathTemplate.Local ? AddressableAssetSettings.kLocalBuildPath : AddressableAssetSettings.kRemoteBuildPath;
-                string load = template == PathTemplate.Local ? AddressableAssetSettings.kLocalLoadPath : AddressableAssetSettings.kRemoteLoadPath;
-                return new PathPair(variables.Find(variable => variable.Name == build).Id,
-                    variables.Find(variable => variable.Name == load).Id);
-            }
-
             private void ValidatePath(PathPair pair)
             {
                 if (Path == PathTemplate.Existing || !pair.Available || !pair.Matches(GetPair(ReadVariables(_settings), Path)))
@@ -344,30 +368,47 @@ namespace YLFramework.Editor.Resource
 
             private void NotifyAddressables()
             {
-                const AddressableAssetSettings.ModificationEvent change = AddressableAssetSettings.ModificationEvent.GroupSchemaModified;
+                const AddressableAssetSettings.ModificationEvent Change = AddressableAssetSettings.ModificationEvent.GroupSchemaModified;
                 try
                 {
-                    _group.SetDirty(change, _schema, true);
+                    _group.SetDirty(Change, _schema, true);
                 }
                 catch (Exception error)
                 {
-                    // The complete edit is already undoable. Finish invalidating SDK hashes even if a subscriber throws.
-                    _group.SetDirty(change, _schema, false);
+                    // 编辑已纳入撤销。监听器抛错时仍需使 SDK 哈希失效。
+                    _group.SetDirty(Change, _schema, false);
                     NotificationWarning = "已应用分组策略，部分 Addressables 编辑器通知未送达。请重新打开相关工具核对。\n" + error.Message;
                 }
             }
         }
 
-        private static bool HasCurrentProfileFormat(AddressableAssetSettings settings)
+        internal static PathPair ReadPathPair(AddressableAssetSettings settings, PathTemplate template) =>
+            GetPair(ReadVariables(settings), template);
+
+        private static PathPair GetPair(List<(string Name, string Id)> variables, PathTemplate template)
         {
-            // SDK evaluation and default lookup invoke a variable getter which migrates old tables.
+            string build = template == PathTemplate.Local ? AddressableAssetSettings.kLocalBuildPath : AddressableAssetSettings.kRemoteBuildPath;
+            string load = template == PathTemplate.Local ? AddressableAssetSettings.kLocalLoadPath : AddressableAssetSettings.kRemoteLoadPath;
+            return new PathPair(variables.Find(variable => variable.Name == build).Id,
+                variables.Find(variable => variable.Name == load).Id);
+        }
+
+        internal static bool HasCurrentProfileFormat(AddressableAssetSettings settings)
+        {
             using var serialized = new SerializedObject(settings);
-            return serialized.FindProperty("m_ProfileSettings.m_ProfileVersion")?.intValue >= 1;
+            return HasCurrentProfileFormat(serialized);
+        }
+
+        internal static bool HasCurrentProfileFormat(SerializedObject settings)
+        {
+            // SDK 路径求值可能迁移旧表。缺少版本字段时也无法确认可安全读取。
+            var version = settings.FindProperty("m_ProfileSettings.m_ProfileVersion");
+            return version != null && version.propertyType == SerializedPropertyType.Integer && version.intValue >= 1;
         }
 
         private static List<(string Name, string Id)> ReadVariables(AddressableAssetSettings settings)
         {
-            // Reading the public variable table can migrate an old Profile and remove its custom entry.
+            // SDK 公共变量表可能迁移旧 Profile 并移除自定义项。
             using var serialized = new SerializedObject(settings);
             var entries = Property(serialized, "m_ProfileSettings.m_ProfileEntryNames");
             var variables = new List<(string Name, string Id)>(entries.arraySize);

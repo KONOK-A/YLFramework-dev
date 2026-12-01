@@ -13,7 +13,8 @@ namespace YLFramework.Editor.Resource
         internal static void RefreshView(VisualElement view) =>
             (view?.userData as Action)?.Invoke();
 
-        internal static VisualElement CreateView(AddressableAssetGroup group, Action applied)
+        internal static VisualElement CreateView(AddressableAssetGroup group, Action applied,
+            Action setDefault = null, Action deleteGroup = null)
         {
             var view = new VisualElement { name = "group-policy" };
             view.AddToClassList("yl-policy-view");
@@ -32,6 +33,22 @@ namespace YLFramework.Editor.Resource
             readOnlyBadge.AddToClassList("yl-group-status");
             readOnlyBadge.AddToClassList("yl-group-status-readonly");
             badges.Add(readOnlyBadge);
+            var defaultBadge = new Label { name = "group-policy-default-badge" };
+            defaultBadge.AddToClassList("yl-group-status");
+            defaultBadge.AddToClassList("yl-group-status-default");
+            badges.Add(defaultBadge);
+
+            var groupActions = new VisualElement { name = "group-policy-lifecycle" };
+            groupActions.AddToClassList("yl-card");
+            var actions = new VisualElement();
+            actions.AddToClassList("yl-detail-actions");
+            var defaultButton = StyledButton("设为默认分组…", setDefault, "yl-secondary");
+            defaultButton.name = "group-policy-set-default";
+            var deleteButton = StyledButton("删除分组…", deleteGroup, "yl-danger");
+            deleteButton.name = "group-policy-delete";
+            groupActions.Add(actions);
+            actions.Add(defaultButton);
+            actions.Add(deleteButton);
 
             Render();
             return view;
@@ -54,6 +71,7 @@ namespace YLFramework.Editor.Resource
                     readOnlyBadge.style.display = DisplayStyle.Flex;
                     policyCard.Add(Help(error.Message));
                     AddInspectorButton(policyCard);
+                    view.Add(groupActions);
                     return;
                 }
 
@@ -203,12 +221,13 @@ namespace YLFramework.Editor.Resource
                     }
                 }, "yl-primary");
                 applyButton.name = "group-policy-apply";
-                var actions = new VisualElement();
-                actions.AddToClassList("yl-detail-actions");
-                catalog.Add(actions);
-                actions.Add(applyButton);
-                actions.Add(StyledButton("重新读取分组策略", () => Render(), "yl-secondary"));
-                AddInspectorButton(actions);
+                var policyActions = new VisualElement();
+                policyActions.AddToClassList("yl-detail-actions");
+                catalog.Add(policyActions);
+                policyActions.Add(applyButton);
+                policyActions.Add(StyledButton("重新读取分组策略", () => Render(), "yl-secondary"));
+                AddInspectorButton(policyActions);
+                view.Add(groupActions);
 
                 bool readOnly = draft.IsReadOnly;
                 readOnlyBadge.style.display = readOnly ? DisplayStyle.Flex : DisplayStyle.None;
@@ -282,6 +301,23 @@ namespace YLFramework.Editor.Resource
             {
                 var name = ResourceAddressablesAuthoring.ReadGroupIdentity(group).Name;
                 groupTitle.text = string.IsNullOrEmpty(name) ? "未命名分组" : name;
+
+                var settings = ReadGroupSettings(group);
+                var currentDefault = ResourceGroupLifecycleEdits.GetDefault(settings);
+                var defaultLabel = ResourceWorkbenchQuery.GetDefaultLabel(group, currentDefault);
+                defaultBadge.text = defaultLabel;
+                defaultBadge.style.display = defaultLabel == null ? DisplayStyle.None : DisplayStyle.Flex;
+
+                var manageable = ResourceGroupLifecycleEdits.CanManage(settings, group);
+                var isEffectiveDefault = defaultLabel != null;
+                var canShowSetDefault = manageable && setDefault != null &&
+                    (!isEffectiveDefault || currentDefault.IsFallback);
+                var canShowDelete = manageable && deleteGroup != null;
+                defaultButton.style.display = canShowSetDefault ? DisplayStyle.Flex : DisplayStyle.None;
+                deleteButton.style.display = canShowDelete ? DisplayStyle.Flex : DisplayStyle.None;
+                deleteButton.SetEnabled(canShowDelete && !isEffectiveDefault);
+                deleteButton.tooltip = isEffectiveDefault ? "请先将另一个分组设为默认分组。" : "取消此分组的 Addressables 登记。";
+                groupActions.style.display = canShowSetDefault || canShowDelete ? DisplayStyle.Flex : DisplayStyle.None;
             }
 
             void UpdateBuildStatus(bool inBuild)
@@ -348,7 +384,7 @@ namespace YLFramework.Editor.Resource
         private static string PathTitle(string title, string variable) =>
             string.IsNullOrEmpty(variable) ? title : title + " · " + variable;
 
-        private static string PathLabel(PathTemplate value)
+        internal static string PathLabel(PathTemplate value)
         {
             return value switch
             {
@@ -358,7 +394,7 @@ namespace YLFramework.Editor.Resource
             };
         }
 
-        private static string PackingLabel(PackingMode value)
+        internal static string PackingLabel(PackingMode value)
         {
             return value switch
             {

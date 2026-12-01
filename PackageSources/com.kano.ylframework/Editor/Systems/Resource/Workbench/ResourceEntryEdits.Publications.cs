@@ -16,7 +16,7 @@ namespace YLFramework.Editor.Resource
     {
         private static void CheckNewConflicts(AddressableAssetSettings settings,
             Dictionary<string, EntryState> before, Dictionary<string, EntryState> after,
-            HashSet<string> beforeLabels, HashSet<string> afterLabels, List<string> errors)
+            HashSet<string> beforeLabels, HashSet<string> afterLabels, List<string> errors, string requestedAddress = null)
         {
             // 记录文件和 GUID，避免为预览创建官方隐式条目或临时 Settings。
             var folderAssets = new Dictionary<string, EntryState>(StringComparer.Ordinal);
@@ -44,6 +44,20 @@ namespace YLFramework.Editor.Resource
             var collectionMembers = new Dictionary<string, IReadOnlyList<EntryState>>(StringComparer.Ordinal);
 #endif
             var beforeKeys = ProjectKeys(before, beforeLabels);
+            if (requestedAddress != null)
+            {
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+                // 旧版内建位置只为待比较的键计算，包含尚未被任何 Bundle 发布的键。
+                beforeKeys.TryAdd(requestedAddress, new List<PublishedKey>());
+                AddBuiltInKeys(settings, beforeLabels, beforeKeys);
+#endif
+                if (beforeKeys.TryGetValue(requestedAddress, out var publications) && publications.Count > 0)
+                {
+                    errors.Add($"资源地址“{requestedAddress}”已由{Describe(publications[0])}发布为资源目录键。");
+                }
+                return;
+            }
+
             var afterKeys = ProjectKeys(after, afterLabels);
 #if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
             AddBuiltInKeys(settings, beforeLabels, beforeKeys);

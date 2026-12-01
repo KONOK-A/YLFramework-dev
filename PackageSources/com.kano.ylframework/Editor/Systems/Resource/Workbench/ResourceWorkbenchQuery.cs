@@ -17,13 +17,15 @@ namespace YLFramework.Editor.Resource
             internal readonly string Name;
             internal readonly bool CanEdit;
             internal readonly bool Excluded;
+            internal readonly string DefaultLabel;
 
-            internal Group(AddressableAssetGroup asset, bool hasOwner)
+            internal Group(AddressableAssetGroup asset, bool hasOwner, (AddressableAssetGroup Group, bool IsFallback) defaultGroup)
             {
                 Asset = asset;
                 var identity = ResourceAddressablesAuthoring.ReadGroupIdentity(asset);
                 Guid = identity.Guid;
                 Name = string.IsNullOrEmpty(identity.Name) ? "未命名分组" : identity.Name;
+                DefaultLabel = GetDefaultLabel(asset, defaultGroup);
                 CanEdit = hasOwner && !asset.ReadOnly && !string.IsNullOrEmpty(Guid);
                 var schema = asset.GetSchema<BundledAssetGroupSchema>();
                 Excluded = schema && !schema.IncludeInBuild;
@@ -64,7 +66,9 @@ namespace YLFramework.Editor.Resource
             internal bool Matches(string query, string label)
             {
                 if (label != null && Array.IndexOf(Labels, label) < 0)
+                {
                     return false;
+                }
 
                 return string.IsNullOrEmpty(query) || Contains(Address, query) || Contains(Path, query) ||
                     Contains(AssetGuid, query) || Contains(LabelText, query);
@@ -79,14 +83,31 @@ namespace YLFramework.Editor.Resource
         private readonly Dictionary<string, int> _labelCounts = new(StringComparer.Ordinal);
         private readonly Dictionary<(AddressableAssetGroup Group, string Guid), Row[]> _expanded = new();
 
-        internal Group[] Groups { get; }
-        internal string[] Labels { get; }
+        internal Group[] Groups
+        {
+            get;
+        }
+        internal string[] Labels
+        {
+            get;
+        }
+
+        internal static string GetDefaultLabel(AddressableAssetGroup group,
+            (AddressableAssetGroup Group, bool IsFallback) defaultGroup)
+        {
+            if (!group || defaultGroup.Group != group)
+            {
+                return null;
+            }
+            return defaultGroup.IsFallback ? "当前后备组" : "默认分组";
+        }
 
         internal ResourceWorkbenchQuery(AddressableAssetSettings settings)
         {
             _settings = settings;
+            var defaultGroup = ResourceGroupLifecycleEdits.GetDefault(settings);
             Groups = settings
-                ? settings.groups.Where(group => group).Distinct().Select(group => new Group(group, CanExpand(group)))
+                ? settings.groups.Where(group => group).Distinct().Select(group => new Group(group, CanExpand(group), defaultGroup))
                     .OrderBy(group => group.Name, StringComparer.OrdinalIgnoreCase).ToArray()
                 : Array.Empty<Group>();
             Labels = settings ? settings.GetLabels().Where(label => label != null)
@@ -96,7 +117,9 @@ namespace YLFramework.Editor.Resource
                 foreach (var entry in group.Asset.entries)
                 {
                     if (entry == null)
+                    {
                         continue;
+                    }
 
                     var row = new Row(group, entry);
                     _explicit.Add(row);
@@ -123,17 +146,23 @@ namespace YLFramework.Editor.Resource
             foreach (var row in _explicit)
             {
                 if (group && row.Group.Asset != group)
+                {
                     continue;
+                }
 
                 if (row.Matches(query, label))
+                {
                     rows.Add(row);
+                }
 
                 if (row.Folder && expandedFolders.Contains((row.Group.Asset, row.AssetGuid)))
                 {
                     foreach (var child in Expand(row))
                     {
                         if (child.Matches(query, label))
+                        {
                             rows.Add(child);
+                        }
                     }
                 }
             }
@@ -144,7 +173,9 @@ namespace YLFramework.Editor.Resource
         {
             var path = AssetDatabase.GUIDToAssetPath(assetGuid);
             if (string.IsNullOrEmpty(path))
+            {
                 return null;
+            }
 
             return _explicit.Where(row => row.Group.Asset == group && row.Folder &&
                     path.StartsWith(row.Path + "/", StringComparison.OrdinalIgnoreCase))
@@ -161,7 +192,9 @@ namespace YLFramework.Editor.Resource
 
             var key = (folder.Group.Asset, folder.AssetGuid);
             if (_expanded.TryGetValue(key, out var expanded))
+            {
                 return expanded;
+            }
 
             var entry = folder.Group.Asset.entries.FirstOrDefault(item => item != null && item.guid == folder.AssetGuid);
             var children = new List<AddressableAssetEntry>();

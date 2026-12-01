@@ -4,6 +4,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine.TestTools;
+using YLFramework.Editor.Resource;
 
 namespace YLFramework.Tests.ResourceEditor
 {
@@ -54,7 +55,8 @@ namespace YLFramework.Tests.ResourceEditor
             SessionState.EraseString(StateKey + ".Definition");
             SessionState.EraseString(StateKey + ".Source");
         }
-        private static bool Publish(string path) => ResourceAddressablesGeneratorFixture.Publish(path, "namespace Safe82c { public static class References {} }\n");
+        private const string Source = "namespace Safe82c { public static class References {} }\n";
+        private static bool Publish(string path) => ResourceAddressablesGeneratorFixture.Publish(path, Source);
 
         [Test]
         public void GenerationRefusesAncestorAssemblyFileOccupancyAndOutOfAssetsPaths()
@@ -121,7 +123,9 @@ namespace YLFramework.Tests.ResourceEditor
             string definition = _root + "/YLFramework.Generated.ResourceNames.asmdef";
             var definitionBytes = Convert.FromBase64String(SessionState.GetString(StateKey + ".Definition", ""));
             File.WriteAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(definition), definitionBytes);
+            var previewError = Assert.Throws<InvalidOperationException>(() => ResourceReferenceOutput.Preview(_root, Source));
             var error = Assert.Throws<InvalidOperationException>(() => Publish(_root));
+            Assert.That(previewError.Message, Is.EqualTo(error.Message));
             Assert.That(error.Message, Does.Contain(SessionState.GetString(StateKey + ".Foreign", "") + "/Foreign.asmdef"));
             CollectionAssert.AreEqual(Convert.FromBase64String(SessionState.GetString(StateKey + ".Source", "")),
                 File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_root + "/YLResourceReferences.cs")));

@@ -17,11 +17,13 @@ namespace YLFramework.Editor.Resource
         private const float GroupsInitialWidth = 220;
         private const float DetailsInitialWidth = 320;
         private const float AddressToolbarWidth = 470;
-        private const float LabelToolbarWidth = 565;
-        private const float MoveToolbarWidth = 675;
+        private const float AtlasToolbarWidth = 550;
+        private const float LabelToolbarWidth = 645;
+        private const float MoveToolbarWidth = 755;
         private readonly AddressableAssetSettings _settings;
         private readonly Action _changed;
         private readonly Action<string> _showError;
+        private readonly Action<string> _showStatus;
         private readonly MultiColumnListView _table;
         private readonly VisualElement _groupOptions;
         private readonly VisualElement _labelOptions;
@@ -34,6 +36,7 @@ namespace YLFramework.Editor.Resource
         private readonly VisualElement _detailsShade;
         private readonly VisualElement _empty;
         private readonly Button _add;
+        private readonly Button _createAtlas;
         private readonly Button _move;
         private readonly Button _address;
         private readonly Button _labels;
@@ -51,20 +54,25 @@ namespace YLFramework.Editor.Resource
         private VisualElement _editor;
         private string _filter = "";
         private string _label;
-        private bool _narrow;
-        private bool _drawerOpen;
-        private bool _showGroupDetail;
-        private bool _restoringSelection;
+        private bool _isNarrow;
+        private bool _isDrawerOpen;
+        private bool _isShowingGroupDetail;
+        private bool _isRestoringSelection;
         private bool _isSelectingWithPointer;
 
-        internal VisualElement Root { get; }
+        internal VisualElement Root
+        {
+            get;
+        }
         internal event Action SearchResetRequested;
 
-        internal ResourceWorkbenchAuthoringView(AddressableAssetSettings settings, Action changed, Action<string> showError)
+        internal ResourceWorkbenchAuthoringView(AddressableAssetSettings settings, Action changed, Action<string> showError,
+            Action<string> showStatus = null)
         {
             _settings = settings;
             _changed = changed;
             _showError = showError;
+            _showStatus = showStatus;
             Root = Styled(new VisualElement { name = "workbench-authoring" }, "yl-authoring");
             Root.style.flexGrow = 1;
             Root.style.minHeight = 0;
@@ -74,15 +82,22 @@ namespace YLFramework.Editor.Resource
             sidebar.style.minWidth = 180;
             var sidebarScroll = new ScrollView { name = "workbench-groups" };
             sidebarScroll.style.flexGrow = 1;
-            sidebar.Add(Styled(new Label("分组"), "yl-pane-title"));
+            var groupHeader = Styled(new VisualElement(), "yl-sidebar-section-header");
+            groupHeader.Add(Styled(new Label("分组"), "yl-pane-title"));
+            var newGroup = Button("+ 新建", "yl-sidebar-action", () => BeginGroupLifecycle(ResourceGroupLifecycleEdits.Operation.Create));
+            newGroup.name = "workbench-new-group";
+            newGroup.tooltip = "新建官方 Addressables 标准分组";
+            newGroup.SetEnabled(_settings);
+            groupHeader.Add(newGroup);
+            sidebar.Add(groupHeader);
             sidebar.Add(sidebarScroll);
             _groupOptions = new VisualElement();
             sidebarScroll.Add(_groupOptions);
 
             var labelFilter = Styled(new VisualElement { name = "workbench-label-filter" }, "yl-label-filter");
-            var labelHeader = Styled(new VisualElement(), "yl-label-filter-header");
+            var labelHeader = Styled(new VisualElement(), "yl-sidebar-section-header");
             labelHeader.Add(Styled(new Label("按标签筛选"), "yl-pane-title"));
-            _clearLabel = Button("清除", "yl-label-clear", () => SelectLabel(null));
+            _clearLabel = Button("清除", "yl-sidebar-action", () => SelectLabel(null));
             _clearLabel.name = "workbench-label-reset";
             _clearLabel.tooltip = "清除标签筛选";
             labelHeader.Add(_clearLabel);
@@ -113,6 +128,9 @@ namespace YLFramework.Editor.Resource
             _add = Button("添加资产", "yl-primary", AddSelectedAssets);
             _add.name = "workbench-add-assets";
             _add.tooltip = "将 Project 窗口中所选主资产或文件夹添加到分组。";
+            _createAtlas = Button("创建图集…", "yl-secondary", BeginCreateAtlas);
+            _createAtlas.name = "workbench-create-atlas";
+            _createAtlas.tooltip = "从 Sprite、Texture2D 或文件夹创建并登记 SpriteAtlas";
             _move = Button("移动到分组", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Move));
             _move.name = "workbench-move-assets";
             _address = Button("编辑地址", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Address));
@@ -124,6 +142,7 @@ namespace YLFramework.Editor.Resource
             _moreActions.name = "workbench-more-actions";
             _moreActions.AddToClassList("yl-overflow-button");
             commands.Add(_add);
+            commands.Add(_createAtlas);
             commands.Add(_address);
             commands.Add(_labels);
             commands.Add(_move);
@@ -203,6 +222,7 @@ namespace YLFramework.Editor.Resource
 
         private void UpdateToolbarVisibility(float width)
         {
+            _createAtlas.style.display = width >= AtlasToolbarWidth ? DisplayStyle.Flex : DisplayStyle.None;
             _address.style.display = width >= AddressToolbarWidth ? DisplayStyle.Flex : DisplayStyle.None;
             _labels.style.display = width >= LabelToolbarWidth ? DisplayStyle.Flex : DisplayStyle.None;
             _move.style.display = width >= MoveToolbarWidth ? DisplayStyle.Flex : DisplayStyle.None;
@@ -211,25 +231,26 @@ namespace YLFramework.Editor.Resource
         private void OpenMoreActions()
         {
             var menu = new GenericDropdownMenu();
-            AddAction(_address, ResourceEntryEditView.Operation.Address);
-            AddAction(_labels, ResourceEntryEditView.Operation.Labels);
-            AddAction(_move, ResourceEntryEditView.Operation.Move);
-            AddAction(_remove, ResourceEntryEditView.Operation.Remove, true);
+            AddAction(_createAtlas, BeginCreateAtlas);
+            AddAction(_address, () => BeginSelectedEdit(ResourceEntryEditView.Operation.Address));
+            AddAction(_labels, () => BeginSelectedEdit(ResourceEntryEditView.Operation.Labels));
+            AddAction(_move, () => BeginSelectedEdit(ResourceEntryEditView.Operation.Move));
+            AddAction(_remove, () => BeginSelectedEdit(ResourceEntryEditView.Operation.Remove), true);
 #if UNITY_6000_0_OR_NEWER
             menu.DropDown(_moreActions.worldBound, _moreActions, DropdownMenuSizeMode.Auto);
 #else
             menu.DropDown(_moreActions.worldBound, _moreActions, anchored: true);
 #endif
 
-            void AddAction(Button button, ResourceEntryEditView.Operation operation, bool always = false)
+            void AddAction(Button button, Action action, bool alwaysInclude = false)
             {
-                if (!always && button.style.display != DisplayStyle.None)
+                if (!alwaysInclude && button.style.display != DisplayStyle.None)
                 {
                     return;
                 }
                 if (button.enabledSelf)
                 {
-                    menu.AddItem(button.text, false, () => BeginSelectedEdit(operation));
+                    menu.AddItem(button.text, false, action);
                 }
                 else
                 {
@@ -242,11 +263,15 @@ namespace YLFramework.Editor.Resource
         {
             var filter = value?.Trim() ?? "";
             if (_filter == filter)
+            {
                 return;
+            }
 
             _filter = filter;
-            if (_narrow && _drawerOpen)
+            if (_isNarrow && _isDrawerOpen)
+            {
                 CloseDrawer();
+            }
             RefreshRows();
         }
 
@@ -261,7 +286,9 @@ namespace YLFramework.Editor.Resource
             }
 
             if (_label != null && Array.IndexOf(_query.Labels, _label) < 0)
+            {
                 _label = null;
+            }
 
             ResourceGroupPolicyEdits.RefreshView(_policyView);
 
@@ -323,7 +350,9 @@ namespace YLFramework.Editor.Resource
             {
                 var rowIndex = _rows.FindIndex(row => row.Identity == selected);
                 if (rowIndex >= 0)
+                {
                     _table.ScrollToItem(rowIndex);
+                }
             });
             ShowItemDetails();
         }
@@ -556,7 +585,9 @@ namespace YLFramework.Editor.Resource
                 _labelOptions.Add(button);
             }
             if (_settings && _query.Labels.Length == 0)
+            {
                 _labelOptions.Add(Styled(new Label("暂无标签"), "yl-label-filter-empty", "yl-muted"));
+            }
             UpdateLabelSelection();
         }
 
@@ -579,7 +610,9 @@ namespace YLFramework.Editor.Resource
         private void OpenLabelManager()
         {
             if (!_settings || !CanAuthor)
+            {
                 return;
+            }
             EditorWindow.GetWindow<LabelWindow>(true).Intialize(_settings);
         }
 
@@ -599,14 +632,24 @@ namespace YLFramework.Editor.Resource
                 badge.pickingMode = PickingMode.Ignore;
                 badges.Add(badge);
             }
+            if (group?.DefaultLabel is string defaultLabel)
+            {
+                var badge = Styled(LiteralLabel(defaultLabel), "yl-group-status", "yl-group-status-default");
+                badge.name = "workbench-group-default-badge";
+                badge.pickingMode = PickingMode.Ignore;
+                badges.Add(badge);
+            }
             var quantity = Styled(LiteralLabel(count.ToString()), "yl-group-count");
             quantity.pickingMode = PickingMode.Ignore;
             badges.Add(quantity);
             button.Add(badges);
-            button.tooltip = status == null ? caption + $" · {count} 个登记条目" : caption + $" · {count} 个登记条目 · {status}";
+            button.tooltip = string.Join(" · ", new[] { caption, $"{count} 个登记条目", group?.DefaultLabel, status }
+                .Where(part => !string.IsNullOrEmpty(part)));
             button.EnableInClassList("yl-group-button-active", asset == _activeGroup);
             if (group?.CanEdit == true)
+            {
                 RegisterDropTarget(button, asset);
+            }
 
             _groupOptions.Add(button);
         }
@@ -626,15 +669,19 @@ namespace YLFramework.Editor.Resource
         private void RefreshRows()
         {
             if (_query == null)
+            {
                 return;
+            }
 
             _rows = _query.FindRows(_activeGroup, _filter, _label, _expanded);
             var sort = _table.sortedColumns.FirstOrDefault();
             if (sort != null)
+            {
                 _rows.Sort((left, right) => Compare(left, right, sort.column?.name ?? sort.columnName) *
                     (sort.direction == SortDirection.Descending ? -1 : 1));
+            }
 
-            _restoringSelection = true;
+            _isRestoringSelection = true;
             try
             {
                 _table.itemsSource = _rows;
@@ -642,7 +689,7 @@ namespace YLFramework.Editor.Resource
             }
             finally
             {
-                _restoringSelection = false;
+                _isRestoringSelection = false;
             }
 
             _table.style.display = _rows.Count == 0 ? DisplayStyle.None : DisplayStyle.Flex;
@@ -667,7 +714,9 @@ namespace YLFramework.Editor.Resource
             _empty.style.display = _rows.Count == 0 ? DisplayStyle.Flex : DisplayStyle.None;
             _empty.Clear();
             if (_rows.Count != 0)
+            {
                 return;
+            }
 
             if (!_settings)
             {
@@ -727,8 +776,8 @@ namespace YLFramework.Editor.Resource
         {
             _activeGroup = group;
             _selection.Clear();
-            _showGroupDetail = true;
-            _drawerOpen = group != null;
+            _isShowingGroupDetail = true;
+            _isDrawerOpen = group != null;
             if (_policyGroup != group)
             {
                 _policyGroup = null;
@@ -745,14 +794,16 @@ namespace YLFramework.Editor.Resource
 
         private void OnSelection(IEnumerable<object> items)
         {
-            if (_restoringSelection)
+            if (_isRestoringSelection)
+            {
                 return;
+            }
             _selection.Clear();
             _selection.UnionWith(items.OfType<ResourceWorkbenchQuery.Row>().Select(row => row.Identity));
-            _showGroupDetail = false;
+            _isShowingGroupDetail = false;
             if (_selection.Count != 0 && !_isSelectingWithPointer)
             {
-                _drawerOpen = true;
+                _isDrawerOpen = true;
                 UpdateDrawer();
             }
             RefreshDetails();
@@ -760,7 +811,7 @@ namespace YLFramework.Editor.Resource
 
         private void OnTablePointerDown(PointerDownEvent evt)
         {
-            if (_narrow && evt.button == 0 && IsEntryRow(evt.target))
+            if (_isNarrow && evt.button == 0 && IsEntryRow(evt.target))
             {
                 // The list selects on pointer down. Wait before covering it with the drawer
                 // so its drag gesture can still reach the group targets.
@@ -777,7 +828,7 @@ namespace YLFramework.Editor.Resource
                 return;
             }
             _isSelectingWithPointer = false;
-            if (!_narrow || _drawerOpen || !IsEntryRow(evt.target))
+            if (!_isNarrow || _isDrawerOpen || !IsEntryRow(evt.target))
             {
                 return;
             }
@@ -785,7 +836,7 @@ namespace YLFramework.Editor.Resource
             // Clicking the selected row does not raise selectionChanged when reopening the drawer.
             _table.schedule.Execute(() =>
             {
-                if (_narrow && !_drawerOpen && _table.selectedIndex >= 0)
+                if (_isNarrow && !_isDrawerOpen && _table.selectedIndex >= 0)
                 {
                     ShowItemDetails();
                 }
@@ -808,11 +859,15 @@ namespace YLFramework.Editor.Resource
         {
             var row = items.OfType<ResourceWorkbenchQuery.Row>().FirstOrDefault();
             if (row?.Folder == true)
+            {
                 ToggleFolder(row);
+            }
             else if (row != null)
+            {
                 PingAsset(row.Path);
+            }
 
-            if (row != null && _narrow && !_drawerOpen)
+            if (row != null && _isNarrow && !_isDrawerOpen)
             {
                 ShowItemDetails();
             }
@@ -823,25 +878,31 @@ namespace YLFramework.Editor.Resource
         private void RefreshDetails()
         {
             var selected = SelectedRows();
-            var writable = selected.Length > 0 && selected.All(row => row.CanEdit) && CanAuthor;
+            var canEdit = selected.Length > 0 && selected.All(row => row.CanEdit) && CanAuthor;
             var group = _query.Groups.FirstOrDefault(item => item.Asset == _activeGroup);
-            _add.SetEnabled(_query.Groups.Any(item => item.CanEdit) && CanAuthor);
-            _move.SetEnabled(writable && _query.Groups.Any(item => item.CanEdit));
-            _address.SetEnabled(writable);
-            _labels.SetEnabled(writable);
-            _remove.SetEnabled(writable);
+            var canAddEntries = _query.Groups.Any(item => item.CanEdit) && CanAuthor;
+            _add.SetEnabled(canAddEntries);
+            _createAtlas.SetEnabled(canAddEntries);
+            _move.SetEnabled(canEdit && _query.Groups.Any(item => item.CanEdit));
+            _address.SetEnabled(canEdit);
+            _labels.SetEnabled(canEdit);
+            _remove.SetEnabled(canEdit);
             _summary.text = selected.Length == 0 ? $"共 {_rows.Count} 项" : $"共 {_rows.Count} 项 · 已选 {selected.Length}";
 
-            if (group != null && (_showGroupDetail || selected.Length == 0))
+            if (group != null && (_isShowingGroupDetail || selected.Length == 0))
             {
                 if (_policyGroup != group.Asset || _policyView == null)
                 {
                     _policyGroup = group.Asset;
-                    _policyView = ResourceGroupPolicyEdits.CreateView(group.Asset, _changed);
+                    _policyView = ResourceGroupPolicyEdits.CreateView(group.Asset, _changed,
+                        () => BeginGroupLifecycle(ResourceGroupLifecycleEdits.Operation.SetDefault, group.Asset),
+                        () => BeginGroupLifecycle(ResourceGroupLifecycleEdits.Operation.Delete, group.Asset));
                 }
 
                 if (_detailContent.contentContainer.childCount == 1 && _policyView.parent == _detailContent.contentContainer)
+                {
                     return;
+                }
 
                 _detailContent.Clear();
                 _detailContent.Add(_policyView);
@@ -860,11 +921,11 @@ namespace YLFramework.Editor.Resource
             if (selected.Length > 1)
             {
                 card.Add(Styled(LiteralLabel($"已选择 {selected.Length} 项"), "yl-card-title"));
-                if (!writable)
+                if (!canEdit)
                 {
                     card.Add(Styled(LiteralLabel("选择范围包含只读条目，编辑前请调整选中范围。"), "yl-empty-copy"));
                 }
-                card.Add(EntryEditActions(writable));
+                card.Add(EntryEditActions(canEdit));
                 return;
             }
 
@@ -890,7 +951,7 @@ namespace YLFramework.Editor.Resource
             AddMetadata(metadata, "标签", row.Labels.Length == 0 ? MetadataLabel("—") : tags);
             card.Add(metadata);
 
-            var actions = EntryEditActions(writable);
+            var actions = EntryEditActions(canEdit);
             if (row.IsInherited)
             {
                 card.Add(Styled(LiteralLabel("此条目继承自文件夹。"), "yl-muted"));
@@ -909,21 +970,25 @@ namespace YLFramework.Editor.Resource
             card.Add(actions);
         }
 
-        private VisualElement EntryEditActions(bool writable)
+        private VisualElement EntryEditActions(bool canEdit)
         {
             var actions = Styled(Toolbar(), "yl-detail-actions");
             actions.name = "workbench-detail-actions";
             var address = Button("编辑地址", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Address));
             var labels = Button("编辑标签", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Labels));
-            address.SetEnabled(writable);
-            labels.SetEnabled(writable);
+            address.SetEnabled(canEdit);
+            labels.SetEnabled(canEdit);
             actions.Add(address);
             actions.Add(labels);
             return actions;
         }
 
         private static Label MetadataLabel(string value) =>
-            new(value) { enableRichText = false, tooltip = value };
+            new(value)
+            {
+                enableRichText = false,
+                tooltip = value
+            };
 
         private static void AddMetadata(VisualElement metadata, string label, VisualElement value)
         {
@@ -971,12 +1036,14 @@ namespace YLFramework.Editor.Resource
 
         private void OnResize(GeometryChangedEvent evt)
         {
-            var narrow = evt.newRect.width < NarrowWidth;
-            if (_narrow == narrow)
+            var isNarrow = evt.newRect.width < NarrowWidth;
+            if (_isNarrow == isNarrow)
+            {
                 return;
+            }
 
-            _narrow = narrow;
-            if (narrow)
+            _isNarrow = isNarrow;
+            if (isNarrow)
             {
                 _rightSplit.CollapseChild(1);
                 _drawer.Add(_details);
@@ -991,24 +1058,24 @@ namespace YLFramework.Editor.Resource
 
         private void UpdateDrawer()
         {
-            _details.EnableInClassList("yl-authoring-details-narrow", _narrow);
-            _details.style.display = _narrow && !_drawerOpen ? DisplayStyle.None : DisplayStyle.Flex;
-            var visibility = _narrow && _drawerOpen ? DisplayStyle.Flex : DisplayStyle.None;
+            _details.EnableInClassList("yl-authoring-details-narrow", _isNarrow);
+            _details.style.display = _isNarrow && !_isDrawerOpen ? DisplayStyle.None : DisplayStyle.Flex;
+            var visibility = _isNarrow && _isDrawerOpen ? DisplayStyle.Flex : DisplayStyle.None;
             _drawer.style.display = visibility;
             _detailsShade.style.display = visibility;
-            _closeDetails.style.display = _narrow ? DisplayStyle.Flex : DisplayStyle.None;
+            _closeDetails.style.display = _isNarrow ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         private void CloseDrawer()
         {
-            _drawerOpen = false;
+            _isDrawerOpen = false;
             UpdateDrawer();
         }
 
         private void ShowItemDetails()
         {
-            _showGroupDetail = false;
-            _drawerOpen = true;
+            _isShowingGroupDetail = false;
+            _isDrawerOpen = true;
             RefreshDetails();
             UpdateDrawer();
         }
@@ -1017,7 +1084,9 @@ namespace YLFramework.Editor.Resource
         {
             var selected = SelectedRows();
             if (selected.Length != 0 && selected.All(row => row.CanEdit))
+            {
                 BeginEdit(operation, selected.Select(row => row.AssetGuid));
+            }
         }
 
         private void AddSelectedAssets()
@@ -1041,36 +1110,17 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
-            CloseEditor();
             try
             {
                 var keys = guids.Distinct(StringComparer.Ordinal).ToArray();
                 var draft = ResourceEntryEdits.Capture(_settings, keys);
                 var targets = _query.Groups.Where(group => group.CanEdit).ToArray();
-                var overlay = Styled(new VisualElement(), "yl-authoring-details-overlay");
-                Fill(overlay);
-                overlay.style.justifyContent = Justify.Center;
-                overlay.style.alignItems = Align.Center;
-                overlay.Add(ResourceEntryEditView.Create(draft, operation, keys.Length, targets, _query.Labels, target, skipped,
+                ShowEditor(ResourceEntryEditView.Create(draft, operation, keys.Length, targets, _query.Labels, target, skipped,
                     () =>
                     {
                         CloseEditor();
                         _changed();
                     }, CloseEditor));
-                overlay.RegisterCallback<KeyDownEvent>(evt =>
-                {
-                    var targetElement = evt.target as VisualElement;
-                    if (evt.keyCode == KeyCode.Escape && targetElement is not TextField &&
-                        targetElement?.GetFirstAncestorOfType<TextField>() == null)
-                    {
-                        CloseEditor();
-                        evt.StopPropagation();
-                    }
-                });
-                foreach (var child in Root.Children())
-                    child.SetEnabled(false);
-                _editor = overlay;
-                Root.Add(_editor);
             }
             catch (Exception error) when (error is ArgumentException || error is InvalidOperationException)
             {
@@ -1078,14 +1128,97 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+        private void BeginGroupLifecycle(ResourceGroupLifecycleEdits.Operation operation, AddressableAssetGroup group = null)
+        {
+            if (!_settings)
+            {
+                return;
+            }
+
+            ShowEditor(ResourceGroupLifecycleView.Create(_settings, group, operation, result =>
+            {
+                CloseEditor();
+                Refresh();
+                if (operation != ResourceGroupLifecycleEdits.Operation.SetDefault)
+                {
+                    FocusGroup(result);
+                }
+                _changed();
+
+                var message = operation switch
+                {
+                    ResourceGroupLifecycleEdits.Operation.Create => "已创建标准分组。",
+                    ResourceGroupLifecycleEdits.Operation.Delete => "已删除分组并取消其 Addressables 登记。项目中的原始资源文件已保留。",
+                    _ => "已切换默认分组并保存资源设置。"
+                };
+                if (operation != ResourceGroupLifecycleEdits.Operation.SetDefault && ResourceGroupLifecycleEdits.HasOpenGroupsWindow)
+                {
+                    message += " 若官方 Groups 窗口仍显示原有分组结构，请重新打开。";
+                }
+                _showStatus?.Invoke(message);
+            }, CloseEditor));
+        }
+
+        private void BeginCreateAtlas()
+        {
+            if (!_settings || !CanAuthor)
+            {
+                return;
+            }
+
+            ShowEditor(ResourceAtlasCreateView.Create(_settings, _activeGroup, (group, guid) =>
+            {
+                CloseEditor();
+                Refresh();
+                FocusEntry(ResourceAddressablesAuthoring.ReadGroupIdentity(group).Guid, guid);
+                _changed();
+                _showStatus?.Invoke("图集已创建并登记。撤销可取消条目登记，已创建的 .spriteatlasv2 文件会保留。");
+            }, CloseEditor));
+        }
+
+        private void ShowEditor(VisualElement dialog)
+        {
+            CloseEditor();
+            foreach (var child in Root.Children())
+            {
+                child.SetEnabled(false);
+            }
+            _editor = CreateModal(dialog, CloseEditor);
+            Root.Add(_editor);
+        }
+
+        internal static VisualElement CreateModal(VisualElement dialog, Action close)
+        {
+            var overlay = Styled(new VisualElement(), "yl-authoring-details-overlay");
+            Fill(overlay);
+            overlay.style.justifyContent = Justify.Center;
+            overlay.style.alignItems = Align.Center;
+            overlay.Add(dialog);
+            overlay.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                var target = evt.target as VisualElement;
+                if (evt.keyCode == KeyCode.Escape && target is not TextField &&
+                    target?.GetFirstAncestorOfType<TextField>() == null)
+                {
+                    close();
+                    evt.StopPropagation();
+                }
+            });
+            return overlay;
+        }
+
         private void CloseEditor()
         {
             if (_editor == null)
+            {
                 return;
+            }
             _editor.RemoveFromHierarchy();
             _editor = null;
             foreach (var child in Root.Children())
+            {
                 child.SetEnabled(true);
+            }
         }
 
         private const string EntryDragKey = "YLFramework.Resource.Workbench.Entries";
@@ -1128,13 +1261,17 @@ namespace YLFramework.Editor.Resource
             {
                 button.RemoveFromClassList("yl-group-drop-target");
                 if (!CanAuthor)
+                {
                     return;
+                }
 
                 var ownDrag = DragAndDrop.GetGenericData(EntryDragKey) as EntryDrag;
                 if (ownDrag != null)
                 {
                     if (ownDrag.Settings != _settings || ownDrag.Guids.Length == 0)
+                    {
                         return;
+                    }
                     DragAndDrop.AcceptDrag();
                     BeginEdit(ResourceEntryEditView.Operation.Move, ownDrag.Guids, group);
                 }
@@ -1142,7 +1279,9 @@ namespace YLFramework.Editor.Resource
                 {
                     var guids = GetProjectSelection(DragAndDrop.objectReferences, DragAndDrop.paths, out var skipped);
                     if (guids.Length == 0)
+                    {
                         return;
+                    }
                     DragAndDrop.AcceptDrag();
                     BeginEdit(ResourceEntryEditView.Operation.Add, guids, group, skipped);
                 }
@@ -1168,16 +1307,22 @@ namespace YLFramework.Editor.Resource
             foreach (var asset in assets)
             {
                 if (IsProjectMainAsset(asset))
+                {
                     AddPath(AssetDatabase.GetAssetPath(asset));
+                }
                 else if (asset)
+                {
                     notes.Add($"跳过“{asset.name}”。只能登记项目中的主资产或文件夹。");
+                }
             }
 
             // Project 拖拽带有对象时，保留主资产与子对象的区分。
             if (assets.Length == 0)
             {
                 foreach (var path in paths.Where(IsProjectPath))
+                {
                     AddPath(path);
+                }
             }
 
             skipped = notes;
@@ -1187,9 +1332,13 @@ namespace YLFramework.Editor.Resource
             {
                 var guid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets);
                 if (string.IsNullOrEmpty(guid))
+                {
                     notes.Add($"跳过“{path}”。找不到对应资产。");
+                }
                 else
+                {
                     guids.Add(guid);
+                }
             }
         }
 
@@ -1199,7 +1348,9 @@ namespace YLFramework.Editor.Resource
         internal static T Styled<T>(T element, params string[] classes) where T : VisualElement
         {
             foreach (var cssClass in classes)
+            {
                 element.AddToClassList(cssClass);
+            }
             return element;
         }
 
@@ -1207,6 +1358,13 @@ namespace YLFramework.Editor.Resource
             Styled(new Button(action) { text = caption, enableRichText = false }, cssClass);
 
         internal static Label LiteralLabel(string text) => new(text) { enableRichText = false };
+
+        internal static Label Wrapped(string text)
+        {
+            var label = LiteralLabel(text);
+            label.style.whiteSpace = WhiteSpace.Normal;
+            return label;
+        }
 
         internal static void DisableRichText(VisualElement element) =>
             element.Query<TextElement>().ForEach(text => text.enableRichText = false);

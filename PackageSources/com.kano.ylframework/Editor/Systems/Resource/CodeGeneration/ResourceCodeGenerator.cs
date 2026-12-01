@@ -16,6 +16,53 @@ namespace YLFramework.Editor.Resource
     /// <summary>直接从官方 Entries/Labels 生成区分大小写的地址常量，不生成平行目录或 Group 运行集合。</summary>
     public static class ResourceCodeGenerator
     {
+        internal enum ReferenceState
+        {
+            New,
+            Changed,
+            Unchanged,
+            Blocked
+        }
+
+        internal sealed class ReferencePreview
+        {
+            internal string Source
+            {
+                get;
+            }
+            internal int AddressCount
+            {
+                get;
+            }
+            internal int LabelCount
+            {
+                get;
+            }
+            internal ReferenceState State
+            {
+                get;
+            }
+            internal string Message
+            {
+                get;
+            }
+            internal string OutputFingerprint
+            {
+                get;
+            }
+
+            internal ReferencePreview(string source, int addressCount, int labelCount, ReferenceState state,
+                string outputFingerprint = null, string message = null)
+            {
+                Source = source;
+                AddressCount = addressCount;
+                LabelCount = labelCount;
+                State = state;
+                OutputFingerprint = outputFingerprint;
+                Message = message;
+            }
+        }
+
         public static bool GenerateReferences(AddressableAssetSettings settings,
             string directory = ResourceReferenceOutput.DirectoryPath, string @namespace = "YLFramework.Resources")
         {
@@ -26,8 +73,34 @@ namespace YLFramework.Editor.Resource
             return ResourceReferenceOutput.Publish(directory, GenerateSource(settings, @namespace));
         }
 
+        /// <summary>读取当前发布键与输出归属，供工作台确认将写入的代码。</summary>
+        internal static ReferencePreview PreviewReferences(AddressableAssetSettings settings,
+            string directory = ResourceReferenceOutput.DirectoryPath, string @namespace = "YLFramework.Resources")
+        {
+            string source = null;
+            int addressCount = 0;
+            int labelCount = 0;
+            try
+            {
+                source = GenerateSource(settings, @namespace, out addressCount, out labelCount);
+                var output = ResourceReferenceOutput.Preview(directory, source);
+                var state = !output.HasExistingOutput ? ReferenceState.New :
+                    output.HasChanges ? ReferenceState.Changed : ReferenceState.Unchanged;
+                return new ReferencePreview(source, addressCount, labelCount, state, output.Fingerprint);
+            }
+            catch (Exception error) when (error is ArgumentException || error is InvalidOperationException ||
+                error is IOException || error is UnauthorizedAccessException)
+            {
+                return new ReferencePreview(source, addressCount, labelCount, ReferenceState.Blocked, message: error.Message);
+            }
+        }
+
         /// <summary>只生成文本；所有值直接读取当前官方配置，冲突时拒绝而非裁掉条目。</summary>
-        public static string GenerateSource(AddressableAssetSettings settings, string @namespace = "YLFramework.Resources")
+        public static string GenerateSource(AddressableAssetSettings settings, string @namespace = "YLFramework.Resources") =>
+            GenerateSource(settings, @namespace, out _, out _);
+
+        private static string GenerateSource(AddressableAssetSettings settings, string @namespace,
+            out int addressCount, out int labelCount)
         {
             if (!settings)
             {
@@ -55,6 +128,8 @@ namespace YLFramework.Editor.Resource
                 .Append(@namespace).Append("\n{\n    public static class ResourceNames\n    {\n");
             Append("Addresses", published.Addresses);
             Append("Labels", published.Labels);
+            addressCount = published.Addresses.Count;
+            labelCount = published.Labels.Count;
             return text.Append("    }\n}\n").ToString();
 
             void Append(string name, IEnumerable<string> values)

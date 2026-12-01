@@ -7,6 +7,7 @@
     --yl-hover: #2D3138;
     --yl-selected: #283951;
     --yl-selected-hover: #304463;
+    --yl-text-selection: rgba(76, 154, 255, 0.36);
     --yl-line: #343942;
     --yl-control-line: #424853;
     --yl-text: #F0F2F5;
@@ -33,6 +34,7 @@
     --yl-hover: #E6E9ED;
     --yl-selected: #E1ECFC;
     --yl-selected-hover: #D5E5FC;
+    --yl-text-selection: rgba(37, 105, 185, 0.26);
     --yl-line: #D8DCE1;
     --yl-control-line: #BDC4CD;
     --yl-text: #23272D;
@@ -380,13 +382,13 @@
     border-top-color: var(--yl-line);
 }
 
-.yl-shell .yl-label-filter-header {
+.yl-shell .yl-sidebar-section-header {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
 }
 
-.yl-shell .yl-label-clear {
+.yl-shell .yl-sidebar-action {
     height: 23px;
     min-width: 0;
     flex-shrink: 0;
@@ -401,12 +403,12 @@
     font-size: 11px;
 }
 
-.yl-shell .yl-label-clear:hover {
+.yl-shell .yl-sidebar-action:hover {
     color: var(--yl-text);
     background-color: var(--yl-hover);
 }
 
-.yl-shell .yl-label-clear:focus { border-color: var(--yl-accent); }
+.yl-shell .yl-sidebar-action:focus { border-color: var(--yl-accent); }
 
 .yl-shell .yl-label-symbol {
     flex-shrink: 0;
@@ -673,7 +675,7 @@
 
 .yl-shell .unity-base-text-field__input {
     --unity-cursor-color: var(--yl-accent);
-    --unity-selection-color: var(--yl-selected-hover);
+    --unity-selection-color: var(--yl-text-selection);
     padding-left: 7px;
     padding-right: 7px;
 }
@@ -1268,3 +1270,105 @@
     border-color: var(--yl-line);
     border-radius: 5px;
 }
+
+.yl-shell .yl-group-status-default {
+    color: var(--yl-accent);
+    background-color: var(--yl-selected);
+}
+
+.yl-shell .yl-lifecycle-problem {
+    min-width: 0;
+    margin: 0 0 8px;
+}
+
+.yl-shell .yl-lifecycle-problem-path {
+    color: var(--yl-muted);
+    white-space: normal;
+    font-size: 11px;
+}
+
+.yl-shell .yl-delivery-list,
+.yl-shell .yl-delivery-facts {
+    min-width: 0;
+    margin-top: 6px;
+}
+
+.yl-shell .yl-delivery-check,
+.yl-shell .yl-delivery-fact {
+    flex-direction: row;
+    align-items: center;
+    min-height: 29px;
+    padding: 3px 2px;
+    border-top-width: 1px;
+    border-top-color: var(--yl-line);
+}
+
+.yl-shell .yl-delivery-dot {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    margin: 0 8px 0 2px;
+    border-radius: 4px;
+    background-color: var(--yl-icon);
+}
+
+.yl-shell .yl-delivery-dot-ready { background-color: var(--yl-success); }
+.yl-shell .yl-delivery-dot-warning { background-color: var(--yl-warning); }
+.yl-shell .yl-delivery-dot-blocked { background-color: var(--yl-danger); }
+.yl-shell .yl-delivery-dot-pending { background-color: var(--yl-icon); }
+
+.yl-shell .yl-delivery-check-title,
+.yl-shell .yl-delivery-fact-key {
+    min-width: 76px;
+    margin: 0 8px 0 0;
+    font-size: 12px;
+    color: var(--yl-text);
+    white-space: normal;
+}
+
+.yl-shell .yl-delivery-check-title { width: 144px; }
+.yl-shell .yl-delivery-fact-key { width: 108px; }
+
+.yl-shell .yl-delivery-check-detail,
+.yl-shell .yl-delivery-fact-value {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 12px;
+    white-space: normal;
+    color: var(--yl-muted);
+}
+
+.yl-shell .yl-delivery-code-foldout { margin: 6px 0 0; }
+.yl-shell .yl-delivery-code-foldout > .unity-foldout__content { margin-left: 0; }
+.yl-shell .yl-delivery-code {
+    min-height: 0;
+    max-height: 224px;
+    margin: 4px 0;
+    padding: 8px 12px;
+    border-width: 1px;
+    border-color: var(--yl-line);
+    border-radius: 6px;
+    background-color: var(--yl-input);
+}
+
+.yl-shell .yl-delivery-code-text {
+    --unity-selection-color: var(--yl-text-selection);
+    margin: 0;
+    padding: 0;
+    white-space: normal;
+    font-size: 12px;
+    color: var(--yl-text);
+}
+
+.yl-shell .yl-delivery-message {
+    margin: 4px 0;
+    padding: 6px 9px;
+    border-radius: 5px;
+    white-space: normal;
+    color: var(--yl-muted);
+    background-color: var(--yl-raised);
+}
+.yl-shell .yl-delivery-message-error { color: var(--yl-danger); background-color: var(--yl-danger-surface); }
+.yl-shell .yl-delivery-message-success { color: var(--yl-success); background-color: var(--yl-success-surface); }

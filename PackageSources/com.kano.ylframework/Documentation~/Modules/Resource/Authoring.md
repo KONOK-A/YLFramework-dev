@@ -17,7 +17,9 @@
 ## 资源编排
 
 - 搜索地址、资产路径、标签或 GUID。选择条目后可批量改地址、分配标签或移动到已有分组。应用前核对预览。如果条目来自文件夹的隐式展开，在其显式来源处编辑。
-- 在分组详情选择本地或远端路径模板、打包方式、压缩、参与构建以及发布键。核对修改后点击 **应用分组策略**。组的创建、改名、删除和自定义 Schema 由官方 Addressables 工具负责。
+- 点左侧 **＋ 新建**，填写组名、路径模板和打包方式，点击 **检查** 核对将写入的 Settings、Group 和两个标准 Schema。官方挂接 Schema 会全局保存。存在未保存的资产时，可在弹窗中定位资产，自行处理后点 **重新检查**，原表单会保留。
+- 默认组在左栏和详情头均有徽章。通过详情中的 **设为默认分组** 核对原组、新组和 Settings 写入路径，再确认切换。删除分组需再次确认文件和登记条目数，原始项目资产保留。默认组须先切换，只读组、内建组及归属不明的 Schema 受保护。这些磁盘操作无法保证单步撤销。
+- 在分组详情选择本地或远端路径模板、打包方式、压缩、参与构建以及发布键。核对修改后点击 **应用分组策略**。分组改名与自定义 Schema 由官方 Addressables 工具负责。
 - 批量修改、撤销和重做会同步已打开的官方 Groups 树。若分组排序信息已过期，或 Addressables 1.25.0 的工程含旧式官方条目集合，工作台会保留官方树的当前显示，以免重建时保存其他脏资产。处理好待保存的资产后，可重新打开 Groups 查看最新结构。
 - 窗口顶栏可显式切换 **编辑器运行模式**。**快速直读资产数据库**适合首次 Play 验证。切换到 **使用已构建内容** 前应构建与当前平台匹配的内容，远端组还须能访问对应的加载路径。该模式是本机的编辑器偏好，Player 仍使用正式构建。
 
@@ -37,15 +39,15 @@
 
 修改上述设置后重新生成并检查消费者编译：不再发布的常量会被移除，未变化的键保留原字面值与排序。生成与校验不能替代从实际 Packed Catalog 反查，尤其是自定义 Builder、导入器或复杂子对象。
 
-工作台用 **生成地址与标签常量** 生成 `YLResourceReferences.cs`；默认目录为 `Assets/YLFrameworkData/Generated/ResourceReferences`，自有 asmdef 引用生成的 `YLFramework.Generated.ResourceNames`。目录有未知文件、已有生成物被改写或其他位置已存在同名 asmdef 时会拒绝覆盖。先保留原文件及 `.meta`，由项目所有者核对实际消费者和程序集归属，处理冲突后重新生成，不另建同名程序集。
+在 **构建与交付 → 常量代码生成** 输入或浏览输出目录。点 **预览代码** 查看将发布的地址数、标签数与文件变化，按需展开代码。预览只读；确认后点 **生成并写入代码** 生成 `YLResourceReferences.cs`。默认目录为 `Assets/YLFrameworkData/Generated/ResourceReferences`，自有 asmdef 引用生成的 `YLFramework.Generated.ResourceNames`。目录有未知文件、已有生成物被改写或其他位置已存在同名 asmdef 时会拒绝覆盖。先保留原文件及 `.meta`，由项目所有者核对实际消费者和程序集归属，处理冲突后重新生成，不另建同名程序集。
 
-图集使用 Unity `SpriteAtlas`，准备 Packables 与目标平台设置，登记为官方 Entry。需要读取具体 Sprite 时持有 Atlas Lease，销毁自己得到的 Sprite 克隆后再归还 Atlas。
+在 **资源编排 → 创建图集…** 中使用 Project 选区，或手动添加 Sprite、Texture2D 和文件夹。选中可写分组，填写精确地址和现有 `Assets` 目录中的新 `.spriteatlasv2` 路径。预检查出 Packer 设置、Sprite 重名、地址冲突或输出占用时，先处理再创建。成功后工作台定位到新条目。撤销会取消登记，图集文件及其 GUID 保留。运行时读取具体 Sprite 时持有 Atlas Lease，销毁自己得到的 Sprite 克隆后再归还 Atlas。
 
 共享对象和 SpriteAtlas 原资产不因预览、显示或 Runtime 消费被修改。Player 中图集像素、裁剪、依赖和释放必须实测；Editor 构建或 AssetDatabase 预览不是目标平台运行证明。
 
 ## 正式内容构建
 
-工作台选择 **构建与交付 → 构建内容并归档状态**，或在 Editor-only 的自有 asmdef 中引用 `YLFramework.Editor` 与 `Unity.Addressables.Editor`，调用 `ResourceEditorOperations.BuildContent(settings, contentStateArchivePath, cancellation)`。它使用官方 `AddressableAssetSettings.BuildPlayerContent`。传入当前默认 Settings 和新的归档 `.bin` 路径；父目录须已存在，输出不能覆盖旧文件。下面是 Editor 方法体片段，引用 `UnityEditor.AddressableAssets` 与 `YLFramework.Editor.Resource`；先在工程根准备此例的 `Build/ContentStates` 目录。
+进入 **构建与交付**，在构建前预检卡核对当前目标平台、Profile、Player Builder、配置与打开场景的保存状态。处理阻断项后点 **重新检查**。选择 **全量构建并归档状态**，或在 Editor-only 的自有 asmdef 中引用 `YLFramework.Editor` 与 `Unity.Addressables.Editor`，调用 `ResourceEditorOperations.BuildContent(settings, contentStateArchivePath, cancellation)`。它使用官方 `AddressableAssetSettings.BuildPlayerContent`。传入当前默认 Settings 和新的归档 `.bin` 路径；父目录须已存在，输出不能覆盖旧文件。下面是 Editor 方法体片段，引用 `UnityEditor.AddressableAssets` 与 `YLFramework.Editor.Resource`；先在工程根准备此例的 `Build/ContentStates` 目录。
 
 ```csharp
 var settings = AddressableAssetSettingsDefaultObject.GetSettings(false);
@@ -54,13 +56,13 @@ var report = ResourceEditorOperations.BuildContent(settings,
 UnityEngine.Debug.Log(report.Summary);
 ```
 
-归档的是该次真实官方输出的 `addressables_content_state.bin`。报告的 `Target`、`ProfileId`、`SettingsGuid` 和 `ContentStatePath` 只记录本次内容构建，不代表已上传、部署或完成 Player 验证。如何将此内容与 Player 配对，见[首次交付](Delivery.md#内置与远端内容)。
+归档的是该次真实官方输出的 `addressables_content_state.bin`。回执展示本次构建的平台、Profile、Settings GUID、输出文件与新归档，可打开输出目录或复制摘要。上传、部署和 Player 验证分别在交付流程中执行。如何将此内容与 Player 配对，见[首次交付](Delivery.md#内置与远端内容)。
 
 门禁拒绝 Play/编译/导入、并发构建、脏 Settings/Group/schema/scene、无效 Profile 和非正式 packed builder。工具不替作者自动保存或搬组，不把构建失败改成成功空结果。
 
 ## 内容更新构建
 
-选择 **构建与交付 → 从归档状态构建内容更新**，或调用 `BuildContentUpdate(settings, previousContentStatePath, cancellation)`。选择目标 Player 的归档 `.bin`，不是当前活跃构建输出。保持同一 Unity 版本、匹配的 Addressables 版本、平台、Profile 与远端 Catalog LoadPath；该入口会检查归档中的 Editor 版本与 Catalog 地址。
+在 **构建与交付** 中选择与目标 Player 配套的历史归档，核对文件路径后确认构建内容更新，或调用 `BuildContentUpdate(settings, previousContentStatePath, cancellation)`。选择目标 Player 的归档 `.bin`，不是当前活跃构建输出。保持同一 Unity 版本、匹配的 Addressables 版本、平台、Profile 与远端 Catalog LoadPath；该入口在显式构建时使用工作副本读取官方状态，检查其中的 Editor 版本与 Catalog 地址。回执中的输入归档路径指向所选原件。
 
 先在官方工具检查并处理内容更新限制；YL 工具不会移动 Entry/Group 来掩盖冲突。Bundle 身份、缓存复用与 Catalog 变化仍由官方决定，参见 [Unity Content Update](https://docs.unity3d.com/Packages/com.unity.addressables@2.10/manual/ContentUpdateWorkflow.html) 与[启动更新窗口](Delivery.md#启动更新窗口)。
 

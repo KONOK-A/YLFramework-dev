@@ -632,6 +632,54 @@ namespace YLFramework.Editor.Resource
 #endif
         }
 
+        internal static bool IsAtlasTarget(AddressableAssetSettings settings, AddressableAssetGroup group) =>
+            settings && IsWritableGroup(settings, group) && EditorUtility.IsPersistent(group) &&
+            (group.hideFlags & HideFlags.NotEditable) == 0;
+
+        internal static void ValidateNewAtlasEntry(AddressableAssetSettings settings, AddressableAssetGroup group,
+            string path, string address, string assetGuid = null)
+        {
+            if (!IsAtlasTarget(settings, group))
+            {
+                throw new InvalidOperationException("请选择当前官方设置中的可写目标分组。");
+            }
+            if (!IsKey(address))
+            {
+                throw new ArgumentException("资源地址不能为空，也不能包含控制字符或成对的方括号。", nameof(address));
+            }
+            if (!CanRegister(path, typeof(UnityEngine.U2D.SpriteAtlas)))
+            {
+                throw new InvalidOperationException("请选择可登记为 Addressables 条目的图集路径：" + path);
+            }
+
+            var catalog = new EntryCatalog(settings);
+            if (catalog.DuplicateGuid != null)
+            {
+                throw new InvalidOperationException("同一个资源已登记到多个分组，请先修正分组归属：" + catalog.DuplicateGuid);
+            }
+            var source = catalog.FindSourceFolder(path);
+            if (source != null)
+            {
+                throw new InvalidOperationException($"图集将继承文件夹“{source.Path}”的登记，请选择其他输出目录。");
+            }
+            if (!string.IsNullOrEmpty(assetGuid) && catalog.Entries.ContainsKey(assetGuid))
+            {
+                throw new InvalidOperationException("图集已被其他操作登记，请核对当前条目：" + path);
+            }
+            if (catalog.Entries.ContainsKey(address) || catalog.Entries.Values.Any(entry => entry.Address == address))
+            {
+                throw new InvalidOperationException("资源地址已被占用：" + address);
+            }
+
+            var labels = new HashSet<string>(settings.GetLabels(), StringComparer.Ordinal);
+            var errors = new List<string>();
+            CheckNewConflicts(settings, catalog.Entries, catalog.Entries, labels, labels, errors, address);
+            if (errors.Count != 0)
+            {
+                throw new InvalidOperationException(string.Join("\n", errors));
+            }
+        }
+
         private static bool IsKey(string value) => !string.IsNullOrWhiteSpace(value) &&
             !(value.Contains("[") && value.Contains("]")) && !value.Any(char.IsControl);
 
@@ -648,7 +696,7 @@ namespace YLFramework.Editor.Resource
             return serialized.FindProperty("m_Settings")?.objectReferenceValue == settings;
         }
 
-        private static bool CanRegister(string path)
+        private static bool CanRegister(string path, Type assetType = null)
         {
             if (!path.StartsWith("Assets/", StringComparison.Ordinal) || IsEditorPath(path) ||
                 HasSegment(path, "Resources") || HasSegment(path, "StreamingAssets"))
@@ -662,7 +710,7 @@ namespace YLFramework.Editor.Resource
             }
 
             return AssetDatabase.IsValidFolder(path) ||
-                ResourceAddressablesAuthoring.IsRuntimeAsset(AssetDatabase.GetMainAssetTypeAtPath(path));
+                ResourceAddressablesAuthoring.IsRuntimeAsset(assetType ?? AssetDatabase.GetMainAssetTypeAtPath(path));
         }
 
         private static bool HasSegment(string path, string name) =>
@@ -752,6 +800,8 @@ namespace YLFramework.Editor.Resource
 
             internal string DuplicateGuid { get; }
 
+            internal EntryState FindSourceFolder(string path) => FindFolder(path, _folders);
+
             internal EntryState Get(string guid)
             {
                 if (Entries.TryGetValue(guid, out var entry))
@@ -759,7 +809,7 @@ namespace YLFramework.Editor.Resource
                     return entry;
                 }
                 var path = AssetDatabase.GUIDToAssetPath(guid) ?? string.Empty;
-                var source = FindFolder(path, _folders);
+                var source = FindSourceFolder(path);
                 return new EntryState(guid, path, implicitSource: source?.Path);
             }
         }

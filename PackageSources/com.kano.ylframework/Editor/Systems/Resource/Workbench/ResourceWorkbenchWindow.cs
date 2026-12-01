@@ -22,7 +22,10 @@ namespace YLFramework.Editor.Resource
         private const float MinimumTopbarWidth = 620f;
         private const float CompactDashboardWidth = 700f;
         private static readonly string[] PageNames = { "总览", "资源编排", "构建与交付", "运行诊断" };
-        private enum Page { Overview, Authoring, Delivery, Diagnostics }
+        private enum Page
+        {
+            Overview, Authoring, Delivery, Diagnostics
+        }
 
         [SerializeField] private AddressableAssetSettings settings;
         [SerializeField] private string referenceDirectory = ResourceReferenceOutput.DirectoryPath;
@@ -33,7 +36,7 @@ namespace YLFramework.Editor.Resource
         private VisualElement _content;
         private VisualElement _problems;
         private ScrollView _issueList;
-        private bool _resultsDismissed;
+        private bool _isResultDismissed;
         private VisualElement _searchParking;
         private VisualElement _searchWrapper;
         private VisualElement _validationDot;
@@ -45,11 +48,14 @@ namespace YLFramework.Editor.Resource
         private Label _context;
         private HelpBox _feedback;
         private ResourceWorkbenchAuthoringView _authoring;
-        private bool _refreshQueued, _theme, _stale;
+        private bool _isRefreshQueued;
+        private bool _isDarkTheme;
+        private bool _isValidationStale;
         private int _issueLimit = 24;
         private IReadOnlyList<ResourceAuthoringIssue> _issues;
         private AddressableAssetGroup _pendingGroup;
-        private string _pendingGroupGuid, _pendingAssetGuid;
+        private string _pendingGroupGuid;
+        private string _pendingAssetGuid;
         private string _pendingError;
 #if UNITY_6000_0_OR_NEWER
         private TabView _tabs;
@@ -70,17 +76,25 @@ namespace YLFramework.Editor.Resource
             var selected = group ? ResourceGroupPolicyEdits.ReadGroupSettings(group) : Selection.activeObject as AddressableAssetSettings;
             var window = Open(selected ? selected : ExistingSettings());
             if (EditorApplication.isPlaying && (ResourceEventHistory.IsRecording || ResourceEventHistory.Count != 0))
+            {
                 window.Navigate(Page.Diagnostics);
+            }
             else if (group)
+            {
                 window.LocateGroup(group);
+            }
         }
 
         internal static void OpenForSelection(UnityEngine.Object target)
         {
             if (target is AddressableAssetGroup group)
+            {
                 Open(ResourceGroupPolicyEdits.ReadGroupSettings(group)).LocateGroup(group);
+            }
             else if (target is AddressableAssetSettings selected)
+            {
                 Open(selected).Navigate(Page.Authoring);
+            }
         }
 
         internal static void OpenForAddress(string address, string assetGuid)
@@ -89,12 +103,17 @@ namespace YLFramework.Editor.Resource
             var window = Open(selected);
             try
             {
-                if (!selected) throw new InvalidOperationException("尚未配置本工程的官方资源设置。");
+                if (!selected)
+                {
+                    throw new InvalidOperationException("尚未配置本工程的官方资源设置。");
+                }
                 var entry = !string.IsNullOrEmpty(assetGuid)
                     ? ResourceAddressablesAuthoring.FindEntryByGuid(selected, assetGuid)
                     : ResourceAddressablesAuthoring.FindUniqueEntry(selected, address);
                 if (entry == null || !entry.parentGroup)
+                {
                     throw new InvalidOperationException("引用的资产没有对应的官方资源条目。");
+                }
                 window.LocateEntry(ResourceAddressablesAuthoring.ReadGroupIdentity(entry.parentGroup).Guid,
                     entry.guid, entry.ParentEntry?.guid);
             }
@@ -132,11 +151,12 @@ namespace YLFramework.Editor.Resource
             EditorApplication.projectChanged -= QueueRefresh;
             Undo.undoRedoPerformed -= QueueRefresh;
             EditorApplication.delayCall -= Refresh;
-            _refreshQueued = false;
+            _isRefreshQueued = false;
             _filterUpdate?.Pause();
             _filterUpdate = null;
             _authoring?.Dispose();
             _authoring = null;
+            ClearDelivery();
             _shell = null;
         }
 
@@ -144,6 +164,7 @@ namespace YLFramework.Editor.Resource
         {
             _authoring?.Dispose();
             _authoring = null;
+            ClearDelivery();
             var root = rootVisualElement;
             root.Clear();
             root.name = "yl-workbench";
@@ -156,7 +177,10 @@ namespace YLFramework.Editor.Resource
                 root.Add(new HelpBox("工作台布局或样式未导入。请检查主包的 Editor/Systems/Resource/Workbench 目录。", HelpBoxMessageType.Error));
                 return;
             }
-            if (!root.styleSheets.Contains(style)) root.styleSheets.Add(style);
+            if (!root.styleSheets.Contains(style))
+            {
+                root.styleSheets.Add(style);
+            }
             layout.CloneTree(root);
             _shell = root.Q("workbench-shell");
             _topbar = _shell.Q("workbench-topbar");
@@ -166,7 +190,7 @@ namespace YLFramework.Editor.Resource
             _problems.Q<Button>("workbench-result-recheck").clicked += ValidateSettings;
             _problems.Q<Button>("workbench-result-close").clicked += () =>
             {
-                _resultsDismissed = true;
+                _isResultDismissed = true;
                 _problems.style.display = DisplayStyle.None;
                 _validate.Focus();
             };
@@ -181,10 +205,18 @@ namespace YLFramework.Editor.Resource
             BindSearch();
             _mode = ResourcePlayModeScripts.CreateButton(() => settings);
             _shell.Q("workbench-mode-slot").Add(_mode);
-            if (!settings && _page == Page.Authoring) _page = Page.Overview;
+            if (!settings && _page == Page.Authoring)
+            {
+                _page = Page.Overview;
+            }
             CreateTabs(_shell.Q("workbench-tabs"));
             DisplayPage();
-            if (_pendingError != null) { var error = _pendingError; _pendingError = null; ShowError(error); }
+            if (_pendingError != null)
+            {
+                var error = _pendingError;
+                _pendingError = null;
+                ShowError(error);
+            }
         }
 
         private void BindSearch()
@@ -261,14 +293,20 @@ namespace YLFramework.Editor.Resource
 
         private void Configure(AddressableAssetSettings selected)
         {
-            if (settings == selected) return;
+            if (settings == selected)
+            {
+                return;
+            }
             settings = selected;
             _issues = null;
-            _stale = false;
+            _isValidationStale = false;
             _pendingGroup = null;
             _pendingGroupGuid = _pendingAssetGuid = null;
             ClearSearch();
-            if (_shell == null) return;
+            if (_shell == null)
+            {
+                return;
+            }
             ResourcePlayModeScripts.Refresh(_mode);
             DisplayPage();
         }
@@ -277,11 +315,17 @@ namespace YLFramework.Editor.Resource
         {
             var changed = _page != page;
             _page = page;
-            if (_shell == null) return;
+            if (_shell == null)
+            {
+                return;
+            }
 #if UNITY_6000_0_OR_NEWER
             if (_tabs != null && _tabs.selectedTabIndex != (int)page) _tabs.selectedTabIndex = (int)page;
 #endif
-            if (changed) DisplayPage();
+            if (changed)
+            {
+                DisplayPage();
+            }
         }
 
         private void DisplayPage()
@@ -289,11 +333,15 @@ namespace YLFramework.Editor.Resource
             _searchParking.Add(_searchWrapper);
             _authoring?.Dispose();
             _authoring = null;
+            ClearDelivery();
             _content.Clear();
             UpdateTopbarContext();
             _feedback.style.display = DisplayStyle.None;
 #if !UNITY_6000_0_OR_NEWER
-            for (var i = 0; i < _tabs.Count; i++) _tabs[i].EnableInClassList("yl-tab-active", i == (int)_page);
+            for (var i = 0; i < _tabs.Count; i++)
+            {
+                _tabs[i].EnableInClassList("yl-tab-active", i == (int)_page);
+            }
 #endif
             switch (_page)
             {
@@ -301,7 +349,8 @@ namespace YLFramework.Editor.Resource
                     ShowOverview();
                     break;
                 case Page.Authoring:
-                    _authoring = new ResourceWorkbenchAuthoringView(settings, QueueRefresh, ShowError);
+                    _authoring = new ResourceWorkbenchAuthoringView(settings, QueueRefresh, ShowError,
+                        message => Feedback(message, HelpBoxMessageType.Info));
                     _authoring.SearchResetRequested += ClearSearch;
                     _content.Add(_authoring.Root);
                     _authoring.Root.Q("workbench-search-slot")?.Add(_searchWrapper);
@@ -310,7 +359,7 @@ namespace YLFramework.Editor.Resource
                     FocusPending();
                     break;
                 case Page.Delivery:
-                    ShowDelivery();
+                    _delivery = new DeliveryView(this);
                     break;
                 case Page.Diagnostics:
                     UpdateDisplayedEvents();
@@ -375,6 +424,27 @@ namespace YLFramework.Editor.Resource
             FocusPending();
         }
 
+        private void GuideDefaultGroup()
+        {
+            var (group, isFallback) = ResourceGroupLifecycleEdits.GetDefault(settings);
+            if (group)
+            {
+                LocateGroup(group);
+            }
+            else
+            {
+                Navigate(Page.Authoring);
+            }
+
+            if (isFallback)
+            {
+                var message = group
+                    ? "请在可写标准分组的详情中选择“设为默认分组”，然后重新检查构建条件。"
+                    : "没有可用的默认分组。请新建可写标准分组，再在详情中选择“设为默认分组”。";
+                Feedback(message, HelpBoxMessageType.Warning);
+            }
+        }
+
         private void Locate(string groupGuid, string assetGuid)
         {
             _pendingGroup = null;
@@ -399,16 +469,31 @@ namespace YLFramework.Editor.Resource
 
         private void FocusPending()
         {
-            if (_authoring == null || (!_pendingGroup && string.IsNullOrEmpty(_pendingGroupGuid))) return;
+            if (_authoring == null || (!_pendingGroup && string.IsNullOrEmpty(_pendingGroupGuid)))
+            {
+                return;
+            }
             ClearSearch();
             _authoring.SetFilter("");
-            if (_pendingGroup) _authoring.FocusGroup(_pendingGroup);
-            else if (!string.IsNullOrEmpty(_pendingAssetGuid)) _authoring.FocusEntry(_pendingGroupGuid, _pendingAssetGuid);
+            if (_pendingGroup)
+            {
+                _authoring.FocusGroup(_pendingGroup);
+            }
+            else if (!string.IsNullOrEmpty(_pendingAssetGuid))
+            {
+                _authoring.FocusEntry(_pendingGroupGuid, _pendingAssetGuid);
+            }
             else
             {
                 var group = settings ? settings.groups.FirstOrDefault(item => item && ResourceAddressablesAuthoring.ReadGroupIdentity(item).Guid == _pendingGroupGuid) : null;
-                if (group) _authoring.FocusGroup(group);
-                else ShowError("分组已变化，请重新检查配置。");
+                if (group)
+                {
+                    _authoring.FocusGroup(group);
+                }
+                else
+                {
+                    ShowError("分组已变化，请重新检查配置。");
+                }
             }
             _pendingGroup = null;
             _pendingGroupGuid = _pendingAssetGuid = null;
@@ -416,31 +501,51 @@ namespace YLFramework.Editor.Resource
 
         private void OnModified(AddressableAssetSettings source, AddressableAssetSettings.ModificationEvent kind, object changed)
         {
-            if (source == settings && kind != AddressableAssetSettings.ModificationEvent.ActivePlayModeScriptChanged) QueueRefresh();
+            if (source == settings && kind != AddressableAssetSettings.ModificationEvent.ActivePlayModeScriptChanged)
+            {
+                QueueRefresh();
+            }
         }
 
         private void QueueRefresh()
         {
-            if (_refreshQueued || _shell == null) return;
-            _refreshQueued = true;
+            if (_isRefreshQueued || _shell == null)
+            {
+                return;
+            }
+            _isRefreshQueued = true;
             EditorApplication.delayCall += Refresh;
         }
 
         private void Refresh()
         {
-            _refreshQueued = false;
-            if (_shell == null) return;
-            _stale = _issues != null;
+            _isRefreshQueued = false;
+            if (_shell == null)
+            {
+                return;
+            }
+            _isValidationStale = _issues != null;
             UpdateTopbarContext();
             _authoring?.Refresh();
-            if (_page == Page.Overview) { _content.Clear(); ShowOverview(); }
+            _delivery?.MarkChanged();
+            if (_page == Page.Overview)
+            {
+                _content.Clear();
+                ShowOverview();
+            }
             ShowProblems();
         }
 
         private void OnInspectorUpdate()
         {
-            if (_shell == null) return;
-            if (_theme != EditorGUIUtility.isProSkin) ApplyTheme();
+            if (_shell == null)
+            {
+                return;
+            }
+            if (_isDarkTheme != EditorGUIUtility.isProSkin)
+            {
+                ApplyTheme();
+            }
             if (_page == Page.Diagnostics && _displayRevision != ResourceEventHistory.Revision)
             {
                 UpdateDisplayedEvents();
@@ -451,9 +556,9 @@ namespace YLFramework.Editor.Resource
 
         private void ApplyTheme()
         {
-            _theme = EditorGUIUtility.isProSkin;
-            rootVisualElement.EnableInClassList("yl-dark", _theme);
-            rootVisualElement.EnableInClassList("yl-light", !_theme);
+            _isDarkTheme = EditorGUIUtility.isProSkin;
+            rootVisualElement.EnableInClassList("yl-dark", _isDarkTheme);
+            rootVisualElement.EnableInClassList("yl-light", !_isDarkTheme);
         }
 
         private void ShowOverview()
@@ -535,43 +640,11 @@ namespace YLFramework.Editor.Resource
         private void OpenOfficial(string menu)
         {
             var path = "Window/Asset Management/Addressables/" + menu;
-            if (!EditorApplication.ExecuteMenuItem(path)) ShowError("未找到官方入口：" + path);
+            if (!EditorApplication.ExecuteMenuItem(path))
+            {
+                ShowError("未找到官方入口：" + path);
+            }
         }
-
-        private void ShowDelivery()
-        {
-            var panel = NewPage();
-            var constants = Card(panel, "workbench-delivery-constants", "常量代码生成");
-            AddCopy(constants, "从官方条目地址与标签生成 C# 常量，供代码引用。");
-            var pathField = new TextField("输出目录") { value = referenceDirectory };
-            pathField.AddToClassList("yl-page-field");
-            pathField.RegisterValueChangedCallback(evt => referenceDirectory = evt.newValue);
-            constants.Add(pathField);
-            var constantsActions = ActionRow(constants);
-            AddButton(constantsActions, "生成地址与标签常量", () => Run(() =>
-            {
-                var changed = ResourceCodeGenerator.GenerateReferences(settings, referenceDirectory);
-                if (changed) AssetDatabase.Refresh();
-                Feedback(changed ? "生成内容已更新，等待 Unity 编译。" : "常量已是当前内容。", HelpBoxMessageType.Info);
-            }), "yl-primary");
-            var build = Card(panel, "workbench-delivery-content", "普通内容构建与更新");
-            AddCopy(build, "构建使用当前环境和目标平台。请先保存配置和场景；更新时选择随目标 Player 保留的状态归档。");
-            var buildActions = ActionRow(build);
-            AddButton(buildActions, "构建内容并归档状态", () =>
-            {
-                var path = EditorUtility.SaveFilePanel("为当前 Player 选择新的状态归档", "", "addressables_content_state.bin", "bin");
-                if (!string.IsNullOrEmpty(path)) Run(() => ShowReport(ResourceEditorOperations.BuildContent(settings, path)));
-            }, "yl-primary");
-            AddButton(buildActions, "从归档状态构建内容更新", () =>
-            {
-                var path = EditorUtility.OpenFilePanel("选择目标 Player 的状态归档", "", "bin");
-                if (!string.IsNullOrEmpty(path)) Run(() => ShowReport(ResourceEditorOperations.BuildContentUpdate(settings, path)));
-            }, "yl-secondary");
-        }
-
-        private void ShowReport(ResourceEditorBuildReport report) => Feedback(
-            $"内容已构建  ·  {report.Target}\n环境 ID  {report.ProfileId}\n设置 GUID  {report.SettingsGuid}\n输出  {report.Result.OutputPath}\n状态归档  {report.ContentStatePath}",
-            HelpBoxMessageType.Info);
 
         private VisualElement NewPage()
         {
@@ -624,8 +697,8 @@ namespace YLFramework.Editor.Resource
         {
             _issues = ResourceAddressablesAuthoring.Inspect(settings, validateStartup: true).Issues;
             _issueLimit = 24;
-            _stale = false;
-            _resultsDismissed = false;
+            _isValidationStale = false;
+            _isResultDismissed = false;
             _feedback.style.display = DisplayStyle.None;
             if (_page != Page.Authoring && _page != Page.Overview)
             {
@@ -639,14 +712,20 @@ namespace YLFramework.Editor.Resource
         {
             UpdateValidationStatus();
             _issueList.Clear();
-            var visible = !_resultsDismissed && _issues != null && (_page == Page.Authoring || _page == Page.Overview);
+            var visible = !_isResultDismissed && _issues != null && (_page == Page.Authoring || _page == Page.Overview);
             _problems.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
-            if (!visible) return;
+            if (!visible)
+            {
+                return;
+            }
 
-            _problems.Q<Button>("workbench-result-recheck").style.display = _stale ? DisplayStyle.Flex : DisplayStyle.None;
-            var showList = !_stale && _issues.Count > 0;
+            _problems.Q<Button>("workbench-result-recheck").style.display = _isValidationStale ? DisplayStyle.Flex : DisplayStyle.None;
+            var showList = !_isValidationStale && _issues.Count > 0;
             _issueList.style.display = showList ? DisplayStyle.Flex : DisplayStyle.None;
-            if (!showList) return;
+            if (!showList)
+            {
+                return;
+            }
             foreach (var issue in _issues.Take(_issueLimit))
             {
                 var row = new VisualElement();
@@ -664,20 +743,27 @@ namespace YLFramework.Editor.Resource
                             PingAsset(target.AssetGuid);
                         }
                         else if (!string.IsNullOrEmpty(target.GroupGuid))
+                        {
                             LocateEntry(target.GroupGuid, target.AssetGuid, target.SourceAssetGuid);
+                        }
                         else
                         {
                             Navigate(Page.Overview);
                             var field = string.IsNullOrEmpty(target.Field) ? "workbench-settings" : "workbench-startup-policy";
                             _content.Q(field)?.Focus();
-                            if (settings) EditorGUIUtility.PingObject(settings);
+                            if (settings)
+                            {
+                                EditorGUIUtility.PingObject(settings);
+                            }
                         }
                     }, "yl-secondary");
                 }
                 _issueList.Add(row);
             }
             if (_issues.Count > _issueLimit)
+            {
                 AddButton(_issueList, $"再显示问题（剩余 {_issues.Count - _issueLimit}）", () => { _issueLimit += 24; ShowProblems(); }, "yl-secondary");
+            }
         }
 
         private void UpdateValidationStatus()
@@ -685,7 +771,7 @@ namespace YLFramework.Editor.Resource
             var state = "yl-status-neutral";
             var summary = "尚未检查";
             string icon = null;
-            if (_stale)
+            if (_isValidationStale)
             {
                 state = "yl-status-warning";
                 summary = "配置已变更，请重新检查";
@@ -742,14 +828,24 @@ namespace YLFramework.Editor.Resource
 
         private void ShowError(string text)
         {
-            if (_shell == null) { _pendingError = text; return; }
+            if (_shell == null)
+            {
+                _pendingError = text;
+                return;
+            }
             Feedback(text, HelpBoxMessageType.Error);
         }
 
         private void Run(Action action)
         {
-            try { action(); }
-            catch (Exception error) when (!(error is ExitGUIException)) { ShowError(error.Message); }
+            try
+            {
+                action();
+            }
+            catch (Exception error) when (!(error is ExitGUIException))
+            {
+                ShowError(error.Message);
+            }
         }
     }
 }
