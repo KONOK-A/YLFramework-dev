@@ -44,6 +44,6 @@
 
 ## 格式工具
 
-在源码仓库根用 PowerShell 7.6 运行 `Tools/CodeStyle/Format-YL.ps1 -Mode Check`；Apply 必须用 `-Paths` 限定本任务的仓库相对路径。产品包不含 `Tools`。
+在源码仓库根用 PowerShell Core `7.6+` 运行 `pwsh -NoLogo -NoProfile -NonInteractive -File Tools/CodeStyle/Format-YL.ps1 -Mode Check`；Apply 必须用 `-Paths` 限定本任务的仓库相对路径（多路径用空格分隔）。产品包不含 `Tools`。
 
 Check 只查编码和排版，排除第三方实现、生成代码及 HybridCLR 本机测试输入；范围和 SDK 以脚本及版本锁为准。命名、结构、外部契约和可读性需另行审查，行为需测试；Analyzer 的构建与验证见 [Attributes](Modules/Attributes.md#重建与验证)。

@@ -28,7 +28,7 @@ PackageSources/
     Runtime/  Foundation/  Core/  Systems/  Utilities/
     Editor/   Foundation/  Core/  Systems/  Common/  Tools/  Help/  Distribution/
     Plugins/  Prefabs/  Documentation~/  Samples~/ResourceStartup/  Samples~/BasicPanels/
-    package.json  README.md  CHANGELOG.md  LICENSE.md
+    package.json  README.md  LICENSE.md
   <选装包 ID>/
 ```
 

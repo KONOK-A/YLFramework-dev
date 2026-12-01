@@ -77,7 +77,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Clean -Suite Daily
 ### 专项条件
 
 - `Special/DOTween` 用 `-DOTweenArchive` 提供批准的完整 Standard SDK。`Special/HybridCLR` 和 `Special/ResourceAddressablesHybridCLR` 用批准的 Git SDK。原生安装和热更见[打包说明](../Packaging/README.md)。
-- `Special/CoreClipboard` 与 `Special/Behavior` 的原生窗口用例需要真实桌面，串行执行。`Special/AudioNative` 需要实际音频输出和 DSP。
+- `Special/CoreClipboard` 与 `Special/Behavior` 的原生窗口用例需要真实桌面并串行执行（原生窗口事件不代替完整拖拽、缩放与主题等人工交互；Behavior 另有离线 `Quick/Behavior` 与物理/作者资产 `Daily/Behavior` 入口）。`Special/AudioNative` 需要实际音频输出和 DSP。
 - `Special/PoolingPlayer` 和 `Special/PoolingIL2CPP` 分别用 Mono 与 IL2CPP 测同一负载。Release 记录耗时，Development 记录校准后的 `GC.Alloc` 事件数。详见[Pooling 验收夹具](../../Assets/Tests/YLFramework/Fixtures/Pooling/Editor/PoolingPlayerTests.cs)。
 - Packed Catalog 默认覆盖 Unity 2022 的 JSON 和 Unity 6 的二进制编码。Unity 2022 的显式二进制用 `Special/ResourcePackedCatalogBinary`。
 

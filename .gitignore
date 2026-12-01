@@ -88,7 +88,8 @@ Desktop.ini
 /Assets/YLFramework/
 /Assets/YLFramework.meta
 
-# ---------- 本机 AI 工具、指令与连接配置 ----------
+# ---------- 本机开发文档与 AI 工具配置 ----------
+/LocalDocs/
 .agents/
 .agent/
 .claude/
