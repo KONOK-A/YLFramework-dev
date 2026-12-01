@@ -64,7 +64,7 @@ namespace YLFramework.Editor.Resource
 #endif
 
         [MenuItem(RecordMenu)]
-        internal static void ArmNextPlay() => SessionState.SetBool(ResourceEventHistory.NextPlayFlag, true);
+        internal static void ArmNextPlay() => ResourceEventHistory.SetNextPlayRecording(true);
 
         [MenuItem(RecordMenu, true)]
         private static bool CanArmNextPlay() => !EditorApplication.isPlayingOrWillChangePlaymode;
@@ -124,8 +124,12 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        private static AddressableAssetSettings ExistingSettings() =>
-            AddressableAssetSettingsDefaultObject.SettingsExists ? AddressableAssetSettingsDefaultObject.GetSettings(false) : null;
+        private static AddressableAssetSettings ExistingSettings()
+        {
+            var guid = ResourcePlayModeScripts.ReadProjectDefaultGuid();
+            var path = string.IsNullOrEmpty(guid) ? null : AssetDatabase.GUIDToAssetPath(guid);
+            return string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<AddressableAssetSettings>(path);
+        }
 
         private static ResourceWorkbenchWindow Open(AddressableAssetSettings selected)
         {
@@ -157,6 +161,7 @@ namespace YLFramework.Editor.Resource
             _authoring?.Dispose();
             _authoring = null;
             ClearDelivery();
+            ClearDiagnostics();
             _shell = null;
         }
 
@@ -165,6 +170,7 @@ namespace YLFramework.Editor.Resource
             _authoring?.Dispose();
             _authoring = null;
             ClearDelivery();
+            ClearDiagnostics();
             var root = rootVisualElement;
             root.Clear();
             root.name = "yl-workbench";
@@ -334,6 +340,7 @@ namespace YLFramework.Editor.Resource
             _authoring?.Dispose();
             _authoring = null;
             ClearDelivery();
+            ClearDiagnostics();
             _content.Clear();
             UpdateTopbarContext();
             _feedback.style.display = DisplayStyle.None;
@@ -362,8 +369,7 @@ namespace YLFramework.Editor.Resource
                     _delivery = new DeliveryView(this);
                     break;
                 case Page.Diagnostics:
-                    UpdateDisplayedEvents();
-                    _content.Add(new IMGUIContainer(DrawDiagnostics) { name = "workbench-diagnostics", style = { flexGrow = 1 } });
+                    ShowDiagnostics();
                     break;
             }
             ShowProblems();
@@ -546,12 +552,7 @@ namespace YLFramework.Editor.Resource
             {
                 ApplyTheme();
             }
-            if (_page == Page.Diagnostics && _displayRevision != ResourceEventHistory.Revision)
-            {
-                UpdateDisplayedEvents();
-                _content.Q<IMGUIContainer>()?.MarkDirtyRepaint();
-                Repaint();
-            }
+            _diagnostics?.Refresh();
         }
 
         private void ApplyTheme()

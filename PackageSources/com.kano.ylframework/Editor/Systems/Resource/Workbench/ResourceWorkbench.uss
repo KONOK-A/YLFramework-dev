@@ -1372,3 +1372,154 @@
 }
 .yl-shell .yl-delivery-message-error { color: var(--yl-danger); background-color: var(--yl-danger-surface); }
 .yl-shell .yl-delivery-message-success { color: var(--yl-success); background-color: var(--yl-success-surface); }
+
+/* 诊断页的分段视图分别占用剩余高度，列表和快照各自拥有滚动区域。 */
+.yl-shell .yl-diagnostics {
+    width: 100%;
+    max-width: 980px;
+    align-self: center;
+    flex-grow: 1;
+    min-height: 0;
+    padding: 12px 20px 10px;
+}
+
+.yl-shell .yl-diagnostics-segments {
+    align-self: flex-start;
+    flex-direction: row;
+    flex-shrink: 0;
+    padding: 2px;
+    margin-bottom: 8px;
+    border-width: 1px;
+    border-radius: 6px;
+    border-color: var(--yl-line);
+    background-color: var(--yl-surface);
+}
+
+.yl-shell .yl-diagnostics-segment {
+    margin: 0;
+    padding: 3px 12px;
+    border-width: 0;
+    border-radius: 4px;
+    background-image: none;
+    background-color: transparent;
+    color: var(--yl-muted);
+}
+
+.yl-shell .yl-diagnostics-segment:hover { background-color: var(--yl-hover); }
+.yl-shell .yl-diagnostics-segment.yl-tab-active { background-color: var(--yl-selected); color: var(--yl-text); }
+.yl-shell .yl-diagnostics-body,
+.yl-shell .yl-diagnostics-events,
+.yl-shell .yl-diagnostics-event-list { flex-grow: 1; flex-shrink: 1; min-height: 0; min-width: 0; }
+
+.yl-shell .yl-diagnostics-controls,
+.yl-shell .yl-snapshot-metrics {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-shrink: 0;
+    margin-bottom: 5px;
+}
+
+.yl-shell .yl-diagnostics-controls > .unity-button { flex-shrink: 0; }
+.yl-shell .yl-search-wrapper.yl-diagnostics-search { flex-grow: 1; min-width: 140px; max-width: 360px; }
+.yl-shell .yl-diagnostics-status,
+.yl-shell .yl-snapshot-metric {
+    align-self: center;
+    padding: 2px 7px;
+    margin: 2px 6px 2px 0;
+    border-radius: 5px;
+    background-color: var(--yl-surface);
+    color: var(--yl-text);
+    font-size: 12px;
+}
+
+.yl-shell .yl-diagnostics-status.yl-kpi-status-success { color: var(--yl-success); background-color: var(--yl-success-surface); }
+.yl-shell .yl-diagnostics-status.yl-kpi-status-warning { color: var(--yl-warning); background-color: var(--yl-warning-surface); }
+
+.yl-shell .yl-diagnostics-event-row,
+.yl-shell .yl-diagnostics-event-header {
+    flex-direction: row;
+    align-items: center;
+    min-width: 0;
+    min-height: 27px;
+}
+
+.yl-shell .yl-diagnostics-event-header {
+    flex-shrink: 0;
+    border-bottom-width: 1px;
+    border-bottom-color: var(--yl-line);
+    background-color: var(--yl-surface);
+}
+
+.yl-shell .yl-diagnostics-event-part {
+    margin: 0;
+    padding: 0 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+}
+
+.yl-shell .yl-diagnostics-event-sequence { width: 62px; }
+.yl-shell .yl-diagnostics-event-source { flex-grow: 1; flex-basis: 0; min-width: 48px; }
+.yl-shell .yl-diagnostics-event-status { width: 90px; }
+.yl-shell .yl-diagnostics-event-failed { color: var(--yl-danger); background-color: var(--yl-danger-surface); }
+.yl-shell .yl-diagnostics-event-elapsed { width: 82px; }
+.yl-shell .yl-diagnostics-event-diagnostic { width: 90px; }
+.yl-shell .yl-diagnostics-event-late { width: 62px; }
+.yl-shell .yl-diagnostics-compact .yl-diagnostics-event-diagnostic,
+.yl-shell .yl-diagnostics-compact .yl-diagnostics-event-late { display: none; }
+
+.yl-shell .yl-diagnostics-detail,
+.yl-shell .yl-diagnostics-empty {
+    --unity-selection-color: var(--yl-text-selection);
+    margin: 6px 0 0;
+    padding: 6px 8px;
+    white-space: normal;
+    color: var(--yl-muted);
+    background-color: var(--yl-surface);
+    border-radius: 5px;
+}
+
+.yl-shell .yl-diagnostics .yl-page-body { padding: 0; }
+.yl-shell .yl-snapshot-search { margin: 4px 0; min-width: 0; }
+.yl-shell .yl-snapshot-section { margin: 2px 0; }
+.yl-shell .yl-snapshot-section > .unity-foldout__content { margin-left: 0; }
+.yl-shell .yl-snapshot-row,
+.yl-shell .yl-snapshot-row-error {
+    --unity-selection-color: var(--yl-text-selection);
+    margin: 0;
+    padding: 4px 8px;
+    min-width: 0;
+    white-space: normal;
+    border-bottom-width: 1px;
+    border-bottom-color: var(--yl-line);
+}
+
+.yl-shell .yl-snapshot-row-error { color: var(--yl-danger); }
+.yl-shell .yl-snapshot-row-text { white-space: normal; }
+.yl-shell .yl-snapshot-meta { margin: 2px 0; color: var(--yl-muted); font-size: 12px; white-space: normal; }
+.yl-shell .yl-snapshot-history-row { -unity-text-align: middle-left; margin: 1px 0; }
+.yl-shell .yl-snapshot-history-row--selected { color: var(--yl-text); background-color: var(--yl-selected); }
+
+.yl-shell .yl-snapshot-notice,
+.yl-shell .yl-delivery-build-notice {
+    min-width: 0;
+    flex-shrink: 0;
+    padding: 6px 9px;
+    margin: 4px 0;
+    border-radius: 5px;
+    white-space: normal;
+    background-color: var(--yl-warning-surface);
+    color: var(--yl-warning);
+}
+
+.yl-shell .yl-delivery-build-notice {
+    flex-direction: row;
+    align-items: center;
+}
+
+.yl-shell .yl-delivery-notice-info { background-color: var(--yl-selected); }
+.yl-shell .yl-delivery-notice-error { background-color: var(--yl-danger-surface); }
+.yl-shell .yl-delivery-notice-warning .yl-delivery-check-detail { color: var(--yl-warning); }
+.yl-shell .yl-delivery-notice-error .yl-delivery-check-detail { color: var(--yl-danger); }

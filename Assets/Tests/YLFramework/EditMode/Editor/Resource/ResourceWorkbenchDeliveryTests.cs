@@ -24,6 +24,9 @@ namespace YLFramework.Tests.Resource
     {
         private const string DefaultRegistration = AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName;
         private const string LegacyRegistration = AddressableAssetSettingsDefaultObject.kDefaultConfigAssetName;
+        private const string ProbeWarning = "探针仅提醒普通构建";
+        private const string ProbeCompression = "测试压缩设置";
+        private static string _probeSettingsPath;
         private FieldInfo _defaultCache;
         private object _previousCache;
         private Object _previousRegistration;
@@ -300,6 +303,122 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator ReadOnlyExtensionAdvisoriesAreVisibleInBothBuildAreasAndDoNotBlockConfirmation()
+        {
+            var previousScene = SceneManager.GetActiveScene();
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            try
+            {
+                Assert.That(EditorSceneManager.SaveScene(scene, _root + "/ExtensionProbe.unity"), Is.True);
+                Assert.That(_settings.DisableCatalogUpdateOnStartup, Is.True);
+                _settings.BuildRemoteCatalog = false;
+                SaveConfiguration();
+                yield return OpenDelivery();
+                var root = _window.rootVisualElement;
+                Assert.That(root.Q("workbench-delivery-extensions"), Is.Null);
+                Assert.That(root.Q("workbench-delivery-build-notices"), Is.Null);
+                var status = root.Q("workbench-delivery-controlled").Q<Label>(className: "yl-delivery-check-detail");
+                Assert.That(status.text, Is.EqualTo("启动 Catalog 检查 手动 · 远端 Catalog 关闭"));
+
+                _settings.BuildRemoteCatalog = true;
+                EditorUtility.SetDirty(_settings);
+                SaveConfiguration();
+                Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+                _probeSettingsPath = AssetDatabase.GetAssetPath(_settings);
+                var settingsBytes = File.ReadAllBytes(_probeSettingsPath);
+                var settingsMetaBytes = File.ReadAllBytes(_probeSettingsPath + ".meta");
+                Submit(root.Q<Button>("workbench-delivery-recheck"));
+                Assert.That(status.text, Is.EqualTo("启动 Catalog 检查 手动 · 远端 Catalog 开启"));
+
+                var card = root.Q("workbench-delivery-extension");
+                Assert.That(card.Q<Label>(className: "yl-card-title").text, Is.EqualTo("工作台测试扩展"));
+                var rows = card.Query("workbench-delivery-extension-row").ToList();
+                Assert.That(rows.Count, Is.EqualTo(3));
+                Assert.That(rows[0].Q(className: "yl-delivery-dot-blocked"), Is.Not.Null);
+                Assert.That(rows[0].Q<Label>(className: "yl-delivery-check-detail").text, Is.EqualTo("只读定位探针"));
+                Assert.That(rows[1].Q<Button>("workbench-delivery-extension-locate"), Is.Null);
+
+                var expectedGroup = _settings.DefaultGroup;
+                Submit(rows[0].Q<Button>("workbench-delivery-extension-locate"));
+                Assert.That(Selection.activeObject, Is.SameAs(expectedGroup));
+                var ordinaryNotice = root.Q("workbench-delivery-content").Q("workbench-delivery-build-notice");
+                Assert.That(ordinaryNotice.Q<Label>().text, Does.Contain(ProbeWarning));
+
+                var archive = Path.GetFullPath(_root + "/UnwrittenState.bin");
+                root.Q<TextField>("workbench-full-path").value = archive;
+                var build = root.Q<Button>("workbench-full-build");
+                Assert.That(build.enabledInHierarchy, Is.True, Rows(root));
+                Submit(build);
+                var dialog = root.Q("workbench-build-confirmation");
+                Assert.That(dialog, Is.Not.Null, Rows(root));
+                var dialogNotice = dialog.Q("workbench-delivery-build-notice");
+                Assert.That(dialogNotice.Q<Label>().text, Is.EqualTo(ordinaryNotice.Q<Label>().text));
+                Submit(dialog.Q<Button>("workbench-build-cancel"));
+
+                Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+                Assert.That(File.ReadAllBytes(_probeSettingsPath), Is.EqualTo(settingsBytes));
+                Assert.That(File.ReadAllBytes(_probeSettingsPath + ".meta"), Is.EqualTo(settingsMetaBytes));
+                Assert.That(File.Exists(archive), Is.False);
+            }
+            finally
+            {
+                _probeSettingsPath = null;
+                if (scene.IsValid() && scene.isLoaded)
+                {
+                    EditorSceneManager.CloseScene(scene, true);
+                }
+                if (previousScene.IsValid() && previousScene.isLoaded)
+                {
+                    SceneManager.SetActiveScene(previousScene);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ExtensionReportFollowsTwoUnsavedInspectorSchemaEditsWithoutLeavingDelivery()
+        {
+            var schema = _settings.DefaultGroup.GetSchema<BundledAssetGroupSchema>();
+            var path = AssetDatabase.GetAssetPath(schema);
+            var assetBytes = File.ReadAllBytes(path);
+            var metaBytes = File.ReadAllBytes(path + ".meta");
+            _probeSettingsPath = AssetDatabase.GetAssetPath(_settings);
+            try
+            {
+                yield return OpenDelivery();
+                var root = _window.rootVisualElement;
+                var preflight = root.Q("workbench-delivery-preflight");
+                using var data = new SerializedObject(schema);
+                var compression = data.FindProperty("m_Compression");
+                var original = compression.intValue;
+                Assert.That(CompressionReportValue(root), Is.EqualTo(original.ToString()));
+
+                for (var offset = 1; offset <= 2; offset++)
+                {
+                    data.Update();
+                    var next = (original + offset) % 3;
+                    compression.intValue = next;
+                    // 与 Inspector 的记录路径一致，不发送 Addressables 通知，也不保存资产。
+                    Assert.That(data.ApplyModifiedProperties(), Is.True);
+                    yield return WaitFor(() => CompressionReportValue(root) == next.ToString());
+                    Assert.That(root.Q("workbench-delivery-preflight"), Is.SameAs(preflight));
+                    Assert.That(EditorUtility.IsDirty(schema), Is.True);
+                    Assert.That(File.ReadAllBytes(path), Is.EqualTo(assetBytes));
+                    Assert.That(File.ReadAllBytes(path + ".meta"), Is.EqualTo(metaBytes));
+                }
+            }
+            finally
+            {
+                _probeSettingsPath = null;
+                Undo.ClearUndo(schema);
+            }
+        }
+
+        private static string CompressionReportValue(VisualElement root) =>
+            root.Query("workbench-delivery-extension-row").ToList()
+                .FirstOrDefault(row => row.Q<Label>(className: "yl-delivery-check-title")?.text == ProbeCompression)
+                ?.Q<Label>(className: "yl-delivery-check-detail").text;
+
+        [UnityTest]
         public IEnumerator BuildConfirmationCanBeCanceledAndRechecksDirtyScenesBeforeWriting()
         {
             var previousScene = SceneManager.GetActiveScene();
@@ -532,6 +651,27 @@ namespace YLFramework.Tests.Resource
                 yield return null;
             }
             Assert.That(test(), Is.True, () => failureMessage?.Invoke() ?? "The delivery view did not reach the expected state.");
+        }
+
+        public sealed class AdvisoryProbeExtension : IResourceWorkbenchExtension
+        {
+            public string Title => "工作台测试扩展";
+
+            public void InspectDelivery(ResourceWorkbenchDeliveryContext context, IResourceWorkbenchReport report)
+            {
+                if (context.SettingsAssetPath != _probeSettingsPath)
+                {
+                    return;
+                }
+
+                report.AddRow("测试分组", "只读定位探针", HelpBoxMessageType.Error, context.ConfirmedDefaultGroupAssetPath);
+                report.AddRow("不可定位", "相对路径探针", HelpBoxMessageType.Info, "Assets/../ProjectSettings/ProjectSettings.asset");
+                var group = AssetDatabase.LoadAssetAtPath<AddressableAssetGroup>(context.ConfirmedDefaultGroupAssetPath);
+                using var data = new SerializedObject(group.GetSchema<BundledAssetGroupSchema>());
+                var value = data.FindProperty("m_Compression").intValue;
+                report.AddRow(ProbeCompression, value.ToString(), HelpBoxMessageType.None);
+                report.AddBuildNotice(ProbeWarning, HelpBoxMessageType.Warning);
+            }
         }
     }
 }

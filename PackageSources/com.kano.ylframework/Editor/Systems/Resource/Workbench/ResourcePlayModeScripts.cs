@@ -26,17 +26,27 @@ namespace YLFramework.Editor.Resource
 
         internal static bool IsProjectDefault(AddressableAssetSettings settings)
         {
-            if (!settings || !EditorBuildSettings.TryGetConfigObject(AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName,
-                    out AddressableAssetSettingsDefaultObject registration) || !registration)
+            if (!settings)
             {
                 return false;
             }
 
-            // Settings/SettingsExists may load the registered asset. The GUID suffices for this comparison.
+            var guid = ReadProjectDefaultGuid();
+            return !string.IsNullOrEmpty(guid) &&
+                string.Equals(guid, AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(settings)), StringComparison.Ordinal);
+        }
+
+        internal static string ReadProjectDefaultGuid()
+        {
+            if (!EditorBuildSettings.TryGetConfigObject(AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName,
+                    out AddressableAssetSettingsDefaultObject registration) || !registration)
+            {
+                return null;
+            }
+
+            // 官方默认设置 getter 会注册导入回调，在 1.25 中还会同步处理积压的导入并迁移 Profile。
             using var serialized = new SerializedObject(registration);
-            var registeredGuid = serialized.FindProperty("m_AddressableAssetSettingsGuid")?.stringValue;
-            return !string.IsNullOrEmpty(registeredGuid) &&
-                string.Equals(registeredGuid, AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(settings)), StringComparison.Ordinal);
+            return serialized.FindProperty("m_AddressableAssetSettingsGuid")?.stringValue;
         }
 
         private static bool EditorIsReady => !EditorApplication.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode &&
@@ -170,7 +180,10 @@ namespace YLFramework.Editor.Resource
                 Refresh();
             }
 
-            internal Button Button { get; }
+            internal Button Button
+            {
+                get;
+            }
 
             private void OnAttach(AttachToPanelEvent evt)
             {

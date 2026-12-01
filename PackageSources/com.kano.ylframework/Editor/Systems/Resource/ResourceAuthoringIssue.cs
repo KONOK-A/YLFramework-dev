@@ -14,18 +14,37 @@ namespace YLFramework.Editor.Resource
         EmptyAddress,
         AmbiguousKey,
         AmbiguousBuiltInKey,
-        InvalidGroupOwner
+        InvalidGroupOwner,
+        UnsupportedProfileFormat
     }
 
     /// <summary>校验发生在作者配置中，定位时以官方分组及条目身份为准。</summary>
     internal readonly struct ResourceAuthoringTarget
     {
-        internal string GroupGuid { get; }
-        internal string AssetGuid { get; }
-        internal string SourceAssetGuid { get; }
-        internal string Label { get; }
-        internal string Field { get; }
-        internal bool IsBuiltIn { get; }
+        internal string GroupGuid
+        {
+            get;
+        }
+        internal string AssetGuid
+        {
+            get;
+        }
+        internal string SourceAssetGuid
+        {
+            get;
+        }
+        internal string Label
+        {
+            get;
+        }
+        internal string Field
+        {
+            get;
+        }
+        internal bool IsBuiltIn
+        {
+            get;
+        }
 
         internal ResourceAuthoringTarget(string label, string groupGuid = null, string assetGuid = null,
             string sourceAssetGuid = null, string field = null, bool isBuiltIn = false)
@@ -42,11 +61,26 @@ namespace YLFramework.Editor.Resource
     /// <summary>同一校验结果兼供中文工作台定位和既有脚本的原始文本输出。</summary>
     internal sealed class ResourceAuthoringIssue
     {
-        internal ResourceAuthoringIssueCode Code { get; }
-        internal bool IsError { get; }
-        internal string Title { get; }
-        internal string Detail { get; }
-        internal IReadOnlyList<ResourceAuthoringTarget> Targets { get; }
+        internal ResourceAuthoringIssueCode Code
+        {
+            get;
+        }
+        internal bool IsError
+        {
+            get;
+        }
+        internal string Title
+        {
+            get;
+        }
+        internal string Detail
+        {
+            get;
+        }
+        internal IReadOnlyList<ResourceAuthoringTarget> Targets
+        {
+            get;
+        }
 
         internal ResourceAuthoringIssue(ResourceAuthoringIssueCode code, bool isError, string title, string detail,
             ResourceAuthoringTarget[] targets)

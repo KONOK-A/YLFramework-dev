@@ -229,6 +229,9 @@
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchGroupLifecycleTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchAtlasTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchDeliveryTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchDiagnosticsViewTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchSnapshotTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchExtensionTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchPlayModeScriptTests.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceRequestTests.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceRequestAwaitTests.cs",
@@ -245,6 +248,34 @@
         "Assets/Tests/YLFramework/Fixtures/Shared/YLFramework.Tests.Fixtures.asmdef"
       ],
       "packageInputs": ["com.kano.ylframework"],
+      "sampleInputs": []
+    },
+    {
+      "name": "ResourceWorkbenchEncryption",
+      "shortHostKey": true,
+      "category": "YL.Resource.WorkbenchEncryption",
+      "assemblies": [],
+      "modes": ["EditMode"],
+      "nativeLayout": "Framework",
+      "graphics": true,
+      "sortingLayer": "",
+      "excludedCategories": [],
+      "description": "Read-only Workbench delivery overview with the actual encryption package installed.",
+      "suites": ["Daily"],
+      "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
+      "nativeSources": [],
+      "nativeFixtureInputs": [
+        "Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs",
+        "Assets/Tests/YLFramework/Fixtures/Shared/YLFramework.Tests.Fixtures.asmdef"
+      ],
+      "editTests": [
+        "Assets/Tests/YLFramework/Integrations/ResourceEncryption/Editor/ResourceWorkbenchEncryptionTests.cs"
+      ],
+      "playTests": [],
+      "assemblyMetadata": [
+        "Assets/Tests/YLFramework/Integrations/ResourceEncryption/Editor/YLFramework.Resource.Encryption.Tests.EditMode.asmdef"
+      ],
+      "packageInputs": ["com.kano.ylframework", "com.kano.ylframework.resource-encryption"],
       "sampleInputs": []
     },
     {

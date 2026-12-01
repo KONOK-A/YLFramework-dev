@@ -57,6 +57,17 @@ namespace YLFramework.Editor.Resource
                     new ResourceAuthoringTarget("定位启动更新设置", field: nameof(settings.DisableCatalogUpdateOnStartup)));
             }
 
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+            // 1.25 展开 Resources 时会取得全局 Settings，可能同步处理导入并迁移旧 Profile。
+            // 保留现场，由作者确认格式后才能给出完整的 Catalog 键检查结果。
+            if (!ResourceGroupPolicyEdits.HasCurrentProfileFormat(settings))
+            {
+                result.AddIssue(ResourceAuthoringIssueCode.UnsupportedProfileFormat, true,
+                    "请先在官方 Profiles 中确认并保存当前 Profile 格式，再检查 Catalog 键",
+                    "Addressables 1.25 Catalog key validation requires a confirmed current Profile format.");
+                return result;
+            }
+#endif
             var groups = new Dictionary<AddressableAssetGroup, (string Guid, string Name)>();
             var singleKeys = new Dictionary<string, AddressableAssetEntry>(StringComparer.Ordinal);
             var labelEntries = new Dictionary<string, List<AddressableAssetEntry>>(StringComparer.Ordinal);

@@ -53,6 +53,8 @@ PackageSources/
 | `YLFramework.RedDots.Save` | RedDots 包内条件适配，由真实 Save 包的 Version Define 启用 |
 | `YLFramework.Domain.Excel.Editor` | Excel 包内 Gameplay 适配，由真实 Gameplay 包的 Version Define 启用 |
 
+资源工作台的公开只读扩展契约位于 `YLFramework.Editor` 的 `YLFramework.Editor.Resource` 命名空间。已安装的选装 Editor 程序集通过主包的 `IResourceWorkbenchExtension` 提交交付状态行、资产定位路径和普通构建提醒。主包通过 `TypeCache` 发现具有公开无参构造器的公开具体实现，按交付页管理实例并隔离每个扩展的异常。主包统一托管展示与定位，检查输入为当前 Settings 的只读路径上下文。未安装实现时，交付页自然省略对应入口。
+
 两个主体和普通选装程序集启用自动引用；HybridCLR 与 DOTween 适配不启用。平台、define、预编译白名单及 Sample 的独立 asmdef 以实际 `.asmdef`/`.asmref` 为准，完整依赖来源见[安装指南](Installation.md)。
 
 namespace 表达功能域，不机械复制物理目录，例如 `YLFramework.DependencyInjection`、`Pooling`、`Actions`、`RedDots`、`Character2D`、`Platform2D`。类型名、程序集、字段、资源地址和 JSON/Excel 键是不同身份，`rootNamespace` 也不会改写现有类型声明。

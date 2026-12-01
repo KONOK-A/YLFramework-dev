@@ -645,9 +645,15 @@ try {
             Assert-That ($definition.specialBackend -ceq 'SessionNative' -and $definition.specialCategory -ceq 'YL.Special.ResourceCurrent' -and
                 $definition.nativeLayout -ceq 'Framework' -and ($definition.packageInputs -join ',') -ceq 'com.kano.ylframework') 'Current Resource authors and actual Players require their own main-only native selection.'
             $selected = Get-SelectedSources -Native -EditorProfile $profile
-            $current = 'Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceCurrentPublicationTests.cs'
-            Assert-That (($selected.tests -join ',') -ceq $current -and [IO.File]::ReadAllText((Join-Path $repository $current)).Contains('[Category("YL.Special.ResourceCurrent")]')) 'The special cohort must actually execute the current Player test.'
-            foreach ($source in @($current, $ownership,
+            $current = @(
+                'Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceCurrentPublicationTests.cs'
+                'Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchPlayModeScriptTests.cs'
+            )
+            Assert-That (($selected.tests -join ',') -ceq ($current -join ',')) 'The special cohort must select both current Player and Workbench test sources.'
+            foreach ($source in $current) {
+                Assert-That ([IO.File]::ReadAllText((Join-Path $repository $source)).Contains('[Category("YL.Special.ResourceCurrent")]')) "The current publication category is missing from $source."
+            }
+            foreach ($source in $current + @($ownership,
                 'Assets/Tests/YLFramework/Fixtures/Shared/Editor/StandaloneFixturePlayer.cs',
                 'Assets/Tests/YLFramework/Fixtures/ResourceCurrent/ResourceCurrentPlayerProbe.cs',
                 'Assets/Tests/YLFramework/Fixtures/ResourceCurrent/YLFramework.Tests.ResourceCurrent.Player.asmdef')) {
@@ -658,6 +664,60 @@ try {
             Assert-That (@($definition.nativeFixtureInputs | Where-Object { $_ -cnotin @('Assets/Tests/YLFramework/Fixtures/Shared', 'Assets/Tests/YLFramework/Fixtures/ResourceCurrent') }).Count -eq 0) 'Current Player acceptance must not copy or write frozen migration originals.'
             $probe = Read-YLPackageEvidenceJson (Join-Path $repository 'Assets/Tests/YLFramework/Fixtures/ResourceCurrent/YLFramework.Tests.ResourceCurrent.Player.asmdef')
             Assert-ResourceCurrentPlayerIsolation $probe
+        }
+        Test-Case 'Resource Workbench validates main-only and encryption-installed hosts separately' {
+            $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+            $configuration = [IO.File]::ReadAllText((Join-Path $repository 'Tools/Testing/TestSuites.json')) | ConvertFrom-Json -DateKind String
+            $mainId = 'com.kano.ylframework'
+            $encryptionId = 'com.kano.ylframework.resource-encryption'
+            $main = @($configuration.modules | Where-Object name -CEQ 'ResourceAddressables')[0]
+            $mainClosure = @(Get-YLUpmPackages -Repository $repository -Ids @($main.packageInputs))
+            Assert-That (($mainClosure.id -join ',') -ceq $mainId) 'Resource Addressables must continue to run without optional encryption.'
+            $entries = @($configuration.modules | Where-Object name -CEQ 'ResourceWorkbenchEncryption')
+            Assert-That ($entries.Count -eq 1) 'The real encryption integration needs exactly one maintained test entry.'
+            $installed = $entries[0]
+            Assert-That (($installed.suites -join ',') -ceq 'Daily' -and ($installed.modes -join ',') -ceq 'EditMode' -and
+                $installed.nativeLayout -ceq 'Framework' -and $installed.graphics -and $installed.shortHostKey -and
+                $installed.category -ceq 'YL.Resource.WorkbenchEncryption' -and @($installed.assemblies).Count -eq 0) 'Select only the graphical EditMode encryption integration category.'
+            $closure = @(Get-YLUpmPackages -Repository $repository -Ids @($installed.packageInputs))
+            Assert-That (($closure.id -join ',') -ceq "$mainId,$encryptionId") 'The encryption integration host must install exactly the two products.'
+            $integrationRoot = 'Assets/Tests/YLFramework/Integrations/ResourceEncryption/Editor'
+            $integration = "$integrationRoot/ResourceWorkbenchEncryptionTests.cs"
+            $assembly = "$integrationRoot/YLFramework.Resource.Encryption.Tests.EditMode.asmdef"
+            $product = "PackageSources/$encryptionId/Editor"
+            $productAssembly = "$product/YLFramework.Resource.Encryption.Editor.asmdef"
+            $extension = "$product/EncryptedDeliveryWorkbenchExtension.cs"
+            $shared = 'Assets/Tests/YLFramework/Fixtures/Shared'
+            $tokens = $null
+            $errors = $null
+            $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repository 'Tools/Testing/Invoke-YLTests.ps1'), [ref]$tokens, [ref]$errors)
+            Assert-That ($errors.Count -eq 0) 'The maintained test entry does not parse.'
+            $function = $syntax.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-SelectedSources' }, $true)
+            . ([scriptblock]::Create($function.Extent.Text))
+            $workbenchTests = @('ResourceWorkbenchDiagnosticsViewTests.cs', 'ResourceWorkbenchSnapshotTests.cs', 'ResourceWorkbenchExtensionTests.cs')
+            foreach ($version in @('6000.3.27f1', '2022.3.62f3')) {
+                $profile = @($configuration.editors | Where-Object version -CEQ $version)[0]
+                $definition = $main
+                $selected = Get-SelectedSources -Native -EditorProfile $profile
+                foreach ($test in $workbenchTests) {
+                    $source = "Assets/Tests/YLFramework/EditMode/Editor/Resource/$test"
+                    Assert-That ($source -cin $selected.tests -and ($source + '.meta') -cin $selected.inputs) "The main-only suite omits $source in Unity $version."
+                }
+                Assert-That (@($selected.inputs | Where-Object { $_.StartsWith("PackageSources/$encryptionId/", [StringComparison]::Ordinal) }).Count -eq 0 -and
+                    $integration -cnotin $selected.inputs) 'The main-only test host must exclude encryption code and its integration fixture.'
+                $definition = $installed
+                $selected = Get-SelectedSources -Native -EditorProfile $profile
+                Assert-That (($selected.tests -join ',') -ceq $integration) "The encryption integration host must select its actual fixture in Unity $version."
+                foreach ($source in @($integration, $assembly, $productAssembly, $extension,
+                    "$shared/PackageTestPaths.cs", "$shared/YLFramework.Tests.Fixtures.asmdef")) {
+                    Assert-That ($source -cin $selected.inputs -and ($source + '.meta') -cin $selected.inputs) "Missing installed-host source or metadata: $source"
+                }
+            }
+            Assert-That ([IO.File]::ReadAllText((Join-Path $repository $integration)).Contains('[Category("YL.Resource.WorkbenchEncryption")]')) 'The encryption fixture must match the actual Daily discovery category.'
+            $testAssembly = Read-YLPackageEvidenceJson (Join-Path $repository $assembly)
+            $projected = Get-YLNativeTestAssembly -Assembly $testAssembly -PackageIds @($closure.id) -Catalog (Read-YLPackageCatalog)
+            Assert-That (($projected['includePlatforms'] -join ',') -ceq 'Editor' -and
+                'YLFramework.Editor' -cin $projected['references'] -and 'YLFramework.Resource.Encryption.Editor' -cin $projected['references']) 'The installed fixture must compile against both Editor products.'
         }
         $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
         $resourceProbe = Read-YLPackageEvidenceJson (Join-Path $repoRoot 'Assets/Tests/YLFramework/Fixtures/ResourceCurrent/YLFramework.Tests.ResourceCurrent.Player.asmdef')

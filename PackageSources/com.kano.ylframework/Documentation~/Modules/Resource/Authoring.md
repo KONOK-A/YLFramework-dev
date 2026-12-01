@@ -27,6 +27,8 @@
 
 工作台、常量生成和构建预检共用同一检查。检查不写入持久资产、不主动改变资产脏状态，也不改变 `.meta` 文件字节；官方目录枚举可以刷新 `IsFolder`、`SubAssets` 等内存缓存，不保证这些列表或其对象实例不变。
 
+Addressables 1.25.0 工程若使用旧 Profile 格式，请先在官方 Profiles 中核对并保存，再执行 Catalog 键检查。工作台保留原始配置并说明待确认项。
+
 安装 Addressables 1.25.0 时，检查按官方 `PlayerDataGroupSchema` 识别启用的 Resources 资产和 Build Settings 场景。如果它们与 Bundle 实际启用的地址、GUID 或已登记 Label 共享同一字符串键，且双方都有匹配 `UnityEngine.Object` 或 `SceneInstance` 的位置，就报告冲突；双方仅共享 Label 不算冲突。内建场景的整数索引不参与比较。一个资产发布多个类型或位置本身不算冲突。Addressables 2.10.3 的官方 Packed 构建不发布这些旧式位置，因此不做此项检查。
 
 **目录格式选择：** 如果使用 `1.25.0` 并依赖 Build Settings 场景键，请保留默认 JSON，不添加 `ENABLE_BINARY_CATALOG`。在 Unity 2022.3 的实建二进制目录中，启用 `IncludeBuildSettingsScenes` 后，官方定位器查询场景键可能抛异常，即使 Bundle 地址与场景键不重名。YL 作者预检通过不代表官方定位器一定能读取它。关闭该选项会停止发布这些内建场景键，并非等价修复；这个非默认组合尚无 Win64 Player 验证。`2.10.3` 默认使用二进制目录，不需要此宏。两版各自的默认目录均已通过 Win64 IL2CPP Player 验证。
@@ -46,6 +48,8 @@
 共享对象和 SpriteAtlas 原资产不因预览、显示或 Runtime 消费被修改。Player 中图集像素、裁剪、依赖和释放必须实测；Editor 构建或 AssetDatabase 预览不是目标平台运行证明。
 
 ## 正式内容构建
+
+**构建与交付** 中的状态来自当前 Settings，显示启动 Catalog 检查方式和远端 Catalog 开关。已安装资源加密选装包时，存在保护组或 Provider 配对问题才显示加密概览与定位入口，普通全量和更新构建的卡片与确认页会同时提示应使用正式加密导出入口。概览检查只读取配置，普通构建继续使用既有预检门禁。签名前置、验签边界与加密手册入口见[内容交付](Delivery.md#启动更新窗口)及[可选的 Bundle 加密](Delivery.md#可选的-bundle-加密)。
 
 进入 **构建与交付**，在构建前预检卡核对当前目标平台、Profile、Player Builder、配置与打开场景的保存状态。处理阻断项后点 **重新检查**。选择 **全量构建并归档状态**，或在 Editor-only 的自有 asmdef 中引用 `YLFramework.Editor` 与 `Unity.Addressables.Editor`，调用 `ResourceEditorOperations.BuildContent(settings, contentStateArchivePath, cancellation)`。它使用官方 `AddressableAssetSettings.BuildPlayerContent`。传入当前默认 Settings 和新的归档 `.bin` 路径；父目录须已存在，输出不能覆盖旧文件。下面是 Editor 方法体片段，引用 `UnityEditor.AddressableAssets` 与 `YLFramework.Editor.Resource`；先在工程根准备此例的 `Build/ContentStates` 目录。
 
@@ -110,4 +114,4 @@ var signature = ResourceContentManifestWriter.Sign(payload, keyId, signingKey);
 2. 打开生成的 `Bootstrap.unity`，进入 Play Mode。在 `ResourceStartupExample` 组件上下文菜单选择 **Start Addressables Example (Play Only)**，查看 Inspector 的 **Runtime Result**。
 3. 用 **Stop Or Retry Example Shutdown** 等待正常关闭；Player 验证则先按上述流程构建正式内容。源码见[样例运行组件](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)。
 
-若需复查进入 Play 时很快结束的请求，先选 **YLFramework → Resource → 录制下次运行**，复现后打开 **工作台 → 运行诊断** 查看请求事件。录制周期、指纹与手动快照的区别见[停止与诊断](../Resource.md#停止与诊断)。
+若需复查进入 Play 时很快结束的请求，在 **工作台 → 运行诊断 → 请求事件** 点 **预约下次运行**，也可从 **YLFramework → Resource → 录制下次运行** 菜单预约。复现后可按状态或关键词筛选，再复制脱敏事件。需要查看当前责任时，在 **责任快照** 中显式采集。录制周期、历史和分享规则见[停止与诊断](../Resource.md#停止与诊断)。

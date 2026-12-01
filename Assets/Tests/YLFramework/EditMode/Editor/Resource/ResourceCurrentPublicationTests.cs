@@ -301,6 +301,16 @@ namespace YLFramework.Tests.ResourceBuild
             ResourceWorkbenchWindow.ArmNextPlay();
             yield return new EnterPlayMode(false);
             Assert.That(ResourceSystem.Current, Is.Null);
+            Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.False);
+            ResourceWorkbenchWindow.OpenWorkbench();
+            _window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+            var root = _window.rootVisualElement;
+            yield return Wait(() => root.Q("workbench-tab-diagnostics")?.panel != null);
+            SelectPage(root, "diagnostics");
+            yield return Wait(() => root.Q<Label>("workbench-event-record-status")?.text == "本轮等待资源会话");
+            Assert.That(root.Q<Button>("workbench-event-record").enabledSelf, Is.False);
+            _window.Close();
+
             yield return new ExitPlayMode();
             yield return new EnterPlayMode(false);
             yield return VerifyDefaultOff();
@@ -381,8 +391,28 @@ namespace YLFramework.Tests.ResourceBuild
                 Assert.That(line, Does.Contain($"Snapshot DiagnosticId {snapshotId} "));
             Assert.That(line, Does.Contain(row.KeyFingerprint.ToString("X16")).And.Contain(row.OwnerFingerprint.ToString("X16")).And.Contain(" ms"));
             foreach (var secret in new[] { SecretKey, SecretOwner, SecretUrl, SecretCause })
+            {
                 Assert.That(string.Join(" ", _window.DisplayedEvents), Does.Not.Contain(secret));
+            }
+
+            VerifyEventFiltersAndClipboard(row);
             Assert.That(system.GetDiagnosticsHistory().Count, Is.EqualTo(expectedSnapshots));
+            var root = _window.rootVisualElement;
+            Submit(root.Q<Button>("workbench-diagnostics-snapshots-tab"));
+            yield return Wait(() => root.Q<Button>("workbench-snapshot-capture")?.panel != null);
+            var capture = root.Q<Button>("workbench-snapshot-capture");
+            Assert.That(capture.enabledSelf, Is.EqualTo(!stopFirst));
+            Assert.That(system.GetDiagnosticsHistory().Count, Is.EqualTo(expectedSnapshots));
+            if (!stopFirst)
+            {
+                Submit(capture);
+                Assert.That(system.GetDiagnosticsHistory().Count, Is.EqualTo(++expectedSnapshots),
+                    "Only the explicit capture button may add exactly one snapshot.");
+            }
+            Submit(root.Q<Button>("workbench-diagnostics-events-tab"));
+            yield return Wait(() => root.Q<ListView>("workbench-event-list")?.panel != null);
+            Assert.That(system.GetDiagnosticsHistory().Count, Is.EqualTo(expectedSnapshots));
+
             _window.Close();
             if (!stopFirst)
             {
@@ -401,9 +431,91 @@ namespace YLFramework.Tests.ResourceBuild
         {
             ResourceWorkbenchWindow.OpenWorkbench();
             _window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
-            yield return Wait(() => _window.rootVisualElement.Q<IMGUIContainer>("workbench-diagnostics")?.panel != null);
-            _window.SendEvent(new Event { type = EventType.Layout });
-            _window.SendEvent(new Event { type = EventType.Repaint });
+            var root = _window.rootVisualElement;
+            yield return Wait(() => root.Q<VisualElement>("workbench-diagnostics")?.panel != null);
+            var diagnostics = root.Q<VisualElement>("workbench-diagnostics");
+            Assert.That(diagnostics.Query<IMGUIContainer>().ToList(), Is.Empty);
+            diagnostics.MarkDirtyRepaint();
+
+            // 让真实工作台面板经历外层导航和内层切换，验证重建也不会采集快照。
+            SelectPage(root, "overview");
+            yield return Wait(() => root.Q("workbench-overview-settings")?.panel != null);
+            SelectPage(root, "diagnostics");
+            yield return Wait(() => root.Q<Button>("workbench-diagnostics-snapshots-tab")?.panel != null);
+            Submit(root.Q<Button>("workbench-diagnostics-snapshots-tab"));
+            yield return Wait(() => root.Q<Button>("workbench-snapshot-capture")?.panel != null);
+            Submit(root.Q<Button>("workbench-diagnostics-events-tab"));
+            yield return Wait(() => root.Q<ListView>("workbench-event-list")?.panel != null);
+        }
+
+        private void VerifyEventFiltersAndClipboard(ResourceEventRow failed)
+        {
+            var root = _window.rootVisualElement;
+            var query = root.Q<UnityEditor.UIElements.ToolbarSearchField>("workbench-event-filter");
+            var list = root.Q<ListView>("workbench-event-list");
+            var copy = root.Q<Button>("workbench-event-copy");
+            var displayed = _window.DisplayedEvents;
+            var secrets = new[] { SecretKey, SecretOwner, SecretUrl, SecretCause };
+            foreach (var secret in secrets)
+            {
+                query.value = secret;
+                Assert.That(list.itemsSource, Is.Empty, "Filtering must never access original text.");
+                Assert.That(copy.enabledSelf, Is.False);
+            }
+
+            query.value = "";
+            Submit(root.Q<Button>("workbench-event-failures"));
+            var rows = list.itemsSource.Cast<ResourceWorkbenchDiagnosticsView.EventItem>().ToArray();
+            Assert.That(rows, Is.Not.Empty);
+            Assert.That(rows.All(item => item.Row.Status == ResourceRequestStatus.Failed), Is.True);
+            int failedIndex = Array.FindIndex(rows, item => item.Row.Sequence == failed.Sequence);
+            Assert.That(failedIndex, Is.GreaterThanOrEqualTo(0));
+            list.SetSelection(failedIndex);
+            var detail = root.Q<Label>("workbench-event-detail");
+            Assert.That(detail.text, Is.EqualTo(rows[failedIndex].Text));
+            Assert.That(detail.tooltip, Is.EqualTo(rows[failedIndex].Text));
+            Assert.That(_window.DisplayedEvents, Is.SameAs(displayed), "Filtering must not alter the unfiltered event contract.");
+
+            string previous = EditorGUIUtility.systemCopyBuffer;
+            try
+            {
+                Submit(copy);
+                string copied = EditorGUIUtility.systemCopyBuffer;
+                Assert.That(copied, Is.EqualTo(string.Join("\n", rows.Select(item => item.Text))));
+                Assert.That(root.Q<Label>("workbench-event-copy-feedback").text, Is.EqualTo("已复制筛选结果"));
+                foreach (var secret in secrets)
+                {
+                    Assert.That(copied, Does.Not.Contain(secret));
+                    Assert.That(detail.text, Does.Not.Contain(secret));
+                    foreach (var label in list.Query<Label>().ToList())
+                    {
+                        Assert.That(label.text ?? "", Does.Not.Contain(secret));
+                        Assert.That(label.tooltip ?? "", Does.Not.Contain(secret));
+                    }
+                }
+            }
+            finally
+            {
+                EditorGUIUtility.systemCopyBuffer = previous;
+            }
+        }
+
+        private static void SelectPage(VisualElement root, string page)
+        {
+            string name = "workbench-tab-" + page;
+#if UNITY_6000_0_OR_NEWER
+            root.Q<TabView>("workbench-pages").activeTab = root.Q<Tab>(name);
+#else
+            Submit(root.Q<Button>(name));
+#endif
+        }
+
+        private static void Submit(Button button)
+        {
+            Assert.That(button, Is.Not.Null);
+            using var submit = NavigationSubmitEvent.GetPooled();
+            submit.target = button;
+            button.SendEvent(submit);
         }
 
         private static IEnumerator VerifyCapacityAndOwnership(ResourceSystem system, ResourceScope scope, EventProvider provider)

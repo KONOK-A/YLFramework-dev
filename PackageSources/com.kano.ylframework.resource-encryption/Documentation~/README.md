@@ -15,6 +15,12 @@
 | `6000.3.27f1` | `2.10.3` / `catalog.bin` | Mono / Disabled，IL2CPP / Medium |
 | `2022.3.62f3` | `1.25.0` / `catalog.json` | Mono / Disabled，IL2CPP / Medium |
 
+## 工作台只读概览
+
+安装本包后，在 **工作台 → 构建与交付 → 加密交付概览** 核对当前 Settings 的保护组数量、参与构建数量、`Embedded`／`RemoteHttps` 模式、`keyId` 配置状态和公有依赖豁免数量。报告显示标识是否缺失或符合格式，可通过行内按钮定位对应组或 Schema。面板只检查可只读确定的配置，依赖闭包、制品放置、密钥与签名交由正式发布流程核验。
+
+存在保护组或 Provider 配对问题时，普通全量／更新构建卡片和确认页会显示提醒。由项目构建脚本调用 `EncryptedBundleExporter.Build` 生成固定交付，或按[签名内容更新与重启回滚](#签名内容更新与重启回滚)调用 `BuildVersionedBaseline`／`BuildVersionedUpdate`。
+
 ## 固定交付的配置与构建
 
 1. 在项目默认 Addressables Settings 中，为每个受保护的 LZ4 组打开 `Include In Build`，添加 `Encrypted Bundle Delivery` Schema，选 `Embedded` 或 `RemoteHttps` 并填写组的 `keyId`。使用 `EncryptedAssetBundleProvider`，保留官方资产 Provider、带 hash 的 Bundle 名和 `Requested Asset and Dependencies`，关闭 `Use Asset Bundle Cache` 和 `Force Unique Provider`。组内使用显式的非场景资产。传递依赖默认受保护；公有依赖豁免需在对应组显式登记 GUID，且不能覆盖任何显式保护资产。随包资产的整个 Bundle 依赖闭包必须在安装内，即使远端依赖是通过一个普通本地包间接到达也不允许。

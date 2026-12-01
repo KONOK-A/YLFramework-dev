@@ -89,6 +89,12 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Clean -Suite Daily
 
 另外启动同一 Player，传入 `-ylUiBenchmark <新的绝对 JSON 路径>`。基准分别记录 8、32、128 个窗口处于稳定显示、每窗一个控件且无手势捕获时的 `YL.UI.Display`、`YL.UI.Reconcile` 和每帧 GC 分配字节数，输出原始帧、P50 与 P95。比较时固定场景、分辨率和设备，轮流运行两个版本。 [性能夹具](../../Assets/Tests/YLFramework/Acceptance/Core/UIPanelReconcileBenchmark.cs)
 
+### Resource 工作台
+
+`Daily/ResourceAddressables` 在仅安装主包的独立宿主中验证工作台、诊断和扩展边界，`Daily/ResourceWorkbenchEncryption` 在同时安装主包和加密包的独立宿主中验证加密概览、提醒和只读性。`Special/ResourceCurrentPublication` 使用仅主包宿主覆盖关闭 Domain Reload 的录制、停止后首开、脱敏以及既有内容和 Player 验收。
+
+两版宿主使用 `6000.3.27f1` / Addressables `2.10.3` 与 `2022.3.62f3` / Addressables `1.25.0`。在 `G:/Unity/Tests` 串行运行，按版本与入口核对实际包集合、测试选集、结果 XML 和 `summary.json` 中的输入哈希。
+
 ### Resource Addressables Win64 Player
 
 [Player 入口](Invoke-YLResourceAddressablesPlayer.ps1)默认执行 Win64 Release IL2CPP。`-Profile Unity2022` 和 `-Profile Unity6` 各自配对应 Editor。`-ScopeCloseBenchmark` 和 `-EncryptedRemoteGroup` 都使用 `Release -Graphics`。加密交付按需选后端与布局。

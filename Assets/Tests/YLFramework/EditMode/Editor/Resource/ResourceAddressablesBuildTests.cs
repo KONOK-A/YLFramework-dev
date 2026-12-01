@@ -879,7 +879,11 @@ namespace YLFramework.Tests.Resource
             const string PackageRoot = "Packages/com.kano.ylframework/Editor/Systems/Resource/";
             foreach (var file in new[] { "ResourceEditorOperations.cs", "ResourceAddressablesAuthoring.cs", "Build/ResourcePathValidation.cs",
                 "Build/ResourceAtlasGenerator.cs", "CodeGeneration/ResourceCodeGenerator.cs", "CodeGeneration/ResourceReferenceOutput.cs",
-                "Workbench/ResourceWorkbenchAssetsMenu.cs", "Workbench/ResourceWorkbenchWindow.cs" })
+                "Workbench/ResourceWorkbenchAssetsMenu.cs", "Workbench/ResourceWorkbenchWindow.cs",
+                "Workbench/ResourceWorkbenchWindow.Diagnostics.cs", "Workbench/ResourceWorkbenchDiagnosticsView.cs",
+                "Workbench/ResourceWorkbenchSnapshotView.cs", "Workbench/IResourceWorkbenchExtension.cs",
+                "Workbench/IResourceWorkbenchReport.cs", "Workbench/ResourceWorkbenchDeliveryContext.cs",
+                "Workbench/ResourceWorkbenchExtensionHost.cs" })
             {
                 var asset = PackageRoot + file;
                 Assert.That(File.Exists(PackageTestPaths.Physical(asset)) && File.Exists(PackageTestPaths.Physical(asset + ".meta")), Is.True, file);
@@ -892,6 +896,32 @@ namespace YLFramework.Tests.Resource
                 Assert.That(assembly.GetType("YLFramework.Editor.Resource." + type), Is.Null, type);
             }
             Assert.That(typeof(ResourceEditorOperations).GetMethods().Select(method => method.Name), Does.Not.Contain("ExecuteRecipe"));
+        }
+
+        [Test]
+        public void WorkbenchExtensionContractBelongsOnlyToTheMainEditorAssembly()
+        {
+            var editor = typeof(ResourceWorkbenchWindow).Assembly;
+            var runtime = typeof(ResourceSystem).Assembly;
+            var contracts = new[]
+            {
+                typeof(IResourceWorkbenchExtension),
+                typeof(IResourceWorkbenchReport),
+                typeof(ResourceWorkbenchDeliveryContext)
+            };
+            foreach (var contract in contracts)
+            {
+                Assert.That(contract.IsPublic, Is.True, contract.Name);
+                Assert.That(contract.Assembly, Is.SameAs(editor), contract.Name);
+                Assert.That(runtime.GetType(contract.FullName), Is.Null, contract.Name);
+            }
+
+            var player = CompilationPipeline.GetAssemblies(AssembliesType.Player);
+            var editorName = editor.GetName().Name;
+            Assert.That(player.Any(assembly => assembly.name == editorName), Is.False);
+            Assert.That(player.Any(assembly => assembly.assemblyReferences.Any(reference => reference.name == editorName)), Is.False);
+            Assert.That(editor.GetReferencedAssemblies().Select(reference => reference.Name),
+                Does.Not.Contain("YLFramework.Resource.Encryption").And.Not.Contain("YLFramework.Resource.Encryption.Editor"));
         }
 
         [Test]

@@ -8,6 +8,7 @@ using UnityEngine;
 using UnityEngine.UIElements;
 using YLFramework.Resource;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
+using ExtensionNotice = YLFramework.Editor.Resource.ResourceWorkbenchExtensionHost.Notice;
 using BuildCheck = YLFramework.Editor.Resource.ResourceEditorOperations.BuildCheck;
 using BuildCheckKind = YLFramework.Editor.Resource.ResourceEditorOperations.BuildCheckKind;
 using BuildCheckState = YLFramework.Editor.Resource.ResourceEditorOperations.BuildCheckState;
@@ -33,7 +34,10 @@ namespace YLFramework.Editor.Resource
             private readonly VisualElement _checks;
             private readonly VisualElement _report;
             private readonly VisualElement _preview;
+            private readonly VisualElement _extensionSlot;
+            private readonly VisualElement _ordinaryNoticeSlot;
             private readonly Label _context;
+            private readonly Label _controlledDelivery;
             private readonly Label _buildMessage;
             private readonly Label _generationMessage;
             private readonly Button _fullBuild;
@@ -43,6 +47,9 @@ namespace YLFramework.Editor.Resource
             private readonly TextField _fullPath;
             private readonly TextField _updatePath;
             private readonly IVisualElementScheduledItem _refresh;
+            private readonly ResourceWorkbenchExtensionHost _extensions = new();
+            private readonly List<ExtensionNotice> _buildNotices = new();
+            private readonly HashSet<int> _observedAssetIds = new();
             private ResourceCodeGenerator.ReferencePreview _code;
             private BuildPreflight _preflight;
             private BuildCheck _configuredCheck;
@@ -53,6 +60,7 @@ namespace YLFramework.Editor.Resource
             private bool _isConfigurationStale;
             private bool _isBusy;
             private VisualElement _confirmation;
+            private VisualElement _confirmationNoticeSlot;
             private Button _confirmationOwner;
 
             internal DeliveryView(ResourceWorkbenchWindow window)
@@ -86,13 +94,26 @@ namespace YLFramework.Editor.Resource
                 _context = Styled(LiteralLabel(""), "yl-card-copy");
                 _context.name = "workbench-delivery-context";
                 preflight.Add(_context);
+                var deliveryStatus = StatusRow("workbench-delivery-controlled", "受控交付配置", "", "pending");
+                _controlledDelivery = deliveryStatus.Q<Label>(className: "yl-delivery-check-detail");
+                _controlledDelivery.tooltip = "按当前 Settings 显示。签名与信任由应用及发布流程配置。";
+                preflight.Add(deliveryStatus);
                 _checks = Styled(new VisualElement(), "yl-delivery-list");
                 preflight.Add(_checks);
                 AddAction(ActionRow(preflight), "workbench-delivery-recheck", "重新检查",
-                    () => TryShow(_buildMessage, () => CheckBuild(validateConfiguration: true)));
+                    () => TryShow(_buildMessage, () =>
+                    {
+                        CheckBuild(validateConfiguration: true);
+                        RefreshExtensions();
+                    }));
+
+                _extensionSlot = new VisualElement();
+                page.Add(_extensionSlot);
 
                 var content = new VisualElement { name = "workbench-delivery-content" };
                 page.Add(content);
+                _ordinaryNoticeSlot = new VisualElement();
+                content.Add(_ordinaryNoticeSlot);
 
                 var full = Card(content, "workbench-delivery-full", "全量构建并归档状态");
                 AddCopy(full, "使用当前平台及构建环境。请选择新的 .bin 归档路径，保留已有归档供对应 Player 更新使用。");
@@ -112,7 +133,9 @@ namespace YLFramework.Editor.Resource
                 _report = new VisualElement { name = "workbench-delivery-receipt" };
                 page.Add(_report);
                 CheckBuild(validateConfiguration: false);
+                RefreshExtensions();
                 _refresh = page.schedule.Execute(() => CheckBuild(validateConfiguration: false)).Every(1000);
+                ObjectChangeEvents.changesPublished += OnObjectChanges;
             }
 
             internal void MarkChanged()
@@ -121,6 +144,7 @@ namespace YLFramework.Editor.Resource
                 InvalidateConfiguration();
                 UpdateDirectoryLocation();
                 CheckBuild(validateConfiguration: false);
+                RefreshExtensions();
             }
 
             private void InvalidateConfiguration()
@@ -131,8 +155,29 @@ namespace YLFramework.Editor.Resource
 
             public void Dispose()
             {
+                ObjectChangeEvents.changesPublished -= OnObjectChanges;
                 _refresh.Pause();
                 CloseConfirmation();
+                _extensions.Dispose();
+            }
+
+            private void OnObjectChanges(ref ObjectChangeEventStream stream)
+            {
+                for (var index = 0; index < stream.length; index++)
+                {
+                    if (stream.GetEventType(index) != ObjectChangeKind.ChangeAssetObjectProperties)
+                    {
+                        continue;
+                    }
+
+                    stream.GetChangeAssetObjectPropertiesEvent(index, out var change);
+                    if (_observedAssetIds.Contains(change.instanceId))
+                    {
+                        // Inspector 可通过序列化直接改 Schema，合并到工作台的延迟刷新。
+                        _window.QueueRefresh();
+                        return;
+                    }
+                }
             }
 
             private static Button AddAction(VisualElement parent, string name, string text, Action clicked, string style = "yl-secondary")
@@ -342,6 +387,14 @@ namespace YLFramework.Editor.Resource
 
                 _context.text = $"{BuildTargetName(state.Target)} · {state.ProfileName ?? "环境未配置"} · {state.BuilderName ?? "构建器未配置"}";
                 _context.tooltip = state.ProfileId;
+                var deliveryStatus = _settings
+                    ? $"启动 Catalog 检查 {(_settings.DisableCatalogUpdateOnStartup ? "手动" : "自动")} · " +
+                        $"远端 Catalog {(_settings.BuildRemoteCatalog ? "开启" : "关闭")}"
+                    : "等待选择资源设置";
+                if (_controlledDelivery.text != deliveryStatus)
+                {
+                    _controlledDelivery.text = deliveryStatus;
+                }
                 var canBuild = !_isBusy && checks.All(check => check.State != BuildCheckState.Blocked);
                 _fullBuild.SetEnabled(canBuild);
                 _updateBuild.SetEnabled(canBuild);
@@ -362,8 +415,6 @@ namespace YLFramework.Editor.Resource
             private void AddCheck(BuildCheck check)
             {
                 var id = check.Kind.ToString();
-                var row = Styled(new VisualElement { name = "workbench-build-check-" + id }, "yl-delivery-check");
-                var dot = Styled(new VisualElement(), "yl-delivery-dot", "yl-delivery-dot-" + check.State.ToString().ToLowerInvariant());
                 var result = check.State switch
                 {
                     BuildCheckState.Ready => "通过",
@@ -372,11 +423,9 @@ namespace YLFramework.Editor.Resource
                     _ when check.Kind == BuildCheckKind.Configuration && _isConfigurationStale => "已过期",
                     _ => "待检查"
                 };
-                var detail = Styled(LiteralLabel(result + " · " + check.Detail), "yl-delivery-check-detail");
-                detail.tooltip = check.Detail;
-                row.Add(dot);
-                row.Add(Styled(LiteralLabel(check.Title), "yl-delivery-check-title"));
-                row.Add(detail);
+                var row = StatusRow("workbench-build-check-" + id, check.Title, result + " · " + check.Detail,
+                    check.State.ToString().ToLowerInvariant());
+                row.Q<Label>(className: "yl-delivery-check-detail").tooltip = check.Detail;
                 if (check.Kind == BuildCheckKind.DefaultGroup && check.State == BuildCheckState.Blocked)
                 {
                     AddAction(row, "workbench-build-locate-" + id, "前往资源编排", _window.GuideDefaultGroup);
@@ -391,6 +440,171 @@ namespace YLFramework.Editor.Resource
                     AddAction(row, "workbench-build-locate-" + id, "定位", () => EditorGUIUtility.PingObject(check.Target));
                 }
                 _checks.Add(row);
+            }
+
+            private static VisualElement StatusRow(string name, string title, string message, string state)
+            {
+                var row = Styled(new VisualElement { name = name }, "yl-delivery-check");
+                var dot = Styled(new VisualElement { pickingMode = PickingMode.Ignore },
+                    "yl-delivery-dot", "yl-delivery-dot-" + state);
+                row.Add(dot);
+                row.Add(Styled(LiteralLabel(title), "yl-delivery-check-title"));
+                var detail = Styled(LiteralLabel(message), "yl-delivery-check-detail");
+                detail.tooltip = message;
+                row.Add(detail);
+                return row;
+            }
+
+            private void RefreshExtensions()
+            {
+                var section = new VisualElement { name = "workbench-delivery-extensions" };
+                _buildNotices.Clear();
+                ObserveSelectedSettings();
+                if (_settings)
+                {
+                    var (defaultGroup, isFallback) = ResourceGroupLifecycleEdits.GetDefault(_settings);
+                    var context = new ResourceWorkbenchDeliveryContext(AssetDatabase.GetAssetPath(_settings),
+                        defaultGroup && !isFallback ? AssetDatabase.GetAssetPath(defaultGroup) : null);
+                    _extensions.Inspect(context, (title, rows, notices) =>
+                    {
+                        if (rows.Count > 0)
+                        {
+                            // 先在脱离面板的容器中构建，任意一行失败时整张卡片不进入交付页。
+                            var buffer = new VisualElement();
+                            var card = ExtensionCard(buffer, title);
+                            var list = Styled(new VisualElement(), "yl-delivery-list");
+                            foreach (var item in rows)
+                            {
+                                var row = StatusRow("workbench-delivery-extension-row", item.Label, item.Value ?? "—",
+                                    ExtensionState(item.Severity));
+                                var guid = ExtensionAssetGuid(item.AssetPath);
+                                if (!string.IsNullOrEmpty(guid))
+                                {
+                                    AddAction(row, "workbench-delivery-extension-locate", "定位", () => LocateExtensionAsset(guid));
+                                }
+                                list.Add(row);
+                            }
+                            card.Add(list);
+                            section.Add(card);
+                        }
+                        _buildNotices.AddRange(notices);
+                    }, typeName =>
+                    {
+                        var card = ExtensionCard(section, "扩展报告暂不可用");
+                        var detail = $"{typeName} 无法显示交付状态，可使用上方“重新检查”重试。";
+                        card.Add(Styled(LiteralLabel(detail), "yl-card-copy"));
+                    });
+                }
+
+                _extensionSlot.Clear();
+                if (section.childCount > 0)
+                {
+                    _extensionSlot.Add(section);
+                }
+                ShowBuildNotices(_ordinaryNoticeSlot);
+                if (_confirmationNoticeSlot != null)
+                {
+                    ShowBuildNotices(_confirmationNoticeSlot);
+                }
+            }
+
+            private void ObserveSelectedSettings()
+            {
+                _observedAssetIds.Clear();
+                if (!_settings)
+                {
+                    return;
+                }
+
+                _observedAssetIds.Add(_settings.GetInstanceID());
+                foreach (var group in _settings.groups)
+                {
+                    if (!group)
+                    {
+                        continue;
+                    }
+
+                    _observedAssetIds.Add(group.GetInstanceID());
+                    foreach (var schema in group.Schemas)
+                    {
+                        if (schema)
+                        {
+                            _observedAssetIds.Add(schema.GetInstanceID());
+                        }
+                    }
+                }
+            }
+
+            private static VisualElement ExtensionCard(VisualElement parent, string title)
+            {
+                var card = Card(parent, "workbench-delivery-extension", title);
+                card.Q<Label>(className: "yl-card-title").enableRichText = false;
+                return card;
+            }
+
+            private static string ExtensionState(HelpBoxMessageType severity) => severity switch
+            {
+                HelpBoxMessageType.Error => "blocked",
+                HelpBoxMessageType.Warning => "warning",
+                HelpBoxMessageType.None => "ready",
+                _ => "pending"
+            };
+
+            private void ShowBuildNotices(VisualElement slot)
+            {
+                slot.Clear();
+                if (_buildNotices.Count == 0)
+                {
+                    return;
+                }
+
+                var list = new VisualElement { name = "workbench-delivery-build-notices" };
+                foreach (var notice in _buildNotices)
+                {
+                    var (caption, style) = notice.Severity switch
+                    {
+                        HelpBoxMessageType.Error => ("注意", "error"),
+                        HelpBoxMessageType.Warning => ("提醒", "warning"),
+                        _ => ("提示", "info")
+                    };
+                    var row = Styled(new VisualElement { name = "workbench-delivery-build-notice" },
+                        "yl-delivery-check", "yl-delivery-build-notice", "yl-delivery-notice-" + style);
+                    row.Add(Styled(new VisualElement { pickingMode = PickingMode.Ignore },
+                        "yl-delivery-dot", "yl-delivery-dot-" + ExtensionState(notice.Severity)));
+                    row.Add(Styled(LiteralLabel(caption + " · " + notice.Text), "yl-delivery-check-detail"));
+                    list.Add(row);
+                }
+                slot.Add(list);
+            }
+
+            private static string ExtensionAssetGuid(string path)
+            {
+                if (string.IsNullOrEmpty(path) ||
+                    (!path.StartsWith("Assets/", StringComparison.Ordinal) &&
+                     !path.StartsWith("Packages/", StringComparison.Ordinal)) ||
+                    path.IndexOfAny(new[] { '\\', ':' }) >= 0 ||
+                    path.Split('/').Any(segment => segment.Length == 0 || segment == "." || segment == ".."))
+                {
+                    return null;
+                }
+
+                var guid = AssetDatabase.AssetPathToGUID(path);
+                return !string.IsNullOrEmpty(guid) && AssetDatabase.GUIDToAssetPath(guid) == path ? guid : null;
+            }
+
+            private void LocateExtensionAsset(string guid)
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                var asset = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadMainAssetAtPath(path);
+                if (!asset)
+                {
+                    RefreshExtensions();
+                    _window.ShowError("定位的资产已移动或移除，请重新检查配置。");
+                    return;
+                }
+
+                Selection.activeObject = asset;
+                EditorGUIUtility.PingObject(asset);
             }
 
             private void BrowseArchive(TextField field, bool isUpdate)
@@ -412,6 +626,7 @@ namespace YLFramework.Editor.Resource
                 TryShow(_buildMessage, () =>
                 {
                     CheckBuild(validateConfiguration: true);
+                    RefreshExtensions();
                     if (!_preflight.CanBuild)
                     {
                         ShowMessage(_buildMessage, "预检未通过。请处理上方受阻项后重新检查。", isError: true);
@@ -440,6 +655,9 @@ namespace YLFramework.Editor.Resource
                     AddCopy(body, isUpdate
                         ? "请确认归档来自本机或受信构建流水线，并与目标 Player 配套。本次会更新当前 Addressables 内容输出。"
                         : "这次全量构建将写入当前 Addressables 输出，并新建上述状态归档。");
+                    _confirmationNoticeSlot = new VisualElement();
+                    body.Add(_confirmationNoticeSlot);
+                    ShowBuildNotices(_confirmationNoticeSlot);
 
                     var buttons = Styled(new VisualElement(), "yl-toolbar", "yl-entry-edit-actions");
                     dialog.Add(buttons);
@@ -475,6 +693,7 @@ namespace YLFramework.Editor.Resource
                 }
                 _confirmation.RemoveFromHierarchy();
                 _confirmation = null;
+                _confirmationNoticeSlot = null;
                 foreach (var child in _window._content.Children())
                 {
                     child.SetEnabled(true);
@@ -587,7 +806,7 @@ namespace YLFramework.Editor.Resource
                 () => copySummary(string.Join("\n", fields.Select(field => $"{field.Item1}  {field.Item2}")) + "\n" + Scope));
         }
 
-        private static void AddCopyAction(VisualElement actions, string name, string caption, string confirmation, Action copy)
+        internal static Button AddCopyAction(VisualElement actions, string name, string caption, string confirmation, Action copy)
         {
             var feedback = Styled(LiteralLabel(""), "yl-muted");
             feedback.name = name + "-feedback";
@@ -595,6 +814,11 @@ namespace YLFramework.Editor.Resource
             feedback.style.display = DisplayStyle.None;
             var clearFeedback = feedback.schedule.Execute(() => feedback.style.display = DisplayStyle.None);
             clearFeedback.Pause();
+            feedback.RegisterCallback<DetachFromPanelEvent>(_ =>
+            {
+                clearFeedback.Pause();
+                feedback.style.display = DisplayStyle.None;
+            });
 
             var button = AddButton(actions, caption, () =>
             {
@@ -605,6 +829,7 @@ namespace YLFramework.Editor.Resource
             }, "yl-secondary");
             button.name = name;
             actions.Add(feedback);
+            return button;
         }
 
         private static string ProfileLabel(string name, string id) =>

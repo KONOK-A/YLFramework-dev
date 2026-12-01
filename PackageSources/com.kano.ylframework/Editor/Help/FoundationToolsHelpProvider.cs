@@ -70,6 +70,9 @@ namespace YLFramework.Editor.Help
                     HelpBlock.Paragraph("Editor 入口", "使用 YLFramework/Resource/工作台 编排官方 Addressables 分组、条目和标签，检查设置、生成常量、构建内容或查看运行诊断。分组策略和编辑器运行模式仍保存在各自的官方配置中。" +
                         "YLFramework/Toolkit 下保留日志清理、打开目录与帮助。生成物与构建操作不从 Help 执行。" +
                         "Action/Audio 保持各自帮助和成熟工具，不在此复制其 API 文档。"),
+                    HelpBlock.Paragraph("资源工作台诊断与交付",
+                        "在运行诊断预约下次运行、筛选并复制脱敏事件。需要查看当前责任时显式采集快照，分享详情前请脱敏。" +
+                        "构建与交付显示当前 Settings 的 Catalog 配置。已安装加密选装包时可核对保护组，正式制品由项目发布流程生成。"),
                     HelpBlock.Notice("交付边界", "框架只通过 UPM 包安装，旧 unitypackage Exporter 已退役。主包包含 Runtime、Editor、正式资产、许可、Documentation~ 与需显式导入的 Samples~。" +
                         "不含 Tests、独立选装包、外部SDK、开发工具、中间产物、游戏资源或 Assets/YLFrameworkData。" +
                          "框架仍需 UGUI、Newtonsoft 等既有依赖，主体不依赖外部资源框架。EventListener 使用原生 Inspector，Sirenix 插件已退出，宿主商业插件不分发。"),

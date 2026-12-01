@@ -1,0 +1,36 @@
+{
+    "name": "YLFramework.Resource.Encryption.Tests.EditMode",
+    "rootNamespace": "YLFramework.Resource.Encryption.Tests",
+    "references": [
+        "YLFramework.Editor",
+        "YLFramework.Resource.Encryption",
+        "YLFramework.Resource.Encryption.Editor",
+        "Unity.Addressables",
+        "Unity.Addressables.Editor",
+        "Unity.ResourceManager",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "YL_RESOURCE_ENCRYPTION_PACKAGE"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.kano.ylframework.resource-encryption",
+            "expression": "0.1.0-preview.1",
+            "define": "YL_RESOURCE_ENCRYPTION_PACKAGE"
+        }
+    ],
+    "noEngineReferences": false
+}
