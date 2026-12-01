@@ -90,6 +90,7 @@ Desktop.ini
 
 # ---------- 本机 AI 工具、指令与连接配置 ----------
 .agents/
+.agent/
 .claude/
 .codex/
 .kilocode/
