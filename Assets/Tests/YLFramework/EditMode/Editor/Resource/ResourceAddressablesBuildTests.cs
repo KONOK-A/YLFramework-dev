@@ -1,14 +1,17 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Build;
+using UnityEditor.AddressableAssets.Build.Layout;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.Compilation;
@@ -25,6 +28,8 @@ using UnityEngine.SceneManagement;
 using YLFramework.Editor.Resource;
 using YLFramework.Resource;
 using YLFramework.Testing;
+using CompressionMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundleCompressionMode;
+using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
 
 namespace YLFramework.Tests.Resource
 {
@@ -826,6 +831,22 @@ namespace YLFramework.Tests.Resource
                     missing.AddRange(details.Where(detail => !message.Contains(detail)).Select(detail => $"{operation}: missing '{detail}'"));
                 }
                 Assert.That(missing, Is.Empty, $"Validate: {diagnostics}\nGenerateSource: {generation}\nValidateBuild: {build}");
+
+                var issues = ResourceAddressablesAuthoring.Inspect(_settings, validateStartup: true).Issues
+                    .Where(issue => issue.Code == ResourceAuthoringIssueCode.AmbiguousBuiltInKey).ToArray();
+                Assert.That(issues, Has.Length.EqualTo(2));
+                foreach (var issue in issues)
+                {
+                    Assert.That(issue.IsError, Is.True);
+                    Assert.That(issue.Targets.Count, Is.EqualTo(2));
+                    Assert.That(issue.Targets[0].GroupGuid, Is.EqualTo(builtIn.Guid));
+                    Assert.That(issue.Targets[0].SourceAssetGuid, Is.EqualTo("Resources"));
+                    Assert.That(issue.Targets[0].IsBuiltIn, Is.True);
+                    Assert.That(issue.Targets[1].GroupGuid, Is.EqualTo(bundleAddress.parentGroup.Guid));
+                    Assert.That(issue.Targets[1].IsBuiltIn, Is.False);
+                }
+                CollectionAssert.AreEquivalent(new[] { builtinAddressPath, builtinAliasPath },
+                    issues.Select(issue => AssetDatabase.GUIDToAssetPath(issue.Targets[0].AssetGuid)));
             }
             else
             {
@@ -1028,6 +1049,350 @@ namespace YLFramework.Tests.Resource
                 Assert.Ignore("Packed contract is characterized only for Addressables 1.25.0 and 2.10.3; installed: " + version);
             }
             return version;
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void WorkbenchGroupPoliciesDeterminePackedKeysBundlePartitionsAndCompression()
+        {
+            const string paired = "workbench-policy-paired";
+            const string single = "workbench-policy-single";
+            const string suppressed = "workbench-policy-hidden-label";
+            const string excludedLabel = "workbench-policy-excluded";
+
+            var byLabel = Group("Workbench grouped by labels");
+            var first = Add("policy-label-first", "policy/label-first", byLabel);
+            var second = Add("policy-label-second", "policy/label-second", byLabel);
+            var third = Add("policy-label-third", "policy/label-third", byLabel);
+            first.SetLabel(paired, true, true);
+            second.SetLabel(paired, true);
+            third.SetLabel(single, true, true);
+            var labelPolicy = new ResourceGroupPolicyEdits.Draft(byLabel)
+            {
+                Packing = PackingMode.PackTogetherByLabel,
+                Compression = CompressionMode.LZMA,
+                AddressKey = false
+            };
+            Assert.That(labelPolicy.Apply(), Is.True);
+
+            var separate = Group("Workbench grouped by entries");
+            var fourth = Add("policy-separate-fourth", "policy/separate-fourth", separate);
+            var fifth = Add("policy-separate-fifth", "policy/separate-fifth", separate);
+            fourth.SetLabel(suppressed, true, true);
+            fifth.SetLabel(suppressed, true);
+            var separatePolicy = new ResourceGroupPolicyEdits.Draft(separate)
+            {
+                Packing = PackingMode.PackSeparately,
+                Compression = CompressionMode.Uncompressed,
+                GuidKey = false,
+                LabelKey = false
+            };
+            Assert.That(separatePolicy.Apply(), Is.True);
+
+            var excluded = Group("Workbench excluded");
+            var excludedEntry = Add("policy-excluded", "policy/excluded", excluded);
+            excludedEntry.SetLabel(excludedLabel, true, true);
+            var excludedPolicy = new ResourceGroupPolicyEdits.Draft(excluded) { InBuild = false };
+            Assert.That(excludedPolicy.Apply(), Is.True);
+            SaveSettings();
+
+            var generateLayout = ProjectConfigData.GenerateBuildLayout;
+            var reportIndex = ProjectConfigData.BuildReportFilePaths.Count;
+            string layoutPath = null;
+            BuildLayout layout = null;
+            try
+            {
+                ProjectConfigData.GenerateBuildLayout = true;
+                var build = ResourceEditorOperations.BuildContent(_settings, _root + "/workbench-policy-state.bin").Result;
+                layoutPath = ProjectConfigData.BuildReportFilePaths.Skip(reportIndex).Single();
+                layout = BuildLayout.Open(layoutPath, readHeader: false);
+                Assert.That(layout, Is.Not.Null, layoutPath);
+                Assert.That(layout.ReadFull(), Is.True, layoutPath);
+                Assert.That(layout.BuildTarget, Is.EqualTo(EditorUserBuildSettings.activeBuildTarget));
+
+                WithPackedLocator(build, locator =>
+                {
+                    foreach (var entry in new[] { first, second, third })
+                    {
+                        AssertLocations(locator, new AssetReference(entry.guid).RuntimeKey, typeof(TextAsset), entry.AssetPath);
+                        AssertLocations(locator, entry.address, typeof(TextAsset));
+                    }
+                    AssertLocations(locator, paired, typeof(TextAsset), first.AssetPath, second.AssetPath);
+                    AssertLocations(locator, single, typeof(TextAsset), third.AssetPath);
+                    foreach (var entry in new[] { fourth, fifth })
+                    {
+                        AssertLocations(locator, entry.address, typeof(TextAsset), entry.AssetPath);
+                        AssertLocations(locator, new AssetReference(entry.guid).RuntimeKey, typeof(TextAsset));
+                    }
+                    AssertLocations(locator, suppressed, typeof(TextAsset));
+                    AssertLocations(locator, excludedEntry.address, typeof(TextAsset));
+                    AssertLocations(locator, new AssetReference(excludedEntry.guid).RuntimeKey, typeof(TextAsset));
+                    AssertLocations(locator, excludedLabel, typeof(TextAsset));
+                });
+
+                var labelBundles = VerifyBundleLayout(byLabel, BuildCompression.LZMA);
+                CollectionAssert.AreEquivalent(new[] { first.AssetPath, second.AssetPath },
+                    labelBundles.Single(paths => paths.Length == 2));
+                CollectionAssert.AreEqual(new[] { third.AssetPath }, labelBundles.Single(paths => paths.Length == 1));
+
+                var separateBundles = VerifyBundleLayout(separate, BuildCompression.Uncompressed);
+                CollectionAssert.AreEquivalent(new[] { fourth.AssetPath, fifth.AssetPath },
+                    separateBundles.Select(paths => paths.Single()));
+                Assert.That(build.AssetBundleBuildResults.Any(bundle => bundle.SourceAssetGroup == excluded), Is.False);
+
+                string[][] VerifyBundleLayout(AddressableAssetGroup group, BuildCompression compression)
+                {
+                    var recorded = layout.Groups.Single(candidate => candidate.Guid == group.Guid).Bundles;
+                    var emitted = build.AssetBundleBuildResults.Where(bundle => bundle.SourceAssetGroup == group)
+                        .Select(bundle => Path.GetFullPath(bundle.FilePath)).ToArray();
+                    // The report name can include directories derived from the entry address.
+                    // Resolve it against the same profile path the Packed builder used.
+                    var schema = group.GetSchema<BundledAssetGroupSchema>();
+                    var buildRoot = Path.GetFullPath(schema.BuildPath.GetValue(_settings));
+                    var recordedPaths = recorded.Select(bundle => Path.GetFullPath(Path.Combine(buildRoot, bundle.Name))).ToArray();
+                    Assert.That(recorded.Count, Is.EqualTo(2), group.Name);
+                    CollectionAssert.AreEquivalent(emitted, recordedPaths, group.Name);
+                    for (int index = 0; index < recorded.Count; index++)
+                    {
+                        var bundle = recorded[index];
+                        var file = new FileInfo(recordedPaths[index]);
+                        Assert.That(file.Exists, Is.True, file.FullName);
+                        Assert.That((ulong)file.Length, Is.EqualTo(bundle.FileSize), file.FullName);
+                        Assert.That(bundle.Compression, Is.EqualTo(compression.compression.ToString()), file.FullName);
+                    }
+                    return recorded.Select(bundle => bundle.Files.SelectMany(file => file.Assets)
+                        .Select(asset => asset.AssetPath).ToArray()).ToArray();
+                }
+            }
+            finally
+            {
+                layout?.Close();
+                if (layoutPath != null && ProjectConfigData.BuildReportFilePaths.Count > reportIndex &&
+                    ProjectConfigData.BuildReportFilePaths[reportIndex] == layoutPath)
+                {
+                    ProjectConfigData.RemoveBuildReportFilePathAtIndex(reportIndex);
+                }
+                ProjectConfigData.GenerateBuildLayout = generateLayout;
+            }
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void WorkbenchPreflightAccountsForKeysPublishedByOfficialEntryCollections()
+        {
+            const string publishedAddress = "packed/collection/member";
+            const string containerAddress = "packed/collection/container";
+            const string memberLabel = "workbench-member";
+            const string containerLabel = "workbench-container";
+            const string overriddenAddress = "packed/collection/explicit";
+            const string suppressedAddress = "packed/collection/suppressed";
+            var group = Group("Workbench collection source");
+            var excluded = Group("Workbench collection excluded");
+            excluded.GetSchema<BundledAssetGroupSchema>().IncludeInBuild = false;
+            const string overlapFolder = "CollectionOverlap";
+            AssetDatabase.CreateFolder(_root, overlapFolder);
+            var memberPath = WriteText(overlapFolder + "/collection-member", "official published member");
+            var memberGuid = AssetDatabase.AssetPathToGUID(memberPath);
+            var candidate = Add("collection-candidate", "packed/collection/candidate", group);
+            var overridden = Add("collection-overridden", overriddenAddress, group);
+            _settings.AddLabel(memberLabel, postEvent: false);
+            _settings.AddLabel(containerLabel, postEvent: false);
+
+            var assembly = typeof(AddressableAssetEntry).Assembly;
+            const BindingFlags nonPublicInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var collectionType = assembly.GetType("UnityEditor.AddressableAssets.Settings.AddressableAssetEntryCollection");
+            Assert.That(collectionType != null, Is.EqualTo(PackedPackageVersion() == "1.25.0"));
+            var denyMigration = typeof(AddressableAssetSettings).GetProperty("DenyEntryCollectionPermission", nonPublicInstance);
+            var migrationTargets = new List<(AddressableAssetSettings Settings, bool Denied)>();
+            try
+            {
+                AddressableAssetEntry source;
+                if (collectionType != null)
+                {
+                    // Exercise a retained official fixture without prompting to migrate its registered container.
+                    Assert.That(denyMigration, Is.Not.Null);
+                    foreach (var settings in FindCollectionImportHandlers(assembly))
+                    {
+                        migrationTargets.Add((settings, (bool)denyMigration.GetValue(settings)));
+                        denyMigration.SetValue(settings, true);
+                    }
+                    Assert.That(migrationTargets.Any(target => ReferenceEquals(target.Settings, _settings)), Is.True);
+                    var collection = ScriptableObject.CreateInstance(collectionType);
+                    var entries = (IList<AddressableAssetEntry>)collectionType.GetProperty("Entries").GetValue(collection);
+                    var constructor = typeof(AddressableAssetEntry).GetConstructor(nonPublicInstance, null,
+                        new[] { typeof(string), typeof(string), typeof(AddressableAssetGroup), typeof(bool) }, null);
+                    Assert.That(constructor, Is.Not.Null);
+                    var member = (AddressableAssetEntry)constructor.Invoke(new object[] { memberGuid, publishedAddress, null, false });
+                    member.SetLabel(memberLabel, true, postEvent: false);
+                    entries.Add(member);
+                    entries.Add((AddressableAssetEntry)constructor.Invoke(new object[] { overridden.guid, suppressedAddress, null, false }));
+                    var path = _root + "/EntryCollection.asset";
+                    AssetDatabase.CreateAsset(collection, path);
+                    source = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(path), group, postEvent: false);
+                    source.SetAddress(containerAddress, postEvent: false);
+                    Assert.That(group.GetAssetEntry(memberGuid), Is.Null, "The member must remain implicit.");
+                }
+                else
+                {
+                    source = _settings.CreateOrMoveEntry(memberGuid, group, postEvent: false);
+                    source.SetAddress(publishedAddress, postEvent: false);
+                    source.SetLabel(memberLabel, true, postEvent: false);
+                }
+                source.SetLabel(containerLabel, true, postEvent: false);
+
+                var candidateGuid = candidate.guid;
+                var sourceGuid = source.guid;
+                var beforeAddress = candidate.address;
+                var rename = new ResourceEntryEdits.Edit
+                {
+                    Addresses = new Dictionary<string, string> { [candidateGuid] = publishedAddress }
+                };
+                SaveSettings();
+                var sourceBytes = File.ReadAllBytes(source.AssetPath);
+                var groupPath = AssetDatabase.GetAssetPath(group);
+                var groupBytes = File.ReadAllBytes(groupPath);
+                var blocked = ResourceEntryEdits.Capture(_settings, new[] { candidateGuid });
+                var diagnostic = blocked.Preview(rename).Errors.Single();
+                Assert.That(diagnostic, Does.Contain(publishedAddress).And.Contain(memberPath).And.Contain(candidate.AssetPath));
+                Assert.Throws<InvalidOperationException>(() => blocked.Apply(rename));
+                Assert.That(_settings.FindAssetEntry(candidateGuid).address, Is.EqualTo(beforeAddress));
+
+                var published = ResourceAddressablesAuthoring.Inspect(_settings, validateStartup: true);
+                Assert.That(published.Errors, Is.Empty);
+                Assert.That(published.Addresses, Does.Contain(publishedAddress));
+                Assert.That(published.Addresses, Does.Not.Contain(containerAddress));
+                Assert.That(published.Addresses, Does.Not.Contain(suppressedAddress));
+                Assert.That(published.Labels, Does.Contain(memberLabel).And.Contain(containerLabel));
+                foreach (var foundMember in new[]
+                {
+                    ResourceAddressablesAuthoring.FindUniqueEntry(_settings, publishedAddress),
+                    ResourceAddressablesAuthoring.FindEntryByGuid(_settings, memberGuid)
+                })
+                {
+                    Assert.That(foundMember, Is.Not.Null);
+                    Assert.That(foundMember.guid, Is.EqualTo(memberGuid));
+                    Assert.That(foundMember.address, Is.EqualTo(publishedAddress));
+                    Assert.That(foundMember.parentGroup, Is.SameAs(group));
+                    Assert.That(foundMember.labels, Does.Contain(memberLabel).And.Contain(containerLabel));
+                    if (collectionType != null)
+                    {
+                        Assert.That(foundMember.IsSubAsset, Is.True);
+                        Assert.That(foundMember.ReadOnly, Is.True);
+                        Assert.That(foundMember.ParentEntry, Is.SameAs(source));
+                    }
+                }
+                CollectionAssert.AreEqual(sourceBytes, File.ReadAllBytes(source.AssetPath));
+                CollectionAssert.AreEqual(groupBytes, File.ReadAllBytes(groupPath));
+                Assert.That(EditorUtility.IsDirty(group), Is.False, "Inspect and lookup must preserve the clean source group.");
+
+                candidate.SetAddress(publishedAddress, postEvent: false);
+                var actualConflict = ResourceAddressablesAuthoring.Inspect(_settings, validateStartup: true).Issues.Single();
+                Assert.That(actualConflict.Code, Is.EqualTo(ResourceAuthoringIssueCode.AmbiguousKey));
+                CollectionAssert.AreEquivalent(new[] { memberGuid, candidateGuid },
+                    actualConflict.Targets.Select(target => target.AssetGuid));
+                candidate.SetAddress(beforeAddress, postEvent: false);
+                SaveSettings();
+
+                var moveOut = new ResourceEntryEdits.Edit { TargetGroup = excluded };
+                var moveBack = new ResourceEntryEdits.Edit { TargetGroup = group };
+                Assert.That(ResourceEntryEdits.Capture(_settings, new[] { sourceGuid }).Apply(moveOut), Is.EqualTo(1));
+                Assert.That(ResourceEntryEdits.Capture(_settings, new[] { candidateGuid }).Apply(rename), Is.EqualTo(1));
+                var moveBackDraft = ResourceEntryEdits.Capture(_settings, new[] { sourceGuid });
+                Assert.That(moveBackDraft.Preview(moveBack).Errors.Single(), Does.Contain(publishedAddress).And.Contain(memberPath));
+                Assert.Throws<InvalidOperationException>(() => moveBackDraft.Apply(moveBack));
+                Assert.That(_settings.FindAssetEntry(sourceGuid).parentGroup, Is.SameAs(excluded));
+                Assert.That(ResourceAddressablesAuthoring.Validate(_settings), Is.Empty);
+
+                rename.Addresses = new Dictionary<string, string> { [candidateGuid] = beforeAddress };
+                Assert.That(ResourceEntryEdits.Capture(_settings, new[] { candidateGuid }).Apply(rename), Is.EqualTo(1));
+                Assert.That(ResourceEntryEdits.Capture(_settings, new[] { sourceGuid }).Apply(moveBack), Is.EqualTo(1));
+                SaveSettings();
+                Assert.That(ResourceAddressablesAuthoring.Validate(_settings), Is.Empty);
+                Assert.That(EditorUtility.IsDirty(group), Is.False, "Build preflight must leave the group clean.");
+                var build = ResourceEditorOperations.BuildContent(_settings, _root + "/entry-collection-state.bin").Result;
+                WithPackedLocator(build, locator =>
+                {
+                    AssertLocations(locator, publishedAddress, typeof(TextAsset), memberPath);
+                    AssertLocations(locator, memberGuid, typeof(TextAsset), memberPath);
+                    AssertLocations(locator, memberLabel, typeof(TextAsset), memberPath);
+                    AssertLocations(locator, containerLabel, typeof(TextAsset), memberPath);
+                    AssertLocations(locator, containerAddress, typeof(ScriptableObject));
+                    AssertLocations(locator, suppressedAddress, typeof(TextAsset));
+                    AssertLocations(locator, overriddenAddress, typeof(TextAsset), overridden.AssetPath);
+                });
+
+                // Introduce a separate explicit folder after verifying the catalog produced above.
+                var folderGroup = Group("Workbench overlapping folder");
+                var folder = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(_root + "/" + overlapFolder),
+                    folderGroup, postEvent: false);
+                folder.SetAddress("packed/overlapping-folder", postEvent: false);
+                var expectedSource = source;
+                var expectedAddress = publishedAddress;
+                if (collectionType == null)
+                {
+                    Assert.That(_settings.RemoveAssetEntry(memberGuid, postEvent: false), Is.True);
+                    expectedSource = folder;
+                    expectedAddress = folder.address + "/" + Path.GetFileName(memberPath);
+                }
+                Assert.That(_settings.groups.Where(current => current).Any(current => current.GetAssetEntry(memberGuid) != null),
+                    Is.False, "The lookup must decide between implicit sources.");
+                SaveSettings();
+
+                // Show that the other folder is a real source, then start both GUID lookups cold.
+                var clearCache = typeof(AddressableAssetSettings).GetMethod("ClearFindAssetEntryCache", nonPublicInstance);
+                Assert.That(clearCache, Is.Not.Null);
+                clearCache.Invoke(_settings, null);
+                var folderMembers = new List<AddressableAssetEntry>();
+                folder.GatherAllAssets(folderMembers, includeSelf: false, recurseAll: true, includeSubObjects: false);
+                Assert.That(folderMembers.Single(entry => entry.guid == memberGuid).ParentEntry, Is.SameAs(folder));
+
+                clearCache.Invoke(_settings, null);
+                var actual = ResourceAddressablesAuthoring.FindEntryByGuid(_settings, memberGuid);
+                Assert.That(actual, Is.Not.Null);
+                Assert.That(actual.ParentEntry, Is.SameAs(expectedSource));
+                Assert.That(actual.parentGroup, Is.SameAs(expectedSource.parentGroup));
+                Assert.That(actual.address, Is.EqualTo(expectedAddress));
+                Assert.That(EditorUtility.IsDirty(group), Is.False);
+                Assert.That(EditorUtility.IsDirty(folderGroup), Is.False);
+
+                clearCache.Invoke(_settings, null);
+                var official = _settings.FindAssetEntry(memberGuid, includeImplicit: true);
+                Assert.That(official, Is.Not.Null);
+                Assert.That(official.ParentEntry, Is.SameAs(expectedSource));
+                Assert.That(official.parentGroup, Is.SameAs(actual.parentGroup));
+                Assert.That(official.address, Is.EqualTo(actual.address));
+            }
+            finally
+            {
+                foreach (var (settings, denied) in migrationTargets)
+                {
+                    denyMigration.SetValue(settings, denied);
+                }
+            }
+        }
+
+        private static IEnumerable<AddressableAssetSettings> FindCollectionImportHandlers(System.Reflection.Assembly assembly)
+        {
+            // In 1.25 every registered Settings instance gets the same import, even fixtures whose native asset was deleted.
+            // Apply each instance's own refusal policy while exercising the real import path.
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var postProcessor = assembly.GetType("UnityEditor.AddressableAssets.Settings.AddressablesAssetPostProcessor", throwOnError: true);
+            var handler = postProcessor.GetProperty("OnPostProcess", BindingFlags.Static | BindingFlags.Public).GetValue(null);
+            var handlerType = handler.GetType();
+            var registered = (IDictionary)handlerType.GetField("m_SortedInvocationList", instance).GetValue(handler);
+            var queued = (IEnumerable)handlerType.GetField("m_RegisterQueue", instance).GetValue(handler);
+            var callbacks = registered.Values.Cast<Delegate>().SelectMany(callback => callback.GetInvocationList())
+                .Concat(queued.Cast<ITuple>().Select(value => (Delegate)value[1]));
+            var settings = new List<AddressableAssetSettings>();
+            foreach (var callback in callbacks)
+            {
+                if (callback.Target is AddressableAssetSettings target &&
+                    !settings.Any(registeredSettings => ReferenceEquals(registeredSettings, target)))
+                {
+                    settings.Add(target);
+                }
+            }
+            return settings;
         }
 
         private AddressablesPlayerBuildResult BuildOfficialOracle()

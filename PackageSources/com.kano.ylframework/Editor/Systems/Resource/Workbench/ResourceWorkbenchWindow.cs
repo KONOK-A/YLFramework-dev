@@ -4,267 +4,752 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.UIElements;
 using UnityEngine;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Resource;
 
 namespace YLFramework.Editor.Resource
 {
-    /// <summary>官方配置的校验与导航增强；打开或绘制窗口不会创建、修复或保存配置。</summary>
-    public sealed class ResourceWorkbenchWindow : EditorWindow
+    /// <summary>浏览和编辑官方 Addressables 作者数据，显式执行校验、生成和构建。</summary>
+    public sealed partial class ResourceWorkbenchWindow : EditorWindow
     {
+        private const string OpenMenu = "YLFramework/Resource/工作台";
+        private const string RecordMenu = "YLFramework/Resource/录制下次运行";
+        private const string LayoutDirectory = "Editor/Systems/Resource/Workbench/";
+        private const float CompactTopbarWidth = 790f;
+        private const float MinimumTopbarWidth = 620f;
+        private const float CompactDashboardWidth = 700f;
+        private static readonly string[] PageNames = { "总览", "资源编排", "构建与交付", "运行诊断" };
+        private enum Page { Overview, Authoring, Delivery, Diagnostics }
+
         [SerializeField] private AddressableAssetSettings settings;
         [SerializeField] private string referenceDirectory = ResourceReferenceOutput.DirectoryPath;
-        private string _message;
-        private MessageType _messageType;
-        private Vector2 _scroll;
-        private int _selectedTab;
-        private Vector2 _diagnosticsScroll;
-        private string _diagnosticsFilter = "";
-        private ResourceDiagnosticsReport _snapshot;
-        private IReadOnlyList<ResourceDiagnosticsReport> _history;
-        private bool _showHistory;
 
-        private long _displayRevision = -1;
-        internal string[] DisplayedEvents { get; private set; } = Array.Empty<string>();
+        private Page _page = Page.Authoring;
+        private VisualElement _shell;
+        private VisualElement _topbar;
+        private VisualElement _content;
+        private VisualElement _problems;
+        private ScrollView _issueList;
+        private bool _resultsDismissed;
+        private VisualElement _searchParking;
+        private VisualElement _searchWrapper;
+        private VisualElement _validationDot;
+        private ToolbarSearchField _search;
+        private Label _searchPlaceholder;
+        private Button _mode;
+        private Button _validate;
+        private IVisualElementScheduledItem _filterUpdate;
+        private Label _context;
+        private HelpBox _feedback;
+        private ResourceWorkbenchAuthoringView _authoring;
+        private bool _refreshQueued, _theme, _stale;
+        private int _issueLimit = 24;
+        private IReadOnlyList<ResourceAuthoringIssue> _issues;
+        private AddressableAssetGroup _pendingGroup;
+        private string _pendingGroupGuid, _pendingAssetGuid;
+        private string _pendingError;
+#if UNITY_6000_0_OR_NEWER
+        private TabView _tabs;
+#else
+        private readonly List<Button> _tabs = new();
+#endif
 
-        [MenuItem("YLFramework/Resource/Record Next Play")]
+        [MenuItem(RecordMenu)]
         internal static void ArmNextPlay() => SessionState.SetBool(ResourceEventHistory.NextPlayFlag, true);
 
-        [MenuItem("YLFramework/Resource/Record Next Play", true)]
+        [MenuItem(RecordMenu, true)]
         private static bool CanArmNextPlay() => !EditorApplication.isPlayingOrWillChangePlaymode;
 
-        [MenuItem("YLFramework/Resource/Workbench %#r")]
+        [MenuItem(OpenMenu + " %#r")]
         public static void OpenWorkbench()
         {
-            var window = GetWindow<ResourceWorkbenchWindow>("YL Addressables");
-            window.minSize = new Vector2(540, 360);
-            window.settings = Selection.activeObject as AddressableAssetSettings ?? AddressableAssetSettingsDefaultObject.GetSettings(false);
-            if (EditorApplication.isPlaying && (ResourceEventHistory.IsRecording || ResourceEventHistory.Count > 0))
-                window._selectedTab = 1;
-            window.Show();
+            var group = Selection.activeObject as AddressableAssetGroup;
+            var selected = group ? ResourceGroupPolicyEdits.ReadGroupSettings(group) : Selection.activeObject as AddressableAssetSettings;
+            var window = Open(selected ? selected : ExistingSettings());
+            if (EditorApplication.isPlaying && (ResourceEventHistory.IsRecording || ResourceEventHistory.Count != 0))
+                window.Navigate(Page.Diagnostics);
+            else if (group)
+                window.LocateGroup(group);
         }
 
-        private void OnGUI()
+        internal static void OpenForSelection(UnityEngine.Object target)
         {
-            _selectedTab = GUILayout.Toolbar(_selectedTab, new[] { "Authoring", "Runtime Diagnostics" });
-            if (_selectedTab == 1)
+            if (target is AddressableAssetGroup group)
+                Open(ResourceGroupPolicyEdits.ReadGroupSettings(group)).LocateGroup(group);
+            else if (target is AddressableAssetSettings selected)
+                Open(selected).Navigate(Page.Authoring);
+        }
+
+        internal static void OpenForAddress(string address, string assetGuid)
+        {
+            var selected = ExistingSettings();
+            var window = Open(selected);
+            try
             {
-                DrawDiagnostics();
+                if (!selected) throw new InvalidOperationException("尚未配置本工程的官方资源设置。");
+                var entry = !string.IsNullOrEmpty(assetGuid)
+                    ? ResourceAddressablesAuthoring.FindEntryByGuid(selected, assetGuid)
+                    : ResourceAddressablesAuthoring.FindUniqueEntry(selected, address);
+                if (entry == null || !entry.parentGroup)
+                    throw new InvalidOperationException("引用的资产没有对应的官方资源条目。");
+                window.LocateEntry(ResourceAddressablesAuthoring.ReadGroupIdentity(entry.parentGroup).Guid,
+                    entry.guid, entry.ParentEntry?.guid);
+            }
+            catch (Exception error)
+            {
+                window.Navigate(Page.Authoring);
+                window.ShowError("无法定位资源：" + error.Message);
+            }
+        }
+
+        private static AddressableAssetSettings ExistingSettings() =>
+            AddressableAssetSettingsDefaultObject.SettingsExists ? AddressableAssetSettingsDefaultObject.GetSettings(false) : null;
+
+        private static ResourceWorkbenchWindow Open(AddressableAssetSettings selected)
+        {
+            var window = GetWindow<ResourceWorkbenchWindow>();
+            window.Configure(selected);
+            window.Navigate(selected ? Page.Authoring : Page.Overview);
+            window.Show();
+            return window;
+        }
+
+        private void OnEnable()
+        {
+            titleContent = new GUIContent("YL 资源工作台");
+            minSize = new Vector2(540, 360);
+            AddressableAssetSettings.OnModificationGlobal += OnModified;
+            EditorApplication.projectChanged += QueueRefresh;
+            Undo.undoRedoPerformed += QueueRefresh;
+        }
+
+        private void OnDisable()
+        {
+            AddressableAssetSettings.OnModificationGlobal -= OnModified;
+            EditorApplication.projectChanged -= QueueRefresh;
+            Undo.undoRedoPerformed -= QueueRefresh;
+            EditorApplication.delayCall -= Refresh;
+            _refreshQueued = false;
+            _filterUpdate?.Pause();
+            _filterUpdate = null;
+            _authoring?.Dispose();
+            _authoring = null;
+            _shell = null;
+        }
+
+        public void CreateGUI()
+        {
+            _authoring?.Dispose();
+            _authoring = null;
+            var root = rootVisualElement;
+            root.Clear();
+            root.name = "yl-workbench";
+            ApplyTheme();
+            var assembly = typeof(ResourceWorkbenchWindow).Assembly;
+            var layout = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(FrameworkPackagePaths.AssetPath(assembly, LayoutDirectory + "ResourceWorkbench.uxml"));
+            var style = AssetDatabase.LoadAssetAtPath<StyleSheet>(FrameworkPackagePaths.AssetPath(assembly, LayoutDirectory + "ResourceWorkbench.uss"));
+            if (!layout || !style)
+            {
+                root.Add(new HelpBox("工作台布局或样式未导入。请检查主包的 Editor/Systems/Resource/Workbench 目录。", HelpBoxMessageType.Error));
                 return;
             }
+            if (!root.styleSheets.Contains(style)) root.styleSheets.Add(style);
+            layout.CloneTree(root);
+            _shell = root.Q("workbench-shell");
+            _topbar = _shell.Q("workbench-topbar");
+            _content = _shell.Q("workbench-page");
+            _problems = _shell.Q("workbench-problems");
+            _issueList = _problems.Q<ScrollView>("workbench-issue-list");
+            _problems.Q<Button>("workbench-result-recheck").clicked += ValidateSettings;
+            _problems.Q<Button>("workbench-result-close").clicked += () =>
+            {
+                _resultsDismissed = true;
+                _problems.style.display = DisplayStyle.None;
+                _validate.Focus();
+            };
+            _feedback = _shell.Q<HelpBox>("workbench-feedback");
+            _feedback.style.display = DisplayStyle.None;
+            _context = _shell.Q<Label>("workbench-context");
+            _context.enableRichText = false;
+            _shell.RegisterCallback<GeometryChangedEvent>(OnShellResize);
+            _validate = _topbar.Q<Button>("workbench-validate");
+            _validationDot = _topbar.Q("workbench-validation-dot");
+            _validate.clicked += ValidateSettings;
+            BindSearch();
+            _mode = ResourcePlayModeScripts.CreateButton(() => settings);
+            _shell.Q("workbench-mode-slot").Add(_mode);
+            if (!settings && _page == Page.Authoring) _page = Page.Overview;
+            CreateTabs(_shell.Q("workbench-tabs"));
+            DisplayPage();
+            if (_pendingError != null) { var error = _pendingError; _pendingError = null; ShowError(error); }
+        }
 
-            using var scroll = new EditorGUILayout.ScrollViewScope(_scroll);
-            _scroll = scroll.scrollPosition;
-            GUILayout.Label("Addressables Authoring", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("The Workbench uses official Addressables Settings, Groups, Labels, Profiles and AssetReference.", MessageType.Info);
-            settings = (AddressableAssetSettings)EditorGUILayout.ObjectField("Official Settings", settings, typeof(AddressableAssetSettings), false);
-            if (GUILayout.Button("Open Official Addressables Groups"))
+        private void BindSearch()
+        {
+            _searchParking = _shell.Q("workbench-search-parking");
+            _searchParking.style.display = DisplayStyle.None;
+            _searchWrapper = _searchParking.Q("workbench-search-wrapper");
+            _searchPlaceholder = _searchWrapper.Q<Label>("workbench-search-placeholder");
+            _searchPlaceholder.pickingMode = PickingMode.Ignore;
+            _search = _searchWrapper.Q<ToolbarSearchField>("workbench-search");
+            _search.RegisterCallback<FocusInEvent>(_ => SetSearchFocus(true));
+            _search.RegisterCallback<FocusOutEvent>(evt => SetSearchFocus(IsSearchElement(evt.relatedTarget as VisualElement)));
+            _search.RegisterValueChangedCallback(_ =>
             {
-                EditorApplication.ExecuteMenuItem("Window/Asset Management/Addressables/Groups");
-            }
-            if (settings && GUILayout.Button("Select Official Settings / Profiles"))
+                UpdateSearchPlaceholder();
+                _filterUpdate?.Pause();
+                _filterUpdate = _search.schedule.Execute(() => _authoring?.SetFilter(_search.value)).StartingIn(100);
+            });
+            UpdateSearchPlaceholder();
+        }
+
+        private void UpdateSearchPlaceholder()
+        {
+            var focused = _search.focusController?.focusedElement as VisualElement;
+            SetSearchFocus(IsSearchElement(focused));
+        }
+
+        private bool IsSearchElement(VisualElement element) =>
+            element != null && (element == _search || _search.Contains(element));
+
+        private void SetSearchFocus(bool isFocused)
+        {
+            _searchWrapper.EnableInClassList("yl-search-wrapper--focused", isFocused);
+            _searchPlaceholder.style.display = !isFocused && string.IsNullOrEmpty(_search.value)
+                ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        private void OnShellResize(GeometryChangedEvent evt)
+        {
+            _topbar.EnableInClassList("yl-topbar-compact", evt.newRect.width < CompactTopbarWidth);
+            _topbar.EnableInClassList("yl-topbar-minimum", evt.newRect.width < MinimumTopbarWidth);
+            UpdateTopbarContext();
+        }
+
+        private void CreateTabs(VisualElement parent)
+        {
+#if UNITY_6000_0_OR_NEWER
+            _tabs = new TabView { name = "workbench-pages" };
+            _tabs.AddToClassList("yl-native-tabs");
+            for (var i = 0; i < PageNames.Length; i++)
             {
-                Selection.activeObject = settings;
-                EditorGUIUtility.PingObject(settings);
+                _tabs.Add(new Tab(PageNames[i]) { name = TabName((Page)i) });
             }
-            if (GUILayout.Button("Validate Official Settings (Read Only)"))
+            parent.Add(_tabs);
+            _tabs.selectedTabIndex = (int)_page;
+            _tabs.activeTabChanged += (_, next) =>
             {
-                Run(() =>
-                {
-                    var publication = ResourceAddressablesAuthoring.Inspect(settings, validateStartup: true);
-                    _messageType = publication.Errors.Count != 0 ? MessageType.Error
-                        : publication.Warnings.Count != 0 ? MessageType.Warning : MessageType.Info;
-                    var messages = publication.Errors.Count != 0 ? publication.Errors
-                        : new List<string> { "Authoring validation passed. Content build and Player validation have not run." };
-                    _message = string.Join("\n", messages.Concat(publication.Warnings));
-                });
-            }
-            referenceDirectory = EditorGUILayout.TextField("Reference Directory", referenceDirectory);
-            if (GUILayout.Button("Generate Official Address / Label Constants"))
+                if (next != null) Navigate((Page)_tabs.selectedTabIndex);
+            };
+#else
+            _tabs.Clear();
+            parent.AddToClassList("yl-tab-strip");
+            for (var i = 0; i < PageNames.Length; i++)
             {
-                Run(() =>
-                {
-                    var changed = ResourceCodeGenerator.GenerateReferences(settings, referenceDirectory);
-                    _message = changed ? "Generated source updated. Unity compilation is a separate check." : "Generated source is unchanged.";
-                    _messageType = MessageType.Info;
-                    if (changed)
-                    {
-                        AssetDatabase.Refresh();
-                    }
-                });
+                var page = (Page)i;
+                var tab = new Button(() => Navigate(page)) { name = TabName(page), text = PageNames[i] };
+                _tabs.Add(tab);
+                parent.Add(tab);
             }
-            if (GUILayout.Button("Full Official Content Build + Archive State"))
+#endif
+        }
+
+        private static string TabName(Page page) => "workbench-tab-" + page.ToString().ToLowerInvariant();
+
+        private void Configure(AddressableAssetSettings selected)
+        {
+            if (settings == selected) return;
+            settings = selected;
+            _issues = null;
+            _stale = false;
+            _pendingGroup = null;
+            _pendingGroupGuid = _pendingAssetGuid = null;
+            ClearSearch();
+            if (_shell == null) return;
+            ResourcePlayModeScripts.Refresh(_mode);
+            DisplayPage();
+        }
+
+        private void Navigate(Page page)
+        {
+            var changed = _page != page;
+            _page = page;
+            if (_shell == null) return;
+#if UNITY_6000_0_OR_NEWER
+            if (_tabs != null && _tabs.selectedTabIndex != (int)page) _tabs.selectedTabIndex = (int)page;
+#endif
+            if (changed) DisplayPage();
+        }
+
+        private void DisplayPage()
+        {
+            _searchParking.Add(_searchWrapper);
+            _authoring?.Dispose();
+            _authoring = null;
+            _content.Clear();
+            UpdateTopbarContext();
+            _feedback.style.display = DisplayStyle.None;
+#if !UNITY_6000_0_OR_NEWER
+            for (var i = 0; i < _tabs.Count; i++) _tabs[i].EnableInClassList("yl-tab-active", i == (int)_page);
+#endif
+            switch (_page)
             {
-                var path = EditorUtility.SaveFilePanel("Archive state for this Player / platform", "", "addressables_content_state.bin", "bin");
-                if (!string.IsNullOrEmpty(path))
-                {
-                    Run(() => Show(ResourceEditorOperations.BuildContent(settings, path)));
-                }
+                case Page.Overview:
+                    ShowOverview();
+                    break;
+                case Page.Authoring:
+                    _authoring = new ResourceWorkbenchAuthoringView(settings, QueueRefresh, ShowError);
+                    _authoring.SearchResetRequested += ClearSearch;
+                    _content.Add(_authoring.Root);
+                    _authoring.Root.Q("workbench-search-slot")?.Add(_searchWrapper);
+                    UpdateSearchPlaceholder();
+                    _authoring.SetFilter(_search.value);
+                    FocusPending();
+                    break;
+                case Page.Delivery:
+                    ShowDelivery();
+                    break;
+                case Page.Diagnostics:
+                    UpdateDisplayedEvents();
+                    _content.Add(new IMGUIContainer(DrawDiagnostics) { name = "workbench-diagnostics", style = { flexGrow = 1 } });
+                    break;
             }
-            if (GUILayout.Button("Official Content Update From Archived State"))
+            ShowProblems();
+        }
+
+        private void ClearSearch()
+        {
+            _filterUpdate?.Pause();
+            _filterUpdate = null;
+            _search?.SetValueWithoutNotify(string.Empty);
+            if (_search != null)
             {
-                var path = EditorUtility.OpenFilePanel("Select the target Player's official content state", "", "bin");
-                if (!string.IsNullOrEmpty(path))
-                {
-                    Run(() => Show(ResourceEditorOperations.BuildContentUpdate(settings, path)));
-                }
+                UpdateSearchPlaceholder();
             }
-            if (!string.IsNullOrEmpty(_message))
+        }
+
+        private string ReadProfileName()
+        {
+            var profileId = settings ? ResourceGroupPolicyEdits.ReadActiveProfileId(settings) : null;
+            return string.IsNullOrEmpty(profileId) ? null : settings.profileSettings?.GetProfileName(profileId);
+        }
+
+        private static string BuildTargetName(BuildTarget target) => target switch
+        {
+            BuildTarget.StandaloneWindows64 => "Windows x64",
+            BuildTarget.StandaloneWindows => "Windows",
+            BuildTarget.StandaloneOSX => "macOS",
+            BuildTarget.StandaloneLinux64 => "Linux x64",
+            BuildTarget.Android => "Android",
+            BuildTarget.iOS => "iOS",
+            BuildTarget.WebGL => "WebGL",
+            _ => target.ToString()
+        };
+
+        private void UpdateTopbarContext()
+        {
+            var profile = ReadProfileName();
+            var target = EditorUserBuildSettings.activeBuildTarget;
+            var platform = BuildTargetName(target);
+            var summary = (string.IsNullOrEmpty(profile) ? "环境未配置" : profile) + " · " + platform;
+            var compactPlatform = target switch
             {
-                EditorGUILayout.HelpBox(_message, _messageType);
+                BuildTarget.StandaloneWindows64 => "Win64",
+                BuildTarget.StandaloneWindows => "Win32",
+                BuildTarget.StandaloneLinux64 => "Linux",
+                _ => platform
+            };
+            _context.text = _topbar.ClassListContains("yl-topbar-minimum") ? compactPlatform :
+                _topbar.ClassListContains("yl-topbar-compact") ? platform : summary;
+            _context.tooltip = summary;
+        }
+
+        private void LocateGroup(AddressableAssetGroup group)
+        {
+            _pendingGroup = group;
+            _pendingGroupGuid = _pendingAssetGuid = null;
+            Navigate(Page.Authoring);
+            FocusPending();
+        }
+
+        private void Locate(string groupGuid, string assetGuid)
+        {
+            _pendingGroup = null;
+            _pendingGroupGuid = groupGuid;
+            _pendingAssetGuid = assetGuid;
+            Navigate(Page.Authoring);
+            FocusPending();
+        }
+
+        private void LocateEntry(string groupGuid, string assetGuid, string sourceGuid)
+        {
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+            if (!string.IsNullOrEmpty(sourceGuid) && ResourceEntryCollection.IsCollection(AssetDatabase.GUIDToAssetPath(sourceGuid)))
+            {
+                Locate(groupGuid, sourceGuid);
+                PingAsset(assetGuid);
+                return;
             }
+#endif
+            Locate(groupGuid, assetGuid);
+        }
+
+        private void FocusPending()
+        {
+            if (_authoring == null || (!_pendingGroup && string.IsNullOrEmpty(_pendingGroupGuid))) return;
+            ClearSearch();
+            _authoring.SetFilter("");
+            if (_pendingGroup) _authoring.FocusGroup(_pendingGroup);
+            else if (!string.IsNullOrEmpty(_pendingAssetGuid)) _authoring.FocusEntry(_pendingGroupGuid, _pendingAssetGuid);
+            else
+            {
+                var group = settings ? settings.groups.FirstOrDefault(item => item && ResourceAddressablesAuthoring.ReadGroupIdentity(item).Guid == _pendingGroupGuid) : null;
+                if (group) _authoring.FocusGroup(group);
+                else ShowError("分组已变化，请重新检查配置。");
+            }
+            _pendingGroup = null;
+            _pendingGroupGuid = _pendingAssetGuid = null;
+        }
+
+        private void OnModified(AddressableAssetSettings source, AddressableAssetSettings.ModificationEvent kind, object changed)
+        {
+            if (source == settings && kind != AddressableAssetSettings.ModificationEvent.ActivePlayModeScriptChanged) QueueRefresh();
+        }
+
+        private void QueueRefresh()
+        {
+            if (_refreshQueued || _shell == null) return;
+            _refreshQueued = true;
+            EditorApplication.delayCall += Refresh;
+        }
+
+        private void Refresh()
+        {
+            _refreshQueued = false;
+            if (_shell == null) return;
+            _stale = _issues != null;
+            UpdateTopbarContext();
+            _authoring?.Refresh();
+            if (_page == Page.Overview) { _content.Clear(); ShowOverview(); }
+            ShowProblems();
         }
 
         private void OnInspectorUpdate()
         {
-            if (_selectedTab == 1 && _displayRevision != ResourceEventHistory.Revision)
+            if (_shell == null) return;
+            if (_theme != EditorGUIUtility.isProSkin) ApplyTheme();
+            if (_page == Page.Diagnostics && _displayRevision != ResourceEventHistory.Revision)
+            {
+                UpdateDisplayedEvents();
+                _content.Q<IMGUIContainer>()?.MarkDirtyRepaint();
                 Repaint();
+            }
         }
 
-        private void DrawEvents()
+        private void ApplyTheme()
         {
-            GUILayout.Label("请求事件 / Request Events", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField($"最近 {ResourceEventHistory.Count} 条，已淘汰 {ResourceEventHistory.Dropped} 条。资产定位与提供、官方交付、场景句柄显示工作结果；批次子项、实例创建与租用、图片排队与缓存等子操作仅显示请求终态。", EditorStyles.wordWrappedLabel);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                using (new EditorGUI.DisabledScope(!EditorApplication.isPlaying ||
-                    (!ResourceEventHistory.IsRecording && ResourceSystem.Current == null)))
-                {
-                    if (GUILayout.Button(ResourceEventHistory.IsRecording ? "停止录制" : "开始录制"))
-                        ResourceEventHistory.SetRecording(!ResourceEventHistory.IsRecording);
-                }
-                if (GUILayout.Button("清空事件"))
-                    ResourceEventHistory.Clear();
-            }
-            if (_displayRevision != ResourceEventHistory.Revision)
-            {
-                DisplayedEvents = ResourceEventHistory.Read().Reverse().Select(FormatEvent).ToArray();
-                _displayRevision = ResourceEventHistory.Revision;
-            }
-            foreach (var line in DisplayedEvents)
-                EditorGUILayout.LabelField(line, EditorStyles.wordWrappedLabel);
+            _theme = EditorGUIUtility.isProSkin;
+            rootVisualElement.EnableInClassList("yl-dark", _theme);
+            rootVisualElement.EnableInClassList("yl-light", !_theme);
         }
 
-        private static string FormatEvent(ResourceEventRow row)
+        private void ShowOverview()
         {
-            string Fingerprint(ulong value) => value == 0 ? "(empty)" : value.ToString("X16");
-            string diagnostic = row.DiagnosticId == 0 ? "" : $" Snapshot DiagnosticId {row.DiagnosticId}";
-            return $"#{row.Sequence} session {row.SessionId} request {row.RequestId}{diagnostic} load {row.LoadId} work {row.WorkId} | " +
-                $"{row.Source} {row.Phase} {row.Kind} {row.Role} | key {Fingerprint(row.KeyFingerprint)} owner {Fingerprint(row.OwnerFingerprint)} | " +
-                $"{row.ElapsedMilliseconds:F2} ms | {row.Status} {row.Error}{(row.Late ? " (late)" : "")}";
+            var panel = NewPage();
+            var grid = new VisualElement { name = "workbench-kpi-grid" };
+            grid.AddToClassList("yl-kpi-grid");
+            grid.RegisterCallback<GeometryChangedEvent>(evt =>
+                grid.EnableInClassList("yl-page-compact", evt.newRect.width < CompactDashboardWidth));
+            panel.Add(grid);
+
+            var profile = ReadProfileName();
+            var target = EditorUserBuildSettings.activeBuildTarget;
+            var groups = settings ? settings.groups.Where(group => group).ToArray() : Array.Empty<AddressableAssetGroup>();
+            var entryCount = groups.Sum(group => group.entries.Count);
+            AddMetric(grid, "当前环境", string.IsNullOrEmpty(profile) ? "未配置" : profile);
+            var targetMetric = AddMetric(grid, "构建目标", BuildTargetName(target));
+            targetMetric.tooltip = target.ToString();
+            targetMetric.AddToClassList("yl-kpi-compact-row-end");
+            AddMetric(grid, "资源编排", settings ? $"{groups.Length} 分组 · {entryCount} 条目" : "未配置");
+
+            var startupPolicy = AddMetric(grid, "启动更新检查",
+                settings ? (settings.DisableCatalogUpdateOnStartup ? "手动检查" : "自动检查") : "未配置");
+            startupPolicy.name = "workbench-startup-policy";
+            startupPolicy.AddToClassList("yl-kpi-row-end");
+            startupPolicy.focusable = true;
+            startupPolicy.tooltip = "官方设置 · Only update catalogs manually";
+            var policyValue = startupPolicy.Q<Label>(className: "yl-kpi-value");
+            policyValue.AddToClassList("yl-kpi-status");
+            policyValue.AddToClassList(!settings ? "yl-kpi-status-neutral" :
+                settings.DisableCatalogUpdateOnStartup ? "yl-kpi-status-success" : "yl-kpi-status-warning");
+
+            var settingsCard = Card(panel, "workbench-overview-settings", "官方资源设置与校验");
+            AddCopy(settingsCard, settings
+                ? "选择要浏览的配置，或检查当前配置的地址及标签是否有效。"
+                : "请先在官方 Groups 窗口创建资源设置，再将资产加入分组。");
+            var picker = new ObjectField("当前设置")
+            {
+                name = "workbench-settings",
+                objectType = typeof(AddressableAssetSettings),
+                allowSceneObjects = false
+            };
+            picker.AddToClassList("yl-page-field");
+            picker.SetValueWithoutNotify(settings);
+            picker.RegisterValueChangedCallback(evt => Configure(evt.newValue as AddressableAssetSettings));
+            settingsCard.Add(picker);
+            var settingsActions = ActionRow(settingsCard);
+            if (settings)
+            {
+                AddButton(settingsActions, "检查配置", ValidateSettings, "yl-primary");
+            }
+            else if (AddressableAssetSettingsDefaultObject.SettingsExists)
+            {
+                AddButton(settingsActions, "使用工程默认设置", () => OpenForSelection(ExistingSettings()), "yl-primary");
+            }
+
+            var tools = Card(panel, "workbench-official-tools", "官方工具快捷入口");
+            var row = ActionRow(tools);
+            AddButton(row, "打开分组", () => OpenOfficial("Groups"), settings ? "yl-secondary" : "yl-primary");
+            AddButton(row, "打开环境配置", () => OpenOfficial("Profiles"), "yl-secondary");
+            AddButton(row, "打开分析", () => OpenOfficial("Analyze"), "yl-secondary");
+            AddButton(row, "打开构建报告", () => OpenOfficial("Addressables Report"), "yl-secondary");
         }
 
-        private void DrawDiagnostics()
+        private static VisualElement AddMetric(VisualElement parent, string caption, string value)
         {
-            using var scroll = new EditorGUILayout.ScrollViewScope(_diagnosticsScroll);
-            _diagnosticsScroll = scroll.scrollPosition;
-            DrawEvents();
-            EditorGUILayout.HelpBox("Manual snapshots may contain original keys, owners and error details. Snapshots copy YL responsibilities only. No automatic sampling, asset loading, or native reference-count estimate.", MessageType.Info);
-            bool canCapture = EditorApplication.isPlaying && ResourceSystem.Current != null;
-            using (new EditorGUI.DisabledScope(!canCapture))
+            var card = new VisualElement { tooltip = value };
+            card.AddToClassList("yl-kpi-card");
+            var captionLabel = new Label(caption);
+            captionLabel.AddToClassList("yl-kpi-caption");
+            card.Add(captionLabel);
+            var valueLabel = new Label(value) { enableRichText = false };
+            valueLabel.AddToClassList("yl-kpi-value");
+            card.Add(valueLabel);
+            parent.Add(card);
+            return card;
+        }
+
+        private void OpenOfficial(string menu)
+        {
+            var path = "Window/Asset Management/Addressables/" + menu;
+            if (!EditorApplication.ExecuteMenuItem(path)) ShowError("未找到官方入口：" + path);
+        }
+
+        private void ShowDelivery()
+        {
+            var panel = NewPage();
+            var constants = Card(panel, "workbench-delivery-constants", "常量代码生成");
+            AddCopy(constants, "从官方条目地址与标签生成 C# 常量，供代码引用。");
+            var pathField = new TextField("输出目录") { value = referenceDirectory };
+            pathField.AddToClassList("yl-page-field");
+            pathField.RegisterValueChangedCallback(evt => referenceDirectory = evt.newValue);
+            constants.Add(pathField);
+            var constantsActions = ActionRow(constants);
+            AddButton(constantsActions, "生成地址与标签常量", () => Run(() =>
             {
-                if (GUILayout.Button("Capture Snapshot (Read Only)"))
-                {
-                    Run(() =>
-                    {
-                        var resources = ResourceSystem.Current;
-                        if (resources == null)
-                        {
-                            return;
-                        }
-                        _snapshot = resources.GetDiagnostics();
-                        _history = resources.GetDiagnosticsHistory();
-                        _message = null;
-                    });
-                }
-            }
-            if (!canCapture)
+                var changed = ResourceCodeGenerator.GenerateReferences(settings, referenceDirectory);
+                if (changed) AssetDatabase.Refresh();
+                Feedback(changed ? "生成内容已更新，等待 Unity 编译。" : "常量已是当前内容。", HelpBoxMessageType.Info);
+            }), "yl-primary");
+            var build = Card(panel, "workbench-delivery-content", "普通内容构建与更新");
+            AddCopy(build, "构建使用当前环境和目标平台。请先保存配置和场景；更新时选择随目标 Player 保留的状态归档。");
+            var buildActions = ActionRow(build);
+            AddButton(buildActions, "构建内容并归档状态", () =>
             {
-                EditorGUILayout.LabelField("No active YL resource session. A previous capture remains a historical snapshot.", EditorStyles.wordWrappedLabel);
-            }
-            if (!string.IsNullOrEmpty(_message))
+                var path = EditorUtility.SaveFilePanel("为当前 Player 选择新的状态归档", "", "addressables_content_state.bin", "bin");
+                if (!string.IsNullOrEmpty(path)) Run(() => ShowReport(ResourceEditorOperations.BuildContent(settings, path)));
+            }, "yl-primary");
+            AddButton(buildActions, "从归档状态构建内容更新", () =>
             {
-                EditorGUILayout.HelpBox(_message, _messageType);
-            }
-            if (_snapshot == null)
+                var path = EditorUtility.OpenFilePanel("选择目标 Player 的状态归档", "", "bin");
+                if (!string.IsNullOrEmpty(path)) Run(() => ShowReport(ResourceEditorOperations.BuildContentUpdate(settings, path)));
+            }, "yl-secondary");
+        }
+
+        private void ShowReport(ResourceEditorBuildReport report) => Feedback(
+            $"内容已构建  ·  {report.Target}\n环境 ID  {report.ProfileId}\n设置 GUID  {report.SettingsGuid}\n输出  {report.Result.OutputPath}\n状态归档  {report.ContentStatePath}",
+            HelpBoxMessageType.Info);
+
+        private VisualElement NewPage()
+        {
+            var panel = new ScrollView();
+            panel.AddToClassList("yl-page-scroll");
+            panel.contentContainer.AddToClassList("yl-page-content");
+            var body = new VisualElement();
+            body.AddToClassList("yl-page-body");
+            panel.Add(body);
+            _content.Add(panel);
+            return body;
+        }
+
+        private static VisualElement Card(VisualElement parent, string name, string title)
+        {
+            var card = new VisualElement { name = name };
+            card.AddToClassList("yl-card");
+            card.AddToClassList("yl-settings-card");
+            var label = new Label(title);
+            label.AddToClassList("yl-card-title");
+            card.Add(label);
+            parent.Add(card);
+            return card;
+        }
+
+        private static void AddCopy(VisualElement parent, string text)
+        {
+            var label = new Label(text);
+            label.AddToClassList("yl-card-copy");
+            parent.Add(label);
+        }
+
+        private static VisualElement ActionRow(VisualElement parent)
+        {
+            var row = new VisualElement();
+            row.AddToClassList("yl-page-actions");
+            parent.Add(row);
+            return row;
+        }
+
+        private static Button AddButton(VisualElement parent, string label, Action action, string style)
+        {
+            var button = new Button(action) { text = label, enableRichText = false };
+            button.AddToClassList(style);
+            parent.Add(button);
+            return button;
+        }
+
+        private void ValidateSettings() => Run(() =>
+        {
+            _issues = ResourceAddressablesAuthoring.Inspect(settings, validateStartup: true).Issues;
+            _issueLimit = 24;
+            _stale = false;
+            _resultsDismissed = false;
+            _feedback.style.display = DisplayStyle.None;
+            if (_page != Page.Authoring && _page != Page.Overview)
             {
+                Navigate(Page.Overview);
                 return;
             }
+            ShowProblems();
+        });
 
-            _diagnosticsFilter = EditorGUILayout.TextField("Owner / Scope / Key", _diagnosticsFilter);
-            EditorGUILayout.LabelField(_snapshot.CapturedAtUtc.ToString("u") + "   " + Summary(_snapshot), EditorStyles.wordWrappedLabel);
-            DrawRows("Requests", _snapshot.Requests, row => $"#{row.Id} {row.Operation} | {row.Key} | {row.Owner} | {row.Status}", row => row.Error);
-            DrawRows("Scopes", _snapshot.Scopes, row => $"{row.Owner} | leases {row.LeaseCount} | {(row.Closing ? "Closing" : "Open")}", row => row.Error);
-            DrawRows("Leases", _snapshot.Leases, row => $"#{row.Id} {row.Kind} | {row.Key} | {row.Owner} | " +
-                $"{(row.Internal ? "Internal" : "External")} / {(row.Settled ? "Settled" : row.Disposed ? "Closing" : "Held")}");
-            DrawRows("Prefab Pools", _snapshot.Pools, row => $"{row.Key} | {row.Policy} | {row.Scene} | {(row.Retired ? "Retired" : "Open")} | " +
-                $"idle {row.IdleCount}, active {row.ActiveCount}, cleanup {row.CleanupCount}, transitions {row.Transitions}");
-            DrawRows("Scene Intents", _snapshot.Scenes, row => $"#{row.Sequence} {row.Key} | {row.Owner} | {row.Scene} | {row.State}", row => row.Error);
-            DrawRows("Draining Handles", _snapshot.DrainingHandles, row => $"{row.Operation} | {row.Key} | {row.Owner}");
-            DrawRows("Cleanup Errors", _snapshot.Errors, error => error);
-            _showHistory = EditorGUILayout.Foldout(_showHistory, $"Captured History ({_history?.Count ?? 0})", true);
-            if (_showHistory && _history != null)
+        private void ShowProblems()
+        {
+            UpdateValidationStatus();
+            _issueList.Clear();
+            var visible = !_resultsDismissed && _issues != null && (_page == Page.Authoring || _page == Page.Overview);
+            _problems.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!visible) return;
+
+            _problems.Q<Button>("workbench-result-recheck").style.display = _stale ? DisplayStyle.Flex : DisplayStyle.None;
+            var showList = !_stale && _issues.Count > 0;
+            _issueList.style.display = showList ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!showList) return;
+            foreach (var issue in _issues.Take(_issueLimit))
             {
-                foreach (var item in _history)
+                var row = new VisualElement();
+                row.AddToClassList("yl-issue-row");
+                var text = new Label((issue.IsError ? "错误  " : "提示  ") + issue.Title) { tooltip = issue.Detail, enableRichText = false };
+                text.AddToClassList(issue.IsError ? "yl-error" : "yl-warning");
+                row.Add(text);
+                foreach (var target in issue.Targets)
                 {
-                    EditorGUILayout.LabelField(item.CapturedAtUtc.ToString("u") + "   " + Summary(item), EditorStyles.wordWrappedLabel);
+                    AddButton(row, target.Label, () =>
+                    {
+                        if (target.IsBuiltIn)
+                        {
+                            Locate(target.GroupGuid, null);
+                            PingAsset(target.AssetGuid);
+                        }
+                        else if (!string.IsNullOrEmpty(target.GroupGuid))
+                            LocateEntry(target.GroupGuid, target.AssetGuid, target.SourceAssetGuid);
+                        else
+                        {
+                            Navigate(Page.Overview);
+                            var field = string.IsNullOrEmpty(target.Field) ? "workbench-settings" : "workbench-startup-policy";
+                            _content.Q(field)?.Focus();
+                            if (settings) EditorGUIUtility.PingObject(settings);
+                        }
+                    }, "yl-secondary");
                 }
+                _issueList.Add(row);
+            }
+            if (_issues.Count > _issueLimit)
+                AddButton(_issueList, $"再显示问题（剩余 {_issues.Count - _issueLimit}）", () => { _issueLimit += 24; ShowProblems(); }, "yl-secondary");
+        }
+
+        private void UpdateValidationStatus()
+        {
+            var state = "yl-status-neutral";
+            var summary = "尚未检查";
+            string icon = null;
+            if (_stale)
+            {
+                state = "yl-status-warning";
+                summary = "配置已变更，请重新检查";
+                icon = "console.warnicon.sml";
+            }
+            else if (_issues != null)
+            {
+                var errorCount = _issues.Count(issue => issue.IsError);
+                if (errorCount > 0)
+                {
+                    state = "yl-status-error";
+                    summary = $"配置检查发现 {errorCount} 个错误";
+                    icon = "console.erroricon.sml";
+                }
+                else if (_issues.Count > 0)
+                {
+                    state = "yl-status-warning";
+                    summary = $"配置检查有 {_issues.Count} 条提示";
+                    icon = "console.warnicon.sml";
+                }
+                else
+                {
+                    state = "yl-status-success";
+                    summary = "配置检查通过";
+                    icon = "TestPassed";
+                }
+            }
+
+            _validationDot.EnableInClassList("yl-status-neutral", state == "yl-status-neutral");
+            _validationDot.EnableInClassList("yl-status-error", state == "yl-status-error");
+            _validationDot.EnableInClassList("yl-status-warning", state == "yl-status-warning");
+            _validationDot.EnableInClassList("yl-status-success", state == "yl-status-success");
+            _validate.tooltip = "检查配置 · " + summary;
+            _problems.Q<Label>("workbench-result-message").text = summary;
+            _problems.Q<Image>("workbench-result-icon").image = icon == null ? null : EditorGUIUtility.IconContent(icon).image;
+        }
+
+        private static void PingAsset(string assetGuid)
+        {
+            var path = AssetDatabase.GUIDToAssetPath(assetGuid);
+            var asset = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadMainAssetAtPath(path);
+            if (asset)
+            {
+                EditorGUIUtility.PingObject(asset);
             }
         }
 
-        private static string Summary(ResourceDiagnosticsReport report) =>
-            $"{report.State} | {report.RequestCount} requests, {report.ScopeCount} scopes, {report.LeaseCount} leases, " +
-            $"{report.PendingWorkCount} jobs, {report.DrainingHandleCount} draining handles";
-
-        private void DrawRows<T>(string title, IReadOnlyList<T> rows, Func<T, string> label, Func<T, string> error = null)
+        private void Feedback(string text, HelpBoxMessageType type)
         {
-            const int Limit = 100;
-            GUILayout.Label($"{title} ({rows.Count})", EditorStyles.boldLabel);
-            var shown = 0;
-            foreach (var row in rows)
-            {
-                var text = label(row);
-                var cause = error?.Invoke(row);
-                if (!string.IsNullOrEmpty(_diagnosticsFilter) && text.IndexOf(_diagnosticsFilter, StringComparison.OrdinalIgnoreCase) < 0 &&
-                    (cause == null || cause.IndexOf(_diagnosticsFilter, StringComparison.OrdinalIgnoreCase) < 0))
-                {
-                    continue;
-                }
-                if (shown == Limit)
-                {
-                    EditorGUILayout.LabelField($"Showing the first {Limit} matches. Refine the filter to see other rows.", EditorStyles.wordWrappedLabel);
-                    break;
-                }
-                shown++;
-                EditorGUILayout.LabelField(new GUIContent(text, text), EditorStyles.wordWrappedLabel);
-                if (!string.IsNullOrEmpty(cause))
-                {
-                    EditorGUILayout.HelpBox(cause, MessageType.Error);
-                }
-            }
-            if (shown == 0)
-            {
-                EditorGUILayout.LabelField("No matching responsibilities.");
-            }
+            _feedback.text = text;
+            _feedback.messageType = type;
+            _feedback.style.display = DisplayStyle.Flex;
         }
 
-        private void Show(ResourceEditorBuildReport report)
+        private void ShowError(string text)
         {
-            _message = report.Summary + "\nNo upload or deployment was performed.";
-            _messageType = MessageType.Info;
+            if (_shell == null) { _pendingError = text; return; }
+            Feedback(text, HelpBoxMessageType.Error);
         }
 
         private void Run(Action action)
         {
-            try
-            {
-                action();
-            }
-            catch (Exception error) when (!(error is ExitGUIException))
-            {
-                _message = error.ToString();
-                _messageType = MessageType.Error;
-            }
+            try { action(); }
+            catch (Exception error) when (!(error is ExitGUIException)) { ShowError(error.Message); }
         }
     }
 }

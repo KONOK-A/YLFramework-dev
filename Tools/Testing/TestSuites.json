@@ -207,7 +207,7 @@
       "assemblies": [],
       "modes": ["EditMode"],
       "nativeLayout": "Framework",
-      "graphics": false,
+      "graphics": true,
       "sortingLayer": "",
       "excludedCategories": ["YL.Special.ResourceUpdates", "YL.Resource.Addressables.PackedContract"],
       "description": "Daily Addressables authoring, requests and ownership. Signed updates and Packed catalog contracts use their Special modules.",
@@ -223,6 +223,10 @@
       ],
       "editTests": [
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceAddressablesAuthoringTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchEditingTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchViewTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchGroupPolicyTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchPlayModeScriptTests.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceRequestTests.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceRequestAwaitTests.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Resource/AddressablesHandleOwnerTests.cs",
@@ -1731,7 +1735,7 @@
         "Assets/Tests/YLFramework/Fixtures/Shared",
         "Assets/Tests/YLFramework/Fixtures/ResourceCurrent"
       ],
-      "editTests": ["Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceCurrentPublicationTests.cs"],
+      "editTests": ["Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceCurrentPublicationTests.cs", "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchPlayModeScriptTests.cs"],
       "playTests": [],
       "assemblyMetadata": [
         "PackageSources/com.kano.ylframework/Runtime/YLFramework.Runtime.asmdef",

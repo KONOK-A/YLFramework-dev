@@ -11,6 +11,7 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.ResourceManagement;
@@ -361,7 +362,7 @@ namespace YLFramework.Tests.ResourceBuild
                 stop.TakeResult();
                 Assert.That(ResourceSystem.Current, Is.Null);
             }
-            OpenAndRepaintWorkbench();
+            yield return OpenAndRepaintWorkbench();
             yield return Wait(() => _window.DisplayedEvents.Any(value => value.Contains("ScopeLoad") && value.Contains("LoadFailed")));
             var row = ResourceEventHistory.Read().Single(item => item.Source == ResourceEventSource.ScopeLoad && item.Kind == ResourceEventKind.Terminal);
             Assert.That(typeof(ResourceEventRow).GetFields(BindingFlags.NonPublic | BindingFlags.Instance)
@@ -386,7 +387,7 @@ namespace YLFramework.Tests.ResourceBuild
             if (!stopFirst)
             {
                 Assert.That(ResourceEventHistory.IsRecording, Is.True);
-                OpenAndRepaintWorkbench();
+                yield return OpenAndRepaintWorkbench();
                 yield return Wait(() => _window.DisplayedEvents.Contains(line));
                 _window.Close();
                 yield return VerifyCapacityAndOwnership(system, scope, provider);
@@ -396,10 +397,11 @@ namespace YLFramework.Tests.ResourceBuild
             }
         }
 
-        private void OpenAndRepaintWorkbench()
+        private IEnumerator OpenAndRepaintWorkbench()
         {
             ResourceWorkbenchWindow.OpenWorkbench();
             _window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+            yield return Wait(() => _window.rootVisualElement.Q<IMGUIContainer>("workbench-diagnostics")?.panel != null);
             _window.SendEvent(new Event { type = EventType.Layout });
             _window.SendEvent(new Event { type = EventType.Repaint });
         }

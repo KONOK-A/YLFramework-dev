@@ -1,5 +1,6 @@
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.AddressableAssets;
 using UnityEngine.UI;
 using YLFramework.Resource;
 
@@ -46,6 +47,12 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
+            if (source.enumValueIndex == (int)ResourceImage.ImageSource.Catalog ||
+                source.enumValueIndex == (int)ResourceImage.ImageSource.Atlas)
+            {
+                DrawWorkbenchLink();
+            }
+
             var image = (ResourceImage)target;
             var graphic = image.Target ? image.Target : image.GetComponent<Graphic>();
             if (!(graphic is Image) && !(graphic is RawImage))
@@ -86,6 +93,28 @@ namespace YLFramework.Editor.Resource
             if (image.IsLoading)
             {
                 Repaint();
+            }
+        }
+
+        private void DrawWorkbenchLink()
+        {
+            var reference = serializedObject.FindProperty("assetReference").boxedValue as AssetReference;
+            var guid = reference != null && reference.RuntimeKeyIsValid() ? reference.AssetGUID : null;
+            var address = guid == null ? serializedObject.FindProperty("address").stringValue : null;
+            if (guid == null && string.IsNullOrWhiteSpace(address))
+            {
+                return;
+            }
+
+            var tooltip = guid == null ? address : guid;
+            if (guid != null && !string.IsNullOrEmpty(reference.SubObjectName))
+            {
+                tooltip += " · 子对象 " + reference.SubObjectName;
+            }
+
+            if (GUILayout.Button(new GUIContent("在资源工作台中定位", tooltip)))
+            {
+                ResourceWorkbenchWindow.OpenForAddress(address, guid);
             }
         }
     }

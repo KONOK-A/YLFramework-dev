@@ -180,11 +180,11 @@ Core 通过 `ICoreResourceProvider` 消费资源；应用用 `ResourceStartup` �
 
 编辑器禁用 Domain Reload 时，仅在本方退役启动仍待结算期间推进原 Addressables Manager，每次编辑器更新至多推进同一 Manager 一次，即使已经进入下一轮 Play。独立且已经完成的句柄只触发一次更新，不同步等待初始化、IO 或业务加载；这也可能推进原 Manager 上其他所有者的回调，但不会回滚 Unity 状态、重置全局 Addressables 或接管其他 Provider 的所有权。
 
-在编辑器的 **YLFramework → Resource → Record Next Play** 勾选下一轮录制，或在 Play 期间打开 **Workbench → Runtime Diagnostics** 开始录制。默认关闭。关窗后仍可录制，停止录制会保留最近 256 条事件及淘汰数。手动清空后，已有操作继续归还资源，旧回调不会写回。服务停止后仍可开窗查看，同一轮 Play 启动下一服务或退出 Play 会清空旧记录。
+使用 **YLFramework → Resource → 录制下次运行** 准备记录下一轮 Play，或在 Play 期间打开资源工作台的 **运行诊断** 开始录制。默认关闭。关窗后仍可录制，停止录制会保留最近 256 条事件及淘汰数。手动清空后，已有操作继续归还资源，旧回调不会写回。服务停止后仍可开窗查看，同一轮 Play 启动下一服务或退出 Play 会清空旧记录。
 
 请求事件包含资产、Scope 等待者、动态图片、批次、实例、场景、依赖下载和官方 Catalog 请求的终态、耗时及错误类别。共享等待者可按加载 ID 找到同一次定位和提供工作。下载与 Catalog 的工作耗时从调用官方入口前开始，包含同步提交时间。取消、实际工作完成、本方句柄归还分别记录，已预约的 await 在成功后发生领取前失效也单列。已登记的请求还可按 `Snapshot DiagnosticId` 对照同一服务的手动快照。工作台显示资产定位与提供、官方交付和场景句柄的实际结果。批次子项、实例创建与租还、图片排队与缓存只提供请求终态。资源与自定义 owner 仅显示会话指纹。Editor 录制不进入 Player，外部直接调用 Addressables 的引用与实际网络完成时刻也不在其观测范围内。
 
-需要查看当前具体责任时，可点击 **Capture Snapshot (Read Only)** 或调用 `GetDiagnostics()`。手动快照包含原始 owner、key、排空信息和错误详情，分享前请自行脱敏。配置非零 `DiagnosticHistoryCapacity` 后才保存显式查询产生的快照，使用 `GetDiagnosticsHistory()` 和 `ClearDiagnosticsHistory()` 读取和清除。打开工作台、重绘或读取请求事件均不会产生手动快照。
+需要查看当前具体责任时，可点击 **采集责任快照（只读）** 或调用 `GetDiagnostics()`。手动快照包含原始 owner、key、排空信息和错误详情，分享前请自行脱敏。配置非零 `DiagnosticHistoryCapacity` 后才保存显式查询产生的快照，使用 `GetDiagnosticsHistory()` 和 `ClearDiagnosticsHistory()` 读取和清除。打开工作台、重绘或读取请求事件均不会产生手动快照。
 
 缺失 key 检查官方 Entry/类型；歧义明确修配置；`ConfigurationConflict` 检查唯一 Startup 与外部绑定；`Busy` 找真实持有者；`SessionUnavailable` 结算旧会话而不是把旧请求挂新会话。性能以相同内容、分包、平台与正确生命周期测量，不能由包装层代码量推断优于裸 Addressables。
 

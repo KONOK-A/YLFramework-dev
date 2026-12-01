@@ -2,17 +2,24 @@
 
 > [资源管理](../Resource.md) · [内容交付](Delivery.md) · [文档首页](../../README.md)
 
-在官方 Addressables Settings、Groups、Labels、Profiles 和 Entries 中编辑内容，场景和脚本通过地址或 `AssetReference` 引用。YL 提供校验、导航、常量生成和正式构建编排。这里是普通内容流程；加密另见[可选的 Bundle 加密](Delivery.md#可选的-bundle-加密)。
+资源工作台中的分组、条目和标签直接使用官方 Addressables Settings。场景和脚本通过地址或 `AssetReference` 引用。工作台也提供配置校验、常量生成和正式构建入口。这里是普通内容流程；加密另见[可选的 Bundle 加密](Delivery.md#可选的-bundle-加密)。
 
 ## 第一次配置
 
-1. 在 `Window > Asset Management > Addressables > Groups` 建立本工程的默认 Settings，先选择目标平台和 Profile。第一次编辑器测试可用 Play Mode Script 的 **Use Asset Database**；用 **Use Existing Build** 之前必须先构建匹配的内容，有远端组还须能访问该构建的 LoadPath。这两个选项不决定 Player 如何加载。
-2. 把真实资产加入官方 Group；address 使用稳定且唯一的业务键，例如 `game/ui/inventory`。要按地址、`AssetReference` 或 Label 查询，就分别在 Group 的 Catalog 选项中发布地址、GUID 或 Label。对象移动仍保留原 `.meta`/GUID。
+1. 在 `Window > Asset Management > Addressables > Groups` 建立本工程的默认 Settings，先在官方工具中选择目标平台和 Profile。
+2. 打开 **YLFramework → Resource → 工作台**，在 **资源编排** 中把真实资产拖入已有分组。建议使用稳定且唯一的资源地址，如 `game/ui/inventory`。根据实际加载方式，在分组详情中启用资源目录的地址、GUID 或标签发布键。
 3. 使用 Labels 表达 Runtime 集合。Group 表达编辑与分包策略，不当作可运行时查询的私有组。
 4. 启用官方 Settings 中的 **Only update catalogs manually**（对应 `DisableCatalogUpdateOnStartup`），关闭自动启动更新检查。只用本地 Catalog 时，若此选项置灰，先勾选 **Build Remote Catalog** 以修改此选项，再将 **Build Remote Catalog** 关回去，之后才构建。使用正式 Packed Builder，保存确认过的 Settings、Group、Schema 和场景。
-5. 打开 `YLFramework/Resource/Workbench` 校验、定位官方配置、生成常量或执行正式内容构建。浏览窗口不初始化 Runtime，不自动切 Profile/平台或保存脏场景。
+5. 在工作台点击 **检查配置**。如果报告键冲突，可分别定位涉及的条目。浏览窗口不初始化 Runtime，也不自动切换 Profile、平台或保存场景。
 
-编辑器脚本可调用 `ResourceWorkbenchWindow.OpenWorkbench()`（`YLFramework.Editor.Resource`，程序集 `YLFramework.Editor`）。
+编辑器脚本可调用 `ResourceWorkbenchWindow.OpenWorkbench()`（`YLFramework.Editor.Resource`，程序集 `YLFramework.Editor`）。在 Project 中右键单选官方 Settings 或分组，选择 **YLFramework → 在资源工作台中定位**。单选使用资源地址或官方引用的 `ResourceImage` 时，可以在 Inspector 中定位资源条目。
+
+## 资源编排
+
+- 搜索地址、资产路径、标签或 GUID。选择条目后可批量改地址、分配标签或移动到已有分组。应用前核对预览。如果条目来自文件夹的隐式展开，在其显式来源处编辑。
+- 在分组详情选择本地或远端路径模板、打包方式、压缩、参与构建以及发布键。核对修改后点击 **应用分组策略**。组的创建、改名、删除和自定义 Schema 由官方 Addressables 工具负责。
+- 批量修改、撤销和重做会同步已打开的官方 Groups 树。若分组排序信息已过期，或 Addressables 1.25.0 的工程含旧式官方条目集合，工作台会保留官方树的当前显示，以免重建时保存其他脏资产。处理好待保存的资产后，可重新打开 Groups 查看最新结构。
+- 窗口顶栏可显式切换 **编辑器运行模式**。**快速直读资产数据库**适合首次 Play 验证。切换到 **使用已构建内容** 前应构建与当前平台匹配的内容，远端组还须能访问对应的加载路径。该模式是本机的编辑器偏好，Player 仍使用正式构建。
 
 `ResourceAddressablesAuthoring.Validate` 只读检查启动更新前置、参与构建的 Group 中失效的条目，以及正式包单资产键冲突。一个 Label 对应多个资产本身合法，但不能与另一个普通资产的地址或 GUID 撞名：即使具体类型不同，`UnityEngine.Object` 查询也会返回多项。场景按 `SceneInstance` 单独判断；同一条目以同一个字符串发布地址和 Label 不算歧义。`FindUniqueEntry` 是作者导航，不用于证明正式 Catalog 可解析。
 
@@ -30,7 +37,7 @@
 
 修改上述设置后重新生成并检查消费者编译：不再发布的常量会被移除，未变化的键保留原字面值与排序。生成与校验不能替代从实际 Packed Catalog 反查，尤其是自定义 Builder、导入器或复杂子对象。
 
-工作台用 **Generate Official Address / Label Constants** 生成 `YLResourceReferences.cs`；默认目录为 `Assets/YLFrameworkData/Generated/ResourceReferences`，自有 asmdef 引用生成的 `YLFramework.Generated.ResourceNames`。目录有未知文件、已有生成物被改写或其他位置已存在同名 asmdef 时会拒绝覆盖。先保留原文件及 `.meta`，由项目所有者核对实际消费者和程序集归属，处理冲突后重新生成，不另建同名程序集。
+工作台用 **生成地址与标签常量** 生成 `YLResourceReferences.cs`；默认目录为 `Assets/YLFrameworkData/Generated/ResourceReferences`，自有 asmdef 引用生成的 `YLFramework.Generated.ResourceNames`。目录有未知文件、已有生成物被改写或其他位置已存在同名 asmdef 时会拒绝覆盖。先保留原文件及 `.meta`，由项目所有者核对实际消费者和程序集归属，处理冲突后重新生成，不另建同名程序集。
 
 图集使用 Unity `SpriteAtlas`，准备 Packables 与目标平台设置，登记为官方 Entry。需要读取具体 Sprite 时持有 Atlas Lease，销毁自己得到的 Sprite 克隆后再归还 Atlas。
 
@@ -38,7 +45,7 @@
 
 ## 正式内容构建
 
-工作台选择 **Full Official Content Build + Archive State**，或在 Editor-only 的自有 asmdef 中引用 `YLFramework.Editor` 与 `Unity.Addressables.Editor`，调用 `ResourceEditorOperations.BuildContent(settings, contentStateArchivePath, cancellation)`。它使用官方 `AddressableAssetSettings.BuildPlayerContent`。传入当前默认 Settings 和新的归档 `.bin` 路径；父目录须已存在，输出不能覆盖旧文件。下面是 Editor 方法体片段，引用 `UnityEditor.AddressableAssets` 与 `YLFramework.Editor.Resource`；先在工程根准备此例的 `Build/ContentStates` 目录。
+工作台选择 **构建与交付 → 构建内容并归档状态**，或在 Editor-only 的自有 asmdef 中引用 `YLFramework.Editor` 与 `Unity.Addressables.Editor`，调用 `ResourceEditorOperations.BuildContent(settings, contentStateArchivePath, cancellation)`。它使用官方 `AddressableAssetSettings.BuildPlayerContent`。传入当前默认 Settings 和新的归档 `.bin` 路径；父目录须已存在，输出不能覆盖旧文件。下面是 Editor 方法体片段，引用 `UnityEditor.AddressableAssets` 与 `YLFramework.Editor.Resource`；先在工程根准备此例的 `Build/ContentStates` 目录。
 
 ```csharp
 var settings = AddressableAssetSettingsDefaultObject.GetSettings(false);
@@ -53,7 +60,7 @@ UnityEngine.Debug.Log(report.Summary);
 
 ## 内容更新构建
 
-选择 **Official Content Update From Archived State**，或调用 `BuildContentUpdate(settings, previousContentStatePath, cancellation)`。选择目标 Player 的归档 `.bin`，不是当前活跃构建输出。保持同一 Unity 版本、匹配的 Addressables 版本、平台、Profile 与远端 Catalog LoadPath；该入口会检查归档中的 Editor 版本与 Catalog 地址。
+选择 **构建与交付 → 从归档状态构建内容更新**，或调用 `BuildContentUpdate(settings, previousContentStatePath, cancellation)`。选择目标 Player 的归档 `.bin`，不是当前活跃构建输出。保持同一 Unity 版本、匹配的 Addressables 版本、平台、Profile 与远端 Catalog LoadPath；该入口会检查归档中的 Editor 版本与 Catalog 地址。
 
 先在官方工具检查并处理内容更新限制；YL 工具不会移动 Entry/Group 来掩盖冲突。Bundle 身份、缓存复用与 Catalog 变化仍由官方决定，参见 [Unity Content Update](https://docs.unity3d.com/Packages/com.unity.addressables@2.10/manual/ContentUpdateWorkflow.html) 与[启动更新窗口](Delivery.md#启动更新窗口)。
 
@@ -101,4 +108,4 @@ var signature = ResourceContentManifestWriter.Sign(payload, keyId, signingKey);
 2. 打开生成的 `Bootstrap.unity`，进入 Play Mode。在 `ResourceStartupExample` 组件上下文菜单选择 **Start Addressables Example (Play Only)**，查看 Inspector 的 **Runtime Result**。
 3. 用 **Stop Or Retry Example Shutdown** 等待正常关闭；Player 验证则先按上述流程构建正式内容。源码见[样例运行组件](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)。
 
-若需复查进入 Play 时很快结束的请求，先选 **YLFramework → Resource → Record Next Play**，复现后打开 **Workbench → Runtime Diagnostics** 查看请求事件。录制周期、指纹与手动快照的区别见[停止与诊断](../Resource.md#停止与诊断)。
+若需复查进入 Play 时很快结束的请求，先选 **YLFramework → Resource → 录制下次运行**，复现后打开 **工作台 → 运行诊断** 查看请求事件。录制周期、指纹与手动快照的区别见[停止与诊断](../Resource.md#停止与诊断)。

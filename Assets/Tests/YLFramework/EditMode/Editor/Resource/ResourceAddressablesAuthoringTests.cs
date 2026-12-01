@@ -8,11 +8,14 @@ using System.Runtime.ExceptionServices;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.U2D;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.TestTools;
 using UnityEngine.U2D;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Resource;
 using Object = UnityEngine.Object;
 
 namespace YLFramework.Tests.Resource
@@ -71,6 +74,131 @@ namespace YLFramework.Tests.Resource
         }
 
         [Test]
+        public void BatchLabelsRespectTheInstalledAddressablesEntryComparer()
+        {
+            const string composed = "\u00e9";
+            const string decomposed = "e\u0301";
+            var first = Add("composed-label", "labels/one");
+            var second = Add("empty-label", "labels/two");
+            var firstGuid = first.guid;
+            var secondGuid = second.guid;
+            var group = _settings.DefaultGroup;
+            _settings.AddLabel(composed, postEvent: false);
+            Assert.That(first.SetLabel(composed, true, postEvent: false), Is.True);
+            AssetDatabase.SaveAssetIfDirty(_settings);
+            AssetDatabase.SaveAssetIfDirty(group);
+            var settingsPath = AssetDatabase.GetAssetPath(_settings);
+            var groupPath = AssetDatabase.GetAssetPath(group);
+            var originalSettings = File.ReadAllBytes(settingsPath);
+            var originalGroup = File.ReadAllBytes(groupPath);
+
+            var edit = new ResourceEntryEdits.Edit { NewLabel = decomposed, AddLabels = new[] { decomposed } };
+            var draft = ResourceEntryEdits.Capture(_settings, new[] { firstGuid, secondGuid });
+            var preview = draft.Preview(edit);
+            var addressablesVersion = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(AddressableAssetSettings).Assembly).version;
+            if (addressablesVersion == "1.25.0")
+            {
+                Assert.That(preview.Errors, Is.Empty);
+                Assert.That(draft.Apply(edit), Is.EqualTo(2));
+                Assert.That(group.GetAssetEntry(firstGuid).labels, Is.EquivalentTo(new[] { composed, decomposed }));
+                Assert.That(group.GetAssetEntry(secondGuid).labels, Is.EquivalentTo(new[] { decomposed }));
+                Undo.PerformUndo();
+            }
+            else
+            {
+                Assert.That(preview.Errors.Count, Is.GreaterThan(0));
+                Assert.Throws<InvalidOperationException>(() => draft.Apply(edit));
+                Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+                Assert.That(EditorUtility.IsDirty(group), Is.False);
+
+                edit.RemoveLabels = new[] { composed };
+                Assert.That(draft.Preview(edit).Errors, Is.Empty);
+                Assert.That(draft.Apply(edit), Is.EqualTo(2));
+                Assert.That(group.GetAssetEntry(firstGuid).labels, Is.EquivalentTo(new[] { decomposed }));
+                Assert.That(group.GetAssetEntry(secondGuid).labels, Is.EquivalentTo(new[] { decomposed }));
+                Undo.PerformUndo();
+            }
+
+            Assert.That(_settings.GetLabels(), Does.Not.Contain(decomposed));
+            Assert.That(group.GetAssetEntry(firstGuid).labels, Is.EquivalentTo(new[] { composed }));
+            Assert.That(group.GetAssetEntry(secondGuid).labels, Is.Empty);
+            Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(originalSettings));
+            Assert.That(File.ReadAllBytes(groupPath), Is.EqualTo(originalGroup));
+        }
+
+        [UnityTest]
+        public IEnumerator EntryLabelDialogRequiresNewPreviewAfterExternalLabelCreation()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            const string label = "introduced-externally";
+            var guid = Add("external-label", "labels/external").guid;
+            var group = _settings.DefaultGroup;
+            var previousSelection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
+                Selection.objects = new Object[] { _settings };
+                ResourceWorkbenchWindow.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var deadline = EditorApplication.timeSinceStartup + 30;
+                while (window.rootVisualElement.Q("workbench-shell")?.panel == null)
+                {
+                    Assert.That(EditorApplication.timeSinceStartup, Is.LessThan(deadline), "The workbench did not attach.");
+                    yield return null;
+                }
+                var applied = 0;
+                var view = ResourceEntryEditView.Create(ResourceEntryEdits.Capture(_settings, new[] { guid }),
+                    ResourceEntryEditView.Operation.Labels, 1, Array.Empty<ResourceWorkbenchQuery.Group>(),
+                    _settings.GetLabels().ToArray(), null, Array.Empty<string>(), () => applied++, () => { });
+                var root = window.rootVisualElement;
+                root.Add(view);
+                Assert.That(view.panel, Is.Not.Null);
+                view.Query<TextField>().ToList().Single(field => field.label == "新建并添加标签").value = label;
+                var preview = view.Query<Button>().ToList().Single(button => button.text == "查看预览");
+                var apply = view.Q<Button>("workbench-apply-edit");
+                var messages = view.Q("workbench-edit-messages");
+                Submit(preview);
+                Assert.That(apply.enabledInHierarchy, Is.True);
+                Assert.That(messages.Query<Label>().ToList().Select(item => item.text), Has.Some.Contains("新建标签"));
+
+                _settings.AddLabel(label, postEvent: false);
+                Assert.That(_settings.GetLabels(), Does.Contain(label));
+                Submit(apply);
+                Assert.That(applied, Is.Zero);
+                Assert.That(group.GetAssetEntry(guid).labels, Is.Empty);
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                Assert.That(messages.Query<Label>().ToList().Select(item => item.text), Has.Some.Contains("预览"));
+
+                Submit(preview);
+                Assert.That(apply.enabledInHierarchy, Is.True);
+                Assert.That(messages.Query<Label>().ToList().Select(item => item.text), Has.None.Contains("新建标签"));
+                Submit(apply);
+                Assert.That(applied, Is.EqualTo(1));
+                Assert.That(group.GetAssetEntry(guid).labels, Is.EquivalentTo(new[] { label }));
+
+                Undo.PerformUndo();
+                Assert.That(group.GetAssetEntry(guid).labels, Is.Empty);
+                Assert.That(_settings.GetLabels(), Does.Contain(label));
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = previousSelection;
+            }
+
+            static void Submit(Button button)
+            {
+                using var submit = NavigationSubmitEvent.GetPooled();
+                submit.target = button;
+                button.SendEvent(submit);
+            }
+        }
+
+        [Test]
         public void AmbiguousAddressesAreRejectedRatherThanTakingTheFirstEntry()
         {
             Add("one", "ambiguous");
@@ -94,6 +222,65 @@ namespace YLFramework.Tests.Resource
         {
             Assert.Throws<InvalidOperationException>(() => Invoke("FindUniqueEntry", _settings, "missing"));
             Assert.That((string[])Invoke("Validate", new object[] { null }), Has.Some.Contains("settings"));
+        }
+
+        [Test]
+        public void InspectionLocatesBothConflictingEntriesAndTheExplicitFolderSource()
+        {
+            var group = _settings.DefaultGroup;
+            AssetDatabase.CreateFolder(_root, "Expanded");
+            var child = _root + "/Expanded/child.txt";
+            File.WriteAllText(child, "implicit");
+            AssetDatabase.ImportAsset(child);
+            var folder = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(_root + "/Expanded"), group);
+            folder.SetAddress("expanded", false);
+            var explicitEntry = Add("explicit", "expanded/child.txt");
+            var schema = group.GetSchema<BundledAssetGroupSchema>();
+            schema.IncludeGUIDInCatalog = false;
+            var json = EditorJsonUtility.ToJson(group);
+            var dirty = EditorUtility.IsDirty(group);
+            var childGuid = AssetDatabase.AssetPathToGUID(child);
+
+            var result = ResourceAddressablesAuthoring.Inspect(_settings, validateStartup: true);
+
+            var error = result.Issues.Single(issue => issue.IsError);
+            Assert.That(error.Code, Is.EqualTo(ResourceAuthoringIssueCode.AmbiguousKey));
+            Assert.That(error.Title, Does.Contain(explicitEntry.address));
+            Assert.That(error.Detail, Does.StartWith("Ambiguous Addressables key 'expanded/child.txt'"));
+            CollectionAssert.AreEqual(new[] { error.Detail }, ResourceAddressablesAuthoring.Validate(_settings));
+            CollectionAssert.AreEquivalent(new[] { explicitEntry.guid, childGuid }, error.Targets.Select(target => target.AssetGuid));
+            Assert.That(error.Targets.All(target => target.GroupGuid == group.Guid), Is.True);
+            Assert.That(error.Targets.Single(target => target.AssetGuid == childGuid).SourceAssetGuid, Is.EqualTo(folder.guid));
+            Assert.That(error.Targets.Single(target => target.AssetGuid == explicitEntry.guid).SourceAssetGuid, Is.Null);
+
+            var warning = result.Issues.Single(issue => !issue.IsError);
+            Assert.That(warning.Code, Is.EqualTo(ResourceAuthoringIssueCode.CatalogKeysDisabled));
+            Assert.That(warning.Targets.Single().Field, Is.EqualTo(nameof(schema.IncludeGUIDInCatalog)));
+            Assert.That(warning.Detail, Is.EqualTo($"Group '{group.Name}' omits keys disabled by IncludeGUIDInCatalog."));
+            Assert.That(EditorJsonUtility.ToJson(group), Is.EqualTo(json));
+            Assert.That(EditorUtility.IsDirty(group), Is.EqualTo(dirty));
+        }
+
+        [Test]
+        public void ReadingIncompleteGroupIdentityDoesNotCreateAGroupGuidOrName()
+        {
+            var group = _settings.DefaultGroup;
+            var assetGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(group));
+            using (var serialized = new SerializedObject(group))
+            {
+                serialized.FindProperty("m_GUID").stringValue = "";
+                serialized.FindProperty("m_GroupName").stringValue = "";
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+            var json = EditorJsonUtility.ToJson(group);
+            var dirty = EditorUtility.IsDirty(group);
+
+            var identity = ResourceAddressablesAuthoring.ReadGroupIdentity(group);
+
+            Assert.That(identity.Guid, Is.EqualTo(assetGuid));
+            Assert.That(identity.Name, Is.EqualTo(group.name));
+            Assert.That(EditorJsonUtility.ToJson(group), Is.EqualTo(json));
+            Assert.That(EditorUtility.IsDirty(group), Is.EqualTo(dirty));
         }
 
         [UnityTest]
