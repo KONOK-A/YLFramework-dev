@@ -18,6 +18,10 @@
 /[Bb]uilds/
 /[Ee]xportedObj/
 /[Aa]ssetBundles/
+# 开发宿主的 Addressables 远端输出及默认内容状态；保留作者配置和显式封存的基线。
+/ServerData/
+/Assets/AddressableAssetsData/*/addressables_content_state.bin
+/Assets/AddressableAssetsData/*/addressables_content_state.bin.meta
 # 构建后复制到 StreamingAssets 的 Bundle（由构建脚本重新生成）
 /Assets/StreamingAssets/MainModule/
 /Assets/StreamingAssets/MainModule.meta
@@ -71,6 +75,15 @@ Desktop.ini
 /Assets/Unity.VisualScripting.Generated/VisualScripting.Flow/UnitOptions.db.meta
 /Assets/AddressableAssetsData/AddressableAssetGroupSortSettings.asset
 /Assets/AddressableAssetsData/AddressableAssetGroupSortSettings.asset.meta
+# 开发宿主使用默认路径模板。自定义分组、Schema 和正式构建输入仍随仓库维护。
+/Assets/AddressableAssetsData/ProfileDataSourceSettings.asset
+/Assets/AddressableAssetsData/ProfileDataSourceSettings.asset.meta
+/ProjectSettings/VisualScriptingSettings.asset
+/ProjectSettings/Packages/com.unity.probuilder/Settings.json
+
+# ---------- 仅供本机手动验收的 Unity 配置 ----------
+/Assets/ResourceWorkbenchAcceptance/
+/Assets/ResourceWorkbenchAcceptance.meta
 
 # ---------- MCP 自动恢复的 NuGet 依赖 ----------
 /Assets/Plugins/NuGet/
@@ -88,8 +101,12 @@ Desktop.ini
 /Assets/YLFramework/
 /Assets/YLFramework.meta
 
-# ---------- 本机 AI 工具、指令与连接配置 ----------
+# ---------- 本机开发文档与 AI 工具配置 ----------
+/LocalDocs/
+/LocalArchives/
 .agents/
+/.ai-game-dev/
+.agent/
 .claude/
 .codex/
 .kilocode/
@@ -100,6 +117,8 @@ Desktop.ini
 /.vscode/mcp.json
 /opencode.json
 /AGENTS.md
+/PackageSources/**/AGENTS.md
+/PackageSources/**/AGENTS.md.meta
 /Assets/YLFramework/AGENTS.md
 /Assets/YLFramework/AGENTS.md.meta
 /kilocodeignore

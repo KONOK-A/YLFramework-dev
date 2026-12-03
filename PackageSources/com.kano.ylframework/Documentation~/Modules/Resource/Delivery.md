@@ -25,6 +25,8 @@ keys/IDs 在调用时冻结，空输入不能表示“全部”。取消只结�
 
 ## 启动更新窗口
 
+工作台 **构建与交付** 报告所选 Settings 的两个只读状态。`DisableCatalogUpdateOnStartup` 反映启动时是否允许 Addressables 自动检查 Catalog，`BuildRemoteCatalog` 表示是否生成远端 Catalog。开启远端 Catalog 是[签名版本发布](Authoring.md#签名版本发布)的配置前置。签名与验签由发布流程、制品和应用的信任配置共同决定。
+
 YL 仅在应用启动时允许切换 Catalog：先更新，再开放业务资源、Core/Audio 与 Localization 绑定。官方 Apply 尚在途时，业务入口拒绝加载，即使调用者已取消等待。第一次业务加载会封闭窗口；同进程重启 YL 服务不能重新获得更新权限。运行中可检查版本并下载当前 Catalog 已知内容，新目录安排到下次应用启动。
 
 受控更新须显式开启。下面是 Unity 主线程 async 方法体片段，业务 asmdef 引用 `YLFramework.Runtime` 并导入 `YLFramework.Resource`。`startup` 是应用字段；即使更新失败也不要丢弃它，应用按[停止与诊断](../Resource.md#停止与诊断)收尾后再决定退出或离线策略。
@@ -128,6 +130,8 @@ foreach (var issue in report.Issues)
 ## 可选的 Bundle 加密
 
 `com.kano.ylframework.resource-encryption` 是 Windows x64 Release Player 的选装扩展，不是主包依赖，也不自动启用。一个 Catalog 可以同时包含 `Embedded`、`RemoteHttps` 和普通组。用扩展的构建入口交付完整目录；只分发 `Player/`，按清单上传 `Upload/` 中的文件，并保存初始版本 A 的官方内容状态和加密描述。不要把构建成功当成上传成功。
+
+安装选装包后，可在工作台 **构建与交付 → 加密交付概览** 检查保护组及 Provider 配对。保护组存在或 Provider 错配时，普通构建操作旁和确认页会提醒使用正式导出器。固定加密交付关闭远端 Catalog，版本化签名加密交付开启远端 Catalog。两者都要求手动检查 Catalog。正式入口及约束以选装包手册为准。
 
 启动加密会话后再开放 Addressables 与 YL 消费者。纯随包或混合布局可用本地密钥离线读取随包章节；混合布局用 `PrepareRemoteAsync` 显式准备远端，之前保护远端项只报告保守下载量。退出前先归还业务及官方句柄。已按签名协议发行的 Player 可以通过主包事务更新和回滚加密内容。固定交付的应用仍按扩展原入口启动。v1 加密包不能直接读取；停用时恢复官方 Provider 和路径，重新构建，勿在旧密文 URL 发布明文。
 

@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -553,13 +554,17 @@ namespace YLFramework.Tests.Resource
             string complete = fixture.Artifact(117);
             string digest = Path.GetFileNameWithoutExtension(complete);
             string stem = Path.Combine(fixture.Objects, ".resume-" + digest + ".bundle");
+            File.WriteAllBytes(stem + ".part", new byte[117]);
+            WriteResumeFixture(stem, digest);
+            var originalPart = Path.Combine(fixture.Root, "original-prefix");
+            File.Move(stem + ".part", originalPart);
             File.Move(complete, stem + ".part");
-            WriteResumeFixture(stem, digest, version: 1);
             var partial = fixture.Inspect();
             Assert.That(partial.Files.Single(file => file.RelativePath.EndsWith(".part", StringComparison.Ordinal))
                 .OwnershipConfirmed, Is.False);
 
-            WriteResumeFixture(stem, digest, version: 1, length: 117);
+            File.Delete(originalPart);
+            WriteResumeFixture(stem, digest, length: 117);
             string[] before = Snapshot(fixture.Root);
             var resumed = fixture.Inspect();
             Assert.That(resumed.Files.Count, Is.EqualTo(2));
@@ -587,7 +592,7 @@ namespace YLFramework.Tests.Resource
             string stem = Path.Combine(fixture.Objects, ".resume-" + digest + ".bundle");
             string part = stem + ".part";
             File.WriteAllBytes(part, new byte[117]);
-            WriteResumeFixture(stem, digest, version: 2);
+            WriteResumeFixture(stem, digest);
 
             Assert.That(fixture.Inspect().Files.All(file => file.Retention == ResourceCacheRetention.Resumable), Is.True);
             File.AppendAllText(part, "data ahead of record");
@@ -608,22 +613,31 @@ namespace YLFramework.Tests.Resource
             Assert.That(replaced.CleanupCandidates.Certainty, Is.EqualTo(ResourceCacheCertainty.ObservedLowerBound));
         }
 
-        private static void WriteResumeFixture(string stem, string digest, int version, long length = 243)
+        private static void WriteResumeFixture(string stem, string digest, long length = 243)
         {
+            const int CheckpointVersion = 2;
+            const int PayloadBytes = 2 * sizeof(long);
+            var part = ResourceContentFileIO.ReadFileStamp(stem + ".part");
             using var marker = new BinaryWriter(File.Create(stem + ".mark"), Encoding.UTF8);
-            marker.Write(version);
+            marker.Write(CheckpointVersion);
             marker.Write("https://cdn.example.org/content/optional.bundle");
             marker.Write(digest);
             marker.Write(length);
-            marker.Write(117L);
+            marker.Write(0L);
             marker.Write("\"fixture-tag\"");
-            if (version == 2)
-            {
-                var part = ResourceContentFileIO.ReadFileStamp(stem + ".part");
-                marker.Write(part.File);
-                marker.Write(part.Volume);
-                marker.Write(part.Created);
-            }
+            marker.Write(part.File);
+            marker.Write(part.Volume);
+            marker.Write(part.Created);
+
+            // 现行记录将实体身份固定在头部，已落盘的偏移与校验值写入交替槽。
+            var payload = new byte[PayloadBytes];
+            BinaryPrimitives.WriteInt64LittleEndian(payload, 1L);
+            BinaryPrimitives.WriteInt64LittleEndian(payload.AsSpan(sizeof(long)), part.Length);
+            using var sha256 = SHA256.Create();
+            var checksum = sha256.ComputeHash(payload);
+            marker.Write(payload);
+            marker.Write(checksum);
+            marker.Write(new byte[PayloadBytes + checksum.Length]);
         }
 
         private static void ChangeFixtureAccess(string path, string operation) =>

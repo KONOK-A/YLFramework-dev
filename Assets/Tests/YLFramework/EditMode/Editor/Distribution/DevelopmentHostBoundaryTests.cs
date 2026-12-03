@@ -19,16 +19,21 @@ namespace YLFramework.Tests
         private static readonly string[] _ownedPackageNames =
         {
             "com.kano.ylframework", "com.kano.ylframework.data-assets", "com.kano.ylframework.localization", "com.kano.ylframework.save", "com.kano.ylframework.state-machine", "com.kano.ylframework.movement2d", "com.kano.ylframework.gameplay", "com.kano.ylframework.reddot", "com.kano.ylframework.excel",
-            "com.kano.ylframework.hybridclr", "com.kano.ylframework.overlap"
+            "com.kano.ylframework.hybridclr", "com.kano.ylframework.overlap", "com.kano.ylframework.resource-encryption"
         };
+
+        // 本机可额外安装编辑器工具。公开清单由 Git 索引检查约束，隔离宿主仅接受框架和通用依赖。
+        private static readonly string[] _localToolPackageNames =
+        {
+            "com.ivanmurzak.unity.mcp", "com.ivanmurzak.unity.mcp.animation", "com.ivanmurzak.unity.mcp.cinemachine",
+            "com.ivanmurzak.unity.mcp.inputsystem", "com.ivanmurzak.unity.mcp.probuilder",
+            "com.ivanmurzak.unity.mcp.particlesystem", "com.ivanmurzak.unity.mcp.navigation",
+            "com.ivanmurzak.unity.mcp.tilemap", "com.ivanmurzak.unity.mcp.timeline", "extensions.unity.playerprefsex"
+        };
+
         private static readonly string[] _allowedPackageNames =
         {
-            "com.kano.ylframework", "com.kano.ylframework.data-assets", "com.kano.ylframework.localization", "com.kano.ylframework.save", "com.kano.ylframework.state-machine", "com.kano.ylframework.movement2d", "com.kano.ylframework.gameplay", "com.kano.ylframework.reddot", "com.kano.ylframework.excel",
-            "com.kano.ylframework.hybridclr", "com.kano.ylframework.overlap",
-            "com.code-philosophy.hybridclr", "com.ivanmurzak.unity.mcp", "com.ivanmurzak.unity.mcp.animation",
-            "com.ivanmurzak.unity.mcp.cinemachine", "com.ivanmurzak.unity.mcp.inputsystem", "com.ivanmurzak.unity.mcp.probuilder",
-            "com.ivanmurzak.unity.mcp.particlesystem", "com.ivanmurzak.unity.mcp.navigation",
-            "com.ivanmurzak.unity.mcp.tilemap", "com.ivanmurzak.unity.mcp.timeline", "extensions.unity.playerprefsex",
+            "com.code-philosophy.hybridclr",
             "com.unity.2d.animation", "com.unity.2d.aseprite", "com.unity.2d.common", "com.unity.2d.pixel-perfect",
             "com.unity.2d.psdimporter", "com.unity.2d.sprite", "com.unity.2d.spriteshape", "com.unity.2d.tilemap",
             "com.unity.2d.tilemap.extras", "com.unity.2d.tooling", "com.unity.burst", "com.unity.cinemachine", "com.unity.collections",
@@ -67,8 +72,10 @@ namespace YLFramework.Tests
             var locked = (JObject)JObject.Parse(File.ReadAllText(SourcePath("Packages/packages-lock.json")))["dependencies"];
             Assert.That(dependencies, Is.Not.Null);
             Assert.That(locked, Is.Not.Null);
-            Assert.That(dependencies.Properties().Select(property => property.Name), Is.SubsetOf(_allowedPackageNames));
-            Assert.That(locked.Properties().Select(property => property.Name), Is.SubsetOf(_allowedPackageNames));
+            var sharedPackages = _ownedPackageNames.Concat(_allowedPackageNames).ToArray();
+            var sourcePackages = sharedPackages.Concat(_localToolPackageNames).ToArray();
+            Assert.That(dependencies.Properties().Select(property => property.Name), Is.SubsetOf(sourcePackages));
+            Assert.That(locked.Properties().Select(property => property.Name), Is.SubsetOf(sourcePackages));
             Assert.That((string)dependencies["com.unity.nuget.newtonsoft-json"], Is.EqualTo("3.2.2"));
             Assert.That((string)locked["com.unity.nuget.newtonsoft-json"]?["version"], Is.EqualTo("3.2.2"));
             foreach (var name in _ownedPackageNames.Where(name => dependencies[name] != null))
@@ -83,7 +90,7 @@ namespace YLFramework.Tests
             Assert.That((string)dependencies["com.kano.ylframework"], Is.EqualTo("file:../PackageSources/com.kano.ylframework"));
 
             var packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
-            Assert.That(packages.Select(package => package.name), Is.SubsetOf(_allowedPackageNames));
+            Assert.That(packages.Select(package => package.name), Is.SubsetOf(sharedPackages));
             var jsonPackage = packages.Single(package => package.name == "com.unity.nuget.newtonsoft-json");
             Assert.That(jsonPackage.version, Is.EqualTo("3.2.2"));
             Assert.That(jsonPackage.source, Is.EqualTo(UnityEditor.PackageManager.PackageSource.Registry));
@@ -117,7 +124,7 @@ namespace YLFramework.Tests
                 "Physics2DSettings.asset", "PresetManager.asset", "ProjectSettings.asset", "ProjectVersion.txt", "QualitySettings.asset",
                 "SceneTemplateSettings.json", "ShaderGraphSettings.asset", "TagManager.asset", "TimelineSettings.asset", "TimeManager.asset",
                 "UnityConnectSettings.asset", "URPProjectSettings.asset", "VersionControlSettings.asset", "VFXManager.asset", "XRSettings.asset",
-                "YLFramework"
+                "VisualScriptingSettings.asset", "YLFramework"
             };
             Assert.That(Directory.GetFileSystemEntries(SourcePath("ProjectSettings")).Select(Path.GetFileName), Is.SubsetOf(allowedSettings));
 

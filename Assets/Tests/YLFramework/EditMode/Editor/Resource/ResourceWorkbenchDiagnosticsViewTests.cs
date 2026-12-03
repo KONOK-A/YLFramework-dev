@@ -1,0 +1,436 @@
+using System;
+using System.Collections;
+using System.Diagnostics;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.UIElements;
+using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
+using YLFramework.Editor.Resource;
+using YLFramework.Resource;
+
+namespace YLFramework.Tests.Resource
+{
+    [Category("YL.Resource.Addressables")]
+    public sealed class ResourceWorkbenchDiagnosticsViewTests
+    {
+        [UnityTest]
+        public IEnumerator EventAndSnapshotSearchControlsShareTheWorkbenchTheme()
+        {
+            var history = new ResourceWorkbenchSnapshotView.State();
+            var report = new ResourceDiagnosticsReport(ResourceSystemState.Ready, 1, null, null, null, null, null, null, null);
+            history.Record(report, Array.Empty<ResourceDiagnosticsReport>());
+            var window = ScriptableObject.CreateInstance<DiagnosticsWindow>();
+            window.Show();
+            try
+            {
+                var root = window.rootVisualElement;
+                var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(FrameworkPackagePaths.AssetPath(
+                    typeof(ResourceWorkbenchWindow).Assembly, "Editor/Systems/Resource/Workbench/ResourceWorkbench.uss"));
+                Assert.That(sheet, Is.Not.Null);
+                root.styleSheets.Add(sheet);
+                root.AddToClassList("yl-shell");
+                using var view = new ResourceWorkbenchDiagnosticsView(new ResourceWorkbenchDiagnosticsView.State(), history);
+                root.Add(view.Root);
+                foreach (var id in new[] { "workbench-event-filter", "workbench-snapshot-filter" })
+                {
+                    if (id == "workbench-snapshot-filter")
+                    {
+                        Submit(root.Q<Button>("workbench-diagnostics-snapshots-tab"));
+                    }
+                    var search = root.Q<ToolbarSearchField>(id);
+                    Assert.That(search, Is.Not.Null);
+                    Assert.That(search.tooltip, Is.Null.Or.Empty);
+                    var placeholder = search.parent.Q<Label>(className: "yl-search-placeholder");
+                    Assert.That(placeholder.text, Does.Contain("搜索"));
+                    Assert.That(placeholder.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                    search.value = "测试筛选";
+                    Assert.That(placeholder.style.display.value, Is.EqualTo(DisplayStyle.None));
+                    foreach (var isDark in new[] { true, false })
+                    {
+                        root.EnableInClassList("yl-dark", isDark);
+                        root.EnableInClassList("yl-light", !isDark);
+                        yield return ResourceWorkbenchViewTests.VerifySearchControls(search, isDark);
+                    }
+                    if (id == "workbench-snapshot-filter")
+                    {
+                        var locate = root.Q<Button>("workbench-snapshot-locate");
+                        var metrics = root.Query(className: "yl-snapshot-metric").ToList();
+                        Assert.That(metrics.Count, Is.EqualTo(6));
+                        Assert.That(locate.worldBound.center.y, Is.EqualTo(search.worldBound.center.y).Within(1));
+                        foreach (var metric in metrics)
+                        {
+                            Assert.That(metric.layout.width, Is.EqualTo(metrics[0].layout.width).Within(1));
+                        }
+                    }
+                    var clear = search.Q(className: "unity-search-field-base__cancel-button");
+                    ResourceWorkbenchViewTests.SendPointerClick(clear, 0);
+                    yield return WaitFor(() => string.IsNullOrEmpty(search.value));
+                    root.Q<Button>("workbench-diagnostics-events-tab").Focus();
+                    yield return WaitFor(() => placeholder.style.display.value == DisplayStyle.Flex);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EventHeaderTracksVisibleColumnsWhenFilteringRemovesTheScrollbar()
+        {
+            var state = new ResourceWorkbenchDiagnosticsView.State();
+            state.RefreshEvents();
+            var events = new ResourceEventRow[80];
+            for (int i = 0; i < events.Length; i++)
+            {
+                events[i] = Row(i + 1, i + 1, i == 0 ? ResourceRequestStatus.Failed : ResourceRequestStatus.Succeeded);
+            }
+            state.UpdateEvents(events, dropped: 0);
+            var window = ScriptableObject.CreateInstance<DiagnosticsWindow>();
+            try
+            {
+                window.Show();
+                var root = window.rootVisualElement;
+                root.style.width = 960;
+                root.style.height = 500;
+                root.styleSheets.Add(AssetDatabase.LoadAssetAtPath<StyleSheet>(FrameworkPackagePaths.AssetPath(
+                    typeof(ResourceWorkbenchWindow).Assembly, "Editor/Systems/Resource/Workbench/ResourceWorkbench.uss")));
+                root.AddToClassList("yl-shell");
+                root.AddToClassList("yl-dark");
+                using var view = new ResourceWorkbenchDiagnosticsView(state, new ResourceWorkbenchSnapshotView.State());
+                root.Add(view.Root);
+                var list = root.Q<ListView>("workbench-event-list");
+                var scroll = list.Q<ScrollView>();
+                var header = root.Q(className: "yl-diagnostics-event-header");
+                var all = root.Q<Button>("workbench-event-all");
+                var failed = root.Q<Button>("workbench-event-failures");
+                var search = root.Q("workbench-event-filter");
+                foreach (bool filter in new[] { false, true, false })
+                {
+                    Submit(filter ? failed : all);
+                    yield return WaitFor(() => list.itemsSource.Count == (filter ? 1 : events.Length) &&
+                        list.GetRootElementForIndex(0)?.layout.width > 0 &&
+                        (scroll.verticalScroller.resolvedStyle.display == DisplayStyle.Flex) == !filter);
+                    yield return null;
+                    var row = list.GetRootElementForIndex(0);
+                    foreach (string part in new[] { "sequence", "source", "status", "elapsed", "diagnostic", "late" })
+                    {
+                        string column = "yl-diagnostics-event-" + part;
+                        var title = header.Q<Label>(className: column);
+                        var value = row.Q<Label>(className: column);
+                        Assert.That(value, Is.Not.Null, column);
+                        string bounds = $"{column}，筛选 {filter}，标题 {title.worldBound}，值 {value.worldBound}，" +
+                            $"表头 {header.worldBound}，行 {row.worldBound}，内容 {row.contentRect}";
+                        Assert.That(value.worldBound.xMin, Is.EqualTo(title.worldBound.xMin).Within(1), bounds);
+                        Assert.That(value.worldBound.xMax, Is.EqualTo(title.worldBound.xMax).Within(1), bounds);
+                    }
+                    Assert.That(all.worldBound.center.y, Is.EqualTo(search.worldBound.center.y).Within(1));
+                    Assert.That(failed.worldBound.xMin, Is.EqualTo(all.worldBound.xMax).Within(1));
+                    Assert.That(failed.parent.worldBound.xMax - failed.worldBound.xMax,
+                        Is.EqualTo(all.worldBound.xMin - all.parent.worldBound.xMin).Within(1));
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [Test]
+        public void EventProjectionReusesRowsAndHandlesSequenceReuse()
+        {
+            var state = new ResourceWorkbenchDiagnosticsView.State();
+            var first = Row(sequence: 1, requestId: 11, ResourceRequestStatus.Succeeded);
+            var failed = Row(sequence: 2, requestId: 12, ResourceRequestStatus.Failed, isLate: true);
+            Assert.That(state.UpdateEvents(new[] { first, failed }, 0), Is.True);
+            var original = state.DisplayedEvents;
+            var selected = state.Events[0];
+            state.Selected = selected;
+
+            Assert.That(state.UpdateEvents(new[] { first, failed }, 0), Is.False);
+            Assert.That(state.DisplayedEvents, Is.SameAs(original));
+            Assert.That(original[0], Does.StartWith("#2 session 1 request 12 Snapshot DiagnosticId 5 load 18 work 23"));
+            Assert.That(original[0], Does.Contain("key 0000000000000ACE owner 000000000000002A"));
+            Assert.That(original[0], Does.EndWith("Failed LoadFailed (late)"));
+
+            var next = Row(sequence: 3, requestId: 13, ResourceRequestStatus.Pending);
+            Assert.That(state.UpdateEvents(new[] { failed, next }, 1), Is.True);
+            Assert.That(state.Dropped, Is.EqualTo(1));
+            Assert.That(state.Events[1], Is.SameAs(selected));
+            Assert.That(state.DisplayedEvents[1], Is.SameAs(original[0]));
+            Assert.That(state.Selected, Is.SameAs(selected));
+
+            var afterClear = Row(sequence: 1, requestId: 14, ResourceRequestStatus.Succeeded);
+            var afterClearNext = Row(sequence: 2, requestId: 15, ResourceRequestStatus.Succeeded);
+            Assert.That(state.UpdateEvents(new[] { afterClear, afterClearNext }, 0), Is.True);
+            Assert.That(state.Dropped, Is.Zero);
+            Assert.That(state.Selected, Is.Null);
+            Assert.That(state.DisplayedEvents[0], Does.Contain("request 15").And.Not.Contain("(late)"));
+        }
+
+        [UnityTest]
+        public IEnumerator SelectedSegmentKeepsKeyboardFocusRingUnderThePointerInBothThemes()
+        {
+            var window = ScriptableObject.CreateInstance<DiagnosticsWindow>();
+            window.position = new Rect(40, 40, 950, 600);
+            window.wantsMouseMove = true;
+            window.Show();
+            window.Focus();
+            try
+            {
+                var root = window.rootVisualElement;
+                root.AddToClassList("yl-shell");
+                var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(FrameworkPackagePaths.AssetPath(
+                    typeof(ResourceWorkbenchWindow).Assembly, "Editor/Systems/Resource/Workbench/ResourceWorkbench.uss"));
+                Assert.That(sheet, Is.Not.Null);
+                root.styleSheets.Add(sheet);
+                ResourceWorkbenchInteraction.BindWindow(root);
+                using var view = new ResourceWorkbenchDiagnosticsView(new ResourceWorkbenchDiagnosticsView.State(),
+                    new ResourceWorkbenchSnapshotView.State());
+                root.Add(view.Root);
+                foreach (var (activeId, nextId) in new[]
+                {
+                    ("workbench-diagnostics-events-tab", "workbench-diagnostics-snapshots-tab"),
+                    ("workbench-event-all", "workbench-event-failures")
+                })
+                {
+                    var active = root.Q<Button>(activeId);
+                    var next = root.Q<Button>(nextId);
+                    bool isHovered = false;
+                    active.RegisterCallback<PointerEnterEvent>(_ => isHovered = true);
+                    active.RegisterCallback<PointerLeaveEvent>(_ => isHovered = false);
+                    yield return WaitFor(() => active.worldBound.height > 0 && next.worldBound.height > 0);
+                    foreach (bool isDark in new[] { true, false })
+                    {
+                        root.EnableInClassList("yl-dark", isDark);
+                        root.EnableInClassList("yl-light", !isDark);
+                        // 等换肤和窗口激活完成，再按当前命中区域模拟指针与键盘的交接。
+                        yield return null;
+                        yield return WaitFor(() => EditorWindow.focusedWindow == window &&
+                            root.panel.Pick(active.worldBound.center) == active &&
+                            root.panel.Pick(next.worldBound.center) == next);
+                        window.SendEvent(new Event { type = EventType.MouseMove, mousePosition = next.worldBound.center });
+                        next.Focus();
+                        yield return WaitFor(() => root.focusController.focusedElement == next);
+                        window.SendEvent(new Event { type = EventType.MouseMove, mousePosition = active.worldBound.center });
+                        yield return WaitFor(() => isHovered, () => $"Pointer did not enter {activeId}.");
+                        window.SendEvent(new Event
+                        {
+                            type = EventType.KeyDown,
+                            keyCode = KeyCode.Tab,
+                            character = '\t',
+                            modifiers = EventModifiers.Shift
+                        });
+                        yield return WaitFor(() => root.focusController.focusedElement == active);
+                        Assert.That(active.ClassListContains("yl-tab-active"), Is.True);
+                        Assert.That(root.ClassListContains("yl-focus-keyboard"), Is.True);
+                        Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#8FC9FF" : "#155798", out var ring), Is.True);
+                        Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#2F486A" : "#BBD2EF", out var selected), Is.True);
+                        yield return WaitFor(() => active.resolvedStyle.borderTopColor == ring &&
+                            active.resolvedStyle.backgroundColor == selected, () =>
+                            $"{activeId} dark={isDark} hover={isHovered}, border=" +
+                            $"{ColorUtility.ToHtmlStringRGBA(active.resolvedStyle.borderTopColor)}, fill=" +
+                            $"{ColorUtility.ToHtmlStringRGBA(active.resolvedStyle.backgroundColor)}.");
+                        Assert.That(isHovered, Is.True, $"{activeId} 暗色={isDark}，键盘切换焦点后指针应仍位于选中项上。");
+                    }
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EditReservationUsesTheMenuFlagWithoutRefreshingTheEventProjection()
+        {
+            const string RecordMenu = "YLFramework/Resource/录制下次运行";
+            bool wasArmed = ResourceEventHistory.IsNextPlayArmed;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                ResourceEventHistory.SetNextPlayRecording(false);
+                window = ScriptableObject.CreateInstance<ResourceWorkbenchWindow>();
+                window.ShowUtility();
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-tab-diagnostics")?.panel != null);
+#if UNITY_6000_0_OR_NEWER
+                root.Q<TabView>("workbench-pages").activeTab = root.Q<Tab>("workbench-tab-diagnostics");
+#else
+                Submit(root.Q<Button>("workbench-tab-diagnostics"));
+#endif
+                yield return WaitFor(() => root.Q<Button>("workbench-event-record")?.panel != null);
+                var record = root.Q<Button>("workbench-event-record");
+                var status = root.Q<Label>("workbench-event-record-status");
+                var cached = window.DisplayedEvents;
+                var revision = ResourceEventHistory.Revision;
+                Assert.That(root.Q<IMGUIContainer>("workbench-diagnostics"), Is.Null);
+                Assert.That(record.text, Is.EqualTo("预约下次运行"));
+                Assert.That(record.tooltip, Does.Contain("下一次运行").And.Contain("预约仍会失效"));
+                var eventsTab = root.Q<Button>("workbench-diagnostics-events-tab");
+                var snapshotsTab = root.Q<Button>("workbench-diagnostics-snapshots-tab");
+                Assert.That(eventsTab.tooltip, Does.Contain("会话指纹"));
+                Assert.That(snapshotsTab.tooltip, Does.Contain("手动采集").And.Contain("明文"));
+                var help = root.Q<Button>("workbench-help-diagnostics");
+                var note = root.Q<Label>("workbench-help-diagnostics-note");
+                Assert.That(help.text, Is.EqualTo("?"));
+                Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Submit(help);
+                Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(note.text, Does.Contain("退出运行时清空请求事件和淘汰计数").And.Contain("手动采集"));
+                Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.False);
+                Assert.That(root.Q<Button>(record.name), Is.SameAs(record));
+
+                Submit(record);
+                Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.True);
+                Assert.That(record.text, Is.EqualTo("取消预约"));
+                Assert.That(record.tooltip, Does.Contain("取消已预约"));
+                Assert.That(status.text, Is.EqualTo("已预约下次运行"));
+                Submit(record);
+                Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.False);
+
+                Assert.That(EditorApplication.ExecuteMenuItem(RecordMenu), Is.True);
+                yield return WaitFor(() => record.text == "取消预约");
+                Assert.That(Menu.GetChecked(RecordMenu), Is.True);
+                Assert.That(EditorApplication.ExecuteMenuItem(RecordMenu), Is.True);
+                yield return WaitFor(() => record.text == "预约下次运行");
+                Assert.That(Menu.GetChecked(RecordMenu), Is.False);
+                ResourceWorkbenchWindow.ArmNextPlay();
+                yield return WaitFor(() => record.text == "取消预约");
+                Assert.That(ResourceEventHistory.Revision, Is.EqualTo(revision));
+                Assert.That(window.DisplayedEvents, Is.SameAs(cached));
+
+                Submit(snapshotsTab);
+                Assert.That(root.Q("workbench-event-list"), Is.Null);
+                Assert.That(root.Q<Button>(help.name), Is.SameAs(help));
+                Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                var emptySnapshot = root.Q<Label>("workbench-snapshot-empty");
+                Assert.That(emptySnapshot.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Submit(help);
+                Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(root.Q<Label>(emptySnapshot.name), Is.SameAs(emptySnapshot));
+                Assert.That(emptySnapshot.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.True);
+                Submit(eventsTab);
+                Assert.That(root.Q<Button>("workbench-event-record").text, Is.EqualTo("取消预约"));
+                Assert.That(window.DisplayedEvents, Is.SameAs(cached));
+            }
+            finally
+            {
+                ResourceEventHistory.SetNextPlayRecording(wasArmed);
+                Menu.SetChecked(RecordMenu, wasArmed);
+                if (window)
+                {
+                    window.Close();
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LocalizedStatusAndLateMarkerFilterWithoutChangingClipboardText()
+        {
+            var state = new ResourceWorkbenchDiagnosticsView.State();
+            state.RefreshEvents();
+            state.UpdateEvents(new[]
+            {
+                Row(sequence: 1, requestId: 11, ResourceRequestStatus.Succeeded),
+                Row(sequence: 2, requestId: 12, ResourceRequestStatus.Failed, isLate: true)
+            }, dropped: 7);
+            var clipboard = EditorGUIUtility.systemCopyBuffer;
+            var window = ScriptableObject.CreateInstance<DiagnosticsWindow>();
+            window.Show();
+            try
+            {
+                using var view = new ResourceWorkbenchDiagnosticsView(state, new ResourceWorkbenchSnapshotView.State());
+                window.rootVisualElement.Add(view.Root);
+                yield return WaitFor(() => view.Root.panel != null);
+                var list = view.Root.Q<ListView>("workbench-event-list");
+                var counts = view.Root.Q<Label>("workbench-event-counts");
+                var query = view.Root.Q<UnityEditor.UIElements.ToolbarSearchField>("workbench-event-filter");
+                var cached = state.DisplayedEvents;
+                var all = view.Root.Q<Button>("workbench-event-all");
+                var failures = view.Root.Q<Button>("workbench-event-failures");
+                Assert.That(failures.parent, Is.SameAs(all.parent));
+                Assert.That(all.parent.ClassListContains("yl-diagnostics-filter-track"), Is.True);
+                Assert.That(all.ClassListContains("yl-tab-active"), Is.True);
+                Assert.That(failures.ClassListContains("yl-tab-active"), Is.False);
+                Assert.That(view.Root.Q<Button>("workbench-event-clear").ClassListContains("yl-danger"), Is.True);
+                Assert.That(list.ClassListContains("yl-selectable-list"), Is.True);
+
+                query.value = "迟到";
+                Assert.That(counts.text, Is.EqualTo("命中 1 条 · 保留 2 条 · 淘汰 7 条"));
+                Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+                Assert.That(list.itemsSource[0], Is.SameAs(state.Events[0]));
+                var copy = view.Root.Q<Button>("workbench-event-copy");
+                yield return WaitFor(() => copy.layout.width > 0);
+                var copyBounds = copy.worldBound;
+                Submit(copy);
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(cached[0]));
+                Assert.That(cached[0], Does.EndWith("(late)"));
+                var feedback = view.Root.Q<Label>("workbench-copy-feedback");
+                Assert.That(feedback.text, Is.EqualTo("已复制筛选结果"));
+                Assert.That(feedback.style.position.value, Is.EqualTo(Position.Absolute));
+                Assert.That(feedback.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                Assert.That(copy.parent.Contains(feedback), Is.False);
+                yield return null;
+                Assert.That(copy.worldBound, Is.EqualTo(copyBounds));
+
+                query.value = "成功";
+                Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+                Assert.That(list.itemsSource[0], Is.SameAs(state.Events[1]));
+                Assert.That(state.DisplayedEvents, Is.SameAs(cached));
+            }
+            finally
+            {
+                EditorGUIUtility.systemCopyBuffer = clipboard;
+                window.Close();
+            }
+        }
+
+        private static ResourceEventRow Row(long sequence, long requestId, ResourceRequestStatus status, bool isLate = false)
+        {
+            var trace = new ResourceEventTrace
+            {
+                SessionId = 1,
+                Source = ResourceEventSource.ScopeLoad,
+                Id = requestId,
+                LoadId = 18,
+                WorkId = 23,
+                DiagnosticId = 5,
+                KeyFingerprint = 0xACE,
+                OwnerFingerprint = 0x2A,
+                Started = Stopwatch.GetTimestamp()
+            };
+            ResourceError? error = status == ResourceRequestStatus.Failed ? ResourceError.LoadFailed : null;
+            return new ResourceEventRow(sequence, trace, ResourceEventKind.Terminal, status, error, isLate);
+        }
+
+        private static void Submit(Button button)
+        {
+            Assert.That(button, Is.Not.Null);
+            using var submit = NavigationSubmitEvent.GetPooled();
+            submit.target = button;
+            button.SendEvent(submit);
+        }
+
+        private static IEnumerator WaitFor(Func<bool> condition, Func<string> describe = null)
+        {
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            while (!condition() && EditorApplication.timeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+            if (!condition())
+            {
+                Assert.Fail(describe?.Invoke() ?? "The diagnostics Toolkit view did not reach the expected state.");
+            }
+        }
+
+        private sealed class DiagnosticsWindow : EditorWindow
+        {
+        }
+    }
+}

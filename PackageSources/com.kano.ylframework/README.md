@@ -6,9 +6,9 @@
 
 - 基础机制可独立使用，不要求创建 `YLFrameworkRoot` 或启动业务 Module。
 - `YLFramework.Runtime` / `YLFramework.Editor` 是两个主体程序集；Foundation、Core、Systems、Utilities 是包内职责区，不是四个独立安装包。
-- 包含正式 UI 模板、许可证、使用手册、Roslyn Analyzer，以及需显式导入的 Resource Startup 样例。资源加载依赖官方 Addressables。
+- 包含正式 UI 模板、许可证、使用手册、Roslyn Analyzer，以及需显式导入的 Basic Panels 与 Resource Startup 样例。资源加载依赖官方 Addressables。
 - DOTween Action 适配源码随主包提供，只有准备外置 SDK 和 `DOTWEEN` 时才编译；主包不捆绑 SDK。
-- 配置、存档、本地化、玩法和远端 Bundle 加密等能力各有独立包；普通资源接入不安装加密扩展。测试、仓库工具、MCP 和开发宿主设置不属于本包。
+- 配置、存档、本地化、玩法和远端 Bundle 加密等能力各有独立包；普通资源接入不安装加密扩展。测试、仓库工具和开发宿主设置不属于本包。
 
 ## 接入
 
@@ -26,7 +26,7 @@
 - [音频播放](Documentation~/Modules/Audio.md)
 - [编辑器工具与生成输出](Documentation~/Modules/Editor.md)
 
-`Documentation~` 不进入 AssetDatabase，请从包的实际磁盘目录打开 Markdown。Package Manager 的 Samples 中显式 Import 后，`Samples~/ResourceStartup` 才作为使用工程副本参与编译。
+`Documentation~` 不进入 AssetDatabase，请从包的实际磁盘目录打开 Markdown。Package Manager 的 Samples 中显式 Import 后，`Samples~/BasicPanels` 与 `Samples~/ResourceStartup` 才作为使用工程副本参与编译。
 
 包源码是输入；配置、工作簿和生成代码由使用工程拥有，默认根为 `Assets/YLFrameworkData`。包的安装或移除不负责删除这些数据。
 

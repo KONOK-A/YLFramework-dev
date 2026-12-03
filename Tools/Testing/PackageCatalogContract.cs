@@ -83,14 +83,19 @@ namespace YLFramework.Testing
                         bool tmpCode = Text(package, "id") == "com.kano.ylframework.localization" &&
                             name == "YLFramework.Localization.TMP" && Text(version, "name") == "com.unity.textmeshpro" &&
                             Text(version, "expression") == "1.0.0" && Text(version, "define") == "YL_LOCALIZATION_TMP";
-                        bool legacyPlayerData = Text(package, "id") == "com.kano.ylframework" && name == "YLFramework.Editor" &&
+                        string expression = Text(version, "expression");
+                        string symbol = Text(version, "define");
+                        bool isAddressablesCode = Text(package, "id") == "com.kano.ylframework" && name == "YLFramework.Editor" &&
                             path == "Editor/YLFramework.Editor.asmdef" && !(bool)assembly["player"] && defines.Count == 0 &&
-                            Text(version, "name") == "com.unity.addressables" && Text(version, "expression") == "[1.25.0]" &&
-                            Text(version, "define") == "YL_ADDRESSABLES_LEGACY_PLAYER_DATA";
-                        if (tmpCode || legacyPlayerData)
+                            Text(version, "name") == "com.unity.addressables" &&
+                            ((expression == "[1.25.0]" && symbol == "YL_ADDRESSABLES_LEGACY_PLAYER_DATA") ||
+                             (expression == "[2.10.3,3.0.0)" && symbol == "YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS"));
+                        if (tmpCode || isAddressablesCode)
                         {
-                            if (defines.Contains(Text(version, "define")) || !versionDefines.Add(Text(version, "define")))
+                            if (defines.Contains(symbol) || !versionDefines.Add(symbol))
+                            {
                                 throw Error("A native code condition cannot be a catalog assembly gate.");
+                            }
                             continue;
                         }
                         if ((!ids.Contains(Text(version, "name")) && Text(version, "name") != "com.code-philosophy.hybridclr") ||
@@ -147,8 +152,11 @@ namespace YLFramework.Testing
                     string path = Text(assembly, "path");
                     result.Add(new JObject
                     {
-                        ["name"] = Text(assembly, "name"), ["package"] = Text(package, "name"), ["path"] = path,
-                        ["directory"] = path.Substring(0, path.LastIndexOf('/')), ["player"] = (bool)assembly["player"],
+                        ["name"] = Text(assembly, "name"),
+                        ["package"] = Text(package, "name"),
+                        ["path"] = path,
+                        ["directory"] = path.Substring(0, path.LastIndexOf('/')),
+                        ["player"] = (bool)assembly["player"],
                         ["enabled"] = !path.StartsWith("Samples~/", StringComparison.Ordinal) && ((JArray)assembly["defineConstraints"]).All(value => defines.Contains((string)value))
                     });
                 }

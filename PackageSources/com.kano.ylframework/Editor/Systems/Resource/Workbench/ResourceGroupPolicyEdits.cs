@@ -1,0 +1,491 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
+using UnityEngine;
+using UnityEngine.ResourceManagement.ResourceProviders;
+using CompressionMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundleCompressionMode;
+using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
+
+namespace YLFramework.Editor.Resource
+{
+    internal static partial class ResourceGroupPolicyEdits
+    {
+        private const string UndoLabel = "修改 Addressables 分组策略";
+
+        internal enum PathTemplate
+        {
+            Existing,
+            Local,
+            Remote
+        }
+
+        internal static AddressableAssetSettings ReadGroupSettings(AddressableAssetGroup group)
+        {
+            if (!group)
+            {
+                return null;
+            }
+
+            // 官方 Group.Settings 可能加载默认 Settings 来填充缺失的归属。
+            using var serialized = new SerializedObject(group);
+            return serialized.FindProperty("m_Settings")?.objectReferenceValue as AddressableAssetSettings;
+        }
+
+        internal static string ReadActiveProfileId(AddressableAssetSettings settings)
+        {
+            if (!settings)
+            {
+                return null;
+            }
+
+            // 官方取值会初始化缺失的 Profile，浏览时只读已存值。
+            using var serialized = new SerializedObject(settings);
+            return serialized.FindProperty(ResourceActiveProfiles.ActiveIdProperty)?.stringValue;
+        }
+
+        internal readonly struct PathPair
+        {
+            internal readonly string BuildId;
+            internal readonly string LoadId;
+
+            internal PathPair(string buildId, string loadId)
+            {
+                BuildId = buildId;
+                LoadId = loadId;
+            }
+
+            internal bool Available => !string.IsNullOrEmpty(BuildId) && !string.IsNullOrEmpty(LoadId) && BuildId != LoadId;
+
+            internal bool Matches(PathPair other) => BuildId == other.BuildId && LoadId == other.LoadId;
+        }
+
+        internal sealed class Draft
+        {
+            private readonly BundledAssetGroupSchema _schema;
+            private readonly AddressableAssetGroup _group;
+            private readonly AddressableAssetSettings _settings;
+            private readonly PathPair _current;
+            private readonly PathPair _local;
+            private readonly PathPair _remote;
+            private readonly string _original;
+            private readonly BuildTarget _target;
+            private readonly string _profileId;
+            private readonly PathTemplate _initialPath;
+            private readonly (PackingMode, CompressionMode, bool, bool, bool, bool) _initialPolicy;
+#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+            private BundledAssetGroupSchema.DefaultSchemaSettings _inheritedValues;
+#endif
+
+            internal PathTemplate Path
+            {
+                get; set;
+            }
+            internal PackingMode Packing
+            {
+                get; set;
+            }
+            internal CompressionMode Compression
+            {
+                get; set;
+            }
+            internal bool InBuild
+            {
+                get; set;
+            }
+            internal bool AddressKey
+            {
+                get; set;
+            }
+            internal bool GuidKey
+            {
+                get; set;
+            }
+            internal bool LabelKey
+            {
+                get; set;
+            }
+            internal bool InheritsDefaults
+            {
+                get;
+            }
+            internal bool OverrideDefaults
+            {
+                get; private set;
+            }
+            internal string NotificationWarning
+            {
+                get; private set;
+            }
+            internal bool CanOverrideDefaults
+            {
+                get;
+            }
+
+            internal Draft(AddressableAssetGroup group)
+            {
+                _group = group;
+                _settings = ReadGroupSettings(group);
+                if (!_settings || _settings.profileSettings == null || !_settings.groups.Contains(group))
+                {
+                    throw new InvalidOperationException("该分组缺少有效的官方资源设置。");
+                }
+
+                _schema = FindStandardSchema(group);
+                if (!_schema || _schema.Group != group)
+                {
+                    throw new InvalidOperationException("此分组的策略由官方 Inspector 管理。");
+                }
+
+                using var serialized = new SerializedObject(_schema);
+                _profileId = ReadActiveProfileId(_settings);
+                _target = EditorUserBuildSettings.activeBuildTarget;
+                _current = new PathPair(_schema.BuildPath?.Id, _schema.LoadPath?.Id);
+                var variables = ReadVariables(_settings);
+                _local = GetPair(variables, PathTemplate.Local);
+                _remote = GetPair(variables, PathTemplate.Remote);
+                _initialPath = _local.Available && _current.Matches(_local) ? PathTemplate.Local :
+                    _remote.Available && _current.Matches(_remote) ? PathTemplate.Remote : PathTemplate.Existing;
+                Path = _initialPath;
+                Packing = _schema.BundleMode;
+                // 官方取值可显示平台默认值，Packed 构建器使用这里的存储字段。
+                Compression = (CompressionMode)Property(serialized, "m_Compression").intValue;
+                InBuild = _schema.IncludeInBuild;
+                AddressKey = _schema.IncludeAddressInCatalog;
+                GuidKey = _schema.IncludeGUIDInCatalog;
+                LabelKey = _schema.IncludeLabelsInCatalog;
+                if (!Enum.IsDefined(typeof(PackingMode), Packing) ||
+                    !Enum.IsDefined(typeof(CompressionMode), Compression))
+                {
+                    throw new InvalidOperationException("分组包含未识别的打包或压缩方式，请在官方 Inspector 中核对。");
+                }
+
+#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+                InheritsDefaults = _schema.UseDefaultSchemaSettings;
+                CanOverrideDefaults = InheritsDefaults && _initialPath != PathTemplate.Existing && HasCurrentProfileFormat(_settings);
+#endif
+                _initialPolicy = CurrentPolicy;
+                _original = EditorJsonUtility.ToJson(_schema);
+            }
+
+            internal bool IsFor(AddressableAssetSettings settings, AddressableAssetGroup group) =>
+                _settings == settings && _group == group;
+
+            internal bool IsReadOnly => !_group || !_schema || _group.ReadOnly ||
+                ((_group.hideFlags | _schema.hideFlags) & HideFlags.NotEditable) != 0 ||
+                !EditorUtility.IsPersistent(_schema);
+
+            internal bool ContainsCustomPath => _initialPath == PathTemplate.Existing;
+            internal bool HasPathChange => Path != _initialPath;
+            internal bool HasChanges => HasPathChange || CurrentPolicy != _initialPolicy || OverrideDefaults;
+            private (PackingMode, CompressionMode, bool, bool, bool, bool) CurrentPolicy =>
+                (Packing, Compression, InBuild, AddressKey, GuidKey, LabelKey);
+
+            internal ((string Variable, string Value) Build, (string Variable, string Value) Load, string Error)
+                DescribePaths(bool evaluate)
+            {
+                if (evaluate)
+                {
+                    EnsureCurrent();
+                    if (!HasCurrentProfileFormat(_settings))
+                    {
+                        throw new InvalidOperationException("旧格式的路径变量请在官方 Profile 中核对。");
+                    }
+
+                    if (Path != PathTemplate.Existing)
+                    {
+                        ValidatePath(SelectPair(Path));
+                    }
+                }
+
+                PathPair pair = SelectPair(Path);
+                if (Path != PathTemplate.Existing && !pair.Available)
+                {
+                    return (default, default, "当前资源设置缺少完整的构建与加载路径变量。");
+                }
+
+                var variables = ReadVariables(_settings);
+                var profiles = _settings.profileSettings;
+                bool hasProfile = !string.IsNullOrEmpty(_profileId) &&
+                    !string.IsNullOrEmpty(profiles.GetProfileName(_profileId));
+                return (Describe(pair.BuildId), Describe(pair.LoadId), null);
+
+                (string Variable, string Value) Describe(string id)
+                {
+                    string variable = variables.Find(item => item.Id == id).Name;
+                    var raw = variable != null && hasProfile ? profiles.GetValueById(_profileId, id) :
+                        variable == null && !Guid.TryParse(id, out _) ? id : null;
+                    var value = string.IsNullOrWhiteSpace(raw) || raw == AddressableAssetProfileSettings.undefinedEntryValue
+                        ? "未配置"
+                        : evaluate && hasProfile ? profiles.EvaluateString(_profileId, raw) : raw;
+                    return (variable, value);
+                }
+            }
+
+            internal void UseGroupCompression()
+            {
+#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+                EnsureCurrent();
+                if (!CanOverrideDefaults)
+                {
+                    throw new InvalidOperationException("请先在官方 Inspector 核对该分组的继承设置。");
+                }
+
+                _inheritedValues = _schema.GetDefaultSchemaSettings();
+                OverrideDefaults = true;
+#else
+                throw new InvalidOperationException("当前 Addressables 版本使用本组压缩设置。");
+#endif
+            }
+
+            internal bool Apply()
+            {
+                EnsureCurrent();
+                if (IsReadOnly || !AssetDatabase.IsOpenForEdit(_schema))
+                {
+                    throw new InvalidOperationException("此分组策略资产不可写。");
+                }
+
+                if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling ||
+                    EditorApplication.isUpdating || BuildPipeline.isBuildingPlayer)
+                {
+                    throw new InvalidOperationException("请等待编辑器空闲后应用分组策略。");
+                }
+
+                var pair = SelectPair(Path);
+                if (Path != _initialPath)
+                {
+                    ValidatePath(pair);
+                }
+
+                if (!Enum.IsDefined(typeof(PackingMode), Packing) ||
+                    !Enum.IsDefined(typeof(CompressionMode), Compression))
+                {
+                    throw new InvalidOperationException("分组包含未识别的打包或压缩方式，请在官方 Inspector 中核对。");
+                }
+
+                using var serialized = new SerializedObject(_schema);
+                if (InheritsDefaults && !OverrideDefaults &&
+                    (int)Compression != Property(serialized, "m_Compression").intValue)
+                {
+                    throw new InvalidOperationException("请先明确选择改用本组压缩设置。");
+                }
+
+                // 一次提交完整序列化变更，避免两个公开路径 setter 同步通知出不完整的路径对。
+                if (!_current.Matches(pair))
+                {
+                    var buildPath = Property(serialized, "m_BuildPath.m_Id");
+                    var loadPath = Property(serialized, "m_LoadPath.m_Id");
+                    buildPath.stringValue = pair.BuildId;
+                    loadPath.stringValue = pair.LoadId;
+                }
+
+                SetNumber(serialized, "m_BundleMode", (int)Packing);
+                if (!InheritsDefaults || OverrideDefaults)
+                {
+                    SetNumber(serialized, "m_Compression", (int)Compression);
+                }
+
+                SetFlag(serialized, "m_IncludeInBuild", InBuild);
+                SetFlag(serialized, "m_IncludeAddressInCatalog", AddressKey);
+                SetFlag(serialized, "m_IncludeGUIDInCatalog", GuidKey);
+                SetFlag(serialized, "m_IncludeLabelsInCatalog", LabelKey);
+#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+                if (OverrideDefaults)
+                {
+                    FreezeInheritedSettings(serialized);
+                }
+#endif
+                if (!serialized.hasModifiedProperties)
+                {
+                    return false;
+                }
+
+                Undo.IncrementCurrentGroup();
+                int undoGroup = Undo.GetCurrentGroup();
+                Undo.SetCurrentGroupName(UndoLabel);
+                bool hasChanges = serialized.ApplyModifiedProperties();
+                Undo.CollapseUndoOperations(undoGroup);
+                if (hasChanges)
+                {
+                    NotifyAddressables();
+                }
+
+                return hasChanges;
+            }
+
+#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+            private void FreezeInheritedSettings(SerializedObject serialized)
+            {
+                SetFlag(serialized, "m_UseDefaultSchemaSettings", false);
+                SetFlag(serialized, "m_UseAssetBundleCache", _inheritedValues.useAssetBundleCache);
+                SetNumber(serialized, "m_CacheClearBehavior", (int)_inheritedValues.assetBundledCacheClearBehavior);
+                SetFlag(serialized, "m_UseAssetBundleCrc", _inheritedValues.useAssetBundleCrc);
+                SetFlag(serialized, "m_UseAssetBundleCrcForCachedBundles", _inheritedValues.useAssetBundleCrcForCachedBundles);
+                SetNumber(serialized, "m_BundleNaming", (int)_inheritedValues.bundleNaming);
+                SetFlag(serialized, "m_StripDownloadOptions", _inheritedValues.stripDownloadOptions);
+            }
+#endif
+
+            internal bool IsCurrent()
+            {
+                if (!_group || !_schema || !_settings || ReadGroupSettings(_group) != _settings ||
+                    !_settings.groups.Contains(_group) || FindStandardSchema(_group) != _schema ||
+                    _schema.Group != _group ||
+                    EditorJsonUtility.ToJson(_schema) != _original ||
+                    ReadActiveProfileId(_settings) != _profileId || EditorUserBuildSettings.activeBuildTarget != _target)
+                {
+                    return false;
+                }
+
+                var variables = ReadVariables(_settings);
+                return _local.Matches(GetPair(variables, PathTemplate.Local)) &&
+                    _remote.Matches(GetPair(variables, PathTemplate.Remote));
+            }
+
+            private void EnsureCurrent()
+            {
+                if (!IsCurrent())
+                {
+                    throw new InvalidOperationException("分组策略或构建环境已变化，请重新读取后再编辑。");
+                }
+            }
+
+            private PathPair SelectPair(PathTemplate template)
+            {
+                switch (template)
+                {
+                    case PathTemplate.Existing:
+                        return _current;
+                    case PathTemplate.Local:
+                        return _local;
+                    case PathTemplate.Remote:
+                        return _remote;
+                    default:
+                        throw new InvalidOperationException("无法识别所选路径模板。");
+                }
+            }
+
+            private void ValidatePath(PathPair pair)
+            {
+                if (Path == PathTemplate.Existing || !pair.Available || !pair.Matches(GetPair(ReadVariables(_settings), Path)))
+                {
+                    throw new InvalidOperationException("路径模板的构建与加载变量缺失或已变化，请先在官方 Profile 中核对。");
+                }
+            }
+
+            private void NotifyAddressables()
+            {
+                const AddressableAssetSettings.ModificationEvent Change = AddressableAssetSettings.ModificationEvent.GroupSchemaModified;
+                try
+                {
+                    _group.SetDirty(Change, _schema, true);
+                }
+                catch (Exception error)
+                {
+                    // 编辑已纳入撤销。监听器抛错时仍需使 SDK 哈希失效。
+                    _group.SetDirty(Change, _schema, false);
+                    NotificationWarning = "已应用分组策略，部分 Addressables 编辑器通知未送达。请重新打开相关工具核对。\n" + error.Message;
+                }
+            }
+        }
+
+        internal static PathPair ReadPathPair(AddressableAssetSettings settings, PathTemplate template) =>
+            GetPair(ReadVariables(settings), template);
+
+        private static PathPair GetPair(List<(string Name, string Id)> variables, PathTemplate template)
+        {
+            string build = template == PathTemplate.Local ? AddressableAssetSettings.kLocalBuildPath : AddressableAssetSettings.kRemoteBuildPath;
+            string load = template == PathTemplate.Local ? AddressableAssetSettings.kLocalLoadPath : AddressableAssetSettings.kRemoteLoadPath;
+            return new PathPair(variables.Find(variable => variable.Name == build).Id,
+                variables.Find(variable => variable.Name == load).Id);
+        }
+
+        internal static bool HasCurrentProfileFormat(AddressableAssetSettings settings)
+        {
+            using var serialized = new SerializedObject(settings);
+            return HasCurrentProfileFormat(serialized);
+        }
+
+        internal static bool HasCurrentProfileFormat(SerializedObject settings)
+        {
+            // SDK 路径求值可能迁移旧表。缺少版本字段时也无法确认可安全读取。
+            var version = settings.FindProperty("m_ProfileSettings.m_ProfileVersion");
+            return version != null && version.propertyType == SerializedPropertyType.Integer && version.intValue >= 1;
+        }
+
+        private static List<(string Name, string Id)> ReadVariables(AddressableAssetSettings settings)
+        {
+            // SDK 公共变量表可能迁移旧 Profile 并移除自定义项。
+            using var serialized = new SerializedObject(settings);
+            var entries = Property(serialized, "m_ProfileSettings.m_ProfileEntryNames");
+            var variables = new List<(string Name, string Id)>(entries.arraySize);
+            for (int i = 0; i < entries.arraySize; i++)
+            {
+                var entry = entries.GetArrayElementAtIndex(i);
+                var name = entry.FindPropertyRelative("m_Name")?.stringValue;
+                var id = entry.FindPropertyRelative("m_Id")?.stringValue;
+                if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(id))
+                {
+                    variables.Add((name, id));
+                }
+            }
+
+            return variables;
+        }
+
+        private static BundledAssetGroupSchema FindStandardSchema(AddressableAssetGroup group)
+        {
+            if (group.Schemas == null)
+            {
+                return null;
+            }
+
+            BundledAssetGroupSchema bundled = null;
+            foreach (var item in group.Schemas)
+            {
+                if (!item)
+                {
+                    return null;
+                }
+
+                if (item.GetType() == typeof(BundledAssetGroupSchema) && !bundled)
+                {
+                    bundled = (BundledAssetGroupSchema)item;
+                }
+                else if (item.GetType() != typeof(ContentUpdateGroupSchema))
+                {
+                    return null;
+                }
+            }
+
+            return bundled && bundled.AssetBundleProviderType.Value == typeof(AssetBundleProvider) &&
+                bundled.BundledAssetProviderType.Value == typeof(BundledAssetProvider) ? bundled : null;
+        }
+
+        private static void SetFlag(SerializedObject serialized, string field, bool value)
+        {
+            var property = Property(serialized, field);
+            if (property.boolValue != value)
+            {
+                property.boolValue = value;
+            }
+        }
+
+        private static void SetNumber(SerializedObject serialized, string field, int value)
+        {
+            var property = Property(serialized, field);
+            if (property.intValue != value)
+            {
+                property.intValue = value;
+            }
+        }
+
+        private static SerializedProperty Property(SerializedObject serialized, string field)
+        {
+            return serialized.FindProperty(field) ??
+                throw new InvalidOperationException("无法识别当前 Addressables 分组策略字段：" + field);
+        }
+    }
+}

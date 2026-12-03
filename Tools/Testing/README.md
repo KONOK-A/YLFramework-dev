@@ -77,7 +77,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Clean -Suite Daily
 ### 专项条件
 
 - `Special/DOTween` 用 `-DOTweenArchive` 提供批准的完整 Standard SDK。`Special/HybridCLR` 和 `Special/ResourceAddressablesHybridCLR` 用批准的 Git SDK。原生安装和热更见[打包说明](../Packaging/README.md)。
-- `Special/CoreClipboard` 与 `Special/Behavior` 的原生窗口用例需要真实桌面，串行执行。`Special/AudioNative` 需要实际音频输出和 DSP。
+- `Special/CoreClipboard` 与 `Special/Behavior` 的原生窗口用例需要真实桌面并串行执行（原生窗口事件不代替完整拖拽、缩放与主题等人工交互；Behavior 另有离线 `Quick/Behavior` 与物理/作者资产 `Daily/Behavior` 入口）。`Special/AudioNative` 需要实际音频输出和 DSP。
 - `Special/PoolingPlayer` 和 `Special/PoolingIL2CPP` 分别用 Mono 与 IL2CPP 测同一负载。Release 记录耗时，Development 记录校准后的 `GC.Alloc` 事件数。详见[Pooling 验收夹具](../../Assets/Tests/YLFramework/Fixtures/Pooling/Editor/PoolingPlayerTests.cs)。
 - Packed Catalog 默认覆盖 Unity 2022 的 JSON 和 Unity 6 的二进制编码。Unity 2022 的显式二进制用 `Special/ResourcePackedCatalogBinary`。
 
@@ -88,6 +88,12 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Clean -Suite Daily
 在该测试宿主关闭 Editor 后，可用同版本 Unity 加 `-batchmode -quit -buildTarget Win64 -projectPath <host> -executeMethod YLFramework.Editor.UIPanelAcceptanceBuild.BuildWindows64IL2CPP` 构建图形验收。向该进程传入 `YL_TEST_OUTPUT_ROOT`，将 Player 写入指定结果目录下的 `UI.Panel.IL2CPP/UIAcceptance.exe`。构建器设置 Development、IL2CPP、Medium stripping 和场景探针符号。已安装 TMP 时，验收使用官方 TMP Essential Resources。`Special/Core` 在工具自己的宿主中等待官方资源导入完成。单独构建时，先在构建宿主导入已安装包的 `TMP Essential Resources.unitypackage`。普通运行使用图形窗口，核对 `ROOT_HUD_MODAL_PASS`、`NESTED_PANEL_OWNERSHIP_PASS`、`OPEN_CLOSE_ORDER_PASS`、实际下拉框点击、文本焦点与输入系统交接记录、`UI34 PLAYER_PASS`、`UI34 QUIT_PENDING_PASS` 和自然退出码 0。 [构建入口](../../Assets/Tests/YLFramework/EditMode/Editor/Core/UIPanelAcceptanceBuild.cs)
 
 另外启动同一 Player，传入 `-ylUiBenchmark <新的绝对 JSON 路径>`。基准分别记录 8、32、128 个窗口处于稳定显示、每窗一个控件且无手势捕获时的 `YL.UI.Display`、`YL.UI.Reconcile` 和每帧 GC 分配字节数，输出原始帧、P50 与 P95。比较时固定场景、分辨率和设备，轮流运行两个版本。 [性能夹具](../../Assets/Tests/YLFramework/Acceptance/Core/UIPanelReconcileBenchmark.cs)
+
+### Resource 工作台
+
+`Daily/ResourceAddressables` 在仅安装主包的独立宿主中验证工作台、诊断和扩展边界，`Daily/ResourceWorkbenchEncryption` 在同时安装主包和加密包的独立宿主中验证加密概览、提醒和只读性。`Special/ResourceCurrentPublication` 使用仅主包宿主覆盖关闭 Domain Reload 的录制、停止后首开、脱敏以及既有内容和 Player 验收。
+
+两版宿主使用 `6000.3.27f1` / Addressables `2.10.3` 与 `2022.3.62f3` / Addressables `1.25.0`。在 `G:/Unity/Tests` 串行运行，按版本与入口核对实际包集合、测试选集、结果 XML 和 `summary.json` 中的输入哈希。
 
 ### Resource Addressables Win64 Player
 

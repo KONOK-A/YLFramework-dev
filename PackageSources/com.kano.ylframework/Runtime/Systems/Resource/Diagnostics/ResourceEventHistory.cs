@@ -166,6 +166,20 @@ namespace YLFramework.Resource
         internal static long Dropped { get; private set; }
         internal static int Count => _count;
         internal static long Revision { get; private set; }
+        internal static bool IsNextPlayArmed => SessionState.GetBool(NextPlayFlag, false);
+        internal static bool IsWaitingForSession => _armed && !_hasSession;
+
+        internal static void SetNextPlayRecording(bool isArmed)
+        {
+            if (isArmed)
+            {
+                SessionState.SetBool(NextPlayFlag, true);
+            }
+            else
+            {
+                SessionState.EraseBool(NextPlayFlag);
+            }
+        }
 
         static ResourceEventHistory()
         {
@@ -173,7 +187,7 @@ namespace YLFramework.Resource
             {
                 if (state == PlayModeStateChange.ExitingPlayMode)
                 {
-                    SessionState.EraseBool(NextPlayFlag);
+                    SetNextPlayRecording(false);
                     _hasSession = _armed = false;
                     SetRecording(false);
                     ResetSession();
@@ -184,8 +198,8 @@ namespace YLFramework.Resource
         [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void EnterPlay()
         {
-            _armed = SessionState.GetBool(NextPlayFlag, false);
-            SessionState.EraseBool(NextPlayFlag);
+            _armed = IsNextPlayArmed;
+            SetNextPlayRecording(false);
             _hasSession = false;
             IsRecording = false;
             ResetSession();

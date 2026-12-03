@@ -1,0 +1,1102 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Resource;
+using CompressionMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundleCompressionMode;
+using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
+using Object = UnityEngine.Object;
+
+namespace YLFramework.Tests.Resource
+{
+    [Category("YL.Resource.Addressables.Authoring")]
+    [Category("YL.Resource.Addressables")]
+    public sealed class ResourceWorkbenchGroupPolicyTests
+    {
+        private string _root;
+        private AddressableAssetSettings _settings;
+        private AddressableAssetGroup _group;
+        private BundledAssetGroupSchema _schema;
+
+        [SetUp]
+        public void SetUp()
+        {
+            var folder = "YLWorkbenchGroupPolicy-" + Guid.NewGuid().ToString("N");
+            var guid = AssetDatabase.CreateFolder("Assets", folder);
+            _root = AssetDatabase.GUIDToAssetPath(guid);
+            Assert.That(_root, Is.EqualTo("Assets/" + folder));
+            _settings = AddressableAssetSettings.Create(_root, "Settings", true, true);
+            _group = _settings.DefaultGroup;
+            _schema = _group.GetSchema<BundledAssetGroupSchema>();
+            Assert.That(_schema, Is.Not.Null);
+            // Ensure the test fixture has an initialized Profile before taking its baseline.
+            Assert.That(Variable(AddressableAssetSettings.kLocalBuildPath), Is.Not.Empty);
+            AssetDatabase.SaveAssetIfDirty(_settings);
+            AssetDatabase.SaveAssetIfDirty(_schema);
+            AssetDatabase.SaveAssetIfDirty(_group);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (_settings)
+            {
+                Undo.ClearUndo(_settings);
+            }
+
+            if (_schema)
+            {
+                Undo.ClearUndo(_schema);
+            }
+
+            if (!string.IsNullOrEmpty(_root))
+            {
+                Assert.That(AssetDatabase.DeleteAsset(_root), Is.True, _root);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ApplyPublishesAnEntirePolicyAndRestoresItWithOneUndo()
+        {
+            var before = Values();
+            string schemaPath = AssetDatabase.GetAssetPath(_schema);
+            var fileBytes = File.ReadAllBytes(schemaPath);
+            var metaBytes = File.ReadAllBytes(schemaPath + ".meta");
+            var remoteBuild = Variable(AddressableAssetSettings.kRemoteBuildPath);
+            var remoteLoad = Variable(AddressableAssetSettings.kRemoteLoadPath);
+
+            var draft = new ResourceGroupPolicyEdits.Draft(_group)
+            {
+                Path = ResourceGroupPolicyEdits.PathTemplate.Remote,
+                Packing = PackingMode.PackTogetherByLabel,
+                Compression = CompressionMode.LZMA,
+                InBuild = false,
+                AddressKey = false,
+                GuidKey = false,
+                LabelKey = false
+            };
+            var after = (remoteBuild, remoteLoad, PackingMode.PackTogetherByLabel, CompressionMode.LZMA,
+                false, false, false, false);
+
+            var observed = new List<(string, string)>();
+            AddressableAssetSettings.OnModificationGlobal += Observe;
+            try
+            {
+                Assert.That(draft.Apply(), Is.True);
+            }
+            finally
+            {
+                AddressableAssetSettings.OnModificationGlobal -= Observe;
+            }
+
+            Assert.That(observed, Is.EqualTo(new[] { (remoteBuild, remoteLoad) }));
+            Assert.That(Values(), Is.EqualTo(after));
+            Assert.That(EditorUtility.IsDirty(_schema), Is.True);
+            Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+            Assert.That(EditorUtility.IsDirty(_group), Is.False);
+            Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(fileBytes));
+            Assert.That(File.ReadAllBytes(schemaPath + ".meta"), Is.EqualTo(metaBytes));
+
+            Undo.FlushUndoRecordObjects();
+            Undo.PerformUndo();
+            yield return null;
+            Assert.That(Values(), Is.EqualTo(before));
+            Undo.PerformRedo();
+            yield return null;
+            Assert.That(Values(), Is.EqualTo(after));
+
+            AssetDatabase.SaveAssetIfDirty(_schema);
+            Assert.That(File.ReadAllBytes(schemaPath), Is.Not.EqualTo(fileBytes));
+            Assert.That(File.ReadAllBytes(schemaPath + ".meta"), Is.EqualTo(metaBytes));
+
+            void Observe(AddressableAssetSettings settings, AddressableAssetSettings.ModificationEvent change, object data)
+            {
+                if (settings == _settings && change == AddressableAssetSettings.ModificationEvent.GroupSchemaModified && ReferenceEquals(data, _schema))
+                {
+                    observed.Add((_schema.BuildPath.Id, _schema.LoadPath.Id));
+                }
+            }
+        }
+
+        [Test]
+        public void MissingHalfOfTheSelectedPathLeavesTheWholeDraftUnapplied()
+        {
+            var draft = new ResourceGroupPolicyEdits.Draft(_group)
+            {
+                Path = ResourceGroupPolicyEdits.PathTemplate.Remote,
+                GuidKey = false
+            };
+            var before = Values();
+            _settings.profileSettings.RemoveValue(Variable(AddressableAssetSettings.kRemoteLoadPath));
+            Assert.Throws<InvalidOperationException>(() => draft.Apply());
+            Assert.That(Values(), Is.EqualTo(before));
+            Assert.That(EditorUtility.IsDirty(_schema), Is.False);
+        }
+
+        [Test]
+        public void ExternalChangeRejectsStaleDraftAndFreshDraftCanApply()
+        {
+            var draft = new ResourceGroupPolicyEdits.Draft(_group) { GuidKey = false };
+            _schema.BundleMode = PackingMode.PackSeparately;
+
+            Assert.Throws<InvalidOperationException>(() => draft.Apply());
+            Assert.That(_schema.IncludeGUIDInCatalog, Is.True);
+            Assert.That(_schema.BundleMode, Is.EqualTo(PackingMode.PackSeparately));
+
+            var fresh = new ResourceGroupPolicyEdits.Draft(_group) { GuidKey = false };
+            Assert.That(fresh.Apply(), Is.True);
+            Assert.That(_schema.IncludeGUIDInCatalog, Is.False);
+            Assert.That(_schema.BundleMode, Is.EqualTo(PackingMode.PackSeparately));
+        }
+
+        [Test]
+        public void BrowsingAnOldProfileTableAndApplyingAnUnchangedPolicyDoNotWrite()
+        {
+            const string oldValue = "Keep this old Profile entry.";
+            string activeId = _settings.activeProfileId;
+            string alternateId = _settings.profileSettings.AddProfile("Old Format", activeId);
+            _settings.profileSettings.CreateValue(AddressableAssetProfileSettings.customEntryString, oldValue);
+            AssetDatabase.SaveAssetIfDirty(_settings);
+            var settingsPath = AssetDatabase.GetAssetPath(_settings);
+            byte[] bytes = File.ReadAllBytes(settingsPath);
+            byte[] metadata = File.ReadAllBytes(settingsPath + ".meta");
+
+            // Set up a loaded legacy table after Unity's import and save callbacks have completed.
+            var profileVersion = typeof(AddressableAssetProfileSettings).GetField("m_ProfileVersion",
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.That(profileVersion, Is.Not.Null);
+            profileVersion.SetValue(_settings.profileSettings, 0);
+            var previous = EditorJsonUtility.ToJson(_settings);
+            Assert.That(previous, Does.Contain(oldValue));
+            AssertLegacyFormat();
+            int modifications = 0;
+            AddressableAssetSettings.OnModificationGlobal += Observe;
+            try
+            {
+                var profiles = ResourceActiveProfiles.Read(_settings, checkFile: true);
+                Assert.That(profiles.ActiveId, Is.EqualTo(activeId));
+                Assert.That(profiles.Profiles.Select(profile => profile.Id), Does.Contain(alternateId));
+                Assert.That(profiles.ReadOnlyReason, Does.Contain("旧格式"));
+                Assert.That(ResourceActiveProfiles.TrySwitch(_settings, activeId, alternateId, out _), Is.False);
+                VisualElement policy = ResourceGroupPolicyEdits.CreateView(_group, null);
+                var draft = new ResourceGroupPolicyEdits.Draft(_group);
+                Assert.That(policy.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>("group-policy-path"), Is.Not.Null);
+                Assert.That(draft.DescribePaths(false).Build.Variable, Is.EqualTo(AddressableAssetSettings.kLocalBuildPath));
+                AssertLegacyFormat();
+                Assert.Throws<InvalidOperationException>(() => draft.DescribePaths(true));
+                Assert.That(draft.Apply(), Is.False);
+            }
+            finally
+            {
+                AddressableAssetSettings.OnModificationGlobal -= Observe;
+            }
+
+            Assert.That(modifications, Is.Zero);
+            Assert.That(EditorJsonUtility.ToJson(_settings), Is.EqualTo(previous));
+            Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(bytes));
+            Assert.That(File.ReadAllBytes(settingsPath + ".meta"), Is.EqualTo(metadata));
+            Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+            Assert.That(EditorUtility.IsDirty(_schema), Is.False);
+            AssertLegacyFormat();
+
+            void AssertLegacyFormat()
+            {
+                using var settings = new SerializedObject(_settings);
+                Assert.That(profileVersion.GetValue(_settings.profileSettings), Is.Zero, "The fixture still has the legacy Profile.");
+                Assert.That(settings.FindProperty("m_ProfileSettings.m_ProfileVersion").intValue, Is.Zero);
+            }
+
+            void Observe(AddressableAssetSettings settings, AddressableAssetSettings.ModificationEvent change, object data)
+            {
+                if (settings == _settings)
+                {
+                    modifications++;
+                }
+            }
+        }
+
+        [Test]
+        public void SwitchingProfileRejectsMissingInvalidStaleAndReadOnlyInputs()
+        {
+            string activeId = _settings.activeProfileId;
+            string alternateId = _settings.profileSettings.AddProfile("Alternate", activeId);
+            AssetDatabase.SaveAssetIfDirty(_settings);
+            var path = AssetDatabase.GetAssetPath(_settings);
+            byte[] bytes = File.ReadAllBytes(path);
+
+            var snapshot = ResourceActiveProfiles.Read(_settings, checkFile: true);
+            Assert.That(snapshot.ReadOnlyReason, Is.Null);
+            Assert.That(snapshot.ActiveId, Is.EqualTo(activeId));
+            Assert.That(snapshot.Profiles.Select(profile => profile.Id), Is.EquivalentTo(new[] { activeId, alternateId }));
+            Assert.That(ResourceActiveProfiles.TrySwitch(_settings, activeId, activeId, out _), Is.False);
+            Assert.That(ResourceActiveProfiles.TrySwitch(_settings, alternateId, activeId, out var stale), Is.False);
+            Assert.That(stale, Does.Contain("已变化"));
+            Assert.That(ResourceActiveProfiles.TrySwitch(_settings, activeId, "removed-id", out var missing), Is.False);
+            Assert.That(missing, Does.Contain("不存在"));
+            Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+
+            var attributes = File.GetAttributes(path);
+            try
+            {
+                File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
+                Assert.That(ResourceActiveProfiles.Read(_settings, checkFile: true).ReadOnlyReason, Does.Contain("不可写"));
+                Assert.That(ResourceActiveProfiles.TrySwitch(_settings, activeId, alternateId, out _), Is.False);
+                Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+            }
+            finally
+            {
+                File.SetAttributes(path, attributes);
+            }
+
+            foreach (var invalidId in new[] { string.Empty, "unknown-profile" })
+            {
+                using var selected = new SerializedObject(_settings);
+                selected.FindProperty(ResourceActiveProfiles.ActiveIdProperty).stringValue = invalidId;
+                selected.ApplyModifiedPropertiesWithoutUndo();
+                var before = EditorJsonUtility.ToJson(_settings);
+                snapshot = ResourceActiveProfiles.Read(_settings, checkFile: true);
+                Assert.That(snapshot.ActiveId, Is.EqualTo(invalidId));
+                Assert.That(snapshot.ReadOnlyReason, Does.Contain("活动 Profile 缺失"));
+                Assert.That(ResourceActiveProfiles.TrySwitch(_settings, invalidId, alternateId, out _), Is.False);
+                Assert.That(EditorJsonUtility.ToJson(_settings), Is.EqualTo(before));
+            }
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
+        }
+
+        [UnityTest]
+        public IEnumerator ProfileMenuDisablesAllChoicesWhenSettingsAreReadOnlyOrHaveNoActiveProfile()
+        {
+            Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
+            _settings.profileSettings.AddProfile("Alternate", _settings.activeProfileId);
+            AssetDatabase.SaveAssetIfDirty(_settings);
+            var path = AssetDatabase.GetAssetPath(_settings);
+            var bytes = File.ReadAllBytes(path);
+            var attributes = File.GetAttributes(path);
+            foreach (bool missingActiveId in new[] { false, true })
+            {
+                string expectedReason = missingActiveId ? "活动 Profile 缺失" : "不可写";
+                ResourceWorkbenchWindow workbench = null;
+                try
+                {
+                    if (missingActiveId)
+                    {
+                        using var data = new SerializedObject(_settings);
+                        data.FindProperty(ResourceActiveProfiles.ActiveIdProperty).stringValue = string.Empty;
+                        data.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                    else
+                    {
+                        File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
+                    }
+
+                    var before = EditorJsonUtility.ToJson(_settings);
+                    bool wasDirty = EditorUtility.IsDirty(_settings);
+                    ResourceWorkbenchWindow.OpenForSelection(_settings);
+                    workbench = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                    yield return null;
+                    var anchor = workbench.rootVisualElement.Q<Button>("workbench-active-profile");
+                    Assert.That(anchor, Is.Not.Null);
+                    Assert.That(anchor.tooltip, Does.Contain(expectedReason));
+                    Submit(anchor);
+                    var menu = anchor.panel.visualTree.Q("workbench-menu");
+                    Assert.That(menu, Is.Not.Null);
+                    var choices = menu.Query<VisualElement>(className: "yl-workbench-menu-row").ToList();
+                    Assert.That(choices, Has.Count.EqualTo(3));
+                    Assert.That(choices.All(choice => !choice.enabledSelf && choice.tooltip.Contains(expectedReason)), Is.True);
+                    Assert.That(EditorJsonUtility.ToJson(_settings), Is.EqualTo(before));
+                    Assert.That(EditorUtility.IsDirty(_settings), Is.EqualTo(wasDirty));
+                    Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
+                }
+                finally
+                {
+                    if (workbench)
+                    {
+                        workbench.Close();
+                    }
+                    File.SetAttributes(path, attributes);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ProfileSwitchAndUndoKeepOtherSettingsDirtyAssetsAndSceneOnDiskWithGroupsOpen()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var otherFolder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(_root, "Other"));
+            var other = AddressableAssetSettings.Create(otherFolder, "Settings", true, true);
+            string activeId = _settings.activeProfileId;
+            string otherActiveId = other.activeProfileId;
+            string alternateId = _settings.profileSettings.AddProfile("Staging", activeId);
+            string otherAlternateId = other.profileSettings.AddProfile("Staging", otherActiveId);
+            AssetDatabase.SaveAssetIfDirty(_settings);
+            AssetDatabase.SaveAssetIfDirty(other);
+            var settingsPath = AssetDatabase.GetAssetPath(_settings);
+            var otherPath = AssetDatabase.GetAssetPath(other);
+            var unrelatedPath = _root + "/Unrelated.asset";
+            var unrelated = new AnimationClip { frameRate = 30 };
+            AssetDatabase.CreateAsset(unrelated, unrelatedPath);
+            AssetDatabase.SaveAssetIfDirty(unrelated);
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            string scenePath = _root + "/Unsaved.unity";
+
+            const string RegistrationKey = AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName;
+            EditorBuildSettings.TryGetConfigObject(RegistrationKey, out Object previousRegistration);
+            var cache = typeof(AddressableAssetSettingsDefaultObject)
+                .GetField("s_DefaultSettingsObject", BindingFlags.Static | BindingFlags.NonPublic);
+            var previousCache = cache.GetValue(null);
+            var windowType = typeof(AddressableAssetSettings).Assembly.GetType("UnityEditor.AddressableAssets.GUI.AddressableAssetsWindow");
+            Assert.That(Resources.FindObjectsOfTypeAll(windowType), Is.Empty);
+            EditorWindow groupsWindow = null;
+            var published = new List<(AddressableAssetSettings Settings, string ProfileId)>();
+            var nestedChanges = new[] { AssetDatabase.AssetPathToGUID(unrelatedPath) };
+            int nestedNotifications = 0;
+            try
+            {
+                Assert.That(EditorSceneManager.SaveScene(scene, scenePath), Is.True);
+                var registration = ScriptableObject.CreateInstance<AddressableAssetSettingsDefaultObject>();
+                AssetDatabase.CreateAsset(registration, _root + "/Registration.asset");
+                using (var serialized = new SerializedObject(registration))
+                {
+                    serialized.FindProperty("m_AddressableAssetSettingsGuid").stringValue = AssetDatabase.AssetPathToGUID(settingsPath);
+                    serialized.ApplyModifiedPropertiesWithoutUndo();
+                }
+                AssetDatabase.SaveAssetIfDirty(registration);
+                EditorBuildSettings.AddConfigObject(RegistrationKey, registration, true);
+                cache.SetValue(null, null);
+                Assert.That(AddressableAssetSettingsDefaultObject.GetSettings(false), Is.SameAs(_settings));
+                Assert.That(EditorApplication.ExecuteMenuItem("Window/Asset Management/Addressables/Groups"), Is.True);
+                groupsWindow = (EditorWindow)Resources.FindObjectsOfTypeAll(windowType).Single();
+                yield return null;
+                var groupEditor = windowType.GetField("m_GroupEditor", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(groupsWindow);
+                var entryTree = groupEditor.GetType().GetField("m_EntryTree", BindingFlags.Instance | BindingFlags.NonPublic);
+                var deadline = EditorApplication.timeSinceStartup + 10;
+                while (entryTree.GetValue(groupEditor) == null && EditorApplication.timeSinceStartup < deadline)
+                {
+                    groupsWindow.Repaint();
+                    yield return null;
+                }
+                Assert.That(entryTree.GetValue(groupEditor), Is.Not.Null, "The official Groups save callback needs a live tree.");
+                Assert.That(_settings.OnModification.GetInvocationList().Any(callback => ReferenceEquals(callback.Target, groupEditor)), Is.True);
+
+                var bytes = new[] { settingsPath, otherPath, unrelatedPath, scenePath }.ToDictionary(path => path, File.ReadAllBytes);
+                _settings.OverridePlayerVersion = "keep-dirty-default";
+                other.OverridePlayerVersion = "keep-dirty-alternate";
+                unrelated.frameRate = 41;
+                EditorUtility.SetDirty(_settings);
+                EditorUtility.SetDirty(other);
+                EditorUtility.SetDirty(unrelated);
+                Assert.That(EditorSceneManager.MarkSceneDirty(scene), Is.True);
+
+                var draft = new ResourceGroupPolicyEdits.Draft(_group) { LabelKey = !_schema.IncludeLabelsInCatalog };
+                var before = _settings.currentHash;
+                AddressableAssetSettings.OnModificationGlobal += Observe;
+                _settings.OnModification += ObserveNested;
+                var groupSubscriptions = _settings.OnModification;
+                Assert.That(ResourceActiveProfiles.TrySwitch(other, otherActiveId, alternateId, out _), Is.False);
+                Assert.That(ResourceActiveProfiles.TrySwitch(other, otherActiveId, otherAlternateId, out _), Is.True);
+                Assert.That(ResourceActiveProfiles.Read(other).ActiveName, Is.EqualTo("Staging"));
+                Assert.That(_settings.activeProfileId, Is.EqualTo(activeId));
+                Assert.That(ResourceActiveProfiles.TrySwitch(_settings, activeId, alternateId, out var message), Is.True, message);
+                Assert.That(_settings.activeProfileId, Is.EqualTo(alternateId));
+                Assert.That(_settings.currentHash, Is.Not.EqualTo(before));
+                var preflight = ResourceEditorOperations.InspectBuild(_settings, validateConfiguration: false);
+                Assert.That(preflight.ProfileId, Is.EqualTo(alternateId));
+                Assert.That(preflight.ProfileName, Is.EqualTo("Staging"));
+                Assert.That(draft.IsCurrent(), Is.False);
+                Assert.That(published, Is.EqualTo(new[] { (other, otherAlternateId), (_settings, alternateId) }));
+                Assert.That(nestedNotifications, Is.EqualTo(2));
+                AssertUnwritten();
+
+                Undo.PerformUndo();
+                yield return null;
+                Assert.That(_settings.activeProfileId, Is.EqualTo(activeId));
+                Assert.That(_settings.currentHash, Is.EqualTo(before));
+                Assert.That(draft.IsCurrent(), Is.True);
+                Assert.That(other.activeProfileId, Is.EqualTo(otherAlternateId));
+                Assert.That(_settings.OverridePlayerVersion, Is.EqualTo("keep-dirty-default"));
+                Assert.That(nestedNotifications, Is.EqualTo(3));
+                AssertUnwritten();
+
+                Undo.PerformUndo();
+                yield return null;
+                Assert.That(other.activeProfileId, Is.EqualTo(otherActiveId));
+                Undo.PerformRedo();
+                Undo.PerformRedo();
+                yield return null;
+                Assert.That(other.activeProfileId, Is.EqualTo(otherAlternateId));
+                Assert.That(_settings.activeProfileId, Is.EqualTo(alternateId));
+                Assert.That(draft.IsCurrent(), Is.False);
+                Assert.That(other.OverridePlayerVersion, Is.EqualTo("keep-dirty-alternate"));
+                Assert.That(nestedNotifications, Is.EqualTo(6));
+                AssertUnwritten();
+
+                void AssertUnwritten()
+                {
+                    foreach (var (path, original) in bytes)
+                    {
+                        Assert.That(File.ReadAllBytes(path), Is.EqualTo(original), path);
+                    }
+                    Assert.That(EditorUtility.IsDirty(unrelated), Is.True);
+                    Assert.That(scene.isDirty, Is.True);
+                    Assert.That(_settings.OnModification, Is.EqualTo(groupSubscriptions));
+                }
+            }
+            finally
+            {
+                AddressableAssetSettings.OnModificationGlobal -= Observe;
+                _settings.OnModification -= ObserveNested;
+                if (groupsWindow)
+                {
+                    groupsWindow.Close();
+                }
+                if (previousRegistration)
+                {
+                    EditorBuildSettings.AddConfigObject(RegistrationKey, previousRegistration, true);
+                }
+                else
+                {
+                    EditorBuildSettings.RemoveConfigObject(RegistrationKey);
+                }
+                cache.SetValue(null, previousCache);
+                Undo.ClearUndo(other);
+                EditorSceneManager.CloseScene(scene, true);
+            }
+
+            void Observe(AddressableAssetSettings settings, AddressableAssetSettings.ModificationEvent change, object data)
+            {
+                if ((settings == _settings || settings == other) && change == AddressableAssetSettings.ModificationEvent.ActiveProfileSet)
+                {
+                    published.Add((settings, (string)data));
+                    _settings.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, nestedChanges,
+                        postEvent: true, settingsModified: false);
+                }
+            }
+
+            void ObserveNested(AddressableAssetSettings settings, AddressableAssetSettings.ModificationEvent change, object data)
+            {
+                if (settings == _settings && change == AddressableAssetSettings.ModificationEvent.BatchModification &&
+                    ReferenceEquals(data, nestedChanges))
+                {
+                    nestedNotifications++;
+                }
+            }
+        }
+
+        [Test]
+        public void CustomProfileReferenceSurvivesAnUnrelatedEditAndReadOnlyGroupsCannotApply()
+        {
+            const string variableName = "Custom.WorkbenchBuildPath";
+            const string template = "Example/[BuildTarget]\n<color=red>literal</color>";
+            var customId = _settings.profileSettings.CreateValue(variableName, template);
+            Assert.That(_schema.BuildPath.SetVariableById(_settings, customId), Is.True);
+            var draft = new ResourceGroupPolicyEdits.Draft(_group) { LabelKey = false };
+            Assert.That(draft.Path, Is.EqualTo(ResourceGroupPolicyEdits.PathTemplate.Existing));
+            Assert.That(draft.DescribePaths(false).Build.Value, Is.EqualTo(template));
+            VisualElement pathBlock = ResourceGroupPolicyEdits.CreateView(_group, null).Q("group-policy-paths");
+            Assert.That(pathBlock.Q<Label>("group-policy-build-path-title").text, Is.EqualTo("构建路径 · " + variableName));
+            var pathValue = pathBlock.Q<Label>("group-policy-build-path-value");
+            Assert.That(pathValue.text, Is.EqualTo(template));
+            Assert.That(pathValue.enableRichText, Is.False);
+            var resolved = _settings.profileSettings.EvaluateString(_settings.activeProfileId, template);
+            Assert.That(draft.DescribePaths(true).Build.Value, Is.EqualTo(resolved));
+            Assert.That(draft.Apply(), Is.True);
+            Assert.That(_schema.BuildPath.Id, Is.EqualTo(customId));
+
+            using (var group = new SerializedObject(_group))
+            {
+                group.FindProperty("m_ReadOnly").boolValue = true;
+                group.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            var readOnly = new ResourceGroupPolicyEdits.Draft(_group) { LabelKey = true };
+            Assert.That(readOnly.IsReadOnly, Is.True);
+            Assert.Throws<InvalidOperationException>(() => readOnly.Apply());
+            Assert.That(_schema.IncludeLabelsInCatalog, Is.False);
+        }
+
+        [Test]
+        public void ReleasingCompressionInheritanceKeepsTheOtherEffectiveSettings()
+        {
+            var inherit = typeof(BundledAssetGroupSchema).GetProperty("UseDefaultSchemaSettings");
+            if (inherit == null)
+            {
+                var oldDraft = new ResourceGroupPolicyEdits.Draft(_group) { Compression = CompressionMode.Uncompressed };
+                Assert.That(oldDraft.InheritsDefaults, Is.False);
+                Assert.That(oldDraft.Apply(), Is.True);
+                Assert.That(_schema.Compression, Is.EqualTo(CompressionMode.Uncompressed));
+                return;
+            }
+
+            inherit.SetValue(_schema, true);
+            var before = EffectiveSettings();
+            var draft = new ResourceGroupPolicyEdits.Draft(_group) { Compression = CompressionMode.Uncompressed };
+            Assert.That(draft.InheritsDefaults, Is.True);
+            Assert.Throws<InvalidOperationException>(() => draft.Apply());
+            draft.UseGroupCompression();
+            Assert.That(draft.Apply(), Is.True);
+            Assert.That(inherit.GetValue(_schema), Is.False);
+            Assert.That(_schema.Compression, Is.EqualTo(CompressionMode.Uncompressed));
+            Assert.That(EffectiveSettings(), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void ObserverFailureCannotLeaveHalfOfAPathPair()
+        {
+            var remoteBuild = Variable(AddressableAssetSettings.kRemoteBuildPath);
+            var remoteLoad = Variable(AddressableAssetSettings.kRemoteLoadPath);
+            var draft = new ResourceGroupPolicyEdits.Draft(_group) { Path = ResourceGroupPolicyEdits.PathTemplate.Remote };
+
+            AddressableAssetSettings.OnModificationGlobal += FailingObserver;
+            try
+            {
+                Assert.That(draft.Apply(), Is.True);
+                Assert.That(draft.NotificationWarning, Does.Contain("notification fixture"));
+                Assert.That((_schema.BuildPath.Id, _schema.LoadPath.Id), Is.EqualTo((remoteBuild, remoteLoad)));
+            }
+            finally
+            {
+                AddressableAssetSettings.OnModificationGlobal -= FailingObserver;
+            }
+
+            void FailingObserver(AddressableAssetSettings settings, AddressableAssetSettings.ModificationEvent change, object data)
+            {
+                if (settings == _settings && change == AddressableAssetSettings.ModificationEvent.GroupSchemaModified && ReferenceEquals(data, _schema))
+                {
+                    throw new InvalidOperationException("notification fixture");
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator PolicyControlsKeepDraftAndAppliedStatusSeparateAcrossViews()
+        {
+            var settingsFolder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(_root, "Other"));
+            var otherSettings = AddressableAssetSettings.Create(settingsFolder, "Settings", true, true);
+            var otherGroup = otherSettings.DefaultGroup;
+            var peer = _settings.CreateGroup("Peer", false, false, false, null, typeof(BundledAssetGroupSchema));
+            var session = new ResourceGroupPolicyEdits.ViewState();
+            var window = EditorWindow.CreateWindow<PolicyTestWindow>();
+            var schemaPath = AssetDatabase.GetAssetPath(_schema);
+            var bytes = File.ReadAllBytes(schemaPath);
+            try
+            {
+                var view = Mount(_settings, _group);
+                yield return null;
+                var toolbar = view.Q("group-policy-toolbar");
+                var scroll = view.Q<ScrollView>("group-policy-scroll");
+                Assert.That(toolbar.parent, Is.SameAs(scroll.parent));
+                var pending = toolbar.Q<Label>("group-policy-pending");
+                Assert.That(toolbar.Q<Label>("group-policy-title").text, Is.EqualTo(_group.Name));
+                Assert.That(pending.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(toolbar.Q("group-policy-actions").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(toolbar.Q("group-policy-storage").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(toolbar.Q("group-policy-result").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(toolbar.Q<Button>("group-policy-apply").enabledSelf, Is.False);
+                var discard = toolbar.Q<Button>("group-policy-discard");
+                Assert.That(discard.text, Is.EqualTo("放弃更改"));
+                Assert.That(discard.enabledSelf, Is.False);
+                var save = toolbar.Q<Button>("group-policy-save");
+                Assert.That(save.text, Is.EqualTo("保存资源配置"));
+                Assert.That(save.tooltip, Does.Contain("当前分组 Schema 中已应用的策略"));
+                bool inBuild = _schema.IncludeInBuild;
+                view.Q<Toggle>("group-policy-in-build").value = !inBuild;
+
+                Assert.That(pending.text, Is.EqualTo("有待应用更改"));
+                Assert.That(pending.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(toolbar.Q("group-policy-actions").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(toolbar.Q<Button>("group-policy-apply").enabledSelf, Is.True);
+                Assert.That(toolbar.Q<Button>("group-policy-discard").enabledSelf, Is.True);
+                Assert.That(toolbar.Q<Button>("group-policy-save").enabledSelf, Is.False);
+                Assert.That(toolbar.Q<Label>("group-policy-build-status").text, Is.EqualTo(inBuild ? "参与构建" : "已排除"));
+                Assert.That(_schema.IncludeInBuild, Is.EqualTo(inBuild));
+                Assert.That(EditorUtility.IsDirty(_schema), Is.False);
+
+                Assert.That(Mount(_settings, peer).Q<Button>("group-policy-discard").enabledSelf, Is.False);
+                Assert.That(Mount(otherSettings, otherGroup).Q<Button>("group-policy-discard").enabledSelf, Is.False);
+                view = Mount(_settings, _group);
+                Assert.That(view.Q<Toggle>("group-policy-in-build").value, Is.EqualTo(!inBuild));
+                _schema.BundleMode = PackingMode.PackSeparately;
+                ResourceGroupPolicyEdits.RefreshView(view);
+                Assert.That(view.Q<Label>("group-policy-pending").text, Does.Contain("环境已变化"));
+                Assert.That(view.Q<Button>("group-policy-apply").enabledSelf, Is.False);
+                Assert.That(view.Q<Button>("group-policy-discard").text, Does.Contain("重新读取"));
+                Assert.That(view.Q<Toggle>("group-policy-in-build").value, Is.EqualTo(!inBuild));
+
+                view = Mount(_settings, _group);
+                Assert.That(view.Q<Toggle>("group-policy-in-build").value, Is.EqualTo(!inBuild));
+                Submit(view.Q<Button>("group-policy-discard"));
+                Assert.That(view.Q<Label>("group-policy-pending").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(view.Q<Toggle>("group-policy-in-build").value, Is.EqualTo(inBuild));
+                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<PackingMode>>("group-policy-packing").value, Is.EqualTo(PackingMode.PackSeparately));
+
+                view.Q<Toggle>("group-policy-in-build").value = !inBuild;
+                var applyAction = view.Q<Button>("group-policy-apply");
+                window.Focus();
+                yield return null;
+                applyAction.Focus();
+                yield return null;
+                Assert.That(view.focusController.focusedElement, Is.SameAs(applyAction));
+                Submit(applyAction);
+                Assert.That(view.Q<Label>("group-policy-build-status").text, Is.EqualTo(!inBuild ? "参与构建" : "已排除"));
+                Assert.That(_schema.IncludeInBuild, Is.EqualTo(!inBuild));
+                Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(bytes));
+                Assert.That(view.Q<Button>("group-policy-save").enabledSelf, Is.True);
+                Assert.That(view.Q<Button>("group-policy-save").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                yield return null;
+                Assert.That(view.focusController.focusedElement, Is.SameAs(view.Q<Button>("group-policy-save")));
+
+                view.Q<Toggle>("group-policy-in-build").value = inBuild;
+                Submit(view.Q<Button>("group-policy-save"));
+                Assert.That(view.Q<Button>("group-policy-save").enabledSelf, Is.False);
+                yield return null;
+                Assert.That(view.focusController.focusedElement, Is.SameAs(view.Q<Label>("group-policy-title")));
+                Assert.That(view.Q<Label>("group-policy-pending").text, Is.EqualTo("有待应用更改"));
+                Assert.That(_schema.IncludeInBuild, Is.EqualTo(!inBuild));
+                Assert.That(File.ReadAllBytes(schemaPath), Is.Not.EqualTo(bytes));
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            VisualElement Mount(AddressableAssetSettings settings, AddressableAssetGroup group)
+            {
+                var view = ResourceGroupPolicyEdits.CreateView(group, null, state: session, settings: settings);
+                window.rootVisualElement.Clear();
+                window.rootVisualElement.Add(view);
+                return view;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SectionHelpExplainsGroupPolicyWithoutChangingTheDraftOrSchema()
+        {
+            var readOnly = _settings.CreateGroup("Read Only", false, true, false, null, typeof(BundledAssetGroupSchema));
+            var original = Values();
+            string schemaPath = AssetDatabase.GetAssetPath(_schema);
+            var bytes = File.ReadAllBytes(schemaPath);
+            var window = EditorWindow.CreateWindow<PolicyTestWindow>();
+            try
+            {
+                var view = ResourceGroupPolicyEdits.CreateView(_group, null, settings: _settings);
+                window.rootVisualElement.Add(view);
+                yield return null;
+
+                var path = view.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>("group-policy-path");
+                var packing = view.Q<ResourceWorkbenchMenu.SelectField<PackingMode>>("group-policy-packing");
+                var compression = view.Q<ResourceWorkbenchMenu.SelectField<CompressionMode>>("group-policy-compression");
+                var inBuild = view.Q<Toggle>("group-policy-in-build");
+                var address = view.Q<Toggle>("group-policy-address-key");
+                Assert.That(path.tooltip, Does.Contain("当前 Profile").And.Contain("加载路径"));
+                Assert.That(packing.tooltip, Does.Contain("场景与其他资源各自成包").And.Contain("标签集合"));
+                Assert.That(compression.tooltip, Does.Contain("LZ4").And.Contain("LZMA").And.Contain("构建报告"));
+                Assert.That(inBuild.tooltip, Does.Contain("跳过此组").And.Contain("生成常量"));
+                Assert.That(address.tooltip, Does.Contain("字符串地址"));
+                Assert.That(view.Q<Toggle>("group-policy-guid-key").tooltip, Does.Contain("AssetReference"));
+                Assert.That(view.Q<Toggle>("group-policy-label-key").tooltip, Does.Contain("按标签查询或批量加载"));
+
+                var packingHelp = view.Q<Button>("workbench-help-packing");
+                var packingNote = view.Q<Label>("workbench-help-packing-note");
+                var keysHelp = view.Q<Button>("workbench-help-keys");
+                var keysNote = view.Q<Label>("workbench-help-keys-note");
+                Assert.That(packingHelp.text, Is.EqualTo("?"));
+                Assert.That(keysHelp.text, Is.EqualTo("?"));
+                Assert.That(packingNote.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(keysNote.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+                Submit(packingHelp);
+                Assert.That(packingNote.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(packingNote.text, Does.Contain("选择分包方式"));
+                Assert.That(keysNote.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Submit(keysHelp);
+                Assert.That(keysNote.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(keysNote.text, Does.Contain("GUID 键"));
+                Submit(packingHelp);
+                Submit(keysHelp);
+                Assert.That(packingNote.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(keysNote.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<PackingMode>>(packing.name), Is.SameAs(packing));
+                Assert.That(view.Q<Toggle>(address.name), Is.SameAs(address));
+                Assert.That(view.Q<Button>("group-policy-apply").enabledSelf, Is.False);
+                Assert.That(Values(), Is.EqualTo(original));
+                Assert.That(EditorUtility.IsDirty(_schema), Is.False);
+                Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(bytes));
+
+                var readOnlyView = ResourceGroupPolicyEdits.CreateView(readOnly, null, settings: _settings);
+                window.rootVisualElement.Add(readOnlyView);
+                Assert.That(readOnlyView.Q<Button>("workbench-help-packing").enabledInHierarchy, Is.True);
+                Assert.That(readOnlyView.Q<Button>("workbench-help-keys").enabledInHierarchy, Is.True);
+                Assert.That(readOnlyView.Q<Toggle>(address.name).enabledInHierarchy, Is.False);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator OnlyManageableStandardGroupsShowTheRenameActionInTheHeader()
+        {
+            var manageable = _settings.CreateGroup("Manageable", false, false, false, null, typeof(BundledAssetGroupSchema));
+            var readOnly = _settings.CreateGroup("Read Only", false, true, false, null, typeof(BundledAssetGroupSchema));
+            var unsupported = _settings.CreateGroup("Unsupported", false, false, false, null, typeof(ContentUpdateGroupSchema));
+            var window = EditorWindow.CreateWindow<PolicyTestWindow>();
+            int requested = 0;
+            try
+            {
+                var view = ResourceGroupPolicyEdits.CreateView(manageable, null, settings: _settings,
+                    renameGroup: () => requested++);
+                window.rootVisualElement.Add(view);
+                yield return null;
+                var rename = view.Q("group-policy-toolbar").Q<Button>("group-policy-rename");
+                Assert.That(rename.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Submit(rename);
+                Assert.That(requested, Is.EqualTo(1));
+
+                foreach (var group in new[] { readOnly, unsupported })
+                {
+                    var other = ResourceGroupPolicyEdits.CreateView(group, null, settings: _settings,
+                        renameGroup: () => requested++);
+                    Assert.That(other.Q<Button>("group-policy-rename").style.display.value, Is.EqualTo(DisplayStyle.None));
+                }
+                var withoutAction = ResourceGroupPolicyEdits.CreateView(manageable, null, settings: _settings);
+                Assert.That(withoutAction.Q<Button>("group-policy-rename").style.display.value, Is.EqualTo(DisplayStyle.None));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [Test]
+        public void ScopedSavesLeaveOtherSettingsPeerSchemaPrefabAndSceneUntouched()
+        {
+            var otherFolder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(_root, "Other"));
+            var otherSettings = AddressableAssetSettings.Create(otherFolder, "Settings", true, true);
+            var peer = _settings.CreateGroup("Peer", false, false, false, null, typeof(BundledAssetGroupSchema));
+            var peerSchema = peer.GetSchema<BundledAssetGroupSchema>();
+            AssetDatabase.SaveAssetIfDirty(_settings);
+            AssetDatabase.SaveAssetIfDirty(peer);
+            AssetDatabase.SaveAssetIfDirty(peerSchema);
+            var prefabPath = _root + "/sentinel.prefab";
+            var source = new GameObject("Sentinel");
+            GameObject prefab;
+            try
+            {
+                prefab = PrefabUtility.SaveAsPrefabAsset(source, prefabPath);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(source);
+            }
+
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            try
+            {
+                Assert.That(EditorSceneManager.MarkSceneDirty(scene), Is.True);
+                var schemaPath = AssetDatabase.GetAssetPath(_schema);
+                var settingsPath = AssetDatabase.GetAssetPath(_settings);
+                var peerPath = AssetDatabase.GetAssetPath(peerSchema);
+                var foreignPath = AssetDatabase.GetAssetPath(otherSettings);
+                var beforeSchema = File.ReadAllBytes(schemaPath);
+                var beforeSettings = File.ReadAllBytes(settingsPath);
+                var beforePeer = File.ReadAllBytes(peerPath);
+                var beforeForeign = File.ReadAllBytes(foreignPath);
+                var beforePrefab = File.ReadAllBytes(prefabPath);
+
+                var draft = new ResourceGroupPolicyEdits.Draft(_group) { InBuild = !_schema.IncludeInBuild };
+                Assert.That(draft.Apply(), Is.True);
+                _settings.OverridePlayerVersion = "selected";
+                otherSettings.OverridePlayerVersion = "other";
+                peerSchema.IncludeInBuild = !peerSchema.IncludeInBuild;
+                prefab.tag = "Respawn";
+                EditorUtility.SetDirty(_settings);
+                EditorUtility.SetDirty(otherSettings);
+                EditorUtility.SetDirty(peerSchema);
+                EditorUtility.SetDirty(prefab);
+
+                var policy = ResourceConfigurationSave.Save(InspectPolicy());
+                Assert.That(policy.Saved, Is.EqualTo(new[] { schemaPath }));
+                Assert.That(policy.Blocked, Is.Empty);
+                Assert.That(File.ReadAllBytes(schemaPath), Is.Not.EqualTo(beforeSchema));
+                Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(beforeSettings));
+                Assert.That(File.ReadAllBytes(peerPath), Is.EqualTo(beforePeer));
+
+                var settings = ResourceConfigurationSave.Save(ResourceConfigurationSave.Inspect(_settings, ResourceConfigurationSave.Scope.Settings));
+                Assert.That(settings.Saved, Is.EqualTo(new[] { settingsPath }));
+                Assert.That(settings.Blocked, Is.Empty);
+                Assert.That(File.ReadAllBytes(settingsPath), Is.Not.EqualTo(beforeSettings));
+                Assert.That(File.ReadAllBytes(peerPath), Is.EqualTo(beforePeer));
+
+                var groups = ResourceConfigurationSave.Save(InspectGroups());
+                Assert.That(groups.Saved, Is.EqualTo(new[] { peerPath }));
+                Assert.That(groups.Blocked, Is.Empty);
+                Assert.That(File.ReadAllBytes(peerPath), Is.Not.EqualTo(beforePeer));
+
+                Assert.That(scene.isDirty, Is.True);
+                Assert.That(EditorUtility.IsDirty(prefab), Is.True);
+                Assert.That(EditorUtility.IsDirty(otherSettings), Is.True);
+                Assert.That(File.ReadAllBytes(prefabPath), Is.EqualTo(beforePrefab));
+                Assert.That(File.ReadAllBytes(foreignPath), Is.EqualTo(beforeForeign));
+            }
+            finally
+            {
+                EditorSceneManager.CloseScene(scene, true);
+            }
+        }
+
+        [Test]
+        public void AssetSaveAccountsForAllDirtySubassetsAndWritesEachAllowedFileOnce()
+        {
+            var schemaPath = AssetDatabase.GetAssetPath(_schema);
+            var sibling = ScriptableObject.CreateInstance<ContentUpdateGroupSchema>();
+            sibling.name = "Owned subasset";
+            using (var serialized = new SerializedObject(sibling))
+            {
+                serialized.FindProperty("m_Group").objectReferenceValue = _group;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            AssetDatabase.AddObjectToAsset(sibling, schemaPath);
+            var unrelated = new AnimationClip { name = "Unrelated subasset" };
+            AssetDatabase.AddObjectToAsset(unrelated, schemaPath);
+            _group.Schemas.Add(sibling);
+            EditorUtility.SetDirty(_group);
+            AssetDatabase.SaveAssetIfDirty(_group);
+            AssetDatabase.SaveAssetIfDirty(_schema);
+            Assert.That(EditorUtility.IsDirty(_group), Is.False);
+            Assert.That(AssetDatabase.LoadAllAssetsAtPath(schemaPath), Does.Contain(sibling));
+            Assert.That(AssetDatabase.LoadAllAssetsAtPath(schemaPath), Does.Contain(unrelated));
+            var before = File.ReadAllBytes(schemaPath);
+
+            _schema.IncludeInBuild = !_schema.IncludeInBuild;
+            EditorUtility.SetDirty(_schema);
+            var preview = InspectGroups();
+            Assert.That(preview.Pending, Is.EqualTo(new[] { schemaPath }));
+            sibling.StaticContent = !sibling.StaticContent;
+            EditorUtility.SetDirty(sibling);
+            var skipped = ResourceConfigurationSave.Save(preview);
+            Assert.That(skipped.Saved, Is.Empty);
+            Assert.That(skipped.Blocked, Has.Count.EqualTo(1));
+            Assert.That(skipped.Blocked[0], Does.Contain("新变更的对象"));
+            Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(before));
+
+            var policy = InspectPolicy();
+            Assert.That(policy.Pending, Is.Empty);
+            Assert.That(policy.Blocked, Has.Count.EqualTo(1));
+            Assert.That(policy.Blocked[0], Does.Contain(schemaPath));
+            Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(before));
+
+            unrelated.name = "Unrelated unsaved changes";
+            EditorUtility.SetDirty(unrelated);
+            var blocked = InspectGroups();
+            Assert.That(blocked.Pending, Is.Empty);
+            Assert.That(blocked.Blocked, Has.Count.EqualTo(1));
+            Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(before));
+            EditorUtility.ClearDirty(unrelated);
+            unrelated.name = "Unrelated subasset";
+            EditorUtility.ClearDirty(unrelated);
+
+            var saved = ResourceConfigurationSave.Save(InspectGroups());
+            Assert.That(saved.Saved, Is.EqualTo(new[] { schemaPath }));
+            Assert.That(saved.Blocked, Is.Empty);
+            Assert.That(File.ReadAllBytes(schemaPath), Is.Not.EqualTo(before));
+            Assert.That(EditorUtility.IsDirty(_schema), Is.False);
+            Assert.That(EditorUtility.IsDirty(sibling), Is.False);
+        }
+
+        [Test]
+        public void SaveRechecksWriteabilityAndRejectsSharedSchemaReferences()
+        {
+            var peer = _settings.CreateGroup("Peer", false, false, false, null, typeof(ContentUpdateGroupSchema));
+            var peerSchema = peer.GetSchema<ContentUpdateGroupSchema>();
+            var peerPath = AssetDatabase.GetAssetPath(peerSchema);
+            var path = AssetDatabase.GetAssetPath(_schema);
+            var previous = File.ReadAllBytes(path);
+            _schema.IncludeInBuild = !_schema.IncludeInBuild;
+            EditorUtility.SetDirty(_schema);
+            var policyPreview = InspectPolicy();
+            Assert.That(policyPreview.Pending, Is.EqualTo(new[] { path }));
+            peerSchema.StaticContent = !peerSchema.StaticContent;
+            EditorUtility.SetDirty(peerSchema);
+            var groupsPreview = InspectGroups();
+
+            var attributes = File.GetAttributes(path);
+            try
+            {
+                File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
+                var blocked = ResourceConfigurationSave.Save(policyPreview);
+                Assert.That(blocked.Saved, Is.Empty);
+                Assert.That(blocked.Blocked, Has.Count.EqualTo(1));
+                Assert.That(blocked.Blocked[0], Does.Contain("不可写"));
+
+                var partial = ResourceConfigurationSave.Save(groupsPreview);
+                Assert.That(partial.Saved, Is.EqualTo(new[] { peerPath }));
+                Assert.That(partial.Blocked, Has.Count.EqualTo(1));
+                Assert.That(partial.Blocked[0], Does.Contain(path));
+            }
+            finally
+            {
+                File.SetAttributes(path, attributes);
+            }
+
+            var ownershipPreview = InspectPolicy();
+            peer.Schemas.Add(_schema);
+            var ambiguous = ResourceConfigurationSave.Save(ownershipPreview);
+            Assert.That(ambiguous.Saved, Is.Empty);
+            Assert.That(ambiguous.Blocked, Has.Count.EqualTo(1));
+            Assert.That(ambiguous.Blocked[0], Does.Contain("归属"));
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(previous));
+            Assert.That(EditorUtility.IsDirty(_schema), Is.True);
+        }
+
+        [Test]
+        public void SaveWritesOnlyPreviouslyListedFilesEvenWhenOtherFilesBecomeEligible()
+        {
+            var late = _settings.CreateGroup("Late", false, false, false, null, typeof(BundledAssetGroupSchema))
+                .GetSchema<BundledAssetGroupSchema>();
+            var locked = _settings.CreateGroup("Locked", false, false, false, null, typeof(BundledAssetGroupSchema))
+                .GetSchema<BundledAssetGroupSchema>();
+            var path = AssetDatabase.GetAssetPath(_schema);
+            var latePath = AssetDatabase.GetAssetPath(late);
+            var lockedPath = AssetDatabase.GetAssetPath(locked);
+            var lateBefore = File.ReadAllBytes(latePath);
+            var lockedBefore = File.ReadAllBytes(lockedPath);
+            _schema.IncludeInBuild = !_schema.IncludeInBuild;
+            locked.IncludeInBuild = !locked.IncludeInBuild;
+
+            ResourceConfigurationSave.Result preview;
+            var attributes = File.GetAttributes(lockedPath);
+            try
+            {
+                File.SetAttributes(lockedPath, attributes | FileAttributes.ReadOnly);
+                preview = InspectGroups();
+                Assert.That(preview.Pending, Is.EqualTo(new[] { path }));
+                Assert.That(preview.Blocked, Has.Count.EqualTo(1));
+                Assert.That(preview.Blocked[0], Does.Contain(lockedPath));
+            }
+            finally
+            {
+                File.SetAttributes(lockedPath, attributes);
+            }
+
+            late.IncludeInBuild = !late.IncludeInBuild;
+            var result = ResourceConfigurationSave.Save(preview);
+            Assert.That(result.Saved, Is.EqualTo(new[] { path }));
+            Assert.That(result.Blocked, Is.Empty);
+            Assert.That(File.ReadAllBytes(latePath), Is.EqualTo(lateBefore));
+            Assert.That(File.ReadAllBytes(lockedPath), Is.EqualTo(lockedBefore));
+            Assert.That(EditorUtility.IsDirty(late), Is.True);
+            Assert.That(EditorUtility.IsDirty(locked), Is.True);
+            Assert.That(InspectGroups().Pending, Is.EquivalentTo(new[] { latePath, lockedPath }));
+        }
+
+        [Test]
+        public void SaveRejectsAFileThatMovedSinceItWasListed()
+        {
+            var path = AssetDatabase.GetAssetPath(_schema);
+            var movedPath = Path.GetDirectoryName(path)?.Replace('\\', '/') + "/MovedPolicy.asset";
+            _schema.IncludeInBuild = !_schema.IncludeInBuild;
+            var preview = InspectPolicy();
+            Assert.That(preview.Pending, Is.EqualTo(new[] { path }));
+            Assert.That(AssetDatabase.MoveAsset(path, movedPath), Is.Empty);
+            var before = File.ReadAllBytes(movedPath);
+
+            var result = ResourceConfigurationSave.Save(preview);
+            Assert.That(result.Saved, Is.Empty);
+            Assert.That(result.Blocked, Has.Count.EqualTo(1));
+            Assert.That(result.Blocked[0], Does.Contain(path));
+            Assert.That(File.Exists(path), Is.False);
+            Assert.That(File.ReadAllBytes(movedPath), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void SaveRejectsAReplacementNotYetRefreshedByUnity()
+        {
+            var path = AssetDatabase.GetAssetPath(_schema);
+            var metaPath = path + ".meta";
+            var originalBytes = File.ReadAllBytes(path);
+            var originalMetaBytes = File.ReadAllBytes(metaPath);
+            string originalGuid = AssetDatabase.AssetPathToGUID(path);
+            var foreign = _group.GetSchema<ContentUpdateGroupSchema>();
+            var foreignPath = AssetDatabase.GetAssetPath(foreign);
+            var replacementBytes = File.ReadAllBytes(foreignPath);
+            var replacementMetaBytes = File.ReadAllBytes(foreignPath + ".meta");
+            _schema.IncludeInBuild = !_schema.IncludeInBuild;
+            var preview = InspectPolicy();
+            Assert.That(preview.Pending, Is.EqualTo(new[] { path }));
+
+            AssetDatabase.DisallowAutoRefresh();
+            try
+            {
+                File.WriteAllBytes(path, replacementBytes);
+                File.WriteAllBytes(metaPath, replacementMetaBytes);
+                Assert.That(AssetDatabase.AssetPathToGUID(path), Is.EqualTo(originalGuid));
+                var result = ResourceConfigurationSave.Save(preview);
+                Assert.That(result.Saved, Is.Empty);
+                Assert.That(result.Blocked, Has.Count.EqualTo(1));
+                Assert.That(result.Blocked[0], Does.Contain(".meta"));
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(replacementBytes));
+                Assert.That(File.ReadAllBytes(metaPath), Is.EqualTo(replacementMetaBytes));
+                Assert.That(EditorUtility.IsDirty(_schema), Is.True);
+            }
+            finally
+            {
+                File.WriteAllBytes(path, originalBytes);
+                File.WriteAllBytes(metaPath, originalMetaBytes);
+                AssetDatabase.AllowAutoRefresh();
+            }
+        }
+
+        private ResourceConfigurationSave.Result InspectPolicy() =>
+            ResourceConfigurationSave.InspectPolicy(_settings, _schema);
+
+        private ResourceConfigurationSave.Result InspectGroups() =>
+            ResourceConfigurationSave.Inspect(_settings, ResourceConfigurationSave.Scope.GroupsAndSchemas);
+
+        private sealed class PolicyTestWindow : EditorWindow
+        {
+        }
+
+        private static void Submit(Button button)
+        {
+            using var submit = NavigationSubmitEvent.GetPooled();
+            submit.target = button;
+            button.SendEvent(submit);
+        }
+
+        private string Variable(string name) => _settings.profileSettings.GetProfileDataByName(name).Id;
+
+        private (string, string, PackingMode, CompressionMode, bool, bool, bool, bool) Values() =>
+            (_schema.BuildPath.Id, _schema.LoadPath.Id, _schema.BundleMode, _schema.Compression,
+                _schema.IncludeInBuild, _schema.IncludeAddressInCatalog, _schema.IncludeGUIDInCatalog, _schema.IncludeLabelsInCatalog);
+
+        private object[] EffectiveSettings()
+        {
+            var fields = new List<object>
+            {
+                _schema.UseAssetBundleCache, _schema.AssetBundledCacheClearBehavior, _schema.UseAssetBundleCrc,
+                _schema.UseAssetBundleCrcForCachedBundles, _schema.BundleNaming
+            };
+            var strip = typeof(BundledAssetGroupSchema).GetProperty("StripDownloadOptions");
+            if (strip != null)
+            {
+                fields.Add(strip.GetValue(_schema));
+            }
+
+            return fields.ToArray();
+        }
+    }
+}

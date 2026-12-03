@@ -14,71 +14,195 @@ namespace YLFramework.Editor.Resource
     /// <summary>显式创建 Unity SpriteAtlas 并登记官方 Entry；不维护旧 Project 规则或私有图集运行时。</summary>
     public static class ResourceAtlasGenerator
     {
+        private const string AtlasExtension = ".spriteatlasv2";
+        private const string DefaultAtlasName = "NewSpriteAtlas";
+        internal const string DefaultFileName = DefaultAtlasName + AtlasExtension;
+
         public static SpriteAtlas Create(string assetPath, IEnumerable<Object> sources, AddressableAssetGroup group, string address)
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating ||
-                BuildPipeline.isBuildingPlayer || !group || !group.Settings || group.ReadOnly)
-            {
-                throw new InvalidOperationException("Use a settled Editor and an explicit writable official group.");
-            }
-            ResourcePathValidation.ValidateAssetPath(assetPath);
-            if (!assetPath.StartsWith("Assets/", StringComparison.Ordinal) || !assetPath.EndsWith(".spriteatlasv2", StringComparison.Ordinal) ||
-                !AssetDatabase.IsValidFolder(Path.GetDirectoryName(assetPath)?.Replace('\\', '/')) ||
-                File.Exists(assetPath) || File.Exists(assetPath + ".meta") || Directory.Exists(assetPath))
-            {
-                throw new IOException("Choose a new .spriteatlasv2 in an existing Assets folder; existing outputs are not adopted.");
-            }
-            if (string.IsNullOrWhiteSpace(address))
-            {
-                throw new ArgumentException("An exact official address is required.", nameof(address));
-            }
-            var entries = new List<AddressableAssetEntry>();
-            group.Settings.GetAllAssets(entries, false);
-            if (entries.Any(entry => entry.address == address || entry.guid == address))
-            {
-                throw new InvalidOperationException("Official Addressables key is already occupied: " + address);
-            }
-            var packables = sources?.ToArray() ?? throw new ArgumentNullException(nameof(sources));
-            if (packables.Length == 0 || packables.Any(value => !value || !EditorUtility.IsPersistent(value) ||
-                !(value is Sprite) && !(value is Texture2D) && !AssetDatabase.IsValidFolder(AssetDatabase.GetAssetPath(value))))
-            {
-                throw new ArgumentException("Select persisted Sprite textures, Sprites or source folders.", nameof(sources));
-            }
-            if (EditorSettings.spritePackerMode == SpritePackerMode.Disabled)
-            {
-                throw new InvalidOperationException("Enable Unity SpritePacker explicitly before creating an atlas.");
-            }
-            ValidateSpriteNames(packables);
+            var packables = ValidateCreate(assetPath, sources, group, address);
+            var settings = ResourceGroupPolicyEdits.ReadGroupSettings(group);
+            var stagingPath = Path.Combine(Path.GetDirectoryName(assetPath),
+                ".yl-atlas-" + Guid.NewGuid().ToString("N") + ".spriteatlasv2");
+            string importedGuid = null;
+            byte[] atlasBytes = null;
+            bool hasPublishedFile = false;
+
+            // 导入资产和登记条目都可能触发官方 Groups 监听，整个过程共用同一个通知保护。
+            using var protection = ResourceGroupsWindowRefresh.Protect(settings);
             var authoring = new SpriteAtlasAsset();
             try
             {
                 authoring.Add(packables);
-                SpriteAtlasAsset.Save(authoring, assetPath);
+                SpriteAtlasAsset.Save(authoring, stagingPath);
+                atlasBytes = File.ReadAllBytes(stagingPath);
+                RequireNewPath(assetPath);
+                // 序列化器会覆盖同名文件。先写入暂存路径，再以拒绝覆盖的方式移动到目标路径。
+                File.Move(stagingPath, assetPath);
+                hasPublishedFile = true;
+
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
+                importedGuid = AssetDatabase.AssetPathToGUID(assetPath, AssetPathToGUIDOptions.OnlyExistingAssets);
+                if (!(AssetImporter.GetAtPath(assetPath) is SpriteAtlasImporter importer) || string.IsNullOrEmpty(importedGuid))
+                {
+                    throw new InvalidDataException("Unity 未使用 Sprite Atlas V2 导入新图集：" + assetPath);
+                }
+
+                // Sprite Atlas V2 的 Include in Build 选项由导入器持久化。
+                if (importer.includeInBuild)
+                {
+                    importer.includeInBuild = false;
+                    importer.SaveAndReimport();
+                }
+                var atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(assetPath);
+                if (!atlas || atlas.IsIncludeInBuild())
+                {
+                    throw new InvalidDataException("无法导入仅供 Addressables 使用的 SpriteAtlas：" + assetPath);
+                }
+                if (AssetDatabase.AssetPathToGUID(assetPath, AssetPathToGUIDOptions.OnlyExistingAssets) != importedGuid)
+                {
+                    throw new InvalidOperationException("图集在导入期间被其他操作替换：" + assetPath);
+                }
+
+                ResourceEntryEdits.ValidateNewAtlasEntry(settings, group, assetPath, address, importedGuid);
+                var draft = ResourceEntryEdits.Capture(settings, new[] { importedGuid });
+                var edit = new ResourceEntryEdits.Edit
+                {
+                    TargetGroup = group,
+                    Addresses = new Dictionary<string, string>(StringComparer.Ordinal) { [importedGuid] = address }
+                };
+                if (draft.Apply(edit) != 1)
+                {
+                    throw new InvalidOperationException("未登记新图集条目：" + assetPath);
+                }
+                return atlas;
+            }
+            catch (Exception creationError) when (hasPublishedFile)
+            {
+                try
+                {
+                    RemoveFailedAtlas(assetPath, atlasBytes, importedGuid, settings);
+                }
+                catch (Exception cleanupError)
+                {
+                    throw new InvalidOperationException("图集创建未完成，无法安全清理输出，请核对 " + assetPath +
+                        "\n" + creationError.Message + "\n" + cleanupError.Message,
+                        new AggregateException(creationError, cleanupError));
+                }
+                throw;
             }
             finally
             {
                 Object.DestroyImmediate(authoring);
+                File.Delete(stagingPath);
             }
-            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
-            if (!(AssetImporter.GetAtPath(assetPath) is SpriteAtlasImporter importer))
+        }
+
+        internal static Object[] ValidateCreate(string assetPath, IEnumerable<Object> sources,
+            AddressableAssetGroup group, string address)
+        {
+            var settings = ResourceGroupPolicyEdits.ReadGroupSettings(group);
+            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating ||
+                BuildPipeline.isBuildingPlayer || !ResourceEntryEdits.IsAtlasTarget(settings, group))
             {
-                throw new InvalidDataException("Unity did not assign a Sprite Atlas V2 importer: " + assetPath);
+                throw new InvalidOperationException("请在编辑器空闲时选择可写的官方分组。");
+            }
+            ResourcePathValidation.ValidateAssetPath(assetPath);
+            RequireNewPath(assetPath);
+            ResourceEntryEdits.ValidateNewAtlasEntry(settings, group, assetPath, address);
+
+            var packables = sources?.Distinct().ToArray() ?? throw new ArgumentNullException(nameof(sources));
+            if (packables.Length == 0 || packables.Any(value => !IsPackable(value)))
+            {
+                throw new ArgumentException("请选择已保存的 Sprite、Texture2D 或 Project 文件夹。", nameof(sources));
+            }
+            var mode = EditorSettings.spritePackerMode;
+            if (mode != SpritePackerMode.SpriteAtlasV2 && mode != SpritePackerMode.SpriteAtlasV2Build)
+            {
+                throw new InvalidOperationException("请在 Project Settings 中显式启用 Sprite Atlas V2。");
+            }
+            ValidateSpriteNames(packables);
+            return packables;
+        }
+
+        internal static bool IsPackable(Object value) =>
+            value && EditorUtility.IsPersistent(value) &&
+            (value is Sprite || value is Texture2D || AssetDatabase.IsValidFolder(AssetDatabase.GetAssetPath(value)));
+
+        internal static string SuggestNewPath(IEnumerable<Object> sources)
+        {
+            var folders = sources.Where(source => source).Select(AssetDatabase.GetAssetPath)
+                .Select(path => AssetDatabase.IsValidFolder(path) ? path : Path.GetDirectoryName(path)?.Replace('\\', '/'))
+                .Where(path => path == "Assets" || path?.StartsWith("Assets/", StringComparison.Ordinal) == true)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            var folder = folders.FirstOrDefault() ?? "Assets";
+            while (folders.Any(path => path != folder && !path.StartsWith(folder + "/", StringComparison.Ordinal)))
+            {
+                folder = Path.GetDirectoryName(folder).Replace('\\', '/');
             }
 
-            // V2 stores Include in Build in the importer, not in the transient authoring object.
-            if (importer.includeInBuild)
+            var assetPath = folder + "/" + DefaultFileName;
+            for (int index = 1; IsPathOccupied(assetPath); index++)
             {
-                importer.includeInBuild = false;
-                importer.SaveAndReimport();
+                assetPath = folder + "/" + DefaultAtlasName + " " + index + AtlasExtension;
             }
-            var atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(assetPath);
-            if (!atlas || atlas.IsIncludeInBuild())
+
+            return assetPath;
+        }
+
+        private static void RequireNewPath(string assetPath)
+        {
+            var name = Path.GetFileNameWithoutExtension(assetPath);
+            if (string.IsNullOrWhiteSpace(name) || name.StartsWith(".", StringComparison.Ordinal) ||
+                name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                !assetPath.StartsWith("Assets/", StringComparison.Ordinal) ||
+                !assetPath.EndsWith(AtlasExtension, StringComparison.Ordinal) || assetPath.Contains('\\') ||
+                assetPath.Split('/').Any(segment => segment == "." || segment == ".." || segment.Length == 0) ||
+                !AssetDatabase.IsValidFolder(Path.GetDirectoryName(assetPath)?.Replace('\\', '/')) ||
+                IsPathOccupied(assetPath))
             {
-                throw new InvalidDataException("Unity did not import an Addressables-only SpriteAtlas: " + assetPath);
+                throw new IOException("请在已有 Assets 目录下选择新的 .spriteatlasv2 路径：" + assetPath);
             }
-            Undo.RecordObjects(new Object[] { group.Settings, group }, "Register Addressables Atlas");
-            group.Settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(assetPath), group).SetAddress(address);
-            return atlas;
+        }
+
+        private static bool IsPathOccupied(string assetPath) =>
+            File.Exists(assetPath) || File.Exists(assetPath + ".meta") ||
+            Directory.Exists(assetPath) || Directory.Exists(assetPath + ".meta") ||
+            !string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(assetPath, AssetPathToGUIDOptions.OnlyExistingAssets));
+
+        private static void RemoveFailedAtlas(string path, byte[] expectedBytes, string importedGuid, AddressableAssetSettings settings)
+        {
+            ResourcePathValidation.RejectLinks(path);
+            ResourcePathValidation.RejectLinks(path + ".meta");
+            if (!File.Exists(path) && !File.Exists(path + ".meta"))
+            {
+                return;
+            }
+            if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(expectedBytes))
+            {
+                throw new IOException("图集文件在创建期间发生了变化。");
+            }
+
+            var currentGuid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets);
+            if (string.IsNullOrEmpty(currentGuid))
+            {
+                if (File.Exists(path + ".meta") || !string.IsNullOrEmpty(importedGuid))
+                {
+                    throw new IOException("无法确认图集的导入身份。");
+                }
+                File.Delete(path);
+                return;
+            }
+            if ((!string.IsNullOrEmpty(importedGuid) && importedGuid != currentGuid) ||
+                !File.Exists(path + ".meta") || !File.ReadLines(path + ".meta").Contains("guid: " + currentGuid) ||
+                settings.groups.Any(group => group && group.entries.Any(entry => entry?.guid == currentGuid)))
+            {
+                throw new IOException("图集的 GUID 或条目归属已变化。");
+            }
+            if (!AssetDatabase.DeleteAsset(path) || File.Exists(path) || File.Exists(path + ".meta"))
+            {
+                throw new IOException("无法移除本次创建的文件。");
+            }
         }
 
         private static void ValidateSpriteNames(IEnumerable<Object> packables)

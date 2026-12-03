@@ -1,15 +1,6 @@
 {
   "dependencies": {
     "com.code-philosophy.hybridclr": "https://gitee.com/focus-creative-games/hybridclr_unity.git#v9.0.3",
-    "com.ivanmurzak.unity.mcp": "1.17.0",
-    "com.ivanmurzak.unity.mcp.animation": "2.1.10",
-    "com.ivanmurzak.unity.mcp.cinemachine": "2.1.10",
-    "com.ivanmurzak.unity.mcp.inputsystem": "2.1.10",
-    "com.ivanmurzak.unity.mcp.navigation": "2.1.10",
-    "com.ivanmurzak.unity.mcp.particlesystem": "2.1.10",
-    "com.ivanmurzak.unity.mcp.probuilder": "2.1.10",
-    "com.ivanmurzak.unity.mcp.tilemap": "2.1.10",
-    "com.ivanmurzak.unity.mcp.timeline": "2.1.10",
     "com.kano.ylframework": "file:../PackageSources/com.kano.ylframework",
     "com.kano.ylframework.data-assets": "file:../PackageSources/com.kano.ylframework.data-assets",
     "com.kano.ylframework.excel": "file:../PackageSources/com.kano.ylframework.excel",
@@ -19,6 +10,7 @@
     "com.kano.ylframework.movement2d": "file:../PackageSources/com.kano.ylframework.movement2d",
     "com.kano.ylframework.overlap": "file:../PackageSources/com.kano.ylframework.overlap",
     "com.kano.ylframework.reddot": "file:../PackageSources/com.kano.ylframework.reddot",
+    "com.kano.ylframework.resource-encryption": "file:../PackageSources/com.kano.ylframework.resource-encryption",
     "com.kano.ylframework.save": "file:../PackageSources/com.kano.ylframework.save",
     "com.kano.ylframework.state-machine": "file:../PackageSources/com.kano.ylframework.state-machine",
     "com.unity.addressables": "2.10.3",
@@ -69,15 +61,5 @@
     "com.unity.modules.vr": "1.0.0",
     "com.unity.modules.wind": "1.0.0",
     "com.unity.modules.xr": "1.0.0"
-  },
-  "scopedRegistries": [
-    {
-      "name": "package.openupm.com",
-      "url": "https://package.openupm.com",
-      "scopes": [
-        "com.ivanmurzak",
-        "extensions.unity"
-      ]
-    }
-  ]
+  }
 }

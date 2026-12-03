@@ -6,7 +6,7 @@ YL Resource 以官方 Addressables 为资源内核。官方负责定位、依赖
 
 Runtime namespace 为 `YLFramework.Resource`，Editor 为 `YLFramework.Editor.Resource`，属于主包。主包正式依赖 Addressables；安装包、构造配置、读取 `ResourceSystem.Current` 或打开工作台都不会初始化资源。操作及 Unity 对象访问在主线程，不把 `Task.Run` 当加载入口。
 
-先按[作者指南](Resource/Authoring.md#第一次配置)配置官方 Settings 与 Entries。需要 Windows x64 加密 Bundle 时，[另选加密交付](Resource/Delivery.md#可选的-bundle-加密)，不改变普通资源的安装要求。
+先按[作者指南](Resource/Authoring.md#第一次配置)配置官方 Settings 与 Entries。可从[资源工作台](Resource/Authoring.md#打开资源工作台)进入总览、资源编排、构建与交付、运行诊断。需要 Windows x64 加密 Bundle 时，[另选加密交付](Resource/Delivery.md#可选的-bundle-加密)，不改变普通资源的安装要求。
 
 ## 最小接入
 
@@ -180,11 +180,13 @@ Core 通过 `ICoreResourceProvider` 消费资源；应用用 `ResourceStartup` �
 
 编辑器禁用 Domain Reload 时，仅在本方退役启动仍待结算期间推进原 Addressables Manager，每次编辑器更新至多推进同一 Manager 一次，即使已经进入下一轮 Play。独立且已经完成的句柄只触发一次更新，不同步等待初始化、IO 或业务加载；这也可能推进原 Manager 上其他所有者的回调，但不会回滚 Unity 状态、重置全局 Addressables 或接管其他 Provider 的所有权。
 
-在编辑器的 **YLFramework → Resource → Record Next Play** 勾选下一轮录制，或在 Play 期间打开 **Workbench → Runtime Diagnostics** 开始录制。默认关闭。关窗后仍可录制，停止录制会保留最近 256 条事件及淘汰数。手动清空后，已有操作继续归还资源，旧回调不会写回。服务停止后仍可开窗查看，同一轮 Play 启动下一服务或退出 Play 会清空旧记录。
+在资源工作台的 **运行诊断 → 请求事件** 查看录制状态以及命中、保留、淘汰条数。编辑态可点 **预约下次运行** 或 **取消预约**，与 **YLFramework → Resource → 录制下次运行** 共用预约，菜单勾选表示下次已预约。进入 Play 即消费预约，即使本轮没有启动资源服务。Play 期间可开始或停止录制，默认关闭，关窗后录制继续。停止后保留最近 256 条事件及淘汰数。在更多操作中选择清空时，显示的数量包括被筛选隐藏的事件。清空后，已有操作继续归还资源，旧回调不会写回。服务停止后仍可开窗查看，同一轮 Play 启动下一服务或退出 Play 会清空旧记录。
 
-请求事件包含资产、Scope 等待者、动态图片、批次、实例、场景、依赖下载和官方 Catalog 请求的终态、耗时及错误类别。共享等待者可按加载 ID 找到同一次定位和提供工作。下载与 Catalog 的工作耗时从调用官方入口前开始，包含同步提交时间。取消、实际工作完成、本方句柄归还分别记录，已预约的 await 在成功后发生领取前失效也单列。已登记的请求还可按 `Snapshot DiagnosticId` 对照同一服务的手动快照。工作台显示资产定位与提供、官方交付和场景句柄的实际结果。批次子项、实例创建与租还、图片排队与缓存只提供请求终态。资源与自定义 owner 仅显示会话指纹。Editor 录制不进入 Player，外部直接调用 Addressables 的引用与实际网络完成时刻也不在其观测范围内。
+请求事件包含资产、Scope 等待者、动态图片、批次、实例、场景、依赖下载和官方 Catalog 请求的终态、耗时及错误类别。共享等待者可按加载 ID 找到同一次定位和提供工作。下载与 Catalog 的工作耗时从调用官方入口前开始，包含同步提交时间。取消、实际工作完成、本方句柄归还分别记录，已预约的 await 在成功后发生领取前失效也单列。已登记的请求还可按 `Snapshot DiagnosticId` 对照同一服务的手动快照。工作台显示资产定位与提供、官方交付和场景句柄的实际结果。批次子项、实例创建与租还、图片排队与缓存只提供请求终态。用 **仅失败**、状态文字、可见标记（如“迟到”）或编号筛选，再点 **复制筛选结果**。事件显示、搜索和复制使用同一份脱敏数据，资源键与自定义 owner 仅显示会话指纹，URL 与原始错误原因不会出现在事件中。Editor 录制不进入 Player，外部直接调用 Addressables 的引用与实际网络完成时刻也不在其观测范围内。
 
-需要查看当前具体责任时，可点击 **Capture Snapshot (Read Only)** 或调用 `GetDiagnostics()`。手动快照包含原始 owner、key、排空信息和错误详情，分享前请自行脱敏。配置非零 `DiagnosticHistoryCapacity` 后才保存显式查询产生的快照，使用 `GetDiagnosticsHistory()` 和 `ClearDiagnosticsHistory()` 读取和清除。打开工作台、重绘或读取请求事件均不会产生手动快照。
+在 **运行诊断 → 责任快照** 中点 **采集责任快照（只读）** 查看活动服务持有及待归还的资源，或调用 `GetDiagnostics()`。采集只复制当前责任记录，包含原始 owner、key、排空信息和错误详情，分享前请自行脱敏。搜索持有者、作用域、资源键或错误时，工作台分帧检查全部七个分区。折叠标题显示命中数，点 **定位首个匹配** 可直接查看。每区最多展示前 100 条，计数覆盖全部命中。**复制当前快照摘要** 仅包含采集时间、服务状态和计数。
+
+当前窗口切页、停服或回到编辑态后仍可浏览已采集的快照。配置非零 `DiagnosticHistoryCapacity` 后，显式采集才加入服务的内存历史，可在工作台选择记录，或用 `GetDiagnosticsHistory()` 和 `ClearDiagnosticsHistory()` 读取和清除。容量为零时仍可显示刚采集的快照。打开、切页、重绘、切换历史或复制摘要均不会采集。
 
 缺失 key 检查官方 Entry/类型；歧义明确修配置；`ConfigurationConflict` 检查唯一 Startup 与外部绑定；`Busy` 找真实持有者；`SessionUnavailable` 结算旧会话而不是把旧请求挂新会话。性能以相同内容、分包、平台与正确生命周期测量，不能由包装层代码量推断优于裸 Addressables。
 

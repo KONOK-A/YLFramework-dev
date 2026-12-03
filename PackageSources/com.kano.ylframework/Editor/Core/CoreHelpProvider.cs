@@ -68,11 +68,11 @@ namespace YLFramework.Editor.Core
                     HelpBlock.Paragraph("Module 模板", "Assets/Create/YLFramework/Core/Module 输出 " + CreateModuleCommand.OutputRoot + " 下的独立用户代码和 asmdef，拒绝覆盖已有目录。" +
                         "namespace 为 YLFramework.Core.Examples；不会生成完整 MVC/View/Panel 代码或改写 Assets/Games。"),
                     HelpBlock.Paragraph("默认资源与资源常量", "主包提供默认 Canvas 和 EventSystem。通过核验正式资产菜单检查安装的模板。" +
-                        "官方 Addressables Settings/Groups/Labels/Profiles/AssetReference 是唯一作者事实；YLFramework/Resource/Workbench 只增强校验、官方导航、地址与 Label 常量及正式内容构建。Group 是构建事实，不是运行时加载集合。" +
+                        "使用 YLFramework/Resource/工作台 编辑官方 Addressables 条目、标签和常用分组策略，也可检查配置、生成常量和构建内容。运行时按地址、GUID 或标签查询。" +
                         "ResourceEditorOperations.BuildContent/BuildContentUpdate 使用官方完整构建与内容更新，并使用目标 Player 的官方内容状态；Editor 作者工具不启动 Native 资源会话。" +
                         "常量默认生成到 Assets/YLFrameworkData/Generated/ResourceReferences/YLResourceReferences.cs，类型为 YLFramework.Resources.ResourceNames，生成程序集为 YLFramework.Generated.ResourceNames。" +
                         "业务 asmdef 显式引用生成程序集，未知/手写承载拒绝覆盖。这些用户生成物不随 UPM 包交付。"),
-                    Document("资源工具与生成承载", "Modules/Resource.md")),
+                    Document("资源工具与生成承载", "Modules/Resource/Authoring.md")),
                 Guide("analyzers", "自有分析器 " + AnalyzerRuleCatalog.Rules[0].Id + "～" + AnalyzerRuleCatalog.Rules[AnalyzerRuleCatalog.Rules.Count - 1].Id,
                     AnalyzerRuleCatalog.Rules.Count + " 项诊断默认启用且均为 Warning；提示使用约束，不是运行时安全证明。",
                     new[] { typeof(MustCallBaseAttribute), typeof(RestrictedCallAttribute), typeof(WarnInClassesAttribute),

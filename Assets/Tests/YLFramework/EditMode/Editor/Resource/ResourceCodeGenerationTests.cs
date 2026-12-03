@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine.TestTools;
 using YLFramework.Editor.Resource;
 
@@ -96,6 +97,84 @@ namespace YLFramework.Tests.ResourceEditor
             Assert.That(GenerateReferences(new[] { "explicit.key" }, requested), Is.False);
         }
 
+        [Test]
+        public void ReferencePreviewUsesPublishedKeysAndLeavesOutputIdentityAndTimestampsUntouched()
+        {
+            using var fixture = new ResourceAddressablesGeneratorFixture(Inputs, new[] { "preview.first", "preview.other" },
+                new[] { "shown-tag" });
+            fixture.Settings.AddLabel("unused-tag", false);
+            var settings = fixture.Settings;
+            var inputFingerprint = ResourceAddressablesGeneratorFixture.Fingerprint(Inputs);
+            var requested = _output + "/Missing/References";
+            var initial = ResourceCodeGenerator.PreviewReferences(settings, requested);
+            Assert.That(initial.State, Is.EqualTo(ResourceCodeGenerator.ReferenceState.New), initial.Message);
+            Assert.That(initial.AddressCount, Is.EqualTo(2));
+            Assert.That(initial.LabelCount, Is.EqualTo(1));
+            Assert.That(initial.Source, Is.EqualTo(ResourceCodeGenerator.GenerateSource(settings)));
+            Assert.That(initial.Source, Does.Contain("\"shown-tag\"").And.Not.Contain("\"unused-tag\""));
+            Assert.That(initial.OutputFingerprint, Is.Empty);
+            Assert.That(Directory.Exists(_output) || File.Exists(_output + ".meta"), Is.False);
+
+            Assert.That(ResourceCodeGenerator.GenerateReferences(settings, requested), Is.True);
+            var sourcePath = requested + "/YLResourceReferences.cs";
+            var metaPath = sourcePath + ".meta";
+            File.WriteAllText(metaPath, "source identity sentinel");
+            var sourceBefore = File.ReadAllBytes(sourcePath);
+            var metaBefore = File.ReadAllBytes(metaPath);
+            var timeBefore = File.GetLastWriteTimeUtc(sourcePath);
+            var unchanged = ResourceCodeGenerator.PreviewReferences(settings, requested);
+            Assert.That(unchanged.State, Is.EqualTo(ResourceCodeGenerator.ReferenceState.Unchanged), unchanged.Message);
+            Assert.That(unchanged.Source, Is.EqualTo(initial.Source));
+            Assert.That(unchanged.OutputFingerprint, Is.Not.Empty);
+            Assert.That(File.ReadAllText(sourcePath), Does.EndWith(initial.Source));
+            Assert.That(ResourceCodeGenerator.GenerateReferences(settings, requested), Is.False);
+
+            var entry = settings.DefaultGroup.entries.First(item => item.address == "preview.first");
+            entry.SetAddress("preview.revised", false);
+            var changed = ResourceCodeGenerator.PreviewReferences(settings, requested);
+            Assert.That(changed.State, Is.EqualTo(ResourceCodeGenerator.ReferenceState.Changed), changed.Message);
+            Assert.That(changed.OutputFingerprint, Is.EqualTo(unchanged.OutputFingerprint));
+            Assert.That(changed.Source, Does.Contain("\"preview.revised\""));
+            CollectionAssert.AreEqual(sourceBefore, File.ReadAllBytes(sourcePath));
+            CollectionAssert.AreEqual(metaBefore, File.ReadAllBytes(metaPath));
+            Assert.That(File.GetLastWriteTimeUtc(sourcePath), Is.EqualTo(timeBefore));
+            Assert.That(ResourceAddressablesGeneratorFixture.Fingerprint(Inputs), Is.EqualTo(inputFingerprint));
+
+            // A valid replacement source may still report Changed when compared with the pending source.
+            var anotherBody = changed.Source.Replace("\"preview.revised\"", "\"preview.external\"");
+            Assert.That(ResourceAddressablesGeneratorFixture.Publish(requested, anotherBody), Is.True);
+            var replaced = ResourceCodeGenerator.PreviewReferences(settings, requested);
+            Assert.That(replaced.State, Is.EqualTo(ResourceCodeGenerator.ReferenceState.Changed), replaced.Message);
+            Assert.That(replaced.Source, Is.EqualTo(changed.Source));
+            Assert.That(replaced.OutputFingerprint, Is.Not.EqualTo(changed.OutputFingerprint));
+        }
+
+        [Test]
+        public void UnknownFileAppearingAfterPreviewBlocksWritingAndLeavesItUntouched()
+        {
+            using var fixture = new ResourceAddressablesGeneratorFixture(Inputs, new[] { "preview.key" });
+            Assert.That(ResourceCodeGenerator.PreviewReferences(fixture.Settings, _output).State,
+                Is.EqualTo(ResourceCodeGenerator.ReferenceState.New));
+
+            Directory.CreateDirectory(_output);
+            var sentinel = _output + "/Foreign.txt";
+            File.WriteAllText(sentinel, "Do not overwrite");
+            var before = File.ReadAllBytes(sentinel);
+            var time = File.GetLastWriteTimeUtc(sentinel);
+
+            var preview = ResourceCodeGenerator.PreviewReferences(fixture.Settings, _output);
+            Assert.That(preview.State, Is.EqualTo(ResourceCodeGenerator.ReferenceState.Blocked));
+            Assert.That(preview.Source, Does.Contain("\"preview.key\""));
+            Assert.That(preview.AddressCount, Is.EqualTo(1));
+            StringAssert.Contains("Foreign.txt", preview.Message);
+            var error = Assert.Throws<InvalidOperationException>(() => ResourceCodeGenerator.GenerateReferences(fixture.Settings, _output));
+            Assert.That(error.Message, Is.EqualTo(preview.Message));
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(sentinel));
+            Assert.That(File.GetLastWriteTimeUtc(sentinel), Is.EqualTo(time));
+            Assert.That(Directory.EnumerateFileSystemEntries(_output).Select(Path.GetFileName),
+                Is.EquivalentTo(new[] { "Foreign.txt" }));
+        }
+
         [TestCase("file")]
         [TestCase("orphanMeta")]
         public void NestedOutputDoesNotAdoptBlockedAncestorIdentity(string kind)
@@ -174,6 +253,53 @@ namespace YLFramework.Tests.ResourceEditor
             Assert.Throws<ArgumentException>(() => Generate(new[] { "valid" }, "bad-namespace"));
             Assert.Throws<ArgumentNullException>(() => ResourceCodeGenerator.GenerateSource(null));
             CollectionAssert.AreEqual(before, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_output + "/YLResourceReferences.cs")));
+        }
+
+        [Test]
+        public void ConstantNameLookupMatchesGeneratedCodeForThePublishingEntry()
+        {
+            const string Address = "9/ui-Café";
+            using var fixture = new ResourceAddressablesGeneratorFixture(Inputs, new[] { Address });
+            var group = fixture.Settings.DefaultGroup;
+            var entry = group.entries.Single();
+            var other = fixture.Settings.CreateGroup("Hidden", false, false, false, null, typeof(BundledAssetGroupSchema));
+            var otherGuid = AssetDatabase.AssetPathToGUID(ResourceAddressablesGeneratorFixture.InputPath(Inputs, 1));
+            var hidden = fixture.Settings.CreateOrMoveEntry(otherGuid, other, postEvent: false);
+            hidden.SetAddress(entry.address, postEvent: false);
+            var schema = other.GetSchema<BundledAssetGroupSchema>();
+            schema.IncludeAddressInCatalog = false;
+
+            var lookup = ResourceCodeGenerator.CreateAddressConstantLookup(fixture.Settings);
+            Assert.That(lookup.TryGetName(group, entry.guid, Address, out var name, out var reason), Is.True, reason);
+            Assert.That(name, Is.EqualTo("ResourceNames.Addresses._9UiCafé"));
+            var generated = ResourceCodeGenerator.GenerateSource(fixture.Settings);
+            Assert.That(generated, Does.Contain("public const string _9UiCafé = \"9/ui-Café\";"));
+            Assert.That(lookup.TryGetName(other, otherGuid, Address, out name, out reason), Is.False);
+            Assert.That(name, Is.Null);
+            Assert.That(reason, Does.Contain("关闭地址键发布"));
+
+            Assert.That(lookup.TryGetName(group, otherGuid, Address, out _, out reason), Is.False);
+            Assert.That(reason, Does.Contain("没有可生成的地址常量"));
+            schema.IncludeInBuild = false;
+            lookup = ResourceCodeGenerator.CreateAddressConstantLookup(fixture.Settings);
+            Assert.That(lookup.TryGetName(other, otherGuid, Address, out _, out reason), Is.False);
+            Assert.That(reason, Does.Contain("排除出构建"));
+        }
+
+        [TestCase("route-a", "route/a", "常量标识符冲突")]
+        [TestCase("addresses", "another", "Addresses.Addresses")]
+        [TestCase("!!!", "another", "无法转换为 C# 标识符")]
+        public void ConstantNameLookupRejectsTheSameIdentifierFailuresAsGeneration(
+            string address, string otherAddress, string expectedReason)
+        {
+            using var fixture = new ResourceAddressablesGeneratorFixture(Inputs, new[] { address, otherAddress });
+            var group = fixture.Settings.DefaultGroup;
+            var entry = group.entries.Single(item => item.address == address);
+            var lookup = ResourceCodeGenerator.CreateAddressConstantLookup(fixture.Settings);
+            Assert.That(lookup.TryGetName(group, entry.guid, address, out var name, out var reason), Is.False);
+            Assert.That(name, Is.Null);
+            Assert.That(reason, Does.Contain(expectedReason));
+            Assert.Throws<InvalidOperationException>(() => ResourceCodeGenerator.GenerateSource(fixture.Settings));
         }
 
         [Test]

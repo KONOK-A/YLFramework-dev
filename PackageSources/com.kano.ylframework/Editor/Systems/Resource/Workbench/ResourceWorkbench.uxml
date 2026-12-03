@@ -1,0 +1,33 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements" editor-extension-mode="True">
+    <ui:VisualElement name="workbench-shell" class="yl-shell">
+        <ui:VisualElement name="workbench-topbar" class="yl-topbar">
+            <ui:VisualElement name="workbench-tabs" class="yl-tabs" />
+            <ui:VisualElement class="yl-topbar-actions">
+                <ui:Button name="workbench-active-profile" class="resource-state-chip yl-active-profile" tooltip="切换当前资源设置的环境" />
+                <ui:Label name="workbench-context" class="yl-context yl-muted" />
+                <ui:VisualElement name="workbench-mode-slot" class="yl-mode-slot" />
+                <ui:VisualElement class="yl-validate-slot">
+                    <ui:Button name="workbench-validate" text="检查配置" class="yl-secondary yl-validate" />
+                    <ui:VisualElement name="workbench-validation-dot" picking-mode="Ignore" class="yl-validation-dot" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement name="workbench-search-parking" class="yl-search-parking">
+            <ui:VisualElement name="workbench-search-wrapper" class="yl-search-wrapper">
+                <uie:ToolbarSearchField name="workbench-search" class="yl-search" />
+                <ui:Label name="workbench-search-placeholder" text="搜索资源地址、路径、标签或 GUID" picking-mode="Ignore" class="yl-search-placeholder" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement name="workbench-page" class="yl-page" />
+        <ui:VisualElement name="workbench-problems" class="yl-problems">
+            <ui:VisualElement class="yl-validation-bar">
+                <ui:Image name="workbench-result-icon" class="yl-result-icon" picking-mode="Ignore" />
+                <ui:Label name="workbench-result-message" class="yl-result-message" />
+                <ui:Button name="workbench-result-recheck" text="重新检查" class="yl-secondary" />
+                <ui:Button name="workbench-result-close" text="×" tooltip="关闭校验结果" class="yl-result-close" />
+            </ui:VisualElement>
+            <ui:ScrollView name="workbench-issue-list" class="yl-issue-list" />
+        </ui:VisualElement>
+        <ui:HelpBox name="workbench-feedback" />
+    </ui:VisualElement>
+</ui:UXML>

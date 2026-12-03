@@ -18,7 +18,7 @@
 | `Assets/Tests/YLFramework` / `Tools` | 源码仓库的测试和工具，不进入产品包 |
 | `Assets/YLFrameworkData` | 使用工程自己的配置与生成内容，不属于框架包输入 |
 
-`YLFrameworkDev` 场景、宿主 ProjectSettings、MCP 和商业 Editor 插件只服务开发宿主。框架包、Resource 发布内容与 HybridCLR 基座是不同交付物，不能相互覆盖或混为一份安装输入。
+`YLFrameworkDev` 场景和宿主 ProjectSettings 用于开发验证。个人编辑器插件按需在本机安装，公开宿主默认依赖只包含项目共享内容。框架包、Resource 发布内容与 HybridCLR 基座是不同交付物，不能相互覆盖或混为一份安装输入。
 
 ## 目录与程序集
 
@@ -28,7 +28,7 @@ PackageSources/
     Runtime/  Foundation/  Core/  Systems/  Utilities/
     Editor/   Foundation/  Core/  Systems/  Common/  Tools/  Help/  Distribution/
     Plugins/  Prefabs/  Documentation~/  Samples~/ResourceStartup/  Samples~/BasicPanels/
-    package.json  README.md  CHANGELOG.md  LICENSE.md
+    package.json  README.md  LICENSE.md
   <选装包 ID>/
 ```
 
@@ -52,6 +52,8 @@ PackageSources/
 | `YLFramework.Actions.DOTween` | 主包内的条件程序集，外置 DOTween.dll 与 `DOTWEEN` 同时成立才启用，需显式引用 |
 | `YLFramework.RedDots.Save` | RedDots 包内条件适配，由真实 Save 包的 Version Define 启用 |
 | `YLFramework.Domain.Excel.Editor` | Excel 包内 Gameplay 适配，由真实 Gameplay 包的 Version Define 启用 |
+
+资源工作台的公开只读扩展契约位于 `YLFramework.Editor` 的 `YLFramework.Editor.Resource` 命名空间。已安装的选装 Editor 程序集通过主包的 `IResourceWorkbenchExtension` 提交交付状态行、资产定位路径和普通构建提醒。主包通过 `TypeCache` 发现具有公开无参构造器的公开具体实现，按交付页管理实例并隔离每个扩展的异常。主包统一托管展示与定位，检查输入为当前 Settings 的只读路径上下文。未安装实现时，交付页自然省略对应入口。
 
 两个主体和普通选装程序集启用自动引用；HybridCLR 与 DOTween 适配不启用。平台、define、预编译白名单及 Sample 的独立 asmdef 以实际 `.asmdef`/`.asmref` 为准，完整依赖来源见[安装指南](Installation.md)。
 

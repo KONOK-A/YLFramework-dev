@@ -1,0 +1,1228 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.UIElements;
+using UnityEngine;
+using UnityEngine.UIElements;
+using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
+using Object = UnityEngine.Object;
+
+namespace YLFramework.Editor.Resource
+{
+    internal sealed class ResourceEntryEditView
+    {
+        internal enum Operation
+        {
+            Add, Move, Address, SimplifyAddress, Labels, Remove, NewLabel
+        }
+        private enum AddressMode
+        {
+            PerEntry, Prefix, Replace, Filename
+        }
+
+        private const int PreviewDelayMs = 175;
+        private const int InputFocusRetryMs = 16;
+        private const double InputFocusTimeoutSeconds = 1;
+        private const EventModifiers ReturnModifiers =
+            EventModifiers.Alt | EventModifiers.Control | EventModifiers.Command | EventModifiers.Shift;
+        private readonly AddressableAssetSettings _settings;
+        private readonly Operation _operation;
+        private readonly string[] _guids;
+        private readonly Action<IReadOnlyList<string>, AddressableAssetGroup> _applied;
+        private readonly VisualElement _messages;
+        private readonly Label _checkingPreview;
+        private readonly Label _selectionCount;
+        private readonly ScrollView _bodyScroll;
+        private readonly ListView _previewList;
+        private readonly Button _applyButton;
+        private readonly List<Object> _sources = new();
+        private readonly List<RegistrationSource> _sourceRows = new();
+        private readonly List<string> _skipped = new();
+        private readonly Dictionary<string, string> _addresses = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, bool> _labelChanges = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _discardedLabelChanges = new(StringComparer.Ordinal);
+        private ResourceEntryEdits.Draft _draft;
+        private AddressableAssetGroup _targetGroup;
+        private ListView _sourceList;
+        private ListView _addressList;
+        private ListView _labelList;
+        private TextField _newLabel;
+        private ResourceWorkbenchMenu.SelectField<string> _addressMode;
+        private TextField _pattern;
+        private TextField _replacement;
+        private TextField _focusedTextField;
+        private VisualElement _focusedListInput;
+        private Toggle _keepExtension;
+        private IVisualElementScheduledItem _pendingPreview;
+        private string _previewFailure;
+        private IVisualElementScheduledItem _pendingInputFocus;
+        private string _pendingInputKey;
+        private (ResourceEntryEdits.Edit Edit, ResourceEntryEdits.Preview Result) _previewed;
+        private bool _isReturnHeld;
+        private bool _hasApplied;
+
+        internal static VisualElement Create(AddressableAssetSettings settings, Operation operation, IEnumerable<string> guids,
+            ResourceWorkbenchQuery.Group[] groups, string[] labels, AddressableAssetGroup target,
+            IEnumerable<Object> sources, Action<IReadOnlyList<string>, AddressableAssetGroup> applied, Action cancel,
+            IReadOnlyList<string> skipped = null) =>
+            new ResourceEntryEditView(settings, operation, guids, groups, labels, target, sources, applied, cancel, skipped)
+                .Root;
+
+        private VisualElement Root
+        {
+            get;
+        }
+
+        private ResourceEntryEditView(AddressableAssetSettings settings, Operation operation, IEnumerable<string> guids,
+            ResourceWorkbenchQuery.Group[] groups, string[] labels, AddressableAssetGroup target,
+            IEnumerable<Object> sources, Action<IReadOnlyList<string>, AddressableAssetGroup> applied, Action cancel,
+            IReadOnlyList<string> skipped)
+        {
+            _settings = settings;
+            _operation = operation;
+            _guids = guids?.Distinct(StringComparer.Ordinal).ToArray() ?? Array.Empty<string>();
+            _applied = applied;
+            if (sources != null)
+            {
+                foreach (var source in sources)
+                {
+                    AddSource(source);
+                }
+            }
+            if (skipped != null)
+            {
+                _skipped.AddRange(skipped);
+            }
+
+            Root = Styled(new VisualElement { name = "workbench-edit-preview", focusable = true, userData = this },
+                "yl-card", "yl-entry-edit-dialog");
+            Root.Add(Styled(new Label(Title(operation)), "yl-card-title", "yl-entry-edit-title"));
+
+            _bodyScroll = Styled(new ScrollView { name = "workbench-edit-scroll" }, "yl-entry-edit-scroll");
+            Root.Add(_bodyScroll);
+            var body = Styled(new VisualElement(), "yl-entry-edit-content");
+            _bodyScroll.Add(body);
+            switch (operation)
+            {
+                case Operation.Add:
+                    var settingsPath = AssetDatabase.GetAssetPath(_settings);
+                    var settingsIdentity = Styled(Wrapped($"资源设置  {settingsPath}"), "yl-muted");
+                    settingsIdentity.name = "workbench-add-settings-path";
+                    BuildSourceSelector(body);
+                    body.Add(Styled(LiteralLabel("登记设置"), "yl-card-title", "yl-form-section"));
+                    body.Add(settingsIdentity);
+                    BuildTargetSelector(body, groups, target);
+                    BuildAddAddressSelector(body);
+                    break;
+                case Operation.Move:
+                    BuildTargetSelector(body, groups, target);
+                    break;
+                case Operation.Address:
+                    BuildAddressForm(body);
+                    break;
+                case Operation.SimplifyAddress:
+                    _keepExtension = CreateKeepExtensionToggle();
+                    body.Add(_keepExtension);
+                    break;
+                case Operation.Labels:
+                    BuildLabelForm(body, labels);
+                    break;
+                case Operation.Remove:
+                    body.Add(Wrapped("移除所选条目的 Addressables 登记，保留项目中的原始资源。"));
+                    break;
+                case Operation.NewLabel:
+                    _newLabel = Watch(new TextField("标签名称"));
+                    body.Add(_newLabel);
+                    break;
+            }
+
+            _messages = new VisualElement { name = "workbench-edit-messages" };
+            body.Add(_messages);
+            _checkingPreview = Styled(Wrapped("正在核对…"), "yl-muted");
+            _checkingPreview.name = "workbench-edit-checking";
+            _checkingPreview.style.display = DisplayStyle.None;
+            _previewList = Styled(new ListView
+            {
+                name = "workbench-edit-changes",
+                fixedItemHeight = 44,
+                virtualizationMethod = CollectionVirtualizationMethod.FixedHeight,
+                selectionType = SelectionType.None,
+                makeItem = () => new PreviewRow(),
+                bindItem = (element, index) => ((PreviewRow)element).Bind((string)_previewList.itemsSource[index]),
+                unbindItem = (element, _) => ((PreviewRow)element).Bind("")
+            }, "yl-readonly-preview");
+            _previewList.style.minHeight = 0;
+            _previewList.style.flexShrink = 0;
+            _previewList.style.display = DisplayStyle.None;
+            body.Add(_previewList);
+
+            var footer = Styled(Toolbar(), "yl-entry-edit-actions");
+            footer.name = "workbench-edit-actions";
+            var cancelButton = Button("取消", "yl-secondary", cancel);
+            cancelButton.name = "workbench-cancel-edit";
+            _selectionCount = Styled(LiteralLabel(_guids.Length > 0 ? $"{_guids.Length} 个资源条目" : ""), "yl-muted",
+                "yl-edit-selection-count");
+            footer.Add(_selectionCount);
+            footer.Add(_checkingPreview);
+            footer.Add(cancelButton);
+            _applyButton = Button(operation == Operation.Remove ? "确认移除" : "应用修改",
+                operation == Operation.Remove ? "yl-danger" : "yl-primary", Apply);
+            _applyButton.name = "workbench-apply-edit";
+            _applyButton.SetEnabled(false);
+            footer.Add(_applyButton);
+            Root.Add(footer);
+
+            Root.RegisterCallback<AttachToPanelEvent>(_ => InvalidatePreview());
+            Root.RegisterCallback<DetachFromPanelEvent>(_ =>
+            {
+                CancelScheduledPreview();
+                CancelPendingInputFocus();
+                _previewed = default;
+                _focusedTextField = null;
+                _focusedListInput = null;
+                _isReturnHeld = false;
+            });
+            Root.RegisterCallback<PointerDownEvent>(_ => CancelPendingInputFocus(), TrickleDown.TrickleDown);
+            Root.RegisterCallback<KeyDownEvent>(HandleKeyDown, TrickleDown.TrickleDown);
+            Root.RegisterCallback<NavigationSubmitEvent>(HandleNavigationSubmit, TrickleDown.TrickleDown);
+            Root.RegisterCallback<KeyUpEvent>(evt =>
+            {
+                if (IsReturn(evt.keyCode))
+                {
+                    _isReturnHeld = false;
+                }
+            }, TrickleDown.TrickleDown);
+            Root.RegisterCallback<FocusOutEvent>(evt =>
+            {
+                if (evt.relatedTarget is not VisualElement target || (target != Root && !Root.Contains(target)))
+                {
+                    _isReturnHeld = false;
+                    CancelPendingInputFocus();
+                }
+            });
+        }
+
+        private static string Title(Operation operation) => operation switch
+        {
+            Operation.Add => "添加资源条目",
+            Operation.Move => "移动到分组",
+            Operation.Address => "编辑资源地址",
+            Operation.SimplifyAddress => "简化资源地址",
+            Operation.Labels => "编辑条目标签",
+            Operation.Remove => "从分组移除",
+            Operation.NewLabel => "新建标签",
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
+
+        private void BuildSourceSelector(VisualElement root)
+        {
+            var projectSelection = Button("使用 Project 选区", "yl-secondary", () => AddSources(Selection.objects));
+            projectSelection.name = "workbench-use-project-selection";
+            var heading = Styled(new VisualElement(), "yl-form-row", "yl-form-heading");
+            heading.Add(Styled(LiteralLabel("资源来源"), "yl-card-title"));
+            heading.Add(projectSelection);
+            root.Add(heading);
+
+            var picker = new ObjectField("选择资源")
+            {
+                name = "workbench-add-asset-picker",
+                objectType = typeof(Object),
+                allowSceneObjects = false
+            };
+            picker.RegisterValueChangedCallback(change =>
+            {
+                if (change.newValue)
+                {
+                    AddSources(new[] { change.newValue });
+                    picker.SetValueWithoutNotify(null);
+                }
+            });
+            root.Add(Styled(picker, "yl-form-field", "yl-form-next"));
+
+            var drop = Styled(Wrapped("选择或拖入 Project 中的主资产或文件夹"), "yl-muted");
+            drop.name = "workbench-add-drop";
+            BindSourceDrop(drop, () => ReadDroppedSources(DragAndDrop.objectReferences, DragAndDrop.paths).Length > 0,
+                () =>
+                {
+                    var assets = ReadDroppedSources(DragAndDrop.objectReferences, DragAndDrop.paths, _skipped);
+                    AddSources(assets);
+                });
+            root.Add(drop);
+
+            _sourceList = new ListView
+            {
+                name = "workbench-add-sources",
+                fixedItemHeight = 30,
+                itemsSource = _sourceRows,
+                selectionType = SelectionType.None,
+                makeItem = MakeSourceRow,
+                bindItem = (element, index) => ((SourceRow)element).Bind(_sourceRows[index]),
+                unbindItem = (element, _) => ((SourceRow)element).Source = null
+            };
+            _sourceList.style.flexShrink = 0;
+            _sourceList.style.display = DisplayStyle.None;
+            root.Add(_sourceList);
+            RefreshSourceList();
+        }
+
+        internal static Object[] ReadDroppedSources(IReadOnlyList<Object> objects, IReadOnlyList<string> paths,
+            List<string> skipped = null)
+        {
+            var sources = new List<Object>();
+            // 拖动子资产时 Unity 也会提供主资产的路径，优先使用对象以保留明确的主资产选择。
+            if (objects?.Count > 0)
+            {
+                foreach (var asset in objects)
+                {
+                    AddDroppedSource(asset);
+                }
+            }
+            else if (paths != null)
+            {
+                foreach (var path in paths)
+                {
+                    var asset = !string.IsNullOrEmpty(path) && path.StartsWith("Assets/", StringComparison.Ordinal)
+                        ? AssetDatabase.LoadMainAssetAtPath(path) : null;
+                    if (asset)
+                    {
+                        AddDroppedSource(asset);
+                    }
+                    else
+                    {
+                        skipped?.Add(string.IsNullOrEmpty(path) ? "跳过无效的资源路径。"
+                            : $"跳过“{path}”。请选择 Assets 中可登记的主资产或文件夹。");
+                    }
+                }
+            }
+            return sources.ToArray();
+
+            void AddDroppedSource(Object asset)
+            {
+                if (ResourceEntryEdits.TryGetRegistrationSource(asset, out _, out var rejection, out var mainAsset) ||
+                    mainAsset)
+                {
+                    sources.Add(asset);
+                }
+                else
+                {
+                    skipped?.Add(rejection);
+                }
+            }
+        }
+
+        private SourceRow MakeSourceRow() => new(ChooseMainAsset, RemoveSource);
+        private void AddSources(IEnumerable<Object> assets)
+        {
+            foreach (var asset in assets)
+            {
+                AddSource(asset);
+            }
+            SourcesChanged();
+        }
+
+        private void AddSource(Object asset)
+        {
+            if (asset && !_sources.Contains(asset))
+            {
+                _sources.Add(asset);
+            }
+        }
+
+        private void ChooseMainAsset(RegistrationSource source)
+        {
+            _sources.Remove(source.Asset);
+            AddSource(source.MainAsset);
+            SourcesChanged();
+        }
+
+        private void RemoveSource(RegistrationSource source)
+        {
+            _sources.Remove(source.Asset);
+            SourcesChanged();
+        }
+
+        private void SourcesChanged()
+        {
+            RefreshSourceList();
+            _draft = null;
+            InvalidatePreview();
+        }
+
+        private void BuildTargetSelector(VisualElement root, ResourceWorkbenchQuery.Group[] groups, AddressableAssetGroup target)
+        {
+            var names = new List<string> { "请选择目标分组" };
+            var duplicates = groups.GroupBy(group => group.Name).Where(group => group.Count() > 1)
+                .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+            names.AddRange(groups.Select(group => duplicates.Contains(group.Name) || group.Name == names[0]
+                ? $"{group.Name}  [{group.Guid}]" : group.Name));
+
+            var index = Array.FindIndex(groups, item => item.Asset == target);
+            _targetGroup = index >= 0 ? groups[index].Asset : null;
+            var selector = new ResourceWorkbenchMenu.SelectField<string>("目标分组", names, names[index + 1], name => name)
+            {
+                name = "workbench-edit-target-group"
+            };
+            selector.RegisterValueChangedCallback(_ =>
+            {
+                _targetGroup = selector.index > 0 ? groups[selector.index - 1].Asset : null;
+                InvalidatePreview();
+            });
+            root.Add(Styled(selector, "yl-form-field"));
+        }
+
+        private void BuildAddAddressSelector(VisualElement root)
+        {
+            _addressMode = new ResourceWorkbenchMenu.SelectField<string>("新条目地址",
+                new List<string> { "完整资产路径", "文件名" }, "完整资产路径", name => name)
+            {
+                name = "workbench-add-address-mode"
+            };
+            _keepExtension = CreateKeepExtensionToggle();
+            _addressMode.AddToClassList("yl-form-next");
+            _keepExtension.style.display = DisplayStyle.None;
+            _addressMode.RegisterValueChangedCallback(_ =>
+            {
+                _keepExtension.style.display = _addressMode.index == 1 ? DisplayStyle.Flex : DisplayStyle.None;
+                InvalidatePreview();
+            });
+            root.Add(Styled(_addressMode, "yl-form-field"));
+            root.Add(_keepExtension);
+        }
+
+        private void BuildAddressForm(VisualElement root)
+        {
+            _addressList = Styled(new ListView
+            {
+                name = "workbench-edit-address-list",
+                fixedItemHeight = 30,
+                selectionType = SelectionType.None,
+                makeItem = MakeAddressField,
+                bindItem = (element, index) => BindAddressField((TextField)element, _draft.Selection[index]),
+                unbindItem = (element, _) =>
+                {
+                    var field = (TextField)element;
+                    ForgetListInput(field);
+                    field.userData = null;
+                    field.label = "";
+                    field.tooltip = "";
+                    field.SetValueWithoutNotify("");
+                }
+            }, "yl-entry-input-list");
+            _addressList.AddToClassList("yl-form-next");
+            _addressList.style.height = Mathf.Min(_guids.Length * 30 + 4, 154);
+            _addressList.style.flexShrink = 0;
+
+            _addressMode = new ResourceWorkbenchMenu.SelectField<string>("修改方式",
+                new List<string> { "逐项编辑", "添加前缀", "替换文字", "简化为文件名" },
+                "逐项编辑", name => name)
+            {
+                name = "workbench-edit-address-mode"
+            };
+            _pattern = Watch(new TextField("地址前缀"));
+            _replacement = Watch(new TextField("替换为"));
+            _pattern.AddToClassList("yl-form-next");
+            _replacement.AddToClassList("yl-form-next");
+            _keepExtension = CreateKeepExtensionToggle();
+            _addressMode.RegisterValueChangedCallback(_ =>
+            {
+                RefreshAddressForm();
+                InvalidatePreview();
+            });
+            RefreshAddressForm();
+            root.Add(Styled(_addressMode, "yl-form-field"));
+            root.Add(_pattern);
+            root.Add(_replacement);
+            root.Add(_keepExtension);
+            root.Add(_addressList);
+        }
+
+        private Toggle CreateKeepExtensionToggle()
+        {
+            var toggle = new Toggle
+            {
+                name = "workbench-keep-extension",
+                text = "保留扩展名",
+                tooltip = "使用实际资产的文件名。取消勾选时去掉文件的最后一个扩展名，文件夹名称不受影响。"
+            };
+            toggle.RegisterValueChangedCallback(_ => InvalidatePreview());
+            return toggle;
+        }
+
+        private void RefreshAddressForm()
+        {
+            var mode = (AddressMode)_addressMode.index;
+            _addressList.style.display = mode == AddressMode.PerEntry ? DisplayStyle.Flex : DisplayStyle.None;
+            _pattern.style.display = mode == AddressMode.Prefix || mode == AddressMode.Replace
+                ? DisplayStyle.Flex : DisplayStyle.None;
+            _pattern.label = mode == AddressMode.Prefix ? "地址前缀" : "查找文字";
+            _replacement.style.display = mode == AddressMode.Replace ? DisplayStyle.Flex : DisplayStyle.None;
+            _keepExtension.style.display = mode == AddressMode.Filename ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        private TextField MakeAddressField()
+        {
+            var field = Styled(new TextField(), "yl-form-field", "yl-address-list-field");
+            TrackTextInput(field);
+            TrackListInput(field);
+            field.RegisterValueChangedCallback(change =>
+            {
+                if (field.userData is string guid)
+                {
+                    _addresses[guid] = change.newValue;
+                    InvalidatePreview();
+                }
+            });
+            return field;
+        }
+
+        private void BindAddressField(TextField field, ResourceEntryEdits.EntryState row)
+        {
+            field.userData = row.Guid;
+            field.label = _guids.Length == 1 ? "" : string.IsNullOrEmpty(row.Path) ? row.Guid : Path.GetFileName(row.Path);
+            field.tooltip = row.Path;
+            var address = _addresses.TryGetValue(row.Guid, out var edited) ? edited : row.Address ?? "";
+            if (field.value != address)
+            {
+                field.SetValueWithoutNotify(address);
+            }
+        }
+
+        private void BuildLabelForm(VisualElement root, string[] labels)
+        {
+            _labelList = Styled(new ListView
+            {
+                name = "workbench-edit-label-list",
+                fixedItemHeight = 26,
+                itemsSource = labels,
+                selectionType = SelectionType.None,
+                makeItem = MakeLabelToggle,
+                bindItem = (element, index) =>
+                {
+                    var toggle = (Toggle)element;
+                    var label = (string)_labelList.itemsSource[index];
+                    toggle.userData = label;
+                    toggle.text = label;
+                    DisableRichText(toggle);
+                    var selection = _draft?.Selection;
+                    var count = selection?.Count(entry => entry.Labels.Contains(label, StringComparer.Ordinal)) ?? 0;
+                    var isChecked = _labelChanges.TryGetValue(label, out var value)
+                        ? value : count != 0 && count == selection.Count;
+                    toggle.showMixedValue = !_labelChanges.ContainsKey(label) && count != 0 && count < selection.Count;
+                    toggle.SetValueWithoutNotify(isChecked);
+                },
+                unbindItem = (element, _) =>
+                {
+                    var toggle = (Toggle)element;
+                    ForgetListInput(toggle);
+                    toggle.userData = null;
+                    toggle.text = "";
+                    toggle.showMixedValue = false;
+                    toggle.SetValueWithoutNotify(false);
+                }
+            }, "yl-entry-input-list");
+            _labelList.style.flexShrink = 0;
+            SetLabelListSize(labels.Length);
+            root.Add(_labelList);
+            _newLabel = Watch(new TextField("新建并添加"));
+            _newLabel.AddToClassList("yl-form-next");
+            root.Add(_newLabel);
+        }
+
+        private void SetLabelListSize(int count)
+        {
+            _labelList.style.height = Mathf.Min(count * 26 + 4, 134);
+            _labelList.style.display = count == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+        }
+
+        private Toggle MakeLabelToggle()
+        {
+            var toggle = new Toggle { name = "workbench-edit-label" };
+            TrackListInput(toggle);
+            toggle.RegisterValueChangedCallback(change =>
+            {
+                if (toggle.userData is string label)
+                {
+                    toggle.showMixedValue = false;
+                    toggle.SetValueWithoutNotify(change.newValue);
+                    _labelChanges[label] = change.newValue;
+                    _discardedLabelChanges.Remove(label);
+                    InvalidatePreview();
+                }
+            });
+            return toggle;
+        }
+
+        internal static bool TryNavigateInputList(VisualElement dialog, VisualElement focused, bool backwards)
+        {
+            if (dialog.userData is not ResourceEntryEditView view || focused == null)
+            {
+                return false;
+            }
+
+            var list = view._addressList ?? view._labelList;
+            if (list?.itemsSource == null || list.itemsSource.Count == 0 ||
+                (focused != list && !list.Contains(focused)))
+            {
+                return false;
+            }
+
+            var key = view._pendingInputKey;
+            for (var element = focused; key == null && element != list; element = element.hierarchy.parent)
+            {
+                if (element is TextField or Toggle)
+                {
+                    key = element.userData as string;
+                }
+            }
+            key ??= view._focusedListInput?.userData as string;
+            var index = key == null ? -1 : list.itemsSource.IndexOf(key);
+            var next = index < 0 ? (backwards ? list.itemsSource.Count - 1 : 0) : index + (backwards ? -1 : 1);
+            if (next < 0 || next >= list.itemsSource.Count)
+            {
+                view.CancelPendingInputFocus();
+                return false;
+            }
+
+            view.FocusListInput(list, next);
+            return true;
+        }
+
+        internal static bool TryFocusInputListBoundary(VisualElement dialog, VisualElement target, bool backwards)
+        {
+            if (dialog.userData is not ResourceEntryEditView view || target is not ListView list ||
+                (list != view._addressList && list != view._labelList) || list.itemsSource?.Count is not > 0)
+            {
+                return false;
+            }
+
+            view.FocusListInput(list, backwards ? list.itemsSource.Count - 1 : 0);
+            return true;
+        }
+
+        private void FocusListInput(ListView list, int index)
+        {
+            CancelPendingInputFocus();
+            var key = (string)list.itemsSource[index];
+            var scroll = list.Q<ScrollView>();
+            if (TryFocusBoundInput(list, scroll, index, key))
+            {
+                return;
+            }
+
+            // 滚动时列表会回收输入控件。先把焦点交给列表内容区，目标行绑定后再交还。
+            scroll.contentContainer.Focus();
+            _pendingInputKey = key;
+            list.ScrollToItem(index);
+            var deadline = EditorApplication.timeSinceStartup + InputFocusTimeoutSeconds;
+            _pendingInputFocus = list.schedule.Execute(() =>
+            {
+                var focused = Root.focusController?.focusedElement as VisualElement;
+                var next = list.itemsSource?.IndexOf(key) ?? -1;
+                if (next < 0 || !list.enabledInHierarchy || list.style.display == DisplayStyle.None ||
+                    (focused != list && !list.Contains(focused)))
+                {
+                    CancelPendingInputFocus();
+                }
+                else if (!TryFocusBoundInput(list, scroll, next, key))
+                {
+                    if (EditorApplication.timeSinceStartup >= deadline)
+                    {
+                        CancelPendingInputFocus();
+                    }
+                    else
+                    {
+                        list.ScrollToItem(next);
+                    }
+                }
+            }).Every(InputFocusRetryMs);
+        }
+
+        private bool TryFocusBoundInput(ListView list, ScrollView scroll, int index, string key)
+        {
+            var row = list.GetRootElementForIndex(index);
+            var input = row is TextField or Toggle ? row : row?.Q<TextField>() ?? (VisualElement)row?.Q<Toggle>();
+            var viewport = scroll.contentViewport.worldBound;
+            if (input?.userData is not string boundKey || boundKey != key || !input.enabledInHierarchy ||
+                row.resolvedStyle.display == DisplayStyle.None || !(row.layout.height > 0) ||
+                row.worldBound.yMin < viewport.yMin - 1 || row.worldBound.yMax > viewport.yMax + 1)
+            {
+                return false;
+            }
+
+            CancelPendingInputFocus();
+            _bodyScroll.ScrollTo(input);
+            input.Focus();
+            return true;
+        }
+
+        private void CancelPendingInputFocus()
+        {
+            _pendingInputFocus?.Pause();
+            _pendingInputFocus = null;
+            _pendingInputKey = null;
+        }
+
+        private void TrackListInput(VisualElement input)
+        {
+            input.RegisterCallback<FocusInEvent>(_ =>
+            {
+                CancelPendingInputFocus();
+                _focusedListInput = input;
+            }, TrickleDown.TrickleDown);
+            input.RegisterCallback<FocusOutEvent>(_ => ForgetListInput(input), TrickleDown.TrickleDown);
+        }
+
+        private void ForgetListInput(VisualElement input)
+        {
+            if (_focusedListInput == input)
+            {
+                _focusedListInput = null;
+            }
+            if (_focusedTextField == input)
+            {
+                _focusedTextField = null;
+            }
+        }
+
+        private TextField Watch(TextField field)
+        {
+            field.AddToClassList("yl-form-field");
+            TrackTextInput(field);
+            field.RegisterValueChangedCallback(_ => InvalidatePreview());
+            return field;
+        }
+
+        private void TrackTextInput(TextField field)
+        {
+            DisableRichText(field);
+            // ListView 是复合控件，外层的 focusController 可能只返回列表本身。
+            field.RegisterCallback<FocusInEvent>(_ => _focusedTextField = field, TrickleDown.TrickleDown);
+            field.RegisterCallback<FocusOutEvent>(_ =>
+            {
+                if (_focusedTextField == field)
+                {
+                    _focusedTextField = null;
+                }
+            }, TrickleDown.TrickleDown);
+        }
+
+        private string[] RefreshSourceList()
+        {
+            _sources.RemoveAll(source => !source);
+            _sourceRows.Clear();
+            var candidates = new List<string>();
+            foreach (var source in _sources)
+            {
+                if (ResourceEntryEdits.TryGetRegistrationSource(source, out var guid,
+                    out var skipped, out var mainAsset))
+                {
+                    candidates.Add(guid);
+                }
+                _sourceRows.Add(new RegistrationSource(source, mainAsset,
+                    skipped ?? AssetDatabase.GetAssetPath(source)));
+            }
+            _sourceList.style.height = Mathf.Min(_sourceRows.Count * 30 + 4, 154);
+            _sourceList.style.display = _sourceRows.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            _sourceList.RefreshItems();
+            return candidates.ToArray();
+        }
+
+        private void CaptureDraft(string[] labels)
+        {
+            var guids = _guids;
+            if (_operation == Operation.Add)
+            {
+                guids = RefreshSourceList();
+            }
+            _draft = ResourceEntryEdits.Capture(_settings, guids);
+            if (_addressList != null)
+            {
+                if (_addressList.itemsSource == null)
+                {
+                    _addressList.itemsSource = _draft.Selection.Select(entry => entry.Guid).ToArray();
+                }
+                else
+                {
+                    // 同一选区重取基准地址时，保留已绑定的编辑器和当前光标。
+                    _addressList.Query<TextField>().ForEach(field =>
+                    {
+                        var index = _addressList.itemsSource.IndexOf(field.userData);
+                        if (index >= 0)
+                        {
+                            BindAddressField(field, _draft.Selection[index]);
+                        }
+                    });
+                }
+            }
+            if (labels != null)
+            {
+                foreach (var removed in _labelChanges.Keys.Except(labels, StringComparer.Ordinal).ToArray())
+                {
+                    _labelChanges.Remove(removed);
+                    _discardedLabelChanges.Add(removed);
+                }
+                _labelList.itemsSource = labels;
+                SetLabelListSize(labels.Length);
+                _labelList.RefreshItems();
+            }
+        }
+
+        private ResourceEntryEdits.Edit BuildEdit()
+        {
+            switch (_operation)
+            {
+                case Operation.Add:
+                    if (_draft.Selection.Count == 0)
+                    {
+                        throw new InvalidOperationException("请选择可登记的主资产或文件夹。");
+                    }
+                    return new ResourceEntryEdits.Edit
+                    {
+                        TargetGroup = RequireTargetGroup(),
+                        UseFilenameForNewEntries = _addressMode.index == 1,
+                        KeepExtension = _keepExtension.value
+                    };
+                case Operation.Move:
+                    return new ResourceEntryEdits.Edit { TargetGroup = RequireTargetGroup(), RequiresExistingEntry = true };
+                case Operation.Address:
+                case Operation.SimplifyAddress:
+                    var mode = _operation == Operation.SimplifyAddress
+                        ? AddressMode.Filename : (AddressMode)_addressMode.index;
+                    return new ResourceEntryEdits.Edit
+                    {
+                        Addresses = mode == AddressMode.Filename ? null : ReadAddresses(mode),
+                        SimplifyAddresses = mode == AddressMode.Filename,
+                        KeepExtension = _keepExtension?.value == true,
+                        RequiresExistingEntry = true
+                    };
+                case Operation.Labels:
+                    var newLabel = string.IsNullOrEmpty(_newLabel.value) ? null : _newLabel.value;
+                    var adds = _labelChanges.Where(change => change.Value).Select(change => change.Key);
+                    if (newLabel != null)
+                    {
+                        adds = adds.Append(newLabel).Distinct(StringComparer.Ordinal);
+                    }
+                    return new ResourceEntryEdits.Edit
+                    {
+                        AddLabels = adds.ToArray(),
+                        RemoveLabels = _labelChanges.Where(change => !change.Value).Select(change => change.Key).ToArray(),
+                        NewLabel = newLabel,
+                        RequiresExistingEntry = true
+                    };
+                case Operation.Remove:
+                    return new ResourceEntryEdits.Edit { Remove = true };
+                case Operation.NewLabel:
+                    return new ResourceEntryEdits.Edit { NewLabel = _newLabel.value ?? "" };
+                default:
+                    throw new ArgumentOutOfRangeException();
+            }
+        }
+
+        private AddressableAssetGroup RequireTargetGroup() => _targetGroup
+            ? _targetGroup : throw new InvalidOperationException("请选择目标分组。");
+
+        private IReadOnlyDictionary<string, string> ReadAddresses(AddressMode mode)
+        {
+            if (mode == AddressMode.PerEntry)
+            {
+                return new Dictionary<string, string>(_addresses, StringComparer.Ordinal);
+            }
+
+            var pattern = _pattern.value ?? "";
+            if (pattern.Length == 0)
+            {
+                throw new InvalidOperationException(mode == AddressMode.Prefix ? "请输入地址前缀。" : "请输入要替换的文字。");
+            }
+            return _draft.Selection.ToDictionary(row => row.Guid, row => mode == AddressMode.Prefix
+                ? pattern + row.Address : (row.Address ?? "").Replace(pattern, _replacement.value ?? ""), StringComparer.Ordinal);
+        }
+
+        private void InvalidatePreview(string failure = null)
+        {
+            _previewed = default;
+            _applyButton.SetEnabled(false);
+            CancelScheduledPreview();
+            if (_hasApplied || Root.panel == null)
+            {
+                return;
+            }
+            _previewFailure = failure ?? _previewFailure;
+            if (failure != null)
+            {
+                _messages.Add(Styled(Wrapped(failure), "yl-error"));
+            }
+            if (_operation == Operation.Add && _sources.Count == 0)
+            {
+                RefreshPreview();
+                return;
+            }
+
+            _selectionCount.style.display = DisplayStyle.None;
+            _checkingPreview.style.display = DisplayStyle.Flex;
+            _checkingPreview.style.visibility = Visibility.Visible;
+            _pendingPreview = Root.schedule.Execute(() => RefreshPreview()).StartingIn(PreviewDelayMs);
+        }
+
+        private void CancelScheduledPreview()
+        {
+            _pendingPreview?.Pause();
+            _pendingPreview = null;
+        }
+
+        private bool RefreshPreview()
+        {
+            CancelScheduledPreview();
+            var failure = _previewFailure;
+            _previewFailure = null;
+            _messages.Clear();
+            if (failure != null)
+            {
+                _messages.Add(Styled(Wrapped(failure), "yl-error"));
+            }
+            foreach (var skipped in _skipped.Distinct(StringComparer.Ordinal))
+            {
+                _messages.Add(Styled(Wrapped(skipped), "yl-muted"));
+            }
+            bool requiresReview = failure != null;
+            try
+            {
+                if (!_settings)
+                {
+                    throw new InvalidOperationException("官方资源设置已失效，请重新选择设置。");
+                }
+                if (_operation == Operation.Add && _sources.Count == 0)
+                {
+                    ClearPreviewRows();
+                    return false;
+                }
+                var labels = _labelList == null ? null : _settings.GetLabels().Where(label => label != null)
+                    .OrderBy(label => label, StringComparer.Ordinal).ToArray();
+                bool labelsChanged = labels != null && !labels.SequenceEqual(_labelList.itemsSource.Cast<string>(),
+                    StringComparer.Ordinal);
+                if (_draft == null || labelsChanged)
+                {
+                    CaptureDraft(labels);
+                }
+                var edit = BuildEdit();
+                var preview = _draft.Preview(edit);
+                if (preview.IsStale)
+                {
+                    requiresReview = true;
+                    _messages.Add(Styled(Wrapped("所选条目已变化，请核对更新后的预览再确认。"), "yl-muted"));
+                    CaptureDraft(labels);
+                    edit = BuildEdit();
+                    preview = _draft.Preview(edit);
+                }
+                if (labelsChanged && _discardedLabelChanges.Count == 0)
+                {
+                    _messages.Add(Styled(Wrapped("官方标签已变化，请核对更新后的预览再确认。"), "yl-muted"));
+                }
+                RenderPreview(edit, preview);
+                return !requiresReview && !labelsChanged && _discardedLabelChanges.Count == 0 &&
+                    _applyButton.enabledInHierarchy;
+            }
+            catch (InvalidOperationException error)
+            {
+                ClearPreviewRows();
+                _messages.Add(Styled(Wrapped(error.Message), "yl-error"));
+                return false;
+            }
+            finally
+            {
+                // 核对状态占用底栏左侧，更新时不移动预览或确认按钮。
+                _selectionCount.style.display = DisplayStyle.Flex;
+                _checkingPreview.style.visibility = Visibility.Hidden;
+                _checkingPreview.style.display = DisplayStyle.None;
+            }
+        }
+
+        private void ClearPreviewRows()
+        {
+            _previewList.itemsSource = null;
+            _previewList.style.display = DisplayStyle.None;
+        }
+
+        private void RenderPreview(ResourceEntryEdits.Edit edit, ResourceEntryEdits.Preview preview)
+        {
+            if (_discardedLabelChanges.Count > 0)
+            {
+                var labels = _discardedLabelChanges.OrderBy(label => label, StringComparer.Ordinal)
+                    .Select(label => $"“{label}”");
+                var names = string.Join("、", labels);
+                _messages.Add(Styled(Wrapped($"标签{names}已从官方设置移除，对应草稿改动已取消。请核对更新后的预览再确认。"),
+                    "yl-muted"));
+            }
+            foreach (var error in preview.Errors.Distinct())
+            {
+                _messages.Add(Styled(Wrapped(error), "yl-error"));
+            }
+
+            var rows = preview.Rows.Select(row => FormatRow(row, preview, edit.SimplifyAddresses)).ToList();
+            _previewList.itemsSource = rows;
+            _previewList.style.height = Mathf.Min(rows.Count * 44 + 4, 190);
+            _previewList.style.display = rows.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            if (preview.NewLabel != null)
+            {
+                _messages.Add(Wrapped($"新建标签“{preview.NewLabel}”。"));
+            }
+            if (preview.Errors.Count > 0)
+            {
+                return;
+            }
+            if (!preview.HasChanges)
+            {
+                _messages.Add(Styled(Wrapped("没有需要应用的修改。"), "yl-muted"));
+                return;
+            }
+
+            var changed = preview.Rows.Count(row => row.Changed);
+            if (changed > 0)
+            {
+                _messages.Add(Wrapped($"将更新 {changed} 个条目。"));
+            }
+            _previewed = (edit, preview);
+            _applyButton.SetEnabled(true);
+        }
+
+        private void HandleKeyDown(KeyDownEvent evt)
+        {
+            if (!IsReturn(evt.keyCode) || (evt.modifiers & ReturnModifiers) != 0 ||
+                !string.IsNullOrEmpty(Input.compositionString))
+            {
+                return;
+            }
+            var focused = evt.target as VisualElement;
+            if (focused == null || focused == Root)
+            {
+                focused = Root.focusController?.focusedElement as VisualElement ?? focused;
+            }
+            if (_focusedTextField != null && _focusedTextField.panel == Root.panel &&
+                focused?.Contains(_focusedTextField) == true)
+            {
+                focused = _focusedTextField;
+            }
+            if (!CanApplyFrom(focused, out var isTextInput))
+            {
+                return;
+            }
+
+#if !UNITY_6000_0_OR_NEWER
+            evt.PreventDefault();
+#endif
+            // Editor 会从未使用的 IMGUI 按键事件再生成 NavigationSubmitEvent。
+            evt.imguiEvent?.Use();
+            evt.StopImmediatePropagation();
+            if (!_isReturnHeld)
+            {
+                _isReturnHeld = true;
+                if (isTextInput && _pendingPreview != null && !RefreshPreview())
+                {
+                    return;
+                }
+                if (!_applyButton.enabledInHierarchy)
+                {
+                    return;
+                }
+                // 禁用确认按钮会转移焦点。保留弹窗内焦点，等待同一次按键释放。
+                if (focused == _applyButton || _applyButton.Contains(focused))
+                {
+                    Root.Focus();
+                }
+                Apply();
+            }
+        }
+
+        private bool CanApplyFrom(VisualElement focused, out bool isTextInput)
+        {
+            isTextInput = false;
+            if (focused == Root)
+            {
+                return true;
+            }
+
+            var canApply = false;
+            for (var element = focused; element != null; element = element.hierarchy.parent)
+            {
+                if (element == Root)
+                {
+                    return canApply;
+                }
+                if (element is TextField)
+                {
+                    isTextInput = true;
+                    canApply = true;
+                }
+                else if (element == _applyButton)
+                {
+                    canApply = true;
+                }
+                else if (element is UnityEngine.UIElements.Button or ObjectField or BaseBoolField ||
+                    element.ClassListContains("yl-select") || element.ClassListContains(BasePopupField<string, string>.ussClassName))
+                {
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        private void HandleNavigationSubmit(NavigationSubmitEvent evt)
+        {
+            if (evt.target is VisualElement target && (target == _applyButton || _applyButton.Contains(target)) &&
+                (_isReturnHeld || (evt.modifiers & ReturnModifiers) != 0 || !string.IsNullOrEmpty(Input.compositionString)))
+            {
+                evt.StopImmediatePropagation();
+            }
+        }
+
+        private static bool IsReturn(KeyCode key) => key == KeyCode.Return || key == KeyCode.KeypadEnter;
+
+        private void Apply()
+        {
+            var (edit, preview) = _previewed;
+            if (preview == null || _hasApplied)
+            {
+                return;
+            }
+            if (_labelChanges.Count > 0 && _settings &&
+                _labelChanges.Keys.Except(_settings.GetLabels(), StringComparer.Ordinal).Any())
+            {
+                InvalidatePreview();
+                return;
+            }
+
+            _previewed = default;
+            _applyButton.SetEnabled(false);
+            try
+            {
+                _draft.Apply(edit, preview);
+            }
+            catch (InvalidOperationException error)
+            {
+                _draft = null;
+                InvalidatePreview(error.Message);
+                return;
+            }
+
+            _hasApplied = true;
+            _applied(preview.Rows.Where(row => row.Changed).Select(row => row.Guid).ToArray(), edit.TargetGroup);
+        }
+
+        private static string FormatRow(ResourceEntryEdits.Row row, ResourceEntryEdits.Preview preview, bool showAddress)
+        {
+            var path = string.IsNullOrEmpty(row.Path) ? row.Guid : row.Path;
+            if (!row.Changed && !showAddress)
+            {
+                return $"{path}\n无变化";
+            }
+            var parts = new List<string>();
+            if (row.OldGroup != row.NewGroup)
+            {
+                parts.Add($"{preview.GroupName(row.OldGroup)} → {preview.GroupName(row.NewGroup)}");
+            }
+            if (showAddress || row.OldAddress != row.NewAddress)
+            {
+                parts.Add($"{row.OldAddress ?? "无地址"} → {row.NewAddress ?? "无地址"}");
+            }
+            var added = row.NewLabels.Except(row.OldLabels, StringComparer.Ordinal).ToArray();
+            var removed = row.OldLabels.Except(row.NewLabels, StringComparer.Ordinal).ToArray();
+            if (added.Length > 0)
+            {
+                parts.Add("添加 " + string.Join("、", added));
+            }
+            if (removed.Length > 0)
+            {
+                parts.Add("移除 " + string.Join("、", removed));
+            }
+            return path + "\n" + string.Join("   ·   ", parts);
+        }
+
+        private sealed class PreviewRow : VisualElement
+        {
+            private readonly Label _path = Styled(LiteralLabel(""), "yl-form-label", "yl-muted");
+            private readonly Label _change = Styled(LiteralLabel(""), "yl-form-label");
+
+            internal PreviewRow()
+            {
+                AddToClassList("yl-change-preview");
+                Add(_path);
+                Add(_change);
+            }
+
+            internal void Bind(string text)
+            {
+                int split = text.IndexOf('\n');
+                _path.text = split < 0 ? text : text.Substring(0, split);
+                _change.text = split < 0 ? "" : text.Substring(split + 1);
+                tooltip = text;
+            }
+        }
+
+        private sealed class RegistrationSource
+        {
+            internal RegistrationSource(Object asset, Object mainAsset, string caption)
+            {
+                Asset = asset;
+                MainAsset = mainAsset;
+                Caption = caption;
+            }
+
+            internal Object Asset
+            {
+                get;
+            }
+            internal Object MainAsset
+            {
+                get;
+            }
+            internal string Caption
+            {
+                get;
+            }
+        }
+
+        private sealed class SourceRow : VisualElement
+        {
+            private readonly Label _caption = LiteralLabel("");
+            private readonly Button _chooseMain;
+
+            internal RegistrationSource Source
+            {
+                get; set;
+            }
+
+            internal SourceRow(Action<RegistrationSource> chooseMain, Action<RegistrationSource> remove)
+            {
+                AddToClassList("yl-form-row");
+                AddToClassList("yl-registration-source");
+                _caption.AddToClassList("yl-form-label");
+                Add(_caption);
+                _chooseMain = Button("选用主资产", "yl-secondary", () =>
+                {
+                    if (Source?.MainAsset)
+                    {
+                        chooseMain(Source);
+                    }
+                });
+                Add(_chooseMain);
+                Add(Button("移除", "yl-secondary", () =>
+                {
+                    if (Source != null)
+                    {
+                        remove(Source);
+                    }
+                }));
+            }
+
+            internal void Bind(RegistrationSource source)
+            {
+                Source = source;
+                _caption.text = source.Caption;
+                _chooseMain.style.display = source.MainAsset ? DisplayStyle.Flex : DisplayStyle.None;
+                _chooseMain.tooltip = source.MainAsset ? AssetDatabase.GetAssetPath(source.MainAsset) : "";
+            }
+        }
+    }
+}

@@ -1,17 +1,22 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Build;
+using UnityEditor.AddressableAssets.Build.DataBuilders;
+using UnityEditor.AddressableAssets.Build.Layout;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.Compilation;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.Initialization;
@@ -25,6 +30,8 @@ using UnityEngine.SceneManagement;
 using YLFramework.Editor.Resource;
 using YLFramework.Resource;
 using YLFramework.Testing;
+using CompressionMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundleCompressionMode;
+using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
 
 namespace YLFramework.Tests.Resource
 {
@@ -170,6 +177,337 @@ namespace YLFramework.Tests.Resource
         }
 
         [Test]
+        public void BuildPreflightReportsUnsavedInputsAndSimulationBuilderWithoutSavingThem()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var packedIndex = _settings.ActivePlayerDataBuilderIndex;
+            var simulationIndex = _settings.DataBuilders.FindIndex(builder => builder is BuildScriptFastMode);
+            Assert.That(simulationIndex, Is.GreaterThanOrEqualTo(0));
+            var activeScene = SceneManager.GetActiveScene();
+            var originalScenes = ReadSceneLayout();
+            var scenePath = CopySceneFixture("preflight");
+            var schema = _settings.DefaultGroup.GetSchema<BundledAssetGroupSchema>();
+            Scene scene = default;
+            try
+            {
+                // Opening a named asset additively also works when an untitled scene is already open.
+                scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive);
+                Assert.That(scene.IsValid() && scene.isLoaded, Is.True);
+                var files = new[] { AssetDatabase.GetAssetPath(_settings), AssetDatabase.GetAssetPath(schema), scenePath }
+                    .SelectMany(path => new[] { path, path + ".meta" }).ToDictionary(path => path, File.ReadAllBytes);
+                _settings.ActivePlayerDataBuilderIndex = simulationIndex;
+                EditorUtility.SetDirty(_settings);
+                EditorUtility.SetDirty(schema);
+                Assert.That(EditorSceneManager.MarkSceneDirty(scene), Is.True);
+
+                var preflight = ResourceEditorOperations.InspectBuild(_settings);
+                var checks = preflight.Checks.ToDictionary(check => check.Kind);
+                Assert.That(preflight.CanBuild, Is.False);
+                Assert.That(preflight.BuilderName, Is.EqualTo(_settings.DataBuilders[simulationIndex].name));
+                Assert.That(checks[ResourceEditorOperations.BuildCheckKind.SettingsSaved].Target, Is.SameAs(_settings));
+                Assert.That(checks[ResourceEditorOperations.BuildCheckKind.GroupsAndSchemasSaved].Target, Is.SameAs(schema));
+                var sceneCheck = checks[ResourceEditorOperations.BuildCheckKind.ScenesSaved];
+                Assert.That(sceneCheck.Target, Is.TypeOf<SceneAsset>());
+                Assert.That(sceneCheck.Detail, Does.Contain(scene.name));
+                Assert.That(checks[ResourceEditorOperations.BuildCheckKind.Builder].State, Is.EqualTo(ResourceEditorOperations.BuildCheckState.Blocked));
+                Assert.Throws<InvalidOperationException>(() => ResourceEditorOperations.ValidateBuild(_settings));
+
+                Assert.That(EditorUtility.IsDirty(_settings) && EditorUtility.IsDirty(schema) && scene.isDirty, Is.True);
+                Assert.That(_settings.ActivePlayerDataBuilderIndex, Is.EqualTo(simulationIndex));
+                foreach (var file in files)
+                {
+                    CollectionAssert.AreEqual(file.Value, File.ReadAllBytes(file.Key), file.Key);
+                }
+            }
+            finally
+            {
+                _settings.ActivePlayerDataBuilderIndex = packedIndex;
+                if (scene.IsValid() && scene.isLoaded)
+                {
+                    EditorSceneManager.CloseScene(scene, removeScene: true);
+                }
+                if (activeScene.IsValid() && activeScene.isLoaded && SceneManager.GetActiveScene() != activeScene)
+                {
+                    SceneManager.SetActiveScene(activeScene);
+                }
+            }
+
+            CollectionAssert.AreEqual(originalScenes, ReadSceneLayout());
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(activeScene));
+
+            static (string Path, bool IsLoaded, bool IsDirty)[] ReadSceneLayout() =>
+                Enumerable.Range(0, SceneManager.sceneCount)
+                    .Select(SceneManager.GetSceneAt)
+                    .Select(item => (item.path, item.isLoaded, item.isDirty))
+                    .ToArray();
+        }
+
+        [Test]
+        public void BuildPreflightDoesNotInitializeMissingProfileOrMigrateLegacyRegistration()
+        {
+            SaveSettings();
+            var settingsPath = AssetDatabase.GetAssetPath(_settings);
+            var bytes = File.ReadAllBytes(settingsPath);
+            // Importing Settings can invoke the SDK's validation and fill the missing Profile before preflight runs.
+            var activeProfile = typeof(AddressableAssetSettings).GetField("m_ActiveProfileId", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(activeProfile, Is.Not.Null);
+            activeProfile.SetValue(_settings, string.Empty);
+            Assert.That(ResourceGroupPolicyEdits.ReadActiveProfileId(_settings), Is.Empty);
+            var contents = EditorJsonUtility.ToJson(_settings);
+
+            var pending = ResourceEditorOperations.InspectBuild(_settings, validateConfiguration: false);
+            Assert.That(pending.ProfileId, Is.Empty);
+            Assert.That(FindState(pending, ResourceEditorOperations.BuildCheckKind.Configuration),
+                Is.EqualTo(ResourceEditorOperations.BuildCheckState.Pending));
+            var checkedConfiguration = ResourceEditorOperations.InspectBuild(_settings);
+            Assert.That(checkedConfiguration.ProfileId, Is.Empty);
+            Assert.That(FindState(checkedConfiguration, ResourceEditorOperations.BuildCheckKind.Profile),
+                Is.EqualTo(ResourceEditorOperations.BuildCheckState.Blocked));
+            Assert.Throws<InvalidOperationException>(() => ResourceEditorOperations.ValidateBuild(_settings));
+            Assert.That(ResourceGroupPolicyEdits.ReadActiveProfileId(_settings), Is.Empty);
+            Assert.That(EditorJsonUtility.ToJson(_settings), Is.EqualTo(contents));
+            Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(settingsPath));
+
+            EditorBuildSettings.RemoveConfigObject(DefaultRegistration);
+            EditorBuildSettings.AddConfigObject(LegacyRegistration, _settings, true);
+            _defaultCache.SetValue(null, null);
+            try
+            {
+                Assert.That(FindState(ResourceEditorOperations.InspectBuild(_settings), ResourceEditorOperations.BuildCheckKind.ProjectSettings),
+                    Is.EqualTo(ResourceEditorOperations.BuildCheckState.Blocked));
+                Assert.Throws<InvalidOperationException>(() => ResourceEditorOperations.ValidateBuild(_settings));
+                Assert.That(EditorBuildSettings.TryGetConfigObject(DefaultRegistration, out UnityEngine.Object _), Is.False);
+                Assert.That(EditorBuildSettings.TryGetConfigObject(LegacyRegistration, out AddressableAssetSettings legacy), Is.True);
+                Assert.That(legacy, Is.SameAs(_settings));
+            }
+            finally
+            {
+                EditorBuildSettings.RemoveConfigObject(LegacyRegistration);
+            }
+
+            static ResourceEditorOperations.BuildCheckState FindState(ResourceEditorOperations.BuildPreflight result,
+                ResourceEditorOperations.BuildCheckKind kind) => result.Checks.Single(check => check.Kind == kind).State;
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MissingDefaultGroupBlocksPackedBuildWithoutRepairingSettings(bool hasConfigurationError)
+        {
+            var fallback = _settings.DefaultGroup;
+            _settings.DisableCatalogUpdateOnStartup = !hasConfigurationError;
+            using var serialized = new SerializedObject(_settings);
+            serialized.FindProperty("m_DefaultGroup").stringValue = "";
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            SaveSettings();
+            var paths = Directory.GetFiles(_root, "*", SearchOption.AllDirectories);
+            var bytes = File.ReadAllBytes(AssetDatabase.GetAssetPath(_settings));
+
+            var preflight = ResourceEditorOperations.InspectBuild(_settings);
+            var defaultCheck = preflight.Checks.Single(check => check.Kind == ResourceEditorOperations.BuildCheckKind.DefaultGroup);
+            var configurationCheck = preflight.Checks.Single(check => check.Kind == ResourceEditorOperations.BuildCheckKind.Configuration);
+            Assert.That(defaultCheck.State, Is.EqualTo(ResourceEditorOperations.BuildCheckState.Blocked));
+            Assert.That(defaultCheck.Target, Is.SameAs(fallback));
+            Assert.That(configurationCheck.Target, Is.Null);
+            Assert.That(configurationCheck.State, Is.EqualTo(hasConfigurationError
+                ? ResourceEditorOperations.BuildCheckState.Blocked
+                : ResourceEditorOperations.BuildCheckState.Ready));
+            if (hasConfigurationError)
+            {
+                Assert.That(configurationCheck.Detail, Does.Contain("1 项错误"));
+            }
+            var shallow = ResourceEditorOperations.InspectBuild(_settings, validateConfiguration: false);
+            Assert.That(shallow.Checks.Single(check => check.Kind == ResourceEditorOperations.BuildCheckKind.DefaultGroup).State,
+                Is.EqualTo(ResourceEditorOperations.BuildCheckState.Blocked));
+            var error = Assert.Throws<InvalidOperationException>(() => ResourceEditorOperations.ValidateBuild(_settings));
+            Assert.That(error.Message, Does.Contain("save the default Addressables group"));
+            if (hasConfigurationError)
+            {
+                Assert.That(error.Message, Does.Contain(configurationCheck.BuildError));
+            }
+            serialized.Update();
+            Assert.That(serialized.FindProperty("m_DefaultGroup").stringValue, Is.Empty);
+            Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+            CollectionAssert.AreEquivalent(paths, Directory.GetFiles(_root, "*", SearchOption.AllDirectories));
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(AssetDatabase.GetAssetPath(_settings)));
+        }
+
+        [Test]
+        public void ProfileFormatCheckAndBuildPreflightReadTheSameVersionWithoutMigration()
+        {
+            var defaultGroup = _settings.DefaultGroup;
+            using var missingField = new SerializedObject(defaultGroup);
+            Assert.That(ResourceGroupPolicyEdits.HasCurrentProfileFormat(missingField), Is.False);
+
+            var profile = _settings.profileSettings;
+            var versionField = typeof(AddressableAssetProfileSettings).GetField("m_ProfileVersion",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(versionField, Is.Not.Null);
+            var originalVersion = (int)versionField.GetValue(profile);
+            Assert.That(ResourceGroupPolicyEdits.HasCurrentProfileFormat(_settings), Is.True);
+            try
+            {
+                versionField.SetValue(profile, 0);
+                var dirtyBefore = EditorUtility.IsDirty(_settings);
+                Assert.That(ResourceGroupPolicyEdits.HasCurrentProfileFormat(_settings), Is.False);
+                var preflight = ResourceEditorOperations.InspectBuild(_settings);
+                var profileCheck = preflight.Checks.Single(check => check.Kind == ResourceEditorOperations.BuildCheckKind.Profile);
+                Assert.That(profileCheck.State, Is.EqualTo(ResourceEditorOperations.BuildCheckState.Blocked));
+                Assert.That(profileCheck.Detail, Does.Contain("Profile 格式"));
+                Assert.That(versionField.GetValue(profile), Is.Zero);
+                Assert.That(EditorUtility.IsDirty(_settings), Is.EqualTo(dirtyBefore));
+            }
+            finally
+            {
+                versionField.SetValue(profile, originalVersion);
+            }
+        }
+
+        [Test]
+        public void ArchivePreflightRejectsActiveStateAndBuildRootWithoutCreatingFoldersOrDecodingInput()
+        {
+            var scratch = Path.GetFullPath("Temp/OrdinaryArchive-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(scratch);
+            try
+            {
+                var liveFolder = Path.Combine(scratch, "missing");
+                _settings.ContentStateBuildPath = liveFolder;
+                var liveState = Path.Combine(liveFolder, "addressables_content_state.bin");
+                Assert.Throws<ArgumentException>(() => ResourceEditorOperations.ValidateArchiveSelection(_settings, liveState, isUpdate: true));
+                Assert.That(Directory.Exists(liveFolder), Is.False);
+
+                _settings.ContentStateBuildPath = "";
+                const string StateVariable = "OrdinaryTest.ContentStatePath";
+                _settings.profileSettings.CreateValue(StateVariable, liveFolder);
+                using var serialized = new SerializedObject(_settings);
+                serialized.FindProperty("m_ContentStateBuildPathProfileVariableName").stringValue = StateVariable;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+                Assert.Throws<ArgumentException>(() => ResourceEditorOperations.ValidateArchiveSelection(_settings, liveState, isUpdate: true));
+                Assert.That(Directory.Exists(liveFolder), Is.False);
+
+                var activePath = Path.Combine(Addressables.BuildPath, "frozen-input.bin");
+                Assert.Throws<ArgumentException>(() => ResourceEditorOperations.ValidateArchiveSelection(_settings, activePath, isUpdate: true));
+                var existing = Path.Combine(scratch, "frozen.bin");
+                var bytes = new byte[] { 4, 5, 6 };
+                File.WriteAllBytes(existing, bytes);
+                Assert.That(ResourceEditorOperations.ValidateArchiveSelection(_settings, existing, isUpdate: true), Is.EqualTo(existing));
+                Assert.Throws<IOException>(() => ResourceEditorOperations.ValidateArchiveSelection(_settings, existing, isUpdate: false));
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(existing));
+                Assert.That(Directory.GetFileSystemEntries(scratch), Is.EqualTo(new[] { existing }));
+            }
+            finally
+            {
+                Directory.Delete(scratch, true);
+            }
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void OrdinaryFullAndContentUpdateBuildUseTheOfficialOutputsAndKeepTheSelectedArchive()
+        {
+            var scratch = Path.GetFullPath("Temp/OrdinaryContent-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(scratch);
+            try
+            {
+                var nextCatalog = Directory.CreateDirectory(Path.Combine(scratch, "remote-update")).FullName;
+                var archiveFolder = Directory.CreateDirectory(Path.Combine(scratch, "archive")).FullName;
+                var archive = Path.Combine(archiveFolder, "shipped-content.bin");
+                ConfigureSignedCatalog(scratch);
+                var group = Group("Ordinary Update");
+                var bundled = group.GetSchema<BundledAssetGroupSchema>();
+                Assert.That(bundled.BuildPath.SetVariableByName(_settings, "BaselineTest.RemoteBuild"), Is.True);
+                Assert.That(bundled.LoadPath.SetVariableByName(_settings, "BaselineTest.RemoteLoad"), Is.True);
+                group.GetSchema<ContentUpdateGroupSchema>().StaticContent = false;
+                var entry = Add("ordinary-update", "ordinary/update", group);
+                SaveSettings();
+
+                var full = ResourceEditorOperations.BuildContent(_settings, archive);
+                AssertDeliveryIdentity(full);
+                Assert.That(full.IsContentUpdate, Is.False);
+                Assert.That(full.Result.IsUpdateContentBuild, Is.False);
+                var frozenBytes = File.ReadAllBytes(archive);
+                Assert.That(frozenBytes, Is.Not.Empty);
+                CollectionAssert.AreEqual(File.ReadAllBytes(full.Result.ContentStateFilePath), frozenBytes);
+
+                File.WriteAllText(entry.AssetPath, "Changed ordinary content");
+                AssetDatabase.ImportAsset(entry.AssetPath, ImportAssetOptions.ForceSynchronousImport);
+                _settings.profileSettings.SetValue(_settings.activeProfileId, "BaselineTest.RemoteBuild", nextCatalog.Replace('\\', '/'));
+                SaveSettings();
+                var update = ResourceEditorOperations.BuildContentUpdate(_settings, archive);
+                AssertDeliveryIdentity(update);
+                Assert.That(update.IsContentUpdate, Is.True);
+                Assert.That(update.Result.IsUpdateContentBuild, Is.True);
+                Assert.That(Directory.EnumerateFiles(nextCatalog, "*.hash"), Is.Not.Empty);
+                Assert.That(Directory.GetFiles(archiveFolder), Is.EqualTo(new[] { archive }));
+                CollectionAssert.AreEqual(frozenBytes, File.ReadAllBytes(archive));
+
+                void AssertDeliveryIdentity(ResourceEditorBuildReport report)
+                {
+                    Assert.That(report.SettingsGuid, Is.EqualTo(AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(_settings))));
+                    Assert.That(report.Target, Is.EqualTo(EditorUserBuildSettings.activeBuildTarget));
+                    Assert.That(report.ProfileId, Is.EqualTo(_settings.activeProfileId));
+                    Assert.That(report.ProfileName, Is.EqualTo(_settings.profileSettings.GetProfileName(_settings.activeProfileId)));
+                    Assert.That(report.ContentStatePath, Is.EqualTo(archive));
+                    Assert.That(File.Exists(report.Result.OutputPath), Is.True);
+                }
+            }
+            finally
+            {
+                Directory.Delete(scratch, true);
+            }
+        }
+
+        [Test]
+        public void ContentUpdateRejectsAnArchiveReplacedAfterConfirmationBeforeDecodingIt()
+        {
+            var scratch = Directory.CreateDirectory(Path.GetFullPath("Temp/ArchiveReplaced-" + Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                var archive = Path.Combine(scratch, "previous-content.bin");
+                File.WriteAllBytes(archive, new byte[] { 1, 3, 5 });
+                string confirmedHash;
+                using (var selected = File.OpenRead(archive))
+                {
+                    confirmedHash = ResourceContentFileIO.Hash(selected);
+                }
+                var replacement = new byte[] { 2, 4, 6 };
+                File.WriteAllBytes(archive, replacement);
+
+                var error = Assert.Throws<IOException>(() => ResourceEditorOperations.BuildContentUpdate(_settings, archive, confirmedHash, default));
+                Assert.That(error.Message, Does.Contain("确认后归档内容已变化"));
+                CollectionAssert.AreEqual(replacement, File.ReadAllBytes(archive));
+                Assert.That(Directory.GetFileSystemEntries(scratch), Is.EqualTo(new[] { archive }));
+            }
+            finally
+            {
+                Directory.Delete(scratch, true);
+            }
+        }
+
+#if UNITY_6000_3_OR_NEWER
+        [Test]
+        public void LegacyArchiveIsRejectedBeforeUnityCanConvertIt()
+        {
+            var scratch = Directory.CreateDirectory(Path.GetFullPath("Temp/ArchiveFormat-" + Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                var archive = Path.Combine(scratch, "previous-content.bin");
+                var bytes = new byte[] { 0, 1, 2, 3, 4 };
+                File.WriteAllBytes(archive, bytes);
+                var error = Assert.Throws<InvalidDataException>(() => ResourceEditorOperations.BuildContentUpdate(_settings, archive));
+                Assert.That(error.Message, Does.Contain("current Addressables format"));
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(archive));
+                Assert.That(Directory.GetFileSystemEntries(scratch), Is.EqualTo(new[] { archive }));
+            }
+            finally
+            {
+                Directory.Delete(scratch, true);
+            }
+        }
+#endif
+
+
+        [Test]
         [Category(PackedContract)]
         public void SignedContentRequiresAWindows64BitTarget()
         {
@@ -268,7 +606,9 @@ namespace YLFramework.Tests.Resource
             finally
             {
                 if (Directory.Exists(scratch))
+                {
                     Directory.Delete(scratch, true);
+                }
             }
         }
 
@@ -323,12 +663,12 @@ namespace YLFramework.Tests.Resource
                 _settings.BuildAddressablesWithPlayerBuild = AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
                 _settings.OverridePlayerVersion = "ordinary-catalog-test";
                 _settings.ContentStateBuildPath = state.Replace('\\', '/');
-                const string buildVariable = "ContentTest.RemoteBuild";
-                const string loadVariable = "ContentTest.RemoteLoad";
-                _settings.profileSettings.CreateValue(buildVariable, remoteA.Replace('\\', '/'));
-                _settings.profileSettings.CreateValue(loadVariable, downloadRoot.AbsoluteUri.TrimEnd('/'));
-                _settings.RemoteCatalogBuildPath.SetVariableByName(_settings, buildVariable);
-                _settings.RemoteCatalogLoadPath.SetVariableByName(_settings, loadVariable);
+                const string BuildVariable = "ContentTest.RemoteBuild";
+                const string LoadVariable = "ContentTest.RemoteLoad";
+                _settings.profileSettings.CreateValue(BuildVariable, remoteA.Replace('\\', '/'));
+                _settings.profileSettings.CreateValue(LoadVariable, downloadRoot.AbsoluteUri.TrimEnd('/'));
+                _settings.RemoteCatalogBuildPath.SetVariableByName(_settings, BuildVariable);
+                _settings.RemoteCatalogLoadPath.SetVariableByName(_settings, LoadVariable);
 
                 var changedGroup = StrippedGroup("Changed");
                 var unchangedGroup = StrippedGroup("Unchanged");
@@ -375,7 +715,7 @@ namespace YLFramework.Tests.Resource
 
                 File.WriteAllText(changed.AssetPath, "modified");
                 AssetDatabase.ImportAsset(changed.AssetPath, ImportAssetOptions.ForceSynchronousImport);
-                _settings.profileSettings.SetValue(_settings.activeProfileId, buildVariable, remoteB.Replace('\\', '/'));
+                _settings.profileSettings.SetValue(_settings.activeProfileId, BuildVariable, remoteB.Replace('\\', '/'));
                 SaveSettings();
                 var update = ResourceContentUpdateAuthoring.BuildContentUpdate(_settings, baseline, remoteB);
                 Assert.Throws<ArgumentException>(() => ResourceContentUpdateAuthoring.StageUpdateArtifacts(
@@ -536,12 +876,16 @@ namespace YLFramework.Tests.Resource
         [Test]
         public void FormalBuildAndAuthoringUseOneEditorAssemblyWithoutLegacyExecutors()
         {
-            const string package = "Packages/com.kano.ylframework/Editor/Systems/Resource/";
+            const string PackageRoot = "Packages/com.kano.ylframework/Editor/Systems/Resource/";
             foreach (var file in new[] { "ResourceEditorOperations.cs", "ResourceAddressablesAuthoring.cs", "Build/ResourcePathValidation.cs",
                 "Build/ResourceAtlasGenerator.cs", "CodeGeneration/ResourceCodeGenerator.cs", "CodeGeneration/ResourceReferenceOutput.cs",
-                "Workbench/ResourceWorkbenchAssetsMenu.cs", "Workbench/ResourceWorkbenchWindow.cs" })
+                "Workbench/ResourceWorkbenchAssetsMenu.cs", "Workbench/ResourceWorkbenchWindow.cs",
+                "Workbench/ResourceWorkbenchWindow.Diagnostics.cs", "Workbench/ResourceWorkbenchDiagnosticsView.cs",
+                "Workbench/ResourceWorkbenchSnapshotView.cs", "Workbench/IResourceWorkbenchExtension.cs",
+                "Workbench/IResourceWorkbenchReport.cs", "Workbench/ResourceWorkbenchDeliveryContext.cs",
+                "Workbench/ResourceWorkbenchExtensionHost.cs" })
             {
-                var asset = package + file;
+                var asset = PackageRoot + file;
                 Assert.That(File.Exists(PackageTestPaths.Physical(asset)) && File.Exists(PackageTestPaths.Physical(asset + ".meta")), Is.True, file);
                 Assert.That(Path.GetFileNameWithoutExtension(CompilationPipeline.GetAssemblyNameFromScriptPath(asset)), Is.EqualTo("YLFramework.Editor"), file);
             }
@@ -552,6 +896,32 @@ namespace YLFramework.Tests.Resource
                 Assert.That(assembly.GetType("YLFramework.Editor.Resource." + type), Is.Null, type);
             }
             Assert.That(typeof(ResourceEditorOperations).GetMethods().Select(method => method.Name), Does.Not.Contain("ExecuteRecipe"));
+        }
+
+        [Test]
+        public void WorkbenchExtensionContractBelongsOnlyToTheMainEditorAssembly()
+        {
+            var editor = typeof(ResourceWorkbenchWindow).Assembly;
+            var runtime = typeof(ResourceSystem).Assembly;
+            var contracts = new[]
+            {
+                typeof(IResourceWorkbenchExtension),
+                typeof(IResourceWorkbenchReport),
+                typeof(ResourceWorkbenchDeliveryContext)
+            };
+            foreach (var contract in contracts)
+            {
+                Assert.That(contract.IsPublic, Is.True, contract.Name);
+                Assert.That(contract.Assembly, Is.SameAs(editor), contract.Name);
+                Assert.That(runtime.GetType(contract.FullName), Is.Null, contract.Name);
+            }
+
+            var player = CompilationPipeline.GetAssemblies(AssembliesType.Player);
+            var editorName = editor.GetName().Name;
+            Assert.That(player.Any(assembly => assembly.name == editorName), Is.False);
+            Assert.That(player.Any(assembly => assembly.assemblyReferences.Any(reference => reference.name == editorName)), Is.False);
+            Assert.That(editor.GetReferencedAssemblies().Select(reference => reference.Name),
+                Does.Not.Contain("YLFramework.Resource.Encryption").And.Not.Contain("YLFramework.Resource.Encryption.Editor"));
         }
 
         [Test]
@@ -650,9 +1020,9 @@ namespace YLFramework.Tests.Resource
 
             var typed = AddPrefab("packed/prefab");
             var prefabPath = typed.AssetPath;
-            const string mixedLabel = "mixed-types";
-            main.SetLabel(mixedLabel, true, true);
-            typed.SetLabel(mixedLabel, true);
+            const string MixedLabel = "mixed-types";
+            main.SetLabel(MixedLabel, true, true);
+            typed.SetLabel(MixedLabel, true);
             SaveSettings();
             var before = Directory.GetFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
             var authoringAssets = _settings.groups.Where(group => group).SelectMany(group => group.Schemas.Cast<UnityEngine.Object>().Append(group))
@@ -662,7 +1032,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(ResourceAddressablesAuthoring.Validate(_settings), Is.Empty);
             var source = ResourceCodeGenerator.GenerateSource(_settings, "BuildTest.ResourceNames");
             foreach (var key in new[] { main.address, peer.address, hiddenGuid.address, hiddenLabel.address, typed.address,
-                "packed/folder/child.txt", "shared-pack", "folder-pack", mixedLabel })
+                "packed/folder/child.txt", "shared-pack", "folder-pack", MixedLabel })
             {
                 StringAssert.Contains("\"" + key + "\"", source);
             }
@@ -683,9 +1053,9 @@ namespace YLFramework.Tests.Resource
             {
                 AssertLocations(locator, main.address, typeof(TextAsset), main.AssetPath);
                 AssertLocations(locator, typed.address, typeof(GameObject), prefabPath);
-                AssertLocations(locator, mixedLabel, typeof(UnityEngine.Object), main.AssetPath, prefabPath);
-                AssertLocations(locator, mixedLabel, typeof(GameObject), prefabPath);
-                AssertLocations(locator, mixedLabel, typeof(TextAsset), main.AssetPath);
+                AssertLocations(locator, MixedLabel, typeof(UnityEngine.Object), main.AssetPath, prefabPath);
+                AssertLocations(locator, MixedLabel, typeof(GameObject), prefabPath);
+                AssertLocations(locator, MixedLabel, typeof(TextAsset), main.AssetPath);
                 AssertLocations(locator, peer.address, typeof(TextAsset), peer.AssetPath);
                 AssertLocations(locator, "shared-pack", typeof(TextAsset), main.AssetPath, peer.AssetPath);
                 AssertLocations(locator, "folder-pack", typeof(TextAsset), childPath);
@@ -705,7 +1075,7 @@ namespace YLFramework.Tests.Resource
         [Category(PackedContract)]
         public void SingleSpritePngPublishesTypedLocationsForTheSameAddressAndGuid()
         {
-            const string address = "packed/single-sprite";
+            const string SpriteAddress = "packed/single-sprite";
             var path = _root + "/single.png";
             var pixels = new Texture2D(8, 8, TextureFormat.RGBA32, false);
             try
@@ -721,7 +1091,7 @@ namespace YLFramework.Tests.Resource
             var importer = (TextureImporter)AssetImporter.GetAtPath(path);
             var guid = AssetDatabase.AssetPathToGUID(path);
             var entry = _settings.CreateOrMoveEntry(guid, _settings.DefaultGroup);
-            entry.SetAddress(address);
+            entry.SetAddress(SpriteAddress);
             importer.textureType = TextureImporterType.Sprite;
             importer.spriteImportMode = SpriteImportMode.Single;
             importer.SaveAndReimport();
@@ -733,15 +1103,15 @@ namespace YLFramework.Tests.Resource
             WithPackedLocator(BuildOfficialOracle(), locator =>
             {
                 var guidKey = new AssetReference(guid).RuntimeKey;
-                var byAddress = QuerySpriteLocations(locator, address);
+                var byAddress = QuerySpriteLocations(locator, SpriteAddress);
                 var byGuid = QuerySpriteLocations(locator, guidKey);
-                AssertSpriteLocations(address, byAddress);
+                AssertSpriteLocations(SpriteAddress, byAddress);
                 AssertSpriteLocations(guidKey, byGuid);
                 CollectionAssert.AreEquivalent(byAddress.broad.Select(LocationDescription), byGuid.broad.Select(LocationDescription));
             });
 
             Assert.That(ResourceAddressablesAuthoring.Validate(_settings), Is.Empty);
-            StringAssert.Contains("\"" + address + "\"", ResourceCodeGenerator.GenerateSource(_settings, "BuildTest.ResourceNames"));
+            StringAssert.Contains("\"" + SpriteAddress + "\"", ResourceCodeGenerator.GenerateSource(_settings, "BuildTest.ResourceNames"));
             Assert.DoesNotThrow(() => ResourceEditorOperations.ValidateBuild(_settings));
         }
 
@@ -826,6 +1196,22 @@ namespace YLFramework.Tests.Resource
                     missing.AddRange(details.Where(detail => !message.Contains(detail)).Select(detail => $"{operation}: missing '{detail}'"));
                 }
                 Assert.That(missing, Is.Empty, $"Validate: {diagnostics}\nGenerateSource: {generation}\nValidateBuild: {build}");
+
+                var issues = ResourceAddressablesAuthoring.Inspect(_settings, validateStartup: true).Issues
+                    .Where(issue => issue.Code == ResourceAuthoringIssueCode.AmbiguousBuiltInKey).ToArray();
+                Assert.That(issues, Has.Length.EqualTo(2));
+                foreach (var issue in issues)
+                {
+                    Assert.That(issue.IsError, Is.True);
+                    Assert.That(issue.Targets.Count, Is.EqualTo(2));
+                    Assert.That(issue.Targets[0].GroupGuid, Is.EqualTo(builtIn.Guid));
+                    Assert.That(issue.Targets[0].SourceAssetGuid, Is.EqualTo("Resources"));
+                    Assert.That(issue.Targets[0].IsBuiltIn, Is.True);
+                    Assert.That(issue.Targets[1].GroupGuid, Is.EqualTo(bundleAddress.parentGroup.Guid));
+                    Assert.That(issue.Targets[1].IsBuiltIn, Is.False);
+                }
+                CollectionAssert.AreEquivalent(new[] { builtinAddressPath, builtinAliasPath },
+                    issues.Select(issue => AssetDatabase.GUIDToAssetPath(issue.Targets[0].AssetGuid)));
             }
             else
             {
@@ -1030,6 +1416,384 @@ namespace YLFramework.Tests.Resource
             return version;
         }
 
+        [Test]
+        [Category(PackedContract)]
+        public void WorkbenchGroupPoliciesDeterminePackedKeysBundlePartitionsAndCompression()
+        {
+            const string PairedLabel = "workbench-policy-paired";
+            const string SingleLabel = "workbench-policy-single";
+            const string SuppressedLabel = "workbench-policy-hidden-label";
+            const string ExcludedLabel = "workbench-policy-excluded";
+
+            var byLabel = Group("Workbench grouped by labels");
+            var first = Add("policy-label-first", "policy/label-first", byLabel);
+            var second = Add("policy-label-second", "policy/label-second", byLabel);
+            var third = Add("policy-label-third", "policy/label-third", byLabel);
+            first.SetLabel(PairedLabel, true, true);
+            second.SetLabel(PairedLabel, true);
+            third.SetLabel(SingleLabel, true, true);
+            var labelPolicy = new ResourceGroupPolicyEdits.Draft(byLabel)
+            {
+                Packing = PackingMode.PackTogetherByLabel,
+                Compression = CompressionMode.LZMA,
+                AddressKey = false
+            };
+            Assert.That(labelPolicy.Apply(), Is.True);
+
+            var separate = Group("Workbench grouped by entries");
+            var fourth = Add("policy-separate-fourth", "policy/separate-fourth", separate);
+            var fifth = Add("policy-separate-fifth", "policy/separate-fifth", separate);
+            fourth.SetLabel(SuppressedLabel, true, true);
+            fifth.SetLabel(SuppressedLabel, true);
+            var separatePolicy = new ResourceGroupPolicyEdits.Draft(separate)
+            {
+                Packing = PackingMode.PackSeparately,
+                Compression = CompressionMode.Uncompressed,
+                GuidKey = false,
+                LabelKey = false
+            };
+            Assert.That(separatePolicy.Apply(), Is.True);
+
+            var excluded = Group("Workbench excluded");
+            var excludedEntry = Add("policy-excluded", "policy/excluded", excluded);
+            excludedEntry.SetLabel(ExcludedLabel, true, true);
+            var excludedPolicy = new ResourceGroupPolicyEdits.Draft(excluded) { InBuild = false };
+            Assert.That(excludedPolicy.Apply(), Is.True);
+            SaveSettings();
+
+            var generateLayout = ProjectConfigData.GenerateBuildLayout;
+            var reportIndex = ProjectConfigData.BuildReportFilePaths.Count;
+            string layoutPath = null;
+            BuildLayout layout = null;
+            try
+            {
+                ProjectConfigData.GenerateBuildLayout = true;
+                var build = ResourceEditorOperations.BuildContent(_settings, _root + "/workbench-policy-state.bin").Result;
+                layoutPath = ProjectConfigData.BuildReportFilePaths.Skip(reportIndex).Single();
+                layout = BuildLayout.Open(layoutPath, readHeader: false);
+                Assert.That(layout, Is.Not.Null, layoutPath);
+                Assert.That(layout.ReadFull(), Is.True, layoutPath);
+                Assert.That(layout.BuildTarget, Is.EqualTo(EditorUserBuildSettings.activeBuildTarget));
+
+                WithPackedLocator(build, locator =>
+                {
+                    foreach (var entry in new[] { first, second, third })
+                    {
+                        AssertLocations(locator, new AssetReference(entry.guid).RuntimeKey, typeof(TextAsset), entry.AssetPath);
+                        AssertLocations(locator, entry.address, typeof(TextAsset));
+                    }
+                    AssertLocations(locator, PairedLabel, typeof(TextAsset), first.AssetPath, second.AssetPath);
+                    AssertLocations(locator, SingleLabel, typeof(TextAsset), third.AssetPath);
+                    foreach (var entry in new[] { fourth, fifth })
+                    {
+                        AssertLocations(locator, entry.address, typeof(TextAsset), entry.AssetPath);
+                        AssertLocations(locator, new AssetReference(entry.guid).RuntimeKey, typeof(TextAsset));
+                    }
+                    AssertLocations(locator, SuppressedLabel, typeof(TextAsset));
+                    AssertLocations(locator, excludedEntry.address, typeof(TextAsset));
+                    AssertLocations(locator, new AssetReference(excludedEntry.guid).RuntimeKey, typeof(TextAsset));
+                    AssertLocations(locator, ExcludedLabel, typeof(TextAsset));
+                });
+
+                var labelBundles = VerifyBundleLayout(byLabel, BuildCompression.LZMA);
+                CollectionAssert.AreEquivalent(new[] { first.AssetPath, second.AssetPath },
+                    labelBundles.Single(paths => paths.Length == 2));
+                CollectionAssert.AreEqual(new[] { third.AssetPath }, labelBundles.Single(paths => paths.Length == 1));
+
+                var separateBundles = VerifyBundleLayout(separate, BuildCompression.Uncompressed);
+                CollectionAssert.AreEquivalent(new[] { fourth.AssetPath, fifth.AssetPath },
+                    separateBundles.Select(paths => paths.Single()));
+                Assert.That(build.AssetBundleBuildResults.Any(bundle => bundle.SourceAssetGroup == excluded), Is.False);
+
+                string[][] VerifyBundleLayout(AddressableAssetGroup group, BuildCompression compression)
+                {
+                    var recorded = layout.Groups.Single(candidate => candidate.Guid == group.Guid).Bundles;
+                    var emitted = build.AssetBundleBuildResults.Where(bundle => bundle.SourceAssetGroup == group)
+                        .Select(bundle => Path.GetFullPath(bundle.FilePath)).ToArray();
+                    // The report name can include directories derived from the entry address.
+                    // Resolve it against the same profile path the Packed builder used.
+                    var schema = group.GetSchema<BundledAssetGroupSchema>();
+                    var buildRoot = Path.GetFullPath(schema.BuildPath.GetValue(_settings));
+                    var recordedPaths = recorded.Select(bundle => Path.GetFullPath(Path.Combine(buildRoot, bundle.Name))).ToArray();
+                    Assert.That(recorded.Count, Is.EqualTo(2), group.Name);
+                    CollectionAssert.AreEquivalent(emitted, recordedPaths, group.Name);
+                    for (int index = 0; index < recorded.Count; index++)
+                    {
+                        var bundle = recorded[index];
+                        var file = new FileInfo(recordedPaths[index]);
+                        Assert.That(file.Exists, Is.True, file.FullName);
+                        Assert.That((ulong)file.Length, Is.EqualTo(bundle.FileSize), file.FullName);
+                        Assert.That(bundle.Compression, Is.EqualTo(compression.compression.ToString()), file.FullName);
+                    }
+                    return recorded.Select(bundle => bundle.Files.SelectMany(file => file.Assets)
+                        .Select(asset => asset.AssetPath).ToArray()).ToArray();
+                }
+            }
+            finally
+            {
+                layout?.Close();
+                if (layoutPath != null && ProjectConfigData.BuildReportFilePaths.Count > reportIndex &&
+                    ProjectConfigData.BuildReportFilePaths[reportIndex] == layoutPath)
+                {
+                    ProjectConfigData.RemoveBuildReportFilePathAtIndex(reportIndex);
+                }
+                ProjectConfigData.GenerateBuildLayout = generateLayout;
+            }
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void WorkbenchPreflightAccountsForKeysPublishedByOfficialEntryCollections()
+        {
+            const string PublishedAddress = "packed/collection/member";
+            const string ContainerAddress = "packed/collection/container";
+            const string MemberLabel = "workbench-member";
+            const string ContainerLabel = "workbench-container";
+            const string OverriddenAddress = "packed/collection/explicit";
+            const string SuppressedAddress = "packed/collection/suppressed";
+            var group = Group("Workbench collection source");
+            var excluded = Group("Workbench collection excluded");
+            excluded.GetSchema<BundledAssetGroupSchema>().IncludeInBuild = false;
+            const string OverlapFolder = "CollectionOverlap";
+            AssetDatabase.CreateFolder(_root, OverlapFolder);
+            var memberPath = WriteText(OverlapFolder + "/collection-member", "official published member");
+            var memberGuid = AssetDatabase.AssetPathToGUID(memberPath);
+            var candidate = Add("collection-candidate", "packed/collection/candidate", group);
+            var overridden = Add("collection-overridden", OverriddenAddress, group);
+            _settings.AddLabel(MemberLabel, postEvent: false);
+            _settings.AddLabel(ContainerLabel, postEvent: false);
+
+            var assembly = typeof(AddressableAssetEntry).Assembly;
+            const BindingFlags NonPublicInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var collectionType = assembly.GetType("UnityEditor.AddressableAssets.Settings.AddressableAssetEntryCollection");
+            Assert.That(collectionType != null, Is.EqualTo(PackedPackageVersion() == "1.25.0"));
+            var denyMigration = typeof(AddressableAssetSettings).GetProperty("DenyEntryCollectionPermission", NonPublicInstance);
+            var migrationTargets = new List<(AddressableAssetSettings Settings, bool Denied)>();
+            try
+            {
+                AddressableAssetEntry source;
+                if (collectionType != null)
+                {
+                    // Exercise a retained official fixture without prompting to migrate its registered container.
+                    Assert.That(denyMigration, Is.Not.Null);
+                    foreach (var settings in FindCollectionImportHandlers(assembly))
+                    {
+                        migrationTargets.Add((settings, (bool)denyMigration.GetValue(settings)));
+                        denyMigration.SetValue(settings, true);
+                    }
+                    Assert.That(migrationTargets.Any(target => ReferenceEquals(target.Settings, _settings)), Is.True);
+                    var collection = ScriptableObject.CreateInstance(collectionType);
+                    var entries = (IList<AddressableAssetEntry>)collectionType.GetProperty("Entries").GetValue(collection);
+                    var constructor = typeof(AddressableAssetEntry).GetConstructor(NonPublicInstance, null,
+                        new[] { typeof(string), typeof(string), typeof(AddressableAssetGroup), typeof(bool) }, null);
+                    Assert.That(constructor, Is.Not.Null);
+                    var member = (AddressableAssetEntry)constructor.Invoke(new object[] { memberGuid, PublishedAddress, null, false });
+                    member.SetLabel(MemberLabel, true, postEvent: false);
+                    entries.Add(member);
+                    entries.Add((AddressableAssetEntry)constructor.Invoke(new object[] { overridden.guid, SuppressedAddress, null, false }));
+                    var path = _root + "/EntryCollection.asset";
+                    AssetDatabase.CreateAsset(collection, path);
+                    source = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(path), group, postEvent: false);
+                    source.SetAddress(ContainerAddress, postEvent: false);
+                    Assert.That(group.GetAssetEntry(memberGuid), Is.Null, "The member must remain implicit.");
+                }
+                else
+                {
+                    source = _settings.CreateOrMoveEntry(memberGuid, group, postEvent: false);
+                    source.SetAddress(PublishedAddress, postEvent: false);
+                    source.SetLabel(MemberLabel, true, postEvent: false);
+                }
+                source.SetLabel(ContainerLabel, true, postEvent: false);
+
+                var candidateGuid = candidate.guid;
+                var sourceGuid = source.guid;
+                var beforeAddress = candidate.address;
+                var rename = new ResourceEntryEdits.Edit
+                {
+                    Addresses = new Dictionary<string, string> { [candidateGuid] = PublishedAddress }
+                };
+                SaveSettings();
+                var sourceBytes = File.ReadAllBytes(source.AssetPath);
+                var groupPath = AssetDatabase.GetAssetPath(group);
+                var groupBytes = File.ReadAllBytes(groupPath);
+                var blocked = ResourceEntryEdits.Capture(_settings, new[] { candidateGuid });
+                var diagnostic = blocked.Preview(rename).Errors.Single();
+                Assert.That(diagnostic, Does.Contain(PublishedAddress).And.Contain(memberPath).And.Contain(candidate.AssetPath));
+                Assert.Throws<InvalidOperationException>(() => blocked.Apply(rename));
+                Assert.That(_settings.FindAssetEntry(candidateGuid).address, Is.EqualTo(beforeAddress));
+
+                var published = ResourceAddressablesAuthoring.Inspect(_settings, validateStartup: true);
+                Assert.That(published.Errors, Is.Empty);
+                Assert.That(published.Addresses, Does.Contain(PublishedAddress));
+                Assert.That(published.Addresses, Does.Not.Contain(ContainerAddress));
+                Assert.That(published.Addresses, Does.Not.Contain(SuppressedAddress));
+                Assert.That(published.Labels, Does.Contain(MemberLabel).And.Contain(ContainerLabel));
+                foreach (var foundMember in new[]
+                {
+                    ResourceAddressablesAuthoring.FindUniqueEntry(_settings, PublishedAddress),
+                    ResourceAddressablesAuthoring.FindEntryByGuid(_settings, memberGuid)
+                })
+                {
+                    Assert.That(foundMember, Is.Not.Null);
+                    Assert.That(foundMember.guid, Is.EqualTo(memberGuid));
+                    Assert.That(foundMember.address, Is.EqualTo(PublishedAddress));
+                    Assert.That(foundMember.parentGroup, Is.SameAs(group));
+                    Assert.That(foundMember.labels, Does.Contain(MemberLabel).And.Contain(ContainerLabel));
+                    if (collectionType != null)
+                    {
+                        Assert.That(foundMember.IsSubAsset, Is.True);
+                        Assert.That(foundMember.ReadOnly, Is.True);
+                        Assert.That(foundMember.ParentEntry, Is.SameAs(source));
+                    }
+                }
+                CollectionAssert.AreEqual(sourceBytes, File.ReadAllBytes(source.AssetPath));
+                CollectionAssert.AreEqual(groupBytes, File.ReadAllBytes(groupPath));
+                Assert.That(EditorUtility.IsDirty(group), Is.False, "Inspect and lookup must preserve the clean source group.");
+
+                candidate.SetAddress(PublishedAddress, postEvent: false);
+                var actualConflict = ResourceAddressablesAuthoring.Inspect(_settings, validateStartup: true).Issues.Single();
+                Assert.That(actualConflict.Code, Is.EqualTo(ResourceAuthoringIssueCode.AmbiguousKey));
+                CollectionAssert.AreEquivalent(new[] { memberGuid, candidateGuid },
+                    actualConflict.Targets.Select(target => target.AssetGuid));
+                candidate.SetAddress(beforeAddress, postEvent: false);
+                SaveSettings();
+
+                var moveOut = new ResourceEntryEdits.Edit { TargetGroup = excluded };
+                var moveBack = new ResourceEntryEdits.Edit { TargetGroup = group };
+                Assert.That(ResourceEntryEdits.Capture(_settings, new[] { sourceGuid }).Apply(moveOut), Is.EqualTo(1));
+                Assert.That(ResourceEntryEdits.Capture(_settings, new[] { candidateGuid }).Apply(rename), Is.EqualTo(1));
+                var moveBackDraft = ResourceEntryEdits.Capture(_settings, new[] { sourceGuid });
+                Assert.That(moveBackDraft.Preview(moveBack).Errors.Single(), Does.Contain(PublishedAddress).And.Contain(memberPath));
+                Assert.Throws<InvalidOperationException>(() => moveBackDraft.Apply(moveBack));
+                Assert.That(_settings.FindAssetEntry(sourceGuid).parentGroup, Is.SameAs(excluded));
+                Assert.That(ResourceAddressablesAuthoring.Validate(_settings), Is.Empty);
+
+                rename.Addresses = new Dictionary<string, string> { [candidateGuid] = beforeAddress };
+                Assert.That(ResourceEntryEdits.Capture(_settings, new[] { candidateGuid }).Apply(rename), Is.EqualTo(1));
+                Assert.That(ResourceEntryEdits.Capture(_settings, new[] { sourceGuid }).Apply(moveBack), Is.EqualTo(1));
+                SaveSettings();
+                Assert.That(ResourceAddressablesAuthoring.Validate(_settings), Is.Empty);
+                Assert.That(EditorUtility.IsDirty(group), Is.False, "Build preflight must leave the group clean.");
+                var build = ResourceEditorOperations.BuildContent(_settings, _root + "/entry-collection-state.bin").Result;
+                WithPackedLocator(build, locator =>
+                {
+                    AssertLocations(locator, PublishedAddress, typeof(TextAsset), memberPath);
+                    AssertLocations(locator, memberGuid, typeof(TextAsset), memberPath);
+                    AssertLocations(locator, MemberLabel, typeof(TextAsset), memberPath);
+                    AssertLocations(locator, ContainerLabel, typeof(TextAsset), memberPath);
+                    AssertLocations(locator, ContainerAddress, typeof(ScriptableObject));
+                    AssertLocations(locator, SuppressedAddress, typeof(TextAsset));
+                    AssertLocations(locator, OverriddenAddress, typeof(TextAsset), overridden.AssetPath);
+                });
+
+                // Introduce a separate explicit folder after verifying the catalog produced above.
+                var folderGroup = Group("Workbench overlapping folder");
+                var folder = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(_root + "/" + OverlapFolder),
+                    folderGroup, postEvent: false);
+                folder.SetAddress("packed/overlapping-folder", postEvent: false);
+                var expectedSource = source;
+                var expectedAddress = PublishedAddress;
+                if (collectionType == null)
+                {
+                    Assert.That(_settings.RemoveAssetEntry(memberGuid, postEvent: false), Is.True);
+                    expectedSource = folder;
+                    expectedAddress = folder.address + "/" + Path.GetFileName(memberPath);
+                }
+                Assert.That(_settings.groups.Where(current => current).Any(current => current.GetAssetEntry(memberGuid) != null),
+                    Is.False, "The lookup must decide between implicit sources.");
+                SaveSettings();
+
+                // Show that the other folder is a real source, then start both GUID lookups cold.
+                var clearCache = typeof(AddressableAssetSettings).GetMethod("ClearFindAssetEntryCache", NonPublicInstance);
+                Assert.That(clearCache, Is.Not.Null);
+                clearCache.Invoke(_settings, null);
+                var folderMembers = new List<AddressableAssetEntry>();
+                folder.GatherAllAssets(folderMembers, includeSelf: false, recurseAll: true, includeSubObjects: false);
+                Assert.That(folderMembers.Single(entry => entry.guid == memberGuid).ParentEntry, Is.SameAs(folder));
+
+                clearCache.Invoke(_settings, null);
+                var actual = ResourceAddressablesAuthoring.FindEntryByGuid(_settings, memberGuid);
+                Assert.That(actual, Is.Not.Null);
+                Assert.That(actual.ParentEntry, Is.SameAs(expectedSource));
+                Assert.That(actual.parentGroup, Is.SameAs(expectedSource.parentGroup));
+                Assert.That(actual.address, Is.EqualTo(expectedAddress));
+
+                var query = new ResourceWorkbenchQuery(_settings);
+                var collapsed = Array.Empty<(AddressableAssetGroup Group, string Guid)>();
+                Assert.That(query.FindRows(null, memberGuid.Substring(0, 8), null, collapsed), Is.Empty);
+                foreach (var term in new[] { memberGuid, memberPath })
+                {
+                    var matches = query.FindRows(null, term, null, collapsed);
+                    Assert.That(matches.Select(row => row.AssetGuid), Does.Contain(expectedSource.guid));
+                    var result = matches.Single(row => row.AssetGuid == memberGuid);
+                    Assert.That(result.SourceGuid, Is.EqualTo(expectedSource.guid));
+                    Assert.That(result.Group.Asset, Is.SameAs(expectedSource.parentGroup));
+                    Assert.That(result.Address, Is.EqualTo(expectedAddress));
+                    Assert.That(result.CanEdit, Is.False);
+                }
+                Assert.That(EditorUtility.IsDirty(group), Is.False);
+                Assert.That(EditorUtility.IsDirty(folderGroup), Is.False);
+
+                clearCache.Invoke(_settings, null);
+                var official = _settings.FindAssetEntry(memberGuid, includeImplicit: true);
+                Assert.That(official, Is.Not.Null);
+                Assert.That(official.ParentEntry, Is.SameAs(expectedSource));
+                Assert.That(official.parentGroup, Is.SameAs(actual.parentGroup));
+                Assert.That(official.address, Is.EqualTo(actual.address));
+            }
+            finally
+            {
+                foreach (var (settings, denied) in migrationTargets)
+                {
+                    denyMigration.SetValue(settings, denied);
+                }
+            }
+        }
+
+        private static IEnumerable<AddressableAssetSettings> FindCollectionImportHandlers(System.Reflection.Assembly assembly)
+        {
+            // In 1.25 every registered Settings instance gets the same import, even fixtures whose native asset was deleted.
+            // Apply each instance's own refusal policy while exercising the real import path.
+            const BindingFlags NonPublicInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var postProcessor = assembly.GetType("UnityEditor.AddressableAssets.Settings.AddressablesAssetPostProcessor", throwOnError: true);
+            var handler = postProcessor.GetProperty("OnPostProcess", BindingFlags.Static | BindingFlags.Public).GetValue(null);
+            var handlerType = handler.GetType();
+            var registered = (IDictionary)handlerType.GetField("m_SortedInvocationList", NonPublicInstance).GetValue(handler);
+            var queued = (IEnumerable)handlerType.GetField("m_RegisterQueue", NonPublicInstance).GetValue(handler);
+            var callbacks = registered.Values.Cast<Delegate>().SelectMany(callback => callback.GetInvocationList())
+                .Concat(queued.Cast<ITuple>().Select(value => (Delegate)value[1]));
+            var settings = new List<AddressableAssetSettings>();
+            foreach (var callback in callbacks)
+            {
+                if (callback.Target is AddressableAssetSettings target &&
+                    !settings.Any(registeredSettings => ReferenceEquals(registeredSettings, target)))
+                {
+                    settings.Add(target);
+                }
+            }
+            return settings;
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void LocalCatalogReaderLoadsTheOfficialEncodingAndKeepsGlobalLocatorsUnchanged()
+        {
+            const string Address = "packed/reader/message";
+            var entry = Add("local-reader", Address, Group("Local catalog reader"));
+            SaveSettings();
+            var build = BuildOfficialOracle();
+            var runtime = JsonUtility.FromJson<ResourceManagerRuntimeData>(File.ReadAllText(build.OutputPath));
+            var catalog = Path.Combine(Path.GetDirectoryName(build.OutputPath),
+                Path.GetFileName(runtime.CatalogLocations.Single().InternalId));
+            Assert.That(Path.GetExtension(catalog), Is.EqualTo(Path.GetExtension(ResourceContentCatalog.CatalogName)));
+            var before = Addressables.ResourceLocators.ToArray();
+            var data = ResourceContentCatalog.ReadCatalogData(catalog);
+            Assert.That(data.ResourceProviderData, Is.Not.Empty);
+            var local = ResourceContentCatalog.ReadLocal(catalog);
+            AssertLocations(local.Locator, Address, typeof(TextAsset), entry.AssetPath);
+            Assert.That(Addressables.ResourceLocators, Is.EqualTo(before));
+        }
+
         private AddressablesPlayerBuildResult BuildOfficialOracle()
         {
             Assert.That(AddressableAssetSettingsDefaultObject.Settings, Is.SameAs(_settings));
@@ -1046,20 +1810,20 @@ namespace YLFramework.Tests.Resource
         {
             var version = PackedPackageVersion();
 #if ENABLE_BINARY_CATALOG
-            const bool enableBinaryCatalog = true;
+            const bool IsBinaryCatalogEnabled = true;
 #else
-            const bool enableBinaryCatalog = false;
+            const bool IsBinaryCatalogEnabled = false;
 #endif
 #if ENABLE_JSON_CATALOG
-            const bool enableJsonCatalog = true;
+            const bool IsJsonCatalogEnabled = true;
 #else
-            const bool enableJsonCatalog = false;
+            const bool IsJsonCatalogEnabled = false;
 #endif
-            var binary = version == "1.25.0" ? enableBinaryCatalog : !enableJsonCatalog;
+            var binary = version == "1.25.0" ? IsBinaryCatalogEnabled : !IsJsonCatalogEnabled;
             var runtime = JsonUtility.FromJson<ResourceManagerRuntimeData>(File.ReadAllText(result.OutputPath));
             var catalog = Path.Combine(Path.GetDirectoryName(result.OutputPath), Path.GetFileName(runtime.CatalogLocations.Single().InternalId));
-            Debug.Log($"[PackedContract] Addressables {version}, ENABLE_BINARY_CATALOG={enableBinaryCatalog}, " +
-                $"ENABLE_JSON_CATALOG={enableJsonCatalog}, runtime catalog={catalog}");
+            Debug.Log($"[PackedContract] Addressables {version}, ENABLE_BINARY_CATALOG={IsBinaryCatalogEnabled}, " +
+                $"ENABLE_JSON_CATALOG={IsJsonCatalogEnabled}, runtime catalog={catalog}");
             Assert.That(Path.GetExtension(catalog), Is.EqualTo(binary ? ".bin" : ".json"));
             Assert.That(File.Exists(catalog), Is.True, catalog);
             Assert.That(File.ReadAllText(catalog).TrimStart().StartsWith("{", StringComparison.Ordinal), Is.EqualTo(!binary), catalog);
@@ -1115,13 +1879,13 @@ namespace YLFramework.Tests.Resource
 
         private static void CheckTextKey(IResourceLocator locator, string key, bool builtin, AddressableAssetEntry bundle = null)
         {
-            const string builtinProvider = "UnityEngine.ResourceManagement.ResourceProviders.LegacyResourcesProvider";
+            const string BuiltInProvider = "UnityEngine.ResourceManagement.ResourceProviders.LegacyResourcesProvider";
             var locations = ReadLocations(locator, key, typeof(UnityEngine.Object));
             var typed = ReadLocations(locator, key, typeof(TextAsset));
             var expected = new List<(string, string)>();
             if (builtin)
             {
-                expected.Add((builtinProvider, key));
+                expected.Add((BuiltInProvider, key));
             }
             if (bundle != null)
             {
@@ -1298,10 +2062,10 @@ namespace YLFramework.Tests.Resource
 
         private string CopySceneFixture(string name)
         {
-            const string template = "Assets/Tests/YLFramework/Fixtures/CommonSystem/Scenes/CommonNeutral.unity";
+            const string SceneTemplate = "Assets/Tests/YLFramework/Fixtures/CommonSystem/Scenes/CommonNeutral.unity";
             var path = _root + "/" + name + ".unity";
             // A fresh batch host can have an untitled scene. Copy the asset without opening or saving any scene.
-            Assert.That(AssetDatabase.CopyAsset(template, path), Is.True, path);
+            Assert.That(AssetDatabase.CopyAsset(SceneTemplate, path), Is.True, path);
             return path;
         }
 
