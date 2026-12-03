@@ -194,6 +194,16 @@
         "com.kano.ylframework": "0.1.0-preview.1"
       }
     },
+    "com.kano.ylframework.resource-encryption": {
+      "version": "file:../PackageSources/com.kano.ylframework.resource-encryption",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.kano.ylframework": "0.1.0-preview.1",
+        "com.unity.addressables": "1.25.0",
+        "com.unity.nuget.newtonsoft-json": "3.2.1"
+      }
+    },
     "com.kano.ylframework.save": {
       "version": "file:../PackageSources/com.kano.ylframework.save",
       "depth": 0,
