@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine.TestTools;
 using YLFramework.Editor.Resource;
 
@@ -252,6 +253,53 @@ namespace YLFramework.Tests.ResourceEditor
             Assert.Throws<ArgumentException>(() => Generate(new[] { "valid" }, "bad-namespace"));
             Assert.Throws<ArgumentNullException>(() => ResourceCodeGenerator.GenerateSource(null));
             CollectionAssert.AreEqual(before, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_output + "/YLResourceReferences.cs")));
+        }
+
+        [Test]
+        public void ConstantNameLookupMatchesGeneratedCodeForThePublishingEntry()
+        {
+            const string Address = "9/ui-Café";
+            using var fixture = new ResourceAddressablesGeneratorFixture(Inputs, new[] { Address });
+            var group = fixture.Settings.DefaultGroup;
+            var entry = group.entries.Single();
+            var other = fixture.Settings.CreateGroup("Hidden", false, false, false, null, typeof(BundledAssetGroupSchema));
+            var otherGuid = AssetDatabase.AssetPathToGUID(ResourceAddressablesGeneratorFixture.InputPath(Inputs, 1));
+            var hidden = fixture.Settings.CreateOrMoveEntry(otherGuid, other, postEvent: false);
+            hidden.SetAddress(entry.address, postEvent: false);
+            var schema = other.GetSchema<BundledAssetGroupSchema>();
+            schema.IncludeAddressInCatalog = false;
+
+            var lookup = ResourceCodeGenerator.CreateAddressConstantLookup(fixture.Settings);
+            Assert.That(lookup.TryGetName(group, entry.guid, Address, out var name, out var reason), Is.True, reason);
+            Assert.That(name, Is.EqualTo("ResourceNames.Addresses._9UiCafé"));
+            var generated = ResourceCodeGenerator.GenerateSource(fixture.Settings);
+            Assert.That(generated, Does.Contain("public const string _9UiCafé = \"9/ui-Café\";"));
+            Assert.That(lookup.TryGetName(other, otherGuid, Address, out name, out reason), Is.False);
+            Assert.That(name, Is.Null);
+            Assert.That(reason, Does.Contain("关闭地址键发布"));
+
+            Assert.That(lookup.TryGetName(group, otherGuid, Address, out _, out reason), Is.False);
+            Assert.That(reason, Does.Contain("没有可生成的地址常量"));
+            schema.IncludeInBuild = false;
+            lookup = ResourceCodeGenerator.CreateAddressConstantLookup(fixture.Settings);
+            Assert.That(lookup.TryGetName(other, otherGuid, Address, out _, out reason), Is.False);
+            Assert.That(reason, Does.Contain("排除出构建"));
+        }
+
+        [TestCase("route-a", "route/a", "常量标识符冲突")]
+        [TestCase("addresses", "another", "Addresses.Addresses")]
+        [TestCase("!!!", "another", "无法转换为 C# 标识符")]
+        public void ConstantNameLookupRejectsTheSameIdentifierFailuresAsGeneration(
+            string address, string otherAddress, string expectedReason)
+        {
+            using var fixture = new ResourceAddressablesGeneratorFixture(Inputs, new[] { address, otherAddress });
+            var group = fixture.Settings.DefaultGroup;
+            var entry = group.entries.Single(item => item.address == address);
+            var lookup = ResourceCodeGenerator.CreateAddressConstantLookup(fixture.Settings);
+            Assert.That(lookup.TryGetName(group, entry.guid, address, out var name, out var reason), Is.False);
+            Assert.That(name, Is.Null);
+            Assert.That(reason, Does.Contain(expectedReason));
+            Assert.Throws<InvalidOperationException>(() => ResourceCodeGenerator.GenerateSource(fixture.Settings));
         }
 
         [Test]

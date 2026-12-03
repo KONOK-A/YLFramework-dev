@@ -1,3 +1,6 @@
+#if (UNITY_6000_3_OR_NEWER && !ENABLE_JSON_CATALOG) || (!UNITY_6000_3_OR_NEWER && ENABLE_BINARY_CATALOG)
+#define YL_RESOURCE_BINARY_CATALOG
+#endif
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -26,11 +29,14 @@ namespace YLFramework.Resource
         internal const string RuntimeToken = "{UnityEngine.AddressableAssets.Addressables.RuntimePath}";
         internal const string CatalogId = "AddressablesMainContentCatalog";
         private const string LegacyProvider = "UnityEngine.ResourceManagement.ResourceProviders.LegacyResourcesProvider";
-#if UNITY_6000_3_OR_NEWER
+#if YL_RESOURCE_BINARY_CATALOG
         internal const string CatalogName = "catalog.bin";
-        private const string AddressablesVersion = "2.10.3";
 #else
         internal const string CatalogName = "catalog.json";
+#endif
+#if UNITY_6000_3_OR_NEWER
+        private const string AddressablesVersion = "2.10.3";
+#else
         private const string AddressablesVersion = "1.25.0";
 #endif
 
@@ -61,14 +67,24 @@ namespace YLFramework.Resource
         internal static ResourceContentCatalog ReadLocal(string path)
         {
             var data = ReadCatalogData(path);
+#if YL_RESOURCE_BINARY_CATALOG
 #if UNITY_6000_3_OR_NEWER
-            var create = typeof(ContentCatalogData).GetMethod("CreateCustomLocator", BindingFlags.Instance | BindingFlags.NonPublic, null,
-                new[] { typeof(string), typeof(string) }, null);
+            var signature = new[] { typeof(string), typeof(string) };
+            var arguments = new object[] { CatalogId, null };
+#else
+            // 1.25 的二进制定位器单独接收缓存容量，沿用官方默认值。
+            var signature = new[] { typeof(string), typeof(string), typeof(int) };
+            var arguments = new object[] { CatalogId, null, Type.Missing };
+#endif
+            var create = typeof(ContentCatalogData).GetMethod("CreateCustomLocator", BindingFlags.Instance | BindingFlags.NonPublic,
+                null, signature, null);
             if (create == null)
+            {
                 throw new InvalidDataException("The installed binary Catalog locator is unsupported.");
+            }
             try
             {
-                return new ResourceContentCatalog((IResourceLocator)create.Invoke(data, new object[] { CatalogId, null }), data);
+                return new ResourceContentCatalog((IResourceLocator)create.Invoke(data, arguments), data);
             }
             catch (TargetInvocationException error)
             {
@@ -82,25 +98,40 @@ namespace YLFramework.Resource
         internal static ContentCatalogData ReadCatalogData(string path)
         {
             if (Path.GetExtension(path) != Path.GetExtension(CatalogName))
+            {
                 throw new InvalidDataException("The selected Catalog format does not match the installed Addressables version.");
-#if UNITY_6000_3_OR_NEWER
-            // 使用当前 Addressables 的二进制读取器。它不会实例化 Provider 或登记全局 Locator。
+            }
+#if YL_RESOURCE_BINARY_CATALOG
             var type = typeof(ContentCatalogData);
-            var load = type.GetMethod("LoadFromFile", BindingFlags.Static | BindingFlags.NonPublic, null,
-                new[] { typeof(string), typeof(bool) }, null);
+#if UNITY_6000_3_OR_NEWER
+            var loadSignature = new[] { typeof(string), typeof(bool) };
+            var loadArguments = new object[] { path, false };
+            var readSignature = new[] { typeof(Type), typeof(uint), typeof(uint).MakeByRefType(), typeof(bool) };
+            var readArguments = new object[] { type, 0u, 0u, false };
+#else
+            var loadSignature = new[] { typeof(string), typeof(int) };
+            var loadArguments = new object[] { path, Type.Missing };
+            var readSignature = new[] { typeof(Type), typeof(uint), typeof(bool) };
+            var readArguments = new object[] { type, 0u, false };
+#endif
+            var load = type.GetMethod("LoadFromFile", BindingFlags.Static | BindingFlags.NonPublic, null, loadSignature, null);
             var readerField = type.GetField("m_Reader", BindingFlags.Instance | BindingFlags.NonPublic);
             if (load == null || readerField == null)
+            {
                 throw new InvalidDataException("The installed binary Catalog reader is unsupported.");
+            }
             try
             {
                 // LoadFromFile 只包装 Addressables 的 Reader。与官方 BinaryAssetProvider 一样从偏移零读取完整对象。
-                var wrapper = load.Invoke(null, new object[] { path, false });
+                var wrapper = load.Invoke(null, loadArguments);
                 var reader = readerField.GetValue(wrapper);
                 var deserialize = readerField.FieldType.GetMethod("ReadObject", BindingFlags.Instance | BindingFlags.Public, null,
-                    new[] { typeof(Type), typeof(uint), typeof(uint).MakeByRefType(), typeof(bool) }, null);
+                    readSignature, null);
                 if (deserialize == null)
+                {
                     throw new InvalidDataException("The installed binary Catalog deserializer is unsupported.");
-                return (ContentCatalogData)deserialize.Invoke(reader, new object[] { type, 0u, 0u, false }) ??
+                }
+                return (ContentCatalogData)deserialize.Invoke(reader, readArguments) ??
                     throw new InvalidDataException("The binary Catalog is missing its content data.");
             }
             catch (TargetInvocationException error)
@@ -110,7 +141,9 @@ namespace YLFramework.Resource
 #else
             var data = JsonUtility.FromJson<ContentCatalogData>(File.ReadAllText(path));
             if (data == null)
+            {
                 throw new InvalidDataException("The JSON Catalog is missing its content data.");
+            }
             return data;
 #endif
         }

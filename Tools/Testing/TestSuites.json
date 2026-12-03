@@ -225,6 +225,7 @@
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceAddressablesAuthoringTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchEditingTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchViewTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchNavigationTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchGroupPolicyTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchGroupLifecycleTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchAtlasTests.cs",

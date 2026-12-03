@@ -42,7 +42,7 @@ namespace YLFramework.Editor.Resource
 
             // 官方取值会初始化缺失的 Profile，浏览时只读已存值。
             using var serialized = new SerializedObject(settings);
-            return serialized.FindProperty("m_ActiveProfileId")?.stringValue;
+            return serialized.FindProperty(ResourceActiveProfiles.ActiveIdProperty)?.stringValue;
         }
 
         internal readonly struct PathPair
@@ -73,6 +73,7 @@ namespace YLFramework.Editor.Resource
             private readonly BuildTarget _target;
             private readonly string _profileId;
             private readonly PathTemplate _initialPath;
+            private readonly (PackingMode, CompressionMode, bool, bool, bool, bool) _initialPolicy;
 #if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
             private BundledAssetGroupSchema.DefaultSchemaSettings _inheritedValues;
 #endif
@@ -164,14 +165,22 @@ namespace YLFramework.Editor.Resource
                 InheritsDefaults = _schema.UseDefaultSchemaSettings;
                 CanOverrideDefaults = InheritsDefaults && _initialPath != PathTemplate.Existing && HasCurrentProfileFormat(_settings);
 #endif
+                _initialPolicy = CurrentPolicy;
                 _original = EditorJsonUtility.ToJson(_schema);
             }
 
-            internal bool IsReadOnly => _group.ReadOnly ||
+            internal bool IsFor(AddressableAssetSettings settings, AddressableAssetGroup group) =>
+                _settings == settings && _group == group;
+
+            internal bool IsReadOnly => !_group || !_schema || _group.ReadOnly ||
                 ((_group.hideFlags | _schema.hideFlags) & HideFlags.NotEditable) != 0 ||
                 !EditorUtility.IsPersistent(_schema);
 
             internal bool ContainsCustomPath => _initialPath == PathTemplate.Existing;
+            internal bool HasPathChange => Path != _initialPath;
+            internal bool HasChanges => HasPathChange || CurrentPolicy != _initialPolicy || OverrideDefaults;
+            private (PackingMode, CompressionMode, bool, bool, bool, bool) CurrentPolicy =>
+                (Packing, Compression, InBuild, AddressKey, GuidKey, LabelKey);
 
             internal ((string Variable, string Value) Build, (string Variable, string Value) Load, string Error)
                 DescribePaths(bool evaluate)

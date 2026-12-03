@@ -398,10 +398,29 @@ namespace YLFramework.Tests.ResourceBuild
             VerifyEventFiltersAndClipboard(row);
             Assert.That(system.GetDiagnosticsHistory().Count, Is.EqualTo(expectedSnapshots));
             var root = _window.rootVisualElement;
+            var help = root.Q<Button>("workbench-help-diagnostics");
+            var eventList = root.Q<ListView>("workbench-event-list");
+            long revision = ResourceEventHistory.Revision;
+            var events = _window.DisplayedEvents;
+            Submit(help);
+            Assert.That(root.Q<Label>("workbench-help-diagnostics-note").style.display.value,
+                Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(root.Q<ListView>(eventList.name), Is.SameAs(eventList));
+            Assert.That(ResourceEventHistory.Revision, Is.EqualTo(revision));
+            Assert.That(_window.DisplayedEvents, Is.SameAs(events));
+            Assert.That(system.GetDiagnosticsHistory().Count, Is.EqualTo(expectedSnapshots));
+
             Submit(root.Q<Button>("workbench-diagnostics-snapshots-tab"));
             yield return Wait(() => root.Q<Button>("workbench-snapshot-capture")?.panel != null);
             var capture = root.Q<Button>("workbench-snapshot-capture");
             Assert.That(capture.enabledSelf, Is.EqualTo(!stopFirst));
+            Assert.That(root.Q<Button>(help.name), Is.SameAs(help));
+            revision = ResourceEventHistory.Revision;
+            Submit(help);
+            Assert.That(root.Q<Label>("workbench-help-diagnostics-note").style.display.value,
+                Is.EqualTo(DisplayStyle.None));
+            Assert.That(root.Q<Button>(capture.name), Is.SameAs(capture));
+            Assert.That(ResourceEventHistory.Revision, Is.EqualTo(revision));
             Assert.That(system.GetDiagnosticsHistory().Count, Is.EqualTo(expectedSnapshots));
             if (!stopFirst)
             {
@@ -473,7 +492,11 @@ namespace YLFramework.Tests.ResourceBuild
             list.SetSelection(failedIndex);
             var detail = root.Q<Label>("workbench-event-detail");
             Assert.That(detail.text, Is.EqualTo(rows[failedIndex].Text));
-            Assert.That(detail.tooltip, Is.EqualTo(rows[failedIndex].Text));
+            Assert.That(detail.tooltip, Is.Null.Or.Empty, "详情已显示完整事件，悬停无需重复正文。");
+            // 列表仅展示部分字段，完整提示必须与详情、剪贴板使用同一份脱敏文本。
+            var eventRow = list.makeItem();
+            list.bindItem(eventRow, failedIndex);
+            Assert.That(eventRow.tooltip, Is.EqualTo(detail.text));
             Assert.That(_window.DisplayedEvents, Is.SameAs(displayed), "Filtering must not alter the unfiltered event contract.");
 
             string previous = EditorGUIUtility.systemCopyBuffer;
@@ -482,11 +505,15 @@ namespace YLFramework.Tests.ResourceBuild
                 Submit(copy);
                 string copied = EditorGUIUtility.systemCopyBuffer;
                 Assert.That(copied, Is.EqualTo(string.Join("\n", rows.Select(item => item.Text))));
-                Assert.That(root.Q<Label>("workbench-event-copy-feedback").text, Is.EqualTo("已复制筛选结果"));
+                var feedback = root.Q<Label>("workbench-copy-feedback");
+                Assert.That(feedback.text, Is.EqualTo("已复制筛选结果"));
+                Assert.That(feedback.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                Assert.That(feedback.style.position.value, Is.EqualTo(Position.Absolute));
                 foreach (var secret in secrets)
                 {
                     Assert.That(copied, Does.Not.Contain(secret));
                     Assert.That(detail.text, Does.Not.Contain(secret));
+                    Assert.That(eventRow.tooltip, Does.Not.Contain(secret));
                     foreach (var label in list.Query<Label>().ToList())
                     {
                         Assert.That(label.text ?? "", Does.Not.Contain(secret));
@@ -518,7 +545,7 @@ namespace YLFramework.Tests.ResourceBuild
             button.SendEvent(submit);
         }
 
-        private static IEnumerator VerifyCapacityAndOwnership(ResourceSystem system, ResourceScope scope, EventProvider provider)
+        private IEnumerator VerifyCapacityAndOwnership(ResourceSystem system, ResourceScope scope, EventProvider provider)
         {
             using var load = system.AcquireAsync<TextAsset>(provider.GoodKey);
             yield return Wait(() => load.IsDone);
@@ -536,7 +563,30 @@ namespace YLFramework.Tests.ResourceBuild
             Assert.That(ResourceEventHistory.Dropped, Is.EqualTo(1));
             using var pending = system.AcquireAsync<TextAsset>(provider.PendingKey);
             yield return Wait(() => provider.Pending);
-            ResourceEventHistory.Clear();
+            yield return OpenAndRepaintWorkbench();
+            var root = _window.rootVisualElement;
+            var search = root.Q<UnityEditor.UIElements.ToolbarSearchField>("workbench-event-filter");
+            search.value = "no-matching-event";
+            var list = root.Q<ListView>("workbench-event-list");
+            var counts = root.Q<Label>("workbench-event-counts");
+            Assert.That(list.itemsSource, Is.Empty);
+            Assert.That(counts.text, Does.StartWith("命中 0 条").And.Contain($"保留 {ResourceEventHistory.Count} 条"));
+            Assert.That(counts.text, Does.Contain($"淘汰 {ResourceEventHistory.Dropped} 条"));
+
+            var clear = root.Q<Button>("workbench-event-clear");
+            Assert.That(clear.style.display.value, Is.EqualTo(DisplayStyle.None));
+            var revision = ResourceEventHistory.Revision;
+            Submit(root.Q<Button>("workbench-event-more"));
+            Assert.That(ResourceEventHistory.Revision, Is.EqualTo(revision));
+            Assert.That(clear.text, Is.EqualTo($"清空全部 {ResourceEventHistory.Count} 条"));
+            Assert.That(clear.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Submit(clear);
+            Assert.That(ResourceEventHistory.Read(), Is.Empty);
+            Assert.That(ResourceEventHistory.IsRecording, Is.True);
+            Assert.That(_window.DisplayedEvents, Is.Empty);
+            Assert.That(counts.text, Is.EqualTo("命中 0 条 · 保留 0 条 · 淘汰 0 条"));
+            _window.Close();
+
             provider.CompletePending();
             yield return Wait(() => pending.IsDone);
             using (var completed = pending.TakeResult())

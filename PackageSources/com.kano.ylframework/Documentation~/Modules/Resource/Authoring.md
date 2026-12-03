@@ -6,21 +6,27 @@
 
 ## 第一次配置
 
-1. 在 `Window > Asset Management > Addressables > Groups` 建立本工程的默认 Settings，先在官方工具中选择目标平台和 Profile。
+1. 在 `Window > Asset Management > Addressables > Groups` 建立本工程的默认 Settings。在官方工具中确定目标平台，已配置的 Profile 可从工作台顶栏切换。
 2. 打开 **YLFramework → Resource → 工作台**，在 **资源编排** 中把真实资产拖入已有分组。建议使用稳定且唯一的资源地址，如 `game/ui/inventory`。根据实际加载方式，在分组详情中启用资源目录的地址、GUID 或标签发布键。
 3. 使用 Labels 表达 Runtime 集合。Group 表达编辑与分包策略，不当作可运行时查询的私有组。
 4. 启用官方 Settings 中的 **Only update catalogs manually**（对应 `DisableCatalogUpdateOnStartup`），关闭自动启动更新检查。只用本地 Catalog 时，若此选项置灰，先勾选 **Build Remote Catalog** 以修改此选项，再将 **Build Remote Catalog** 关回去，之后才构建。使用正式 Packed Builder，保存确认过的 Settings、Group、Schema 和场景。
 5. 在工作台点击 **检查配置**。如果报告键冲突，可分别定位涉及的条目。浏览窗口不初始化 Runtime，也不自动切换 Profile、平台或保存场景。
 
-编辑器脚本可调用 `ResourceWorkbenchWindow.OpenWorkbench()`（`YLFramework.Editor.Resource`，程序集 `YLFramework.Editor`）。在 Project 中右键单选官方 Settings 或分组，选择 **YLFramework → 在资源工作台中定位**。单选使用资源地址或官方引用的 `ResourceImage` 时，可以在 Inspector 中定位资源条目。
+打开 **YLFramework → Resource → 工作台**（Windows 快捷键 `Ctrl+Shift+R`）。在 Project 右键单选 Settings、Group 或已登记主资产，选择 **YLFramework → 在资源工作台中定位**。通过文件夹登记的成员会定位到来源登记。选中一个或多个资产后，可通过 **YLFramework → 添加到资源工作台…** 打开添加表单。工作台优先使用窗口当前的 Settings，否则使用工程默认设置。Editor 脚本可调用 `ResourceWorkbenchWindow.OpenWorkbench()`。使用资源地址或官方引用的 `ResourceImage` 也提供 Inspector 定位。
 
 ## 资源编排
 
-- 搜索地址、资产路径、标签或 GUID。选择条目后可批量改地址、分配标签或移动到已有分组。应用前核对预览。如果条目来自文件夹的隐式展开，在其显式来源处编辑。
+- 点 **添加资产**，从 Project 选区带入、拖入或用对象字段补充主资产和文件夹。可以拖到左侧组名或中间列表的空白处。在“全部条目”中添加会预选已确认、可写的默认组，也可改选目标。Sprite 等子资产需要显式选用所属主资产。登记后会选中新条目。若源资产已在其他组，预览会列出原组和目标组。
+- 新登记默认使用完整资产路径。选择 **文件名** 时默认去掉最后一个扩展名，例如 `YLCoreBlankRows.json` 生成 `YLCoreBlankRows`。勾选 **保留扩展名** 即可保留后缀。文件夹名中的点会保留。
+- 从条目右键或 **更多** 选择 **简化地址**，可直接对照原地址和按实际资产文件名生成的新地址。有重名时预览会标出冲突。单选或多选后，从工具栏、右键菜单或按 `F2` 打开 **编辑资源地址**，可逐项编辑、加前缀、替换文字或简化为文件名。确认按钮可用时，点击应用或在输入框内按 Enter 生效，一次 Undo 可撤销整批修改。焦点在取消、下拉框或对象选择器时，Enter 操作对应控件。移除条目只取消登记，源资产仍保存在项目中。
+- 条目详情可直接改地址，点击标签切换挂载。点 **+ 新标签**，输入名称并回车，会在同一步 Undo 中创建标签并挂到当前条目。批量编辑用复选框显示全部、部分或未分配。条目右键可编辑、移动、复制、定位或移除。表格获焦时使用 `Ctrl+C` 复制地址、`F2` 编辑地址、`Delete` 打开移除表单、`Ctrl+F` 聚焦搜索。无法生成 `ResourceNames.Addresses` 常量时，复制入口会说明原因。
+- 侧栏顶部的 **全部条目** 可按所属组排序，**丢失资产** 筛出源文件已丢失的登记，可与分组、搜索和标签条件叠加。下方 **分组** 和 **标签** 可分别折叠或滚动，两区展开时拖动中间的横线调整高度。点筛选芯片上的 × 可单独清除条件。精确输入 GUID 或资产路径可以找到通过文件夹登记的成员。窄窗切页或缩窄窗口会收起详情，选择仍然保留，双击条目或点详情按钮可展开。
 - 点左侧 **＋ 新建**，填写组名、路径模板和打包方式，点击 **检查** 核对将写入的 Settings、Group 和两个标准 Schema。官方挂接 Schema 会全局保存。存在未保存的资产时，可在弹窗中定位资产，自行处理后点 **重新检查**，原表单会保留。
 - 默认组在左栏和详情头均有徽章。通过详情中的 **设为默认分组** 核对原组、新组和 Settings 写入路径，再确认切换。删除分组需再次确认文件和登记条目数，原始项目资产保留。默认组须先切换，只读组、内建组及归属不明的 Schema 受保护。这些磁盘操作无法保证单步撤销。
-- 在分组详情选择本地或远端路径模板、打包方式、压缩、参与构建以及发布键。核对修改后点击 **应用分组策略**。分组改名与自定义 Schema 由官方 Addressables 工具负责。
+- 在分组详情调整路径、打包、压缩和发布键。头部徽章显示已应用的状态。有草稿时可 **应用分组策略** 或 **放弃更改**，已应用的改动可通过 **保存资源配置** 写入对应策略文件。外部修改使草稿过期时，核对后再重新读取。
+- 从标准组详情或左侧组名的右键菜单选择 **重命名分组…**，输入新名称，核对 Group 及其各个 Schema 的原路径与目标路径后确认。改名保留资产 GUID 和条目登记，后续构建的 Bundle 文件名可能变化。只读组、特殊组、共享或归属不明的 Schema 会提示阻断原因。自定义 Schema 仍通过官方 Groups 管理。
 - 批量修改、撤销和重做会同步已打开的官方 Groups 树。若分组排序信息已过期，或 Addressables 1.25.0 的工程含旧式官方条目集合，工作台会保留官方树的当前显示，以免重建时保存其他脏资产。处理好待保存的资产后，可重新打开 Groups 查看最新结构。
+- 顶栏的环境芯片列出**当前 Settings** 的 Profile。显式切换形成一次 Undo，磁盘写入需另行保存资源设置。旧格式、只读或活动 ID 失效时，可查看原因并在官方 Profiles 工具中处理。
 - 窗口顶栏可显式切换 **编辑器运行模式**。**快速直读资产数据库**适合首次 Play 验证。切换到 **使用已构建内容** 前应构建与当前平台匹配的内容，远端组还须能访问对应的加载路径。该模式是本机的编辑器偏好，Player 仍使用正式构建。
 
 `ResourceAddressablesAuthoring.Validate` 只读检查启动更新前置、参与构建的 Group 中失效的条目，以及正式包单资产键冲突。一个 Label 对应多个资产本身合法，但不能与另一个普通资产的地址或 GUID 撞名：即使具体类型不同，`UnityEngine.Object` 查询也会返回多项。场景按 `SceneInstance` 单独判断；同一条目以同一个字符串发布地址和 Label 不算歧义。`FindUniqueEntry` 是作者导航，不用于证明正式 Catalog 可解析。
@@ -41,9 +47,9 @@ Addressables 1.25.0 工程若使用旧 Profile 格式，请先在官方 Profiles
 
 修改上述设置后重新生成并检查消费者编译：不再发布的常量会被移除，未变化的键保留原字面值与排序。生成与校验不能替代从实际 Packed Catalog 反查，尤其是自定义 Builder、导入器或复杂子对象。
 
-在 **构建与交付 → 常量代码生成** 输入或浏览输出目录。点 **预览代码** 查看将发布的地址数、标签数与文件变化，按需展开代码。预览只读；确认后点 **生成并写入代码** 生成 `YLResourceReferences.cs`。默认目录为 `Assets/YLFrameworkData/Generated/ResourceReferences`，自有 asmdef 引用生成的 `YLFramework.Generated.ResourceNames`。目录有未知文件、已有生成物被改写或其他位置已存在同名 asmdef 时会拒绝覆盖。先保留原文件及 `.meta`，由项目所有者核对实际消费者和程序集归属，处理冲突后重新生成，不另建同名程序集。
+在 **构建与交付 → 常量代码生成** 输入或浏览输出目录。点 **预览代码** 可只读核对地址数、标签数和文件变化，点 **查看代码** 可展开源码，也可直接复制预览。要生成时可直接点 **生成并写入代码**。若此前看过同一目标目录的预览，随后发布键或生成物被外部修改，工作台会展示最新预览，待再次确认后写入。默认输出是 `Assets/YLFrameworkData/Generated/ResourceReferences/YLResourceReferences.cs`，消费方 asmdef 引用 `YLFramework.Generated.ResourceNames`。未知文件、被手写修改的生成物或其他位置的同名 asmdef 会阻断生成。先保留文件及 `.meta`，核对消费者和程序集归属后再处理冲突。
 
-在 **资源编排 → 创建图集…** 中使用 Project 选区，或手动添加 Sprite、Texture2D 和文件夹。选中可写分组，填写精确地址和现有 `Assets` 目录中的新 `.spriteatlasv2` 路径。预检查出 Packer 设置、Sprite 重名、地址冲突或输出占用时，先处理再创建。成功后工作台定位到新条目。撤销会取消登记，图集文件及其 GUID 保留。运行时读取具体 Sprite 时持有 Atlas Lease，销毁自己得到的 Sprite 克隆后再归还 Atlas。
+打开 **资源编排 → 创建图集…** 时，向导自动带入 Project 选区中的 Sprite、Texture2D 和文件夹，也可拖入或手动添加来源。向导优先选择当前可写分组，其次选择已确认的可写默认分组。保存路径按首个来源建议，运行时登记地址默认取图集文件名并去掉扩展名。手动编辑任一字段后，该字段保留你的输入。向导自动检查配置，核对目标组的构建与地址发布状态后点击 **创建图集**。Packer 设置、Sprite 重名、地址冲突或输出占用需要先处理。成功后会定位新条目，可点 **编辑图集来源** 打开官方 Inspector。撤销会取消登记，图集文件及 GUID 保留。运行时读取具体 Sprite 时持有 Atlas Lease，销毁得到的 Sprite 克隆后再归还 Atlas。
 
 共享对象和 SpriteAtlas 原资产不因预览、显示或 Runtime 消费被修改。Player 中图集像素、裁剪、依赖和释放必须实测；Editor 构建或 AssetDatabase 预览不是目标平台运行证明。
 
@@ -60,9 +66,9 @@ var report = ResourceEditorOperations.BuildContent(settings,
 UnityEngine.Debug.Log(report.Summary);
 ```
 
-归档的是该次真实官方输出的 `addressables_content_state.bin`。回执展示本次构建的平台、Profile、Settings GUID、输出文件与新归档，可打开输出目录或复制摘要。上传、部署和 Player 验证分别在交付流程中执行。如何将此内容与 Player 配对，见[首次交付](Delivery.md#内置与远端内容)。
+归档的是该次官方输出的 `addressables_content_state.bin`。同一窗口为各份 Settings 分别保留归档输入和最近成功回执。回执记录完成时间、平台、Profile、Settings GUID、输出和归档路径，可打开输出目录或复制摘要。取消或失败后仍可查看上次成功记录，需结合本次结果判断当前磁盘输出。文件选择器会记住本工程上次选用的目录，每次构建仍需确认具体文件。上传、部署和 Player 验证分别在交付流程中执行。见[首次交付](Delivery.md#内置与远端内容)。
 
-门禁拒绝 Play/编译/导入、并发构建、脏 Settings/Group/schema/scene、无效 Profile 和非正式 packed builder。工具不替作者自动保存或搬组，不把构建失败改成成功空结果。
+预检会指出运行或编译中、并发构建、脏配置或场景、无效 Profile 及错误的 Builder。在配置保存行，可显式点击 **保存资源配置** 保存列出的 Addressables 资产；归属不明、同一文件含无关脏对象或不可写时会提示处理。脏场景由作者自行保存。内容更新卡还会核对是否已启用远端 Catalog。
 
 ## 内容更新构建
 

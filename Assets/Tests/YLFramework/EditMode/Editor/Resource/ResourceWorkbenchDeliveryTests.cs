@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -27,6 +28,7 @@ namespace YLFramework.Tests.Resource
         private const string ProbeWarning = "探针仅提醒普通构建";
         private const string ProbeCompression = "测试压缩设置";
         private static string _probeSettingsPath;
+        private static bool _shouldFailProbe;
         private FieldInfo _defaultCache;
         private object _previousCache;
         private Object _previousRegistration;
@@ -102,6 +104,121 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator DeliveryPathRowsKeepControlsTogetherAndHelpStartsClosed()
+        {
+            yield return OpenDelivery();
+            var root = _window.rootVisualElement;
+            var bar = root.Q("workbench-reference-bar");
+            var preview = root.Q<Button>("workbench-reference-preview");
+            var write = root.Q<Button>("workbench-reference-write");
+            Assert.That(preview.parent, Is.SameAs(write.parent));
+            Assert.That(preview.parent.parent, Is.SameAs(bar));
+            Assert.That(write.ClassListContains("yl-primary"), Is.True);
+            Assert.That(root.Q<Label>("workbench-reference-summary").text, Is.EqualTo("尚未预览"));
+            AssertCodeReviewUnavailable(bar, "请先预览代码");
+
+            var directory = root.Q<TextField>("workbench-reference-directory");
+            var browse = root.Q<Button>("workbench-reference-browse");
+            var locate = root.Q<Button>("workbench-reference-locate");
+            var full = root.Q<TextField>("workbench-full-path");
+            var chooseFull = root.Q<Button>("workbench-full-browse");
+            var update = root.Q<TextField>("workbench-update-path");
+            var chooseUpdate = root.Q<Button>("workbench-update-browse");
+            var fullBuild = root.Q<Button>("workbench-full-build");
+            var updateBuild = root.Q<Button>("workbench-update-build");
+            Assert.That(browse.text, Is.EqualTo("浏览…"));
+            Assert.That(locate.text, Is.EqualTo("定位"));
+            Assert.That(chooseFull.text, Is.EqualTo("选择…"));
+            Assert.That(chooseUpdate.text, Is.EqualTo("选择…"));
+            Assert.That(fullBuild.parent.parent, Is.SameAs(full.parent.parent));
+            Assert.That(updateBuild.parent.parent, Is.SameAs(update.parent.parent));
+            Assert.That(directory.tooltip, Does.Contain("Assets"));
+            Assert.That(chooseFull.tooltip, Does.Contain("保存位置"));
+            Assert.That(chooseUpdate.tooltip, Does.Contain("历史"));
+            Assert.That(root.Q("workbench-delivery-controlled").tooltip, Does.Contain("远端 Catalog"));
+            Assert.That(root.Q("workbench-build-check-Profile").tooltip, Does.Contain("构建和加载路径"));
+
+#if UNITY_6000_0_OR_NEWER
+            var pixelsPerPoint = bar.scaledPixelsPerPoint;
+#else
+            var pixelsPerPoint = EditorGUIUtility.pixelsPerPoint;
+#endif
+            var tolerance = 1f / pixelsPerPoint;
+            // 使用同一面板上的独立 1px 边框作为参考，跟随 Unity 的物理像素取整。
+            var borderReference = new VisualElement { pickingMode = PickingMode.Ignore };
+            borderReference.style.position = Position.Absolute;
+            borderReference.style.visibility = Visibility.Hidden;
+            borderReference.style.width = 12;
+            borderReference.style.height = 12;
+            borderReference.style.borderTopWidth = 1;
+            bar.parent.Add(borderReference);
+            yield return WaitFor(() => borderReference.resolvedStyle.borderTopWidth > 0);
+            var expectedBorderPixels = borderReference.resolvedStyle.borderTopWidth * pixelsPerPoint;
+            borderReference.RemoveFromHierarchy();
+
+            var previousInputWidth = float.PositiveInfinity;
+            foreach (var width in new[] { 1280, 540 })
+            {
+                root.style.width = width;
+                yield return WaitFor(() => Mathf.Abs(root.layout.width - width) <= tolerance && write.layout.width > 0);
+                var input = AssertPathRow(directory, browse);
+                Assert.That(locate.parent, Is.SameAs(directory.parent));
+                Assert.That(locate.layout.xMin, Is.GreaterThanOrEqualTo(browse.layout.xMax - tolerance));
+                Assert.That(locate.layout.xMax, Is.LessThanOrEqualTo(directory.parent.contentRect.xMax + tolerance));
+                Assert.That(input.layout.width, Is.LessThan(previousInputWidth));
+                previousInputWidth = input.layout.width;
+                var fullInput = AssertPathRow(full, chooseFull);
+                var updateInput = AssertPathRow(update, chooseUpdate);
+                Assert.That(fullInput.worldBound.xMin, Is.EqualTo(input.worldBound.xMin).Within(1));
+                Assert.That(updateInput.worldBound.xMin, Is.EqualTo(input.worldBound.xMin).Within(1));
+                Assert.That(fullBuild.parent.layout.yMin, Is.GreaterThanOrEqualTo(full.parent.layout.yMax - tolerance));
+                Assert.That(updateBuild.parent.layout.yMin, Is.GreaterThanOrEqualTo(update.parent.layout.yMax - tolerance));
+                var style = bar.resolvedStyle;
+                Assert.That(style.flexWrap, Is.EqualTo(Wrap.Wrap));
+                var borders = new[] { style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth };
+                Assert.That(borders.Select(border => border * pixelsPerPoint),
+                    Is.All.EqualTo(expectedBorderPixels).Within(0.01f), $"状态操作条宽度 {width}，面板缩放 {pixelsPerPoint}");
+                Assert.That(preview.parent.layout.xMax, Is.LessThanOrEqualTo(bar.contentRect.xMax + tolerance));
+            }
+
+            AssertHelp("workbench-delivery-constants", "workbench-help-code", "生成 ResourceNames 类",
+                "YLFramework.Generated.ResourceNames（.asmdef）", "独立输出目录", "未知或手写文件可能属于项目", "预览只读取数据");
+            AssertHelp("workbench-delivery-full", "workbench-help-build", "新的 .bin 路径", "覆盖旧归档", "制作更新的基线",
+                "可信历史归档", "远端 Catalog");
+            Assert.That(root.Q("workbench-delivery-update").Q<Button>(className: "yl-help-button"), Is.Null);
+
+            VisualElement AssertPathRow(TextField field, Button chooser)
+            {
+                Assert.That(chooser.parent, Is.SameAs(field.parent));
+                var input = field.Q(className: "unity-base-field__input");
+                Assert.That(input.layout.width, Is.GreaterThan(0));
+                Assert.That(input.layout.xMin, Is.GreaterThanOrEqualTo(field.labelElement.layout.xMax - tolerance));
+                Assert.That(chooser.layout.xMin - field.layout.xMax, Is.InRange(-tolerance, 6f + tolerance));
+                Assert.That(chooser.worldBound.height, Is.EqualTo(input.worldBound.height).Within(1));
+                Assert.That(chooser.layout.center.y, Is.EqualTo(field.layout.center.y).Within(tolerance));
+                return input;
+            }
+
+            void AssertHelp(string cardName, string helpName, params string[] explanations)
+            {
+                var card = root.Q(cardName);
+                var help = card.Q<Button>(helpName);
+                var note = card.Q<Label>(helpName + "-note");
+                Assert.That(help.text, Is.EqualTo("?"));
+                Assert.That(help.parent, Is.SameAs(card.Q<Label>(className: "yl-card-title").parent));
+                Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Submit(help);
+                Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                foreach (var explanation in explanations)
+                {
+                    Assert.That(note.text, Does.Contain(explanation));
+                }
+                Submit(help);
+                Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
+            }
+        }
+
+        [UnityTest]
         public IEnumerator CodePreviewPreservesDiskAndRequiresAReviewAfterInputsChange()
         {
             const string Address = "delivery/test";
@@ -143,36 +260,84 @@ namespace YLFramework.Tests.Resource
             Submit(root.Q<Button>("workbench-reference-preview"));
             var summary = root.Q<Label>("workbench-reference-summary");
             Assert.That(summary.text, Does.Contain("地址 1 个").And.Contain("标签 1 个").And.Contain("将新建文件"));
-            var foldout = root.Q<Foldout>("workbench-reference-foldout");
-            Assert.That(foldout.value, Is.False);
-            foldout.value = true;
-            var code = root.Q<Label>(className: "yl-delivery-code-text");
+            var toggle = root.Q<Button>("workbench-reference-toggle-code");
+            var bar = root.Q("workbench-reference-bar");
+            var codePanel = root.Q<ScrollView>("workbench-reference-code");
+            Assert.That(toggle.enabledSelf, Is.True);
+            Assert.That(toggle.parent, Is.SameAs(summary.parent));
+            Assert.That(toggle.parent.parent, Is.SameAs(bar));
+            Assert.That(codePanel.parent.parent, Is.SameAs(bar.parent));
+            Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(toggle.text, Is.EqualTo("查看代码 ▾"));
+            Assert.That(bar.Q<Foldout>(), Is.Null);
+            var code = codePanel.Q<Label>(className: "yl-delivery-code-text");
             Assert.That(code.enableRichText, Is.False);
             Assert.That(code.selection.isSelectable, Is.True);
             Assert.That(code.text, Does.Contain(Address).And.Contain(LabelName));
             Assert.That(Directory.Exists(output) || File.Exists(output + ".meta"), Is.False);
-            yield return VerifySelectionColors(root, field, code);
 
-            var copy = foldout.Q<Button>("workbench-reference-copy");
-            var copyFeedback = foldout.Q<Label>("workbench-reference-copy-feedback");
+            var copy = bar.Q<Button>("workbench-reference-copy");
+            Assert.That(copy.enabledSelf, Is.True);
+            var previewAction = bar.Q<Button>("workbench-reference-preview");
+            var writeAction = bar.Q<Button>("workbench-reference-write");
+            yield return WaitFor(() => copy.layout.width > 0 && previewAction.layout.width > 0 && writeAction.layout.width > 0);
+            Assert.That(writeAction.worldBound.center.y, Is.EqualTo(previewAction.worldBound.center.y).Within(layoutTolerance),
+                () => $"右侧操作组 {writeAction.parent.worldBound}，预览 {previewAction.worldBound}，写入 {writeAction.worldBound}。");
+            Assert.That(writeAction.worldBound.center.y, Is.EqualTo(copy.worldBound.center.y).Within(layoutTolerance),
+                () => $"状态条 {bar.worldBound}，左组 {copy.parent.worldBound}，右组 {writeAction.parent.worldBound}，" +
+                    $"复制 {copy.worldBound}，写入 {writeAction.worldBound}。");
+            Assert.That(writeAction.worldBound.xMin, Is.GreaterThan(copy.worldBound.xMax));
+            root.style.width = 540;
+            yield return WaitFor(() => Mathf.Abs(root.layout.width - 540f) <= layoutTolerance);
+            Assert.That(writeAction.worldBound.center.y, Is.EqualTo(previewAction.worldBound.center.y).Within(layoutTolerance));
+            foreach (var action in bar.Query<Button>().ToList())
+            {
+                Assert.That(action.worldBound.xMin, Is.GreaterThanOrEqualTo(bar.worldBound.xMin - layoutTolerance));
+                Assert.That(action.worldBound.xMax, Is.LessThanOrEqualTo(bar.worldBound.xMax + layoutTolerance));
+            }
+
             var previousClipboard = EditorGUIUtility.systemCopyBuffer;
             try
             {
-                Assert.That(copyFeedback.style.display.value, Is.EqualTo(DisplayStyle.None));
+                var copyBounds = copy.worldBound;
                 Submit(copy);
+                var copyFeedback = root.Q<Label>("workbench-copy-feedback");
                 Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(code.text));
                 Assert.That(copyFeedback.text, Is.EqualTo("已复制代码到剪贴板"));
                 Assert.That(copyFeedback.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(copyFeedback.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                Assert.That(bar.Contains(copyFeedback), Is.False);
+                yield return null;
+                Assert.That(copy.worldBound, Is.EqualTo(copyBounds));
+                Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Submit(copy);
+                Assert.That(root.Q<Label>("workbench-copy-feedback"), Is.SameAs(copyFeedback));
             }
             finally
             {
                 EditorGUIUtility.systemCopyBuffer = previousClipboard;
             }
 
+            Submit(toggle);
+            Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
+            Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            yield return VerifySelectionColors(root, field, code);
+            Assert.That(codePanel.parent.layout.yMin, Is.GreaterThanOrEqualTo(bar.layout.yMax - layoutTolerance));
+            Submit(toggle);
+            Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.None));
+
             entry.SetAddress("delivery/changed", false);
+            field.value = _root + "/OtherOutput";
+            Assert.That(root.Q<Label>("workbench-reference-summary").text, Is.EqualTo("尚未预览"));
+            AssertCodeReviewUnavailable(bar, "请先预览代码");
+            field.value = Path.GetFullPath(output) + Path.DirectorySeparatorChar;
+            Assert.That(root.Q<Label>("workbench-reference-summary").text, Does.Contain("将新建文件"));
+            Assert.That(bar.Q<Button>("workbench-reference-toggle-code").enabledSelf, Is.True);
+            Assert.That(bar.Q<Button>("workbench-reference-copy").enabledSelf, Is.True);
             Submit(root.Q<Button>("workbench-reference-write"));
             Assert.That(root.Q<Label>(className: "yl-delivery-code-text").text, Does.Contain("delivery/changed"));
-            Assert.That(root.Q<Label>("workbench-reference-message").text, Does.Contain("已更新预览"));
+            Assert.That(root.Q<Label>("workbench-reference-message").text,
+                Does.Contain("待生成的常量代码已变化").And.Contain("已更新预览"));
             Assert.That(Directory.Exists(output) || File.Exists(output + ".meta"), Is.False);
             Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(settingsBefore));
 
@@ -186,9 +351,164 @@ namespace YLFramework.Tests.Resource
             var message = root.Q<Label>("workbench-reference-message");
             Assert.That(message.ClassListContains("yl-delivery-message-error"), Is.True);
             Assert.That(message.text, Does.Contain("author.txt"));
-            Assert.That(root.Q<Button>("workbench-reference-write").enabledSelf, Is.False);
+            var conflictToggle = bar.Q<Button>("workbench-reference-toggle-code");
+            var conflictCopy = bar.Q<Button>("workbench-reference-copy");
+            Assert.That(conflictToggle.enabledSelf, Is.True);
+            Assert.That(conflictCopy.enabledSelf, Is.True);
+            var conflictCode = root.Q<ScrollView>("workbench-reference-code");
+            Assert.That(conflictCode.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Submit(conflictToggle);
+            Assert.That(conflictCode.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            var conflictSource = conflictCode.Q<Label>(className: "yl-delivery-code-text").text;
+            Assert.That(conflictSource, Does.Contain("delivery/changed"));
+            try
+            {
+                Submit(conflictCopy);
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(conflictSource));
+                Assert.That(root.Q<Label>("workbench-copy-feedback").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            }
+            finally
+            {
+                EditorGUIUtility.systemCopyBuffer = previousClipboard;
+            }
+
+            var write = root.Q<Button>("workbench-reference-write");
+            Assert.That(write.enabledSelf, Is.True);
+            Submit(write);
+            Assert.That(message.text, Does.Contain("author.txt"));
+            Assert.That(bar.Q<Button>("workbench-reference-copy").enabledSelf, Is.True);
             Assert.That(File.ReadAllBytes(foreign), Is.EqualTo(original));
             Assert.That(Directory.GetFiles(occupied).Select(Path.GetFileName), Is.EqualTo(new[] { "author.txt" }));
+
+            entry.SetAddress(" ", false);
+            field.value = output;
+            Submit(root.Q<Button>("workbench-reference-preview"));
+            Assert.That(message.ClassListContains("yl-delivery-message-error"), Is.True);
+            Assert.That(message.text, Does.Contain("An exact nonempty address is required"));
+            AssertCodeReviewUnavailable(bar, "处理受阻项后再预览代码");
+            Assert.That(Directory.Exists(output) || File.Exists(output + ".meta"), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator RepreviewingTheSameDirectoryKeepsTheExpandedCodeAndScrollPosition()
+        {
+            var entries = Enumerable.Range(0, 70).Select(index =>
+            {
+                var asset = _root + $"/preview-{index}.txt";
+                File.WriteAllText(asset, "preview");
+                AssetDatabase.ImportAsset(asset, ImportAssetOptions.ForceSynchronousImport);
+                var entry = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(asset), _settings.DefaultGroup, postEvent: false);
+                entry.SetAddress($"preview/original-{index}", false);
+                return entry;
+            }).ToArray();
+            SaveConfiguration();
+            yield return OpenDelivery();
+
+            var root = _window.rootVisualElement;
+            var directory = root.Q<TextField>("workbench-reference-directory");
+            var output = _root + "/References";
+            directory.value = output;
+            var preview = root.Q<Button>("workbench-reference-preview");
+            Submit(preview);
+            var toggle = root.Q<Button>("workbench-reference-toggle-code");
+            Submit(toggle);
+            var code = root.Q<ScrollView>("workbench-reference-code");
+            var source = code.Q<Label>(className: "yl-delivery-code-text");
+            yield return WaitFor(() => code.verticalScroller.highValue > 100);
+            code.scrollOffset = new Vector2(0, 75);
+            yield return WaitFor(() => Mathf.Abs(code.scrollOffset.y - 75) < 1);
+
+            directory.value = Path.GetFullPath(output) + Path.DirectorySeparatorChar;
+            entries[25].SetAddress("preview/current-25", false);
+            Submit(preview);
+            Assert.That(root.Q<ScrollView>("workbench-reference-code"), Is.SameAs(code));
+            Assert.That(root.Q<Label>(className: "yl-delivery-code-text"), Is.SameAs(source));
+            Assert.That(root.Q<Button>("workbench-reference-toggle-code"), Is.SameAs(toggle));
+            Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
+            Assert.That(code.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(source.text, Does.Contain("preview/current-25").And.Not.Contain("preview/original-25"));
+            yield return null;
+            Assert.That(code.scrollOffset.y, Is.EqualTo(75f).Within(1f));
+
+            var previousClipboard = EditorGUIUtility.systemCopyBuffer;
+            try
+            {
+                Submit(root.Q<Button>("workbench-reference-copy"));
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(source.text));
+            }
+            finally
+            {
+                EditorGUIUtility.systemCopyBuffer = previousClipboard;
+            }
+
+            directory.value = _root + "/OtherReferences";
+            Assert.That(root.Q<ScrollView>("workbench-reference-code"), Is.Null);
+            Submit(preview);
+            Assert.That(root.Q<ScrollView>("workbench-reference-code"), Is.Not.SameAs(code));
+            Assert.That(toggle.text, Is.EqualTo("查看代码 ▾"));
+            Assert.That(Directory.Exists(output), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator GenerateWritesOnFirstClickAndReconfirmsChangesToOwnedOutput()
+        {
+            yield return OpenDelivery();
+            var root = _window.rootVisualElement;
+            var output = Path.GetFullPath(_root + "/FirstGeneratedReferences");
+            var source = Path.Combine(output, ResourceReferenceOutput.SourceName);
+            var assembly = Path.Combine(output, ResourceReferenceOutput.AssemblyName + ".asmdef");
+            root.Q<TextField>("workbench-reference-directory").value = output;
+            Assert.That(root.Q<Label>("workbench-reference-summary").text, Is.EqualTo("尚未预览"));
+            Assert.That(Directory.Exists(output), Is.False);
+
+            var foreign = Path.Combine(output, "author.txt");
+            // 在返回编辑器并执行延迟导入前核对生成文件，清理本用例的输出。
+            try
+            {
+                Directory.CreateDirectory(output);
+                File.WriteAllText(foreign, "作者文件");
+                var write = root.Q<Button>("workbench-reference-write");
+                Submit(write);
+                Assert.That(root.Q<Label>("workbench-reference-message").text, Does.Contain("author.txt"));
+                Assert.That(File.Exists(source), Is.False);
+                Assert.That(write.enabledSelf, Is.True);
+
+                File.Delete(foreign);
+                Directory.Delete(output);
+                Submit(write);
+                Assert.That(root.Q<Label>("workbench-reference-message").text, Does.Contain("已写入常量代码"));
+                Assert.That(File.Exists(source), Is.True);
+                Assert.That(File.ReadAllText(assembly), Is.EqualTo(ResourceReferenceOutput.AssemblyDefinition));
+                var sourceBefore = File.ReadAllBytes(source);
+                Submit(root.Q<Button>("workbench-reference-preview"));
+                var prior = ResourceCodeGenerator.PreviewReferences(_settings, output);
+                File.WriteAllText(source + ".meta", "fileFormatVersion: 2\nguid: " + Guid.NewGuid().ToString("N") + "\n");
+                var metaBefore = File.ReadAllBytes(source + ".meta");
+                Assert.Throws<ResourceReferenceOutput.OutputChangedException>(
+                    () => ResourceCodeGenerator.GenerateReviewedReferences(output, prior));
+
+                Submit(root.Q<Button>("workbench-reference-write"));
+                Assert.That(root.Q<Label>("workbench-reference-message").text,
+                    Does.Contain("受管输出已变化").And.Contain("已更新预览"));
+                Assert.That(File.ReadAllBytes(source), Is.EqualTo(sourceBefore));
+                Assert.That(File.ReadAllBytes(source + ".meta"), Is.EqualTo(metaBefore));
+                Submit(root.Q<Button>("workbench-reference-write"));
+                Assert.That(root.Q<Label>("workbench-reference-message").text, Does.Contain("常量与现有文件一致"));
+                Assert.That(File.ReadAllBytes(source), Is.EqualTo(sourceBefore));
+            }
+            finally
+            {
+                File.Delete(foreign);
+                File.Delete(source);
+                File.Delete(source + ".meta");
+                File.Delete(assembly);
+                File.Delete(assembly + ".meta");
+                if (Directory.Exists(output) && !Directory.EnumerateFileSystemEntries(output).Any())
+                {
+                    Directory.Delete(output);
+                    File.Delete(output + ".meta");
+                }
+            }
         }
 
         [UnityTest]
@@ -293,7 +613,7 @@ namespace YLFramework.Tests.Resource
             yield return OpenDelivery();
             Submit(root.Q<Button>("workbench-delivery-recheck"));
             Submit(root.Q<Button>("workbench-build-locate-Configuration"));
-            Assert.That(root.Q("workbench-overview-settings"), Is.Not.Null);
+            Assert.That(root.Q("workbench-delivery-preflight"), Is.Not.Null);
             Assert.That(root.Q<Label>("workbench-result-message").text, Is.EqualTo("配置检查发现 1 个错误"));
             Assert.That(root.Q("workbench-issue-list").Query<Label>().ToList().Any(label =>
                 label.text.Contains("启动时仍会自动检查资源目录更新")), Is.True);
@@ -315,7 +635,7 @@ namespace YLFramework.Tests.Resource
                 SaveConfiguration();
                 yield return OpenDelivery();
                 var root = _window.rootVisualElement;
-                Assert.That(root.Q("workbench-delivery-extensions"), Is.Null);
+                AssertDeliveryOrder(root, hasExtension: false);
                 Assert.That(root.Q("workbench-delivery-build-notices"), Is.Null);
                 var status = root.Q("workbench-delivery-controlled").Q<Label>(className: "yl-delivery-check-detail");
                 Assert.That(status.text, Is.EqualTo("启动 Catalog 检查 手动 · 远端 Catalog 关闭"));
@@ -328,6 +648,7 @@ namespace YLFramework.Tests.Resource
                 var settingsBytes = File.ReadAllBytes(_probeSettingsPath);
                 var settingsMetaBytes = File.ReadAllBytes(_probeSettingsPath + ".meta");
                 Submit(root.Q<Button>("workbench-delivery-recheck"));
+                AssertDeliveryOrder(root, hasExtension: true);
                 Assert.That(status.text, Is.EqualTo("启动 Catalog 检查 手动 · 远端 Catalog 开启"));
 
                 var card = root.Q("workbench-delivery-extension");
@@ -338,11 +659,30 @@ namespace YLFramework.Tests.Resource
                 Assert.That(rows[0].Q<Label>(className: "yl-delivery-check-detail").text, Is.EqualTo("只读定位探针"));
                 Assert.That(rows[1].Q<Button>("workbench-delivery-extension-locate"), Is.Null);
 
+                var locate = rows[0].Q<Button>("workbench-delivery-extension-locate");
+                var detail = rows[0].Q<Label>(className: "yl-delivery-check-detail");
+                var peer = rows[1].Q<Label>(className: "yl-delivery-check-detail");
+                var originalText = detail.text;
+                var originalWidth = root.style.width;
+                detail.text = "第一行检查结果\n第二行说明\n第三行处理建议";
+                root.style.width = 1280;
+                yield return WaitFor(() => root.layout.width >= 1279 && detail.layout.height > locate.layout.height);
+                Assert.That(detail.worldBound.xMin, Is.EqualTo(peer.worldBound.xMin).Within(1));
+                Assert.That(locate.worldBound.center.y, Is.EqualTo(detail.worldBound.center.y).Within(1));
+                root.style.width = 540;
+                yield return WaitFor(() => root.layout.width <= 541 && locate.worldBound.yMin >= detail.worldBound.yMax);
+                Assert.That(detail.worldBound.xMin, Is.EqualTo(peer.worldBound.xMin).Within(1));
+                Assert.That(locate.worldBound.xMax, Is.EqualTo(detail.worldBound.xMax).Within(1));
+                detail.text = originalText;
+                root.style.width = originalWidth;
+
                 var expectedGroup = _settings.DefaultGroup;
-                Submit(rows[0].Q<Button>("workbench-delivery-extension-locate"));
+                Submit(locate);
                 Assert.That(Selection.activeObject, Is.SameAs(expectedGroup));
-                var ordinaryNotice = root.Q("workbench-delivery-content").Q("workbench-delivery-build-notice");
+                var ordinaryNotice = root.Q("workbench-delivery-full").Q("workbench-delivery-build-notice");
                 Assert.That(ordinaryNotice.Q<Label>().text, Does.Contain(ProbeWarning));
+                var updateNotice = root.Q("workbench-delivery-update").Q("workbench-delivery-build-notice");
+                Assert.That(updateNotice.Q<Label>().text, Is.EqualTo(ordinaryNotice.Q<Label>().text));
 
                 var archive = Path.GetFullPath(_root + "/UnwrittenState.bin");
                 root.Q<TextField>("workbench-full-path").value = archive;
@@ -353,15 +693,33 @@ namespace YLFramework.Tests.Resource
                 Assert.That(dialog, Is.Not.Null, Rows(root));
                 var dialogNotice = dialog.Q("workbench-delivery-build-notice");
                 Assert.That(dialogNotice.Q<Label>().text, Is.EqualTo(ordinaryNotice.Q<Label>().text));
+                var values = dialog.Query<Label>(className: "yl-delivery-fact-value").ToList();
+                yield return WaitFor(() => values.Count == 4 && values.All(value => value.layout.width > 0));
+                Assert.That(values.Max(value => value.worldBound.xMin) - values.Min(value => value.worldBound.xMin),
+                    Is.LessThanOrEqualTo(1));
                 Submit(dialog.Q<Button>("workbench-build-cancel"));
+
+                _shouldFailProbe = true;
+                Submit(root.Q<Button>("workbench-delivery-recheck"));
+                AssertDeliveryOrder(root, hasExtension: true);
+                var failedCard = root.Q("workbench-delivery-extension");
+                Assert.That(failedCard.Q<Label>(className: "yl-card-title").text, Is.EqualTo("扩展报告暂不可用"));
+                Assert.That(failedCard.Q("workbench-delivery-extension-row"), Is.Null);
+                Assert.That(root.Q("workbench-delivery-build-notices"), Is.Null);
+                Assert.That(build.enabledInHierarchy, Is.True, Rows(root));
 
                 Assert.That(EditorUtility.IsDirty(_settings), Is.False);
                 Assert.That(File.ReadAllBytes(_probeSettingsPath), Is.EqualTo(settingsBytes));
                 Assert.That(File.ReadAllBytes(_probeSettingsPath + ".meta"), Is.EqualTo(settingsMetaBytes));
                 Assert.That(File.Exists(archive), Is.False);
+
+                _probeSettingsPath = null;
+                Submit(root.Q<Button>("workbench-delivery-recheck"));
+                AssertDeliveryOrder(root, hasExtension: false);
             }
             finally
             {
+                _shouldFailProbe = false;
                 _probeSettingsPath = null;
                 if (scene.IsValid() && scene.isLoaded)
                 {
@@ -372,6 +730,27 @@ namespace YLFramework.Tests.Resource
                     SceneManager.SetActiveScene(previousScene);
                 }
             }
+        }
+
+        private static void AssertDeliveryOrder(VisualElement root, bool hasExtension)
+        {
+            var constants = root.Q("workbench-delivery-constants");
+            Assert.That(constants.parent.Children().Select(child => child.name), Is.EqualTo(new[]
+            {
+                "workbench-delivery-constants",
+                "workbench-delivery-preflight",
+                "workbench-delivery-extension-slot",
+                "workbench-delivery-content",
+                "workbench-delivery-receipt"
+            }));
+            var extension = root.Q("workbench-delivery-extension-slot");
+            Assert.That(extension.style.display.value, Is.EqualTo(hasExtension ? DisplayStyle.Flex : DisplayStyle.None));
+            Assert.That(extension.childCount, Is.EqualTo(hasExtension ? 1 : 0));
+            Assert.That(root.Q("workbench-delivery-content").Children().Select(child => child.name), Is.EqualTo(new[]
+            {
+                "workbench-delivery-full",
+                "workbench-delivery-update"
+            }));
         }
 
         [UnityTest]
@@ -419,6 +798,43 @@ namespace YLFramework.Tests.Resource
                 ?.Q<Label>(className: "yl-delivery-check-detail").text;
 
         [UnityTest]
+        public IEnumerator EscapeAfterClickingTheBuildBackdropCancelsAndRestoresTheTrigger()
+        {
+            yield return OpenDelivery();
+            _window.position = new Rect(40, 40, 1100, 740);
+            _window.Focus();
+            var root = _window.rootVisualElement;
+            var archive = Path.GetFullPath(Path.Combine(_root, "EscapeConfirmation.bin"));
+            var field = root.Q<TextField>("workbench-full-path");
+            field.value = archive;
+            var trigger = root.Q<Button>("workbench-full-build");
+            var settingsBytes = File.ReadAllBytes(AssetDatabase.GetAssetPath(_settings));
+            yield return WaitFor(() => trigger.enabledInHierarchy, () => Rows(root));
+            Submit(trigger);
+            var dialog = root.Q("workbench-build-confirmation");
+            Assert.That(dialog, Is.Not.Null);
+            var cancel = dialog.Q<Button>("workbench-build-cancel");
+            yield return WaitFor(() => dialog.layout.width > 0 && root.focusController.focusedElement == cancel);
+
+            var overlay = dialog.parent;
+            var point = overlay.worldBound.min + new Vector2(2f, 2f);
+            Assert.That(dialog.worldBound.Contains(point), Is.False);
+            var hit = root.panel.Pick(point);
+            Assert.That(hit == overlay || overlay.Contains(hit), Is.True);
+            _window.SendEvent(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = point });
+            _window.SendEvent(new Event { type = EventType.MouseUp, button = 0, clickCount = 1, mousePosition = point });
+            Assert.That(root.Q("workbench-build-confirmation"), Is.SameAs(dialog));
+            Assert.That(ResourceWorkbenchInteraction.IsPointer(overlay), Is.True);
+            _window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape, character = '\u001b' });
+            yield return WaitFor(() => root.Q("workbench-build-confirmation") == null && root.focusController.focusedElement == trigger);
+            Assert.That(ResourceWorkbenchInteraction.IsKeyboard(trigger), Is.True);
+            Assert.That(root.Q<Label>("workbench-full-message").text, Does.Contain("已取消"));
+            Assert.That(field.value, Is.EqualTo(archive));
+            Assert.That(File.Exists(archive), Is.False);
+            Assert.That(File.ReadAllBytes(AssetDatabase.GetAssetPath(_settings)), Is.EqualTo(settingsBytes));
+        }
+
+        [UnityTest]
         public IEnumerator BuildConfirmationCanBeCanceledAndRechecksDirtyScenesBeforeWriting()
         {
             var previousScene = SceneManager.GetActiveScene();
@@ -437,29 +853,47 @@ namespace YLFramework.Tests.Resource
                 var field = root.Q<TextField>("workbench-full-path");
                 var start = root.Q<Button>("workbench-full-build");
                 field.value = archive;
+                _window.RecordBuildReceipt(_settings, CreateReceipt(archive), DateTimeOffset.Now);
+                var history = root.Q("workbench-delivery-report");
+                Assert.That(history, Is.Not.Null);
                 Submit(validate);
                 Assert.That(CheckDetail(root, "Configuration"), Does.Contain("配置检查通过"));
                 _settings.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, null, true, false);
                 yield return WaitFor(() => CheckDetail(root, "Configuration").Contains("已过期"));
 
+                root.AddToClassList("yl-focus-keyboard");
                 Submit(start);
                 var dialog = root.Q("workbench-build-confirmation");
                 Assert.That(dialog, Is.Not.Null, Rows(root));
                 Assert.That(dialog.Query<Label>().ToList().Any(label => label.text == archive), Is.True);
                 Submit(dialog.Q<Button>("workbench-build-cancel"));
                 Assert.That(root.Q("workbench-build-confirmation"), Is.Null);
+                Assert.That(root.focusController.focusedElement, Is.SameAs(start));
                 Assert.That(field.value, Is.EqualTo(archive));
                 Assert.That(File.Exists(archive), Is.False);
-                Assert.That(root.Q("workbench-delivery-report"), Is.Null);
+                Assert.That(root.Q<Label>("workbench-full-message").text, Does.Contain("已取消"));
+                Assert.That(root.Q("workbench-delivery-report"), Is.SameAs(history));
 
                 Submit(start);
                 dialog = root.Q("workbench-build-confirmation");
                 Assert.That(dialog, Is.Not.Null, Rows(root));
+                var confirm = dialog.Q<Button>("workbench-build-confirm");
+                confirm.Focus();
+                yield return WaitFor(() => root.focusController.focusedElement == confirm);
+                Submit(confirm);
+                var buildStatus = root.Q<Label>("workbench-full-message");
+                var heading = root.Q<Label>("workbench-full-build-heading");
+                Assert.That(buildStatus.text, Does.Contain("正在构建"));
+                Assert.That(start.enabledSelf, Is.False);
+                Assert.That(heading.tabIndex, Is.EqualTo(-1));
+                Assert.That(root.focusController.focusedElement, Is.SameAs(heading));
+                Assert.That(root.Q("workbench-build-confirmation"), Is.Null);
                 EditorSceneManager.MarkSceneDirty(scene);
-                Submit(dialog.Q<Button>("workbench-build-confirm"));
+                yield return WaitFor(() => buildStatus.text.Contains("构建条件已变化"));
+                Assert.That(root.focusController.focusedElement, Is.SameAs(heading));
                 Assert.That(CheckDetail(root, "ScenesSaved"), Does.Contain("受阻").And.Contain("Authoring"));
-                Assert.That(root.Q<Label>("workbench-build-message").text, Does.Contain("构建条件已变化"));
-                Assert.That(root.Q("workbench-delivery-report"), Is.Null);
+                Assert.That(root.Q<Label>("workbench-update-message").text, Is.Empty);
+                Assert.That(root.Q("workbench-delivery-report"), Is.SameAs(history));
                 Assert.That(scene.isDirty, Is.True);
                 Assert.That(File.ReadAllBytes(scenePath), Is.EqualTo(before));
                 Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(settingsBefore));
@@ -486,24 +920,190 @@ namespace YLFramework.Tests.Resource
             yield return OpenDelivery();
 
             var root = _window.rootVisualElement;
-            var archive = Path.GetFullPath(_root + "/UpdateState.bin");
+            var archive = Path.GetFullPath(Path.Combine("Temp", Path.GetFileName(_root) + "-UpdateState.bin"));
             File.WriteAllBytes(archive, new byte[] { 1, 2, 3, 4 });
-            var time = File.GetLastWriteTimeUtc(archive);
-            root.Q<TextField>("workbench-update-path").value = archive;
-            Submit(root.Q<Button>("workbench-update-build"));
-            var dialog = root.Q("workbench-build-confirmation");
-            Assert.That(dialog, Is.Not.Null, Rows(root));
-            Assert.That(dialog.Query<Label>().ToList().Any(label => label.text == archive), Is.True);
+            try
+            {
+                var time = File.GetLastWriteTimeUtc(archive);
+                root.Q<TextField>("workbench-full-path").value = Path.GetFullPath(_root + "/NewState.bin");
+                root.Q<TextField>("workbench-update-path").value = archive;
+                var full = root.Q<Button>("workbench-full-build");
+                var update = root.Q<Button>("workbench-update-build");
+                Assert.That(full.enabledSelf, Is.True, Rows(root));
+                Assert.That(update.enabledSelf, Is.True, Rows(root));
+                Submit(update);
+                var dialog = root.Q("workbench-build-confirmation");
+                Assert.That(dialog, Is.Not.Null, Rows(root));
+                Assert.That(dialog.Query<Label>().ToList().Any(label => label.text == archive), Is.True);
 
-            var replacement = new byte[] { 1, 2, 3, 5 };
-            File.WriteAllBytes(archive, replacement);
-            File.SetLastWriteTimeUtc(archive, time);
-            Submit(dialog.Q<Button>("workbench-build-confirm"));
+                var replacement = new byte[] { 1, 2, 3, 5 };
+                root.AddToClassList("yl-focus-keyboard");
+                var confirm = dialog.Q<Button>("workbench-build-confirm");
+                confirm.Focus();
+                yield return WaitFor(() => root.focusController.focusedElement == confirm);
+                Submit(confirm);
 
-            Assert.That(root.Q("workbench-build-confirmation"), Is.Null);
-            Assert.That(root.Q<Label>("workbench-build-message").text, Does.Contain("确认后归档内容已变化"));
+                var buildStatus = root.Q<Label>("workbench-update-message");
+                Assert.That(buildStatus.text, Does.Contain("正在构建"));
+                Assert.That(full.enabledSelf, Is.False);
+                Assert.That(update.enabledSelf, Is.False);
+                Assert.That(root.focusController.focusedElement, Is.SameAs(root.Q<Label>("workbench-update-build-heading")));
+                File.WriteAllBytes(archive, replacement);
+                File.SetLastWriteTimeUtc(archive, time);
+                Assert.That(root.Q("workbench-build-confirmation"), Is.Null);
+                yield return WaitFor(() => buildStatus.text.Contains("确认后归档内容已变化"), () => buildStatus.text);
+                Assert.That(full.enabledSelf, Is.True, Rows(root));
+                Assert.That(update.enabledSelf, Is.True, Rows(root));
+                Assert.That(root.focusController.focusedElement, Is.SameAs(update));
+                Assert.That(root.Q<Label>("workbench-full-message").text, Is.Empty);
+                Assert.That(root.Q("workbench-delivery-report"), Is.Null);
+                Assert.That(File.ReadAllBytes(archive), Is.EqualTo(replacement));
+            }
+            finally
+            {
+                File.Delete(archive);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ConfirmedBuildRunsOnceWhenNavigatingAwayAndLeavesAReceipt()
+        {
+            var asset = _root + "/build-entry.txt";
+            File.WriteAllText(asset, "workbench build");
+            AssetDatabase.ImportAsset(asset, ImportAssetOptions.ForceSynchronousImport);
+            var entry = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(asset), _settings.DefaultGroup, postEvent: false);
+            entry.SetAddress("workbench/build-entry", false);
+            _settings.BuildRemoteCatalog = false;
+            SaveConfiguration();
+            yield return OpenDelivery();
+            yield return null;
+
+            var root = _window.rootVisualElement;
+            var archive = Path.GetFullPath(_root + "/ContentState.bin");
+            root.Q<TextField>("workbench-full-path").value = archive;
+            var full = root.Q<Button>("workbench-full-build");
+            Assert.That(full.enabledSelf, Is.True, Rows(root));
+            int buildsCompleted = 0;
+            BuildScript.buildCompleted += CountBuild;
+            try
+            {
+                Submit(full);
+                Submit(root.Q<Button>("workbench-build-confirm"));
+                Assert.That(root.Q<Label>("workbench-full-message").text, Does.Contain("正在构建"));
+                Assert.That(full.enabledSelf, Is.False);
+                Submit(full);
+                Assert.That(root.Q("workbench-build-confirmation"), Is.Null);
+                Assert.That(buildsCompleted, Is.Zero);
+                SelectPage(root, "diagnostics");
+                Assert.That(root.Q("workbench-diagnostics"), Is.Not.Null);
+                Assert.That(root.Q("workbench-delivery-preflight"), Is.Null);
+                yield return WaitFor(() => File.Exists(archive),
+                    () => "The build did not archive its state after leaving Delivery.");
+                Assert.That(root.Q("workbench-diagnostics"), Is.Not.Null);
+
+                SelectPage(root, "delivery");
+                yield return WaitFor(() => root.Q("workbench-delivery-report") != null);
+                var receipt = root.Q("workbench-delivery-report");
+                Assert.That(receipt.Query<Label>().ToList().Select(label => label.text),
+                    Does.Contain("普通全量构建").And.Contain(archive));
+                var status = root.Q<Label>("workbench-full-message");
+                Assert.That(status.text, Is.EqualTo("已完成全量构建并归档状态。"));
+                Assert.That(status.ClassListContains("yl-delivery-message-success"), Is.True);
+                yield return WaitForDeferredBuild();
+                Assert.That(buildsCompleted, Is.EqualTo(1));
+            }
+            finally
+            {
+                BuildScript.buildCompleted -= CountBuild;
+            }
+
+            void CountBuild(AddressableAssetBuildResult result)
+            {
+                if (result is AddressablesPlayerBuildResult)
+                {
+                    buildsCompleted++;
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ReturningToDeliveryShowsWhyTheConfirmedBuildWasBlocked()
+        {
+            yield return OpenDelivery();
+            var root = _window.rootVisualElement;
+            var archive = Path.GetFullPath(Path.Combine("Temp", Path.GetFileName(_root) + "-BlockedState.bin"));
+            var existingState = new byte[] { 2, 4, 6 };
+            try
+            {
+                root.Q<TextField>("workbench-full-path").value = archive;
+                Submit(root.Q<Button>("workbench-full-build"));
+                Submit(root.Q<Button>("workbench-build-confirm"));
+                Assert.That(root.Q<Label>("workbench-full-message").text, Does.Contain("正在构建"));
+
+                SelectPage(root, "diagnostics");
+                Assert.That(root.Q("workbench-delivery-preflight"), Is.Null);
+                File.WriteAllBytes(archive, existingState);
+                yield return WaitForDeferredBuild();
+
+                SelectPage(root, "delivery");
+                var status = root.Q<Label>("workbench-full-message");
+                Assert.That(status.text, Does.Contain("already exists and will not be overwritten").And.Contain(archive));
+                Assert.That(status.ClassListContains("yl-delivery-message-error"), Is.True);
+                Assert.That(root.Q<Label>("workbench-update-message").text, Is.Empty);
+                Assert.That(root.Q("workbench-delivery-report"), Is.Null);
+                Assert.That(File.ReadAllBytes(archive), Is.EqualTo(existingState));
+
+                root.Q<TextField>("workbench-full-path").value = archive + "-new.bin";
+                SelectPage(root, "overview");
+                SelectPage(root, "delivery");
+                Assert.That(root.Q<Label>("workbench-full-message").text, Is.Empty);
+            }
+            finally
+            {
+                File.Delete(archive);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RebuildingTheWindowCancelsAConfirmedBuildBeforeItCanStart()
+        {
+            yield return OpenDelivery();
+            var root = _window.rootVisualElement;
+            var archive = Path.GetFullPath(_root + "/ContentState.bin");
+            root.Q<TextField>("workbench-full-path").value = archive;
+            Submit(root.Q<Button>("workbench-full-build"));
+            Submit(root.Q<Button>("workbench-build-confirm"));
+            Assert.That(root.Q<Label>("workbench-full-message").text, Does.Contain("正在构建"));
+
+            _window.CreateGUI();
+            yield return WaitForDeferredBuild();
+            Assert.That(root.Q<TextField>("workbench-full-path").value, Is.EqualTo(archive));
+            Assert.That(root.Q<Button>("workbench-full-build").enabledSelf, Is.True, Rows(root));
+            Assert.That(root.Q<Label>("workbench-full-message").text, Is.Empty);
             Assert.That(root.Q("workbench-delivery-report"), Is.Null);
-            Assert.That(File.ReadAllBytes(archive), Is.EqualTo(replacement));
+            Assert.That(File.Exists(archive), Is.False);
+        }
+
+        private static IEnumerator WaitForDeferredBuild()
+        {
+            int callbacks = 0;
+            EditorApplication.delayCall += Advance;
+            try
+            {
+                yield return WaitFor(() => callbacks == 3);
+            }
+            finally
+            {
+                EditorApplication.delayCall -= Advance;
+            }
+            void Advance()
+            {
+                callbacks++;
+                if (callbacks < 3)
+                {
+                    EditorApplication.delayCall += Advance;
+                }
+            }
         }
 
         [UnityTest]
@@ -530,7 +1130,8 @@ namespace YLFramework.Tests.Resource
                     SettingsGuid = "frozen-settings-guid",
                     ContentStatePath = archive
                 };
-                ResourceWorkbenchWindow.AddBuildReceipt(target, report, value => error = value,
+                var completedAt = DateTimeOffset.Now;
+                ResourceWorkbenchWindow.AddBuildReceipt(target, report, completedAt, value => error = value,
                     value => opened = value, value => copied = value);
                 var receipt = target.Q("workbench-delivery-report");
                 Assert.That(receipt, Is.Not.Null);
@@ -538,12 +1139,13 @@ namespace YLFramework.Tests.Resource
                     Does.Contain(isUpdate ? "使用的输入归档" : "本次新建归档"));
                 Submit(receipt.Q<Button>("workbench-delivery-open-output"));
                 Assert.That(opened, Is.EqualTo(Path.GetDirectoryName(output)));
-                var copyFeedback = receipt.Q<Label>("workbench-delivery-copy-report-feedback");
-                Assert.That(copyFeedback.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Submit(receipt.Q<Button>("workbench-delivery-copy-report"));
+                var copyFeedback = _window.rootVisualElement.Q<Label>("workbench-copy-feedback");
                 Assert.That(copyFeedback.text, Is.EqualTo("已复制构建回执摘要"));
                 Assert.That(copyFeedback.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(receipt.Contains(copyFeedback), Is.False);
                 Assert.That(copied, Does.Contain(isUpdate ? "普通内容更新" : "普通全量构建")
+                    .And.Contain(completedAt.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture))
                     .And.Contain("构建时环境").And.Contain("frozen-profile-id").And.Contain("frozen-settings-guid")
                     .And.Contain(output).And.Contain(archive).And.Contain("未执行上传、部署或 Player 验证"));
                 Assert.That(error, Is.Null);
@@ -552,6 +1154,216 @@ namespace YLFramework.Tests.Resource
             Submit(target.Q<Button>("workbench-delivery-open-output"));
             Assert.That(error, Does.Contain("输出已移动或删除"));
         }
+
+        [UnityTest]
+        public IEnumerator BuildActionsAndDraftsTrackEachCardAndTheSelectedSettings()
+        {
+            _settings.BuildRemoteCatalog = false;
+            SaveConfiguration();
+            yield return OpenDelivery();
+            var root = _window.rootVisualElement;
+            var full = Path.GetFullPath(_root + "/NewState.bin");
+            var update = Path.GetFullPath(_root + "/PreviousState.bin");
+            File.WriteAllBytes(update, new byte[] { 1, 2, 3 });
+            Assert.That(root.Q<Button>("workbench-full-build").enabledSelf, Is.False);
+            root.Q<TextField>("workbench-update-path").value = update;
+            Assert.That(root.Q<Button>("workbench-update-build").enabledSelf, Is.False);
+            Assert.That(root.Q<Label>("workbench-update-availability").text, Does.Contain("开启并保存远端 Catalog"));
+
+            root.Q<TextField>("workbench-full-path").value = full;
+            Assert.That(root.Q<Button>("workbench-full-build").enabledSelf, Is.True, Rows(root));
+            Assert.That(root.Q<Label>("workbench-full-availability").text, Is.Empty);
+            Assert.That(root.Q<Button>("workbench-update-build").enabledSelf, Is.False);
+            _settings.BuildRemoteCatalog = true;
+            EditorUtility.SetDirty(_settings);
+            SaveConfiguration();
+            yield return WaitFor(() => root.Q<Button>("workbench-update-build").enabledSelf, () => Rows(root));
+            var fullField = root.Q<TextField>("workbench-full-path");
+            fullField.value = "";
+            Assert.That(root.Q<Button>("workbench-full-build").enabledSelf, Is.False);
+            Assert.That(root.Q<Button>("workbench-update-build").enabledSelf, Is.True);
+            fullField.value = full;
+
+            var completedAt = DateTimeOffset.Now.AddHours(-1);
+            _window.RecordBuildReceipt(_settings, CreateReceipt(full), completedAt);
+            SelectPage(root, "overview");
+            yield return WaitFor(() => root.Q("workbench-delivery-receipt") == null);
+            SelectPage(root, "delivery");
+            yield return WaitFor(() => root.Q("workbench-delivery-report") != null);
+            AssertDraftsAndHistory();
+            _window.CreateGUI();
+            yield return WaitFor(() => root.Q("workbench-delivery-report") != null);
+            AssertDraftsAndHistory();
+
+            AssetDatabase.CreateFolder(_root, "OtherSettings");
+            var other = AddressableAssetSettings.Create(_root + "/OtherSettings", "Settings", true, true);
+            Assert.That(other.name, Is.EqualTo(_settings.name), "Settings display names cannot identify delivery sessions.");
+            Selection.activeObject = other;
+            ResourceWorkbenchWindow.OpenWorkbench();
+            SelectPage(root, "delivery");
+            Assert.That(root.Q<TextField>("workbench-full-path").value, Is.Empty);
+            Assert.That(root.Q<TextField>("workbench-update-path").value, Is.Empty);
+            Assert.That(root.Q("workbench-delivery-report"), Is.Null);
+            root.Q<TextField>("workbench-update-path").value = Path.GetFullPath(_root + "/OtherState.bin");
+
+            yield return OpenDelivery();
+            AssertDraftsAndHistory();
+
+            void AssertDraftsAndHistory()
+            {
+                Assert.That(root.Q<TextField>("workbench-full-path").value, Is.EqualTo(full));
+                Assert.That(root.Q<TextField>("workbench-update-path").value, Is.EqualTo(update));
+                var receipt = root.Q("workbench-delivery-report");
+                Assert.That(receipt.Q<Label>(className: "yl-card-title").text, Does.Contain("历史回执"));
+                Assert.That(receipt.Query<Label>().ToList().Select(label => label.text),
+                    Does.Contain(completedAt.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ArchiveBrowsePreferenceOnlyRecordsAValidatedSelectionDirectory()
+        {
+            var project = Path.GetDirectoryName(Application.dataPath);
+            var key = ResourceWorkbenchWindow.ArchiveDirectoryPreferenceKey(project);
+            Assert.That(key, Is.Not.EqualTo(ResourceWorkbenchWindow.ArchiveDirectoryPreferenceKey(project + "-other")));
+            Assert.That(key, Does.Not.Contain(project));
+            var hadPrevious = EditorPrefs.HasKey(key);
+            var previous = EditorPrefs.GetString(key);
+            try
+            {
+                EditorPrefs.DeleteKey(key);
+                yield return OpenDelivery();
+                var root = _window.rootVisualElement;
+                var archive = Path.GetFullPath(_root + "/NewState.bin");
+                root.Q<TextField>("workbench-full-path").value = archive;
+                Assert.That(ResourceWorkbenchWindow.ReadArchiveBrowseDirectory(), Is.Empty);
+                Assert.That(ResourceWorkbenchWindow.AcceptArchiveBrowseSelection(_settings, "", false), Is.Null);
+                Assert.Throws<ArgumentException>(() =>
+                    ResourceWorkbenchWindow.AcceptArchiveBrowseSelection(_settings, _root + "/Wrong.txt", false));
+                Assert.That(EditorPrefs.HasKey(key), Is.False);
+                Assert.That(ResourceWorkbenchWindow.AcceptArchiveBrowseSelection(_settings, archive, false), Is.EqualTo(archive));
+                Assert.That(ResourceWorkbenchWindow.ReadArchiveBrowseDirectory(), Is.EqualTo(Path.GetDirectoryName(archive)));
+                Assert.That(EditorPrefs.GetString(key), Is.EqualTo(Path.GetDirectoryName(archive)));
+
+                var archived = Directory.CreateDirectory(Path.GetFullPath(_root + "/Archived")).FullName;
+                var update = Path.Combine(archived, "PreviousState.bin");
+                Assert.Throws<FileNotFoundException>(() =>
+                    ResourceWorkbenchWindow.AcceptArchiveBrowseSelection(_settings, update, true));
+                Assert.That(EditorPrefs.GetString(key), Is.EqualTo(Path.GetDirectoryName(archive)));
+                File.WriteAllBytes(update, new byte[] { 1, 2, 3 });
+                Assert.That(ResourceWorkbenchWindow.AcceptArchiveBrowseSelection(_settings, update, true), Is.EqualTo(update));
+                Assert.That(EditorPrefs.GetString(key), Is.EqualTo(archived));
+
+                var missing = Path.GetFullPath(_root + "/MissingDirectory");
+                EditorPrefs.SetString(key, missing);
+                Assert.That(ResourceWorkbenchWindow.ReadArchiveBrowseDirectory(), Is.Empty);
+                Assert.That(EditorPrefs.GetString(key), Is.EqualTo(missing));
+            }
+            finally
+            {
+                if (hadPrevious)
+                {
+                    EditorPrefs.SetString(key, previous);
+                }
+                else
+                {
+                    EditorPrefs.DeleteKey(key);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator PreflightSaveOnlyTouchesTheExplicitResourceConfigurationScope()
+        {
+            var previousScene = SceneManager.GetActiveScene();
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            var scenePath = _root + "/DirtyAuthoring.unity";
+            try
+            {
+                Assert.That(EditorSceneManager.SaveScene(scene, scenePath), Is.True);
+                var peer = _settings.CreateGroup("Peer", false, false, false, null, typeof(BundledAssetGroupSchema));
+                var peerSchema = peer.GetSchema<BundledAssetGroupSchema>();
+                SaveConfiguration();
+                yield return OpenDelivery();
+                var root = _window.rootVisualElement;
+                var settingsPath = AssetDatabase.GetAssetPath(_settings);
+                var schema = _settings.DefaultGroup.GetSchema<BundledAssetGroupSchema>();
+                var schemaPath = AssetDatabase.GetAssetPath(schema);
+                var settingsBefore = File.ReadAllBytes(settingsPath);
+                var schemaBefore = File.ReadAllBytes(schemaPath);
+                var sceneBefore = File.ReadAllBytes(scenePath);
+                _settings.BuildRemoteCatalog = !_settings.BuildRemoteCatalog;
+                EditorUtility.SetDirty(_settings);
+                using var data = new SerializedObject(schema);
+                var compression = data.FindProperty("m_Compression");
+                compression.intValue = (compression.intValue + 1) % 3;
+                Assert.That(data.ApplyModifiedProperties(), Is.True);
+                EditorSceneManager.MarkSceneDirty(scene);
+
+                const string SettingsSave = "workbench-build-save-SettingsSaved";
+                const string GroupsSave = "workbench-build-save-GroupsAndSchemasSaved";
+                yield return WaitFor(() => root.Q<Button>(SettingsSave) != null && root.Q<Button>(GroupsSave) != null);
+                Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(settingsBefore));
+                Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(schemaBefore));
+
+                Submit(root.Q<Button>(SettingsSave));
+                Assert.That(CheckDetail(root, "SettingsSaved"), Does.Contain("已保存"));
+                Assert.That(CheckDetail(root, "Configuration"), Does.Contain("配置检查通过"));
+                Assert.That(File.ReadAllBytes(settingsPath), Is.Not.EqualTo(settingsBefore));
+                Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(schemaBefore));
+                Assert.That(EditorUtility.IsDirty(schema), Is.True);
+                Assert.That(scene.isDirty, Is.True);
+
+                var groupsSave = root.Q<Button>(GroupsSave);
+                var peerPath = AssetDatabase.GetAssetPath(peerSchema);
+                var peerBefore = File.ReadAllBytes(peerPath);
+                Assert.That(groupsSave.text, Is.EqualTo("保存资源配置"));
+                Assert.That(groupsSave.tooltip, Does.Contain(schemaPath).And.Not.Contain(peerPath));
+                using (var peerData = new SerializedObject(peerSchema))
+                {
+                    var peerCompression = peerData.FindProperty("m_Compression");
+                    peerCompression.intValue = (peerCompression.intValue + 1) % 3;
+                    Assert.That(peerData.ApplyModifiedProperties(), Is.True);
+                }
+
+                Submit(groupsSave);
+                Assert.That(EditorUtility.IsDirty(peerSchema), Is.True);
+                Assert.That(File.ReadAllBytes(peerPath), Is.EqualTo(peerBefore));
+                Assert.That(File.ReadAllBytes(schemaPath), Is.Not.EqualTo(schemaBefore));
+                var refreshed = root.Q<Button>(GroupsSave);
+                Assert.That(refreshed.tooltip, Does.Contain(peerPath).And.Not.Contain(schemaPath));
+                Submit(refreshed);
+                Assert.That(EditorUtility.IsDirty(peerSchema), Is.False);
+                Assert.That(File.ReadAllBytes(peerPath), Is.Not.EqualTo(peerBefore));
+                Assert.That(CheckDetail(root, "GroupsAndSchemasSaved"), Does.Contain("已保存"));
+                Assert.That(File.ReadAllBytes(schemaPath), Is.Not.EqualTo(schemaBefore));
+                Assert.That(root.Q<Label>("workbench-delivery-preflight-message").text, Does.Contain("已保存资源配置"));
+                Assert.That(CheckDetail(root, "ScenesSaved"), Does.Contain("受阻"));
+                Assert.That(scene.isDirty, Is.True);
+                Assert.That(File.ReadAllBytes(scenePath), Is.EqualTo(sceneBefore));
+            }
+            finally
+            {
+                if (scene.IsValid() && scene.isLoaded)
+                {
+                    EditorSceneManager.CloseScene(scene, true);
+                }
+                if (previousScene.IsValid() && previousScene.isLoaded && SceneManager.GetActiveScene() != previousScene)
+                {
+                    SceneManager.SetActiveScene(previousScene);
+                }
+            }
+        }
+
+        private ResourceEditorBuildReport CreateReceipt(string archive) => new()
+        {
+            Result = new AddressablesPlayerBuildResult { OutputPath = Path.GetFullPath(_root + "/runtime-settings.json") },
+            Target = BuildTarget.StandaloneWindows64,
+            ProfileId = "historical-profile",
+            ProfileName = "历史构建环境",
+            SettingsGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(_settings)),
+            ContentStatePath = archive
+        };
 
         private static IEnumerator VerifySelectionColors(VisualElement root, TextField field, Label code)
         {
@@ -621,12 +1433,33 @@ namespace YLFramework.Tests.Resource
             _window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
             var root = _window.rootVisualElement;
             yield return WaitFor(() => root.Q("workbench-tab-delivery") != null);
-#if UNITY_6000_0_OR_NEWER
-            root.Q<TabView>("workbench-pages").activeTab = root.Q<Tab>("workbench-tab-delivery");
-#else
-            Submit(root.Q<Button>("workbench-tab-delivery"));
-#endif
+            SelectPage(root, "delivery");
             yield return WaitFor(() => root.Q("workbench-delivery-preflight") != null);
+        }
+
+        private static void SelectPage(VisualElement root, string name)
+        {
+#if UNITY_6000_0_OR_NEWER
+            root.Q<TabView>("workbench-pages").activeTab = root.Q<Tab>("workbench-tab-" + name);
+#else
+            Submit(root.Q<Button>("workbench-tab-" + name));
+#endif
+        }
+
+        private static void AssertCodeReviewUnavailable(VisualElement bar, string hint)
+        {
+            var summary = bar.Q<Label>("workbench-reference-summary");
+            var toggle = bar.Q<Button>("workbench-reference-toggle-code");
+            var copy = bar.Q<Button>("workbench-reference-copy");
+            Assert.That(toggle.parent, Is.SameAs(summary.parent));
+            Assert.That(copy.parent, Is.SameAs(summary.parent));
+            Assert.That(toggle.text, Is.EqualTo("查看代码 ▾"));
+            Assert.That(copy.text, Is.EqualTo("复制代码"));
+            Assert.That(toggle.enabledSelf, Is.False);
+            Assert.That(copy.enabledSelf, Is.False);
+            Assert.That(toggle.tooltip, Does.Contain(hint));
+            Assert.That(copy.tooltip, Does.Contain(hint));
+            Assert.That(bar.parent.Q("workbench-reference-code"), Is.Null);
         }
 
         private static string CheckDetail(VisualElement root, string kind) =>
@@ -671,6 +1504,10 @@ namespace YLFramework.Tests.Resource
                 var value = data.FindProperty("m_Compression").intValue;
                 report.AddRow(ProbeCompression, value.ToString(), HelpBoxMessageType.None);
                 report.AddBuildNotice(ProbeWarning, HelpBoxMessageType.Warning);
+                if (_shouldFailProbe)
+                {
+                    throw new InvalidOperationException();
+                }
             }
         }
     }

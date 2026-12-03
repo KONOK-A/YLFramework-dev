@@ -14,6 +14,10 @@ namespace YLFramework.Editor.Resource
     /// <summary>显式创建 Unity SpriteAtlas 并登记官方 Entry；不维护旧 Project 规则或私有图集运行时。</summary>
     public static class ResourceAtlasGenerator
     {
+        private const string AtlasExtension = ".spriteatlasv2";
+        private const string DefaultAtlasName = "NewSpriteAtlas";
+        internal const string DefaultFileName = DefaultAtlasName + AtlasExtension;
+
         public static SpriteAtlas Create(string assetPath, IEnumerable<Object> sources, AddressableAssetGroup group, string address)
         {
             var packables = ValidateCreate(assetPath, sources, group, address);
@@ -125,21 +129,46 @@ namespace YLFramework.Editor.Resource
             value && EditorUtility.IsPersistent(value) &&
             (value is Sprite || value is Texture2D || AssetDatabase.IsValidFolder(AssetDatabase.GetAssetPath(value)));
 
+        internal static string SuggestNewPath(IEnumerable<Object> sources)
+        {
+            var folders = sources.Where(source => source).Select(AssetDatabase.GetAssetPath)
+                .Select(path => AssetDatabase.IsValidFolder(path) ? path : Path.GetDirectoryName(path)?.Replace('\\', '/'))
+                .Where(path => path == "Assets" || path?.StartsWith("Assets/", StringComparison.Ordinal) == true)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            var folder = folders.FirstOrDefault() ?? "Assets";
+            while (folders.Any(path => path != folder && !path.StartsWith(folder + "/", StringComparison.Ordinal)))
+            {
+                folder = Path.GetDirectoryName(folder).Replace('\\', '/');
+            }
+
+            var assetPath = folder + "/" + DefaultFileName;
+            for (int index = 1; IsPathOccupied(assetPath); index++)
+            {
+                assetPath = folder + "/" + DefaultAtlasName + " " + index + AtlasExtension;
+            }
+
+            return assetPath;
+        }
+
         private static void RequireNewPath(string assetPath)
         {
             var name = Path.GetFileNameWithoutExtension(assetPath);
             if (string.IsNullOrWhiteSpace(name) || name.StartsWith(".", StringComparison.Ordinal) ||
                 name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 !assetPath.StartsWith("Assets/", StringComparison.Ordinal) ||
-                !assetPath.EndsWith(".spriteatlasv2", StringComparison.Ordinal) || assetPath.Contains('\\') ||
+                !assetPath.EndsWith(AtlasExtension, StringComparison.Ordinal) || assetPath.Contains('\\') ||
                 assetPath.Split('/').Any(segment => segment == "." || segment == ".." || segment.Length == 0) ||
                 !AssetDatabase.IsValidFolder(Path.GetDirectoryName(assetPath)?.Replace('\\', '/')) ||
-                File.Exists(assetPath) || File.Exists(assetPath + ".meta") ||
-                Directory.Exists(assetPath) || Directory.Exists(assetPath + ".meta"))
+                IsPathOccupied(assetPath))
             {
                 throw new IOException("请在已有 Assets 目录下选择新的 .spriteatlasv2 路径：" + assetPath);
             }
         }
+
+        private static bool IsPathOccupied(string assetPath) =>
+            File.Exists(assetPath) || File.Exists(assetPath + ".meta") ||
+            Directory.Exists(assetPath) || Directory.Exists(assetPath + ".meta") ||
+            !string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(assetPath, AssetPathToGUIDOptions.OnlyExistingAssets));
 
         private static void RemoveFailedAtlas(string path, byte[] expectedBytes, string importedGuid, AddressableAssetSettings settings)
         {

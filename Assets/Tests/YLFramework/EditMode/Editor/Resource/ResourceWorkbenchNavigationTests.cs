@@ -1,0 +1,831 @@
+using System;
+using System.Collections;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Build.DataBuilders;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Resource;
+
+namespace YLFramework.Tests.Resource
+{
+    [Category("YL.Resource.Addressables")]
+    public sealed class ResourceWorkbenchNavigationTests
+    {
+        [UnityTest]
+        public IEnumerator TabsKeepSelectionSeparateFromKeyboardFocusAndIgnoreSecondaryClicks()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-tabs")?.layout.width > 0, "workbench layout");
+                var overview = GetTabHeader(root, "overview");
+                var authoring = GetTabHeader(root, "authoring");
+                var delivery = GetTabHeader(root, "delivery");
+                var diagnostics = GetTabHeader(root, "diagnostics");
+                var beforeTabs = new Button();
+                root.Insert(0, beforeTabs);
+                beforeTabs.Focus();
+                yield return WaitFor(() => HasFocus(beforeTabs), "control before the tabs");
+
+                SendKey(beforeTabs, KeyCode.Tab, '\t');
+                yield return WaitFor(() => HasFocus(overview), "Tab focus on the active header");
+                Assert.That(root.ClassListContains("yl-focus-keyboard"), Is.True);
+                Assert.That(IsActive(root, "overview"), Is.True);
+                Assert.That(authoring.tabIndex, Is.EqualTo(-1));
+
+                SendKey(overview, KeyCode.RightArrow);
+                yield return WaitFor(() => HasFocus(authoring), "Right Arrow focuses the adjacent header");
+                Assert.That(IsActive(root, "overview"), Is.True);
+                SendKey(authoring, KeyCode.LeftArrow);
+                yield return WaitFor(() => HasFocus(overview), "Left Arrow returns to the first header");
+                SendKey(overview, KeyCode.LeftArrow);
+                yield return WaitFor(() => HasFocus(diagnostics), "Left Arrow wraps the tab strip");
+                Assert.That(IsActive(root, "overview"), Is.True);
+                Assert.That(diagnostics.tabIndex, Is.Zero);
+                Assert.That(overview.tabIndex, Is.EqualTo(-1));
+
+                SendKey(diagnostics, KeyCode.Return, '\n', EventModifiers.Control);
+                Assert.That(IsActive(root, "overview"), Is.True);
+                SendKey(diagnostics, KeyCode.Return, '\n');
+                Assert.That(IsActive(root, "diagnostics"), Is.True);
+                Assert.That(HasFocus(diagnostics), Is.True);
+
+                var help = root.Q<Button>("workbench-help-diagnostics");
+                var note = root.Q("workbench-help-diagnostics-note");
+                help.Focus();
+                yield return WaitFor(() => HasFocus(help), "diagnostics help focus");
+                SendKey(help, KeyCode.Return, '\n');
+                Assert.That(help.ClassListContains("yl-help-button-open"), Is.True);
+                Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(note.ClassListContains("yl-help-enter"), Is.False);
+                SendKey(help, KeyCode.Return, '\n');
+                Assert.That(help.ClassListContains("yl-help-button-open"), Is.False);
+                Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
+                diagnostics.Focus();
+                yield return WaitFor(() => HasFocus(diagnostics), "diagnostics header focus");
+
+                SendKey(diagnostics, KeyCode.LeftArrow);
+                yield return WaitFor(() => HasFocus(delivery), "Left Arrow focuses the delivery tab");
+                Assert.That(IsActive(root, "diagnostics"), Is.True);
+                SendKey(delivery, KeyCode.Space, ' ');
+                Assert.That(IsActive(root, "delivery"), Is.True);
+
+                SendPointer(authoring, EventType.MouseDown, button: 1);
+                SendPointer(authoring, EventType.MouseUp, button: 1);
+                Assert.That(IsActive(root, "delivery"), Is.True);
+                Assert.That(root.ClassListContains("yl-focus-keyboard"), Is.False);
+
+                SendPointer(authoring, EventType.MouseDown);
+                Assert.That(authoring.ClassListContains("yl-is-pressed"), Is.True);
+#if UNITY_6000_0_OR_NEWER
+                Assert.That(IsActive(root, "authoring"), Is.True);
+#else
+                Assert.That(IsActive(root, "delivery"), Is.True);
+#endif
+                SendPointer(authoring, EventType.MouseUp);
+                Assert.That(authoring.ClassListContains("yl-is-pressed"), Is.False);
+                Assert.That(IsActive(root, "authoring"), Is.True);
+
+                var field = new TextField();
+                root.Add(field);
+                field.Focus();
+                yield return WaitFor(() => HasFocusWithin(field), "text editor focus");
+                var input = (VisualElement)field.focusController.focusedElement;
+                SendKey(input, KeyCode.LeftArrow);
+                Assert.That(HasFocusWithin(field), Is.True);
+                Assert.That(IsActive(root, "authoring"), Is.True);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator OverflowingTabsRevealKeyboardFocusAndAllowPointerNavigation()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-tabs")?.layout.width > 0, "workbench layout");
+                var topbar = root.Q("workbench-topbar");
+                var tabs = new[]
+                {
+                    (Header: GetTabHeader(root, "overview"), Title: "总览"),
+                    (Header: GetTabHeader(root, "authoring"), Title: "资源编排"),
+                    (Header: GetTabHeader(root, "delivery"), Title: "构建与交付"),
+                    (Header: GetTabHeader(root, "diagnostics"), Title: "运行诊断")
+                };
+                var overview = tabs[0].Header;
+                var diagnostics = tabs[^1].Header;
+                var scroll = root.Q<ScrollView>("workbench-tab-scroll");
+                Assert.That(scroll, Is.Not.Null);
+                var viewport = scroll.contentViewport;
+                var layoutTolerance = 1f / EditorGUIUtility.pixelsPerPoint;
+                yield return WaitFor(() => tabs.All(tab => IsTabVisible(tab.Header)), "wide tab layout", DescribeBounds);
+                AssertTabTitlesFit();
+                foreach (var tab in tabs)
+                {
+                    AssertPickable(tab.Header);
+                }
+                var widePosition = window.position;
+                float wideViewportWidth = viewport.worldBound.width;
+                float topbarHeight = topbar.worldBound.height;
+                var actions = root.Q(className: "yl-topbar-actions");
+                var narrowPosition = new Rect(widePosition.x, widePosition.y, window.minSize.x, widePosition.height);
+                window.position = narrowPosition;
+                overview.Focus();
+                yield return WaitFor(() => viewport.worldBound.width < wideViewportWidth && HasFocus(overview),
+                    "narrow tab layout", DescribeBounds);
+                // 按当前字体和 DPI 下的实际标签宽度给右侧工具预留空间。
+                float lastTabEdge = diagnostics.worldBound.xMax - overview.worldBound.xMin;
+                actions.style.minWidth = topbar.contentRect.width - lastTabEdge + overview.worldBound.width;
+                yield return WaitFor(() => IsTabVisible(overview) && !IsTabVisible(diagnostics),
+                    "narrow viewport with a clipped last tab", DescribeBounds);
+                AssertTabTitlesFit();
+                Assert.That(viewport.worldBound.width, Is.GreaterThan(tabs.Max(tab => tab.Header.worldBound.width)));
+                Assert.That(topbar.worldBound.height, Is.EqualTo(topbarHeight).Within(1f));
+                AssertPickable(root.Q<Button>("workbench-validate"));
+
+                SendKey(overview, KeyCode.LeftArrow);
+                yield return WaitFor(() => HasFocus(diagnostics), "Left Arrow wraps to the last tab");
+                root.panel.Pick(viewport.worldBound.center);
+                Assert.That(IsTabVisible(diagnostics), Is.True, DescribeBounds());
+                Assert.That(IsActive(root, "overview"), Is.True);
+                SendKey(diagnostics, KeyCode.Return, '\n');
+                Assert.That(IsActive(root, "diagnostics"), Is.True);
+
+                SendKey(diagnostics, KeyCode.RightArrow);
+                yield return WaitFor(() => HasFocus(overview), "Right Arrow wraps to the first tab");
+                root.panel.Pick(viewport.worldBound.center);
+                Assert.That(IsTabVisible(overview), Is.True, DescribeBounds());
+                Assert.That(IsActive(root, "diagnostics"), Is.True);
+                SendKey(overview, KeyCode.Space, ' ');
+                Assert.That(IsActive(root, "overview"), Is.True);
+
+                var next = root.Q<Button>("workbench-tabs-next");
+                var previous = root.Q<Button>("workbench-tabs-previous");
+                Assert.That(next.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(previous.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+                for (int i = 0; i < 4 && !IsTabVisible(diagnostics); i++)
+                {
+                    float oldOffset = scroll.scrollOffset.x;
+                    ClickVisible(next);
+                    Assert.That(scroll.scrollOffset.x, Is.GreaterThan(oldOffset));
+                    yield return null;
+                }
+
+                Assert.That(IsTabVisible(diagnostics), Is.True, DescribeBounds());
+                Assert.That(IsActive(root, "overview"), Is.True);
+                ClickVisible(diagnostics);
+                Assert.That(IsActive(root, "diagnostics"), Is.True);
+                float rightOffset = scroll.scrollOffset.x;
+                ClickVisible(previous);
+                Assert.That(scroll.scrollOffset.x, Is.LessThan(rightOffset));
+                Assert.That(IsActive(root, "diagnostics"), Is.True);
+
+                window.position = widePosition;
+                yield return WaitFor(() => next.resolvedStyle.display == DisplayStyle.None &&
+                    previous.resolvedStyle.display == DisplayStyle.None && IsTabVisible(overview) &&
+                    IsTabVisible(diagnostics), "wide viewport restores all tabs and hides overflow buttons",
+                    DescribeBounds);
+                Assert.That(scroll.verticalScroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                Assert.That(scroll.horizontalScroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                AssertPickable(root.Q<Button>("workbench-validate"));
+
+                diagnostics.Focus();
+                yield return WaitFor(() => HasFocus(diagnostics), "focus the last tab before resizing");
+                window.position = narrowPosition;
+                yield return WaitFor(() => next.resolvedStyle.display == DisplayStyle.Flex && HasFocus(diagnostics) &&
+                    IsTabVisible(diagnostics) && !IsTabVisible(overview), "resize reveals the focused tab",
+                    DescribeBounds);
+                Assert.That(IsActive(root, "diagnostics"), Is.True);
+                var profile = root.Q<Button>("workbench-active-profile");
+                AssertPickable(profile);
+                SendKey(diagnostics, KeyCode.Tab, '\t');
+                yield return WaitFor(() => HasFocus(profile), "Tab goes directly to the profile button");
+                SendKey(profile, KeyCode.Tab, '\t', EventModifiers.Shift);
+                yield return WaitFor(() => HasFocus(diagnostics) && IsTabVisible(diagnostics),
+                    "Shift+Tab returns to the selected tab", DescribeBounds);
+
+                bool IsTabVisible(VisualElement header)
+                {
+                    var bounds = header.worldBound;
+                    var visible = viewport.worldBound;
+                    return bounds.width > 0f && bounds.height > 0f &&
+                        bounds.xMin >= visible.xMin - layoutTolerance && bounds.xMax <= visible.xMax + layoutTolerance &&
+                        bounds.yMin >= visible.yMin - layoutTolerance && bounds.yMax <= visible.yMax + layoutTolerance;
+                }
+
+                void AssertTabTitlesFit()
+                {
+                    foreach (var (header, title) in tabs)
+                    {
+#if UNITY_6000_0_OR_NEWER
+                        var text = header.Q<Label>(className: Tab.tabHeaderLabelUssClassName);
+#else
+                        var text = (Button)header;
+#endif
+                        Assert.That(text, Is.Not.Null, header.name);
+                        Assert.That(text.text, Is.EqualTo(title), header.name);
+                        Assert.That(text.resolvedStyle.visibility, Is.EqualTo(Visibility.Visible), title);
+                        var width = text.MeasureTextSize(title, float.NaN, VisualElement.MeasureMode.Undefined,
+                            float.NaN, VisualElement.MeasureMode.Undefined).x;
+                        Assert.That(width, Is.GreaterThan(0f), title);
+                        Assert.That(text.contentRect.width + layoutTolerance, Is.GreaterThanOrEqualTo(width), title);
+                    }
+                }
+
+                string DescribeBounds() =>
+                    $"viewport={viewport.worldBound}, overview={overview.worldBound}, diagnostics={diagnostics.worldBound}";
+
+                void AssertPickable(VisualElement element)
+                {
+                    var picked = root.panel.Pick(element.worldBound.center);
+                    Assert.That(picked == element || (picked != null && element.Contains(picked)), Is.True,
+                        $"{element.name} is covered by {picked?.name}");
+                }
+
+                void ClickVisible(VisualElement element)
+                {
+                    AssertPickable(element);
+                    SendPointer(element, EventType.MouseDown);
+                    SendPointer(element, EventType.MouseUp);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator MenuTracksPointerPressOpenAndKeyboardCandidateIndependently()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-tabs")?.layout.width > 0, "workbench layout");
+                var profile = root.Q<Button>("workbench-active-profile");
+                var mode = root.Q<Button>("resource-play-mode");
+                Assert.That(profile.ClassListContains("yl-menu-trigger"), Is.True);
+                Assert.That(mode.ClassListContains("yl-menu-trigger"), Is.True);
+
+                var anchor = new Button { text = "Test menu" };
+                int invoked = 0;
+                bool hadFocusWhenInvoked = false;
+                anchor.clicked += () =>
+                {
+                    var menu = new ResourceWorkbenchMenu();
+                    menu.Add("Current", null, "Unavailable", isChecked: true);
+                    menu.AddSeparator();
+                    menu.Add("Remove", () =>
+                    {
+                        invoked++;
+                        hadFocusWhenInvoked = HasFocus(anchor);
+                    }, shortcut: "Del", isDangerous: true);
+                    menu.Open(anchor);
+                };
+                ResourceWorkbenchMenu.BindTrigger(anchor);
+                root.Insert(0, anchor);
+                yield return WaitFor(() => anchor.layout.width > 0, "menu anchor layout");
+
+                SendPointer(anchor, EventType.MouseDown);
+                Assert.That(anchor.ClassListContains("yl-is-pressed"), Is.True);
+                Assert.That(anchor.ClassListContains("yl-menu-trigger-open"), Is.False);
+                SendPointer(anchor, EventType.MouseUp);
+                var popup = FindPopup(root);
+                Assert.That(popup, Is.Not.Null);
+                Assert.That(anchor.ClassListContains("yl-menu-trigger-open"), Is.True);
+                Assert.That(anchor.ClassListContains("yl-is-pressed"), Is.False);
+
+                var menuContent = popup.Q<ScrollView>().contentContainer;
+                yield return WaitFor(() => HasFocus(menuContent), "native menu focus");
+                var current = menuContent[0];
+                var remove = menuContent[2];
+                var caption = remove.Q<Label>(className: "yl-workbench-menu-caption");
+                var hint = remove.Q<Label>(className: "yl-workbench-menu-shortcut");
+                Assert.That(current.enabledSelf, Is.False);
+                Assert.That(current.ClassListContains("yl-workbench-menu-row--disabled"), Is.True);
+                Assert.That(remove.ClassListContains("yl-workbench-menu-row--dangerous"), Is.True);
+                Assert.That(caption.text, Is.EqualTo("Remove"));
+                Assert.That(hint.text, Is.EqualTo("Del"));
+                Assert.That(hint.parent, Is.SameAs(caption.parent));
+#if UNITY_6000_0_OR_NEWER
+                Assert.That(caption.parent.ClassListContains("yl-workbench-menu-content"), Is.True);
+#else
+                Assert.That(caption.parent, Is.SameAs(remove));
+                Assert.That(remove.ClassListContains("yl-workbench-menu-content"), Is.False);
+#endif
+
+                SendKey(menuContent, KeyCode.DownArrow);
+                Assert.That(popup.ClassListContains("yl-focus-keyboard"), Is.True);
+                Assert.That(root.ClassListContains("yl-focus-keyboard"), Is.True);
+                SendKey(menuContent, KeyCode.Return, '\n');
+                yield return WaitFor(() => invoked == 1, "enabled menu command");
+                Assert.That(hadFocusWhenInvoked, Is.True);
+                Assert.That(FindPopup(root), Is.Null);
+                Assert.That(anchor.ClassListContains("yl-menu-trigger-open"), Is.False);
+
+                SendKey(anchor, KeyCode.Return, '\n');
+                popup = FindPopup(root);
+                Assert.That(popup, Is.Not.Null);
+                Assert.That(popup.ClassListContains("yl-menu-enter"), Is.False);
+                menuContent = popup.Q<ScrollView>().contentContainer;
+                yield return WaitFor(() => HasFocus(menuContent), "keyboard-opened menu focus");
+                remove = menuContent[2];
+                yield return WaitFor(() => CanPickMenuRow(remove), "pointer can reach the enabled menu row");
+                foreach (int button in new[] { 1, 2 })
+                {
+                    SendMenuPointer(window, remove, EventType.MouseMove);
+                    SendMenuPointer(window, remove, EventType.MouseDown, button);
+                    Assert.That(remove.ClassListContains("yl-is-pressed"), Is.False);
+                    SendMenuPointer(window, remove, EventType.MouseUp, button);
+                    yield return null;
+                    Assert.That(invoked, Is.EqualTo(1), $"Mouse button {button} invoked the command.");
+                    Assert.That(FindPopup(root), Is.SameAs(popup));
+                }
+                SendMenuPointer(window, remove, EventType.MouseDown);
+                Assert.That(remove.ClassListContains("yl-is-pressed"), Is.True);
+                SendMenuPointer(window, remove, EventType.MouseUp);
+                yield return WaitFor(() => invoked == 2, "primary mouse click invokes the menu command");
+                Assert.That(hadFocusWhenInvoked, Is.True);
+                Assert.That(FindPopup(root), Is.Null);
+
+                SendKey(anchor, KeyCode.Return, '\n');
+                menuContent = FindPopup(root).Q<ScrollView>().contentContainer;
+                yield return WaitFor(() => HasFocus(menuContent), "reopened menu receives focus");
+                SendKey(menuContent, KeyCode.Escape);
+                yield return WaitFor(() => HasFocus(anchor) && FindPopup(root) == null, "Escape restores the anchor");
+                Assert.That(anchor.ClassListContains("yl-menu-trigger-open"), Is.False);
+                Assert.That(invoked, Is.EqualTo(2));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator MenuReleasesClosedPopupsAndClosesWhenItsAnchorDetaches()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-tabs")?.layout.width > 0, "workbench layout");
+                var anchor = new Button { text = "Test context menu" };
+                root.Insert(0, anchor);
+                anchor.Focus();
+                yield return WaitFor(() => anchor.layout.width > 0 && HasFocus(anchor), "context menu anchor");
+                int anchorChildren = anchor.hierarchy.childCount;
+                int scopeChildren = root.hierarchy.childCount;
+                var closedPopups = new WeakReference[6];
+                for (int i = 0; i < closedPopups.Length; i++)
+                {
+                    closedPopups[i] = OpenContextMenu(anchor);
+                    yield return WaitFor(() => FindPopup(root)?.Q<ScrollView>().contentContainer is { } content &&
+                        HasFocus(content),
+                        "context menu focus");
+                    SendKey(FindPopup(root).Q<ScrollView>().contentContainer, KeyCode.Escape);
+                    yield return WaitFor(() => FindPopup(root) == null && HasFocus(anchor) &&
+                        anchor.hierarchy.childCount == anchorChildren && root.hierarchy.childCount == scopeChildren,
+                        "context menu restores its anchor and removes the temporary target from the window");
+                }
+
+                yield return null;
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                Assert.That(closedPopups.Count(popup => popup.IsAlive), Is.Zero,
+                    "Closed popups are still retained while the anchor is alive.");
+
+                OpenContextMenu(anchor);
+                yield return WaitFor(() => FindPopup(root)?.Q<ScrollView>().contentContainer is { } content &&
+                    HasFocus(content),
+                    "final context menu focus");
+                Assert.That(anchor.ClassListContains("yl-context-anchor-open"), Is.True);
+                anchor.RemoveFromHierarchy();
+                Assert.That(FindPopup(root), Is.Null);
+                Assert.That(anchor.ClassListContains("yl-context-anchor-open"), Is.False);
+                Assert.That(anchor.hierarchy.childCount, Is.EqualTo(anchorChildren));
+                Assert.That(root.hierarchy.childCount, Is.EqualTo(scopeChildren - 1));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SecondaryClicksCannotChangeActiveProfileOrPlayMode()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            const string Alternate = "Other Profile";
+            string folder = "Assets/YLWorkbenchMenu-" + Guid.NewGuid().ToString("N");
+            string cachePath = ResourcePlayModeScripts.CachePath;
+            byte[] cacheBefore = ReadMenuCache(cachePath);
+            var cacheStamp = File.GetLastWriteTimeUtc(cachePath);
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", Path.GetFileName(folder));
+                var profileSettings = AddressableAssetSettings.Create(folder + "/Config", "Settings", true, true);
+                string activeProfile = ResourceActiveProfiles.Read(profileSettings).ActiveId;
+                profileSettings.profileSettings.AddProfile(Alternate, activeProfile);
+                AssetDatabase.SaveAssetIfDirty(profileSettings);
+                ResourceWorkbenchWindow.OpenForSelection(profileSettings);
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                window.Focus();
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<Button>("workbench-active-profile")?.layout.width > 0,
+                    "Profile menu trigger");
+                var chip = root.Q<Button>("workbench-active-profile");
+                Assert.That(chip.enabledInHierarchy, Is.True);
+                yield return VerifySecondaryClicks(window, chip, Alternate,
+                    () => Assert.That(ResourceActiveProfiles.Read(profileSettings).ActiveId, Is.EqualTo(activeProfile)));
+
+                var projectSettings = AddressableAssetSettingsDefaultObject.GetSettings(false);
+                yield return WaitFor(() => ResourcePlayModeScripts.CanSwitch(projectSettings), "editable Play Mode menu");
+                ResourceWorkbenchWindow.OpenForSelection(projectSettings);
+                var mode = root.Q<Button>("resource-play-mode");
+                yield return WaitFor(() => mode.enabledInHierarchy && mode.layout.width > 0, "Play Mode menu trigger");
+                byte[] previousCache = ReadMenuCache(cachePath);
+                int packedIndex = projectSettings.DataBuilders.FindIndex(builder => builder is BuildScriptPackedPlayMode);
+                Assert.That(packedIndex, Is.GreaterThanOrEqualTo(0));
+                bool hasCachedIndex = ResourcePlayModeCache.TryReadInstalledFormat(cachePath, out int cachedIndex);
+                Assert.That(hasCachedIndex || previousCache == null, Is.True, "Fixture uses the installed preference format.");
+                string modeCaption = hasCachedIndex && cachedIndex == packedIndex
+                    ? "快速直读资产数据库"
+                    : "使用已构建内容";
+                string previousLabel = mode.text;
+                yield return VerifySecondaryClicks(window, mode, modeCaption, () =>
+                {
+                    Assert.That(mode.text, Is.EqualTo(previousLabel));
+                    Assert.That(ReadMenuCache(cachePath), Is.EqualTo(previousCache));
+                });
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                if (AssetDatabase.IsValidFolder(folder))
+                {
+                    AssetDatabase.DeleteAsset(folder);
+                }
+                if (cacheBefore == null)
+                {
+                    File.Delete(cachePath);
+                }
+                else if (!cacheBefore.SequenceEqual(ReadMenuCache(cachePath) ?? Array.Empty<byte>()))
+                {
+                    File.WriteAllBytes(cachePath, cacheBefore);
+                    File.SetLastWriteTimeUtc(cachePath, cacheStamp);
+                }
+            }
+        }
+
+        private static IEnumerator VerifySecondaryClicks(EditorWindow window, Button anchor, string caption, Action verify)
+        {
+            anchor.Focus();
+            yield return WaitFor(() => HasFocus(anchor), "selector has focus");
+            float closedWidth = anchor.worldBound.width;
+            int childCount = anchor.hierarchy.childCount;
+            SendKey(anchor, KeyCode.Return, '\n');
+            var popup = FindPopup(anchor);
+            Assert.That(popup, Is.Not.Null);
+            var row = popup.Query(className: "yl-workbench-menu-row").ToList()
+                .Single(item => item.Q<Label>(className: "yl-workbench-menu-caption").text == caption);
+            Assert.That(row.enabledInHierarchy, Is.True);
+            var content = popup.Q<ScrollView>().contentContainer;
+            yield return WaitFor(() => HasFocus(content) && CanPickMenuRow(row), "selector item is focusable and clickable");
+            Assert.That(anchor.worldBound.width, Is.EqualTo(closedWidth).Within(0.5f / EditorGUIUtility.pixelsPerPoint),
+                "Opening the menu must preserve the text button's measured width.");
+            Assert.That(anchor.hierarchy.childCount, Is.EqualTo(childCount), "Keep the real trigger's text layout intact.");
+            foreach (int button in new[] { 1, 2 })
+            {
+                SendMenuPointer(window, row, EventType.MouseMove);
+                SendMenuPointer(window, row, EventType.MouseDown, button);
+                SendMenuPointer(window, row, EventType.MouseUp, button);
+                yield return null;
+                verify();
+                Assert.That(FindPopup(anchor), Is.SameAs(popup));
+            }
+            SendKey(content, KeyCode.Escape);
+            yield return WaitFor(() => FindPopup(anchor) == null && HasFocus(anchor), "selector restores focus on Escape");
+        }
+
+        private static byte[] ReadMenuCache(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WeakReference OpenContextMenu(VisualElement anchor)
+        {
+            var menu = new ResourceWorkbenchMenu();
+            menu.Add("Test command", () => { });
+            var bounds = anchor.worldBound;
+            menu.Open(anchor, new Vector2(bounds.xMin, bounds.yMax));
+            var popup = FindPopup(anchor);
+            Assert.That(popup, Is.Not.Null);
+            return new WeakReference(popup);
+        }
+
+        private static bool CanPickMenuRow(VisualElement row)
+        {
+            var hit = row.panel?.Pick(row.worldBound.center);
+            return row.layout.height > 0 && hit != null && (hit == row || row.Contains(hit));
+        }
+
+        private static void SendMenuPointer(EditorWindow window, VisualElement row, EventType type, int button = 0)
+        {
+            Assert.That(CanPickMenuRow(row), Is.True);
+            window.SendEvent(new Event
+            {
+                type = type,
+                button = button,
+                clickCount = type == EventType.MouseMove ? 0 : 1,
+                mousePosition = row.worldBound.center
+            });
+        }
+
+        [UnityTest]
+        public IEnumerator SelectedRowsKeepTheirMarkerAndUseTheInactivePaletteWhenFocusLeaves()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-shell")?.layout.width > 0, "workbench layout");
+                var shell = root.Q("workbench-shell");
+                var table = new ListView(new[] { "一", "二", "三" }, 28, () => new Label(),
+                    (element, index) => ((Label)element).text = index.ToString())
+                {
+                    selectionType = SelectionType.Multiple
+                };
+                table.style.height = 90;
+                table.style.flexShrink = 0;
+                ResourceWorkbenchInteraction.BindCollection(table);
+                shell.Insert(0, table);
+                var outside = root.Q<Button>("workbench-validate");
+                var input = table.Q<ScrollView>().contentContainer;
+                yield return WaitFor(() => table.Query(className: "unity-collection-view__item").ToList().Count >= 2,
+                    "recycled rows bound");
+                table.SetSelection(new[] { 0, 1 });
+                // USS 的 2 个逻辑像素在编辑器面板内会对齐到最近的物理像素。
+                float pixelsPerPoint = EditorGUIUtility.pixelsPerPoint;
+                float markerWidth = Mathf.Round(2f * pixelsPerPoint) / pixelsPerPoint;
+
+                foreach (bool isDark in new[] { true, false })
+                {
+                    root.EnableInClassList("yl-dark", isDark);
+                    root.EnableInClassList("yl-light", !isDark);
+                    input.Focus();
+                    yield return WaitFor(() => table.ClassListContains("yl-collection-focused") && HasFocusWithin(table),
+                        "focus inside selection");
+                    var rows = table.Query(className: "unity-collection-view__item--selected").ToList();
+                    Assert.That(rows.Count, Is.EqualTo(2));
+                    var accent = ReadColor(isDark ? "#4C9AFF" : "#2569B9");
+                    var active = ReadColor(isDark ? "#2F486A" : "#BBD2EF");
+                    var hover = ReadColor(isDark ? "#39567F" : "#A8C5E9");
+                    yield return WaitFor(() => rows.All(row => Mathf.Approximately(row.resolvedStyle.borderLeftWidth, markerWidth) &&
+                        row.resolvedStyle.borderLeftColor == accent &&
+                        (row.resolvedStyle.backgroundColor == active || row.resolvedStyle.backgroundColor == hover)),
+                        "focused multi-selection in the active theme", DescribeRows);
+
+                    outside.Focus();
+                    var inactive = ReadColor(isDark ? "#2D3B4B" : "#D8E1ED");
+                    yield return WaitFor(() => HasFocus(outside) && !table.ClassListContains("yl-collection-focused") &&
+                        rows.All(row => Mathf.Approximately(row.resolvedStyle.borderLeftWidth, markerWidth) &&
+                            row.resolvedStyle.borderLeftColor == accent &&
+                            row.resolvedStyle.backgroundColor == inactive), "persistent inactive selection", DescribeRows);
+                    Assert.That(table.selectedIndices, Is.EquivalentTo(new[] { 0, 1 }));
+
+                    string DescribeRows() => $"Dark={isDark}, list={string.Join(" ", table.GetClasses())}, " +
+                        string.Join(" / ", rows.Select(row => $"width={row.resolvedStyle.borderLeftWidth}, " +
+                            $"border={ColorUtility.ToHtmlStringRGBA(row.resolvedStyle.borderLeftColor)}, " +
+                            $"fill={ColorUtility.ToHtmlStringRGBA(row.resolvedStyle.backgroundColor)}, " +
+                            $"classes={string.Join(" ", row.GetClasses())}"));
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private static Color ReadColor(string hex)
+        {
+            Assert.That(ColorUtility.TryParseHtmlString(hex, out var color), Is.True);
+            return color;
+        }
+
+        [UnityTest]
+        public IEnumerator SelectMenuTracksInputBoundsAboveAndBelowAndRestoresKeyboardFocus()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-shell")?.layout.height > 200, "shell layout");
+                var host = new VisualElement();
+                host.style.position = Position.Absolute;
+                host.style.left = 12;
+                host.style.width = 480;
+                host.style.top = 50;
+                root.Q("workbench-shell").Add(host);
+                var field = new ResourceWorkbenchMenu.SelectField<string>("新条目地址",
+                    new[] { "完整资产路径", "文件名" }.ToList(), "完整资产路径", name => name);
+                host.Add(field);
+                var box = field.Q(className: "yl-select-box");
+                yield return WaitFor(() => box.worldBound.width > 216, "input layout");
+                foreach (bool flip in new[] { false, true })
+                {
+                    if (flip)
+                    {
+                        // 第二次让输入框越过面板右缘，同时验证横向夹紧和向上翻转。
+                        host.style.left = root.layout.width - 430;
+                        host.style.top = root.layout.height - 48;
+                        yield return WaitFor(() => box.worldBound.yMax > root.worldBound.yMax - 60, "lower anchor");
+                        ResourceWorkbenchViewTests.SendPointerClick(box, 0);
+                    }
+                    else
+                    {
+                        field.Focus();
+                        SendKey(field, KeyCode.Return, '\n');
+                    }
+                    var popup = FindPopup(root);
+                    Assert.That(popup, Is.Not.Null);
+                    var scroll = popup.Q<ScrollView>();
+                    if (flip)
+                    {
+                        // 用非整数间距覆盖内层开销，避免测试依赖本机缩放和 Unity 默认皮肤。
+                        scroll.style.marginTop = 1.5f;
+                        scroll.style.paddingBottom = 2.25f;
+                        scroll.contentViewport.style.borderTopWidth = 1;
+                        scroll.contentViewport.style.paddingBottom = 1.5f;
+                    }
+                    yield return WaitFor(() => popup.layout.height > 40 && HasFocusWithin(popup), "menu layout");
+                    yield return null;
+                    string geometry = $"flip={flip}, box={box.worldBound}, popup={popup.worldBound}, " +
+                        $"overlay={popup.parent.worldBound}, panel={root.panel.visualTree.worldBound}";
+                    Assert.That(popup.worldBound.width, Is.EqualTo(box.worldBound.width).Within(1), geometry);
+                    var panelBounds = root.panel.visualTree.worldBound;
+                    if (flip)
+                    {
+                        Assert.That(box.worldBound.xMax, Is.GreaterThan(panelBounds.xMax), geometry);
+                        Assert.That(popup.worldBound.xMax, Is.EqualTo(panelBounds.xMax).Within(1), geometry);
+                    }
+                    else
+                    {
+                        Assert.That(popup.worldBound.xMin, Is.EqualTo(box.worldBound.xMin).Within(1), geometry);
+                    }
+                    Assert.That(flip ? popup.worldBound.yMax : popup.worldBound.yMin,
+                        Is.EqualTo(flip ? box.worldBound.yMin : box.worldBound.yMax).Within(1), geometry);
+                    var rows = popup.Query(className: "yl-workbench-menu-row").ToList();
+                    Assert.That(rows.Count, Is.EqualTo(2));
+                    Assert.That(scroll.verticalScroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), geometry);
+                    Assert.That(scroll.verticalScrollerVisibility, Is.EqualTo(ScrollerVisibility.Hidden));
+                    var viewport = scroll.contentViewport.LocalToWorld(scroll.contentViewport.contentRect);
+                    Assert.That(rows[0].worldBound.yMin, Is.GreaterThanOrEqualTo(viewport.yMin - 1), geometry);
+                    Assert.That(rows[1].worldBound.yMax, Is.LessThanOrEqualTo(viewport.yMax + 1), geometry);
+                    Assert.That(scroll.contentContainer.layout.height, Is.LessThanOrEqualTo(viewport.height + 1), geometry);
+                    int next = flip ? 0 : 1;
+                    ResourceWorkbenchViewTests.SendPointerClick(rows[next], 0);
+                    yield return WaitFor(() => field.index == next && HasFocus(field), "selection and focus");
+                    Assert.That(field.value, Is.EqualTo(field.choices[next]));
+                    Assert.That(FindPopup(root), Is.Null);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LongSelectMenuScrollsToAndSelectsTheLastGroup()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-shell")?.layout.height > 200, "shell layout");
+                var groups = Enumerable.Range(1, 100).Select(index => $"分组 {index}").ToList();
+                var field = new ResourceWorkbenchMenu.SelectField<string>("目标分组", groups, groups[0], name => name);
+                field.style.position = Position.Absolute;
+                field.style.left = 12;
+                field.style.top = 48;
+                field.style.width = 360;
+                root.Q("workbench-shell").Add(field);
+                yield return WaitFor(() => field.layout.height > 0, "group selector layout");
+                field.Focus();
+                SendKey(field, KeyCode.Return, '\n');
+                var popup = FindPopup(root);
+                Assert.That(popup, Is.Not.Null);
+                var scroll = popup.Q<ScrollView>();
+                yield return WaitFor(() => HasFocusWithin(popup) && scroll.verticalScroller.highValue > 0 &&
+                    scroll.verticalScroller.resolvedStyle.display == DisplayStyle.Flex, "long menu scrollbar");
+                Assert.That(scroll.verticalScrollerVisibility, Is.EqualTo(ScrollerVisibility.Auto));
+                Assert.That(popup.worldBound.yMax, Is.LessThanOrEqualTo(root.panel.visualTree.worldBound.yMax + 1));
+                var last = scroll.contentContainer[groups.Count - 1];
+                Assert.That(last.worldBound.yMin, Is.GreaterThan(scroll.contentViewport.worldBound.yMax));
+                scroll.verticalScroller.value = scroll.verticalScroller.highValue;
+                yield return WaitFor(() => scroll.scrollOffset.y > 0 && CanPickMenuRow(last), "last group is reachable");
+                ResourceWorkbenchViewTests.SendPointerClick(last, 0);
+                yield return WaitFor(() => field.value == groups[^1] && FindPopup(root) == null && HasFocus(field),
+                    "last group selection and focus return");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private static ResourceWorkbenchWindow OpenWindow()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var window = ScriptableObject.CreateInstance<ResourceWorkbenchWindow>();
+            window.position = new Rect(80, 80, 1000, 640);
+            window.Show();
+            window.Focus();
+            return window;
+        }
+
+        private static VisualElement GetTabHeader(VisualElement root, string page)
+        {
+            string name = "workbench-tab-" + page;
+#if UNITY_6000_0_OR_NEWER
+            var header = root.Q<Tab>(name).tabHeader;
+#else
+            var header = root.Q<Button>(name);
+#endif
+            Assert.That(header.ClassListContains("yl-tab-key-target"), Is.True);
+            return header;
+        }
+
+        private static bool IsActive(VisualElement root, string page)
+        {
+#if UNITY_6000_0_OR_NEWER
+            return root.Q<TabView>("workbench-pages").activeTab == root.Q<Tab>("workbench-tab-" + page);
+#else
+            return GetTabHeader(root, page).parent.ClassListContains("yl-tab-active");
+#endif
+        }
+
+        private static bool HasFocus(VisualElement target) => target.focusController?.focusedElement == target;
+
+        private static bool HasFocusWithin(VisualElement target) =>
+            target.focusController?.focusedElement is VisualElement focused &&
+            (focused == target || target.Contains(focused));
+
+        private static VisualElement FindPopup(VisualElement root) => root.panel.visualTree.Q("workbench-menu");
+
+        private static void SendKey(VisualElement target, KeyCode key, char character = '\0',
+            EventModifiers modifiers = EventModifiers.None)
+        {
+            using var evt = KeyDownEvent.GetPooled(new Event
+            {
+                type = EventType.KeyDown,
+                keyCode = key,
+                character = character,
+                modifiers = modifiers
+            });
+            evt.target = target;
+            target.SendEvent(evt);
+        }
+
+        private static void SendPointer(VisualElement target, EventType type, int button = 0)
+        {
+            var native = new Event { type = type, button = button, mousePosition = target.worldBound.center };
+            using EventBase evt = type == EventType.MouseDown
+                ? PointerDownEvent.GetPooled(native)
+                : PointerUpEvent.GetPooled(native);
+            evt.target = target;
+            target.SendEvent(evt);
+        }
+
+        private static IEnumerator WaitFor(Func<bool> condition, string step, Func<string> details = null)
+        {
+            double deadline = EditorApplication.timeSinceStartup + 10d;
+            while (EditorApplication.timeSinceStartup < deadline && !condition())
+            {
+                yield return null;
+            }
+            if (!condition())
+            {
+                Assert.Fail(details == null ? step : $"{step}: {details()}");
+            }
+        }
+    }
+}

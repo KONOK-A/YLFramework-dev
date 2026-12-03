@@ -10,6 +10,26 @@ namespace YLFramework.Editor.Resource
     /// <summary>编排视图按需读取官方条目。浏览仅更新官方文件夹枚举缓存。</summary>
     internal sealed class ResourceWorkbenchQuery
     {
+        internal readonly struct LabelFilter : IEquatable<LabelFilter>
+        {
+            internal LabelFilter(string label)
+            {
+                Label = label;
+            }
+
+            internal static LabelFilter Unlabeled => default;
+            internal string Label
+            {
+                get;
+            }
+            internal bool IsUnlabeled => Label == null;
+            internal string Caption => Label ?? "无标签";
+
+            public bool Equals(LabelFilter other) => StringComparer.Ordinal.Equals(Label, other.Label);
+            public override bool Equals(object obj) => obj is LabelFilter other && Equals(other);
+            public override int GetHashCode() => Label == null ? 0 : StringComparer.Ordinal.GetHashCode(Label);
+        }
+
         internal sealed class Group
         {
             internal readonly AddressableAssetGroup Asset;
@@ -43,6 +63,9 @@ namespace YLFramework.Editor.Resource
             internal readonly string[] Labels;
             internal readonly string LabelText;
             internal readonly bool Folder;
+            internal readonly bool IsCollection;
+            internal readonly bool IsMissingAsset;
+            internal bool IsContainer => Folder || IsCollection;
             internal readonly bool CanEdit;
             internal bool IsInherited => SourceGuid != null;
             internal (AddressableAssetGroup Group, string Guid, string Source) Identity => (Group.Asset, AssetGuid, SourceGuid);
@@ -52,20 +75,42 @@ namespace YLFramework.Editor.Resource
                 Group = group;
                 AssetGuid = entry.guid;
                 SourceGuid = sourceGuid;
-                Path = entry.AssetPath;
+                // 显式 GUID 直接读取资产数据库，避免官方条目缓存保留移动或删除前的路径。
+                bool hasAssetGuid = sourceGuid == null && !entry.IsSubAsset &&
+                    System.Guid.TryParseExact(AssetGuid, "N", out _);
+                Path = hasAssetGuid ? AssetDatabase.GUIDToAssetPath(AssetGuid) : entry.AssetPath;
                 Address = entry.address;
                 Folder = !string.IsNullOrEmpty(Path) && AssetDatabase.IsValidFolder(Path);
-                Type = Folder ? "文件夹" : string.IsNullOrEmpty(Path) ? "资产丢失" :
-                    AssetDatabase.GetMainAssetTypeAtPath(Path)?.Name ?? "未知";
+                var type = Folder || string.IsNullOrEmpty(Path) ? null : AssetDatabase.GetMainAssetTypeAtPath(Path);
+                IsMissingAsset = hasAssetGuid && type == null && !Folder &&
+                    (string.IsNullOrEmpty(Path) ||
+                        string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(Path, AssetPathToGUIDOptions.OnlyExistingAssets)));
+                if (IsMissingAsset)
+                {
+                    Path = null;
+                }
+                Type = Folder ? "文件夹" : IsMissingAsset ? "资产丢失" :
+                    type?.Name ?? "未知";
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+                IsCollection = ResourceEntryCollection.IsCollection(Path);
+#else
+                IsCollection = false;
+#endif
                 Labels = entry.labels.OrderBy(label => label, StringComparer.Ordinal).ToArray();
                 LabelText = string.Join("、", Labels);
                 CanEdit = sourceGuid == null && group.CanEdit && !entry.ReadOnly && !entry.IsSubAsset &&
                     !string.IsNullOrEmpty(AssetGuid);
             }
 
-            internal bool Matches(string query, string label)
+            internal bool Matches(string query, LabelFilter? label, bool showMissingOnly = false)
             {
-                if (label != null && Array.IndexOf(Labels, label) < 0)
+                if (showMissingOnly && !IsMissingAsset)
+                {
+                    return false;
+                }
+
+                if (label is LabelFilter filter && (filter.IsUnlabeled
+                    ? Labels.Length != 0 : Array.IndexOf(Labels, filter.Label) < 0))
                 {
                     return false;
                 }
@@ -79,7 +124,9 @@ namespace YLFramework.Editor.Resource
         }
 
         private readonly AddressableAssetSettings _settings;
+        private ResourceAddressablesAuthoring.EntryReader _entryReader;
         private readonly List<Row> _explicit = new();
+        private readonly HashSet<(AddressableAssetGroup Group, string Guid)> _explicitKeys = new();
         private readonly Dictionary<string, int> _labelCounts = new(StringComparer.Ordinal);
         private readonly Dictionary<(AddressableAssetGroup Group, string Guid), Row[]> _expanded = new();
 
@@ -123,6 +170,7 @@ namespace YLFramework.Editor.Resource
 
                     var row = new Row(group, entry);
                     _explicit.Add(row);
+                    _explicitKeys.Add((group.Asset, row.AssetGuid));
                     foreach (var label in row.Labels)
                     {
                         if (label != null)
@@ -139,8 +187,13 @@ namespace YLFramework.Editor.Resource
 
         internal int CountEntriesWithLabel(string label) => _labelCounts.TryGetValue(label, out var count) ? count : 0;
 
-        internal List<Row> FindRows(AddressableAssetGroup group, string query, string label,
-            IReadOnlyCollection<(AddressableAssetGroup Group, string Guid)> expandedFolders)
+        internal int CountUnlabeledEntries() => _explicit.Count(row => row.Labels.Length == 0);
+
+        internal int CountMissingAssets(AddressableAssetGroup group) =>
+            _explicit.Count(row => row.IsMissingAsset && (!group || row.Group.Asset == group));
+
+        internal List<Row> FindRows(AddressableAssetGroup group, string query, LabelFilter? label,
+            IReadOnlyCollection<(AddressableAssetGroup Group, string Guid)> expandedFolders, bool showMissingOnly = false)
         {
             var rows = new List<Row>();
             foreach (var row in _explicit)
@@ -150,12 +203,12 @@ namespace YLFramework.Editor.Resource
                     continue;
                 }
 
-                if (row.Matches(query, label))
+                if (row.Matches(query, label, showMissingOnly))
                 {
                     rows.Add(row);
                 }
 
-                if (row.Folder && expandedFolders.Contains((row.Group.Asset, row.AssetGuid)))
+                if (!showMissingOnly && row.IsContainer && expandedFolders.Contains((row.Group.Asset, row.AssetGuid)))
                 {
                     foreach (var child in Expand(row))
                     {
@@ -166,18 +219,87 @@ namespace YLFramework.Editor.Resource
                     }
                 }
             }
+
+            if (showMissingOnly)
+            {
+                return rows;
+            }
+
+            var exactGuid = GetExactAssetGuid(query);
+            if (!string.IsNullOrEmpty(exactGuid))
+            {
+                rows.RemoveAll(row => row.IsInherited && row.AssetGuid == exactGuid);
+                if (!_explicit.Any(row => row.AssetGuid == exactGuid && CanExpand(row.Group.Asset)))
+                {
+                    var source = FindInheritedSource(null, exactGuid);
+                    if (source != null && (!group || source.Group.Asset == group))
+                    {
+                        var match = Expand(source).FirstOrDefault(row => row.AssetGuid == exactGuid);
+                        if (match != null && match.Matches(null, label))
+                        {
+                            int sourceIndex = rows.IndexOf(source);
+                            if (sourceIndex < 0)
+                            {
+                                sourceIndex = rows.Count;
+                                rows.Add(source);
+                            }
+                            rows.Insert(sourceIndex + 1, match);
+                        }
+                    }
+                }
+            }
+
             return rows;
         }
 
-        internal Row FindSourceFolder(AddressableAssetGroup group, string assetGuid)
+        private static string GetExactAssetGuid(string query)
         {
+            if (string.IsNullOrEmpty(query))
+            {
+                return null;
+            }
+
+            if (System.Guid.TryParseExact(query, "N", out var guid))
+            {
+                return guid.ToString("N");
+            }
+
+            return query.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) ||
+                query.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)
+                ? AssetDatabase.AssetPathToGUID(query, AssetPathToGUIDOptions.OnlyExistingAssets)
+                : null;
+        }
+
+        internal bool ContainsIdentity(AddressableAssetGroup group, string guid, string sourceGuid) =>
+            sourceGuid == null ? _explicitKeys.Contains((group, guid)) :
+                !string.IsNullOrEmpty(AssetDatabase.GUIDToAssetPath(guid)) &&
+                FindInheritedSource(group, guid, sourceGuid) != null;
+
+        internal Row ReadSource(Row child) =>
+            _explicit.FirstOrDefault(row => row.Group.Asset == child.Group.Asset && row.AssetGuid == child.SourceGuid);
+
+        internal Row FindSourceFolder(AddressableAssetGroup group, string assetGuid) =>
+            FindInheritedSource(group, assetGuid);
+
+        internal Row FindInheritedSource(AddressableAssetGroup group, string assetGuid, string sourceGuid = null)
+        {
+            if (!string.IsNullOrEmpty(sourceGuid))
+            {
+                var source = _explicit.FirstOrDefault(row => row.Group.Asset == group && row.AssetGuid == sourceGuid);
+                return source?.IsContainer == true && Expand(source).Any(child => child.AssetGuid == assetGuid)
+                    ? source : null;
+            }
+
             var path = AssetDatabase.GUIDToAssetPath(assetGuid);
             if (string.IsNullOrEmpty(path))
             {
                 return null;
             }
 
-            return _explicit.Where(row => row.Group.Asset == group && row.Folder &&
+            // 1.25 优先从官方集合解析；随后才按路径前缀枚举候选文件夹。
+            var collection = _explicit.FirstOrDefault(row => row.IsCollection && (!group || row.Group.Asset == group) &&
+                Expand(row).Any(child => child.AssetGuid == assetGuid));
+            return collection ?? _explicit.Where(row => row.Folder && (!group || row.Group.Asset == group) &&
                     path.StartsWith(row.Path + "/", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(row => row.Path.Length)
                 .FirstOrDefault(row => Expand(row).Any(child => child.AssetGuid == assetGuid));
@@ -198,7 +320,8 @@ namespace YLFramework.Editor.Resource
 
             var entry = folder.Group.Asset.entries.FirstOrDefault(item => item != null && item.guid == folder.AssetGuid);
             var children = new List<AddressableAssetEntry>();
-            entry?.GatherAllAssets(children, includeSelf: false, recurseAll: true, includeSubObjects: false);
+            _entryReader ??= new ResourceAddressablesAuthoring.EntryReader(_settings);
+            _entryReader.Append(entry, children);
             expanded = children.Where(child => !string.IsNullOrEmpty(child.guid))
                 .Select(child => new Row(folder.Group, child, folder.AssetGuid))
                 .OrderBy(child => child.Address, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -206,7 +329,7 @@ namespace YLFramework.Editor.Resource
             return expanded;
         }
 
-        // SDK folder enumeration reads Group.Settings, which can migrate the legacy project registration.
+        // 只有当前 Settings 拥有的分组才提供可定位的继承条目。
         internal bool CanExpand(AddressableAssetGroup group) =>
             _settings && ResourceGroupPolicyEdits.ReadGroupSettings(group) == _settings;
     }

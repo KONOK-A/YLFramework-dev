@@ -13,6 +13,10 @@ namespace YLFramework.Editor.Resource
         private const int ScanBatchSize = 96;
         private const int PresentationBatchSize = 16;
         private const int FilterDelayMilliseconds = 120;
+        private const int HighlightMilliseconds = 1200;
+        private const int HighlightFadeMilliseconds = 90;
+        private const string LocatedClass = "yl-snapshot-row--located";
+        private const string LocationFadingClass = "yl-snapshot-location-fading";
         private readonly State _state;
         private readonly Button _capture;
         private readonly Button _copy;
@@ -20,11 +24,25 @@ namespace YLFramework.Editor.Resource
         private readonly Label _summary;
         private readonly Label _empty;
         private readonly Foldout _history;
+        private readonly VisualElement _historyRows;
+        private readonly Label _historyEmpty;
+        private readonly Button _historyNewer;
+        private readonly Button _historyOlder;
+        private readonly Label _historyPage;
         private readonly VisualElement _metrics;
         private readonly VisualElement _details;
+        private readonly ScrollView _scroll;
+        private readonly Label _results;
+        private readonly Button _locate;
         private readonly IVisualElementScheduledItem _scan;
+        private readonly IVisualElementScheduledItem _reveal;
+        private readonly IVisualElementScheduledItem _fadeLocation;
+        private readonly IVisualElementScheduledItem _clearLocationHighlight;
         private readonly List<Section> _sections = new();
+        private string _filter;
         private int _nextSection;
+        private Section _firstMatch;
+        private VisualElement _locatedRow;
 
         internal VisualElement Root
         {
@@ -69,17 +87,19 @@ namespace YLFramework.Editor.Resource
         internal ResourceWorkbenchSnapshotView(State state)
         {
             _state = state;
-            var scroll = Styled(new ScrollView { name = "workbench-snapshot" }, "yl-page-scroll");
-            scroll.contentContainer.AddToClassList("yl-page-content");
-            Root = scroll;
+            _filter = state.Filter.Trim();
+            _scroll = Styled(new ScrollView { name = "workbench-snapshot" }, "yl-page-scroll");
+            _scroll.contentContainer.AddToClassList("yl-page-content");
+            Root = _scroll;
             var body = Styled(new VisualElement(), "yl-page-body");
-            scroll.Add(body);
+            _scroll.Add(body);
 
             var overview = Styled(new VisualElement(), "yl-card");
             body.Add(overview);
             var controls = Styled(new VisualElement(), "yl-page-actions");
             overview.Add(controls);
             _capture = AddButton(controls, "workbench-snapshot-capture", "采集责任快照（只读）", Capture, "yl-primary");
+            _capture.tooltip = "手动采集当前资源会话持有及待归还的责任记录。详情可能含明文资源键、持有者和错误，分享前请脱敏。";
             _copy = ResourceWorkbenchWindow.AddCopyAction(controls, "workbench-snapshot-copy", "复制当前快照摘要",
                 "已复制责任快照摘要", CopySummary);
             _availability = MakeLabel("", "yl-card-copy", "workbench-snapshot-availability");
@@ -100,28 +120,42 @@ namespace YLFramework.Editor.Resource
                 _state.IsHistoryExpanded = evt.newValue;
                 RefreshHistory();
             });
+            _historyRows = new VisualElement();
+            _history.Add(_historyRows);
+            _historyEmpty = MakeLabel("此会话未保留历史，仍可查看本次采集的快照。", "yl-card-copy");
+            _history.Add(_historyEmpty);
+            var pager = Styled(new VisualElement(), "yl-page-actions");
+            _history.Add(pager);
+            _historyNewer = AddButton(pager, "workbench-snapshot-history-newer", "较新",
+                () => ChangeHistoryPage(-1), "yl-secondary");
+            _historyOlder = AddButton(pager, "workbench-snapshot-history-older", "较早",
+                () => ChangeHistoryPage(1), "yl-secondary");
+            _historyPage = MakeLabel("", "yl-snapshot-meta");
+            pager.Add(_historyPage);
             overview.Add(_history);
 
-            var filter = Styled(new TextField("筛选责任记录")
-            {
-                name = "workbench-snapshot-filter",
-                tooltip = "搜索持有者、作用域、资源键或错误详情"
-            }, "yl-snapshot-search");
-            filter.SetValueWithoutNotify(state.Filter);
-            filter.RegisterValueChangedCallback(evt =>
-            {
-                _state.Filter = evt.newValue ?? "";
-                foreach (var section in _sections)
-                {
-                    section.Reset();
-                }
-                QueueScan(FilterDelayMilliseconds);
-            });
             _details = new VisualElement { name = "workbench-snapshot-details" };
             body.Add(_details);
-            _details.Add(filter);
+            var search = Styled(new VisualElement(), "yl-page-actions");
+            search.AddToClassList("yl-snapshot-search-controls");
+            _details.Add(search);
+            var filter = ResourceWorkbenchDiagnosticsView.AddSearch(search, "workbench-snapshot-filter", "yl-snapshot-search",
+                "搜索持有者、作用域、资源键或错误详情", state.Filter);
+            filter.RegisterValueChangedCallback(HandleFilterChange);
+            _locate = AddButton(search, "workbench-snapshot-locate", "定位首个匹配", LocateFirstMatch, "yl-secondary");
+            _results = MakeLabel("", "yl-snapshot-meta", "workbench-snapshot-results");
+            _results.AddToClassList("yl-snapshot-results");
+            _details.Add(_results);
             _scan = Root.schedule.Execute(AdvanceSections).Every(16);
             _scan.Pause();
+            _reveal = Root.schedule.Execute(RevealLocation).Every(16);
+            _reveal.Pause();
+            _fadeLocation = Root.schedule.Execute(FadeLocation);
+            _fadeLocation.Pause();
+            _clearLocationHighlight = Root.schedule.Execute(ClearLocationHighlight);
+            _clearLocationHighlight.Pause();
+            Root.RegisterCallback<AttachToPanelEvent>(HandleAttach);
+            Root.RegisterCallback<DetachFromPanelEvent>(HandleDetach);
 
             RefreshAvailability();
             RefreshHistory();
@@ -169,27 +203,30 @@ namespace YLFramework.Editor.Resource
 
         private void RefreshHistory()
         {
-            _history.Clear();
-            _history.text = $"快照历史（{_state.History.Count}）";
+            int count = _state.History.Count;
+            _historyRows.Clear();
+            _history.text = $"快照历史（{count}）";
             _history.style.display = _state.Current == null ? DisplayStyle.None : DisplayStyle.Flex;
-            if (_state.Current == null || !_state.IsHistoryExpanded)
+            var pages = HistoryPages;
+            _state.HistoryPage = Math.Clamp(_state.HistoryPage, 0, pages - 1);
+            _historyNewer.SetEnabled(_state.HistoryPage > 0);
+            _historyOlder.SetEnabled(_state.HistoryPage + 1 < pages);
+            _historyEmpty.style.display = count == 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            _historyPage.style.display = count == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+            _historyPage.text = $"第 {_state.HistoryPage + 1} / {pages} 页";
+            if (_state.Current == null || !_state.IsHistoryExpanded || count == 0)
             {
-                return;
-            }
-            if (_state.History.Count == 0)
-            {
-                _history.Add(MakeLabel("此会话未保留历史，仍可查看本次采集的快照。", "yl-card-copy"));
                 return;
             }
 
             int first = _state.HistoryPage * HistoryPageSize;
-            int last = Math.Min(first + HistoryPageSize, _state.History.Count);
+            int last = Math.Min(first + HistoryPageSize, count);
             for (var offset = first; offset < last; offset++)
             {
-                int index = _state.History.Count - 1 - offset;
+                int index = count - 1 - offset;
                 var report = _state.History[index];
                 string marker = ReferenceEquals(report, _state.Current) ? " · 最新采集" : "";
-                var row = AddButton(_history, $"workbench-snapshot-history-{index}",
+                var row = AddButton(_historyRows, $"workbench-snapshot-history-{index}",
                     $"{Stamp(report)}  ·  {StateName(report.State)}{marker}", () =>
                     {
                         if (!ReferenceEquals(_state.Selected, report))
@@ -203,32 +240,38 @@ namespace YLFramework.Editor.Resource
                 if (ReferenceEquals(report, _state.Selected))
                 {
                     row.AddToClassList("yl-snapshot-history-row--selected");
-                    row.tooltip = "正在查看";
                 }
-            }
-
-            int pages = (_state.History.Count - 1) / HistoryPageSize + 1;
-            if (pages > 1)
-            {
-                var pager = Styled(new VisualElement(), "yl-page-actions");
-                _history.Add(pager);
-                AddButton(pager, "workbench-snapshot-history-newer", "较新", () => ChangeHistoryPage(-1), "yl-secondary")
-                    .SetEnabled(_state.HistoryPage > 0);
-                AddButton(pager, "workbench-snapshot-history-older", "较早", () => ChangeHistoryPage(1), "yl-secondary")
-                    .SetEnabled(_state.HistoryPage + 1 < pages);
-                pager.Add(MakeLabel($"第 {_state.HistoryPage + 1} / {pages} 页", "yl-snapshot-meta"));
             }
         }
 
+        private int HistoryPages => (_state.History.Count - 1) / HistoryPageSize + 1;
+
         private void ChangeHistoryPage(int offset)
         {
-            _state.HistoryPage += offset;
+            int next = _state.HistoryPage + offset;
+            if (next < 0 || next >= HistoryPages)
+            {
+                return;
+            }
+
+            var trigger = offset > 0 ? _historyOlder : _historyNewer;
+            var other = offset > 0 ? _historyNewer : _historyOlder;
+            bool hadKeyboardFocus = ResourceWorkbenchInteraction.IsKeyboard(trigger) &&
+                trigger.focusController?.focusedElement == trigger;
+            _state.HistoryPage = next;
             RefreshHistory();
+            if (hadKeyboardFocus && !trigger.enabledInHierarchy)
+            {
+                other.Focus();
+            }
         }
 
         private void RefreshSelected()
         {
             _scan.Pause();
+            ClearLocation();
+            _firstMatch = null;
+            _locate.SetEnabled(false);
             foreach (var section in _sections)
             {
                 section.Foldout.RemoveFromHierarchy();
@@ -272,6 +315,7 @@ namespace YLFramework.Editor.Resource
             AddSection("draining-handles", "等待归还的句柄", report.DrainingHandles, row =>
                 ($"{row.Operation} | {row.Key} | {row.Owner}", null));
             AddSection("errors", "清理错误", report.Errors, error => (null, error));
+            RefreshMatchSummary();
             QueueScan();
         }
 
@@ -288,31 +332,61 @@ namespace YLFramework.Editor.Resource
         {
             var section = new Section(id, caption, rows.Count, index => format(rows[index]));
             section.Foldout.SetValueWithoutNotify(_state.ExpandedSections.Contains(id));
+            section.Reset(_filter.Length != 0);
             section.Foldout.RegisterValueChangedCallback(evt =>
             {
                 if (evt.newValue)
                 {
                     _state.ExpandedSections.Add(id);
+                    QueueScan();
                 }
                 else
                 {
                     _state.ExpandedSections.Remove(id);
+                    if (_locatedRow != null && section.Foldout.Contains(_locatedRow))
+                    {
+                        ClearLocation();
+                    }
+                    section.ClearRows();
                 }
-                QueueScan();
             });
             _sections.Add(section);
             _details.Add(section.Foldout);
         }
 
-        private void QueueScan(int delayMilliseconds = 0)
+        private void HandleFilterChange(ChangeEvent<string> evt)
         {
+            _state.Filter = evt.newValue ?? "";
+            string filter = _state.Filter.Trim();
+            if (string.Equals(filter, _filter, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             _scan.Pause();
+            ClearLocation();
+            _filter = filter;
+            _nextSection = 0;
             foreach (var section in _sections)
             {
-                if (section.HasPendingRows)
+                section.Reset(filter.Length != 0);
+            }
+            RefreshMatchSummary();
+            QueueScan(FilterDelayMilliseconds);
+        }
+
+        private void QueueScan(int delayMilliseconds = 0)
+        {
+            if (_scan.isActive)
+            {
+                return;
+            }
+            foreach (var section in _sections)
+            {
+                if (section.NeedsScan || section.NeedsRows)
                 {
                     _scan.ExecuteLater(delayMilliseconds);
-                    break;
+                    return;
                 }
             }
         }
@@ -321,20 +395,140 @@ namespace YLFramework.Editor.Resource
         {
             int remaining = ScanBatchSize;
             int visibleRows = PresentationBatchSize;
-            string filter = _state.Filter.Trim();
-            // 一段可能耗尽本帧预算。下一帧从后续分区继续，避免稀疏结果挡住其他分区。
-            for (int visited = 0; visited < _sections.Count && remaining > 0 && visibleRows > 0; visited++)
+            // 轮换起点。匹配计数和展开区的行各用自己的预算，折叠区也参与计数。
+            for (int visited = 0; visited < _sections.Count; visited++)
             {
-                var section = _sections[_nextSection];
-                _nextSection = (_nextSection + 1) % _sections.Count;
-                if (section.HasPendingRows)
+                var section = _sections[(_nextSection + visited) % _sections.Count];
+                if (section.NeedsScan && remaining > 0)
                 {
-                    section.Advance(filter, ref remaining, ref visibleRows);
+                    section.Scan(_filter, ref remaining);
+                }
+                if (section.NeedsRows && visibleRows > 0)
+                {
+                    section.Render(ref visibleRows);
                 }
             }
-            if (remaining > 0 && visibleRows > 0)
+            _nextSection = (_nextSection + 1) % _sections.Count;
+            RefreshMatchSummary();
+            foreach (var section in _sections)
+            {
+                if (section.NeedsScan || section.NeedsRows)
+                {
+                    return;
+                }
+            }
+            _scan.Pause();
+        }
+
+        private void RefreshMatchSummary()
+        {
+            int total = 0;
+            int matches = 0;
+            bool isSearching = false;
+            Section firstMatch = null;
+            foreach (var section in _sections)
+            {
+                if (!isSearching && firstMatch == null && section.MatchCount > 0)
+                {
+                    firstMatch = section;
+                }
+                total += section.Count;
+                matches += section.MatchCount;
+                isSearching |= section.NeedsScan;
+            }
+            _firstMatch = firstMatch;
+            bool hasFilter = _filter.Length != 0;
+            bool canLocate = hasFilter && firstMatch != null;
+            if (_locate.enabledSelf != canLocate)
+            {
+                _locate.SetEnabled(canLocate);
+            }
+            string summary = !hasFilter ? $"共 {total} 条责任记录" : isSearching
+                ? "正在筛选…"
+                : $"命中 {matches} / {total} 条责任记录";
+            if (_results.text != summary)
+            {
+                _results.text = summary;
+            }
+        }
+
+        private void LocateFirstMatch()
+        {
+            if (_firstMatch == null)
+            {
+                return;
+            }
+
+            ClearLocation();
+            _firstMatch.Foldout.value = true;
+            if (_firstMatch.NeedsRows)
+            {
+                int firstRow = 1;
+                _firstMatch.Render(ref firstRow);
+            }
+            _locatedRow = _firstMatch.FirstRow;
+            _locatedRow.AddToClassList(LocatedClass);
+            _locatedRow.focusable = true;
+            _locatedRow.tabIndex = -1;
+            _reveal.ExecuteLater(0);
+            _fadeLocation.ExecuteLater(HighlightMilliseconds);
+        }
+
+        private void RevealLocation()
+        {
+            if (_locatedRow == null || _locatedRow.panel == null || !(_locatedRow.layout.height > 0))
+            {
+                return;
+            }
+            _scroll.ScrollTo(_locatedRow);
+            _locatedRow.Focus();
+            _reveal.Pause();
+        }
+
+        private void ClearLocation()
+        {
+            _reveal.Pause();
+            _fadeLocation.Pause();
+            _clearLocationHighlight.Pause();
+            ClearLocationHighlight();
+            if (_locatedRow != null)
+            {
+                _locatedRow.focusable = false;
+                _locatedRow = null;
+            }
+        }
+
+        private void FadeLocation()
+        {
+            if (ResourceWorkbenchInteraction.IsReduced(Root))
+            {
+                ClearLocationHighlight();
+                return;
+            }
+            _locatedRow.AddToClassList(LocationFadingClass);
+            _clearLocationHighlight.ExecuteLater(HighlightFadeMilliseconds);
+        }
+
+        private void ClearLocationHighlight()
+        {
+            _locatedRow?.RemoveFromClassList(LocationFadingClass);
+            _locatedRow?.RemoveFromClassList(LocatedClass);
+        }
+
+        private void HandleAttach(AttachToPanelEvent evt)
+        {
+            if (evt.target == Root)
+            {
+                QueueScan();
+            }
+        }
+
+        private void HandleDetach(DetachFromPanelEvent evt)
+        {
+            if (evt.target == Root)
             {
                 _scan.Pause();
+                ClearLocation();
             }
         }
 
@@ -368,7 +562,10 @@ namespace YLFramework.Editor.Resource
 
         public void Dispose()
         {
+            Root.UnregisterCallback<AttachToPanelEvent>(HandleAttach);
+            Root.UnregisterCallback<DetachFromPanelEvent>(HandleDetach);
             _scan.Pause();
+            ClearLocation();
         }
 
         private static T Styled<T>(T element, string style) where T : VisualElement
@@ -390,60 +587,87 @@ namespace YLFramework.Editor.Resource
         private sealed class Section
         {
             private const int Limit = 100;
-            private readonly int _count;
+            private readonly string _caption;
             private readonly Func<int, (string Text, string Error)> _format;
             private readonly VisualElement _rows;
             private readonly Label _status;
+            private List<int> _matchedIndices;
             private int _cursor;
-            private int _shown;
-            private bool _isComplete;
+            private bool _hasFilter;
 
             internal Foldout Foldout
             {
                 get;
             }
-            internal bool HasPendingRows => Foldout.value && !_isComplete;
+            internal int Count
+            {
+                get;
+            }
+            internal int MatchCount
+            {
+                get; private set;
+            }
+            internal bool NeedsScan => _hasFilter && _cursor < Count;
+            internal bool NeedsRows => Foldout.value && _rows.childCount < Math.Min(MatchCount, Limit);
+            internal VisualElement FirstRow => _rows[0];
 
             internal Section(string id, string caption, int count, Func<int, (string Text, string Error)> format)
             {
-                _count = count;
+                Count = count;
+                _caption = caption;
                 _format = format;
                 string name = "workbench-snapshot-" + id;
-                Foldout = Styled(new Foldout { name = name, text = $"{caption} · {count}" }, "yl-snapshot-section");
+                Foldout = Styled(new Foldout { name = name }, "yl-snapshot-section");
                 _rows = new VisualElement { name = name + "-rows" };
                 Foldout.Add(_rows);
                 _status = MakeLabel("", "yl-card-copy", name + "-status");
                 Foldout.Add(_status);
-                Reset();
             }
 
-            internal void Reset()
+            internal void Reset(bool hasFilter)
             {
-                _rows.Clear();
+                _hasFilter = hasFilter;
                 _cursor = 0;
-                _shown = 0;
-                _isComplete = _count == 0;
-                _status.text = _isComplete ? "没有责任记录。" : "正在筛选…";
-                _status.style.display = DisplayStyle.Flex;
+                MatchCount = hasFilter ? 0 : Count;
+                _matchedIndices?.Clear();
+                ClearRows();
+                RefreshHeading();
+                RefreshStatus();
             }
 
-            internal void Advance(string filter, ref int remaining, ref int visibleRows)
+            internal void ClearRows() => _rows.Clear();
+
+            internal void Scan(string filter, ref int remaining)
             {
-                while (_cursor < _count && remaining > 0 && visibleRows > 0)
+                while (_cursor < Count && remaining > 0)
                 {
-                    var (text, error) = _format(_cursor++);
+                    int index = _cursor++;
+                    var (text, error) = _format(index);
                     remaining--;
-                    if (filter.Length != 0 && !Contains(text, filter) && !Contains(error, filter))
+                    if (!Contains(text, filter) && !Contains(error, filter))
                     {
                         continue;
                     }
-                    if (_shown == Limit)
+                    if (MatchCount < Limit)
                     {
-                        _isComplete = true;
-                        _status.text = $"已显示前 {Limit} 条匹配记录。可继续缩小筛选范围。";
-                        return;
+                        (_matchedIndices ??= new List<int>()).Add(index);
                     }
+                    MatchCount++;
+                }
+                if (!NeedsScan)
+                {
+                    RefreshHeading();
+                    RefreshStatus();
+                }
+            }
 
+            internal void Render(ref int visibleRows)
+            {
+                int end = Math.Min(MatchCount, Limit);
+                while (_rows.childCount < end && visibleRows > 0)
+                {
+                    int index = _rows.childCount;
+                    var (text, error) = _format(_hasFilter ? _matchedIndices[index] : index);
                     var row = Styled(new VisualElement(), "yl-snapshot-row");
                     if (text != null)
                     {
@@ -454,14 +678,29 @@ namespace YLFramework.Editor.Resource
                         row.Add(MakeLabel(error, "yl-snapshot-row-error"));
                     }
                     _rows.Add(row);
-                    _shown++;
                     visibleRows--;
                 }
-                if (_cursor == _count)
+                RefreshStatus();
+            }
+
+            private void RefreshHeading()
+            {
+                Foldout.text = !_hasFilter ? $"{_caption} · {Count}" : NeedsScan
+                    ? $"{_caption} · 正在筛选（{Count} 条）"
+                    : $"{_caption} · 命中 {MatchCount} / {Count}";
+            }
+
+            private void RefreshStatus()
+            {
+                string message = NeedsScan ? "正在筛选…" : Count == 0 ? "没有责任记录。" :
+                    MatchCount == 0 ? "没有匹配的责任记录。" :
+                    _rows.childCount == Limit && MatchCount > Limit
+                        ? $"已显示前 {Limit} 条匹配记录（共 {MatchCount} 条）。"
+                        : "";
+                if (_status.text != message)
                 {
-                    _isComplete = true;
-                    _status.text = _shown == 0 ? "没有匹配的责任记录。" : "";
-                    _status.style.display = _shown == 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                    _status.text = message;
+                    _status.style.display = message.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
                 }
             }
 

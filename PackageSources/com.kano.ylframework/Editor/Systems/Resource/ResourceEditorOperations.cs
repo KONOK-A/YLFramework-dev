@@ -130,12 +130,14 @@ namespace YLFramework.Editor.Resource
 
         internal sealed class BuildPreflight
         {
-            internal BuildPreflight(BuildTarget target, string profileId, string profileName, string builderName, IReadOnlyList<BuildCheck> checks)
+            internal BuildPreflight(BuildTarget target, string profileId, string profileName, string builderName,
+                bool isRemoteCatalogEnabled, IReadOnlyList<BuildCheck> checks)
             {
                 Target = target;
                 ProfileId = profileId;
                 ProfileName = profileName;
                 BuilderName = builderName;
+                IsRemoteCatalogEnabled = isRemoteCatalogEnabled;
                 Checks = checks;
             }
 
@@ -152,6 +154,10 @@ namespace YLFramework.Editor.Resource
                 get;
             }
             internal string BuilderName
+            {
+                get;
+            }
+            internal bool IsRemoteCatalogEnabled
             {
                 get;
             }
@@ -294,7 +300,8 @@ namespace YLFramework.Editor.Resource
                 "请保存打开的场景：" + string.Join("、", dirtyScenes.Select(scene => string.IsNullOrEmpty(scene.name) ? "未命名场景" : scene.name)),
                 "Save your scenes explicitly before an official content build.", sceneAsset);
 
-            return new BuildPreflight(EditorUserBuildSettings.activeBuildTarget, profileId, profileName, builderName, checks);
+            return new BuildPreflight(EditorUserBuildSettings.activeBuildTarget, profileId, profileName, builderName,
+                settings && settings.BuildRemoteCatalog, checks);
         }
 
         private static BuildPreflight RequireBuild(AddressableAssetSettings settings)

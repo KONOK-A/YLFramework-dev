@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
@@ -39,7 +40,8 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        internal static PublishedKeys Inspect(AddressableAssetSettings settings, bool validateStartup = false)
+        internal static PublishedKeys Inspect(AddressableAssetSettings settings, bool validateStartup = false,
+            Action<AddressableAssetGroup, AddressableAssetEntry> onPublishedAddress = null)
         {
             var result = new PublishedKeys();
             if (!settings)
@@ -58,8 +60,7 @@ namespace YLFramework.Editor.Resource
             }
 
 #if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
-            // 1.25 展开 Resources 时会取得全局 Settings，可能同步处理导入并迁移旧 Profile。
-            // 保留现场，由作者确认格式后才能给出完整的 Catalog 键检查结果。
+            // 旧配置仍需先在官方 Profiles 中确认，避免键检查与作者使用的构建配置脱节。
             if (!ResourceGroupPolicyEdits.HasCurrentProfileFormat(settings))
             {
                 result.AddIssue(ResourceAuthoringIssueCode.UnsupportedProfileFormat, true,
@@ -72,8 +73,9 @@ namespace YLFramework.Editor.Resource
             var singleKeys = new Dictionary<string, AddressableAssetEntry>(StringComparer.Ordinal);
             var labelEntries = new Dictionary<string, List<AddressableAssetEntry>>(StringComparer.Ordinal);
             var registeredLabels = new HashSet<string>(settings.GetLabels(), StringComparer.Ordinal);
+            var entryReader = new EntryReader(settings);
 #if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
-            var playerKeys = GatherPlayerDataKeys(settings, registeredLabels);
+            var playerKeys = GatherPlayerDataKeys(settings, registeredLabels, entryReader);
             var locationChecks = new Dictionary<(AddressableAssetEntry Entry, bool Bundled), bool>();
             var locations = new List<ContentCatalogDataEntry>();
             var providerTypes = new HashSet<Type>();
@@ -162,13 +164,7 @@ namespace YLFramework.Editor.Resource
                             "Missing asset for Addressables entry: " + Describe(raw), Locate(raw));
                         continue;
                     }
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
-                    if (AppendCollectionMembers(settings, raw, entries))
-                    {
-                        continue;
-                    }
-#endif
-                    raw.GatherAllAssets(entries, true, true, false);
+                    entryReader.Append(raw, entries);
                 }
 
                 foreach (var entry in entries)
@@ -193,6 +189,7 @@ namespace YLFramework.Editor.Resource
                         {
                             RegisterSingleKey(entry.address, entry);
                             result.Addresses.Add(entry.address);
+                            onPublishedAddress?.Invoke(group, entry);
                         }
                     }
                     if (schema.IncludeGUIDInCatalog)
@@ -336,7 +333,7 @@ namespace YLFramework.Editor.Resource
         }
 
         internal static Dictionary<(string Key, bool IsScene), List<(AddressableAssetEntry Entry, bool IsLabel)>> GatherPlayerDataKeys(
-            AddressableAssetSettings settings, HashSet<string> registeredLabels)
+            AddressableAssetSettings settings, HashSet<string> registeredLabels, EntryReader reader = null)
         {
             var keys = new Dictionary<(string, bool), List<(AddressableAssetEntry, bool)>>();
             var entries = new List<AddressableAssetEntry>();
@@ -349,12 +346,11 @@ namespace YLFramework.Editor.Resource
                     continue;
                 }
 
-                // Match BuildScriptBase.CreateLocationsForPlayerData, including the official pseudo-entry expansion.
+                reader ??= new EntryReader(settings);
                 entries.Clear();
-                group.GatherAllAssets(entries, true, true, false, CanGatherWithSdk);
                 foreach (var source in group.entries)
                 {
-                    AppendCollectionMembers(settings, source, entries);
+                    reader.Append(source, entries);
                 }
                 foreach (var entry in entries)
                 {
@@ -389,28 +385,263 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        private static bool CanGatherWithSdk(AddressableAssetEntry entry) =>
-            !ResourceEntryCollection.IsCollection(entry.AssetPath);
+#endif
 
-        private static bool AppendCollectionMembers(AddressableAssetSettings settings, AddressableAssetEntry source,
-            List<AddressableAssetEntry> entries)
+        /// <summary>按官方条目的显式归属只读展开继承条目。</summary>
+        internal sealed class EntryReader
         {
-            var members = ResourceEntryCollection.ReadMembers(source.AssetPath);
-            if (members == null)
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+            private const string SceneListId = "EditorSceneList";
+            private const string ResourcesId = "Resources";
+            private const string ResourcesSegment = "/Resources/";
+            private readonly EditorBuildSettingsScene[] _scenes;
+            private string[] _resourceFolders;
+#endif
+            private readonly HashSet<string> _explicitGuids;
+            private readonly HashSet<string> _explicitPaths;
+            private readonly HashSet<string> _scenePaths;
+            private readonly string _defaultSettingsFolder;
+
+            internal EntryReader(AddressableAssetSettings settings)
             {
+                _explicitGuids = settings.groups.Where(group => group).SelectMany(group => group.entries)
+                    .Where(entry => entry != null).Select(entry => entry.guid).ToHashSet(StringComparer.Ordinal);
+                _explicitPaths = _explicitGuids.Select(AssetDatabase.GUIDToAssetPath).ToHashSet(StringComparer.Ordinal);
+                var scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).ToArray();
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+                _scenes = scenes;
+#endif
+                _scenePaths = scenes.Select(scene => scene.path).ToHashSet(StringComparer.Ordinal);
+                _defaultSettingsFolder = ResourceEntryEdits.ReadDefaultSettingsFolder();
+            }
+
+            internal void Append(AddressableAssetEntry source, List<AddressableAssetEntry> entries,
+                List<AddressableAssetEntry> collectionEntries = null)
+            {
+                if (source == null)
+                {
+                    return;
+                }
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+                if (AppendCollection(source, collectionEntries ?? entries))
+                {
+                    return;
+                }
+                if (source.guid == SceneListId || source.guid == ResourcesId)
+                {
+                    AppendBuiltIn(source, entries);
+                    return;
+                }
+#endif
+                if (string.IsNullOrEmpty(source.AssetPath))
+                {
+                    return;
+                }
+                if (AssetDatabase.IsValidFolder(source.AssetPath))
+                {
+                    AppendFolder(source, entries);
+                }
+                else
+                {
+                    entries.Add(source);
+                }
+            }
+
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+            private bool AppendCollection(AddressableAssetEntry source, List<AddressableAssetEntry> entries)
+            {
+                var members = ResourceEntryCollection.ReadMembers(source.AssetPath);
+                if (members == null)
+                {
+                    return false;
+                }
+
+                foreach (var member in members)
+                {
+                    if (!_explicitGuids.Contains(member.guid))
+                    {
+                        entries.Add(ResourceEntryCollection.ProjectMember(member, source));
+                    }
+                }
+                return true;
+            }
+#endif
+
+            private void AppendFolder(AddressableAssetEntry source, List<AddressableAssetEntry> entries)
+            {
+                var root = source.AssetPath;
+                if (!Directory.Exists(root))
+                {
+                    return;
+                }
+
+                foreach (var path in ReadFiles(root))
+                {
+                    if (!_scenePaths.Contains(path) && !HasExplicitAncestor(path, root))
+                    {
+                        var guid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets);
+                        if (!string.IsNullOrEmpty(guid) && !_explicitGuids.Contains(guid))
+                        {
+                            entries.Add(ProjectFolderMember(guid, path, source));
+                        }
+                    }
+                }
+            }
+
+            internal AddressableAssetEntry FindFolderMember(string guid, string path, AddressableAssetEntry source)
+            {
+                var root = source.AssetPath;
+                return path.StartsWith(root + "/", StringComparison.Ordinal) && !_explicitGuids.Contains(guid) &&
+                    !_scenePaths.Contains(path) && File.Exists(path) && IsReadableFile(path) && !HasExplicitAncestor(path, root)
+                    ? ProjectFolderMember(guid, path, source) : null;
+            }
+
+            private static AddressableAssetEntry ProjectFolderMember(string guid, string path, AddressableAssetEntry source)
+            {
+                var address = source.address + path.Substring(source.AssetPath.Length);
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+                return ResourceEntryCollection.ProjectEntry(guid, address, source, source.labels, source.IsInResources);
+#else
+                return ResourceEntryCollection.ProjectEntry(guid, address, source, source.labels);
+#endif
+            }
+
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+            internal AddressableAssetEntry FindBuiltInMember(string guid, string path, AddressableAssetGroup[] groups)
+            {
+                if (_explicitGuids.Contains(guid))
+                {
+                    return null;
+                }
+                var scene = _scenes.FirstOrDefault(item => item.guid.ToString() == guid);
+                var resourcesIndex = path.LastIndexOf(ResourcesSegment, StringComparison.OrdinalIgnoreCase);
+                var isResource = resourcesIndex >= 0 && File.Exists(path) && IsReadableFile(path);
+                if (scene == null && !isResource)
+                {
+                    return null;
+                }
+
+                foreach (var group in groups)
+                {
+                    var schema = group.GetSchema<PlayerDataGroupSchema>();
+                    if (!schema)
+                    {
+                        continue;
+                    }
+                    if (scene != null && schema.IncludeBuildSettingsScenes && group.GetAssetEntry(SceneListId) is { } scenes)
+                    {
+                        return ResourceEntryCollection.ProjectEntry(guid, Path.GetFileNameWithoutExtension(scene.path),
+                            scenes, scenes.labels, isInResources: false, isInSceneList: true);
+                    }
+                    if (isResource && schema.IncludeResourcesFolders && group.GetAssetEntry(ResourcesId) is { } resources)
+                    {
+                        return ResourceEntryCollection.ProjectEntry(guid, GetResourceAddress(path),
+                            resources, resources.labels, isInResources: true);
+                    }
+                }
+                return null;
+            }
+
+            private void AppendBuiltIn(AddressableAssetEntry source, List<AddressableAssetEntry> entries)
+            {
+                var schema = source.parentGroup.GetSchema<PlayerDataGroupSchema>();
+                if (!schema)
+                {
+                    return;
+                }
+                if (source.guid == SceneListId)
+                {
+                    if (schema.IncludeBuildSettingsScenes)
+                    {
+                        foreach (var scene in _scenes)
+                        {
+                            AddProjected(scene.guid.ToString(), Path.GetFileNameWithoutExtension(scene.path),
+                                source, entries, isInResources: false, isInSceneList: true);
+                        }
+                    }
+                    return;
+                }
+                if (!schema.IncludeResourcesFolders)
+                {
+                    return;
+                }
+
+                _resourceFolders ??= AssetDatabase.FindAssets("Resources", new[] { "Assets", "Packages" })
+                    .Select(AssetDatabase.GUIDToAssetPath)
+                    .Where(path => path.EndsWith("/Resources", StringComparison.OrdinalIgnoreCase) &&
+                        AssetDatabase.IsValidFolder(path) && Directory.Exists(path)).ToArray();
+                foreach (var folder in _resourceFolders)
+                {
+                    foreach (var path in ReadFiles(folder))
+                    {
+                        AddProjected(AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets),
+                            GetResourceAddress(path), source, entries, isInResources: true);
+                    }
+                }
+            }
+
+            private static string GetResourceAddress(string path)
+            {
+                var relative = path.Substring(path.LastIndexOf(ResourcesSegment, StringComparison.OrdinalIgnoreCase) + ResourcesSegment.Length);
+                var extension = relative.LastIndexOf('.');
+                return extension > 0 ? relative.Substring(0, extension) : relative;
+            }
+
+            private void AddProjected(string guid, string address, AddressableAssetEntry source,
+                List<AddressableAssetEntry> entries, bool isInResources, bool isInSceneList = false)
+            {
+                if (!string.IsNullOrEmpty(guid) && !_explicitGuids.Contains(guid))
+                {
+                    entries.Add(ResourceEntryCollection.ProjectEntry(guid, address, source, source.labels,
+                        isInResources, isInSceneList));
+                }
+            }
+#endif
+
+            private bool IsReadableFile(string path) =>
+                !ResourceEntryEdits.IsEditorPath(path) && !ResourceEntryEdits.IsInFolder(path, _defaultSettingsFolder);
+
+            private IEnumerable<string> ReadFiles(string folder)
+            {
+                // SDK 文件枚举会经路径校验加载全局 Settings 并注册导入回调。
+                foreach (var file in Directory.EnumerateFiles(folder, "*.*", SearchOption.AllDirectories))
+                {
+                    var path = file.Replace('\\', '/');
+                    if (IsReadableFile(path))
+                    {
+                        yield return path;
+                    }
+                }
+            }
+
+            private bool HasExplicitAncestor(string path, string sourceFolder)
+            {
+                for (var slash = path.LastIndexOf('/'); slash > sourceFolder.Length; slash = path.LastIndexOf('/', slash - 1))
+                {
+                    if (_explicitPaths.Contains(path.Substring(0, slash)))
+                    {
+                        return true;
+                    }
+                }
                 return false;
             }
 
-            foreach (var member in members)
-            {
-                if (!settings.groups.Any(group => group && group.GetAssetEntry(member.guid) != null))
-                {
-                    entries.Add(ResourceEntryCollection.ProjectMember(member, source));
-                }
-            }
-            return true;
         }
-#endif
+
+        internal static string GetAddressPublicationBlock(AddressableAssetGroup group)
+        {
+            var schema = group.GetSchema<BundledAssetGroupSchema>();
+            if (!schema)
+            {
+                return "此分组没有受支持的打包规则";
+            }
+            if (!schema.IncludeInBuild)
+            {
+                return "此分组已排除出构建";
+            }
+
+            return schema.IncludeAddressInCatalog ? null : "此分组已关闭地址键发布";
+        }
 
         // Addressables 的 Name 和 Guid getter 在字段缺失时会补写数据。
         internal static (string Guid, string Name) ReadGroupIdentity(AddressableAssetGroup group)
@@ -503,33 +734,68 @@ namespace YLFramework.Editor.Resource
                 }
             }
 #endif
-            return ReadOwnedEntries(settings, includeCollectionMembers: false)
-                .FirstOrDefault(entry => entry.guid == guid);
+            // Project 菜单和精确搜索只需要查询目标的祖先。普通未登记资产不应触发全 Catalog 展开。
+            var assetPath = AssetDatabase.GUIDToAssetPath(guid);
+            var path = assetPath;
+            EntryReader reader = null;
+            while (!string.IsNullOrEmpty(path))
+            {
+                int separator = path.LastIndexOf('/');
+                if (separator < 0)
+                {
+                    break;
+                }
+
+                path = path.Substring(0, separator);
+                var folderGuid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets);
+                foreach (var group in ownedGroups)
+                {
+                    var folder = group.GetAssetEntry(folderGuid);
+                    if (folder == null || folder.parentGroup != group)
+                    {
+                        continue;
+                    }
+
+                    reader ??= new EntryReader(settings);
+                    var inherited = reader.FindFolderMember(guid, assetPath, folder);
+                    if (inherited != null)
+                    {
+                        return inherited;
+                    }
+                    break;
+                }
+            }
+
+#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+            // 普通未登记资产不展开 Player Data。只有实际 Resources 路径或场景可能命中内置条目。
+            if (!string.IsNullOrEmpty(assetPath) &&
+                (assetPath.IndexOf("/Resources/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 assetPath.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)))
+            {
+                reader ??= new EntryReader(settings);
+                return reader.FindBuiltInMember(guid, assetPath, ownedGroups);
+            }
+#endif
+            return null;
         }
 
         private static bool IsOwnedBy(AddressableAssetGroup group, AddressableAssetSettings settings) =>
             group && ResourceGroupPolicyEdits.ReadGroupSettings(group) == settings;
 
-        private static List<AddressableAssetEntry> ReadOwnedEntries(AddressableAssetSettings settings,
-            bool includeCollectionMembers = true)
+        private static List<AddressableAssetEntry> ReadOwnedEntries(AddressableAssetSettings settings)
         {
             var entries = new List<AddressableAssetEntry>();
             bool IsOwned(AddressableAssetGroup group) => IsOwnedBy(group, settings);
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
-            settings.GetAllAssets(entries, false, IsOwned, CanGatherWithSdk);
-            if (includeCollectionMembers)
+            var reader = new EntryReader(settings);
+            var collectionEntries = new List<AddressableAssetEntry>();
+            foreach (var group in settings.groups.Where(IsOwned))
             {
-                foreach (var group in settings.groups.Where(IsOwned))
+                foreach (var source in group.entries)
                 {
-                    foreach (var source in group.entries)
-                    {
-                        AppendCollectionMembers(settings, source, entries);
-                    }
+                    reader.Append(source, entries, collectionEntries);
                 }
             }
-#else
-            settings.GetAllAssets(entries, false, IsOwned);
-#endif
+            entries.AddRange(collectionEntries);
             return entries;
         }
     }

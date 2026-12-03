@@ -16,11 +16,12 @@ namespace YLFramework.Editor.Resource
     {
         private readonly AddressableAssetSettings _settings;
         private readonly AddressableAssetGroup _group;
+        private readonly string _groupAssetGuid;
         private readonly Operation _operation;
         private readonly Action<AddressableAssetGroup> _applied;
         private readonly TextField _name;
-        private readonly PopupField<PathTemplate> _path;
-        private readonly PopupField<PackingMode> _packing;
+        private readonly ResourceWorkbenchMenu.SelectField<PathTemplate> _path;
+        private readonly ResourceWorkbenchMenu.SelectField<PackingMode> _packing;
         private readonly VisualElement _result;
         private readonly Button _recheck;
         private readonly Button _apply;
@@ -40,6 +41,7 @@ namespace YLFramework.Editor.Resource
         {
             _settings = settings;
             _group = group;
+            _groupAssetGuid = group ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(group)) : null;
             _operation = operation;
             _applied = applied;
             var title = operation switch
@@ -47,6 +49,7 @@ namespace YLFramework.Editor.Resource
                 Operation.Create => "新建标准分组",
                 Operation.Delete => "删除分组",
                 Operation.SetDefault => "设为默认分组",
+                Operation.Rename => "重命名分组",
                 _ => throw new ArgumentOutOfRangeException(nameof(operation))
             };
             Root = Styled(new VisualElement { name = "workbench-group-lifecycle" }, "yl-card", "yl-entry-edit-dialog");
@@ -57,29 +60,43 @@ namespace YLFramework.Editor.Resource
             var body = Styled(new VisualElement(), "yl-entry-edit-content");
             scroll.Add(body);
 
+            if (_operation is Operation.Create or Operation.Rename)
+            {
+                _name = Styled(new TextField("分组名称") { name = "workbench-group-name" }, "yl-form-field");
+                if (_operation == Operation.Rename)
+                {
+                    _name.SetValueWithoutNotify(GroupName(group));
+                }
+                body.Add(_name);
+                _name.RegisterValueChangedCallback(_ => Invalidate());
+            }
             if (_operation == Operation.Create)
             {
-                _name = Styled(new TextField("分组名称") { name = "workbench-group-name" }, "yl-policy-field");
-                _path = Styled(new PopupField<PathTemplate>("路径模板", new List<PathTemplate> { PathTemplate.Local, PathTemplate.Remote },
-                    PathTemplate.Local, ResourceGroupPolicyEdits.PathLabel, ResourceGroupPolicyEdits.PathLabel)
+                _path = Styled(new ResourceWorkbenchMenu.SelectField<PathTemplate>("路径模板",
+                    new List<PathTemplate> { PathTemplate.Local, PathTemplate.Remote },
+                    PathTemplate.Local, ResourceGroupPolicyEdits.PathLabel)
                 {
                     name = "workbench-group-initial-path"
-                }, "yl-policy-field");
-                _packing = Styled(new PopupField<PackingMode>("打包方式",
+                }, "yl-form-field");
+                _packing = Styled(new ResourceWorkbenchMenu.SelectField<PackingMode>("打包方式",
                     new List<PackingMode> { PackingMode.PackTogether, PackingMode.PackSeparately, PackingMode.PackTogetherByLabel },
-                    PackingMode.PackTogether, ResourceGroupPolicyEdits.PackingLabel, ResourceGroupPolicyEdits.PackingLabel)
+                    PackingMode.PackTogether, ResourceGroupPolicyEdits.PackingLabel)
                 {
                     name = "workbench-group-initial-packing"
-                }, "yl-policy-field");
-                body.Add(_name);
+                }, "yl-form-field");
+                _path.AddToClassList("yl-form-next");
+                _packing.AddToClassList("yl-form-next");
                 body.Add(_path);
                 body.Add(_packing);
-                _name.RegisterValueChangedCallback(_ => Invalidate());
                 _path.RegisterValueChangedCallback(_ => Invalidate());
                 _packing.RegisterValueChangedCallback(_ => Invalidate());
             }
 
-            body.Add(Styled(Wrapped("确认后会立即写入磁盘，无法保证单步撤销。"), "yl-muted"));
+            body.Add(Styled(Wrapped("确认后会立即写入磁盘，无法保证单步撤销。"), "yl-lifecycle-warning"));
+            if (_operation == Operation.Rename)
+            {
+                body.Add(Wrapped("改名可能改变后续 Addressables 构建中的 Bundle 文件名。"));
+            }
             if (_operation == Operation.Delete)
             {
                 body.Add(Wrapped("删除分组会取消其 Addressables 登记，项目中的原始资源文件会保留。"));
@@ -100,6 +117,7 @@ namespace YLFramework.Editor.Resource
             {
                 Operation.Create => "确认创建",
                 Operation.Delete => "删除分组并取消登记",
+                Operation.Rename => "确认重命名",
                 _ => "确认切换"
             }, operation == Operation.Delete ? "yl-danger" : "yl-primary", Apply);
             _apply.name = "workbench-group-lifecycle-apply";
@@ -108,7 +126,7 @@ namespace YLFramework.Editor.Resource
             footer.Add(_apply);
             Root.Add(footer);
 
-            if (_operation == Operation.Create)
+            if (_operation is Operation.Create or Operation.Rename)
             {
                 Invalidate();
             }
@@ -116,8 +134,7 @@ namespace YLFramework.Editor.Resource
             {
                 Recheck();
             }
-            Root.RegisterCallback<AttachToPanelEvent>(_ => Root.schedule.Execute(() =>
-                (_name as VisualElement ?? cancelButton).Focus()));
+            (_name as VisualElement ?? cancelButton).AddToClassList("yl-modal-initial-focus");
         }
 
         private void Invalidate()
@@ -137,6 +154,8 @@ namespace YLFramework.Editor.Resource
                 {
                     Operation.Create => ResourceGroupLifecycleEdits.PreviewCreate(_settings, _name.value, _path.value, _packing.value),
                     Operation.Delete => ResourceGroupLifecycleEdits.PreviewDelete(_settings, _group),
+                    Operation.Rename => ResourceGroupLifecycleEdits.PreviewRename(_settings,
+                        AssetDatabase.LoadAssetAtPath<AddressableAssetGroup>(AssetDatabase.GUIDToAssetPath(_groupAssetGuid)), _name.value),
                     _ => ResourceGroupLifecycleEdits.PreviewSetDefault(_settings, _group)
                 });
             }
@@ -173,7 +192,8 @@ namespace YLFramework.Editor.Resource
 
         private static bool IsOperationError(Exception error) =>
             error is ArgumentException || error is InvalidOperationException || error is IOException ||
-            error is UnauthorizedAccessException || error is UnityEngine.UnityException || error is AggregateException;
+            error is UnauthorizedAccessException || error is NotSupportedException || error is UnityEngine.UnityException ||
+            error is AggregateException;
 
         private void ShowError(string message)
         {
@@ -246,8 +266,14 @@ namespace YLFramework.Editor.Resource
             }
 
             var paths = Styled(new VisualElement { name = "workbench-group-lifecycle-paths" }, "yl-policy-path-block");
-            AddLocations("workbench-group-lifecycle-settings-asset", "更新资源设置", new[] { preview.Paths[0] });
-            if (preview.Paths.Count > 1)
+            AddLocations("workbench-group-lifecycle-settings-asset", _operation == Operation.Rename ? "资源设置" : "更新资源设置",
+                new[] { preview.Paths[0] });
+            if (_operation == Operation.Rename)
+            {
+                AddLocations("workbench-group-lifecycle-group-assets", "移动分组与 Schema 文件",
+                    preview.RenameMoves.Select(move => $"{move.Source}\n→ {move.Destination}"));
+            }
+            else if (preview.Paths.Count > 1)
             {
                 AddLocations("workbench-group-lifecycle-group-assets",
                     _operation == Operation.Delete ? "删除分组和关联 Schema" : "创建分组和标准 Schema",
@@ -262,6 +288,10 @@ namespace YLFramework.Editor.Resource
             void AddLocations(string sectionName, string title, IEnumerable<string> locations)
             {
                 var section = new VisualElement { name = sectionName };
+                if (paths.childCount > 0)
+                {
+                    section.AddToClassList("yl-form-next");
+                }
                 section.Add(Styled(Wrapped(title), "yl-policy-path-title"));
                 foreach (var path in locations)
                 {

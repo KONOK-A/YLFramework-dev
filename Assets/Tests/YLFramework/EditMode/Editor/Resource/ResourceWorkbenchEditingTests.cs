@@ -12,6 +12,7 @@ using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.GUI;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
@@ -112,6 +113,276 @@ namespace YLFramework.Tests.Resource
             Assert.That(File.Exists(path), Is.True);
             Undo.PerformUndo();
             Assert.That(_destination.GetAssetEntry(guid).guid, Is.EqualTo(guid));
+        }
+
+        [Test]
+        public void RegistrationCanUseFilenamesAndMovesExistingAddressesUnchangedInOneUndo()
+        {
+            var existing = Asset("already-registered");
+            var added = Asset("new.content");
+            var folder = AssetDatabase.CreateFolder(_assetFolder, "Dotted.folder");
+            Register(existing, _source, "custom/already-registered");
+            var path = AssetDatabase.GUIDToAssetPath(added);
+            var contents = File.ReadAllBytes(path);
+            var guids = new[] { existing, added, folder };
+            var draft = Capture(guids);
+            var edit = new ResourceEntryEdits.Edit { TargetGroup = _destination };
+
+            Assert.That(draft.Preview(edit).Rows.Single(row => row.Guid == added).NewAddress, Is.EqualTo(path));
+            edit.UseFilenameForNewEntries = true;
+            Assert.That(draft.Preview(edit).Rows.Single(row => row.Guid == added).NewAddress, Is.EqualTo("new.content"));
+            edit.KeepExtension = true;
+            Assert.That(draft.Preview(edit).Rows.Single(row => row.Guid == added).NewAddress, Is.EqualTo("new.content.txt"));
+            edit.UseFilenameForNewEntries = false;
+            Assert.That(draft.Preview(edit).Rows.Single(row => row.Guid == added).NewAddress, Is.EqualTo(path));
+            edit.UseFilenameForNewEntries = true;
+            edit.KeepExtension = false;
+            var preview = draft.Preview(edit);
+            Assert.That(preview.Errors, Is.Empty);
+            Assert.That(preview.Rows.Select(row => row.NewAddress),
+                Is.EqualTo(new[] { "custom/already-registered", "new.content", "Dotted.folder" }));
+            Assert.That(preview.Rows.First().OldGroup, Is.EqualTo(_source));
+            Assert.That(preview.Rows.First().NewGroup, Is.EqualTo(_destination));
+            Assert.That(_source.GetAssetEntry(existing).address, Is.EqualTo("custom/already-registered"));
+            Assert.That(_destination.GetAssetEntry(added), Is.Null);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(contents));
+
+            Assert.That(draft.Apply(edit, preview), Is.EqualTo(3));
+            Assert.That(_destination.GetAssetEntry(existing).address, Is.EqualTo("custom/already-registered"));
+            Assert.That(_destination.GetAssetEntry(added).address, Is.EqualTo("new.content"));
+            Assert.That(_destination.GetAssetEntry(folder).address, Is.EqualTo("Dotted.folder"));
+            var noOp = Capture(guids);
+            var undoGroup = Undo.GetCurrentGroup();
+            Assert.That(noOp.Preview(edit).HasChanges, Is.False);
+            Assert.That(noOp.Apply(edit), Is.Zero);
+            Assert.That(Undo.GetCurrentGroup(), Is.EqualTo(undoGroup));
+
+            Undo.PerformUndo();
+            Assert.That(_source.GetAssetEntry(existing).address, Is.EqualTo("custom/already-registered"));
+            Assert.That(guids.Select(guid => _destination.GetAssetEntry(guid)), Is.All.Null);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(contents));
+            Assert.That(AssetDatabase.AssetPathToGUID(path), Is.EqualTo(added));
+        }
+
+        [Test]
+        public void RegistrationSourcesSkipSubAssetsUntilTheirMainAssetIsExplicitlyChosen()
+        {
+            var path = _assetFolder + "/Container.asset";
+            var source = new TextAsset("main") { name = "main" };
+            var child = new TextAsset("child") { name = "child" };
+            AssetDatabase.CreateAsset(source, path);
+            AssetDatabase.AddObjectToAsset(child, source);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var mainAsset = AssetDatabase.LoadMainAssetAtPath(path);
+            var subAsset = AssetDatabase.LoadAllAssetsAtPath(path).Single(AssetDatabase.IsSubAsset);
+            var guid = AssetDatabase.AssetPathToGUID(path);
+            var before = File.ReadAllBytes(path);
+
+            Assert.That(ResourceEntryEdits.TryGetRegistrationSource(subAsset, out var rejected,
+                out var reason, out var suggested), Is.False);
+            Assert.That(rejected, Is.Null);
+            Assert.That(reason, Does.Contain("跳过子资产").And.Contain(subAsset.name));
+            Assert.That(suggested, Is.EqualTo(mainAsset));
+            Assert.That(_settings.FindAssetEntry(guid), Is.Null);
+
+            Assert.That(ResourceEntryEdits.TryGetRegistrationSource(suggested, out var accepted,
+                out reason, out _), Is.True);
+            Assert.That(accepted, Is.EqualTo(guid));
+            Assert.That(reason, Is.Null);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void ProjectDropsKeepPrefabChildrenAndRejectUnavailableOrOutsidePaths()
+        {
+            var prefabPath = _assetFolder + "/Container.prefab";
+            var root = new GameObject("main");
+            try
+            {
+                var child = new GameObject("child");
+                child.transform.SetParent(root.transform);
+                PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
+                var mainAsset = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+                var prefabChild = mainAsset.transform.GetChild(0).gameObject;
+                var packagePath = "Packages/com.kano.ylframework/Prefabs/YLFramework.prefab";
+                var packageAsset = AssetDatabase.LoadMainAssetAtPath(packagePath);
+                Assert.That(packageAsset, Is.Not.Null);
+
+                var skipped = new List<string>();
+                Assert.That(ResourceEntryEditView.ReadDroppedSources(new Object[] { prefabChild, root, packageAsset, null },
+                    new[] { prefabPath }, skipped), Is.EqualTo(new[] { prefabChild }));
+                Assert.That(skipped, Has.Count.EqualTo(3));
+                Assert.That(ResourceEntryEdits.TryGetRegistrationSource(prefabChild, out var guid, out _, out var parent),
+                    Is.False);
+                Assert.That(guid, Is.Null);
+                Assert.That(parent, Is.EqualTo(mainAsset));
+
+                skipped.Clear();
+                Assert.That(ResourceEntryEditView.ReadDroppedSources(Array.Empty<Object>(),
+                    new[] { packagePath, _assetFolder + "/missing.prefab", null, Path.GetFullPath(prefabPath), prefabPath },
+                    skipped), Is.EqualTo(new[] { mainAsset }));
+                Assert.That(skipped, Has.Count.EqualTo(4));
+                Assert.That(ResourceEntryEditView.ReadDroppedSources(null, null), Is.Empty);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void RegistrationValidationReadsTheDefaultDirectoryWithoutLoadingTheOfficialSettingsCache()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            const string DefaultKey = AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName;
+            const string LegacyKey = AddressableAssetSettingsDefaultObject.kDefaultConfigAssetName;
+            EditorBuildSettings.TryGetConfigObject(DefaultKey, out Object previousDefault);
+            EditorBuildSettings.TryGetConfigObject(LegacyKey, out Object previousLegacy);
+            var cache = typeof(AddressableAssetSettingsDefaultObject).GetField("s_DefaultSettingsObject",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(cache, Is.Not.Null);
+            var previousCache = cache.GetValue(null);
+
+            try
+            {
+                var settingsPath = AssetDatabase.GetAssetPath(_settings);
+                var configurationDirectory = Path.GetDirectoryName(settingsPath).Replace('\\', '/');
+                var protectedGuid = Asset("inside-configuration", configurationDirectory);
+                var candidateGuid = Asset("outside-configuration");
+                var folderGuid = AssetDatabase.CreateFolder(_assetFolder, "RegisteredFolder");
+                var folderPath = AssetDatabase.GUIDToAssetPath(folderGuid);
+                var memberGuid = Asset("member", folderPath);
+                var memberPath = AssetDatabase.GUIDToAssetPath(memberGuid);
+                const string FolderAddress = "readonly-folder";
+                const string MemberAddress = FolderAddress + "/member.txt";
+                Register(folderGuid, _source, FolderAddress);
+                var groupPath = AssetDatabase.GetAssetPath(_source);
+                const string ResourceKey = "readonly-registration-conflict";
+                Assert.That(AssetDatabase.CreateFolder(_root, "Resources"), Is.Not.Empty);
+                var builtInGuid = Asset(ResourceKey, _root + "/Resources");
+                var builtInPath = AssetDatabase.GUIDToAssetPath(builtInGuid);
+                var builtInBytes = File.ReadAllBytes(builtInPath);
+                var builtInMeta = File.ReadAllBytes(builtInPath + ".meta");
+                var protectedAsset = AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(protectedGuid));
+                var candidate = AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(candidateGuid));
+                var registration = ScriptableObject.CreateInstance<AddressableAssetSettingsDefaultObject>();
+                using (var data = new SerializedObject(registration))
+                {
+                    data.FindProperty("m_AddressableAssetSettingsGuid").stringValue = AssetDatabase.AssetPathToGUID(settingsPath);
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                }
+                var registrationPath = _root + "/ReadOnlyRegistration.asset";
+                AssetDatabase.CreateAsset(registration, registrationPath);
+                AssetDatabase.SaveAssetIfDirty(_settings);
+                AssetDatabase.SaveAssetIfDirty(_source);
+                var originalSettings = File.ReadAllBytes(settingsPath);
+                var originalRegistration = File.ReadAllBytes(registrationPath);
+                var originalGroup = File.ReadAllBytes(groupPath);
+                var memberBytes = File.ReadAllBytes(memberPath);
+                var memberMeta = File.ReadAllBytes(memberPath + ".meta");
+                EditorBuildSettings.AddConfigObject(DefaultKey, registration, true);
+                EditorBuildSettings.AddConfigObject(LegacyKey, _settings, true);
+                cache.SetValue(null, null);
+
+                Assert.That(ResourceEntryEdits.TryGetRegistrationSource(protectedAsset, out _, out _, out _), Is.False);
+                Assert.That(ResourceEntryEdits.TryGetRegistrationSource(candidate, out var accepted, out _, out _), Is.True);
+                Assert.That(accepted, Is.EqualTo(candidateGuid));
+                var draft = Capture(candidateGuid);
+                var edit = new ResourceEntryEdits.Edit { TargetGroup = _source };
+                var preview = draft.Preview(edit);
+                Assert.That(preview.Errors, Is.Empty);
+                Assert.That(preview.HasChanges, Is.True);
+                if (_settings.groups.Any(group => group && group.GetAssetEntry("Resources") != null))
+                {
+                    edit.Addresses = Addresses((candidateGuid, ResourceKey));
+                    Assert.That(draft.Preview(edit).Errors, Has.Some.Contains(ResourceKey));
+                    var builtIn = ResourceAddressablesAuthoring.FindEntryByGuid(_settings, builtInGuid);
+                    Assert.That(builtIn?.address, Is.EqualTo(ResourceKey));
+                    Assert.That(builtIn?.ParentEntry?.guid, Is.EqualTo("Resources"));
+                    Assert.That(ResourceAddressablesAuthoring.FindUniqueEntry(_settings, ResourceKey).guid, Is.EqualTo(builtInGuid));
+                }
+
+                var query = new ResourceWorkbenchQuery(_settings);
+                Assert.That(query.FindSourceFolder(_source, memberGuid)?.AssetGuid, Is.EqualTo(folderGuid));
+                var visibleMember = query.FindRows(_source, "", null, new[] { (_source, folderGuid) })
+                    .Single(row => row.AssetGuid == memberGuid);
+                Assert.That(visibleMember.Address, Is.EqualTo(MemberAddress));
+                Assert.That(visibleMember.SourceGuid, Is.EqualTo(folderGuid));
+                Assert.That(ResourceAddressablesAuthoring.FindEntryByGuid(_settings, memberGuid)?.address, Is.EqualTo(MemberAddress));
+                Assert.That(ResourceAddressablesAuthoring.FindUniqueEntry(_settings, memberGuid).address, Is.EqualTo(MemberAddress));
+                Assert.That(ResourceAddressablesAuthoring.FindUniqueEntry(_settings, MemberAddress).guid, Is.EqualTo(memberGuid));
+                Assert.That(ResourceAddressablesAuthoring.Inspect(_settings).Addresses, Does.Contain(MemberAddress));
+
+                Assert.That(cache.GetValue(null), Is.Null);
+                Assert.That(EditorBuildSettings.TryGetConfigObject(DefaultKey, out Object currentDefault), Is.True);
+                Assert.That(currentDefault, Is.SameAs(registration));
+                Assert.That(EditorBuildSettings.TryGetConfigObject(LegacyKey, out Object currentLegacy), Is.True);
+                Assert.That(currentLegacy, Is.SameAs(_settings));
+                Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+                Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(originalSettings));
+                Assert.That(File.ReadAllBytes(registrationPath), Is.EqualTo(originalRegistration));
+                Assert.That(File.ReadAllBytes(builtInPath), Is.EqualTo(builtInBytes));
+                Assert.That(File.ReadAllBytes(builtInPath + ".meta"), Is.EqualTo(builtInMeta));
+                Assert.That(EditorUtility.IsDirty(_source), Is.False);
+                Assert.That(File.ReadAllBytes(groupPath), Is.EqualTo(originalGroup));
+                Assert.That(File.ReadAllBytes(memberPath), Is.EqualTo(memberBytes));
+                Assert.That(File.ReadAllBytes(memberPath + ".meta"), Is.EqualTo(memberMeta));
+            }
+            finally
+            {
+                RestoreRegistration(DefaultKey, previousDefault);
+                RestoreRegistration(LegacyKey, previousLegacy);
+                cache.SetValue(null, previousCache);
+            }
+
+            static void RestoreRegistration(string key, Object previous)
+            {
+                EditorBuildSettings.RemoveConfigObject(key);
+                if (previous)
+                {
+                    EditorBuildSettings.AddConfigObject(key, previous, true);
+                }
+            }
+        }
+
+        [Test]
+        public void BatchAddressSimplificationUsesAssetPathsAndChecksNewConflicts()
+        {
+            var first = Asset("physical.name");
+            var second = Asset("existing");
+            var folder = AssetDatabase.CreateFolder(_assetFolder, "Physical.folder");
+            var firstPath = AssetDatabase.GUIDToAssetPath(first);
+            var originalContents = File.ReadAllBytes(firstPath);
+            Register(first, _source, "unrelated/virtual.name");
+            Register(second, _destination, "physical.name");
+            Register(folder, _source, "virtual.folder");
+            var draft = Capture(first, folder);
+            var edit = new ResourceEntryEdits.Edit { SimplifyAddresses = true, RequiresExistingEntry = true };
+
+            var preview = draft.Preview(edit);
+            Assert.That(preview.Errors, Has.Some.Contains("physical.name"));
+            Assert.That(preview.Rows.Select(row => row.NewAddress), Is.EqualTo(new[] { "physical.name", "Physical.folder" }));
+            Assert.Throws<InvalidOperationException>(() => draft.Apply(edit));
+            edit.KeepExtension = true;
+            preview = draft.Preview(edit);
+            Assert.That(preview.Errors, Is.Empty);
+            Assert.That(preview.Rows.Select(row => row.NewAddress), Is.EqualTo(new[] { "physical.name.txt", "Physical.folder" }));
+            Assert.That(_source.GetAssetEntry(first).address, Is.EqualTo("unrelated/virtual.name"));
+            Assert.That(_source.GetAssetEntry(folder).address, Is.EqualTo("virtual.folder"));
+
+            edit.KeepExtension = false;
+            _destination.GetAssetEntry(second).SetAddress("other/address", postEvent: false);
+            preview = draft.Preview(edit);
+            Assert.That(preview.Errors, Is.Empty);
+            Assert.That(draft.Apply(edit, preview), Is.EqualTo(2));
+            Assert.That(_source.GetAssetEntry(first).address, Is.EqualTo("physical.name"));
+            Assert.That(_source.GetAssetEntry(folder).address, Is.EqualTo("Physical.folder"));
+            Assert.That(AssetDatabase.GUIDToAssetPath(first), Is.EqualTo(firstPath));
+            Assert.That(File.ReadAllBytes(firstPath), Is.EqualTo(originalContents));
+            Assert.That(AssetDatabase.GUIDToAssetPath(folder), Is.EqualTo(_assetFolder + "/Physical.folder"));
+            Undo.PerformUndo();
+            Assert.That(_source.GetAssetEntry(first).address, Is.EqualTo("unrelated/virtual.name"));
+            Assert.That(_source.GetAssetEntry(folder).address, Is.EqualTo("virtual.folder"));
         }
 
         [Test]
@@ -707,6 +978,282 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator AddDialogCombinesProjectSelectionPickerAndDropsBeforeOneCommit()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var selection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                var seeded = Asset("old-selection");
+                var picked = Asset("picked");
+                var dropped = Asset("dropped");
+                var selected = Asset("project-selection");
+                var expected = new[] { seeded, picked, selected, dropped };
+                var originalAssets = expected.ToDictionary(AssetDatabase.GUIDToAssetPath,
+                    guid => File.ReadAllBytes(AssetDatabase.GUIDToAssetPath(guid)));
+
+                Selection.activeObject = _source;
+                ResourceWorkbenchAssetsMenu.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForDialogLayout(() => root.Q("workbench-shell")?.panel != null, "workbench panel");
+
+                var query = new ResourceWorkbenchQuery(_settings);
+                var empty = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Add, null,
+                    query.Groups.Where(group => group.CanEdit).ToArray(), query.Labels, _destination,
+                    new Object[] { null }, (_, _) => Assert.Fail("An empty Add dialog cannot apply."), () => { });
+                root.Add(empty);
+                Assert.That(empty.Q<VisualElement>(className: "yl-error"), Is.Null);
+                Assert.That(empty.Q<Label>("workbench-add-drop").text, Does.Contain("选择或拖入"));
+                Assert.That(empty.Q("workbench-edit-messages").Query<Label>().ToList(), Is.Empty);
+                Assert.That(empty.Q<ListView>("workbench-add-sources").itemsSource, Is.Empty);
+                Assert.That(empty.Q<Button>("workbench-apply-edit").enabledInHierarchy, Is.False);
+                empty.RemoveFromHierarchy();
+
+                var dialog = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Add, null,
+                    query.Groups.Where(group => group.CanEdit).ToArray(), query.Labels, null,
+                    new[] { MainAsset(seeded) }, (changed, group) =>
+                    {
+                        Assert.That(changed, Is.EqualTo(expected));
+                        Assert.That(group, Is.EqualTo(_destination));
+                    }, () => { });
+                var modal = ResourceWorkbenchAuthoringView.CreateModal(dialog, () => Assert.Fail("下拉菜单不应关闭编辑弹窗"));
+                root.Q("workbench-shell").Add(modal);
+                var settingsIdentity = dialog.Q<Label>("workbench-add-settings-path");
+                Assert.That(settingsIdentity.text, Does.Contain(AssetDatabase.GetAssetPath(_settings)));
+                Assert.That(settingsIdentity.enableRichText, Is.False);
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                var sources = dialog.Q<ListView>("workbench-add-sources");
+                yield return WaitForDialogLayout(() => sources.itemsSource?.Count == 1, "seeded Add sources");
+                Assert.That(apply.enabledInHierarchy, Is.False);
+
+                var picker = dialog.Q<ObjectField>("workbench-add-asset-picker");
+                picker.value = MainAsset(picked);
+                Selection.objects = new[] { MainAsset(selected), MainAsset(picked) };
+                var useSelection = dialog.Q<Button>("workbench-use-project-selection");
+                Assert.That(useSelection.text, Is.EqualTo("使用 Project 选区"));
+                PressEditButton(useSelection);
+                var drop = dialog.Q("workbench-add-drop");
+                DragAndDrop.PrepareStartDrag();
+                DragAndDrop.paths = new[] { _assetFolder + "/missing.prefab", "Packages/com.kano.ylframework" };
+                SendDrag(drop, DragUpdatedEvent.GetPooled());
+                Assert.That(drop.ClassListContains("yl-entry-drop-target"), Is.False);
+                SendDrag(drop, DragPerformEvent.GetPooled());
+                Assert.That(sources.itemsSource.Count, Is.EqualTo(3));
+
+                DragAndDrop.PrepareStartDrag();
+                DragAndDrop.objectReferences = new[] { MainAsset(dropped) };
+                SendDrag(drop, DragUpdatedEvent.GetPooled());
+                Assert.That(drop.ClassListContains("yl-entry-drop-target"), Is.True);
+                SendDrag(drop, DragLeaveEvent.GetPooled());
+                Assert.That(drop.ClassListContains("yl-entry-drop-target"), Is.False);
+                SendDrag(drop, DragUpdatedEvent.GetPooled());
+                Assert.That(drop.ClassListContains("yl-entry-drop-target"), Is.True);
+                SendDrag(drop, DragExitedEvent.GetPooled());
+                Assert.That(drop.ClassListContains("yl-entry-drop-target"), Is.False);
+                SendDrag(drop, DragUpdatedEvent.GetPooled());
+                SendDrag(drop, DragPerformEvent.GetPooled());
+                Assert.That(drop.ClassListContains("yl-entry-drop-target"), Is.False);
+                DragAndDrop.PrepareStartDrag();
+
+                var target = dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group");
+                var mode = dialog.Q("workbench-add-address-mode");
+                var oldWidth = dialog.style.width;
+                foreach (int width in new[] { 680, 380 })
+                {
+                    dialog.style.width = width;
+                    yield return WaitForDialogLayout(() => Mathf.Abs(dialog.layout.width - width) <= 1 &&
+                        mode.layout.height > 0, "add form width");
+                    var pickerBox = picker.Q(className: "unity-base-field__input");
+                    var groupBox = target.Q(className: "yl-select-box");
+                    var modeBox = mode.Q(className: "yl-select-box");
+                    Assert.That(groupBox.worldBound.xMin, Is.EqualTo(pickerBox.worldBound.xMin).Within(1));
+                    Assert.That(modeBox.worldBound.xMin, Is.EqualTo(groupBox.worldBound.xMin).Within(1));
+                    Assert.That(modeBox.worldBound.yMin - groupBox.worldBound.yMax, Is.EqualTo(8).Within(1));
+                    Assert.That(modeBox.worldBound.height, Is.EqualTo(pickerBox.worldBound.height).Within(1));
+                    Assert.That(useSelection.worldBound.xMax, Is.EqualTo(drop.worldBound.xMax).Within(1));
+                    CheckDialogActions(dialog);
+                }
+                dialog.style.width = oldWidth;
+                yield return WaitForDialogLayout(() => target.layout.width > 0 && dialog.layout.width > 380, "restore add form");
+                target.value = _destination.Name;
+                var addressMode = dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-add-address-mode");
+                addressMode.index = 1;
+                var keepExtension = dialog.Q<Toggle>("workbench-keep-extension");
+                Assert.That(keepExtension.text, Is.EqualTo("保留扩展名"));
+                Assert.That(keepExtension.label, Is.Empty);
+                Assert.That(keepExtension.value, Is.False);
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "combined live Add preview");
+                var preview = dialog.Q<ListView>("workbench-edit-changes");
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.EndsWith("无地址 → old-selection"));
+                Assert.That(sources.itemsSource.Count, Is.EqualTo(expected.Length));
+                Assert.That(expected.Select(guid => _destination.GetAssetEntry(guid)), Is.All.Null);
+
+                window.Focus();
+                target.Focus();
+                SendDialogReturn(target);
+                var selectorMenu = dialog.panel.visualTree.Q("workbench-menu");
+                Assert.That(selectorMenu, Is.Not.Null, "回车应打开分组选单");
+                Assert.That(dialog.panel, Is.Not.Null);
+                Assert.That(expected.Select(guid => _destination.GetAssetEntry(guid)), Is.All.Null);
+                yield return WaitForDialogLayout(() => selectorMenu.Q<ScrollView>().contentContainer.focusController.focusedElement ==
+                    selectorMenu.Q<ScrollView>().contentContainer, "group menu focus");
+                var box = target.Q(className: "yl-select-box");
+                yield return WaitForDialogLayout(() => selectorMenu.layout.height > 0, "modal menu bounds");
+                Assert.That(selectorMenu.worldBound.width, Is.GreaterThanOrEqualTo(box.worldBound.width - 1));
+                float gap = Mathf.Min(Mathf.Abs(selectorMenu.worldBound.yMin - box.worldBound.yMax),
+                    Mathf.Abs(selectorMenu.worldBound.yMax - box.worldBound.yMin));
+                Assert.That(gap, Is.LessThanOrEqualTo(1f), $"下拉 {selectorMenu.worldBound} 应贴合输入框 {box.worldBound}");
+                SendEditKey(window, KeyCode.Escape, '\u001b');
+                yield return WaitForDialogLayout(() => selectorMenu.panel == null && HasFocus(target), "group selector focus return");
+                var popup = new PopupField<DayOfWeek>(new List<DayOfWeek> { DayOfWeek.Monday }, DayOfWeek.Monday);
+                dialog.Add(popup);
+                foreach (var control in new VisualElement[] { target, popup, picker, keepExtension })
+                {
+                    var inner = new TextField();
+                    control.hierarchy.Add(inner);
+                    var focused = false;
+                    inner.RegisterCallback<FocusInEvent>(_ => focused = true, TrickleDown.TrickleDown);
+                    inner.Focus();
+                    yield return WaitForDialogLayout(() => focused, "editable child of a native control");
+                    var receivedReturn = false;
+                    EventCallback<KeyDownEvent> receive = evt =>
+                    {
+                        receivedReturn = true;
+                        // 收到按键即验证通过，此处阻止测试弹出 Unity 的对象或下拉窗口。
+                        evt.imguiEvent?.Use();
+                        evt.StopImmediatePropagation();
+                    };
+                    control.RegisterCallback(receive, TrickleDown.TrickleDown);
+                    SendDialogReturn(inner);
+                    control.UnregisterCallback(receive, TrickleDown.TrickleDown);
+                    inner.RemoveFromHierarchy();
+                    Assert.That(receivedReturn, Is.True);
+                    Assert.That(apply.enabledInHierarchy, Is.True);
+                    Assert.That(expected.Select(guid => _destination.GetAssetEntry(guid)), Is.All.Null);
+                }
+                popup.RemoveFromHierarchy();
+
+                var usesOfSelection = 0;
+                useSelection.clicked += () => usesOfSelection++;
+                useSelection.Focus();
+                yield return WaitForDialogLayout(() => HasFocus(useSelection), "Project selection button");
+                SendDialogReturn(useSelection);
+                Assert.That(usesOfSelection, Is.EqualTo(1));
+                Assert.That(expected.Select(guid => _destination.GetAssetEntry(guid)), Is.All.Null);
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "Add preview after reusing the same selection");
+
+                keepExtension.value = true;
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "Add preview with file extensions");
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.EndsWith("无地址 → old-selection.txt"));
+                dialog.Focus();
+                yield return WaitForDialogLayout(() => dialog.focusController?.focusedElement == dialog, "dialog root focus");
+                SendDialogReturn(dialog);
+                Assert.That(expected.Select(guid => _destination.GetAssetEntry(guid).address),
+                    Is.EqualTo(new[] { "old-selection.txt", "picked.txt", "project-selection.txt", "dropped.txt" }));
+
+                Undo.PerformUndo();
+                Assert.That(expected.Select(guid => _destination.GetAssetEntry(guid)), Is.All.Null);
+                foreach (var (path, contents) in originalAssets)
+                {
+                    Assert.That(File.ReadAllBytes(path), Is.EqualTo(contents));
+                }
+            }
+            finally
+            {
+                DragAndDrop.PrepareStartDrag();
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = selection;
+            }
+
+            static Object MainAsset(string guid) => AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(guid));
+        }
+
+        [UnityTest]
+        public IEnumerator DeleteAfterPointerSelectionOpensAKeyboardConfirmation()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            const string Address = "keyboard/remove";
+            var guid = Asset("keyboard-remove");
+            Register(guid, _source, Address);
+            AssetDatabase.SaveAssetIfDirty(_source);
+            var groupPath = AssetDatabase.GetAssetPath(_source);
+            var groupBytes = File.ReadAllBytes(groupPath);
+            var sourcePath = AssetDatabase.GUIDToAssetPath(guid);
+            var sourceBytes = File.ReadAllBytes(sourcePath);
+            var originalSelection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                ResourceWorkbenchWindow.OpenForSelection(_source);
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                window.position = new Rect(40, 40, 1200, 650);
+                window.Focus();
+                var root = window.rootVisualElement;
+                yield return WaitForDialogLayout(() => root.Q<MultiColumnListView>("workbench-entries")
+                    ?.GetRootElementForIndex(0)?.worldBound.height > 0, "visible entry row");
+                var table = root.Q<MultiColumnListView>("workbench-entries");
+                var cell = table.GetRootElementForIndex(0).Q("workbench-cell-address");
+                var mousePosition = cell.worldBound.center;
+                window.SendEvent(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = mousePosition });
+                window.SendEvent(new Event { type = EventType.MouseUp, button = 0, clickCount = 1, mousePosition = mousePosition });
+                yield return WaitForDialogLayout(() => table.selectedIndex == 0 && HasFocus(table), "pointer selection");
+                Assert.That(ResourceWorkbenchInteraction.IsPointer(table), Is.True);
+
+                SendEditKey(window, KeyCode.Delete, '\u007f');
+                var dialog = root.Q("workbench-edit-preview");
+                Assert.That(dialog, Is.Not.Null);
+                Assert.That(root.ClassListContains("yl-focus-keyboard"), Is.True);
+                Assert.That(dialog.ClassListContains("yl-modal-enter"), Is.False);
+                Assert.That(dialog.parent.Q(className: "yl-modal-shade").ClassListContains("yl-overlay-enter"), Is.False);
+                var cancel = dialog.Q<Button>("workbench-cancel-edit");
+                yield return WaitForDialogLayout(() => HasFocus(cancel), "keyboard focus on Cancel");
+                SendEditKey(window, KeyCode.Escape, '\u001b');
+                yield return WaitForDialogLayout(() => root.Q("workbench-edit-preview") == null && HasFocus(table),
+                    "focus returned to the unmodified selection");
+                Assert.That(_source.GetAssetEntry(guid).address, Is.EqualTo(Address));
+                Assert.That(File.ReadAllBytes(groupPath), Is.EqualTo(groupBytes));
+                Assert.That(File.ReadAllBytes(sourcePath), Is.EqualTo(sourceBytes));
+
+                var registrations = _source.entries.Select(entry => entry.guid).ToArray();
+                Undo.IncrementCurrentGroup();
+                SendEditKey(window, KeyCode.Delete, '\u007f');
+                dialog = root.Q("workbench-edit-preview");
+                Assert.That(dialog, Is.Not.Null);
+                cancel = dialog.Q<Button>("workbench-cancel-edit");
+                var confirm = dialog.Q<Button>("workbench-apply-edit");
+                yield return WaitForDialogLayout(() => HasFocus(cancel) && confirm.enabledInHierarchy,
+                    "remove preview and initial Cancel focus");
+                SendEditKey(window, KeyCode.Tab, '\t');
+                Assert.That(HasFocus(confirm), Is.True);
+                SendEditKey(window, KeyCode.Return, '\r');
+                SendEditKey(window, KeyCode.Return, '\r', EventType.KeyUp);
+                yield return WaitForDialogLayout(() => root.Q("workbench-edit-preview") == null &&
+                    _source.GetAssetEntry(guid) == null, "explicitly confirmed removal");
+                Assert.That(_source.entries.Select(entry => entry.guid), Is.EquivalentTo(registrations.Where(id => id != guid)));
+                Assert.That(File.ReadAllBytes(sourcePath), Is.EqualTo(sourceBytes));
+
+                Undo.PerformUndo();
+                yield return WaitForDialogLayout(() => _source.GetAssetEntry(guid)?.address == Address, "restored registration");
+                Assert.That(_source.entries.Select(entry => entry.guid), Is.EquivalentTo(registrations));
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = originalSelection;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator EditDialogsFitShortFormsAndKeepActionsReachableForLargePreviews()
         {
             Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
@@ -724,6 +1271,8 @@ namespace YLFramework.Tests.Resource
                 }).ToArray();
                 _settings.AddLabel("dialog-label-a");
                 _settings.AddLabel("dialog-label-b");
+                Assert.That(_source.GetAssetEntry(guids[0]).SetLabel("dialog-label-a", true, postEvent: false), Is.True);
+                Assert.That(_source.GetAssetEntry(guids[1]).SetLabel("dialog-label-b", true, postEvent: false), Is.True);
                 Selection.activeObject = _source;
                 ResourceWorkbenchAssetsMenu.OpenWorkbench();
                 window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
@@ -736,9 +1285,29 @@ namespace YLFramework.Tests.Resource
                 var table = root.Q<MultiColumnListView>("workbench-entries");
                 table.SetSelection(0);
                 var editAddress = root.Q<Button>("workbench-edit-addresses");
+                PressEditButton(editAddress);
+                var singleDialog = root.Q("workbench-edit-preview");
+                Assert.That(singleDialog, Is.Not.Null);
+                Assert.That(singleDialog.Q<Label>(className: "yl-entry-edit-title").text, Is.EqualTo("编辑资源地址"));
+                PressEditButton(singleDialog.Q<Button>("workbench-cancel-edit"));
+                var inline = root.Q<TextField>("workbench-inline-address");
+                var applyInline = root.Q<Button>("workbench-apply-address");
+                Assert.That(inline, Is.Not.Null);
+                Assert.That(inline.value, Is.EqualTo(FirstAddress));
+                Assert.That(applyInline.enabledInHierarchy, Is.False);
+                inline.value = "dialog/discarded";
+                Assert.That(applyInline.enabledInHierarchy, Is.True);
+                Assert.That(_source.GetAssetEntry(guids[0]).address, Is.EqualTo(FirstAddress));
+
+                table.SetSelection(1);
+                table.SetSelection(0);
+                Assert.That(root.Q("workbench-edit-preview"), Is.Null);
+                Assert.That(root.Q<TextField>("workbench-inline-address"), Is.Not.SameAs(inline));
+                Assert.That(root.Q<TextField>("workbench-inline-address").value, Is.EqualTo(FirstAddress));
+                Assert.That(_source.GetAssetEntry(guids[0]).address, Is.EqualTo(FirstAddress));
+
                 var actions = new[]
                 {
-                    editAddress,
                     root.Q<Button>("workbench-edit-labels"),
                     root.Q<Button>("workbench-move-assets"),
                     root.Query<Button>().ToList().Single(button => button.text == "新建标签")
@@ -757,20 +1326,6 @@ namespace YLFramework.Tests.Resource
                     Assert.That(body.verticalScroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), action.text);
                     CheckDialogActions(dialog);
 
-                    if (action == editAddress)
-                    {
-                        var list = dialog.Q<ListView>("workbench-edit-address-list");
-                        yield return WaitForDialogLayout(() => list.Q<TextField>() != null, "single address input");
-                        var viewport = list.Q<ScrollView>();
-                        Assert.That(viewport.verticalScroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
-                        Assert.That(viewport.contentViewport.worldBound.height, Is.GreaterThanOrEqualTo(list.fixedItemHeight));
-                        var field = list.Q<TextField>();
-                        Assert.That(field.value, Is.EqualTo(FirstAddress));
-                        field.value = "dialog/changed";
-                        PressEditButton(dialog.Q<Button>("workbench-preview-edit"));
-                        Assert.That(apply.enabledInHierarchy, Is.True);
-                    }
-
                     PressEditButton(dialog.Q<Button>("workbench-cancel-edit"));
                     Assert.That(root.Q("workbench-edit-preview"), Is.Null);
                 }
@@ -782,7 +1337,6 @@ namespace YLFramework.Tests.Resource
                 var batchDialog = root.Q("workbench-edit-preview");
                 var batchBody = batchDialog.Q<ScrollView>("workbench-edit-scroll");
                 var addressList = batchDialog.Q<ListView>("workbench-edit-address-list");
-                PressEditButton(batchDialog.Q<Button>("workbench-preview-edit"));
                 var preview = batchDialog.Q<ListView>("workbench-edit-changes");
                 yield return WaitForDialogLayout(() => preview.itemsSource?.Count == guids.Length &&
                     preview.Q<ScrollView>().verticalScroller.highValue > 0 &&
@@ -790,8 +1344,44 @@ namespace YLFramework.Tests.Resource
                     batchDialog.layout.height < root.layout.height, "scrolling batch preview");
                 Assert.That(addressList.Q<ScrollView>().verticalScroller.highValue, Is.GreaterThan(0));
                 CheckDialogActions(batchDialog);
+                yield return WaitForDialogLayout(() => addressList.Q<TextField>() != null, "batch address input");
+                addressList.Q<TextField>().value = "dialog/changed";
+                var applyBatch = batchDialog.Q<Button>("workbench-apply-edit");
+                Assert.That(applyBatch.enabledInHierarchy, Is.False);
+                yield return WaitForDialogLayout(() => applyBatch.enabledInHierarchy, "live batch address preview");
+                var originalAddresses = Enumerable.Range(0, guids.Length).Select(index => $"dialog/{index:00}").ToArray();
+                Assert.That(guids.Select(guid => _source.GetAssetEntry(guid).address), Is.EqualTo(originalAddresses));
+
                 PressEditButton(batchDialog.Q<Button>("workbench-cancel-edit"));
                 Assert.That(root.Q("workbench-edit-preview"), Is.Null);
+                Assert.That(guids.Select(guid => _source.GetAssetEntry(guid).address), Is.EqualTo(originalAddresses));
+
+                PressEditButton(root.Q<Button>("workbench-edit-labels"));
+                var labelDialog = root.Q("workbench-edit-preview");
+                var applyLabels = labelDialog.Q<Button>("workbench-apply-edit");
+                Toggle MixedLabel() => labelDialog.Query<Toggle>().ToList().FirstOrDefault(toggle => toggle.text == "dialog-label-a");
+                yield return WaitForDialogLayout(() => MixedLabel()?.showMixedValue == true, "mixed label checkbox");
+                Assert.That(MixedLabel().label, Is.Empty);
+                var caption = MixedLabel().Q<Label>(className: Toggle.textUssClassName);
+                Assert.That(caption.text, Is.EqualTo("dialog-label-a"));
+                Assert.That(caption.enableRichText, Is.False);
+                Assert.That(applyLabels.enabledInHierarchy, Is.False);
+                Assert.That(MixedLabel().value, Is.False);
+                MixedLabel().value = true;
+                Assert.That(MixedLabel().showMixedValue, Is.False);
+                Assert.That(applyLabels.enabledInHierarchy, Is.False);
+                yield return WaitForDialogLayout(() => applyLabels.enabledInHierarchy, "all selected label preview");
+                Assert.That(_source.GetAssetEntry(guids[1]).labels, Does.Not.Contain("dialog-label-a"));
+                MixedLabel().value = false;
+                Assert.That(applyLabels.enabledInHierarchy, Is.False);
+                yield return WaitForDialogLayout(() => applyLabels.enabledInHierarchy, "cleared mixed label preview");
+
+                PressEditButton(applyLabels);
+                Assert.That(_source.GetAssetEntry(guids[0]).labels, Does.Not.Contain("dialog-label-a"));
+                Assert.That(_source.GetAssetEntry(guids[1]).labels, Is.EquivalentTo(new[] { "dialog-label-b" }));
+                Undo.PerformUndo();
+                Assert.That(_source.GetAssetEntry(guids[0]).labels, Is.EquivalentTo(new[] { "dialog-label-a" }));
+                Assert.That(_source.GetAssetEntry(guids[1]).labels, Is.EquivalentTo(new[] { "dialog-label-b" }));
             }
             finally
             {
@@ -801,6 +1391,228 @@ namespace YLFramework.Tests.Resource
             }
         }
 
+        [UnityTest]
+        public IEnumerator BatchPreviewStaysInPlaceAndFastReturnChecksTheCurrentDraft()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var previousSelection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                const string FirstAddress = "batch/first";
+                const string SecondAddress = "batch/second";
+                const string ExternalAddress = "batch/external";
+                var first = Asset("fast-first");
+                var second = Asset("fast-second");
+                Register(first, _source, FirstAddress);
+                Register(second, _source, SecondAddress);
+                Selection.activeObject = _source;
+                ResourceWorkbenchWindow.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForDialogLayout(() => root.Q("workbench-shell")?.panel != null, "workbench panel");
+                window.Focus();
+
+                int applies = 0;
+                var dialog = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Address,
+                    new[] { first, second }, Array.Empty<ResourceWorkbenchQuery.Group>(), Array.Empty<string>(),
+                    null, null, (changed, _) =>
+                    {
+                        Assert.That(changed, Is.EqualTo(new[] { first, second }));
+                        applies++;
+                    }, () => { });
+                root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(dialog, () => { }));
+                var list = dialog.Q<ListView>("workbench-edit-address-list");
+                var preview = dialog.Q<ListView>("workbench-edit-changes");
+                var checking = dialog.Q<Label>("workbench-edit-checking");
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                TextField FindField(string key) =>
+                    list.Query<TextField>().ToList().SingleOrDefault(field => Equals(field.userData, key));
+                yield return WaitForDialogLayout(() => preview.itemsSource?.Count == 2 && preview.layout.height > 0 &&
+                    FindField(first) != null && FindField(second) != null, "batch address preview");
+                Assert.That(preview.ClassListContains("yl-readonly-preview"), Is.True);
+                Assert.That(preview.selectionType, Is.EqualTo(SelectionType.None));
+                var firstField = FindField(first);
+                var modeBox = dialog.Q("workbench-edit-address-mode").Q(className: "yl-select-box");
+                var firstBox = firstField.Q(className: "unity-base-field__input");
+                var secondBox = FindField(second).Q(className: "unity-base-field__input");
+                Assert.That(firstBox.worldBound.xMin, Is.EqualTo(secondBox.worldBound.xMin).Within(1));
+                Assert.That(firstBox.worldBound.xMin, Is.EqualTo(modeBox.worldBound.xMin).Within(1));
+                var change = preview.GetRootElementForIndex(0).Q(className: "yl-change-preview");
+                var lines = change.Query<Label>().ToList();
+                Assert.That(lines.Count, Is.EqualTo(2));
+                Assert.That(lines[0].worldBound.xMin, Is.EqualTo(lines[1].worldBound.xMin).Within(1));
+                Assert.That(lines[0].worldBound.yMax, Is.LessThanOrEqualTo(lines[1].worldBound.yMin));
+                Assert.That(change.tooltip, Is.EqualTo(lines[0].text + "\n" + lines[1].text));
+                bool isFirstFocused = false;
+                firstField.RegisterCallback<FocusInEvent>(_ => isFirstFocused = true);
+                firstField.Focus();
+                yield return WaitForDialogLayout(() => isFirstFocused, "first batch address input focus");
+
+                var settledRows = preview.itemsSource;
+                firstField.value = SecondAddress;
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                Assert.That(checking.style.visibility.value, Is.EqualTo(Visibility.Visible));
+                Assert.That(preview.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(preview.itemsSource, Is.SameAs(settledRows));
+                SendEditKey(window, KeyCode.Return, '\n');
+                Assert.That(dialog.Q<Label>(className: "yl-error")?.text, Does.Contain(SecondAddress));
+                Assert.That(_source.GetAssetEntry(first).address, Is.EqualTo(FirstAddress));
+
+                FindField(first).value = "batch/next";
+                SendEditKey(window, KeyCode.Return, '\n');
+                Assert.That(checking.style.visibility.value, Is.EqualTo(Visibility.Visible),
+                    "A repeat from the same key press cannot submit the corrected address.");
+                Assert.That(applies, Is.Zero);
+                SendEditKey(window, KeyCode.Return, '\n', EventType.KeyUp);
+
+                _source.GetAssetEntry(second).SetAddress(ExternalAddress, postEvent: false);
+                SendEditKey(window, KeyCode.Return, '\n');
+                var messages = dialog.Q("workbench-edit-messages").Query<Label>().ToList().Select(label => label.text)
+                    .ToArray();
+                Assert.That(messages, Has.Some.Contains("所选条目已变化"));
+                Assert.That(apply.enabledInHierarchy, Is.True, string.Join("\n", messages));
+                Assert.That(_source.GetAssetEntry(first).address, Is.EqualTo(FirstAddress));
+                Assert.That(_source.GetAssetEntry(second).address, Is.EqualTo(ExternalAddress));
+                Assert.That(applies, Is.Zero);
+                SendEditKey(window, KeyCode.Return, '\n', EventType.KeyUp);
+
+                FindField(first).Focus();
+                FindField(first).value = "batch/applied-first";
+                FindField(second).value = "batch/applied-second";
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                SendEditKey(window, KeyCode.Return, '\n');
+                SendEditKey(window, KeyCode.Return, '\n');
+                SendEditKey(window, KeyCode.Return, '\n', EventType.KeyUp);
+                Assert.That(applies, Is.EqualTo(1));
+                Assert.That(_source.GetAssetEntry(first).address, Is.EqualTo("batch/applied-first"));
+                Assert.That(_source.GetAssetEntry(second).address, Is.EqualTo("batch/applied-second"));
+
+                Undo.PerformUndo();
+                Assert.That(_source.GetAssetEntry(first).address, Is.EqualTo(FirstAddress));
+                Assert.That(_source.GetAssetEntry(second).address, Is.EqualTo(ExternalAddress));
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = previousSelection;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LongBatchInputListsTabThroughLogicalRowsAndReturnToOuterControls()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var previousSelection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                var guids = Enumerable.Range(0, 14).Select(index =>
+                {
+                    var guid = Asset($"tab-row-{index:00}");
+                    Register(guid, _source, $"tab/row-{index:00}");
+                    return guid;
+                }).ToArray();
+                for (int index = 0; index < 14; index++)
+                {
+                    _settings.AddLabel($"tab-label-{index:00}");
+                }
+                var labels = _settings.GetLabels().OrderBy(label => label, StringComparer.Ordinal).ToArray();
+                Selection.activeObject = _source;
+                ResourceWorkbenchWindow.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForDialogLayout(() => root.Q("workbench-shell")?.panel != null, "workbench panel");
+                window.Focus();
+                yield return CheckListNavigation(ResourceEntryEditView.Operation.Address, guids);
+                yield return CheckListNavigation(ResourceEntryEditView.Operation.Labels, labels);
+
+                IEnumerator CheckListNavigation(ResourceEntryEditView.Operation operation, string[] keys)
+                {
+                    var shell = root.Q("workbench-shell");
+                    VisualElement overlay = null;
+                    Action close = () => overlay.RemoveFromHierarchy();
+                    var dialog = ResourceEntryEditView.Create(_settings, operation, guids,
+                        Array.Empty<ResourceWorkbenchQuery.Group>(), labels, null, null,
+                        (_, _) => Assert.Fail("Tab navigation cannot apply an edit."), close);
+                    overlay = ResourceWorkbenchAuthoringView.CreateModal(dialog, close);
+                    shell.Add(overlay);
+
+                    bool isAddress = operation == ResourceEntryEditView.Operation.Address;
+                    var list = dialog.Q<ListView>(isAddress ? "workbench-edit-address-list" : "workbench-edit-label-list");
+                    var scroll = list.Q<ScrollView>();
+                    var cancel = dialog.Q<Button>("workbench-cancel-edit");
+                    VisualElement before = isAddress ? dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-address-mode") : cancel;
+                    VisualElement after = isAddress ? cancel : dialog.Query<TextField>().ToList().Last();
+                    var preview = dialog.Q<ListView>("workbench-edit-changes");
+                    yield return WaitForDialogLayout(() => preview.itemsSource?.Count == guids.Length &&
+                        list.itemsSource?.Count == keys.Length &&
+                        scroll.verticalScroller.highValue > 0 && list.GetRootElementForIndex(0) != null,
+                        "virtual batch inputs");
+                    Assert.That(list.GetRootElementForIndex(keys.Length - 1), Is.Null);
+
+                    VisualElement activeInput = null;
+                    foreach (var field in list.Query<VisualElement>().ToList().Where(field => field is TextField or Toggle))
+                    {
+                        field.RegisterCallback<FocusInEvent>(_ => activeInput = field);
+                        field.RegisterCallback<FocusOutEvent>(_ =>
+                        {
+                            if (activeInput == field)
+                            {
+                                activeInput = null;
+                            }
+                        });
+                    }
+
+                    before.Focus();
+                    yield return WaitForDialogLayout(() => HasFocus(before), "outer control before virtual list");
+                    foreach (var key in keys)
+                    {
+                        Tab();
+                        yield return WaitForDialogLayout(() => Equals(activeInput?.userData, key), key);
+                    }
+                    Assert.That(scroll.scrollOffset.y, Is.GreaterThan(0));
+                    Tab();
+                    yield return WaitForDialogLayout(() => HasFocus(after), "outer control after virtual list");
+                    Assert.That(activeInput, Is.Null);
+
+                    foreach (var key in keys.Reverse())
+                    {
+                        Tab(backwards: true);
+                        yield return WaitForDialogLayout(() => Equals(activeInput?.userData, key), key);
+                    }
+                    Assert.That(scroll.scrollOffset.y, Is.EqualTo(0).Within(1));
+                    Tab(backwards: true);
+                    yield return WaitForDialogLayout(() => HasFocus(before), "return to the preceding outer control");
+
+                    // 在列表仍停在顶部时，从后面的控件直接回到尚未绑定的逻辑末项。
+                    after.Focus();
+                    Tab(backwards: true);
+                    yield return WaitForDialogLayout(() => Equals(activeInput?.userData, keys[^1]), "last logical input");
+                    SendEditKey(window, KeyCode.Escape, '\u001b');
+                    Assert.That(dialog.panel, Is.Null);
+
+                    void Tab(bool backwards = false) => SendEditKey(window, KeyCode.Tab, '\t',
+                        modifiers: backwards ? EventModifiers.Shift : EventModifiers.None);
+                }
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = previousSelection;
+            }
+        }
+
+        private static void SendEditKey(EditorWindow window, KeyCode key, char character,
+            EventType eventType = EventType.KeyDown, EventModifiers modifiers = EventModifiers.None) =>
+            window.SendEvent(new Event { type = eventType, keyCode = key, character = character, modifiers = modifiers });
+
         private static void CheckDialogActions(VisualElement dialog)
         {
             var footer = dialog.Q("workbench-edit-actions");
@@ -808,9 +1620,12 @@ namespace YLFramework.Tests.Resource
             var preview = footer.Q<Button>("workbench-preview-edit");
             var apply = footer.Q<Button>("workbench-apply-edit");
             Assert.That(footer.resolvedStyle.borderTopWidth, Is.EqualTo(1).Within(0.5));
-            Assert.That(cancel.worldBound.xMax, Is.LessThan(preview.worldBound.xMin));
-            Assert.That(preview.worldBound.xMax, Is.LessThan(apply.worldBound.xMin));
-            Assert.That(footer.worldBound.xMax - apply.worldBound.xMax, Is.InRange(8f, 16f));
+            Assert.That(preview, Is.Null);
+            Assert.That(cancel.worldBound.xMax, Is.LessThan(apply.worldBound.xMin));
+            Assert.That(footer.worldBound.xMax - apply.worldBound.xMax, Is.EqualTo(16).Within(1));
+            Assert.That(apply.worldBound.xMin - cancel.worldBound.xMax, Is.EqualTo(6).Within(1));
+            Assert.That(apply.worldBound.center.y, Is.EqualTo(cancel.worldBound.center.y).Within(1));
+            Assert.That(apply.worldBound.height, Is.EqualTo(26).Within(1));
             Assert.That(apply.worldBound.yMax, Is.LessThanOrEqualTo(dialog.worldBound.yMax));
         }
 
@@ -820,6 +1635,26 @@ namespace YLFramework.Tests.Resource
             using var submit = NavigationSubmitEvent.GetPooled();
             submit.target = button;
             button.SendEvent(submit);
+        }
+
+        private static void SendDrag(VisualElement target, EventBase evt)
+        {
+            using (evt)
+            {
+                evt.target = target;
+                target.SendEvent(evt);
+            }
+        }
+
+        private static bool HasFocus(VisualElement element) =>
+            element.focusController?.focusedElement is VisualElement focused &&
+            (focused == element || element.Contains(focused));
+
+        private static void SendDialogReturn(VisualElement target)
+        {
+            var native = new Event { type = EventType.KeyDown, keyCode = KeyCode.Return, character = '\n' };
+            using var evt = KeyDownEvent.GetPooled(native);
+            target.SendEvent(evt);
         }
 
         private static IEnumerator WaitForDialogLayout(Func<bool> condition, string target)

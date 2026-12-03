@@ -29,14 +29,28 @@ namespace YLFramework.Editor.Resource
             Root.RegisterCallback<GeometryChangedEvent>(HandleResize);
             var segments = new VisualElement();
             segments.AddToClassList("yl-diagnostics-segments");
-            _eventsTab = new Button(() => SwitchView(false)) { name = "workbench-diagnostics-events-tab", text = "请求事件" };
-            _snapshotsTab = new Button(() => SwitchView(true)) { name = "workbench-diagnostics-snapshots-tab", text = "责任快照" };
+            _eventsTab = new Button(() => SwitchView(false))
+            {
+                name = "workbench-diagnostics-events-tab",
+                text = "请求事件",
+                tooltip = "按时间排查请求结果、耗时和错误类别。资源键和持有者显示为会话指纹。"
+            };
+            _snapshotsTab = new Button(() => SwitchView(true))
+            {
+                name = "workbench-diagnostics-snapshots-tab",
+                text = "责任快照",
+                tooltip = "查看手动采集的资源持有和待归还责任。详情可能含明文资源键、持有者和错误。"
+            };
             foreach (var tab in new[] { _eventsTab, _snapshotsTab })
             {
                 tab.AddToClassList("yl-diagnostics-segment");
                 segments.Add(tab);
             }
             Root.Add(segments);
+            ResourceWorkbenchWindow.AddSectionHelp(Root, segments, "workbench-help-diagnostics",
+                "请求事件用于追查请求结果。每次预约只对下一次运行生效，资源会话启动后开始录制。" +
+                "退出运行时清空请求事件和淘汰计数。\n" +
+                "责任快照用于检查资源持有和待归还责任。在活动资源会话中手动采集，详情可能含明文资源键、持有者和错误。分享前请脱敏。");
             _body = new VisualElement();
             _body.AddToClassList("yl-diagnostics-body");
             Root.Add(_body);
@@ -50,11 +64,14 @@ namespace YLFramework.Editor.Resource
 
         internal void Refresh()
         {
-            if (_state.RefreshEvents())
+            if (_events != null)
             {
-                _events?.RefreshEvents();
+                if (_state.RefreshEvents())
+                {
+                    _events.RefreshEvents();
+                }
+                _events.RefreshControls();
             }
-            _events?.RefreshControls();
             _snapshotView?.RefreshAvailability();
         }
 
@@ -69,15 +86,14 @@ namespace YLFramework.Editor.Resource
             _state.IsSnapshotSelected = isSnapshotSelected;
             _eventsTab.EnableInClassList("yl-tab-active", !isSnapshotSelected);
             _snapshotsTab.EnableInClassList("yl-tab-active", isSnapshotSelected);
-            _state.RefreshEvents();
             if (isSnapshotSelected)
             {
                 _snapshotView = new ResourceWorkbenchSnapshotView(_snapshots);
                 _body.Add(_snapshotView.Root);
-                _snapshotView.RefreshAvailability();
             }
             else
             {
+                _state.RefreshEvents();
                 _events = new EventsView(_state);
                 _body.Add(_events.Root);
             }
@@ -188,13 +204,15 @@ namespace YLFramework.Editor.Resource
             private readonly Label _status;
             private readonly Label _counts;
             private readonly Button _record;
+            private readonly Button _more;
+            private readonly Button _clear;
             private readonly Button _all;
             private readonly Button _failed;
             private readonly ToolbarSearchField _search;
-            private readonly Label _searchPlaceholder;
             private readonly Button _copy;
             private readonly Label _empty;
             private readonly Label _detail;
+            private readonly EventRow _header;
             private readonly ListView _list;
             private readonly List<EventItem> _shown = new();
             private (bool IsPlaying, bool CanArm, bool HasService, bool IsRecording, bool IsArmed, bool IsWaiting)? _controls;
@@ -213,52 +231,44 @@ namespace YLFramework.Editor.Resource
                 _counts = LiteralLabel("", "yl-muted", "workbench-event-counts");
                 toolbar.Add(_counts);
                 _record = AddButton(toolbar, "workbench-event-record", "", ToggleRecording, "yl-primary");
-                AddButton(toolbar, "workbench-event-clear", "清空事件", () =>
-                {
-                    ResourceEventHistory.Clear();
-                    _state.RefreshEvents();
-                    RefreshEvents();
-                }, "yl-secondary");
 
                 var filters = Toolbar();
-                _all = AddButton(filters, "workbench-event-all", "全部", () => FilterFailures(false), "yl-diagnostics-segment");
-                _failed = AddButton(filters, "workbench-event-failures", "仅失败", () => FilterFailures(true), "yl-diagnostics-segment");
-                const string SearchHint = "搜索来源、阶段、类型、编号或指纹";
-                var searchWrapper = new VisualElement();
-                searchWrapper.AddToClassList("yl-search-wrapper");
-                searchWrapper.AddToClassList("yl-diagnostics-search");
-                _search = new ToolbarSearchField { name = "workbench-event-filter", tooltip = SearchHint };
-                _search.AddToClassList("yl-search");
-                _search.SetValueWithoutNotify(state.Query);
+                var filterTrack = new VisualElement();
+                filterTrack.AddToClassList("yl-diagnostics-filter-track");
+                filters.Add(filterTrack);
+                _all = AddButton(filterTrack, "workbench-event-all", "全部", () => FilterFailures(false), "yl-diagnostics-segment");
+                _failed = AddButton(filterTrack, "workbench-event-failures", "仅失败",
+                    () => FilterFailures(true), "yl-diagnostics-segment");
+                _search = AddSearch(filters, "workbench-event-filter", "yl-diagnostics-search",
+                    "搜索来源、阶段、类型、状态、编号、指纹或迟到标记", state.Query);
                 _search.RegisterValueChangedCallback(HandleQueryChange);
-                _search.RegisterCallback<FocusInEvent>(HandleFocusIn);
-                _search.RegisterCallback<FocusOutEvent>(HandleFocusOut);
-                searchWrapper.Add(_search);
-                _searchPlaceholder = LiteralLabel(SearchHint, "yl-search-placeholder");
-                _searchPlaceholder.pickingMode = PickingMode.Ignore;
-                searchWrapper.Add(_searchPlaceholder);
-                UpdateSearchPlaceholder();
-                filters.Add(searchWrapper);
                 _copy = ResourceWorkbenchWindow.AddCopyAction(filters, "workbench-event-copy", "复制筛选结果",
                     "已复制筛选结果", CopyResults);
+                _more = AddButton(filters, "workbench-event-more", "更多操作", ToggleMore, "yl-secondary");
+                _more.AddToClassList("yl-diagnostics-more");
+                _clear = AddButton(filters, "workbench-event-clear", "", ClearEvents, "yl-danger");
+                _clear.tooltip = "清空所有保留的请求事件，包括当前筛选条件下未显示的事件";
+                SetMoreExpanded(false);
 
-                var header = new EventRow();
-                header.SetHeading();
-                Root.Add(header);
+                _header = new EventRow();
+                _header.SetHeading();
+                Root.Add(_header);
 
                 _list = new ListView
                 {
                     name = "workbench-event-list",
                     itemsSource = _shown,
-                    makeItem = () => new EventRow(),
+                    makeItem = CreateRow,
                     bindItem = (element, index) => ((EventRow)element).Bind(_shown[index]),
                     selectionType = SelectionType.Single,
                     fixedItemHeight = 27,
                     showAlternatingRowBackgrounds = AlternatingRowBackground.ContentOnly
                 };
                 _list.AddToClassList("yl-diagnostics-event-list");
+                ResourceWorkbenchInteraction.BindCollection(_list);
                 _list.selectionChanged += SelectRow;
                 Root.Add(_list);
+
                 _empty = LiteralLabel("", "yl-diagnostics-empty", "workbench-event-empty");
                 Root.Add(_empty);
                 _detail = LiteralLabel("", "yl-diagnostics-detail", "workbench-event-detail");
@@ -268,6 +278,24 @@ namespace YLFramework.Editor.Resource
                 Root.Add(_detail);
                 RefreshEvents();
                 RefreshControls();
+            }
+
+            private VisualElement CreateRow()
+            {
+                var row = new EventRow();
+                row.RegisterCallback<GeometryChangedEvent>(evt =>
+                {
+                    if (evt.newRect.width <= 0 || row.panel == null || evt.newRect.width == evt.oldRect.width)
+                    {
+                        return;
+                    }
+
+                    // 虚拟行自身也可能承载选中边框。使用文字所在的内容区，随滚动条占宽同步表头。
+                    var bounds = row.ChangeCoordinatesTo(Root, row.contentRect);
+                    _header.style.marginLeft = bounds.xMin - Root.contentRect.xMin;
+                    _header.style.width = bounds.width;
+                });
+                return row;
             }
 
             internal VisualElement Root
@@ -299,6 +327,10 @@ namespace YLFramework.Editor.Resource
                 _record.SetEnabled(isPlaying ? controls.IsRecording || controls.HasService : controls.CanArm);
                 _record.text = isPlaying ? (controls.IsRecording ? "停止录制" : "开始录制") :
                     (controls.IsArmed ? "取消预约" : "预约下次运行");
+                _record.tooltip = isPlaying
+                    ? (controls.IsRecording ? "停止接收新事件，保留已录制的记录。" : "为当前资源会话录制请求事件。")
+                    : (controls.IsArmed ? "取消已预约的下次运行录制。" :
+                        "预约只对下一次运行生效。资源会话启动后开始录制。本轮没有启动资源服务时，预约仍会失效。");
                 bool isActivelyRecording = isPlaying && controls.IsRecording && controls.HasService;
                 bool isWaiting = controls.IsWaiting || (isPlaying && controls.IsRecording && !controls.HasService);
                 _status.text = isPlaying
@@ -309,8 +341,34 @@ namespace YLFramework.Editor.Resource
 
             internal void RefreshEvents()
             {
-                _counts.text = $"{_state.Events.Length} 条事件 · 已淘汰 {_state.Dropped} 条";
+                int count = _state.Events.Length;
+                _clear.text = $"清空全部 {count} 条";
+                _clear.SetEnabled(count > 0);
                 RefreshFilter();
+            }
+
+            private void ToggleMore()
+            {
+                if (_state.RefreshEvents())
+                {
+                    RefreshEvents();
+                }
+                SetMoreExpanded(_clear.style.display.value == DisplayStyle.None);
+            }
+
+            private void SetMoreExpanded(bool isExpanded)
+            {
+                _more.text = isExpanded ? "收起操作" : "更多操作";
+                _clear.style.display = isExpanded ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            private void ClearEvents()
+            {
+                ResourceEventHistory.Clear();
+                _state.RefreshEvents();
+                RefreshEvents();
+                SetMoreExpanded(false);
+                _more.Focus();
             }
 
             private void ToggleRecording()
@@ -341,21 +399,8 @@ namespace YLFramework.Editor.Resource
 
             private void HandleQueryChange(ChangeEvent<string> evt)
             {
-                _state.Query = evt.newValue;
-                UpdateSearchPlaceholder(_search.focusController?.focusedElement as VisualElement);
+                _state.Query = evt.newValue ?? "";
                 RefreshFilter();
-            }
-
-            private void HandleFocusIn(FocusInEvent evt) => UpdateSearchPlaceholder(evt.target as VisualElement);
-
-            private void HandleFocusOut(FocusOutEvent evt) => UpdateSearchPlaceholder(evt.relatedTarget as VisualElement);
-
-            private void UpdateSearchPlaceholder(VisualElement focus = null)
-            {
-                bool isFocused = focus != null && (focus == _search || _search.Contains(focus));
-                _search.parent.EnableInClassList("yl-search-wrapper--focused", isFocused);
-                _searchPlaceholder.style.display =
-                    isFocused || !string.IsNullOrEmpty(_state.Query) ? DisplayStyle.None : DisplayStyle.Flex;
             }
 
             private void RefreshFilter()
@@ -370,13 +415,14 @@ namespace YLFramework.Editor.Resource
                     {
                         continue;
                     }
-                    if (query.Length == 0 || item.Text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        StatusName(item.Row.Status).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (query.Length == 0 || Contains(item.Text, query) || Contains(StatusName(item.Row.Status), query) ||
+                        Contains(LateMarker(item.Row), query))
                     {
                         _shown.Add(item);
                     }
                 }
 
+                _counts.text = $"命中 {_shown.Count} 条 · 保留 {_state.Events.Length} 条 · 淘汰 {_state.Dropped} 条";
                 int selectedIndex = _shown.IndexOf(_state.Selected);
                 _list.SetSelectionWithoutNotify(selectedIndex < 0 ? Array.Empty<int>() : new[] { selectedIndex });
                 _list.RefreshItems();
@@ -385,7 +431,15 @@ namespace YLFramework.Editor.Resource
                 _empty.text = _state.Events.Length == 0 ? "暂无事件。可在运行前预约，或在活动资源会话中开始录制。" : "没有匹配的事件。";
                 _empty.style.display = _shown.Count == 0 ? DisplayStyle.Flex : DisplayStyle.None;
                 _list.style.display = _shown.Count == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+                if (_shown.Count == 0)
+                {
+                    _header.style.marginLeft = StyleKeyword.Null;
+                    _header.style.width = StyleKeyword.Null;
+                }
             }
+
+            private static bool Contains(string text, string query) =>
+                text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
 
             private void SelectRow(IEnumerable<object> selected)
             {
@@ -401,7 +455,6 @@ namespace YLFramework.Editor.Resource
             private void ShowDetail(EventItem item)
             {
                 _detail.text = item?.Text ?? "";
-                _detail.tooltip = _detail.text;
                 _detail.style.display = item == null ? DisplayStyle.None : DisplayStyle.Flex;
             }
 
@@ -428,8 +481,6 @@ namespace YLFramework.Editor.Resource
             public void Dispose()
             {
                 _search.UnregisterValueChangedCallback(HandleQueryChange);
-                _search.UnregisterCallback<FocusInEvent>(HandleFocusIn);
-                _search.UnregisterCallback<FocusOutEvent>(HandleFocusOut);
                 _detail.UnregisterCallback<CustomStyleResolvedEvent>(HandleSelectionStyle);
                 _list.selectionChanged -= SelectRow;
             }
@@ -474,9 +525,8 @@ namespace YLFramework.Editor.Resource
                 _status.text = StatusName(row.Status);
                 _elapsed.text = $"{row.ElapsedMilliseconds:F2} ms";
                 _diagnostic.text = row.DiagnosticId == 0 ? "—" : row.DiagnosticId.ToString();
-                _late.text = row.Late ? "迟到" : "";
+                _late.text = LateMarker(row);
                 tooltip = item.Text;
-                _source.tooltip = item.Text;
                 ApplyStatus(_status, row.Status == ResourceRequestStatus.Succeeded, isWarning: false);
                 _status.EnableInClassList("yl-diagnostics-event-failed", row.Status == ResourceRequestStatus.Failed);
             }
@@ -489,6 +539,8 @@ namespace YLFramework.Editor.Resource
                 return part;
             }
         }
+
+        private static string LateMarker(ResourceEventRow row) => row.Late ? "迟到" : "";
 
         private static string StatusName(ResourceRequestStatus status) => status switch
         {
@@ -513,6 +565,35 @@ namespace YLFramework.Editor.Resource
             var label = new Label(text) { name = name, enableRichText = false };
             label.AddToClassList(className);
             return label;
+        }
+
+        internal static ToolbarSearchField AddSearch(VisualElement parent, string name, string className,
+            string hint, string value)
+        {
+            var wrapper = new VisualElement();
+            wrapper.AddToClassList("yl-search-wrapper");
+            wrapper.AddToClassList(className);
+            var search = new ToolbarSearchField { name = name };
+            search.AddToClassList("yl-search");
+            search.SetValueWithoutNotify(value);
+            wrapper.Add(search);
+            var placeholder = LiteralLabel(hint, "yl-search-placeholder", name + "-placeholder");
+            placeholder.pickingMode = PickingMode.Ignore;
+            wrapper.Add(placeholder);
+            search.RegisterCallback<FocusInEvent>(evt => UpdatePlaceholder(evt.target as VisualElement));
+            search.RegisterCallback<FocusOutEvent>(evt => UpdatePlaceholder(evt.relatedTarget as VisualElement));
+            search.RegisterValueChangedCallback(_ => UpdatePlaceholder(search.focusController?.focusedElement as VisualElement));
+            UpdatePlaceholder(null);
+            parent.Add(wrapper);
+            return search;
+
+            void UpdatePlaceholder(VisualElement focus)
+            {
+                bool isFocused = focus != null && (focus == search || search.Contains(focus));
+                wrapper.EnableInClassList("yl-search-wrapper--focused", isFocused);
+                placeholder.style.display =
+                    isFocused || !string.IsNullOrEmpty(search.value) ? DisplayStyle.None : DisplayStyle.Flex;
+            }
         }
 
         private static Button AddButton(VisualElement parent, string name, string text, Action clicked, string className)

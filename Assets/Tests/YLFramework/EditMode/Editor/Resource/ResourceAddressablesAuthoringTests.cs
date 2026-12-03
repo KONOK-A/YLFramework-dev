@@ -148,32 +148,48 @@ namespace YLFramework.Tests.Resource
                     yield return null;
                 }
                 var applied = 0;
-                var view = ResourceEntryEditView.Create(ResourceEntryEdits.Capture(_settings, new[] { guid }),
-                    ResourceEntryEditView.Operation.Labels, 1, Array.Empty<ResourceWorkbenchQuery.Group>(),
-                    _settings.GetLabels().ToArray(), null, Array.Empty<string>(), () => applied++, () => { });
-                var root = window.rootVisualElement;
-                root.Add(view);
+                var view = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Labels, new[] { guid },
+                    Array.Empty<ResourceWorkbenchQuery.Group>(), _settings.GetLabels().ToArray(), null, null,
+                    (changed, _) =>
+                    {
+                        Assert.That(changed, Is.EqualTo(new[] { guid }));
+                        applied++;
+                    }, () => { });
+                window.rootVisualElement.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(view, () => { }));
                 Assert.That(view.panel, Is.Not.Null);
-                view.Query<TextField>().ToList().Single(field => field.label == "新建并添加标签").value = label;
-                var preview = view.Query<Button>().ToList().Single(button => button.text == "查看预览");
+                var field = view.Q<TextField>();
+                window.Focus();
+                yield return WaitForLivePreview(() => EditorWindow.focusedWindow == window && field.layout.width > 0);
+                field.Focus();
+                yield return WaitForLivePreview(() => IsFocused(field));
                 var apply = view.Q<Button>("workbench-apply-edit");
                 var messages = view.Q("workbench-edit-messages");
-                Submit(preview);
-                Assert.That(apply.enabledInHierarchy, Is.True);
+                Assert.That(view.Q<Button>("workbench-preview-edit"), Is.Null);
+                field.value = label;
+                Assert.That(applied, Is.Zero);
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                Assert.That(_settings.GetLabels(), Does.Not.Contain(label));
+                Assert.That(group.GetAssetEntry(guid).labels, Is.Empty);
+                yield return WaitForLivePreview(() => apply.enabledInHierarchy);
                 Assert.That(messages.Query<Label>().ToList().Select(item => item.text), Has.Some.Contains("新建标签"));
 
                 _settings.AddLabel(label, postEvent: false);
                 Assert.That(_settings.GetLabels(), Does.Contain(label));
-                Submit(apply);
+                SendReturn(field, EventType.KeyDown);
                 Assert.That(applied, Is.Zero);
                 Assert.That(group.GetAssetEntry(guid).labels, Is.Empty);
                 Assert.That(apply.enabledInHierarchy, Is.False);
                 Assert.That(messages.Query<Label>().ToList().Select(item => item.text), Has.Some.Contains("预览"));
 
-                Submit(preview);
-                Assert.That(apply.enabledInHierarchy, Is.True);
+                yield return WaitForLivePreview(() => apply.enabledInHierarchy);
                 Assert.That(messages.Query<Label>().ToList().Select(item => item.text), Has.None.Contains("新建标签"));
-                Submit(apply);
+                SendReturn(field, EventType.KeyDown);
+                Assert.That(applied, Is.Zero, "A held Return must not confirm the refreshed preview.");
+                SendReturn(field, EventType.KeyUp);
+                SendReturn(field, EventType.KeyDown);
+                SendReturn(field, EventType.KeyUp);
+                SendReturn(field, EventType.KeyDown);
+                SendReturn(field, EventType.KeyUp);
                 Assert.That(applied, Is.EqualTo(1));
                 Assert.That(group.GetAssetEntry(guid).labels, Is.EquivalentTo(new[] { label }));
 
@@ -189,13 +205,372 @@ namespace YLFramework.Tests.Resource
                 }
                 Selection.objects = previousSelection;
             }
+        }
 
-            static void Submit(Button button)
+        [UnityTest]
+        public IEnumerator EntryLabelDialogDiscardsDeletedLabelsAndKeepsTheRestOfTheDraft()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            const string DeletedAddition = "draft-add-deleted";
+            const string DeletedRemoval = "draft-remove-deleted";
+            const string Retained = "draft-keep";
+            const string NewLabel = "draft-new";
+            const string External = "draft-external";
+            var entry = Add("label-catalog", "labels/catalog");
+            var guid = entry.guid;
+            _settings.AddLabel(DeletedAddition, postEvent: false);
+            _settings.AddLabel(DeletedRemoval, postEvent: false);
+            _settings.AddLabel(Retained, postEvent: false);
+            Assert.That(entry.SetLabel(DeletedRemoval, true, postEvent: false), Is.True);
+            var previousSelection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
             {
-                using var submit = NavigationSubmitEvent.GetPooled();
-                submit.target = button;
-                button.SendEvent(submit);
+                Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
+                Selection.objects = new Object[] { _settings };
+                ResourceWorkbenchWindow.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForLivePreview(() => root.Q("workbench-shell")?.panel != null);
+                var applied = 0;
+                var view = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Labels, new[] { guid },
+                    Array.Empty<ResourceWorkbenchQuery.Group>(), _settings.GetLabels().ToArray(), null, null,
+                    (_, _) => applied++, () => { });
+                // 使用与实际弹窗相同的样式作用域，按布局完成后的输入框派发键盘事件。
+                root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(view, () => { }));
+                var field = view.Q<TextField>();
+                var apply = view.Q<Button>("workbench-apply-edit");
+                var labelList = view.Q<ListView>("workbench-edit-label-list");
+                var messages = view.Q("workbench-edit-messages");
+                yield return WaitForLivePreview(() => field.layout.width > 0 && FindToggle(DeletedRemoval)?.value == true &&
+                    FindToggle(DeletedAddition) != null && FindToggle(Retained) != null);
+                var box = field.Q(className: "unity-base-field__input");
+                Assert.That(box.worldBound.height, Is.EqualTo(26).Within(1));
+                Assert.That(box.worldBound.xMin - field.worldBound.xMin, Is.EqualTo(96).Within(1));
+                FindToggle(DeletedAddition).value = true;
+                FindToggle(DeletedRemoval).value = false;
+                FindToggle(Retained).value = true;
+                field.value = NewLabel;
+                window.Focus();
+                field.Focus();
+                yield return WaitForLivePreview(() => EditorWindow.focusedWindow == window &&
+                    apply.enabledInHierarchy && IsFocused(field));
+
+                _settings.RemoveLabel(DeletedAddition, postEvent: false);
+                _settings.RemoveLabel(DeletedRemoval, postEvent: false);
+                _settings.AddLabel(External, postEvent: false);
+                var group = _settings.DefaultGroup;
+                var before = group.GetAssetEntry(guid).labels.ToArray();
+                SendReturn(field, EventType.KeyDown);
+                Assert.That(applied, Is.Zero);
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                Assert.That(group.GetAssetEntry(guid).labels, Is.EquivalentTo(before));
+
+                yield return WaitForLivePreview(() => apply.enabledInHierarchy && FindToggle(External) != null);
+                Assert.That(labelList.itemsSource, Does.Not.Contain(DeletedAddition).And.Not.Contain(DeletedRemoval));
+                Assert.That(FindToggle(Retained)?.value, Is.True);
+                Assert.That(field.value, Is.EqualTo(NewLabel));
+                Assert.That(messages.Query<Label>().ToList().Any(item => item.text.Contains(DeletedAddition) &&
+                    item.text.Contains(DeletedRemoval) && item.text.Contains("核对更新后的预览")), Is.True);
+                SendReturn(field, EventType.KeyDown);
+                Assert.That(applied, Is.Zero);
+                SendReturn(field, EventType.KeyUp);
+                SendReturn(field, EventType.KeyDown);
+                SendReturn(field, EventType.KeyUp);
+                Assert.That(applied, Is.EqualTo(1));
+                Assert.That(group.GetAssetEntry(guid).labels, Is.EquivalentTo(before.Append(Retained).Append(NewLabel)));
+
+                Undo.PerformUndo();
+                Assert.That(group.GetAssetEntry(guid).labels, Is.EquivalentTo(before));
+                Assert.That(_settings.GetLabels(), Does.Contain(Retained).And.Contain(External));
+                Assert.That(_settings.GetLabels(), Does.Not.Contain(DeletedAddition).And.Not.Contain(DeletedRemoval)
+                    .And.Not.Contain(NewLabel));
+
+                Toggle FindToggle(string label) => labelList.Query<Toggle>().ToList()
+                    .FirstOrDefault(toggle => toggle.text == label);
             }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = previousSelection;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator BatchAddressDialogReturnCommitsFromTheFocusedRow()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var firstGuid = Add("batch-first", "batch/first").guid;
+            var secondGuid = Add("batch-second", "batch/second").guid;
+            var group = _settings.DefaultGroup;
+            var previousSelection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
+                Selection.objects = new Object[] { _settings };
+                ResourceWorkbenchWindow.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForLivePreview(() => root.Q("workbench-shell")?.panel != null);
+
+                var applied = 0;
+                var view = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Address,
+                    new[] { firstGuid, secondGuid }, Array.Empty<ResourceWorkbenchQuery.Group>(), Array.Empty<string>(),
+                    null, null, (changed, _) =>
+                    {
+                        Assert.That(changed, Is.EqualTo(new[] { firstGuid }));
+                        applied++;
+                    }, () => { });
+                root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(view, () => { }));
+                var mode = view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-address-mode");
+                Assert.That(mode.choices, Is.EqualTo(new[] { "逐项编辑", "添加前缀", "替换文字", "简化为文件名" }));
+                Assert.That(mode.index, Is.Zero);
+                var keepExtension = view.Q<Toggle>("workbench-keep-extension");
+                Assert.That(keepExtension.style.display.value, Is.EqualTo(DisplayStyle.None));
+                mode.index = 3;
+                var apply = view.Q<Button>("workbench-apply-edit");
+                var preview = view.Q<ListView>("workbench-edit-changes");
+                yield return WaitForLivePreview(() => apply.enabledInHierarchy);
+                Assert.That(keepExtension.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(keepExtension.value, Is.False);
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.EndsWith("batch/first → batch-first"));
+                keepExtension.value = true;
+                yield return WaitForLivePreview(() => apply.enabledInHierarchy);
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.EndsWith("batch/first → batch-first.txt"));
+                mode.index = 0;
+                var list = view.Q<ListView>("workbench-edit-address-list");
+                TextField field = null;
+                yield return WaitForLivePreview(() =>
+                {
+                    field = list.Query<TextField>().ToList().FirstOrDefault(input => Equals(input.userData, firstGuid));
+                    return field != null;
+                });
+                var isFocused = false;
+                field.RegisterCallback<FocusInEvent>(_ => isFocused = true, TrickleDown.TrickleDown);
+                window.Focus();
+                field.Focus();
+                yield return WaitForLivePreview(() => isFocused);
+                field.value = "batch/updated";
+                yield return WaitForLivePreview(() => apply.enabledInHierarchy);
+
+                var native = new Event { type = EventType.KeyDown, keyCode = KeyCode.Return, character = '\n' };
+                using (var press = KeyDownEvent.GetPooled(native))
+                using (var repeat = KeyDownEvent.GetPooled(native))
+                {
+                    // 让面板自行派发到实际焦点，不为事件设置目标。
+                    root.SendEvent(press);
+                    root.SendEvent(repeat);
+                }
+                Assert.That(applied, Is.EqualTo(1));
+                Assert.That(group.GetAssetEntry(firstGuid).address, Is.EqualTo("batch/updated"));
+                Assert.That(group.GetAssetEntry(secondGuid).address, Is.EqualTo("batch/second"));
+                Undo.PerformUndo();
+                Assert.That(group.GetAssetEntry(firstGuid).address, Is.EqualTo("batch/first"));
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = previousSelection;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SimplifyAddressPreviewBlocksConflictsAndReturnUsesTheFocusedControl()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            const string OriginalAddress = "virtual/first";
+            var firstGuid = Add("physical.name", OriginalAddress).guid;
+            var secondGuid = Add("other", "physical.name").guid;
+            var group = _settings.DefaultGroup;
+            var path = AssetDatabase.GUIDToAssetPath(firstGuid);
+            var contents = File.ReadAllBytes(path);
+            var previousSelection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
+                Selection.objects = new Object[] { _settings };
+                ResourceWorkbenchWindow.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForLivePreview(() => root.Q("workbench-shell")?.panel != null);
+                window.Focus();
+
+                var applied = 0;
+                var dialog = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.SimplifyAddress,
+                    new[] { firstGuid }, Array.Empty<ResourceWorkbenchQuery.Group>(), Array.Empty<string>(), null, null,
+                    (changed, _) =>
+                    {
+                        Assert.That(changed, Is.EqualTo(new[] { firstGuid }));
+                        applied++;
+                    }, () => { });
+                root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(dialog, () => { }));
+                var keepExtension = dialog.Q<Toggle>("workbench-keep-extension");
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                var changes = dialog.Q<ListView>("workbench-edit-changes");
+                Assert.That(keepExtension.value, Is.False);
+                yield return WaitForLivePreview(() => changes.itemsSource?.Count == 1);
+                Assert.That(dialog.Q<Label>(className: "yl-error")?.text, Does.Contain("physical.name"));
+                Assert.That(changes.itemsSource.Cast<string>().Single(), Does.EndWith("virtual/first → physical.name"));
+                Assert.That(apply.enabledInHierarchy, Is.False);
+
+                keepExtension.value = true;
+                yield return WaitForLivePreview(() => apply.enabledInHierarchy);
+                Assert.That(dialog.Q<Label>(className: "yl-error"), Is.Null);
+                Assert.That(changes.itemsSource.Cast<string>().Single(), Does.EndWith("virtual/first → physical.name.txt"));
+                keepExtension.Focus();
+                yield return WaitForLivePreview(() => IsFocused(keepExtension));
+                SendReturn(keepExtension, EventType.KeyDown);
+                SendReturn(keepExtension, EventType.KeyUp);
+                Assert.That(applied, Is.Zero);
+                Assert.That(group.GetAssetEntry(firstGuid).address, Is.EqualTo(OriginalAddress));
+
+                keepExtension.value = true;
+                yield return WaitForLivePreview(() => apply.enabledInHierarchy);
+                apply.Focus();
+                yield return WaitForLivePreview(() => IsFocused(apply));
+                SendReturn(apply, EventType.KeyDown);
+                Assert.That(applied, Is.EqualTo(1));
+                Assert.That(group.GetAssetEntry(firstGuid).address, Is.EqualTo("physical.name.txt"));
+                Assert.That(group.GetAssetEntry(secondGuid).address, Is.EqualTo("physical.name"));
+                Assert.That(AssetDatabase.GUIDToAssetPath(firstGuid), Is.EqualTo(path));
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(contents));
+                Undo.PerformUndo();
+                Assert.That(group.GetAssetEntry(firstGuid).address, Is.EqualTo(OriginalAddress));
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = previousSelection;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RemoveDialogReturnUsesTheFocusedButton()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var guid = Add("remove-keyboard", "remove/keyboard").guid;
+            var group = _settings.DefaultGroup;
+            var previousSelection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
+                Selection.objects = new Object[] { _settings };
+                ResourceWorkbenchWindow.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForLivePreview(() => root.Q("workbench-shell")?.panel != null);
+                window.Focus();
+
+                var applied = 0;
+                var cancelled = 0;
+                var dialog = OpenRemoveDialog();
+                var cancelButton = dialog.Q<Button>("workbench-cancel-edit");
+                var confirmButton = dialog.Q<Button>("workbench-apply-edit");
+                yield return WaitForLivePreview(() => IsFocused(cancelButton) && confirmButton.enabledInHierarchy);
+                SendReturn(cancelButton, EventType.KeyDown);
+                Assert.That(cancelled, Is.EqualTo(1));
+                Assert.That(applied, Is.Zero);
+                Assert.That(dialog.panel, Is.Null);
+                Assert.That(group.GetAssetEntry(guid), Is.Not.Null);
+
+                dialog = OpenRemoveDialog();
+                confirmButton = dialog.Q<Button>("workbench-apply-edit");
+                yield return WaitForLivePreview(() => confirmButton.enabledInHierarchy);
+                confirmButton.SetEnabled(false);
+                dialog.Focus();
+                yield return WaitForLivePreview(() => IsFocused(dialog));
+                SendReturn(dialog, EventType.KeyDown);
+                confirmButton.SetEnabled(true);
+                SendReturn(dialog, EventType.KeyDown);
+                Assert.That(applied, Is.Zero);
+                Assert.That(group.GetAssetEntry(guid), Is.Not.Null);
+                SendReturn(dialog, EventType.KeyUp);
+                confirmButton.Focus();
+                yield return WaitForLivePreview(() => IsFocused(confirmButton));
+                SendReturn(confirmButton, EventType.KeyDown, modifiers: EventModifiers.Shift);
+                SendReturn(confirmButton, EventType.KeyUp, modifiers: EventModifiers.Shift);
+                Assert.That(applied, Is.Zero);
+                Assert.That(group.GetAssetEntry(guid), Is.Not.Null);
+                SendReturn(confirmButton, EventType.KeyDown, KeyCode.KeypadEnter);
+                Assert.That(cancelled, Is.EqualTo(1));
+                Assert.That(applied, Is.EqualTo(1));
+                Assert.That(group.GetAssetEntry(guid), Is.Null);
+                Undo.PerformUndo();
+                Assert.That(group.GetAssetEntry(guid), Is.Not.Null);
+
+                VisualElement OpenRemoveDialog()
+                {
+                    VisualElement overlay = null;
+                    var view = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Remove,
+                        new[] { guid }, Array.Empty<ResourceWorkbenchQuery.Group>(), Array.Empty<string>(), null, null,
+                        (_, _) =>
+                        {
+                            applied++;
+                            overlay.RemoveFromHierarchy();
+                        }, Cancel);
+                    overlay = ResourceWorkbenchAuthoringView.CreateModal(view, Cancel);
+                    root.Q("workbench-shell").Add(overlay);
+                    return view;
+
+                    void Cancel()
+                    {
+                        cancelled++;
+                        overlay.RemoveFromHierarchy();
+                    }
+                }
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = previousSelection;
+            }
+        }
+
+        private static bool IsFocused(VisualElement field) =>
+            field.focusController?.focusedElement is VisualElement focused && (focused == field || field.Contains(focused));
+
+        private static void SendReturn(VisualElement field, EventType eventType, KeyCode keyCode = KeyCode.Return,
+            EventModifiers modifiers = EventModifiers.None)
+        {
+            Assert.That(IsFocused(field), Is.True,
+                $"回车应由弹窗中已聚焦的控件接收。当前窗口 {EditorWindow.focusedWindow?.GetType().Name}，" +
+                $"焦点控件 {(field.focusController?.focusedElement as VisualElement)?.name}。");
+            var native = new Event
+            {
+                type = eventType,
+                keyCode = keyCode,
+                character = keyCode == KeyCode.KeypadEnter ? '\u0003' : '\n',
+                modifiers = modifiers
+            };
+            using EventBase key = eventType == EventType.KeyDown
+                ? KeyDownEvent.GetPooled(native)
+                : KeyUpEvent.GetPooled(native);
+            field.SendEvent(key);
+        }
+
+        private static IEnumerator WaitForLivePreview(Func<bool> condition)
+        {
+            var deadline = EditorApplication.timeSinceStartup + 10;
+            while (!condition() && EditorApplication.timeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+            Assert.That(condition(), Is.True, "The live preview did not refresh.");
         }
 
         [Test]

@@ -3,6 +3,7 @@
         <ui:VisualElement name="workbench-topbar" class="yl-topbar">
             <ui:VisualElement name="workbench-tabs" class="yl-tabs" />
             <ui:VisualElement class="yl-topbar-actions">
+                <ui:Button name="workbench-active-profile" class="resource-state-chip yl-active-profile" tooltip="切换当前资源设置的环境" />
                 <ui:Label name="workbench-context" class="yl-context yl-muted" />
                 <ui:VisualElement name="workbench-mode-slot" class="yl-mode-slot" />
                 <ui:VisualElement class="yl-validate-slot">
@@ -13,7 +14,7 @@
         </ui:VisualElement>
         <ui:VisualElement name="workbench-search-parking" class="yl-search-parking">
             <ui:VisualElement name="workbench-search-wrapper" class="yl-search-wrapper">
-                <uie:ToolbarSearchField name="workbench-search" class="yl-search" tooltip="搜索资源地址、路径、标签或 GUID" />
+                <uie:ToolbarSearchField name="workbench-search" class="yl-search" />
                 <ui:Label name="workbench-search-placeholder" text="搜索资源地址、路径、标签或 GUID" picking-mode="Ignore" class="yl-search-placeholder" />
             </ui:VisualElement>
         </ui:VisualElement>

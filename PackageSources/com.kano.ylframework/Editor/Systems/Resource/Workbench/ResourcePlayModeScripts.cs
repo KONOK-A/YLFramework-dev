@@ -15,8 +15,8 @@ namespace YLFramework.Editor.Resource
     internal static class ResourcePlayModeScripts
     {
         private const string UnknownMode = "运行模式 · 读取当前模式…";
-        private const string ExistingBuildHint = "使用与当前目标匹配的已构建内容。远端分组需要能访问加载路径。";
-        private const string LocalPreferenceHint = "切换后立即保存本机偏好。再次选择可切回。";
+        private const string ExistingBuildHint = "播放时加载当前平台已构建的内容，远端分组需要能访问加载路径。切换运行模式会保存本机偏好。";
+        private const string LocalPreferenceHint = "选择编辑器播放时如何读取资源。快速直读直接使用项目资产，无需先构建内容。切换会保存本机偏好。";
 
         internal static string CachePath => Path.Combine(Application.dataPath, "..", "Library", "AddressablesConfig.dat");
 
@@ -173,6 +173,7 @@ namespace YLFramework.Editor.Resource
                 _settings = settings ?? throw new ArgumentNullException(nameof(settings));
                 Button = new Button(OpenMenu) { name = "resource-play-mode", userData = this };
                 Button.AddToClassList("resource-state-chip");
+                ResourceWorkbenchMenu.BindTrigger(Button);
                 Button.RegisterCallback<AttachToPanelEvent>(OnAttach);
                 Button.RegisterCallback<DetachFromPanelEvent>(OnDetach);
                 _availability = Button.schedule.Execute(RefreshAvailability).Every(300);
@@ -283,11 +284,11 @@ namespace YLFramework.Editor.Resource
                 }
 
                 Refresh();
-                var menu = new GenericDropdownMenu();
+                var menu = new ResourceWorkbenchMenu();
                 if (!_displayIndex.HasValue && !_saveUnconfirmed)
                 {
-                    menu.AddItem("读取当前模式…", false, () => ReadOfficial(settings));
-                    menu.AddSeparator(string.Empty);
+                    menu.Add("读取当前模式…", () => ReadOfficial(settings));
+                    menu.AddSeparator();
                 }
 
                 var usedLabels = new HashSet<string>(StringComparer.Ordinal);
@@ -320,24 +321,20 @@ namespace YLFramework.Editor.Resource
                         }
 
                         int slot = i;
-                        menu.AddItem(label, _displayIndex == slot, () => Select(settings, asset, slot));
+                        menu.Add(label, () => Select(settings, asset, slot), isChecked: _displayIndex == slot);
                     }
                     catch (Exception)
                     {
-                        menu.AddDisabledItem("不可用 · " + asset.name.Replace('/', '／'), false);
+                        menu.Add("不可用 · " + asset.name.Replace('/', '／'), null, disabledReason: "当前脚本无法提供运行模式。");
                     }
                 }
 
                 if (usedLabels.Count == 0)
                 {
-                    menu.AddDisabledItem("未登记可用的编辑器运行脚本", false);
+                    menu.Add("未登记可用的编辑器运行脚本", null, disabledReason: "请在官方设置中核对 Data Builders。");
                 }
 
-#if UNITY_6000_0_OR_NEWER
-                menu.DropDown(Button.worldBound, Button, DropdownMenuSizeMode.Auto);
-#else
-                menu.DropDown(Button.worldBound, Button, anchored: true);
-#endif
+                menu.Open(Button);
             }
 
             private void ReadOfficial(AddressableAssetSettings settings)

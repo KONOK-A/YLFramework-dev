@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 #if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
@@ -29,12 +28,46 @@ namespace YLFramework.Editor.Resource
 
         internal sealed class Edit
         {
-            internal AddressableAssetGroup TargetGroup { get; set; }
-            internal bool Remove { get; set; }
-            internal IReadOnlyDictionary<string, string> Addresses { get; set; }
-            internal IReadOnlyCollection<string> AddLabels { get; set; }
-            internal IReadOnlyCollection<string> RemoveLabels { get; set; }
-            internal string NewLabel { get; set; }
+            internal AddressableAssetGroup TargetGroup
+            {
+                get; set;
+            }
+            internal bool Remove
+            {
+                get; set;
+            }
+            internal bool RequiresExistingEntry
+            {
+                get; set;
+            }
+            internal bool UseFilenameForNewEntries
+            {
+                get; set;
+            }
+            internal bool SimplifyAddresses
+            {
+                get; set;
+            }
+            internal bool KeepExtension
+            {
+                get; set;
+            }
+            internal IReadOnlyDictionary<string, string> Addresses
+            {
+                get; set;
+            }
+            internal IReadOnlyCollection<string> AddLabels
+            {
+                get; set;
+            }
+            internal IReadOnlyCollection<string> RemoveLabels
+            {
+                get; set;
+            }
+            internal string NewLabel
+            {
+                get; set;
+            }
         }
 
         internal sealed class Row
@@ -45,8 +78,14 @@ namespace YLFramework.Editor.Resource
                 After = after;
             }
 
-            internal EntryState Before { get; }
-            internal EntryState After { get; }
+            internal EntryState Before
+            {
+                get;
+            }
+            internal EntryState After
+            {
+                get;
+            }
             internal string Guid => Before.Guid;
             internal string Path => Before.Path;
             internal string OldAddress => Before.Address;
@@ -65,20 +104,45 @@ namespace YLFramework.Editor.Resource
 
         internal sealed class Preview
         {
-            internal Preview(List<Row> rows, List<string> errors, string newLabel)
+            private readonly Dictionary<AddressableAssetGroup, string> _groupNames;
+
+            internal Preview(List<Row> rows, List<string> errors, string newLabel, bool isStale = false)
             {
                 Rows = rows;
                 Errors = errors;
                 NewLabel = newLabel;
+                IsStale = isStale;
+                _groupNames = rows.Where(row => row.OldGroup != row.NewGroup)
+                    .SelectMany(row => new[] { row.OldGroup, row.NewGroup }).Where(group => group).Distinct()
+                    .ToDictionary(group => group, group => ResourceAddressablesAuthoring.ReadGroupIdentity(group).Name);
             }
 
-            internal IReadOnlyList<Row> Rows { get; }
-            internal IReadOnlyList<string> Errors { get; }
-            internal string NewLabel { get; }
+            internal IReadOnlyList<Row> Rows
+            {
+                get;
+            }
+            internal IReadOnlyList<string> Errors
+            {
+                get;
+            }
+            internal string NewLabel
+            {
+                get;
+            }
+            internal bool IsStale
+            {
+                get;
+            }
+            internal bool HasChanges => NewLabel != null || Rows.Any(row => row.Changed);
+
+            internal string GroupName(AddressableAssetGroup group) =>
+                group && _groupNames.TryGetValue(group, out var name) ? name : "未登记";
 
             internal bool Matches(Preview current)
             {
-                if (NewLabel != current.NewLabel || Rows.Count != current.Rows.Count)
+                if (NewLabel != current.NewLabel || Rows.Count != current.Rows.Count ||
+                    _groupNames.Count != current._groupNames.Count ||
+                    _groupNames.Any(pair => !current._groupNames.TryGetValue(pair.Key, out var name) || name != pair.Value))
                 {
                     return false;
                 }
@@ -104,6 +168,8 @@ namespace YLFramework.Editor.Resource
                 _settings = settings;
                 _selection = selection;
             }
+
+            internal IReadOnlyList<EntryState> Selection => _selection;
 
             internal Preview Preview(Edit edit)
             {
@@ -174,12 +240,14 @@ namespace YLFramework.Editor.Resource
                     }
                 }
 
+                bool isStale = false;
                 foreach (var captured in _selection)
                 {
                     var current = catalog.Get(captured.Guid);
                     if (!captured.Matches(current))
                     {
-                        errors.Add($"条目“{captured.DisplayPath}”已变化，请重新查看预览。");
+                        isStale = true;
+                        errors.Add($"条目“{captured.DisplayPath}”已变化，请核对更新后的预览。");
                         continue;
                     }
                     if (current.ImplicitSource != null)
@@ -203,6 +271,11 @@ namespace YLFramework.Editor.Resource
                         continue;
                     }
 
+                    if (edit.RequiresExistingEntry && !current.Group)
+                    {
+                        errors.Add($"“{current.DisplayPath}”没有可编辑的显式条目。");
+                        continue;
+                    }
                     var group = edit.TargetGroup ?? current.Group;
                     if (!group)
                     {
@@ -214,10 +287,14 @@ namespace YLFramework.Editor.Resource
                         errors.Add($"“{current.DisplayPath}”无法登记为可编辑的资源条目。");
                         continue;
                     }
-                    var address = current.Address ?? current.Path;
+                    var address = current.Group ? current.Address : current.Path;
                     if (edit.Addresses != null && edit.Addresses.TryGetValue(current.Guid, out var editedAddress))
                     {
                         address = editedAddress;
+                    }
+                    else if (edit.SimplifyAddresses || (!current.Group && edit.UseFilenameForNewEntries))
+                    {
+                        address = FilenameAddress(current.Path, current.IsFolder, edit.KeepExtension);
                     }
                     if (address != current.Address && !IsKey(address))
                     {
@@ -252,7 +329,7 @@ namespace YLFramework.Editor.Resource
                     }
                     CheckNewConflicts(_settings, catalog.Entries, future, registeredLabels, finalLabels, errors);
                 }
-                return new Preview(rows, errors, newLabel);
+                return new Preview(rows, errors, newLabel, isStale);
 
                 bool CanWrite(AddressableAssetGroup group)
                 {
@@ -288,7 +365,7 @@ namespace YLFramework.Editor.Resource
                 }
                 if (confirmed != null && !confirmed.Matches(preview))
                 {
-                    throw new InvalidOperationException("预览结果已变化，请重新查看预览后再应用。");
+                    throw new InvalidOperationException("预览结果已变化，请核对更新后的预览再确认。");
                 }
                 var changed = preview.Rows.Where(row => row.Changed).ToArray();
                 if (changed.Length == 0 && preview.NewLabel == null)
@@ -305,7 +382,7 @@ namespace YLFramework.Editor.Resource
                 // The SDK may also dirty Settings during an Undo on another object (2.10.3 ResetHashes).
                 var originalDirty = owners.Append(_settings).Distinct()
                     .ToDictionary(owner => owner, EditorUtility.IsDirty);
-                var providers = CaptureProviderState(_settings, preview.NewLabel != null);
+                var providers = preview.NewLabel != null ? CaptureProviderState(_settings) : null;
                 var changedGuids = changed.Select(row => row.Guid).ToArray();
                 using var groupsProtection = ResourceGroupsWindowRefresh.Protect(_settings);
                 ResourceGroupsWindowRefresh.ClearLookup(_settings, resetLabels: preview.NewLabel != null);
@@ -465,10 +542,15 @@ namespace YLFramework.Editor.Resource
             {
                 throw new ArgumentNullException(nameof(assetGuids));
             }
+            var guids = assetGuids.Where(guid => !string.IsNullOrEmpty(guid))
+                .Distinct(StringComparer.Ordinal).ToArray();
+            if (guids.Length == 0)
+            {
+                return new Draft(settings, Array.Empty<EntryState>());
+            }
+
             var catalog = new EntryCatalog(settings);
-            var selection = assetGuids.Where(guid => !string.IsNullOrEmpty(guid))
-                .Distinct(StringComparer.Ordinal).Select(catalog.Get).ToArray();
-            return new Draft(settings, selection);
+            return new Draft(settings, guids.Select(catalog.Get).ToArray());
         }
 
         private static void InvalidateLookups(AddressableAssetSettings settings, IEnumerable<Object> owners)
@@ -536,7 +618,12 @@ namespace YLFramework.Editor.Resource
             try
             {
                 RestoreProviderState(settings, SessionState.GetString(UndoOwnerKey + info.undoGroup + ".Providers", ""));
-                InvalidateLookups(settings, ids.Skip(1).Select(ResolveUndoOwner));
+                var owners = ids.Skip(1).Select(ResolveUndoOwner).ToArray();
+                foreach (var group in owners.OfType<AddressableAssetGroup>())
+                {
+                    ResourceGroupLifecycleEdits.KeepRenamedGroupNameAfterEntryUndo(settings, group);
+                }
+                InvalidateLookups(settings, owners);
                 ResourceGroupsWindowRefresh.Notify(settings, Array.Empty<string>());
             }
             catch (Exception error)
@@ -551,24 +638,21 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        // A 2.10.3 Settings label edit is a property-level Undo. Unity still runs OnAfterDeserialize,
+        // A 2.10.3 Settings edit can use a property-level Undo. Unity still runs OnAfterDeserialize,
         // which fills missing provider types. Preserve the two unrelated raw fields when this happens.
-        private static string CaptureProviderState(AddressableAssetSettings settings, bool editsLabels)
+        internal static string CaptureProviderState(AddressableAssetSettings settings)
         {
 #if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
-            if (editsLabels)
+            var state = new ProviderState(settings);
+            if (state.NeedsRestore)
             {
-                var state = new ProviderState(settings);
-                if (state.NeedsRestore)
-                {
-                    return JsonUtility.ToJson(state);
-                }
+                return JsonUtility.ToJson(state);
             }
 #endif
             return null;
         }
 
-        private static void RestoreProviderState(AddressableAssetSettings settings, string serialized)
+        internal static void RestoreProviderState(AddressableAssetSettings settings, string serialized)
         {
 #if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
             if (!string.IsNullOrEmpty(serialized))
@@ -696,6 +780,44 @@ namespace YLFramework.Editor.Resource
             return serialized.FindProperty("m_Settings")?.objectReferenceValue == settings;
         }
 
+        internal static bool TryGetRegistrationSource(Object source, out string guid, out string skipped, out Object mainAsset)
+        {
+            guid = null;
+            mainAsset = null;
+            if (!source)
+            {
+                skipped = "跳过已失效的资源。";
+                return false;
+            }
+
+            var path = EditorUtility.IsPersistent(source) ? AssetDatabase.GetAssetPath(source) : null;
+            if (string.IsNullOrEmpty(path) || !CanRegister(path))
+            {
+                skipped = $"跳过“{source.name}”。请选择 Assets 中可登记的主资产或文件夹。";
+                return false;
+            }
+            var assetGuid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets);
+            if (string.IsNullOrEmpty(assetGuid))
+            {
+                skipped = $"跳过“{path}”。找不到对应资产。";
+                return false;
+            }
+            if (!AssetDatabase.IsMainAsset(source))
+            {
+                // Prefab 的子对象也属于同一个资产路径，仍需明确选用主资产。
+                mainAsset = AssetDatabase.LoadMainAssetAtPath(path);
+                skipped = $"跳过子资产“{source.name}”。";
+                return false;
+            }
+
+            guid = assetGuid;
+            skipped = null;
+            return true;
+        }
+
+        private static string FilenameAddress(string path, bool isFolder, bool keepExtension) =>
+            isFolder || keepExtension ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path);
+
         private static bool CanRegister(string path, Type assetType = null)
         {
             if (!path.StartsWith("Assets/", StringComparison.Ordinal) || IsEditorPath(path) ||
@@ -703,8 +825,7 @@ namespace YLFramework.Editor.Resource
             {
                 return false;
             }
-            if (AddressableAssetSettingsDefaultObject.SettingsExists &&
-                IsInFolder(path, AddressableAssetSettingsDefaultObject.GetSettings(false)?.ConfigFolder))
+            if (IsInFolder(path, ReadDefaultSettingsFolder()))
             {
                 return false;
             }
@@ -716,10 +837,17 @@ namespace YLFramework.Editor.Resource
         private static bool HasSegment(string path, string name) =>
             path.Split('/').Any(segment => string.Equals(segment, name, StringComparison.OrdinalIgnoreCase));
 
-        private static bool IsEditorPath(string path) =>
+        internal static bool IsEditorPath(string path) =>
             HasSegment(path, "Editor") || _editorExtensions.Contains(Path.GetExtension(path));
 
-        private static bool IsInFolder(string path, string folder)
+        internal static string ReadDefaultSettingsFolder()
+        {
+            var guid = ResourcePlayModeScripts.ReadProjectDefaultGuid();
+            var path = string.IsNullOrEmpty(guid) ? null : AssetDatabase.GUIDToAssetPath(guid);
+            return string.IsNullOrEmpty(path) ? null : Path.GetDirectoryName(path);
+        }
+
+        internal static bool IsInFolder(string path, string folder)
         {
             if (string.IsNullOrEmpty(folder))
             {
@@ -745,13 +873,34 @@ namespace YLFramework.Editor.Resource
                 ImplicitSource = implicitSource;
             }
 
-            internal string Guid { get; }
-            internal string Path { get; }
-            internal AddressableAssetGroup Group { get; }
-            internal string Address { get; }
-            internal string[] Labels { get; }
-            internal bool ReadOnly { get; }
-            internal string ImplicitSource { get; }
+            internal string Guid
+            {
+                get;
+            }
+            internal string Path
+            {
+                get;
+            }
+            internal AddressableAssetGroup Group
+            {
+                get;
+            }
+            internal string Address
+            {
+                get;
+            }
+            internal string[] Labels
+            {
+                get;
+            }
+            internal bool ReadOnly
+            {
+                get;
+            }
+            internal string ImplicitSource
+            {
+                get;
+            }
             internal string DisplayPath => string.IsNullOrEmpty(Path) ? Guid : Path;
             internal bool IsFolder => !string.IsNullOrEmpty(Path) && AssetDatabase.IsValidFolder(Path);
             internal bool IsScene => Path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase);
@@ -798,7 +947,10 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-            internal string DuplicateGuid { get; }
+            internal string DuplicateGuid
+            {
+                get;
+            }
 
             internal EntryState FindSourceFolder(string path) => FindFolder(path, _folders);
 

@@ -18,7 +18,7 @@ using PathTemplate = YLFramework.Editor.Resource.ResourceGroupPolicyEdits.PathTe
 namespace YLFramework.Editor.Resource
 {
     /// <summary>预览并执行官方分组资产的生命周期操作。</summary>
-    internal static class ResourceGroupLifecycleEdits
+    internal static partial class ResourceGroupLifecycleEdits
     {
         private static readonly Type[] _standardSchemas = { typeof(BundledAssetGroupSchema), typeof(ContentUpdateGroupSchema) };
         private static bool _isApplying;
@@ -27,7 +27,8 @@ namespace YLFramework.Editor.Resource
         {
             Create,
             Delete,
-            SetDefault
+            SetDefault,
+            Rename
         }
 
         internal enum ImportStatus
@@ -102,7 +103,7 @@ namespace YLFramework.Editor.Resource
             internal bool CanApply => Problems.Count == 0;
             internal IReadOnlyList<Problem> Problems => _problems;
             internal IReadOnlyList<string> Paths => _paths;
-            internal IEnumerable<string> AffectedPaths => Paths.Concat(NewFolders);
+            internal IEnumerable<string> AffectedPaths => Paths.Concat(NewFolders).Concat(RenameMoves.Select(move => move.Destination));
             internal AddressableAssetGroup SharedBundleGroup
             {
                 get; set;
@@ -113,6 +114,15 @@ namespace YLFramework.Editor.Resource
             }
             internal List<string> NewFolders { get; } = new();
             internal List<string> EntryGuids { get; } = new();
+            internal List<RenameMove> RenameMoves { get; } = new();
+            internal string OriginalName
+            {
+                get; set;
+            }
+            internal string OriginalGroupGuid
+            {
+                get; set;
+            }
 
             private readonly List<Problem> _problems = new();
             private readonly List<string> _paths = new();
@@ -143,7 +153,8 @@ namespace YLFramework.Editor.Resource
                 SharedBundleGroup == other.SharedBundleGroup && Name == other.Name &&
                 EntryGuids.SequenceEqual(other.EntryGuids) && HasFolderEntries == other.HasFolderEntries &&
                 PathPair.Matches(other.PathPair) && Paths.SequenceEqual(other.Paths) && _assetGuids.SequenceEqual(other._assetGuids) &&
-                NewFolders.SequenceEqual(other.NewFolders);
+                NewFolders.SequenceEqual(other.NewFolders) && RenameMoves.SequenceEqual(other.RenameMoves) &&
+                OriginalName == other.OriginalName && OriginalGroupGuid == other.OriginalGroupGuid;
         }
 
         internal sealed class BlockedException : InvalidOperationException
@@ -313,6 +324,14 @@ namespace YLFramework.Editor.Resource
                 InspectWritable(result, schema, path);
             }
 
+            InspectGroupReferences(result, schemaPaths);
+            return result;
+        }
+
+        private static void InspectGroupReferences(Preview result, HashSet<string> schemaPaths)
+        {
+            var group = result.Group;
+            var settings = result.Settings;
             // 对已加载的分组检查内存引用，其余通过导入依赖读取，避免触发 OnEnable 修改配置。
             var loadedGroups = Resources.FindObjectsOfTypeAll<AddressableAssetGroup>();
             foreach (var other in loadedGroups)
@@ -354,7 +373,6 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-            return result;
         }
 
         internal static Preview PreviewSetDefault(AddressableAssetSettings settings, AddressableAssetGroup group)
@@ -442,7 +460,8 @@ namespace YLFramework.Editor.Resource
                 {
                     result.Block("文件当前不可写，请检查文件属性或版本控制。", asset, path);
                 }
-                if (result.Kind == Operation.Delete && path != result.Paths[0] && AssetDatabase.LoadAllAssetsAtPath(path).Any(item => item && item != asset))
+                if ((result.Kind is Operation.Delete or Operation.Rename) && path != result.Paths[0] &&
+                    AssetDatabase.LoadAllAssetsAtPath(path).Any(item => item && item != asset))
                 {
                     result.Block("此文件还包含其他子资产，请在官方工具中核对。", asset, path);
                 }
@@ -640,6 +659,7 @@ namespace YLFramework.Editor.Resource
                 Operation.Create => PreviewCreate(settings, confirmed.Name, confirmed.Template, confirmed.Packing),
                 Operation.Delete => PreviewDelete(settings, confirmed.Group),
                 Operation.SetDefault => PreviewSetDefault(settings, confirmed.Group),
+                Operation.Rename => PreviewRename(settings, confirmed.Group, confirmed.Name),
                 _ => throw new ArgumentException("无法识别分组操作。", nameof(confirmed))
             };
             if (latest.CanApply && !confirmed.HasSameImpact(latest))
@@ -654,6 +674,11 @@ namespace YLFramework.Editor.Resource
             _isApplying = true;
             try
             {
+                if (latest.Kind == Operation.Rename)
+                {
+                    return ApplyRename(latest);
+                }
+
                 using var groups = ResourceGroupsWindowRefresh.Protect(settings);
                 using var imports = latest.Kind == Operation.SetDefault ? null : new AssetImports(settings, latest.AffectedPaths);
                 var backups = (latest.Kind == Operation.Delete ? latest.Paths : latest.Paths.Take(1)).Select(path => new Backup(path)).ToArray();
@@ -909,6 +934,8 @@ namespace YLFramework.Editor.Resource
             private readonly (AddressableAssetGroup Value, string Path)[] _groups;
             private readonly string _changedGroupPath;
             private readonly string[] _schemas;
+            private readonly string[] _schemaNames;
+            private readonly string _groupName;
             private readonly string _defaultGroupId;
 #if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
             private readonly int _sharedBundleGroupIndex;
@@ -925,44 +952,79 @@ namespace YLFramework.Editor.Resource
 #if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
                 _sharedBundleGroupIndex = settings.SharedBundleSettingsCustomGroupIndex;
 #endif
-                if (preview.Kind == Operation.Delete)
+                if (preview.Kind is Operation.Delete or Operation.Rename)
                 {
                     _changedGroupPath = preview.Paths[1];
                     _schemas = preview.Group.Schemas.Select(AssetDatabase.GetAssetPath).ToArray();
                 }
+                if (preview.Kind == Operation.Rename)
+                {
+                    _groupName = preview.OriginalName;
+                    _schemaNames = preview.Group.Schemas.Select(schema => schema.name).ToArray();
+                }
             }
 
-            internal void Restore()
+            internal void Restore(bool preserveSettings = false)
             {
                 // 强制导入可能保留已被修改的 ScriptableObject，需重新绑定引用并清理查询缓存。
-                var settings = LoadRestored<AddressableAssetSettings>(_settingsPath);
-                var groups = _groups.Select(group => string.IsNullOrEmpty(group.Path) ? group.Value :
-                    LoadRestored<AddressableAssetGroup>(group.Path)).ToArray();
-                settings.groups.Clear();
-                settings.groups.AddRange(groups);
-                RestoreReference(settings, "m_DefaultGroup", _defaultGroupId);
+                var settings = AssetDatabase.LoadAssetAtPath<AddressableAssetSettings>(_settingsPath);
+                if (!preserveSettings)
+                {
+                    if (!settings)
+                    {
+                        throw new IOException("无法重新加载已恢复的资产：" + _settingsPath);
+                    }
+                    var groups = _groups.Select(group => string.IsNullOrEmpty(group.Path) ? group.Value :
+                        LoadRestored<AddressableAssetGroup>(group.Path)).ToArray();
+                    settings.groups.Clear();
+                    settings.groups.AddRange(groups);
+                    RestoreReference(settings, "m_DefaultGroup", _defaultGroupId);
 #if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
-                settings.SharedBundleSettingsCustomGroupIndex = _sharedBundleGroupIndex;
+                    settings.SharedBundleSettingsCustomGroupIndex = _sharedBundleGroupIndex;
 #endif
+                }
                 if (_changedGroupPath != null)
                 {
                     var group = LoadRestored<AddressableAssetGroup>(_changedGroupPath);
                     var schemas = _schemas.Select(LoadRestored<AddressableAssetGroupSchema>).ToArray();
-                    RestoreReference(group, "m_Settings", settings);
+                    if (!preserveSettings)
+                    {
+                        RestoreReference(group, "m_Settings", settings);
+                    }
+                    if (_groupName != null)
+                    {
+                        RestoreReference(group, "m_GroupName", _groupName);
+                        group.name = _groupName;
+                    }
                     group.Schemas.Clear();
                     group.Schemas.AddRange(schemas);
-                    foreach (var schema in schemas)
+                    for (int index = 0; index < schemas.Length; ++index)
                     {
+                        var schema = schemas[index];
                         RestoreReference(schema, "m_Group", group);
+                        if (_schemaNames != null)
+                        {
+                            schema.name = _schemaNames[index];
+                        }
                         EditorUtility.ClearDirty(schema);
                     }
-                    group.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, null, postEvent: false);
+                    if (!preserveSettings || ResourceGroupPolicyEdits.ReadGroupSettings(group))
+                    {
+                        group.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, null, postEvent: false);
+                    }
                     EditorUtility.ClearDirty(group);
                 }
-                settings.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, null, postEvent: false, settingsModified: true);
-                ResourceGroupsWindowRefresh.ClearLookup(settings);
-                EditorUtility.ClearDirty(settings);
-                ResourceGroupsWindowRefresh.Refresh(settings);
+                if (settings)
+                {
+                    settings.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, null,
+                        postEvent: false, settingsModified: !preserveSettings);
+                    ResourceGroupsWindowRefresh.ClearLookup(settings);
+                    if (!preserveSettings)
+                    {
+                        EditorUtility.ClearDirty(settings);
+                    }
+                    ResourceGroupsWindowRefresh.Refresh(settings);
+                }
             }
 
             private static T LoadRestored<T>(string path) where T : Object
@@ -1026,9 +1088,21 @@ namespace YLFramework.Editor.Resource
                 }
                 // 磁盘内容相同时仍需重新导入，以恢复可能已被 SDK 修改的内存对象。
                 AssetDatabase.ImportAsset(Path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-                if (AssetDatabase.AssetPathToGUID(Path) != _guid || !File.ReadAllBytes(fullPath).SequenceEqual(_data))
+                Verify();
+            }
+
+            internal bool MatchesMetaAt(string path) => File.Exists(Physical(path) + ".meta") &&
+                File.ReadAllBytes(Physical(path) + ".meta").SequenceEqual(_meta);
+
+            internal bool MatchesDataAt(string path) => File.Exists(Physical(path)) &&
+                File.ReadAllBytes(Physical(path)).SequenceEqual(_data);
+
+            internal void Verify()
+            {
+                if (AssetDatabase.GUIDToAssetPath(_guid) != Path ||
+                    !MatchesDataAt(Path) || !MatchesMetaAt(Path))
                 {
-                    throw new IOException("无法确认恢复后的资产身份与内容：" + Path);
+                    throw new IOException("无法确认资产的原始身份与内容：" + Path);
                 }
             }
         }
@@ -1056,6 +1130,7 @@ namespace YLFramework.Editor.Resource
             private static readonly bool _hasSupportedLayout = HasSupportedLayout();
 
             private readonly AddressableAssetSettings _owner;
+            private readonly bool _includeOwner;
             private readonly IDictionary _registered;
             private readonly IList _queued;
             private readonly HashSet<string> _paths;
@@ -1070,7 +1145,7 @@ namespace YLFramework.Editor.Resource
                 _ => "当前 Addressables 的内部导入回调结构不受支持，请改用官方工具。"
             };
 
-            internal AssetImports(AddressableAssetSettings owner, IEnumerable<string> paths)
+            internal AssetImports(AddressableAssetSettings owner, IEnumerable<string> paths, bool includeOwner = false)
             {
                 var status = ReadState(out _registered, out _queued);
                 if (status != ImportStatus.Ready)
@@ -1078,6 +1153,7 @@ namespace YLFramework.Editor.Resource
                     throw new InvalidOperationException(DescribeProblem(status));
                 }
                 _owner = owner;
+                _includeOwner = includeOwner;
                 _paths = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
                 try
                 {
@@ -1144,7 +1220,7 @@ namespace YLFramework.Editor.Resource
 
             private Delegate Wrap(Delegate original)
             {
-                if (original.Target is not AddressableAssetSettings settings || settings == _owner ||
+                if (original.Target is not AddressableAssetSettings settings || !_includeOwner && settings == _owner ||
                     !original.Method.Equals(_processSettings))
                 {
                     return original;
@@ -1213,12 +1289,22 @@ namespace YLFramework.Editor.Resource
             private static SaveScope _active;
             private readonly HashSet<string> _paths;
             private readonly HashSet<string> _rejected = new(StringComparer.OrdinalIgnoreCase);
+            internal IReadOnlyCollection<string> RejectedPaths => _rejected;
 
             internal SaveScope(IEnumerable<string> paths)
             {
                 _paths = new HashSet<string>(paths.SelectMany(path => new[] { path, path + ".meta" }), StringComparer.OrdinalIgnoreCase);
                 _active = this;
             }
+
+            internal void AllowOnlyFile(string path)
+            {
+                _paths.Clear();
+                _paths.Add(path);
+                _paths.Add(path + ".meta");
+            }
+
+            internal void BlockAll() => _paths.Clear();
 
             private static string[] OnWillSaveAssets(string[] paths)
             {

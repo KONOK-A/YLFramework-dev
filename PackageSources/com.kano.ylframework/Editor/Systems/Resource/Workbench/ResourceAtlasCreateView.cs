@@ -5,7 +5,9 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.UIElements;
+using UnityEditor.U2D;
 using UnityEngine;
+using UnityEngine.U2D;
 using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
@@ -14,21 +16,42 @@ namespace YLFramework.Editor.Resource
 {
     internal sealed class ResourceAtlasCreateView
     {
-        private const string DefaultFileName = "NewSpriteAtlas.spriteatlasv2";
         private readonly AddressableAssetSettings _settings;
         private readonly AddressableAssetGroup[] _groups;
         private readonly List<Object> _sources = new();
         private readonly Action<AddressableAssetGroup, string> _created;
         private readonly VisualElement _sourceList;
-        private readonly DropdownField _group;
+        private readonly ResourceWorkbenchMenu.SelectField<string> _group;
+        private readonly Label _sourceNotice;
         private readonly TextField _address;
         private readonly TextField _path;
+        private readonly Label _publicationWarning;
         private readonly Label _status;
         private readonly Button _create;
+        private bool _hasCustomPath;
+        private bool _hasCustomAddress;
+        private IVisualElementScheduledItem _pendingCheck;
 
         internal static VisualElement Create(AddressableAssetSettings settings, AddressableAssetGroup target,
             Action<AddressableAssetGroup, string> created, Action cancel) =>
             new ResourceAtlasCreateView(settings, target, created, cancel).Root;
+
+        internal static bool CanOpenSourcesInInspector(string assetPath) =>
+            !string.IsNullOrEmpty(assetPath) && AssetImporter.GetAtPath(assetPath) is SpriteAtlasImporter;
+
+        internal static void OpenSourcesInInspector(string assetPath)
+        {
+            if (!CanOpenSourcesInInspector(assetPath))
+            {
+                return;
+            }
+            var atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(assetPath);
+            if (atlas)
+            {
+                // 对主资产打开 Unity 的独立 Inspector，和 Project 的 Properties 入口一致。
+                EditorUtility.OpenPropertyEditor(atlas);
+            }
+        }
 
         private VisualElement Root
         {
@@ -49,21 +72,45 @@ namespace YLFramework.Editor.Resource
             var body = Styled(new VisualElement(), "yl-entry-edit-content");
             scroll.Add(body);
 
-            body.Add(Styled(Wrapped("选用 Sprite、Texture2D 或文件夹作为图集来源。"), "yl-muted"));
-            var sourceActions = Toolbar();
+            var sourceActions = Styled(new VisualElement(), "yl-form-row", "yl-form-heading");
             body.Add(sourceActions);
-            sourceActions.Add(ActionButton("使用 Project 选区", "workbench-atlas-import-selection", "yl-secondary", AddSelection));
+            sourceActions.Add(Styled(LiteralLabel("图集来源"), "yl-card-title"));
+            sourceActions.Add(ActionButton("导入 Project 选区", "workbench-atlas-import-selection", "yl-secondary",
+                () => AddSources(Selection.objects)));
             sourceActions.Add(ActionButton("添加来源", "workbench-atlas-add-source", "yl-secondary", () =>
             {
-                _sources.Add(null);
-                DrawSources();
-                InvalidatePreview();
-                _sourceList.Q<ObjectField>("workbench-atlas-source-" + (_sources.Count - 1))?.Focus();
+                if (!_sources.Contains(null))
+                {
+                    _sources.Add(null);
+                    DrawSources();
+                }
+                _sourceList.Q<ObjectField>("workbench-atlas-source-" + _sources.IndexOf(null))?.Focus();
             }));
+            var drop = Styled(Wrapped("从 Project 拖入 Sprite、Texture2D 或文件夹"), "yl-muted");
+            drop.name = "workbench-atlas-drop";
+            BindSourceDrop(drop, () => DroppedSources().Any(ResourceAtlasGenerator.IsPackable),
+                () => AddSources(DroppedSources()));
+            body.Add(drop);
+            _sourceNotice = Styled(Wrapped(""), "yl-muted");
+            _sourceNotice.name = "workbench-atlas-source-notice";
+            body.Add(_sourceNotice);
             _sourceList = new VisualElement { name = "workbench-atlas-sources" };
             body.Add(_sourceList);
-            _sources.Add(null);
+            _sources.AddRange(Selection.objects.Where(ResourceAtlasGenerator.IsPackable).Distinct());
             DrawSources();
+
+            body.Add(Styled(LiteralLabel("输出与登记"), "yl-card-title", "yl-form-section"));
+            var pathRow = Styled(new VisualElement(), "yl-form-row", "yl-form-next");
+            body.Add(pathRow);
+            _path = Styled(new TextField("图集保存路径") { name = "workbench-atlas-path" }, "yl-form-field");
+            pathRow.Add(_path);
+            pathRow.Add(ActionButton("浏览…", "workbench-atlas-browse", "yl-secondary", BrowseDirectory));
+            _path.RegisterValueChangedCallback(_ =>
+            {
+                _hasCustomPath = true;
+                SuggestAddress();
+                ScheduleCheck();
+            });
 
             var identities = _groups.Select(ResourceAddressablesAuthoring.ReadGroupIdentity).ToArray();
             var groupLabels = new List<string> { "选择目标分组" };
@@ -71,17 +118,32 @@ namespace YLFramework.Editor.Resource
                 identities.Count(other => other.Name == item.Name) == 1 && item.Name != groupLabels[0]
                     ? item.Name
                     : $"{item.Name} [{item.Guid}]"));
-            var defaultGroupIndex = Array.IndexOf(_groups, target);
-            _group = Styled(new DropdownField("目标分组", groupLabels, defaultGroupIndex + 1) { name = "workbench-atlas-group" }, "yl-page-field");
+            int selected = Array.IndexOf(_groups, target);
+            if (selected < 0)
+            {
+                var (saved, isFallback) = ResourceGroupLifecycleEdits.GetDefault(settings);
+                selected = isFallback ? -1 : Array.IndexOf(_groups, saved);
+            }
+            _group = Styled(new ResourceWorkbenchMenu.SelectField<string>("目标分组", groupLabels,
+                groupLabels[selected + 1], name => name)
+            {
+                name = "workbench-atlas-group"
+            }, "yl-form-field", "yl-form-next");
             body.Add(_group);
-            _group.RegisterValueChangedCallback(_ => InvalidatePreview());
+            _publicationWarning = Styled(Wrapped(string.Empty), "yl-warning");
+            _publicationWarning.name = "workbench-atlas-publication-warning";
+            body.Add(_publicationWarning);
+            _group.RegisterValueChangedCallback(_ => Check());
 
-            _address = TextInput(body, "资源地址", "workbench-atlas-address");
-            _path = TextInput(body, "输出路径", "workbench-atlas-path");
-            _path.SetValueWithoutNotify("Assets/" + DefaultFileName);
-            var pathActions = Toolbar();
-            body.Add(pathActions);
-            pathActions.Add(ActionButton("浏览目录…", "workbench-atlas-browse", "yl-secondary", BrowseDirectory));
+            _address = Styled(new TextField("登记地址") { name = "workbench-atlas-address" }, "yl-form-field", "yl-form-next");
+            _address.AddToClassList("yl-modal-initial-focus");
+            _address.RegisterValueChangedCallback(_ =>
+            {
+                _hasCustomAddress = true;
+                ScheduleCheck();
+            });
+            body.Add(_address);
+            body.Add(Styled(Wrapped("运行时用此地址加载图集。默认取文件名，手动修改后保留。"), "yl-muted", "yl-form-hint"));
             _status = Styled(Wrapped(string.Empty), "yl-muted");
             _status.name = "workbench-atlas-feedback";
             _status.style.display = DisplayStyle.None;
@@ -89,19 +151,28 @@ namespace YLFramework.Editor.Resource
 
             var footer = Styled(Toolbar(), "yl-entry-edit-actions");
             footer.Add(ActionButton("取消", "workbench-atlas-cancel", "yl-secondary", cancel));
-            footer.Add(ActionButton("检查图集", "workbench-atlas-recheck", "yl-secondary", Check));
             _create = ActionButton("创建图集", "workbench-atlas-submit", "yl-primary", Apply);
             _create.SetEnabled(false);
             footer.Add(_create);
             Root.Add(footer);
-            Root.RegisterCallback<AttachToPanelEvent>(_ => Root.schedule.Execute(() => _address.Focus()));
+            SourcesChanged();
         }
 
         private AddressableAssetGroup TargetGroup => _group.index > 0 ? _groups[_group.index - 1] : null;
 
-        private void AddSelection()
+        private static Object[] DroppedSources()
         {
-            var selection = Selection.objects;
+            var objects = DragAndDrop.objectReferences;
+            if (objects.Length > 0)
+            {
+                return objects;
+            }
+            return DragAndDrop.paths.Where(path => path.StartsWith("Assets/", StringComparison.Ordinal))
+                .Select(AssetDatabase.LoadMainAssetAtPath).ToArray();
+        }
+
+        private void AddSources(Object[] selection)
+        {
             var supported = selection.Where(ResourceAtlasGenerator.IsPackable).ToArray();
             var incoming = supported.Except(_sources).ToArray();
             foreach (var source in incoming)
@@ -119,22 +190,22 @@ namespace YLFramework.Editor.Resource
             if (incoming.Length > 0)
             {
                 DrawSources();
-                InvalidatePreview();
+                SourcesChanged();
             }
 
             int skipped = selection.Length - supported.Length;
-            if (selection.Length == 0)
-            {
-                ShowStatus("请先在 Project 中选择来源，或手动添加。");
-            }
-            else if (skipped != 0)
-            {
-                ShowStatus($"已添加 {incoming.Length} 项，跳过 {skipped} 项不支持的选区。");
-            }
-            else if (incoming.Length == 0)
-            {
-                ShowStatus("所选来源已在列表中。");
-            }
+            string message = selection.Length == 0 ? "请先在 Project 中选择来源，或手动添加。" :
+                skipped > 0 ? $"已添加 {incoming.Length} 项，跳过 {skipped} 项不支持的选区。" :
+                incoming.Length == 0 ? "所选来源已在列表中。" : "";
+            ShowSourceNotice(message);
+        }
+
+        private void ShowSourceNotice(string message, bool isError = false)
+        {
+            _sourceNotice.text = message;
+            _sourceNotice.EnableInClassList("yl-error", isError);
+            _sourceNotice.EnableInClassList("yl-muted", !isError);
+            _sourceNotice.style.display = message.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
         private void DrawSources()
@@ -148,51 +219,43 @@ namespace YLFramework.Editor.Resource
 
         private void AddSourceField(int index)
         {
-            var row = new VisualElement();
-            row.style.flexDirection = FlexDirection.Row;
-            row.style.alignItems = Align.Center;
-            var field = Styled(new ObjectField("来源 " + (index + 1))
+            var row = Styled(new VisualElement(), "yl-form-row", "yl-atlas-source-row");
+            var field = Styled(new ObjectField()
             {
                 name = "workbench-atlas-source-" + index,
                 objectType = typeof(Object),
                 allowSceneObjects = false
-            }, "yl-page-field");
-            field.style.minWidth = 0;
-            field.style.flexGrow = 1;
+            }, "yl-form-field");
             field.SetValueWithoutNotify(_sources[index]);
             field.RegisterValueChangedCallback(change =>
             {
                 if (change.newValue && !ResourceAtlasGenerator.IsPackable(change.newValue))
                 {
                     field.SetValueWithoutNotify(change.previousValue);
-                    ShowStatus("请选择已保存的 Sprite、Texture2D 或 Project 文件夹。", isError: true);
+                    ShowSourceNotice("请选择已保存的 Sprite、Texture2D 或 Project 文件夹。", isError: true);
                     return;
                 }
                 if (change.newValue && _sources.Contains(change.newValue))
                 {
                     field.SetValueWithoutNotify(change.previousValue);
-                    ShowStatus("此来源已在列表中。");
+                    ShowSourceNotice("此来源已在列表中。");
                     return;
                 }
                 _sources[index] = change.newValue;
-                InvalidatePreview();
+                SourcesChanged();
             });
             row.Add(field);
             row.Add(ActionButton("移除", "workbench-atlas-remove-source-" + index, "yl-secondary", () =>
             {
                 _sources.RemoveAt(index);
                 DrawSources();
-                InvalidatePreview();
+                SourcesChanged();
+                var next = _sources.Count > 0
+                    ? (VisualElement)_sourceList.Q<ObjectField>("workbench-atlas-source-" + Math.Min(index, _sources.Count - 1))
+                    : Root.Q<Button>("workbench-atlas-add-source");
+                next?.Focus();
             }));
             _sourceList.Add(row);
-        }
-
-        private TextField TextInput(VisualElement container, string caption, string id)
-        {
-            var field = Styled(new TextField(caption) { name = id }, "yl-page-field");
-            field.RegisterValueChangedCallback(_ => InvalidatePreview());
-            container.Add(field);
-            return field;
         }
 
         private void BrowseDirectory()
@@ -225,17 +288,67 @@ namespace YLFramework.Editor.Resource
                 ShowStatus("请选择当前工程 Assets 下的目录。", isError: true);
                 return;
             }
-            var fileName = Path.GetFileName(_path.value);
+            var fileName = FileName();
             if (string.IsNullOrEmpty(fileName) || !fileName.EndsWith(".spriteatlasv2", StringComparison.Ordinal))
             {
-                fileName = DefaultFileName;
+                fileName = ResourceAtlasGenerator.DefaultFileName;
             }
+            _hasCustomPath = true;
             _path.value = (relative == "." ? "Assets" : "Assets/" + relative) + "/" + fileName;
+        }
+
+        private void SourcesChanged()
+        {
+            ShowSourceNotice("");
+            if (!_hasCustomPath)
+            {
+                _path.SetValueWithoutNotify(ResourceAtlasGenerator.SuggestNewPath(_sources.Where(value => value).Take(1)));
+                SuggestAddress();
+            }
+            Check();
+        }
+
+        private string FileName() => (_path.value ?? "").Replace('\\', '/').Split('/').Last();
+
+        private void SuggestAddress()
+        {
+            if (!_hasCustomAddress)
+            {
+                string name = FileName();
+                int extension = name.LastIndexOf('.');
+                _address.SetValueWithoutNotify(extension < 0 ? name : name.Substring(0, extension));
+            }
+        }
+
+        private void ScheduleCheck()
+        {
+            // 文件夹预检会枚举精灵，连续输入时只检查最后一次，等待期间禁止提交。
+            _create.SetEnabled(false);
+            ShowStatus("正在检查…");
+            _pendingCheck?.Pause();
+            _pendingCheck = Root.schedule.Execute(Check).StartingIn(120);
+        }
+
+        private void UpdatePublicationWarning()
+        {
+            var group = TargetGroup;
+            var reason = group ? ResourceAddressablesAuthoring.GetAddressPublicationBlock(group) : null;
+            _publicationWarning.text = reason == null ? string.Empty : reason + "。按地址加载图集需要发布地址键。";
+            _publicationWarning.style.display = reason == null ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
         private void Check()
         {
-            InvalidatePreview();
+            _pendingCheck?.Pause();
+            _create.SetEnabled(false);
+            UpdatePublicationWarning();
+            if (!_sources.Any(value => value))
+            {
+                _status.text = string.Empty;
+                _status.RemoveFromClassList("yl-error");
+                _status.style.display = DisplayStyle.None;
+                return;
+            }
             try
             {
                 var group = TargetGroup;
@@ -271,16 +384,11 @@ namespace YLFramework.Editor.Resource
             }
             catch (Exception error) when (IsAuthoringError(error))
             {
+                Check();
                 ShowStatus(error.Message, isError: true);
                 return;
             }
             _created(group, guid);
-        }
-
-        private void InvalidatePreview()
-        {
-            _create.SetEnabled(false);
-            _status.style.display = DisplayStyle.None;
         }
 
         private void ShowStatus(string text, bool isError = false)

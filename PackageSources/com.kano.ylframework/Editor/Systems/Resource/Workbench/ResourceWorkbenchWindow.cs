@@ -21,6 +21,7 @@ namespace YLFramework.Editor.Resource
         private const float CompactTopbarWidth = 790f;
         private const float MinimumTopbarWidth = 620f;
         private const float CompactDashboardWidth = 700f;
+        private const float TabScrollStep = 80f;
         private static readonly string[] PageNames = { "总览", "资源编排", "构建与交付", "运行诊断" };
         private enum Page
         {
@@ -33,6 +34,7 @@ namespace YLFramework.Editor.Resource
         private Page _page = Page.Authoring;
         private VisualElement _shell;
         private VisualElement _topbar;
+        private readonly HashSet<int> _observedAssetIds = new();
         private VisualElement _content;
         private VisualElement _problems;
         private ScrollView _issueList;
@@ -45,9 +47,15 @@ namespace YLFramework.Editor.Resource
         private Button _mode;
         private Button _validate;
         private IVisualElementScheduledItem _filterUpdate;
+        private Button _profileButton;
         private Label _context;
         private HelpBox _feedback;
         private ResourceWorkbenchAuthoringView _authoring;
+        private readonly Dictionary<(string Guid, long LocalId, AddressableAssetSettings Transient), ResourceWorkbenchAuthoringView.SessionState>
+            _authoringSessions = new();
+        private ResourceWorkbenchAuthoringView.SessionState _authoringSession;
+        private UnityEngine.Object[] _pendingAddition;
+        private bool _isModalActive;
         private bool _isRefreshQueued;
         private bool _isDarkTheme;
         private bool _isValidationStale;
@@ -57,17 +65,27 @@ namespace YLFramework.Editor.Resource
         private string _pendingGroupGuid;
         private string _pendingAssetGuid;
         private string _pendingError;
+        private readonly List<VisualElement> _tabHeaders = new();
+        private ScrollView _tabScroll;
 #if UNITY_6000_0_OR_NEWER
         private TabView _tabs;
-#else
-        private readonly List<Button> _tabs = new();
 #endif
 
-        [MenuItem(RecordMenu)]
         internal static void ArmNextPlay() => ResourceEventHistory.SetNextPlayRecording(true);
 
+        [MenuItem(RecordMenu)]
+        private static void ToggleNextPlay()
+        {
+            ResourceEventHistory.SetNextPlayRecording(!ResourceEventHistory.IsNextPlayArmed);
+            Menu.SetChecked(RecordMenu, ResourceEventHistory.IsNextPlayArmed);
+        }
+
         [MenuItem(RecordMenu, true)]
-        private static bool CanArmNextPlay() => !EditorApplication.isPlayingOrWillChangePlaymode;
+        private static bool CanArmNextPlay()
+        {
+            Menu.SetChecked(RecordMenu, ResourceEventHistory.IsNextPlayArmed);
+            return !EditorApplication.isPlayingOrWillChangePlaymode;
+        }
 
         [MenuItem(OpenMenu + " %#r")]
         public static void OpenWorkbench()
@@ -75,7 +93,13 @@ namespace YLFramework.Editor.Resource
             var group = Selection.activeObject as AddressableAssetGroup;
             var selected = group ? ResourceGroupPolicyEdits.ReadGroupSettings(group) : Selection.activeObject as AddressableAssetSettings;
             var window = Open(selected ? selected : ExistingSettings());
-            if (EditorApplication.isPlaying && (ResourceEventHistory.IsRecording || ResourceEventHistory.Count != 0))
+            if (window._isModalActive)
+            {
+                return;
+            }
+
+            if (EditorApplication.isPlaying && (ResourceEventHistory.IsRecording ||
+                ResourceEventHistory.IsWaitingForSession || ResourceEventHistory.Count != 0))
             {
                 window.Navigate(Page.Diagnostics);
             }
@@ -97,10 +121,60 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+        internal static AddressableAssetSettings GetProjectMenuSettings()
+        {
+            var current = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>()
+                .FirstOrDefault(window => window._shell?.panel != null);
+            return current && current.settings ? current.settings : ExistingSettings();
+        }
+
+        internal static void OpenForProjectEntry(AddressableAssetSettings owner, AddressableAssetEntry entry)
+        {
+            var window = Open(owner);
+            if (!window._isModalActive && entry != null && entry.parentGroup)
+            {
+                var source = entry.ParentEntry ?? entry;
+                window.Locate(ResourceAddressablesAuthoring.ReadGroupIdentity(entry.parentGroup).Guid, source.guid);
+            }
+        }
+
+        internal static void AddProjectSelection(UnityEngine.Object[] assets)
+        {
+            var window = Open(GetProjectMenuSettings());
+            if (window._isModalActive)
+            {
+                return;
+            }
+            if (!window.settings)
+            {
+                window.ShowError("请先在总览中选择要添加资产的 Addressables 设置。");
+                return;
+            }
+
+            window._pendingAddition = assets;
+            window.Navigate(Page.Authoring);
+            window.OpenPendingAddition();
+        }
+
+        private void OpenPendingAddition()
+        {
+            if (_authoring == null || _pendingAddition == null)
+            {
+                return;
+            }
+            var assets = _pendingAddition;
+            _pendingAddition = null;
+            _authoring.BeginAddProjectAssets(assets);
+        }
+
         internal static void OpenForAddress(string address, string assetGuid)
         {
             var selected = ExistingSettings();
             var window = Open(selected);
+            if (window._isModalActive)
+            {
+                return;
+            }
             try
             {
                 if (!selected)
@@ -124,6 +198,11 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+        private static (string Guid, long LocalId, AddressableAssetSettings Transient) SettingsIdentity(AddressableAssetSettings selected) =>
+            selected && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(selected, out string guid, out long localId)
+                ? (guid, localId, null)
+                : (null, 0L, selected);
+
         private static AddressableAssetSettings ExistingSettings()
         {
             var guid = ResourcePlayModeScripts.ReadProjectDefaultGuid();
@@ -134,6 +213,11 @@ namespace YLFramework.Editor.Resource
         private static ResourceWorkbenchWindow Open(AddressableAssetSettings selected)
         {
             var window = GetWindow<ResourceWorkbenchWindow>();
+            if (window._isModalActive)
+            {
+                window.Focus();
+                return window;
+            }
             window.Configure(selected);
             window.Navigate(selected ? Page.Authoring : Page.Overview);
             window.Show();
@@ -146,13 +230,21 @@ namespace YLFramework.Editor.Resource
             minSize = new Vector2(540, 360);
             AddressableAssetSettings.OnModificationGlobal += OnModified;
             EditorApplication.projectChanged += QueueRefresh;
+            ObjectChangeEvents.changesPublished += OnObjectChanges;
             Undo.undoRedoPerformed += QueueRefresh;
         }
 
+        private void OnFocus() => _authoring?.SetDetailsWindowFocus(true);
+
+        private void OnLostFocus() => _authoring?.SetDetailsWindowFocus(false);
+
         private void OnDisable()
         {
+            ResourceWorkbenchInteraction.DismissToast(_shell);
+            CancelPendingDeliveryBuild();
             AddressableAssetSettings.OnModificationGlobal -= OnModified;
             EditorApplication.projectChanged -= QueueRefresh;
+            ObjectChangeEvents.changesPublished -= OnObjectChanges;
             Undo.undoRedoPerformed -= QueueRefresh;
             EditorApplication.delayCall -= Refresh;
             _isRefreshQueued = false;
@@ -167,6 +259,9 @@ namespace YLFramework.Editor.Resource
 
         public void CreateGUI()
         {
+            CancelPendingDeliveryBuild();
+            _filterUpdate?.Pause();
+            _filterUpdate = null;
             _authoring?.Dispose();
             _authoring = null;
             ClearDelivery();
@@ -174,6 +269,7 @@ namespace YLFramework.Editor.Resource
             var root = rootVisualElement;
             root.Clear();
             root.name = "yl-workbench";
+            ResourceWorkbenchInteraction.BindWindow(root);
             ApplyTheme();
             var assembly = typeof(ResourceWorkbenchWindow).Assembly;
             var layout = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(FrameworkPackagePaths.AssetPath(assembly, LayoutDirectory + "ResourceWorkbench.uxml"));
@@ -202,6 +298,10 @@ namespace YLFramework.Editor.Resource
             };
             _feedback = _shell.Q<HelpBox>("workbench-feedback");
             _feedback.style.display = DisplayStyle.None;
+            _profileButton = _shell.Q<Button>("workbench-active-profile");
+            _profileButton.enableRichText = false;
+            ResourceWorkbenchMenu.BindTrigger(_profileButton);
+            _profileButton.clicked += OpenProfileMenu;
             _context = _shell.Q<Label>("workbench-context");
             _context.enableRichText = false;
             _shell.RegisterCallback<GeometryChangedEvent>(OnShellResize);
@@ -235,8 +335,12 @@ namespace YLFramework.Editor.Resource
             _search = _searchWrapper.Q<ToolbarSearchField>("workbench-search");
             _search.RegisterCallback<FocusInEvent>(_ => SetSearchFocus(true));
             _search.RegisterCallback<FocusOutEvent>(evt => SetSearchFocus(IsSearchElement(evt.relatedTarget as VisualElement)));
-            _search.RegisterValueChangedCallback(_ =>
+            _search.RegisterValueChangedCallback(evt =>
             {
+                if (_authoringSession != null)
+                {
+                    _authoringSession.Search = evt.newValue;
+                }
                 UpdateSearchPlaceholder();
                 _filterUpdate?.Pause();
                 _filterUpdate = _search.schedule.Execute(() => _authoring?.SetFilter(_search.value)).StartingIn(100);
@@ -262,37 +366,188 @@ namespace YLFramework.Editor.Resource
 
         private void OnShellResize(GeometryChangedEvent evt)
         {
+            _shell.EnableInClassList("yl-layout-compact", evt.newRect.width < MinimumTopbarWidth);
             _topbar.EnableInClassList("yl-topbar-compact", evt.newRect.width < CompactTopbarWidth);
             _topbar.EnableInClassList("yl-topbar-minimum", evt.newRect.width < MinimumTopbarWidth);
-            UpdateTopbarContext();
+            UpdatePlatformLabel();
         }
 
         private void CreateTabs(VisualElement parent)
         {
+            _tabHeaders.Clear();
 #if UNITY_6000_0_OR_NEWER
             _tabs = new TabView { name = "workbench-pages" };
             _tabs.AddToClassList("yl-native-tabs");
-            for (var i = 0; i < PageNames.Length; i++)
-            {
-                _tabs.Add(new Tab(PageNames[i]) { name = TabName((Page)i) });
-            }
-            parent.Add(_tabs);
-            _tabs.selectedTabIndex = (int)_page;
-            _tabs.activeTabChanged += (_, next) =>
-            {
-                if (next != null) Navigate((Page)_tabs.selectedTabIndex);
-            };
+            VisualElement strip = _tabs;
 #else
-            _tabs.Clear();
-            parent.AddToClassList("yl-tab-strip");
+            var strip = new VisualElement();
+            strip.AddToClassList("yl-tab-strip");
+#endif
             for (var i = 0; i < PageNames.Length; i++)
             {
                 var page = (Page)i;
-                var tab = new Button(() => Navigate(page)) { name = TabName(page), text = PageNames[i] };
+#if UNITY_6000_0_OR_NEWER
+                var tab = new Tab(PageNames[i]) { name = TabName(page) };
                 _tabs.Add(tab);
-                parent.Add(tab);
-            }
+                var header = tab.tabHeader;
+                // Unity 6 在 PointerDown 上选中原生 Tab，先挡住它未过滤的非主键。
+                header.RegisterCallback<PointerDownEvent>(evt =>
+                {
+                    if (evt.button != 0)
+                    {
+                        evt.StopImmediatePropagation();
+                    }
+                }, TrickleDown.TrickleDown);
+#else
+                // Unity 2022 给 Button 添加子节点会移除原生文字测量，底线与按钮使用同一容器。
+                var item = new VisualElement { pickingMode = PickingMode.Ignore };
+                item.AddToClassList("yl-tab-item");
+                var header = new Button(() => Navigate(page)) { name = TabName(page), text = PageNames[i] };
+                var underline = new VisualElement { pickingMode = PickingMode.Ignore };
+                underline.AddToClassList("yl-tab-underline");
+                item.Add(header);
+                item.Add(underline);
+                strip.Add(item);
 #endif
+                BindTabHeader(header, page);
+                _tabHeaders.Add(header);
+            }
+
+            CreateTabScroll(parent, strip);
+            SetTabStop(_page);
+#if UNITY_6000_0_OR_NEWER
+            _tabs.selectedTabIndex = (int)_page;
+            _tabs.activeTabChanged += (_, next) =>
+            {
+                if (next != null)
+                {
+                    Navigate((Page)_tabs.selectedTabIndex);
+                }
+            };
+#endif
+        }
+
+        private void CreateTabScroll(VisualElement parent, VisualElement strip)
+        {
+            // TabView 按页签宽度展开，按钮、滚轮和键盘共用外侧的水平视口。
+            var scroll = new ScrollView(ScrollViewMode.Horizontal)
+            {
+                name = "workbench-tab-scroll",
+                horizontalScrollerVisibility = ScrollerVisibility.Hidden,
+                verticalScrollerVisibility = ScrollerVisibility.Hidden
+            };
+            _tabScroll = scroll;
+            scroll.AddToClassList("yl-tab-scroll");
+            scroll.Add(strip);
+            parent.Add(scroll);
+            var previous = AddScrollButton("workbench-tabs-previous", "‹", "向左滚动页签", -TabScrollStep);
+            var next = AddScrollButton("workbench-tabs-next", "›", "向右滚动页签", TabScrollStep);
+            parent.RegisterCallback<GeometryChangedEvent>(UpdateOverflow);
+            strip.RegisterCallback<GeometryChangedEvent>(UpdateOverflow);
+            scroll.contentViewport.RegisterCallback<GeometryChangedEvent>(_ => RevealCurrentTab());
+
+            Button AddScrollButton(string name, string label, string tooltip, float delta)
+            {
+                var button = new Button(() => scroll.scrollOffset += new Vector2(delta, 0f))
+                {
+                    name = name,
+                    text = label,
+                    tooltip = tooltip,
+                    focusable = false
+                };
+                button.AddToClassList("yl-tab-scroll-button");
+                button.style.display = DisplayStyle.None;
+                parent.Add(button);
+                return button;
+            }
+
+            void UpdateOverflow(GeometryChangedEvent evt)
+            {
+                // 比较整栏的可用宽度，避免按钮自身占位导致放宽窗口后仍显示。
+                var display = strip.layout.width > parent.contentRect.width ? DisplayStyle.Flex : DisplayStyle.None;
+                previous.style.display = display;
+                next.style.display = display;
+                RevealCurrentTab();
+            }
+        }
+
+        private void RevealCurrentTab()
+        {
+            var focused = _tabScroll.focusController?.focusedElement as VisualElement;
+            RevealTab(focused != null && _tabHeaders.Contains(focused) ? focused : _tabHeaders[(int)_page]);
+        }
+
+        private void RevealTab(VisualElement header)
+        {
+            if (_tabScroll.panel != null && _tabScroll.contentViewport.layout.width > 0)
+            {
+                _tabScroll.ScrollTo(header);
+            }
+        }
+
+        private void BindTabHeader(VisualElement header, Page page)
+        {
+            header.AddToClassList("yl-tab-key-target");
+            header.focusable = true;
+            ResourceWorkbenchInteraction.BindPress(header);
+            header.RegisterCallback<FocusInEvent>(_ =>
+            {
+                SetTabStop(page);
+                RevealTab(header);
+            });
+            header.RegisterCallback<FocusOutEvent>(evt =>
+            {
+                if (evt.relatedTarget is not VisualElement next || !_tabHeaders.Contains(next))
+                {
+                    SetTabStop(_page);
+                }
+            });
+            header.RegisterCallback<KeyDownEvent, Page>(OnTabKeyDown, page, TrickleDown.TrickleDown);
+            header.RegisterCallback<NavigationSubmitEvent>(evt =>
+            {
+                if (!evt.altKey && !evt.ctrlKey && !evt.commandKey && !evt.shiftKey)
+                {
+                    Navigate(page);
+                }
+                evt.StopImmediatePropagation();
+            }, TrickleDown.TrickleDown);
+        }
+
+        private void SetTabStop(Page page)
+        {
+            for (int i = 0; i < _tabHeaders.Count; i++)
+            {
+                _tabHeaders[i].tabIndex = i == (int)page ? 0 : -1;
+            }
+        }
+
+        private void OnTabKeyDown(KeyDownEvent evt, Page page)
+        {
+            if (evt.altKey || evt.ctrlKey || evt.commandKey || evt.shiftKey)
+            {
+                return;
+            }
+
+            switch (evt.keyCode)
+            {
+                case KeyCode.LeftArrow:
+                    _tabHeaders[((int)page + _tabHeaders.Count - 1) % _tabHeaders.Count].Focus();
+                    break;
+                case KeyCode.RightArrow:
+                    _tabHeaders[((int)page + 1) % _tabHeaders.Count].Focus();
+                    break;
+                case KeyCode.Return:
+                case KeyCode.KeypadEnter:
+                case KeyCode.Space:
+                    Navigate(page);
+                    break;
+                default:
+                    return;
+            }
+
+            // Editor 会从原始按键另发导航或提交事件，消费 IMGUI 事件防止重复处理。
+            evt.imguiEvent?.Use();
+            evt.StopImmediatePropagation();
         }
 
         private static string TabName(Page page) => "workbench-tab-" + page.ToString().ToLowerInvariant();
@@ -303,12 +558,13 @@ namespace YLFramework.Editor.Resource
             {
                 return;
             }
+            CancelPendingDeliveryBuild();
             settings = selected;
             _issues = null;
             _isValidationStale = false;
             _pendingGroup = null;
             _pendingGroupGuid = _pendingAssetGuid = null;
-            ClearSearch();
+            _pendingAddition = null;
             if (_shell == null)
             {
                 return;
@@ -317,8 +573,19 @@ namespace YLFramework.Editor.Resource
             DisplayPage();
         }
 
+        private void SetModalActive(bool isActive)
+        {
+            _isModalActive = isActive;
+            _topbar?.SetEnabled(!isActive);
+            _problems?.SetEnabled(!isActive);
+        }
+
         private void Navigate(Page page)
         {
+            if (_isModalActive)
+            {
+                return;
+            }
             var changed = _page != page;
             _page = page;
             if (_shell == null)
@@ -326,28 +593,44 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 #if UNITY_6000_0_OR_NEWER
-            if (_tabs != null && _tabs.selectedTabIndex != (int)page) _tabs.selectedTabIndex = (int)page;
+            if (_tabs != null && _tabs.selectedTabIndex != (int)page)
+            {
+                _tabs.selectedTabIndex = (int)page;
+            }
 #endif
             if (changed)
             {
                 DisplayPage();
+                if (_tabScroll != null)
+                {
+                    RevealCurrentTab();
+                }
             }
         }
 
         private void DisplayPage()
         {
+            ResourceWorkbenchInteraction.DismissToast(_shell);
+            _filterUpdate?.Pause();
             _searchParking.Add(_searchWrapper);
             _authoring?.Dispose();
+            _authoringSession = null;
             _authoring = null;
             ClearDelivery();
             ClearDiagnostics();
             _content.Clear();
+            ObserveSelectedSettings();
             UpdateTopbarContext();
             _feedback.style.display = DisplayStyle.None;
-#if !UNITY_6000_0_OR_NEWER
-            for (var i = 0; i < _tabs.Count; i++)
+            if (rootVisualElement.focusController?.focusedElement is not VisualElement focused ||
+                !_tabHeaders.Contains(focused))
             {
-                _tabs[i].EnableInClassList("yl-tab-active", i == (int)_page);
+                SetTabStop(_page);
+            }
+#if !UNITY_6000_0_OR_NEWER
+            for (var i = 0; i < _tabHeaders.Count; i++)
+            {
+                _tabHeaders[i].parent.EnableInClassList("yl-tab-active", i == (int)_page);
             }
 #endif
             switch (_page)
@@ -356,14 +639,27 @@ namespace YLFramework.Editor.Resource
                     ShowOverview();
                     break;
                 case Page.Authoring:
+                    var identity = SettingsIdentity(settings);
+                    if (!settings || !_authoringSessions.TryGetValue(identity, out _authoringSession))
+                    {
+                        _authoringSession = new ResourceWorkbenchAuthoringView.SessionState();
+                        if (settings)
+                        {
+                            _authoringSessions.Add(identity, _authoringSession);
+                        }
+                    }
+
+                    _search.SetValueWithoutNotify(_authoringSession.Search ?? string.Empty);
                     _authoring = new ResourceWorkbenchAuthoringView(settings, QueueRefresh, ShowError,
-                        message => Feedback(message, HelpBoxMessageType.Info));
+                        message => Feedback(message, HelpBoxMessageType.Info), _authoringSession, SetModalActive);
+                    _authoring.SetSearchField(_search);
                     _authoring.SearchResetRequested += ClearSearch;
                     _content.Add(_authoring.Root);
                     _authoring.Root.Q("workbench-search-slot")?.Add(_searchWrapper);
                     UpdateSearchPlaceholder();
                     _authoring.SetFilter(_search.value);
                     FocusPending();
+                    OpenPendingAddition();
                     break;
                 case Page.Delivery:
                     _delivery = new DeliveryView(this);
@@ -379,6 +675,10 @@ namespace YLFramework.Editor.Resource
         {
             _filterUpdate?.Pause();
             _filterUpdate = null;
+            if (_authoringSession != null)
+            {
+                _authoringSession.Search = string.Empty;
+            }
             _search?.SetValueWithoutNotify(string.Empty);
             if (_search != null)
             {
@@ -388,8 +688,7 @@ namespace YLFramework.Editor.Resource
 
         private string ReadProfileName()
         {
-            var profileId = settings ? ResourceGroupPolicyEdits.ReadActiveProfileId(settings) : null;
-            return string.IsNullOrEmpty(profileId) ? null : settings.profileSettings?.GetProfileName(profileId);
+            return ResourceActiveProfiles.Read(settings).ActiveName;
         }
 
         private static string BuildTargetName(BuildTarget target) => target switch
@@ -406,10 +705,22 @@ namespace YLFramework.Editor.Resource
 
         private void UpdateTopbarContext()
         {
-            var profile = ReadProfileName();
+            var snapshot = ResourceActiveProfiles.Read(settings);
+            var profile = snapshot.ActiveName;
+            var platform = UpdatePlatformLabel();
+            var summary = (string.IsNullOrEmpty(profile) ? "环境未配置" : profile) + " · " + platform;
+            _profileButton.text = (string.IsNullOrEmpty(profile) ? "未选环境" : profile) + " ▾";
+            _profileButton.tooltip = snapshot.ReadOnlyReason == null
+                ? $"{summary}\n选择当前资源设置的 Profile，预览和构建会使用它的路径变量。切换可撤销，保存后才会写入项目。"
+                : summary + "\n" + snapshot.ReadOnlyReason;
+            _profileButton.EnableInClassList("yl-profile-readonly", snapshot.ReadOnlyReason != null);
+            _context.tooltip = summary;
+        }
+
+        private string UpdatePlatformLabel()
+        {
             var target = EditorUserBuildSettings.activeBuildTarget;
             var platform = BuildTargetName(target);
-            var summary = (string.IsNullOrEmpty(profile) ? "环境未配置" : profile) + " · " + platform;
             var compactPlatform = target switch
             {
                 BuildTarget.StandaloneWindows64 => "Win64",
@@ -417,13 +728,56 @@ namespace YLFramework.Editor.Resource
                 BuildTarget.StandaloneLinux64 => "Linux",
                 _ => platform
             };
-            _context.text = _topbar.ClassListContains("yl-topbar-minimum") ? compactPlatform :
-                _topbar.ClassListContains("yl-topbar-compact") ? platform : summary;
-            _context.tooltip = summary;
+            _context.text = _topbar.ClassListContains("yl-topbar-compact") ? compactPlatform : platform;
+            return platform;
+        }
+
+        private void OpenProfileMenu()
+        {
+            if (_isModalActive)
+            {
+                return;
+            }
+
+            var owner = settings;
+            var snapshot = ResourceActiveProfiles.Read(owner, checkFile: true);
+            var menu = new ResourceWorkbenchMenu();
+            if (snapshot.ReadOnlyReason != null)
+            {
+                menu.Add(snapshot.ReadOnlyReason, null, disabledReason: snapshot.ReadOnlyReason);
+                if (snapshot.Profiles.Count != 0)
+                {
+                    menu.AddSeparator();
+                }
+            }
+            foreach (var profile in snapshot.Profiles)
+            {
+                menu.Add(profile.Name, () =>
+                {
+                    if (_isModalActive || !owner || settings != owner)
+                    {
+                        return;
+                    }
+                    if (ResourceActiveProfiles.TrySwitch(owner, snapshot.ActiveId, profile.Id, out var message))
+                    {
+                        UpdateTopbarContext();
+                        QueueRefresh();
+                    }
+                    if (!string.IsNullOrEmpty(message))
+                    {
+                        Feedback(message, HelpBoxMessageType.Warning);
+                    }
+                }, disabledReason: snapshot.ReadOnlyReason, isChecked: profile.Id == snapshot.ActiveId);
+            }
+            menu.Open(_profileButton);
         }
 
         private void LocateGroup(AddressableAssetGroup group)
         {
+            if (_isModalActive)
+            {
+                return;
+            }
             _pendingGroup = group;
             _pendingGroupGuid = _pendingAssetGuid = null;
             Navigate(Page.Authoring);
@@ -531,9 +885,11 @@ namespace YLFramework.Editor.Resource
                 return;
             }
             _isValidationStale = _issues != null;
+            ObserveSelectedSettings();
             UpdateTopbarContext();
             _authoring?.Refresh();
             _delivery?.MarkChanged();
+            _pendingDeliveryBuild?.MarkDetachedViewChanged(_delivery);
             if (_page == Page.Overview)
             {
                 _content.Clear();
@@ -542,12 +898,59 @@ namespace YLFramework.Editor.Resource
             ShowProblems();
         }
 
+        private void OnObjectChanges(ref ObjectChangeEventStream stream)
+        {
+            for (var index = 0; index < stream.length; index++)
+            {
+                if (stream.GetEventType(index) != ObjectChangeKind.ChangeAssetObjectProperties)
+                {
+                    continue;
+                }
+
+                stream.GetChangeAssetObjectPropertiesEvent(index, out var change);
+                if (_observedAssetIds.Contains(change.instanceId))
+                {
+                    // Inspector 可通过序列化直接改 Schema，合并到工作台的延迟刷新。
+                    QueueRefresh();
+                    return;
+                }
+            }
+        }
+
+        private void ObserveSelectedSettings()
+        {
+            _observedAssetIds.Clear();
+            if (!settings)
+            {
+                return;
+            }
+
+            _observedAssetIds.Add(settings.GetInstanceID());
+            foreach (var group in settings.groups)
+            {
+                if (!group)
+                {
+                    continue;
+                }
+
+                _observedAssetIds.Add(group.GetInstanceID());
+                foreach (var schema in group.Schemas)
+                {
+                    if (schema)
+                    {
+                        _observedAssetIds.Add(schema.GetInstanceID());
+                    }
+                }
+            }
+        }
+
         private void OnInspectorUpdate()
         {
             if (_shell == null)
             {
                 return;
             }
+            _authoring?.RefreshEditorAvailability();
             if (_isDarkTheme != EditorGUIUtility.isProSkin)
             {
                 ApplyTheme();
@@ -579,14 +982,16 @@ namespace YLFramework.Editor.Resource
             var targetMetric = AddMetric(grid, "构建目标", BuildTargetName(target));
             targetMetric.tooltip = target.ToString();
             targetMetric.AddToClassList("yl-kpi-compact-row-end");
-            AddMetric(grid, "资源编排", settings ? $"{groups.Length} 分组 · {entryCount} 条目" : "未配置");
+            var authoringMetric = AddMetric(grid, "资源编排", settings ? $"{groups.Length} 分组 · {entryCount} 条目" : "未配置",
+                () => Navigate(Page.Authoring));
+            authoringMetric.name = "workbench-authoring-metric";
 
             var startupPolicy = AddMetric(grid, "启动更新检查",
-                settings ? (settings.DisableCatalogUpdateOnStartup ? "手动检查" : "自动检查") : "未配置");
+                settings ? (settings.DisableCatalogUpdateOnStartup ? "手动检查" : "自动检查") : "未配置",
+                () => Navigate(Page.Delivery));
             startupPolicy.name = "workbench-startup-policy";
             startupPolicy.AddToClassList("yl-kpi-row-end");
-            startupPolicy.focusable = true;
-            startupPolicy.tooltip = "官方设置 · Only update catalogs manually";
+            startupPolicy.tooltip = "查看构建与交付中的启动更新配置";
             var policyValue = startupPolicy.Q<Label>(className: "yl-kpi-value");
             policyValue.AddToClassList("yl-kpi-status");
             policyValue.AddToClassList(!settings ? "yl-kpi-status-neutral" :
@@ -602,7 +1007,8 @@ namespace YLFramework.Editor.Resource
                 objectType = typeof(AddressableAssetSettings),
                 allowSceneObjects = false
             };
-            picker.AddToClassList("yl-page-field");
+            picker.AddToClassList("yl-form-field");
+            picker.AddToClassList("yl-form-next");
             picker.SetValueWithoutNotify(settings);
             picker.RegisterValueChangedCallback(evt => Configure(evt.newValue as AddressableAssetSettings));
             settingsCard.Add(picker);
@@ -624,9 +1030,10 @@ namespace YLFramework.Editor.Resource
             AddButton(row, "打开构建报告", () => OpenOfficial("Addressables Report"), "yl-secondary");
         }
 
-        private static VisualElement AddMetric(VisualElement parent, string caption, string value)
+        private static VisualElement AddMetric(VisualElement parent, string caption, string value, Action activate = null)
         {
-            var card = new VisualElement { tooltip = value };
+            VisualElement card = activate == null ? new VisualElement() : new Button(activate);
+            card.EnableInClassList("yl-kpi-action", activate != null);
             card.AddToClassList("yl-kpi-card");
             var captionLabel = new Label(caption);
             captionLabel.AddToClassList("yl-kpi-caption");
@@ -634,6 +1041,16 @@ namespace YLFramework.Editor.Resource
             var valueLabel = new Label(value) { enableRichText = false };
             valueLabel.AddToClassList("yl-kpi-value");
             card.Add(valueLabel);
+            if (activate != null)
+            {
+                captionLabel.pickingMode = PickingMode.Ignore;
+                valueLabel.pickingMode = PickingMode.Ignore;
+                ResourceWorkbenchInteraction.ShowClippedText(card, valueLabel);
+                var chevron = new Label("›") { pickingMode = PickingMode.Ignore };
+                chevron.AddToClassList("yl-kpi-chevron");
+                card.Add(chevron);
+            }
+
             parent.Add(card);
             return card;
         }
@@ -671,6 +1088,41 @@ namespace YLFramework.Editor.Resource
             return card;
         }
 
+        internal static void AddSectionHelp(VisualElement section, VisualElement heading, string name, string description)
+        {
+            int index = section.IndexOf(heading);
+            var header = new VisualElement();
+            header.AddToClassList("yl-help-heading");
+            heading.RemoveFromHierarchy();
+            heading.AddToClassList("yl-help-heading-content");
+            header.Add(heading);
+            section.Insert(index, header);
+
+            var note = new Label(description) { name = name + "-note", enableRichText = false };
+            note.AddToClassList("yl-inline-help");
+            note.style.display = DisplayStyle.None;
+            section.Insert(index + 1, note);
+
+            var button = new Button { name = name, text = "?", tooltip = "展开说明" };
+            button.AddToClassList("yl-help-button");
+            button.clicked += () =>
+            {
+                bool isOpening = note.style.display.value == DisplayStyle.None;
+                note.style.display = isOpening ? DisplayStyle.Flex : DisplayStyle.None;
+                button.EnableInClassList("yl-help-button-open", isOpening);
+                button.tooltip = isOpening ? "收起说明" : "展开说明";
+                if (isOpening && !ResourceWorkbenchInteraction.IsKeyboard(button))
+                {
+                    ResourceWorkbenchInteraction.Enter(note, "yl-help-enter");
+                }
+                else
+                {
+                    ResourceWorkbenchInteraction.CancelEnter(note, "yl-help-enter");
+                }
+            };
+            header.Add(button);
+        }
+
         private static void AddCopy(VisualElement parent, string text)
         {
             var label = new Label(text);
@@ -701,11 +1153,6 @@ namespace YLFramework.Editor.Resource
             _isValidationStale = false;
             _isResultDismissed = false;
             _feedback.style.display = DisplayStyle.None;
-            if (_page != Page.Authoring && _page != Page.Overview)
-            {
-                Navigate(Page.Overview);
-                return;
-            }
             ShowProblems();
         });
 
@@ -713,7 +1160,7 @@ namespace YLFramework.Editor.Resource
         {
             UpdateValidationStatus();
             _issueList.Clear();
-            var visible = !_isResultDismissed && _issues != null && (_page == Page.Authoring || _page == Page.Overview);
+            var visible = !_isResultDismissed && _issues != null;
             _problems.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
             if (!visible)
             {
@@ -734,9 +1181,11 @@ namespace YLFramework.Editor.Resource
                 var text = new Label((issue.IsError ? "错误  " : "提示  ") + issue.Title) { tooltip = issue.Detail, enableRichText = false };
                 text.AddToClassList(issue.IsError ? "yl-error" : "yl-warning");
                 row.Add(text);
+                var actions = new VisualElement();
+                actions.AddToClassList("yl-issue-actions");
                 foreach (var target in issue.Targets)
                 {
-                    AddButton(row, target.Label, () =>
+                    AddButton(actions, target.Label, () =>
                     {
                         if (target.IsBuiltIn)
                         {
@@ -759,11 +1208,19 @@ namespace YLFramework.Editor.Resource
                         }
                     }, "yl-secondary");
                 }
+                if (actions.childCount > 0)
+                {
+                    row.Add(actions);
+                }
                 _issueList.Add(row);
             }
             if (_issues.Count > _issueLimit)
             {
-                AddButton(_issueList, $"再显示问题（剩余 {_issues.Count - _issueLimit}）", () => { _issueLimit += 24; ShowProblems(); }, "yl-secondary");
+                AddButton(_issueList, $"再显示问题（剩余 {_issues.Count - _issueLimit}）", () =>
+                {
+                    _issueLimit += 24;
+                    ShowProblems();
+                }, "yl-secondary");
             }
         }
 
@@ -805,7 +1262,7 @@ namespace YLFramework.Editor.Resource
             _validationDot.EnableInClassList("yl-status-error", state == "yl-status-error");
             _validationDot.EnableInClassList("yl-status-warning", state == "yl-status-warning");
             _validationDot.EnableInClassList("yl-status-success", state == "yl-status-success");
-            _validate.tooltip = "检查配置 · " + summary;
+            _validate.tooltip = "检查分组、地址与发布键，查看冲突并定位到对应资源。\n" + summary;
             _problems.Q<Label>("workbench-result-message").text = summary;
             _problems.Q<Image>("workbench-result-icon").image = icon == null ? null : EditorGUIUtility.IconContent(icon).image;
         }

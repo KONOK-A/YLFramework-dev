@@ -16,6 +16,13 @@ namespace YLFramework.Editor.Resource
         private const string Header = "// YL Addressables references v2 SHA256: ";
         internal const string AssemblyDefinition = "{\n  \"name\": \"" + AssemblyName + "\",\n  \"references\": [],\n  \"autoReferenced\": true,\n  \"overrideReferences\": true,\n  \"precompiledReferences\": [],\n  \"noEngineReferences\": true\n}\n";
 
+        internal sealed class OutputChangedException : IOException
+        {
+            internal OutputChangedException(string directory) : base("现有生成物在写入前发生变化，请重新预览：" + directory)
+            {
+            }
+        }
+
         /// <summary>检查当前归属及目标字节，用现有文件身份识别预览后的变更。</summary>
         internal static (bool HasExistingOutput, bool HasChanges, string Fingerprint) Preview(string directory, string source)
         {
@@ -28,9 +35,11 @@ namespace YLFramework.Editor.Resource
             return (true, output.ExistingContent != AddHeader(source), Fingerprint(output.Directory));
         }
 
+        internal static string NormalizeDirectory(string directory) => Path.GetFullPath(directory).TrimEnd('/', '\\');
+
         private static (string Directory, string ExistingContent) InspectOwnership(string directory)
         {
-            directory = Path.GetFullPath(directory).TrimEnd('/', '\\');
+            directory = NormalizeDirectory(directory);
             var path = Path.Combine(directory, SourceName);
             var asmdef = Path.Combine(directory, AssemblyName + ".asmdef");
             ResourcePathValidation.ValidateAssetPath(directory);
@@ -136,10 +145,18 @@ namespace YLFramework.Editor.Resource
         /// 验证源码正文摘要、固定 asmdef 和目录闭包后写入受管常量；无变化返回 false。
         /// 摘要用于识别既有生成正文是否改变，不是签名或任意目录的接管许可；两份文件不构成跨文件事务。
         /// </summary>
-        internal static bool Publish(string directory, string source)
+        internal static bool Publish(string directory, string source) => PublishWithFingerprint(directory, source, null);
+
+        internal static bool PublishWithFingerprint(string directory, string source, string expectedFingerprint)
         {
             var output = InspectOwnership(directory);
             directory = output.Directory;
+            var existed = output.ExistingContent != null;
+            if (expectedFingerprint != null && expectedFingerprint != (existed ? Fingerprint(directory) : string.Empty))
+            {
+                throw new OutputChangedException(directory);
+            }
+
             var content = AddHeader(source);
             // 无变化也必须先查程序集占用，不能因提前返回接受重复身份。
             if (output.ExistingContent == content)
@@ -147,7 +164,6 @@ namespace YLFramework.Editor.Resource
                 return false;
             }
 
-            var existed = output.ExistingContent != null;
             var path = Path.Combine(directory, SourceName);
             var asmdef = Path.Combine(directory, AssemblyName + ".asmdef");
             var temporary = Path.Combine(directory, ".yl-names-" + Guid.NewGuid().ToString("N"));
@@ -168,7 +184,17 @@ namespace YLFramework.Editor.Resource
                 {
                     if (File.ReadAllText(path) != output.ExistingContent || File.ReadAllText(asmdef) != AssemblyDefinition)
                     {
+                        if (expectedFingerprint != null)
+                        {
+                            throw new OutputChangedException(directory);
+                        }
+
                         throw new InvalidOperationException("现有生成物在写入前发生变化，请重新预览：" + directory);
+                    }
+
+                    if (expectedFingerprint != null && expectedFingerprint != Fingerprint(directory))
+                    {
+                        throw new OutputChangedException(directory);
                     }
 
                     File.Replace(temporary, path, null);

@@ -1717,6 +1717,20 @@ namespace YLFramework.Tests.Resource
                 Assert.That(actual.ParentEntry, Is.SameAs(expectedSource));
                 Assert.That(actual.parentGroup, Is.SameAs(expectedSource.parentGroup));
                 Assert.That(actual.address, Is.EqualTo(expectedAddress));
+
+                var query = new ResourceWorkbenchQuery(_settings);
+                var collapsed = Array.Empty<(AddressableAssetGroup Group, string Guid)>();
+                Assert.That(query.FindRows(null, memberGuid.Substring(0, 8), null, collapsed), Is.Empty);
+                foreach (var term in new[] { memberGuid, memberPath })
+                {
+                    var matches = query.FindRows(null, term, null, collapsed);
+                    Assert.That(matches.Select(row => row.AssetGuid), Does.Contain(expectedSource.guid));
+                    var result = matches.Single(row => row.AssetGuid == memberGuid);
+                    Assert.That(result.SourceGuid, Is.EqualTo(expectedSource.guid));
+                    Assert.That(result.Group.Asset, Is.SameAs(expectedSource.parentGroup));
+                    Assert.That(result.Address, Is.EqualTo(expectedAddress));
+                    Assert.That(result.CanEdit, Is.False);
+                }
                 Assert.That(EditorUtility.IsDirty(group), Is.False);
                 Assert.That(EditorUtility.IsDirty(folderGroup), Is.False);
 
@@ -1758,6 +1772,26 @@ namespace YLFramework.Tests.Resource
                 }
             }
             return settings;
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void LocalCatalogReaderLoadsTheOfficialEncodingAndKeepsGlobalLocatorsUnchanged()
+        {
+            const string Address = "packed/reader/message";
+            var entry = Add("local-reader", Address, Group("Local catalog reader"));
+            SaveSettings();
+            var build = BuildOfficialOracle();
+            var runtime = JsonUtility.FromJson<ResourceManagerRuntimeData>(File.ReadAllText(build.OutputPath));
+            var catalog = Path.Combine(Path.GetDirectoryName(build.OutputPath),
+                Path.GetFileName(runtime.CatalogLocations.Single().InternalId));
+            Assert.That(Path.GetExtension(catalog), Is.EqualTo(Path.GetExtension(ResourceContentCatalog.CatalogName)));
+            var before = Addressables.ResourceLocators.ToArray();
+            var data = ResourceContentCatalog.ReadCatalogData(catalog);
+            Assert.That(data.ResourceProviderData, Is.Not.Empty);
+            var local = ResourceContentCatalog.ReadLocal(catalog);
+            AssertLocations(local.Locator, Address, typeof(TextAsset), entry.AssetPath);
+            Assert.That(Addressables.ResourceLocators, Is.EqualTo(before));
         }
 
         private AddressablesPlayerBuildResult BuildOfficialOracle()

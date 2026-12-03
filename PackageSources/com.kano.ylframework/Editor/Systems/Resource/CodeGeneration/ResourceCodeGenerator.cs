@@ -66,11 +66,22 @@ namespace YLFramework.Editor.Resource
         public static bool GenerateReferences(AddressableAssetSettings settings,
             string directory = ResourceReferenceOutput.DirectoryPath, string @namespace = "YLFramework.Resources")
         {
+            RequireSettledEditor();
+            return ResourceReferenceOutput.Publish(directory, GenerateSource(settings, @namespace));
+        }
+
+        internal static bool GenerateReviewedReferences(string directory, ReferencePreview preview)
+        {
+            RequireSettledEditor();
+            return ResourceReferenceOutput.PublishWithFingerprint(directory, preview.Source, preview.OutputFingerprint);
+        }
+
+        private static void RequireSettledEditor()
+        {
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
             {
                 throw new InvalidOperationException("Generate references in a settled Editor.");
             }
-            return ResourceReferenceOutput.Publish(directory, GenerateSource(settings, @namespace));
         }
 
         /// <summary>读取当前发布键与输出归属，供工作台确认将写入的代码。</summary>
@@ -92,6 +103,77 @@ namespace YLFramework.Editor.Resource
                 error is IOException || error is UnauthorizedAccessException)
             {
                 return new ReferencePreview(source, addressCount, labelCount, ReferenceState.Blocked, message: error.Message);
+            }
+        }
+
+        private const string AddressSection = "Addresses";
+        private const string LabelSection = "Labels";
+
+        internal sealed class AddressConstantLookup
+        {
+            private readonly HashSet<(AddressableAssetGroup Group, string Guid, string Address)> _entries;
+            private readonly Dictionary<string, string> _members;
+            private readonly string _blockedReason;
+
+            internal AddressConstantLookup(HashSet<(AddressableAssetGroup Group, string Guid, string Address)> entries,
+                Dictionary<string, string> members = null, string blockedReason = null)
+            {
+                _entries = entries;
+                _members = members;
+                _blockedReason = blockedReason;
+            }
+
+            internal bool TryGetName(AddressableAssetGroup group, string guid, string address,
+                out string name, out string disabledReason)
+            {
+                name = null;
+                disabledReason = group ? ResourceAddressablesAuthoring.GetAddressPublicationBlock(group) : "该条目缺少分组";
+                if (disabledReason != null)
+                {
+                    return false;
+                }
+                if (!_entries.Contains((group, guid, address)))
+                {
+                    disabledReason = "此条目没有可生成的地址常量";
+                    return false;
+                }
+                if (_blockedReason != null)
+                {
+                    disabledReason = _blockedReason;
+                    return false;
+                }
+
+                name = "ResourceNames." + AddressSection + "." + _members[address];
+                return true;
+            }
+        }
+
+        /// <summary>按当前发布键建立只读查询，不生成代码或检查输出目录。</summary>
+        internal static AddressConstantLookup CreateAddressConstantLookup(AddressableAssetSettings settings)
+        {
+            var entries = new HashSet<(AddressableAssetGroup Group, string Guid, string Address)>();
+            var published = ResourceAddressablesAuthoring.Inspect(settings, onPublishedAddress: (group, entry) =>
+                entries.Add((group, entry.guid, entry.address)));
+            if (published.Errors.Count != 0)
+            {
+                return new AddressConstantLookup(entries, blockedReason: "请先处理发布键诊断中的错误");
+            }
+            if (HasConflictingResourceNamesType("YLFramework.Resources"))
+            {
+                return new AddressConstantLookup(entries, blockedReason: "已有其他程序集定义了 ResourceNames");
+            }
+
+            using var provider = new CSharpCodeProvider();
+            try
+            {
+                var addresses = ReadMembers(AddressSection, published.Addresses, provider, useAuthoringMessages: true);
+                ReadMembers(LabelSection, published.Labels, provider, useAuthoringMessages: true);
+                return new AddressConstantLookup(entries, addresses.ToDictionary(item => item.Value, item => item.Identifier,
+                    StringComparer.Ordinal));
+            }
+            catch (InvalidOperationException error)
+            {
+                return new AddressConstantLookup(entries, blockedReason: error.Message);
             }
         }
 
@@ -117,17 +199,14 @@ namespace YLFramework.Editor.Resource
             {
                 throw new InvalidOperationException(string.Join("\n", published.Errors));
             }
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies().Where(value => value.GetName().Name != ResourceReferenceOutput.AssemblyName))
+            if (HasConflictingResourceNamesType(@namespace))
             {
-                if (assembly.GetType(@namespace + ".ResourceNames", false) != null)
-                {
-                    throw new InvalidOperationException("The generated ResourceNames type is already owned by another assembly.");
-                }
+                throw new InvalidOperationException("The generated ResourceNames type is already owned by another assembly.");
             }
             var text = new StringBuilder("// Generated from official Addressables Entries and Labels. Do not edit.\nnamespace ")
                 .Append(@namespace).Append("\n{\n    public static class ResourceNames\n    {\n");
-            Append("Addresses", published.Addresses);
-            Append("Labels", published.Labels);
+            Append(AddressSection, published.Addresses);
+            Append(LabelSection, published.Labels);
             addressCount = published.Addresses.Count;
             labelCount = published.Labels.Count;
             return text.Append("    }\n}\n").ToString();
@@ -135,14 +214,8 @@ namespace YLFramework.Editor.Resource
             void Append(string name, IEnumerable<string> values)
             {
                 text.Append("        public static class ").Append(name).Append("\n        {\n");
-                var names = new HashSet<string>(StringComparer.Ordinal) { name };
-                foreach (var value in values.OrderBy(value => value, StringComparer.Ordinal))
+                foreach (var (value, member) in ReadMembers(name, values, provider))
                 {
-                    var member = Identifier(value, provider);
-                    if (!names.Add(member))
-                    {
-                        throw new InvalidOperationException("Generated identifier collision: " + name + "/" + value + " -> " + member);
-                    }
                     using var literal = new StringWriter(CultureInfo.InvariantCulture);
                     provider.GenerateCodeFromExpression(new CodePrimitiveExpression(value), literal, new CodeGeneratorOptions());
                     text.Append("            public const string ").Append(member).Append(" = ").Append(literal).Append(";\n");
@@ -151,23 +224,51 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        private static string Identifier(string value, CSharpCodeProvider provider)
+        private static bool HasConflictingResourceNamesType(string @namespace) =>
+            AppDomain.CurrentDomain.GetAssemblies().Any(assembly =>
+                assembly.GetName().Name != ResourceReferenceOutput.AssemblyName &&
+                assembly.GetType(@namespace + ".ResourceNames", false) != null);
+
+        private static List<(string Value, string Identifier)> ReadMembers(string section, IEnumerable<string> values,
+            CSharpCodeProvider provider, bool useAuthoringMessages = false)
         {
+            var members = new List<(string Value, string Identifier)>();
+            var identifiers = new HashSet<string>(StringComparer.Ordinal) { section };
+            foreach (var value in values.OrderBy(value => value, StringComparer.Ordinal))
+            {
+                if (!TryGetIdentifier(value, provider, out var identifier))
+                {
+                    throw new InvalidOperationException(useAuthoringMessages
+                        ? "地址或标签无法转换为 C# 标识符"
+                        : "Address or label cannot form a C# identifier: " + value);
+                }
+                if (!identifiers.Add(identifier))
+                {
+                    throw new InvalidOperationException(useAuthoringMessages
+                        ? $"常量标识符冲突：{section}.{identifier}"
+                        : $"Generated identifier collision: {section}/{value} -> {identifier}");
+                }
+
+                members.Add((value, identifier));
+            }
+            return members;
+        }
+
+        private static bool TryGetIdentifier(string value, CSharpCodeProvider provider, out string identifier)
+        {
+            identifier = null;
             if (string.IsNullOrWhiteSpace(value) || !value.Any(char.IsLetterOrDigit) || value.Any(char.IsControl))
             {
-                throw new InvalidOperationException("Address or label cannot form a C# identifier: " + value);
+                return false;
             }
-            var identifier = string.Concat(Regex.Split(value, @"[^\p{L}\p{Nd}]+").Where(part => part.Length != 0)
+
+            identifier = string.Concat(Regex.Split(value, @"[^\p{L}\p{Nd}]+").Where(part => part.Length != 0)
                 .Select(part => char.ToUpperInvariant(part[0]) + part.Substring(1)));
             if (char.IsDigit(identifier[0]))
             {
                 identifier = "_" + identifier;
             }
-            if (!provider.IsValidIdentifier(identifier))
-            {
-                throw new InvalidOperationException("Address or label cannot form a C# identifier: " + value);
-            }
-            return identifier;
+            return provider.IsValidIdentifier(identifier);
         }
     }
 }
