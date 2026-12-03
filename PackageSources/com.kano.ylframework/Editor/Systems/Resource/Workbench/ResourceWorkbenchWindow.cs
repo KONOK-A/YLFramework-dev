@@ -57,6 +57,7 @@ namespace YLFramework.Editor.Resource
         private UnityEngine.Object[] _pendingAddition;
         private bool _isModalActive;
         private bool _isRefreshQueued;
+        private ResourceWorkbenchAuthoringView _refreshedAuthoring;
         private bool _isDarkTheme;
         private bool _isValidationStale;
         private int _issueLimit = 24;
@@ -247,6 +248,7 @@ namespace YLFramework.Editor.Resource
             ObjectChangeEvents.changesPublished -= OnObjectChanges;
             Undo.undoRedoPerformed -= QueueRefresh;
             EditorApplication.delayCall -= Refresh;
+            _refreshedAuthoring = null;
             _isRefreshQueued = false;
             _filterUpdate?.Pause();
             _filterUpdate = null;
@@ -650,7 +652,7 @@ namespace YLFramework.Editor.Resource
                     }
 
                     _search.SetValueWithoutNotify(_authoringSession.Search ?? string.Empty);
-                    _authoring = new ResourceWorkbenchAuthoringView(settings, QueueRefresh, ShowError,
+                    _authoring = new ResourceWorkbenchAuthoringView(settings, OnAuthoringChanged, ShowError,
                         message => Feedback(message, HelpBoxMessageType.Info), _authoringSession, SetModalActive);
                     _authoring.SetSearchField(_search);
                     _authoring.SearchResetRequested += ClearSearch;
@@ -867,8 +869,19 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+        private void OnAuthoringChanged(bool hasRefreshed)
+        {
+            QueueRefresh();
+            if (hasRefreshed)
+            {
+                _refreshedAuthoring = _authoring;
+            }
+        }
+
         private void QueueRefresh()
         {
+            // 本地编辑可能已同步重建列表。之后收到外部变更时，即使已排队也必须重新读取。
+            _refreshedAuthoring = null;
             if (_isRefreshQueued || _shell == null)
             {
                 return;
@@ -884,10 +897,15 @@ namespace YLFramework.Editor.Resource
             {
                 return;
             }
+            var refreshed = _refreshedAuthoring;
+            _refreshedAuthoring = null;
             _isValidationStale = _issues != null;
             ObserveSelectedSettings();
             UpdateTopbarContext();
-            _authoring?.Refresh();
+            if (_authoring != refreshed)
+            {
+                _authoring?.Refresh();
+            }
             _delivery?.MarkChanged();
             _pendingDeliveryBuild?.MarkDetachedViewChanged(_delivery);
             if (_page == Page.Overview)

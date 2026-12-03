@@ -394,7 +394,7 @@ namespace YLFramework.Editor.Resource
                 ? null : "没有可写目标分组。");
             string copyBlocked = selected.All(item => !string.IsNullOrEmpty(item.Address))
                 ? null : "所选条目中有空地址。";
-            string constBlocked = TryGetConstants(selected, out _, out var reason) ? null : reason;
+            string constBlocked = selected.Select(ConstantBlock).FirstOrDefault(reason => reason != null);
             var menu = new ResourceWorkbenchMenu();
             menu.Add("编辑地址", () => WithSelectedRows(selected, EditSelectedAddresses), editBlocked, "F2");
             menu.Add("简化地址", () => EditRows(ResourceEntryEditView.Operation.SimplifyAddress), editBlocked);
@@ -585,46 +585,59 @@ namespace YLFramework.Editor.Resource
             ResourceWorkbenchInteraction.ShowToast(Root, confirmation);
         }
 
-        private bool TryGetConstants(IEnumerable<ResourceWorkbenchQuery.Row> rows, out string expressions, out string reason)
+        // 浏览时只判断当前条目和已知错误。完整发布校验会遍历所有组和继承资产，留到显式复制时执行。
+        private string ConstantBlock(ResourceWorkbenchQuery.Row row)
         {
-            expressions = null;
-            reason = "没有可复制的常量";
-            var names = new List<string>();
-            foreach (var row in rows)
+            if (!row.Group.Asset)
             {
-                _constantLookup ??= ResourceCodeGenerator.CreateAddressConstantLookup(_settings);
-                if (!_constantLookup.TryGetName(row.Group.Asset, row.AssetGuid, row.Address, out var name, out reason))
-                {
-                    return false;
-                }
-                names.Add(name);
+                return "该条目缺少分组";
             }
-
-            if (names.Count == 0)
+            if (!row.Group.HasOwner)
             {
-                return false;
+                return "此分组不归属当前资源设置";
             }
-
-            expressions = string.Join("\n", names);
-            return true;
+            var blocked = ResourceAddressablesAuthoring.GetAddressPublicationBlock(row.Group.Asset);
+            if (blocked != null)
+            {
+                return blocked;
+            }
+            if (row.IsContainer || row.IsMissingAsset || string.IsNullOrWhiteSpace(row.Address) ||
+                !ResourceAddressablesAuthoring.IsRuntimeAsset(row.AssetType))
+            {
+                return "此条目没有可生成的地址常量";
+            }
+            if (_constantLookup != null &&
+                !_constantLookup.TryGetName(row.Group.Asset, row.AssetGuid, row.Address, out _, out string reason))
+            {
+                return reason;
+            }
+            return null;
         }
 
         private void CopyConstants(IReadOnlyList<ResourceWorkbenchQuery.Row> rows)
         {
-            // 外部 Settings 或 Inspector 改动可能发生在渲染菜单后、执行复制前。
-            _constantLookup = null;
-            if (TryGetConstants(rows, out string expression, out string reason))
+            // 菜单打开后设置仍可能变化。全部通过最新生成规则才一次性替换剪贴板。
+            _constantLookup = ResourceCodeGenerator.CreateAddressConstantLookup(_settings);
+            var names = new List<string>(rows.Count);
+            foreach (var row in rows)
             {
-                CopyToClipboard(expression, "已复制常量名");
+                if (!_constantLookup.TryGetName(row.Group.Asset, row.AssetGuid, row.Address, out var name, out string reason))
+                {
+                    _showError(reason);
+                    RefreshConstantAction();
+                    return;
+                }
+                names.Add(name);
             }
-            else
+
+            if (names.Count != 0)
             {
-                _showError(reason);
+                CopyToClipboard(string.Join("\n", names), "已复制常量名");
             }
             RefreshConstantAction();
         }
 
-        internal void RefreshConstantAction()
+        private void RefreshConstantAction()
         {
             var button = _detailContent.Q<Button>("workbench-copy-constant");
             if (button?.userData is not ResourceWorkbenchQuery.Row row)
@@ -632,9 +645,9 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
-            bool canCopy = TryGetConstants(new[] { row }, out _, out string reason);
-            button.SetEnabled(canCopy);
-            button.tooltip = canCopy ? "复制已发布的地址常量表达式" : reason;
+            string reason = ConstantBlock(row);
+            button.SetEnabled(reason == null);
+            button.tooltip = reason ?? "复制前检查全部发布键和常量名冲突";
         }
 
         private void EditSelectedAddresses()
@@ -1212,7 +1225,7 @@ namespace YLFramework.Editor.Resource
                 if (applied > 0)
                 {
                     Refresh();
-                    _changed();
+                    _changed(true);
                 }
                 return true;
             }
@@ -1259,15 +1272,19 @@ namespace YLFramework.Editor.Resource
             AddressableAssetGroup destination)
         {
             CloseEditor();
-            if (operation == ResourceEntryEditView.Operation.Add && destination)
+            bool hasRefreshed = destination && (operation == ResourceEntryEditView.Operation.Add ||
+                operation == ResourceEntryEditView.Operation.Move);
+            if (hasRefreshed)
             {
                 Refresh();
+            }
+            if (operation == ResourceEntryEditView.Operation.Add && destination)
+            {
                 FocusEditedEntries(destination, guids);
                 _showStatus?.Invoke($"已添加 {guids.Count} 项资源。");
             }
             else if (operation == ResourceEntryEditView.Operation.Move && destination)
             {
-                Refresh();
                 var group = _query.Groups.FirstOrDefault(item => item.Asset == destination);
                 if (group != null)
                 {
@@ -1279,7 +1296,7 @@ namespace YLFramework.Editor.Resource
                     _showStatus?.Invoke($"已将 {guids.Count} 项移动到“{group.Name}”。");
                 }
             }
-            _changed();
+            _changed(hasRefreshed);
         }
 
         private void FocusEditedEntries(AddressableAssetGroup destination, IReadOnlyList<string> guids)

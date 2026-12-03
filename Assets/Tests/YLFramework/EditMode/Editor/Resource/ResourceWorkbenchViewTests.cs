@@ -882,6 +882,9 @@ namespace YLFramework.Tests.Resource
                     .ToList().FindIndex(row => row.AssetGuid == folderGuid);
                 Assert.That(folderIndex, Is.GreaterThanOrEqualTo(0));
                 entries.SetSelection(folderIndex);
+                var copy = windowRoot.Q<Button>("workbench-copy-constant");
+                Assert.That(copy.enabledSelf, Is.False);
+                Assert.That(copy.tooltip, Does.Contain("归属"));
                 var details = window.rootVisualElement.Q("workbench-entry-details");
                 var showDetails = window.rootVisualElement.Q<Button>("workbench-view-details");
                 Assert.That(details.style.display.value, Is.EqualTo(DisplayStyle.None));
@@ -2054,6 +2057,81 @@ namespace YLFramework.Tests.Resource
                 Selection.objects = previousSelection;
                 DragAndDrop.objectReferences = previousDragObjects;
                 DragAndDrop.paths = previousPaths;
+                EditorGUIUtility.systemCopyBuffer = previousClipboard;
+                if (AssetDatabase.IsValidFolder(root))
+                {
+                    AssetDatabase.DeleteAsset(root);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator BrowsingDefersGlobalConstantChecksAndCopyRevalidatesBeforeReplacingClipboard()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True);
+            var previousSelection = Selection.objects;
+            string previousClipboard = EditorGUIUtility.systemCopyBuffer;
+            string root = "Assets/YLWorkbenchCopy-" + Guid.NewGuid().ToString("N");
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", Path.GetFileName(root));
+                var settings = AddressableAssetSettings.Create(root + "/Config", "Settings", true, true);
+                var group = settings.DefaultGroup;
+                AddEntry(settings, group, root + "/first.txt", "route-a");
+                AddEntry(settings, group, root + "/second.txt", "route-b");
+                var second = settings.FindAssetEntry(AssetDatabase.AssetPathToGUID(root + "/second.txt"));
+                ResourceWorkbenchWindow.OpenForSelection(group);
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var view = window.rootVisualElement;
+                var table = view.Q<MultiColumnListView>("workbench-entries");
+                yield return WaitFor(() => table.layout.width > 0 && table.itemsSource.Count == 2);
+                table.SetSelection(0);
+                var copy = view.Q<Button>("workbench-copy-constant");
+                Assert.That(copy.enabledSelf, Is.True);
+                const BindingFlags Fields = BindingFlags.NonPublic | BindingFlags.Instance;
+                var authoring = typeof(ResourceWorkbenchWindow).GetField("_authoring", Fields).GetValue(window);
+                var lookup = authoring.GetType().GetField("_constantLookup", Fields);
+                Assert.That(lookup.GetValue(authoring), Is.Null, "浏览条目不应扫描整个工程的发布键。");
+
+                EditorGUIUtility.systemCopyBuffer = "keep";
+                second.SetAddress("route/a", postEvent: false);
+                Submit(copy);
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo("keep"));
+                Assert.That(copy.enabledSelf, Is.False);
+                Assert.That(copy.tooltip, Does.Contain("常量标识符冲突"));
+
+                second.SetAddress("route-b", postEvent: true);
+                yield return WaitFor(() => view.Q<Button>("workbench-copy-constant")?.enabledSelf == true);
+                Submit(view.Q<Button>("workbench-copy-constant"));
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo("ResourceNames.Addresses.RouteA"));
+
+                // 同步更新后又到达的外部通知仍须生效，即使已有一个窗口刷新排队。
+                var input = view.Q<TextField>("workbench-inline-address");
+                input.value = "route-c";
+                Submit(view.Q<Button>("workbench-apply-address"));
+                Assert.That(group.entries.Any(entry => entry.address == "route-c"), Is.True);
+                second.SetAddress("route-d", postEvent: true);
+                yield return WaitFor(() => table.itemsSource.Cast<ResourceWorkbenchQuery.Row>()
+                    .Any(row => row.Address == "route-d"));
+
+                var editorPath = root + "/EditorOnly.asset";
+                AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<AddressableAssetSettingsDefaultObject>(), editorPath);
+                string editorGuid = AssetDatabase.AssetPathToGUID(editorPath);
+                settings.CreateOrMoveEntry(editorGuid, group).SetAddress("editor-only");
+                yield return WaitFor(() => table.itemsSource.Cast<ResourceWorkbenchQuery.Row>()
+                    .Any(row => row.AssetGuid == editorGuid));
+                table.SetSelection(table.itemsSource.Cast<ResourceWorkbenchQuery.Row>().ToList()
+                    .FindIndex(row => row.AssetGuid == editorGuid));
+                Assert.That(view.Q<Button>("workbench-copy-constant").enabledSelf, Is.False);
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = previousSelection;
                 EditorGUIUtility.systemCopyBuffer = previousClipboard;
                 if (AssetDatabase.IsValidFolder(root))
                 {

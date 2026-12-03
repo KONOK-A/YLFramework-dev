@@ -877,6 +877,35 @@ namespace YLFramework.Tests.Resource
         }
 
         [Test]
+        public void InheritedSelectionIndexKeepsSourceOwnershipAndRebuildsAfterExplicitRegistration()
+        {
+            var first = AssetDatabase.CreateFolder(_assetFolder, "First");
+            var second = AssetDatabase.CreateFolder(_assetFolder, "Second");
+            var last = Asset("z", _assetFolder + "/First");
+            var other = Asset("a", _assetFolder + "/First");
+            Register(first, _source, "first");
+            Register(second, _source, "second");
+
+            var query = new ResourceWorkbenchQuery(_settings);
+            var rows = query.FindRows(_source, "", null, new[] { (_source, first) });
+            Assert.That(rows.Where(row => row.IsInherited).Select(row => row.AssetGuid),
+                Is.EqualTo(new[] { other, last }));
+            foreach (var row in rows.Where(row => row.IsInherited))
+            {
+                Assert.That(query.ContainsIdentity(_source, row.AssetGuid, first), Is.True);
+                Assert.That(query.ContainsIdentity(_source, row.AssetGuid, second), Is.False);
+                Assert.That(query.ContainsIdentity(_destination, row.AssetGuid, first), Is.False);
+                Assert.That(query.ReadSource(row).AssetGuid, Is.EqualTo(first));
+            }
+
+            Register(last, _destination, "explicit");
+            query = new ResourceWorkbenchQuery(_settings);
+            Assert.That(query.ContainsIdentity(_source, last, first), Is.False);
+            Assert.That(query.ContainsIdentity(_source, other, first), Is.True);
+            Assert.That(query.ContainsIdentity(_destination, last, null), Is.True);
+        }
+
+        [Test]
         public void FolderMembersAreReadOnlyAndProjectedAddressesIncludeInheritedMembers()
         {
             Assert.That(AssetDatabase.CreateFolder(_assetFolder, "Folder"), Has.Length.EqualTo(32));

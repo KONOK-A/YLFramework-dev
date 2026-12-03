@@ -332,36 +332,41 @@ try {
     if (-not [IO.File]::Exists($contractSource)) { throw 'RED: the compiled package catalog/source-set contract is missing.' }
     $references = @([IO.Directory]::EnumerateFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @([Newtonsoft.Json.Linq.JObject].Assembly.Location)
     Add-Type -Path $contractSource -ReferencedAssemblies $references -CompilerOptions @('/langversion:9.0', '/nowarn:1701')
-    Case 'Legacy player-data checks apply to Addressables 1.25.0 without gating the main Editor assembly' {
+    Case 'Both Addressables code conditions apply without gating the main Editor assembly' {
         $definition = @($catalog.packages | Where-Object id -CEQ 'com.kano.ylframework')[0].assemblies | Where-Object name -CEQ 'YLFramework.Editor'
-        Check (-not $definition.player -and $definition.defineConstraints.Count -eq 0 -and $definition.versionDefines.Count -eq 1 -and
+        Check (-not $definition.player -and $definition.defineConstraints.Count -eq 0 -and $definition.versionDefines.Count -eq 2 -and
             $definition.versionDefines[0].name -ceq 'com.unity.addressables' -and $definition.versionDefines[0].expression -ceq '[1.25.0]' -and
-            $definition.versionDefines[0].define -ceq 'YL_ADDRESSABLES_LEGACY_PLAYER_DATA') 'The Registry catalog must exactly mirror the main Editor code condition.'
+            $definition.versionDefines[0].define -ceq 'YL_ADDRESSABLES_LEGACY_PLAYER_DATA' -and
+            $definition.versionDefines[1].name -ceq 'com.unity.addressables' -and $definition.versionDefines[1].expression -ceq '[2.10.3,3.0.0)' -and
+            $definition.versionDefines[1].define -ceq 'YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS') 'The Registry catalog must exactly mirror both main Editor code conditions.'
         $inputs = [Newtonsoft.Json.Linq.JArray]::Parse('[{"name":"com.kano.ylframework","version":"0.1.0-preview.1"}]')
         $json = [Newtonsoft.Json.Linq.JObject]::Parse((ConvertTo-Json -InputObject $catalog -Depth 40))
         $plan = [YLFramework.Testing.PackageCatalogContract]::Definitions($json, $inputs, 'Package', '')
         $editor = @($plan | Where-Object { [string]$_['name'] -ceq 'YLFramework.Editor' })
         Check ($editor.Count -eq 1 -and [bool]$editor[0]['enabled'].Value -and -not [bool]$editor[0]['player'].Value) 'The Editor must remain present without the legacy code path.'
     }
-    foreach ($fault in @('other-package', 'other-assembly', 'other-version', 'other-symbol', 'assembly-gate', 'player')) {
-        Case "Both catalog readers refuse legacy Addressables code condition: $fault" {
-            $bad = Clone $catalog
-            $main = @($bad.packages | Where-Object id -CEQ 'com.kano.ylframework')[0]
-            $editor = @($main.assemblies | Where-Object name -CEQ 'YLFramework.Editor')[0]
-            $editor.versionDefines = @(@{name='com.unity.addressables'; expression='[1.25.0]'; define='YL_ADDRESSABLES_LEGACY_PLAYER_DATA'})
-            switch ($fault) {
-                'other-package' { $editor.versionDefines[0].name = 'com.unknown.sdk' }
-                'other-assembly' { $main.assemblies[0].versionDefines = $editor.versionDefines; $editor.versionDefines = @() }
-                'other-version' { $editor.versionDefines[0].expression = '[1.25.0,3.0.0)' }
-                'other-symbol' { $editor.versionDefines[0].define = 'OTHER_MACRO' }
-                'assembly-gate' { $editor.defineConstraints = @('YL_ADDRESSABLES_LEGACY_PLAYER_DATA') }
-                'player' { $editor.player = $true }
+    foreach ($index in 0, 1) {
+        foreach ($fault in @('other-package', 'other-assembly', 'other-version', 'other-symbol', 'swapped-symbol', 'assembly-gate', 'player')) {
+            Case "Both catalog readers refuse Addressables condition $index / $fault" {
+                $bad = Clone $catalog
+                $main = @($bad.packages | Where-Object id -CEQ 'com.kano.ylframework')[0]
+                $editor = @($main.assemblies | Where-Object name -CEQ 'YLFramework.Editor')[0]
+                $condition = $editor.versionDefines[$index]
+                switch ($fault) {
+                    'other-package' { $condition.name = 'com.unknown.sdk' }
+                    'other-assembly' { $main.assemblies[0].versionDefines = $editor.versionDefines; $editor.versionDefines = @() }
+                    'other-version' { $condition.expression = '[1.25.0,3.0.0)' }
+                    'other-symbol' { $condition.define = 'OTHER_MACRO' }
+                    'swapped-symbol' { $condition.define = $editor.versionDefines[1 - $index].define; $editor.versionDefines = @($condition) }
+                    'assembly-gate' { $editor.defineConstraints = @($condition.define) }
+                    'player' { $editor.player = $true }
+                }
+                $path = Join-Path $root 'InvalidAddressablesCatalog.json'
+                $text = ConvertTo-Json -InputObject $bad -Depth 40
+                [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
+                Reject { Read-YLPackageCatalog -Path $path } 'catalog|condition|define'
+                Reject { [YLFramework.Testing.PackageCatalogContract]::Validate([Newtonsoft.Json.Linq.JObject]::Parse($text)) } 'catalog|condition|define'
             }
-            $path = Join-Path $root 'InvalidAddressablesCatalog.json'
-            $text = ConvertTo-Json -InputObject $bad -Depth 40
-            [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
-            Reject { Read-YLPackageCatalog -Path $path } 'catalog|condition|define'
-            Reject { [YLFramework.Testing.PackageCatalogContract]::Validate([Newtonsoft.Json.Linq.JObject]::Parse($text)) } 'catalog|condition|define'
         }
     }
     Case 'Compiled catalog retains TMP as a code condition, not a fabricated package gate' {

@@ -268,9 +268,18 @@ namespace YLFramework.Editor.Resource
                 BuiltIn = builtIn;
             }
 
-            internal EntryState Entry { get; }
-            internal bool IsLabel { get; }
-            internal bool BuiltIn { get; }
+            internal EntryState Entry
+            {
+                get;
+            }
+            internal bool IsLabel
+            {
+                get;
+            }
+            internal bool BuiltIn
+            {
+                get;
+            }
         }
 
         private readonly struct KeyConflict
@@ -282,9 +291,18 @@ namespace YLFramework.Editor.Resource
                 Second = second;
             }
 
-            internal string Key { get; }
-            internal PublishedKey First { get; }
-            internal PublishedKey Second { get; }
+            internal string Key
+            {
+                get;
+            }
+            internal PublishedKey First
+            {
+                get;
+            }
+            internal PublishedKey Second
+            {
+                get;
+            }
 
             internal (string Key, string First, string Second, bool BuiltIn) Identity =>
                 string.CompareOrdinal(First.Entry.Guid, Second.Entry.Guid) <= 0

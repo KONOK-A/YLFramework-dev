@@ -330,19 +330,34 @@ namespace YLFramework.Tests.Resource
         private sealed class BinaryXmlConfigModel
         {
             [DataMember(Name = "activePlayModeIndex")]
-            public int ActivePlayModeIndex { get; set; }
+            public int ActivePlayModeIndex
+            {
+                get; set;
+            }
 
             [DataMember(Name = "buildReports")]
-            public List<string> BuildReports { get; set; }
+            public List<string> BuildReports
+            {
+                get; set;
+            }
 
             [DataMember(Name = "generateBuildLayout")]
-            public bool GenerateBuildLayout { get; set; }
+            public bool GenerateBuildLayout
+            {
+                get; set;
+            }
 
             [DataMember(Name = "localLoadSpeedInternal")]
-            public long LocalLoadSpeed { get; set; }
+            public long LocalLoadSpeed
+            {
+                get; set;
+            }
 
             [DataMember(Name = "remoteLoadSpeedInternal")]
-            public long RemoteLoadSpeed { get; set; }
+            public long RemoteLoadSpeed
+            {
+                get; set;
+            }
         }
 
         private static byte[] LegacyConfig(string type, int index)

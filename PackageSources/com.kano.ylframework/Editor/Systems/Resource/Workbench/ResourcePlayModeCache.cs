@@ -246,18 +246,30 @@ namespace YLFramework.Editor.Resource
                 // [MC-NBFX] 2.2.3. The low bit folds an EndElement into the text record.
                 switch (record & 0xfe)
                 {
-                    case 0x80: return "0";
-                    case 0x82: return "1";
-                    case 0x84: return "false";
-                    case 0x86: return "true";
-                    case 0x88: return Format(_reader.ReadSByte(), decode);
-                    case 0x8a: return Format(_reader.ReadInt16(), decode);
-                    case 0x8c: return Format(_reader.ReadInt32(), decode);
-                    case 0x8e: return Format(_reader.ReadInt64(), decode);
-                    case 0x98: return ReadCharacters(Utf8, _reader.ReadByte());
-                    case 0x9a: return ReadCharacters(Utf8, _reader.ReadUInt16());
-                    case 0x9c: return ReadCharacters(Utf8, _reader.ReadInt32());
-                    case 0xa8: return "";
+                    case 0x80:
+                        return "0";
+                    case 0x82:
+                        return "1";
+                    case 0x84:
+                        return "false";
+                    case 0x86:
+                        return "true";
+                    case 0x88:
+                        return Format(_reader.ReadSByte(), decode);
+                    case 0x8a:
+                        return Format(_reader.ReadInt16(), decode);
+                    case 0x8c:
+                        return Format(_reader.ReadInt32(), decode);
+                    case 0x8e:
+                        return Format(_reader.ReadInt64(), decode);
+                    case 0x98:
+                        return ReadCharacters(Utf8, _reader.ReadByte());
+                    case 0x9a:
+                        return ReadCharacters(Utf8, _reader.ReadUInt16());
+                    case 0x9c:
+                        return ReadCharacters(Utf8, _reader.ReadInt32());
+                    case 0xa8:
+                        return "";
                     case 0xb2:
                         ulong unsigned = _reader.ReadUInt64();
                         return decode ? unsigned.ToString(CultureInfo.InvariantCulture) : null;
@@ -265,10 +277,14 @@ namespace YLFramework.Editor.Resource
                         byte boolean = _reader.ReadByte();
                         Require(boolean <= 1);
                         return boolean == 0 ? "false" : "true";
-                    case 0xb6: return ReadCharacters(Utf16, _reader.ReadByte());
-                    case 0xb8: return ReadCharacters(Utf16, _reader.ReadUInt16());
-                    case 0xba: return ReadCharacters(Utf16, _reader.ReadInt32());
-                    default: throw new InvalidDataException();
+                    case 0xb6:
+                        return ReadCharacters(Utf16, _reader.ReadByte());
+                    case 0xb8:
+                        return ReadCharacters(Utf16, _reader.ReadUInt16());
+                    case 0xba:
+                        return ReadCharacters(Utf16, _reader.ReadInt32());
+                    default:
+                        throw new InvalidDataException();
                 }
             }
 

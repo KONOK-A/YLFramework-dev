@@ -23,7 +23,7 @@ namespace YLFramework.Editor.Resource
         private const float LabelToolbarWidth = 645;
         private const float MoveToolbarWidth = 755;
         private readonly AddressableAssetSettings _settings;
-        private readonly Action _changed;
+        private readonly Action<bool> _changed;
         private readonly Action<string> _showError;
         private readonly Action<string> _showStatus;
         private readonly Action<bool> _modalChanged;
@@ -115,7 +115,7 @@ namespace YLFramework.Editor.Resource
         }
         internal event Action SearchResetRequested;
 
-        internal ResourceWorkbenchAuthoringView(AddressableAssetSettings settings, Action changed, Action<string> showError,
+        internal ResourceWorkbenchAuthoringView(AddressableAssetSettings settings, Action<bool> changed, Action<string> showError,
             Action<string> showStatus = null, SessionState state = null, Action<bool> modalChanged = null)
         {
             _settings = settings;
@@ -1559,7 +1559,7 @@ namespace YLFramework.Editor.Resource
         private void OnGroupPolicyApplied()
         {
             _constantLookup = null;
-            _changed();
+            _changed(false);
         }
 
         private void BeginGroupLifecycle(ResourceGroupLifecycleEdits.Operation operation, AddressableAssetGroup group = null)
@@ -1577,7 +1577,7 @@ namespace YLFramework.Editor.Resource
                 {
                     FocusGroup(result);
                 }
-                _changed();
+                _changed(true);
 
                 var message = operation switch
                 {
@@ -1606,7 +1606,7 @@ namespace YLFramework.Editor.Resource
                 CloseEditor();
                 Refresh();
                 FocusEntry(ResourceAddressablesAuthoring.ReadGroupIdentity(group).Guid, guid);
-                _changed();
+                _changed(true);
                 _showStatus?.Invoke("图集已创建并登记。撤销可取消条目登记，已创建的 .spriteatlasv2 文件会保留。");
             }, CloseEditor));
         }
