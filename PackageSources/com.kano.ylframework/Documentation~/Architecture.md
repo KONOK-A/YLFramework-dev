@@ -18,7 +18,7 @@
 | `Assets/Tests/YLFramework` / `Tools` | 源码仓库的测试和工具，不进入产品包 |
 | `Assets/YLFrameworkData` | 使用工程自己的配置与生成内容，不属于框架包输入 |
 
-`YLFrameworkDev` 场景、宿主 ProjectSettings、MCP 和商业 Editor 插件只服务开发宿主。框架包、Resource 发布内容与 HybridCLR 基座是不同交付物，不能相互覆盖或混为一份安装输入。
+`YLFrameworkDev` 场景和宿主 ProjectSettings 用于开发验证。个人编辑器插件按需在本机安装，公开宿主默认依赖只包含项目共享内容。框架包、Resource 发布内容与 HybridCLR 基座是不同交付物，不能相互覆盖或混为一份安装输入。
 
 ## 目录与程序集
 

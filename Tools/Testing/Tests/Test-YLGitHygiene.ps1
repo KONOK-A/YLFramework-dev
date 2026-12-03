@@ -45,8 +45,23 @@ $forbidden = @(
     }
 )
 $problems = @()
+# 本机可额外安装 MCP。检查将随仓库发布的索引版本，只报告文件名。
+$hostInputs = @(
+    'Packages/manifest.json', 'Packages/packages-lock.json',
+    'ProjectSettings/PackageManagerSettings.asset', 'ProjectSettings/ProjectSettings.asset'
+)
+$localTools = @(& git -C $repository grep --cached -ilE 'com[.]ivanmurzak|UNITY_MCP_' -- @hostInputs)
+if ($LASTEXITCODE -notin @(0, 1)) { throw 'Cannot inspect staged development host settings.' }
+foreach ($path in $localTools) {
+    $problems += "Local MCP configuration in shared host input: $path"
+}
 # 用尚未入库的代表路径验证共享规则；本机私有排除项不能代替仓库规则。
 $localPaths = @(
+    '.ai-game-dev/snippets/local.cs'
+    'Assets/AddressableAssetsData/ProfileDataSourceSettings.asset'
+    'Assets/AddressableAssetsData/ProfileDataSourceSettings.asset.meta'
+    'ProjectSettings/VisualScriptingSettings.asset'
+    'ProjectSettings/Packages/com.unity.probuilder/Settings.json'
     'Assets/ResourceWorkbenchAcceptance/Settings/AcceptanceSettings.asset'
     'Assets/ResourceWorkbenchAcceptance.meta'
     'ServerData/StandaloneWindows64/catalog.bin'
@@ -60,6 +75,8 @@ $localPaths = @(
     'PackageSources/com.kano.ylframework/Editor/Systems/Resource/AGENTS.md.meta'
 )
 $sharedPaths = @(
+    'ProjectSettings/PackageManagerSettings.asset'
+    'ProjectSettings/Packages/example/Settings.json'
     'Packages/manifest.json'
     'Packages/packages-lock.json'
     'ProjectSettings/ProjectSettings.asset'
