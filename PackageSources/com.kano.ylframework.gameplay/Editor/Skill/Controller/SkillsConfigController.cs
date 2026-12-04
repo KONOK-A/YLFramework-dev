@@ -108,7 +108,7 @@ namespace YLFramework.Editor.Skill
 
             foreach (var item in config.skills)
             {
-                if (item.id > maxId)
+                if (item && item.id > maxId)
                 {
                     maxId = item.id;
                 }
@@ -196,7 +196,7 @@ namespace YLFramework.Editor.Skill
 
             foreach (var item in skillsConfig.skills)
             {
-                if (item.skillName == skillName)
+                if (item && item.skillName == skillName)
                 {
                     return true;
                 }

@@ -5,6 +5,7 @@ using YLFramework.Attributes;
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -95,6 +96,11 @@ namespace YLFramework.Editor.Buff
     /// <summary>保存 Editor 的效果分类、资产登记与 C# 类型分组，并提供 ID 查询缓存。</summary>
     public class BuffSystemSettings : ProjectSettingsScriptableObject<BuffSystemSettings>
     {
+        internal const string SortEffectUndoName = "排序 Buff 效果";
+        internal const string MoveEffectUndoName = "调整 Buff 效果顺序";
+
+        private static readonly HashSet<int> _effectOrderUndoGroups = new HashSet<int>();
+        private static WeakReference<BuffSystemSettings> _effectOrderUndoOwner;
 
         #region 字段
 
@@ -408,6 +414,52 @@ namespace YLFramework.Editor.Buff
             if (_effectDatasDic != null)
             {
                 _effectDatasDic.Clear();
+            }
+        }
+
+        internal void RecordEffectOrderUndo(string operation)
+        {
+            // 这份对象由 ProjectSettings 单独保存。Unity 默认把未落在 AssetDatabase 的对象
+            // 计入活动场景的 Undo，导致仅排序或重做就把用户场景标脏。
+            hideFlags |= HideFlags.DontSaveInEditor;
+            if (_effectOrderUndoOwner == null || !_effectOrderUndoOwner.TryGetTarget(out var owner) || owner != this)
+            {
+                _effectOrderUndoOwner = new WeakReference<BuffSystemSettings>(this);
+                _effectOrderUndoGroups.Clear();
+            }
+
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName(operation);
+            Undo.RegisterCompleteObjectUndo(this, operation);
+            _effectOrderUndoGroups.Add(Undo.GetCurrentGroup());
+        }
+
+        [InitializeOnLoadMethod]
+        private static void ListenForEffectOrderUndo()
+        {
+            Undo.undoRedoEvent -= SaveEffectOrderAfterUndo;
+            Undo.undoRedoEvent += SaveEffectOrderAfterUndo;
+        }
+
+        private static void SaveEffectOrderAfterUndo(in UndoRedoInfo info)
+        {
+            if ((info.undoName != SortEffectUndoName && info.undoName != MoveEffectUndoName) ||
+                !_effectOrderUndoGroups.Contains(info.undoGroup) || _effectOrderUndoOwner == null ||
+                !_effectOrderUndoOwner.TryGetTarget(out var owner) || !owner || Instance != owner)
+            {
+                return;
+            }
+
+            // 两份序列化列表随 Unity Undo 恢复。下次重建分组时从恢复后的登记顺序读取。
+            owner.ClearCache();
+            owner._allEffectDataDic = null;
+            try
+            {
+                Save();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                Debug.LogError("效果顺序已撤销或重做，但无法保存项目设置。\n" + error.Message);
             }
         }
 

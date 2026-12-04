@@ -1,5 +1,3 @@
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 #if UNITY_EDITOR
 
 using System;
@@ -9,251 +7,184 @@ using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 using YLFramework.Mission;
 
+using ParameterRow = UnityEditor.IMGUI.Controls.TreeViewItem;
+using ParameterTree = UnityEditor.IMGUI.Controls.TreeView;
+using ParameterState = UnityEditor.IMGUI.Controls.TreeViewState;
 
 namespace YLFramework.Editor.Mission
 {
-
-    /// <summary>条件参数选择树，以配表参数索引作为行 ID，并直接编辑绑定条件的序列化字段。</summary>
-    public class ParamPopupTreeView : TreeView
+    /// <summary>从当前配表选择条件参数，按名称、说明或类型筛选。</summary>
+    public class ParamPopupTreeView : ParameterTree
     {
-        private MissionsConfig _config;
-        private SerializedProperty _condition;
-        private MissionConfigData _missionConfigData;
+        private readonly MissionsConfig _config;
+        private readonly SerializedProperty _condition;
+        private readonly Dictionary<int, MissionParameter> _rows = new();
 
-        private GUIStyle _labelStyle;
+        internal event Action Applied;
+        internal Func<bool> MayApply { get; set; }
 
-        private Dictionary<int, GUIContent> _contents = new Dictionary<int, GUIContent>();
-
-        /// <summary>保存候选配表与目标条件字段，启用交替行背景。</summary>
-        public ParamPopupTreeView(TreeViewState state, MissionsConfig controller, SerializedProperty condition) : base(state)
+        public ParamPopupTreeView(ParameterState state, MissionsConfig controller, SerializedProperty condition) : base(state)
         {
-            this._config = controller;
-            this._condition = condition;
-
+            _config = controller;
+            _condition = condition;
             showAlternatingRowBackgrounds = true;
+            rowHeight = 22;
         }
 
-        /// <summary>按配表参数顺序构建候选行，以名称和描述供树搜索。</summary>
-        protected override TreeViewItem BuildRoot()
+        protected override ParameterRow BuildRoot()
         {
-
-            TreeViewItem root = new TreeViewItem(-1, -1);
-
-            if (_config != null)
+            _rows.Clear();
+            var root = new ParameterRow(-1, -1);
+            if (_config)
             {
                 for (int i = 0; i < _config.parameters.Count; i++)
                 {
-                    root.AddChild(new TreeViewItem(i, 0, string.Format("{0}{1}", _config.parameters[i].name, _config.parameters[i].description)));
+                    var parameter = _config.parameters[i];
+                    if (parameter == null)
+                    {
+                        continue;
+                    }
+                    _rows.Add(i, parameter);
+                    string type = MissionParameterInspector.GetTypeLabel(parameter.type);
+                    root.AddChild(new ParameterRow(i, 0, $"{parameter.name} {parameter.description} {type}"));
                 }
             }
-
             return root;
         }
 
-        /// <summary>沿用基类的行构建及搜索过滤。</summary>
-        protected override IList<TreeViewItem> BuildRows(TreeViewItem root)
-        {
-            return base.BuildRows(root);
-        }
-
-        /// <summary>选中参数后写入名称，数值类型默认大于、布尔默认等于，再应用条件修改，不重置目标值。</summary>
         protected override void SingleClickedItem(int id)
         {
-            base.SingleClickedItem(id);
-
-            if (id < 0 || id >= _config.parameters.Count)
+            if (!_config || !_rows.TryGetValue(id, out var parameter) || !_config.parameters.Contains(parameter) ||
+                (MayApply != null && !MayApply()))
             {
                 return;
             }
 
-            MissionParameter p = _config.parameters[id];
-
-            if (p != null)
+            using var name = _condition.FindPropertyRelative(nameof(MissionCondition.paramName));
+            using var comparison = _condition.FindPropertyRelative(nameof(MissionCondition.compareType));
+            name.stringValue = parameter.name;
+            string defaultComparison = parameter.type == MissionParamType.Bool
+                ? nameof(CompareType.Equals) : nameof(CompareType.Greater);
+            int index = Array.IndexOf(comparison.enumNames, defaultComparison);
+            if (index >= 0)
             {
-                SerializedProperty paramName = _condition.FindPropertyRelative("paramName");
-                paramName.stringValue = p.name;
-
-                SerializedProperty compareType = _condition.FindPropertyRelative("compareType");
-
-
-                switch (p.type)
-                {
-                    case MissionParamType.Float:
-                    case MissionParamType.Int:
-                        //condition.compareType = CompareType.Greater;
-
-                        for (int i = 0; i < compareType.enumNames.Length; i++)
-                        {
-                            if (compareType.enumNames[i] == CompareType.Greater.ToString())
-                            {
-                                compareType.enumValueIndex = i;
-                                break;
-                            }
-                        }
-
-                        break;
-                    case MissionParamType.Bool:
-
-                        for (int i = 0; i < compareType.enumNames.Length; i++)
-                        {
-                            if (compareType.enumNames[i] == CompareType.Equals.ToString())
-                            {
-                                compareType.enumValueIndex = i;
-                                break;
-                            }
-                        }
-
-
-                        break;
-                }
-
-                // 保存
-                _condition.serializedObject.ApplyModifiedProperties();
+                comparison.enumValueIndex = index;
             }
-
+            _condition.serializedObject.ApplyModifiedProperties();
+            Applied?.Invoke();
         }
 
-        /// <summary>绘制候选参数名称、说明与类型，并标出当前条件绑定的参数。</summary>
         protected override void RowGUI(RowGUIArgs args)
         {
-
-
-            if (args.item.id < 0 || args.item.id >= _config.parameters.Count)
+            if (!_rows.TryGetValue(args.item.id, out var parameter))
             {
                 return;
             }
 
-            SerializedProperty paramName = _condition.FindPropertyRelative("paramName");
-
-            MissionParameter parameter = _config.parameters[args.item.id];
-
-            if (parameter.name.Equals(paramName.stringValue))
-            {
-                GUI.Label(args.rowRect, "√");
-            }
-
-            args.rowRect.x += 15;
-            args.rowRect.width -= 15;
-
-            args.rowRect.width -= 35;
-
-            if (_labelStyle == null)
-            {
-                _labelStyle = new GUIStyle(GUI.skin.label);
-                _labelStyle.richText = true;
-            }
-
-            if (!_contents.ContainsKey(args.item.id))
-            {
-                _contents.Add(args.item.id, new GUIContent());
-            }
-
-            if (string.IsNullOrEmpty(parameter.description))
-            {
-                _contents[args.item.id].text = parameter.name;
-            }
-            else
-            {
-                _contents[args.item.id].text = string.Format("{0}<color=grey>({1})</color>", parameter.name, parameter.description.Replace("\n", string.Empty));
-            }
-
-            _contents[args.item.id].tooltip = parameter.description;
-
-            EditorGUI.LabelField(args.rowRect, _contents[args.item.id], _labelStyle);
-
-            args.rowRect.x += args.rowRect.width;
-
-            Color c = GUI.color;
-
-            GUI.color = Color.yellow;
-            EditorGUI.LabelField(args.rowRect, MissionParameterInspector.GetTypeLabel(parameter.type));
-
-            GUI.color = c;
+            using var name = _condition.FindPropertyRelative(nameof(MissionCondition.paramName));
+            var rect = args.rowRect;
+            CenterRectUsingSingleLineHeight(ref rect);
+            GUI.Label(new Rect(rect.x + 4, rect.y, 18, rect.height), parameter.name == name.stringValue ? "✓" : string.Empty);
+            var title = new Rect(rect.x + 22, rect.y, Mathf.Max(0, rect.width - 84), rect.height);
+            DefaultGUI.Label(title, parameter.name, args.selected, args.focused);
+            GUI.Label(title, new GUIContent(string.Empty, $"{parameter.name}\n{parameter.description}".TrimEnd()), GUIStyle.none);
+            var type = new Rect(rect.xMax - 60, rect.y, 56, rect.height);
+            DefaultGUI.Label(type, MissionParameterInspector.GetTypeLabel(parameter.type), args.selected, args.focused);
         }
-
     }
 
-    /// <summary>带搜索框的条件参数选择弹窗，持有调用方传入的序列化条件字段。</summary>
+    /// <summary>在条件参数菜单中搜索，选中后应用名称与默认比较方式。</summary>
     public class SelectParamPopWindow : PopupWindowContent
     {
-        #region 字段
-
-        private float _width;
-
-        private MissionsConfig _controller;
-        private SerializedProperty _condition;
-        private MissionConfigData _missionConfigData;
-
-        // 搜索框
+        private readonly float _width;
+        private readonly MissionsConfig _controller;
+        private readonly SerializedObject _owner;
+        private readonly SerializedProperty _condition;
+        private readonly EditorWindow _sourceWindow;
+        private readonly MissionConfigData _mission;
+        private readonly MissionCondition _sourceCondition;
+        private readonly int _conditionIndex = -1;
         private SearchField _searchField;
-        private Rect _searchRect;
-        const float SearchHeight = 25f;
-
-        // 标签
-        private Rect _labelRect;
-        const float LabelHeight = 30f;
-
-        // 参数列表
         private ParamPopupTreeView _paramTree;
-        private TreeViewState _paramState;
-        private Rect _paramRect;
 
-        #endregion
-
-
-        /// <summary>记录弹窗宽度、候选配表和要修改的条件字段。</summary>
         public SelectParamPopWindow(float width, MissionsConfig controller, SerializedProperty condition)
         {
-            this._width = width;
-            this._controller = controller;
-            this._condition = condition;
+            _width = width;
+            _controller = controller;
+            _mission = (MissionConfigData)condition.serializedObject.targetObject;
+            _owner = new SerializedObject(_mission);
+            _condition = _owner.FindProperty(condition.propertyPath);
+            _sourceWindow = EditorWindow.focusedWindow;
+            string path = condition.propertyPath;
+            const string prefix = "conditions.Array.data[";
+            if (path.StartsWith(prefix, StringComparison.Ordinal) && path.EndsWith("]", StringComparison.Ordinal) &&
+                int.TryParse(path.Substring(prefix.Length, path.Length - prefix.Length - 1), out int index) &&
+                index >= 0 && index < _mission.conditions.Count)
+            {
+                _conditionIndex = index;
+                _sourceCondition = _mission.conditions[index];
+            }
         }
 
+        public override Vector2 GetWindowSize() => new Vector2(_width, 240);
 
-        /// <summary>返回传入宽度与固定 240 像素高度。</summary>
-        public override Vector2 GetWindowSize()
-        {
-            return new Vector2(this._width, 240);
-        }
-
-        /// <summary>按需建立参数树和搜索框，绘制当前参数名称及过滤后的候选列表。</summary>
         public override void OnGUI(Rect rect)
         {
+            if (!CanApply())
+            {
+                editorWindow.Close();
+                return;
+            }
 
+            _owner.UpdateIfRequiredOrScript();
             if (_paramTree == null)
             {
-                if (_paramState == null)
-                {
-                    _paramState = new TreeViewState();
-                }
-
-                _paramTree = new ParamPopupTreeView(_paramState, _controller, _condition);
+                _paramTree = new ParamPopupTreeView(new ParameterState(), _controller, _condition) { MayApply = CanApply };
+                _paramTree.Applied += Complete;
                 _paramTree.Reload();
             }
-
-            // 搜索框
-            if (_searchField == null)
+            _searchField ??= new SearchField();
+            var searchRect = new Rect(rect.x + 8, rect.y + 8, rect.width - 16, 20);
+            string search = _searchField.OnGUI(searchRect, _paramTree.searchString);
+            _paramTree.searchString = search;
+            if (string.IsNullOrEmpty(search) && !_searchField.HasFocus())
             {
-                _searchField = new SearchField();
+                GUI.Label(new Rect(searchRect.x + 18, searchRect.y, searchRect.width - 36, 18),
+                    "搜索参数名称或说明", EditorStyles.centeredGreyMiniLabel);
             }
-            _searchRect.Set(rect.x + 5, rect.y + 5, rect.width - 10, SearchHeight);
-            _paramTree.searchString = _searchField.OnGUI(_searchRect, _paramTree.searchString);
 
-            // 标签
-            _labelRect.Set(rect.x, rect.y + SearchHeight, rect.width, LabelHeight);
+            var list = new Rect(rect.x + 4, rect.y + 35, rect.width - 8, Mathf.Max(0, rect.height - 39));
+            _paramTree.OnGUI(list);
+            if (_paramTree.GetRows().Count == 0)
+            {
+                GUI.Label(list, "没有匹配的参数", EditorStyles.centeredGreyMiniLabel);
+            }
+        }
 
-            SerializedProperty paramName = _condition.FindPropertyRelative("paramName");
+        private void Complete()
+        {
+            if (_sourceWindow)
+            {
+                _sourceWindow.Repaint();
+            }
+            editorWindow.Close();
+            GUIUtility.ExitGUI();
+        }
 
-            EditorGUI.LabelField(_labelRect, paramName.stringValue, GUI.skin.GetStyle("AC BoldHeader"));
+        private bool CanApply()
+        {
+            return _mission && _controller && _condition != null && _conditionIndex >= 0 &&
+                _conditionIndex < _mission.conditions.Count &&
+                ReferenceEquals(_mission.conditions[_conditionIndex], _sourceCondition) &&
+                (!_mission.parent || _mission.parent == _controller);
+        }
 
-            // 参数列表
-
-            _paramRect.Set(rect.x, rect.y + SearchHeight + LabelHeight - 5, rect.width, rect.height - SearchHeight - LabelHeight);
-            _paramTree.OnGUI(_paramRect);
-
+        public override void OnClose()
+        {
+            _condition?.Dispose();
+            _owner.Dispose();
         }
     }
 }
-
 
 #endif

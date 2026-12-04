@@ -1,78 +1,82 @@
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 #if UNITY_EDITOR
-using System.Collections;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Attributes;
 using YLFramework.Buff;
 
 namespace YLFramework.Editor.Buff
 {
-
-
-    /// <summary>延迟编辑 Buff ID，查询全项目配表占用并同步条目资产命名。</summary>
+    /// <summary>跨全部源 Buff 配表校验 ID 占用，并在有效改动后同步条目资产名称。</summary>
     public class CustomBuffConfigDataIdGui : CustomPropertyGui
     {
+        private string _validationMessage;
 
+        /// <summary>创建 ID 绘制器，请求接入 Inspector 在值改变后重载 Buff 树。</summary>
+        public CustomBuffConfigDataIdGui() : base(true)
+        {
+        }
 
-        /// <summary>启用字段变化后重载配表树的通知。</summary>
-        public CustomBuffConfigDataIdGui() : base(true) { }
-
-
-        /// <summary>确认 ID 未被配表查询命中后应用修改、重命名条目并清除所属表缓存。</summary>
+        /// <summary>延迟提交未占用的 ID，应用字段修改后请求资产改名并清空父配表查找缓存。</summary>
         public override void OnPropertyGui(SerializedProperty serializedProperty)
         {
-            EditorGUILayout.LabelField(string.Empty, "Buff id(唯一标识,不可重复)", "BoldLabel");
-            int id = serializedProperty.intValue;
+            var rect = EditorGUILayout.GetControlRect();
+            using var scope = new EditorGUI.PropertyScope(rect, new GUIContent("Buff ID", "在所有 Buff 配表中保持唯一。"),
+                serializedProperty);
             EditorGUI.BeginChangeCheck();
-            id = EditorGUILayout.DelayedIntField("Buff ID", id);
+            int id = EditorGUI.DelayedIntField(rect, scope.content, serializedProperty.intValue);
             if (EditorGUI.EndChangeCheck())
             {
-
-                BuffConfigData buffData = null;
-
-                foreach (var item in GetAllConfigs())
+                var buff = (BuffConfigData)serializedProperty.serializedObject.targetObject;
+                if (IsIdTaken(id, buff))
                 {
-                    buffData = item.GetBuffData(id);
-                    if (buffData != null)
-                    {
-                        break;
-                    }
-                }
-
-
-                if (buffData == null)
-                {
-                    serializedProperty.intValue = id;
-                    serializedProperty.serializedObject.ApplyModifiedProperties();
-                    BuffConfigData buffConfigData = serializedProperty.serializedObject.targetObject as BuffConfigData;
-                    if (buffConfigData != null)
-                    {
-                        buffConfigData.Rename();
-                    }
-
-                    if (buffConfigData != null && buffConfigData.parent != null)
-                    {
-                        buffConfigData.parent.ClearCache();
-                    }
+                    _validationMessage = $"Buff ID {id} 已被占用，请输入其他 ID。";
                 }
                 else
                 {
-                    string message = string.Format("Buffid:{0}已被占用,请使用其他数字来作为id!", id);
-                    EditorWindow.focusedWindow.ShowNotification(new GUIContent(message));
+                    _validationMessage = null;
+                    serializedProperty.intValue = id;
+                    serializedProperty.serializedObject.ApplyModifiedProperties();
+                    buff.Rename();
+                    if (buff.parent)
+                    {
+                        buff.parent.ClearCache();
+                    }
                 }
+            }
+
+            if (!string.IsNullOrEmpty(_validationMessage))
+            {
+                EditorGUILayout.HelpBox(_validationMessage, MessageType.Error);
             }
         }
 
-        /// <summary>扫描并返回项目内可加载的全部 Buff 配表，用于 ID 占用查询。</summary>
+        private static bool IsIdTaken(int id, BuffConfigData current)
+        {
+            foreach (var root in GetAllConfigs())
+            {
+                if (root.buffs == null)
+                {
+                    continue;
+                }
+                foreach (var buff in root.buffs)
+                {
+                    if (buff && buff != current && buff.id == id)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+
+        /// <summary>扫描并返回新的可加载Buff源配表列表，用于全局 ID 占用检查。</summary>
         public static List<BuffsConfig> GetAllConfigs()
         {
             List<BuffsConfig> allConfigs = new List<BuffsConfig>();
 
-            string filter = string.Format("t:{0}", typeof(BuffsConfig).FullName);
-
-            string[] guids = AssetDatabase.FindAssets(filter);
+            string[] guids = AssetDatabase.FindAssets(string.Format("t:{0}", typeof(BuffsConfig).FullName));
             if (guids == null || guids.Length == 0)
             {
                 return allConfigs;
@@ -97,9 +101,8 @@ namespace YLFramework.Editor.Buff
 
             return allConfigs;
         }
-
-
     }
-}
 
+
+}
 #endif

@@ -1,145 +1,124 @@
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 #if UNITY_EDITOR
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Attributes;
+using YLFramework.Foundation;
 using YLFramework.Buff;
-
 
 namespace YLFramework.Editor.Buff
 {
-    /// <summary>为 Buff 定义选择行为脚本，同时维护类型全名与编辑器脚本 GUID。</summary>
+    /// <summary>为 Buff 定义选择运行脚本，同步类型全名与 GUID，并提供脚本打开和定位入口。</summary>
     public class CustomBuffConfigDataClassGui : CustomPropertyGui
     {
-
         private string _currentBuffClassFullName;
-
         private Type _currentBuffClassType;
 
-        private GUIContent _classTypeContent;
-
-        /// <summary>绘制 Buff 脚本选择与定位入口，选中候选后应用绑定并保存资产。</summary>
+        /// <summary>显示当前类型并用完整名称作为提示，脚本操作按详情区宽度独立排列。</summary>
         public override void OnPropertyGui(SerializedProperty buffClassFullNameProperty)
         {
-            GUILayout.Space(10);
-
-            //SerializedProperty buff_class_guid_property = buff_class_full_name_property.serializedObject.FindProperty("buffClassGuid");
-
-            if (_currentBuffClassFullName != buffClassFullNameProperty.stringValue)
+            string className = buffClassFullNameProperty.stringValue;
+            if (_currentBuffClassFullName != className)
             {
-                _currentBuffClassType = AssemblyTool.GetType(buffClassFullNameProperty.stringValue);
-                _currentBuffClassFullName = buffClassFullNameProperty.stringValue;
+                _currentBuffClassFullName = className;
+                _currentBuffClassType = string.IsNullOrEmpty(className) ? null : AssemblyTool.GetType(className);
             }
 
-            string message = _currentBuffClassType == null ? "无" : _currentBuffClassType.Name;
-
-            if (_currentBuffClassType != null && !string.IsNullOrEmpty(_currentBuffClassType.Namespace))
+            string text = _currentBuffClassType?.Name ?? (string.IsNullOrEmpty(className) ? "选择 Buff 脚本" : "脚本未找到");
+            var content = new GUIContent(text, string.IsNullOrEmpty(className) ? "选择 BuffBase 的派生脚本。" : className);
+            var rect = EditorGUI.PrefixLabel(EditorGUILayout.GetControlRect(), new GUIContent("运行脚本"));
+            if (EditorGUI.DropdownButton(rect, content, FocusType.Keyboard, EditorStyles.popup))
             {
-                message = string.Format("{0}({1})", message, _currentBuffClassType.Namespace);
+                ShowScripts(rect, (BuffConfigData)buffClassFullNameProperty.serializedObject.targetObject, className);
             }
 
-            if (_classTypeContent == null)
+            if (!string.IsNullOrEmpty(className) && _currentBuffClassType == null)
             {
-                _classTypeContent = new GUIContent(EditorGUIUtility.IconContent("d_cs Script Icon"));
+                EditorGUILayout.HelpBox("当前配置的 Buff 脚本类型无法解析。可在上方重新选择。", MessageType.Warning);
             }
 
-            _classTypeContent.text = message;
-
-            GUILayout.BeginHorizontal();
-
-            GUILayout.Label("Buff脚本");
-
-            if (EditorGUILayout.DropdownButton(_classTypeContent, FocusType.Passive))
+            using (new EditorGUI.DisabledScope(_currentBuffClassType == null))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                List<MonoScript> scripts = GetAllStatesType();
-
-                if (scripts.Count != 0)
+                if (GUILayout.Button("打开脚本"))
                 {
-                    GenericMenu generic = new GenericMenu();
-
-                    generic.AddItem(new GUIContent("无"), false, () =>
-                    {
-
-                        SerializedProperty buffClassGuidProperty = buffClassFullNameProperty.serializedObject.FindProperty("buffClassGuid");
-
-                        buffClassFullNameProperty.stringValue = string.Empty;
-                        buffClassGuidProperty.stringValue = string.Empty;
-                        buffClassGuidProperty.serializedObject.ApplyModifiedProperties();
-                        AssetDatabase.SaveAssets();
-                    });
-
-                    generic.AddSeparator(string.Empty);
-
-                    foreach (var item in scripts)
-                    {
-                        GUIContent content = new GUIContent(EditorGUIUtility.IconContent("d_cs Script Icon"));
-                        content.text = item.GetClass().Name;
-                        if (!string.IsNullOrEmpty(item.GetClass().Namespace))
-                        {
-                            content.text = string.Format("{0}({1})", content.text, item.GetClass().Namespace);
-                        }
-
-                        bool isOn = buffClassFullNameProperty.stringValue == item.GetClass().FullName;
-
-                        generic.AddItem(content, isOn, () =>
-                        {
-                            string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(item));
-
-                            if (string.IsNullOrEmpty(guid))
-                            {
-                                return;
-                            }
-
-                            SerializedProperty buffClassGuidProperty = buffClassFullNameProperty.serializedObject.FindProperty("buffClassGuid");
-
-                            buffClassGuidProperty.stringValue = guid;
-                            buffClassFullNameProperty.stringValue = item.GetClass().FullName;
-                            buffClassGuidProperty.serializedObject.ApplyModifiedProperties();
-
-                            AssetDatabase.SaveAssets();
-                        });
-                    }
-
-                    generic.ShowAsContext();
+                    OpenAsset(ResolveScriptGuid(buffClassFullNameProperty));
                 }
-                else
+                if (GUILayout.Button("定位脚本"))
                 {
-                    string m = string.Format("未在项目中发现Buff脚本,请创建脚本并继承自{0}用来处理Buff逻辑!", typeof(BuffBase).FullName);
-                    Debug.LogWarning(m);
-                    EditorWindow.focusedWindow.ShowNotification(new GUIContent(m));
+                    SelectAsset(ResolveScriptGuid(buffClassFullNameProperty));
                 }
-
             }
-
-            EditorGUI.BeginDisabledGroup(_currentBuffClassType == null);
-
-            if (GUILayout.Button("编辑", GUILayout.Width(50)))
-            {
-                SerializedProperty buffClassGuidProperty = buffClassFullNameProperty.serializedObject.FindProperty("buffClassGuid");
-
-                string guid = GetGuid(buffClassGuidProperty.stringValue, buffClassFullNameProperty.stringValue);
-
-                OpenAsset(guid);
-            }
-
-            if (GUILayout.Button("选中", GUILayout.Width(50)))
-            {
-                SerializedProperty buffClassGuidProperty = buffClassFullNameProperty.serializedObject.FindProperty("buffClassGuid");
-
-                string guid = GetGuid(buffClassGuidProperty.stringValue, buffClassFullNameProperty.stringValue);
-
-                SelectAsset(guid);
-            }
-
-            EditorGUI.EndDisabledGroup();
-
-            GUILayout.EndHorizontal();
         }
 
-        /// <summary>扫描 BuffBase 派生脚本，不包含基类，也不验证抽象类型或无参构造条件。</summary>
+        private static string ResolveScriptGuid(SerializedProperty typeProperty)
+        {
+            using var guid = typeProperty.serializedObject.FindProperty(nameof(BuffConfigData.buffClassGuid));
+            return GetGuid(guid.stringValue, typeProperty.stringValue);
+        }
+
+        private static void ShowScripts(Rect rect, BuffConfigData buff, string currentType)
+        {
+            var window = EditorWindow.focusedWindow;
+            var menu = new GenericMenu();
+            menu.AddItem(new GUIContent("无"), string.IsNullOrEmpty(currentType), () =>
+            {
+                BindScript(buff, null);
+                if (window)
+                {
+                    window.Repaint();
+                }
+            });
+
+            var scripts = GetAllStatesType();
+            if (scripts.Count > 0)
+            {
+                menu.AddSeparator(string.Empty);
+            }
+            foreach (var script in scripts)
+            {
+                var type = script.GetClass();
+                menu.AddItem(new GUIContent(type.FullName), currentType == type.FullName, () =>
+                {
+                    BindScript(buff, script);
+                    if (window)
+                    {
+                        window.Repaint();
+                    }
+                });
+            }
+            if (scripts.Count == 0)
+            {
+                menu.AddDisabledItem(new GUIContent("项目中没有 BuffBase 派生脚本"));
+            }
+            menu.DropDown(rect);
+        }
+
+        private static void BindScript(BuffConfigData buff, MonoScript script)
+        {
+            if (!buff)
+            {
+                return;
+            }
+
+            string guidValue = script ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(script)) : string.Empty;
+            string className = script ? script.GetClass()?.FullName : string.Empty;
+            if (script && (string.IsNullOrEmpty(guidValue) || string.IsNullOrEmpty(className)))
+            {
+                return;
+            }
+
+            using var serialized = new SerializedObject(buff);
+            using var guid = serialized.FindProperty(nameof(BuffConfigData.buffClassGuid));
+            using var type = serialized.FindProperty(nameof(BuffConfigData.buffClassFullName));
+            guid.stringValue = guidValue;
+            type.stringValue = className;
+            serialized.ApplyModifiedProperties();
+            AssetDatabase.SaveAssetIfDirty(buff);
+        }
+
+        /// <summary>扫描 BuffBase 派生类脚本，不排除抽象类型，也不检查公共无参构造器。</summary>
         public static List<MonoScript> GetAllStatesType()
         {
             List<MonoScript> states = new List<MonoScript>();
@@ -172,7 +151,8 @@ namespace YLFramework.Editor.Buff
             return states;
         }
 
-        /// <summary>已有 GUID 无效时按类型全名扫描脚本，未命中则保留原 GUID。</summary>
+
+        /// <summary>已有 GUID 无效时按类型全名扫描替代脚本，未找到则原样返回 GUID。</summary>
         private static string GetGuid(string guid, string classFullName)
         {
             if (!IsValid(guid) && !string.IsNullOrEmpty(classFullName))
@@ -193,7 +173,7 @@ namespace YLFramework.Editor.Buff
         }
 
 
-        /// <summary>检查 GUID 能否解析为可加载资产，不要求该资产一定是 Buff 脚本。</summary>
+        /// <summary>判断 GUID 能否解析到可加载资产，不核对其是否为匹配的 Buff 脚本。</summary>
         private static bool IsValid(string guid)
         {
             string assetPath = AssetDatabase.GUIDToAssetPath(guid);
@@ -210,7 +190,7 @@ namespace YLFramework.Editor.Buff
             return true;
         }
 
-        /// <summary>按 GUID 打开资产；GUID 或解析路径为空时不处理。</summary>
+        /// <summary>解析非空脚本 GUID 对应路径并请求打开资产。</summary>
         public static void OpenAsset(string guid)
         {
             if (string.IsNullOrEmpty(guid))
@@ -228,7 +208,7 @@ namespace YLFramework.Editor.Buff
         }
 
 
-        /// <summary>按 GUID 选中并高亮资产；GUID 或解析路径为空时不处理。</summary>
+        /// <summary>按脚本 GUID 设置编辑器选择并高亮对应资产。</summary>
         public static void SelectAsset(string guid)
         {
             if (string.IsNullOrEmpty(guid))
@@ -246,7 +226,6 @@ namespace YLFramework.Editor.Buff
             Selection.activeObject = obj;
             EditorGUIUtility.PingObject(obj);
         }
-
 
 
     }

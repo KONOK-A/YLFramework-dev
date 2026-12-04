@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 using YLFramework.Editor.Common;
+using YLFramework.Editor.Domain;
 using YLFramework.Mission;
 
 namespace YLFramework.Editor.Mission
@@ -23,13 +23,12 @@ namespace YLFramework.Editor.Mission
 
         private bool _isContextClickItem;
 
-        private Rect _iconRect;
-        private Rect _nameRect;
-        private Rect _idRect;
-
-        private Dictionary<int, GUIContent> _nameContents = new Dictionary<int, GUIContent>();
-
-        private GUIStyle _nameStyle;
+        internal event Action OpenDetails;
+        internal int TotalCount
+        {
+            get; private set;
+        }
+        internal int MatchCount => GetRows().Count;
 
         /// <summary>当前树绑定的源任务配表。</summary>
         public MissionsConfig MissionsConfig => _missionsConfig;
@@ -45,8 +44,8 @@ namespace YLFramework.Editor.Mission
 
         {
             this._missionsConfig = missionsConfig;
-            showBorder = true;
-            rowHeight = 25;
+            showAlternatingRowBackgrounds = true;
+            rowHeight = 28;
         }
 
         /// <summary>跳过空条目，以任务 ID 建立平面行，并将名称、ID 与说明用于搜索。</summary>
@@ -57,6 +56,8 @@ namespace YLFramework.Editor.Mission
 #endif
 
         {
+            _missionsConfig.ClearCache();
+            TotalCount = 0;
             for (int i = 0; i < datas.Count; i++)
             {
                 MissionConfigData info = datas[i];
@@ -65,80 +66,76 @@ namespace YLFramework.Editor.Mission
                     continue;
                 }
 #if UNITY_6000_2_OR_NEWER
-                TreeViewItem<int> child = new TreeViewItem<int>(info.id, 0, string.Format("{0}{1}{2}", info.missionName, info.id, info.description));
+                TreeViewItem<int> child = new TreeViewItem<int>(info.id, 0, $"{info.missionName} {info.id} {info.description}");
 #else
-                TreeViewItem child = new TreeViewItem(info.id, 0, string.Format("{0}{1}{2}", info.missionName, info.id, info.description));
+                TreeViewItem child = new TreeViewItem(info.id, 0, $"{info.missionName} {info.id} {info.description}");
 #endif
 
                 root.AddChild(child);
+                TotalCount++;
             }
         }
 
-        /// <summary>重载行并清除配表的任务和参数查找缓存。</summary>
-        protected override void RefreshDatas()
-        {
-            base.RefreshDatas();
-
-            if (_missionsConfig != null)
-            {
-                _missionsConfig.ClearCache();
-            }
-        }
-
-
-        /// <summary>按行 ID 查询任务定义，绘制图标、带说明的名称及 ID。</summary>
         protected override void RowGUI(RowGUIArgs args)
         {
-            MissionConfigData info = _missionsConfig.GetMissionConfigData(args.item.id);
-
-            if (info == null)
+            var mission = _missionsConfig.GetMissionConfigData(args.item.id);
+            if (mission)
             {
-                return;
+                var icon = GameplayWindowGUI.GetIcon(mission.icon?.projectName, mission.icon?.iconName);
+                string name = string.IsNullOrWhiteSpace(mission.missionName) ? "（未命名任务）" : mission.missionName;
+                GameplayWindowGUI.DrawListRow(args.rowRect, icon, mission.id, name, mission.description,
+                    args.selected, args.focused);
             }
-
-            _iconRect.Set(0, args.rowRect.y, args.rowRect.height, args.rowRect.height);
-            _nameRect.Set(args.rowRect.height, args.rowRect.y, args.rowRect.width - args.rowRect.height - 70, args.rowRect.height);
-
-            _idRect.Set(args.rowRect.width - 70, args.rowRect.y, 70, args.rowRect.height);
-
-            GUIContent iconContent = EditorAssetTool.GetTextureGuiContent(info.icon.projectName, info.icon.iconName);
-
-            EditorGUI.LabelField(_iconRect, iconContent);
-
-            if (_nameStyle == null)
-            {
-                _nameStyle = new GUIStyle(GUI.skin.label);
-                _nameStyle.richText = true;
-            }
-
-            EditorGUI.LabelField(_nameRect, GetMissionName(info), _nameStyle);
-
-            GUI.Label(_idRect, string.Format("id:{0}", info.id), "AnimationTimelineTick");
-
-            GUI.Box(args.rowRect, string.Empty, "CN Box");
         }
 
-
-        /// <summary>复用按任务 ID 缓存的内容，将描述作为名称附注与悬停说明。</summary>
-        private GUIContent GetMissionName(MissionConfigData info)
+        internal int[] VisibleSelection()
         {
-            if (!_nameContents.ContainsKey(info.id))
+            var selected = GetSelection();
+            if (selected.Count == 0)
             {
-                _nameContents.Add(info.id, new GUIContent());
+                return Array.Empty<int>();
+            }
+            if (string.IsNullOrEmpty(searchString))
+            {
+                return selected.Where(id => _missionsConfig.GetMissionConfigData(id)).ToArray();
+            }
+            if (selected.Count == 1)
+            {
+                return GetRows().Any(row => row.id == selected[0]) ? new[] { selected[0] } : Array.Empty<int>();
             }
 
-            if (string.IsNullOrEmpty(info.description))
-            {
-                _nameContents[info.id].text = info.missionName;
-            }
-            else
-            {
-                _nameContents[info.id].text = string.Format("{0}<color=grey>({1})</color>", info.missionName, info.description.Replace("\n", string.Empty));
-            }
+            var visible = new HashSet<int>(GetRows().Select(row => row.id));
+            return selected.Where(visible.Contains).ToArray();
+        }
 
-            _nameContents[info.id].tooltip = info.description;
+        internal void SelectAndReveal(IList<int> ids)
+        {
+            Reload();
+            if (!string.IsNullOrEmpty(searchString) && ids.Any(id => !GetRows().Any(row => row.id == id)))
+            {
+                searchString = string.Empty;
+            }
+            SetSelection(ids, TreeViewSelectionOptions.RevealAndFrame);
+            if (ids.Count == 1)
+            {
+                OpenDetails?.Invoke();
+            }
+        }
 
-            return _nameContents[info.id];
+        internal void RefreshSearch(int id)
+        {
+            Reload();
+            if (!string.IsNullOrEmpty(searchString) && !GetRows().Any(row => row.id == id))
+            {
+                searchString = string.Empty;
+                FrameItem(id);
+            }
+        }
+
+        protected override void DoubleClickedItem(int id)
+        {
+            SetSelection(new[] { id });
+            OpenDetails?.Invoke();
         }
 
         /// <summary>允许选择多个任务行以执行批量菜单操作。</summary>
@@ -152,85 +149,51 @@ namespace YLFramework.Editor.Mission
             return true;
         }
 
-        /// <summary>空白处右键显示创建与粘贴菜单，避免同次条目右键重复弹出菜单。</summary>
         protected override void ContextClicked()
         {
-            base.ContextClicked();
-
             if (_isContextClickItem)
             {
                 _isContextClickItem = false;
                 return;
             }
 
-            GenericMenu menu = new GenericMenu();
-            CreateMission(menu);
+            var menu = new GenericMenu();
+            AddCreationItems(menu, "新建任务/");
+            menu.AddSeparator(string.Empty);
+            AddPasteItem(menu);
+            menu.ShowAsContext();
         }
 
-        /// <summary>为当前选择显示删除、复制、副本创建和粘贴菜单。</summary>
         protected override void ContextClickedItem(int id)
         {
-            base.ContextClickedItem(id);
             _isContextClickItem = true;
-
-            GenericMenu menu = new GenericMenu();
-            menu.AddItem(new GUIContent("删除"), false, () =>
+            var ids = VisibleSelection();
+            var targets = (ids.Contains(id) ? ids : new[] { id }).Select(_missionsConfig.GetMissionConfigData).ToArray();
+            var menu = new GenericMenu();
+            AddCreationItems(menu, "新建任务/");
+            menu.AddSeparator(string.Empty);
+            menu.AddItem(new GUIContent("创建副本"), false, () => Duplicate(targets));
+            menu.AddItem(new GUIContent("复制"), false, () => CopyToClipboard(targets));
+            AddPasteItem(menu);
+            if (targets.Length == 1)
             {
-                foreach (var item in GetSelection())
-                {
-                    DeleteMission(item);
-                }
-            });
-
-            menu.AddItem(new GUIContent("创建副本"), false, () =>
-            {
-                IList<int> ids = GetSelection();
-
-                //SetSelection(Array.Empty<int>());
-
-                List<int> newIds = new List<int>();
-
-                foreach (var item in ids)
-                {
-                    MissionConfigData data = _missionsConfig.GetMissionConfigData(item);
-                    int i = CopyMission(data);
-                    if (i == -1)
-                    {
-                        continue;
-                    }
-
-                    newIds.Add(i);
-                }
-
-                SetSelection(newIds);
-
-                AssetDatabase.SaveAssets();
-                AssetDatabase.Refresh();
-            });
-
-            menu.AddItem(new GUIContent("复制"), false, CopySelection);
-
-
-
-            CreateMission(menu);
+                menu.AddItem(new GUIContent("定位任务资产"), false, () => EditorGUIUtility.PingObject(targets[0]));
+            }
+            menu.AddSeparator(string.Empty);
+            menu.AddItem(new GUIContent("删除…"), false, () => ConfirmDelete(targets, EditorUtility.DisplayDialog));
+            menu.ShowAsContext();
         }
 
-        /// <summary>沿用基类的行构建及搜索行为。</summary>
-#if UNITY_6000_2_OR_NEWER
-        protected override IList<TreeViewItem<int>> BuildRows(TreeViewItem<int> root)
-#else
-        protected override IList<TreeViewItem> BuildRows(TreeViewItem root)
-#endif
-
+        internal void ShowCreateMenu(Rect rect)
         {
-            return base.BuildRows(root);
+            var menu = new GenericMenu();
+            AddCreationItems(menu, string.Empty);
+            menu.DropDown(rect);
         }
 
-        /// <summary>依据剪贴板标记和配表数据类型限制补齐粘贴、创建菜单并显示。</summary>
-        private void CreateMission(GenericMenu menu)
+        private void AddPasteItem(GenericMenu menu)
         {
-
-            if (GUIUtility.systemCopyBuffer.StartsWith(MissionCopyFlag))
+            if (GUIUtility.systemCopyBuffer.StartsWith(MissionCopyFlag, StringComparison.Ordinal))
             {
                 menu.AddItem(new GUIContent("粘贴"), false, PasteSelection);
             }
@@ -238,49 +201,108 @@ namespace YLFramework.Editor.Mission
             {
                 menu.AddDisabledItem(new GUIContent("粘贴"));
             }
+        }
 
-
-            menu.AddSeparator(string.Empty);
-
-            // 候选来自脚本扫描，并受当前配表的数据基类约束。
-            List<Type> buffs = GetAllMissionTypes(_missionsConfig.GetDataType());
-
-            foreach (var item in buffs)
+        private void AddCreationItems(GenericMenu menu, string prefix)
+        {
+            Type parent;
+            try
             {
-                string name = string.Format("创建任务/{0}", item.Name);
-                if (!string.IsNullOrEmpty(item.Namespace))
-                {
-                    name = string.Format("{0}-{1}", name, item.Namespace);
-                }
-
-                if (item == typeof(MissionConfigData))
-                {
-                    name = "创建任务/基础配置";
-                }
-
-                GUIContent content = new GUIContent(name);
-
-                menu.AddItem(content, false, () =>
-                {
-                    int id = MissionsConfigController.CreateMissionConfigData(item, _missionsConfig);
-
-                    SetSelection(new int[] { id });
-
-                    AssetDatabase.SaveAssets();
-                    AssetDatabase.Refresh();
-                });
+                parent = _missionsConfig.GetDataType();
+            }
+            catch (InvalidOperationException error)
+            {
+                menu.AddDisabledItem(new GUIContent(error.Message));
+                return;
             }
 
-            menu.ShowAsContext();
+            foreach (var type in GetAllMissionTypes(parent))
+            {
+                if (type.IsAbstract || type.ContainsGenericParameters)
+                {
+                    continue;
+                }
+                var name = type == typeof(MissionConfigData) ? "基础配置" : type.FullName;
+                menu.AddItem(new GUIContent(prefix + name), false, () => CreateMission(type));
+            }
+        }
+
+        private void CreateMission(Type type)
+        {
+            if (!_missionsConfig)
+            {
+                return;
+            }
+
+            try
+            {
+                if (!_missionsConfig.GetDataType().IsAssignableFrom(type))
+                {
+                    throw new InvalidOperationException("配表的数据类型已变更，请重新选择任务类型。");
+                }
+                int id = MissionsConfigController.CreateMissionConfigData(type, _missionsConfig);
+                if (id != -1)
+                {
+                    AssetDatabase.SaveAssetIfDirty(_missionsConfig);
+                    AssetDatabase.SaveAssetIfDirty(_missionsConfig.GetMissionConfigData(id));
+                    SelectAndReveal(new[] { id });
+                }
+            }
+            catch (InvalidOperationException error)
+            {
+                EditorUtility.DisplayDialog("无法新建任务", error.Message, "确定");
+            }
+        }
+
+        private bool StillInTable(MissionConfigData[] targets) => _missionsConfig && targets.Length > 0 &&
+            targets.All(data => data && _missionsConfig.missions.Contains(data) &&
+                _missionsConfig.GetMissionConfigData(data.id) == data);
+
+        private void Duplicate(MissionConfigData[] targets)
+        {
+            if (!StillInTable(targets))
+            {
+                return;
+            }
+
+            SelectAndReveal(targets.Select(CopyMission).Where(id => id != -1).ToArray());
+            AssetDatabase.SaveAssetIfDirty(_missionsConfig);
+        }
+
+        internal void ConfirmDelete(MissionConfigData[] targets, Func<string, string, string, string, bool> confirm)
+        {
+            if (!StillInTable(targets))
+            {
+                return;
+            }
+
+            string names = string.Join("\n", targets.Take(8).Select(data => $"• {data.missionName}（ID {data.id}）"));
+            if (targets.Length > 8)
+            {
+                names += $"\n另有 {targets.Length - 8} 项";
+            }
+            string message = $"从「{_missionsConfig.name}」移除以下 {targets.Length} 项任务？\n\n{names}\n\n" +
+                "配表内的子资产和受管目录下的独占任务文件会被删除，外部资产仅解除引用。删除文件无法撤销。";
+            if (!confirm("删除任务", message, "删除", "取消") || !StillInTable(targets))
+            {
+                return;
+            }
+
+            foreach (var data in targets)
+            {
+                DeleteMission(data.id);
+            }
+            SetSelection(Array.Empty<int>());
         }
 
         /// <summary>把已保存的选中资产身份写入剪贴板，不在复制时序列化任务内容。</summary>
-        private void CopySelection()
+        private void CopySelection() => CopyToClipboard(VisibleSelection().Select(_missionsConfig.GetMissionConfigData));
+
+        private static void CopyToClipboard(IEnumerable<MissionConfigData> targets)
         {
             var objects = new List<string>();
-            foreach (var id in GetSelection())
+            foreach (var data in targets)
             {
-                var data = _missionsConfig.GetMissionConfigData(id);
                 if (data && AssetDatabase.Contains(data))
                 {
                     objects.Add(GlobalObjectId.GetGlobalObjectIdSlow(data).ToString());
@@ -314,13 +336,16 @@ namespace YLFramework.Editor.Mission
             var selected = new List<int>();
             foreach (var source in sources)
             {
-                selected.Add(CopyMission(source));
+                int id = CopyMission(source);
+                if (id != -1)
+                {
+                    selected.Add(id);
+                }
             }
 
             _missionsConfig.ClearCache();
             AssetDatabase.SaveAssetIfDirty(_missionsConfig);
-            SetSelection(selected);
-            Reload();
+            SelectAndReveal(selected);
         }
 
         /// <summary>经资产所有权边界移除任务条目，清理配表缓存并重载列表。</summary>
@@ -347,10 +372,14 @@ namespace YLFramework.Editor.Mission
         {
             MissionConfigData data = GameObject.Instantiate(buff);
             int id = MissionsConfigController.CreateMissionConfigData(data, _missionsConfig);
-            data.missionName = GetMissionName(buff.missionName);
-
+            if (id == -1)
+            {
+                UnityEngine.Object.DestroyImmediate(data);
+                return id;
+            }
+            data.missionName = GetMissionName(buff.missionName ?? string.Empty);
             EditorUtility.SetDirty(data);
-
+            AssetDatabase.SaveAssetIfDirty(data);
             return id;
         }
 
@@ -399,7 +428,7 @@ namespace YLFramework.Editor.Mission
             MissionsConfig config = _missionsConfig;
             foreach (var item in config.missions)
             {
-                if (item.missionName == missionName)
+                if (item && item.missionName == missionName)
                 {
                     return true;
                 }

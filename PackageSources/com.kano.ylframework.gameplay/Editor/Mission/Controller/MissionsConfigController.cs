@@ -90,7 +90,7 @@ namespace YLFramework.Editor.Mission
 
             foreach (var item in config.missions)
             {
-                if (item.id > maxId)
+                if (item && item.id > maxId)
                 {
                     maxId = item.id;
                 }

@@ -1,304 +1,302 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 using YLFramework.Editor.Common;
+using YLFramework.Editor.Domain;
 using YLFramework.Skill;
 
+#if UNITY_6000_2_OR_NEWER
+using SkillRow = UnityEditor.IMGUI.Controls.TreeViewItem<int>;
+using SkillTreeState = UnityEditor.IMGUI.Controls.TreeViewState<int>;
+#else
+using SkillRow = UnityEditor.IMGUI.Controls.TreeViewItem;
+using SkillTreeState = UnityEditor.IMGUI.Controls.TreeViewState;
+#endif
 
 namespace YLFramework.Editor.Skill
 {
-
-    /// <summary>保存技能图标资源标识与对应 GUI 内容的缓存项。</summary>
-    internal class IconGuiContent
-    {
-        /// <summary>图标资源模块名称。</summary>
-        public string ProjectName;
-        /// <summary>模块内图标名称。</summary>
-        public string IconName;
-        /// <summary>对应图标的 GUI 内容。</summary>
-        public GUIContent Content;
-    }
-
-    /// <summary>以技能 ID 构建可搜索、重排的平面列表，提供定义创建、复制和删除菜单。</summary>
-    /// <remarks>基类负责列表重排的 Undo，窗口负责释放树订阅；不会因此为所有资产操作提供撤销或回滚。</remarks>
+    /// <summary>以技能 ID 构建可搜索、重排的平面列表。资产操作仍由配表控制器和归属检查负责。</summary>
     public class SkillListTree : ReorderableTreeView<SkillConfigData>
     {
-
-        private SkillsConfig _skillsConfig;
-
         private bool _isContextClickItem;
 
-        private Rect _iconRect;
-        private Rect _nameRect;
-        private Rect _idRect;
-
-        private Dictionary<int, IconGuiContent> _contents = new Dictionary<int, IconGuiContent>();
-
-        private GUIStyle _labelStyle;
-
-        private Dictionary<int, GUIContent> _displayNameContents = new Dictionary<int, GUIContent>();
-
-
-        /// <summary>当前树绑定的源技能配表。</summary>
-        public SkillsConfig SkillsConfig => _skillsConfig;
-
-        /// <summary>绑定配表及其当前技能列表并设置行高，创建后由调用方重载。</summary>
-#if UNITY_6000_2_OR_NEWER
-        public SkillListTree(TreeViewState<int> state, SkillsConfig skillsConfig) : base(skillsConfig, () => skillsConfig.skills, state)
-#else
-        public SkillListTree(TreeViewState state, SkillsConfig skillsConfig) : base(skillsConfig, () => skillsConfig.skills, state)
-#endif
-
+        public SkillsConfig SkillsConfig
         {
-            this._skillsConfig = skillsConfig;
-            showBorder = true;
-            rowHeight = 25;
+            get;
+        }
+        internal int TotalCount
+        {
+            get; private set;
+        }
+        internal int MatchCount => GetRows().Count;
+        internal event Action OpenDetails;
+
+        /// <summary>绑定配表及其当前技能列表，创建后由调用方重载。</summary>
+        public SkillListTree(SkillTreeState state, SkillsConfig skillsConfig)
+            : base(skillsConfig, () => skillsConfig.skills, state)
+        {
+            SkillsConfig = skillsConfig;
+            rowHeight = 28;
+            showAlternatingRowBackgrounds = true;
         }
 
-        /// <summary>跳过空条目，以技能 ID 建立平面行，名称和 ID 用于搜索。</summary>
-#if UNITY_6000_2_OR_NEWER
-        protected override void OnBuildRoot(TreeViewItem<int> root, IList<SkillConfigData> datas)
-#else
-        protected override void OnBuildRoot(TreeViewItem root, IList<SkillConfigData> datas)
-#endif
-
+        protected override void OnBuildRoot(SkillRow root, IList<SkillConfigData> datas)
         {
-
+            SkillsConfig.ClearCache();
+            TotalCount = 0;
             foreach (var item in datas)
             {
-                if (item == null)
+                if (!item)
                 {
                     continue;
                 }
-#if UNITY_6000_2_OR_NEWER
-                TreeViewItem<int> child = new TreeViewItem<int>(item.id, 0, string.Format("{0}-{1}", item.skillName, item.id));
-#else
-                TreeViewItem child = new TreeViewItem(item.id, 0, string.Format("{0}-{1}", item.skillName, item.id));
-#endif
-                root.AddChild(child);
+
+                root.AddChild(new SkillRow(item.id, 0, $"{item.skillName} {item.id}"));
+                TotalCount++;
             }
         }
 
-
-        /// <summary>按行 ID 查询技能定义并绘制图标、带描述的名称和 ID。</summary>
         protected override void RowGUI(RowGUIArgs args)
         {
-            if (_skillsConfig == null)
+            var data = SkillsConfig.GetSkillConfigData(args.item.id);
+            if (!data)
             {
                 return;
             }
 
-            SkillConfigData info = _skillsConfig.GetSkillConfigData(args.item.id);
-
-            if (info == null)
-            {
-                return;
-            }
-
-            _iconRect.Set(0, args.rowRect.y, args.rowRect.height, args.rowRect.height);
-            _nameRect.Set(args.rowRect.height, args.rowRect.y, args.rowRect.width - args.rowRect.height - 70, args.rowRect.height);
-
-            _idRect.Set(args.rowRect.width - 70, args.rowRect.y, 70, args.rowRect.height);
-
-            EditorGUI.LabelField(_iconRect, EditorAssetTool.GetTextureGuiContent(info.icon.projectName, info.icon.iconName));
-
-            if (!_displayNameContents.ContainsKey(info.id))
-            {
-                _displayNameContents.Add(info.id, new GUIContent());
-            }
-
-            _displayNameContents[info.id].text = GetDisplayName(info);
-            _displayNameContents[info.id].tooltip = info.description;
-
-            if (_labelStyle == null)
-            {
-                _labelStyle = new GUIStyle(EditorStyles.label);
-                _labelStyle.richText = true;
-            }
-
-            EditorGUI.LabelField(_nameRect, _displayNameContents[info.id], _labelStyle);
-
-            GUI.Label(_idRect, string.Format("id:{0}", info.id), "AnimationTimelineTick");
-
-            GUI.Box(args.rowRect, string.Empty, "CN Box");
+            var icon = GameplayWindowGUI.GetIcon(data.icon?.projectName, data.icon?.iconName);
+            string title = string.IsNullOrWhiteSpace(data.skillName) ? "（未命名技能）" : data.skillName;
+            GameplayWindowGUI.DrawListRow(args.rowRect, icon, data.id, title, data.description, args.selected, args.focused);
         }
 
-        /// <summary>允许选择多个技能行以执行批量菜单操作。</summary>
-#if UNITY_6000_2_OR_NEWER
-        protected override bool CanMultiSelect(TreeViewItem<int> item)
-#else
-        protected override bool CanMultiSelect(TreeViewItem item)
-#endif
+        protected override bool CanMultiSelect(SkillRow item) => true;
 
+        protected override void DoubleClickedItem(int id)
         {
-            return true;
+            SetSelection(new[] { id });
+            OpenDetails?.Invoke();
         }
 
-        /// <summary>空白处右键显示技能创建菜单，避免条目右键重复触发菜单。</summary>
+        // 搜索时保留树的原始选择，清空搜索后可回到原位置。详情与菜单只接受当前可见的行。
+        internal bool IsVisible(int id) => string.IsNullOrEmpty(searchString)
+            ? SkillsConfig.GetSkillConfigData(id)
+            : GetRows().Any(row => row.id == id);
+
+        internal IEnumerable<int> VisibleSelection()
+        {
+            var selected = GetSelection();
+            if (selected.Count <= 1 || string.IsNullOrEmpty(searchString))
+            {
+                return selected.Where(IsVisible);
+            }
+
+            // 筛选后全选时，只扫描一次结果列表。
+            var visible = new HashSet<int>(GetRows().Select(row => row.id));
+            return selected.Where(visible.Contains);
+        }
+
+        internal void RefreshName(int id)
+        {
+            Reload();
+            // 改名可能使正在编辑的行不再匹配搜索词。保留输入焦点和选择，让用户能继续输入。
+            if (!string.IsNullOrEmpty(searchString) && !IsVisible(id))
+            {
+                searchString = string.Empty;
+                FrameItem(id);
+            }
+        }
+
+        internal void SelectAndReveal(IList<int> ids)
+        {
+            searchString = string.Empty;
+            Reload();
+            SetSelection(ids, TreeViewSelectionOptions.RevealAndFrame);
+            if (ids.Count == 1)
+            {
+                OpenDetails?.Invoke();
+            }
+        }
+
         protected override void ContextClicked()
         {
-            base.ContextClicked();
-
             if (_isContextClickItem)
             {
                 _isContextClickItem = false;
                 return;
             }
 
-            GenericMenu menu = new GenericMenu();
-            CreateSkill(menu);
-        }
-
-        /// <summary>为当前选择提供删除、复制定义和创建技能菜单。</summary>
-        protected override void ContextClickedItem(int id)
-        {
-            base.ContextClickedItem(id);
-            _isContextClickItem = true;
-
-            GenericMenu menu = new GenericMenu();
-            menu.AddItem(new GUIContent("删除"), false, () =>
-            {
-                IList<int> selects = GetSelection();
-
-                foreach (var item in selects)
-                {
-                    DeleteSkill(item);
-                }
-
-                AssetDatabase.SaveAssets();
-                Reload();
-            });
-
-            menu.AddItem(new GUIContent("复制"), false, () =>
-            {
-                IList<int> selects = GetSelection();
-
-                List<int> ids = new List<int>();
-
-                foreach (var item in selects)
-                {
-                    int id = CopySkill(item);
-                    if (id == -1)
-                    {
-                        continue;
-                    }
-
-                    ids.Add(id);
-                }
-
-                AssetDatabase.SaveAssets();
-                Reload();
-
-                SetSelection(ids);
-            });
-
-            menu.AddSeparator(string.Empty);
-            CreateSkill(menu);
-        }
-
-        /// <summary>根据配表绑定的数据基类扫描候选，创建菜单项并显示菜单。</summary>
-        private void CreateSkill(GenericMenu menu)
-        {
-            Type parent = _skillsConfig.GetDataType();
-
-            //Debug.Log(parent.FullName);
-
-            // 扫描的是配置数据类型，技能运行脚本的绑定由条目绘制器另行处理。
-            List<Type> skills = ScriptBindController.GetAllSkillConfigDataTypes(parent);
-
-            foreach (var item in skills)
-            {
-                string name = string.Format("创建技能/{0}", item.Name);
-                if (!string.IsNullOrEmpty(item.Namespace))
-                {
-                    name = string.Format("{0}-{1}", name, item.Namespace);
-                }
-
-                if (item == typeof(SkillConfigData))
-                {
-                    name = "创建技能/基础配置";
-                }
-
-                GUIContent content = new GUIContent(name);
-
-                menu.AddItem(content, false, () =>
-                {
-                    int id = SkillsConfigController.CreateSkillConfigData(item, _skillsConfig);
-                    SetSelection(new int[] { id });
-                });
-            }
-
-
+            var menu = new GenericMenu();
+            AddCreationItems(menu, "新建技能/");
             menu.ShowAsContext();
         }
 
-        /// <summary>经资产所有权边界移除技能条目，再清缓存并重载行。</summary>
-        private void DeleteSkill(int id)
+        protected override void ContextClickedItem(int id)
         {
-            if (_skillsConfig == null)
+            _isContextClickItem = true;
+            var ids = VisibleSelection().ToArray();
+            if (!ids.Contains(id))
             {
-                return;
+                ids = new[] { id };
             }
 
-            SkillConfigData data = _skillsConfig.GetSkillConfigData(id);
-            if (data == null)
+            // 菜单可能在下一次编辑器事件才执行，避免把操作转移到新选择或复用同一 ID 的另一项。
+            var targets = ids.Select(SkillsConfig.GetSkillConfigData).ToArray();
+            var menu = new GenericMenu();
+            AddCreationItems(menu, "新建技能/");
+            menu.AddSeparator(string.Empty);
+            menu.AddItem(new GUIContent("创建副本"), false, () => Duplicate(targets));
+            if (targets.Length == 1)
             {
-                return;
+                menu.AddItem(new GUIContent("定位技能资产"), false, () => EditorGUIUtility.PingObject(targets[0]));
             }
-
-            YLFramework.Editor.Domain.DomainAssetOwnership.DeleteEntry(_skillsConfig, _skillsConfig.skills, data, SkillsConfigController.GetSkillConfigDataPath(_skillsConfig));
-            _skillsConfig.ClearCache();
-            Reload();
+            menu.AddSeparator(string.Empty);
+            menu.AddItem(new GUIContent("删除…"), false, () => ConfirmDelete(targets, EditorUtility.DisplayDialog));
+            menu.ShowAsContext();
         }
 
-        /// <summary>复制源技能定义，创建新 ID 条目后分配副本名称；找不到源条目时返回 -1。</summary>
+        internal void ShowCreateMenu(Rect button)
+        {
+            var menu = new GenericMenu();
+            AddCreationItems(menu, string.Empty);
+            menu.DropDown(button);
+        }
+
+        private void AddCreationItems(GenericMenu menu, string prefix)
+        {
+            Type parent;
+            try
+            {
+                parent = SkillsConfig.GetDataType();
+            }
+            catch (InvalidOperationException error)
+            {
+                menu.AddDisabledItem(new GUIContent(prefix + error.Message));
+                return;
+            }
+
+            foreach (var type in ScriptBindController.GetAllSkillConfigDataTypes(parent))
+            {
+                if (type.IsAbstract || type.ContainsGenericParameters)
+                {
+                    continue;
+                }
+
+                string label = type == typeof(SkillConfigData) ? "基础配置" : type.FullName;
+                menu.AddItem(new GUIContent(prefix + label), false, () =>
+                {
+                    if (!SkillsConfig)
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        if (!SkillsConfig.GetDataType().IsAssignableFrom(type))
+                        {
+                            EditorUtility.DisplayDialog("无法新建技能", "配表的数据类型已更改，请重新选择技能类型。", "确定");
+                            return;
+                        }
+                    }
+                    catch (InvalidOperationException error)
+                    {
+                        EditorUtility.DisplayDialog("无法新建技能", error.Message, "确定");
+                        return;
+                    }
+
+                    int id = SkillsConfigController.CreateSkillConfigData(type, SkillsConfig);
+                    if (id != -1)
+                    {
+                        SelectAndReveal(new[] { id });
+                    }
+                });
+            }
+        }
+
+        private bool StillInTable(SkillConfigData[] targets) => SkillsConfig && targets.Length > 0 &&
+            targets.All(data => data && SkillsConfig.skills.Contains(data) && SkillsConfig.GetSkillConfigData(data.id) == data);
+
+        internal void Duplicate(SkillConfigData[] targets)
+        {
+            if (!StillInTable(targets))
+            {
+                return;
+            }
+
+            var ids = new List<int>();
+            foreach (var data in targets)
+            {
+                int id = CopySkill(data.id);
+                if (id != -1)
+                {
+                    ids.Add(id);
+                }
+            }
+            SelectAndReveal(ids);
+        }
+
         private int CopySkill(int id)
         {
-            if (_skillsConfig == null)
+            var data = SkillsConfig.GetSkillConfigData(id);
+            if (!data)
             {
                 return -1;
             }
 
-            SkillConfigData data = _skillsConfig.GetSkillConfigData(id);
-            if (data == null)
+            var copy = UnityEngine.Object.Instantiate(data);
+            int newId = SkillsConfigController.CreateSkillConfigData(copy, SkillsConfig);
+            if (newId == -1)
             {
+                UnityEngine.Object.DestroyImmediate(copy);
                 return -1;
             }
 
-            SkillConfigData skillConfigData = GameObject.Instantiate(data);
-            int newId = SkillsConfigController.CreateSkillConfigData(skillConfigData, _skillsConfig);
-            skillConfigData.skillName = SkillsConfigController.GetCopyName(data.skillName, _skillsConfig);
+            copy.skillName = SkillsConfigController.GetCopyName(data.skillName ?? string.Empty, SkillsConfig);
+            EditorUtility.SetDirty(copy);
+            AssetDatabase.SaveAssetIfDirty(copy);
             return newId;
         }
 
-
-        /// <summary>重载行并清除源配表的技能查找缓存。</summary>
-        protected override void RefreshDatas()
+        internal void ConfirmDelete(SkillConfigData[] targets, Func<string, string, string, string, bool> confirm)
         {
-            base.RefreshDatas();
-            if (_skillsConfig != null)
+            if (!StillInTable(targets))
             {
-                _skillsConfig.ClearCache();
-            }
-        }
-
-        /// <summary>将技能行 ID 映射回当前序列化列表索引以支持重排。</summary>
-        protected override int GetItemIndex(int id) => _skillsConfig.skills.FindIndex(data => data && data.id == id);
-
-        /// <summary>组合技能名称与单行描述，供列表富文本标签显示。</summary>
-        private string GetDisplayName(SkillConfigData skillConfigData)
-        {
-            if (string.IsNullOrEmpty(skillConfigData.description))
-            {
-                return skillConfigData.skillName;
+                return;
             }
 
-            return string.Format("{0}(<color=grey>{1}</color>)", skillConfigData.skillName, skillConfigData.description.Replace("\n", string.Empty));
+            var names = string.Join("\n", targets.Take(8).Select(data => $"• {data.skillName}（ID {data.id}）"));
+            if (targets.Length > 8)
+            {
+                names += $"\n另有 {targets.Length - 8} 项";
+            }
+            string message = $"从「{SkillsConfig.name}」移除以下 {targets.Length} 项技能？\n\n{names}\n\n" +
+                "配表内的子资产和受管目录下的独占技能文件会被删除，外部资产仅解除引用。删除文件无法撤销，其他引用可能失效。";
+            if (!confirm("删除技能", message, "删除", "取消") || !StillInTable(targets))
+            {
+                return;
+            }
+
+            foreach (var data in targets)
+            {
+                DeleteSkill(data.id);
+            }
+            SetSelection(Array.Empty<int>());
         }
 
+        private void DeleteSkill(int id)
+        {
+            var data = SkillsConfig.GetSkillConfigData(id);
+            if (!data)
+            {
+                return;
+            }
+
+            DomainAssetOwnership.DeleteEntry(SkillsConfig, SkillsConfig.skills, data, SkillsConfigController.GetSkillConfigDataPath(SkillsConfig));
+            Reload();
+        }
+
+        protected override int GetItemIndex(int id) => SkillsConfig.skills.FindIndex(data => data && data.id == id);
     }
 }

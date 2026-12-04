@@ -11,6 +11,27 @@ namespace YLFramework.Editor.Domain
     /// <summary>统一领域配表自有字段的显示文案，未知派生字段沿用 Unity 和业务定义。</summary>
     internal static class DomainInspectorFields
     {
+        private static GUIStyle _descriptionStyle;
+
+        /// <summary>配置详情使用同一块可换行的描述输入区，只有实际编辑才写回序列化属性。</summary>
+        internal static bool DrawDescription(SerializedProperty field)
+        {
+            float line = EditorGUIUtility.singleLineHeight;
+            var rect = EditorGUILayout.GetControlRect(false, line * 4);
+            using var scope = new EditorGUI.PropertyScope(rect, new GUIContent("描述", field.tooltip), field);
+            EditorGUI.LabelField(new Rect(rect.x, rect.y, rect.width, line), scope.content);
+            rect.yMin += line;
+            _descriptionStyle ??= new GUIStyle(EditorStyles.textArea) { wordWrap = true };
+            EditorGUI.BeginChangeCheck();
+            string value = EditorGUI.TextArea(rect, field.stringValue, _descriptionStyle);
+            if (!EditorGUI.EndChangeCheck())
+            {
+                return false;
+            }
+            field.stringValue = value;
+            return true;
+        }
+
         internal static void Draw(SerializedProperty property, bool includeChildren = false)
         {
             // 不同配表的派生类型可以复用 mode、type 等名称，按所属类型和完整字段路径匹配。

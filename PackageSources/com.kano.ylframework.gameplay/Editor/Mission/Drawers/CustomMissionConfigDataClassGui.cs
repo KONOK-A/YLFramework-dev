@@ -1,11 +1,11 @@
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 #if UNITY_EDITOR
 
 using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Attributes;
+using YLFramework.Foundation;
 using YLFramework.Mission;
 
 
@@ -15,102 +15,80 @@ namespace YLFramework.Editor.Mission
     public class CustomMissionConfigDataClassGui : CustomPropertyGui
     {
 
-        private string _currentMissionTypeClassFullname;
+        private string _currentMissionTypeName;
         private Type _currentMissionType;
-        private GUIContent _classTypeContent;
-        private SerializedProperty _missionTypeGuidProperty;
 
-        /// <summary>解析并显示当前任务类型，菜单切换时同步 GUID 与全名；选择脚本后应用并保存资产。</summary>
+        /// <summary>显示运行脚本，提供打开与定位入口，并在选择后更新脚本 GUID 和全名。</summary>
         public override void OnPropertyGui(SerializedProperty classFullNameProperty)
         {
-            _missionTypeGuidProperty = classFullNameProperty.serializedObject.FindProperty("missionTypeGuid");
-            GUILayout.Space(10);
-
-
-            if (_currentMissionTypeClassFullname != classFullNameProperty.stringValue)
+            string className = classFullNameProperty.stringValue;
+            if (_currentMissionTypeName != className)
             {
-                _currentMissionType = AssemblyTool.GetType(classFullNameProperty.stringValue);
-                _currentMissionTypeClassFullname = classFullNameProperty.stringValue;
-
+                _currentMissionTypeName = className;
+                _currentMissionType = string.IsNullOrEmpty(className) ? null : AssemblyTool.GetType(className);
             }
 
-            string message = _currentMissionType == null ? "无" : _currentMissionType.Name;
-
-            if (_currentMissionType != null && !string.IsNullOrEmpty(_currentMissionType.Namespace))
+            string text = _currentMissionType?.Name ?? (string.IsNullOrEmpty(className) ? "选择任务脚本" : "脚本未找到");
+            var content = new GUIContent(text, string.IsNullOrEmpty(className) ? "选择 MissionBase 的派生脚本。" : className);
+            var rect = EditorGUI.PrefixLabel(EditorGUILayout.GetControlRect(), new GUIContent("运行脚本"));
+            if (EditorGUI.DropdownButton(rect, content, FocusType.Keyboard, EditorStyles.popup))
             {
-                message = string.Format("{0}({1})", message, _currentMissionType.Namespace);
+                ShowScripts(rect, (MissionConfigData)classFullNameProperty.serializedObject.targetObject, className);
             }
 
-            if (_classTypeContent == null)
+            if (!string.IsNullOrEmpty(className) && _currentMissionType == null)
             {
-                _classTypeContent = new GUIContent(EditorGUIUtility.IconContent("d_cs Script Icon"));
+                EditorGUILayout.HelpBox("当前配置的任务脚本类型无法解析，请重新选择。", MessageType.Warning);
             }
 
-            _classTypeContent.text = message;
-
-            GUILayout.BeginHorizontal();
-
-            GUILayout.Label("任务脚本");
-
-            if (EditorGUILayout.DropdownButton(_classTypeContent, FocusType.Passive))
+            using var guid = classFullNameProperty.serializedObject.FindProperty(nameof(MissionConfigData.missionTypeGuid));
+            using (new EditorGUI.DisabledScope(_currentMissionType == null))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                List<MonoScript> scripts = GetAllMissionTypes();
-
-                GenericMenu generic = new GenericMenu();
-
-                generic.AddItem(new GUIContent("无"), false, () =>
+                if (GUILayout.Button("打开脚本"))
                 {
-                    _missionTypeGuidProperty.stringValue = string.Empty;
-                    classFullNameProperty.stringValue = string.Empty;
-
-                    classFullNameProperty.serializedObject.ApplyModifiedProperties();
-                });
-
-                generic.AddSeparator(string.Empty);
-
-                foreach (var item in scripts)
-                {
-                    GUIContent content = new GUIContent(EditorGUIUtility.IconContent("d_cs Script Icon"));
-                    content.text = item.GetClass().Name;
-                    if (!string.IsNullOrEmpty(item.GetClass().Namespace))
-                    {
-                        content.text = string.Format("{0}({1})", content.text, item.GetClass().Namespace);
-                    }
-
-                    bool isOn = classFullNameProperty.stringValue == item.GetClass().FullName;
-
-                    generic.AddItem(content, isOn, () =>
-                    {
-
-                        _missionTypeGuidProperty.stringValue = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(item));
-                        classFullNameProperty.stringValue = item.GetClass().FullName;
-                        classFullNameProperty.serializedObject.ApplyModifiedProperties();
-
-                        AssetDatabase.SaveAssets();
-                    });
+                    OpenAsset(GetGuid(guid.stringValue, className));
                 }
-
-                generic.ShowAsContext();
+                if (GUILayout.Button("定位脚本"))
+                {
+                    SelectAsset(GetGuid(guid.stringValue, className));
+                }
             }
+        }
 
-
-            EditorGUI.BeginDisabledGroup(string.IsNullOrEmpty(_missionTypeGuidProperty.stringValue));
-
-            if (GUILayout.Button("编辑", GUILayout.Width(50)))
+        private static void ShowScripts(Rect rect, MissionConfigData mission, string currentName)
+        {
+            var window = EditorWindow.focusedWindow;
+            var menu = new GenericMenu();
+            menu.AddItem(new GUIContent("清除绑定"), string.IsNullOrEmpty(currentName), () => BindScript(mission, null, window));
+            menu.AddSeparator(string.Empty);
+            foreach (var script in GetAllMissionTypes())
             {
-                string guid = GetGuid(_missionTypeGuidProperty.stringValue, classFullNameProperty.stringValue);
-                OpenAsset(guid);
+                var type = script.GetClass();
+                menu.AddItem(new GUIContent(type.FullName), type.FullName == currentName,
+                    () => BindScript(mission, script, window));
             }
+            menu.DropDown(rect);
+        }
 
-            if (GUILayout.Button("选中", GUILayout.Width(50)))
+        private static void BindScript(MissionConfigData mission, MonoScript script, EditorWindow window)
+        {
+            if (!mission)
             {
-                string guid = GetGuid(_missionTypeGuidProperty.stringValue, classFullNameProperty.stringValue);
-                SelectAsset(guid);
+                return;
             }
 
-            EditorGUI.EndDisabledGroup();
-
-            GUILayout.EndHorizontal();
+            using var serialized = new SerializedObject(mission);
+            using var guid = serialized.FindProperty(nameof(MissionConfigData.missionTypeGuid));
+            using var name = serialized.FindProperty(nameof(MissionConfigData.missionTypeClassFullName));
+            guid.stringValue = script ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(script)) : string.Empty;
+            name.stringValue = script ? script.GetClass()?.FullName ?? string.Empty : string.Empty;
+            serialized.ApplyModifiedProperties();
+            AssetDatabase.SaveAssetIfDirty(mission);
+            if (window)
+            {
+                window.Repaint();
+            }
         }
 
         /// <summary>扫描 MissionBase 派生类脚本作为候选，不检查抽象性或公共无参构造器。</summary>

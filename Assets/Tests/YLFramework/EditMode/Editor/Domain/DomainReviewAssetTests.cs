@@ -8,8 +8,15 @@ using YLFramework.Buff;
 using YLFramework.Mission;
 using YLFramework.Skill;
 using Object = UnityEngine.Object;
+using YLFramework.Editor.Buff;
 using YLFramework.Editor.Mission;
 using YLFramework.Editor.Skill;
+
+#if UNITY_6000_2_OR_NEWER
+using DomainTreeState = UnityEditor.IMGUI.Controls.TreeViewState<int>;
+#else
+using DomainTreeState = UnityEditor.IMGUI.Controls.TreeViewState;
+#endif
 
 namespace YLFramework.Tests.Extensions.Domain
 {
@@ -25,6 +32,221 @@ namespace YLFramework.Tests.Extensions.Domain
             AssetDatabase.CreateFolder("Assets", System.IO.Path.GetFileName(_folder));
         }
         [TearDown] public void Cleanup() => DomainTestAssets.DeleteFolder(_folder, _absentParents);
+
+        [Test]
+        public void SkillSearchKeepsOnlyMatchingRowsActionableAndRevealsTheSavedCopy()
+        {
+            var root = ScriptableObject.CreateInstance<SkillsConfig>();
+            AssetDatabase.CreateAsset(root, _folder + "/skills.asset");
+            var first = AddSkill(root, 101, "火球术");
+            AddSkill(root, 202, "治疗术");
+            root.skills.Add(null);
+            using var tree = new SkillListTree(new DomainTreeState(), root);
+            tree.Reload();
+            tree.SetSelection(new[] { 101, 202 });
+            tree.searchString = "火球";
+            Assert.That(tree.TotalCount, Is.EqualTo(2));
+            Assert.That(tree.MatchCount, Is.EqualTo(1));
+            Assert.That(tree.IsVisible(101), Is.True);
+            Assert.That(tree.IsVisible(202), Is.False);
+            Assert.That(tree.VisibleSelection(), Is.EqualTo(new[] { 101 }));
+            tree.searchString = "202";
+            Assert.That(tree.IsVisible(202), Is.True);
+            tree.searchString = "无匹配";
+            Assert.That(tree.MatchCount, Is.Zero);
+            Assert.That(tree.VisibleSelection(), Is.Empty);
+            tree.searchString = "火球";
+
+            int opened = 0;
+            tree.OpenDetails += () => opened++;
+            tree.Duplicate(new[] { first });
+            Assert.That(opened, Is.EqualTo(1));
+            Assert.That(tree.searchString, Is.Empty);
+            Assert.That(tree.GetSelection(), Is.EqualTo(new[] { 203 }));
+            var copy = root.GetSkillConfigData(203);
+            Assert.That(copy.skillName, Is.EqualTo("火球术 (1)"));
+            Assert.That(EditorUtility.IsDirty(copy), Is.False);
+            Assert.That(AssetDatabase.GetAssetPath(copy), Does.StartWith(SkillsConfigController.GetSkillConfigDataPath(root) + "/"));
+            Assert.That(root.skills[2], Is.Null);
+
+            tree.searchString = "火球";
+            copy.skillName = "冰锥";
+            tree.RefreshName(copy.id);
+            Assert.That(tree.searchString, Is.Empty);
+            Assert.That(tree.GetSelection(), Is.EqualTo(new[] { copy.id }));
+        }
+
+        [Test]
+        public void SimultaneousSkillsRejectDuplicatesAndStaleChoicesAndSupportUndo()
+        {
+            var root = ScriptableObject.CreateInstance<SkillsConfig>();
+            AssetDatabase.CreateAsset(root, _folder + "/skills.asset");
+            var owner = AddSkill(root, 101, "火球术");
+            var first = AddSkill(root, 102, "治疗术");
+            var second = AddSkill(root, 103, "冰锥");
+            try
+            {
+                Assert.That(CustomSkillConfigDataSkillGui.ApplyChoice(root, owner, owner, -1, null), Is.False);
+                Assert.That(CustomSkillConfigDataSkillGui.ApplyChoice(root, owner, first, -1, null), Is.True);
+                Assert.That(CustomSkillConfigDataSkillGui.ApplyChoice(root, owner, first, -1, null), Is.False);
+                Undo.IncrementCurrentGroup();
+                Assert.That(CustomSkillConfigDataSkillGui.ApplyChoice(root, owner, second, 0, first.id), Is.True);
+                Assert.That(CustomSkillConfigDataSkillGui.ApplyChoice(root, owner, first, 0, first.id), Is.False);
+                Assert.That(owner.simultaneousSkillIds, Is.EqualTo(new[] { second.id }));
+                Undo.FlushUndoRecordObjects();
+                Undo.PerformUndo();
+                Assert.That(owner.simultaneousSkillIds, Is.EqualTo(new[] { first.id }));
+            }
+            finally
+            {
+                Undo.ClearUndo(owner);
+            }
+        }
+
+        [Test]
+        public void SkillDeletionConfirmsTheWholeSelectionAndPreservesBorrowedAssets()
+        {
+            var root = ScriptableObject.CreateInstance<SkillsConfig>();
+            AssetDatabase.CreateAsset(root, _folder + "/skills.asset");
+            var borrowed = AddSkill(root, 101, "治疗术");
+            int id = SkillsConfigController.CreateSkillConfigData(typeof(SkillConfigData), root);
+            var owned = root.GetSkillConfigData(id);
+            string path = AssetDatabase.GetAssetPath(owned);
+            using var tree = new SkillListTree(new DomainTreeState(), root);
+            tree.Reload();
+            var targets = new[] { borrowed, owned };
+            tree.SetSelection(new[] { 101, id });
+            int prompts = 0;
+            tree.ConfirmDelete(targets, (_, message, _, _) =>
+            {
+                prompts++;
+                Assert.That(message, Does.Contain("治疗术").And.Contain($"ID {id}").And.Contain("无法撤销"));
+                return false;
+            });
+            Assert.That(prompts, Is.EqualTo(1));
+            Assert.That(tree.GetSelection(), Is.EquivalentTo(new[] { 101, id }));
+            Assert.That(root.skills, Is.EqualTo(targets));
+            Assert.That(AssetDatabase.LoadMainAssetAtPath(path), Is.SameAs(owned));
+
+            tree.ConfirmDelete(targets, (_, _, _, _) => true);
+            Assert.That(root.skills, Is.Empty);
+            Assert.That(tree.GetSelection(), Is.Empty);
+            Assert.That(AssetDatabase.LoadMainAssetAtPath(path), Is.Null);
+            Assert.That(AssetDatabase.LoadMainAssetAtPath(_folder + "/101.asset"), Is.SameAs(borrowed));
+        }
+
+        [Test]
+        public void BuffSearchExcludesHiddenSelectionAndRevealsTheNewCopy()
+        {
+            var root = ScriptableObject.CreateInstance<BuffsConfig>();
+            AssetDatabase.CreateAsset(root, _folder + "/buffs.asset");
+            int first = BuffsConfigController.CreateBuffConfigData(typeof(BuffConfigData), root);
+            int second = BuffsConfigController.CreateBuffConfigData(typeof(BuffConfigData), root);
+            var original = root.GetBuffData(first);
+            original.buffName = "持续回复";
+            using var tree = new BuffListTree(new DomainTreeState(), root);
+            tree.Reload();
+            tree.SetSelection(new[] { first, second });
+            tree.searchString = "回复";
+            Assert.That(tree.VisibleSelection(), Is.EqualTo(new[] { first }));
+            Assert.That(tree.MatchCount, Is.EqualTo(1));
+
+            int opened = 0;
+            tree.OpenDetails += () => opened++;
+            tree.Duplicate(new[] { original });
+            Assert.That(tree.searchString, Is.Empty);
+            Assert.That(tree.TotalCount, Is.EqualTo(3));
+            Assert.That(opened, Is.EqualTo(1));
+            var copy = root.GetBuffData(tree.GetSelection()[0]);
+            Assert.That(copy, Is.Not.SameAs(original));
+            Assert.That(copy.buffName, Does.StartWith(original.buffName).And.Not.EqualTo(original.buffName));
+            string path = AssetDatabase.GetAssetPath(copy);
+            int confirmations = 0;
+            tree.ConfirmDelete(new[] { copy }, (_, message, _, _) =>
+            {
+                confirmations++;
+                Assert.That(message, Does.Contain(copy.buffName));
+                return false;
+            });
+            Assert.That(confirmations, Is.EqualTo(1));
+            Assert.That(AssetDatabase.LoadMainAssetAtPath(path), Is.SameAs(copy));
+            Assert.That(root.buffs, Does.Contain(copy));
+        }
+
+        [Test]
+        public void BuffEffectPickerAllowsRepeatedEffectsButRejectsAReplacementAfterReordering()
+        {
+            var buff = ScriptableObject.CreateInstance<BuffConfigData>();
+            var first = ScriptableObject.CreateInstance<EffectData>();
+            var second = ScriptableObject.CreateInstance<EffectData>();
+            AssetDatabase.CreateAsset(buff, _folder + "/buff.asset");
+            AssetDatabase.CreateAsset(first, _folder + "/first.asset");
+            AssetDatabase.CreateAsset(second, _folder + "/second.asset");
+            Assert.That(CustomBuffConfigDataEffectsGui.ApplyEffect(buff, -1, null, first), Is.True);
+            Assert.That(CustomBuffConfigDataEffectsGui.ApplyEffect(buff, -1, null, first), Is.True);
+            Assert.That(CustomBuffConfigDataEffectsGui.ApplyEffect(buff, -1, null, second), Is.True);
+            var previous = buff.effects.ToArray();
+            buff.effects.Reverse();
+            Assert.That(CustomBuffConfigDataEffectsGui.ApplyEffect(buff, 1, previous, second), Is.False);
+            Assert.That(buff.effects, Is.EqualTo(new[] { second, first, first }));
+            Assert.That(CustomBuffConfigDataEffectsGui.ApplyEffect(buff, 1, buff.effects.ToArray(), second), Is.True);
+            Assert.That(buff.effects, Is.EqualTo(new[] { second, second, first }));
+        }
+
+        [Test]
+        public void LocatingAConditionParameterPreservesTheMissionAndCancellingDeletionKeepsTheReference()
+        {
+            var root = ScriptableObject.CreateInstance<MissionsConfig>();
+            AssetDatabase.CreateAsset(root, _folder + "/missions.asset");
+            var mission = ScriptableObject.CreateInstance<MissionConfigData>();
+            mission.parent = root;
+            mission.id = 301;
+            mission.missionName = "收集花瓣";
+            var parameter = new MissionParameter { name = "花瓣数", type = MissionParamType.Int };
+            root.parameters.Add(parameter);
+            root.parameters.Add(new MissionParameter { name = "已交付", type = MissionParamType.Bool });
+            mission.conditions.Add(new MissionCondition { paramName = parameter.name });
+            AssetDatabase.AddObjectToAsset(mission, root);
+            root.missions.Add(mission);
+            using var missions = new MissionListTree(new DomainTreeState(), root);
+            using var parameters = new ParamListTree(new DomainTreeState(), root);
+            missions.Reload();
+            parameters.Reload();
+            missions.SelectAndReveal(new[] { mission.id });
+            missions.searchString = "收集";
+            parameters.searchString = "已交付";
+
+            Assert.That(parameters.TrySelectParameter(parameter.name), Is.True);
+            Assert.That(parameters.searchString, Is.Empty);
+            Assert.That(parameters.VisibleSelection(), Is.EqualTo(new[] { MissionManager.StringToHash(parameter.name) }));
+            Assert.That(parameters.TrySelectParameter("已移除的参数"), Is.False);
+            Assert.That(missions.searchString, Is.EqualTo("收集"));
+            Assert.That(missions.VisibleSelection(), Is.EqualTo(new[] { mission.id }));
+            int prompts = 0;
+            parameters.ConfirmDelete(new[] { parameter }, (_, message, _, _) =>
+            {
+                prompts++;
+                Assert.That(message, Does.Contain(parameter.name).And.Contain(mission.missionName));
+                return false;
+            });
+            Assert.That(prompts, Is.EqualTo(1));
+            Assert.That(root.parameters, Does.Contain(parameter));
+            Assert.That(mission.conditions[0].paramName, Is.EqualTo(parameter.name));
+        }
+
+        private SkillConfigData AddSkill(SkillsConfig root, int id, string name)
+        {
+            var skill = ScriptableObject.CreateInstance<SkillConfigData>();
+            skill.id = id;
+            skill.skillName = name;
+            skill.parent = root;
+            AssetDatabase.CreateAsset(skill, $"{_folder}/{id}.asset");
+            root.skills.Add(skill);
+            root.ClearCache();
+            EditorUtility.SetDirty(root);
+            AssetDatabase.SaveAssetIfDirty(root);
+            return skill;
+        }
 
         [TestCase("Skill")]
         [TestCase("Buff")]

@@ -5,6 +5,7 @@ using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 using YLFramework.Editor.Common;
+using YLFramework.Editor.Domain;
 using YLFramework.Equipment;
 #if UNITY_6000_2_OR_NEWER
 using TreeViewState = UnityEditor.IMGUI.Controls.TreeViewState<int>;
@@ -28,12 +29,17 @@ namespace YLFramework.Editor.Equipment
         private int[] _businessIds = Array.Empty<int>();
         private string[] _names = Array.Empty<string>();
         private bool[] _alive = Array.Empty<bool>();
+        internal event Action OpenDetails;
+        internal int MatchCount => GetRows().Count;
+
+        private bool CanWrite => !EditorApplication.isPlayingOrWillChangePlaymode && EquipmentsConfig;
+
         /// <summary>绑定配表当前列表并建立初始行；窗口停用或切表时须 Dispose 以解除基类订阅。</summary>
         public EquipmentListTree(TreeViewState state, EquipmentsConfig root) : base(root, () => root.Equipments, state)
         {
             EquipmentsConfig = root;
             rowHeight = 28;
-            showBorder = true;
+            showAlternatingRowBackgrounds = true;
             Reload();
         }
 
@@ -71,38 +77,80 @@ namespace YLFramework.Editor.Equipment
                 root.AddChild(new TreeViewItem(id, 0, data ? data.id + "  " + data.equipmentName : "（缺失）"));
             }
         }
-        /// <summary>在绘制前检查行数、存活状态、业务 ID 与名称变化，必要时重建显示映射。</summary>
+        /// <summary>刷新条目名称、标识和存活状态后绘制装备树。</summary>
         public override void OnGUI(Rect rect)
+        {
+            if (EquipmentsConfig)
+            {
+                RefreshRows();
+            }
+            base.OnGUI(rect);
+        }
+
+        // 窄窗只显示详情时也须更新行名和选择，避免保留旧搜索结果。
+        internal void RefreshRows()
         {
             var datas = EquipmentsConfig.Equipments;
             var changed = datas.Count != _rowIds.Length;
             for (var i = 0; !changed && i < datas.Count; i++)
             {
-                changed = _alive[i] != (bool)datas[i] || _businessIds[i] != (datas[i] ? datas[i].id : 0) || _names[i] != (datas[i] ? datas[i].equipmentName : null);
+                var data = datas[i];
+                changed = !ReferenceEquals(_targets[_rowIds[i]], data) || _alive[i] != (bool)data ||
+                    _businessIds[i] != (data ? data.id : 0) || _names[i] != (data ? data.equipmentName : null);
             }
 
             if (changed)
             {
                 Reload();
             }
-
-            base.OnGUI(rect);
         }
         /// <summary>将树行标识映射为真实列表槽位，未知行返回 -1。</summary>
         protected override int GetItemIndex(int id) => _indices.TryGetValue(id, out var index) ? index : -1;
         /// <summary>绘制装备图标、显示文本和描述提示，失效条目沿用基类行展示。</summary>
         protected override void RowGUI(RowGUIArgs args)
         {
-            var data = EquipmentsConfig.Equipments[GetItemIndex(args.item.id)];
+            _targets.TryGetValue(args.item.id, out var data);
             if (!data)
             {
                 base.RowGUI(args);
                 return;
             }
-            var icon = data.icon == null ? GUIContent.none : EditorAssetTool.GetTextureGuiContent(data.icon.projectName, data.icon.iconName);
-            GUI.Label(new Rect(args.rowRect.x, args.rowRect.y, 26, 26), icon);
-            GUI.Label(new Rect(args.rowRect.x + 30, args.rowRect.y, args.rowRect.width - 30, args.rowRect.height), new GUIContent(args.item.displayName, data.description));
+            GameplayWindowGUI.DrawListRow(args.rowRect, GameplayWindowGUI.GetIcon(data.icon?.projectName, data.icon?.iconName),
+                data.id, DisplayName(data), data.description, args.selected, args.focused);
         }
+
+        internal string DisplayName(EquipmentConfigData data) =>
+            string.IsNullOrWhiteSpace(data.equipmentName) ? "（未命名装备）" : data.equipmentName;
+
+        internal IEnumerable<int> GetVisibleSelection()
+        {
+            var selected = GetSelection();
+            if (selected.Count == 0)
+            {
+                return selected;
+            }
+            if (string.IsNullOrEmpty(searchString))
+            {
+                return selected.Where(_indices.ContainsKey);
+            }
+
+            var visible = new HashSet<int>(GetRows().Select(row => row.id));
+            return selected.Where(visible.Contains);
+        }
+
+        internal EquipmentConfigData GetDefinition(int rowId) =>
+            _targets.TryGetValue(rowId, out var data) ? data : null;
+
+        protected override void DoubleClickedItem(int id)
+        {
+            SetSelection(new[] { id });
+            OpenDetails?.Invoke();
+        }
+
+        // 运行中仍可选择并查看装备，拖动期间切换到运行模式则拒绝此次重排。
+        protected override bool CanStartDrag(CanStartDragArgs args) => CanWrite && base.CanStartDrag(args);
+        protected override DragAndDropVisualMode HandleDragAndDrop(DragAndDropArgs args) =>
+            CanWrite ? base.HandleDragAndDrop(args) : DragAndDropVisualMode.Rejected;
         /// <summary>先使配表查询缓存失效，再沿用基类的树重建流程。</summary>
         protected override void RefreshDatas()
         {
@@ -113,45 +161,154 @@ namespace YLFramework.Editor.Equipment
         protected override void OnDragEnd() => EquipmentsConfig.ClearCache();
 
         /// <summary>在空白区显示定义创建菜单。</summary>
-        protected override void ContextClicked() => ShowMenu(false);
-        /// <summary>在行上显示带当前选择复制与删除操作的菜单。</summary>
-        protected override void ContextClickedItem(int id) => ShowMenu(true);
-        /// <summary>按当前选择快照建立复制、删除及符合配表类型限制的创建菜单。</summary>
-        private void ShowMenu(bool selected)
+        protected override void ContextClicked()
         {
             var menu = new GenericMenu();
-            if (selected)
+            AddCreationItems(menu, "新建装备/");
+            menu.ShowAsContext();
+        }
+
+        /// <summary>在行上显示带当前选择复制与删除操作的菜单。</summary>
+        protected override void ContextClickedItem(int id)
+        {
+            var menu = new GenericMenu();
+            var ids = GetVisibleSelection().ToArray();
+            if (!ids.Contains(id))
             {
-                var rows = GetSelection().Where(_targets.ContainsKey).Select(id => _targets[id]).Where(d => d).ToArray();
-                menu.AddItem(new GUIContent("复制"), false, () =>
-                {
-                    foreach (var row in rows)
-                    {
-                        EquipmentsConfigController.CopyEquipmentConfigData(row, EquipmentsConfig);
-                    }
-                    Reload();
-                });
-                menu.AddItem(new GUIContent("删除"), false, () =>
-                {
-                    foreach (var row in rows)
-                    {
-                        EquipmentsConfigController.DeleteEquipmentConfigData(row, EquipmentsConfig);
-                    }
-                    Reload();
-                });
-                menu.AddSeparator("");
+                ids = new[] { id };
             }
-            foreach (var type in GetAllEquipmentConfigTypes(EquipmentsConfig.GetDataType()))
+            var targets = ids.Select(GetDefinition).Where(data => data).ToArray();
+            AddCreationItems(menu, "新建装备/");
+            if (targets.Length != 0)
             {
-                var selectedType = type;
-                menu.AddItem(new GUIContent("创建装备/" + selectedType.FullName), false, () =>
+                menu.AddSeparator("");
+                if (CanWrite)
                 {
-                    var id = EquipmentsConfigController.CreateEquipmentConfigData(selectedType, EquipmentsConfig);
-                    Reload();
-                    SelectEquipment(id);
-                });
+                    menu.AddItem(new GUIContent("创建副本"), false, () => RunMutation(() => Duplicate(targets)));
+                    menu.AddItem(new GUIContent("删除…"), false,
+                        () => RunMutation(() => ConfirmDelete(targets, EditorUtility.DisplayDialog)));
+                }
+                if (targets.Length == 1)
+                {
+                    menu.AddItem(new GUIContent("定位装备资产"), false, () => EditorGUIUtility.PingObject(targets[0]));
+                }
             }
             menu.ShowAsContext();
+        }
+
+        internal void ShowCreateMenu(Rect button)
+        {
+            var menu = new GenericMenu();
+            AddCreationItems(menu, string.Empty);
+            menu.DropDown(button);
+        }
+
+        private void AddCreationItems(GenericMenu menu, string prefix)
+        {
+            if (!CanWrite)
+            {
+                menu.AddDisabledItem(new GUIContent("运行期间仅供查看"));
+                return;
+            }
+
+            Type parent;
+            try
+            {
+                parent = EquipmentsConfig.GetDataType();
+            }
+            catch (InvalidOperationException error)
+            {
+                menu.AddDisabledItem(new GUIContent(error.Message.Replace('/', '／')));
+                return;
+            }
+
+            foreach (var type in GetAllEquipmentConfigTypes(parent))
+            {
+                var selectedType = type;
+                string label = selectedType == typeof(EquipmentConfigData) ? "基础配置" : selectedType.FullName;
+                menu.AddItem(new GUIContent(prefix + label), false, () => RunMutation(() =>
+                {
+                    var id = EquipmentsConfigController.CreateEquipmentConfigData(selectedType, EquipmentsConfig);
+                    SelectAndReveal(new[] { id });
+                }));
+            }
+        }
+
+        private void RunMutation(Action action)
+        {
+            if (!CanWrite)
+            {
+                return;
+            }
+
+            try
+            {
+                action();
+            }
+            catch (Exception error) when (error is not ExitGUIException)
+            {
+                Reload();
+                EditorUtility.DisplayDialog("无法完成装备操作", error.Message, "关闭");
+            }
+        }
+
+        private bool StillInTable(EquipmentConfigData[] targets) => CanWrite && targets.Length > 0 &&
+            targets.All(data => data && EquipmentsConfig.Equipments.Contains(data));
+
+        private void Duplicate(EquipmentConfigData[] targets)
+        {
+            if (!StillInTable(targets))
+            {
+                return;
+            }
+            var copies = new List<int>();
+            foreach (var data in targets)
+            {
+                copies.Add(EquipmentsConfigController.CopyEquipmentConfigData(data, EquipmentsConfig));
+            }
+            SelectAndReveal(copies);
+        }
+
+        internal void ConfirmDelete(EquipmentConfigData[] targets, Func<string, string, string, string, bool> confirm)
+        {
+            if (!StillInTable(targets))
+            {
+                return;
+            }
+            string names = string.Join("\n", targets.Take(8).Select(data => $"• {DisplayName(data)}（ID {data.id}）"));
+            if (targets.Length > 8)
+            {
+                names += $"\n另有 {targets.Length - 8} 项";
+            }
+            string message = $"从「{EquipmentsConfig.name}」移除以下 {targets.Length} 项装备？\n\n{names}\n\n" +
+                "配表内的子资产和受管目录内的独占装备文件会被删除。外部资产只解除配表引用。";
+            if (!confirm("删除装备", message, "删除", "取消") || !StillInTable(targets))
+            {
+                return;
+            }
+            foreach (var data in targets)
+            {
+                if (data)
+                {
+                    EquipmentsConfigController.DeleteEquipmentConfigData(data, EquipmentsConfig);
+                }
+            }
+            Reload();
+            SetSelection(Array.Empty<int>());
+        }
+
+        private void SelectAndReveal(IList<int> ids)
+        {
+            searchString = string.Empty;
+            Reload();
+            var selected = new HashSet<int>(ids);
+            var rows = GetRows().Where(row => _targets[row.id] && selected.Contains(_targets[row.id].id))
+                .Select(row => row.id).ToArray();
+            SetSelection(rows, TreeViewSelectionOptions.RevealAndFrame);
+            if (rows.Length == 1)
+            {
+                OpenDetails?.Invoke();
+            }
         }
         /// <summary>取得符合指定配置基类的非抽象、非开放泛型类型，去重后按类型全名排序。</summary>
         public static List<Type> GetAllEquipmentConfigTypes(Type parent) => TypeCache.GetTypesDerivedFrom<EquipmentConfigData>().Append(parent)
@@ -159,8 +316,9 @@ namespace YLFramework.Editor.Equipment
         /// <summary>按业务 ID 选择首个匹配槽位，未找到时清空选择。</summary>
         public void SelectEquipment(int id)
         {
+            RefreshRows();
             var index = EquipmentsConfig.Equipments.FindIndex(d => d && d.id == id);
-            SetSelection(index < 0 ? Array.Empty<int>() : new[] { _rowIds[index] });
+            SetSelection(index < 0 ? Array.Empty<int>() : new[] { _rowIds[index] }, TreeViewSelectionOptions.RevealAndFrame);
         }
         /// <summary>首个所选行中仍有效且仍被配表引用的定义；没有这样的首行时返回 null。</summary>
         public EquipmentConfigData Selected => GetSelection().Count != 0 && _targets.TryGetValue(GetSelection()[0], out var data) && data && EquipmentsConfig.Equipments.Any(item => ReferenceEquals(item, data)) ? data : null;

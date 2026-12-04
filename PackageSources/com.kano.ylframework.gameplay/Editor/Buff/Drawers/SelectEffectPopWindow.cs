@@ -2,6 +2,7 @@ using YLFramework.Foundation;
 using YLFramework.Attributes;
 #if UNITY_EDITOR
 
+using System;
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEditor;
@@ -34,7 +35,7 @@ namespace YLFramework.Editor.Buff
         }
 
 
-        /// <summary>按 ID 文本、名称或描述执行区分大小写的子串匹配。</summary>
+    /// <summary>按 ID 文本、名称或描述匹配。</summary>
         public bool DoesItemMatchSearch(string search)
         {
 
@@ -43,12 +44,12 @@ namespace YLFramework.Editor.Buff
                 return true;
             }
 
-            if (EffectData.effectName.Contains(search))
+            if ((EffectData.effectName ?? string.Empty).IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 return true;
             }
 
-            if (EffectData.description.Contains(search))
+            if ((EffectData.description ?? string.Empty).IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 return true;
             }
@@ -77,8 +78,6 @@ namespace YLFramework.Editor.Buff
         private SerializedProperty _property;
 
         private Dictionary<int, GUIContent> _contents = new Dictionary<int, GUIContent>();
-
-        private List<int> _selections = new List<int>();
 
         #endregion
 
@@ -219,14 +218,25 @@ namespace YLFramework.Editor.Buff
 
             SelectEffectDataTreeViewItem item = FindItem(id, rootItem) as SelectEffectDataTreeViewItem;
 
-            _property.objectReferenceValue = item.EffectData;
-            _property.serializedObject.ApplyModifiedProperties();
-            AssetDatabase.SaveAssets();
+            if (item == null || !item.EffectData)
+            {
+                return;
+            }
 
+            if (_property != null)
+            {
+                _property.objectReferenceValue = item.EffectData;
+                _property.serializedObject.ApplyModifiedProperties();
+                AssetDatabase.SaveAssetIfDirty(_property.serializedObject.targetObject);
+            }
+            else
+            {
+                _editorWindow.ApplySelection(item.EffectData);
+            }
             _editorWindow.Close();
         }
 
-        /// <summary>让鼠标所在行成为当前选择，并绘制该行的所有可见列。</summary>
+        /// <summary>绘制该行的所有可见列。只在点击选择时提交引用。</summary>
         protected override void RowGUI(RowGUIArgs args)
         {
             //base.RowGUI(args);
@@ -235,13 +245,6 @@ namespace YLFramework.Editor.Buff
             if (item == null)
             {
                 return;
-            }
-
-            if (args.rowRect.Contains(Event.current.mousePosition))
-            {
-                _selections.Clear();
-                _selections.Add(item.id);
-                this.SetSelection(_selections);
             }
 
             for (int i = 0; i < args.GetNumVisibleColumns(); ++i)
@@ -298,8 +301,8 @@ namespace YLFramework.Editor.Buff
 
                 case 4:
 
-                    content.text = item.EffectData.description.Replace('\n', '\0');
-                    content.tooltip = content.text;
+                    content.text = item.EffectData.description?.Replace('\n', ' ');
+                    content.tooltip = item.EffectData.description;
 
                     GUI.Label(cellRect, content);
 
@@ -371,6 +374,7 @@ namespace YLFramework.Editor.Buff
 
 
         private SerializedProperty _property;
+        private readonly Action<EffectData> _onSelection;
 
         private SelectEffectDataListTree _listTree;
 #if UNITY_6000_2_OR_NEWER
@@ -388,6 +392,13 @@ namespace YLFramework.Editor.Buff
         {
             this._property = property;
         }
+
+        internal SelectEffectPopWindow(Action<EffectData> onSelection)
+        {
+            _onSelection = onSelection;
+        }
+
+        internal void ApplySelection(EffectData effect) => _onSelection?.Invoke(effect);
 
         /// <summary>按需建立效果树，在搜索框下绘制效果列表。</summary>
         public override void OnGUI(Rect rect)
@@ -429,8 +440,8 @@ namespace YLFramework.Editor.Buff
             rect.y += rect.height - 2;
             rect.height = h - 23;
 
-            _listTree.OnGUI(rect);
             _listTree.searchString = _searchStr;
+            _listTree.OnGUI(rect);
         }
         /// <summary>先撤销更新订阅，再关闭仍存在的弹窗。</summary>
         public void Close()
