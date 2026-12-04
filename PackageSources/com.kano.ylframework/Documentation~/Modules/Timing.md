@@ -167,7 +167,7 @@ else { /* 用 wait.Status 区分 Cancelled / Faulted / Invalidated */ }
 
 需要观察原生 Coroutine 而非 Timer 时，使用 [Async 的 CoroutineObservation](Async.md#观察边界)。其 Dispose 只停止观察 wrapper，不停止生产者；原生等待结束也不等于业务成功。
 
-编辑器入口为 `YLFramework/Toolkit/帮助` 的 Foundation / Tools → Timing，含精选 API 与可编译的完整组件/观察者示例。Audio 的 `timer` 页保留归属与导航，不复制计时手册；见 [音频诊断与帮助](Audio/Advanced.md#诊断与帮助)。读取帮助不会创建 Timer / Action 宿主。
+在 `YLFramework/帮助` 中选择 Foundation / Tools 并打开 Timing，可浏览精选 API 与可编译的完整组件和观察者示例。Audio 的 `timer` 页也指引读者查看 Timing 指南。读取帮助不会创建 Timer / Action 宿主。 [音频诊断与帮助](Audio/Advanced.md#诊断与帮助)
 
 ## 公开类型
 

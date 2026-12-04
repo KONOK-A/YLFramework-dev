@@ -18,7 +18,7 @@ namespace YLFramework.Editor.Actions
 
         /// <summary>在预览场景中构建并保存新预制体，保留已有资源，最后释放本次临时对象和场景。</summary>
         /// <remarks>资产创建直接写入磁盘，不登记 Undo；失败清理不回滚已创建的目录或已保存的资产。</remarks>
-        [MenuItem("YLFramework/Action/创建屏幕过渡资源")]
+        [MenuItem("YLFramework/开发/创建屏幕过渡资源", false, 93)]
         private static void CreateResource()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)

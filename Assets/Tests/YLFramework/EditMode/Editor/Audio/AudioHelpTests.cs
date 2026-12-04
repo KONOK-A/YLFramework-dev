@@ -116,15 +116,25 @@ namespace YLFramework.Tests.Audio
                  (definition.Type.Namespace != null && definition.Type.Namespace.StartsWith("YLFramework.Audio.", StringComparison.Ordinal)))));
 
             var editor = Assembly.Load("YLFramework.Editor");
-            var provider = editor.GetType("YLFramework.Editor.Audio.AudioKitHelpProvider", true);
             var debug = editor.GetType("YLFramework.Editor.Audio.AudioKitDebugEditorWindow", true);
             var movedFrom = debug.GetCustomAttributesData().Single(attribute => attribute.AttributeType == typeof(MovedFromAttribute));
             CollectionAssert.AreEqual(new object[] { true, "Project.AudioKit.Editor", "Project.AudioKit.Editor", "AudioKitDebugEditorWindow" },
                 movedFrom.ConstructorArguments.Select(argument => argument.Value));
-            Assert.AreEqual("YLFramework/Audio/帮助", provider.GetMethod("Open", BindingFlags.Static | BindingFlags.NonPublic)
-                .GetCustomAttribute<MenuItem>().menuItem);
-            Assert.AreEqual("YLFramework/Audio/Debug", debug.GetMethod("Open", BindingFlags.Static | BindingFlags.NonPublic)
-                .GetCustomAttribute<MenuItem>().menuItem);
+            Assert.That(HelpRegistry.GetModules().Single(registration => registration.Id == "audiokit").DisplayName,
+                Is.EqualTo("AudioKit"));
+            var menu = debug.GetMethod("Open", BindingFlags.Static | BindingFlags.NonPublic).GetCustomAttribute<MenuItem>();
+            Assert.That(menu.menuItem, Is.EqualTo("YLFramework/诊断/音频诊断"));
+            Assert.That(menu.priority, Is.EqualTo(60));
+
+            var window = (EditorWindow)ScriptableObject.CreateInstance(debug);
+            try
+            {
+                Assert.That(window.titleContent.text, Is.EqualTo("YL 音频诊断"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+            }
         }
 
         [Test]

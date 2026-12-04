@@ -69,11 +69,7 @@ namespace YLFramework.Editor.Buff
                 return;
             }
 
-            BuffConfigsWindow window = EditorWindow.GetWindow<BuffConfigsWindow>();
-            window.Show();
-            string assetPath = AssetDatabase.GetAssetPath(buffsConfig);
-            window.SetCurrentConfigs(buffsConfig);
-            //BuffConfigsWindow.SelectGUID = AssetDatabase.AssetPathToGUID(asset_path);
+            EditorWindow.GetWindow<BuffConfigsWindow>().SetCurrentConfigs(buffsConfig);
         }
 
 

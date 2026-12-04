@@ -330,8 +330,13 @@ namespace YLFramework.Tests.Help
         {
             var type = typeof(Editor.HelpWindow);
             Assert.That(type.Assembly.GetName().Name, Is.EqualTo("YLFramework.Editor"));
-            var menu = type.GetMethod("OpenMenu", BindingFlags.NonPublic | BindingFlags.Static).GetCustomAttribute<MenuItem>();
-            Assert.That(menu.menuItem, Is.EqualTo("YLFramework/帮助"));
+            var menus = TypeCache.GetMethodsWithAttribute<MenuItem>()
+                .Where(method => method.DeclaringType.Assembly == type.Assembly)
+                .SelectMany(method => method.GetCustomAttributes<MenuItem>(),
+                    (method, menu) => (Path: menu.menuItem, menu.validate, method.DeclaringType))
+                .Where(menu => menu.Path.StartsWith("YLFramework/", StringComparison.Ordinal) &&
+                    menu.Path.EndsWith("/帮助", StringComparison.Ordinal));
+            Assert.That(menus, Is.EqualTo(new[] { ("YLFramework/帮助", false, type) }));
             var references = type.Assembly.GetReferencedAssemblies().Select(assembly => assembly.Name).ToArray();
             CollectionAssert.IsSubsetOf(_editorPackageReferences, references);
             Assert.That(references.All(name => _editorPackageReferences.Contains(name) ||

@@ -9,7 +9,7 @@
 - 主体程序集：`YLFramework.Localization`，namespace `YLFramework.Localization`。
 - TMP：独立 `YLFramework.Localization.TMP`；`LocalizationTMPSupport.IsAvailable` 如实反映实际 SDK。Unity 6 使用 UGUI 内置 TMP，2022 需安装对应 TMP 包。
 - 本包依赖主包、UGUI 和官方 Localization `1.5.14`，实际传递版本以 UPM lock 为准。安装方式见源码仓库当前的[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。
-- 用 `Edit/Project Settings/Localization` 配置官方设置、Locale、启动选择器和回退；用官方 Localization Tables 维护正文、CSV/XLIFF/Sheets、属性变体和伪本地化。
+- 用 `Edit/Project Settings/Localization` 配置官方设置、Locale、启动选择器和回退。通过 `Window/Asset Management/Localization Tables` 维护正文、CSV/XLIFF/Sheets、属性变体和伪本地化。
 - 本地化表、Locale、字体和 Sprite 走官方 Addressables。业务 DataAssets 根仍可走 YL Resource，但本地化内容不通过第二套 Provider 重复加载。
 
 类型化组件 `LocalizeText`、`LocalizeTMPText`、`LocalizeSprite` 的引用字段使用官方 drawer。文本组件可选绑定官方 Font/TMP Font；不指定就保留目标原字体。独立使用时组件自管作用域，停用时精确退订并恢复仍由本方持有的显示值。
@@ -88,7 +88,7 @@ protected override void OnOpen()
 [LocalizedExcelReference(AllowEmpty = true)] public LocalizedSprite picture;
 ```
 
-选中根的菜单为 `Assets/YLFramework/Localization/Validate Data References`、`Preview Reference Workbook`、`Export Reference Workbook`。官方字段选择器照常使用；右键官方引用可复制稳定 Excel 文本或定位官方表。
+右键单击配置根，在 `YLFramework/本地化` 下选择 `校验数据引用`、`预览引用工作簿` 或 `导出引用工作簿`。字段继续使用官方选择器，右键单击官方引用字段时，同一子菜单提供 `复制 Excel 稳定引用` 和 `定位本地化表`。打开 `LocalizationGroup` 组件的菜单，可在 `YLFramework/本地化/校验当前内容` 检查组件配置。
 
 Json 列支持两种严格互斥的输入：
 

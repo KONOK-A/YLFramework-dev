@@ -55,9 +55,10 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>为配表窗口绑定单个定义并应用序列化编辑，同步选择和查询缓存。</summary>
-        internal void OnInspectorGUI(BuffConfigData data, BuffConfigsWindow window, BuffsConfig currentBuffConfig)
+        internal void OnInspectorGUI(BuffConfigsWindow window, int id)
         {
-
+            var currentBuffConfig = window.CurrentBuffConfig;
+            var data = currentBuffConfig.GetBuffData(id);
             if (data != null)
             {
                 BindSelection(data);
@@ -126,7 +127,7 @@ namespace YLFramework.Editor.Buff
                 GUILayout.FlexibleSpace();
                 EditorGUILayout.BeginHorizontal();
                 GUILayout.FlexibleSpace();
-                GUILayout.Label(string.Format("未查询到Buff,id:{0}!", window.CurrentShowBuffId));
+                GUILayout.Label($"未找到 ID 为 {id} 的 Buff。");
                 GUILayout.FlexibleSpace();
                 EditorGUILayout.EndHorizontal();
                 GUILayout.FlexibleSpace();

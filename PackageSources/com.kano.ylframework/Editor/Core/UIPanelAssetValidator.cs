@@ -23,15 +23,15 @@ namespace YLFramework.Editor.Core
         /// <summary>正式取色窗口资产路径。</summary>
         public const string ColorPath = "Packages/com.kano.ylframework/Prefabs/ColorSelector.prefab";
 
-        private const string SelectionMenu = "YLFramework/Core/UI Panel/核验选中资产";
+        private const string SelectionMenu = "YLFramework/诊断/校验选中 UI 资产";
 
-        [MenuItem("YLFramework/Core/UI Panel/核验正式资产")]
+        [MenuItem("YLFramework/维护/校验框架 UI 资产", false, 66)]
         private static void ValidateMenu() => Debug.Log(ValidateAssets());
 
         [MenuItem(SelectionMenu, true)]
         private static bool CanValidateSelection() => Array.Exists(Selection.gameObjects, IsProjectSelection);
 
-        [MenuItem(SelectionMenu)]
+        [MenuItem(SelectionMenu, false, 62)]
         private static void ValidateSelectionMenu()
         {
             foreach (var target in Selection.gameObjects)

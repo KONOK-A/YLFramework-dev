@@ -245,9 +245,8 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
-        public IEnumerator EditReservationUsesTheMenuFlagWithoutRefreshingTheEventProjection()
+        public IEnumerator WorkbenchTogglesEditReservationWithoutRefreshingTheEventProjection()
         {
-            const string RecordMenu = "YLFramework/Resource/录制下次运行";
             bool wasArmed = ResourceEventHistory.IsNextPlayArmed;
             ResourceWorkbenchWindow window = null;
             try
@@ -268,8 +267,10 @@ namespace YLFramework.Tests.Resource
                 var cached = window.DisplayedEvents;
                 var revision = ResourceEventHistory.Revision;
                 Assert.That(root.Q<IMGUIContainer>("workbench-diagnostics"), Is.Null);
+                Assert.That(record.enabledSelf, Is.True);
                 Assert.That(record.text, Is.EqualTo("预约下次运行"));
                 Assert.That(record.tooltip, Does.Contain("下一次运行").And.Contain("预约仍会失效"));
+                Assert.That(status.text, Is.EqualTo("未预约"));
                 var eventsTab = root.Q<Button>("workbench-diagnostics-events-tab");
                 var snapshotsTab = root.Q<Button>("workbench-diagnostics-snapshots-tab");
                 Assert.That(eventsTab.tooltip, Does.Contain("会话指纹"));
@@ -291,15 +292,11 @@ namespace YLFramework.Tests.Resource
                 Assert.That(status.text, Is.EqualTo("已预约下次运行"));
                 Submit(record);
                 Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.False);
+                Assert.That(record.text, Is.EqualTo("预约下次运行"));
+                Assert.That(status.text, Is.EqualTo("未预约"));
 
-                Assert.That(EditorApplication.ExecuteMenuItem(RecordMenu), Is.True);
-                yield return WaitFor(() => record.text == "取消预约");
-                Assert.That(Menu.GetChecked(RecordMenu), Is.True);
-                Assert.That(EditorApplication.ExecuteMenuItem(RecordMenu), Is.True);
-                yield return WaitFor(() => record.text == "预约下次运行");
-                Assert.That(Menu.GetChecked(RecordMenu), Is.False);
-                ResourceWorkbenchWindow.ArmNextPlay();
-                yield return WaitFor(() => record.text == "取消预约");
+                Submit(record);
+                yield return null;
                 Assert.That(ResourceEventHistory.Revision, Is.EqualTo(revision));
                 Assert.That(window.DisplayedEvents, Is.SameAs(cached));
 
@@ -321,7 +318,6 @@ namespace YLFramework.Tests.Resource
             finally
             {
                 ResourceEventHistory.SetNextPlayRecording(wasArmed);
-                Menu.SetChecked(RecordMenu, wasArmed);
                 if (window)
                 {
                     window.Close();

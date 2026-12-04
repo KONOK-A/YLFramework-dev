@@ -10,8 +10,8 @@
 
 ## 开始使用
 
-1. 在 `Assets/` 下通过 `YLFramework/Data Assets/Configuration Root` 创建根。
-2. 打开 `Window/YLFramework/Data Assets`，选择根并创建条目。
+1. 在 `Assets/` 下通过 `Create/YLFramework/通用数据配置` 创建根。
+2. 打开 `YLFramework/数据/通用数据配置`，选择根并创建条目。
 3. 用 `ScriptableObjectManager.AddConfig(root)` 登记已加载根，持有并在使用结束时 `Dispose()` 返回的登记句柄。
 
 按地址读取冷资源时使用 `ScriptableObjectManager.LoadAsync(resources, new ResourceAddress("game", "config/items"))`，在协程中等待返回的 `ScriptableObjectAsset<ScriptableObjectConfigs>`，确认成功后借读。官方 Addressables 地址为 `game/config/items`；应用先启动并持有共享 `ResourceSystem`，本包不挂载另一套目录。

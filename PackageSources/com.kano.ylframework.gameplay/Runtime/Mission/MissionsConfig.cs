@@ -9,7 +9,7 @@ namespace YLFramework.Mission
     /// 任务配表
     /// </summary>
     /// <remarks>保存源定义及编辑器查找缓存；运行任务、参数值与监听由 MissionManager 另行创建和持有。</remarks>
-    [CreateAssetMenu(menuName = "YLFramework/MissionSystem(任务配置)")]
+    [CreateAssetMenu(menuName = "YLFramework/玩法/任务配置", order = 15)]
     public class MissionsConfig : ScriptableObject
     {
 

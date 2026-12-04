@@ -17,7 +17,7 @@ Gameplay 包含 Skill、Buff、Mission、Equipment 四个独立领域。Scriptab
 
 ## 最小用法
 
-以 Mission 为例，在 Project Create 菜单 `YLFramework/MissionSystem(任务配置)` 创建根；打开 `Window/YLFramework/MissionSystem` 创建 ID 1 的条目，绑定 `YLFramework.Mission.MissionBase` 或其具体派生类。参数与条件按任务需要配置并保存，然后把根赋给以下脚本。此示例独占该根的登记责任，不与其他代码重复登记。
+以 Mission 为例，在 `Assets/Create/YLFramework/玩法/任务配置` 创建根。打开 `YLFramework/玩法/任务配置` 创建 ID 1 的条目，绑定 `YLFramework.Mission.MissionBase` 或其具体派生类。参数与条件按任务需要配置并保存，然后把根赋给以下脚本。示例独占该根的登记责任。
 
 ```csharp
 using UnityEngine;
@@ -169,9 +169,9 @@ Manager 创建的 Asset / Script 实例分别持有 `InstanceLease` 或 CLR 池�
 
 ## 作者工具与格式
 
-窗口分别为 `Window/YLFramework/SkillSystem`、`Window/YLFramework/BuffSystem/Buff` / `Effect`、`Window/YLFramework/MissionSystem`、`Window/YLFramework/EquipmentSystem`。支持对应域的列表重排、字段 Undo 和资源预览；各工具按本域所有权删除自有条目，外部引用只解除关联，冲突不覆盖。资源命名空间与地址选择读取官方 Addressables Entries，按主资产类型筛选，不依赖旧项目目录；手工输入仍须满足同一地址规则。
+从 `YLFramework/玩法` 打开技能配置、Buff 配置、效果配置、装备配置和任务配置。技能、Buff、装备和任务的配置根也可在 `Assets/Create/YLFramework/玩法` 创建。各域工具支持列表重排、字段 Undo 和资源预览；各工具按本域所有权删除自有条目，外部引用只解除关联，冲突不覆盖。资源命名空间与地址选择读取官方 Addressables Entries，按主资产类型筛选，不依赖旧项目目录；手工输入仍须满足同一地址规则。
 
-装备条目位于 `Assets/YLFrameworkData/Equipment/<根GUID>/`，显式刷新才补入本根条目，getter 不扫描或写盘。Buff 的项目设置精确位于：
+装备条目位于 `Assets/YLFrameworkData/Equipment/<根GUID>/`，显式刷新才补入本根条目，getter 不扫描或写盘。在 `Edit > Project Settings > YLFramework > Buff` 管理效果分类。效果配置窗口的分类下拉中选择「编辑效果分类」也可打开此页。设置文件路径为
 
 ```text
 ProjectSettings/YLFramework/Core/YLFramework.Editor.Buff.BuffSystemSettings.asset

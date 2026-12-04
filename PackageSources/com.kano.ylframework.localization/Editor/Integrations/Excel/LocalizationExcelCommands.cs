@@ -73,7 +73,7 @@ namespace YLFramework.Editor.Localization.Excel
 
         private static Type RequireRoot(ScriptableObjectConfigs root, bool validateExistingReferences = true)
         {
-            if (!root || !AssetDatabase.IsMainAsset(root) || !AssetDatabase.GetAssetPath(root).StartsWith("Assets/", StringComparison.Ordinal))
+            if (!DataAssetsExcelCommands.IsSavedRoot(root))
                 throw new InvalidOperationException("Select a saved YL DataAssets root under Assets/.");
             var errors = new List<string>();
             foreach (var diagnostic in ScriptableObjectConfigsController.Validate(root))
@@ -89,7 +89,10 @@ namespace YLFramework.Editor.Localization.Excel
             return root.GetDataType();
         }
 
-        [MenuItem("Assets/YLFramework/Localization/Preview Reference Workbook", false, 2111)]
+        private const string ImportMenu = "Assets/YLFramework/本地化/预览引用工作簿";
+        private const string ExportMenu = "Assets/YLFramework/本地化/导出引用工作簿";
+
+        [MenuItem(ImportMenu, false, 2117)]
         private static void ImportSelected()
         {
             var root = Selection.activeObject as ScriptableObjectConfigs;
@@ -101,7 +104,7 @@ namespace YLFramework.Editor.Localization.Excel
             }
         }
 
-        [MenuItem("Assets/YLFramework/Localization/Export Reference Workbook", false, 2112)]
+        [MenuItem(ExportMenu, false, 2118)]
         private static void ExportSelected()
         {
             var root = Selection.activeObject as ScriptableObjectConfigs;
@@ -115,8 +118,9 @@ namespace YLFramework.Editor.Localization.Excel
             catch (Exception error) { EditorUtility.DisplayDialog("Localization Export Failed", error.Message, "Close"); }
         }
 
-        [MenuItem("Assets/YLFramework/Localization/Preview Reference Workbook", true)]
-        [MenuItem("Assets/YLFramework/Localization/Export Reference Workbook", true)]
-        private static bool CanUseSelected() => Selection.activeObject is ScriptableObjectConfigs;
+        [MenuItem(ImportMenu, true)]
+        [MenuItem(ExportMenu, true)]
+        private static bool CanUseSelected() =>
+            DataAssetsExcelCommands.IsSavedRoot(Selection.activeObject as ScriptableObjectConfigs);
     }
 }

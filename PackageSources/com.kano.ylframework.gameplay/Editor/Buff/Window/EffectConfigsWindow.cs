@@ -1,11 +1,6 @@
-using System.Collections.Generic;
-using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
-using YLFramework.Excel;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 using YLFramework.Buff;
 using YLFramework.Editor.Common;
 
@@ -17,16 +12,14 @@ namespace YLFramework.Editor.Buff
     {
 
         /// <summary>打开效果窗口，并确保 Buff 配表窗口同时存在以便停靠。</summary>
-        [MenuItem("Window/YLFramework/BuffSystem/Effect", false, 12)]
-        static void Open()
+        [MenuItem("YLFramework/玩法/效果配置", false, 35)]
+        private static void Open()
         {
-            BuffConfigsWindow window = GetWindow<BuffConfigsWindow>();
-            EffectConfigsWindow window2 = GetWindow<EffectConfigsWindow>(typeof(BuffConfigsWindow));
+            GetWindow<BuffConfigsWindow>();
+            GetWindow<EffectConfigsWindow>(typeof(BuffConfigsWindow));
         }
 
         #region 字段
-
-        //private Rect left;
 
         private string _searchStr;
 
@@ -40,13 +33,7 @@ namespace YLFramework.Editor.Buff
 
         internal EffectData CurrentEffectData;
 
-        internal int CurrentShowBuffId = 0;
-
-        internal static int DefaultSelectBuffId = -1;
-
         private MultiColumnHeaderState _effectListMCHState;
-
-        private GUIContent _dropdownExcelContent;
 
         private float _lastRepaintCount = 0;
 
@@ -58,16 +45,16 @@ namespace YLFramework.Editor.Buff
 
         #region 生命周期
 
-        /// <summary>设置效果窗口标题与初始分栏比例。</summary>
+        /// <summary>设置效果窗口的初始分栏比例。</summary>
         private void Awake()
         {
-            titleContent = new GUIContent("Effect配置窗口", "Effect配置窗口");
             horizontalSplitPercent = 0.7f;
         }
 
-        /// <summary>订阅 Undo 重绘刷新，并取得首个可用效果作为当前项。</summary>
+        /// <summary>设置标题，订阅 Undo 重绘刷新，并取得首个可用效果作为当前项。</summary>
         private void OnEnable()
         {
+            titleContent = new GUIContent("YL 效果配置", "效果配置窗口");
             Undo.undoRedoPerformed += RefreshList;
             CurrentEffectData = GetCurrentConfig();
         }
@@ -130,7 +117,6 @@ namespace YLFramework.Editor.Buff
         {
 
             GUILayout.BeginHorizontal();
-            //
 
             EditorGUI.BeginChangeCheck();
 
@@ -162,7 +148,7 @@ namespace YLFramework.Editor.Buff
 
             if (EffectListTree == null)
             {
-                var headerState = EffectListTree.CreateDefaultMultiColumnHeaderState();// multiColumnTreeViewRect.width);
+                var headerState = EffectListTree.CreateDefaultMultiColumnHeaderState();
                 if (MultiColumnHeaderState.CanOverwriteSerializedFields(_effectListMCHState, headerState))
                 {
                     MultiColumnHeaderState.OverwriteSerializedFields(_effectListMCHState, headerState);
@@ -184,9 +170,7 @@ namespace YLFramework.Editor.Buff
         /// <summary>根据当前效果和选择数量展示编辑区、空提示或多选限制。</summary>
         private void DrawRight()
         {
-            // 判断是否为空
-
-            if (IsEmpty())
+            if (!CurrentEffectData || _effectListState.selectedIDs.Count == 0)
             {
                 GUILayout.FlexibleSpace();
                 GUILayout.BeginHorizontal();
@@ -201,16 +185,6 @@ namespace YLFramework.Editor.Buff
             if (_effectListState.selectedIDs.Count == 1)
             {
                 DrawData();
-            }
-            else if (_effectListState.selectedIDs.Count == 0)
-            {
-                GUILayout.FlexibleSpace();
-                GUILayout.BeginHorizontal();
-                GUILayout.FlexibleSpace();
-                GUILayout.Label("空!");
-                GUILayout.FlexibleSpace();
-                GUILayout.EndHorizontal();
-                GUILayout.FlexibleSpace();
             }
             else
             {
@@ -257,17 +231,6 @@ namespace YLFramework.Editor.Buff
             EffectDataInspector.Instance.OnInspectorGUI(this, effectData);
         }
 
-
-        /// <summary>判断当前效果引用是否已失效或尚未选择。</summary>
-        internal bool IsEmpty()
-        {
-            if (CurrentEffectData == null)
-            {
-                return true;
-            }
-
-            return false;
-        }
 
         /// <summary>重建效果树并恢复当前效果的选择与定位；当前项为空时取登记列表首项。</summary>
         public void RefreshList()

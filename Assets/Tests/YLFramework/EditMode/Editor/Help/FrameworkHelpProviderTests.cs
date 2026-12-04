@@ -8,6 +8,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.TestTools;
+using YLFramework.Editor.Core;
 using YLFramework.Editor.Help;
 
 namespace YLFramework.Tests.Help
@@ -53,9 +54,9 @@ namespace YLFramework.Tests.Help
             }
         }
 
-        [TestCase("core", "YLFramework.Editor", "YLFramework/Core/帮助")]
-        [TestCase("foundation-tools", "YLFramework.Editor", "YLFramework/Toolkit/帮助")]
-        public void RegisteredProviderOffersOnlyCuratedOwnedApi(string id, string assemblyName, string menu)
+        [TestCase("core", typeof(CoreHelpProvider))]
+        [TestCase("foundation-tools", typeof(FoundationToolsHelpProvider))]
+        public void RegisteredProviderOffersOnlyCuratedOwnedApi(string id, Type provider)
         {
             var registration = Registration(id);
             var before = ReadOnlyState();
@@ -79,10 +80,8 @@ namespace YLFramework.Tests.Help
             Assert.That(index.All(t => allowed.Contains(t.Type.Assembly.GetName().Name)), Is.True);
             Assert.That(index.Any(t => t.Type.Namespace != null &&
                 (t.Type.Namespace.StartsWith("YLFramework.Audio") || t.Type.Namespace.StartsWith("YLFramework.Actions"))), Is.False);
-            var entry = TypeCache.GetMethodsWithAttribute<MenuItem>().Single(m =>
-                m.GetCustomAttributes<MenuItem>().Any(a => a.menuItem == menu && !a.validate));
-            Assert.That(entry.DeclaringType.Assembly.GetName().Name, Is.EqualTo(assemblyName));
-            Assert.That(entry.DeclaringType.IsDefined(typeof(InitializeOnLoadAttribute), false), Is.True);
+            Assert.That(provider.Assembly.GetName().Name, Is.EqualTo("YLFramework.Editor"));
+            Assert.That(provider.IsDefined(typeof(InitializeOnLoadAttribute), false), Is.True);
             Assert.That(HelpRegistry.GetModules().Count(m => m.Id == "actionkit"), Is.EqualTo(1));
             Assert.That(HelpRegistry.GetModules().Count(m => m.Id == "audiokit"), Is.EqualTo(1));
         }
@@ -124,7 +123,7 @@ namespace YLFramework.Tests.Help
             }
 
             foreach (var query in new[] { "RoslynAnalyzer YLFramework.Runtime", "ruleset editorconfig", "build.ps1 -Deploy", "SDK 10.0.404",
-                "Project Settings Analyzers", "YLFramework/Core/分析器规则", "HasStarted IsDone" })
+                "Project Settings > YLFramework > Analyzers", "HasStarted IsDone" })
             {
                 Assert.That(core.Guides.Any(p => p.Matches(query)), Is.True, query);
             }
@@ -242,7 +241,7 @@ namespace YLFramework.Tests.Help
                 Assert.That(replacementCalls, Is.EqualTo(1), "The Changed event must load the newest factory, not cached content.");
                 Assert.That(Get<HelpModule>(window, "_module"), Is.SameAs(replacement));
                 Assert.That(Get<HelpPage[]>(window, "_visibleTopics").Single().Id, Is.EqualTo("replacement"));
-                Assert.That(window.titleContent.text, Is.EqualTo("替换版本 帮助"));
+                Assert.That(window.titleContent.text, Is.EqualTo("YL 替换版本 帮助"));
             }
             finally
             {

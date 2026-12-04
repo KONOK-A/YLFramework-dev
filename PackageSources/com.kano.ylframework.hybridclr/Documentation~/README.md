@@ -48,7 +48,7 @@ Runtime 的 Native 入口也仅供 Windows IL2CPP 使用，Mono Player 或其他
 
 先在官方 HybridCLRSettings 登记热更 asmdef 或外部 DLL 的明确集合。不使用 Assembly-CSharp，不让 AOT 静态引用热更类型，也不手写 DLL 加载顺序。
 
-打开 `YLFramework/Integrations/HybridCLR` 选择配置；单独创建 Profile 的菜单是 `Assets/Create/YLFramework/HybridCLR/Build Profile`。显式选择现有官方 Settings 和可写代码 Group，不创建私有资源项目，也不修改官方热更登记。
+打开 `YLFramework/HybridCLR 构建` 选择配置；单独创建 Profile 的菜单是 `Assets/Create/YLFramework/HybridCLR 构建配置`。显式选择现有官方 Settings 和可写代码 Group，不创建私有资源项目，也不修改官方热更登记。
 
 `HybridCLRBuildProfile` 当前字段如下，不用其他拼写推断数据：
 

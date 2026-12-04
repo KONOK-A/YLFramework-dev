@@ -30,6 +30,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             Assert.That(typeof(FsmController).Assembly, Is.Not.SameAs(typeof(YLFramework.Foundation.AssemblyTool).Assembly));
             Assert.That(typeof(FsmEditorWindow).Assembly, Is.SameAs(typeof(FsmStateCreator).Assembly));
             Assert.That(typeof(FsmStateCreator).Assembly.GetType("YLFramework.StateMachine.FsmEditorWindow"), Is.Null);
+            Assert.That(typeof(FsmEditorWindow).Assembly.GetType("YLFramework.Editor.StateMachine.FsmAboutWindow"), Is.Null);
         }
 
         [TestCase(typeof(FsmController), "runtimeFsmControllerLayers")]

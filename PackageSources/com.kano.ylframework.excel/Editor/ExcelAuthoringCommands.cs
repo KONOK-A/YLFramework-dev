@@ -94,12 +94,16 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <summary>窗口确认提交且计划结果为 Applied 后、关闭窗口前同步触发的通知。</summary>
         /// <remarks>订阅者异常不回滚已提交结果；通知结束或抛出异常后均关闭窗口。</remarks>
         public event Action Applied;
-        // 释放旧计划后接管新计划，并设置预览窗口的基本显示信息。
+        // 释放旧计划后接管新计划。
         internal void SetPlan(ExcelImportPlan value)
         {
             _plan?.Dispose();
             _plan = value;
-            titleContent = new GUIContent("Excel Import Preview");
+        }
+
+        private void OnEnable()
+        {
+            titleContent = new GUIContent("YL Excel 导入预览");
             minSize = new Vector2(620, 380);
         }
         // 展示计划诊断及差异，并处理显式确认、成功通知和取消。
@@ -170,8 +174,11 @@ namespace YLFramework.Integrations.Excel.Editor
         private string _sheet = string.Empty;
         private string _excludedPrefix = string.Empty;
         // 打开工作簿转 JSON 的选项窗口。
-        [MenuItem("YLFramework/Excel/Workbook To JSON")]
-        private static void Open() => GetWindow<ExcelJsonWindow>("Excel To JSON");
+        [MenuItem("YLFramework/数据/Excel 转 JSON", false, 32)]
+        private static void Open() => GetWindow<ExcelJsonWindow>();
+
+        private void OnEnable() => titleContent = new GUIContent("YL Excel 转 JSON");
+
         // 编辑输入选项，并按请求创建不立即写入目标的 JSON 预览。
         private void OnGUI()
         {

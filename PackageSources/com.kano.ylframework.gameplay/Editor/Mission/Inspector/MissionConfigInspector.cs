@@ -75,9 +75,7 @@ namespace YLFramework.Editor.Mission
                 return;
             }
 
-            ConfigsWindow window = EditorWindow.GetWindow<ConfigsWindow>();
-            window.Show();
-            window.SetCurrentConfigs(missionsConfig);
+            EditorWindow.GetWindow<ConfigsWindow>().SetCurrentConfigs(missionsConfig);
         }
 
 

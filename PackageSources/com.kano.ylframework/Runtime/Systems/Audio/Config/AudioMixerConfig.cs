@@ -5,7 +5,7 @@ using UnityEngine.Audio;
 namespace YLFramework.Audio
 {
     /// <summary>可选的分类路由配置；须显式应用，编辑资产本身不会更新正在使用的路由。</summary>
-    [CreateAssetMenu(fileName = "AudioMixerConfig", menuName = "YLFramework/Audio/Mixer Config")]
+    [CreateAssetMenu(fileName = "AudioMixerConfig", menuName = "YLFramework/音频/混音器配置", order = 19)]
     public sealed class AudioMixerConfig : ScriptableObject
     {
         [Tooltip("Required when any output group is assigned. Does not bind exposed parameters automatically.")]

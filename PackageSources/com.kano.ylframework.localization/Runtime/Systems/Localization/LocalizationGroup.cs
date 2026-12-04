@@ -9,7 +9,7 @@ namespace YLFramework.Localization
     /// <summary>只协调本地内容的就绪和布局，不接管 Panel 可见意图、根 CanvasGroup 或全局语言。</summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(-900)]
-    [AddComponentMenu("YLFramework/Localization/Localization Group")]
+    [AddComponentMenu("YLFramework/本地化/Localization Group")]
     public sealed class LocalizationGroup : MonoBehaviour, ILocalizationGroupOwner
     {
         [SerializeField] private CanvasGroup _content;

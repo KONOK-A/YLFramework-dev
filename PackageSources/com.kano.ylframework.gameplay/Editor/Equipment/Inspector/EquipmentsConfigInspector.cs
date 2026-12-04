@@ -55,14 +55,12 @@ namespace YLFramework.Editor.Equipment
                     EquipmentsConfigController.RefreshEntries(root);
                 }
             }
-            EditorGUILayout.HelpBox("Excel 导入/导出位于选配 Domain Excel 菜单；默认核心不加载 xlsx 后端。", MessageType.Info);
+            EditorGUILayout.HelpBox("安装 Excel 包后，可从 Project 右键菜单的 YLFramework/玩法数据 导入或导出工作簿。", MessageType.Info);
         }
         /// <summary>显示装备配表窗口并切换到指定配表。</summary>
         public static void OpenEquipmentsConfig(EquipmentsConfig root)
         {
-            var window = EditorWindow.GetWindow<ConfigsWindow>();
-            window.SetCurrentConfigs(root);
-            window.Show();
+            EditorWindow.GetWindow<ConfigsWindow>().SetCurrentConfigs(root);
         }
     }
 }

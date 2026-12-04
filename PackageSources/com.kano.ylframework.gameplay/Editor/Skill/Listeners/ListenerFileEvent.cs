@@ -1,6 +1,4 @@
 using UnityEditor;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 using YLFramework.Skill;
 
 namespace YLFramework.Editor.Skill
@@ -32,7 +30,6 @@ namespace YLFramework.Editor.Skill
             SkillsConfig obj = EditorUtility.InstanceIDToObject(insId) as SkillsConfig;
             if (obj != null)
             {
-                //EditorWindow.GetWindow<FSMEditorWindow>().Show();
                 SkillsConfigInspector.OpenSkillsConfig(obj);
             }
             return obj != null;

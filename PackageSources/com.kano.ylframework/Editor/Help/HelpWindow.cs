@@ -13,6 +13,7 @@ namespace YLFramework.Editor.Help
     public sealed class HelpWindow : EditorWindow
     {
         internal const string MenuPath = "YLFramework/帮助";
+        private const string WindowTitle = "YL 框架帮助";
         private static readonly string[] _tabs = { "使用指南", "API 参考", "关于" };
         private static readonly string[] _memberGroups = { "构造函数", "属性", "事件", "字段与常量", "枚举值", "方法", "扩展方法" };
         [SerializeField] private string moduleId = "";
@@ -117,10 +118,10 @@ namespace YLFramework.Editor.Help
         }
 
         /// <summary>从公共菜单打开窗口，保留当前模块选择。</summary>
-        [MenuItem(MenuPath)]
+        [MenuItem(MenuPath, false, 120)]
         private static void OpenMenu() => Open();
 
-        /// <summary>打开公共窗口；可指定模块标识作为模块菜单的快捷入口。</summary>
+        /// <summary>打开公共帮助窗口，可按模块标识定位。</summary>
         /// <param name="moduleId">已注册的模块标识；null 保留当前选择，未注册标识回退到第一个模块。</param>
         /// <returns>已显示的公共帮助窗口，重复打开时复用现有窗口。</returns>
         public static HelpWindow Open(string moduleId = null)
@@ -139,7 +140,7 @@ namespace YLFramework.Editor.Help
         /// <summary>恢复窗口入口状态并订阅注册变化，将模块内容留到加载流程重建。</summary>
         private void OnEnable()
         {
-            titleContent = new GUIContent("项目帮助");
+            titleContent = new GUIContent(WindowTitle);
             minSize = new Vector2(440, 360);
             HelpRegistry.Changed += RegistryChanged;
             _registration = null;
@@ -223,7 +224,7 @@ namespace YLFramework.Editor.Help
             _module = next?.Create();
             _index = _module == null ? Array.Empty<HelpApiType>() : HelpApiIndex.Build(_module);
             _shortNamespaces = _index.Select(entry => entry.Type.Namespace).Where(name => !string.IsNullOrEmpty(name)).Distinct().ToArray();
-            titleContent = new GUIContent(next == null ? "项目帮助" : next.DisplayName + " 帮助");
+            titleContent = new GUIContent(next == null ? WindowTitle : $"YL {next.DisplayName} 帮助");
             _filterKey = null;
             _history.Clear();
             _detailExpanded.Clear();
@@ -565,7 +566,7 @@ namespace YLFramework.Editor.Help
             EditorGUI.DrawRect(new Rect(0, 0, position.width, layout.BodyY), _palette.HeaderBg);
             HelpDraw.Rule(new Rect(0, layout.BodyY - 1, position.width, 1), _palette.HeaderRule);
             EditorGUI.DrawRect(new Rect(layout.Title.x - 8, layout.Title.y + 4, 3, layout.Title.height - 8), _palette.TabAccent);
-            GUI.Label(layout.Title, "项目帮助", _headerTitle);
+            GUI.Label(layout.Title, "框架帮助", _headerTitle);
             using (new EditorGUI.DisabledScope(_registrations.Length == 0))
             {
                 var selected = Array.FindIndex(_registrations, module => module.Id == moduleId);

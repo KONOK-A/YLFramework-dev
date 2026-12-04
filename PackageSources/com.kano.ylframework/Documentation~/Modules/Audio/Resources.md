@@ -73,7 +73,7 @@ yield return new WaitUntil(() => request.IsDone);
 // 再区分 EndReason.Completed 与取消、拒播或失败。
 ```
 
-循环请求不会自然完成，owner 退出时必须取消。[YL0010](../Attributes.md#yl0010) 会对非泛型 IEnumerator 协程直接 yield 静态类型为 AudioPlayRequest 的表达式给出 Warning；不追踪 object 擦除，不为业务选择等待开始还是结束。特殊调度器如确有其他协议，可局部抑制；配置入口为 `YLFramework/Core/分析器规则`。
+循环请求不会自然完成，owner 退出时必须取消。[YL0010](../Attributes.md#yl0010) 会对非泛型 IEnumerator 协程直接 yield 静态类型为 AudioPlayRequest 的表达式给出 Warning；不追踪 object 擦除，不为业务选择等待开始还是结束。特殊调度器如确有其他协议，可局部抑制。配置入口为 `Project Settings > YLFramework > Analyzers`。
 
 `Cancel()` 与 Dispose 等价，可在加载、数据等待、提交重入或接纳后调用，只结束/停止本次原请求，不停止另一等待者或物理取消共享加载。后端不支持物理取消时，逻辑终态不证明 IO 已停；producer 永不完成时，也只能保留其真实清理责任，不能提前归还仍在使用的资源。
 
@@ -115,7 +115,7 @@ AudioKit.ClearClipCache(); // 不影响活跃 Music。
 
 ## 素材库
 
-通过 `Assets/Create/YLFramework/Audio/Clip Library` 创建 `AudioClipLibrary`，在 `groups` 填写区分大小写的 `name`、选择方式 `selection` 和 `entries`。同组可混用直接 Clip 与命名定位。每次提交只抽选一次，并保存定位快照，不在异步完成后重抽。
+通过 `Assets/Create/YLFramework/音频/音频库` 创建 `AudioClipLibrary`，在 `groups` 填写区分大小写的 `name`、选择方式 `selection` 和 `entries`。同组可混用直接 Clip 与命名定位。每次提交只抽选一次，并保存定位快照，不在异步完成后重抽。
 
 `AudioClipEntry` 当前字段只有 `source/clip/key/projectId/weight`：
 
@@ -141,7 +141,7 @@ if (library.TrySelect("ambience", out var selected))
 
 ### 配置素材组组件
 
-1. 添加 `YLFramework/Audio/Group Player`，绑定 Library，Group Name 填选曲组名，Channel Name 填本 owner 唯一稳定名，如 `menu/clicks`。组名选素材，通道名控请求，相同登记名冲突拒绝。
+1. 添加 `YLFramework/音频/Group Player`，绑定 Library，Group Name 填选曲组名，Channel Name 填本 owner 唯一稳定名，如 `menu/clicks`。组名选素材，通道名控请求，相同登记名冲突拒绝。
 2. 点击音选择 Sound + Overlap、Loop=false；独立环境循环可选 Music + Exclusive，并显式 Loop=true。仅切 Music 不会自动改写 Loop，也不占缺省 Music 双声部。
 3. Auto Play 默认 Manual，UnityEvent 绑定无参 Play/Stop 或字符串 PlayGroup。FirstStart 仅首次 Start；EveryEnable 首次也从 Start 播放，以后每次启用重播。
 4. Load Async 默认 true；Persistence ID 默认空，不读写通道键。AutoPauseWhenTimeScaleZero 默认 false，路由 Inherit。Inspector Sound 继承全局去重，因为 Unity 不序列化 Nullable 枚举。

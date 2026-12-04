@@ -35,15 +35,8 @@ namespace YLFramework.Editor.Skill
         }
 
         private SkillConfigData _currentSkillConfigData;
-        //private Type currentSkillConfigDataType;
         private SerializedObject _currentSerializedObject;
         private List<SerializedProperty> _currentSerializeProperty;
-        //private Vector2 currentPosition;
-
-        //private SerializedProperty script = null;
-
-        //private Dictionary<string,CustomPropertyGui> custom_property = new Dictionary<string,CustomPropertyGui>();
-
 
         /// <summary>在普通资产 Inspector 中以禁用状态绘制默认数据。</summary>
         public override void OnInspectorGUI()
@@ -53,21 +46,6 @@ namespace YLFramework.Editor.Skill
             base.OnInspectorGUI();
 
             EditorGUI.EndDisabledGroup();
-
-            //if (GUILayout.Button("编辑技能"))
-            //{
-            //    ConfigsWindow window = EditorWindow.GetWindow<ConfigsWindow>();
-            //    window.Show();
-
-            //    SkillConfigData currentSkill = target as SkillConfigData;
-            //    if (currentSkill.parent != null)
-            //    {
-            //        string asset_path = AssetDatabase.GetAssetPath(currentSkill.parent);
-            //        ConfigsWindow.SelectGUID = AssetDatabase.AssetPathToGUID(asset_path);
-            //        window.currentSkillConfig = null;
-            //    }
-            //    window.SetSelection(currentSkill.id);
-            //}
         }
 
         /// <summary>绘制窗口中的技能详情，应用字段修改并更新 ID 选择、配表缓存和需要重载的列表树。</summary>

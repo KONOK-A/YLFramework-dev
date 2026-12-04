@@ -76,7 +76,7 @@ namespace YLFramework.Audio
     }
 
     /// <summary>可共享的具名素材组。直接 Clip 永远借用，命名定位沿用正式 Audio provider 与租约。</summary>
-    [CreateAssetMenu(menuName = "YLFramework/Audio/Clip Library")]
+    [CreateAssetMenu(menuName = "YLFramework/音频/音频库", order = 18)]
     public sealed class AudioClipLibrary : ScriptableObject
     {
         /// <summary>序列化素材组；不包含控制通道、音源或播放资源租约。</summary>

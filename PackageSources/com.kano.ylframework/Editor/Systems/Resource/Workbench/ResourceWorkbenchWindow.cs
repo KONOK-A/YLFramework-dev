@@ -15,8 +15,7 @@ namespace YLFramework.Editor.Resource
     /// <summary>浏览和编辑官方 Addressables 作者数据，显式执行校验、生成和构建。</summary>
     public sealed partial class ResourceWorkbenchWindow : EditorWindow
     {
-        private const string OpenMenu = "YLFramework/Resource/工作台";
-        private const string RecordMenu = "YLFramework/Resource/录制下次运行";
+        private const string OpenMenu = "YLFramework/资源工作台";
         private const string LayoutDirectory = "Editor/Systems/Resource/Workbench/";
         private const float CompactTopbarWidth = 790f;
         private const float MinimumTopbarWidth = 620f;
@@ -72,23 +71,7 @@ namespace YLFramework.Editor.Resource
         private TabView _tabs;
 #endif
 
-        internal static void ArmNextPlay() => ResourceEventHistory.SetNextPlayRecording(true);
-
-        [MenuItem(RecordMenu)]
-        private static void ToggleNextPlay()
-        {
-            ResourceEventHistory.SetNextPlayRecording(!ResourceEventHistory.IsNextPlayArmed);
-            Menu.SetChecked(RecordMenu, ResourceEventHistory.IsNextPlayArmed);
-        }
-
-        [MenuItem(RecordMenu, true)]
-        private static bool CanArmNextPlay()
-        {
-            Menu.SetChecked(RecordMenu, ResourceEventHistory.IsNextPlayArmed);
-            return !EditorApplication.isPlayingOrWillChangePlaymode;
-        }
-
-        [MenuItem(OpenMenu + " %#r")]
+        [MenuItem(OpenMenu + " %#r", false, 10)]
         public static void OpenWorkbench()
         {
             var group = Selection.activeObject as AddressableAssetGroup;

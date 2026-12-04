@@ -13,14 +13,15 @@ namespace YLFramework.Editor.Audio
         private Vector2 _scrollPosition;
         private double _nextRepaint;
 
-        /// <summary>打开或复用音频诊断窗口，并设置标题和最小尺寸。</summary>
-        [MenuItem("YLFramework/Audio/Debug")]
-        private static void Open()
+        /// <summary>打开或复用音频诊断窗口。</summary>
+        [MenuItem("YLFramework/诊断/音频诊断", false, 60)]
+        private static void Open() => GetWindow<AudioKitDebugEditorWindow>();
+
+        /// <summary>在创建窗口和恢复编辑器布局时设置统一标题和最小尺寸。</summary>
+        private void OnEnable()
         {
-            var window = GetWindow<AudioKitDebugEditorWindow>();
-            window.titleContent = new GUIContent("AudioKit Debug");
-            window.minSize = new Vector2(360, 240);
-            window.Show();
+            titleContent = new GUIContent("YL 音频诊断");
+            minSize = new Vector2(360, 240);
         }
 
         /// <summary>播放期间以 0.2 秒间隔节流重绘请求，不订阅音频事件或推进播放。</summary>

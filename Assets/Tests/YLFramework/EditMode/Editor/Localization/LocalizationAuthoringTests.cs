@@ -56,6 +56,12 @@ namespace YLFramework.Tests.Extensions.Data
         [Test]
         public void CurrentGroupDiagnosticsFindUnsafeGatesMissingFontAndDuplicateTextWriters()
         {
+            var menus = TypeCache.GetMethodsWithAttribute<MenuItem>()
+                .Where(method => method.DeclaringType == typeof(LocalizationSetup))
+                .SelectMany(method => method.GetCustomAttributes(typeof(MenuItem), false).Cast<MenuItem>())
+                .Select(attribute => (attribute.menuItem, attribute.validate));
+            Assert.That(menus, Is.EquivalentTo(new[] { ("CONTEXT/LocalizationGroup/YLFramework/本地化/校验当前内容", false) }));
+
             var root = new GameObject("diagnostic-root", typeof(RectTransform), typeof(CanvasGroup));
             try
             {

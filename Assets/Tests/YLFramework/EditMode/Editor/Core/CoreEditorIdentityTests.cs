@@ -66,11 +66,12 @@ namespace YLFramework.Core.Editor.Tests
                 (fullName: "YLFramework.Editor.Common.SplitWindow", oldPath: "Utilities/Windows/SplitWindow.cs", newPath: "Common/Windows/SplitWindow.cs", guid: "c9b6cf7bd9e787f48a839406ebcde184"),
                 (fullName: "YLFramework.Editor.Common.ProjectSettingTools", oldPath: "Utilities/Settings/ProjectSettingTools.cs", newPath: "Common/Settings/ProjectSettingTools.cs", guid: "b265c367d455d4b4c81180460116cb3d"),
                 (fullName: "YLFramework.Editor.Common.ProjectSettingsScriptableObject`1", oldPath: "Utilities/Settings/ProjectSettingsScriptableObject.cs", newPath: "Common/Settings/ProjectSettingsScriptableObject.cs", guid: "5c5731fb2ee10ba46b4c302aeb0c3717"),
-                (fullName: "YLFramework.Editor.Tools.ClearLog", oldPath: "Utilities/Menus/ClearLog.cs", newPath: "Tools/ClearLog.cs", guid: "ffda0101de12441d9fb84fa9c264fc81"),
                 (fullName: "YLFramework.Editor.Tools.OpenFolder", oldPath: "Utilities/Menus/OpenFolder.cs", newPath: "Tools/OpenFolder.cs", guid: "93238e2549504f9cac66e1ad2b041515"),
                 (fullName: "YLFramework.Editor.Core.ScriptableObjectExtensions", oldPath: "Utilities/Assets/ScriptableObjectExtensions.cs", newPath: "Core/ScriptableObjectExtensions.cs", guid: "8f36b44478729c34486b79b7b1ce95f0")
             };
             var assembly = typeof(CreateModuleCommand).Assembly;
+            Assert.That(assembly.GetType("YLFramework.Editor.Tools.ClearLog"), Is.Null);
+            Assert.That(typeof(YLFramework.Editor.Tools.OpenFolder).GetMethod("OpenPackageFolder"), Is.Null);
             var player = CompilationPipeline.GetAssemblies(AssembliesType.Player);
             var playerSources = player.SelectMany(a => a.sourceFiles).Select(Path.GetFullPath).ToArray();
             Assert.That(player.Any(a => a.name == EditorAssemblyName), Is.False);
@@ -397,23 +398,33 @@ namespace YLFramework.Core.Editor.Tests
         }
 
         [Test]
-        public void OnlyNewYLMenuEntriesMustBeUniqueAcrossAllRegisteredMenus()
+        public void CoreCommandsUseTheirExpectedMenusWithoutDuplicateRegistrations()
         {
             var entries = TypeCache.GetMethodsWithAttribute<MenuItem>()
                 .SelectMany(method => method.GetCustomAttributes(typeof(MenuItem), false)
                     .Cast<MenuItem>().Select(attribute => new { method, attribute })).ToArray();
+            var commands = entries.Where(entry => !entry.attribute.validate)
+                .Select(entry => entry.attribute.menuItem).ToArray();
+            Assert.That(commands, Does.Contain("YLFramework/维护/打开持久化数据目录"));
+            Assert.That(commands, Does.Not.Contain("YLFramework/Toolkit/打开目录/Unity Package"));
+            Assert.That(commands, Does.Not.Contain("YLFramework/Toolkit/清空控制台"));
+
             var owned = entries.Where(e => (e.method.DeclaringType.Assembly == typeof(CreateModuleCommand).Assembly ||
                 e.method.DeclaringType.Assembly == typeof(ListenerInitOnLoad).Assembly) &&
                 e.method.DeclaringType.Namespace != null && e.method.DeclaringType.Namespace.StartsWith("YLFramework.Editor.Core", StringComparison.Ordinal)).ToArray();
-            Assert.That(owned.Any(e => e.attribute.menuItem == CreateModuleCommand.MenuPath), Is.True);
-            Assert.That(owned.Any(e => e.attribute.menuItem == "YLFramework/Core/Create Missing Default Resources"), Is.True);
-            Assert.That(owned.Single(e => e.attribute.menuItem == "YLFramework/Core/UI Panel/核验正式资产").method.DeclaringType,
-                Is.EqualTo(typeof(UIPanelAssetValidator)), "Read-only validation has one product-owned menu, not a duplicate author menu.");
+            Assert.That(CreateModuleCommand.MenuPath, Is.EqualTo("Assets/Create/YLFramework/Core/Module"));
+            Assert.That(owned.Select(e => (e.attribute.menuItem, e.attribute.validate, e.method.DeclaringType)),
+                Is.EquivalentTo(new[]
+                {
+                    (CreateModuleCommand.MenuPath, false, typeof(CreateModuleCommand)),
+                    ("YLFramework/开发/补建缺失的默认资源", false, typeof(ListenerInitOnLoad)),
+                    ("YLFramework/维护/校验框架 UI 资产", false, typeof(UIPanelAssetValidator)),
+                    ("YLFramework/诊断/校验选中 UI 资产", false, typeof(UIPanelAssetValidator)),
+                    ("YLFramework/诊断/校验选中 UI 资产", true, typeof(UIPanelAssetValidator))
+                }));
             foreach (var entry in owned)
             {
                 string path = NormalizeMenuPath(entry.attribute.menuItem);
-                Assert.That(path.StartsWith("YLFramework/Core/", StringComparison.Ordinal) ||
-                    path.StartsWith("Assets/Create/YLFramework/Core/", StringComparison.Ordinal), Is.True, path);
                 // 同路径的验证项合法；其他菜单的重复项不属于本测试的所有权范围。
                 var conflicts = entries.Where(e => NormalizeMenuPath(e.attribute.menuItem) == path &&
                     e.attribute.validate == entry.attribute.validate).ToArray();

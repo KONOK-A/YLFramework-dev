@@ -5,7 +5,7 @@ using UnityEngine;
 namespace YLFramework.DataAssets
 {
     /// <summary>保存配置条目引用并提供根内 ID、名称查询；查询结果是共享定义，不是运行时实例。</summary>
-    [CreateAssetMenu(menuName = "YLFramework/Data Assets/Configuration Root", fileName = "DataConfigs")]
+    [CreateAssetMenu(menuName = "YLFramework/通用数据配置", fileName = "DataConfigs", order = 11)]
     public class ScriptableObjectConfigs : ScriptableObject
     {
         /// <summary>编辑器显示名称，不参与管理器按资产对象名进行的根登记。</summary>

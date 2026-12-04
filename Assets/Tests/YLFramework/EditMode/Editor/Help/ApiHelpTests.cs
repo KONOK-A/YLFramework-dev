@@ -441,7 +441,7 @@ namespace YLFramework.Tests.Actions
         }
 
         [Test]
-        public void ActionKitProviderRegistersItsMenuAsAShortcutToTheCommonEditorWindow()
+        public void ActionKitProviderRegistersItsGuidesInTheCommonEditorWindow()
         {
             ActionKitHelpProvider.CreateModule();
             Assert.That(typeof(ActionKitHelpProvider).Assembly.GetName().Name, Is.EqualTo("YLFramework.Editor"));
@@ -454,9 +454,6 @@ namespace YLFramework.Tests.Actions
             var registered = HelpRegistry.GetModules().Single(module => module.Id == ActionKitHelpProvider.ModuleId);
             Assert.That(registered.DisplayName, Is.EqualTo("ActionKit"));
             CollectionAssert.AreEquivalent(ActionKitApiHelpContent.Topics.Select(topic => topic.Id), registered.Create().Guides.Select(page => page.Id));
-            var menu = typeof(ActionKitHelpProvider).GetMethod("Open", BindingFlags.NonPublic | BindingFlags.Static)
-                .GetCustomAttribute<MenuItem>();
-            Assert.That(menu.menuItem, Is.EqualTo("YLFramework/Action/帮助"));
             var asmdef = File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical("Packages/com.kano.ylframework/Editor/YLFramework.Editor.asmdef"));
             StringAssert.IsMatch("\"includePlatforms\"\\s*:\\s*\\[\\s*\"Editor\"\\s*\\]", asmdef);
             StringAssert.DoesNotContain("\"YLFramework.Editor.Help\"", asmdef);

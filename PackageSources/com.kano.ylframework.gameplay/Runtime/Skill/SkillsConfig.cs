@@ -9,7 +9,7 @@ namespace YLFramework.Skill
     /// 技能配表
     /// </summary>
     /// <remarks>保存源技能定义和按 ID 的查找缓存，不持有宿主的技能运行状态。</remarks>
-    [CreateAssetMenu(menuName = "YLFramework/SkillSystem(技能配置)")]
+    [CreateAssetMenu(menuName = "YLFramework/玩法/技能配置", order = 12)]
     public class SkillsConfig : ScriptableObject
     {
 

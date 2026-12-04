@@ -18,10 +18,6 @@ namespace YLFramework.Editor.Audio
         /// <summary>在 Editor 程序集初始化时登记内容工厂，不提前构建页面或初始化音频。</summary>
         static AudioKitHelpProvider() => HelpRegistry.Register(ModuleId, "AudioKit", CreateModule);
 
-        /// <summary>打开帮助窗口并选中 AudioKit 模块。</summary>
-        [MenuItem("YLFramework/Audio/帮助")]
-        private static void Open() => HelpWindow.Open(ModuleId);
-
         /// <summary>建立 Audio 命名空间的公开 API 与指南定义，XML 缺失时提示而不生成或伪造文档。</summary>
         internal static HelpModule CreateModule()
         {
@@ -305,7 +301,7 @@ namespace YLFramework.Editor.Audio
                     "三个分类默认组通过 BindableProperty<AudioMixerGroup>.Value 设置，默认 null，表示直接输出，不写 PlayerPrefs。" +
                     "默认组变化即刻更新对应 Inherit 项，包括暂停、Mute、等待开关重播的请求与 Crossfade 两条 Music；不重播、不改变进度、代次、音调、音量或回调。" +
                     "MixerGroup 覆盖与 Direct 不受影响；覆盖可以使用另一个 Mixer 的组。未知 Mode、空/已销毁的显式 Group、Inherit/Direct 携带非空 Group 均在替换、分配和去重登记前拒绝。池复用清空旧路由。"),
-                HelpBlock.Code("配置资产", "菜单 Assets/Create/YLFramework/Audio/Mixer Config 创建 AudioMixerConfig，Inspector 配置 Mixer/MusicGroup/VoiceGroup/SoundGroup；公开只读属性。",
+                HelpBlock.Code("配置资产", "菜单 Assets/Create/YLFramework/音频/混音器配置 创建 AudioMixerConfig，Inspector 配置 Mixer/MusicGroup/VoiceGroup/SoundGroup；公开只读属性。",
                     "AudioKit.ApplyMixerConfig(config);\nAudioKit.ClearMixerRouting();"),
                 HelpBlock.Paragraph("配置与资源所有权", "分类组可留空；非空组必须属于 config.Mixer，全部留空表示直接输出。Apply 完整校验后复制默认组，只初始化 Settings，不创建 AudioManager/Source/Listener。" +
                     "资产运行中修改需重新 Apply；Clear 未初始化时安全无操作。Clip、config、Mixer、Group 和 Snapshot 均由调用方拥有，Audio 不加载、卸载或销毁资产。" +
@@ -360,7 +356,7 @@ namespace YLFramework.Editor.Audio
                     "Pitch/Priority、去重、路由、自动淡变和事件按需展开，空间参数仅非 2D 显示，Group 仅 MixerGroup 显示，隐藏字段不静默清空。" +
                     "加权模式切换不擦除另一列表，编辑器新增项 Weight=1，旧 Weight=0 继续表示排除。autoFade Tooltip 说明片段秒、短片段同比缩短、循环不可尾淡出；两个组件原字段/GUID 不改，旧数据无需迁移或重存。"),
                 HelpBlock.Notice("输入保护边界", "空/非法输入先校验，不切断旧自有音频；此保护不保证容量拒播、通道关闭、原生启动失败或回调异常时回滚旧声音。"),
-                HelpBlock.Paragraph("AudioClipLibrary 素材组", "菜单 Assets/Create/YLFramework/Audio/Clip Library 创建共享资产；Groups 的 Name 精确区分大小写，不是控制通道名。" +
+                HelpBlock.Paragraph("AudioClipLibrary 素材组", "菜单 Assets/Create/YLFramework/音频/音频库 创建共享资产；Groups 的 Name 精确区分大小写，不是控制通道名。" +
                     "每组 Selection 为 Uniform/Weighted，Entries 每项 Source/Clip/ProjectId/Key/Weight；Uniform 忽略 Weight，Weighted 的 0 排除，所有加权值必须有限且非负。缺组、重名、非法枚举/权重或无候选返回失败，不停止已有播放。" +
                     "Clip 为借用；Resource 使用正式 ProjectId 与 Key 逻辑地址，物理来源由已初始化的 Resource Catalog 决定。应用先 InitializeAsync，再通过 GetAudioClipProvider 装配领域地址；Library 只读取已初始化的 Current，不隐式初始化。来源编号 Clip=0、ExternalProvider=3、Resource=4；1/2 与未知值整组拒绝，即使该项零权重也不跳过、不猜 BundleName、不自动清空或修复未知库。ExternalProvider 必须代码 SetProvider，不自动注册后端。" +
                     "Inspector 使用 SerializedObject，多对象追加分别保留各自列表长度，新条目为 Clip/null/空 ProjectId/空 Key/Weight=1；Undo 保留旧零权重，不随机抽选、不加载、不静默修复配置。当前小写字段正式保存后冷读，不保留旧 PascalCase reader 或一次性迁移窗口。"),
@@ -399,7 +395,7 @@ namespace YLFramework.Editor.Audio
                      "通用注销与生命周期工具使用 YLFramework.Events，不再提供 Audio 专属包装。完整 Timer API 与组件示例见 Foundation / Tools 的 timing 指南及 Documentation~/Modules/Timing.md。")),
             Guide("diagnostics", "诊断与平台入口", "被动读取 Sound 统计与实际 Clip 预算，唯一写操作为显式统计清零，不创建音频宿主。",
                 new[] { typeof(AudioKitDiagnostics), typeof(AudioKitDebugWindow), typeof(AudioKit), typeof(AudioSoundStats) },
-                HelpBlock.Paragraph("打开方式", "YLFramework/Audio/Debug 打开独立 Editor 窗口，复用 Runtime 诊断绘制器；运行 GUI 入口仅存在于 Editor/Development Build。" +
+                HelpBlock.Paragraph("打开方式", "YLFramework/诊断/音频诊断 打开独立 Editor 窗口，复用 Runtime 诊断绘制器；运行 GUI 入口仅存在于 Editor/Development Build。" +
                     "快捷键：桌面/WebGL F1、Android Escape/返回、iOS 四指触屏；旧 Input Manager 或 Both 必须可用。"),
                 HelpBlock.Code("查询与显示", "查询不会初始化播放宿主；List 可复用以减少快照分配。",
                     "int count = AudioKit.SoundCount;\nAudioHandle[] snapshot = AudioKit.GetPlayingSounds();\n" +

@@ -610,10 +610,7 @@ namespace YLFramework.Editor.Buff
                                 menu.AddSeparator(string.Empty);
                             }
 
-                            menu.AddItem(new GUIContent("编辑"), false, () =>
-                            {
-                                OpenProjectSettings("YLFramework/Buff");
-                            });
+                            menu.AddItem(new GUIContent("编辑效果分类"), false, BuffSettingsProvider.Open);
 
                             menu.ShowAsContext();
                         }
@@ -660,12 +657,6 @@ namespace YLFramework.Editor.Buff
 
 
 
-        }
-
-        /// <summary>打开指定的项目设置页。</summary>
-        internal static void OpenProjectSettings(string path)
-        {
-            SettingsService.OpenProjectSettings(path);
         }
 
         /// <summary>记录点击效果的分组与父节点，并处理可能存在的 ID 列表拖拽载荷。</summary>

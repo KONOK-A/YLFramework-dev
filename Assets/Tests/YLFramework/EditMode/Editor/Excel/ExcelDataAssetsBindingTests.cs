@@ -6,8 +6,9 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using YLFramework.DataAssets;
-using Object = UnityEngine.Object;
 using YLFramework.Editor.DataAssets;
+using YLFramework.Integrations.Excel.Editor;
+using Object = UnityEngine.Object;
 
 namespace YLFramework.Tests.Extensions.Data
 {
@@ -122,12 +123,44 @@ namespace YLFramework.Tests.Extensions.Data
             Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_folder + "/Root.asset")), Is.EqualTo(before));
         }
         [Test]
-        public void OptionalSelectedRootMenusAreRegisteredWithoutOrdinaryEditorReferenceToExcel()
+        public void SelectedRootWorkbookMenuReplacesDirectImportAndExportMenus()
         {
-            var type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("YLFramework.Integrations.Excel.Editor.DataAssetsExcelCommands")).Single(t => t != null);
-            var menus = type.GetMethods(BindingFlags.Static | BindingFlags.NonPublic).SelectMany(m => m.GetCustomAttributes<MenuItem>()).Where(m => !m.validate).Select(m => m.menuItem).ToArray();
-            Assert.That(menus, Is.EquivalentTo(new[] { "Assets/YLFramework/Excel/Preview Import Selected Data Root", "Assets/YLFramework/Excel/Export Selected Data Root" }));
-            Assert.That(typeof(ScriptableObjectConfigsController).Assembly.GetReferencedAssemblies().Any(a => a.Name == "YLFramework.Excel.Editor" || a.Name == "MiniExcel"), Is.False);
+            const string WorkbookMenu = "Assets/YLFramework/编辑数据工作簿";
+            var menus = TypeCache.GetMethodsWithAttribute<MenuItem>()
+                .Where(method => method.DeclaringType.Assembly == typeof(DataAssetsWorkbookWindow).Assembly)
+                .SelectMany(method => method.GetCustomAttributes<MenuItem>(),
+                    (method, attribute) => (Method: method, Attribute: attribute))
+                .ToArray();
+
+            Assert.That(menus.Select(entry => (entry.Attribute.menuItem, entry.Attribute.validate, entry.Method.DeclaringType)),
+                Is.EquivalentTo(new[]
+                {
+                    (WorkbookMenu, false, typeof(DataAssetsWorkbookWindow)),
+                    (WorkbookMenu, true, typeof(DataAssetsWorkbookWindow)),
+                    ("YLFramework/数据/Excel 数据工作簿", false, typeof(DataAssetsWorkbookWindow)),
+                    ("YLFramework/数据/Excel 转 JSON", false, typeof(ExcelJsonWindow))
+                }));
+
+            var validate = menus.Single(entry => entry.Attribute.validate).Method;
+            var selection = Selection.objects;
+            var transient = ScriptableObject.CreateInstance<ScriptableObjectConfigs>();
+            try
+            {
+                Selection.activeObject = _root;
+                Assert.That(validate.Invoke(null, null), Is.True);
+                Selection.activeObject = transient;
+                Assert.That(validate.Invoke(null, null), Is.False);
+                Selection.activeObject = null;
+                Assert.That(validate.Invoke(null, null), Is.False);
+            }
+            finally
+            {
+                Selection.objects = selection;
+                Object.DestroyImmediate(transient);
+            }
+
+            Assert.That(typeof(ScriptableObjectConfigsController).Assembly.GetReferencedAssemblies()
+                .Any(reference => reference.Name == "YLFramework.Excel.Editor" || reference.Name == "MiniExcel"), Is.False);
         }
         [Test]
         public void ExplicitPreviewDoesNotPersistWorkbookPathInRuntimeRoot()

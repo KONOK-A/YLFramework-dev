@@ -38,6 +38,7 @@ namespace YLFramework.Tests.Extensions.Domain
             var window = (EditorWindow)ScriptableObject.CreateInstance(type);
             try
             {
+                Assert.That(window.titleContent.text, Is.EqualTo("YL 红点诊断"));
                 Assert.That(EditorWindow.focusedWindow, Is.Not.SameAs(window));
                 Assert.That(EditorApplication.update?.GetInvocationList().Count(callback => ReferenceEquals(callback.Target, window)) ?? 0, Is.EqualTo(1));
                 var before = ReddotManager.CaptureDiagnostics();

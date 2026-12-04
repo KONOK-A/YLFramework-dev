@@ -16,8 +16,10 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         private MessageType _messageType;
         private HybridCLRBuildReport _report;
 
-        [MenuItem("YLFramework/Integrations/HybridCLR")]
-        private static void Open() => GetWindow<HybridCLRWindow>("HybridCLR");
+        [MenuItem("YLFramework/HybridCLR 构建", false, 11)]
+        private static void Open() => GetWindow<HybridCLRWindow>();
+
+        private void OnEnable() => titleContent = new GUIContent("YL HybridCLR 构建");
 
         private void OnGUI()
         {

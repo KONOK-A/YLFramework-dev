@@ -10,7 +10,7 @@
 
 ## 开始使用
 
-打开 `YLFramework/Excel/Data Assets Workbook`，选择已保存的 DataAssets 根，导出工作簿、编辑后预览导入，再明确确认或取消。预览不提交资产；输出工作簿和配置属于使用工程，不写入安装包。
+打开 `YLFramework/数据/Excel 数据工作簿`，选择已保存的 DataAssets 根。导出工作簿，编辑后预览导入，再明确确认或取消。预览只展示差异，输出工作簿和配置归使用工程所有。
 
 - [Excel 使用手册](Documentation~/README.md)：表头、字段转换、代码入口、提交与故障恢复。
 - [Gameplay 适配](Documentation~/Gameplay.md)：Skill / Buff / Mission / Equipment 的条件程序集和导入流程。

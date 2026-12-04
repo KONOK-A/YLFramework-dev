@@ -74,9 +74,7 @@ namespace YLFramework.Editor.Skill
                 return;
             }
 
-            ConfigsWindow window = EditorWindow.GetWindow<ConfigsWindow>();
-            window.Show();
-            window.SetCurrentConfigs(skillsConfig);
+            EditorWindow.GetWindow<ConfigsWindow>().SetCurrentConfigs(skillsConfig);
         }
 
 

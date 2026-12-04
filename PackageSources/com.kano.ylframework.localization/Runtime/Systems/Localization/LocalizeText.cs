@@ -7,7 +7,7 @@ namespace YLFramework.Localization
     /// <summary>UGUI Text 的官方字符串及可选字体绑定，无反射或 ResourceImage 依赖。</summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Text))]
-    [AddComponentMenu("YLFramework/Localization/Localize Text")]
+    [AddComponentMenu("YLFramework/本地化/Localize Text")]
     public sealed class LocalizeText : LocalizationBehaviour
     {
         [SerializeField] private LocalizedString _stringReference = new LocalizedString();

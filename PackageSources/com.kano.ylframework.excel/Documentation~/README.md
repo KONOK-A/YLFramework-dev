@@ -11,12 +11,12 @@ Excel 包把 `.xlsx` 作为作者输入：先解析和校验为一次性预览�
 ## 最小作者流程
 
 1. 在使用工程创建并保存 DataAssets 根，使用 DataAssets 工具创建条目、修复诊断；根和条目不能有未保存改动。
-2. 打开 `YLFramework/Excel/Data Assets Workbook`，明确选择 `Data Root`，点击 `Export Workbook` 选择输出文件。父目录必须存在。
+2. 打开 `YLFramework/数据/Excel 数据工作簿`，选择 `Data Root`，点击 `Export Workbook` 选择输出文件。父目录必须存在。
 3. 编辑导出的 `.xlsx`，保留三行表头和稳定 ID。导出会替换整个目标工作簿，包括其他工作表与格式，覆盖前先确认。
 4. 选择已有工作簿后点击 `Preview Import`，检查 `Errors`、新增 / 更新 / 删除差异，再确认提交；关闭窗口或取消均不写入目标。
 5. 确认成功后检查资产字段和引用。文件、目标或依赖引用在预览后变化时，重新生成预览，不能强行复用原计划。
 
-Project 右键菜单位于 `Assets/YLFramework/Excel/`，这是菜单名而非输出目录。普通 DataAssets Inspector 不需要 Excel。最近工作簿按根 GUID 以 `YLFramework.DataAssets.LastWorkbook.` 前缀保存在本机 `EditorPrefs`，不序列化到配置中；忘记路径不删除文件，工作簿存在时才允许定位目录。
+也可以在 Project 中右键单击 DataAssets 根，选择 `YLFramework/编辑数据工作簿` 打开绑定该根的面板。普通 DataAssets Inspector 可独立使用。最近工作簿按根 GUID 以 `YLFramework.DataAssets.LastWorkbook.` 前缀保存在本机 `EditorPrefs`。忘记路径只清除本机偏好。工作簿存在时可以定位目录。
 
 ## 工作簿格式
 
@@ -62,7 +62,7 @@ SO 必须有唯一 `ExcelScriptableObjectId` 标记字段，或可识别的 `id`
 | DataAssets | `DataAssetsExcelCommands.Export(root, path)` / `PreviewImport(root, path)`，校验根绑定与条目所有权 |
 | 公共预览窗口 | `ExcelAuthoringCommands.ShowPreview(plan)`，窗口持有并在关闭时释放计划 |
 
-JSON 的界面入口为 `YLFramework/Excel/Workbook To JSON`。`excludePrefix` 按大小写精确排除列；输出父目录须存在，提交前会复核输入和输出文件哈希。
+在 `YLFramework/数据/Excel 转 JSON` 选择输入与输出。`excludePrefix` 按大小写精确排除列。输出父目录须存在，提交前会复核输入和输出文件哈希。
 
 对于自定义 Editor 代码，可让公共窗口接管计划：
 

@@ -1,6 +1,6 @@
 # Basic UI
 
-导入本 Sample 后，运行菜单 `YLFramework/Localization/Samples/Create Basic UI`。它只在新的 `Assets/YLLocalizationDemo_<时间>/` 下生成场景、Core Panel 模板、官方 Locale、String/Asset Table，以及程序生成的两色 Sprite。
+导入样例后，打开 `YLFramework/样例/创建本地化 UI 示例`。生成器会在新的 `Assets/YLLocalizationDemo_<时间>/` 目录下创建场景、Core Panel 模板、官方 Locale、String/Asset Table 和两张纯色 Sprite。
 
 先显式保存或关闭未命名场景，处理已有 Addressables 的脏修改。生成器不覆盖目录、不保存已有场景；已有 Localization Settings 不会被替换。未配置时会在样例目录创建官方 Settings 并将其设为当前设置。
 

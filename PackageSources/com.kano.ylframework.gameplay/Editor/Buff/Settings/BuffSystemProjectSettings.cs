@@ -13,7 +13,7 @@ namespace YLFramework.Editor.Buff
     /// <summary>在 Project Settings 中编辑 Buff 效果分类，并展示其余只读设置。</summary>
     public class BuffSettingsProvider : SettingsProvider
     {
-
+        private const string SettingsPath = "Project/YLFramework/Buff";
         private static BuffSettingsProvider _instance;
 
         /// <summary>按需创建的项目级 Buff 设置页实例。</summary>
@@ -23,12 +23,15 @@ namespace YLFramework.Editor.Buff
             {
                 if (_instance == null)
                 {
-                    _instance = new BuffSettingsProvider("YLFramework/Buff", SettingsScope.Project);
+                    _instance = new BuffSettingsProvider(SettingsPath, SettingsScope.Project);
                 }
 
                 return _instance;
             }
         }
+
+        /// <summary>从效果作者工具打开 Buff 项目设置。</summary>
+        internal static void Open() => SettingsService.OpenProjectSettings(SettingsPath);
 
         /// <summary>为给定路径、范围与搜索词构造设置页。</summary>
         /// <param name="path">设置窗口中的页面路径。</param>

@@ -60,11 +60,13 @@ namespace YLFramework.Core.Examples
         private bool _isBaseModule;
         private string _defaultStartUpScene = "";
 
+        private void OnEnable() => titleContent = new GUIContent("YL 生成 Module");
+
         /// <summary>通过创建菜单打开固定尺寸的模块参数窗口。</summary>
-        [MenuItem(MenuPath)]
+        [MenuItem(MenuPath, false, 10)]
         private static void CreateModuleItem()
         {
-            var window = GetWindowWithRect<CreateModuleCommand>(new Rect(0, 0, 420, 280), true, "YL Core Module");
+            var window = GetWindowWithRect<CreateModuleCommand>(new Rect(0, 0, 420, 280), true);
             window.Show();
         }
 

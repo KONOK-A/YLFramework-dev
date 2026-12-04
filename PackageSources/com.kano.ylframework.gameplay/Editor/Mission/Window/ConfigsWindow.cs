@@ -1,11 +1,7 @@
-using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
-using static UnityEditor.Progress;
 using YLFramework.Editor.Common;
 using YLFramework.Mission;
 
@@ -16,11 +12,8 @@ namespace YLFramework.Editor.Mission
     {
 
         /// <summary>从菜单取得并显示任务配表窗口。</summary>
-        [MenuItem("Window/YLFramework/MissionSystem", false, 10)]
-        static void Open()
-        {
-            GetWindow<ConfigsWindow>().Show();
-        }
+        [MenuItem("YLFramework/玩法/任务配置", false, 37)]
+        private static void Open() => GetWindow<ConfigsWindow>();
 
         #region 字段
 
@@ -61,16 +54,6 @@ namespace YLFramework.Editor.Mission
         internal MissionsConfig CurrentMissionConfig;
 
         private float _timer = 0;
-
-        /// <summary>窗口保留的任务显示 ID 状态。</summary>
-        internal int CurrentShowMissionId = 0;
-
-        /// <summary>窗口保留的参数显示索引状态。</summary>
-        internal int CurrentShowParamIndex = 0;
-
-        /// <summary>窗口保留的默认任务选择标记，-1 表示未指定。</summary>
-        internal static int DefaultSelectMissionId = -1;
-
 
         private GUIContent[] _leftToolbarContents = null;
 
@@ -113,9 +96,9 @@ namespace YLFramework.Editor.Mission
         #region 生命周期
 
         /// <summary>初始化任务窗口标题和悬停说明。</summary>
-        private void Awake()
+        private void OnEnable()
         {
-            titleContent = new GUIContent("任务配置窗口", "任务配置窗口");
+            titleContent = new GUIContent("YL 任务配置", "任务配置窗口");
         }
 
         /// <summary>以编辑器更新次数节流窗口重绘。</summary>

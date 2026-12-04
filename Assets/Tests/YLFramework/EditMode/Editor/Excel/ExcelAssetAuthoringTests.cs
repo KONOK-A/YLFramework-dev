@@ -258,9 +258,11 @@ namespace YLFramework.Tests.Extensions.Data
             var plan = Preview(path);
             var commands = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("YLFramework.Integrations.Excel.Editor.ExcelAuthoringCommands")).Single(t => t != null);
             var window = (EditorWindow)commands.GetMethod("ShowPreview").Invoke(null, new[] { plan });
+            string initialTitle = window.titleContent.text;
             window.titleContent = new GUIContent(WindowTitle);
             window.Repaint();
             window.Close();
+            Assert.That(initialTitle, Is.EqualTo("YL Excel 导入预览"));
             Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Cancelled"));
             Assert.That(OwnerBytes(), Is.EqualTo(before));
             Assert.That(Resources.FindObjectsOfTypeAll<AssetRow>().Length, Is.EqualTo(originalCount));

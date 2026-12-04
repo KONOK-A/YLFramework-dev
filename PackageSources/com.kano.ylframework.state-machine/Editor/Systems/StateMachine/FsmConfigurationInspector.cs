@@ -12,7 +12,7 @@ namespace YLFramework.Editor.StateMachine
         public override void OnInspectorGUI()
         {
             var controller = (RuntimeFsmController)target;
-            if (GUILayout.Button("Open YL Asset FSM Graph"))
+            if (GUILayout.Button("打开状态机编辑器"))
             {
                 controller.RefreshStateScripts();
                 Context.Instance.RuntimeFsmControllerGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(controller));

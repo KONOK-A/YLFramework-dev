@@ -18,7 +18,7 @@ namespace YLFramework.Audio
     /// <summary>具名素材组播放所有者；自有音源为 2D，借源保留调用方空间配置，复用唯一内核与显式命名通道。</summary>
     /// <remarks>素材组与控制通道是两种身份。失活取消 pending 并停止自有播放；不控制其他组件的通道。
     /// 均匀/加权只抽选一次，坏组和加载失败不停止旧播放。自定义 Music 通道不占缺省双声部。</remarks>
-    [AddComponentMenu("YLFramework/Audio/Group Player")]
+    [AddComponentMenu("YLFramework/音频/Group Player")]
     public sealed class AudioGroupPlayer : MonoBehaviour
     {
         [SerializeField] private AudioClipLibrary library;

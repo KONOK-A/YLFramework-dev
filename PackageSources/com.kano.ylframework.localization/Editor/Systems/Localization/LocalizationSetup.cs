@@ -11,17 +11,11 @@ using RuntimeGroup = YLFramework.Localization.LocalizationGroup;
 
 namespace YLFramework.Editor.Localization
 {
-    /// <summary>复用官方窗口和 drawer，仅增加当前引用的定位及稳定身份复制。</summary>
+    /// <summary>为当前本地化组提供诊断，并为官方引用提供定位和稳定身份复制。</summary>
     [InitializeOnLoad]
     public static class LocalizationSetup
     {
         static LocalizationSetup() => EditorApplication.contextualPropertyMenu += AddReferenceActions;
-
-        [MenuItem("YLFramework/Localization/Official Settings")]
-        private static void OpenSettings() => SettingsService.OpenProjectSettings("Project/Localization");
-
-        [MenuItem("YLFramework/Localization/Official Tables")]
-        private static void OpenTables() => EditorApplication.ExecuteMenuItem("Window/Asset Management/Localization Tables");
 
         /// <summary>只读检查当前组、官方引用、字体和同目标重复写入，不扫描或修复全项目。</summary>
         public static IReadOnlyList<string> ValidateGroup(RuntimeGroup group)
@@ -69,7 +63,7 @@ namespace YLFramework.Editor.Localization
             return errors;
         }
 
-        [MenuItem("CONTEXT/LocalizationGroup/Validate Current Content")]
+        [MenuItem("CONTEXT/LocalizationGroup/YLFramework/本地化/校验当前内容", false, 1000)]
         private static void ValidateSelectedGroup(MenuCommand command)
         {
             var group = command.context as RuntimeGroup;
@@ -93,9 +87,9 @@ namespace YLFramework.Editor.Localization
             if (field == null || !typeof(LocalizedReference).IsAssignableFrom(field.FieldType))
                 return;
             var selected = field;
-            menu.AddItem(new GUIContent("YL Localization/Copy Stable Excel Reference"), false, () =>
+            menu.AddItem(new GUIContent("YLFramework/本地化/复制 Excel 稳定引用"), false, () =>
                 Run(target, () => GUIUtility.systemCopyBuffer = LocalizationReferenceAuthoring.CopyReference((LocalizedReference)selected.GetValue(target))));
-            menu.AddItem(new GUIContent("YL Localization/Locate Official Table"), false, () =>
+            menu.AddItem(new GUIContent("YLFramework/本地化/定位本地化表"), false, () =>
                 Run(target, () => LocalizationReferenceAuthoring.PingReference((LocalizedReference)selected.GetValue(target))));
         }
 

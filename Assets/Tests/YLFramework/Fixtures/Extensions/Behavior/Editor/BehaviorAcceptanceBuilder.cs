@@ -15,7 +15,7 @@ namespace YLFramework.Behavior.Acceptance
     {
         private const string Root = "Assets/Tests/YLFramework/Fixtures/Extensions/Behavior";
 
-        [MenuItem("Tools/YLFramework/Behavior Acceptance/Generate Owned Fixture")]
+        [MenuItem("YLFramework/开发/生成行为验收夹具", false, 95)]
         public static void GenerateMenu() => Generate();
 
         public static string Generate(bool development = false, Action<string> folderCreated = null)

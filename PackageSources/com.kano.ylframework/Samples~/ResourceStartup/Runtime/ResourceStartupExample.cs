@@ -118,13 +118,13 @@ namespace YLFramework.Samples.Resource
         /// <summary>显式重试已销毁组件留下的真实关闭责任，不丢 owner、不强制释放外部租约。</summary>
         public static Task RetryPendingShutdownsAsync() => Task.WhenAll(_pendingShutdowns.ToArray().Select(CloseSessionAsync));
 
-        [ContextMenu("Start Addressables Example (Play Only)")]
+        [ContextMenu("YLFramework/样例/启动资源示例（仅运行模式）")]
         public void Begin() => Observe(StartExampleAsync(), _session);
 
-        [ContextMenu("Stop Or Retry Example Shutdown")]
+        [ContextMenu("YLFramework/样例/停止示例或重试关闭")]
         public void StopExample() => Observe(StopExampleAsync(), _session);
 
-        [ContextMenu("Retry Retained Shutdown Owners")]
+        [ContextMenu("YLFramework/样例/重试关闭待处理的资源会话")]
         private void RetryShutdowns() => Observe(RetryPendingShutdownsAsync());
 
         private static async Task<string> LoadBusinessAsync(Session session, string messageKey, string dataKey,

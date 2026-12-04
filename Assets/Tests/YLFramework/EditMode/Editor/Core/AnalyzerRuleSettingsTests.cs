@@ -34,8 +34,8 @@ namespace YLFramework.Core.Editor.Tests
                 "YL0001", "YL0002", "YL0003", "YL0004", "YL0005", "YL0006", "YL0007", "YL0008", "YL0009", "YL0010", "YL0011"
             }));
             var menus = TypeCache.GetMethodsWithAttribute<MenuItem>().SelectMany(method => method.GetCustomAttributes<MenuItem>())
-                .Where(menu => menu.menuItem == "YLFramework/Core/分析器规则" && !menu.validate).ToArray();
-            Assert.That(menus.Length, Is.EqualTo(1));
+                .Where(menu => menu.menuItem == "YLFramework/Core/分析器规则");
+            Assert.That(menus, Is.Empty);
             Assert.That(Directory.GetFiles(global::YLFramework.Testing.PackageTestPaths.Physical("Assets"), "*.ruleset", SearchOption.AllDirectories).OrderBy(path => path), Is.EqualTo(files));
             Assert.That(Enumerable.Range(0, SceneManager.sceneCount).Select(index => SceneManager.GetSceneAt(index).isDirty), Is.EqualTo(scenes));
         }

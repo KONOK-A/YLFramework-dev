@@ -309,7 +309,7 @@ try {
                 $package = @((Get-YLRegistryPackageSet -Root $sources) | Where-Object id -CEQ 'com.kano.ylframework')[0]
                 $payload = Read-YLRegistryTarball -Path (Fixture-Tar 'com.kano.ylframework')
                 Check ($package.payloadSha256 -ceq $payload.payloadSha256) 'Product authoring tools/settings were removed from the payload.'
-                foreach ($path in @('Editor/Tools/OpenFolder.cs', 'Editor/Tools/ClearLog.cs', 'Editor/Tools/RegistryPositive.cs', 'Editor/Settings/RegistryPositive.cs')) {
+                foreach ($path in @('Editor/Tools/OpenFolder.cs', 'Editor/Common/Settings/ProjectSettingTools.cs', 'Editor/Tools/RegistryPositive.cs', 'Editor/Settings/RegistryPositive.cs')) {
                     Check ($path -cin $payload.files.path -and ($path + '.meta') -cin $payload.files.path) "Legitimate authoring input was rejected: $path"
                 }
             }

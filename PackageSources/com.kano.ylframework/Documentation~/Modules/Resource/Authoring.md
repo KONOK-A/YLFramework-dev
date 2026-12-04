@@ -7,14 +7,14 @@
 ## 第一次配置
 
 1. 在 `Window > Asset Management > Addressables > Groups` 建立本工程的默认 Settings。在官方工具中确定目标平台，已配置的 Profile 可从工作台顶栏切换。
-2. 打开 **YLFramework → Resource → 工作台**，在 **资源编排** 中把真实资产拖入已有分组。建议使用稳定且唯一的资源地址，如 `game/ui/inventory`。根据实际加载方式，在分组详情中启用资源目录的地址、GUID 或标签发布键。
+2. 打开 **YLFramework → 资源工作台**，在 **资源编排** 中把真实资产拖入已有分组。建议使用稳定且唯一的资源地址，如 `game/ui/inventory`。根据实际加载方式，在分组详情中启用资源目录的地址、GUID 或标签发布键。
 3. 使用 Labels 表达 Runtime 集合。Group 表达编辑与分包策略，不当作可运行时查询的私有组。
 4. 启用官方 Settings 中的 **Only update catalogs manually**（对应 `DisableCatalogUpdateOnStartup`），关闭自动启动更新检查。只用本地 Catalog 时，若此选项置灰，先勾选 **Build Remote Catalog** 以修改此选项，再将 **Build Remote Catalog** 关回去，之后才构建。在 Settings 中核对正式 Player 构建器，Unity 2022.3 使用 `BuildScriptPackedMode`，Unity 6 使用 `BuildScriptSchemaDriven`。已有 Settings 可能仍登记旧构建器，请在官方工具中显式选择对应脚本。编辑器运行模式可以独立选择。保存确认过的 Settings、Group、Schema 和场景。
 5. 在工作台点击 **检查配置**。如果报告键冲突，可分别定位涉及的条目。浏览窗口不初始化 Runtime，也不自动切换 Profile、平台或保存场景。
 
 ## 打开资源工作台
 
-打开 **YLFramework → Resource → 工作台**（Windows 快捷键 `Ctrl+Shift+R`）。**总览** 可选择当前 Settings、检查配置并打开官方工具。**资源编排** 管理分组、条目和标签。**构建与交付** 提供常量生成、构建预检、全量构建及内容更新。**运行诊断** 提供请求事件与责任快照。分组策略、常量生成、全量构建和运行诊断中的 **?** 可就地展开或收起说明。
+打开 **YLFramework → 资源工作台**（Windows 快捷键 `Ctrl+Shift+R`）。**总览** 可选择当前 Settings、检查配置并打开官方工具。**资源编排** 管理分组、条目和标签。**构建与交付** 提供常量生成、构建预检、全量构建及内容更新。**运行诊断** 提供请求事件与责任快照。分组策略、常量生成、全量构建和运行诊断中的 **?** 可就地展开或收起说明。
 
 在 Project 右键单选 Settings、Group 或已登记主资产，选择 **YLFramework → 在资源工作台中定位**。通过文件夹登记的成员会定位到来源登记。选中一个或多个资产后，可通过 **YLFramework → 添加到资源工作台…** 打开添加表单。Project 菜单查找主资产和添加资产时优先使用窗口当前的 Settings，否则使用工程默认设置。Editor 脚本可调用 `ResourceWorkbenchWindow.OpenWorkbench()`。使用资源地址或官方引用的 `ResourceImage` 也提供 Inspector 定位。
 
@@ -127,8 +127,8 @@ var signature = ResourceContentManifestWriter.Sign(payload, keyId, signingKey);
 
 ## 运行资源样例
 
-1. 在 Package Manager 的 Samples 中导入 **Resource Startup**。准备并保存官方 Settings 后，执行 `YLFramework/Samples/Create Resource Startup Example`。生成器只保存本次创建的样例资产和场景，不保存或关闭用户已有场景。
-2. 打开生成的 `Bootstrap.unity`，进入 Play Mode。在 `ResourceStartupExample` 组件上下文菜单选择 **Start Addressables Example (Play Only)**，查看 Inspector 的 **Runtime Result**。
-3. 用 **Stop Or Retry Example Shutdown** 等待正常关闭；Player 验证则先按上述流程构建正式内容。源码见[样例运行组件](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)。
+1. 在 Package Manager 的 Samples 中导入 **Resource Startup**。准备并保存官方 Settings 后，执行 `YLFramework/样例/创建资源启动示例`。生成器只保存本次创建的样例资产和场景，不保存或关闭用户已有场景。
+2. 打开生成的 `Bootstrap.unity`，进入 Play Mode。在 `ResourceStartupExample` 组件上下文菜单选择 **YLFramework → 样例 → 启动资源示例（仅运行模式）**，查看 Inspector 的 **Runtime Result**。
+3. 用 **YLFramework → 样例 → 停止示例或重试关闭** 等待正常关闭；Player 验证则先按上述流程构建正式内容。源码见[样例运行组件](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)。
 
-若需复查进入 Play 时很快结束的请求，在 **工作台 → 运行诊断 → 请求事件** 点 **预约下次运行**，也可从 **YLFramework → Resource → 录制下次运行** 菜单预约。复现后可按状态或关键词筛选，再复制脱敏事件。需要查看当前责任时，在 **责任快照** 中显式采集。录制周期、历史和分享规则见[停止与诊断](../Resource.md#停止与诊断)。
+若需复查进入 Play 时很快结束的请求，在 **工作台 → 运行诊断 → 请求事件** 点 **预约下次运行**。复现后可按状态或关键词筛选，再复制脱敏事件。需要查看当前责任时，在 **责任快照** 中显式采集。录制周期、历史和分享规则见[停止与诊断](../Resource.md#停止与诊断)。

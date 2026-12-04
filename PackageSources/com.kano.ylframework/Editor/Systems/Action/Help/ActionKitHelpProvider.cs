@@ -15,15 +15,9 @@ namespace YLFramework.Editor.Actions
     {
         /// <summary>帮助注册表和窗口定位 ActionKit 时使用的稳定标识。</summary>
         internal const string ModuleId = "actionkit";
-        /// <summary>打开 ActionKit 帮助的编辑器菜单路径。</summary>
-        internal const string MenuPath = "YLFramework/Action/帮助";
 
         /// <summary>在 Editor 程序集初始化时登记内容工厂，不提前创建帮助内容。</summary>
         static ActionKitHelpProvider() => HelpRegistry.Register(ModuleId, "ActionKit", CreateModule);
-
-        /// <summary>打开帮助窗口并选中 ActionKit 模块。</summary>
-        [MenuItem(MenuPath)]
-        private static void Open() => HelpWindow.Open(ModuleId);
 
         /// <summary>从当前已加载的核心及可选包装程序集建立帮助定义，不执行示例或运行时属性。</summary>
         internal static HelpModule CreateModule()

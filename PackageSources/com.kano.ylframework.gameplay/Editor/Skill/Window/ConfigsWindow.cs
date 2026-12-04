@@ -1,10 +1,7 @@
-using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 using YLFramework.Editor.Common;
 using YLFramework.Skill;
 
@@ -15,17 +12,12 @@ namespace YLFramework.Editor.Skill
     {
 
         /// <summary>从菜单取得并显示技能配表窗口。</summary>
-        [MenuItem("Window/YLFramework/SkillSystem", false, 10)]
-        static void Open()
-        {
-            GetWindow<ConfigsWindow>().Show();
-        }
+        [MenuItem("YLFramework/玩法/技能配置", false, 33)]
+        private static void Open() => GetWindow<ConfigsWindow>();
 
         #region 字段
 
         private const string SelectGuidKey = "YLFramework.Skill.SelectedConfig";
-
-        //private Rect left;
 
         private GUIContent _currentSkillConfigContent;
 
@@ -49,12 +41,6 @@ namespace YLFramework.Editor.Skill
         internal SkillsConfig CurrentSkillConfig;
 
         private float _timer = 0;
-
-        /// <summary>窗口保留的技能显示 ID 状态。</summary>
-        internal int CurrentShowSkillId = 0;
-
-        /// <summary>窗口保留的默认技能选择标记，-1 表示未指定。</summary>
-        internal static int DefaultSelectSkillId = -1;
 
         private Vector2 _rightScrollPosition;
 
@@ -90,9 +76,9 @@ namespace YLFramework.Editor.Skill
         #region 生命周期
 
         /// <summary>设置技能窗口标题和悬停说明。</summary>
-        private void Awake()
+        private void OnEnable()
         {
-            titleContent = new GUIContent("技能配置窗口", "技能配置窗口");
+            titleContent = new GUIContent("YL 技能配置", "技能配置窗口");
         }
 
         /// <summary>按编辑器更新次数节流窗口重绘。</summary>

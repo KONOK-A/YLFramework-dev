@@ -35,7 +35,9 @@ namespace YLFramework.Editor.Localization.DataAssets
             return errors;
         }
 
-        [MenuItem("Assets/YLFramework/Localization/Validate Data References", false, 2110)]
+        private const string ValidateMenu = "Assets/YLFramework/本地化/校验数据引用";
+
+        [MenuItem(ValidateMenu, false, 2116)]
         private static void ValidateSelected()
         {
             var root = Selection.activeObject as ScriptableObjectConfigs;
@@ -47,7 +49,7 @@ namespace YLFramework.Editor.Localization.DataAssets
                     Debug.LogError(error, root);
         }
 
-        [MenuItem("Assets/YLFramework/Localization/Validate Data References", true)]
+        [MenuItem(ValidateMenu, true)]
         private static bool CanValidateSelected() => Selection.activeObject is ScriptableObjectConfigs;
     }
 }

@@ -275,10 +275,7 @@ namespace YLFramework.Editor.Buff
                     menu.AddSeparator(string.Empty);
                 }
 
-                menu.AddItem(new GUIContent("编辑"), false, () =>
-                {
-                    EffectListTree.OpenProjectSettings("YLFramework/Buff");
-                });
+                menu.AddItem(new GUIContent("编辑效果分类"), false, BuffSettingsProvider.Open);
 
                 menu.ShowAsContext();
             }

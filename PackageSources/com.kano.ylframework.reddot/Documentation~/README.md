@@ -77,7 +77,7 @@ public sealed class ReddotExample : MonoBehaviour
 
 ## 绑定指示器
 
-在 GameObject 上添加 `YLFramework/Reddot` 组件，配置 Path 与 Indicator。当前序列化字段是 `path` / `indicator`，运行时属性是 `Path` / `Indicator`。
+在 GameObject 上添加 `YLFramework/红点/Reddot` 组件，配置 Path 与 Indicator。当前序列化字段是 `path` / `indicator`，运行时属性是 `Path` / `Indicator`。
 
 组件在启用时订阅自己的路径并立即刷新，停用或销毁时精确退订，不移除业务来源，也不主动重置指示器的现有显隐。`Refresh()` 可显式同步表现。
 
@@ -128,7 +128,7 @@ public sealed class ReddotExample : MonoBehaviour
 
 ## 只读诊断
 
-打开 `YLFramework/Red Dots/Diagnostics`。窗口展示规范路径、值/规则、本节点值、集合与租约计数、数值 sourceId/值、订阅数、generation、dirty 节点和 Batch 状态。它不持有回调/Unity 对象调试引用，也不为业务 sourceId 发明标签。
+打开 `YLFramework/诊断/红点诊断`。窗口展示规范路径、值/规则、本节点值、集合与租约计数、数值 sourceId/值、订阅数、generation、dirty 节点和 Batch 状态。它不持有回调/Unity 对象调试引用，也不为业务 sourceId 发明标签。
 
 自动捕获限频 4 Hz，仅在窗口聚焦或显式启用 `Auto Sample When Unfocused` 时执行；`Capture` 只采样一次。关闭或禁用窗口即解除 Editor 更新回调，不创建 Runtime 宿主或全局采样服务。
 

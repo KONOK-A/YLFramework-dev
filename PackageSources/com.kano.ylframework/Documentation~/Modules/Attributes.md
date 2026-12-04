@@ -58,7 +58,7 @@
 
 ## Core 使用诊断
 
-Editor 内可从 `YLFramework/Core/帮助` 阅读规则和接入摘要；`YLFramework/Toolkit/帮助` 提供 Foundation 展示元数据导航。两个帮助入口均只读。配置与接入自检位于 `Project Settings > YLFramework > Analyzers`，也可从 `YLFramework/Core/分析器规则` 打开；文件写入必须先预览再明确应用。
+打开 `YLFramework/帮助` 并选择 Core，可阅读规则和接入摘要。Foundation / Tools 模块提供展示元数据导航。配置与接入自检位于 `Project Settings > YLFramework > Analyzers`，文件写入必须先预览再明确应用。
 
 六个 marker 位于 [`Runtime/Core/Attributes/`](../../Runtime/Core/Attributes/)，namespace `YLFramework.Core.RoslynAnalyzers`、程序集 `YLFramework.Runtime`，只提供编译元数据，不执行运行时权限检查。
 
@@ -187,7 +187,7 @@ using var rental = ListPool<int>.Rent(out var owned); // 正常作用域归还
 
 DLL 的 Importer 禁用 Any / Editor / 普通平台，关闭自动 Runtime 引用，仅标为 `RoslynAnalyzer`。它位于 `YLFramework.Runtime` 的 asmdef 范围内；分析范围由 Runtime 及真实引用消费者决定，Editor / Tests / 游戏 / 预定义程序集应按引用图和实际 csc 输入核对。不要复制第二套 DLL 扩大范围，不把 Analyzer 或 Roslyn 依赖添加为 Player Runtime 引用，也不要为启用自有诊断关闭其他分析器的规则。
 
-推荐从 `YLFramework/Core/分析器规则` 打开原生 Project Settings 页面，流程为：选择业务程序集、调整单 ID、预览原文/新内容、明确应用。选项为继承、Warning、Error、关闭（None）；**继承是移除本地覆盖，不代表强制恢复 Warning**。页面不会建立第二套 ScriptableObject 设置，也不会写全局 `Assets/Default.ruleset`。
+打开 `Project Settings > YLFramework > Analyzers`，选择业务程序集、调整单 ID、预览原文和新内容，再明确应用。选项为继承、Warning、Error、关闭（None）。**选择继承会移除本地覆盖，最终生效级别由编译配置决定。** 页面只写选中程序集的规则集。
 
 - 业务 asmdef：使用其同目录唯一局部 ruleset；没有时建议 `<AssemblyName>.ruleset`。
 - 预定义程序集：使用 `Assets/Assembly-CSharp.ruleset`、`Assembly-CSharp-firstpass.ruleset`、`Assembly-CSharp-Editor.ruleset` 或 `Assembly-CSharp-Editor-firstpass.ruleset`，只允许实际选定的原生程序集名称。

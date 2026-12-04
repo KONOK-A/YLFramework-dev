@@ -17,10 +17,6 @@ namespace YLFramework.Editor.Help
         /// <summary>在 Editor 初始化时注册内容工厂，内容留到模块被选中时才建立。</summary>
         static FoundationToolsHelpProvider() => HelpRegistry.Register(ModuleId, "Foundation / Tools", CreateModule);
 
-        /// <summary>从 Toolkit 菜单打开公共帮助窗口并选中本模块。</summary>
-        [MenuItem("YLFramework/Toolkit/帮助")]
-        private static void Open() => HelpWindow.Open(ModuleId);
-
         /// <summary>建立指南与明确选定的类型，并按实际程序集指定 XML 读取路径；不生成缺失 XML。</summary>
         private static HelpModule CreateModule()
         {
@@ -67,8 +63,8 @@ namespace YLFramework.Editor.Help
                     HelpBlock.Paragraph("取色便利工具", "ColorSelector 的控件、渲染与窗口统一位于 Utilities/UI/ColorSelector，不是 Foundation 基础机制。" +
                         "窗口通过 Module.OpenPanel/OpenPanelAsync 显式打开，按 Prefab 默认、规则快照和本次覆盖合成；控件读取最近 Panel 的 IsLoaded/IsInputBlocked，无 Panel 时沿默认输入行为。" +
                         "IUIInputGate 与自定义宿主门禁已退出，不新增 Manager 或要求控件脱离 Core 编译。"),
-                    HelpBlock.Paragraph("Editor 入口", "使用 YLFramework/Resource/工作台 编排官方 Addressables 分组、条目和标签，检查设置、生成常量、构建内容或查看运行诊断。分组策略和编辑器运行模式仍保存在各自的官方配置中。" +
-                        "YLFramework/Toolkit 下保留日志清理、打开目录与帮助。生成物与构建操作不从 Help 执行。" +
+                    HelpBlock.Paragraph("Editor 入口", "使用 YLFramework/资源工作台 编排官方 Addressables 分组、条目和标签，检查设置、生成常量、构建内容或查看运行诊断。分组策略和编辑器运行模式仍保存在各自的官方配置中。" +
+                        "通过 YLFramework/维护/打开持久化数据目录 定位当前项目的数据。通过 YLFramework/帮助 切换帮助模块。" +
                         "Action/Audio 保持各自帮助和成熟工具，不在此复制其 API 文档。"),
                     HelpBlock.Paragraph("资源工作台诊断与交付",
                         "在 Project 右键定位或添加资产。资源编排支持拖放、地址直编、标签复选与单步撤销。" +

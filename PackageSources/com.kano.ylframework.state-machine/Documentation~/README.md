@@ -19,9 +19,9 @@ Runtime 依赖主包 `YLFramework.Runtime`；Editor 依赖本包 Runtime 与主�
 
 ## 创建第一套配置
 
-1. 在 Project 中选择自己的资产目录，通过 `Assets/Create/YLFramework/Asset FSM/FSMController` 创建配置。此入口会补齐内置节点，不应以空 ScriptableObject 代替正式创建流程。
-2. 打开 `Window/YLFramework/Asset FSM/StateMachineWindow`，选择配置，添加普通状态并指定默认状态；按需要增加子状态机、参数和过渡。
-3. 通过 `Assets/Create/YLFramework/Asset FSM/FSMState` 创建状态脚本，或在选中状态的脚本列表中使用 `Add Script` / `Create And Add` 绑定。
+1. 在 Project 中选择自己的资产目录，通过 `Assets/Create/YLFramework/玩法/状态机控制器` 创建带有内置节点的配置。
+2. 打开 `YLFramework/玩法/状态机编辑器`，选择配置，添加普通状态并指定默认状态。按需要增加子状态机、参数和过渡。
+3. 通过 `Assets/Create/YLFramework/玩法/状态机状态脚本` 创建状态脚本，或在选中状态的脚本列表中使用 `Add Script` / `Create And Add` 绑定。
 4. 在自己的 GameObject 上添加 `FsmController`，在运行层中填入名称与配置；需要共享数据时，在它的 `Start` 前设置 `UserData`。
 5. 进入 Play Mode，控制器在 `Start` 初始化，之后转发 `Update`、`LateUpdate`、`FixedUpdate`。先观察状态进入，再接入实际业务。
 

@@ -26,8 +26,7 @@ namespace YLFramework.Tests.Resource
     [Category("YL.Resource.Addressables")]
     public sealed class ResourceWorkbenchViewTests
     {
-        private const string OpenMenu = "YLFramework/Resource/工作台 %#r";
-        private const string RecordMenu = "YLFramework/Resource/录制下次运行";
+        private const string OpenMenu = "YLFramework/资源工作台";
         private const string LocateMenu = "Assets/YLFramework/在资源工作台中定位";
         private const string WorkbenchRoot = "Editor/Systems/Resource/Workbench/";
         private const string DefaultRegistration = AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName;
@@ -49,23 +48,19 @@ namespace YLFramework.Tests.Resource
         {
             var menuItems = new[] { typeof(ResourceWorkbenchWindow), typeof(ResourceWorkbenchAssetsMenu) }
                 .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
-                .SelectMany(method => method.CustomAttributes)
-                .Where(attribute => attribute.AttributeType == typeof(MenuItem))
-                .Select(attribute => (
-                    Path: (string)attribute.ConstructorArguments[0].Value,
-                    Validate: attribute.ConstructorArguments.Count > 1 && (bool)attribute.ConstructorArguments[1].Value))
+                .SelectMany(method => method.GetCustomAttributes<MenuItem>())
                 .ToArray();
 
-            Assert.That(menuItems, Is.EquivalentTo(new[]
+            const string AddMenu = "Assets/YLFramework/添加到资源工作台…";
+            var commands = menuItems.Where(menu => !menu.validate).Select(menu => (menu.menuItem, menu.priority));
+            Assert.That(commands, Is.EquivalentTo(new[]
             {
-                (OpenMenu, false),
-                (RecordMenu, false),
-                (RecordMenu, true),
-                (LocateMenu, false),
-                (LocateMenu, true),
-                ("Assets/YLFramework/添加到资源工作台…", false),
-                ("Assets/YLFramework/添加到资源工作台…", true)
+                (OpenMenu + " %#r", 10),
+                (LocateMenu, 2090),
+                (AddMenu, 2091)
             }));
+            Assert.That(menuItems.Where(menu => menu.validate).Select(menu => menu.menuItem),
+                Is.EquivalentTo(new[] { LocateMenu, AddMenu }));
         }
 
         [UnityTest]
@@ -96,8 +91,9 @@ namespace YLFramework.Tests.Resource
                 var buildTarget = EditorUserBuildSettings.activeBuildTarget;
                 Assert.That(ResourceSystem.Current, Is.Null);
 
-                ResourceWorkbenchWindow.OpenWorkbench();
+                Assert.That(EditorApplication.ExecuteMenuItem(OpenMenu), Is.True);
                 window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                Assert.That(window.titleContent.text, Is.EqualTo("YL 资源工作台"));
                 yield return WaitFor(() => window.rootVisualElement.Q("workbench-shell") != null);
                 AssertImportedView(window);
                 using (var serialized = new SerializedObject(window))

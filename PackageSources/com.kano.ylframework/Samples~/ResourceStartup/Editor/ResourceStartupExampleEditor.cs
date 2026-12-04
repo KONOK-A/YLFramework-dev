@@ -179,7 +179,7 @@ namespace YLFramework.Samples.Resource.Editor
             }
         }
 
-        [MenuItem("YLFramework/Samples/Create Resource Startup Example")]
+        [MenuItem("YLFramework/样例/创建资源启动示例", false, 90)]
         private static void CreateMenu()
         {
             var folder = Create(AddressableAssetSettingsDefaultObject.GetSettings(false));

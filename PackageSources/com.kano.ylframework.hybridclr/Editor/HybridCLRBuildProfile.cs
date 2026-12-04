@@ -6,7 +6,7 @@ using UnityEngine;
 namespace YLFramework.Integrations.HybridCLR.Editor
 {
     /// <summary>Addressables 代码交付与原生基座的显式编排输入，不复制官方 Entries/Labels/Profiles。</summary>
-    [CreateAssetMenu(menuName = "YLFramework/HybridCLR/Build Profile", fileName = "HybridCLRBuildProfile")]
+    [CreateAssetMenu(menuName = "YLFramework/HybridCLR 构建配置", fileName = "HybridCLRBuildProfile", order = 20)]
     public sealed class HybridCLRBuildProfile : ScriptableObject
     {
         /// <summary>Addressables 构建配置的格式版本。</summary>

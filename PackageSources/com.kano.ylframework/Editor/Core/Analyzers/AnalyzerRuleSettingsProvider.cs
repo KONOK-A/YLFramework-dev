@@ -9,7 +9,6 @@ using UnityEditor.Compilation;
 using UnityEngine;
 using UnityEngine.UIElements;
 using YLFramework.Editor.Help;
-using YLFramework.Editor.Common;
 using CompilationAssembly = UnityEditor.Compilation.Assembly;
 
 namespace YLFramework.Editor.Core.Analyzers
@@ -19,7 +18,6 @@ namespace YLFramework.Editor.Core.Analyzers
     internal sealed class AnalyzerRuleSettingsProvider : SettingsProvider
     {
         internal const string SettingsPath = "Project/YLFramework/Analyzers";
-        internal const string MenuPath = "YLFramework/Core/分析器规则";
         private const string DllName = "YLFramework.Analyzers.dll";
         // 编辑意图与磁盘读取快照、待应用预览分开保存；再次编辑规则会使旧预览失效。
         private readonly Dictionary<string, string> _changes = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -54,10 +52,6 @@ namespace YLFramework.Editor.Core.Analyzers
         /// <summary>供 Unity 设置页发现机制创建页面实例。</summary>
         [SettingsProvider]
         internal static SettingsProvider CreateProvider() => new AnalyzerRuleSettingsProvider();
-
-        /// <summary>从框架菜单定位到分析器规则设置页。</summary>
-        [MenuItem(MenuPath)]
-        private static void Open() => ProjectSettingTools.OpenProjectSettings(SettingsPath);
 
         /// <summary>重新订阅当前页面所需的编译事件，并刷新程序集与配置快照。</summary>
         /// <param name="searchContext">Unity 传入的设置搜索上下文。</param>

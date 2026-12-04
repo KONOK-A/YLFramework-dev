@@ -20,7 +20,7 @@ namespace YLFramework.Editor.DataAssets
         private static string PreferenceKey => "YLFramework.DataAssets.SelectedRoot." + Hash128.Compute(Application.dataPath);
 
         /// <summary>新建独立作者窗口，由窗口恢复本工程记住的根引用。</summary>
-        [MenuItem("Window/YLFramework/Data Assets")]
+        [MenuItem("YLFramework/数据/通用数据配置", false, 30)]
         public static void Open() => CreateWindow<ConfigsWindow>().Show();
 
         /// <summary>打开现有或新建的窗口，并将其编辑目标切换到指定根。</summary>
@@ -34,7 +34,7 @@ namespace YLFramework.Editor.DataAssets
         /// <summary>恢复根偏好并订阅 Undo 与工程变化，用于同步窗口展示而非自动保存。</summary>
         private void OnEnable()
         {
-            titleContent = new GUIContent("Data Assets");
+            titleContent = new GUIContent("YL 通用数据配置");
             minSize = new Vector2(640, 300);
             if (!current)
             {

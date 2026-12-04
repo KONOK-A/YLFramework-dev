@@ -62,5 +62,13 @@ namespace YLFramework.Tests
             Assert.That(owner.GetType("YLFramework.Skill.SkillsConfigController"), Is.Null);
         }
 
+        [Test]
+        public void BuffSettingsUseTheProjectSettingsSection()
+        {
+            var provider = YLFramework.Editor.Buff.BuffSystemProjectSettings.Settings();
+            Assert.That(provider.scope, Is.EqualTo(SettingsScope.Project));
+            Assert.That(provider.settingsPath, Is.EqualTo("Project/YLFramework/Buff"));
+        }
+
     }
 }

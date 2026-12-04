@@ -251,10 +251,10 @@ namespace YLFramework.Localization.Samples.Editor
             label.rectTransform.sizeDelta = rect.sizeDelta;
         }
 
-        [MenuItem("YLFramework/Localization/Samples/Create Basic UI")]
+        [MenuItem("YLFramework/样例/创建本地化 UI 示例", false, 91)]
         private static void CreateFromMenu()
         {
-            EditorWindow.GetWindow<LocalizationSampleWindow>("Localization UI");
+            EditorWindow.GetWindow<LocalizationSampleWindow>();
         }
     }
 
@@ -265,7 +265,12 @@ namespace YLFramework.Localization.Samples.Editor
         private Font _english;
         private Font _french;
 
-        private void OnEnable() => _folder = "Assets/YLLocalizationDemo_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        private void OnEnable()
+        {
+            titleContent = new GUIContent("YL 本地化 UI 示例");
+            _folder = "Assets/YLLocalizationDemo_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        }
+
         private void OnGUI()
         {
             EditorGUILayout.HelpBox("Creates a new scene, official tables/locales and Addressables entries. Existing settings are not replaced and existing scenes are not saved. Optional fonts must be project assets with appropriate licenses.", MessageType.Info);

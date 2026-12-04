@@ -274,6 +274,7 @@ namespace YLFramework.Tests.Extensions.Equipment
                 window.position = new Rect(80, 80, 900, 600);
                 window.SetCurrentConfigs(_root);
                 window.Show();
+                Assert.That(window.titleContent.text, Is.EqualTo("YL 装备配置"));
                 window.SendEvent(new Event { type = EventType.Layout });
                 window.SendEvent(new Event { type = EventType.Repaint });
                 row.equipmentName = "UpdatedEquipmentMetadata";

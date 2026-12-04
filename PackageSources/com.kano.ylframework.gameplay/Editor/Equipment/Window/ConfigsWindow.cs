@@ -23,12 +23,12 @@ namespace YLFramework.Editor.Equipment
         private Vector2 _scroll;
 
         /// <summary>从菜单显示装备配表窗口。</summary>
-        [MenuItem("Window/YLFramework/EquipmentSystem", false, 10)]
-        private static void Open() => GetWindow<ConfigsWindow>().Show();
+        [MenuItem("YLFramework/玩法/装备配置", false, 36)]
+        private static void Open() => GetWindow<ConfigsWindow>();
         /// <summary>设置窗口外观，优先恢复已序列化或记住的配表，失败时选择项目首表。</summary>
         private void OnEnable()
         {
-            titleContent = new GUIContent("装备配置");
+            titleContent = new GUIContent("YL 装备配置");
             minSize = new Vector2(700, 400);
             var root = currentEquipmentConfig ? currentEquipmentConfig : AssetDatabase.LoadAssetAtPath<EquipmentsConfig>(AssetDatabase.GUIDToAssetPath(EditorPrefs.GetString(SelectionKey, "")));
             if (!root)

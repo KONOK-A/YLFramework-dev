@@ -1,10 +1,7 @@
-using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 using YLFramework.Buff;
 using YLFramework.Editor.Common;
 
@@ -16,12 +13,12 @@ namespace YLFramework.Editor.Buff
     {
 
         /// <summary>打开 Buff 与效果窗口，并将焦点放到 Buff 配表窗口。</summary>
-        [MenuItem("Window/YLFramework/BuffSystem/Buff", false, 11)]
-        static void Open()
+        [MenuItem("YLFramework/玩法/Buff 配置", false, 34)]
+        private static void Open()
         {
-            BuffConfigsWindow window = GetWindow<BuffConfigsWindow>();
-            EffectConfigsWindow window2 = GetWindow<EffectConfigsWindow>(typeof(BuffConfigsWindow));
-            window.Focus();
+            var buffWindow = GetWindow<BuffConfigsWindow>();
+            GetWindow<EffectConfigsWindow>(typeof(BuffConfigsWindow));
+            buffWindow.Focus();
         }
 
         #region 字段
@@ -49,10 +46,6 @@ namespace YLFramework.Editor.Buff
         internal BuffsConfig CurrentBuffConfig;
 
         private float _timer = 0;
-
-        internal int CurrentShowBuffId = 0;
-
-        internal static int DefaultSelectBuffId = -1;
 
         private float _lastRepaintCount = 0;
 
@@ -84,10 +77,9 @@ namespace YLFramework.Editor.Buff
         #region 生命周期
 
         /// <summary>设置 Buff 配表窗口的标题。</summary>
-        private void Awake()
+        private void OnEnable()
         {
-            titleContent = new GUIContent("Buff配置窗口", "Buff配置窗口");
-
+            titleContent = new GUIContent("YL Buff 配置", "Buff 配置窗口");
         }
 
         /// <summary>按编辑器更新次数限频重绘窗口。</summary>
@@ -356,8 +348,7 @@ namespace YLFramework.Editor.Buff
             }
 
 
-            BuffConfigData data = CurrentBuffConfig.GetBuffData(id);
-            BuffConfigDataInspector.Instance.OnInspectorGUI(data, this, CurrentBuffConfig);
+            BuffConfigDataInspector.Instance.OnInspectorGUI(this, id);
         }
 
         /// <summary>判断当前配表是否缺失或没有任何有效定义。</summary>

@@ -15,11 +15,12 @@ namespace YLFramework.RedDots.Editor
         private double _sampleTime;
         private ReddotDiagnosticSnapshot _snapshot;
 
-        [MenuItem("YLFramework/Red Dots/Diagnostics")]
-        private static void Open() => GetWindow<ReddotDebugWindow>("Red Dots");
+        [MenuItem("YLFramework/诊断/红点诊断", false, 61)]
+        private static void Open() => GetWindow<ReddotDebugWindow>();
 
         private void OnEnable()
         {
+            titleContent = new GUIContent("YL 红点诊断");
             EditorApplication.update -= OnEditorUpdate;
             EditorApplication.update += OnEditorUpdate;
             _nextSample = 0;

@@ -22,7 +22,7 @@ namespace YLFramework.Editor.Skill
         private static List<Type> _skillConfigDataTypes = null;
 
         /// <summary>重建脚本索引，遍历所有技能配表尝试同步类型绑定并保存资产。</summary>
-        [MenuItem("Tools/YLFramework/Skill/Refresh Script Bindings")]
+        [MenuItem("YLFramework/维护/刷新技能脚本绑定", false, 63)]
         static void RefreshAllSkillScripts()
         {
             RefreshScript();

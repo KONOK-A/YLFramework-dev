@@ -28,7 +28,7 @@ namespace YLFramework.Editor.Core
         }
 
         /// <summary>在非 Play 切换且非 Player 构建阶段补建缺失资源，直接保存 Prefab，不保存用户场景或建立 Undo。</summary>
-        [MenuItem("YLFramework/Core/Create Missing Default Resources")]
+        [MenuItem("YLFramework/开发/补建缺失的默认资源", false, 92)]
         public static void GenerateDefaultResources()
         {
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(YLFrameworkRoot).Assembly);

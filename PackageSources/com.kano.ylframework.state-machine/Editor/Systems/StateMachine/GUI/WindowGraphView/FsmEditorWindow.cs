@@ -50,22 +50,19 @@ namespace YLFramework.Editor.StateMachine
 
         #endregion
 
-        /// <summary>设置窗口标题及图标，图标加载异常时保留纯文本标题。</summary>
-        private void Awake()
+        /// <summary>设置窗口标题及图标，并去重注册 Undo/Redo 后的视图刷新。</summary>
+        private void OnEnable()
         {
+            const string Title = "YL 状态机编辑器";
             try
             {
-                this.titleContent = new GUIContent("YL.AssetFSM", EditorGUIUtility.IconContent("AnimatorController Icon").image);
+                titleContent = new GUIContent(Title, EditorGUIUtility.IconContent("AnimatorController Icon").image);
             }
             catch (System.Exception)
             {
-                this.titleContent = new GUIContent("YL.AssetFSM");
+                titleContent = new GUIContent(Title);
             }
-        }
 
-        /// <summary>窗口启用时去重注册 Undo/Redo 后的视图刷新。</summary>
-        private void OnEnable()
-        {
             Undo.undoRedoPerformed -= OnUndoRedo;
             Undo.undoRedoPerformed += OnUndoRedo;
         }
