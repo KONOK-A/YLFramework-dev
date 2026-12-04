@@ -48,6 +48,16 @@ SO 必须有唯一 `ExcelScriptableObjectId` 标记字段，或可识别的 `id`
 
 `ObjectReference` 使用 `GUID[:localFileID]`，SO / List 导入会解析真实资产并检查目标类型；JSON 输出只校验格式并保留文本。`Json` 列解释为 JSON 值，enum 使用枚举文本；不根据 namespace、程序集或 Unity 字段别名猜列名。
 
+## Excel 转 JSON
+
+1. 打开 `YLFramework/数据/Excel 转 JSON`，在「工作簿」输入或浏览选择 `.xlsx` 文件。
+2. 「工作表」默认使用工作簿中的第一张表，也可从列表指定。填写「JSON 输出路径」，输出文件的父目录须已存在。「导出选项」中的「排除字段前缀」是可选项，按大小写精确匹配列名。
+3. 点击「生成预览」，检查错误以及「新建文件」「覆盖已有文件」或「内容相同」的提示。有变更时可查看拟导出的 JSON，覆盖时也可切换查看现有 JSON。长内容显示片段，可点击「复制全文」。生成预览不会写入输出文件。
+4. 点击「确认导出」并在弹窗中确认写入，或点击「放弃预览」结束本次预览。修改设置后需重新生成预览。提交时会复核工作簿和输出文件的哈希，文件已变化时需重新预览。
+5. 导出成功后，可「复制路径」或「定位输出」。
+
+窗口较宽时，设置与预览并排显示。缩窄时，通过「设置」和「预览与结果」两个页签切换。
+
 ## 代码入口
 
 ### SO、List 与 JSON
@@ -61,8 +71,6 @@ SO 必须有唯一 `ExcelScriptableObjectId` 标记字段，或可识别的 `id`
 | JSON 预览 | `PreviewJson(path, jsonPath, excludePrefix, sheetName)`；输出 JSON 数组，输入输出必须不同 |
 | DataAssets | `DataAssetsExcelCommands.Export(root, path)` / `PreviewImport(root, path)`，校验根绑定与条目所有权 |
 | 公共预览窗口 | `ExcelAuthoringCommands.ShowPreview(plan)`，窗口持有并在关闭时释放计划 |
-
-在 `YLFramework/数据/Excel 转 JSON` 选择输入与输出。`excludePrefix` 按大小写精确排除列。输出父目录须存在，提交前会复核输入和输出文件哈希。
 
 对于自定义 Editor 代码，可让公共窗口接管计划：
 

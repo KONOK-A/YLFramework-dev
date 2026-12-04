@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using YLFramework.Excel;
@@ -167,17 +168,33 @@ namespace YLFramework.Tests.Extensions.Data
         }
 
         internal static void WriteWorkbook(string path, string[] names, string[] types, params object[][] values)
-        {
-            var backend = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("MiniExcelLibs.MiniExcel")).FirstOrDefault(t => t != null)
-                ?? Type.GetType("MiniExcelLibs.MiniExcel, MiniExcel", true);
-            var rows = new List<Dictionary<string, object>>();
-            foreach (var row in new[] { names.Cast<object>().ToArray(), types.Cast<object>().ToArray(), names.Select(n => (object)("note:" + n)).ToArray() }.Concat(values))
-            {
-                rows.Add(row.Select((v, i) => new { v, i }).ToDictionary(x => "C" + x.i, x => x.v));
-            }
+            => SaveWorkbook(path, WorkbookRows(names, types, values));
 
-            backend.GetMethods().Single(m => m.Name == "SaveAs" && m.GetParameters()[0].ParameterType == typeof(string))
-                .Invoke(null, new object[] { path, rows, false, "Sheet1", Enum.Parse(backend.Assembly.GetType("MiniExcelLibs.ExcelType"), "XLSX"), null, false });
+        private static List<Dictionary<string, object>> WorkbookRows(string[] names, string[] types, object[][] values)
+        {
+            var headers = new[]
+            {
+                names.Cast<object>().ToArray(),
+                types.Cast<object>().ToArray(),
+                names.Select(name => (object)("note:" + name)).ToArray()
+            };
+            var rows = new List<Dictionary<string, object>>();
+            foreach (var row in headers.Concat(values))
+            {
+                rows.Add(row.Select((value, index) => new { value, index }).ToDictionary(x => "C" + x.index, x => x.value));
+            }
+            return rows;
+        }
+
+        private static void SaveWorkbook(string path, object data)
+        {
+            var backend = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("MiniExcelLibs.MiniExcel")).FirstOrDefault(type => type != null)
+                ?? Type.GetType("MiniExcelLibs.MiniExcel, MiniExcel", true);
+            var save = backend.GetMethods().Single(method =>
+                method.Name == "SaveAs" && method.GetParameters()[0].ParameterType == typeof(string));
+            var format = Enum.Parse(backend.Assembly.GetType("MiniExcelLibs.ExcelType"), "XLSX");
+            save.Invoke(null, new[] { path, data, false, "Sheet1", format, null, false });
         }
 
         [Test]
@@ -348,6 +365,189 @@ namespace YLFramework.Tests.Extensions.Data
             Assert.That(data[0]["Numbers"].ToObject<int[]>(), Is.EqualTo(new[] { 2, 4 }));
             Assert.That(data[0]["_private"], Is.Null);
         }
+
+        [Test]
+        public void JsonWindowPreviewsWorkbookOrderExplicitSheetAndCaseSensitivePrefixWithoutCreatingFile()
+        {
+            string workbook = FilePath("window-sheets.xlsx");
+            string replacement = FilePath("window-replacement.xlsx");
+            string destination = FilePath("window-new.json");
+            var columns = new[] { "Name", "skip_note", "Skip_note" };
+            var types = new[] { "string", "string", "string" };
+            SaveWorkbook(workbook, new Dictionary<string, object>
+            {
+                ["Zeta"] = WorkbookRows(columns, types, new[] { new object[] { "first", "hidden", "visible" } }),
+                ["Alpha"] = WorkbookRows(columns, types, new[] { new object[] { "second", "hidden", "visible" } })
+            });
+            WriteWorkbook(replacement, new[] { "Name" }, new[] { "string" }, new object[] { "replacement" });
+
+            var window = CreateJsonWindow(workbook, destination);
+            try
+            {
+                Assert.That(InvokeJsonWindow(window, "ReadSheetNames"), Is.EqualTo(new[] { "Zeta", "Alpha" }));
+                InvokeJsonWindow(window, "SetExcludedPrefix", "skip_");
+                var first = GenerateJsonWindowPreview(window);
+                var creation = SinglePreviewChange(first);
+                Assert.That(InvokeJsonWindow(window, "GetStatus"), Is.EqualTo("新建文件"));
+                Assert.That(Get(creation, "Before"), Is.Null);
+                var row = JArray.Parse((string)Get(creation, "After")).Single();
+                Assert.That((string)row["Name"], Is.EqualTo("first"));
+                Assert.That(row["skip_note"], Is.Null);
+                Assert.That((string)row["Skip_note"], Is.EqualTo("visible"));
+
+                InvokeJsonWindow(window, "SetSheet", "Alpha");
+                Assert.That(GetJsonWindowPreview(window), Is.Null);
+                Assert.That(Get(first, "Result").ToString(), Is.EqualTo("Cancelled"));
+                var second = GenerateJsonWindowPreview(window);
+                var secondRow = JArray.Parse((string)Get(SinglePreviewChange(second), "After")).Single();
+                Assert.That((string)secondRow["Name"], Is.EqualTo("second"));
+
+                InvokeJsonWindow(window, "SetWorkbook", replacement);
+                Assert.That(Get(second, "Result").ToString(), Is.EqualTo("Cancelled"));
+                Assert.That(InvokeJsonWindow(window, "ReadSheetNames"), Is.EqualTo(new[] { "Sheet1" }));
+                var newWorkbook = GenerateJsonWindowPreview(window);
+                var replacementRow = JArray.Parse((string)Get(SinglePreviewChange(newWorkbook), "After")).Single();
+                Assert.That((string)replacementRow["Name"], Is.EqualTo("replacement"));
+                Assert.That(File.Exists(destination), Is.False);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+            }
+        }
+
+        [Test]
+        public void JsonWindowRetainsIdenticalSettingsAndCancelsPreviewsAfterEditsDiscardOrClose()
+        {
+            string workbook = FilePath("window-lifecycle.xlsx");
+            string destination = FilePath("window-lifecycle.json");
+            string nextDestination = FilePath("window-edited.json");
+            WriteWorkbook(workbook, new[] { "Id" }, new[] { "int" }, new object[] { 1 });
+            var window = CreateJsonWindow(workbook, destination);
+            try
+            {
+                var first = GenerateJsonWindowPreview(window);
+                InvokeJsonWindow(window, "SetWorkbook", workbook);
+                InvokeJsonWindow(window, "SetDestination", destination);
+                InvokeJsonWindow(window, "SetSheet", string.Empty);
+                InvokeJsonWindow(window, "SetExcludedPrefix", string.Empty);
+                Assert.That(GetJsonWindowPreview(window), Is.SameAs(first));
+                Assert.That(Get(first, "Result").ToString(), Is.EqualTo("Pending"));
+
+                foreach (var (setter, value) in new[] { ("SetDestination", nextDestination), ("SetExcludedPrefix", "_") })
+                {
+                    var pending = GetJsonWindowPreview(window);
+                    InvokeJsonWindow(window, setter, value);
+                    Assert.That(GetJsonWindowPreview(window), Is.Null);
+                    Assert.That(Get(pending, "Result").ToString(), Is.EqualTo("Cancelled"));
+                    InvokeJsonWindow(window, "ExportPreview");
+                    GenerateJsonWindowPreview(window);
+                }
+
+                var discarded = GetJsonWindowPreview(window);
+                InvokeJsonWindow(window, "DiscardPreview");
+                Assert.That(GetJsonWindowPreview(window), Is.Null);
+                Assert.That(Get(discarded, "Result").ToString(), Is.EqualTo("Cancelled"));
+                InvokeJsonWindow(window, "ExportPreview");
+
+                var closed = GenerateJsonWindowPreview(window);
+                UnityEngine.Object.DestroyImmediate(window);
+                Assert.That(Get(closed, "Result").ToString(), Is.EqualTo("Cancelled"));
+                Assert.That(File.Exists(destination), Is.False);
+                Assert.That(File.Exists(nextDestination), Is.False);
+            }
+            finally
+            {
+                if (window != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(window);
+                }
+            }
+        }
+
+        [Test]
+        public void JsonWindowPreservesChangedTargetAndExportsTheRegeneratedPreviewBytes()
+        {
+            const string OriginalJson = "[0]";
+            const string ChangedJson = "[42]";
+            string workbook = FilePath("window-export.xlsx");
+            string destination = FilePath("window-export.json");
+            WriteWorkbook(workbook, new[] { "Id" }, new[] { "int" }, new object[] { 7 });
+            File.WriteAllText(destination, OriginalJson);
+
+            var window = CreateJsonWindow(workbook, destination);
+            try
+            {
+                var stale = GenerateJsonWindowPreview(window);
+                var overwrite = SinglePreviewChange(stale);
+                Assert.That(InvokeJsonWindow(window, "GetStatus"), Is.EqualTo("覆盖已有文件"));
+                Assert.That(Get(overwrite, "Before"), Is.EqualTo(OriginalJson));
+                Assert.That(File.ReadAllText(destination), Is.EqualTo(OriginalJson));
+
+                File.WriteAllText(destination, ChangedJson);
+                InvokeJsonWindow(window, "ExportPreview");
+                Assert.That(GetJsonWindowPreview(window), Is.SameAs(stale));
+                Assert.That(Get(stale, "Result").ToString(), Is.EqualTo("Failed"));
+                Assert.That(InvokeJsonWindow(window, "GetStatus"), Is.EqualTo("导出失败"));
+                Assert.That(Errors(stale), Has.Some.Contains("JSON 目标在预览后已变更"));
+                Assert.That(File.ReadAllText(destination), Is.EqualTo(ChangedJson));
+
+                var fresh = GenerateJsonWindowPreview(window);
+                var change = SinglePreviewChange(fresh);
+                Assert.That(Get(change, "Before"), Is.EqualTo(ChangedJson));
+                var output = (string)Get(change, "After");
+                Assert.That((int)JArray.Parse(output).Single()["Id"], Is.EqualTo(7));
+                InvokeJsonWindow(window, "ExportPreview");
+                Assert.That(Get(fresh, "Result").ToString(), Is.EqualTo("Applied"));
+                Assert.That(InvokeJsonWindow(window, "GetStatus"), Is.EqualTo("已导出"));
+                Assert.That(File.ReadAllBytes(destination), Is.EqualTo(Encoding.UTF8.GetBytes(output)));
+
+                var unchanged = GenerateJsonWindowPreview(window);
+                Assert.That((IEnumerable)Get(unchanged, "Changes"), Is.Empty);
+                Assert.That(InvokeJsonWindow(window, "GetStatus"), Is.EqualTo("内容相同"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+            }
+        }
+
+        private static UnityEditor.EditorWindow CreateJsonWindow(string workbook, string destination)
+        {
+            Assert.That(Api, Is.Not.Null, "Optional Excel authoring implementation is missing.");
+            var windowType = Api.Assembly.GetType("YLFramework.Integrations.Excel.Editor.ExcelJsonWindow", true);
+            var window = (UnityEditor.EditorWindow)UnityEngine.ScriptableObject.CreateInstance(windowType);
+            InvokeJsonWindow(window, "SetWorkbook", workbook);
+            InvokeJsonWindow(window, "SetDestination", destination);
+            return window;
+        }
+
+        private static object InvokeJsonWindow(UnityEditor.EditorWindow window, string name, params object[] arguments)
+        {
+            var method = window.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null, name);
+            return method.Invoke(window, arguments);
+        }
+
+        private static object GetJsonWindowPreview(UnityEditor.EditorWindow window)
+        {
+            var field = window.GetType().GetField("_preview", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(field, Is.Not.Null, "The JSON window must own its preview plan.");
+            return field.GetValue(window);
+        }
+
+        private static object GenerateJsonWindowPreview(UnityEditor.EditorWindow window)
+        {
+            InvokeJsonWindow(window, "GeneratePreview");
+            var plan = GetJsonWindowPreview(window);
+            Assert.That(plan, Is.Not.Null);
+            Assert.That(Errors(plan), Is.Empty);
+            Assert.That(Get(plan, "CanCommit"), Is.True);
+            return plan;
+        }
+
+        private static object SinglePreviewChange(object plan) => ((IEnumerable)Get(plan, "Changes")).Cast<object>().Single();
+
         [Test]
         public void BadWorkbookAndCancelledJsonNeverCreateDestination()
         {
