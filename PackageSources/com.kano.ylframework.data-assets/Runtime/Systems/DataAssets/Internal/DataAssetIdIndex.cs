@@ -30,7 +30,7 @@ namespace YLFramework.DataAssets
                 var id = ids[i].Value;
                 if (_rows.TryGetValue(id, out var previous))
                 {
-                    throw new InvalidOperationException($"DataAssets '{owner}': duplicate ID {id} at rows {previous} and {i}.");
+                    throw new InvalidOperationException($"通用数据配置「{owner}」的第 {previous} 和第 {i} 行存在重复 ID {id}。");
                 }
 
                 _rows.Add(id, i);
@@ -75,7 +75,7 @@ namespace YLFramework.DataAssets
                 }
             }
 
-            throw new InvalidOperationException("No positive DataAssets ID is available.");
+            throw new InvalidOperationException("没有可用的正整数 ID。");
         }
     }
 }

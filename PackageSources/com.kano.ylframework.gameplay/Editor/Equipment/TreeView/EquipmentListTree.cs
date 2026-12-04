@@ -68,7 +68,7 @@ namespace YLFramework.Editor.Equipment
                 _alive[i] = data;
                 _businessIds[i] = data ? data.id : 0;
                 _names[i] = data ? data.equipmentName : null;
-                root.AddChild(new TreeViewItem(id, 0, data ? data.id + "  " + data.equipmentName : "(Missing)"));
+                root.AddChild(new TreeViewItem(id, 0, data ? data.id + "  " + data.equipmentName : "（缺失）"));
             }
         }
         /// <summary>在绘制前检查行数、存活状态、业务 ID 与名称变化，必要时重建显示映射。</summary>

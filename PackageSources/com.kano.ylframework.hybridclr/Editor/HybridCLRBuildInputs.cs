@@ -32,7 +32,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             HybridCLRBuildPipeline.ValidateResourceInputs(profile);
             if (HybridCLRBuildPipeline.SettingsFingerprint(profile) != _settings)
             {
-                throw new InvalidDataException("The saved HybridCLR execution inputs or native settings changed during the build.");
+                throw new InvalidDataException("构建期间已保存的 HybridCLR 执行输入或原生设置发生变化。");
             }
             foreach (var input in _authoring ?? Array.Empty<AssetInput>())
             {
@@ -70,7 +70,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 if (!asset || !EditorUtility.IsPersistent(asset) || EditorUtility.IsDirty(asset) ||
                     !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(asset, out _guid, out _localId))
                 {
-                    throw new InvalidDataException("Clean persisted HybridCLR inputs with stable GUID and local file ID are required.");
+                    throw new InvalidDataException("HybridCLR 输入必须已经保存、无未保存改动，并具有稳定的 GUID 和本地文件 ID。");
                 }
                 var path = AssetDatabase.GetAssetPath(asset);
                 _type = asset.GetType();
@@ -84,22 +84,22 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 var path = AssetDatabase.GUIDToAssetPath(_guid);
                 if (string.IsNullOrEmpty(path) || !File.Exists(path) || FileHash(path) != _fileHash || FileHash(path + ".meta") != _metaHash)
                 {
-                    throw new InvalidDataException("A frozen HybridCLR input was removed or its persisted bytes changed.");
+                    throw new InvalidDataException("冻结的 HybridCLR 输入已移除，或其磁盘内容已变化。");
                 }
                 var asset = AssetDatabase.LoadAllAssetsAtPath(path).OfType<T>().SingleOrDefault(value =>
                     value && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(value, out string guid, out long id) && guid == _guid && id == _localId);
                 if (!asset || !EditorUtility.IsPersistent(asset) || asset.GetType() != _type)
                 {
-                    throw new InvalidDataException("A frozen HybridCLR input changed identity or type: " + path);
+                    throw new InvalidDataException("冻结的 HybridCLR 输入标识或类型已变化：" + path);
                 }
                 if (EditorUtility.IsDirty(asset))
                 {
-                    throw new InvalidDataException("A frozen HybridCLR input has unsaved changes: " + path);
+                    throw new InvalidDataException("冻结的 HybridCLR 输入有未保存的改动：" + path);
                 }
                 var definition = Definition(asset);
                 if (!JToken.DeepEquals(_definition, definition))
                 {
-                    throw new InvalidDataException($"A frozen HybridCLR input changed in-memory definition: {path} ({FirstDifference(_definition, definition)}).");
+                    throw new InvalidDataException($"冻结的 HybridCLR 输入在内存中的定义已变化：{path}（{FirstDifference(_definition, definition)}）。");
                 }
                 return asset;
             }
@@ -109,7 +109,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 HybridCLRBuildBaseline.RejectLinks(path);
                 if (!File.Exists(path))
                 {
-                    throw new InvalidDataException("A frozen HybridCLR input file or metadata is missing.");
+                    throw new InvalidDataException("冻结的 HybridCLR 输入文件或元数据缺失。");
                 }
                 return HybridCLRManifest.Hash(File.ReadAllBytes(path));
             }
@@ -139,7 +139,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     {
                         if (!ReferenceEquals(value, null) || property.objectReferenceInstanceIDValue != 0)
                         {
-                            throw new InvalidDataException("A serialized HybridCLR input reference is no longer live.");
+                            throw new InvalidDataException("序列化的 HybridCLR 输入引用已失效。");
                         }
                         identity = JValue.CreateNull();
                     }
@@ -147,7 +147,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     {
                         if (!EditorUtility.IsPersistent(value) || !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(value, out string guid, out long id))
                         {
-                            throw new InvalidDataException("A serialized HybridCLR input reference must have a persisted identity.");
+                            throw new InvalidDataException("序列化的 HybridCLR 输入引用必须具有持久化标识。");
                         }
                         identity = new JObject { ["guid"] = guid, ["localId"] = id };
                     }

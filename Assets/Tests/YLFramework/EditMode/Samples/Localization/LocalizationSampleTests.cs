@@ -78,7 +78,7 @@ namespace YLFramework.Tests.Localization.Samples
             try
             {
                 var error = Assert.Throws<System.Reflection.TargetInvocationException>(() => type.GetMethod("Create").Invoke(null, new object[] { folder, null, null }));
-                Assert.That(error.InnerException.Message, Does.Contain("untitled"));
+                Assert.That(error.InnerException.Message, Does.Contain("未命名场景"));
                 Assert.That(AssetDatabase.IsValidFolder(folder), Is.False);
                 Assert.That(untitled.path, Is.Empty);
                 Assert.That(untitled.isLoaded, Is.True);

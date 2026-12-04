@@ -554,7 +554,7 @@ namespace YLFramework.Tests.Audio
                 });
                 var before = EditorJsonUtility.ToJson(library);
                 var random = UnityEngine.Random.state;
-                Assert.That(AudioClipLibraryEditor.GetWarnings(library).Any(message => message.Contains("Unsupported Source")), Is.True,
+                Assert.That(AudioClipLibraryEditor.GetWarnings(library).Any(message => message.Contains("不支持的来源")), Is.True,
                     "Retired numeric values must be diagnosed as unsupported, never offered an inferred project or skipped as an empty candidate.");
                 Assert.That(EditorJsonUtility.ToJson(library), Is.EqualTo(before));
                 Assert.That(UnityEngine.Random.state, Is.EqualTo(random));
@@ -577,14 +577,14 @@ namespace YLFramework.Tests.Audio
             var before = EditorJsonUtility.ToJson(library);
             var random = UnityEngine.Random.state;
             var warnings = AudioClipLibraryEditor.GetWarnings(library);
-            Assert.That(warnings.Any(message => message.Contains("Duplicate")));
-            Assert.That(warnings.Any(message => message.Contains("finite and nonnegative")));
-            Assert.That(warnings.Any(message => message.Contains("Unsupported Source")));
-            Assert.That(warnings.Any(message => message.Contains("No selectable")));
+            Assert.That(warnings.Any(message => message.Contains("名称重复")));
+            Assert.That(warnings.Any(message => message.Contains("有限的非负数")));
+            Assert.That(warnings.Any(message => message.Contains("不支持的来源")));
+            Assert.That(warnings.Any(message => message.Contains("没有权重大于 0 的可选条目")));
             Assert.AreEqual(before, EditorJsonUtility.ToJson(library));
             Assert.AreEqual(random, UnityEngine.Random.state);
             library.groups[0].selection = AudioClipSelectionMode.Uniform;
-            Assert.IsFalse(AudioClipLibraryEditor.GetWarnings(library, "duplicate").Any(message => message.Contains("finite and nonnegative")),
+            Assert.IsFalse(AudioClipLibraryEditor.GetWarnings(library, "duplicate").Any(message => message.Contains("有限的非负数")),
                 "Uniform ignores weights; diagnostics must not reject ignored values.");
         }
 
@@ -607,12 +607,12 @@ namespace YLFramework.Tests.Audio
                 serialized.ApplyModifiedPropertiesWithoutUndo();
                 var before = EditorJsonUtility.ToJson(player);
                 var warnings = AudioGroupPlayerEditor.GetWarnings(serialized);
-                Assert.That(warnings.Any(message => message.Contains("not found")));
+                Assert.That(warnings.Any(message => message.Contains("找不到素材组")));
                 Assert.That(warnings.Any(message => message.Contains("channelName")));
                 Assert.That(warnings.Any(message => message.Contains("persistenceId")));
                 Assert.That(warnings.Any(message => message.Contains("Pitch")));
                 Assert.That(warnings.Any(message => message.Contains("Exclusive") && message.Contains("Overlap")));
-                Assert.That(warnings.Any(message => message.Contains("active and enabled")));
+                Assert.That(warnings.Any(message => message.Contains("激活及启用状态")));
                 Assert.AreEqual(before, EditorJsonUtility.ToJson(player));
                 serialized.FindProperty("channelMode").intValue = (int)AudioChannelMode.Exclusive;
                 serialized.ApplyModifiedPropertiesWithoutUndo();

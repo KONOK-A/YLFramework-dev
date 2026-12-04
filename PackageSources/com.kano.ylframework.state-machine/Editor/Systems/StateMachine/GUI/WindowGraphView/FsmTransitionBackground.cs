@@ -79,7 +79,7 @@ namespace YLFramework.Editor.StateMachine
                 _graphView = visualElement as FsmStateGraphView;
                 if (_graphView == null)
                 {
-                    throw new InvalidOperationException("FSMTransitionBackground can only be added to a GraphView");
+                    throw new InvalidOperationException("FSMTransitionBackground 只能添加到 GraphView。");
                 }
 
                 if (transitions != null)

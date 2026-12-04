@@ -280,7 +280,8 @@ namespace YLFramework.Tests.Extensions.Behavior
         public void DuplicateDefaultsAndCyclicParentsAreRejected()
         {
             var states = new[] { new FsmStateNodeData { name = "A", isDefaultState = true }, new FsmStateNodeData { name = "B", isDefaultState = true } };
-            Assert.That(Validate(states, new FsmParameterData[0], new FsmTransitionData[0]), Does.Contain("default"));
+            Assert.That(Validate(states, new FsmParameterData[0], new FsmTransitionData[0]),
+                Does.Contain("状态「B」").And.Contain("默认状态重复"));
             states[1].isDefaultState = false;
             states[1].parents = new List<string> { "B" };
             Assert.That(Validate(states, new FsmParameterData[0], new FsmTransitionData[0]), Does.Contain("parents"));

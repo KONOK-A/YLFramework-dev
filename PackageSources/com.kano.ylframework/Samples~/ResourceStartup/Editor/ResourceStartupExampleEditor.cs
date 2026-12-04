@@ -22,55 +22,96 @@ namespace YLFramework.Samples.Resource.Editor
         private AddressableAssetSettings _settings;
         private string _message;
         private MessageType _messageType;
+        private bool _showRawResult;
 
         private void OnEnable() => _settings = AddressableAssetSettingsDefaultObject.GetSettings(false);
 
         public override void OnInspectorGUI()
         {
-            DrawDefaultInspector();
+            serializedObject.Update();
+            using (var field = serializedObject.GetIterator())
+            {
+                for (bool enter = true; field.NextVisible(enter); enter = false)
+                {
+                    var label = field.name switch
+                    {
+                        "m_Script" => "脚本",
+                        nameof(ResourceStartupExample.message) => "消息文本",
+                        nameof(ResourceStartupExample.data) => "配置数据",
+                        nameof(ResourceStartupExample.prefab) => "示例预制体",
+                        nameof(ResourceStartupExample.preview) => "预览图片",
+                        nameof(ResourceStartupExample.audioCue) => "示例音频",
+                        nameof(ResourceStartupExample.audioPreloadLabel) => "音频预热标签",
+                        nameof(ResourceStartupExample.scene) => "业务场景",
+                        nameof(ResourceStartupExample.reusePrefab) => "复用预制体实例",
+                        nameof(ResourceStartupExample.bindCoreResourceProvider) => "绑定核心资源服务",
+                        nameof(ResourceStartupExample.contentProjectId) => "资源项目 ID",
+                        nameof(ResourceStartupExample.startupCatalogId) => "启动时检查的 Catalog ID",
+                        nameof(ResourceStartupExample.audioProjects) => "音频项目",
+                        _ => field.displayName
+                    };
+                    using (new EditorGUI.DisabledScope(field.name == "m_Script"))
+                    {
+                        EditorGUILayout.PropertyField(field, new GUIContent(label, field.tooltip), true);
+                    }
+                }
+            }
+            serializedObject.ApplyModifiedProperties();
             var example = (ResourceStartupExample)target;
-            EditorGUILayout.LabelField("Runtime Result", example.Result, EditorStyles.wordWrappedLabel);
-            EditorGUILayout.HelpBox("This inspector only authors, validates and builds. Open the saved Bootstrap scene, enter Play, and explicitly use the component's Start context command. Await normal shutdown before destroying the owner; Dispose is not a completion signal.", MessageType.Info);
+            EditorGUILayout.LabelField("运行结果", EditorStyles.boldLabel);
+            GUILayout.Label(DescribeStatus(example.Result), EditorStyles.wordWrappedLabel);
+            if (example.LastFailure != null)
+            {
+                EditorGUILayout.HelpBox(example.LastFailure.Message, MessageType.Error);
+            }
+            _showRawResult = EditorGUILayout.Foldout(_showRawResult, "原始结果（Result）", true);
+            if (_showRawResult)
+            {
+                GUILayout.Label(example.Result, EditorStyles.wordWrappedLabel);
+            }
+            EditorGUILayout.HelpBox("打开已保存的 Bootstrap 场景，进入运行模式，在组件菜单中选择“YLFramework/样例/启动资源示例（仅运行模式）”。销毁组件前请等待关闭完成。", MessageType.Info);
             if (ResourceStartupExample.PendingShutdownCount != 0)
             {
-                EditorGUILayout.HelpBox(ResourceStartupExample.PendingShutdownDetails, MessageType.Error);
+                EditorGUILayout.HelpBox($"仍有 {ResourceStartupExample.PendingShutdownCount} 个会话待关闭。请按下方详情归还资源，再从组件菜单重试。\n" +
+                    ResourceStartupExample.PendingShutdownDetails, MessageType.Error);
             }
-            _settings = (AddressableAssetSettings)EditorGUILayout.ObjectField("Official Settings", _settings, typeof(AddressableAssetSettings), false);
-            if (GUILayout.Button("Open Official Addressables Groups"))
+            _settings = (AddressableAssetSettings)EditorGUILayout.ObjectField("Addressables 设置", _settings,
+                typeof(AddressableAssetSettings), false);
+            if (GUILayout.Button("打开 Addressables 分组"))
             {
                 EditorApplication.ExecuteMenuItem("Window/Asset Management/Addressables/Groups");
             }
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
             {
-                if (GUILayout.Button("Validate Official References (Read Only)"))
+                if (GUILayout.Button("校验资源引用（只读）"))
                 {
                     Run(() =>
                     {
                         Validate(example, _settings);
-                        return "Reference and authoring checks passed. No native initialization or content build ran.";
+                        return "资源引用和配置校验通过。本次仅检查配置。";
                     });
                 }
-                if (GUILayout.Button("Official Full Content Build + Archive State"))
+                if (GUILayout.Button("全量构建并归档内容状态…"))
                 {
-                    var path = EditorUtility.SaveFilePanel("New Player content state archive", "", "addressables_content_state.bin", "bin");
+                    var path = EditorUtility.SaveFilePanel("保存新 Player 的内容状态归档", "", "addressables_content_state.bin", "bin");
                     if (!string.IsNullOrEmpty(path))
                     {
                         Run(() =>
                         {
                             Validate(example, _settings);
-                            return ResourceContentBuildExample.Build(_settings, path).Summary;
+                            return DescribeBuild(ResourceContentBuildExample.Build(_settings, path));
                         });
                     }
                 }
-                if (GUILayout.Button("Official Content Update From Frozen State"))
+                if (GUILayout.Button("从已归档的状态构建内容更新…"))
                 {
-                    var path = EditorUtility.OpenFilePanel("Select the target Player's archived official content state", "", "bin");
+                    var path = EditorUtility.OpenFilePanel("选择目标 Player 的内容状态归档", "", "bin");
                     if (!string.IsNullOrEmpty(path))
                     {
                         Run(() =>
                         {
                             Validate(example, _settings);
-                            return ResourceContentBuildExample.BuildUpdate(_settings, path).Summary;
+                            return DescribeBuild(ResourceContentBuildExample.BuildUpdate(_settings, path));
                         });
                     }
                 }
@@ -92,7 +133,7 @@ namespace YLFramework.Samples.Resource.Editor
             var errors = ResourceAddressablesAuthoring.Validate(settings);
             if (errors.Length != 0)
             {
-                throw new InvalidOperationException(string.Join("\n", errors));
+                throw new InvalidOperationException("请在资源工作台检查 Addressables 配置。原始诊断如下。\n" + string.Join("\n", errors));
             }
             var entries = new List<AddressableAssetEntry>();
             settings.GetAllAssets(entries, false, group =>
@@ -123,15 +164,15 @@ namespace YLFramework.Samples.Resource.Editor
                 {
                     if (!cue.parentGroup.GetSchema<BundledAssetGroupSchema>().IncludeLabelsInCatalog)
                     {
-                        throw new InvalidOperationException("Publish the cue's preload Label in the Catalog: " + example.audioPreloadLabel);
+                        throw new InvalidOperationException("请在 Catalog 中发布音频预热标签 " + example.audioPreloadLabel);
                     }
                     if (!settings.GetLabels().Contains(example.audioPreloadLabel))
                     {
-                        throw new InvalidOperationException("Register the cue's preload Label in Settings: " + example.audioPreloadLabel);
+                        throw new InvalidOperationException("请在 Addressables 设置中登记音频预热标签 " + example.audioPreloadLabel);
                     }
                     if (!cue.labels.Contains(example.audioPreloadLabel))
                     {
-                        throw new InvalidOperationException("Assign the cue's exact preload Label: " + example.audioPreloadLabel);
+                        throw new InvalidOperationException("请为音频条目分配预热标签 " + example.audioPreloadLabel);
                     }
                 }
             }
@@ -140,7 +181,7 @@ namespace YLFramework.Samples.Resource.Editor
                 Check(example.scene, typeof(SceneAsset));
                 if (AssetDatabase.GUIDToAssetPath(example.scene.AssetGUID) == example.gameObject.scene.path)
                 {
-                    throw new InvalidOperationException("Keep the application owner in a neutral Bootstrap scene, outside the Scope-owned business scene.");
+                    throw new InvalidOperationException("请将启动组件放在独立的 Bootstrap 场景中，避免它随业务场景一起卸载。");
                 }
             }
 
@@ -151,11 +192,11 @@ namespace YLFramework.Samples.Resource.Editor
                 var matches = entries.Where(entry => entry.guid == reference.AssetGUID).ToArray();
                 if (actual == null || !expected.IsAssignableFrom(actual) || matches.Length != 1)
                 {
-                    throw new InvalidOperationException("Select one included official entry of type " + expected.Name + ": " + path);
+                    throw new InvalidOperationException($"请选择唯一且参与构建的 {expected.Name} 条目。资产路径为 {path}");
                 }
                 if (requiresGuid && !matches[0].parentGroup.GetSchema<BundledAssetGroupSchema>().IncludeGUIDInCatalog)
                 {
-                    throw new InvalidOperationException("Publish the GUID used by this AssetReference: " + path);
+                    throw new InvalidOperationException("请在 Catalog 中发布该资产引用使用的 GUID，资产路径为 " + path);
                 }
                 return matches[0];
             }
@@ -168,13 +209,13 @@ namespace YLFramework.Samples.Resource.Editor
                     out var includesAddress);
                 if (!includesAddress)
                 {
-                    throw new InvalidOperationException("The Addressables folder policy suppresses the individual address used by the bridge: " + address);
+                    throw new InvalidOperationException("Addressables 文件夹策略阻止了桥接所需的独立地址发布，请检查地址 " + address);
                 }
 #endif
                 // 跨条目的已发布键冲突由上面的通用校验处理；本条目的同名 Label 不构成第二个位置。
                 if (entry.address != address || !schema.IncludeAddressInCatalog)
                 {
-                    throw new InvalidOperationException("Publish this entry with the exact address used by the bridge: " + address);
+                    throw new InvalidOperationException("请在 Catalog 中按桥接所需的完整地址发布条目 " + address);
                 }
             }
         }
@@ -183,7 +224,7 @@ namespace YLFramework.Samples.Resource.Editor
         private static void CreateMenu()
         {
             var folder = Create(AddressableAssetSettingsDefaultObject.GetSettings(false));
-            Debug.Log("Created " + folder + ". Existing scenes were not saved or closed. Open its Bootstrap scene explicitly before Play or a Player build.");
+            Debug.Log($"已在 {folder} 创建资源启动示例。运行或构建 Player 前，请先打开该目录下的 Bootstrap 场景。");
         }
 
         /// <summary>显式创建独立样例内容与官方 Group；只保存本次新建场景，不接管现有资产、配置或场景。</summary>
@@ -194,7 +235,7 @@ namespace YLFramework.Samples.Resource.Editor
             var folder = AssetDatabase.GenerateUniqueAssetPath("Assets/YLResourceStartupExample");
             if (Directory.Exists(folder) || File.Exists(folder) || File.Exists(folder + ".meta"))
             {
-                throw new IOException("Choose a new sample output; existing identities are never adopted: " + folder);
+                throw new IOException("示例输出路径已占用，请选择新目录。当前路径为 " + folder);
             }
             AssetDatabase.CreateFolder("Assets", Path.GetFileName(folder));
             AssetDatabase.CreateFolder(folder, "Content");
@@ -237,7 +278,7 @@ namespace YLFramework.Samples.Resource.Editor
                 {
                     if (!PrefabUtility.SaveAsPrefabAsset(template, prefabPath))
                     {
-                        throw new IOException("Unity did not create the sample Prefab.");
+                        throw new IOException("创建示例预制体失败。");
                     }
                 }
                 finally
@@ -246,7 +287,7 @@ namespace YLFramework.Samples.Resource.Editor
                 }
                 if (!EditorSceneManager.SaveScene(business, businessPath))
                 {
-                    throw new IOException("Unity did not save the new business scene.");
+                    throw new IOException("保存示例业务场景失败。");
                 }
             }
             finally
@@ -307,7 +348,7 @@ namespace YLFramework.Samples.Resource.Editor
             Validate(example, settings);
             if (!EditorSceneManager.SaveScene(bootstrap, folder + "/Bootstrap.unity"))
             {
-                throw new IOException("Unity did not save the new Bootstrap scene.");
+                throw new IOException("保存 Bootstrap 场景失败。");
             }
             Selection.activeObject = example;
             return folder;
@@ -360,6 +401,41 @@ namespace YLFramework.Samples.Resource.Editor
                 writer.Write((short)(Math.Sin(2 * Math.PI * 440 * index / SampleRate) * fade * (short.MaxValue / 10)));
             }
         }
+
+        // Result 是示例对外提供的诊断文本。只识别会话状态前缀，资源内容和异常原文可展开查看。
+        private static string DescribeStatus(string result)
+        {
+            if (result.StartsWith("Running: ", StringComparison.Ordinal))
+            {
+                return "运行中。展开原始结果可查看加载详情。销毁组件前请先停止示例并等待关闭完成。";
+            }
+            if (result.StartsWith("Closing;", StringComparison.Ordinal))
+            {
+                return "正在关闭，请等待资源清理完成。";
+            }
+            if (result.StartsWith("Stopped:", StringComparison.Ordinal))
+            {
+                return "已停止，资源已归还。";
+            }
+            if (result.StartsWith("Stopped with cleanup errors.", StringComparison.Ordinal))
+            {
+                return "已停止，清理时发生错误。";
+            }
+            if (result.StartsWith("Shutdown incomplete;", StringComparison.Ordinal))
+            {
+                return "关闭未完成。请归还占用的资源后重试。";
+            }
+            return result switch
+            {
+                "Not started" => "尚未启动",
+                "Starting" => "正在启动…",
+                _ => "请展开原始结果查看详情。"
+            };
+        }
+
+        private static string DescribeBuild(ResourceEditorBuildReport report) =>
+            $"Addressables {(report.IsContentUpdate ? "更新" : "全量")}构建完成\n目标平台 {report.Target}\n" +
+            $"配置 ID {report.ProfileId}\n输出路径 {report.Result.OutputPath}\n内容状态 {report.ContentStatePath}";
 
         private void Run(Func<string> action)
         {

@@ -1,0 +1,76 @@
+using UnityEditor;
+using UnityEngine;
+using YLFramework.Buff;
+using YLFramework.Editor.Buff;
+using YLFramework.Equipment;
+using YLFramework.Mission;
+using YLFramework.Skill;
+
+namespace YLFramework.Editor.Domain
+{
+    /// <summary>统一领域配表自有字段的显示文案，未知派生字段沿用 Unity 和业务定义。</summary>
+    internal static class DomainInspectorFields
+    {
+        internal static void Draw(SerializedProperty property, bool includeChildren = false)
+        {
+            // 不同配表的派生类型可以复用 mode、type 等名称，按所属类型和完整字段路径匹配。
+            var text = (property.serializedObject.targetObject, property.propertyPath) switch
+            {
+                (_, "m_Script") => "脚本",
+                (SkillsConfig or BuffsConfig or MissionsConfig or EquipmentsConfig, "displayName") => "显示名称",
+                (SkillsConfig or BuffsConfig or MissionsConfig or EquipmentsConfig, "startId") => "起始 ID",
+                (SkillConfigData or BuffConfigData or MissionConfigData or EquipmentConfigData, "parent") => "所属配表",
+                (SkillConfigData or BuffConfigData or MissionConfigData or EquipmentConfigData or EffectData, "id") => "ID",
+                (SkillConfigData or BuffConfigData or MissionConfigData or EquipmentConfigData, "icon") => "图标",
+                (SkillConfigData or BuffConfigData or MissionConfigData or EquipmentConfigData or EffectData, "description") => "说明",
+                (SkillConfigData or BuffConfigData, "duration") => "持续时间（秒）",
+                (SkillsConfig, nameof(SkillsConfig.skills)) => "技能列表",
+                (SkillConfigData, nameof(SkillConfigData.skillName)) => "技能名称",
+                (SkillConfigData, nameof(SkillConfigData.cooldownSeconds)) => "冷却时间（秒）",
+                (SkillConfigData, nameof(SkillConfigData.simultaneousSkillIds)) => "可同时释放的技能 ID",
+                (SkillConfigData, nameof(SkillConfigData.allowCancellation)) => "允许主动取消",
+                (SkillConfigData, nameof(SkillConfigData.skillClassFullName)) => "技能脚本类型",
+                (BuffsConfig, nameof(BuffsConfig.buffs)) => "Buff 列表",
+                (BuffConfigData, nameof(BuffConfigData.buffName)) => "Buff 名称",
+                (BuffConfigData, nameof(BuffConfigData.mode)) => "叠加方式",
+                (BuffConfigData, nameof(BuffConfigData.effects)) => "效果列表",
+                (BuffConfigData, nameof(BuffConfigData.buffClassFullName)) => "Buff 脚本类型",
+                (EffectData, nameof(EffectData.effectName)) => "效果名称",
+                (EffectData, nameof(EffectData.type)) => "类型",
+                (MissionConfigData, nameof(MissionConfigData.missionName)) => "任务名称",
+                (MissionConfigData, nameof(MissionConfigData.conditions)) => "完成条件",
+                (MissionConfigData, nameof(MissionConfigData.rewards)) => "奖励",
+                (MissionConfigData, nameof(MissionConfigData.missionTypeClassFullName)) => "任务脚本类型",
+                (MissionConfigData, nameof(MissionConfigData.resetParamOnCompleted)) => "完成后重置参数",
+                (EquipmentConfigData, nameof(EquipmentConfigData.equipmentName)) => "装备名称",
+                (EquipmentConfigData, nameof(EquipmentConfigData.equipmentType)) => "装备类型",
+                (BuffSystemSettings, "allEffectDataWithType") => "效果类型分组",
+                _ => null
+            };
+            if (text == null)
+            {
+                EditorGUILayout.PropertyField(property, includeChildren);
+                return;
+            }
+
+            EditorGUILayout.PropertyField(property, new GUIContent(text, property.tooltip), includeChildren);
+        }
+
+        internal static void DrawReadOnly(SerializedObject serialized)
+        {
+            serialized.UpdateIfRequiredOrScript();
+            using (new EditorGUI.DisabledScope(true))
+            {
+                var property = serialized.GetIterator();
+                bool enterChildren = true;
+                while (property.NextVisible(enterChildren))
+                {
+                    Draw(property, true);
+                    enterChildren = false;
+                }
+
+                serialized.ApplyModifiedProperties();
+            }
+        }
+    }
+}

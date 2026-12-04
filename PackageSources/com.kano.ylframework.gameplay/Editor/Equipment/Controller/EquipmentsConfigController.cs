@@ -107,8 +107,8 @@ namespace YLFramework.Editor.Equipment
             }
 
             AssetDatabase.CreateAsset(data, AssetDatabase.GenerateUniqueAssetPath(folder + "/" + id + ".asset"));
-            Undo.RegisterCreatedObjectUndo(data, "Create equipment");
-            Undo.RecordObject(root, "Add equipment");
+            Undo.RegisterCreatedObjectUndo(data, "创建装备");
+            Undo.RecordObject(root, "添加装备");
             root.Equipments.Add(data);
             root.ClearCache();
             EditorUtility.SetDirty(root);
@@ -177,7 +177,7 @@ namespace YLFramework.Editor.Equipment
             {
                 if (!data || !ids.Add(data.id))
                 {
-                    throw new InvalidOperationException("刷新装备配表发现空条目或重复 ID: " + (data ? data.id.ToString() : "Missing"));
+                    throw new InvalidOperationException("刷新装备配表发现空条目或重复 ID: " + (data ? data.id.ToString() : "缺失"));
                 }
             }
 
@@ -186,7 +186,7 @@ namespace YLFramework.Editor.Equipment
                 return;
             }
 
-            Undo.RecordObject(root, "Refresh equipment entries");
+            Undo.RecordObject(root, "刷新装备条目");
             root.Equipments.Clear();
             root.Equipments.AddRange(next);
             root.ClearCache();

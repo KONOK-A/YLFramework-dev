@@ -14,19 +14,19 @@ namespace YLFramework.Editor.Audio
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
-            AudioInspectorUtility.Field(serializedObject, "config");
-            EditorGUILayout.LabelField("Routing Application", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "applyOnAwake", "Apply Routing On Awake");
-            EditorGUILayout.HelpBox("Awake only applies routing. Disable automatic Apply for parameter-only use. Empty Groups become Direct; disabling this component does not restore previous shared routing.", MessageType.Info);
-            EditorGUILayout.LabelField("Explicit Parameter Control", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "parameterName");
-            EditorGUILayout.HelpBox("Expose the exact Mixer parameter manually. Call SetParameter/SetVolume in Start or later, not Awake/OnEnable. Settings volume and Mixer volume multiply; no parameter is written automatically.", MessageType.Info);
-            EditorGUILayout.LabelField("Explicit Snapshot Transitions", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "snapshot");
-            AudioInspectorUtility.Field(serializedObject, "transitionDuration", "Transition Seconds");
-            AudioInspectorUtility.Field(serializedObject, "snapshots");
-            AudioInspectorUtility.Field(serializedObject, "weights");
-            EditorGUILayout.HelpBox("Use TransitionToSnapshot for the single Snapshot or TransitionToSnapshots for the arrays. No transition starts automatically. Arrays need matching lengths and finite, nonnegative weights with a positive total.", MessageType.Info);
+            AudioInspectorUtility.Field(serializedObject, "config", "混音器配置");
+            EditorGUILayout.LabelField("路由应用", EditorStyles.boldLabel);
+            AudioInspectorUtility.Field(serializedObject, "applyOnAwake", "在 Awake 时应用路由");
+            EditorGUILayout.HelpBox("Awake 只负责应用路由。仅控制参数时请关闭自动应用。空输出组会改为直接输出。停用此组件时会保留当前共享路由。", MessageType.Info);
+            EditorGUILayout.LabelField("手动控制参数", EditorStyles.boldLabel);
+            AudioInspectorUtility.Field(serializedObject, "parameterName", "参数名称");
+            EditorGUILayout.HelpBox("请在混音器中手动暴露对应的参数。在 Start 或之后调用 SetParameter 或 SetVolume。音频设置音量与混音器音量相乘。参数由调用方显式写入。", MessageType.Info);
+            EditorGUILayout.LabelField("手动切换快照", EditorStyles.boldLabel);
+            AudioInspectorUtility.Field(serializedObject, "snapshot", "快照");
+            AudioInspectorUtility.Field(serializedObject, "transitionDuration", "过渡时长（秒）");
+            AudioInspectorUtility.Field(serializedObject, "snapshots", "快照数组");
+            AudioInspectorUtility.Field(serializedObject, "weights", "权重数组");
+            EditorGUILayout.HelpBox("单个快照使用 TransitionToSnapshot，混合数组使用 TransitionToSnapshots。过渡由调用方显式触发。两个数组长度须一致，权重须为有限的非负数且总和大于 0。", MessageType.Info);
             serializedObject.ApplyModifiedProperties();
             foreach (var selected in targets)
             {
@@ -44,32 +44,32 @@ namespace YLFramework.Editor.Audio
             var config = serialized.FindProperty("config").objectReferenceValue as AudioMixerConfig;
             if (!config)
             {
-                AudioInspectorUtility.Message(serialized, "No Config: automatic Awake application is skipped. Explicit Apply/parameter/snapshot calls still report an error. Basic audio playback does not need a Mixer.", MessageType.Warning);
+                AudioInspectorUtility.Message(serialized, "缺少混音器配置，Awake 会跳过自动应用。显式调用 Apply 或控制参数、快照时仍会报错。基础音频播放无需混音器。", MessageType.Warning);
                 return;
             }
             AudioInspectorUtility.Validate(serialized, config.Validate);
             if (serialized.FindProperty("applyOnAwake").boolValue && !config.MusicGroup && !config.VoiceGroup && !config.SoundGroup)
             {
-                AudioInspectorUtility.Message(serialized, "Automatic Apply will clear all category routes to Direct. Turn it off for parameter-only control.", MessageType.Warning);
+                AudioInspectorUtility.Message(serialized, "自动应用会将所有分类路由清为直接输出。仅控制参数时请关闭自动应用。", MessageType.Warning);
             }
 
             var mixer = config.Mixer;
             var parameter = serialized.FindProperty("parameterName").stringValue;
             if (!string.IsNullOrEmpty(parameter) && !mixer)
             {
-                AudioInspectorUtility.Message(serialized, "Parameter control requires a live Mixer in Config.", MessageType.Error);
+                AudioInspectorUtility.Message(serialized, "控制参数需要在配置中指定有效的混音器。", MessageType.Error);
             }
 
             var duration = serialized.FindProperty("transitionDuration").floatValue;
             if (!AudioSoundOptions.IsFinite(duration) || duration < 0f)
             {
-                AudioInspectorUtility.Message(serialized, "Snapshot transition duration must be finite and nonnegative.", MessageType.Error);
+                AudioInspectorUtility.Message(serialized, "快照过渡时长须为有限的非负数。", MessageType.Error);
             }
 
             var snapshot = serialized.FindProperty("snapshot").objectReferenceValue as AudioMixerSnapshot;
             if (snapshot && snapshot.audioMixer != mixer)
             {
-                AudioInspectorUtility.Message(serialized, "The Snapshot must belong to Config's Mixer.", MessageType.Error);
+                AudioInspectorUtility.Message(serialized, "快照须属于配置指定的混音器。", MessageType.Error);
             }
 
             var snapshots = serialized.FindProperty("snapshots");
@@ -81,7 +81,7 @@ namespace YLFramework.Editor.Audio
 
             if (snapshots.arraySize != weights.arraySize)
             {
-                AudioInspectorUtility.Message(serialized, "Snapshots and Weights must have matching lengths.", MessageType.Error);
+                AudioInspectorUtility.Message(serialized, "快照数组和权重数组的长度须一致。", MessageType.Error);
             }
 
             for (var i = 0; i < snapshots.arraySize; i++)
@@ -89,7 +89,7 @@ namespace YLFramework.Editor.Audio
                 var entry = snapshots.GetArrayElementAtIndex(i).objectReferenceValue as AudioMixerSnapshot;
                 if (!entry || entry.audioMixer != mixer)
                 {
-                    AudioInspectorUtility.Message(serialized, "Snapshot entry " + i + " must be live and belong to Config's Mixer.", MessageType.Error);
+                    AudioInspectorUtility.Message(serialized, $"索引为 {i} 的快照须有效且属于配置指定的混音器。", MessageType.Error);
                 }
             }
             double total = 0d;
@@ -98,7 +98,7 @@ namespace YLFramework.Editor.Audio
                 var weight = weights.GetArrayElementAtIndex(i).floatValue;
                 if (!AudioSoundOptions.IsFinite(weight) || weight < 0f)
                 {
-                    AudioInspectorUtility.Message(serialized, "Weight entry " + i + " must be finite and nonnegative.", MessageType.Error);
+                    AudioInspectorUtility.Message(serialized, $"索引为 {i} 的权重须为有限的非负数。", MessageType.Error);
                 }
                 else
                 {
@@ -107,7 +107,7 @@ namespace YLFramework.Editor.Audio
             }
             if (total <= 0d)
             {
-                AudioInspectorUtility.Message(serialized, "Snapshot weights need a positive total.", MessageType.Error);
+                AudioInspectorUtility.Message(serialized, "快照权重总和须大于 0。", MessageType.Error);
             }
         }
     }

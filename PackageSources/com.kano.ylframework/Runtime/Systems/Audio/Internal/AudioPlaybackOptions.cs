@@ -66,22 +66,22 @@ namespace YLFramework.Audio
             AutoFade.Validate(Loop);
             if (Priority < 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(Priority));
+                throw new ArgumentOutOfRangeException(nameof(Priority), "音效接纳优先级须为非负值。");
             }
 
             if (!AudioSoundOptions.IsFinite(Volume) || Volume < 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(Volume));
+                throw new ArgumentOutOfRangeException(nameof(Volume), "音量倍率须为有限的非负数。");
             }
 
             if (!AudioSoundOptions.IsFinite(Pitch) || Pitch <= 0 || Pitch > 3)
             {
-                throw new ArgumentOutOfRangeException(nameof(Pitch));
+                throw new ArgumentOutOfRangeException(nameof(Pitch), "音高须为大于 0 且不超过 3 的有限值。");
             }
 
             if (PlaySoundMode.HasValue && (uint)PlaySoundMode.Value > (uint)AudioKit.PlaySoundModes.IgnoreSameSoundInSoundFrames)
             {
-                throw new ArgumentOutOfRangeException(nameof(PlaySoundMode));
+                throw new ArgumentOutOfRangeException(nameof(PlaySoundMode), "请选择有效的音效去重策略。");
             }
 
             if (!spatial)
@@ -91,17 +91,17 @@ namespace YLFramework.Audio
 
             if (!AudioSoundOptions.IsFinite(MinDistance) || MinDistance < 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(MinDistance));
+                throw new ArgumentOutOfRangeException(nameof(MinDistance), "最小距离须为有限的非负数。");
             }
 
             if (!AudioSoundOptions.IsFinite(MaxDistance) || MaxDistance <= 0 || MaxDistance < MinDistance)
             {
-                throw new ArgumentOutOfRangeException(nameof(MaxDistance));
+                throw new ArgumentOutOfRangeException(nameof(MaxDistance), "最大距离须为有限的正数，且不得小于最小距离。");
             }
 
             if (RolloffMode != AudioRolloffMode.Linear && RolloffMode != AudioRolloffMode.Logarithmic)
             {
-                throw new ArgumentOutOfRangeException(nameof(RolloffMode));
+                throw new ArgumentOutOfRangeException(nameof(RolloffMode), "空间衰减模式支持 Linear 或 Logarithmic。");
             }
         }
         /// <summary>补充校验自动淡变对 Clip 采样数据的要求。</summary>

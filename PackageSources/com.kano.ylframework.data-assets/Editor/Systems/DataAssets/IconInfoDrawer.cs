@@ -22,8 +22,10 @@ namespace YLFramework.Editor.DataAssets
                 var project = property.FindPropertyRelative("projectName");
                 var address = property.FindPropertyRelative("iconName");
                 var width = Mathf.Max(0, position.width - 48);
-                EditorGUI.PropertyField(new Rect(position.x, position.y + line + 2, width, line), project, new GUIContent("ProjectId"));
-                EditorGUI.PropertyField(new Rect(position.x, position.y + line * 2 + 4, width, line), address, new GUIContent("Address"));
+                EditorGUI.PropertyField(new Rect(position.x, position.y + line + 2, width, line), project,
+                    new GUIContent("项目标识", project.tooltip));
+                EditorGUI.PropertyField(new Rect(position.x, position.y + line * 2 + 4, width, line), address,
+                    new GUIContent("资源地址", address.tooltip));
                 var preview = EditorAssetTool.GetTextureGuiContent(project.stringValue, address.stringValue);
                 if (GUI.Button(new Rect(position.xMax - 42, position.y + line + 2, 40, 40), preview) && preview.image)
                 {

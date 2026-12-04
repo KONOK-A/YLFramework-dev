@@ -16,36 +16,48 @@ namespace YLFramework.Editor.Audio
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
-            AudioInspectorUtility.Field(serializedObject, "library");
-            AudioInspectorUtility.Field(serializedObject, "groupName", "Material Group Name");
-            EditorGUILayout.LabelField("Owned Control Channel", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "channelName");
-            AudioInspectorUtility.Field(serializedObject, "category");
-            AudioInspectorUtility.Field(serializedObject, "channelMode");
-            AudioInspectorUtility.Field(serializedObject, "borrowedSource", "Borrowed AudioSource (Optional)");
-            EditorGUILayout.HelpBox("Empty Borrowed AudioSource uses framework-owned sources. Borrowing requires Exclusive and an active, enabled, stopped source. Explicitly Stop and relinquish any existing owner before borrowing, including replay on the same source; this is not automatic preemption. Named loading does not reserve the source and validates it again on commit.", MessageType.Info);
-            AudioInspectorUtility.Field(serializedObject, "persistenceId", "Stable Persistence ID (Optional)");
-            EditorGUILayout.HelpBox("Group Name selects material; Channel Name must be globally unique per live owner. Channel names and explicit persistence IDs accept ASCII letters/digits and . _ - /. Empty persistence ID stores nothing. Do not reuse the same ID across prefab instances.", MessageType.Info);
-            AudioInspectorUtility.Field(serializedObject, "autoPlay");
-            EditorGUILayout.HelpBox("Manual: UnityEvent Play/PlayGroup/Stop. FirstStart: once at Start. EveryEnable: Start, then every re-enable. Disable stops all owned playback and pending loads; destroy releases the channel. Channel identity/configuration is captured on first registration, not updated during playback.", MessageType.Info);
-            AudioInspectorUtility.Field(serializedObject, "loadAsync", "Load Named Clips Asynchronously");
+            AudioInspectorUtility.Field(serializedObject, "library", "音频库");
+            AudioInspectorUtility.Field(serializedObject, "groupName", "素材组名称");
+            EditorGUILayout.LabelField("所属控制通道", EditorStyles.boldLabel);
+            AudioInspectorUtility.Field(serializedObject, "channelName", "通道名称");
+            AudioInspectorUtility.Field(serializedObject, "category", "音频分类");
+            AudioInspectorUtility.Field(serializedObject, "channelMode", "通道模式");
+            AudioInspectorUtility.Field(serializedObject, "borrowedSource", "借用音源（可选）");
+            EditorGUILayout.HelpBox("借用音源留空时使用框架自有音源。借用要求采用独占模式，且音源已激活、启用并停止。借用前请调用 Stop 并解除原来的控制关系，重复使用同一音源时也需这样操作。按名称加载时不预占音源，提交播放时会再次检查。", MessageType.Info);
+            AudioInspectorUtility.Field(serializedObject, "persistenceId", "稳定持久化 ID（可选）");
+            EditorGUILayout.HelpBox("素材组名称用于选择素材。每个有效所有者的通道名称必须全局唯一。通道名称和显式持久化 ID 仅接受 ASCII 字母、数字及 . _ - /。持久化 ID 留空时不会保存偏好。请为不同 Prefab 实例使用不同的 ID。", MessageType.Info);
+            AudioInspectorUtility.Field(serializedObject, "autoPlay", "自动播放");
+            EditorGUILayout.HelpBox("手动模式可通过 UnityEvent 调用 Play、PlayGroup 或 Stop。首次启动模式仅在首次 Start 时播放。每次启用模式还会在之后每次重新启用时播放。停用会停止自己的播放并取消等待中的加载，销毁时会释放通道。首次注册时记录通道身份和配置，播放中保持该记录。", MessageType.Info);
+            AudioInspectorUtility.Field(serializedObject, "loadAsync", "异步加载命名音频");
             var options = serializedObject.FindProperty("options");
-            EditorGUILayout.LabelField("Playback Options", EditorStyles.boldLabel);
-            foreach (var name in new[] { "Loop", "Volume", "Pitch", "AutoPauseWhenTimeScaleZero" })
-            {
-                EditorGUILayout.PropertyField(options.FindPropertyRelative(name));
-            }
+            EditorGUILayout.LabelField("播放选项", EditorStyles.boldLabel);
+            AudioInspectorUtility.Field(options.FindPropertyRelative("Loop"), "循环播放");
+            AudioInspectorUtility.Field(options.FindPropertyRelative("Volume"), "音量倍率");
+            AudioInspectorUtility.Field(options.FindPropertyRelative("Pitch"), "音高");
+            AudioInspectorUtility.Field(options.FindPropertyRelative("AutoPauseWhenTimeScaleZero"), "时间缩放为 0 时暂停");
 
             if (AudioInspectorUtility.ShowWhen(serializedObject.FindProperty("category"), (int)AudioCategory.Sound))
             {
-                EditorGUILayout.PropertyField(options.FindPropertyRelative("Priority"), new GUIContent("Sound Admission Priority"));
+                AudioInspectorUtility.Field(options.FindPropertyRelative("Priority"), "音效接纳优先级");
             }
 
-            EditorGUILayout.HelpBox("Framework-owned sources play in 2D; borrowed sources preserve the caller's spatial curves and filters. These options do not configure spatial distances/rolloff. Sound inherits the global sound policy (nullable PlaySoundMode is not a Unity serialized field). ExternalProvider entries require SetProvider in code. Music/Voice ignore Sound priority and policy; Music does not automatically enable Loop.", MessageType.Info);
-            EditorGUILayout.PropertyField(options.FindPropertyRelative("OutputRoute"), true);
-            EditorGUILayout.PropertyField(options.FindPropertyRelative("AutoFade"), true);
-            EditorGUILayout.HelpBox("Fade durations use clip seconds. Short clips compress fades; looping clips cannot have a tail fade. Changing modes preserves hidden values; invalid routing is reported, not silently repaired.", MessageType.Info);
-            AudioInspectorUtility.Field(serializedObject, "onStarted");
+            EditorGUILayout.HelpBox("框架自有音源采用 2D 播放。借用音源保留调用方配置的空间曲线和滤镜。此处没有空间距离或衰减设置。音效继承全局去重策略。外部 Provider 条目需要在代码中调用 SetProvider。音乐和语音忽略音效优先级与去重策略。音乐的循环播放由调用方配置。", MessageType.Info);
+            var route = options.FindPropertyRelative("OutputRoute");
+            if (AudioInspectorUtility.Field(route, "输出路由", includeChildren: false))
+            {
+                using var indent = new EditorGUI.IndentLevelScope();
+                AudioInspectorUtility.Field(route.FindPropertyRelative("Mode"), "路由模式");
+                AudioInspectorUtility.Field(route.FindPropertyRelative("Group"), "输出组");
+            }
+
+            var fade = options.FindPropertyRelative("AutoFade");
+            if (AudioInspectorUtility.Field(fade, "自动淡变", includeChildren: false))
+            {
+                using var indent = new EditorGUI.IndentLevelScope();
+                AudioInspectorUtility.FadeFields(fade);
+            }
+            EditorGUILayout.HelpBox("淡入和淡出以片段秒数计算，短片段会压缩淡变时长。循环播放不支持尾部淡出。切换模式会保留隐藏值。发现无效路由时会提示手动处理。", MessageType.Info);
+            AudioInspectorUtility.Field(serializedObject, "onStarted", "开始播放时");
             serializedObject.ApplyModifiedProperties();
             foreach (var selected in targets)
             {
@@ -69,12 +81,12 @@ namespace YLFramework.Editor.Audio
             var name = serialized.FindProperty("groupName").stringValue;
             if (!library)
             {
-                warnings.Add("Assign a live Library. Missing material does not stop existing playback.");
+                warnings.Add("请选择有效的音频库。缺少素材时会保留现有播放。");
             }
 
             if (string.IsNullOrWhiteSpace(name))
             {
-                warnings.Add("Material Group Name must not be empty or whitespace.");
+                warnings.Add("素材组名称不能为空或全为空白。");
             }
             else if (library)
             {
@@ -105,41 +117,41 @@ namespace YLFramework.Editor.Audio
             var category = (AudioCategory)serialized.FindProperty("category").intValue;
             if ((uint)category > (uint)AudioCategory.Sound)
             {
-                warnings.Add("Unknown category.");
+                warnings.Add("未知的音频分类。");
             }
 
             if ((uint)serialized.FindProperty("channelMode").intValue > (uint)AudioChannelMode.Overlap)
             {
-                warnings.Add("Unknown channelMode.");
+                warnings.Add("未知的通道模式。");
             }
 
             var borrowed = serialized.FindProperty("borrowedSource");
             var source = borrowed.objectReferenceValue as AudioSource;
             if (!source && borrowed.objectReferenceInstanceIDValue != 0)
             {
-                warnings.Add("Stored borrowedSource is missing; assign a live source or explicitly clear the reference.");
+                warnings.Add("借用音源引用已丢失。请指定有效音源或清除该引用。");
             }
 
             if (source)
             {
                 if (serialized.FindProperty("channelMode").intValue == (int)AudioChannelMode.Overlap)
                 {
-                    warnings.Add("Borrowed AudioSource requires Exclusive; Overlap cannot borrow the same source.");
+                    warnings.Add("借用音源需要独占（Exclusive）模式。重叠（Overlap）模式不支持借用同一音源。");
                 }
 
                 if (!source.isActiveAndEnabled)
                 {
-                    warnings.Add("Borrowed AudioSource must be active and enabled at playback submission.");
+                    warnings.Add("提交播放时，借用音源须处于激活及启用状态。");
                 }
 
                 if (source.isPlaying)
                 {
-                    warnings.Add("Borrowed AudioSource is playing. Explicitly Stop and relinquish its owner first; borrowing does not preempt playback.");
+                    warnings.Add("借用音源正在播放。请先调用 Stop 并解除原来的控制关系。");
                 }
             }
             if ((uint)serialized.FindProperty("autoPlay").intValue > (uint)AudioGroupAutoPlay.EveryEnable)
             {
-                warnings.Add("Unknown autoPlay.");
+                warnings.Add("未知的自动播放模式。");
             }
 
             var value = serialized.FindProperty("options");
@@ -147,7 +159,7 @@ namespace YLFramework.Editor.Audio
             var group = route.FindPropertyRelative("Group");
             if (!group.objectReferenceValue && group.objectReferenceInstanceIDValue != 0)
             {
-                warnings.Add("Stored OutputRoute.Group reference is missing; assign or explicitly clear it.");
+                warnings.Add("输出组（OutputRoute.Group）引用已丢失。请重新指定或清除该引用。");
             }
 
             var fade = value.FindPropertyRelative("AutoFade");

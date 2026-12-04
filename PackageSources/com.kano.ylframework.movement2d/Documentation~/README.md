@@ -103,6 +103,6 @@ Box / Capsule 查询使用本地 size、绝对缩放和独立角度，不重复�
 
 ## 编辑与所有权
 
-本包 Editor 提供角色与平台 Inspector、路径列表、Scene 手柄和 Gizmos。路径编辑通过 SerializedProperty 保留 Undo 与 Prefab override，不以修改共享配置来同步运行时表现。
+在角色 Inspector 展开「运行状态」查看接触、速度和跳跃次数。在平台 Inspector 选择「路径来源」，通过「世界坐标路径」列表编辑坐标，或分配「Transform 路径节点」。乘客检测器的「局部检测线段」可单独编辑起点和终点，也可以在 Scene 视图拖动端点。路径编辑通过 SerializedProperty 保留 Undo 与 Prefab override。
 
 场景、Prefab、路径节点和持久 UnityEvent 由使用工程持有。卸载本包不会清除它们，卸载前须处理组件、API、asmdef 与持久绑定引用。框架不接管应用输入、其他移动系统或对象池的业务重置。

@@ -24,11 +24,13 @@ namespace YLFramework.Buff
         /// 添加新实例前移除该宿主已有的同 ID 实例，不在旧实例上刷新时间。
         /// </summary>
         [Tooltip("不可叠加")]
+        [InspectorName("不可叠加")]
         Single,
         /// <summary>
         /// 保留多个同 ID 实例，各自持有配置副本并独立计时，不合并为层数计数器。
         /// </summary>
         [Tooltip("可叠加")]
+        [InspectorName("可叠加")]
         Additive
     }
 

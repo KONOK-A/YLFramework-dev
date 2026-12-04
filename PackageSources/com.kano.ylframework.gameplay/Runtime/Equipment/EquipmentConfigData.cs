@@ -9,17 +9,19 @@ namespace YLFramework.Equipment
     public class IconInfo
     {
         /// <summary>图标所属的 YL 资源项目标识。</summary>
-        [Tooltip("YL Resource ProjectId")] public string projectName;
+        [Tooltip("图标所属的 YL Resource 项目标识（ProjectId）。")] public string projectName;
         /// <summary>图标在资源项目中的路径。</summary>
-        [Tooltip("YL Resource Path")] public string iconName;
+        [Tooltip("图标在 YL Resource 项目中的路径。")] public string iconName;
     }
 
     /// <summary>决定管理器如何取得装备运行实例。</summary>
     public enum EquipmentType
     {
         /// <summary>通过 ResourceSystem 实例化 Prefab，根节点须恰有一个 IEquipment 组件。</summary>
+        [InspectorName("资源 Prefab")]
         Asset = 0,
         /// <summary>从对象池取得普通 IEquipment 类，要求 public 无参构造且不能继承 UnityEngine.Object。</summary>
+        [InspectorName("脚本类型")]
         Script = 1
     }
 
@@ -43,8 +45,8 @@ namespace YLFramework.Equipment
         /// <summary>编辑器维护脚本类型绑定的 GUID，运行时不按此字段加载。</summary>
         [HideInInspector, ExcelIgnore] public string equipmentClassGuid;
         /// <summary>Asset 模式下装备 Prefab 所属的资源项目标识。</summary>
-        [Tooltip("YL Resource ProjectId")] public string projectName;
+        [Tooltip("装备 Prefab 所属的 YL Resource 项目标识（ProjectId）。")] public string projectName;
         /// <summary>Asset 模式下装备 Prefab 的正式资源路径。</summary>
-        [Tooltip("YL Resource Path")] public string assetName;
+        [Tooltip("装备 Prefab 在 YL Resource 项目中的路径。")] public string assetName;
     }
 }

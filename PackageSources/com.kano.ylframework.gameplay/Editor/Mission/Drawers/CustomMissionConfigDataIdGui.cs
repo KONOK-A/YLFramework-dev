@@ -28,7 +28,7 @@ namespace YLFramework.Editor.Mission
             int id = serializedProperty.intValue;
 
             EditorGUI.BeginChangeCheck();
-            id = EditorGUILayout.DelayedIntField("Id", id);
+            id = EditorGUILayout.DelayedIntField("ID", id);
             if (EditorGUI.EndChangeCheck())
             {
                 if (ContainsId(id))

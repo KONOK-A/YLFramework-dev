@@ -1313,16 +1313,16 @@ namespace YLFramework.Tests.Extensions.Behavior
                 window.SendNativeGraphEvent(new Event { type = EventType.MouseDown, button = 1, clickCount = 1, mousePosition = point });
                 window.SendNativeGraphEvent(new Event { type = EventType.MouseUp, button = 1, clickCount = 1, mousePosition = point });
                 Assert.That(actions, Is.Not.Null, "Right mouse-up must invoke native ContextualMenuPopulateEvent, not a direct call to BuildContextualMenu.");
-                CollectionAssert.Contains(actions.Select(action => action.name), "Create State");
-                CollectionAssert.Contains(actions.Select(action => action.name), "Create Sub-State Machine");
+                CollectionAssert.Contains(actions.Select(action => action.name), "创建状态");
+                CollectionAssert.Contains(actions.Select(action => action.name), "创建子状态机");
                 var before = window.Source.states.ToArray();
-                window.ExecuteGraphMenuAction(actions.Single(action => action.name == "Create State"));
+                window.ExecuteGraphMenuAction(actions.Single(action => action.name == "创建状态"));
                 var created = window.Source.states.Single(state => !before.Contains(state));
                 Assert.That(created.isSubStateMachine, Is.False);
                 Assert.That(Mathf.Abs(created.rect.center.x - expectedPosition.x), Is.LessThan(20.01f), "State creation must convert the panel click position once, including the graph dock offset and zoom.");
                 Assert.That(Mathf.Abs(created.rect.center.y - expectedPosition.y), Is.LessThan(20.01f));
                 before = window.Source.states.ToArray();
-                window.ExecuteGraphMenuAction(actions.Single(action => action.name == "Create Sub-State Machine"));
+                window.ExecuteGraphMenuAction(actions.Single(action => action.name == "创建子状态机"));
                 var sub = window.Source.states.Single(state => !before.Contains(state) && state.isSubStateMachine);
                 Assert.That(window.Source.states.Count(state => !before.Contains(state) && state.isBuiltInState && state.parents.Contains(sub.name)), Is.EqualTo(3));
             }

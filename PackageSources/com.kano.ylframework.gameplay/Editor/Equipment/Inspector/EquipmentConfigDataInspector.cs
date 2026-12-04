@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using YLFramework.Attributes;
 using YLFramework.Equipment;
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Equipment
 {
@@ -45,7 +46,7 @@ namespace YLFramework.Editor.Equipment
                     {
                         using (new EditorGUI.DisabledScope(property.name == "m_Script"))
                         {
-                            EditorGUILayout.PropertyField(property, true);
+                            DomainInspectorFields.Draw(property, true);
                         }
                     }
                 }

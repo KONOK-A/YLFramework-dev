@@ -166,7 +166,7 @@ namespace YLFramework.Editor.Mission
             Color c = GUI.color;
 
             GUI.color = Color.yellow;
-            EditorGUI.LabelField(args.rowRect, parameter.type.ToString());
+            EditorGUI.LabelField(args.rowRect, MissionParameterInspector.GetTypeLabel(parameter.type));
 
             GUI.color = c;
         }

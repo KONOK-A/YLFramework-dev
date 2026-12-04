@@ -32,7 +32,7 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (!string.Equals(Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase))
             {
-                throw new FormatException("Only .xlsx workbooks are supported: " + path);
+                throw new FormatException("仅支持 .xlsx 工作簿：" + path);
             }
 
             var table = new ExcelTable { Source = Path.GetFullPath(path), Hash = ExcelFiles.Hash(path) };
@@ -40,7 +40,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 .Cast<IDictionary<string, object>>().ToList();
             if (rows.Count < 3)
             {
-                throw new FormatException(path + ": expected field/type/description headers in rows 1-3.");
+                throw new FormatException(path + " 的第 1 至 3 行应依次填写字段名、类型和说明。");
             }
 
             var names = new HashSet<string>(StringComparer.Ordinal);
@@ -54,7 +54,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
                 if (!names.Add(name))
                 {
-                    throw new FormatException(path + "!" + item.Key + "1: duplicate field " + name);
+                    throw new FormatException(path + "!" + item.Key + "1：字段重复：" + name);
                 }
 
                 rows[1].TryGetValue(item.Key, out var rawType);
@@ -71,7 +71,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
                 if (!Enum.TryParse(typeText, true, out ExcelFieldsType type) || type == ExcelFieldsType.None || !Enum.IsDefined(typeof(ExcelFieldsType), type))
                 {
-                    throw new FormatException(path + "!" + item.Key + "2: invalid field type " + typeText);
+                    throw new FormatException(path + "!" + item.Key + "2：字段类型无效：" + typeText);
                 }
 
                 rows[2].TryGetValue(item.Key, out var notes);
@@ -79,7 +79,7 @@ namespace YLFramework.Integrations.Excel.Editor
             }
             if (table.Columns.Count == 0)
             {
-                throw new FormatException(path + ": no fields found.");
+                throw new FormatException(path + " 中没有可用字段。");
             }
 
             for (int i = 3; i < rows.Count; i++)
@@ -100,7 +100,7 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (Hash != ExcelFiles.Hash(Source))
             {
-                throw new InvalidOperationException("Workbook changed after preview; preview again: " + Source);
+                throw new InvalidOperationException("工作簿在预览后已变更。请重新生成预览：" + Source);
             }
         }
         // 统一使用不随区域变化的文本表示，将空值表示为空字符串。
@@ -115,7 +115,7 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (!string.Equals(Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase))
             {
-                throw new FormatException("Only .xlsx output is supported.");
+                throw new FormatException("工作簿的扩展名必须为 .xlsx。");
             }
 
             var rows = new List<IDictionary<string, object>>();

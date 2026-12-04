@@ -8,10 +8,13 @@ namespace YLFramework.Audio
     public enum AudioGroupAutoPlay
     {
         /// <summary>仅由显式 Play 或 PlayGroup 入口触发播放。</summary>
+        [InspectorName("手动")]
         Manual,
         /// <summary>只在组件首次 Start 时自动播放一次。</summary>
+        [InspectorName("首次启动")]
         FirstStart,
         /// <summary>首次 Start 及之后每次重新启用时自动播放。</summary>
+        [InspectorName("每次启用")]
         EveryEnable
     }
 

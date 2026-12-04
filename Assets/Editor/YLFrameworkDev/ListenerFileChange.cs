@@ -33,7 +33,7 @@ namespace YLFramework.Editor.Core
                 return AssetDeleteResult.DidNotDelete;
             }
 
-            EditorUtility.DisplayDialog("YL Core Resource", "Required YL Core default resource cannot be deleted: " + assetPath, "OK");
+            EditorUtility.DisplayDialog("框架默认资源", "框架依赖此默认资源，无法删除。\n" + assetPath, "确定");
             return AssetDeleteResult.FailedDelete;
         }
     }

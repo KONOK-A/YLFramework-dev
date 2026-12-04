@@ -331,6 +331,7 @@ namespace YLFramework.Foundation.Tests
                 .Cast<InternalsVisibleToAttribute>().Select(attribute => attribute.AssemblyName),
                 Is.EquivalentTo(new[] { "YLFramework.Tests.EditMode", "YLFramework.Tests.PlayMode", "YLFramework.Core.Tests.EditMode", "YLFramework.Editor",
                     "YLFramework.ResourceStartup.Sample.Tests.EditMode", "YLFramework.Dev.Editor",
+                    "YLFramework.Resource.Encryption", "YLFramework.ResourceUpdates.Fixture",
                     "YLFramework.Actions.DOTween", "YLFramework.Actions.DOTween.Tests.EditMode", "YLFramework.Actions.DOTween.Tests.PlayMode",
                     "YLFramework.DataAssets", "YLFramework.Localization", "YLFramework.RedDots", "YLFramework.Skill", "YLFramework.Buff", "YLFramework.Mission", "YLFramework.Equipment" }));
         }

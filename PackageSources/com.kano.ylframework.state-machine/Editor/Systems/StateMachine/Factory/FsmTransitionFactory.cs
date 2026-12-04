@@ -17,7 +17,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            UnityEditor.Undo.RecordObject(controller, "Change FSM AutoSwitch");
+            UnityEditor.Undo.RecordObject(controller, "修改状态机自动切换");
             transition.autoSwitch = value;
             controller.Save();
         }
@@ -61,7 +61,7 @@ namespace YLFramework.Editor.StateMachine
             }
 
             FsmTransitionData transition = new FsmTransitionData();
-            UnityEditor.Undo.RecordObject(controller, "Create FSM Transition");
+            UnityEditor.Undo.RecordObject(controller, "创建状态机过渡");
             transition.fromStateName = fromStateName;
             transition.toStateName = toStateName;
             controller.AddTransition(transition);
@@ -75,7 +75,7 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="transition">要移除的过渡定义。</param>
         public static void DeleteTransition(RuntimeFsmController controller, FsmTransitionData transition)
         {
-            UnityEditor.Undo.RecordObject(controller, "Delete FSM Transition");
+            UnityEditor.Undo.RecordObject(controller, "删除状态机过渡");
             controller.RemoveTransition(transition);
             UnityEditor.EditorUtility.SetDirty(controller);
             UnityEditor.AssetDatabase.SaveAssetIfDirty(controller);

@@ -120,14 +120,14 @@ namespace YLFramework.Editor.DataAssets
         {
             if (!current)
             {
-                EditorGUILayout.HelpBox("Select a YL configuration root or create one. The Excel adapter is optional.", MessageType.Info);
-                var root = (ScriptableObjectConfigs)EditorGUILayout.ObjectField("Root", null, typeof(ScriptableObjectConfigs), false);
+                EditorGUILayout.HelpBox("选择或新建一个 YL 配置根。需要工作簿功能时可安装 Excel 适配包。", MessageType.Info);
+                var root = (ScriptableObjectConfigs)EditorGUILayout.ObjectField("配置根", null, typeof(ScriptableObjectConfigs), false);
                 if (root)
                 {
                     SetCurrentConfigs(root);
                 }
 
-                if (GUILayout.Button("Create Root"))
+                if (GUILayout.Button("新建配置根"))
                 {
                     CreateRoot();
                 }
@@ -136,10 +136,10 @@ namespace YLFramework.Editor.DataAssets
             }
             if (current.configs == null)
             {
-                EditorGUILayout.HelpBox("The entry list is missing. Repair it explicitly before opening the tree.", MessageType.Error);
-                if (GUILayout.Button("Initialize Empty List"))
+                EditorGUILayout.HelpBox("当前配置缺少条目列表。初始化后即可打开配置树。", MessageType.Error);
+                if (GUILayout.Button("初始化空列表"))
                 {
-                    Undo.RegisterCompleteObjectUndo(current, "Repair DataAssets list");
+                    Undo.RegisterCompleteObjectUndo(current, "修复通用数据条目列表");
                     current.configs = new System.Collections.Generic.List<ScriptableObjectData>();
                     EditorUtility.SetDirty(current);
                 }
@@ -168,7 +168,7 @@ namespace YLFramework.Editor.DataAssets
                     menu.AddItem(new GUIContent(root.name), root == current, () => SetCurrentConfigs(target));
                 }
                 menu.AddSeparator(string.Empty);
-                menu.AddItem(new GUIContent("Create Root"), false, CreateRoot);
+                menu.AddItem(new GUIContent("新建配置根"), false, CreateRoot);
                 menu.ShowAsContext();
             }
             if (GUILayout.Button("+", EditorStyles.toolbarButton, GUILayout.Width(24)))
@@ -176,7 +176,7 @@ namespace YLFramework.Editor.DataAssets
                 _tree.ShowCreateMenu();
             }
 
-            if (GUILayout.Button("Save", EditorStyles.toolbarButton, GUILayout.Width(42)))
+            if (GUILayout.Button("保存", EditorStyles.toolbarButton, GUILayout.Width(42)))
             {
                 ScriptableObjectConfigsController.Save(current);
             }
@@ -201,14 +201,14 @@ namespace YLFramework.Editor.DataAssets
             {
                 EditorGUILayout.LabelField(current.name, EditorStyles.boldLabel);
                 ScriptableObjectConfigsInspector.DrawDiagnostics(current);
-                if (GUILayout.Button("Select Root"))
+                if (GUILayout.Button("选中配置根"))
                 {
                     Selection.activeObject = current;
                 }
 
-                if (GUILayout.Button("Delete Root..."))
+                if (GUILayout.Button("删除配置根…"))
                 {
-                    if (EditorUtility.DisplayDialog("Delete DataAssets Root", "Delete this root and its owned standalone entries? This operation cannot be undone. External assets and unknown files are preserved.", "Delete", "Cancel"))
+                    if (EditorUtility.DisplayDialog("删除配置根", "删除当前配置根及其所属的独立条目？此操作无法撤销。外部资产和未知文件会保留。", "删除", "取消"))
                     {
                         if (ScriptableObjectConfigsController.DeleteRoot(current, true))
                         {
@@ -226,7 +226,7 @@ namespace YLFramework.Editor.DataAssets
         /// <summary>按用户选择路径创建根资产并绑定窗口，此创建流程不注册 Undo。</summary>
         private void CreateRoot()
         {
-            var path = EditorUtility.SaveFilePanelInProject("Create DataAssets Root", "DataConfigs", "asset", "Choose the root asset path.");
+            var path = EditorUtility.SaveFilePanelInProject("新建配置根", "DataConfigs", "asset", "选择配置根的保存路径。");
             if (string.IsNullOrEmpty(path))
             {
                 return;

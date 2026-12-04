@@ -23,7 +23,7 @@ namespace YLFramework.Editor.Core
         {
             if (package == null || package.source != UnityEditor.PackageManager.PackageSource.Local)
             {
-                throw new System.InvalidOperationException("Authoring requires a local source package.");
+                throw new System.InvalidOperationException("请从本地源码安装框架包后再补建资源。");
             }
         }
 
@@ -148,7 +148,7 @@ namespace YLFramework.Editor.Core
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             if (prefab == null)
             {
-                throw new IOException("Could not create YL default resource: " + path);
+                throw new IOException("无法创建框架默认资源，路径为 " + path);
             }
 
             using (var serialized = new SerializedObject(prefab))

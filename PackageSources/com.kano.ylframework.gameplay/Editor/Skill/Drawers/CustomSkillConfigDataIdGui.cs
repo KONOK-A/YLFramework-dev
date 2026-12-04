@@ -24,7 +24,7 @@ namespace YLFramework.Editor.Skill
             int id = serializedProperty.intValue;
             EditorGUI.BeginChangeCheck();
 
-            id = EditorGUILayout.DelayedIntField("Id", id);
+            id = EditorGUILayout.DelayedIntField("ID", id);
 
             if (EditorGUI.EndChangeCheck())
             {

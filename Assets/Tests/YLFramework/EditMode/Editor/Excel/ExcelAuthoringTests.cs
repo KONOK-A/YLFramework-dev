@@ -298,7 +298,7 @@ namespace YLFramework.Tests.Extensions.Data
             using (var plan = (IDisposable)Preview(duplicateId, Original()))
             {
                 Assert.That(Errors(plan).Any(e => e.Contains("B5")), Is.True);
-                Assert.That(Errors(plan).Any(e => e.Contains("duplicate") || e.Contains("Duplicate")), Is.True);
+                Assert.That(Errors(plan).Any(e => e.Contains("重复")), Is.True);
             }
         }
         [Test]
@@ -440,7 +440,7 @@ namespace YLFramework.Tests.Extensions.Data
             var targets = new List<Row> { new Row { Id = 1 }, new Row { Id = 1 } };
             using (var plan = (IDisposable)Preview(path, targets))
             {
-                Assert.That(Errors(plan).Any(e => e.Contains("Duplicate target ID")), Is.True);
+                Assert.That(Errors(plan).Any(e => e.Contains("目标 ID 重复")), Is.True);
                 Assert.That(Commit(plan, true), Is.EqualTo("Failed"));
             }
             WriteWorkbook(FilePath("wrong-type.xlsx"), new[] { "Id" }, new[] { "mystery" }, new object[] { 1 });

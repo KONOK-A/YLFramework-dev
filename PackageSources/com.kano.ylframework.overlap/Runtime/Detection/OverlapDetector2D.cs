@@ -13,7 +13,12 @@ namespace YLFramework.Overlap
     {
         private enum AreaSource
         {
-            Composite, Positions, Transforms
+            [InspectorName("局部形状并集")]
+            Composite,
+            [InspectorName("区域局部坐标")]
+            Positions,
+            [InspectorName("区域 Transform 节点")]
+            Transforms
         }
         [SerializeField] private OverlapComposite2D composite = new OverlapComposite2D();
         [SerializeField] private AreaSource areaSource;

@@ -26,11 +26,11 @@ namespace YLFramework.Editor.Common
                 return null;
             }
 
-            var resolve = PreviewResolver ?? throw new InvalidOperationException("No YL Core Editor preview resolver is installed.");
+            var resolve = PreviewResolver ?? throw new InvalidOperationException("尚未配置资源预览解析器。");
             var asset = resolve(projectName, assetName);
             if (!asset)
             {
-                throw new InvalidOperationException("The formal preview address did not resolve an asset.");
+                throw new InvalidOperationException("该资源地址未匹配到可预览的资产。");
             }
 
             return asset is Texture2D texture ? texture : AssetPreview.GetAssetPreview(asset) ?? AssetPreview.GetMiniThumbnail(asset);
@@ -58,6 +58,6 @@ namespace YLFramework.Editor.Common
 
         /// <summary>将无法解析的原因附到替代图标上，供 Inspector 提示而非隐藏错误。</summary>
         private static GUIContent Unresolved(Exception error) => new GUIContent(
-            EditorGUIUtility.IconContent("BuildSettings.Broadcom").image, "YL resource preview unresolved: " + error.Message);
+            EditorGUIUtility.IconContent("BuildSettings.Broadcom").image, "资源预览失败。" + error.Message);
     }
 }

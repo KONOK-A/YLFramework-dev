@@ -79,6 +79,11 @@ namespace YLFramework.Tests
                 {
                     var property = serialized.FindProperty("Direct");
                     var rows = property.FindPropertyRelative("datas");
+                    var row = rows.GetArrayElementAtIndex(1);
+                    var rowUi = GetDrawer(row).CreatePropertyGUI(row);
+                    Assert.That(rowUi.Q<Foldout>().text, Is.EqualTo("行 [1]"));
+                    CollectionAssert.AreEqual(new[] { "键", "值" },
+                        rowUi.Query<PropertyField>().ToList().Select(field => field.label));
                     rows.GetArrayElementAtIndex(1).FindPropertyRelative("Key").stringValue = "a";
                     var drawer = GetDrawer(property);
                     Assert.That(drawer, Is.Not.Null);

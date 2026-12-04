@@ -413,8 +413,8 @@ namespace YLFramework.Tests.DataAssets
             second.id = first.id;
             _root.configs.Add(null);
             var errors = ScriptableObjectConfigsController.Validate(_root);
-            Assert.That(errors.Any(x => x.Row == 1 && x.Asset == second && x.Message.Contains("duplicate")), Is.True);
-            Assert.That(errors.Any(x => x.Row == 2 && x.Message.Contains("Missing")), Is.True);
+            Assert.That(errors.Any(x => x.Row == 1 && x.Asset == second && x.Message.Contains("重复")), Is.True);
+            Assert.That(errors.Any(x => x.Row == 2 && x.Message.Contains("缺少条目引用")), Is.True);
             second.id = 8;
             ScriptableObjectConfigsController.RemoveReference(_root, 2, null);
             Assert.That(ScriptableObjectConfigsController.Validate(_root), Is.Empty);

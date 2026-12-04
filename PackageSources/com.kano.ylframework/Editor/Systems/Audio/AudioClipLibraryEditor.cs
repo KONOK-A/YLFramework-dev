@@ -16,10 +16,10 @@ namespace YLFramework.Editor.Audio
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
-            EditorGUILayout.HelpBox("Groups select material, not control channels. Names match exactly (case-sensitive). Uniform ignores Weight; Weighted excludes Weight 0. ExternalProvider requires AudioGroupPlayer.SetProvider in code.", MessageType.Info);
+            EditorGUILayout.HelpBox("素材组用于抽选素材，按区分大小写的名称精确匹配。均匀抽选忽略权重。加权抽选排除权重为 0 的条目。使用外部 Provider 时，请在代码中调用 AudioGroupPlayer.SetProvider。", MessageType.Info);
             if (targets.Length > 1)
             {
-                EditorGUILayout.HelpBox("Only shared row indices are shown. Add appends independently to each selected library; Remove affects that index where present. Edit unequal rows one library at a time.", MessageType.Info);
+                EditorGUILayout.HelpBox("多选时只显示共同存在的行。添加会在各素材库中分别追加条目，移除会删除各列表中存在的对应行。长度不同时请单独编辑。", MessageType.Info);
             }
 
             var groups = serializedObject.FindProperty("groups");
@@ -27,8 +27,8 @@ namespace YLFramework.Editor.Audio
             {
                 var group = groups.GetArrayElementAtIndex(i);
                 EditorGUILayout.BeginHorizontal();
-                group.isExpanded = EditorGUILayout.Foldout(group.isExpanded, "Group " + i, true);
-                if (GUILayout.Button("Remove Group", GUILayout.Width(110f)))
+                group.isExpanded = EditorGUILayout.Foldout(group.isExpanded, "素材组 " + i, true);
+                if (GUILayout.Button("移除素材组", GUILayout.Width(110f)))
                 {
                     RemoveGroup(serializedObject, i);
                     EditorGUILayout.EndHorizontal();
@@ -42,16 +42,16 @@ namespace YLFramework.Editor.Audio
 
                 using (new EditorGUI.IndentLevelScope())
                 {
-                    EditorGUILayout.PropertyField(group.FindPropertyRelative("name"));
+                    AudioInspectorUtility.Field(group.FindPropertyRelative("name"), "组名称");
                     var selection = group.FindPropertyRelative("selection");
-                    EditorGUILayout.PropertyField(selection);
+                    AudioInspectorUtility.Field(selection, "抽选方式");
                     var entries = group.FindPropertyRelative("entries");
                     for (var j = 0; j < entries.arraySize; j++)
                     {
                         var entry = entries.GetArrayElementAtIndex(j);
                         EditorGUILayout.BeginHorizontal();
-                        entry.isExpanded = EditorGUILayout.Foldout(entry.isExpanded, "Entry " + j, true);
-                        if (GUILayout.Button("Remove Entry", GUILayout.Width(110f)))
+                        entry.isExpanded = EditorGUILayout.Foldout(entry.isExpanded, "条目 " + j, true);
+                        if (GUILayout.Button("移除条目", GUILayout.Width(110f)))
                         {
                             RemoveEntry(serializedObject, i, j);
                             EditorGUILayout.EndHorizontal();
@@ -66,36 +66,36 @@ namespace YLFramework.Editor.Audio
                         using (new EditorGUI.IndentLevelScope())
                         {
                             var source = entry.FindPropertyRelative("source");
-                            EditorGUILayout.PropertyField(source);
+                            AudioInspectorUtility.Field(source, "来源");
                             if (AudioInspectorUtility.ShowWhen(source, (int)AudioClipSource.Clip))
                             {
-                                EditorGUILayout.PropertyField(entry.FindPropertyRelative("clip"));
+                                AudioInspectorUtility.Field(entry.FindPropertyRelative("clip"), "音频片段");
                             }
 
                             if (source.hasMultipleDifferentValues || source.intValue != (int)AudioClipSource.Clip)
                             {
-                                EditorGUILayout.PropertyField(entry.FindPropertyRelative("key"));
+                                AudioInspectorUtility.Field(entry.FindPropertyRelative("key"), "资源键");
                             }
 
                             if (AudioInspectorUtility.ShowWhen(source, (int)AudioClipSource.Resource))
                             {
-                                EditorGUILayout.PropertyField(entry.FindPropertyRelative("projectId"));
+                                AudioInspectorUtility.Field(entry.FindPropertyRelative("projectId"), "项目 ID");
                             }
 
                             if (AudioInspectorUtility.ShowWhen(selection, (int)AudioClipSelectionMode.Weighted))
                             {
-                                EditorGUILayout.PropertyField(entry.FindPropertyRelative("weight"));
+                                AudioInspectorUtility.Field(entry.FindPropertyRelative("weight"), "权重");
                             }
                         }
                     }
-                    if (GUILayout.Button("Add Entry"))
+                    if (GUILayout.Button("添加条目"))
                     {
                         AddEntry(serializedObject, i);
                         return;
                     }
                 }
             }
-            if (GUILayout.Button("Add Group"))
+            if (GUILayout.Button("添加素材组"))
             {
                 AddGroup(serializedObject);
             }
@@ -115,7 +115,7 @@ namespace YLFramework.Editor.Audio
         internal static void AddGroup(SerializedObject selection)
         {
             selection.ApplyModifiedProperties();
-            Undo.SetCurrentGroupName("Add Audio Clip Group");
+            Undo.SetCurrentGroupName("添加音频素材组");
             foreach (var target in selection.targetObjects)
             {
                 using (var serialized = new SerializedObject(target))
@@ -141,7 +141,7 @@ namespace YLFramework.Editor.Audio
         internal static void AddEntry(SerializedObject selection, int groupIndex)
         {
             selection.ApplyModifiedProperties();
-            Undo.SetCurrentGroupName("Add Audio Clip Entry");
+            Undo.SetCurrentGroupName("添加音频条目");
             foreach (var target in selection.targetObjects)
             {
                 using (var serialized = new SerializedObject(target))
@@ -181,7 +181,7 @@ namespace YLFramework.Editor.Audio
         internal static void RemoveEntry(SerializedObject selection, int groupIndex, int index)
         {
             selection.ApplyModifiedProperties();
-            Undo.SetCurrentGroupName(groupIndex < 0 ? "Remove Audio Clip Group" : "Remove Audio Clip Entry");
+            Undo.SetCurrentGroupName(groupIndex < 0 ? "移除音频素材组" : "移除音频条目");
             foreach (var target in selection.targetObjects)
             {
                 using (var serialized = new SerializedObject(target))
@@ -219,7 +219,7 @@ namespace YLFramework.Editor.Audio
             var names = new HashSet<string>(StringComparer.Ordinal);
             if (library.groups == null)
             {
-                warnings.Add("No selectable groups.");
+                warnings.Add("没有可选的素材组。");
                 return warnings;
             }
             var matched = false;
@@ -233,22 +233,22 @@ namespace YLFramework.Editor.Audio
                 matched = true;
                 if (group == null)
                 {
-                    warnings.Add("Null group is not selectable.");
+                    warnings.Add("空素材组无法参与抽选。");
                     continue;
                 }
-                var label = "Group '" + group.name + "': ";
+                var label = $"素材组「{group.name}」";
                 if (string.IsNullOrWhiteSpace(group.name))
                 {
-                    warnings.Add(label + "Name must not be empty or whitespace.");
+                    warnings.Add(label + "名称不能为空或全为空白。");
                 }
                 else if (!names.Add(group.name))
                 {
-                    warnings.Add(label + "Duplicate group name prevents selection.");
+                    warnings.Add(label + "名称重复，无法选用。");
                 }
 
                 if ((uint)group.selection > (uint)AudioClipSelectionMode.Weighted)
                 {
-                    warnings.Add(label + "Unknown Selection mode prevents selection.");
+                    warnings.Add(label + "抽选方式未知，无法选用。");
                 }
 
                 var candidate = false;
@@ -264,11 +264,11 @@ namespace YLFramework.Editor.Audio
                         var weighted = group.selection == AudioClipSelectionMode.Weighted;
                         if (weighted && (!AudioSoundOptions.IsFinite(entry.weight) || entry.weight < 0f))
                         {
-                            warnings.Add(label + "Every weight must be finite and nonnegative, including excluded entries.");
+                            warnings.Add(label + "所有权重均须为有限的非负数，包括被排除的条目。");
                         }
                         if (entry.source != AudioClipSource.Clip && entry.source != AudioClipSource.ExternalProvider && entry.source != AudioClipSource.Resource)
                         {
-                            warnings.Add(label + "Unsupported Source prevents selection for the entire group; retired and unknown values require explicit correction.");
+                            warnings.Add(label + "含有不支持的来源，整个素材组无法选用。已弃用或未知的来源需要手动修正。");
                             continue;
                         }
 
@@ -289,18 +289,18 @@ namespace YLFramework.Editor.Audio
                                 catch (ArgumentException) { }
                                 if (!selectable)
                                 {
-                                    warnings.Add(label + "Resource requires a valid ProjectId and logical address. Initialize ResourceSystem before playback.");
+                                    warnings.Add(label + "使用资源系统时需要有效的 ProjectId 和逻辑地址。播放前请初始化 ResourceSystem。");
                                 }
                             }
                             else
                             {
                                 selectable = true;
-                                warnings.Add(label + "ExternalProvider is selectable only after SetProvider in code; no global provider is registered automatically.");
+                                warnings.Add(label + "在代码中调用 SetProvider 后才能选用外部 Provider。全局 Provider 由应用显式注册。");
                             }
                         }
                         if (!selectable)
                         {
-                            warnings.Add(label + "An entry has no selectable Clip or valid address; it is skipped.");
+                            warnings.Add(label + "条目缺少有效的音频片段或地址，将被跳过。");
                         }
 
                         candidate |= selectable && (!weighted || AudioSoundOptions.IsFinite(entry.weight) && entry.weight > 0f);
@@ -309,16 +309,16 @@ namespace YLFramework.Editor.Audio
 
                 if (!candidate)
                 {
-                    warnings.Add(label + "No selectable entries with a positive selection weight. Play preserves existing playback.");
+                    warnings.Add(label + "没有权重大于 0 的可选条目。调用 Play 会保留现有播放。");
                 }
             }
             if (groupName != null && !matched)
             {
-                warnings.Add("Group '" + groupName + "' not found (names match exactly).");
+                warnings.Add($"找不到素材组「{groupName}」。组名须精确匹配并区分大小写。");
             }
             else if (library.groups.Count == 0)
             {
-                warnings.Add("No selectable groups.");
+                warnings.Add("没有可选的素材组。");
             }
 
             return warnings;

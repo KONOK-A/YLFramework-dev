@@ -128,7 +128,7 @@ var signature = ResourceContentManifestWriter.Sign(payload, keyId, signingKey);
 ## 运行资源样例
 
 1. 在 Package Manager 的 Samples 中导入 **Resource Startup**。准备并保存官方 Settings 后，执行 `YLFramework/样例/创建资源启动示例`。生成器只保存本次创建的样例资产和场景，不保存或关闭用户已有场景。
-2. 打开生成的 `Bootstrap.unity`，进入 Play Mode。在 `ResourceStartupExample` 组件上下文菜单选择 **YLFramework → 样例 → 启动资源示例（仅运行模式）**，查看 Inspector 的 **Runtime Result**。
+2. 打开生成的 `Bootstrap.unity`，进入 Play Mode。在 `ResourceStartupExample` 组件上下文菜单选择 **YLFramework → 样例 → 启动资源示例（仅运行模式）**，查看 Inspector 的「运行结果」。展开「原始结果（Result）」可核对脚本返回的诊断信息。
 3. 用 **YLFramework → 样例 → 停止示例或重试关闭** 等待正常关闭；Player 验证则先按上述流程构建正式内容。源码见[样例运行组件](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)。
 
 若需复查进入 Play 时很快结束的请求，在 **工作台 → 运行诊断 → 请求事件** 点 **预约下次运行**。复现后可按状态或关键词筛选，再复制脱敏事件。需要查看当前责任时，在 **责任快照** 中显式采集。录制周期、历史和分享规则见[停止与诊断](../Resource.md#停止与诊断)。

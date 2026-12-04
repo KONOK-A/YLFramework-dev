@@ -10,6 +10,18 @@ namespace YLFramework.Editor.Audio
     [CustomEditor(typeof(AudioEmitter)), CanEditMultipleObjects]
     public sealed class AudioEmitterEditor : UnityEditor.Editor
     {
+        private static readonly GUIContent[] _rolloffLabels =
+        {
+            new GUIContent("对数"),
+            new GUIContent("线性"),
+            new GUIContent("自定义")
+        };
+        private static readonly int[] _rolloffModes =
+        {
+            (int)AudioRolloffMode.Logarithmic,
+            (int)AudioRolloffMode.Linear,
+            (int)AudioRolloffMode.Custom
+        };
         private bool _showAdvanced;
         private ReorderableList _weightedClips;
 
@@ -17,7 +29,7 @@ namespace YLFramework.Editor.Audio
         private void OnEnable()
         {
             _weightedClips = new ReorderableList(serializedObject, serializedObject.FindProperty("weightedClips"), targets.Length == 1, true, true, true);
-            _weightedClips.drawHeaderCallback = rect => EditorGUI.LabelField(rect, "Weighted Clips (0 Excludes an Entry)");
+            _weightedClips.drawHeaderCallback = rect => EditorGUI.LabelField(rect, "加权音频片段");
             _weightedClips.elementHeight = EditorGUIUtility.singleLineHeight + 4f;
             _weightedClips.drawElementCallback = (rect, index, active, focused) =>
             {
@@ -43,30 +55,30 @@ namespace YLFramework.Editor.Audio
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
-            AudioInspectorUtility.Field(serializedObject, "useWeightedRandom", "Use Weighted Selection");
+            AudioInspectorUtility.Field(serializedObject, "useWeightedRandom", "启用加权抽选");
             var weighted = serializedObject.FindProperty("useWeightedRandom");
             if (AudioInspectorUtility.ShowWhen(weighted))
             {
                 _weightedClips.DoLayoutList();
-                EditorGUILayout.HelpBox("New entries start at weight 1. Weight 0 excludes an entry; switching selection mode preserves both lists.", MessageType.Info);
+                EditorGUILayout.HelpBox("新增条目的初始权重为 1。权重为 0 的条目不参与抽选。切换抽选方式会保留两份列表。", MessageType.Info);
                 if (targets.Length > 1)
                 {
-                    EditorGUILayout.HelpBox("Multi-selection supports editing, adding and removing entries. Reorder one object at a time to preserve mixed-length lists.", MessageType.Info);
+                    EditorGUILayout.HelpBox("多选时可编辑、添加和移除条目。请单独选择一个对象进行排序，以保留各列表的长度。", MessageType.Info);
                 }
             }
             if (weighted.hasMultipleDifferentValues || !weighted.boolValue)
             {
-                AudioInspectorUtility.Field(serializedObject, "clips");
+                AudioInspectorUtility.Field(serializedObject, "clips", "音频片段列表");
             }
 
-            AudioInspectorUtility.Field(serializedObject, "volume", "Volume Multiplier");
-            AudioInspectorUtility.Field(serializedObject, "loop");
-            AudioInspectorUtility.Field(serializedObject, "playOnAwake", "Play On First Start");
-            AudioInspectorUtility.Field(serializedObject, "positionMode");
+            AudioInspectorUtility.Field(serializedObject, "volume", "音量倍率");
+            AudioInspectorUtility.Field(serializedObject, "loop", "循环播放");
+            AudioInspectorUtility.Field(serializedObject, "playOnAwake", "首次 Start 时播放");
+            AudioInspectorUtility.Field(serializedObject, "positionMode", "位置模式");
             var mode = serializedObject.FindProperty("positionMode");
             if (AudioInspectorUtility.ShowWhen(mode, (int)AudioEmitter.PositionMode.FollowTransform))
             {
-                AudioInspectorUtility.Field(serializedObject, "followTarget");
+                AudioInspectorUtility.Field(serializedObject, "followTarget", "跟随目标");
             }
 
             var configured = false;
@@ -80,33 +92,34 @@ namespace YLFramework.Editor.Audio
                         options.RolloffMode != AudioRolloffMode.Linear || serialized.FindProperty("onStarted").FindPropertyRelative("m_PersistentCalls.m_Calls").arraySize > 0;
                 }
             }
-            _showAdvanced = EditorGUILayout.Foldout(_showAdvanced, configured ? "Advanced (Configured)" : "Advanced", true);
+            _showAdvanced = EditorGUILayout.Foldout(_showAdvanced, configured ? "高级设置（已配置）" : "高级设置", true);
             if (configured && !_showAdvanced)
             {
-                EditorGUILayout.HelpBox("Advanced values or events are configured. Expand Advanced to inspect them; folding does not reset values.", MessageType.Info);
+                EditorGUILayout.HelpBox("已设置高级选项或事件。展开可查看，收起时保留现有配置。", MessageType.Info);
             }
 
             if (_showAdvanced)
             {
-                AudioInspectorUtility.Field(serializedObject, "pitch");
-                AudioInspectorUtility.Field(serializedObject, "priority", "Admission Priority (0 = Ordinary)");
-                AudioInspectorUtility.Field(serializedObject, "useGlobalPlaySoundMode", "Use Global Sound Policy");
+                AudioInspectorUtility.Field(serializedObject, "pitch", "音高");
+                AudioInspectorUtility.Field(serializedObject, "priority", "接纳优先级（0 为普通）");
+                AudioInspectorUtility.Field(serializedObject, "useGlobalPlaySoundMode", "使用全局音效去重策略");
                 var inherit = serializedObject.FindProperty("useGlobalPlaySoundMode");
                 if (inherit.hasMultipleDifferentValues || !inherit.boolValue)
                 {
-                    AudioInspectorUtility.Field(serializedObject, "playSoundMode");
+                    AudioInspectorUtility.Field(serializedObject, "playSoundMode", "音效去重策略");
                 }
 
                 if (mode.hasMultipleDifferentValues || mode.intValue != (int)AudioEmitter.PositionMode.TwoDimensional)
                 {
-                    EditorGUILayout.LabelField("Spatial Distances (World Units)", EditorStyles.boldLabel);
-                    AudioInspectorUtility.Field(serializedObject, "minDistance");
-                    AudioInspectorUtility.Field(serializedObject, "maxDistance");
-                    AudioInspectorUtility.Field(serializedObject, "rolloffMode");
+                    EditorGUILayout.LabelField("空间距离（世界单位）", EditorStyles.boldLabel);
+                    AudioInspectorUtility.Field(serializedObject, "minDistance", "最小距离");
+                    AudioInspectorUtility.Field(serializedObject, "maxDistance", "最大距离");
+                    EditorGUILayout.IntPopup(serializedObject.FindProperty("rolloffMode"), _rolloffLabels, _rolloffModes,
+                        new GUIContent("衰减模式"));
                 }
                 AudioInspectorUtility.Route(serializedObject);
                 AudioInspectorUtility.Fade(serializedObject);
-                AudioInspectorUtility.Field(serializedObject, "onStarted");
+                AudioInspectorUtility.Field(serializedObject, "onStarted", "开始播放时");
             }
             serializedObject.ApplyModifiedProperties();
             foreach (var selected in targets)
@@ -129,7 +142,7 @@ namespace YLFramework.Editor.Audio
             {
                 if ((uint)mode > (uint)AudioEmitter.PositionMode.FollowTransform)
                 {
-                    throw new ArgumentOutOfRangeException("positionMode");
+                    throw new ArgumentOutOfRangeException("positionMode", "请选择有效的位置模式。");
                 }
 
                 options.Validate(mode != AudioEmitter.PositionMode.TwoDimensional);
@@ -144,7 +157,7 @@ namespace YLFramework.Editor.Audio
                 var weight = weighted ? entry.FindPropertyRelative("weight").floatValue : 1f;
                 if (!AudioSoundOptions.IsFinite(weight) || weight < 0f)
                 {
-                    AudioInspectorUtility.Message(serialized, "Every weight must be finite and nonnegative (entry " + i + ").", MessageType.Error);
+                    AudioInspectorUtility.Message(serialized, $"索引为 {i} 的权重须为有限的非负数。", MessageType.Error);
                 }
 
                 if (!clip || weight <= 0f || !AudioSoundOptions.IsFinite(weight))
@@ -157,7 +170,7 @@ namespace YLFramework.Editor.Audio
             }
             if (!candidate)
             {
-                AudioInspectorUtility.Message(serialized, "No live clip candidates with a positive weight. Play leaves existing playback unchanged.", MessageType.Warning);
+                AudioInspectorUtility.Message(serialized, "没有权重大于 0 的有效音频片段。调用 Play 会保留现有播放。", MessageType.Warning);
             }
 
             var emitter = (AudioEmitter)serialized.targetObject;
@@ -169,12 +182,12 @@ namespace YLFramework.Editor.Audio
 
             if (mode == AudioEmitter.PositionMode.FollowTransform && (!target || !target.gameObject.activeInHierarchy))
             {
-                AudioInspectorUtility.Message(serialized, "The follow target must be live and active. Play leaves existing playback unchanged.", MessageType.Warning);
+                AudioInspectorUtility.Message(serialized, "跟随目标须有效且处于激活状态。调用 Play 会保留现有播放。", MessageType.Warning);
             }
             else if (mode != AudioEmitter.PositionMode.TwoDimensional &&
                 !AudioInspectorUtility.FinitePosition(mode == AudioEmitter.PositionMode.FollowTransform ? target.position : emitter.transform.position))
             {
-                AudioInspectorUtility.Message(serialized, "Spatial playback requires a finite world position.", MessageType.Error);
+                AudioInspectorUtility.Message(serialized, "空间播放要求世界坐标为有限值。", MessageType.Error);
             }
         }
     }

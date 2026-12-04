@@ -406,7 +406,7 @@ namespace YLFramework.Editor.Buff
         /// <summary>为基础效果与派生类型建立创建菜单，完成创建后保存并定位新行。</summary>
         private void ShowCreateEffectMenu(GenericMenu menu)
         {
-            menu.AddItem(new GUIContent("创建Effect/基础效果"), false, () =>
+            menu.AddItem(new GUIContent("创建效果/基础效果"), false, () =>
             {
                 int id = CreateEffect(typeof(EffectData));
 
@@ -424,7 +424,7 @@ namespace YLFramework.Editor.Buff
 
             if (effects.Count > 0)
             {
-                menu.AddSeparator("创建Effect/");
+                menu.AddSeparator("创建效果/");
             }
 
             foreach (var item in effects)
@@ -435,12 +435,12 @@ namespace YLFramework.Editor.Buff
 
                 if (effectName != null && !temps.Contains(effectName.Name))
                 {
-                    name = string.Format("创建Effect/{0}", effectName.Name);
+                    name = string.Format("创建效果/{0}", effectName.Name);
                     temps.Add(effectName.Name);
                 }
                 else
                 {
-                    name = string.Format("创建Effect/{0}", item.Name);
+                    name = string.Format("创建效果/{0}", item.Name);
                     if (!string.IsNullOrEmpty(item.Namespace))
                     {
                         name = string.Format("{0}-{1}", name, item.Namespace);
@@ -805,7 +805,7 @@ namespace YLFramework.Editor.Buff
             list.InsertRange(args.insertAtIndex - drag.Indices.Count(index => index < args.insertAtIndex), moved);
             if (!list.SequenceEqual(drag.Snapshot))
             {
-                Undo.RecordObject(BuffSystemSettings.Instance, "Reorder Buff effects");
+                Undo.RecordObject(BuffSystemSettings.Instance, "调整 Buff 效果顺序");
                 // 只替换总表中属于本组的槽位；否则后续按类型重建分组时会丢失这次拖拽顺序。
                 var all = BuffSystemSettings.Instance.AllEffectDatas;
                 var next = 0;
@@ -850,7 +850,7 @@ namespace YLFramework.Editor.Buff
 
             DragAndDrop.PrepareStartDrag();
             DragAndDrop.SetGenericData(EffectDraggedDataKey, new EffectDrag { Owner = this, Group = _currentDragGroup, Indices = indices, Snapshot = _currentDragGroup.effectDatas.ToArray() });
-            DragAndDrop.StartDrag("Reorder Buff effects");
+            DragAndDrop.StartDrag("调整 Buff 效果顺序");
         }
 
         /// <summary>仅清除本树拥有的拖拽载荷，不清除其他树的拖拽，也不删除效果资产。</summary>

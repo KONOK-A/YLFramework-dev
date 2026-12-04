@@ -4,6 +4,7 @@ using YLFramework.Attributes;
 
 using UnityEditor;
 
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Skill
 {
@@ -16,7 +17,7 @@ namespace YLFramework.Editor.Skill
         public override void OnPropertyGui(SerializedProperty serializedProperty)
         {
             EditorGUI.BeginDisabledGroup(true);
-            EditorGUILayout.PropertyField(serializedProperty);
+            DomainInspectorFields.Draw(serializedProperty);
             EditorGUI.EndDisabledGroup();
         }
 

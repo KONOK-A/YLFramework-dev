@@ -19,6 +19,24 @@ namespace YLFramework.Editor.Platform2D
             _catcher = target as PlatformCatcher2D;
         }
 
+        public override void OnInspectorGUI()
+        {
+            serializedObject.Update();
+            using (new EditorGUI.DisabledScope(true))
+            {
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Script"), new GUIContent("脚本"));
+            }
+            DrawField("areas", "局部检测线段");
+            DrawField("Contacts", "最近接触");
+            serializedObject.ApplyModifiedProperties();
+        }
+
+        private void DrawField(string name, string label)
+        {
+            using var property = serializedObject.FindProperty(name);
+            EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip), true);
+        }
+
         /// <summary>把有效区域端点转换到世界坐标供拖动，再通过序列化属性应用回局部坐标。</summary>
         private void OnSceneGUI()
         {
@@ -68,5 +86,53 @@ namespace YLFramework.Editor.Platform2D
 
         }
 
+    }
+
+    [CustomPropertyDrawer(typeof(Area))]
+    internal sealed class PlatformDetectionAreaDrawer : PropertyDrawer
+    {
+        public override float GetPropertyHeight(SerializedProperty property, GUIContent label)
+        {
+            float height = EditorGUIUtility.singleLineHeight;
+            if (property.isExpanded)
+            {
+                height += ChildHeight(property, "from") + ChildHeight(property, "to");
+            }
+            return height;
+        }
+
+        public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
+        {
+            var header = new Rect(position.x, position.y, position.width, EditorGUIUtility.singleLineHeight);
+            var path = property.propertyPath;
+            int start = path.LastIndexOf('[');
+            string name = start >= 0 && path[path.Length - 1] == ']'
+                ? "检测线段 " + path.Substring(start + 1, path.Length - start - 2)
+                : "检测线段";
+            using var scope = new EditorGUI.PropertyScope(position, new GUIContent(name, label.tooltip), property);
+            property.isExpanded = EditorGUI.Foldout(header, property.isExpanded, scope.content, true);
+            if (!property.isExpanded)
+            {
+                return;
+            }
+            using var indent = new EditorGUI.IndentLevelScope();
+            header.y += header.height + EditorGUIUtility.standardVerticalSpacing;
+            DrawEndpoint(ref header, property, "from", "局部起点");
+            DrawEndpoint(ref header, property, "to", "局部终点");
+        }
+
+        private static float ChildHeight(SerializedProperty property, string name)
+        {
+            using var child = property.FindPropertyRelative(name);
+            return EditorGUI.GetPropertyHeight(child, true) + EditorGUIUtility.standardVerticalSpacing;
+        }
+
+        private static void DrawEndpoint(ref Rect row, SerializedProperty property, string name, string label)
+        {
+            using var child = property.FindPropertyRelative(name);
+            row.height = EditorGUI.GetPropertyHeight(child, true);
+            EditorGUI.PropertyField(row, child, new GUIContent(label), true);
+            row.y += row.height + EditorGUIUtility.standardVerticalSpacing;
+        }
     }
 }

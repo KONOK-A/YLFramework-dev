@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace YLFramework.RedDots.Editor
 {
-    /// <summary>Read-only, opt-in diagnostic viewer. Never creates a runtime host or edits the graph.</summary>
+    /// <summary>按需采集红点树的只读快照。</summary>
     public sealed class ReddotDebugWindow : EditorWindow
     {
         private const double SampleInterval = 0.25;
@@ -51,29 +51,30 @@ namespace YLFramework.RedDots.Editor
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                autoSample = GUILayout.Toggle(autoSample, "Auto Sample When Unfocused", EditorStyles.toolbarButton);
+                autoSample = GUILayout.Toggle(autoSample, "失焦时继续采样", EditorStyles.toolbarButton);
                 using (new EditorGUI.DisabledScope(EditorApplication.isCompiling || EditorApplication.isUpdating))
                 {
-                    if (GUILayout.Button("Capture", EditorStyles.toolbarButton))
+                    if (GUILayout.Button("采样一次", EditorStyles.toolbarButton))
                     {
                         Sample();
                     }
                 }
-                _filter = GUILayout.TextField(_filter, EditorStyles.toolbarSearchField);
+                GUILayout.Label("筛选路径", EditorStyles.miniLabel);
+                _filter = GUILayout.TextField(_filter, EditorStyles.toolbarSearchField, GUILayout.MinWidth(60));
             }
-            EditorGUILayout.HelpBox("Read only. Samples at most 4 Hz while focused or with Auto Sample enabled. " +
-                "No implicit root, runtime host, source labels or persistence is created.", MessageType.Info);
+            EditorGUILayout.HelpBox("窗口聚焦时每秒最多采样 4 次。采样只读取现有红点树。", MessageType.Info);
             if (_snapshot == null)
             {
-                EditorGUILayout.LabelField("Focus this window or capture explicitly.");
+                EditorGUILayout.LabelField("点击窗口或选择“采样一次”查看快照。");
                 return;
             }
-            EditorGUILayout.LabelField($"Generation {_snapshot.Generation} | capture {_snapshot.CaptureSequence} | sampled {_sampleTime:F2}s");
-            EditorGUILayout.LabelField($"Nodes {_snapshot.Nodes.Count} | " +
-                $"dirty {_snapshot.DirtyNodeCount} | batch {_snapshot.BatchDepth} | initial {_snapshot.PendingInitialCount}");
-            EditorGUILayout.LabelField($"Flushing {_snapshot.IsFlushing}");
             using var scroll = new EditorGUILayout.ScrollViewScope(_scroll);
             _scroll = scroll.scrollPosition;
+            GUILayout.Label($"代次 {_snapshot.Generation}　快照序号 {_snapshot.CaptureSequence}　" +
+                $"采样时间 {_sampleTime:F2} 秒（自编辑器启动）", EditorStyles.wordWrappedLabel);
+            GUILayout.Label($"节点 {_snapshot.Nodes.Count}　待刷新 {_snapshot.DirtyNodeCount}　" +
+                $"批处理深度 {_snapshot.BatchDepth}　待首次通知 {_snapshot.PendingInitialCount}　" +
+                $"正在分发通知 {YesNo(_snapshot.IsFlushing)}", EditorStyles.wordWrappedLabel);
             foreach (var node in _snapshot.Nodes)
             {
                 if (_filter.Length != 0 && node.Path.IndexOf(_filter, StringComparison.OrdinalIgnoreCase) < 0)
@@ -93,13 +94,14 @@ namespace YLFramework.RedDots.Editor
                 try
                 {
                     EditorGUI.indentLevel = depth - 1;
-                    EditorGUILayout.LabelField(node.Path, $"value {node.Value} | {node.Aggregation}");
-                    EditorGUILayout.LabelField($"Own {node.OwnValue} | collection {(node.HasPath ? 1 : 0)} | " +
-                        $"leases {node.LeaseCount} | numeric sources {node.Sources.Count} | subscribers {node.SubscriberCount} | dirty {node.IsDirty}");
+                    EditorGUILayout.LabelField(node.Path, EditorStyles.boldLabel);
+                    GUILayout.Label($"聚合值 {node.Value}（{AggregationLabel(node.Aggregation)}）　自身值 {node.OwnValue}　" +
+                        $"集合登记 {YesNo(node.HasPath)}　租约 {node.LeaseCount}　数值来源 {node.Sources.Count}　" +
+                        $"订阅者 {node.SubscriberCount}　待刷新 {YesNo(node.IsDirty)}", EditorStyles.wordWrappedLabel);
                     EditorGUI.indentLevel++;
                     foreach (var source in node.Sources)
                     {
-                        EditorGUILayout.LabelField("source [" + source.SourceId + "]", source.Value.ToString());
+                        EditorGUILayout.LabelField($"来源 [{source.SourceId}]", source.Value.ToString());
                     }
                 }
                 finally
@@ -108,5 +110,15 @@ namespace YLFramework.RedDots.Editor
                 }
             }
         }
+
+        private static string YesNo(bool value) => value ? "是" : "否";
+
+        private static string AggregationLabel(ReddotAggregation rule) => rule switch
+        {
+            ReddotAggregation.Sum => "求和",
+            ReddotAggregation.Any => "任一为正",
+            ReddotAggregation.Max => "最大值",
+            _ => rule.ToString()
+        };
     }
 }

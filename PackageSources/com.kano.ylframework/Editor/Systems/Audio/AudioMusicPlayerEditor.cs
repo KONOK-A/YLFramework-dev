@@ -16,10 +16,10 @@ namespace YLFramework.Editor.Audio
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
-            AudioInspectorUtility.Field(serializedObject, "clip");
-            AudioInspectorUtility.Field(serializedObject, "volume", "Volume Multiplier");
-            AudioInspectorUtility.Field(serializedObject, "loop");
-            AudioInspectorUtility.Field(serializedObject, "playOnAwake", "Play On First Start");
+            AudioInspectorUtility.Field(serializedObject, "clip", "音频片段");
+            AudioInspectorUtility.Field(serializedObject, "volume", "音量倍率");
+            AudioInspectorUtility.Field(serializedObject, "loop", "循环播放");
+            AudioInspectorUtility.Field(serializedObject, "playOnAwake", "首次 Start 时播放");
             var configured = false;
             foreach (var selected in targets)
             {
@@ -30,22 +30,22 @@ namespace YLFramework.Editor.Audio
                         serialized.FindProperty("crossFadeCurve").intValue != (int)AudioCrossfadeCurve.EqualPower;
                 }
             }
-            _showAdvanced = EditorGUILayout.Foldout(_showAdvanced, configured ? "Advanced (Configured)" : "Advanced", true);
+            _showAdvanced = EditorGUILayout.Foldout(_showAdvanced, configured ? "高级设置（已配置）" : "高级设置", true);
             if (configured && !_showAdvanced)
             {
-                EditorGUILayout.HelpBox("Advanced values are configured. Expand Advanced to inspect routing, fades and transitions; folding does not reset values.", MessageType.Info);
+                EditorGUILayout.HelpBox("已设置高级选项。展开可查看路由、淡变和过渡，收起时保留现有配置。", MessageType.Info);
             }
 
             if (_showAdvanced)
             {
                 AudioInspectorUtility.Route(serializedObject);
                 AudioInspectorUtility.Fade(serializedObject);
-                AudioInspectorUtility.Field(serializedObject, "crossFadeOnPlay", "Crossfade On Play");
+                AudioInspectorUtility.Field(serializedObject, "crossFadeOnPlay", "播放时交叉淡变");
                 if (AudioInspectorUtility.ShowWhen(serializedObject.FindProperty("crossFadeOnPlay")))
                 {
-                    AudioInspectorUtility.Field(serializedObject, "crossFadeDuration", "Transition Seconds");
-                    AudioInspectorUtility.Field(serializedObject, "crossFadeIgnoreTimeScale", "Use Unscaled Time");
-                    AudioInspectorUtility.Field(serializedObject, "crossFadeCurve", "Transition Curve");
+                    AudioInspectorUtility.Field(serializedObject, "crossFadeDuration", "过渡时长（秒）");
+                    AudioInspectorUtility.Field(serializedObject, "crossFadeIgnoreTimeScale", "忽略时间缩放");
+                    AudioInspectorUtility.Field(serializedObject, "crossFadeCurve", "过渡曲线");
                 }
             }
             serializedObject.ApplyModifiedProperties();
@@ -57,7 +57,7 @@ namespace YLFramework.Editor.Audio
                     var clip = serialized.FindProperty("clip").objectReferenceValue as AudioClip;
                     if (!clip)
                     {
-                        AudioInspectorUtility.Message(serialized, "Assign a Clip to play. An empty Clip does not stop existing music.", MessageType.Warning);
+                        AudioInspectorUtility.Message(serialized, "请选择要播放的音频片段。音频片段为空时会保留现有音乐。", MessageType.Warning);
                     }
 
                     AudioInspectorUtility.Validate(serialized, () =>
@@ -77,12 +77,12 @@ namespace YLFramework.Editor.Audio
                         var duration = serialized.FindProperty("crossFadeDuration").floatValue;
                         if (!AudioSoundOptions.IsFinite(duration) || duration < 0f)
                         {
-                            throw new ArgumentOutOfRangeException("crossFadeDuration");
+                            throw new ArgumentOutOfRangeException("crossFadeDuration", "请选择有效的交叉淡变时长。");
                         }
 
                         if (!Enum.IsDefined(typeof(AudioCrossfadeCurve), serialized.FindProperty("crossFadeCurve").intValue))
                         {
-                            throw new ArgumentOutOfRangeException("crossFadeCurve");
+                            throw new ArgumentOutOfRangeException("crossFadeCurve", "请选择有效的过渡曲线。");
                         }
                     });
                 }

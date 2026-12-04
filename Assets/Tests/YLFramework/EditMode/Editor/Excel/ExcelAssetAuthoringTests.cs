@@ -243,7 +243,7 @@ namespace YLFramework.Tests.Extensions.Data
             EditorUtility.SetDirty(_owner.rows[0]);
             using (var plan = (IDisposable)Preview(path))
             {
-                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("Save the item")), Is.True);
+                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("请先保存条目")), Is.True);
                 Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Failed"));
             }
             Assert.That(_owner.rows[0].Text, Is.EqualTo("unsaved user edit"));
@@ -322,7 +322,7 @@ namespace YLFramework.Tests.Extensions.Data
             byte[] itemBefore = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(folder + "/1.asset"));
             using (var plan = (IDisposable)Preview(path, _assetFolder))
             {
-                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("ownership boundary")), Is.True);
+                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("仅适用于明确归属的资产")), Is.True);
                 Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Failed"));
             }
             Assert.That(OwnerBytes(), Is.EqualTo(rootBefore));
@@ -346,7 +346,7 @@ namespace YLFramework.Tests.Extensions.Data
             byte[] before = OwnerBytes();
             using (var plan = (IDisposable)Preview(path))
             {
-                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("Reference") && e.Contains("deletion")), Is.True);
+                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("Reference") && e.Contains("待删除")), Is.True);
                 Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Failed"));
             }
             Assert.That(OwnerBytes(), Is.EqualTo(before));

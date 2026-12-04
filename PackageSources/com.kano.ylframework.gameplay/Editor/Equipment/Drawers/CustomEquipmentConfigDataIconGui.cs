@@ -10,7 +10,7 @@ namespace YLFramework.Editor.Equipment
         /// <summary>绘制图标资源项目与路径，二者非空时尝试显示纹理预览。</summary>
         public override void OnPropertyGui(SerializedProperty property)
         {
-            EditorGUILayout.LabelField("Icon", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("图标", EditorStyles.boldLabel);
             var project = property.FindPropertyRelative("projectName");
             var path = property.FindPropertyRelative("iconName");
             EquipmentAuthoring.DrawProject(project);

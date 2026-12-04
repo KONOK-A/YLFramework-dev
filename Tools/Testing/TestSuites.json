@@ -581,6 +581,7 @@
       "editTests": [
         "Assets/Tests/YLFramework/EditMode/Foundation",
         "Assets/Tests/YLFramework/EditMode/Utilities/Excel/ExcelFieldContractTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Editor/Events",
         "Assets/Tests/YLFramework/EditMode/Editor/Foundation",
         "Assets/Tests/YLFramework/EditMode/Systems/Logging"
       ],

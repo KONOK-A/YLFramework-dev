@@ -107,7 +107,7 @@ namespace YLFramework.Editor.StateMachine
 
             // 标签
             _labelRect.Set(rect.x, rect.y + SearchHeight, rect.width, LabelHeight);
-            EditorGUI.LabelField(_labelRect, "FSMStates", GUI.skin.GetStyle("AC BoldHeader"));
+            EditorGUI.LabelField(_labelRect, "状态脚本", GUI.skin.GetStyle("AC BoldHeader"));
 
             // 参数列表
 
@@ -115,7 +115,7 @@ namespace YLFramework.Editor.StateMachine
             _stateTree.OnGUI(_stateRect);
 
             _stateRect.Set(rect.x, _stateRect.y + _stateRect.height, rect.width, 23);
-            if (GUI.Button(_stateRect, "New Scripts", "AppToolbarButtonMid"))
+            if (GUI.Button(_stateRect, "新建脚本", "AppToolbarButtonMid"))
             {
                 _showCreateScriptGui = true;
                 _scriptName = string.Empty;
@@ -141,7 +141,7 @@ namespace YLFramework.Editor.StateMachine
             // 标签
             _labelRect.Set(rect.x, rect.y + SearchHeight, rect.width, LabelHeight);
 
-            if (GUI.Button(_labelRect, "New Script", "AC BoldHeader"))
+            if (GUI.Button(_labelRect, "新建脚本", "AC BoldHeader"))
             {
                 _showCreateScriptGui = false;
             }
@@ -154,7 +154,7 @@ namespace YLFramework.Editor.StateMachine
 
             GUILayout.BeginArea(_stateRect);
             GUILayout.Space(10);
-            GUILayout.Label("Name");
+            GUILayout.Label("脚本名称");
             EditorGUI.BeginChangeCheck();
 
             _scriptName2 = EditorGUILayout.DelayedTextField(_scriptName);
@@ -168,7 +168,7 @@ namespace YLFramework.Editor.StateMachine
             GUILayout.EndArea();
 
             _stateRect.Set(rect.x, rect.height - 23, rect.width, 23);
-            if (GUI.Button(_stateRect, "Create And Add", "AppToolbarButtonMid"))
+            if (GUI.Button(_stateRect, "创建并添加", "AppToolbarButtonMid"))
             {
                 OnButtonClick();
             }

@@ -65,7 +65,7 @@ namespace YLFramework.Editor.StateMachine
 
             if (p != null)
             {
-                UnityEditor.Undo.RecordObject(_controller, "Change FSM Condition Parameter");
+                UnityEditor.Undo.RecordObject(_controller, "修改状态机条件参数");
                 _condition.parameterName = paramterName;
 
                 switch (p.parameterType)

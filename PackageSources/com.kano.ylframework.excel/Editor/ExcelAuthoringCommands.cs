@@ -14,7 +14,7 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <param name="values">确认后替换内容的目标列表。</param>
         public static void ImportList<T>(List<T> values) where T : class, new()
         {
-            string path = EditorUtility.OpenFilePanel("Import .xlsx", string.Empty, "xlsx");
+            string path = EditorUtility.OpenFilePanel("选择 Excel 工作簿", string.Empty, "xlsx");
             if (path.Length != 0)
             {
                 ShowPreview(ExcelAuthoring.PreviewList(path, values));
@@ -39,7 +39,7 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <param name="initialize">导入前仅初始化暂存对象的回调，不得修改外部状态。</param>
         public static void ImportScriptableObjects<T>(List<T> values, ScriptableObject owner, string assetFolder = null, Action<T> initialize = null) where T : ScriptableObject
         {
-            string path = EditorUtility.OpenFilePanel("Import .xlsx", string.Empty, "xlsx");
+            string path = EditorUtility.OpenFilePanel("选择 Excel 工作簿", string.Empty, "xlsx");
             if (path.Length != 0)
             {
                 ShowPreview(ExcelAuthoring.PreviewScriptableObjects(path, values, owner, assetFolder, initialize: initialize));
@@ -74,8 +74,8 @@ namespace YLFramework.Integrations.Excel.Editor
         // 取得整本工作簿的输出路径，取消选择或拒绝覆盖时返回空字符串。
         private static string SavePath()
         {
-            string path = EditorUtility.SaveFilePanel("Export .xlsx", string.Empty, "Data", "xlsx");
-            if (path.Length != 0 && File.Exists(path) && !EditorUtility.DisplayDialog("Replace workbook", "Replace this entire workbook? Existing sheets and formatting will be replaced.\n" + path, "Replace", "Cancel"))
+            string path = EditorUtility.SaveFilePanel("导出 Excel 工作簿", string.Empty, "Data", "xlsx");
+            if (path.Length != 0 && File.Exists(path) && !EditorUtility.DisplayDialog("覆盖工作簿", "覆盖整个工作簿？现有工作表和格式将被替换。\n" + path, "覆盖", "取消"))
             {
                 return string.Empty;
             }
@@ -111,10 +111,10 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (_plan == null)
             {
-                EditorGUILayout.HelpBox("The preview was closed or scripts reloaded. Preview again before importing.", MessageType.Info);
+                EditorGUILayout.HelpBox("预览已关闭或脚本已重载。请重新生成预览。", MessageType.Info);
                 return;
             }
-            EditorGUILayout.HelpBox("No target is changed until Confirm Import. Review additions, updates and removals. Saved asset changes are destructive; keep version-control backups.", MessageType.Info);
+            EditorGUILayout.HelpBox("点击「应用预览」前，请检查新增、更新和删除项。提交可能覆盖或删除已保存的资产，请先通过版本控制备份。", MessageType.Info);
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
             foreach (var error in _plan.Errors)
             {
@@ -123,24 +123,40 @@ namespace YLFramework.Integrations.Excel.Editor
 
             foreach (var change in _plan.Changes)
             {
-                EditorGUILayout.LabelField(change.Kind + "  " + change.Key, EditorStyles.boldLabel);
+                var action = change.Kind switch
+                {
+                    ExcelChangeKind.Add => "新增",
+                    ExcelChangeKind.Update => "更新",
+                    ExcelChangeKind.Delete => "删除",
+                    _ => change.Kind.ToString()
+                };
+                EditorGUILayout.LabelField(action + "  " + change.Key, EditorStyles.boldLabel);
                 if (change.Before != null)
                 {
-                    EditorGUILayout.SelectableLabel("Before: " + change.Before, EditorStyles.textArea, GUILayout.MinHeight(35));
+                    EditorGUILayout.SelectableLabel("变更前：" + change.Before, EditorStyles.textArea, GUILayout.MinHeight(35));
                 }
 
                 if (change.After != null)
                 {
-                    EditorGUILayout.SelectableLabel("After:  " + change.After, EditorStyles.textArea, GUILayout.MinHeight(35));
+                    EditorGUILayout.SelectableLabel("变更后：" + change.After, EditorStyles.textArea, GUILayout.MinHeight(35));
                 }
             }
             EditorGUILayout.EndScrollView();
-            EditorGUILayout.LabelField("Result", _plan.Result.ToString());
+            var result = _plan.Result switch
+            {
+                ExcelCommitResult.Pending => "待确认",
+                ExcelCommitResult.Applied => "已应用",
+                ExcelCommitResult.Cancelled => "已取消",
+                ExcelCommitResult.Failed => "失败",
+                _ => _plan.Result.ToString()
+            };
+            EditorGUILayout.LabelField("结果", result);
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUI.DisabledScope(!_plan.CanCommit))
                 {
-                    if (GUILayout.Button("Confirm Import") && EditorUtility.DisplayDialog("Confirm Excel Import", "Apply this preview, including all listed removals?", "Import", "Cancel"))
+                    if (GUILayout.Button("应用预览") && EditorUtility.DisplayDialog("应用 Excel 预览",
+                        "应用预览中列出的全部变更（含删除项）？", "应用", "取消"))
                     {
                         if (_plan.Commit(true) == ExcelCommitResult.Applied)
                         {
@@ -155,7 +171,7 @@ namespace YLFramework.Integrations.Excel.Editor
                         }
                     }
                 }
-                if (GUILayout.Button("Cancel"))
+                if (GUILayout.Button("取消"))
                 {
                     _plan.Commit(false);
                     Close();
@@ -182,13 +198,13 @@ namespace YLFramework.Integrations.Excel.Editor
         // 编辑输入选项，并按请求创建不立即写入目标的 JSON 预览。
         private void OnGUI()
         {
-            EditorGUILayout.HelpBox("Rows 1-3: field / type / description. Data starts at row 4. Enum values without a CLR target type are retained as strings. Object references remain GUID[:localFileID] strings.", MessageType.Info);
+            EditorGUILayout.HelpBox("第 1 至 3 行为字段名、类型和说明，从第 4 行开始填写数据。缺少 CLR 目标类型的枚举值与 GUID[:localFileID] 对象引用均保留为字符串。", MessageType.Info);
             using (new EditorGUILayout.HorizontalScope())
             {
-                _workbook = EditorGUILayout.TextField("Workbook", _workbook);
-                if (GUILayout.Button("Browse", GUILayout.Width(75)))
+                _workbook = EditorGUILayout.TextField("工作簿", _workbook);
+                if (GUILayout.Button("浏览", GUILayout.Width(75)))
                 {
-                    string value = EditorUtility.OpenFilePanel("Workbook", string.Empty, "xlsx");
+                    string value = EditorUtility.OpenFilePanel("工作簿", string.Empty, "xlsx");
                     if (value.Length != 0)
                     {
                         _workbook = value;
@@ -197,19 +213,19 @@ namespace YLFramework.Integrations.Excel.Editor
             }
             using (new EditorGUILayout.HorizontalScope())
             {
-                _destination = EditorGUILayout.TextField("JSON Output", _destination);
-                if (GUILayout.Button("Browse", GUILayout.Width(75)))
+                _destination = EditorGUILayout.TextField("JSON 输出", _destination);
+                if (GUILayout.Button("浏览", GUILayout.Width(75)))
                 {
-                    string value = EditorUtility.SaveFilePanel("JSON Output", string.Empty, "Data", "json");
+                    string value = EditorUtility.SaveFilePanel("JSON 输出", string.Empty, "Data", "json");
                     if (value.Length != 0)
                     {
                         _destination = value;
                     }
                 }
             }
-            _sheet = EditorGUILayout.TextField("Sheet (blank = first)", _sheet);
-            _excludedPrefix = EditorGUILayout.TextField("Excluded Field Prefix", _excludedPrefix);
-            if (GUILayout.Button("Preview JSON Changes"))
+            _sheet = EditorGUILayout.TextField("工作表（留空用首张）", _sheet);
+            _excludedPrefix = EditorGUILayout.TextField("排除字段前缀", _excludedPrefix);
+            if (GUILayout.Button("预览 JSON 变更"))
             {
                 ExcelAuthoringCommands.ShowPreview(ExcelAuthoring.PreviewJson(_workbook, _destination, _excludedPrefix, string.IsNullOrWhiteSpace(_sheet) ? null : _sheet));
             }

@@ -6,6 +6,7 @@ using YLFramework.Attributes;
 using YLFramework.Buff;
 using YLFramework.Editor.Common;
 
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Buff
 {
@@ -51,11 +52,7 @@ namespace YLFramework.Editor.Buff
         /// <summary>只读展示效果资产，并提供跳转到效果窗口的按钮。</summary>
         public override void OnInspectorGUI()
         {
-            EditorGUI.BeginDisabledGroup(true);
-
-            base.OnInspectorGUI();
-
-            EditorGUI.EndDisabledGroup();
+            DomainInspectorFields.DrawReadOnly(serializedObject);
 
             if (GUILayout.Button("编辑效果"))
             {
@@ -123,12 +120,12 @@ namespace YLFramework.Editor.Buff
                     {
                         EditorGUI.BeginDisabledGroup(true);
                         EditorGUILayout.LabelField(string.Empty, "类型", "BoldLabel");
-                        EditorGUILayout.PropertyField(property);
+                        DomainInspectorFields.Draw(property);
                         EditorGUI.EndDisabledGroup();
                     }
                     else
                     {
-                        EditorGUILayout.PropertyField(property);
+                        DomainInspectorFields.Draw(property);
                     }
 
                 }
@@ -156,7 +153,7 @@ namespace YLFramework.Editor.Buff
             _effectName = _currentEffectData.effectName;
             EditorGUI.BeginChangeCheck();
             EditorGUILayout.LabelField(string.Empty, "名称", "BoldLabel");
-            _effectName = EditorGUILayout.DelayedTextField("EffectName", _effectName);
+            _effectName = EditorGUILayout.DelayedTextField("效果名称", _effectName);
             if (EditorGUI.EndChangeCheck())
             {
                 foreach (var item in BuffSystemSettings.Instance.AllEffectDatas)
@@ -187,7 +184,7 @@ namespace YLFramework.Editor.Buff
             int id = _currentEffectData.id;
             EditorGUI.BeginChangeCheck();
             EditorGUILayout.LabelField(string.Empty, "唯一标识", "BoldLabel");
-            id = EditorGUILayout.DelayedIntField("Id", id);
+            id = EditorGUILayout.DelayedIntField("ID", id);
             if (EditorGUI.EndChangeCheck())
             {
                 if (id == 0)
@@ -253,7 +250,7 @@ namespace YLFramework.Editor.Buff
 
             GUILayout.BeginHorizontal();
 
-            EditorGUILayout.LabelField(string.Empty, "Type", GUILayout.Width(148));
+            EditorGUILayout.LabelField(string.Empty, "效果类型", GUILayout.Width(148));
 
             if (EditorGUILayout.DropdownButton(_typeContent, FocusType.Passive, _styleDropdown))
             {

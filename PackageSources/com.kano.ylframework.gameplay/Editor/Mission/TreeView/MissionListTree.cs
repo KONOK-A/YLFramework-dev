@@ -182,7 +182,7 @@ namespace YLFramework.Editor.Mission
                 }
             });
 
-            menu.AddItem(new GUIContent("Duplicate"), false, () =>
+            menu.AddItem(new GUIContent("创建副本"), false, () =>
             {
                 IList<int> ids = GetSelection();
 
@@ -208,7 +208,7 @@ namespace YLFramework.Editor.Mission
                 AssetDatabase.Refresh();
             });
 
-            menu.AddItem(new GUIContent("Copy"), false, CopySelection);
+            menu.AddItem(new GUIContent("复制"), false, CopySelection);
 
 
 
@@ -232,11 +232,11 @@ namespace YLFramework.Editor.Mission
 
             if (GUIUtility.systemCopyBuffer.StartsWith(MissionCopyFlag))
             {
-                menu.AddItem(new GUIContent("Paste"), false, PasteSelection);
+                menu.AddItem(new GUIContent("粘贴"), false, PasteSelection);
             }
             else
             {
-                menu.AddDisabledItem(new GUIContent("Paste"));
+                menu.AddDisabledItem(new GUIContent("粘贴"));
             }
 
 

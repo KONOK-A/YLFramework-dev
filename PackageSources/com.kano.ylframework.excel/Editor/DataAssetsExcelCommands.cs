@@ -49,26 +49,27 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (!IsSavedRoot(root))
             {
-                throw new InvalidOperationException("Select a saved YL DataAssets root under Assets/.");
+                throw new InvalidOperationException("请选择已保存到 Assets/ 下的 YL 通用数据配置根。");
             }
 
             var type = root.GetDataType();
             if (type != typeof(ScriptableObjectData) && !TypeCache.GetTypesDerivedFrom<ScriptableObjectData>().Contains(type))
             {
-                throw new InvalidOperationException("Bound data type is unavailable in TypeCache: " + type.FullName);
+                throw new InvalidOperationException("在 TypeCache 中找不到绑定的数据类型：" + type.FullName);
             }
 
             var diagnostics = ScriptableObjectConfigsController.Validate(root);
             if (diagnostics.Count != 0)
             {
-                throw new InvalidOperationException(string.Join("\n", diagnostics.Select(d => "Row " + d.Row + ": " + d.Message)));
+                throw new InvalidOperationException(string.Join("\n",
+                    diagnostics.Select(d => d.Row >= 0 ? $"第 {d.Row} 行：{d.Message}" : d.Message)));
             }
 
             foreach (var item in root.configs)
             {
                 if (!ScriptableObjectConfigsController.IsOwned(root, item))
                 {
-                    throw new InvalidOperationException("Entry is not owned by this root: " + AssetDatabase.GetAssetPath(item));
+                    throw new InvalidOperationException("条目不归当前配置根所有：" + AssetDatabase.GetAssetPath(item));
                 }
             }
 

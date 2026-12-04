@@ -9,6 +9,7 @@ using YLFramework.Attributes;
 using YLFramework.Buff;
 using YLFramework.Editor.Common;
 
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Buff
 {
@@ -47,11 +48,7 @@ namespace YLFramework.Editor.Buff
         /// <summary>在普通 Inspector 中只读绘制定义，修改通过配表窗口进行。</summary>
         public override void OnInspectorGUI()
         {
-            EditorGUI.BeginDisabledGroup(true);
-
-            base.OnInspectorGUI();
-
-            EditorGUI.EndDisabledGroup();
+            DomainInspectorFields.DrawReadOnly(serializedObject);
         }
 
         /// <summary>为配表窗口绑定单个定义并应用序列化编辑，同步选择和查询缓存。</summary>
@@ -92,7 +89,7 @@ namespace YLFramework.Editor.Buff
                     else
                     {
                         EditorGUI.BeginDisabledGroup(property.IsScript());
-                        EditorGUILayout.PropertyField(property);
+                        DomainInspectorFields.Draw(property);
                         EditorGUI.EndDisabledGroup();
                     }
 

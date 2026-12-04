@@ -9,18 +9,23 @@ namespace YLFramework.Audio
     public enum AudioClipSource
     {
         /// <summary>直接借用条目中的 Clip，由调用方保活。</summary>
+        [InspectorName("直接引用片段")]
         Clip = 0,
         /// <summary>使用调用方显式传入的 Provider 和条目的完整 key。</summary>
+        [InspectorName("外部 Provider")]
         ExternalProvider = 3,
         /// <summary>使用已初始化 ResourceSystem 中的 ProjectId 与逻辑地址。</summary>
+        [InspectorName("资源系统")]
         Resource = 4
     }
     /// <summary>组内抽选规则；Weighted 的零权重排除条目。</summary>
     public enum AudioClipSelectionMode
     {
         /// <summary>在可选条目间均匀抽选，忽略权重。</summary>
+        [InspectorName("均匀抽选")]
         Uniform,
         /// <summary>按有限非负相对权重抽选，零权重条目不参与。</summary>
+        [InspectorName("加权抽选")]
         Weighted
     }
 

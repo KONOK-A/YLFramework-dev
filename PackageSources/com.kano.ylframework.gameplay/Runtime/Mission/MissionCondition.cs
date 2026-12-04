@@ -16,31 +16,37 @@ namespace YLFramework.Mission
         /// 大于
         /// </summary>
         [Tooltip("大于")]
+        [InspectorName("大于")]
         Greater,
         /// <summary>
         /// 小于
         /// </summary>
         [Tooltip("小于")]
+        [InspectorName("小于")]
         Less,
         /// <summary>
         /// 等于
         /// </summary>
         [Tooltip("等于")]
+        [InspectorName("等于")]
         Equals,
         /// <summary>
         /// 不等于
         /// </summary>
         [Tooltip("不等于")]
+        [InspectorName("不等于")]
         NotEquals,
         /// <summary>
         /// 大于等于
         /// </summary>
         [Tooltip("大于等于")]
+        [InspectorName("大于等于")]
         GreaterEqual,
         /// <summary>
         /// 小于等于
         /// </summary>
         [Tooltip("小于等于")]
+        [InspectorName("小于等于")]
         LessEqual
     }
 

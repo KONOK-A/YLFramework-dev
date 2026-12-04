@@ -11,7 +11,9 @@ namespace YLFramework.Localization
     [AddComponentMenu("YLFramework/本地化/Localize TMP Text")]
     public sealed class LocalizeTMPText : LocalizationBehaviour
     {
+        [Tooltip("选择要显示的官方字符串表项。")]
         [SerializeField] private LocalizedString _stringReference = new LocalizedString();
+        [Tooltip("可选，留空时沿用原 TMP 字体。")]
         [SerializeField] private LocalizedTmpFont _fontReference = new LocalizedTmpFont();
         private TMP_Text _target;
         private string _originalText;

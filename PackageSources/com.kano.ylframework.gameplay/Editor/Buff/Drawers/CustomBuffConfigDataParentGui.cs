@@ -6,6 +6,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Buff
 {
@@ -16,7 +17,7 @@ namespace YLFramework.Editor.Buff
         public override void OnPropertyGui(SerializedProperty serializedProperty)
         {
             EditorGUI.BeginDisabledGroup(true);
-            EditorGUILayout.PropertyField(serializedProperty);
+            DomainInspectorFields.Draw(serializedProperty);
             EditorGUI.EndDisabledGroup();
         }
     }

@@ -8,13 +8,13 @@ namespace YLFramework.Audio
     [CreateAssetMenu(fileName = "AudioMixerConfig", menuName = "YLFramework/音频/混音器配置", order = 19)]
     public sealed class AudioMixerConfig : ScriptableObject
     {
-        [Tooltip("Required when any output group is assigned. Does not bind exposed parameters automatically.")]
+        [Tooltip("指定任一输出组后须填写混音器。暴露参数由调用方手动绑定。")]
         [SerializeField] private AudioMixer mixer;
-        [Tooltip("Leave empty for direct output. Assigned groups must belong to this configuration's Mixer.")]
+        [Tooltip("留空时直接输出。所选输出组须属于本配置的混音器。")]
         [SerializeField] private AudioMixerGroup musicGroup;
-        [Tooltip("Leave empty for direct output. Assigned groups must belong to this configuration's Mixer.")]
+        [Tooltip("留空时直接输出。所选输出组须属于本配置的混音器。")]
         [SerializeField] private AudioMixerGroup voiceGroup;
-        [Tooltip("Leave empty for direct output. Assigned groups must belong to this configuration's Mixer.")]
+        [Tooltip("留空时直接输出。所选输出组须属于本配置的混音器。")]
         [SerializeField] private AudioMixerGroup soundGroup;
 
         /// <summary>原生 Mixer；所有分类输出组都为空时可不配置。</summary>
@@ -31,7 +31,7 @@ namespace YLFramework.Audio
         {
             if (AudioOutputRoute.HasReference(mixer) && !mixer)
             {
-                throw new ArgumentException("The configured Mixer has been destroyed.", nameof(mixer));
+                throw new ArgumentException("配置的混音器已被销毁。", nameof(mixer));
             }
 
             ValidateGroup(musicGroup, nameof(musicGroup));
@@ -49,17 +49,17 @@ namespace YLFramework.Audio
 
             if (!group)
             {
-                throw new ArgumentException("The configured output group has been destroyed.", parameterName);
+                throw new ArgumentException("配置的输出组已被销毁。", parameterName);
             }
 
             if (!mixer)
             {
-                throw new ArgumentException("An output group requires a configured Mixer.", parameterName);
+                throw new ArgumentException("指定输出组时须同时配置混音器。", parameterName);
             }
 
             if (group.audioMixer != mixer)
             {
-                throw new ArgumentException("The output group must belong to the configured Mixer.", parameterName);
+                throw new ArgumentException("输出组须属于配置指定的混音器。", parameterName);
             }
         }
     }

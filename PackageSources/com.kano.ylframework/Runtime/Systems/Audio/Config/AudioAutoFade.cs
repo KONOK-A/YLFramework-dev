@@ -27,17 +27,17 @@ namespace YLFramework.Audio
         {
             if (!AudioSoundOptions.IsFinite(FadeInSeconds) || FadeInSeconds < 0f)
             {
-                throw new ArgumentOutOfRangeException(nameof(FadeInSeconds));
+                throw new ArgumentOutOfRangeException(nameof(FadeInSeconds), "淡入时长须为有限的非负数。");
             }
 
             if (!AudioSoundOptions.IsFinite(FadeOutSeconds) || FadeOutSeconds < 0f)
             {
-                throw new ArgumentOutOfRangeException(nameof(FadeOutSeconds));
+                throw new ArgumentOutOfRangeException(nameof(FadeOutSeconds), "尾部淡出时长须为有限的非负数。");
             }
 
             if (loop && FadeOutSeconds > 0f)
             {
-                throw new ArgumentException("Looping playback has no final fade-out. Use an initial fade-in and stop it explicitly.", nameof(FadeOutSeconds));
+                throw new ArgumentException("循环播放没有尾部淡出阶段。可以使用片段开头的淡入，并显式停止播放。", nameof(FadeOutSeconds));
             }
         }
 
@@ -51,7 +51,7 @@ namespace YLFramework.Audio
 
             if (!clip || clip.samples <= 0 || clip.frequency <= 0)
             {
-                throw new ArgumentException("Automatic fading requires a live clip with a positive sample count and frequency.", nameof(clip));
+                throw new ArgumentException("自动淡变需要有效的音频片段，且其采样数和采样率均须大于 0。", nameof(clip));
             }
         }
 

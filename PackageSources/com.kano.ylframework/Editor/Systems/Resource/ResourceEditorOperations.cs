@@ -65,8 +65,8 @@ namespace YLFramework.Editor.Resource
     public static class ResourceEditorOperations
     {
         private const string ContentStateFileName = "addressables_content_state.bin";
-        private const string WrongSettings = "Select the existing official default Addressables settings; the build never switches settings implicitly.";
-        private const string SaveSettingsAndProfile = "Explicitly save the official Addressables settings and select a valid Profile first.";
+        private const string WrongSettings = "请在 Addressables 中选择并保存工程默认设置。";
+        private const string SaveSettingsAndProfile = "请先保存 Addressables 设置并选择有效的 Profile。";
         private static bool _isBuilding;
 
 #if YL_ADDRESSABLES_5
@@ -202,7 +202,7 @@ namespace YLFramework.Editor.Resource
                 !EditorApplication.isCompiling && !EditorApplication.isUpdating && !EditorUtility.scriptCompilationFailed;
             Add(BuildCheckKind.EditorState, isEditorReady, "编辑器状态", "可执行内容构建",
                 "请退出运行状态并等待编译、导入或其他构建结束。若编译失败，请先解决错误。",
-                "Addressables content builds require a settled Editor without another build.");
+                "请退出运行模式，等待编译、导入及其他构建结束后再构建内容。");
 
             if (isDefault && isEditorReady && validateConfiguration)
             {
@@ -230,7 +230,7 @@ namespace YLFramework.Editor.Resource
                 var (defaultGroup, isFallback) = ResourceGroupLifecycleEdits.GetDefault(settings);
                 Add(BuildCheckKind.DefaultGroup, defaultGroup && !isFallback, "默认分组", "已确认",
                     defaultGroup ? "请在资源编排中确认并保存默认分组。" : "请在资源编排中创建或选择可写分组，再设为默认分组。",
-                    "Explicitly select and save the default Addressables group before building.", defaultGroup);
+                    "请确认并保存默认 Addressables 分组。", defaultGroup);
             }
             else
             {
@@ -253,10 +253,10 @@ namespace YLFramework.Editor.Resource
 
             var builder = ReadPlayerBuilder(settings);
             var builderType = PlayerBuilderType;
-            Add(BuildCheckKind.Builder, builder && builderType.IsInstanceOfType(builder), "Player Builder",
-                builder?.GetType() == builderType ? $"官方 {PlayerBuilderName} Builder" : $"{PlayerBuilderName} 派生 Builder",
+            Add(BuildCheckKind.Builder, builder && builderType.IsInstanceOfType(builder), "Player 构建器",
+                builder?.GetType() == builderType ? $"官方 {PlayerBuilderName} 构建器" : $"{PlayerBuilderName} 派生构建器",
                 $"请在官方 Groups 工具选择正式 {PlayerBuilderName} 构建器。",
-                $"Select the official {PlayerBuilderName} content builder or a compatible derived builder.",
+                $"请选择官方 {PlayerBuilderName} 内容构建器，或与其兼容的派生构建器。",
                 builder ? builder : settings);
 
             var dirtyAssets = new List<Object>();
@@ -288,7 +288,7 @@ namespace YLFramework.Editor.Resource
             var firstDirty = dirtyAssets.Count > 0 ? dirtyAssets[0] : null;
             Add(BuildCheckKind.GroupsAndSchemasSaved, dirtyAssets.Count == 0, "分组 / Schema 保存状态", "已保存",
                 "请保存以下资产：" + string.Join("、", affected),
-                "Explicitly save the official group and schemas before building: " + dirtyGroup, firstDirty);
+                "构建前请保存分组及其 Schema：" + dirtyGroup, firstDirty);
             if (!settings)
             {
                 checks[checks.Count - 1] = new BuildCheck(BuildCheckKind.GroupsAndSchemasSaved, BuildCheckState.Pending,
@@ -309,7 +309,7 @@ namespace YLFramework.Editor.Resource
                 ? AssetDatabase.LoadAssetAtPath<SceneAsset>(dirtyScenes[0].path) : null;
             Add(BuildCheckKind.ScenesSaved, dirtyScenes.Count == 0, "场景保存状态", "已保存",
                 "请保存打开的场景：" + string.Join("、", dirtyScenes.Select(scene => string.IsNullOrEmpty(scene.name) ? "未命名场景" : scene.name)),
-                "Save your scenes explicitly before an official content build.", sceneAsset);
+                "请在构建内容前保存打开的场景。", sceneAsset);
 
             return new BuildPreflight(EditorUserBuildSettings.activeBuildTarget, profileId, profileName, builder,
                 settings && settings.BuildRemoteCatalog, checks);
@@ -350,19 +350,19 @@ namespace YLFramework.Editor.Resource
         {
             if (isUpdate && string.IsNullOrWhiteSpace(path))
             {
-                throw new FileNotFoundException("Select the official content state archived with the target Player.", path);
+                throw new FileNotFoundException("请选择随目标 Player 归档的 Addressables 内容状态。", path);
             }
 
             var full = isUpdate ? RequireStateFileName(path) : RequireNewStatePath(path);
             if (IsLiveContentStatePath(settings, full, evaluateConfiguredPath))
             {
                 throw new ArgumentException(isUpdate
-                    ? "Archive the Player content state outside the live official build output before building an update."
-                    : "Archive the content state outside the live official build output.", nameof(path));
+                    ? "构建内容更新前，请将目标 Player 的内容状态归档到 Addressables 构建输出目录之外。"
+                    : "请将内容状态归档到 Addressables 构建输出目录之外。", nameof(path));
             }
             if (isUpdate && !File.Exists(full))
             {
-                throw new FileNotFoundException("Select the official content state archived with the target Player.", full);
+                throw new FileNotFoundException("请选择随目标 Player 归档的 Addressables 内容状态。", full);
             }
             ResourcePathValidation.RejectLinks(full);
             return full;
@@ -385,16 +385,16 @@ namespace YLFramework.Editor.Resource
                 {
                     throw new InvalidOperationException(WrongSettings);
                 }
-                RequireBuildIdentity(settings, preflight, "content build");
+                RequireBuildIdentity(settings, preflight, "全量构建");
                 AddressableAssetSettings.BuildPlayerContent(out var result);
                 RequireResult(result);
                 cancellation.ThrowIfCancellationRequested();
-                RequireBuildIdentity(settings, preflight, "content build");
+                RequireBuildIdentity(settings, preflight, "全量构建");
 
                 var state = result.ContentStateFilePath;
                 if (string.IsNullOrEmpty(state) || !File.Exists(state) || new FileInfo(state).Length == 0)
                 {
-                    throw new InvalidDataException("The official build did not produce addressables_content_state.bin; no baseline was archived.");
+                    throw new InvalidDataException("Addressables 构建未生成 addressables_content_state.bin，未归档 Player 基线。");
                 }
                 ResourcePathValidation.RejectLinks(state);
                 var originalState = File.ReadAllBytes(state);
@@ -440,7 +440,7 @@ namespace YLFramework.Editor.Resource
                     // Addressables 5 会原地替换旧版 BinaryFormatter 状态文件。
                     if (input.ReadByte() != 'A' || input.ReadByte() != 'C' || input.ReadByte() != 'S' || input.ReadByte() != 1)
                     {
-                        throw new InvalidDataException("The content state is not in the current Addressables format; use the Editor and package that built the target Player.");
+                        throw new InvalidDataException("内容状态格式与当前 Addressables 版本不兼容。请使用构建目标 Player 时的 Unity 编辑器及 Addressables 版本。");
                     }
                     input.Position = 0;
 #endif
@@ -455,26 +455,26 @@ namespace YLFramework.Editor.Resource
                         !settings.BuildRemoteCatalog || string.IsNullOrEmpty(state.remoteCatalogLoadPath) ||
                         state.remoteCatalogLoadPath != settings.RemoteCatalogLoadPath.GetValue(settings))
                     {
-                        throw new InvalidDataException("The official content state does not match this Editor and remote Catalog destination; build a new Player baseline instead.");
+                        throw new InvalidDataException("内容状态与当前 Unity 编辑器及远程 Catalog 加载路径不匹配。请重新构建 Player 基线。");
                     }
 
                     var restricted = ContentUpdateScript.GatherModifiedEntries(settings, temporary);
                     if (restricted == null || restricted.Count != 0)
                     {
-                        throw new InvalidOperationException("Resolve official content update restrictions before building: " +
-                            (restricted == null ? "state could not be inspected" : string.Join(", ", restricted.Select(entry => entry.AssetPath))));
+                        throw new InvalidOperationException("请在构建前解决 Addressables 内容更新限制：" +
+                            (restricted == null ? "无法检查内容状态" : string.Join(", ", restricted.Select(entry => entry.AssetPath))));
                     }
 
                     cancellation.ThrowIfCancellationRequested();
-                    RequireBuildIdentity(settings, preflight, "content update");
+                    RequireBuildIdentity(settings, preflight, "内容更新");
                     var result = ContentUpdateScript.BuildContentUpdate(settings, temporary);
                     RequireResult(result);
                     using var verifiedArchive = File.OpenRead(archive);
                     if (ResourceContentFileIO.Hash(verifiedArchive, cancellation) != originalHash)
                     {
-                        throw new IOException("The frozen Player content state changed during the update build.");
+                        throw new IOException("构建内容更新期间，已归档的 Player 内容状态发生变化。");
                     }
-                    RequireBuildIdentity(settings, preflight, "content update");
+                    RequireBuildIdentity(settings, preflight, "内容更新");
                     cancellation.ThrowIfCancellationRequested();
                     return Report(settings, result, preflight, archive, true);
                 }
@@ -499,7 +499,7 @@ namespace YLFramework.Editor.Resource
                 EditorUserBuildSettings.activeBuildTarget != preflight.Target ||
                 ReadPlayerBuilder(settings) != preflight.Builder)
             {
-                throw new InvalidOperationException("The official Settings, Profile, target or builder changed during the " + operation + ".");
+                throw new InvalidOperationException($"{operation}期间，Addressables 设置、Profile、目标平台或构建器发生变化。");
             }
         }
 
@@ -568,7 +568,7 @@ namespace YLFramework.Editor.Resource
                 ResourceManagerConfig.ShouldPathUseWebRequest(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
                 path.StartsWith("//", StringComparison.Ordinal))
             {
-                throw new ArgumentException("Choose an explicit local .bin content state archive.", nameof(path));
+                throw new ArgumentException("请指定本地 .bin 内容状态归档文件。", nameof(path));
             }
             return Path.GetFullPath(path);
         }
@@ -579,11 +579,11 @@ namespace YLFramework.Editor.Resource
             ResourcePathValidation.RejectLinks(full);
             if (File.Exists(full) || Directory.Exists(full) || File.Exists(full + ".meta") || Directory.Exists(full + ".meta"))
             {
-                throw new IOException("The content state archive already exists and will not be overwritten: " + full);
+                throw new IOException("内容状态归档路径已占用，请选择新的路径：" + full);
             }
             if (!Directory.Exists(Path.GetDirectoryName(full)))
             {
-                throw new DirectoryNotFoundException("Create the explicit Player baseline parent directory first: " + full);
+                throw new DirectoryNotFoundException("请先创建 Player 基线归档的父目录。归档路径：" + full);
             }
             return full;
         }
@@ -602,7 +602,7 @@ namespace YLFramework.Editor.Resource
                 }
                 if (!File.ReadAllBytes(temporary).SequenceEqual(bytes))
                 {
-                    throw new IOException("The archived official content state does not match the build output.");
+                    throw new IOException("归档的 Addressables 内容状态与构建输出不一致。");
                 }
                 File.Move(temporary, RequireNewStatePath(path));
                 isTemporaryCreated = false;
@@ -620,11 +620,11 @@ namespace YLFramework.Editor.Resource
         {
             if (result == null || !string.IsNullOrEmpty(result.Error))
             {
-                throw new InvalidOperationException("Official Addressables build failed: " + (result?.Error ?? "no build result"));
+                throw new InvalidOperationException("Addressables 构建失败：" + (result?.Error ?? "未返回构建结果"));
             }
             if (string.IsNullOrEmpty(result.OutputPath) || !File.Exists(result.OutputPath))
             {
-                throw new InvalidDataException("Official Addressables build returned no runtime settings output.");
+                throw new InvalidDataException("Addressables 构建未生成运行时设置文件。");
             }
         }
 

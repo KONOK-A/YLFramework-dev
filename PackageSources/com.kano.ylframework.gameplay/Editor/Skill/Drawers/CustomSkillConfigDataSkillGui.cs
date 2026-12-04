@@ -42,7 +42,7 @@ namespace YLFramework.Editor.Skill
 
 
             EditorGUILayout.LabelField(string.Empty, "能够同时释放的技能(默认所有的技能都不能同时释放)", "BoldLabel");
-            _showSkill = EditorGUILayout.Foldout(_showSkill, "CanbeReleasedAtTheSameTime");
+            _showSkill = EditorGUILayout.Foldout(_showSkill, "可同时释放的技能");
             if (_showSkill)
             {
                 if (_skillList == null)

@@ -39,7 +39,7 @@ namespace YLFramework.Editor.Buff
 
 
             EditorGUILayout.LabelField(string.Empty, "Buff效果(当前Buff有哪些效果)", "BoldLabel");
-            _showEffects = EditorGUILayout.Foldout(_showEffects, "Effects");
+            _showEffects = EditorGUILayout.Foldout(_showEffects, "效果列表");
             if (_showEffects)
             {
                 if (_effectReorderableList == null)

@@ -52,7 +52,7 @@ namespace YLFramework.Editor.StateMachine
             string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(controller));
             if (string.IsNullOrEmpty(guid))
             {
-                throw new InvalidOperationException("Save the FSM asset before creating and attaching a state script.");
+                throw new InvalidOperationException("请先保存状态机资产，再创建并添加状态脚本。");
             }
 
             var pending = Load();
@@ -96,7 +96,7 @@ namespace YLFramework.Editor.StateMachine
                 var node = controller.GetStateNodeData(item.node);
                 if (node == null)
                 {
-                    Debug.LogWarning($"YL Asset FSM: pending script '{item.scriptPath}' targets removed state '{item.node}'.", controller);
+                    Debug.LogWarning($"待绑定脚本「{item.scriptPath}」指向已移除的状态「{item.node}」。", controller);
                     pending.items.RemoveAt(i);
                     continue;
                 }
@@ -109,14 +109,14 @@ namespace YLFramework.Editor.StateMachine
 
                 if (!typeof(FsmState).IsAssignableFrom(type) || type.IsAbstract || type.GetConstructor(Type.EmptyTypes) == null)
                 {
-                    Debug.LogError($"YL Asset FSM: '{item.scriptPath}' must define a concrete FSMState with a public parameterless constructor.", controller);
+                    Debug.LogError($"脚本「{item.scriptPath}」必须定义带公共无参构造函数的具体 FSMState 类型。", controller);
                     pending.items.RemoveAt(i);
                     continue;
                 }
                 string guid = AssetDatabase.AssetPathToGUID(item.scriptPath);
                 if (!node.stateScripts.Exists(info => info.guid == guid))
                 {
-                    Undo.RecordObject(controller, "Attach Compiled FSM State Script");
+                    Undo.RecordObject(controller, "绑定已编译的状态脚本");
                     node.AddStateScript(script);
                     controller.Save();
                     AssetDatabase.SaveAssetIfDirty(controller);

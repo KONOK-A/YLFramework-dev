@@ -16,7 +16,7 @@ namespace YLFramework.Editor.Domain
         /// <param name="property">包含 projectName 与 iconName 子字段的当前序列化属性，由宿主 Inspector 准备。</param>
         public override void OnPropertyGui(SerializedProperty property)
         {
-            EditorGUILayout.LabelField("Icon", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("图标", EditorStyles.boldLabel);
             var project = property.FindPropertyRelative("projectName");
             var icon = property.FindPropertyRelative("iconName");
             EquipmentAuthoring.DrawProject(project);

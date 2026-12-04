@@ -49,7 +49,7 @@ namespace YLFramework.Editor.Equipment
         {
             if (!path.StartsWith("Assets/", StringComparison.Ordinal))
             {
-                throw new ArgumentException("Expected an Assets folder.", nameof(path));
+                throw new ArgumentException("请选择 Assets 下的目录。", nameof(path));
             }
 
             var current = "Assets";
@@ -57,7 +57,7 @@ namespace YLFramework.Editor.Equipment
             {
                 if (part.Length == 0 || part == "." || part == "..")
                 {
-                    throw new ArgumentException("Invalid asset folder.", nameof(path));
+                    throw new ArgumentException("资产目录无效。", nameof(path));
                 }
 
                 var next = current + "/" + part;
@@ -86,7 +86,7 @@ namespace YLFramework.Editor.Equipment
         /// <summary>绘制地址命名空间，选项来自官方 project/path 条目。</summary>
         internal static void DrawProject(SerializedProperty property)
         {
-            EditorGUILayout.PropertyField(property);
+            EditorGUILayout.PropertyField(property, new GUIContent("资源项目标识", property.tooltip));
             if (!EditorGUILayout.DropdownButton(new GUIContent("选择资源命名空间"), FocusType.Passive))
             {
                 return;
@@ -125,7 +125,7 @@ namespace YLFramework.Editor.Equipment
         /// <summary>从官方条目按命名空间和主资产类型列出地址，不在此验证 Prefab 装备组件。</summary>
         internal static void DrawAddress(SerializedProperty project, SerializedProperty address, Type type)
         {
-            EditorGUILayout.PropertyField(address);
+            EditorGUILayout.PropertyField(address, new GUIContent("资源地址", address.tooltip));
             if (!EditorGUILayout.DropdownButton(new GUIContent("选择正式资源地址"), FocusType.Passive))
             {
                 return;
@@ -173,7 +173,7 @@ namespace YLFramework.Editor.Equipment
         private static List<AddressableAssetEntry> GetEntries(AddressableAssetSettings settings)
         {
             if (!settings)
-                throw new InvalidOperationException("Create official Addressables settings before selecting an equipment address.");
+                throw new InvalidOperationException("请先创建官方 Addressables 设置，再选择装备地址。");
             var entries = new List<AddressableAssetEntry>();
             settings.GetAllAssets(entries, false);
             return entries;

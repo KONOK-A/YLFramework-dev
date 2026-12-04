@@ -14,8 +14,14 @@ namespace YLFramework.Resource.Encryption
     public enum EncryptedBundleDeliveryMode
     {
         /// <summary>Fetch from the immutable HTTPS release into the dedicated cache.</summary>
+#if UNITY_EDITOR
+        [UnityEngine.InspectorName("远端下载（RemoteHttps）")]
+#endif
         RemoteHttps = 0,
         /// <summary>Read directly from the selected content root, initially the installation.</summary>
+#if UNITY_EDITOR
+        [UnityEngine.InspectorName("随包安装（Embedded）")]
+#endif
         Embedded = 1
     }
 

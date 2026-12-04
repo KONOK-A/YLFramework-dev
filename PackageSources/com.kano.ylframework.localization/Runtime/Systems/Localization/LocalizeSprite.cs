@@ -10,6 +10,7 @@ namespace YLFramework.Localization
     [AddComponentMenu("YLFramework/本地化/Localize Sprite")]
     public sealed class LocalizeSprite : LocalizationBehaviour
     {
+        [Tooltip("选择要显示的官方资产表 Sprite 项。")]
         [SerializeField] private LocalizedSprite _spriteReference = new LocalizedSprite();
         private Image _target;
         private Sprite _original;

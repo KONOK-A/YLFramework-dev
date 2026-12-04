@@ -231,7 +231,7 @@ namespace YLFramework.Tests.Localization.Excel
             second.SharedData.AddKey("name.sword");
             second.SharedData.TableCollectionName = _collection.TableCollectionName;
             using var plan = (ExcelImportPlan)Call("PreviewImport", _root, Workbook());
-            Assert.That(plan.Errors.Any(error => error.Contains("ambiguous")), Is.True);
+            Assert.That(plan.Errors.Any(error => error.Contains("无法唯一确定")), Is.True);
             Assert.That(plan.CanCommit, Is.False);
         }
 

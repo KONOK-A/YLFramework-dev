@@ -130,7 +130,7 @@ public sealed class ReddotExample : MonoBehaviour
 
 打开 `YLFramework/诊断/红点诊断`。窗口展示规范路径、值/规则、本节点值、集合与租约计数、数值 sourceId/值、订阅数、generation、dirty 节点和 Batch 状态。它不持有回调/Unity 对象调试引用，也不为业务 sourceId 发明标签。
 
-自动捕获限频 4 Hz，仅在窗口聚焦或显式启用 `Auto Sample When Unfocused` 时执行；`Capture` 只采样一次。关闭或禁用窗口即解除 Editor 更新回调，不创建 Runtime 宿主或全局采样服务。
+窗口聚焦或勾选「失焦时继续采样」时，每秒最多自动采样 4 次。点击「采样一次」可立即读取快照，在「筛选路径」中输入关键词可过滤节点。关闭或禁用窗口即解除 Editor 更新回调。
 
 Runtime 在主线程显式调用 `ReddotManager.CaptureDiagnostics()` 取得不可变副本。`Nodes` 与各节点 `Sources` 都复制、按 Ordinal 排序并只读；订阅或规则创建的零值节点仍可见，没有合成的空路径根。捕获不会刷新 Batch 或调用观察者。
 

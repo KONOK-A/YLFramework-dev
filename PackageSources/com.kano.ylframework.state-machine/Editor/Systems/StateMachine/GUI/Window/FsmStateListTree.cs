@@ -128,7 +128,7 @@ namespace YLFramework.Editor.StateMachine
             {
                 try
                 {
-                    Undo.RecordObject(_controller, "Add FSM State Script");
+                    Undo.RecordObject(_controller, "添加状态机状态脚本");
                     _nodeData.AddStateScript(item.MonoScript);
                 }
                 catch (Exception e)

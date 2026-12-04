@@ -68,7 +68,7 @@ namespace YLFramework.Editor.Foundation
                 fields.Clear();
                 if (!serialized.isEditingMultipleObjects)
                 {
-                    fields.Add(new PropertyField(rows, current.displayName + " (Key / Value)"));
+                    fields.Add(new PropertyField(rows, current.displayName + "（键值对）"));
                 }
                 else
                 {
@@ -78,12 +78,8 @@ namespace YLFramework.Editor.Foundation
                     for (int i = 0; i < size; i++)
                     {
                         var row = rows.GetArrayElementAtIndex(i);
-                        var rowFoldout = new Foldout { text = "Element " + i, value = row.isExpanded };
-                        rowFoldout.RegisterValueChangedCallback(evt => row.isExpanded = evt.newValue);
                         // 不绑定数组元素本身，避免原生右键/命令菜单暴露 Duplicate/Delete。
-                        rowFoldout.Add(new PropertyField(row.FindPropertyRelative("Key")));
-                        rowFoldout.Add(new PropertyField(row.FindPropertyRelative("Value")));
-                        foldout.Add(rowFoldout);
+                        foldout.Add(DictionaryItemDrawer.CreateRow(row, $"行 [{i}]"));
                     }
                     foldout.SetEnabled(editable);
                     fields.Add(foldout);
@@ -196,15 +192,8 @@ namespace YLFramework.Editor.Foundation
                         {
                             position.y += position.height + Spacing;
                             var row = rows.GetArrayElementAtIndex(i);
-                            position.height = EditorGUIUtility.singleLineHeight;
-                            EditorGUI.LabelField(position, "Element " + i);
-                            for (int fieldIndex = 0; fieldIndex < 2; fieldIndex++)
-                            {
-                                position.y += position.height + Spacing;
-                                var field = row.FindPropertyRelative(fieldIndex == 0 ? "Key" : "Value");
-                                position.height = EditorGUI.GetPropertyHeight(field, true);
-                                EditorGUI.PropertyField(position, field, true);
-                            }
+                            position.height = DictionaryItemDrawer.RowHeight(row, true);
+                            DictionaryItemDrawer.DrawRow(position, row, $"行 [{i}]", false);
                         }
                     }
                 }
@@ -232,9 +221,7 @@ namespace YLFramework.Editor.Foundation
                 for (int i = 0; i < rows.arraySize; i++)
                 {
                     var row = rows.GetArrayElementAtIndex(i);
-                    height += EditorGUIUtility.singleLineHeight + Spacing;
-                    height += EditorGUI.GetPropertyHeight(row.FindPropertyRelative("Key"), true) + Spacing;
-                    height += EditorGUI.GetPropertyHeight(row.FindPropertyRelative("Value"), true) + Spacing;
+                    height += DictionaryItemDrawer.RowHeight(row, true) + Spacing;
                 }
             }
 
@@ -261,7 +248,7 @@ namespace YLFramework.Editor.Foundation
             }
 
             var keyType = dictionaryType.GetGenericArguments()[0];
-            var text = new StringBuilder("首个有效键参与运行时；原始行不会自动删除。行号对应 Element，下方可修改 Key / Value。\n");
+            var text = new StringBuilder("重复键取首个有效值。原始行会保留，可按行号修改下方的键和值。\n");
             if (!property.serializedObject.isEditingMultipleObjects)
             {
                 return text.Append(DescribeRows(property.FindPropertyRelative("datas"), keyType)).ToString();
@@ -304,7 +291,7 @@ namespace YLFramework.Editor.Foundation
                 var keyProperty = rows.GetArrayElementAtIndex(i).FindPropertyRelative("Key");
                 if (keyProperty == null)
                 {
-                    issues.Append($"\n行 [{i}]：缺失条目/Key，无法参与运行时。");
+                    issues.Append($"\n行 [{i}] 缺少条目或键，运行时会跳过。");
                     continue;
                 }
                 object key;
@@ -370,6 +357,91 @@ namespace YLFramework.Editor.Foundation
             public new bool Equals(object x, object y) => _comparer.Equals(x, y);
             /// <summary>使用实际键类型比较器的哈希，与相等规则保持一致。</summary>
             public int GetHashCode(object obj) => _comparer.GetHashCode(obj);
+        }
+    }
+
+    /// <summary>保留 Unity 列表的增删、重排与预制体操作，只定制每行的标题和字段显示名。</summary>
+    [CustomPropertyDrawer(typeof(DictionaryItem<,>))]
+    internal sealed class DictionaryItemDrawer : PropertyDrawer
+    {
+        private static readonly GUIContent _key = new GUIContent("键", "Key");
+        private static readonly GUIContent _value = new GUIContent("值", "Value");
+
+        private static string RowLabel(SerializedProperty row)
+        {
+            var path = row.propertyPath;
+            return "行 " + path.Substring(path.LastIndexOf('['));
+        }
+
+        public override VisualElement CreatePropertyGUI(SerializedProperty property) =>
+            CreateRow(property, RowLabel(property));
+
+        internal static Foldout CreateRow(SerializedProperty row, string title)
+        {
+            var foldout = new Foldout { text = title, value = row.isExpanded };
+            foldout.RegisterValueChangedCallback(evt =>
+            {
+                if (evt.target == foldout)
+                {
+                    row.isExpanded = evt.newValue;
+                }
+            });
+            foldout.Add(new PropertyField(row.FindPropertyRelative("Key"), _key.text));
+            foldout.Add(new PropertyField(row.FindPropertyRelative("Value"), _value.text));
+            return foldout;
+        }
+
+        public override float GetPropertyHeight(SerializedProperty property, GUIContent label) =>
+            RowHeight(property, property.isExpanded);
+
+        internal static float RowHeight(SerializedProperty row, bool expanded)
+        {
+            var height = EditorGUIUtility.singleLineHeight;
+            if (expanded)
+            {
+                height += EditorGUIUtility.standardVerticalSpacing +
+                    EditorGUI.GetPropertyHeight(row.FindPropertyRelative("Key"), _key, true);
+                height += EditorGUIUtility.standardVerticalSpacing +
+                    EditorGUI.GetPropertyHeight(row.FindPropertyRelative("Value"), _value, true);
+            }
+            return height;
+        }
+
+        public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
+        {
+            using (new EditorGUI.PropertyScope(position, label, property))
+            {
+                DrawRow(position, property, RowLabel(property), true);
+            }
+        }
+
+        internal static void DrawRow(Rect position, SerializedProperty row, string title, bool foldable)
+        {
+            position.height = EditorGUIUtility.singleLineHeight;
+            if (foldable)
+            {
+                row.isExpanded = EditorGUI.Foldout(position, row.isExpanded, title, true);
+                if (!row.isExpanded)
+                {
+                    return;
+                }
+            }
+            else
+            {
+                EditorGUI.LabelField(position, title);
+            }
+            using (new EditorGUI.IndentLevelScope())
+            {
+                DrawField(row.FindPropertyRelative("Key"), _key);
+                DrawField(row.FindPropertyRelative("Value"), _value);
+            }
+
+            void DrawField(SerializedProperty field, GUIContent label)
+            {
+                position.y += position.height + EditorGUIUtility.standardVerticalSpacing;
+                position.height = EditorGUI.GetPropertyHeight(field, label, true);
+                EditorGUI.PropertyField(position, field, label, true);
+            }
         }
     }
 }

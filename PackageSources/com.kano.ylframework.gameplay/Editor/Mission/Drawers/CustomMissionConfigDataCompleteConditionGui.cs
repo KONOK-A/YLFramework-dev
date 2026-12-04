@@ -48,7 +48,7 @@ namespace YLFramework.Editor.Mission
 
             GUILayout.Space(10);
 
-            EditorGUILayout.LabelField(string.Empty, "Conditions(条件)", "BoldLabel");
+            EditorGUILayout.LabelField(string.Empty, "条件", "BoldLabel");
 
             _completeReorderableList.DoLayoutList();
 
@@ -148,13 +148,14 @@ namespace YLFramework.Editor.Mission
                     _compareContent = new GUIContent();
                 }
 
-                if (compareType.enumValueIndex >= 0 && compareType.enumValueIndex < compareType.enumNames.Length)
+                var labels = compareType.enumDisplayNames;
+                if (compareType.enumValueIndex >= 0 && compareType.enumValueIndex < labels.Length)
                 {
-                    _compareContent.text = compareType.enumNames[compareType.enumValueIndex];
+                    _compareContent.text = labels[compareType.enumValueIndex];
                 }
                 else
                 {
-                    _compareContent.text = "Error";
+                    _compareContent.text = "错误";
                 }
 
                 if (EditorGUI.DropdownButton(rect, _compareContent, FocusType.Passive, _conditionStyle))
@@ -178,7 +179,7 @@ namespace YLFramework.Editor.Mission
 
                         int index = i;
 
-                        menu.AddItem(new GUIContent(compareType.enumNames[index]), index == compareType.enumValueIndex, () =>
+                        menu.AddItem(new GUIContent(labels[index]), index == compareType.enumValueIndex, () =>
                         {
                             compareType.enumValueIndex = index;
                             condition.serializedObject.ApplyModifiedProperties();
@@ -207,17 +208,17 @@ namespace YLFramework.Editor.Mission
                         _valueContent = new GUIContent();
                     }
 
-                    _valueContent.text = (int)target.floatValue == 1 ? "True" : "False";
+                    _valueContent.text = (int)target.floatValue == 1 ? "真" : "假";
 
                     if (EditorGUI.DropdownButton(rect, _valueContent, FocusType.Passive))
                     {
                         GenericMenu menu = new GenericMenu();
-                        menu.AddItem(new GUIContent("True"), (int)target.floatValue == 1, () =>
+                        menu.AddItem(new GUIContent("真"), (int)target.floatValue == 1, () =>
                         {
                             target.floatValue = 1;
                             condition.serializedObject.ApplyModifiedProperties();
                         });
-                        menu.AddItem(new GUIContent("False"), (int)target.floatValue != 1, () =>
+                        menu.AddItem(new GUIContent("假"), (int)target.floatValue != 1, () =>
                         {
                             target.floatValue = 0;
                             condition.serializedObject.ApplyModifiedProperties();

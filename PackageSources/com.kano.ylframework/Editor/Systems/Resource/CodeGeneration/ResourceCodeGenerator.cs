@@ -80,7 +80,7 @@ namespace YLFramework.Editor.Resource
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
             {
-                throw new InvalidOperationException("Generate references in a settled Editor.");
+                throw new InvalidOperationException("请退出运行模式并等待编译和导入结束后，再生成资源常量。");
             }
         }
 
@@ -93,7 +93,7 @@ namespace YLFramework.Editor.Resource
             int labelCount = 0;
             try
             {
-                source = GenerateSource(settings, @namespace, out addressCount, out labelCount);
+                source = GenerateSource(settings, @namespace, out addressCount, out labelCount, useAuthoringMessages: true);
                 var output = ResourceReferenceOutput.Preview(directory, source);
                 var state = !output.HasExistingOutput ? ReferenceState.New :
                     output.HasChanges ? ReferenceState.Changed : ReferenceState.Unchanged;
@@ -182,7 +182,7 @@ namespace YLFramework.Editor.Resource
             GenerateSource(settings, @namespace, out _, out _);
 
         private static string GenerateSource(AddressableAssetSettings settings, string @namespace,
-            out int addressCount, out int labelCount)
+            out int addressCount, out int labelCount, bool useAuthoringMessages = false)
         {
             if (!settings)
             {
@@ -192,16 +192,19 @@ namespace YLFramework.Editor.Resource
             if (string.IsNullOrWhiteSpace(@namespace) || @namespace.Contains('@') ||
                 @namespace.Split('.').Any(part => !provider.IsValidIdentifier(part)))
             {
-                throw new ArgumentException("Invalid C# namespace: " + @namespace, nameof(@namespace));
+                throw new ArgumentException("无效的 C# 命名空间：" + @namespace, nameof(@namespace));
             }
             var published = ResourceAddressablesAuthoring.Inspect(settings);
             if (published.Errors.Count != 0)
             {
-                throw new InvalidOperationException(string.Join("\n", published.Errors));
+                var errors = useAuthoringMessages
+                    ? published.Issues.Where(issue => issue.IsError).Select(issue => issue.Title + "\n" + issue.DisplayDetail)
+                    : published.Errors;
+                throw new InvalidOperationException(string.Join("\n", errors));
             }
             if (HasConflictingResourceNamesType(@namespace))
             {
-                throw new InvalidOperationException("The generated ResourceNames type is already owned by another assembly.");
+                throw new InvalidOperationException("已有其他程序集定义了 ResourceNames，请选择不同的命名空间。");
             }
             var text = new StringBuilder("// Generated from official Addressables Entries and Labels. Do not edit.\nnamespace ")
                 .Append(@namespace).Append("\n{\n    public static class ResourceNames\n    {\n");
@@ -214,7 +217,7 @@ namespace YLFramework.Editor.Resource
             void Append(string name, IEnumerable<string> values)
             {
                 text.Append("        public static class ").Append(name).Append("\n        {\n");
-                foreach (var (value, member) in ReadMembers(name, values, provider))
+                foreach (var (value, member) in ReadMembers(name, values, provider, useAuthoringMessages))
                 {
                     using var literal = new StringWriter(CultureInfo.InvariantCulture);
                     provider.GenerateCodeFromExpression(new CodePrimitiveExpression(value), literal, new CodeGeneratorOptions());
@@ -239,7 +242,7 @@ namespace YLFramework.Editor.Resource
                 if (!TryGetIdentifier(value, provider, out var identifier))
                 {
                     throw new InvalidOperationException(useAuthoringMessages
-                        ? "地址或标签无法转换为 C# 标识符"
+                        ? $"地址或标签「{value}」无法转换为 C# 标识符"
                         : "Address or label cannot form a C# identifier: " + value);
                 }
                 if (!identifiers.Add(identifier))

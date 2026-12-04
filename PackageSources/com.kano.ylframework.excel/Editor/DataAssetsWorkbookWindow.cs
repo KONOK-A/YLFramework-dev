@@ -43,21 +43,21 @@ namespace YLFramework.Integrations.Excel.Editor
         private void OnGUI()
         {
             EditorGUI.BeginChangeCheck();
-            var selected = (ScriptableObjectConfigs)EditorGUILayout.ObjectField("Data Root", _root, typeof(ScriptableObjectConfigs), false);
+            var selected = (ScriptableObjectConfigs)EditorGUILayout.ObjectField("配置根", _root, typeof(ScriptableObjectConfigs), false);
             if (EditorGUI.EndChangeCheck())
                 SetRoot(selected);
-            _path = EditorGUILayout.TextField("Workbook", _path);
+            _path = EditorGUILayout.TextField("工作簿", _path);
             using (new EditorGUI.DisabledScope(!DataAssetsExcelCommands.IsSavedRoot(_root)))
             {
-                if (GUILayout.Button("Choose Existing Workbook"))
+                if (GUILayout.Button("选择已有工作簿"))
                 {
-                    var path = EditorUtility.OpenFilePanel("DataAssets Workbook", string.Empty, "xlsx");
+                    var path = EditorUtility.OpenFilePanel("选择通用数据工作簿", string.Empty, "xlsx");
                     if (!string.IsNullOrEmpty(path))
                         _path = path;
                 }
                 using (new EditorGUI.DisabledScope(!File.Exists(_path)))
                 {
-                    if (GUILayout.Button("Preview Import"))
+                    if (GUILayout.Button("预览导入"))
                     {
                         var root = _root;
                         var path = _path;
@@ -70,30 +70,30 @@ namespace YLFramework.Integrations.Excel.Editor
                             DataAssetsWorkbookMemory.Remember(root, path);
                         };
                     }
-                    if (GUILayout.Button("Open Workbook Folder"))
+                    if (GUILayout.Button("打开工作簿所在目录"))
                         EditorUtility.RevealInFinder(_path);
                 }
-                if (GUILayout.Button("Export Workbook"))
+                if (GUILayout.Button("导出工作簿"))
                 {
-                    var path = EditorUtility.SaveFilePanel("Export DataAssets Workbook", string.Empty, _root.name, "xlsx");
-                    if (!string.IsNullOrEmpty(path) && (!File.Exists(path) || EditorUtility.DisplayDialog("Replace Workbook",
-                        "Replace the complete workbook, including its existing sheets and formatting?\n" + path, "Replace", "Cancel")))
+                    var path = EditorUtility.SaveFilePanel("导出通用数据工作簿", string.Empty, _root.name, "xlsx");
+                    if (!string.IsNullOrEmpty(path) && (!File.Exists(path) || EditorUtility.DisplayDialog("覆盖工作簿",
+                        "覆盖整个工作簿？现有工作表和格式将被替换。\n" + path, "覆盖", "取消")))
                     {
                         try
                         {
                             DataAssetsExcelCommands.Export(_root, path);
                             _path = path;
                         }
-                        catch (Exception error) { EditorUtility.DisplayDialog("Excel Export Failed", error.Message, "Close"); }
+                        catch (Exception error) { EditorUtility.DisplayDialog("Excel 导出失败", error.Message, "关闭"); }
                     }
                 }
-                if (GUILayout.Button("Forget Remembered Workbook"))
+                if (GUILayout.Button("清除工作簿记录"))
                 {
                     DataAssetsWorkbookMemory.Forget(_root);
                     _path = string.Empty;
                 }
             }
-            EditorGUILayout.HelpBox("Preferences are local and keyed by the saved root GUID. Preview does not commit assets; forgetting a path does not delete files.", MessageType.Info);
+            EditorGUILayout.HelpBox("工作簿路径按已保存的配置根 GUID 记录在本机。预览只展示差异。清除路径记录会保留文件。", MessageType.Info);
         }
     }
 }

@@ -93,7 +93,9 @@ namespace YLFramework.Tests.Audio
                 Own(UnityEditor.Editor.CreateEditor(emitter));
                 serialized.Update();
                 Assert.IsFalse(serialized.FindProperty("useGlobalPlaySoundMode").boolValue);
-                Assert.AreEqual((int)AudioKit.PlaySoundModes.IgnoreSameSoundInSoundFrames, serialized.FindProperty("playSoundMode").intValue);
+                var mode = serialized.FindProperty("playSoundMode");
+                Assert.AreEqual((int)AudioKit.PlaySoundModes.IgnoreSameSoundInSoundFrames, mode.intValue);
+                CollectionAssert.AreEqual(new[] { "允许全部", "共享帧窗口去重", "按音频片段的帧窗口去重" }, mode.enumDisplayNames);
                 Assert.AreEqual(AudioKit.PlaySoundModes.IgnoreSameSoundInSoundFrames, AudioInspectorUtility.Options(serialized).PlaySoundMode);
             }
         }

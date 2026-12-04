@@ -2,6 +2,7 @@ using System;
 using UnityEditor;
 using UnityEngine;
 using YLFramework.Equipment;
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Equipment
 {
@@ -16,7 +17,7 @@ namespace YLFramework.Editor.Equipment
             serializedObject.Update();
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
             {
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("displayName"));
+                DomainInspectorFields.Draw(serializedObject.FindProperty("displayName"));
                 var guid = serializedObject.FindProperty("typeScriptGuid");
                 var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(guid.stringValue));
                 var next = (MonoScript)EditorGUILayout.ObjectField("数据类型脚本", script, typeof(MonoScript), false);

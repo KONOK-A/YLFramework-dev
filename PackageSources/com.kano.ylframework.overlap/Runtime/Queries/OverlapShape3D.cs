@@ -5,10 +5,15 @@ namespace YLFramework.Overlap
 {
     public enum OverlapShapeKind3D
     {
+        [InspectorName("球体")]
         Sphere,
+        [InspectorName("盒体")]
         Box,
+        [InspectorName("胶囊")]
         Capsule,
+        [InspectorName("环形扇区")]
         Sector,
+        [InspectorName("圆锥")]
         Cone
     }
 

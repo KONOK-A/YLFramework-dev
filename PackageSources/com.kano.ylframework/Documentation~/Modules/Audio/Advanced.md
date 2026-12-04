@@ -328,7 +328,7 @@ Emitter 先验证、抽一次、检查 Clip/位置/目标，再停需替换的�
 
 AudioMixerController 的 Awake 只在 applyOnAwake=true 且 config 有效时 Apply 路由，不写参数或切 Snapshot。**编辑器新建/Reset** 为 applyOnAwake=false、transitionDuration=0.5；字段初始化为 true/0，运行时 AddComponent 不承诺调用 Reset，因此不能把编辑器预设当运行时创建保证。无 config 的 Awake 跳过，显式缺配置/非法配置及原生 false 会报告带组件上下文的错误。
 
-UnityEvent 可绑 Apply/ClearRouting/ClearParameter/TransitionToSnapshot/TransitionToSnapshots 及 SetParameter(float)/SetVolume(float)，使用 config.Mixer。参数写入从 Start 或之后触发。仅控制参数/Snapshot 时关闭自动 Apply；完整 Apply 的空 Group 明确清 Direct，不表示保留。transitionDuration 只供显式 Snapshot 过渡。路由为全局状态，停用/销毁不恢复路由/参数/Snapshot，多组件最后一次 Apply 生效。
+UnityEvent 可绑 Apply/ClearRouting/ClearParameter/TransitionToSnapshot/TransitionToSnapshots 及 SetParameter(float)/SetVolume(float)，使用 config.Mixer。参数写入从 Start 或之后触发。仅控制参数或快照时，关闭「在 Awake 时应用路由」；完整 Apply 的空 Group 明确清 Direct，不表示保留。transitionDuration 只供显式 Snapshot 过渡。路由为全局状态，停用/销毁不恢复路由/参数/Snapshot，多组件最后一次 Apply 生效。
 
 ### 音效动作桥
 
@@ -355,7 +355,7 @@ ActionKit.Sequence()
 
 ## 诊断与帮助
 
-菜单 `YLFramework/诊断/音频诊断` 打开被动编辑器窗口，显示分类设置、Time/Duration/Progress、路由、实际 Clip 实例、Clip count/limit/Priority、并发拒播与池统计。冷态也可读，不创建 Settings/AudioManager/Source/Listener；唯一写操作是显式 Reset Sound statistics，不提供播放或预算编辑。
+菜单 `YLFramework/诊断/音频诊断` 打开被动编辑器窗口，显示分类设置、播放时间、时长、进度、输出路由、音频片段实例、并发上限与优先级，以及拒播和池统计。播放未初始化时也能查看已有统计，无需创建 Settings、AudioManager、AudioSource 或 AudioListener。点击「重置音效统计」可清零累计计数，播放和预算由业务代码管理。
 
 运行 GUI 只在 Editor/Development Build，默认隐藏，使用旧 Input：桌面/WebGL F1、Android Escape/返回、iOS 四指；项目需启用旧 Input Manager 或 Both。GUI 的平台快捷键不表示 Resource Bundle/远端也支持该平台。
 

@@ -60,12 +60,12 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var markerPath = System.IO.Path.Combine(root, "complete.json");
             if (!File.Exists(descriptorPath) || !File.Exists(markerPath))
             {
-                throw new InvalidDataException("A complete persistent HybridCLR baseline is required.");
+                throw new InvalidDataException("需要完整、持久化的 HybridCLR 基线。");
             }
 
             if (new FileInfo(descriptorPath).Length > 4 * 1024 * 1024 || new FileInfo(markerPath).Length > 4096)
             {
-                throw new InvalidDataException("Oversized baseline receipt.");
+                throw new InvalidDataException("基线回执超出大小限制。");
             }
 
             var bytes = File.ReadAllBytes(descriptorPath);
@@ -76,7 +76,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 if (marker.Properties().Count() != 2 || marker.Value<int>("schemaVersion") != 2 ||
                     marker.Value<string>("baselineSha256") != HybridCLRManifest.Hash(bytes))
                 {
-                    throw new InvalidDataException("The baseline completion marker does not match its receipt.");
+                    throw new InvalidDataException("基线完成标记与回执不匹配。");
                 }
 
                 baseline = ReadObject(Encoding.UTF8.GetString(bytes)).ToObject<HybridCLRBuildBaseline>(JsonSerializer.Create(
@@ -84,7 +84,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             }
             catch (JsonException exception)
             {
-                throw new InvalidDataException("Invalid baseline JSON.", exception);
+                throw new InvalidDataException("基线 JSON 无效。", exception);
             }
             if (baseline == null || baseline.SchemaVersion != 2 || baseline.ResourceBackend != "addressables-v2" || !IsHash(baseline.SettingsFingerprint) ||
                 !IsHash(baseline.PlayerBuildHash) || !Guid.TryParseExact(baseline.ProfileGuid, "N", out _) ||
@@ -93,7 +93,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 baseline.NativeRequirements.Any(n => string.IsNullOrEmpty(n) || n.Length > 8192) ||
                 baseline.NativeRequirements.Distinct(StringComparer.Ordinal).Count() != baseline.NativeRequirements.Length)
             {
-                throw new InvalidDataException("Incomplete or unsupported baseline receipt.");
+                throw new InvalidDataException("基线回执不完整或格式不受支持。");
             }
 
             HybridCLRManifest.Parse(baseline.InitialManifest.ToJson());
@@ -103,14 +103,14 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (file == null || !IsHash(file.Sha256) || file.Length <= 0 || file.Path != ContentStateFile && file.Length > HybridCLRManifest.MaximumPayloadBytes)
                 {
-                    throw new InvalidDataException("Invalid baseline file record.");
+                    throw new InvalidDataException("基线文件记录无效。");
                 }
 
                 var path = Child(root, file.Path);
                 if (!expected.Add(path) || !File.Exists(path) || new FileInfo(path).Length != file.Length ||
                     HybridCLRManifest.Hash(File.ReadAllBytes(path)) != file.Sha256)
                 {
-                    throw new InvalidDataException("Missing, duplicate or changed frozen baseline file: " + file.Path);
+                    throw new InvalidDataException("冻结基线中的文件缺失、重复或已变化：" + file.Path);
                 }
 
                 var assembly = file.Path.StartsWith("Aot/", StringComparison.Ordinal) || file.Path.StartsWith("HotUpdate/", StringComparison.Ordinal);
@@ -121,19 +121,19 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     if (file.Path != prefix + actual.Name + ".dll" || file.Identity != actual.Identity || file.Mvid != actual.Mvid ||
                         !assemblyNames.Add(actual.Name))
                     {
-                        throw new InvalidDataException("Frozen assembly identity mismatch: " + file.Path);
+                        throw new InvalidDataException("冻结程序集标识不匹配：" + file.Path);
                     }
                 }
                 else if ((!GeneratedNames.Any(n => file.Path == "Generated/" + n) && file.Path != ContentStateFile) || file.Identity != null || file.Mvid != null)
                 {
-                    throw new InvalidDataException("Unexpected baseline artifact: " + file.Path);
+                    throw new InvalidDataException("发现非预期的基线制品：" + file.Path);
                 }
             }
             if (!baseline.Files.Any(f => f.Path.StartsWith("Aot/", StringComparison.Ordinal)) ||
                 GeneratedNames.Any(n => !baseline.Files.Any(f => f.Path == "Generated/" + n)) ||
                 !baseline.Files.Any(file => file.Path == ContentStateFile))
             {
-                throw new InvalidDataException("The baseline lacks final AOT, native generation artifacts or the official Player content state.");
+                throw new InvalidDataException("基线缺少最终 AOT、原生生成制品或 Player 的官方内容状态。");
             }
 
             foreach (var payload in baseline.InitialManifest.HotUpdateAssemblies)
@@ -150,14 +150,14 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var frozen = baseline.Files.Where(f => f.Path.StartsWith("HotUpdate/", StringComparison.Ordinal)).Select(f => f.Path).OrderBy(p => p, StringComparer.Ordinal);
             if (!registered.SequenceEqual(frozen))
             {
-                throw new InvalidDataException("Frozen hot-update inputs must exactly match the global native registration.");
+                throw new InvalidDataException("冻结的热更新输入必须与全局原生登记完全一致。");
             }
 
             foreach (var file in SafeFiles(root))
             {
                 if (!expected.Contains(file))
                 {
-                    throw new InvalidDataException("Unrecorded file in the frozen baseline: " + file);
+                    throw new InvalidDataException("冻结基线包含未经记录的文件：" + file);
                 }
             }
 
@@ -171,7 +171,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var file = files.SingleOrDefault(f => f.Path == prefix + payload.Name + ".dll");
             if (file == null || file.Identity != payload.Identity || file.Mvid != payload.Mvid || file.Sha256 != payload.Sha256 || file.Length != payload.Length)
             {
-                throw new InvalidDataException("Published metadata/code does not match the final Player baseline: " + payload.Name);
+                throw new InvalidDataException("已发布的元数据或代码与最终 Player 基线不匹配：" + payload.Name);
             }
         }
 
@@ -182,7 +182,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             RejectLinks(destination);
             if (Directory.Exists(destination) || File.Exists(destination))
             {
-                throw new IOException("An immutable baseline destination already exists: " + destination);
+                throw new IOException("不可变基线的目标目录已存在：" + destination);
             }
 
             var stage = destination + ".stage-" + Guid.NewGuid().ToString("N");
@@ -226,17 +226,17 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             }
             catch (ArgumentException exception)
             {
-                throw new InvalidDataException("Invalid owned relative path.", exception);
+                throw new InvalidDataException("受管相对路径无效。", exception);
             }
             if (relative.IndexOf(':') >= 0 || relative.Length > 1024)
             {
-                throw new InvalidDataException("Invalid owned relative path.");
+                throw new InvalidDataException("受管相对路径无效。");
             }
 
             var full = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, relative));
             if (!full.StartsWith(System.IO.Path.GetFullPath(root).TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidDataException("An owned file escaped its root.");
+                throw new InvalidDataException("受管文件位于所属根目录之外。");
             }
 
             RejectLinks(full);
@@ -250,7 +250,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if ((File.Exists(cursor) || Directory.Exists(cursor)) && (File.GetAttributes(cursor) & FileAttributes.ReparsePoint) != 0)
                 {
-                    throw new InvalidDataException("Linked input/output is not supported: " + cursor);
+                    throw new InvalidDataException("输入和输出路径不支持链接：" + cursor);
                 }
             }
         }
@@ -272,7 +272,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     var attributes = File.GetAttributes(path);
                     if ((attributes & FileAttributes.ReparsePoint) != 0)
                     {
-                        throw new InvalidDataException("Linked input/output is not supported: " + path);
+                        throw new InvalidDataException("输入和输出路径不支持链接：" + path);
                     }
 
                     if ((attributes & FileAttributes.Directory) != 0)
@@ -286,7 +286,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
                     if (files.Count > 16384)
                     {
-                        throw new InvalidDataException("Owned file count limit exceeded.");
+                        throw new InvalidDataException("受管文件数量超出限制。");
                     }
                 }
             }
@@ -302,7 +302,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var value = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             if (reader.Read())
             {
-                throw new InvalidDataException("Trailing receipt data.");
+                throw new InvalidDataException("基线回执末尾含有多余数据。");
             }
 
             return value;

@@ -110,7 +110,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             homeSchema.IncludeAddressesForFolderChildren = false;
 
             var error = Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest));
-            Assert.That(error.Message, Does.Contain("folder policy").And.Contain(entry.address));
+            Assert.That(error.Message, Does.Contain("文件夹策略").And.Contain(entry.address));
             Assert.That(_settings.FindAssetEntry(entry.guid), Is.SameAs(entry));
             Assert.That(entry.ParentFolderAddress, Is.EqualTo(home.address));
         }

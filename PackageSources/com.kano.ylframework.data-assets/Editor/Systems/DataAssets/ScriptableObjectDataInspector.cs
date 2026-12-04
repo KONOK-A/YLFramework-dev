@@ -14,20 +14,20 @@ namespace YLFramework.Editor.DataAssets
             var data = (ScriptableObjectData)target;
             using (new EditorGUI.DisabledScope(true))
             {
-                EditorGUILayout.ObjectField("Parent", data.parent, typeof(ScriptableObjectConfigs), false);
+                EditorGUILayout.ObjectField("所属配置根", data.parent, typeof(ScriptableObjectConfigs), false);
             }
 
             var owned = ScriptableObjectConfigsController.IsOwned(data.parent, data);
             if (!owned)
             {
-                EditorGUILayout.HelpBox("This entry is not owned by the referenced YL root. It is read-only here; unlinking never deletes external assets.", MessageType.Warning);
+                EditorGUILayout.HelpBox("此条目不归当前引用的配置根所有，在这里仅供查看。解除引用会保留外部资产。", MessageType.Warning);
             }
 
             using (new EditorGUI.DisabledScope(!owned))
             {
                 EditorGUI.BeginChangeCheck();
                 var id = EditorGUILayout.DelayedIntField("ID", data.id);
-                var displayName = EditorGUILayout.DelayedTextField("Name", data.configName);
+                var displayName = EditorGUILayout.DelayedTextField("名称", data.configName);
                 if (EditorGUI.EndChangeCheck())
                 {
                     try
@@ -36,11 +36,16 @@ namespace YLFramework.Editor.DataAssets
                     }
                     catch (System.InvalidOperationException error)
                     {
-                        EditorUtility.DisplayDialog("DataAssets Identity", error.Message, "Close");
+                        EditorUtility.DisplayDialog("通用数据条目标识", error.Message, "关闭");
                     }
                 }
                 serializedObject.Update();
-                DrawPropertiesExcluding(serializedObject, "m_Script", "parent", "id", "configName");
+                var icon = serializedObject.FindProperty(nameof(ScriptableObjectData.icon));
+                var description = serializedObject.FindProperty(nameof(ScriptableObjectData.description));
+                EditorGUILayout.PropertyField(icon, new GUIContent("图标", icon.tooltip), true);
+                EditorGUILayout.PropertyField(description, new GUIContent("说明", description.tooltip), true);
+                DrawPropertiesExcluding(serializedObject, "m_Script", "parent", "id", "configName",
+                    nameof(ScriptableObjectData.icon), nameof(ScriptableObjectData.description));
                 if (serializedObject.ApplyModifiedProperties() && data.parent)
                 {
                     data.parent.ClearCache();

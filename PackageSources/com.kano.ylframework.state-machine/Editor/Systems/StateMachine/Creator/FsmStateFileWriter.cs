@@ -21,7 +21,7 @@ namespace YLFramework.Editor.StateMachine
             }
             catch (IOException) when (File.Exists(path))
             {
-                error = $"Script file already exists: {path}";
+                error = $"脚本文件已存在（{path}）。";
                 return false;
             }
             using (stream)

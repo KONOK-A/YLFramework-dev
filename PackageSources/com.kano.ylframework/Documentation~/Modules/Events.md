@@ -96,7 +96,7 @@ changed.ResetOwner(); // 截断旧 owner 的在途快照；实例仍可重新注
 - 始终先代码监听、后 Inspector UnityEvent；代码异常仍阻断后续 UnityEvent。默认 `UnregisterAll()` 不动 Inspector 通道；显式 `UnregisterAll(true)` 把全部 20 个 UnityEvent 字段置 null，不重置物理掩码，仅断开组件的运行时通道，不改资产，也不清外部持有的旧 UnityEvent 对象。
 - `PhysicsLayerMask`（序列化字段 `physicsLayerMask`）仅过滤12个Collision/Trigger消息的**对方 GameObject 层**，3D/2D共用，同时约束代码和Inspector；八种指针/拖拽消息不受影响。默认AllLayers，显式None/0不接收物理通知；不修改Unity碰撞矩阵。一次回调入口只过滤一次，代码回调内改掩码只影响下一次消息，不承诺层变化后的Enter/Exit配对或对Stay去重。
 - 专用 LayerMask 物理监听、`OnAnimationEvent(string)` 和覆盖完整 EventTriggerType 的 UGUI 扩展各自独立；局部监听组件属于 Events，通用 UGUI 扩展属于 `YLFramework.Extensions`。
-- 原生 Inspector 位于 [`Editor/Foundation/Events/EventListenerEditor.cs`](../../Editor/Foundation/Events/EventListenerEditor.cs)，属于 `YLFramework.Editor`。隐藏 Script 字段，默认展开“Unity事件中心”，按鼠标事件、碰撞事件、Trigger 事件展示 20 个中文标签；物理掩码与派生类额外字段通过附加属性显示。折叠和页签只保存在 Editor 会话，不写入组件。UnityEvent 使用原生 Drawer，支持多对象编辑、Undo/Redo 和 Prefab override/apply/revert，无需第三方 Inspector。
+- 原生 Inspector 位于 [`Editor/Foundation/Events/EventListenerEditor.cs`](../../Editor/Foundation/Events/EventListenerEditor.cs)，属于 `YLFramework.Editor`。隐藏 Script 字段，默认展开“Unity 事件中心”，按鼠标事件、碰撞事件、触发器事件展示 20 个中文标签；物理掩码与派生类额外字段通过附加属性显示。折叠和页签只保存在 Editor 会话，不写入组件。UnityEvent 使用原生 Drawer，支持多对象编辑、Undo/Redo 和 Prefab override/apply/revert，无需第三方 Inspector。
 
 ### 局部 Unity 监听组件
 

@@ -26,16 +26,16 @@ namespace YLFramework.Samples.Resource
         public AssetReferenceGameObject prefab;
         public AssetReferenceT<Texture2D> preview;
         public AssetReferenceT<AudioClip> audioCue;
-        [Tooltip("Optional authored Label containing the cue. Leave empty to demonstrate exact-key warmup only.")]
+        [Tooltip("包含示例音频的 Addressables 标签。留空时只按精确地址预热。")]
         public string audioPreloadLabel;
         [Tooltip("可选的业务场景；以 Additive 加载并自动激活，不替换中立启动场景。")]
         public AssetReference scene;
-        [Tooltip("False creates a fresh instance. True prewarms and resets an instance before reusing it.")]
+        [Tooltip("勾选后预热实例，重置后复用。取消勾选则每次新建实例。")]
         public bool reusePrefab;
         public bool bindCoreResourceProvider = true;
-        [Tooltip("Exact prefix of the authored message and cue addresses. Leave empty to omit the named bridges.")]
+        [Tooltip("消息和音频地址的共同前缀。无需命名加载时可留空。")]
         public string contentProjectId;
-        [Tooltip("Optional exact Catalog ID. Set only when this owner initializes Addressables first and automatic startup checks are disabled.")]
+        [Tooltip("可选的 Catalog ID。仅当此组件首先初始化 Addressables 且已禁用启动时自动检查时填写。")]
         public string startupCatalogId;
         [Tooltip("可选音频地址命名空间；登记 Provider 不代表已经播放或拥有 Audio 系统。")]
         public string[] audioProjects = Array.Empty<string>();
@@ -613,7 +613,7 @@ namespace YLFramework.Samples.Resource
             }
             if (reference == null || !reference.RuntimeKeyIsValid() || !(reference.RuntimeKey is string key) || string.IsNullOrWhiteSpace(key))
             {
-                throw new ArgumentException("Select an explicit official AssetReference: " + name, name);
+                throw new ArgumentException("请为 " + name + " 选择有效的 Addressables 资产引用。", name);
             }
             return key;
         }
@@ -623,7 +623,7 @@ namespace YLFramework.Samples.Resource
             var cue = Key(audioCue, nameof(audioCue), true);
             if (!string.IsNullOrEmpty(audioPreloadLabel) && (cue == null || string.IsNullOrWhiteSpace(audioPreloadLabel)))
             {
-                throw new ArgumentException("A preload Label requires an audio cue and a nonblank exact Label.", nameof(audioPreloadLabel));
+                throw new ArgumentException("音频预热需要指定音频资源和完整的非空标签。", nameof(audioPreloadLabel));
             }
             if (!string.IsNullOrEmpty(contentProjectId) || cue != null)
             {
@@ -631,7 +631,7 @@ namespace YLFramework.Samples.Resource
             }
             if (!string.IsNullOrEmpty(startupCatalogId) && string.IsNullOrWhiteSpace(startupCatalogId))
             {
-                throw new ArgumentException("Select an exact Catalog ID or leave it empty.", nameof(startupCatalogId));
+                throw new ArgumentException("请输入完整的 Catalog ID，或将此项留空。", nameof(startupCatalogId));
             }
             return cue != null;
         }

@@ -16,11 +16,14 @@ namespace YLFramework.Editor.Localization.DataAssets
             var errors = new List<string>();
             if (!root)
             {
-                errors.Add("Select a YL DataAssets root.");
+                errors.Add("请选择 YL Data Assets 配置根。");
                 return errors;
             }
             foreach (var diagnostic in ScriptableObjectConfigsController.Validate(root))
-                errors.Add(root.name + " row " + diagnostic.Row + ": " + diagnostic.Message);
+            {
+                var location = diagnostic.Row < 0 ? root.name : $"{root.name} 的第 {diagnostic.Row} 行";
+                errors.Add($"{location}：{diagnostic.Message}");
+            }
             if (root.configs == null)
                 return errors;
             foreach (var row in root.configs)
@@ -28,9 +31,9 @@ namespace YLFramework.Editor.Localization.DataAssets
                 if (!row)
                     continue;
                 if (!ScriptableObjectConfigsController.IsOwned(root, row))
-                    errors.Add(root.name + " row " + row.id + ": entry is not owned by this root.");
+                    errors.Add($"{root.name} 中 ID 为 {row.id} 的条目不归当前配置根所有。");
                 foreach (var error in LocalizationReferenceAuthoring.ValidateObject(row))
-                    errors.Add(root.name + " row " + row.id + ": " + error);
+                    errors.Add($"{root.name} 中 ID 为 {row.id} 的条目有问题。{error}");
             }
             return errors;
         }
@@ -43,7 +46,7 @@ namespace YLFramework.Editor.Localization.DataAssets
             var root = Selection.activeObject as ScriptableObjectConfigs;
             var errors = Validate(root);
             if (errors.Count == 0)
-                Debug.Log("Localization references are valid: " + root.name, root);
+                Debug.Log("本地化引用校验通过：" + root.name, root);
             else
                 foreach (var error in errors)
                     Debug.LogError(error, root);

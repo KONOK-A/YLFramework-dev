@@ -760,7 +760,7 @@ namespace YLFramework.Editor.Resource
                     BuildCheckKind.SettingsSaved => "构建前须保存当前 Addressables Settings。",
                     BuildCheckKind.GroupsAndSchemasSaved => "构建前须保存当前 Settings 引用的分组与 Schema。",
                     BuildCheckKind.Profile => "当前 Profile 决定此环境的构建和加载路径。",
-                    BuildCheckKind.Builder => "构建使用当前 Settings 里的 Player Builder。",
+                    BuildCheckKind.Builder => "使用当前 Addressables 设置中的 Player 构建器。",
                     BuildCheckKind.ScenesSaved => "请在编辑器中保存场景更改后重新检查。",
                     _ => ""
                 };
@@ -1334,7 +1334,7 @@ namespace YLFramework.Editor.Resource
                 ("构建类型", report.IsContentUpdate ? "普通内容更新" : "普通全量构建"),
                 ("构建目标", BuildTargetName(report.Target)),
                 ("构建环境", ProfileLabel(report.ProfileName, report.ProfileId)),
-                ("Settings GUID", report.SettingsGuid),
+                ("设置资产 GUID", report.SettingsGuid),
                 ("输出文件", output),
                 (report.IsContentUpdate ? "使用的输入归档" : "本次新建归档", report.ContentStatePath)
             };

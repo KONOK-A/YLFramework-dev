@@ -13,7 +13,7 @@ namespace YLFramework.Editor.Foundation
     {
         private const string ExpandedKey = "YLFramework.EventListenerEditor.Expanded";
         private const string TabKey = "YLFramework.EventListenerEditor.Tab";
-        private static readonly string[] _tabs = { "鼠标事件", "碰撞事件", "Trigger事件" };
+        private static readonly string[] _tabs = { "鼠标事件", "碰撞事件", "触发器事件" };
         private static readonly (string Name, GUIContent Label)[][] _eventFields =
         {
             new[]
@@ -31,9 +31,9 @@ namespace YLFramework.Editor.Foundation
             },
             new[]
             {
-                ("triggerEnter", new GUIContent("Trigger进入")), ("triggerStay", new GUIContent("Trigger保持")),
-                ("triggerExit", new GUIContent("Trigger离开")), ("triggerEnter2D", new GUIContent("Trigger进入2D")),
-                ("triggerStay2D", new GUIContent("Trigger保持2D")), ("triggerExit2D", new GUIContent("Trigger离开2D"))
+                ("triggerEnter", new GUIContent("触发器进入")), ("triggerStay", new GUIContent("触发器保持")),
+                ("triggerExit", new GUIContent("触发器离开")), ("triggerEnter2D", new GUIContent("触发器进入2D")),
+                ("triggerStay2D", new GUIContent("触发器保持2D")), ("triggerExit2D", new GUIContent("触发器离开2D"))
             }
         };
         private static readonly HashSet<string> _eventPropertyPaths = new HashSet<string>(
@@ -52,7 +52,7 @@ namespace YLFramework.Editor.Foundation
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
-            _isExpanded = EditorGUILayout.Foldout(_isExpanded, "Unity事件中心", true);
+            _isExpanded = EditorGUILayout.Foldout(_isExpanded, "Unity 事件中心", true);
             SessionState.SetBool(ExpandedKey, _isExpanded);
             if (_isExpanded)
             {
@@ -67,7 +67,8 @@ namespace YLFramework.Editor.Foundation
             {
                 using (property)
                 {
-                    EditorGUILayout.PropertyField(property, true);
+                    var label = property.name == "physicsLayerMask" ? new GUIContent("物理层掩码", property.tooltip) : null;
+                    EditorGUILayout.PropertyField(property, label, true);
                 }
             }
             serializedObject.ApplyModifiedProperties();

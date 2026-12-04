@@ -84,7 +84,7 @@ namespace YLFramework.Editor.Core
                     HelpBlock.Paragraph("单 ID 配置", "IDE/SDK 使用 .editorconfig 的 dotnet_diagnostic.YL0002.severity 等设置；Unity 2022.3 Console 不自动遵循 IDE 的 editorconfig。" +
                         "Unity 使用消费者 asmdef 目录的叶子 .ruleset 配置单 ID，Error 阻止编译，None 抑制该 ID；不要为局部需求覆盖根 Default.ruleset。" +
                          "故意契约测试可在声明/语句处精确 pragma warning disable 并立即 restore，不禁用整套诊断。"),
-                    HelpBlock.Paragraph("规则设置与接入自检", "打开 Project Settings > YLFramework > Analyzers。" +
+                    HelpBlock.Paragraph("规则设置与接入自检", "打开 Project Settings > YLFramework > 分析器规则。" +
                         "支持业务 asmdef 和预定义程序集；原生 ruleset 先预览再应用，保留既有继承与其他规则。Error 可阻断编译，恢复为 Warning/继承或手改目标文件。" +
                         "接入结构检查、保存成功和零诊断都不是规则实际执行的证明，未知状态明确显示未核实。"),
                     HelpBlock.Paragraph("新增使用契约", "YL0008 允许 private setter，不推测注册或容器扫描模式。YL0009 检查可静态证明的窗口类型，提示使用 OpenPanel、OpenPanelAsync 或 AttachPanel。" +

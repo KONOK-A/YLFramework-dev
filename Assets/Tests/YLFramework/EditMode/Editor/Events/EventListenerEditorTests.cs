@@ -139,8 +139,8 @@ namespace YLFramework.Tests.Editor
             Assert.That(string.Join("|", map.SelectMany(group => group).Select(entry => entry.Item2.text)), Is.EqualTo(
                 "指针进入|指针离开|指针点击|指针按下|指针抬起|开始拖拽|拖拽中|结束拖拽|" +
                 "碰撞进入|碰撞保持|碰撞离开|碰撞进入2D|碰撞保持2D|碰撞离开2D|" +
-                "Trigger进入|Trigger保持|Trigger离开|Trigger进入2D|Trigger保持2D|Trigger离开2D"));
-            CollectionAssert.AreEqual(new[] { "鼠标事件", "碰撞事件", "Trigger事件" },
+                "触发器进入|触发器保持|触发器离开|触发器进入2D|触发器保持2D|触发器离开2D"));
+            CollectionAssert.AreEqual(new[] { "鼠标事件", "碰撞事件", "触发器事件" },
                 (string[])editor.GetType().GetField("_tabs", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null));
             var payloads = Enumerable.Repeat(typeof(PointerEventData), 8).Concat(Enumerable.Repeat(typeof(Collision), 3))
                 .Concat(Enumerable.Repeat(typeof(Collision2D), 3)).Concat(Enumerable.Repeat(typeof(Collider), 3))

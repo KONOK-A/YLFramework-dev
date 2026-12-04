@@ -13,12 +13,12 @@ namespace YLFramework.Editor.Audio
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
-            AudioInspectorUtility.Field(serializedObject, "mixer");
-            EditorGUILayout.LabelField("Category Routing", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "musicGroup");
-            AudioInspectorUtility.Field(serializedObject, "voiceGroup");
-            AudioInspectorUtility.Field(serializedObject, "soundGroup");
-            EditorGUILayout.HelpBox("Mixer routing is optional. Each empty Group means Direct, not 'keep previous routing'. Applying this asset replaces all three category routes; editing the asset alone does not apply it.", MessageType.Info);
+            AudioInspectorUtility.Field(serializedObject, "mixer", "混音器");
+            EditorGUILayout.LabelField("分类路由", EditorStyles.boldLabel);
+            AudioInspectorUtility.Field(serializedObject, "musicGroup", "音乐输出组");
+            AudioInspectorUtility.Field(serializedObject, "voiceGroup", "语音输出组");
+            AudioInspectorUtility.Field(serializedObject, "soundGroup", "音效输出组");
+            EditorGUILayout.HelpBox("混音器路由为可选配置。输出组留空时使用直接输出。应用此资产会替换全部三个分类路由。编辑资产后需显式应用。", MessageType.Info);
             serializedObject.ApplyModifiedProperties();
             foreach (var selected in targets)
             {
@@ -28,7 +28,7 @@ namespace YLFramework.Editor.Audio
                     AudioInspectorUtility.Validate(serialized, config.Validate);
                     if (!config.MusicGroup && !config.VoiceGroup && !config.SoundGroup)
                     {
-                        AudioInspectorUtility.Message(serialized, "All Groups are empty. Apply clears all category Mixer routing to Direct.", MessageType.Warning);
+                        AudioInspectorUtility.Message(serialized, "所有输出组均为空。应用后全部分类会改为直接输出。", MessageType.Warning);
                     }
                 }
             }

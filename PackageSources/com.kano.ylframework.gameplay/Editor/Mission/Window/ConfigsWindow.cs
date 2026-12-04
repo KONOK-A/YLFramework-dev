@@ -55,11 +55,13 @@ namespace YLFramework.Editor.Mission
 
         private float _timer = 0;
 
-        private GUIContent[] _leftToolbarContents = null;
+        private static readonly GUIContent[] _leftToolbarContents =
+        {
+            new GUIContent("任务", "任务列表"),
+            new GUIContent("参数", "参数列表")
+        };
 
         private int _leftToolbarSelected = 0;
-
-        private GUIStyle _leftToolbarStyle = null;
 
         private float _lastRepaintCount = 0;
 
@@ -289,17 +291,8 @@ namespace YLFramework.Editor.Mission
             GUILayout.EndHorizontal();
 
 
-            if (_leftToolbarContents == null || _leftToolbarContents.Length == 0)
-            {
-                _leftToolbarContents = new GUIContent[] { new GUIContent("任务列表"), new GUIContent("参数列表") };
-            }
-
-            if (_leftToolbarStyle == null)
-            {
-                _leftToolbarStyle = new GUIStyle("toolbarbuttonLeft");
-            }
-
-            _leftToolbarSelected = GUI.Toolbar(new Rect(left.x, left.y + 20, left.width, 20), _leftToolbarSelected, _leftToolbarContents);
+            _leftToolbarSelected = GUI.Toolbar(new Rect(left.x, left.y + 20, left.width, 20),
+                _leftToolbarSelected, _leftToolbarContents);
 
             if (_leftToolbarSelected == 0)
             {

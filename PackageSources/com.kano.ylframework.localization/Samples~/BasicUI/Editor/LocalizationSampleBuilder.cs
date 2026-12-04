@@ -23,33 +23,33 @@ namespace YLFramework.Localization.Samples.Editor
         public static string Create(string folder, Font englishFont = null, Font frenchFont = null)
         {
             if (Application.isPlaying)
-                throw new InvalidOperationException("Create the sample outside Play Mode.");
+                throw new InvalidOperationException("请退出运行模式后创建示例。");
             for (var i = 0; i < SceneManager.sceneCount; i++)
                 if (string.IsNullOrEmpty(SceneManager.GetSceneAt(i).path))
-                    throw new InvalidOperationException("Save or close untitled scenes explicitly before creating the sample; no existing scene will be saved automatically.");
+                    throw new InvalidOperationException("请先手动保存或关闭未命名场景。创建示例时只会保存新场景。");
             folder = (folder ?? "").Replace('\\', '/').TrimEnd('/');
             if (!folder.StartsWith("Assets/", StringComparison.Ordinal) || folder.Split('/').Any(part => part == "." || part == "..") ||
                 Directory.Exists(folder) || File.Exists(folder))
-                throw new InvalidOperationException("Choose a new, unoccupied sample folder under Assets/.");
+                throw new InvalidOperationException("请选择 Assets/ 下尚未使用的新示例目录。");
             var parent = Path.GetDirectoryName(folder).Replace('\\', '/');
             if (!AssetDatabase.IsValidFolder(parent))
-                throw new InvalidOperationException("The sample parent folder must already exist.");
+                throw new InvalidOperationException("示例的上级目录必须已存在。");
             foreach (var font in new[] { englishFont, frenchFont })
                 if (font && !EditorUtility.IsPersistent(font))
-                    throw new ArgumentException("Use a project font asset with an appropriate distribution license.");
+                    throw new ArgumentException("请选择项目内具备适当分发许可的字体资产。");
             if ((bool)englishFont != (bool)frenchFont)
-                throw new ArgumentException("Choose both locale fonts, or leave both unset.");
+                throw new ArgumentException("请同时选择两种语言的字体，或将两项都留空。");
             // 官方 Addressables 创建组/Schema 的内部流程可能 SaveAssets；先拒绝整个保存范围内的未知脏输入。
             var dirty = Resources.FindObjectsOfTypeAll<UnityEngine.Object>()
                 .Where(asset => asset && EditorUtility.IsPersistent(asset) && EditorUtility.IsDirty(asset))
                 .Select(AssetDatabase.GetAssetPath)
                 .Where(path => path.StartsWith("Assets/", StringComparison.Ordinal) || path.StartsWith("Packages/", StringComparison.Ordinal)).Distinct().ToArray();
             if (dirty.Length != 0)
-                throw new InvalidOperationException("Explicitly save or discard dirty persistent assets before generating the sample: " + string.Join(", ", dirty));
+                throw new InvalidOperationException("请先手动保存或撤销以下资产的改动，再创建示例：" + string.Join(", ", dirty));
             var addressables = AddressableAssetSettingsDefaultObject.Settings;
             if (addressables && (EditorUtility.IsDirty(addressables) || addressables.groups.Where(item => item)
                 .Any(group => EditorUtility.IsDirty(group) || group.Schemas.Any(schema => schema && EditorUtility.IsDirty(schema)))))
-                throw new InvalidOperationException("Save or discard existing Addressables edits explicitly before generating the sample.");
+                throw new InvalidOperationException("请先手动保存或撤销当前 Addressables 改动，再创建示例。");
             AssetDatabase.CreateFolder(parent, Path.GetFileName(folder));
             var settings = LocalizationEditorSettings.ActiveLocalizationSettings;
             if (!settings)
@@ -178,7 +178,7 @@ namespace YLFramework.Localization.Samples.Editor
                 UnityEngine.Object.DestroyImmediate(panelObject);
                 var path = folder + "/LocalizationDemo.unity";
                 if (!EditorSceneManager.SaveScene(scene, path))
-                    throw new InvalidOperationException("Could not save the new sample scene.");
+                    throw new InvalidOperationException("无法保存新的示例场景。");
                 return path;
             }
             finally
@@ -273,19 +273,28 @@ namespace YLFramework.Localization.Samples.Editor
 
         private void OnGUI()
         {
-            EditorGUILayout.HelpBox("Creates a new scene, official tables/locales and Addressables entries. Existing settings are not replaced and existing scenes are not saved. Optional fonts must be project assets with appropriate licenses.", MessageType.Info);
-            _folder = EditorGUILayout.TextField("New Folder", _folder);
-            _english = (Font)EditorGUILayout.ObjectField("English Font (optional)", _english, typeof(Font), false);
-            _french = (Font)EditorGUILayout.ObjectField("French Font (optional)", _french, typeof(Font), false);
-            if (!GUILayout.Button("Create Sample Assets"))
+            EditorGUILayout.HelpBox("将创建新场景、官方本地化表与 Locale，并登记 Addressables 条目。" +
+                "自选字体须为项目内具备适当许可的资产。现有设置与场景文件受保护。", MessageType.Info);
+            _folder = EditorGUILayout.TextField("新建目录", _folder);
+            _english = (Font)EditorGUILayout.ObjectField("英语字体（可选）", _english, typeof(Font), false);
+            _french = (Font)EditorGUILayout.ObjectField("法语字体（可选）", _french, typeof(Font), false);
+            if (!GUILayout.Button("创建示例资产"))
+            {
                 return;
-            if (!EditorUtility.DisplayDialog("Create Localization UI", "Create new assets under " + _folder + "?", "Create", "Cancel"))
+            }
+            if (!EditorUtility.DisplayDialog("创建本地化 UI 示例", $"将在新目录 {_folder} 创建资产。是否继续？", "创建", "取消"))
+            {
                 return;
+            }
             try
             {
-                Selection.activeObject = AssetDatabase.LoadAssetAtPath<SceneAsset>(LocalizationSampleBuilder.Create(_folder, _english, _french));
+                Selection.activeObject = AssetDatabase.LoadAssetAtPath<SceneAsset>(
+                    LocalizationSampleBuilder.Create(_folder, _english, _french));
             }
-            catch (Exception error) { EditorUtility.DisplayDialog("Sample Creation Failed", error.Message, "Close"); }
+            catch (Exception error)
+            {
+                EditorUtility.DisplayDialog("示例创建失败", error.Message, "关闭");
+            }
         }
     }
 }

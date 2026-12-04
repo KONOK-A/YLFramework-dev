@@ -66,7 +66,7 @@ namespace YLFramework.Core.Examples
         [MenuItem(MenuPath, false, 10)]
         private static void CreateModuleItem()
         {
-            var window = GetWindowWithRect<CreateModuleCommand>(new Rect(0, 0, 420, 280), true);
+            var window = GetWindowWithRect<CreateModuleCommand>(new Rect(0, 0, 460, 320), true);
             window.Show();
         }
 
@@ -74,14 +74,18 @@ namespace YLFramework.Core.Examples
         private void OnGUI()
         {
             // IMGUI 会随界面事件反复调用这里；只有按钮点击才进入生成分支。
-            EditorGUILayout.LabelField("Output", OutputRoot);
-            _moduleName = EditorGUILayout.TextField(new GUIContent("ModuleName", "C# class name"), _moduleName);
-            _projectName = EditorGUILayout.TextField(new GUIContent("ProjectName", "命名加载时传给 Core Provider 的项目名。"), _projectName);
-            EditorGUILayout.HelpBox("使用官方 Provider 时，ProjectName 必须非空，只能包含 ASCII 字母（A–Z、a–z）、数字（0–9）、点（.）、下划线（_）和连字符（-）。单独的 . 或 .. 无效。示例 My.Game-2_0。", MessageType.Info);
-            _isBaseModule = EditorGUILayout.Toggle(new GUIContent("IsBaseModule", "基础模块不能通过普通 Close 关闭；使用 ModuleManager.Shutdown 统一结束"), _isBaseModule);
-            _defaultStartUpScene = EditorGUILayout.TextField("DefaultStartUpScene", _defaultStartUpScene);
-            EditorGUILayout.HelpBox("生成独立 YL Module 和 Runtime asmdef。命名加载前由应用初始化 YL Resource 并绑定 Core Provider；生成器不修改资源项目或场景。已有目录不会被覆盖。", MessageType.Info);
-            if (!GUILayout.Button("Create YL Module"))
+            _moduleName = EditorGUILayout.TextField(new GUIContent("模块类名", "用作 C# 类名和输出目录名，例如 InventoryModule。"),
+                _moduleName);
+            EditorGUILayout.LabelField("输出目录");
+            EditorGUILayout.SelectableLabel(OutputRoot + "/" + _moduleName, EditorStyles.textField,
+                GUILayout.Height(EditorGUIUtility.singleLineHeight));
+            _projectName = EditorGUILayout.TextField(new GUIContent("资源项目名", "命名加载时传给 Core Provider 的 ProjectName。"),
+                _projectName);
+            EditorGUILayout.HelpBox("资源项目名必填。使用官方 Provider 时，可用英文字母、数字、点、下划线和连字符，例如 My.Game-2_0。单独的 . 或 .. 无效。", MessageType.Info);
+            _isBaseModule = EditorGUILayout.Toggle(new GUIContent("基础模块", "勾选后由 ModuleManager.Shutdown 统一关闭。"), _isBaseModule);
+            _defaultStartUpScene = EditorGUILayout.TextField("默认启动场景（可留空）", _defaultStartUpScene);
+            EditorGUILayout.HelpBox("生成模块脚本和独立的 Runtime 程序集定义（asmdef）。请使用新的目录名。命名加载前，由应用初始化 YL Resource 并绑定 Core Provider。", MessageType.Info);
+            if (!GUILayout.Button("生成模块"))
             {
                 return;
             }
@@ -119,20 +123,20 @@ namespace YLFramework.Core.Examples
             // 先在内存准备源码和程序集定义，全部就绪后再写磁盘，避免输入错误时留下输出。
             if (string.IsNullOrWhiteSpace(projectName))
             {
-                throw new ArgumentException("ProjectName must not be empty.", nameof(projectName));
+                throw new ArgumentException("请填写资源项目名（ProjectName）。", nameof(projectName));
             }
 
             // 类名还用作目录名，限制完整标识符也阻止路径分隔符混入输出路径。
             if (string.IsNullOrEmpty(moduleName) || !Regex.IsMatch(moduleName, @"\A[A-Za-z_][A-Za-z0-9_]*\z") ||
                 Regex.IsMatch(moduleName, @"\A(__arglist|__makeref|__reftype|__refvalue|abstract|as|base|bool|break|byte|case|catch|char|checked|class|const|continue|decimal|default|delegate|do|double|else|enum|event|explicit|extern|false|finally|fixed|float|for|foreach|goto|if|implicit|in|int|interface|internal|is|lock|long|namespace|new|null|object|operator|out|override|params|private|protected|public|readonly|ref|return|sbyte|sealed|short|sizeof|stackalloc|static|string|struct|switch|this|throw|true|try|typeof|uint|ulong|unchecked|unsafe|ushort|using|virtual|void|volatile|while)\z"))
             {
-                throw new ArgumentException("ModuleName must be a non-keyword ASCII C# identifier.", nameof(moduleName));
+                throw new ArgumentException("模块类名须符合 C# 标识符规则，仅使用 ASCII 字符，并避开关键字。", nameof(moduleName));
             }
 
             // 类中不能声明与类名同名的普通成员；模板已有这四个成员，所以语法合法的类名仍可能与生成内容冲突。
             if (moduleName == "ProjectName" || moduleName == "IsBaseModule" || moduleName == "DefaultStartUpScene" || moduleName == "OnStart")
             {
-                throw new ArgumentException("ModuleName conflicts with a generated member.", nameof(moduleName));
+                throw new ArgumentException("模块类名与生成的成员重名，请更换类名。", nameof(moduleName));
             }
 
             // 输出根会迁移，但程序集和类型身份不随路径变化；先定位现有身份，再允许任何目录写入。
@@ -143,11 +147,11 @@ namespace YLFramework.Core.Examples
                 var existing = AssetDatabase.LoadAssetAtPath<UnityEditorInternal.AssemblyDefinitionAsset>(existingPath);
                 if (!existing)
                 {
-                    throw new IOException("Cannot read an existing assembly definition: " + existingPath);
+                    throw new IOException("无法读取已有的程序集定义，路径为 " + existingPath);
                 }
                 if ((string)Newtonsoft.Json.Linq.JObject.Parse(existing.text)["name"] == assemblyName)
                 {
-                    throw new IOException("YL module assembly already exists; migrate the existing module instead: " + existingPath);
+                    throw new IOException("模块程序集已存在，请迁移已有模块。文件位于 " + existingPath);
                 }
             }
             foreach (var loaded in AppDomain.CurrentDomain.GetAssemblies())
@@ -155,15 +159,15 @@ namespace YLFramework.Core.Examples
                 if (loaded.GetName().Name == assemblyName || loaded.GetType(assemblyName, false) != null)
                 {
                     var origin = loaded.IsDynamic ? loaded.FullName : loaded.Location;
-                    throw new IOException("YL module identity " + assemblyName + " already exists in " + origin +
-                        "; reuse or migrate the existing module instead.");
+                    throw new IOException("模块程序集 " + assemblyName + " 已存在于 " + origin +
+                        "。请复用或迁移已有模块。");
                 }
             }
             // 孤立 .meta 也视为占用，避免把旧的 Unity 资源身份当作空目录接管。
             string directory = OutputRoot + "/" + moduleName;
             if (Directory.Exists(directory) || File.Exists(directory) || File.Exists(directory + ".meta"))
             {
-                throw new IOException("YL module output already exists: " + directory);
+                throw new IOException("模块输出路径已被占用，请更换类名。路径为 " + directory);
             }
 
             // 类名填作标识符，项目/场景名则转义为字符串字面量，例如 A"B 生成 "A\"B"。

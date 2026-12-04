@@ -8,6 +8,7 @@ using YLFramework.Foundation;
 using YLFramework.Attributes;
 using YLFramework.Editor.Common;
 using YLFramework.Skill;
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Skill
 {
@@ -49,7 +50,7 @@ namespace YLFramework.Editor.Skill
                 }
 
                 EditorGUI.BeginDisabledGroup(item.name != "displayName");
-                EditorGUILayout.PropertyField(item);
+                DomainInspectorFields.Draw(item);
                 EditorGUI.EndDisabledGroup();
             }
 

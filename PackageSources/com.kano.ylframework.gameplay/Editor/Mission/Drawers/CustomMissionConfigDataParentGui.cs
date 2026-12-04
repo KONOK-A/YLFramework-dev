@@ -9,6 +9,7 @@ using UnityEngine;
 
 
 
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Mission
 {
@@ -21,7 +22,7 @@ namespace YLFramework.Editor.Mission
 
             EditorGUI.BeginDisabledGroup(true);
 
-            EditorGUILayout.PropertyField(serializedProperty);
+            DomainInspectorFields.Draw(serializedProperty);
 
             EditorGUI.EndDisabledGroup();
 

@@ -21,7 +21,7 @@ Runtime 依赖主包 `YLFramework.Runtime`；Editor 依赖本包 Runtime 与主�
 
 1. 在 Project 中选择自己的资产目录，通过 `Assets/Create/YLFramework/玩法/状态机控制器` 创建带有内置节点的配置。
 2. 打开 `YLFramework/玩法/状态机编辑器`，选择配置，添加普通状态并指定默认状态。按需要增加子状态机、参数和过渡。
-3. 通过 `Assets/Create/YLFramework/玩法/状态机状态脚本` 创建状态脚本，或在选中状态的脚本列表中使用 `Add Script` / `Create And Add` 绑定。
+3. 通过 `Assets/Create/YLFramework/玩法/状态机状态脚本` 创建状态脚本。在选中状态的脚本列表中点击「添加状态脚本」选择现有脚本，也可通过「新建脚本 → 创建并添加」生成并绑定脚本。
 4. 在自己的 GameObject 上添加 `FsmController`，在运行层中填入名称与配置；需要共享数据时，在它的 `Start` 前设置 `UserData`。
 5. 进入 Play Mode，控制器在 `Start` 初始化，之后转发 `Update`、`LateUpdate`、`FixedUpdate`。先观察状态进入，再接入实际业务。
 
@@ -77,7 +77,7 @@ Trigger 已置位时再次触发会排队；需要撤销时使用 `ResetTrigger`
 
 图编辑器支持节点与过渡创建、拖拽、参数和条件组编辑、Delete / Undo / Redo。文本输入中的 Delete 不删除图节点；内置保护节点与运行时数据不能当作普通作者数据删除。
 
-脚本绑定使用明确的 GUID 和类名。`Create And Add` 不覆盖已有文件，会等待实际导入、编译和程序集重载后再绑定。编译失败时先处理真实错误，不从类名猜 GUID，也不以一次延迟回调代替成功导入。程序化运行配置可以使用正式的 `className` 构造能力，不要求伪造 Editor GUID。
+脚本绑定使用明确的 GUID 和类名。「创建并添加」会在实际导入、编译和程序集重载后绑定脚本。目标文件已存在或编译失败时会报告错误。程序化运行配置可以直接填写 `className`。
 
 内置状态由标记与内置名称共同决定，不能仅用普通 `name` 推断。缺失类型、参数或父节点时，作者工具保留可修复数据，不自动删除全部配置。
 

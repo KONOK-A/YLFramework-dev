@@ -15,12 +15,12 @@ namespace YLFramework.StateMachine
         {
             if (states == null || parameters == null || transitions == null)
             {
-                return "states/parameters/transitions collection is null.";
+                return "状态、参数或过渡列表为空引用（states/parameters/transitions）。";
             }
 
             if (states.Count == 0)
             {
-                return "states has no default state.";
+                return "状态列表中没有默认状态。";
             }
 
             var names = new Dictionary<string, FsmStateNodeData>(StringComparer.Ordinal);
@@ -29,23 +29,23 @@ namespace YLFramework.StateMachine
             {
                 if (state == null || string.IsNullOrWhiteSpace(state.name))
                 {
-                    return "states contains a null node or an empty name.";
+                    return "状态列表中存在缺失节点或空名称。";
                 }
 
                 if (names.ContainsKey(state.name))
                 {
-                    return $"state '{state.name}' has a duplicate name.";
+                    return $"状态名称「{state.name}」重复。";
                 }
 
                 names.Add(state.name, state);
                 if (state.stateScripts == null)
                 {
-                    return $"state '{state.name}'.StateScripts is null.";
+                    return $"状态「{state.name}」的脚本列表为空引用（stateScripts）。";
                 }
 
                 if (state.isDefaultState && !defaults.Add(state.Parent))
                 {
-                    return $"state '{state.name}': duplicate default for parent '{state.Parent}'.";
+                    return $"状态「{state.name}」与父层「{state.Parent}」中的另一默认状态重复。";
                 }
             }
             foreach (var state in states)
@@ -58,24 +58,24 @@ namespace YLFramework.StateMachine
                         string parent = state.parents[i];
                         if (string.IsNullOrEmpty(parent) || parent == state.name || !visited.Add(parent) || !names.TryGetValue(parent, out var node) || !node.isSubStateMachine)
                         {
-                            return $"state '{state.name}'.parents[{i}] '{parent}' is missing, cyclic or not a sub-state machine.";
+                            return $"状态「{state.name}」的父层 parents[{i}]「{parent}」缺失、存在循环引用或并非子状态机。";
                         }
 
                         var prefix = state.parents.GetRange(0, i);
                         if (!node.CompareParent(prefix))
                         {
-                            return $"state '{state.name}'.parents[{i}] '{parent}' has inconsistent ancestry.";
+                            return $"状态「{state.name}」的父层 parents[{i}]「{parent}」所属层级不一致。";
                         }
                     }
                 }
                 if (!state.isBuiltInState && !defaults.Contains(state.Parent))
                 {
-                    return $"state '{state.name}': parent '{state.Parent}' has no default state.";
+                    return $"状态「{state.name}」所属的父层「{state.Parent}」没有默认状态。";
                 }
             }
             if (!defaults.Contains(string.Empty))
             {
-                return "states has no default state for the base layer.";
+                return "状态列表中没有基础层默认状态。";
             }
 
             var parameterNames = new Dictionary<string, FsmParameterData>(StringComparer.Ordinal);
@@ -83,17 +83,17 @@ namespace YLFramework.StateMachine
             {
                 if (parameter == null || string.IsNullOrWhiteSpace(parameter.name))
                 {
-                    return "parameters contains a null item or an empty name.";
+                    return "参数列表中存在缺失项或空名称。";
                 }
 
                 if (parameterNames.ContainsKey(parameter.name))
                 {
-                    return $"parameter '{parameter.name}' is duplicated.";
+                    return $"参数名称「{parameter.name}」重复。";
                 }
 
                 if (!Enum.IsDefined(typeof(ParameterType), parameter.parameterType) || float.IsNaN(parameter.Value) || float.IsInfinity(parameter.Value))
                 {
-                    return $"parameter '{parameter.name}' has an invalid type/value.";
+                    return $"参数「{parameter.name}」的类型或值无效。";
                 }
 
                 parameterNames.Add(parameter.name, parameter);
@@ -103,27 +103,27 @@ namespace YLFramework.StateMachine
             {
                 if (transition == null)
                 {
-                    return "transitions contains a null item.";
+                    return "过渡列表中存在缺失项。";
                 }
 
                 if (transition.fromStateName == null || !names.TryGetValue(transition.fromStateName, out var from))
                 {
-                    return $"transition '{transition.Key}'.fromStateName is missing.";
+                    return $"过渡「{transition.Key}」的来源状态缺失（fromStateName）。";
                 }
 
                 if (transition.toStateName == null || !names.TryGetValue(transition.toStateName, out var to))
                 {
-                    return $"transition '{transition.Key}'.toStateName is missing.";
+                    return $"过渡「{transition.Key}」的目标状态缺失（toStateName）。";
                 }
 
                 if (!from.CompareParent(to))
                 {
-                    return $"transition '{transition.Key}' crosses incompatible parent layers.";
+                    return $"过渡「{transition.Key}」的来源和目标所属父层不兼容。";
                 }
 
                 if (!keys.Add(transition.Key))
                 {
-                    return $"transition '{transition.Key}' is duplicated.";
+                    return $"过渡「{transition.Key}」重复。";
                 }
 
                 string error = ValidateConditions(transition.conditions, transition.Key, parameterNames);
@@ -134,14 +134,14 @@ namespace YLFramework.StateMachine
 
                 if (transition.groupConditions == null)
                 {
-                    return $"transition '{transition.Key}'.group_conditions is null.";
+                    return $"过渡「{transition.Key}」的条件组列表为空引用（group_conditions）。";
                 }
 
                 foreach (var group in transition.groupConditions)
                 {
                     if (group == null)
                     {
-                        return $"transition '{transition.Key}' contains a null condition group.";
+                        return $"过渡「{transition.Key}」包含缺失的条件组。";
                     }
 
                     error = ValidateConditions(group.conditions, transition.Key, parameterNames);
@@ -159,19 +159,19 @@ namespace YLFramework.StateMachine
         {
             if (conditions == null)
             {
-                return $"transition '{transition}'.conditions is null.";
+                return $"过渡「{transition}」的条件列表为空引用（conditions）。";
             }
 
             foreach (var condition in conditions)
             {
                 if (condition == null || condition.parameterName == null || !parameters.ContainsKey(condition.parameterName))
                 {
-                    return $"transition '{transition}'.condition parameter '{condition?.parameterName}' is missing.";
+                    return $"过渡「{transition}」存在缺失的条件或引用参数「{condition?.parameterName}」。";
                 }
 
                 if (!Enum.IsDefined(typeof(CompareType), condition.compareType) || float.IsNaN(condition.targetValue) || float.IsInfinity(condition.targetValue))
                 {
-                    return $"transition '{transition}'.condition '{condition.parameterName}' has an invalid comparison/value.";
+                    return $"过渡「{transition}」对参数「{condition.parameterName}」的比较方式或目标值无效。";
                 }
             }
             return null;

@@ -9,6 +9,7 @@ using YLFramework.Attributes;
 using YLFramework.Editor.Common;
 using YLFramework.Skill;
 
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Skill
 {
@@ -41,11 +42,7 @@ namespace YLFramework.Editor.Skill
         /// <summary>在普通资产 Inspector 中以禁用状态绘制默认数据。</summary>
         public override void OnInspectorGUI()
         {
-            EditorGUI.BeginDisabledGroup(true);
-
-            base.OnInspectorGUI();
-
-            EditorGUI.EndDisabledGroup();
+            DomainInspectorFields.DrawReadOnly(serializedObject);
         }
 
         /// <summary>绘制窗口中的技能详情，应用字段修改并更新 ID 选择、配表缓存和需要重载的列表树。</summary>
@@ -88,7 +85,7 @@ namespace YLFramework.Editor.Skill
                     else
                     {
                         EditorGUI.BeginDisabledGroup(property.IsScript());
-                        EditorGUILayout.PropertyField(property);
+                        DomainInspectorFields.Draw(property);
                         EditorGUI.EndDisabledGroup();
                     }
 

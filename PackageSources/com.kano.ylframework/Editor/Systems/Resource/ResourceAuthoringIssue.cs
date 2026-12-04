@@ -83,18 +83,23 @@ namespace YLFramework.Editor.Resource
         {
             get;
         }
+        internal string DisplayDetail
+        {
+            get;
+        }
         internal IReadOnlyList<ResourceAuthoringTarget> Targets
         {
             get;
         }
 
-        internal ResourceAuthoringIssue(ResourceAuthoringIssueCode code, bool isError, string title, string detail,
+        internal ResourceAuthoringIssue(ResourceAuthoringIssueCode code, bool isError, string title, string detail, string displayDetail,
             ResourceAuthoringTarget[] targets)
         {
             Code = code;
             IsError = isError;
             Title = title;
             Detail = detail;
+            DisplayDetail = displayDetail;
             Targets = targets;
         }
     }

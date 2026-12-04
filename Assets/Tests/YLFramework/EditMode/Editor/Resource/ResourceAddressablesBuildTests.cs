@@ -144,7 +144,7 @@ namespace YLFramework.Tests.Resource
             try
             {
                 var error = Assert.Throws<InvalidOperationException>(() => ResourceEditorOperations.ValidateBuild(other));
-                Assert.That(error.Message, Does.Contain("official default Addressables settings"));
+                Assert.That(error.Message, Does.Contain("Addressables 中选择并保存工程默认设置"));
             }
             finally
             {
@@ -320,7 +320,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(shallow.Checks.Single(check => check.Kind == ResourceEditorOperations.BuildCheckKind.DefaultGroup).State,
                 Is.EqualTo(ResourceEditorOperations.BuildCheckState.Blocked));
             var error = Assert.Throws<InvalidOperationException>(() => ResourceEditorOperations.ValidateBuild(_settings));
-            Assert.That(error.Message, Does.Contain("save the default Addressables group"));
+            Assert.That(error.Message, Does.Contain("确认并保存默认 Addressables 分组"));
             if (hasConfigurationError)
             {
                 Assert.That(error.Message, Does.Contain(configurationCheck.BuildError));
@@ -495,7 +495,7 @@ namespace YLFramework.Tests.Resource
                 var bytes = new byte[] { 0, 1, 2, 3, 4 };
                 File.WriteAllBytes(archive, bytes);
                 var error = Assert.Throws<InvalidDataException>(() => ResourceEditorOperations.BuildContentUpdate(_settings, archive));
-                Assert.That(error.Message, Does.Contain("current Addressables format"));
+                Assert.That(error.Message, Does.Contain("内容状态格式与当前 Addressables 版本不兼容"));
                 CollectionAssert.AreEqual(bytes, File.ReadAllBytes(archive));
                 Assert.That(Directory.GetFileSystemEntries(scratch), Is.EqualTo(new[] { archive }));
             }
@@ -830,7 +830,8 @@ namespace YLFramework.Tests.Resource
                 changed.name += " unsaved";
                 EditorUtility.SetDirty(changed);
                 var failure = Assert.Throws<InvalidOperationException>(() => ResourceEditorOperations.BuildContent(_settings, archive));
-                Assert.That(failure.Message, Does.Contain("Explicitly save"));
+                Assert.That(failure.Message, Does.Contain(rejection == "Settings" ? "请先保存 Addressables 设置" :
+                    "构建前请保存分组及其 Schema"));
                 Assert.That(EditorUtility.IsDirty(changed), Is.True);
                 Assert.That(changed.name, Does.EndWith(" unsaved"));
                 Undo.ClearUndo(changed);

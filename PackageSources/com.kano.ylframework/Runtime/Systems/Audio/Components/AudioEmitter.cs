@@ -13,36 +13,39 @@ namespace YLFramework.Audio
         public enum PositionMode
         {
             /// <summary>2D 播放；忽略空间距离和跟随目标。</summary>
+            [InspectorName("2D 播放")]
             TwoDimensional,
             /// <summary>3D 播放，位置取每次 Play 时该组件 Transform 的世界坐标。</summary>
+            [InspectorName("固定位置")]
             FixedPosition,
             /// <summary>3D 播放，跟随 followTarget；followTarget 为空时跟随该组件的 Transform。</summary>
+            [InspectorName("跟随目标")]
             FollowTransform
         }
 
         [SerializeField] private List<AudioClip> clips = new List<AudioClip>();
         [SerializeField] private bool useWeightedRandom = false;
         [SerializeField] private List<AudioWeightedClip> weightedClips = new List<AudioWeightedClip>();
-        [Tooltip("Request volume multiplier: 0 is silent, 1 is unchanged; values above 1 are allowed.")]
+        [Tooltip("请求音量倍率。0 为无声，1 为原始音量，可以大于 1。")]
         [SerializeField] private float volume = 1f;
         [SerializeField] private float pitch = 1f;
-        [Tooltip("Sound admission priority: 0 is ordinary; higher values are more important. Not Unity AudioSource.priority.")]
+        [Tooltip("用于音效接纳。0 为普通，数值越大优先级越高。Unity 的 AudioSource.priority 独立配置。")]
         [SerializeField, Min(0)] private int priority = 0;
         [SerializeField] private bool loop;
-        [Tooltip("Play once in the first Start, not on every enable. Disabling stops owned loops and following sounds, but not fixed/2D one-shots.")]
+        [Tooltip("只在首次 Start 时播放。停用会停止自有的循环与跟随音效，并保留固定位置或 2D 的单次音效。")]
         [SerializeField] private bool playOnAwake;
-        [Tooltip("Inherit AudioKit.PlaySoundMode by default in Editor and runtime. An explicitly saved false uses the component's playSoundMode.")]
+        [Tooltip("在编辑器和运行时默认继承 AudioKit.PlaySoundMode。显式关闭时使用此组件的 playSoundMode 设置。")]
         [SerializeField] private bool useGlobalPlaySoundMode = true;
         [SerializeField] private AudioKit.PlaySoundModes playSoundMode = AudioKit.PlaySoundModes.EveryOne;
         [SerializeField] private PositionMode positionMode;
-        [Tooltip("Leave empty to follow this component's Transform.")]
+        [Tooltip("留空时跟随本组件的 Transform。")]
         [SerializeField] private Transform followTarget;
         [SerializeField] private float minDistance = 1f;
         [SerializeField] private float maxDistance = 50f;
         [SerializeField] private AudioRolloffMode rolloffMode = AudioRolloffMode.Linear;
-        [Tooltip("Inherit the Sound default, override with a mixer group, or use Direct output. Only MixerGroup accepts a Group.")]
+        [Tooltip("可继承音效默认路由、指定混音器组或直接输出。仅混音器组模式接受输出组引用。")]
         [SerializeField] private AudioOutputRoute outputRoute;
-        [Tooltip("Fade durations use clip seconds. Short clips compress both fades proportionally. Looping clips cannot use a tail fade.")]
+        [Tooltip("淡变时长以片段秒数计算。短片段会按比例压缩淡变时长。循环播放不支持尾部淡出。")]
         [SerializeField] private AudioAutoFade autoFade;
         [SerializeField] private UnityEvent onStarted = new UnityEvent();
 

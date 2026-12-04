@@ -49,7 +49,8 @@ namespace YLFramework.Editor.Audio
 
                 using (new EditorGUI.DisabledScope(!EditorApplication.isPlaying))
                 {
-                    if (GUILayout.Button(AudioKitDebugWindow.IsVisible ? "隐藏运行时 GUI" : "显示运行时 GUI", EditorStyles.toolbarButton))
+                    if (GUILayout.Button(AudioKitDebugWindow.IsVisible ? "隐藏运行时诊断" : "显示运行时诊断",
+                        EditorStyles.toolbarButton))
                     {
                         AudioKitDebugWindow.Toggle();
                     }

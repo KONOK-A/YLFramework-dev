@@ -245,7 +245,7 @@ namespace YLFramework.Editor.Resource
             {
                 if (names.TryGetValue(sprite.name, out var existing) && existing != sprite)
                 {
-                    throw new InvalidOperationException($"Sprites in an atlas must have unique names: '{sprite.name}' " +
+                    throw new InvalidOperationException($"图集中存在同名 Sprite「{sprite.name}」" +
                         $"({AssetDatabase.GetAssetPath(existing)} / {AssetDatabase.GetAssetPath(sprite)}).");
                 }
                 names[sprite.name] = sprite;

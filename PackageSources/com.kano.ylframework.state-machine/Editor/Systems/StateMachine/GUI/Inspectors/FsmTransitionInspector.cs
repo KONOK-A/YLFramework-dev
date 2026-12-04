@@ -129,7 +129,7 @@ namespace YLFramework.Editor.StateMachine
             {
                 _reorderableList = null;
                 _reorderables.Clear();
-                EditorGUILayout.HelpBox("This transition has been removed.", MessageType.Info);
+                EditorGUILayout.HelpBox("此过渡已移除。", MessageType.Info);
                 return;
             }
             if (_reorderableList == null)
@@ -143,7 +143,7 @@ namespace YLFramework.Editor.StateMachine
 
             if (_autoSwitchLabel == null)
             {
-                _autoSwitchLabel = new GUIContent("AutoSwitch", "当条件为空时,是否自动切换?当前过渡的条件为空时可用!");
+                _autoSwitchLabel = new GUIContent("自动切换", "当条件为空时,是否自动切换?当前过渡的条件为空时可用!");
             }
 
             EditorGUI.BeginDisabledGroup(!helper.transition.IsEmpty);
@@ -192,7 +192,7 @@ namespace YLFramework.Editor.StateMachine
 
             if (_addConditionGroupLabel == null)
             {
-                _addConditionGroupLabel = new GUIContent("Add a set of conditions", "添加一组条件");
+                _addConditionGroupLabel = new GUIContent("添加条件组", "添加一组条件");
             }
 
             GUILayout.BeginHorizontal();
@@ -359,7 +359,7 @@ namespace YLFramework.Editor.StateMachine
         /// <summary>绘制基础条件组的列表标题。</summary>
         private void OnDrawHeaderCallback(Rect rect)
         {
-            GUI.Label(rect, "Conditions");
+            GUI.Label(rect, "条件");
         }
 
         /// <summary>取得或建立附加组的序列化列表，并在每次读取时刷新数组路径。</summary>
@@ -392,7 +392,7 @@ namespace YLFramework.Editor.StateMachine
                 list.drawHeaderCallback += (rect) =>
                 {
 
-                    GUI.Label(rect, "Conditions");
+                    GUI.Label(rect, "条件");
 
                     rect.Set(rect.width - 10, rect.y + 1, 25, 25);
 
@@ -441,7 +441,7 @@ namespace YLFramework.Editor.StateMachine
 
             var genricMenu = new GenericMenu();
 
-            genricMenu.AddItem(new GUIContent("Remove"), false, () =>
+            genricMenu.AddItem(new GUIContent("移除"), false, () =>
             {
                 FsmConditionFactory.RemoveGroup(helper.controller, helper.transition, condition);
                 _reorderables.Clear();

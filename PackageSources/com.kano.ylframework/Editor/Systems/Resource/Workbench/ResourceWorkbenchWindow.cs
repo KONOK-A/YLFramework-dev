@@ -1183,7 +1183,11 @@ namespace YLFramework.Editor.Resource
             {
                 var row = new VisualElement();
                 row.AddToClassList("yl-issue-row");
-                var text = new Label((issue.IsError ? "错误  " : "提示  ") + issue.Title) { tooltip = issue.Detail, enableRichText = false };
+                var text = new Label((issue.IsError ? "错误  " : "提示  ") + issue.Title)
+                {
+                    tooltip = issue.DisplayDetail,
+                    enableRichText = false
+                };
                 text.AddToClassList(issue.IsError ? "yl-error" : "yl-warning");
                 row.Add(text);
                 var actions = new VisualElement();

@@ -170,7 +170,7 @@ namespace YLFramework.Editor.StateMachine
                 }
 
                 FsmNodeView node = new FsmNodeView(item, this);
-                node.title = item.DisplayName;
+                node.title = StateMachineEditorTools.GetStateLabel(item);
                 node.SetPosition(item.rect);
                 this.AddElement(node);
                 StateNodes.Add(item.name, node);
@@ -257,7 +257,7 @@ namespace YLFramework.Editor.StateMachine
 
             Undo.IncrementCurrentGroup();
             int undoGroup = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName("Delete FSM Selection");
+            Undo.SetCurrentGroupName("删除状态机中的选中项");
             ClearSelection();
             Transition.OnTransitionSelection(null);
             if (IsMakingTransition)
@@ -323,8 +323,8 @@ namespace YLFramework.Editor.StateMachine
 
                 //Debug.LogFormat("鼠标位置:{0}",Event.current.mousePosition);
 
-                evt.menu.AppendAction("Create State", CreateState, (d) => status, evt.mousePosition);
-                evt.menu.AppendAction("Create Sub-State Machine", CreateSubStateMachine, (d) => status, evt.mousePosition);
+                evt.menu.AppendAction("创建状态", CreateState, (d) => status, evt.mousePosition);
+                evt.menu.AppendAction("创建子状态机", CreateSubStateMachine, (d) => status, evt.mousePosition);
             }
             else
             {

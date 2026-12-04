@@ -161,7 +161,7 @@ namespace YLFramework.Domain.Excel.Tests
             using var duplicate = Preview();
             Assert.That(duplicate.Errors, Is.Not.Empty);
             Assert.That(duplicate.Commit(true), Is.EqualTo(ExcelCommitResult.Failed));
-            Assert.That(string.Join("\n", duplicate.Errors), Does.Contain("Duplicate ID: 1001"));
+            Assert.That(string.Join("\n", duplicate.Errors), Does.Contain("ID 重复：1001"));
             Assert.That(root.Equipments, Is.Empty);
             CollectionAssert.AreEqual(bytes, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(AssetDatabase.GetAssetPath(root))));
         }
@@ -336,7 +336,7 @@ namespace YLFramework.Domain.Excel.Tests
             try
             {
                 Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Failed));
-                Assert.That(string.Join("\n", plan.Errors), Does.Contain("Unity did not save all imported assets"));
+                Assert.That(string.Join("\n", plan.Errors), Does.Contain("Unity 未保存全部导入资产"));
             }
             finally
             {

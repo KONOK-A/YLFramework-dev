@@ -44,9 +44,9 @@ namespace YLFramework.Editor.Core.Analyzers
         /// <summary>配置设置页入口、标题与搜索关键词，不在构造时读取或修改规则文件。</summary>
         private AnalyzerRuleSettingsProvider() : base(SettingsPath, SettingsScope.Project)
         {
-            label = "Analyzers";
+            label = "分析器规则";
             keywords = new HashSet<string>(AnalyzerRuleCatalog.Rules.Select(rule => rule.Id)
-                .Concat(new[] { "YLFramework", "分析器", "ruleset", "Warning", "Error", "Inject", "Panel", "Audio" }));
+                .Concat(new[] { "YLFramework", "分析器", "Analyzers", "ruleset", "Warning", "Error", "Inject", "Panel", "Audio" }));
         }
 
         /// <summary>供 Unity 设置页发现机制创建页面实例。</summary>
@@ -296,7 +296,7 @@ namespace YLFramework.Editor.Core.Analyzers
                 }
                 using var sha = SHA256.Create();
                 using var stream = File.OpenRead(full);
-                _dllDetails = path + "\nVersion: " + AssemblyName.GetAssemblyName(full).Version + "\nSHA256: " +
+                _dllDetails = path + "\n版本：" + AssemblyName.GetAssemblyName(full).Version + "\nSHA256：" +
                     BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
             }
             catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is BadImageFormatException)
@@ -442,7 +442,7 @@ namespace YLFramework.Editor.Core.Analyzers
                 var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(assetPath);
                 if (package == null)
                 {
-                    throw new IOException("Installed package identity is unavailable: " + assetPath);
+                    throw new IOException("无法确定已安装包的标识，资产路径为 " + assetPath);
                 }
                 var relative = assetPath.Substring(package.assetPath.Length).TrimStart('/');
                 return Path.GetFullPath(Path.Combine(package.resolvedPath, relative));

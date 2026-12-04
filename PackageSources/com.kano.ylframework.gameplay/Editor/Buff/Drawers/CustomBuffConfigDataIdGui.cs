@@ -26,7 +26,7 @@ namespace YLFramework.Editor.Buff
             EditorGUILayout.LabelField(string.Empty, "Buff id(唯一标识,不可重复)", "BoldLabel");
             int id = serializedProperty.intValue;
             EditorGUI.BeginChangeCheck();
-            id = EditorGUILayout.DelayedIntField("Buff_Id", id);
+            id = EditorGUILayout.DelayedIntField("Buff ID", id);
             if (EditorGUI.EndChangeCheck())
             {
 

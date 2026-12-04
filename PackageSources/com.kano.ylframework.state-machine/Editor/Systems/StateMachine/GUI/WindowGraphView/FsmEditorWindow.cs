@@ -224,7 +224,7 @@ namespace YLFramework.Editor.StateMachine
             var controller = Context.Instance.RuntimeFsmController;
             if (controller && !controller.ValidateConfiguration(out string error))
             {
-                EditorGUI.HelpBox(new Rect(position.width * _percentOfParam + 10, 25, Mathf.Max(100, _stateRect.width - 20), 42), $"Asset '{controller.name}': {error}", MessageType.Error);
+                EditorGUI.HelpBox(new Rect(position.width * _percentOfParam + 10, 25, Mathf.Max(100, _stateRect.width - 20), 42), $"资产「{controller.name}」\n{error}", MessageType.Error);
             }
 
 
@@ -276,7 +276,7 @@ namespace YLFramework.Editor.StateMachine
             GUILayout.BeginHorizontal(EditorStyles.toolbar);
 
             EditorGUI.BeginChangeCheck();
-            BreadCrumb(0, Context.Instance.Layers.Count + 1, "Base Layer");
+            BreadCrumb(0, Context.Instance.Layers.Count + 1, "基础层");
             if (EditorGUI.EndChangeCheck() && Context.Instance.Layers.Count > 0)
             {
                 Context.Instance.RemoveLayer(0, Context.Instance.Layers.Count);

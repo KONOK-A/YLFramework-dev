@@ -20,7 +20,7 @@ namespace YLFramework.Editor.Domain
             }
 
             var path = AssetDatabase.GetAssetPath(data);
-            Undo.RecordObject(owner, "Remove domain entry");
+            Undo.RecordObject(owner, "移除配置条目");
             values.RemoveAt(index);
             // 子资产销毁进入 Undo；独立文件走 DeleteAsset，不具备同等的撤销保证。
             if (AssetDatabase.IsSubAsset(data) && path == ownerPath)
@@ -44,7 +44,7 @@ namespace YLFramework.Editor.Domain
             var path = AssetDatabase.GetAssetPath(data);
             if (AssetDatabase.IsSubAsset(data) && path == ownerPath)
             {
-                Undo.RecordObject(data, "Rename domain entry");
+                Undo.RecordObject(data, "重命名配置条目");
                 data.name = name;
                 EditorUtility.SetDirty(data);
                 AssetDatabase.SaveAssetIfDirty(data);

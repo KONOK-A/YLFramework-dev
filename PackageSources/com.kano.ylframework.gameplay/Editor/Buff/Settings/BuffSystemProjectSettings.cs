@@ -6,6 +6,7 @@ using UnityEngine;
 using YLFramework.Foundation;
 using YLFramework.Attributes;
 using YLFramework.Editor.Common;
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Buff
 {
@@ -85,7 +86,7 @@ namespace YLFramework.Editor.Buff
 
                     EditorGUI.BeginDisabledGroup(true);
 
-                    EditorGUILayout.PropertyField(item);
+                    DomainInspectorFields.Draw(item);
 
                     EditorGUI.EndDisabledGroup();
                 }
@@ -100,7 +101,7 @@ namespace YLFramework.Editor.Buff
             {
                 Reload();
                 EditorGUILayout.HelpBox(exception.Message +
-                    "\nCheck the current settings file and preserve unknown or incompatible outputs for manual review.", MessageType.Error);
+                    "\n请检查当前设置文件，并保留来源不明或不兼容的输出以供人工核查。", MessageType.Error);
                 return;
             }
         }

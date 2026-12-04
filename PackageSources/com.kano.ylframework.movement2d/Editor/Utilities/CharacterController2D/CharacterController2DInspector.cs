@@ -36,6 +36,9 @@ namespace YLFramework.Editor.Character2D
 
         private FieldInfo _checkCountInfo = null;
 
+        private static void DrawField(SerializedProperty property, string label) =>
+            EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip));
+
         /// <summary>为当前控制器缓存序列化属性及诊断计数字段的反射入口。</summary>
         private void OnEnable()
         {
@@ -72,28 +75,28 @@ namespace YLFramework.Editor.Character2D
             _character.Rigidbody.GetAttachedColliders(colliders);
             if (!colliders.Exists(c => c && !c.isTrigger && (c is BoxCollider2D || c is CircleCollider2D || c is CapsuleCollider2D)))
             {
-                EditorGUILayout.HelpBox("Rigidbody2D 缺少非 Trigger 的 Box/Circle/CapsuleCollider2D。运行时添加后需调用 RefreshColliders()。", MessageType.Error);
+                EditorGUILayout.HelpBox("Rigidbody2D 缺少非触发器的 BoxCollider2D、CircleCollider2D 或 CapsuleCollider2D。运行时添加后需调用 RefreshColliders()。", MessageType.Error);
             }
 
             if (string.IsNullOrEmpty(LayerMask.LayerToName(_character.gameObject.layer)))
             {
-                EditorGUILayout.HelpBox("当前对象使用未命名 Layer；请检查对象 Layer 与 Physics2D 碰撞矩阵。", MessageType.Warning);
+                EditorGUILayout.HelpBox("当前对象使用未命名的层。请检查对象所在的层与 Physics2D 碰撞矩阵。", MessageType.Warning);
             }
 
-            EditorGUILayout.PropertyField(_autoRotation);
-            EditorGUILayout.PropertyField(_showDebugLine);
-            EditorGUILayout.PropertyField(_maxJumpCount);
-            EditorGUILayout.PropertyField(_isCheckGround);
+            DrawField(_autoRotation, "随地面旋转");
+            DrawField(_showDebugLine, "绘制调试线");
+            DrawField(_maxJumpCount, "最大跳跃次数");
+            DrawField(_isCheckGround, "检测地面");
             if (_isCheckGround.boolValue)
             {
                 GUILayout.BeginHorizontal();
                 GUILayout.Space(15);
                 GUILayout.BeginVertical();
 
-                EditorGUILayout.PropertyField(_gravityScale);
-                EditorGUILayout.PropertyField(_groundAngle);
-                EditorGUILayout.PropertyField(_maxFallingVelocity);
-                EditorGUILayout.PropertyField(_onGroundValueChange);
+                DrawField(_gravityScale, "重力倍率");
+                DrawField(_groundAngle, "最大地面坡度");
+                DrawField(_maxFallingVelocity, "最大下落速度");
+                DrawField(_onGroundValueChange, "地面状态变化时");
 
                 GUILayout.EndVertical();
 
@@ -102,7 +105,7 @@ namespace YLFramework.Editor.Character2D
 
 
 
-            EditorGUILayout.PropertyField(_isCheckWall);
+            DrawField(_isCheckWall, "检测墙面");
             if (_isCheckWall.boolValue)
             {
 
@@ -111,8 +114,8 @@ namespace YLFramework.Editor.Character2D
                 GUILayout.Space(15);
                 GUILayout.BeginVertical();
 
-                EditorGUILayout.PropertyField(_wallAngle);
-                EditorGUILayout.PropertyField(_onTouchWallValueChange);
+                DrawField(_wallAngle, "墙面允许偏角");
+                DrawField(_onTouchWallValueChange, "墙面接触变化时");
 
                 GUILayout.EndVertical();
 
@@ -121,7 +124,7 @@ namespace YLFramework.Editor.Character2D
             }
 
 
-            EditorGUILayout.PropertyField(_isCheckTop);
+            DrawField(_isCheckTop, "检测头顶");
             if (_isCheckTop.boolValue)
             {
 
@@ -129,8 +132,8 @@ namespace YLFramework.Editor.Character2D
                 GUILayout.Space(15);
                 GUILayout.BeginVertical();
 
-                EditorGUILayout.PropertyField(_topAngle);
-                EditorGUILayout.PropertyField(_onTopValueChange);
+                DrawField(_topAngle, "头顶接触允许偏角");
+                DrawField(_onTopValueChange, "头顶接触变化时");
 
                 GUILayout.EndVertical();
 
@@ -138,8 +141,8 @@ namespace YLFramework.Editor.Character2D
 
             }
 
-            EditorGUILayout.PropertyField(_onVelocityValueChange);
-            EditorGUILayout.PropertyField(_onJumpCountValueChange);
+            DrawField(_onVelocityValueChange, "速度变化时");
+            DrawField(_onJumpCountValueChange, "跳跃次数变化时");
 
             serializedObject.ApplyModifiedProperties();
 
@@ -152,23 +155,23 @@ namespace YLFramework.Editor.Character2D
         /// <param name="resultFoldout">由调用方保存并接收本次变化的折叠状态。</param>
         public void DrawResult(ref bool resultFoldout)
         {
-            resultFoldout = EditorGUILayout.Foldout(resultFoldout, "Infos");
+            resultFoldout = EditorGUILayout.Foldout(resultFoldout, "运行状态");
             if (resultFoldout)
             {
                 var oldColor = GUI.color;
                 GUI.color = Color.gray;
 
 
-                EditorGUILayout.LabelField("IsGrounded:", _character.IsGrounded.ToString());
-                EditorGUILayout.LabelField("IsTouchWall:", _character.IsTouchingWall.ToString());
-                EditorGUILayout.LabelField("IsTop:", _character.IsTouchingCeiling.ToString());
-                EditorGUILayout.LabelField("Velocity:", _character.Velocity.ToString());
+                EditorGUILayout.LabelField("已着地", _character.IsGrounded ? "是" : "否");
+                EditorGUILayout.LabelField("接触墙面", _character.IsTouchingWall ? "是" : "否");
+                EditorGUILayout.LabelField("接触头顶", _character.IsTouchingCeiling ? "是" : "否");
+                EditorGUILayout.LabelField("速度", _character.Velocity.ToString());
 
-                EditorGUILayout.LabelField("CurrentJumpCount:", _character.CurrentJumpCount.ToString());
+                EditorGUILayout.LabelField("当前跳跃次数", _character.CurrentJumpCount.ToString());
 
 
                 int checkCount = (int)_checkCountInfo.GetValue(_character);
-                EditorGUILayout.LabelField("每秒射线检测次数:", checkCount.ToString());
+                EditorGUILayout.LabelField("每秒射线检测次数", checkCount.ToString());
                 GUI.color = oldColor;
             }
         }

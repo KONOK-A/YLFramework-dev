@@ -60,7 +60,7 @@ namespace YLFramework.Editor.StateMachine
                 }
 
                 GUI.Label(container.layout, string.Empty, GetStateStyle(selected));
-                GUI.Label(container.layout, Data.DisplayName, _labelStyle);
+                GUI.Label(container.layout, StateMachineEditorTools.GetStateLabel(Data), _labelStyle);
 
                 DrawRuning(container.layout);
             };
@@ -97,7 +97,7 @@ namespace YLFramework.Editor.StateMachine
 
             if (Context.Instance.RuntimeFsmController)
             {
-                Undo.RecordObject(Context.Instance.RuntimeFsmController, "Move FSM State");
+                Undo.RecordObject(Context.Instance.RuntimeFsmController, "移动状态机状态");
             }
 
             Data.rect = newPos;
@@ -118,14 +118,14 @@ namespace YLFramework.Editor.StateMachine
 
             if (!isEntry && !Data.IsUpState)
             {
-                evt.menu.AppendAction("Make Transition", (a) =>
+                evt.menu.AppendAction("创建过渡", (a) =>
                 {
                     _graphView.StartMakeTransition(this);
                 });
             }
             else
             {
-                evt.menu.AppendAction("Make Transition", null, DropdownMenuAction.Status.Disabled);
+                evt.menu.AppendAction("创建过渡", null, DropdownMenuAction.Status.Disabled);
             }
 
             if (!isEntry && !isAny && !Data.IsUpState)
@@ -133,11 +133,11 @@ namespace YLFramework.Editor.StateMachine
 
                 if (Data.isDefaultState)
                 {
-                    evt.menu.AppendAction("Set as Layer Default State", null, DropdownMenuAction.Status.Disabled);
+                    evt.menu.AppendAction("设为层默认状态", null, DropdownMenuAction.Status.Disabled);
                 }
                 else
                 {
-                    evt.menu.AppendAction("Set as Layer Default State", (a) =>
+                    evt.menu.AppendAction("设为层默认状态", (a) =>
                     {
                         //SetDefaultState(node);
                         SetDefaultState();
@@ -145,7 +145,7 @@ namespace YLFramework.Editor.StateMachine
                     });
                 }
 
-                evt.menu.AppendAction("Delete", (a) =>
+                evt.menu.AppendAction("删除", (a) =>
                 {
                     DeleteStates();
                 });
@@ -165,7 +165,7 @@ namespace YLFramework.Editor.StateMachine
         /// <summary>记录配置 Undo，取消当前显示层的旧默认并将自身设为默认，最后标脏。</summary>
         private void SetDefaultState()
         {
-            Undo.RecordObject(Context.Instance.RuntimeFsmController, "Set FSM Default State");
+            Undo.RecordObject(Context.Instance.RuntimeFsmController, "设置状态机默认状态");
             List<FsmStateNodeData> states = Context.Instance.GetCurrentShowStateNodeData();
             if (states != null)
             {

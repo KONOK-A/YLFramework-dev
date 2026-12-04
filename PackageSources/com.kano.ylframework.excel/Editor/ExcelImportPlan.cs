@@ -99,7 +99,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
             if (Result != ExcelCommitResult.Pending)
             {
-                throw new InvalidOperationException("The import plan is already resolved.");
+                throw new InvalidOperationException("导入计划已结束，无法添加校验。");
             }
 
             check();

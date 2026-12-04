@@ -10,7 +10,9 @@ namespace YLFramework.Localization
     [AddComponentMenu("YLFramework/本地化/Localize Text")]
     public sealed class LocalizeText : LocalizationBehaviour
     {
+        [Tooltip("选择要显示的官方字符串表项。")]
         [SerializeField] private LocalizedString _stringReference = new LocalizedString();
+        [Tooltip("可选，留空时沿用原字体。")]
         [SerializeField] private LocalizedFont _fontReference = new LocalizedFont();
         private Text _target;
         private string _originalText;

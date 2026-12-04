@@ -399,7 +399,8 @@ namespace YLFramework.Tests.Extensions.Behavior
         {
             var invalid = Asset("Invalid");
             invalid.states[0].stateScripts[0].className = "Missing.State.Type";
-            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Asset 'YL.Behavior.Invalid', layer 'Bad'.*state 'Idle'.*Missing.State.Type"));
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex(
+                @"Asset 'YL\.Behavior\.Invalid', layer 'Bad'.*状态「Idle」.*Missing\.State\.Type"));
             var badHost = Host(invalid, "Bad");
             var good = Host(Asset("Valid"), "Good");
             yield return null;

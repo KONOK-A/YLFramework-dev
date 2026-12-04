@@ -39,9 +39,9 @@ namespace YLFramework.Editor.DataAssets
         /// <summary>配置图标、ID 与名称列，仅允许按 ID 或名称排序。</summary>
         private static MultiColumnHeaderState CreateHeader() => new MultiColumnHeaderState(new[]
         {
-            new MultiColumnHeaderState.Column { headerContent = new GUIContent("Icon"), width = 42, minWidth = 42, maxWidth = 42, canSort = false, autoResize = false },
+            new MultiColumnHeaderState.Column { headerContent = new GUIContent("图标"), width = 42, minWidth = 42, maxWidth = 42, canSort = false, autoResize = false },
             new MultiColumnHeaderState.Column { headerContent = new GUIContent("ID"), width = 65, minWidth = 45, canSort = true, autoResize = false },
-            new MultiColumnHeaderState.Column { headerContent = new GUIContent("Name"), width = 220, minWidth = 80, canSort = true, autoResize = true }
+            new MultiColumnHeaderState.Column { headerContent = new GUIContent("名称"), width = 220, minWidth = 80, canSort = true, autoResize = true }
         });
 
         /// <summary>保存当前列表引用快照，并为每个槽位创建独立行，不删除空项或合并重复 ID。</summary>
@@ -52,7 +52,7 @@ namespace YLFramework.Editor.DataAssets
             for (var i = 0; i < _rows.Length; i++)
             {
                 var item = _rows[i];
-                root.AddChild(new TreeViewItem(i + 1, 0, item ? item.id + " " + item.configName : "(Missing reference)"));
+                root.AddChild(new TreeViewItem(i + 1, 0, item ? item.id + " " + item.configName : "（引用缺失）"));
             }
         }
 
@@ -117,8 +117,8 @@ namespace YLFramework.Editor.DataAssets
                         EditorGUI.LabelField(rect, data ? data.id.ToString() : "-");
                         break;
                     case 2:
-                        _content.text = data ? data.configName : "(Missing reference)";
-                        _content.tooltip = data ? data.description : "Use Unlink to remove this missing slot.";
+                        _content.text = data ? data.configName : "（引用缺失）";
+                        _content.tooltip = data ? data.description : "使用「解除引用」移除此空槽。";
                         EditorGUI.LabelField(rect, _content);
                         break;
                 }
@@ -138,7 +138,7 @@ namespace YLFramework.Editor.DataAssets
 
             var selected = GetSelection().OrderBy(value => value).Select(value => (row: value - 1, data: GetData(value))).ToArray();
             var menu = new GenericMenu();
-            menu.AddItem(new GUIContent("Unlink References (Undo)"), false, () => Run(() =>
+            menu.AddItem(new GUIContent("解除引用（可撤销）"), false, () => Run(() =>
             {
                 foreach (var item in selected.Reverse())
                 {
@@ -147,7 +147,7 @@ namespace YLFramework.Editor.DataAssets
             }));
             if (selected.All(item => item.data))
             {
-                menu.AddItem(new GUIContent("Copy"), false, () =>
+                menu.AddItem(new GUIContent("复制"), false, () =>
                 {
                     var copies = new List<ScriptableObjectData>();
                     Run(() =>
@@ -158,14 +158,14 @@ namespace YLFramework.Editor.DataAssets
                         }
                     }, () => copies);
                 });
-                menu.AddItem(new GUIContent("Delete Owned Assets..."), false, () => Run(() =>
+                menu.AddItem(new GUIContent("删除所属资产…"), false, () => Run(() =>
                 {
                     if (selected.Any(item => !ScriptableObjectConfigsController.IsOwned(_owner, item.data)))
                     {
-                        throw new InvalidOperationException("The selection contains external assets. Unlink those references instead.");
+                        throw new InvalidOperationException("选区包含外部资产。请使用「解除引用」。");
                     }
 
-                    if (!EditorUtility.DisplayDialog("Delete DataAssets", "Delete selected owned assets? Standalone asset files cannot be restored by Undo. External references are never deleted.", "Delete", "Cancel"))
+                    if (!EditorUtility.DisplayDialog("删除通用数据条目", "删除所选的所属资产？独立资产文件删除后无法撤销。外部引用会保留。", "删除", "取消"))
                     {
                         return;
                     }
@@ -200,7 +200,7 @@ namespace YLFramework.Editor.DataAssets
                 foreach (var type in ScriptableObjectConfigsController.GetDataTypes(_owner))
                 {
                     var selectedType = type;
-                    menu.AddItem(new GUIContent("Create/" + type.FullName.Replace('.', '/')), false,
+                    menu.AddItem(new GUIContent("新建/" + type.FullName.Replace('.', '/')), false,
                         () =>
                         {
                             ScriptableObjectData created = null;
@@ -228,7 +228,7 @@ namespace YLFramework.Editor.DataAssets
             }
             catch (Exception error) when (error is ArgumentException || error is InvalidOperationException || error is System.IO.IOException)
             {
-                EditorUtility.DisplayDialog("DataAssets", error.Message, "Close");
+                EditorUtility.DisplayDialog("通用数据配置", error.Message, "关闭");
             }
             Reload();
             RestoreSelection(selectAfter == null ? selected : selectAfter().Where(item => item));

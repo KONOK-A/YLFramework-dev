@@ -1,4 +1,5 @@
 using System;
+using UnityEngine;
 
 namespace YLFramework.Audio
 {
@@ -6,10 +7,13 @@ namespace YLFramework.Audio
     public enum SoundOverflowPolicy
     {
         /// <summary>拒绝新请求，不停止旧声音，也不记录本次去重身份。</summary>
+        [InspectorName("拒绝新请求")]
         RejectNew = 0,
         /// <summary>先停止最早接纳的活跃声音，再接纳新请求。</summary>
+        [InspectorName("停止最早接纳的请求")]
         StopOldest = 1,
         /// <summary>替换候选中优先级最低、同级最早接纳的请求；新请求优先级更低时拒绝接纳。</summary>
+        [InspectorName("替换低优先级请求")]
         StopLowestPriority = 2
     }
 

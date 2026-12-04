@@ -21,7 +21,7 @@
 - **Project 右键 → YLFramework** 可定位或添加资源、编辑数据工作簿，以及处理玩法数据和本地化引用。导入前先在预览中检查变更。
 - **Assets → Create → YLFramework** 可生成 `Core/Module`，创建通用数据、玩法、音频和 HybridCLR 配置。状态机控制器和状态脚本位于「玩法」。
 - **Inspector** 中的本地化组和引用字段通过上下文菜单 `YLFramework/本地化` 提供校验、复制或定位操作。添加组件时可在 `Add Component/YLFramework` 下按分类查找，也可搜索英文组件名。
-- **Project Settings → YLFramework** 提供 `Analyzers` 和选装的 `Buff` 设置页。
+- **Project Settings → YLFramework** 提供「分析器规则」和选装的 Buff 设置页。脚本定位分析器时使用 `Project/YLFramework/Analyzers`。
 
 升级时，请同步使用 `EditorApplication.ExecuteMenuItem` 的外部脚本。原 `Window/YLFramework` 下的配置窗口已移至「数据」或「玩法」，原 `Tools/YLFramework` 下的脚本绑定命令已移至「维护」。脚本绑定刷新会扫描对应配表并保存资产。原 `YLFramework/Resource/工作台` 现为 `YLFramework/资源工作台`。
 

@@ -22,7 +22,7 @@ namespace YLFramework.Editor.StateMachine
             DrawDefaultInspector();
             if (!controller.ValidateConfiguration(out string error))
             {
-                EditorGUILayout.HelpBox($"Asset '{controller.name}': {error}", MessageType.Error);
+                EditorGUILayout.HelpBox($"资产「{controller.name}」\n{error}", MessageType.Error);
             }
         }
     }

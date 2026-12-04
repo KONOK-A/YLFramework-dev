@@ -273,7 +273,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 var before = EditorJsonUtility.ToJson(profile);
                 var settingsBefore = File.ReadAllBytes(AssetDatabase.GetAssetPath(official));
                 var result = (HybridCLRProfileInspection)ProfileTool("Inspect", profile);
-                Assert.That(result.Errors.Any(e => e.Contains("official Addressables settings") && e.Contains("code group")), Is.True);
+                Assert.That(result.Errors.Any(e => e.Contains("Addressables 设置") && e.Contains("代码分组")), Is.True);
                 Assert.That(EditorJsonUtility.ToJson(profile), Is.EqualTo(before));
                 CollectionAssert.AreEqual(settingsBefore, File.ReadAllBytes(AssetDatabase.GetAssetPath(official)));
             }
@@ -366,7 +366,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 Assert.That(AssetDatabase.DeleteAsset(code), Is.True);
                 Assert.That(AssetDatabase.IsValidFolder(code), Is.False);
                 var result = (HybridCLRProfileInspection)ProfileTool("Inspect", profile);
-                Assert.That(result.Errors.Any(e => e.Contains("owned generated payload is missing")), Is.True,
+                Assert.That(result.Errors.Any(e => e.Contains("所属的已生成载荷文件缺失")), Is.True,
                     "A historical GUID is not evidence that the selected folder still exists.");
             }
             finally
@@ -527,11 +527,11 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 debugger = BeginGuiCapture(window);
                 window.Repaint();
                 yield return null;
-                ClickCurrentButton(window, debugger, "Inspect Inputs (Read Only)");
+                ClickCurrentButton(window, debugger, "检查构建输入（只读）");
                 yield return null;
                 window.Repaint();
                 yield return null;
-                Assert.That(DrawnText(debugger).Any(text => text.Contains("official Addressables settings") && text.Contains("code group")), Is.True,
+                Assert.That(DrawnText(debugger).Any(text => text.Contains("Addressables 设置") && text.Contains("代码分组")), Is.True,
                     "The real inspection error must be drawn by the current workbench, not hidden in a private legacy tab.");
                 CollectionAssert.AreEqual(profileBytes, File.ReadAllBytes(AssetDatabase.GetAssetPath(profile)));
                 CollectionAssert.AreEqual(settingsBytes, File.ReadAllBytes(AssetDatabase.GetAssetPath(settings)));
@@ -625,7 +625,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 debugger = BeginGuiCapture(window);
                 window.Repaint();
                 yield return null;
-                ClickCurrentButton(window, debugger, "Validate Formal Build Preconditions");
+                ClickCurrentButton(window, debugger, "检查原生构建环境");
                 yield return null;
                 var field = typeof(HybridCLRWindow).GetField("_report", BindingFlags.Instance | BindingFlags.NonPublic);
                 Assert.That(field, Is.Not.Null);
@@ -639,7 +639,8 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 Assert.That(report.ResourceBuild, Is.Null);
                 window.Repaint();
                 yield return null;
-                Assert.That(DrawnText(debugger), Does.Contain(report.Summary));
+                Assert.That(DrawnText(debugger).Any(text => text.Contains("原生构建环境检查：失败") &&
+                    text.Contains(report.Stages[0].Error.Message)), Is.True);
                 CollectionAssert.AreEqual(bytes, File.ReadAllBytes(AssetDatabase.GetAssetPath(profile)));
                 Assert.That(PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone), Is.EqualTo(backend));
                 Assert.That(Directory.Exists(profile.generatedAssetDirectory), Is.False);

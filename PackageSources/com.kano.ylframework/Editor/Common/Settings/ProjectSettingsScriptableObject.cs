@@ -53,7 +53,7 @@ namespace YLFramework.Editor.Common
         {
             if (!_instance)
             {
-                throw new InvalidOperationException("Load YL settings before saving them.");
+                throw new InvalidOperationException("保存前请先加载框架设置。");
             }
 
             string filePath = GetFilePath();
@@ -73,7 +73,7 @@ namespace YLFramework.Editor.Common
                     }
                     if (!compatible)
                     {
-                        throw new IOException("Refusing to overwrite incompatible YL settings: " + filePath);
+                        throw new IOException("现有设置格式不兼容，已保留原文件。路径为 " + filePath);
                     }
                 }
 
@@ -93,7 +93,7 @@ namespace YLFramework.Editor.Common
         {
             if (!File.Exists(filePath))
             {
-                throw new IOException("Cannot reload missing YL settings: " + filePath);
+                throw new IOException("找不到要重新加载的设置文件，路径为 " + filePath);
             }
 
             var objects = InternalEditorUtility.LoadSerializedFileAndForget(filePath);
@@ -109,7 +109,7 @@ namespace YLFramework.Editor.Common
                     DestroyImmediate(loadedObject);
                 }
             }
-            throw new IOException("Refusing to replace incompatible YL settings: " + filePath);
+            throw new IOException("现有设置格式不兼容，已保留原文件。路径为 " + filePath);
         }
 
         /// <summary>按当前类型全名构造精确项目设置路径，并检查现有路径各层是否可安全写入。</summary>
@@ -125,7 +125,7 @@ namespace YLFramework.Editor.Common
             if (string.IsNullOrEmpty(fullName) || fullName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 fullName.IndexOf('/') >= 0 || fullName.IndexOf('\\') >= 0)
             {
-                throw new InvalidOperationException("A safe, unique FullName is required for YL settings.");
+                throw new InvalidOperationException("设置类型的完整名称（FullName）必须唯一，且能安全用作文件名。");
             }
 
             string filePath = string.Format("ProjectSettings/YLFramework/Core/{0}.asset", fullName);
@@ -148,13 +148,13 @@ namespace YLFramework.Editor.Common
 
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                 {
-                    throw new IOException("Linked settings paths are not supported: " + parent);
+                    throw new IOException("设置路径包含链接，请改用实际目录。路径为 " + parent);
                 }
 
                 bool directory = (attributes & FileAttributes.Directory) != 0;
                 if (parent == fullPath ? directory : !directory)
                 {
-                    throw new IOException("Expected a settings file under real directories: " + parent);
+                    throw new IOException("请检查设置文件的上级目录，路径为 " + parent);
                 }
             }
             return filePath;

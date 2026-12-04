@@ -26,6 +26,7 @@ namespace YLFramework.Core.Editor.Tests
             var factory = type.GetMethods(Members).Single(method => method.IsDefined(typeof(SettingsProviderAttribute), false));
             var provider = (SettingsProvider)Invoke(factory);
             Assert.That(provider.settingsPath, Is.EqualTo("Project/YLFramework/Analyzers"));
+            Assert.That(provider.label, Is.EqualTo("分析器规则"));
             Assert.That(provider.scope, Is.EqualTo(SettingsScope.Project));
             Assert.That(provider.keywords, Does.Contain("YL0010"));
             Assert.That(provider.keywords, Does.Contain("YL0011"));
@@ -99,7 +100,7 @@ namespace YLFramework.Core.Editor.Tests
                 Assert.That(provider.GetType().GetField("_dllCount", Members).GetValue(provider), Is.EqualTo(1));
                 Assert.That(provider.GetType().GetField("_readError", Members).GetValue(provider), Is.Null);
                 Assert.That(provider.GetType().GetField("_dllDetails", Members).GetValue(provider),
-                    Does.Contain("Version:").And.Contain("SHA256:"));
+                    Does.Contain("版本：").And.Contain("SHA256："));
                 foreach (var field in new[] { "_hasLabel", "_platformsDisabled", "_explicitReference", "_included" })
                 {
                     Assert.That(provider.GetType().GetField(field, Members).GetValue(provider), Is.EqualTo(true), field);

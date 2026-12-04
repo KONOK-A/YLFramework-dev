@@ -28,7 +28,7 @@ namespace YLFramework.Editor.StateMachine
 
         private Rect _headerRect = new Rect();
 
-        private string[] _toolbars = new string[] { "Controllers", "Paramters" };
+        private string[] _toolbars = new string[] { "控制器", "参数" };
         private int _select = 1;
 
         private int _index = 0;
@@ -184,7 +184,7 @@ namespace YLFramework.Editor.StateMachine
             for (int i = 0; i < Enum.GetValues(typeof(ParameterType)).Length; i++)
             {
                 ParameterType v = (ParameterType)Enum.GetValues(typeof(ParameterType)).GetValue(i);
-                menu.AddItem(new GUIContent(v.ToString()), false, () =>
+                menu.AddItem(new GUIContent(GetParameterType(v)), false, () =>
                 {
 
                     FsmParameterFactory.CreateParamter(Context.Instance.RuntimeFsmController, v);
@@ -271,7 +271,7 @@ namespace YLFramework.Editor.StateMachine
             rect.x += rect.width;
             rect.width /= 3;
             EditorGUI.BeginDisabledGroup(true);
-            GUI.Label(rect, GetParameterType(parameter));
+            GUI.Label(rect, GetParameterType(parameter.parameterType));
             EditorGUI.EndDisabledGroup();
             rect.x += rect.width;
 
@@ -295,7 +295,7 @@ namespace YLFramework.Editor.StateMachine
             {
                 if (!Application.isPlaying)
                 {
-                    Undo.RecordObject(Context.Instance.RuntimeFsmController, "Change FSM Parameter");
+                    Undo.RecordObject(Context.Instance.RuntimeFsmController, "修改状态机参数");
                 }
 
                 parameter.Value = value;
@@ -305,18 +305,18 @@ namespace YLFramework.Editor.StateMachine
         }
 
         /// <summary>将参数语义类型转换为界面使用的固定标签，未知类型显示空文本。</summary>
-        private string GetParameterType(FsmParameterData parameter)
+        private static string GetParameterType(ParameterType type)
         {
-            switch (parameter.parameterType)
+            switch (type)
             {
                 case ParameterType.Float:
-                    return "Float";
+                    return "浮点数";
                 case ParameterType.Int:
-                    return "Int";
+                    return "整数";
                 case ParameterType.Bool:
-                    return "Bool";
+                    return "布尔值";
                 case ParameterType.Trigger:
-                    return "Trigger";
+                    return "触发器";
             }
 
             return string.Empty;
@@ -345,7 +345,7 @@ namespace YLFramework.Editor.StateMachine
 
                 GUI.Label(new Rect(rect.x + rect.height, rect.y, rect.height, rect.height), content);
                 rect.Set(rect.x + rect.height * 2, rect.y, rect.width - rect.height, rect.height);
-                GUI.Label(rect, controller == null ? "None" : controller.name);
+                GUI.Label(rect, controller == null ? "无" : controller.name);
             }
             catch (Exception)
             {

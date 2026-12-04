@@ -23,15 +23,15 @@ namespace YLFramework.Editor.Localization
             var errors = new List<string>();
             if (!group)
             {
-                errors.Add("Select a LocalizationGroup.");
+                errors.Add("请选择本地化组（LocalizationGroup）。");
                 return errors;
             }
             if (!group.Content || group.Content.transform == group.transform || !group.Content.transform.IsChildOf(group.transform))
-                errors.Add("Content must be a dedicated child CanvasGroup, not the Panel/root CanvasGroup.");
+                errors.Add("内容必须使用独立的子 CanvasGroup。");
             foreach (var root in new[] { group.LoadingRoot, group.FailureRoot })
                 if (root && (root == group.gameObject || !root.transform.IsChildOf(group.transform) ||
                     (group.Content && (root.transform.IsChildOf(group.Content.transform) || group.Content.transform.IsChildOf(root.transform)))))
-                    errors.Add(root.name + ": loading/error roots must not contain or belong to the business content.");
+                    errors.Add(root.name + "：加载或失败节点必须位于业务内容之外，且与业务内容互不包含。");
             var official = group.GetComponentsInChildren<LocalizeStringEvent>(true);
             foreach (var member in group.GetComponentsInChildren<LocalizationBehaviour>(true))
             {
@@ -43,22 +43,22 @@ namespace YLFramework.Editor.Localization
                 if (stringField != null)
                 {
                     if (!(stringField.GetValue(member) is LocalizedString reference) || reference.IsEmpty)
-                        errors.Add(member.name + ": choose a required String Table reference.");
+                        errors.Add(member.name + "：请选择必填的字符串表项。");
                     var fontField = member.GetType().GetField("_fontReference", BindingFlags.Instance | BindingFlags.NonPublic);
                     var font = fontField?.GetValue(member) as LocalizedReference;
                     if ((font == null || font.IsEmpty) && text && !text.font)
-                        errors.Add(member.name + ": no original font and no localized font reference.");
+                        errors.Add(member.name + "：缺少原字体和本地化字体引用。");
                     foreach (var writer in official)
                         for (var index = 0; index < writer.OnUpdateString.GetPersistentEventCount(); index++)
                         {
                             var target = writer.OnUpdateString.GetPersistentTarget(index) as Component;
                             var method = writer.OnUpdateString.GetPersistentMethodName(index);
                             if (target && target.gameObject == member.gameObject && (method == "set_text" || method == "SetText"))
-                                errors.Add(member.name + ": duplicate text writer in official LocalizeStringEvent and YL binding.");
+                                errors.Add(member.name + "：官方 LocalizeStringEvent 与 YL 绑定重复写入同一文本。");
                         }
                 }
                 if (member is LocalizeSprite sprite && (sprite.SpriteReference == null || sprite.SpriteReference.IsEmpty))
-                    errors.Add(member.name + ": choose a required Sprite Table reference.");
+                    errors.Add(member.name + "：请选择必填的 Sprite 表项。");
             }
             return errors;
         }
@@ -69,7 +69,7 @@ namespace YLFramework.Editor.Localization
             var group = command.context as RuntimeGroup;
             var errors = ValidateGroup(group);
             if (errors.Count == 0)
-                Debug.Log("Localization content configuration is valid.", group);
+                Debug.Log("本地化内容配置校验通过。", group);
             else
                 foreach (var error in errors)
                     Debug.LogWarning(error, group);
@@ -101,7 +101,46 @@ namespace YLFramework.Editor.Localization
             {
                 action();
             }
-            catch (Exception error) { EditorUtility.DisplayDialog("Localization Reference", error.Message, "Close"); }
+            catch (Exception error) { EditorUtility.DisplayDialog("本地化引用", error.Message, "关闭"); }
+        }
+    }
+
+    [CustomEditor(typeof(RuntimeGroup)), CanEditMultipleObjects]
+    internal sealed class LocalizationGroupInspector : UnityEditor.Editor
+    {
+        public override void OnInspectorGUI() => LocalizationBindingInspector.DrawFields(serializedObject);
+    }
+
+    [CustomEditor(typeof(LocalizationBehaviour), true, isFallback = true), CanEditMultipleObjects]
+    internal sealed class LocalizationBindingInspector : UnityEditor.Editor
+    {
+        public override void OnInspectorGUI() => DrawFields(serializedObject);
+
+        // 只覆盖本地化字段的显示文案，引用选择继续走 Unity Localization 的 PropertyDrawer。
+        internal static void DrawFields(SerializedObject binding)
+        {
+            binding.Update();
+            using var property = binding.GetIterator();
+            var enterChildren = true;
+            while (property.NextVisible(enterChildren))
+            {
+                enterChildren = false;
+                var label = property.name switch
+                {
+                    "m_Script" => "脚本",
+                    "_content" => "内容 CanvasGroup",
+                    "_loadingRoot" => "加载提示节点",
+                    "_failureRoot" => "失败提示节点",
+                    "_autoStart" => "自动启动",
+                    "_stringReference" => "字符串表引用",
+                    "_fontReference" => "字体表引用",
+                    "_spriteReference" => "Sprite 表引用",
+                    _ => property.displayName
+                };
+                using var scriptReadOnly = new EditorGUI.DisabledScope(property.name == "m_Script");
+                EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip), true);
+            }
+            binding.ApplyModifiedProperties();
         }
     }
 }

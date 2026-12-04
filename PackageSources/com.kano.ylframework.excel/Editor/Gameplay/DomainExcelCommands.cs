@@ -300,8 +300,8 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         {
             var root = SelectedRoot();
             if (!root)
-                throw new InvalidOperationException("请选择YL Skill/Buff/Mission/Equipment配表或条目。");
-            var path = EditorUtility.OpenFilePanel("预览领域Excel导入", string.Empty, "xlsx");
+                throw new InvalidOperationException("请选择技能、Buff、任务或装备配表，或其中的条目。");
+            var path = EditorUtility.OpenFilePanel("预览玩法配表导入", string.Empty, "xlsx");
             if (path.Length == 0)
                 return;
             var plan = root is SkillsConfig skill ? PreviewImport(skill, path) : root is BuffsConfig buff ? PreviewImport(buff, path) : root is EquipmentsConfig equipment ? PreviewImport(equipment, path) : PreviewImport((MissionsConfig)root, path);
@@ -319,7 +319,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         {
             var root = SelectedRoot();
             if (!root)
-                throw new InvalidOperationException("请选择YL Skill/Buff/Mission/Equipment配表或条目。");
+                throw new InvalidOperationException("请选择技能、Buff、任务或装备配表，或其中的条目。");
             var path = SavePath(root.name);
             if (path.Length == 0)
                 return;
@@ -338,8 +338,8 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         {
             var root = SelectedRoot() as MissionsConfig;
             if (!root)
-                throw new InvalidOperationException("请选择YL Mission配表。");
-            var path = EditorUtility.OpenFilePanel("预览params工作表", string.Empty, "xlsx");
+                throw new InvalidOperationException("请选择任务配表或其中的条目。");
+            var path = EditorUtility.OpenFilePanel("预览任务参数工作表（params）", string.Empty, "xlsx");
             if (path.Length == 0)
                 return;
             var window = ExcelAuthoringCommands.ShowPreview(PreviewParameters(root, path));
@@ -356,7 +356,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         {
             var root = SelectedRoot() as MissionsConfig;
             if (!root)
-                throw new InvalidOperationException("请选择YL Mission配表。");
+                throw new InvalidOperationException("请选择任务配表或其中的条目。");
             var path = SavePath(root.name + ".params");
             if (path.Length != 0)
                 ExportParameters(root.parameters, path);
@@ -440,7 +440,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         private static string SavePath(string name)
         {
             var path = EditorUtility.SaveFilePanel("导出领域工作簿", string.Empty, name, "xlsx");
-            if (path.Length != 0 && File.Exists(path) && !EditorUtility.DisplayDialog("覆盖整个工作簿", "旧sheet及格式将被替换。Mission参数请导出为独立.params.xlsx文件。\n" + path, "覆盖", "取消"))
+            if (path.Length != 0 && File.Exists(path) && !EditorUtility.DisplayDialog("覆盖整个工作簿", "现有工作表及格式将被替换。请将任务参数导出到独立的 .params.xlsx 文件。\n" + path, "覆盖", "取消"))
                 return string.Empty;
             return path;
         }

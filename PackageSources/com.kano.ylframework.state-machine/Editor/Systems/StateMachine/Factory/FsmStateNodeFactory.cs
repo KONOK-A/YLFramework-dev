@@ -30,7 +30,7 @@ namespace YLFramework.Editor.StateMachine
             }
 
             FsmStateNodeData node = new FsmStateNodeData();
-            Undo.RecordObject(controller, "Create FSM State");
+            Undo.RecordObject(controller, "创建状态机状态");
             node.name = name;
             node.rect = rect;
             node.isSubStateMachine = isSubStateMachine;
@@ -93,7 +93,7 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="state">要移除的节点。</param>
         public static void DeleteState(RuntimeFsmController controller, FsmStateNodeData state)
         {
-            Undo.RecordObject(controller, "Delete FSM State");
+            Undo.RecordObject(controller, "删除状态机状态");
 
             if (state.IsAnyState || state.IsEntryState || state.IsUpState)
             {
@@ -184,7 +184,7 @@ namespace YLFramework.Editor.StateMachine
                 return false;
             }
 
-            Undo.RecordObject(controller, "Rename FSM State");
+            Undo.RecordObject(controller, "重命名状态机状态");
             foreach (var item in controller.transitions)
             {
                 if (item.fromStateName.Equals(node.name))

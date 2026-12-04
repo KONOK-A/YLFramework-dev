@@ -79,8 +79,8 @@ namespace YLFramework.Tests.Extensions.Data
                 Assert.That(method, Is.Not.Null, "Authoring assistance must diagnose the selected group, not only provide menu links.");
                 var errors = (System.Collections.Generic.IReadOnlyList<string>)method.Invoke(null, new object[] { group });
                 Assert.That(errors.Any(error => error.Contains("CanvasGroup")), Is.True);
-                Assert.That(errors.Any(error => error.Contains("font")), Is.True);
-                Assert.That(errors.Any(error => error.Contains("writer")), Is.True);
+                Assert.That(errors.Any(error => error.Contains("字体")), Is.True);
+                Assert.That(errors.Any(error => error.Contains("重复写入")), Is.True);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }

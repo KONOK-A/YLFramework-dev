@@ -384,7 +384,7 @@ namespace YLFramework.Tests.Resource
             field.value = output;
             Submit(root.Q<Button>("workbench-reference-preview"));
             Assert.That(message.ClassListContains("yl-delivery-message-error"), Is.True);
-            Assert.That(message.text, Does.Contain("An exact nonempty address is required"));
+            Assert.That(message.text, Does.Contain($"条目「{path}」需要非空地址"));
             AssertCodeReviewUnavailable(bar, "处理受阻项后再预览代码");
             Assert.That(Directory.Exists(output) || File.Exists(output + ".meta"), Is.False);
         }
@@ -1047,7 +1047,7 @@ namespace YLFramework.Tests.Resource
 
                 SelectPage(root, "delivery");
                 var status = root.Q<Label>("workbench-full-message");
-                Assert.That(status.text, Does.Contain("already exists and will not be overwritten").And.Contain(archive));
+                Assert.That(status.text, Does.Contain("内容状态归档路径已占用，请选择新的路径").And.Contain(archive));
                 Assert.That(status.ClassListContains("yl-delivery-message-error"), Is.True);
                 Assert.That(root.Q<Label>("workbench-update-message").text, Is.Empty);
                 Assert.That(root.Q("workbench-delivery-report"), Is.Null);

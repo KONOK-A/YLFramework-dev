@@ -27,6 +27,13 @@ namespace YLFramework.Editor.Mission
 
         private static ReorderableList _reorderableList = null;
 
+        internal static string GetTypeLabel(MissionParamType type) => type switch
+        {
+            MissionParamType.Float => "浮点数",
+            MissionParamType.Int => "整数",
+            MissionParamType.Bool => "布尔值",
+            _ => "无效类型"
+        };
 
 
         /// <summary>定位配表内参数元素，绘制配置并应用序列化修改；参数改名交由参数树同步引用。</summary>
@@ -87,13 +94,17 @@ namespace YLFramework.Editor.Mission
 
             OnInspectorId(property.FindPropertyRelative("name"));
 
-            EditorGUILayout.PropertyField(property.FindPropertyRelative("type"));
+            var type = property.FindPropertyRelative("type");
+            EditorGUILayout.PropertyField(type, new GUIContent("类型", type.tooltip));
 
-            EditorGUILayout.PropertyField(property.FindPropertyRelative("onlySetInProgress"));
+            var onlyInProgress = property.FindPropertyRelative("onlySetInProgress");
+            EditorGUILayout.PropertyField(onlyInProgress, new GUIContent("仅在任务执行中设置", onlyInProgress.tooltip));
 
-            EditorGUILayout.PropertyField(property.FindPropertyRelative("onlySetLarger"));
+            var onlyLarger = property.FindPropertyRelative("onlySetLarger");
+            EditorGUILayout.PropertyField(onlyLarger, new GUIContent("仅允许增大值", onlyLarger.tooltip));
 
-            EditorGUILayout.PropertyField(property.FindPropertyRelative("description"));
+            var description = property.FindPropertyRelative("description");
+            EditorGUILayout.PropertyField(description, new GUIContent("说明", description.tooltip));
 
             OnInspectorCustomData(property.FindPropertyRelative("customData"));
 
@@ -117,7 +128,7 @@ namespace YLFramework.Editor.Mission
             string name = data.stringValue;
 
             EditorGUI.BeginChangeCheck();
-            name = EditorGUILayout.DelayedTextField("name", data.stringValue);
+            name = EditorGUILayout.DelayedTextField("名称", data.stringValue);
             if (EditorGUI.EndChangeCheck() && Time.realtimeSinceStartup - _updateTime > 1)
             {
                 _paramListTree.RenameParam(data.stringValue, name);
@@ -130,7 +141,7 @@ namespace YLFramework.Editor.Mission
         {
             GUILayout.Space(10);
 
-            EditorGUILayout.LabelField(string.Empty, "自定义数据(Custom_data)", "BoldLabel");
+            EditorGUILayout.LabelField(string.Empty, "自定义数据", "BoldLabel");
 
 
             if (_reorderableList == null)
@@ -152,7 +163,7 @@ namespace YLFramework.Editor.Mission
             }
 
             SerializedProperty serialized = _reorderableList.serializedProperty.GetArrayElementAtIndex(index);
-            EditorGUI.PropertyField(rect, serialized);
+            EditorGUI.PropertyField(rect, serialized, new GUIContent($"条目 {index + 1}"));
 
 
         }

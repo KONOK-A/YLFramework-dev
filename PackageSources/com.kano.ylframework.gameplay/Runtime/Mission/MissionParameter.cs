@@ -13,10 +13,13 @@ namespace YLFramework.Mission
     public enum MissionParamType
     {
         /// <summary>以浮点数参与比较的参数。</summary>
+        [InspectorName("浮点数")]
         Float,
         /// <summary>条件比较时四舍五入为整数的参数，底层仍使用浮点数保存。</summary>
+        [InspectorName("整数")]
         Int,
         /// <summary>由管理器以 0 和 1 表达假、真的参数。</summary>
+        [InspectorName("布尔值")]
         Bool
     }
 

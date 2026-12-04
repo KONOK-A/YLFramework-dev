@@ -17,7 +17,7 @@ namespace YLFramework.Editor.StateMachine
 
         internal static Rect PopupRect;
 
-        private GUIContent _btnAddStateScript = new GUIContent("Add State Script");
+        private GUIContent _btnAddStateScript = new GUIContent("添加状态脚本");
 
         private GUIStyle _projectBrowserHeaderBgMiddle = null;
 
@@ -87,7 +87,7 @@ namespace YLFramework.Editor.StateMachine
                 MonoScript script = AssetDatabase.LoadAssetAtPath<MonoScript>(path);
                 if (script == null)
                 {
-                    EditorGUILayout.HelpBox($"State '{helper.node.name}'.StateScripts: missing MonoScript GUID '{item.guid}', type '{item.className}'.", MessageType.Error);
+                    EditorGUILayout.HelpBox($"状态「{helper.node.name}」的状态脚本缺失（MonoScript GUID {item.guid}，类型 {item.className}）。", MessageType.Error);
                     continue;
                 }
                 Type type = script.GetClass();
@@ -112,7 +112,7 @@ namespace YLFramework.Editor.StateMachine
                 }
                 else
                 {
-                    displayName = string.Format("{0}<color=yellow>(Script Missing)</color>", type.Name);
+                    displayName = string.Format("{0}<color=yellow>（脚本缺失）</color>", type.Name);
                     _scriptGuiContent.tooltip = "脚本丢失,请检查该脚本是否继承自FSMState!";
                 }
 
@@ -211,13 +211,13 @@ namespace YLFramework.Editor.StateMachine
 
                 GUILayout.Label(EditorGUIUtility.IconContent("icons/processed/unityeditor/animations/animatorstate icon.asset"), GUILayout.Width(30), GUILayout.Height(30));
 
-                EditorGUILayout.LabelField("Name:", GUILayout.Width(60));
+                EditorGUILayout.LabelField("名称", GUILayout.Width(60));
 
                 bool disabled = EditorApplication.isPlaying
                     || helper.node.IsAnyState || helper.node.IsEntryState || helper.node.IsUpState;
 
                 EditorGUI.BeginDisabledGroup(disabled);
-                name = EditorGUILayout.DelayedTextField(helper.node.DisplayName);
+                name = EditorGUILayout.DelayedTextField(StateMachineEditorTools.GetStateLabel(helper.node));
                 EditorGUI.EndDisabledGroup();
 
                 EditorGUILayout.EndHorizontal();
@@ -254,14 +254,14 @@ namespace YLFramework.Editor.StateMachine
 
             var genricMenu = new GenericMenu();
 
-            genricMenu.AddItem(new GUIContent("Remove Script"), false, () =>
+            genricMenu.AddItem(new GUIContent("移除脚本"), false, () =>
             {
-                Undo.RecordObject(helper.controller, "Remove FSM State Script");
+                Undo.RecordObject(helper.controller, "移除状态机状态脚本");
                 helper.node.RemoveStateScript(script);
                 helper.controller.Save();
             });
 
-            genricMenu.AddItem(new GUIContent("Edit Script"), false, () =>
+            genricMenu.AddItem(new GUIContent("编辑脚本"), false, () =>
             {
                 AssetDatabase.OpenAsset(script);
             });

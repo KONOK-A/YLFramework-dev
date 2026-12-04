@@ -74,14 +74,14 @@ namespace YLFramework.Editor.Localization.Excel
         private static Type RequireRoot(ScriptableObjectConfigs root, bool validateExistingReferences = true)
         {
             if (!DataAssetsExcelCommands.IsSavedRoot(root))
-                throw new InvalidOperationException("Select a saved YL DataAssets root under Assets/.");
+                throw new InvalidOperationException("请选择 Assets/ 下已保存的 YL Data Assets 配置根。");
             var errors = new List<string>();
             foreach (var diagnostic in ScriptableObjectConfigsController.Validate(root))
                 errors.Add(diagnostic.Message);
             if (root.configs != null)
                 foreach (var row in root.configs)
                     if (!ScriptableObjectConfigsController.IsOwned(root, row))
-                        errors.Add("Entry is not owned by this root.");
+                        errors.Add("此条目不归当前配置根所有。");
             if (validateExistingReferences)
                 errors.AddRange(LocalizationDataAssetsCommands.Validate(root));
             if (errors.Count != 0)
@@ -96,7 +96,7 @@ namespace YLFramework.Editor.Localization.Excel
         private static void ImportSelected()
         {
             var root = Selection.activeObject as ScriptableObjectConfigs;
-            var path = EditorUtility.OpenFilePanel("Import Localization References", "", "xlsx");
+            var path = EditorUtility.OpenFilePanel("选择本地化引用工作簿", "", "xlsx");
             if (path.Length != 0)
             {
                 var window = ExcelAuthoringCommands.ShowPreview(PreviewImport(root, path));
@@ -108,14 +108,15 @@ namespace YLFramework.Editor.Localization.Excel
         private static void ExportSelected()
         {
             var root = Selection.activeObject as ScriptableObjectConfigs;
-            var path = EditorUtility.SaveFilePanel("Export Localization References", "", root ? root.name : "References", "xlsx");
-            if (path.Length == 0 || (File.Exists(path) && !EditorUtility.DisplayDialog("Replace Workbook", path, "Replace", "Cancel")))
+            var path = EditorUtility.SaveFilePanel("导出本地化引用工作簿", "", root ? root.name : "References", "xlsx");
+            if (path.Length == 0 || (File.Exists(path) &&
+                !EditorUtility.DisplayDialog("覆盖工作簿", $"将覆盖现有工作簿。\n{path}", "覆盖", "取消")))
                 return;
             try
             {
                 Export(root, path);
             }
-            catch (Exception error) { EditorUtility.DisplayDialog("Localization Export Failed", error.Message, "Close"); }
+            catch (Exception error) { EditorUtility.DisplayDialog("本地化引用导出失败", error.Message, "关闭"); }
         }
 
         [MenuItem(ImportMenu, true)]

@@ -11,6 +11,7 @@ using YLFramework.Attributes;
 using YLFramework.Editor.Common;
 using YLFramework.Mission;
 
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Mission
 {
@@ -50,9 +51,7 @@ namespace YLFramework.Editor.Mission
         public override void OnInspectorGUI()
         {
 
-            EditorGUI.BeginDisabledGroup(true);
-            base.OnInspectorGUI();
-            EditorGUI.EndDisabledGroup();
+            DomainInspectorFields.DrawReadOnly(serializedObject);
 
         }
 
@@ -106,7 +105,7 @@ namespace YLFramework.Editor.Mission
                 else
                 {
                     EditorGUI.BeginDisabledGroup(property.IsScript());
-                    EditorGUILayout.PropertyField(property);
+                    DomainInspectorFields.Draw(property);
                     EditorGUI.EndDisabledGroup();
                 }
 

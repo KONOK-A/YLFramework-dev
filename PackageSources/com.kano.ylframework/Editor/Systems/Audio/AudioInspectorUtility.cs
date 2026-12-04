@@ -16,26 +16,20 @@ namespace YLFramework.Editor.Audio
         {
             using (new EditorGUI.DisabledScope(true))
             {
-                Field(serialized, "m_Script");
+                Field(serialized, "m_Script", "脚本");
             }
         }
 
         /// <summary>绘制序列化字段及其子项，替换标签时保留原 Tooltip。</summary>
         /// <param name="serialized">包含目标字段的序列化视图。</param>
         /// <param name="name">字段的序列化路径。</param>
-        /// <param name="label">可选显示标签；null 时使用字段默认标签。</param>
-        internal static void Field(SerializedObject serialized, string name, string label = null)
-        {
-            var property = serialized.FindProperty(name);
-            if (label == null)
-            {
-                EditorGUILayout.PropertyField(property, true);
-            }
-            else
-            {
-                EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip), true);
-            }
-        }
+        /// <param name="label">字段的显示标签。</param>
+        internal static void Field(SerializedObject serialized, string name, string label) =>
+            Field(serialized.FindProperty(name), label);
+
+        /// <summary>保留字段提示并绘制中文标签。复合字段折叠时只绘制自身标签。</summary>
+        internal static bool Field(SerializedProperty property, string label, bool includeChildren = true) =>
+            EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip), includeChildren);
 
         /// <summary>判断整数条件字段是否匹配；多选混合值时仍展示相关配置。</summary>
         /// <param name="property">整数或枚举条件字段。</param>
@@ -52,11 +46,11 @@ namespace YLFramework.Editor.Audio
         /// <param name="serialized">包含 outputRoute 的序列化视图。</param>
         internal static void Route(SerializedObject serialized)
         {
-            EditorGUILayout.LabelField("Output Routing (Optional)", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("输出路由（可选）", EditorStyles.boldLabel);
             var route = serialized.FindProperty("outputRoute");
             var mode = route.FindPropertyRelative("Mode");
             var group = route.FindPropertyRelative("Group");
-            EditorGUILayout.PropertyField(mode);
+            Field(mode, "路由模式");
             var showGroup = mode.intValue == (int)AudioOutputRoute.RouteMode.MixerGroup;
             if (mode.hasMultipleDifferentValues)
             {
@@ -73,18 +67,18 @@ namespace YLFramework.Editor.Audio
             {
                 using (new EditorGUI.DisabledScope(mode.hasMultipleDifferentValues))
                 {
-                    EditorGUILayout.PropertyField(group);
+                    Field(group, "输出组");
                 }
 
                 if (mode.hasMultipleDifferentValues)
                 {
-                    EditorGUILayout.HelpBox("Select a common MixerGroup Mode before editing Group across mixed routes.", MessageType.Info);
+                    EditorGUILayout.HelpBox("各对象的路由模式不同时，请先统一选择混音器组模式，再编辑输出组。", MessageType.Info);
                 }
             }
             else if (group.objectReferenceValue || group.objectReferenceInstanceIDValue != 0 || group.hasMultipleDifferentValues)
             {
-                EditorGUILayout.HelpBox("A hidden Group reference is invalid for Inherit/Direct. Changing Mode does not erase it.", MessageType.Warning);
-                if (GUILayout.Button("Clear Hidden Group Reference"))
+                EditorGUILayout.HelpBox("继承和直接输出模式不接受隐藏的输出组引用。切换模式会保留该引用。", MessageType.Warning);
+                if (GUILayout.Button("清除隐藏的输出组引用"))
                 {
                     group.objectReferenceValue = null;
                 }
@@ -95,11 +89,17 @@ namespace YLFramework.Editor.Audio
         /// <param name="serialized">包含 autoFade 的序列化视图。</param>
         internal static void Fade(SerializedObject serialized)
         {
-            EditorGUILayout.LabelField("Automatic Fades (Clip Seconds)", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("自动淡变（片段秒数）", EditorStyles.boldLabel);
             var fade = serialized.FindProperty("autoFade");
-            EditorGUILayout.PropertyField(fade.FindPropertyRelative("FadeInSeconds"), new GUIContent("Fade In (Seconds)"));
-            EditorGUILayout.PropertyField(fade.FindPropertyRelative("FadeOutSeconds"), new GUIContent("Tail Fade Out (Seconds)"));
-            EditorGUILayout.HelpBox("0 disables a fade. Short clips compress both fades. Looping clips must have a zero tail fade.", MessageType.Info);
+            FadeFields(fade);
+            EditorGUILayout.HelpBox("时长为 0 时停用对应淡变。短片段会压缩淡变时长。循环播放要求尾部淡出时长为 0。", MessageType.Info);
+        }
+
+        /// <summary>绘制与路由配置并列的首尾淡变字段。</summary>
+        internal static void FadeFields(SerializedProperty fade)
+        {
+            Field(fade.FindPropertyRelative("FadeInSeconds"), "淡入（秒）");
+            Field(fade.FindPropertyRelative("FadeOutSeconds"), "尾部淡出（秒）");
         }
 
         /// <summary>从序列化字段构造独立的检查用配置，不提交播放或反写组件。</summary>
@@ -151,7 +151,7 @@ namespace YLFramework.Editor.Audio
             var group = serialized.FindProperty("outputRoute").FindPropertyRelative("Group");
             if (!group.objectReferenceValue && group.objectReferenceInstanceIDValue != 0)
             {
-                Message(serialized, "The stored output Group reference is missing. Assign a live Group for MixerGroup, or explicitly clear the hidden reference for Inherit/Direct in Advanced.", MessageType.Error);
+                Message(serialized, "输出组引用已丢失。使用混音器组模式时，请指定有效的输出组。使用继承或直接输出模式时，请在高级设置中清除隐藏的引用。", MessageType.Error);
             }
         }
 
@@ -188,7 +188,7 @@ namespace YLFramework.Editor.Audio
         {
             // 多选列表长度可能不同，分别追加可避免截短较长列表或继承末项的零权重。
             selection.ApplyModifiedProperties();
-            Undo.SetCurrentGroupName("Add Weighted Audio Clip");
+            Undo.SetCurrentGroupName("添加加权音频片段");
             foreach (var target in selection.targetObjects)
             {
                 using (var serialized = new SerializedObject(target))
@@ -211,7 +211,7 @@ namespace YLFramework.Editor.Audio
         internal static void RemoveWeightedClip(SerializedObject selection, int index)
         {
             selection.ApplyModifiedProperties();
-            Undo.SetCurrentGroupName("Remove Weighted Audio Clip");
+            Undo.SetCurrentGroupName("移除加权音频片段");
             foreach (var target in selection.targetObjects)
             {
                 using (var serialized = new SerializedObject(target))

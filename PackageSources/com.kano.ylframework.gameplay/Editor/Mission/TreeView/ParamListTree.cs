@@ -164,7 +164,7 @@ namespace YLFramework.Editor.Mission
                 _typeStyle.normal.textColor = Color.yellow;
             }
 
-            EditorGUI.LabelField(_nameRect, param.type.ToString(), _typeStyle);
+            EditorGUI.LabelField(_nameRect, MissionParameterInspector.GetTypeLabel(param.type), _typeStyle);
 
             _nameRect.x += _nameRect.width;
             if (Application.isPlaying)
@@ -182,7 +182,7 @@ namespace YLFramework.Editor.Mission
                         EditorGUI.LabelField(_nameRect, param.Value.ToString(), _valueStyle);
                         break;
                     case MissionParamType.Bool:
-                        EditorGUI.LabelField(_nameRect, (Mathf.RoundToInt(param.Value) == 1).ToString(), _valueStyle);
+                        EditorGUI.LabelField(_nameRect, Mathf.RoundToInt(param.Value) == 1 ? "真" : "假", _valueStyle);
                         break;
                 }
 
@@ -245,7 +245,7 @@ namespace YLFramework.Editor.Mission
                 AssetDatabase.SaveAssets();
             });
 
-            menu.AddItem(new GUIContent("Duplicate"), false, () =>
+            menu.AddItem(new GUIContent("创建副本"), false, () =>
             {
                 IList<int> ids = GetSelection();
 
@@ -266,7 +266,7 @@ namespace YLFramework.Editor.Mission
                 AssetDatabase.SaveAssets();
             });
 
-            menu.AddItem(new GUIContent("Copy"), false, () =>
+            menu.AddItem(new GUIContent("复制"), false, () =>
             {
                 List<MissionParameter> p = new List<MissionParameter>();
 
@@ -359,7 +359,7 @@ namespace YLFramework.Editor.Mission
 
             if (GUIUtility.systemCopyBuffer.StartsWith(ParameterCopyFlag))
             {
-                menu.AddItem(new GUIContent("Paste"), false, () =>
+                menu.AddItem(new GUIContent("粘贴"), false, () =>
                 {
                     SetSelection(Array.Empty<int>());
 
@@ -378,20 +378,20 @@ namespace YLFramework.Editor.Mission
             }
             else
             {
-                menu.AddDisabledItem(new GUIContent("Paste"));
+                menu.AddDisabledItem(new GUIContent("粘贴"));
             }
 
             menu.AddSeparator(string.Empty);
 
-            menu.AddItem(new GUIContent("Int"), false, () =>
+            menu.AddItem(new GUIContent(MissionParameterInspector.GetTypeLabel(MissionParamType.Int)), false, () =>
             {
                 CreateMissionParam(MissionParamType.Int);
             });
-            menu.AddItem(new GUIContent("Float"), false, () =>
+            menu.AddItem(new GUIContent(MissionParameterInspector.GetTypeLabel(MissionParamType.Float)), false, () =>
             {
                 CreateMissionParam(MissionParamType.Float);
             });
-            menu.AddItem(new GUIContent("Bool"), false, () =>
+            menu.AddItem(new GUIContent(MissionParameterInspector.GetTypeLabel(MissionParamType.Bool)), false, () =>
             {
                 CreateMissionParam(MissionParamType.Bool);
             });
@@ -522,8 +522,8 @@ namespace YLFramework.Editor.Mission
 
             Undo.IncrementCurrentGroup();
             var undoGroup = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName("Rename mission parameter");
-            Undo.RecordObject(_missionsConfig, "Rename mission parameter");
+            Undo.SetCurrentGroupName("重命名任务参数");
+            Undo.RecordObject(_missionsConfig, "重命名任务参数");
 
             for (int i = 0; i < _missionsConfig.missions.Count; i++)
             {
@@ -537,7 +537,7 @@ namespace YLFramework.Editor.Mission
                 {
                     if (mission.conditions[j].paramName == originalName)
                     {
-                        Undo.RecordObject(mission, "Rename mission parameter");
+                        Undo.RecordObject(mission, "重命名任务参数");
                         mission.conditions[j].paramName = newName;
                         EditorUtility.SetDirty(mission);
                     }
