@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: YLResource_yl-core-resource__scenes_ContentUpdateGroupSchema
   m_EditorClassIdentifier: Unity.Addressables.Editor::UnityEditor.AddressableAssets.Settings.GroupSchemas.ContentUpdateGroupSchema
   m_Group: {fileID: 11400000, guid: 951a3ace4b0dfb749906f3f7590832ab, type: 2}
+  m_SchemaIsEnabled: 1
   m_StaticContent: 0

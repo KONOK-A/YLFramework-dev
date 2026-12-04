@@ -59,6 +59,10 @@ namespace YLFramework.Tests.Resource
             {
                 Undo.ClearUndo(_schema);
             }
+            if (_group)
+            {
+                Undo.ClearUndo(_group);
+            }
 
             if (!string.IsNullOrEmpty(_root))
             {
@@ -72,6 +76,8 @@ namespace YLFramework.Tests.Resource
             var before = Values();
             string schemaPath = AssetDatabase.GetAssetPath(_schema);
             var fileBytes = File.ReadAllBytes(schemaPath);
+            string groupPath = AssetDatabase.GetAssetPath(_group);
+            var groupBytes = File.ReadAllBytes(groupPath);
             var metaBytes = File.ReadAllBytes(schemaPath + ".meta");
             var remoteBuild = Variable(AddressableAssetSettings.kRemoteBuildPath);
             var remoteLoad = Variable(AddressableAssetSettings.kRemoteLoadPath);
@@ -104,7 +110,12 @@ namespace YLFramework.Tests.Resource
             Assert.That(Values(), Is.EqualTo(after));
             Assert.That(EditorUtility.IsDirty(_schema), Is.True);
             Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+#if YL_ADDRESSABLES_5
+            Assert.That(EditorUtility.IsDirty(_group), Is.True);
+#else
             Assert.That(EditorUtility.IsDirty(_group), Is.False);
+#endif
+            Assert.That(File.ReadAllBytes(groupPath), Is.EqualTo(groupBytes));
             Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(fileBytes));
             Assert.That(File.ReadAllBytes(schemaPath + ".meta"), Is.EqualTo(metaBytes));
 
@@ -116,7 +127,15 @@ namespace YLFramework.Tests.Resource
             yield return null;
             Assert.That(Values(), Is.EqualTo(after));
 
-            AssetDatabase.SaveAssetIfDirty(_schema);
+            var saved = ResourceConfigurationSave.Save(InspectPolicy());
+#if YL_ADDRESSABLES_5
+            Assert.That(saved.Saved, Is.EquivalentTo(new[] { groupPath, schemaPath }));
+            Assert.That(File.ReadAllBytes(groupPath), Is.Not.EqualTo(groupBytes));
+#else
+            Assert.That(saved.Saved, Is.EqualTo(new[] { schemaPath }));
+            Assert.That(File.ReadAllBytes(groupPath), Is.EqualTo(groupBytes));
+#endif
+            Assert.That(saved.Blocked, Is.Empty);
             Assert.That(File.ReadAllBytes(schemaPath), Is.Not.EqualTo(fileBytes));
             Assert.That(File.ReadAllBytes(schemaPath + ".meta"), Is.EqualTo(metaBytes));
 
@@ -128,6 +147,24 @@ namespace YLFramework.Tests.Resource
                 }
             }
         }
+
+#if YL_ADDRESSABLES_5
+        [Test]
+        public void GroupToggleRejectsADraftAfterOfficialGroupPolicyChanges()
+        {
+            var draft = new ResourceGroupPolicyEdits.Draft(_group)
+            {
+                InBuild = false,
+                FolderKey = false
+            };
+            var originalSchema = EditorJsonUtility.ToJson(_schema);
+            _group.IncludeInBuild = false;
+            Assert.That(draft.IsCurrent(), Is.False);
+            Assert.Throws<InvalidOperationException>(() => draft.Apply());
+            Assert.That(EditorJsonUtility.ToJson(_schema), Is.EqualTo(originalSchema));
+            Assert.That(_group.IncludeInBuild, Is.False);
+        }
+#endif
 
         [Test]
         public void MissingHalfOfTheSelectedPathLeavesTheWholeDraftUnapplied()
@@ -816,11 +853,11 @@ namespace YLFramework.Tests.Resource
                 var beforeForeign = File.ReadAllBytes(foreignPath);
                 var beforePrefab = File.ReadAllBytes(prefabPath);
 
-                var draft = new ResourceGroupPolicyEdits.Draft(_group) { InBuild = !_schema.IncludeInBuild };
+                var draft = new ResourceGroupPolicyEdits.Draft(_group) { AddressKey = !_schema.IncludeAddressInCatalog };
                 Assert.That(draft.Apply(), Is.True);
                 _settings.OverridePlayerVersion = "selected";
                 otherSettings.OverridePlayerVersion = "other";
-                peerSchema.IncludeInBuild = !peerSchema.IncludeInBuild;
+                peerSchema.IncludeAddressInCatalog = !peerSchema.IncludeAddressInCatalog;
                 prefab.tag = "Respawn";
                 EditorUtility.SetDirty(_settings);
                 EditorUtility.SetDirty(otherSettings);
@@ -881,7 +918,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(AssetDatabase.LoadAllAssetsAtPath(schemaPath), Does.Contain(unrelated));
             var before = File.ReadAllBytes(schemaPath);
 
-            _schema.IncludeInBuild = !_schema.IncludeInBuild;
+            _schema.IncludeAddressInCatalog = !_schema.IncludeAddressInCatalog;
             EditorUtility.SetDirty(_schema);
             var preview = InspectGroups();
             Assert.That(preview.Pending, Is.EqualTo(new[] { schemaPath }));
@@ -925,7 +962,7 @@ namespace YLFramework.Tests.Resource
             var peerPath = AssetDatabase.GetAssetPath(peerSchema);
             var path = AssetDatabase.GetAssetPath(_schema);
             var previous = File.ReadAllBytes(path);
-            _schema.IncludeInBuild = !_schema.IncludeInBuild;
+            _schema.IncludeAddressInCatalog = !_schema.IncludeAddressInCatalog;
             EditorUtility.SetDirty(_schema);
             var policyPreview = InspectPolicy();
             Assert.That(policyPreview.Pending, Is.EqualTo(new[] { path }));
@@ -974,8 +1011,8 @@ namespace YLFramework.Tests.Resource
             var lockedPath = AssetDatabase.GetAssetPath(locked);
             var lateBefore = File.ReadAllBytes(latePath);
             var lockedBefore = File.ReadAllBytes(lockedPath);
-            _schema.IncludeInBuild = !_schema.IncludeInBuild;
-            locked.IncludeInBuild = !locked.IncludeInBuild;
+            _schema.IncludeAddressInCatalog = !_schema.IncludeAddressInCatalog;
+            locked.IncludeAddressInCatalog = !locked.IncludeAddressInCatalog;
 
             ResourceConfigurationSave.Result preview;
             var attributes = File.GetAttributes(lockedPath);
@@ -992,7 +1029,7 @@ namespace YLFramework.Tests.Resource
                 File.SetAttributes(lockedPath, attributes);
             }
 
-            late.IncludeInBuild = !late.IncludeInBuild;
+            late.IncludeAddressInCatalog = !late.IncludeAddressInCatalog;
             var result = ResourceConfigurationSave.Save(preview);
             Assert.That(result.Saved, Is.EqualTo(new[] { path }));
             Assert.That(result.Blocked, Is.Empty);
@@ -1008,7 +1045,7 @@ namespace YLFramework.Tests.Resource
         {
             var path = AssetDatabase.GetAssetPath(_schema);
             var movedPath = Path.GetDirectoryName(path)?.Replace('\\', '/') + "/MovedPolicy.asset";
-            _schema.IncludeInBuild = !_schema.IncludeInBuild;
+            _schema.IncludeAddressInCatalog = !_schema.IncludeAddressInCatalog;
             var preview = InspectPolicy();
             Assert.That(preview.Pending, Is.EqualTo(new[] { path }));
             Assert.That(AssetDatabase.MoveAsset(path, movedPath), Is.Empty);
@@ -1034,7 +1071,7 @@ namespace YLFramework.Tests.Resource
             var foreignPath = AssetDatabase.GetAssetPath(foreign);
             var replacementBytes = File.ReadAllBytes(foreignPath);
             var replacementMetaBytes = File.ReadAllBytes(foreignPath + ".meta");
-            _schema.IncludeInBuild = !_schema.IncludeInBuild;
+            _schema.IncludeAddressInCatalog = !_schema.IncludeAddressInCatalog;
             var preview = InspectPolicy();
             Assert.That(preview.Pending, Is.EqualTo(new[] { path }));
 

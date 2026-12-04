@@ -69,6 +69,14 @@ namespace YLFramework.Editor.Resource
         private const string SaveSettingsAndProfile = "Explicitly save the official Addressables settings and select a valid Profile first.";
         private static bool _isBuilding;
 
+#if YL_ADDRESSABLES_5
+        internal const string PlayerBuilderName = "Schema Driven";
+        private static Type PlayerBuilderType => typeof(BuildScriptSchemaDriven);
+#else
+        internal const string PlayerBuilderName = "Packed";
+        private static Type PlayerBuilderType => typeof(BuildScriptPackedMode);
+#endif
+
         internal enum BuildCheckKind
         {
             ProjectSettings,
@@ -130,13 +138,14 @@ namespace YLFramework.Editor.Resource
 
         internal sealed class BuildPreflight
         {
-            internal BuildPreflight(BuildTarget target, string profileId, string profileName, string builderName,
+            internal BuildPreflight(BuildTarget target, string profileId, string profileName, ScriptableObject builder,
                 bool isRemoteCatalogEnabled, IReadOnlyList<BuildCheck> checks)
             {
                 Target = target;
                 ProfileId = profileId;
                 ProfileName = profileName;
-                BuilderName = builderName;
+                Builder = builder;
+                BuilderName = builder ? builder.name : null;
                 IsRemoteCatalogEnabled = isRemoteCatalogEnabled;
                 Checks = checks;
             }
@@ -154,6 +163,10 @@ namespace YLFramework.Editor.Resource
                 get;
             }
             internal string BuilderName
+            {
+                get;
+            }
+            internal ScriptableObject Builder
             {
                 get;
             }
@@ -238,14 +251,12 @@ namespace YLFramework.Editor.Resource
                 hasNamedProfile ? "请在官方 Profiles 工具核对 Profile 格式并保存设置。" : "请在官方工具选择有效 Profile 并保存设置。",
                 SaveSettingsAndProfile, settings);
 
-            var builders = settings ? settings.DataBuilders : null;
-            var builderIndex = settings ? settings.ActivePlayerDataBuilderIndex : -1;
-            var builder = builders != null && builderIndex >= 0 && builderIndex < builders.Count ? builders[builderIndex] : null;
-            var builderName = builder ? builder.name : null;
-            var isPacked = builder is BuildScriptPackedMode;
-            Add(BuildCheckKind.Builder, isPacked, "Player Builder",
-                builder?.GetType() == typeof(BuildScriptPackedMode) ? "官方 Packed Builder" : "Packed 派生 Builder",
-                "请在官方工具选择正式 Packed 构建器。", "Select the official packed content builder, not a Play Mode simulation builder.",
+            var builder = ReadPlayerBuilder(settings);
+            var builderType = PlayerBuilderType;
+            Add(BuildCheckKind.Builder, builder && builderType.IsInstanceOfType(builder), "Player Builder",
+                builder?.GetType() == builderType ? $"官方 {PlayerBuilderName} Builder" : $"{PlayerBuilderName} 派生 Builder",
+                $"请在官方 Groups 工具选择正式 {PlayerBuilderName} 构建器。",
+                $"Select the official {PlayerBuilderName} content builder or a compatible derived builder.",
                 builder ? builder : settings);
 
             var dirtyAssets = new List<Object>();
@@ -300,8 +311,15 @@ namespace YLFramework.Editor.Resource
                 "请保存打开的场景：" + string.Join("、", dirtyScenes.Select(scene => string.IsNullOrEmpty(scene.name) ? "未命名场景" : scene.name)),
                 "Save your scenes explicitly before an official content build.", sceneAsset);
 
-            return new BuildPreflight(EditorUserBuildSettings.activeBuildTarget, profileId, profileName, builderName,
+            return new BuildPreflight(EditorUserBuildSettings.activeBuildTarget, profileId, profileName, builder,
                 settings && settings.BuildRemoteCatalog, checks);
+        }
+
+        private static ScriptableObject ReadPlayerBuilder(AddressableAssetSettings settings)
+        {
+            var builders = settings ? settings.DataBuilders : null;
+            int index = settings ? settings.ActivePlayerDataBuilderIndex : -1;
+            return builders != null && index >= 0 && index < builders.Count ? builders[index] : null;
         }
 
         private static BuildPreflight RequireBuild(AddressableAssetSettings settings)
@@ -367,6 +385,7 @@ namespace YLFramework.Editor.Resource
                 {
                     throw new InvalidOperationException(WrongSettings);
                 }
+                RequireBuildIdentity(settings, preflight, "content build");
                 AddressableAssetSettings.BuildPlayerContent(out var result);
                 RequireResult(result);
                 cancellation.ThrowIfCancellationRequested();
@@ -417,8 +436,8 @@ namespace YLFramework.Editor.Resource
                     }
 
                     input.Position = 0;
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
-                    // Addressables 2.10.3 会原地替换旧版 BinaryFormatter 状态文件。
+#if YL_ADDRESSABLES_5
+                    // Addressables 5 会原地替换旧版 BinaryFormatter 状态文件。
                     if (input.ReadByte() != 'A' || input.ReadByte() != 'C' || input.ReadByte() != 'S' || input.ReadByte() != 1)
                     {
                         throw new InvalidDataException("The content state is not in the current Addressables format; use the Editor and package that built the target Player.");
@@ -475,10 +494,12 @@ namespace YLFramework.Editor.Resource
 
         private static void RequireBuildIdentity(AddressableAssetSettings settings, BuildPreflight preflight, string operation)
         {
-            if (ResourceGroupPolicyEdits.ReadActiveProfileId(settings) != preflight.ProfileId ||
-                EditorUserBuildSettings.activeBuildTarget != preflight.Target)
+            if (!ResourcePlayModeScripts.IsProjectDefault(settings) ||
+                ResourceGroupPolicyEdits.ReadActiveProfileId(settings) != preflight.ProfileId ||
+                EditorUserBuildSettings.activeBuildTarget != preflight.Target ||
+                ReadPlayerBuilder(settings) != preflight.Builder)
             {
-                throw new InvalidOperationException("The official build Profile or target changed during the " + operation + ".");
+                throw new InvalidOperationException("The official Settings, Profile, target or builder changed during the " + operation + ".");
             }
         }
 
@@ -569,7 +590,8 @@ namespace YLFramework.Editor.Resource
 
         private static void PublishArchive(string path, byte[] bytes)
         {
-            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            // 同目录发布保留原子移动。临时名长度固定，避免长归档名在 Windows 下二次拼接后越界。
+            var temporary = Path.Combine(Path.GetDirectoryName(path), ".yl-" + Path.GetRandomFileName());
             bool isTemporaryCreated = false;
             try
             {

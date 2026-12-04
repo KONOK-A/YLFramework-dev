@@ -103,6 +103,7 @@ function Get-DistributionPackageContent([string] $Root, [switch] $AllowManagedFi
 function Get-DistributionHostPackages([string] $Repository, [object] $EditorProfile, [bool] $HybridCLR) {
     $inputs = @(Get-YLUnityPackageInputs -EditorProfile $EditorProfile)
     $dependencies = [ordered]@{ 'com.unity.ugui' = $EditorProfile.ugui }
+    $dependencies['com.unity.addressables'] = Get-YLUnityAddressablesVersion $EditorProfile
     $sourceManifest = [IO.File]::ReadAllText((Join-Path $Repository $inputs[0])) | ConvertFrom-Json -DateKind String
     foreach ($entry in $sourceManifest.dependencies.PSObject.Properties | Where-Object { $_.Name.StartsWith('com.unity.modules.', [StringComparison]::Ordinal) }) { $dependencies[$entry.Name] = $entry.Value }
     $sourceLock = [IO.File]::ReadAllText((Join-Path $Repository $inputs[1])) | ConvertFrom-Json -DateKind String
@@ -254,6 +255,7 @@ function Invoke-DistributionProcess([object] $HostRecord, [string] $Phase) {
         if ($actual['version'] -cne $expectedVersion) { throw 'Distribution resolved dependency version does not match.' }
         if ($entry.Key -ceq 'com.code-philosophy.hybridclr' -and ($actual['source'] -cne 'Git' -or $lock['dependencies'][$entry.Key]['hash'] -cne $sdk.revision)) { throw 'HybridCLR SDK actual Git revision does not match.' }
     }
+        Assert-YLResourcePackageGraph -Lock $lock -Rows $report['resolvedDependencies'] -EditorVersion $editor.version
     }
     if ((Get-FileHash -LiteralPath (Join-Path $HostRecord.path 'Packages/manifest.json')).Hash -cne $manifestHash) { throw 'Distribution host package manifest inputs changed.' }
     $summary.packages = @($report['packages']); $summary.resolvedDependencies = @($report['resolvedDependencies'])
@@ -383,7 +385,7 @@ try {
     $summary['inputIdentity'] = $identity
     $dependencies = $hostPackages.dependencies
     if ($artifact) {
-        $manifestObject = New-YLRegistryHostManifest -PackageSource $PackageSource -Release $registrySource.release -EntryPackage 'com.kano.ylframework' -RegistryUrl $registrySource.registryUrl
+        $manifestObject = New-YLRegistryHostManifest -PackageSource $PackageSource -Release $registrySource.release -EntryPackage 'com.kano.ylframework' -RegistryUrl $registrySource.registryUrl -EditorVersion $editor.version
         $dependencies = $manifestObject.dependencies
         $expectedPackages = @(foreach ($package in $products) {
             @{ name = $package.id; version = $package.version; root = $null; files = $inventories[$package.id].files; contentSha256 = $inventories[$package.id].sha256
@@ -411,7 +413,11 @@ try {
     $summary.checks++; 'PASS: actual UPM source, pinned package graph, compilation and production asset boundaries'
     if ($RunPlayer) {
         $probeName = if ($HybridCLR) { 'HybridCLRSmoke' } else { 'PlayerSmoke' }
-        $probeReferences = @('YLFramework.Runtime', 'Unity.Addressables', 'Unity.ResourceManager', 'Unity.Profiling.Core'); if ($HybridCLR) { $probeReferences += @('YLFramework.HybridCLR', 'YLFramework.HybridCLR.Sample.Host') }
+        $probeReferences = @(
+            'YLFramework.Runtime', 'Unity.Addressables', 'Unity.ResourceManager'
+            if ($editor.version -ceq '6000.3.27f1') { 'Unity.Profiling.Core' }
+        )
+        if ($HybridCLR) { $probeReferences += @('YLFramework.HybridCLR', 'YLFramework.HybridCLR.Sample.Host') }
         $probeFiles = [ordered]@{
             "Assets/YLTestingDistribution/Smoke/$probeName.cs" = [IO.File]::ReadAllBytes((Join-Path $repository "Tools/Testing/$probeName.cs"))
             'Assets/YLTestingDistribution/Smoke/YLTesting.PlayerSmoke.asmdef' = [Text.Encoding]::UTF8.GetBytes((@{ name = 'YLTesting.PlayerSmoke'; references = $probeReferences; autoReferenced = $false } | ConvertTo-Json -Depth 5) + "`n")
@@ -423,7 +429,7 @@ try {
             $probeFiles['Assets/YLTestingDistribution/HybridEditor/YLTesting.HybridCLR.Editor.asmdef'] = [Text.Encoding]::UTF8.GetBytes((@{
                 name = 'YLTesting.HybridCLR.Editor'; includePlatforms = @('Editor'); autoReferenced = $false
                 references = @('YLFramework.Runtime', 'YLFramework.Editor', 'YLFramework.HybridCLR', 'YLFramework.HybridCLR.Editor', 'YLFramework.HybridCLR.Sample.Editor', 'HybridCLR.Editor', 'HybridCLR.Runtime',
-                    'Unity.Addressables', 'Unity.ResourceManager', 'Unity.Profiling.Core', 'Unity.Addressables.Editor', 'Unity.ScriptableBuildPipeline.Editor')
+                    'Unity.Addressables', 'Unity.ResourceManager', 'Unity.Addressables.Editor', 'Unity.ScriptableBuildPipeline.Editor') + @($probeReferences | Where-Object { $_ -ceq 'Unity.Profiling.Core' })
                 overrideReferences = $true; precompiledReferences = @('Newtonsoft.Json.dll')
             } | ConvertTo-Json -Depth 5) + "`n")
         }

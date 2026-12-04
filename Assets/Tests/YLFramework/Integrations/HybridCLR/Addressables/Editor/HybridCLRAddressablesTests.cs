@@ -1,6 +1,9 @@
 using System;
 using System.IO;
 using System.Linq;
+#if YL_ADDRESSABLES_5
+using System.Reflection;
+#endif
 using System.Text;
 using Newtonsoft.Json;
 using NUnit.Framework;
@@ -55,6 +58,63 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateResourceInputs(_profile));
             Assert.That(EditorJsonUtility.ToJson(_profile), Is.EqualTo(before));
         }
+
+        [Test]
+        public void CodeGroupMustBeIncludedInBuild()
+        {
+            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.ValidateResourceInputs(_profile));
+#if YL_ADDRESSABLES_5
+            _profile.codeGroup.IncludeInBuild = false;
+#else
+            _profile.codeGroup.GetSchema<BundledAssetGroupSchema>().IncludeInBuild = false;
+#endif
+            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateResourceInputs(_profile));
+        }
+
+#if YL_ADDRESSABLES_5
+        [TestCase(true)]
+        [TestCase(false)]
+        public void CodeGroupRequiresEnabledBundledAndUpdateSchemas(bool disableBundle)
+        {
+            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.ValidateResourceInputs(_profile));
+            AddressableAssetGroupSchema schema = disableBundle
+                ? _profile.codeGroup.GetSchema<BundledAssetGroupSchema>()
+                : _profile.codeGroup.GetSchema<ContentUpdateGroupSchema>();
+            schema.IsEnabled = false;
+
+            Assert.That(_profile.codeGroup.IncludeInBuild, Is.True);
+            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateResourceInputs(_profile));
+        }
+
+        [Test]
+        public void MovedCodeEntryKeepsItsHomeFolderAddressPolicy()
+        {
+            var manifest = CreatePayloads();
+            HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest);
+            var homeGroup = _settings.CreateGroup("Code folder", false, false, false, null, typeof(BundledAssetGroupSchema));
+            var homeSchema = homeGroup.GetSchema<BundledAssetGroupSchema>();
+            homeSchema.IncludeFolderKeysInCatalog = true;
+            homeSchema.IncludeAddressesForFolderChildren = true;
+            _profile.codeGroup.GetSchema<BundledAssetGroupSchema>().IncludeFolderKeysInCatalog = false;
+            var home = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(_profile.generatedAssetDirectory), homeGroup);
+            home.SetAddress(_profile.projectId);
+            var manifestPath = _profile.generatedAssetDirectory + "/" + HybridCLRManifest.ManifestPath;
+            var entry = _settings.FindAssetEntry(AssetDatabase.AssetPathToGUID(manifestPath));
+            var linkFolder = typeof(AddressableAssetEntry).GetMethod("SetHomeFolder", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(linkFolder, Is.Not.Null);
+            linkFolder.Invoke(entry, new object[] { home, false });
+            Assert.That(entry.address, Is.EqualTo("hot-demo/hybridclr/manifest.json"));
+            Assert.That(entry.parentGroup, Is.SameAs(_profile.codeGroup));
+            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest));
+
+            homeSchema.IncludeAddressesForFolderChildren = false;
+
+            var error = Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest));
+            Assert.That(error.Message, Does.Contain("folder policy").And.Contain(entry.address));
+            Assert.That(_settings.FindAssetEntry(entry.guid), Is.SameAs(entry));
+            Assert.That(entry.ParentFolderAddress, Is.EqualTo(home.address));
+        }
+#endif
 
         [Test]
         public void ExecutionInputsRejectConcurrentChangesToOfficialAuthoringFacts()

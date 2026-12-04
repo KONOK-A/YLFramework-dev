@@ -15,6 +15,7 @@ using UnityEngine.UIElements;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.ResourceManagement;
+using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using YLFramework.Editor.Resource;
@@ -244,7 +245,8 @@ namespace YLFramework.Tests.ResourceBuild
         private const string SecretUrl = "https://fixture.invalid/?token=url-sentinel";
         private const string SecretCause = "test-inner-exception-sentinel";
         private static readonly Guid DomainToken = Guid.NewGuid();
-        private bool _oldEnabled, _oldFlag;
+        private bool _oldEnabled;
+        private bool _oldFlag;
         private EnterPlayModeOptions _oldOptions;
         private Guid _domain;
         private ResourceSystem _previousService;
@@ -277,6 +279,63 @@ namespace YLFramework.Tests.ResourceBuild
             EditorSettings.enterPlayModeOptions = _oldOptions;
             EditorSettings.enterPlayModeOptionsEnabled = _oldEnabled;
             SessionState.SetBool(ResourceEventHistory.NextPlayFlag, _oldFlag);
+        }
+
+        [UnityTest]
+        public IEnumerator ExitPlayReleasesHeldSceneOnceWithoutDomainReload()
+        {
+            // 显式覆盖两种场景重载设置，不依赖宿主上一次保存的选项。
+            var domainOnly = EnterPlayModeOptions.DisableDomainReload;
+            var both = domainOnly | EnterPlayModeOptions.DisableSceneReload;
+            foreach (var (options, activateOnLoad) in new[] { (both, true), (both, false), (domainOnly, true), (domainOnly, false) })
+            {
+                EditorSettings.enterPlayModeOptions = options;
+                yield return new EnterPlayMode(false);
+                Assert.That(DomainToken, Is.EqualTo(_domain));
+                var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);
+                using var starting = startup.StartAsync();
+                yield return Wait(() => starting.IsDone);
+                var system = starting.TakeResult().Resources;
+                using var loading = system.LoadSceneAsync("ownership/scene", activateOnLoad: activateOnLoad);
+                yield return Wait(() => loading.IsDone);
+                var lease = loading.TakeResult();
+                var scene = lease.Scene;
+                Assert.That(scene.IsValid(), Is.True);
+                Assert.That(scene.isLoaded, Is.EqualTo(activateOnLoad));
+                var field = typeof(SceneLease).GetField("_loadHandle", BindingFlags.NonPublic | BindingFlags.Instance);
+                var handle = (AsyncOperationHandle<SceneInstance>)field.GetValue(lease);
+                int destroyed = 0;
+                handle.Destroyed += _ => destroyed++;
+                Assert.That(handle.IsValid(), Is.True);
+                Assert.That(lease.IsSettled, Is.False);
+
+                // 有意带着租约退出，覆盖已激活和仍在等待激活的场景。不能靠测试主动释放掩盖泄漏。
+                using var locating = system.LoadSceneAsync("ownership/scene");
+                Assert.That(locating.IsDone, Is.False);
+                var pending = system.GetPendingSceneLease(locating);
+                Assert.That(pending, Is.Not.Null);
+                yield return new ExitPlayMode();
+                Assert.That(DomainToken, Is.EqualTo(_domain));
+
+                // 1.29 在返回编辑模式后的 delayCall 中安排重建会话。下一次 Play 须等这一轮完成。
+                bool hasFinishedEditorTurn = false;
+                void FinishEditorTurn() => hasFinishedEditorTurn = true;
+                EditorApplication.delayCall += FinishEditorTurn;
+                try
+                {
+                    yield return Wait(() => hasFinishedEditorTurn && lease.IsSettled);
+                }
+                finally
+                {
+                    EditorApplication.delayCall -= FinishEditorTurn;
+                }
+                Assert.That(locating.IsDone, Is.True);
+                yield return Wait(() => pending.IsSettled);
+                Assert.That(scene.IsValid(), Is.False);
+                Assert.That(handle.IsValid(), Is.False);
+                Assert.That(destroyed, Is.EqualTo(1));
+                Assert.That(ResourceSystem.Current, Is.Null);
+            }
         }
 
         [UnityTest]

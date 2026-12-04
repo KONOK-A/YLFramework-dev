@@ -19,8 +19,8 @@ namespace YLFramework.Editor.Resource
 
         internal static bool TryReadInstalledFormat(string path, out int index)
         {
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
-            // 1.25.0 only reads NRBF. A newer editor's ACD file is not the current preference here.
+#if !YL_ADDRESSABLES_5
+            // 1.29 仅读 NRBF，不能把新版编辑器留下的 ACD 当作当前偏好。
             return TryRead(path, allowBinaryXml: false, out index);
 #else
             return TryRead(path, allowBinaryXml: true, out index);
@@ -40,7 +40,7 @@ namespace YLFramework.Editor.Resource
 
                 using var reader = new BinaryReader(stream, Utf8, leaveOpen: true);
                 uint header = reader.ReadUInt32();
-                if (allowBinaryXml && header == 0x01444341) // Addressables 2.10.3: ACD followed by version 1.
+                if (allowBinaryXml && header == 0x01444341) // Addressables 5 的 ACD 文件头后接版本号 1。
                 {
                     index = new BinaryXmlConfig(reader).Read();
                 }
@@ -59,7 +59,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        /// <summary>读取 2.10.3 写入的无字典 NBFX 记录，验证命名空间与完整文档后仅返回索引。</summary>
+        /// <summary>读取 5 写入的无字典 NBFX 记录，验证命名空间与完整文档后仅返回索引。</summary>
         private sealed class BinaryXmlConfig
         {
             private const int MaximumDepth = 16;
@@ -309,7 +309,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        /// <summary>解析 1.25.0 所写的固定 NRBF 记录结构，只提取整数，不实例化类型。</summary>
+        /// <summary>解析 1.29.0 所写的固定 NRBF 记录结构，只提取整数，不实例化类型。</summary>
         private sealed class LegacyConfig
         {
             private const string ConfigType = "UnityEditor.AddressableAssets.Settings.ProjectConfigData+ConfigSaveData";

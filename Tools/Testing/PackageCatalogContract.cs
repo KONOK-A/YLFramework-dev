@@ -13,6 +13,24 @@ namespace YLFramework.Testing
     {
         public const string HostPath = "YLTesting/PackageCatalog.json";
 
+        public static string AddressablesVersion(string unityVersion) => unityVersion switch
+        {
+            "2022.3.62f3" or "2022.3.62f3c1" => "1.29.0",
+            "6000.3.27f1" => "5.0.0",
+            _ => throw Error("No Addressables profile is declared for this Editor.")
+        };
+
+        public static void AssertArtifactDeclarations(JObject declared, JObject[] ownDirect, bool usesResource, string unityVersion)
+        {
+            string addressablesVersion = usesResource ? AddressablesVersion(unityVersion) : null;
+            int count = ownDirect.Length + (usesResource ? 1 : 0);
+            if (declared == null || declared.Count != count || (string)declared["com.unity.addressables"] != addressablesVersion ||
+                ownDirect.Any(package => (string)declared[Text(package, "name")] != Text(package, "locator")))
+            {
+                throw Error("The host manifest must declare the exact artifact roots and the supported official Addressables pin when required.");
+            }
+        }
+
         public static JObject Load(JObject request, string project, Func<string, JObject> readJson)
         {
             string digest = Text(request, "catalogSha256");
@@ -75,6 +93,24 @@ namespace YLFramework.Testing
                     {
                         if (define.Type != JTokenType.String || !Regex.IsMatch((string)define, @"\A[A-Z][A-Z0-9_]*\z") || !defines.Add((string)define)) { throw Error("Invalid catalog define constraint."); }
                     }
+                    bool player = (bool)assembly["player"];
+                    bool isHybridClrEditor = Text(package, "id") == "com.kano.ylframework.hybridclr" &&
+                        name == "YLFramework.HybridCLR.Editor" && path == "Editor/YLFramework.HybridCLR.Editor.asmdef" && !player;
+                    bool isAddressablesAssembly = Text(package, "id") switch
+                    {
+                        "com.kano.ylframework" =>
+                            (name == "YLFramework.Runtime" && path == "Runtime/YLFramework.Runtime.asmdef" && player) ||
+                            (name == "YLFramework.Editor" && path == "Editor/YLFramework.Editor.asmdef" && !player) ||
+                            (name == "YLFramework.ResourceStartup.Sample.Editor" &&
+                                path == "Samples~/ResourceStartup/Editor/YLFramework.ResourceStartup.Sample.Editor.asmdef" && !player),
+                        "com.kano.ylframework.resource-encryption" =>
+                            (name == "YLFramework.Resource.Encryption" && path == "Runtime/YLFramework.Resource.Encryption.asmdef" && player) ||
+                            (name == "YLFramework.Resource.Encryption.Editor" && path == "Editor/YLFramework.Resource.Encryption.Editor.asmdef" && !player),
+                        _ => isHybridClrEditor
+                    };
+                    bool hasExpectedAddressablesConstraints = isHybridClrEditor
+                        ? defines.Count == 1 && defines.Contains("YL_HYBRIDCLR_9_0_3")
+                        : defines.Count == 0;
                     var versionDefines = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var value in versions)
                     {
@@ -85,11 +121,9 @@ namespace YLFramework.Testing
                             Text(version, "expression") == "1.0.0" && Text(version, "define") == "YL_LOCALIZATION_TMP";
                         string expression = Text(version, "expression");
                         string symbol = Text(version, "define");
-                        bool isAddressablesCode = Text(package, "id") == "com.kano.ylframework" && name == "YLFramework.Editor" &&
-                            path == "Editor/YLFramework.Editor.asmdef" && !(bool)assembly["player"] && defines.Count == 0 &&
-                            Text(version, "name") == "com.unity.addressables" &&
-                            ((expression == "[1.25.0]" && symbol == "YL_ADDRESSABLES_LEGACY_PLAYER_DATA") ||
-                             (expression == "[2.10.3,3.0.0)" && symbol == "YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS"));
+                        bool isAddressablesCode = isAddressablesAssembly && hasExpectedAddressablesConstraints &&
+                            Text(version, "name") == "com.unity.addressables" && expression == "[5.0.0,6.0.0)" &&
+                            symbol == "YL_ADDRESSABLES_5";
                         if (tmpCode || isAddressablesCode)
                         {
                             if (defines.Contains(symbol) || !versionDefines.Add(symbol))
@@ -103,6 +137,10 @@ namespace YLFramework.Testing
                             !defines.Contains(Text(version, "define")) || !versionDefines.Add(Text(version, "define"))) { throw Error("Unknown/unsupported catalog package condition."); }
                     }
                     if (defines.Any(define => define != "DOTWEEN" && !versionDefines.Contains(define))) { throw Error("A catalog define has no explicit supported prerequisite/profile."); }
+                    if (isAddressablesAssembly && !versionDefines.Contains("YL_ADDRESSABLES_5"))
+                    {
+                        throw Error("Missing required Addressables code condition.");
+                    }
                 }
                 foreach (string field in new[] { "requiredFiles", "samples" })
                 {

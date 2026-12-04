@@ -132,7 +132,7 @@ try {
             $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
             $manifest = Read-YLPackageEvidenceJson (Join-Path $root 'PackageSources/com.kano.ylframework/package.json')
             Assert-That ($manifest.dependencies.Contains('com.unity.addressables') -and
-                $manifest.dependencies['com.unity.addressables'] -ceq '1.25.0') 'The main product must own its minimum Addressables dependency without Localization.'
+                $manifest.dependencies['com.unity.addressables'] -ceq '1.29.0') 'The main product must own its minimum Addressables dependency without Localization.'
             $runtime = Read-YLPackageEvidenceJson (Join-Path $root 'PackageSources/com.kano.ylframework/Runtime/YLFramework.Runtime.asmdef')
             foreach ($name in @('Unity.Addressables', 'Unity.ResourceManager')) {
                 Assert-That (@($runtime.references) -ccontains $name) "The main runtime must reference $name directly."
@@ -146,22 +146,24 @@ try {
             Assert-That (($copy.references -join ',') -ceq 'YLFramework.Runtime,Unity.Addressables,Unity.ResourceManager,Unity.Addressables.Editor') 'Addressables cannot disappear when the optional Localization product is absent.'
             Assert-That ($assembly.references.Count -eq 6) 'Projection changed the source assembly.'
         }
-        Test-Case 'Addressables native profiles and resolved package evidence are exact' {
+        Test-Case 'Addressables and SBP native profiles and resolved package evidence are exact' {
             $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
             $configuration = [IO.File]::ReadAllText((Join-Path $root 'Tools/Testing/TestSuites.json')) | ConvertFrom-Json -DateKind String
             foreach ($editor in $configuration.editors) {
-                $expected = if ($editor.version.StartsWith('2022.', [StringComparison]::Ordinal)) { '1.25.0' } else { '2.10.3' }
+                $expected = if ($editor.version.StartsWith('2022.', [StringComparison]::Ordinal)) { '1.29.0' } else { '5.0.0' }
                 Assert-That ((Get-YLUnityAddressablesVersion $editor) -ceq $expected) 'The host version pin must follow its exact declared Editor profile.'
+                $sbp = if ($expected -ceq '1.29.0') { '1.23.4' } else { '4.0.4' }
+                Assert-That ((Get-YLUnityScriptableBuildPipelineVersion $editor) -ceq $sbp) 'The SBP version must follow the exact declared Editor profile.'
             }
-            $locked = @{ dependencies = @{ 'com.unity.addressables' = @{ version = '2.10.3'; source = 'registry' } } }
-            $response = [pscustomobject]@{ addressablesVersion = '2.10.3'; addressablesSource = 'Registry' }
-            $evidence = Assert-YLUnityAddressablesVersion -ExpectedVersion '2.10.3' -Lock $locked -Response $response
-            Assert-That ($evidence.requested -ceq '2.10.3' -and $evidence.resolved -ceq '2.10.3') 'Actual resolution evidence was not returned.'
-            $locked.dependencies['com.unity.addressables'].version = '1.25.0'
-            Assert-Rejected { Assert-YLUnityAddressablesVersion -ExpectedVersion '2.10.3' -Lock $locked -Response $response } 'Addressables|version'
-            $locked.dependencies['com.unity.addressables'].version = '2.10.3'
-            $response.addressablesVersion = '1.25.0'
-            Assert-Rejected { Assert-YLUnityAddressablesVersion -ExpectedVersion '2.10.3' -Lock $locked -Response $response } 'Addressables|version'
+            $locked = @{ dependencies = @{ 'com.unity.addressables' = @{ version = '5.0.0'; source = 'registry' } } }
+            $response = [pscustomobject]@{ addressablesVersion = '5.0.0'; addressablesSource = 'Registry' }
+            $evidence = Assert-YLUnityAddressablesVersion -ExpectedVersion '5.0.0' -Lock $locked -Response $response
+            Assert-That ($evidence.requested -ceq '5.0.0' -and $evidence.resolved -ceq '5.0.0') 'Actual resolution evidence was not returned.'
+            $locked.dependencies['com.unity.addressables'].version = '1.29.0'
+            Assert-Rejected { Assert-YLUnityAddressablesVersion -ExpectedVersion '5.0.0' -Lock $locked -Response $response } 'Addressables|version'
+            $locked.dependencies['com.unity.addressables'].version = '5.0.0'
+            $response.addressablesVersion = '1.29.0'
+            Assert-Rejected { Assert-YLUnityAddressablesVersion -ExpectedVersion '5.0.0' -Lock $locked -Response $response } 'Addressables|version'
         }
         Test-Case 'Packed catalog is an explicit, isolated three-case matrix' {
             $config = Read-YLPackageEvidenceJson ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../TestSuites.json')))
@@ -180,7 +182,7 @@ try {
                 $binary.expectedEncoding -ceq 'binary' -and $binary.define -ceq 'ENABLE_BINARY_CATALOG' -and
                 $modern.expectedEncoding -ceq 'binary' -and $modern.define -ceq '') 'The modern package must never masquerade as legacy binary evidence.'
             Assert-That ($binary.keySuffix -cne $json.keySuffix -and $binary.keySuffix.Contains('ENABLE_BINARY_CATALOG')) 'The binary compile symbol must distinguish owned host and input identities.'
-            Assert-Rejected { Get-YLPackedCatalogProfile -Module ResourcePackedCatalogBinary -EditorProfile $unity6 } '1\.25\.0'
+            Assert-Rejected { Get-YLPackedCatalogProfile -Module ResourcePackedCatalogBinary -EditorProfile $unity6 } '1\.29\.0'
             Assert-That ($null -eq (Get-YLPackedCatalogProfile -Module ResourceAddressables -EditorProfile $unity2022)) 'The ordinary module must not acquire a new compile profile.'
         }
         Test-Case 'Packed catalog definitions accept the native Special dispatcher projection' {
@@ -212,18 +214,18 @@ try {
         Test-Case 'Packed catalog evidence rejects missing, wrong or contradictory log markers' {
             $log = Join-Path $sandbox 'packed-unity.log'
             $packed = @{ expectedEncoding = 'binary'; define = 'ENABLE_BINARY_CATALOG' }
-            $marker = '[PackedContract] Addressables 1.25.0, ENABLE_BINARY_CATALOG=True, ENABLE_JSON_CATALOG=False, runtime catalog=Library/aa/Windows/catalog.bin'
+            $marker = '[PackedContract] Addressables 1.29.0, ENABLE_BINARY_CATALOG=True, ENABLE_JSON_CATALOG=False, runtime catalog=Library/aa/Windows/catalog.bin'
             [IO.File]::WriteAllText($log, "Unity build`r`n$marker`r`nstack trace`r`n")
-            $evidence = Read-YLPackedCatalogEncoding -Log $log -Packed $packed -AddressablesVersion '1.25.0'
+            $evidence = Read-YLPackedCatalogEncoding -Log $log -Packed $packed -AddressablesVersion '1.29.0'
             Assert-That ($evidence.encoding -ceq 'binary' -and $evidence.log -ceq $log -and
                 $evidence.logSha256 -ceq (Get-FileHash -LiteralPath $log).Hash.ToLowerInvariant()) 'Evidence must point to the exact Unity log.'
-            Assert-Rejected { Read-YLPackedCatalogEncoding -Log $log -Packed $packed -AddressablesVersion '2.10.3' } 'encoding'
+            Assert-Rejected { Read-YLPackedCatalogEncoding -Log $log -Packed $packed -AddressablesVersion '5.0.0' } 'encoding'
             [IO.File]::AppendAllText($log, $marker.Replace('.bin', '.json') + "`n")
-            Assert-Rejected { Read-YLPackedCatalogEncoding -Log $log -Packed $packed -AddressablesVersion '1.25.0' } 'encoding'
+            Assert-Rejected { Read-YLPackedCatalogEncoding -Log $log -Packed $packed -AddressablesVersion '1.29.0' } 'encoding'
             [IO.File]::WriteAllText($log, $marker.Replace('CATALOG=True', 'CATALOG=False'))
-            Assert-Rejected { Read-YLPackedCatalogEncoding -Log $log -Packed $packed -AddressablesVersion '1.25.0' } 'symbols'
+            Assert-Rejected { Read-YLPackedCatalogEncoding -Log $log -Packed $packed -AddressablesVersion '1.29.0' } 'symbols'
             [IO.File]::WriteAllText($log, "Expected $marker")
-            Assert-Rejected { Read-YLPackedCatalogEncoding -Log $log -Packed $packed -AddressablesVersion '1.25.0' } 'encoding'
+            Assert-Rejected { Read-YLPackedCatalogEncoding -Log $log -Packed $packed -AddressablesVersion '1.29.0' } 'encoding'
         }
         Test-Case 'Action automatic session gates never open an interactive visual window' {
             . (Join-Path $PSScriptRoot '../Common/Packages.ps1')
@@ -1561,9 +1563,9 @@ try {
                 'Assets/Tests/YLFramework/Infrastructure/Editor/YLTestEntry.cs' = 'class Entry {}'
                 'Assets/Tests/YLFramework/Infrastructure/Editor/YLFramework.Tests.Infrastructure.Editor.asmdef' = '{"name":"Fixture.Entry"}'
                 'Packages/manifest.json' = '{"dependencies":{"com.unity.modules.jsonserialize":"1.0.0","com.unity.modules.audio":"1.0.0","com.unity.modules.accessibility":"1.0.0","com.unity.modules.adaptiveperformance":"1.0.0","com.unity.modules.vectorgraphics":"1.0.0","com.unity.render-pipelines.universal":"17.3.0"}}'
-                'Packages/packages-lock.json' = '{"dependencies":{"com.unity.nuget.newtonsoft-json":{"version":"3.2.2"},"com.unity.addressables":{"version":"2.10.3","source":"registry"}}}'
+                'Packages/packages-lock.json' = '{"dependencies":{"com.unity.nuget.newtonsoft-json":{"version":"3.2.2"},"com.unity.addressables":{"version":"5.0.0","source":"registry"},"com.unity.scriptablebuildpipeline":{"version":"4.0.4","source":"registry"}}}'
                 'Tools/Testing/Profiles/Unity2022/manifest.json' = '{"dependencies":{"com.unity.modules.jsonserialize":"1.0.0","com.unity.modules.audio":"1.0.0","com.unity.render-pipelines.universal":"14.0.12"}}'
-                'Tools/Testing/Profiles/Unity2022/packages-lock.json' = '{"dependencies":{"com.unity.nuget.newtonsoft-json":{"version":"3.2.1"},"com.unity.addressables":{"version":"1.25.0","source":"registry"}}}'
+                'Tools/Testing/Profiles/Unity2022/packages-lock.json' = '{"dependencies":{"com.unity.nuget.newtonsoft-json":{"version":"3.2.1"},"com.unity.addressables":{"version":"1.29.0","source":"registry"},"com.unity.scriptablebuildpipeline":{"version":"1.23.4","source":"registry"}}}'
                 'Unity.exe' = 'native-editor-fixture'
             }
             if ($NativeSdk -ceq 'HybridCLR') {
@@ -1644,9 +1646,10 @@ try {
                 $project = $Arguments[[Array]::IndexOf($Arguments, '-projectPath') + 1]
                 $packagePrefix = if ($EditorVersion -ceq '6000.3.27f1') { 'Packages' } else { 'Tools/Testing/Profiles/Unity2022' }
                 [IO.File]::Copy((Join-Path $repository "$packagePrefix/packages-lock.json"), (Join-Path $project 'Packages/packages-lock.json'), $true)
-                if ($Fault -ceq 'addressables-lock-version') {
+                if ($Fault -cin @('addressables-lock-version', 'sbp-lock-version')) {
                     $changed = [IO.File]::ReadAllText((Join-Path $project 'Packages/packages-lock.json')) | ConvertFrom-Json -AsHashtable
-                    $changed.dependencies['com.unity.addressables'].version = '0.0.0'
+                    $package = if ($Fault -ceq 'addressables-lock-version') { 'com.unity.addressables' } else { 'com.unity.scriptablebuildpipeline' }
+                    $changed.dependencies[$package].version = '0.0.0'
                     [IO.File]::WriteAllText((Join-Path $project 'Packages/packages-lock.json'), (ConvertTo-Json -InputObject $changed -Depth 10))
                 }
                 if ($NativeSdk -ceq 'HybridCLR') {
@@ -1665,6 +1668,8 @@ try {
                     testFrameworkVersion = $editor.testFramework; runtimeReferences = @(); compiledInputs = @(); excludedTests = @(); tests = $tests
                     addressablesVersion = $(if ($Fault -ceq 'addressables-loaded-version') { '0.0.0' } else { Get-YLUnityAddressablesVersion $editor })
                     addressablesSource = 'Registry'
+                    scriptableBuildPipelineVersion = $(if ($Fault -ceq 'sbp-loaded-version') { '0.0.0' } else { Get-YLUnityScriptableBuildPipelineVersion $editor })
+                    scriptableBuildPipelineSource = 'Registry'
                 }
                 if ($request.action -ceq 'Run') {
                     $mode = $request.tests[0].mode
@@ -1710,8 +1715,11 @@ try {
                 $dependencies = $fixture.manifest.dependencies
                 Assert-That ($dependencies.'com.unity.nuget.newtonsoft-json' -ceq $case.newtonsoft) 'The host took Newtonsoft from the wrong source project lock.'
                 Assert-That ($dependencies.'com.unity.ugui' -ceq $case.ugui -and $dependencies.'com.unity.test-framework' -ceq $case.utf) 'The target Editor package profile was lost.'
-                $addressables = if ($case.unity6) { '2.10.3' } else { '1.25.0' }
+                $addressables = if ($case.unity6) { '5.0.0' } else { '1.29.0' }
                 Assert-That ($dependencies.'com.unity.addressables' -ceq $addressables -and $fixture.summary.addressables.resolved -ceq $addressables) 'The exact Addressables profile pin or real resolution verification was lost.'
+                $sbp = if ($case.unity6) { '4.0.4' } else { '1.23.4' }
+                Assert-That ('com.unity.scriptablebuildpipeline' -cnotin $dependencies.PSObject.Properties.Name -and
+                    $fixture.summary.scriptableBuildPipeline.resolved -ceq $sbp -and $fixture.summary.scriptableBuildPipeline.loaded -ceq $sbp) 'The approved SBP version must resolve transitively and be observed in the Editor.'
                 foreach ($module in @('com.unity.modules.accessibility', 'com.unity.modules.adaptiveperformance', 'com.unity.modules.vectorgraphics')) {
                     Assert-That (($module -cin $dependencies.PSObject.Properties.Name) -eq $case.unity6) 'Unity 6-only built-in modules crossed the target Editor package boundary.'
                 }
@@ -1729,9 +1737,9 @@ try {
             }
         }
 
-        foreach ($fault in @('addressables-lock-version', 'addressables-loaded-version')) {
+        foreach ($fault in @('addressables-lock-version', 'addressables-loaded-version', 'sbp-lock-version', 'sbp-loaded-version')) {
             Test-Case "Native Framework rejects actual $fault rather than using the declared version as evidence" {
-                Assert-Rejected { Invoke-NativePackageFixture -Fault $fault } 'Addressables.*version'
+                Assert-Rejected { Invoke-NativePackageFixture -Fault $fault } '(Addressables|Scriptable Build Pipeline).*version'
             }
         }
 
@@ -1959,7 +1967,7 @@ try {
             $fixture = New-ResultFixture
             $process = $fixture.process | Select-Object *, @{ Name = 'pid'; Expression = { 42 } }
             $path = Join-Path $fixture.root 'player.json'
-            $smokeIdentity = @{ InputHash = ('c' * 64); ContentHash = ('d' * 64); AddressablesVersion = '1.25.0' }
+            $smokeIdentity = @{ InputHash = ('c' * 64); ContentHash = ('d' * 64); AddressablesVersion = '1.29.0' }
             $valid = @{
                 schemaVersion = 2; purpose = 'YLTesting.PlayerSmoke'; status = 'Passed'
                 resultId = 'result-1'; hostId = 'host-1'; unityVersion = '2022.3.62f3'; pid = 42
@@ -1981,7 +1989,7 @@ try {
                 @{ frames = 0 }, @{ frames = '2' }, @{ status = 'Failed' }, @{ error = 'runtime error' },
                 @{ scopeCount = 1 }, @{ requestCount = 1 }, @{ pendingWorkCount = 1 }, @{ drainingHandleCount = 1 },
                 @{ leaseCount = '0' }, @{ leaseCount = 1 }, @{ ledgerMeasured = $false }, @{ ledgerMeasured = 'true' },
-                @{ resourceState = 'Running' }, @{ inputHash = ('e' * 64) }, @{ contentHash = ('f' * 64) }, @{ addressablesVersion = '2.10.3' },
+                @{ resourceState = 'Running' }, @{ inputHash = ('e' * 64) }, @{ contentHash = ('f' * 64) }, @{ addressablesVersion = '5.0.0' },
                 @{ cleanupErrors = @('release failed') }, @{ stages = @('Started', 'Shutdown') },
                 @{ stages = @('Started', 'ResourceLoaded', 'EventLifecycle', 'BusyOwnerProtected', 'ResourceReleased', 'Shutdown', 'Shutdown') }
                 @{ stages = @($true, $true, $true, $true, $true, $true) }
@@ -2008,7 +2016,7 @@ try {
             $fixture = New-ResultFixture
             $process = $fixture.process | Select-Object *, @{ Name = 'pid'; Expression = { 42 } }
             $path = Join-Path $fixture.root 'hybrid.json'
-            $smokeIdentity = @{ InputHash = ('c' * 64); ContentHash = ('d' * 64); AddressablesVersion = '1.25.0' }
+            $smokeIdentity = @{ InputHash = ('c' * 64); ContentHash = ('d' * 64); AddressablesVersion = '1.29.0' }
             $payloads = @(@('Metadata', 'mscorlib'), @('Code', 'Hot.Entry'), @('Code', 'Hot.Support') | ForEach-Object {
                 [pscustomobject]@{ role = $_[0]; name = $_[1]; address = ('hybridclr/' + $_[1] + '.bytes'); sha256 = ('e' * 64); length = 4L; mvid = 'e8f0678f-3d6b-474a-b18c-8d68944b857b'; fullName = ($_[1] + ', Version=1.0.0.0, Culture=neutral, PublicKeyToken=null') }
             })

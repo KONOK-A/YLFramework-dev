@@ -227,7 +227,7 @@ namespace YLFramework.Resource.Encryption
                 {
                     return null;
                 }
-                var record = location.ResourceType == typeof(EncryptedMountedBundle)
+                var record = location.ResourceType == typeof(EncryptedBundleMount)
                     ? ResolveMount(location) : ResolveTransfer(location);
                 return record.Binding.SourceId;
             }
@@ -240,7 +240,7 @@ namespace YLFramework.Resource.Encryption
                     internalId = null;
                     return false;
                 }
-                internalId = location.ResourceType == typeof(EncryptedMountedBundle)
+                internalId = location.ResourceType == typeof(EncryptedBundleMount)
                     ? location.InternalId : _files.GetPath(route);
                 return true;
             }
@@ -289,7 +289,7 @@ namespace YLFramework.Resource.Encryption
 
             public EncryptedBundleRecord ResolveMount(IResourceLocation location)
             {
-                if (location.ProviderId != _description.ProviderId || location.ResourceType != typeof(EncryptedMountedBundle) ||
+                if (location.ProviderId != _description.ProviderId || location.ResourceType != typeof(EncryptedBundleMount) ||
                     !_mounts.TryGetValue(location.InternalId, out var record) || location.PrimaryKey != location.InternalId || location.Data != null)
                 {
                     throw new InvalidDataException("Unverified protected mount route.");

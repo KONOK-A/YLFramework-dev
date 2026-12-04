@@ -175,6 +175,17 @@ try {
                 unityVersion = $EditorVersion; packageOrigin = $(if ($FixtureSource -ceq 'Git') { 'GitRemote' } else { 'File' }); expectedTemplateHash = $request.expectedTemplateHash
                 entryPackage = $request.entryPackage; entryPackages = @($request.entryPackages); catalogSha256 = $request.catalogSha256
                 status = 'Completed'; pid = 42; isBatchMode = $true; scriptCompilationFailed = $false; packages = $packages; assemblies = $assemblies }
+            if ($manifest.dependencies.Contains('com.unity.addressables')) {
+                $profile = Get-YLResourcePackageProfile $EditorVersion
+                $aa = $profile.addressables
+                $sbp = $profile.scriptableBuildPipeline
+                $locked['com.unity.addressables'] = @{ version = $aa; source = 'registry'; url = 'https://packages.unity.com'; dependencies = @{ 'com.unity.scriptablebuildpipeline' = $sbp } }
+                $locked['com.unity.scriptablebuildpipeline'] = @{ version = $sbp; source = 'registry'; url = 'https://packages.unity.com'; dependencies = @{} }
+                $report['resolvedDependencies'] = @(
+                    @{ name = 'com.unity.addressables'; version = $aa; source = 'Registry' }
+                    @{ name = 'com.unity.scriptablebuildpipeline'; version = $sbp; source = 'Registry' }
+                )
+            }
             switch ($Fault) {
                 'source' { $packages[0].source = 'Local' }
                 'locator' { $packages[0].packageId = $packages[0].name + '@file:/outside' }

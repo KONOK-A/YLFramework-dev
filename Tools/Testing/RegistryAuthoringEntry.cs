@@ -485,17 +485,34 @@ namespace YLFramework.Testing
                 throw new InvalidOperationException("Invalid frozen package catalog release/entry identity.");
             Pattern(Text(context.release, "sourceCommit"), "^[0-9a-f]{40}$");
             var expectedManifest = new JObject { ["dependencies"] = new JObject() };
-            foreach (var package in Closure(context))
+            var closure = Closure(context);
+            foreach (var package in closure)
             {
                 var id = Text(package, "id");
                 if (Text(request, "packageOrigin") == "Registry") { if (id == Text(request, "entryPackage")) ((JObject)expectedManifest["dependencies"])[id] = Text(package, "version"); }
                 else ((JObject)expectedManifest["dependencies"])[id] = Text(Object(Read(Text(request, "originalManifest")), "dependencies"), id);
             }
+            if (closure.Any(package => Text(package, "id") == "com.kano.ylframework"))
+            {
+                expectedManifest["dependencies"]["com.unity.addressables"] = PackageCatalogContract.AddressablesVersion(Application.unityVersion);
+            }
             expectedManifest["scopedRegistries"] = new JArray(new JObject { ["name"] = "OpenUPM", ["url"] = "https://package.openupm.com",
                 ["scopes"] = Hybrid(context) ? new JArray("com.kano.ylframework", "com.code-philosophy.hybridclr") : new JArray("com.kano.ylframework") });
-            if (!Same(Read(Text(request, "originalManifest")), expectedManifest) || Hash(Path.Combine(host, "Packages/manifest.json")) != Text(request, "originalManifestSha256")) throw new InvalidOperationException("The original minimal manifest changed or prefilled official/SDK dependencies.");
+            if (!Same(Read(Text(request, "originalManifest")), expectedManifest) ||
+                Hash(Path.Combine(host, "Packages/manifest.json")) != Text(request, "originalManifestSha256"))
+            {
+                throw new InvalidOperationException("The original manifest differs from the exact artifact roots and supported official Addressables pin.");
+            }
             foreach (var property in Object(expectedManifest, "dependencies").Properties())
-                if (Text(request, "packageOrigin") == "LocalTarball" && (property.Value.Type != JTokenType.String || !((string)property.Value).StartsWith("file:", StringComparison.Ordinal) || !((string)property.Value).EndsWith(".tgz", StringComparison.Ordinal))) throw new InvalidOperationException("LocalTarball requires actual tgz locators, not unpacked source.");
+            {
+                if (Text(request, "packageOrigin") == "LocalTarball" && property.Name != "com.unity.addressables" &&
+                    (property.Value.Type != JTokenType.String ||
+                     !((string)property.Value).StartsWith("file:", StringComparison.Ordinal) ||
+                     !((string)property.Value).EndsWith(".tgz", StringComparison.Ordinal)))
+                {
+                    throw new InvalidOperationException("LocalTarball requires actual tgz locators, not unpacked source.");
+                }
+            }
             var inputPath = Path.Combine(host, ".yl-inputs.json");
             if (Hash(inputPath) != Text(request, "inputReceiptSha256")) throw new InvalidOperationException("Producer input receipt drifted.");
             context.inputs = Read(inputPath);

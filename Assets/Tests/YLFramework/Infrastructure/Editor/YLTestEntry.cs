@@ -579,10 +579,11 @@ namespace YLFramework.Testing.Editor
                 {
                     var graph = CompilationPipeline.GetAssemblies(AssembliesType.Editor);
                     var runtime = graph.FirstOrDefault(assembly => assembly.name == "YLFramework.Runtime");
-                    var addressables = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()
-                        .SingleOrDefault(package => package.name == "com.unity.addressables");
+                    var registeredPackages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
+                    var addressables = registeredPackages.SingleOrDefault(package => package.name == "com.unity.addressables");
+                    var scriptableBuildPipeline = registeredPackages.SingleOrDefault(package => package.name == "com.unity.scriptablebuildpipeline");
                     var project = Path.GetDirectoryName(Application.dataPath);
-                    var sourcePrefixes = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()
+                    var sourcePrefixes = registeredPackages
                         .Where(package => package.name.StartsWith("com.kano.ylframework", StringComparison.Ordinal))
                         .Select(package => Path.GetFullPath(package.resolvedPath) + Path.DirectorySeparatorChar)
                         .Append(Path.Combine(project, "Assets", "Tests", "YLFramework") + Path.DirectorySeparatorChar)
@@ -607,6 +608,8 @@ namespace YLFramework.Testing.Editor
                         testFrameworkVersion = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(TestRunnerApi).Assembly).version,
                         addressablesVersion = addressables?.version ?? string.Empty,
                         addressablesSource = addressables?.source.ToString() ?? string.Empty,
+                        scriptableBuildPipelineVersion = scriptableBuildPipeline?.version ?? string.Empty,
+                        scriptableBuildPipelineSource = scriptableBuildPipeline?.source.ToString() ?? string.Empty,
                         isBatchMode = Application.isBatchMode,
                         tests = _tests.ToArray(),
                         excludedTests = _excludedTests.ToArray(),
@@ -792,6 +795,8 @@ namespace YLFramework.Testing.Editor
             public string testFrameworkVersion;
             public string addressablesVersion;
             public string addressablesSource;
+            public string scriptableBuildPipelineVersion;
+            public string scriptableBuildPipelineSource;
             public bool isBatchMode;
             public TestRow[] tests;
             public TestRow[] excludedTests;

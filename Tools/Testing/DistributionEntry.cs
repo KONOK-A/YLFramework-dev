@@ -56,8 +56,8 @@ namespace YLFramework.Testing
                         references = assembly.assemblyReferences.Select(reference => reference.name)
                             .Concat(assembly.compiledAssemblyReferences.Select(Path.GetFileName)).ToArray()
                     }).ToArray();
-                    if (player.Any(assembly => Regex.IsMatch(assembly.name, @"TestRunner|nunit|Tests|Acceptance|(?:^|\.)Editor(?:\.|$)", RegexOptions.IgnoreCase)) ||
-                        graph.Any(assembly => assembly.sourceFiles.Any(path => Regex.IsMatch(path.Replace('\\', '/'), @"(?:^|/)Assets/(?:Tests|YLFramework)/"))))
+                    var officialPlayerSdk = InspectUnconsumedTestSdk(player);
+                    if (graph.Any(assembly => assembly.sourceFiles.Any(path => Regex.IsMatch(path.Replace('\\', '/'), @"(?:^|/)Assets/(?:Tests|YLFramework)/"))))
                     {
                         throw new InvalidOperationException("The UPM consumer contains tests or a duplicate legacy product source.");
                     }
@@ -108,7 +108,7 @@ namespace YLFramework.Testing
                             throw new InvalidOperationException("The installed package omitted a required runtime resource: " + required);
                         }
                     }
-                    result = new { status = "Passed", graph, requiredAssemblies, officialEditorSdk, runtimeReferences = references, prefabCount = prefabs.Length, missingScripts = 0 };
+                    result = new { status = "Passed", graph, requiredAssemblies, officialEditorSdk, officialPlayerSdk, runtimeReferences = references, prefabCount = prefabs.Length, missingScripts = 0 };
                 }
                 else if (phase == "HybridConfigure" || phase == "HybridBuild" || phase == "HybridPatch")
                 {
@@ -282,6 +282,58 @@ namespace YLFramework.Testing
             }
         }
 
+        private static JObject InspectUnconsumedTestSdk(Assembly[] player)
+        {
+            // 2022.3 会将官方测试运行器列入候选编译图。单独核验来源和引用，成品仍禁止携带它。
+            const string Runner = "UnityEngine.TestRunner";
+            var node = player.SingleOrDefault(item => item.name == Runner);
+            foreach (var item in player)
+            {
+                if (item == node)
+                {
+                    continue;
+                }
+                if (Regex.IsMatch(item.name, @"TestRunner|nunit|Tests|Acceptance|(?:^|\.)Editor(?:\.|$)", RegexOptions.IgnoreCase) ||
+                    (node != null && (item.assemblyReferences.Any(reference => reference.name == Runner) ||
+                        item.compiledAssemblyReferences.Any(path => Regex.IsMatch(Path.GetFileName(path),
+                            @"^(UnityEngine\.TestRunner|nunit\.framework)\.dll$", RegexOptions.IgnoreCase)))))
+                {
+                    throw new InvalidOperationException("Unexpected Player test assembly or reference: " + item.name);
+                }
+            }
+            if (node == null)
+            {
+                return null;
+            }
+            var evidence = CaptureOfficialEditorSdkNode(node);
+            RequireUnconsumedTestRunner(Application.unityVersion, evidence);
+            return evidence;
+        }
+
+        private static void RequireUnconsumedTestRunner(string unity, JObject evidence)
+        {
+            const string Runner = "UnityEngine.TestRunner";
+            if (!unity.StartsWith("2022.3.", StringComparison.Ordinal) || (string)evidence["assembly"] != Runner ||
+                (string)evidence["package"] != "com.unity.test-framework" || (string)evidence["version"] != "1.1.33" ||
+                (string)evidence["sourceProofMode"] != "OfficialRegistry" || (bool?)evidence["isDirectDependency"] != false)
+            {
+                throw new InvalidOperationException("Unexpected test infrastructure in the Player graph.");
+            }
+            string folder = Path.Combine(Text(evidence, "resolvedPath"), Runner);
+            string path = Path.Combine(folder, Runner + ".asmdef");
+            RejectLinks(path);
+            var definition = ReadJson(path);
+            if ((string)definition["name"] != Runner || definition["autoReferenced"]?.Type != JTokenType.Boolean ||
+                (bool)definition["autoReferenced"] || !(evidence["sources"] is JArray sources) || sources.Count == 0 ||
+                !sources.Children<JObject>()
+                    .All(source => Inside(Text(source, "path"), folder)))
+            {
+                throw new InvalidOperationException("The official test runner must be isolated and not auto-referenced.");
+            }
+            evidence["definitionSha256"] = HashFile(path);
+            evidence["classification"] = "UnconsumedOfficialTestInfrastructure";
+        }
+
         private static string OfficialEditorPackage(string name) => name switch
         {
             "Unity.Addressables.DocExampleCode.Editor.Tests" => "com.unity.addressables",
@@ -323,9 +375,18 @@ namespace YLFramework.Testing
                 bool sourceMatches = builtin ? (string)locked?["source"] == "builtin" :
                     package.source == PackageSource.Registry && (string)locked?["source"] == "registry" &&
                     package.registry?.url == "https://packages.unity.com" && (string)locked?["url"] == package.registry.url;
-                if (!sourceMatches || package.isDirectDependency || (string)locked?["version"] != package.version || locked?["depth"]?.Type != JTokenType.Integer || (int)locked["depth"] <= 0 ||
-                    manifest["dependencies"]?[packageName] != null || package.assetPath != "Packages/" + packageName || package.errors == null || package.errors.Length != 0)
-                    throw new InvalidOperationException("The exact Editor-only SDK node is not the verified indirect official installation: " + assembly.name);
+                // 宿主直接固定 Addressables，测试框架仍只能由官方包间接带入。
+                bool isAddressables = packageName == "com.unity.addressables";
+                var declared = manifest["dependencies"]?[packageName];
+                bool hasExpectedDepth = locked?["depth"]?.Type == JTokenType.Integer &&
+                    (isAddressables ? (int)locked["depth"] == 0 : (int)locked["depth"] > 0);
+                if (!sourceMatches || package.isDirectDependency != isAddressables ||
+                    (string)locked?["version"] != package.version || !hasExpectedDepth ||
+                    (isAddressables ? declared?.Type != JTokenType.String || (string)declared != package.version : declared != null) ||
+                    package.assetPath != "Packages/" + packageName || package.errors == null || package.errors.Length != 0)
+                {
+                    throw new InvalidOperationException("The Editor-only SDK node does not match the official installation: " + assembly.name);
+                }
                 var addressables = packages.Single(value => value.name == "com.unity.addressables");
                 if (addressables.dependencies == null || !addressables.dependencies.Any(dependency => dependency.name == "com.unity.test-framework") ||
                     addressables.source != PackageSource.Registry || addressables.registry?.url != "https://packages.unity.com")
@@ -424,7 +485,18 @@ namespace YLFramework.Testing
             var schemaType = Type.GetType("UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema, Unity.Addressables.Editor", true);
             dynamic group = settings.DefaultGroup;
             dynamic schema = group.GetSchema(schemaType);
-            schema.UseDefaultSchemaSettings = false;
+            var package = PackageInfo.GetAllRegisteredPackages().Single(value => value.name == "com.unity.addressables");
+            bool isSchemaDriven = Version.Parse(package.version).Major == 5;
+            var builder = (object)settings.ActivePlayerDataBuilder;
+            var expectedBuilder = isSchemaDriven ? "BuildScriptSchemaDriven" : "BuildScriptPackedMode";
+            if (builder?.GetType().FullName != "UnityEditor.AddressableAssets.Build.DataBuilders." + expectedBuilder)
+            {
+                throw new InvalidOperationException("Unexpected default content builder in the fresh consumer.");
+            }
+            if (isSchemaDriven)
+            {
+                schema.UseDefaultSchemaSettings = false;
+            }
             schema.BuildPath.SetVariableByName(settings, "Local.BuildPath");
             schema.LoadPath.SetVariableByName(settings, "Local.LoadPath");
             const string path = "Assets/YLTestingDistribution/Message.txt";
@@ -441,7 +513,6 @@ namespace YLFramework.Testing
             var root = (string)addressables.InvokeMember("BuildPath", System.Reflection.BindingFlags.GetField | System.Reflection.BindingFlags.GetProperty |
                 System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, null, null);
             if (!Directory.GetFiles(root, "settings.json", SearchOption.AllDirectories).Any()) throw new InvalidOperationException("Official AA runtime settings were not built.");
-            var package = PackageInfo.GetAllRegisteredPackages().Single(value => value.name == "com.unity.addressables");
             return new JObject { ["contentHash"] = FingerprintDirectory(root), ["addressablesVersion"] = package.version };
         }
 
@@ -1062,10 +1133,7 @@ namespace YLFramework.Testing
             }
             var declared = ReadJson(Path.Combine(Project(), "Packages/manifest.json"))["dependencies"] as JObject;
             var direct = selected.Where(package => !registry || Text(package, "name") == Text(request, "entryPackage")).ToArray();
-            if (declared == null || declared.Count != direct.Length || direct.Any(package => (string)declared[Text(package, "name")] != Text(package, "locator")))
-            {
-                throw new InvalidOperationException("The host manifest prefilled or omitted dependencies outside the exact artifact entry declarations.");
-            }
+            PackageCatalogContract.AssertArtifactDeclarations(declared, direct, selected.Any(package => Text(package, "name") == "com.kano.ylframework"), Application.unityVersion);
             var locked = ReadJson(Path.Combine(Project(), "Packages/packages-lock.json"));
             var depths = ArtifactDepths(request);
             var result = new JArray();

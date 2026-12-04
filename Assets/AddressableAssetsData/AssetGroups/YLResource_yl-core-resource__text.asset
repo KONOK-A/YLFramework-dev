@@ -21,27 +21,34 @@ MonoBehaviour:
     m_SerializedLabels:
     - yl-core-resource/text
     FlaggedDuringContentUpdateRestriction: 0
+    m_FolderGuid:
   - m_GUID: 8162f1fe877c7ce4ea034eb92281eac6
     m_Address: yl-core-resource/YLCoreInvalidRows
     m_ReadOnly: 0
     m_SerializedLabels:
     - yl-core-resource/text
     FlaggedDuringContentUpdateRestriction: 0
+    m_FolderGuid:
   - m_GUID: af1b6478cdec35143a7796c15d1a0ab0
     m_Address: yl-core-resource/YLCoreEmptyRows
     m_ReadOnly: 0
     m_SerializedLabels:
     - yl-core-resource/text
     FlaggedDuringContentUpdateRestriction: 0
+    m_FolderGuid:
   - m_GUID: b23527a3f74eb8f4b83bb000326630ec
     m_Address: yl-core-resource/YLCoreBlankRows
     m_ReadOnly: 0
     m_SerializedLabels:
     - yl-core-resource/text
     FlaggedDuringContentUpdateRestriction: 0
+    m_FolderGuid:
   m_ReadOnly: 0
   m_Settings: {fileID: 11400000, guid: f5e1b459864e8bc4ba5c3b59b2d9aafc, type: 2}
   m_SchemaSet:
     m_Schemas:
     - {fileID: 11400000, guid: cc46ae14c19b18547b394fa64e802df4, type: 2}
     - {fileID: 11400000, guid: 3ce790d0bd6dabb428222442ccaf8d60, type: 2}
+    m_SchemaDisplayOrder: []
+  m_IncludeInBuild: 1
+  m_IncludeInBuildMigrated: 1

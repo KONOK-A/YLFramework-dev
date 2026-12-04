@@ -47,6 +47,11 @@ namespace YLFramework.Resource
         {
             get; set;
         }
+        internal Action<HttpRequestMessage, HttpResponseMessage> OrdinaryResponseReceived
+        {
+            get; set;
+        }
+
         internal Action<string, long> BeforeCheckpointRecordWrite
         {
             get; set;
@@ -265,6 +270,7 @@ namespace YLFramework.Resource
                 deadline.CancelAfter(_artifactInactivityLimit);
                 using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
                 deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+                OrdinaryResponseReceived?.Invoke(request, response);
                 if (checkpoint != null && response.StatusCode != HttpStatusCode.OK)
                 {
                     if (TryReadContinuation(response, artifact, checkpoint, out long length))

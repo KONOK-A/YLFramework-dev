@@ -133,7 +133,7 @@ namespace YLFramework.Resource.Encryption.Editor
             var sources = new Dictionary<string, FrozenFile>(StringComparer.OrdinalIgnoreCase) { [nativePlugin.Path] = nativePlugin };
             var streaming = new Dictionary<string, FrozenFile>(StringComparer.Ordinal);
             List<BundleSource> bundles;
-            var builder = ScriptableObject.CreateInstance<EncryptedPackedBuilder>();
+            var builder = ScriptableObject.CreateInstance<EncryptedContentBuilder>();
             try
             {
                 builder.ProtectedGroups = groups;
@@ -143,10 +143,10 @@ namespace YLFramework.Resource.Encryption.Editor
                 builder.Loopback = allowLoopback;
                 builder.Versioned = versioned != null;
                 builder.PlayerScenes = player.scenes;
-                var output = BuildPacked(settings, builder);
+                var output = BuildEncryptedContent(settings, builder);
                 if (output == null || !string.IsNullOrEmpty(output.Error) || output.IsUpdateContentBuild ||
                     !File.Exists(layoutPath) || ProtectedAssetAudit.DigestFile(layoutPath) == previousLayout || !File.Exists(state))
-                    throw new InvalidDataException("Official Packed Builder did not produce current Bundle, content state and Build Layout outputs: " + output?.Error);
+                    throw new InvalidDataException("Official Addressables builder did not produce current Bundle, content state and Build Layout outputs: " + output?.Error);
 
                 catalogName = builder.CatalogName;
                 routesHash = builder.RoutesSha256;
@@ -338,6 +338,7 @@ namespace YLFramework.Resource.Encryption.Editor
             BuildOutputPaths paths, string privateRoot, string releaseRoot, string stateFolder, string buildPath, string[] reserved,
             string application, string releaseId, bool allowLoopback, out string releasePrefix, bool privateLocal = false)
         {
+            EncryptedContentBuilder.ValidateBuildSettings(settings);
             if (groups.Any(group => !group || group.Settings != settings || !settings.groups.Contains(group) || !group.HasSchema<EncryptedBundleGroupSchema>()) ||
                 groups.Distinct().Count() != groups.Length || groups.Contains(settings.DefaultGroup))
                 throw new InvalidDataException("Select distinct protected groups in this project; the shared default group must remain ordinary.");
@@ -351,7 +352,7 @@ namespace YLFramework.Resource.Encryption.Editor
                 bool protect = groups.Contains(group);
                 if ((auth != null) != protect || (schema?.AssetBundleProviderType.Value == typeof(EncryptedAssetBundleProvider)) != protect)
                     throw new InvalidDataException("All and only encrypted-provider groups must be selected: " + group.Name);
-                if (!schema || !schema.IncludeInBuild)
+                if (!EncryptedContentBuilder.IsIncludedInBuild(group, schema))
                 {
                     if (protect)
                         throw new InvalidDataException("A protected group is excluded from the build: " + group.Name);
@@ -365,16 +366,22 @@ namespace YLFramework.Resource.Encryption.Editor
                 string guid = EncryptedBundleBinding.Hex(group.Guid, 32, "groupGuid");
                 string build = schema.BuildPath.GetValue(settings);
                 string root = LocalPath(Path.GetFullPath(build));
-                string load = EncryptedPackedBuilder.NormalizeLoadPrefix(schema.LoadPath.GetValue(settings));
+                string load = EncryptedContentBuilder.NormalizeLoadPrefix(schema.LoadPath.GetValue(settings));
                 EncryptedBundleDeliveryMode? mode = null;
                 bool local = false;
                 if (protect)
                 {
                     mode = auth.DeliveryMode;
+#if YL_ADDRESSABLES_5
+                    if (!auth.IsEnabled)
+                    {
+                        throw new InvalidDataException("A selected encrypted delivery schema is disabled: " + group.Name);
+                    }
+#endif
                     if (schema.Compression != BundledAssetGroupSchema.BundleCompressionMode.LZ4 || schema.UseAssetBundleCache ||
                         schema.ForceUniqueProvider || schema.AssetLoadMode != AssetLoadMode.RequestedAssetAndDependencies ||
                         schema.UseUnityWebRequestForLocalBundles || schema.GetBundleCachedProviderId() != typeof(EncryptedAssetBundleProvider).FullName
-#if UNITY_6000_3_OR_NEWER
+#if YL_ADDRESSABLES_5
                         || schema.StripDownloadOptions
 #endif
                         )
@@ -462,7 +469,8 @@ namespace YLFramework.Resource.Encryption.Editor
             return backend;
         }
 
-        private static AddressablesPlayerBuildResult BuildPacked(AddressableAssetSettings settings, EncryptedPackedBuilder builder, string previousState = null)
+        private static AddressablesPlayerBuildResult BuildEncryptedContent(AddressableAssetSettings settings,
+            EncryptedContentBuilder builder, string previousState = null)
         {
             bool oldLayout = ProjectConfigData.GenerateBuildLayout;
             var oldFormat = ProjectConfigData.BuildLayoutReportFileFormat;
@@ -481,7 +489,7 @@ namespace YLFramework.Resource.Encryption.Editor
             }
         }
 
-        private static List<BundleSource> FreezeBundles(AddressablesPlayerBuildResult output, EncryptedPackedBuilder builder,
+        private static List<BundleSource> FreezeBundles(AddressablesPlayerBuildResult output, EncryptedContentBuilder builder,
             Dictionary<string, GroupPlan> plans, string[] scenes, string buildPath, string catalogPath,
             Dictionary<string, FrozenFile> streaming, Dictionary<string, FrozenFile> sources, bool loopback,
             IReadOnlyDictionary<string, (ResourceContentArtifact Artifact, FrozenFile File)> retainedOrdinary = null)
@@ -1016,10 +1024,10 @@ namespace YLFramework.Resource.Encryption.Editor
             internal readonly ResourceContentArtifact RetainedOrdinary;
             internal readonly string StagedPath;
 
-            internal readonly EncryptedPackedBuilder.PackedBundle Packed;
+            internal readonly EncryptedContentBuilder.PackedBundle Packed;
 
             internal BundleSource(GroupPlan plan, FrozenFile file, EncryptedBundleBinding binding, string relative, string url,
-                EncryptedPackedBuilder.PackedBundle packed, ResourceContentArtifact retainedOrdinary = null, string stagedPath = null)
+                EncryptedContentBuilder.PackedBundle packed, ResourceContentArtifact retainedOrdinary = null, string stagedPath = null)
             {
                 Plan = plan;
                 File = file;

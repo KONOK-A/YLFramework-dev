@@ -33,6 +33,17 @@ namespace YLFramework.Tests.Resource
         private const string DefaultRegistration = AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName;
         private const string LegacyRegistration = AddressableAssetSettingsDefaultObject.kDefaultConfigAssetName;
 
+        private Action _restoreProjectFocus;
+
+        [TearDown]
+        public void RestoreProjectFocus()
+        {
+            // Unity 测试运行器可能在嵌套等待抛错后直接停止外层枚举。
+            var restore = _restoreProjectFocus;
+            _restoreProjectFocus = null;
+            restore?.Invoke();
+        }
+
         [Test]
         public void WorkbenchMenusRegisterOnlyTheLocalizedRoutes()
         {
@@ -2558,9 +2569,12 @@ namespace YLFramework.Tests.Resource
             var folder = "Assets/YLWorkbenchProjectFocus-" + Guid.NewGuid().ToString("N");
             ResourceWorkbenchWindow window = null;
             EditorWindow project = null;
+            string folderGuid = null;
+            _restoreProjectFocus = Restore;
             try
             {
-                Assert.That(AssetDatabase.CreateFolder("Assets", Path.GetFileName(folder)), Is.Not.Empty);
+                folderGuid = AssetDatabase.CreateFolder("Assets", Path.GetFileName(folder));
+                Assert.That(folderGuid, Is.Not.Empty);
                 Assert.That(AssetDatabase.CreateFolder(folder, "Configuration"), Is.Not.Empty);
                 var settings = AddressableAssetSettings.Create(folder + "/Configuration", "Settings", true, true);
                 var group = settings.DefaultGroup;
@@ -2576,6 +2590,14 @@ namespace YLFramework.Tests.Resource
 
                 project = EditorWindow.GetWindow(projectBrowserType);
                 Assert.That(project, Is.Not.Null);
+                // 新建或被其他页签覆盖的 Project 可能还没有完成第一次原生面板更新。
+                // 先建立真实可交接的窗口，后续仍须观察到地址框自己的 FocusOut。
+                project.ShowTab();
+                project.Focus();
+                bool hasShownProject = false;
+                project.rootVisualElement.schedule.Execute(() => hasShownProject = true);
+                yield return WaitFor(() => hasShownProject && EditorWindow.focusedWindow == project &&
+                    project.rootVisualElement.layout.width > 0);
                 ResourceWorkbenchWindow.OpenForSelection(group);
                 window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
                 window.ShowTab();
@@ -2604,15 +2626,38 @@ namespace YLFramework.Tests.Resource
                 var input = root.focusController.focusedElement;
                 foreach (var selection in new[] { (Cursor: 8, Anchor: 3), (Cursor: 3, Anchor: 8), (Cursor: 5, Anchor: 5) })
                 {
+                    // 上一次返焦可能还有跨布局的选区恢复。先等面板完成该轮更新，再模拟下一次用户选择。
+                    bool isReady = false;
+                    address.schedule.Execute(() => address.schedule.Execute(() => isReady = true));
+                    yield return WaitFor(() => isReady && EditorWindow.focusedWindow == window && HasFocusWithin(address));
                     address.SelectRange(selection.Cursor, selection.Anchor);
                     Assert.That((address.cursorIndex, address.selectIndex), Is.EqualTo(selection));
+
+                    // 窗口交接与面板失焦分开验证，不能把原生窗口尚未切换当成抽屉抢焦。
+                    bool hasLostFocus = false;
+                    void ObserveBlur(FocusOutEvent evt)
+                    {
+                        hasLostFocus = true;
+                    }
+                    address.RegisterCallback<FocusOutEvent>(ObserveBlur, TrickleDown.TrickleDown);
                     project.ShowTab();
                     project.Focus();
-                    yield return WaitFor(() => EditorWindow.focusedWindow == project);
+                    yield return WaitFor(() => EditorWindow.focusedWindow == project && hasLostFocus && !HasFocusWithin(drawer),
+                        () => $"窗口 {EditorWindow.focusedWindow?.GetType().Name}，输入框失焦 {hasLostFocus}，" +
+                            $"面板焦点 {root.focusController.focusedElement}，选区 {selection}。");
+                    address.UnregisterCallback<FocusOutEvent>(ObserveBlur, TrickleDown.TrickleDown);
+                    var hasReclaimedFocus = false;
+                    void ObserveFocus(FocusInEvent evt)
+                    {
+                        hasReclaimedFocus = true;
+                    }
+                    drawer.RegisterCallback<FocusInEvent>(ObserveFocus, TrickleDown.TrickleDown);
                     Selection.activeObject = Selection.activeObject == asset ? group : asset;
                     yield return null;
                     yield return null;
                     Assert.That(EditorWindow.focusedWindow, Is.SameAs(project));
+                    drawer.UnregisterCallback<FocusInEvent>(ObserveFocus, TrickleDown.TrickleDown);
+                    Assert.That(hasReclaimedFocus, Is.False, "Changing the Project selection returned focus to the drawer.");
                     Assert.That(HasFocusWithin(drawer), Is.False, "The inactive Workbench reclaimed drawer focus.");
                     Assert.That(drawer.style.display.value, Is.EqualTo(DisplayStyle.Flex));
 
@@ -2633,6 +2678,17 @@ namespace YLFramework.Tests.Resource
                 yield return WaitFor(() => address.value == continuedDraft,
                     () => $"从 Project 返回后继续输入得到 {address.value}，期望 {continuedDraft}。");
                 Assert.That((address.cursorIndex, address.selectIndex), Is.EqualTo((6, 6)));
+                // 单独模拟仅收到窗口通知、原生面板没有同步失焦的分支。上面的真实窗口交接仍须全部通过。
+                var authoring = (ResourceWorkbenchAuthoringView)typeof(ResourceWorkbenchWindow)
+                    .GetField("_authoring", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
+                address.SelectRange(7, 2);
+                authoring.SetDetailsWindowFocus(false);
+                yield return WaitFor(() => !HasFocusWithin(address));
+                authoring.SetDetailsWindowFocus(true);
+                yield return WaitFor(() => HasFocusWithin(address) &&
+                    (address.cursorIndex, address.selectIndex) == (7, 2));
+                Assert.That(address.value, Is.EqualTo(continuedDraft));
+
                 SendWindowKey(window, KeyCode.Escape, '\u001b');
                 Assert.That(drawer.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(HasFocusWithin(trigger), Is.True);
@@ -2641,6 +2697,11 @@ namespace YLFramework.Tests.Resource
                 Assert.That(File.ReadAllBytes(groupPath), Is.EqualTo(groupBytes));
             }
             finally
+            {
+                RestoreProjectFocus();
+            }
+
+            void Restore()
             {
                 Selection.objects = previousSelection;
                 if (window)
@@ -2656,9 +2717,10 @@ namespace YLFramework.Tests.Resource
                     previousWindow.ShowTab();
                     previousWindow.Focus();
                 }
-                if (AssetDatabase.IsValidFolder(folder))
+                if (!string.IsNullOrEmpty(folderGuid) && AssetDatabase.IsValidFolder(folder))
                 {
-                    AssetDatabase.DeleteAsset(folder);
+                    Assert.That(AssetDatabase.AssetPathToGUID(folder), Is.EqualTo(folderGuid));
+                    Assert.That(AssetDatabase.DeleteAsset(folder), Is.True);
                 }
             }
         }

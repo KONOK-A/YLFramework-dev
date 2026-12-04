@@ -20,9 +20,15 @@ using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Editor.Resource;
 using YLFramework.Resource;
 using Object = UnityEngine.Object;
+#if YL_ADDRESSABLES_5
+using PlayerBuildScript = UnityEditor.AddressableAssets.Build.DataBuilders.BuildScriptSchemaDriven;
+#else
+using PlayerBuildScript = UnityEditor.AddressableAssets.Build.DataBuilders.BuildScriptPackedMode;
+#endif
 
 namespace YLFramework.Tests.Resource
 {
@@ -143,7 +149,7 @@ namespace YLFramework.Tests.Resource
         {
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(AddressableAssetSettings).Assembly);
             Assert.That(package, Is.Not.Null);
-            bool supportsBinaryXml = package.version != "1.25.0";
+            bool supportsBinaryXml = package.version != "1.29.0";
             const string configType = "UnityEditor.AddressableAssets.Settings.ProjectConfigData+ConfigSaveData";
             WithTemporaryCache(path =>
             {
@@ -189,7 +195,7 @@ namespace YLFramework.Tests.Resource
             try
             {
                 localCache.SetValue(null, null);
-                // A non-empty official report list exercises the reference and string-array records on 1.25.0.
+                // 使用非空官方报告列表覆盖 1.29 的引用及字符串数组记录。
                 ProjectConfigData.AddBuildReportFilePath("Library/YLWorkbenchTests/official-build-layout.json");
                 var builders = settings.DataBuilders;
                 int fast = builders.FindIndex(value => value is BuildScriptFastMode);
@@ -273,6 +279,118 @@ namespace YLFramework.Tests.Resource
                     File.SetLastWriteTimeUtc(cachePath, priorStamp);
                 }
             }
+        }
+
+        [UnityTest]
+        public IEnumerator SelectedDerivedBuilderAppearsInThePlayMenuWithoutPassiveCallbacks()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var settings = AddressableAssetSettingsDefaultObject.GetSettings(false);
+            Assert.That(settings, Is.Not.Null);
+            var builders = settings.DataBuilders;
+            string cachePath = ResourcePlayModeScripts.CachePath;
+            byte[] previousCache = File.Exists(cachePath) ? File.ReadAllBytes(cachePath) : null;
+            var previousStamp = File.GetLastWriteTimeUtc(cachePath);
+            var builder = ScriptableObject.CreateInstance<PlayCapablePlayerBuilder>();
+            PlayModeTestWindow window = null;
+            try
+            {
+                builder.name = "自定义播放脚本资产";
+                int index = builders.Count;
+                builders.Add(builder);
+#if YL_ADDRESSABLES_5
+                byte[] cache = BinaryXml(index);
+#else
+                const string ConfigType = "UnityEditor.AddressableAssets.Settings.ProjectConfigData+ConfigSaveData";
+                byte[] cache = LegacyConfig(ConfigType, index);
+#endif
+                File.WriteAllBytes(cachePath, cache);
+                bool isSettingsDirty = EditorUtility.IsDirty(settings);
+
+                window = ScriptableObject.CreateInstance<PlayModeTestWindow>();
+                var button = ResourcePlayModeScripts.CreateButton(() => settings);
+                window.rootVisualElement.Add(button);
+                window.Show();
+                var deadline = EditorApplication.timeSinceStartup + 10;
+                while (!(button.layout.width > 0 && ResourcePlayModeScripts.CanSwitch(settings)) &&
+                    EditorApplication.timeSinceStartup < deadline)
+                {
+                    yield return null;
+                }
+
+                Assert.That(button.layout.width, Is.GreaterThan(0));
+                Assert.That(ResourcePlayModeScripts.CanSwitch(settings), Is.True);
+                ResourcePlayModeScripts.Refresh(button);
+                Assert.That(button.text, Does.Contain(builder.name));
+                Assert.That(builder.CapabilityChecks, Is.Zero);
+                Assert.That(builder.NameReads, Is.Zero);
+                Assert.That(File.ReadAllBytes(cachePath), Is.EqualTo(cache));
+                Assert.That(EditorUtility.IsDirty(settings), Is.EqualTo(isSettingsDirty));
+
+                using var submit = NavigationSubmitEvent.GetPooled();
+                submit.target = button;
+                button.SendEvent(submit);
+                var menu = button.panel.visualTree.Q("workbench-menu");
+                Assert.That(menu, Is.Not.Null);
+                var item = menu.Query<Label>(className: "yl-workbench-menu-caption").ToList().Single(label =>
+                    label.text == PlayCapablePlayerBuilder.MenuName);
+                Assert.That(item.enabledInHierarchy, Is.True);
+                Assert.That(builder.CapabilityChecks, Is.EqualTo(1));
+                Assert.That(builder.NameReads, Is.EqualTo(1));
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+
+                builders.Remove(builder);
+                Object.DestroyImmediate(builder);
+                if (previousCache == null)
+                {
+                    File.Delete(cachePath);
+                }
+                else
+                {
+                    File.WriteAllBytes(cachePath, previousCache);
+                    File.SetLastWriteTimeUtc(cachePath, previousStamp);
+                }
+            }
+        }
+
+        private sealed class PlayCapablePlayerBuilder : PlayerBuildScript
+        {
+            internal const string MenuName = "自定义播放脚本菜单项";
+
+            internal int CapabilityChecks
+            {
+                get; private set;
+            }
+
+            internal int NameReads
+            {
+                get; private set;
+            }
+
+            public override string Name
+            {
+                get
+                {
+                    NameReads++;
+                    return MenuName;
+                }
+            }
+
+            public override bool CanBuildData<T>()
+            {
+                CapabilityChecks++;
+                return typeof(T) == typeof(AddressablesPlayModeBuildResult) || base.CanBuildData<T>();
+            }
+        }
+
+        private sealed class PlayModeTestWindow : EditorWindow
+        {
         }
 
         private static void WithTemporaryCache(Action<string> check)
@@ -504,11 +622,10 @@ namespace YLFramework.Tests.Resource
                 Assert.That(playBuilds, Is.EqualTo(1));
                 Assert.That(playResult.OutputPath, Is.Empty);
                 string settingsGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(settings));
-                Assert.That(PlayerPrefs.GetString(Addressables.kAddressablesRuntimeDataPath), Is.EqualTo("GUID:" + settingsGuid));
+                Assert.That(ReadPreference(Addressables.kAddressablesRuntimeDataPath), Is.EqualTo("GUID:" + settingsGuid));
                 yield return VerifyRepresentativeResource(".AssetDatabaseProvider");
 
-                // Addressables 1.25.0 requests its next initialization via delayCall after EnteredEditMode.
-                // Finish that editor turn before modelling the next user's Play command.
+                // 1.29 进入编辑模式后会通过 delayCall 请求下一次初始化。
                 bool editModeSettled = false;
                 void MarkEditorTurn() => editModeSettled = true;
                 void ObserveExit(PlayModeStateChange state)
@@ -536,7 +653,7 @@ namespace YLFramework.Tests.Resource
                 yield return new EnterPlayMode(false);
                 Assert.That(playBuilds, Is.EqualTo(2));
                 Assert.That(playResult.OutputPath, Does.EndWith("/settings.json"));
-                Assert.That(PlayerPrefs.GetString(Addressables.kAddressablesRuntimeDataPath),
+                Assert.That(ReadPreference(Addressables.kAddressablesRuntimeDataPath),
                     Is.EqualTo("{UnityEngine.AddressableAssets.Addressables.RuntimePath}/settings.json"));
                 yield return VerifyRepresentativeResource(".BundledAssetProvider");
                 yield return new ExitPlayMode();
@@ -652,6 +769,26 @@ namespace YLFramework.Tests.Resource
             }
         }
 
+#if YL_ADDRESSABLES_5
+        private static string ReadPreference(string key)
+        {
+            // SessionState 没有 HasKey。用两个不同默认值区分缺项与已保存的空字符串。
+            var value = SessionState.GetString(key, "");
+            return value == SessionState.GetString(key, "?") ? value : null;
+        }
+
+        private static void RestorePreference(string key, string value)
+        {
+            if (value == null)
+            {
+                SessionState.EraseString(key);
+            }
+            else
+            {
+                SessionState.SetString(key, value);
+            }
+        }
+#else
         private static string ReadPreference(string key) => PlayerPrefs.HasKey(key) ? PlayerPrefs.GetString(key) : null;
 
         private static void RestorePreference(string key, string value)
@@ -665,5 +802,6 @@ namespace YLFramework.Tests.Resource
                 PlayerPrefs.SetString(key, value);
             }
         }
+#endif
     }
 }

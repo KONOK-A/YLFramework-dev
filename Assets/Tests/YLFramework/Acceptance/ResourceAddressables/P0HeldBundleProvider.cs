@@ -13,6 +13,12 @@ using YLFramework.Testing.NativeP0;
 
 namespace YLFramework.Acceptance
 {
+    // 用独立的挂载类型让 Addressables 预下载只处理传输位置。
+    [Preserve]
+    public sealed class P0HeldBundleMount
+    {
+    }
+
     [Preserve]
     public sealed class P0HeldMountedBundle : IAssetBundleResource
     {
@@ -45,7 +51,7 @@ namespace YLFramework.Acceptance
 
         public override void Provide(ProvideHandle handle)
         {
-            bool mount = handle.Location.ResourceType == typeof(P0HeldMountedBundle) && handle.Location.InternalId == MountId;
+            bool mount = handle.Location.ResourceType == typeof(P0HeldBundleMount) && handle.Location.InternalId == MountId;
             if (Entry == null || (!mount && (handle.Location.ResourceType != typeof(IAssetBundleResource) || handle.Location.InternalId != TransferId)))
             {
                 handle.Complete<IAssetBundleResource>(null, false, new InvalidOperationException("Unverified test route."));

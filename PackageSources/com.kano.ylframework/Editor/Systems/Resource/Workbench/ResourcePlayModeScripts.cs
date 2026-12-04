@@ -44,7 +44,7 @@ namespace YLFramework.Editor.Resource
                 return null;
             }
 
-            // 官方默认设置 getter 会注册导入回调，在 1.25 中还会同步处理积压的导入并迁移 Profile。
+            // 官方默认设置 getter 会注册导入回调，在 1.29 中还会同步处理积压的导入并迁移 Profile。
             using var serialized = new SerializedObject(registration);
             return serialized.FindProperty("m_AddressableAssetSettingsGuid")?.stringValue;
         }
@@ -73,7 +73,7 @@ namespace YLFramework.Editor.Resource
             int index;
             try
             {
-                // The builder list can change since the selector opened.
+                // 选择器打开后，构建脚本列表可能发生变化。
                 index = FindBuilderIndex(settings.DataBuilders, target, preferredIndex);
                 if (index < 0 || !(settings.GetDataBuilder(index) is IDataBuilder builder) ||
                     !builder.CanBuildData<AddressablesPlayModeBuildResult>())
@@ -102,7 +102,7 @@ namespace YLFramework.Editor.Resource
                     return SwitchResult.Saved;
                 }
 
-                // The SDK sets its in-memory index before writing, so a retry may have to save the same index.
+                // 官方先更新内存索引再写入文件。重试时可能需要重新保存同一索引。
                 settings.ActivePlayModeDataBuilderIndex = index;
                 if (ResourcePlayModeCache.TryReadInstalledFormat(CachePath, out int writtenIndex) && writtenIndex == index &&
                     settings.ActivePlayModeDataBuilderIndex == index)
@@ -154,8 +154,18 @@ namespace YLFramework.Editor.Resource
                 return "模拟分组";
             }
 
-            // Asset names can be used during passive refresh without calling into custom scripts.
+            // 被动刷新读取资产名，避免调用自定义脚本的 Name。
             return useBuilderName && asset is IDataBuilder builder ? builder.Name : asset.name;
+        }
+
+        private static bool IsOfficialPlayerOnlyBuilder(Type type)
+        {
+            // 派生脚本可以支持 Play Mode。只在显式打开菜单或切换时查询脚本能力。
+#if YL_ADDRESSABLES_5
+            return type == typeof(BuildScriptPackedMode) || type == typeof(BuildScriptSchemaDriven);
+#else
+            return type == typeof(BuildScriptPackedMode);
+#endif
         }
 
         private sealed class ModeControl
@@ -210,7 +220,7 @@ namespace YLFramework.Editor.Resource
 
                 if (change == AddressableAssetSettings.ModificationEvent.ActivePlayModeScriptChanged)
                 {
-                    // The official event runs after the preference has been saved.
+                    // 官方在偏好保存后才发送此事件。
                     _liveIndex = null;
                     _saveUnconfirmed = false;
                     Refresh();
@@ -263,7 +273,7 @@ namespace YLFramework.Editor.Resource
                 int current = _displayIndex.Value;
                 var builders = settings.DataBuilders;
                 var asset = current >= 0 && current < builders.Count ? builders[current] : null;
-                if (!asset || !(asset is IDataBuilder) || asset.GetType() == typeof(BuildScriptPackedMode))
+                if (!asset || asset is not IDataBuilder || IsOfficialPlayerOnlyBuilder(asset.GetType()))
                 {
                     Button.text = "运行模式 · 当前选项不可用 ▾";
                     Button.tooltip = "当前索引没有对应的运行脚本。请显式选择可用模式。";

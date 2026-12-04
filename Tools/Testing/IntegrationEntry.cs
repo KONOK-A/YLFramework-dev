@@ -959,10 +959,7 @@ namespace YLFramework.Testing
             var declared = manifest["dependencies"] as JObject;
             var roots = EntryPackages(request, Catalog(request));
             var direct = selected.Where(package => !registry || roots.Contains(Text(package, "name"))).ToArray();
-            if (declared == null || declared.Count != direct.Length || direct.Any(package => (string)declared[Text(package, "name")] != Text(package, "locator")))
-            {
-                throw new InvalidOperationException("The host manifest prefilled or omitted dependencies outside the exact artifact entry declarations.");
-            }
+            PackageCatalogContract.AssertArtifactDeclarations(declared, direct, selected.Any(package => Text(package, "name") == "com.kano.ylframework"), Application.unityVersion);
             var locked = ReadJson(Path.Combine(Project(), "Packages/packages-lock.json"));
             var depths = ArtifactDepths(request);
             var result = new JArray();

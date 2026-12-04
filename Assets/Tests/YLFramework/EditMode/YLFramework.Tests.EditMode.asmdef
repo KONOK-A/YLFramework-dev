@@ -11,7 +11,8 @@
     "defineConstraints": ["UNITY_INCLUDE_TESTS"],
     "versionDefines": [
         { "name": "com.kano.ylframework.gameplay", "expression": "0.0.0", "define": "YL_GAMEPLAY_PACKAGE" },
-        { "name": "com.kano.ylframework.reddot", "expression": "0.0.0", "define": "YL_REDDOT_PACKAGE" }
+        { "name": "com.kano.ylframework.reddot", "expression": "0.0.0", "define": "YL_REDDOT_PACKAGE" },
+        { "name": "com.unity.addressables", "expression": "[5.0.0,6.0.0)", "define": "YL_ADDRESSABLES_5" }
     ],
     "noEngineReferences": false
 }

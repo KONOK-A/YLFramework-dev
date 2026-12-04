@@ -11,7 +11,16 @@
 - 主包声明 Addressables、UGUI、Json.NET 及所用内置 Unity 模块，Registry 依赖由 UPM 解析。不要拷贝同名替身 DLL；实际解析版本以使用工程的 `Packages/packages-lock.json` 为准。
 - DOTween 和 HybridCLR 是显式选择的集成，按对应手册准备 SDK。普通主包接入不要求 MCP、Odin、MiniExcel 或 HybridCLR。
 
-主包声明的 Addressables 依赖版本为 `1.25.0`；开发宿主在 Unity 6 上使用 `2.10.3`。这些是配置与验证用过的版本，不是对所有中间或更高版本的兼容承诺。业务 asmdef 直接使用 `AssetReference` 等官方类型时另引用 `Unity.Addressables`。安装不初始化资源服务；从[资源制作与构建](Modules/Resource/Authoring.md)开始，目标平台与 Player 交付按[资源交付指南](Modules/Resource/Delivery.md)验证。
+主包、Gameplay 和资源加密包共享一份面向 Unity 2022.3 的 Addressables 依赖声明。**Unity 6 工程请先在 Package Manager 中按名称安装 `com.unity.addressables@5.0.0`**，或在工程 manifest 的 `dependencies` 中显式指定 `"com.unity.addressables": "5.0.0"`。仅安装主包可能解析到 1.x。
+
+| Editor | Addressables | Scriptable Build Pipeline | Player 内容构建器 |
+|---|---|---|---|
+| `2022.3.62f3` | `1.29.0` | `1.23.4` | Packed |
+| `6000.3.27f1` | `5.0.0` | `4.0.4` | Schema Driven |
+
+Scriptable Build Pipeline 由 Addressables 引入。安装后在工程锁文件中核对这两个包的实际版本。上表是成对维护的组合。更换交付工具链时重新构建内容和 Player，签名更新使用新的基线目录。
+
+业务 asmdef 直接使用 `AssetReference` 等官方类型时另引用 `Unity.Addressables`。安装不初始化资源服务；从[资源制作与构建](Modules/Resource/Authoring.md)开始，目标平台与 Player 交付按[资源交付指南](Modules/Resource/Delivery.md)验证。
 
 ## 获取源码
 
@@ -28,7 +37,7 @@ git -C YLFrameworkDev lfs pull
 
 ### 最小主包
 
-1. 打开自己的 Unity 工程，在 `Window > Package Manager` 中选择 `Add package from disk...`（Unity 版本不同，可能显示为 `Install package from disk...`）。
+1. Unity 6 先安装 `com.unity.addressables@5.0.0`。打开自己的 Unity 工程，在 `Window > Package Manager` 中选择 `Add package from disk...`（Unity 版本不同，可能显示为 `Install package from disk...`）。
 2. 选择源码中的 `PackageSources/com.kano.ylframework/package.json`，等待依赖解析和 Unity 编译。
 3. 若业务使用 asmdef，显式引用 `YLFramework.Runtime`；仅 Editor 扩展引用 `YLFramework.Editor`。
 4. 在 Package Manager 的 YLFramework → Samples 导入 [Basic Panels](../Samples~/BasicPanels/README.md) 试用窗口。实例事件入门见[快速开始](QuickStart.md)。
@@ -41,11 +50,12 @@ Workspace/
   MyGame/Packages/manifest.json
 ```
 
-在现有 `dependencies` 中合并所需条目，不覆盖其他依赖：
+Unity 6 将以下两项合并到现有 `dependencies` 中。Unity 2022.3 将示例中的 `5.0.0` 改为 `1.29.0`。保留工程的其他依赖。
 
 ```json
 {
   "dependencies": {
+    "com.unity.addressables": "5.0.0",
     "com.kano.ylframework": "file:../../YLFrameworkDev/PackageSources/com.kano.ylframework"
   }
 }

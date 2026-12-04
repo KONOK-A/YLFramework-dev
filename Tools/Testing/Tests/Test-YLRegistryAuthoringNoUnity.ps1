@@ -59,6 +59,7 @@ try {
     $packages = @(foreach ($id in @((Read-YLPackageCatalog).packages.id)) {
         $packageRoot = Join-Path $payloadRoot $id; $null = [IO.Directory]::CreateDirectory($packageRoot)
         $deps = Get-YLFixtureInternalDependencies -PackageId $id -Version $version
+        if ($id -ceq 'com.kano.ylframework') { $deps['com.unity.addressables'] = '1.29.0' }
         if ($id.EndsWith('.hybridclr')) { $deps['com.code-philosophy.hybridclr'] = '9.0.3' }
         [string[]]$dependencyNames = @($deps.Keys); [Array]::Sort($dependencyNames, [StringComparer]::Ordinal)
         $orderedDeps = [ordered]@{}; foreach ($dependency in $dependencyNames) { $orderedDeps[$dependency] = $deps[$dependency] }; $deps = $orderedDeps
@@ -157,18 +158,26 @@ try {
         try {
             if ($request.phase -ceq 'Inspect') {
                 $ids = if ($request.entryPackage.EndsWith('.hybridclr')) { @('com.kano.ylframework', 'com.kano.ylframework.hybridclr', 'com.code-philosophy.hybridclr') } else { @('com.kano.ylframework') }
+                $ids = @($ids) + @('com.unity.addressables', 'com.unity.scriptablebuildpipeline')
                 $apis = @(foreach ($id in $ids) {
-                    $api = [UnityEditor.PackageManager.PackageInfo]::new(); $api.name = $id; $api.version = $(if ($id -ceq 'com.code-philosophy.hybridclr') { '9.0.3' } else { $version })
+                    $api = [UnityEditor.PackageManager.PackageInfo]::new(); $api.name = $id
+                    $api.version = switch -CaseSensitive ($id) {
+                        'com.code-philosophy.hybridclr' { '9.0.3' }
+                        'com.unity.addressables' { '1.29.0' }
+                        'com.unity.scriptablebuildpipeline' { '1.23.4' }
+                        default { $version }
+                    }
                     $api.packageId = $id + '@' + $api.version; $api.source = [UnityEditor.PackageManager.PackageSource]::Registry
-                    $api.isDirectDependency = $id -ceq $request.entryPackage; $api.resolvedPath = Join-Path $hostRoot ('Library/PackageCache/' + $id)
+                    $api.isDirectDependency = $id -cin @($request.entryPackage, 'com.unity.addressables'); $api.resolvedPath = Join-Path $hostRoot ('Library/PackageCache/' + $id)
                     $null = [IO.Directory]::CreateDirectory($api.resolvedPath)
-                    $api.registry = [UnityEditor.PackageManager.RegistryInfo]::new(); $api.registry.url = $url
+                    $api.registry = [UnityEditor.PackageManager.RegistryInfo]::new(); $api.registry.url = if ($id.StartsWith('com.unity.', [StringComparison]::Ordinal)) { 'https://packages.unity.com' } else { $url }
                     $payload = @($script:payloads | Where-Object { $_.id -ceq $id })
                     $deps = if ($payload.Count -eq 1) { $payload[0].manifest.dependencies } else { @{} }
+                    if ($id -ceq 'com.unity.addressables') { $deps['com.unity.scriptablebuildpipeline'] = '1.23.4' }
                     if ($payload.Count -eq 1) {
                         foreach ($file in $payload[0].files) { $target = Join-Path $api.resolvedPath $file.path; $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)); [IO.File]::Copy((Join-Path $payload[0].root $file.path), $target) }
-                    } else { [IO.File]::WriteAllText((Join-Path $api.resolvedPath 'package.json'), '{"dependencies":{},"name":"com.code-philosophy.hybridclr","version":"9.0.3"}') }
-                    if ($request.packageOrigin -ceq 'LocalTarball' -and $id -cne 'com.code-philosophy.hybridclr') { $api.source = [UnityEditor.PackageManager.PackageSource]::LocalTarball; $m = Read-YLPackageEvidenceJson (Join-Path $hostRoot 'Packages/manifest.json'); $api.packageId = $id + '@' + $m.dependencies[$id]; $api.isDirectDependency = $true }
+                    } else { Save (Join-Path $api.resolvedPath 'package.json') @{ dependencies = $deps; name = $id; version = $api.version } }
+                    if ($request.packageOrigin -ceq 'LocalTarball' -and $id.StartsWith('com.kano.', [StringComparison]::Ordinal)) { $api.source = [UnityEditor.PackageManager.PackageSource]::LocalTarball; $m = Read-YLPackageEvidenceJson (Join-Path $hostRoot 'Packages/manifest.json'); $api.packageId = $id + '@' + $m.dependencies[$id]; $api.isDirectDependency = $true }
                     if ($payload.Count -eq 1) {
                         $manifestPath = Join-Path $api.resolvedPath 'package.json'; $managed = Read-YLPackageEvidenceJson $manifestPath
                         $length = if ($api.source.ToString() -ceq 'LocalTarball') { 32 } else { 40 }
@@ -182,7 +191,7 @@ try {
                 $lock = @{ dependencies = @{} }
                 foreach ($api in $apis) {
                     $deps = @{}; foreach ($dependency in $api.dependencies) { $deps[$dependency.name] = $dependency.version }
-                    $lock.dependencies[$api.name] = @{ version = $(if ($api.source.ToString() -ceq 'LocalTarball') { $api.packageId.Substring($api.name.Length + 1) } else { $api.version }); source = $(if ($api.source.ToString() -ceq 'LocalTarball') { 'local-tarball' } else { 'registry' }); url = $url; depth = $(if ($api.isDirectDependency) { 0 } else { 1 }); dependencies = $deps }
+                    $lock.dependencies[$api.name] = @{ version = $(if ($api.source.ToString() -ceq 'LocalTarball') { $api.packageId.Substring($api.name.Length + 1) } else { $api.version }); source = $(if ($api.source.ToString() -ceq 'LocalTarball') { 'local-tarball' } else { 'registry' }); url = $api.registry.url; depth = $(if ($api.isDirectDependency) { 0 } else { 1 }); dependencies = $deps }
                 }
                 Save (Join-Path $hostRoot 'Packages/packages-lock.json') $lock
             }

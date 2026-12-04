@@ -2,6 +2,14 @@
 #requires -PSEdition Core
 . (Join-Path $PSScriptRoot 'Workspace.ps1')
 
+function Get-YLResourcePackageProfile([string] $EditorVersion) {
+    switch -CaseSensitive ($EditorVersion) {
+        { $_ -cin @('2022.3.62f3', '2022.3.62f3c1') } { return @{ addressables = '1.29.0'; scriptableBuildPipeline = '1.23.4' } }
+        '6000.3.27f1' { return @{ addressables = '5.0.0'; scriptableBuildPipeline = '4.0.4' } }
+        default { throw "No Addressables and Scriptable Build Pipeline profile is declared for Unity $EditorVersion." }
+    }
+}
+
 # Callers own JSON parsing and package-manager metadata authorization.
 function ConvertTo-YLPackageCanonicalToken([Newtonsoft.Json.Linq.JToken] $Token) {
     if ($Token -is [Newtonsoft.Json.Linq.JObject]) {
@@ -54,6 +62,24 @@ function Read-YLPackageCatalog {
             foreach ($define in $assembly['defineConstraints']) {
                 if ($define -isnot [string] -or $define -cnotmatch '^[A-Z][A-Z0-9_]*$' -or -not $defines.Add($define)) { throw 'Unsupported/duplicate catalog define constraint.' }
             }
+            $hybridClrEditor = $package['id'] -ceq 'com.kano.ylframework.hybridclr' -and
+                $assembly['name'] -ceq 'YLFramework.HybridCLR.Editor' -and $path -ceq 'Editor/YLFramework.HybridCLR.Editor.asmdef' -and
+                -not $assembly['player']
+            $addressablesAssembly = switch -CaseSensitive ($assembly['name']) {
+                'YLFramework.Runtime' { $package['id'] -ceq 'com.kano.ylframework' -and $path -ceq 'Runtime/YLFramework.Runtime.asmdef' -and $assembly['player'] }
+                'YLFramework.Editor' { $package['id'] -ceq 'com.kano.ylframework' -and $path -ceq 'Editor/YLFramework.Editor.asmdef' -and -not $assembly['player'] }
+                'YLFramework.ResourceStartup.Sample.Editor' {
+                    $package['id'] -ceq 'com.kano.ylframework' -and
+                        $path -ceq 'Samples~/ResourceStartup/Editor/YLFramework.ResourceStartup.Sample.Editor.asmdef' -and
+                        -not $assembly['player']
+                }
+                'YLFramework.Resource.Encryption' { $package['id'] -ceq 'com.kano.ylframework.resource-encryption' -and $path -ceq 'Runtime/YLFramework.Resource.Encryption.asmdef' -and $assembly['player'] }
+                'YLFramework.Resource.Encryption.Editor' { $package['id'] -ceq 'com.kano.ylframework.resource-encryption' -and $path -ceq 'Editor/YLFramework.Resource.Encryption.Editor.asmdef' -and -not $assembly['player'] }
+                default { $hybridClrEditor }
+            }
+            $hasExpectedAddressablesConstraints = if ($hybridClrEditor) {
+                $defines.Count -eq 1 -and $defines.Contains('YL_HYBRIDCLR_9_0_3')
+            } else { $defines.Count -eq 0 }
             $versionDefines = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
             foreach ($version in $assembly['versionDefines']) {
                 Assert-YLPackageFields $version @('name', 'expression', 'define')
@@ -61,12 +87,10 @@ function Read-YLPackageCatalog {
                     $assembly['name'] -ceq 'YLFramework.Localization.TMP' -and
                     $version['name'] -ceq 'com.unity.textmeshpro' -and $version['expression'] -ceq '1.0.0' -and
                     $version['define'] -ceq 'YL_LOCALIZATION_TMP'
-                $addressablesCode = $package['id'] -ceq 'com.kano.ylframework' -and $assembly['name'] -ceq 'YLFramework.Editor' -and
-                    $path -ceq 'Editor/YLFramework.Editor.asmdef' -and -not $assembly['player'] -and $defines.Count -eq 0 -and
+                $addressablesCode = $addressablesAssembly -and $hasExpectedAddressablesConstraints -and
                     $version['name'] -is [string] -and $version['name'] -ceq 'com.unity.addressables' -and
-                    $version['expression'] -is [string] -and $version['define'] -is [string] -and (
-                        ($version['expression'] -ceq '[1.25.0]' -and $version['define'] -ceq 'YL_ADDRESSABLES_LEGACY_PLAYER_DATA') -or
-                        ($version['expression'] -ceq '[2.10.3,3.0.0)' -and $version['define'] -ceq 'YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS'))
+                    $version['expression'] -is [string] -and $version['expression'] -ceq '[5.0.0,6.0.0)' -and
+                    $version['define'] -is [string] -and $version['define'] -ceq 'YL_ADDRESSABLES_5'
                 if ($tmpCode -or $addressablesCode) {
                     if ($defines.Contains($version['define']) -or -not $versionDefines.Add($version['define'])) {
                         throw 'A native code condition cannot be used as a package catalog assembly gate.'
@@ -80,6 +104,7 @@ function Read-YLPackageCatalog {
                 }
             }
             if (@($defines | Where-Object { $_ -cne 'DOTWEEN' -and -not $versionDefines.Contains($_) }).Count -ne 0) { throw 'A catalog define has no explicit supported prerequisite/profile.' }
+            if ($addressablesAssembly -and -not $versionDefines.Contains('YL_ADDRESSABLES_5')) { throw 'Missing required Addressables code condition.' }
         }
         foreach ($field in @('requiredFiles', 'samples')) {
             if ($package[$field] -isnot [array]) { throw "Catalog $field must be an array." }
@@ -484,14 +509,38 @@ function Get-YLRegistryClosure {
     return @($result.Values)
 }
 
+function Assert-YLResourcePackageGraph {
+    param([Collections.IDictionary] $Lock, [object[]] $Rows, [string] $EditorVersion)
+    $profile = Get-YLResourcePackageProfile $EditorVersion
+    $aaId = 'com.unity.addressables'
+    $sbpId = 'com.unity.scriptablebuildpipeline'
+    $expected = [ordered]@{ $aaId = $profile.addressables; $sbpId = $profile.scriptableBuildPipeline }
+    foreach ($id in $expected.Keys) {
+        $actual = @($Rows | Where-Object { $_['name'] -ceq $id })
+        $locked = $Lock['dependencies'][$id]
+        if ($actual.Count -ne 1 -or $actual[0]['source'] -cne 'Registry' -or $actual[0]['version'] -cne $expected[$id] -or
+            $null -eq $locked -or $locked['source'] -cne 'registry' -or $locked['version'] -cne $expected[$id] -or
+            $locked['url'] -cne 'https://packages.unity.com') {
+            throw "Unity $EditorVersion requires $id $($expected[$id]) from the official Registry. Check the project manifest and generated lock."
+        }
+    }
+    $sdkDependencies = $Lock['dependencies'][$aaId]['dependencies']
+    if ($sdkDependencies -isnot [Collections.IDictionary] -or $sdkDependencies[$sbpId] -cne $profile.scriptableBuildPipeline) {
+        throw "Addressables $($profile.addressables) must declare Scriptable Build Pipeline $($profile.scriptableBuildPipeline) in the generated lock."
+    }
+}
+
 function New-YLRegistryHostManifest {
-    param([ValidateSet('Registry', 'LocalTarball')][string] $PackageSource, [Collections.IDictionary] $Release, [string] $EntryPackage, [string] $RegistryUrl = 'https://package.openupm.com', [string[]] $EntryPackages = @($EntryPackage))
+    param([ValidateSet('Registry', 'LocalTarball')][string] $PackageSource, [Collections.IDictionary] $Release, [string] $EntryPackage, [string] $RegistryUrl = 'https://package.openupm.com', [string[]] $EntryPackages = @($EntryPackage), [string] $EditorVersion)
     if ($RegistryUrl -cne 'https://package.openupm.com') { throw 'Only the approved OpenUPM RegistryUrl is supported.' }
     $packages = @(Get-YLRegistryClosure -Release $Release -EntryPackage $EntryPackage -EntryPackages $EntryPackages)
     $dependencies = [ordered]@{}
     foreach ($package in $packages) {
         if ($PackageSource -ceq 'LocalTarball') { $dependencies[$package.id] = 'file:' + $package.path.Replace('\', '/') }
         elseif ($package.id -cin $EntryPackages) { $dependencies[$package.id] = $package.version }
+    }
+    if ('com.kano.ylframework' -cin $packages.id) {
+        $dependencies['com.unity.addressables'] = (Get-YLResourcePackageProfile $EditorVersion).addressables
     }
     $scopes = @('com.kano.ylframework')
     if ('com.kano.ylframework.hybridclr' -cin $packages.id) { $scopes += 'com.code-philosophy.hybridclr' }
@@ -502,7 +551,7 @@ function Assert-YLRegistryResolvedGraph {
     param([Collections.IDictionary] $Manifest, [Collections.IDictionary] $Lock, [object[]] $Rows, [Collections.IDictionary] $Release,
         [string] $EntryPackage, [ValidateSet('Registry', 'LocalTarball')][string] $PackageSource, [string] $RegistryUrl,
         [string] $EditorVersion, [string] $HostRoot, [string] $CacheRoot, [Collections.IDictionary] $SdkDependencies = @{}, [string[]] $EntryPackages = @($EntryPackage))
-    $expectedManifest = New-YLRegistryHostManifest -PackageSource $PackageSource -Release $Release -EntryPackage $EntryPackage -EntryPackages $EntryPackages -RegistryUrl $RegistryUrl
+    $expectedManifest = New-YLRegistryHostManifest -PackageSource $PackageSource -Release $Release -EntryPackage $EntryPackage -EntryPackages $EntryPackages -RegistryUrl $RegistryUrl -EditorVersion $EditorVersion
     Assert-YLPackageDependencies $Manifest['dependencies'] $expectedManifest.dependencies
     if ($Manifest['scopedRegistries'] -isnot [array] -or $Manifest['scopedRegistries'].Count -ne 1) { throw 'Consumer manifest Registry scope changed.' }
     $scope = $Manifest['scopedRegistries'][0]
@@ -545,6 +594,9 @@ function Assert-YLRegistryResolvedGraph {
         $actual[$id] = $row
     }
     foreach ($id in $expected.Keys) { if (-not $actual.ContainsKey($id)) { throw 'Expected frozen package dependency is missing.' } }
+    if ($expected.ContainsKey('com.kano.ylframework')) {
+        Assert-YLResourcePackageGraph -Lock $Lock -Rows $Rows -EditorVersion $EditorVersion
+    }
     $depths = @{}; $queue = [Collections.Generic.Queue[string]]::new()
     foreach ($id in $Manifest['dependencies'].Keys) { $depths[$id] = 0; $queue.Enqueue($id) }
     while ($queue.Count -gt 0) {
@@ -557,7 +609,9 @@ function Assert-YLRegistryResolvedGraph {
                 if ($observed -cnotmatch '^\d+\.\d+\.\d+$' -or $dependency.Value -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Unsupported official package version constraint.' }
                 $resolved = [version]$observed; $minimum = [version]$dependency.Value
                 $ugui6 = $dependency.Key -ceq 'com.unity.ugui' -and $EditorVersion -ceq '6000.3.27f1' -and $observed -ceq '2.0.0' -and $dependency.Value -ceq '1.0.0'
-                $addressables6 = $dependency.Key -ceq 'com.unity.addressables' -and $EditorVersion -ceq '6000.3.27f1' -and $observed -ceq '2.10.3' -and $dependency.Value -ceq '1.25.0'
+                $addressables6 = $dependency.Key -ceq 'com.unity.addressables' -and $EditorVersion -ceq '6000.3.27f1' -and $observed -ceq '5.0.0' -and (
+                    ($id -cin @('com.kano.ylframework', 'com.kano.ylframework.gameplay', 'com.kano.ylframework.resource-encryption') -and $dependency.Value -ceq '1.29.0') -or
+                    ($id -ceq 'com.unity.localization' -and $actual[$id]['version'] -ceq '1.5.14' -and $dependency.Value -ceq '1.25.0'))
                 if (-not $ugui6 -and -not $addressables6 -and ($resolved -lt $minimum -or $resolved.Major -ne $minimum.Major)) { throw 'Official resolved version violates the declaration/Editor baseline.' }
             } elseif ($observed -cne $dependency.Value) { throw 'Resolved package version violates its frozen dependency declaration.' }
             if (-not $depths.ContainsKey($dependency.Key) -or $depths[$dependency.Key] -gt $depths[$id] + 1) { $depths[$dependency.Key] = $depths[$id] + 1; $queue.Enqueue($dependency.Key) }

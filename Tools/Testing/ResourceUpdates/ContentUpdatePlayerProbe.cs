@@ -3,6 +3,8 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -40,7 +42,7 @@ namespace YLFramework.Testing
             public string k1Path, k2Path, oldAddress, newAddress, preexisting, legacyCacheCatalog;
             public string optionalAddress, retainedAddress, sceneAddress, sceneRootName, sceneObjectName, atlasAddress, atlasSpriteName;
             public string[] optionalRoutes, retainedRoutes;
-            public bool encrypted, observeTransfers;
+            public bool encrypted, observeTransfers, publicHttps, blockPublisher;
             public string spaceFaultRoute;
             public long spaceBeforeBytes, spaceWriteLimit;
             public string reclaimTestPart, inspectStagingRoute, inspectStagingPath, holdRejectedCheckpoint;
@@ -78,6 +80,9 @@ namespace YLFramework.Testing
             public long spaceFirstAvailableBytes;
             public int spacePreflightChecks;
             public TransferRead[] transferReads;
+            public TransferResponse[] transferResponses;
+            public string publicPublisher, checkedDigest, offlineRejection;
+            public int offlineBlockedConnections;
             public long spaceFaultStageBytes;
             public int spaceFaultHResult;
         }
@@ -156,8 +161,78 @@ namespace YLFramework.Testing
         private sealed class TransferRead
         {
             public string target, firstUtc, lastUtc;
-            public long bytes;
+            public long bytes, firstWriteOffset = -1;
             public int reads;
+        }
+
+        [Serializable]
+        private sealed class TransferResponse
+        {
+            public string target, range, ifRange, entity, contentRange, contentEncoding;
+            public int status;
+            public long declared;
+        }
+
+        private sealed class UnavailablePublisherProxy : IDisposable
+        {
+            private readonly TcpListener _listener = new TcpListener(IPAddress.Loopback, 0);
+            private readonly Task _drain;
+            private int _blockedConnections;
+            private int _isStopping;
+
+            internal UnavailablePublisherProxy()
+            {
+                // IL2CPP 的 MonoWebRequestHandler 会覆盖系统默认代理，必须在首次创建正式客户端前显式指定。
+                _listener.Start();
+                try
+                {
+                    var endpoint = (IPEndPoint)_listener.LocalEndpoint;
+#if YL_RESOURCE_PUBLIC_DELIVERY_PROBE
+                    ResourceContentAcceptanceAccess.Proxy = new WebProxy(new Uri("http://127.0.0.1:" + endpoint.Port));
+                    _drain = Task.Run(RejectConnections);
+#else
+                    throw new InvalidOperationException("Offline proof requires the dedicated public acceptance Player.");
+#endif
+                }
+                catch
+                {
+                    _listener.Stop();
+                    throw;
+                }
+            }
+
+            internal int BlockedConnections => Volatile.Read(ref _blockedConnections);
+
+            private void RejectConnections()
+            {
+                while (true)
+                {
+                    try
+                    {
+                        // 不读取或转发请求内容。记录连接后立即断开，供离线对照断言使用。
+                        using var socket = _listener.AcceptSocket();
+                        Interlocked.Increment(ref _blockedConnections);
+                    }
+                    catch (SocketException) when (Volatile.Read(ref _isStopping) != 0)
+                    {
+                        return;
+                    }
+                    catch (ObjectDisposedException) when (Volatile.Read(ref _isStopping) != 0)
+                    {
+                        return;
+                    }
+                }
+            }
+
+            public void Dispose()
+            {
+#if YL_RESOURCE_PUBLIC_DELIVERY_PROBE
+                ResourceContentAcceptanceAccess.Proxy = null;
+#endif
+                Interlocked.Exchange(ref _isStopping, 1);
+                _listener.Stop();
+                _drain.GetAwaiter().GetResult();
+            }
         }
 
         [Serializable]
@@ -179,21 +254,33 @@ namespace YLFramework.Testing
 
         private static CacheReport SnapshotCache(ResourceCacheUsageReport report) => new CacheReport
         {
-            owner = report.Owner.ToString(), root = report.Root, application = report.Application, channel = report.Channel,
-            observedAt = report.ObservedAtUtc.ToString("o"), owned = Count(report.Owned), retained = Count(report.Retained),
-            cleanupCandidates = Count(report.CleanupCandidates), undetermined = Count(report.Undetermined),
+            owner = report.Owner.ToString(),
+            root = report.Root,
+            application = report.Application,
+            channel = report.Channel,
+            observedAt = report.ObservedAtUtc.ToString("o"),
+            owned = Count(report.Owned),
+            retained = Count(report.Retained),
+            cleanupCandidates = Count(report.CleanupCandidates),
+            undetermined = Count(report.Undetermined),
             issues = report.Issues.ToArray(),
             files = report.Files.Select(file => new CacheFile
             {
-                relativePath = file.RelativePath, kind = file.Kind.ToString(), disposition = file.Disposition.ToString(),
-                retention = file.Retention.ToString(), bytes = file.Bytes?.ToString(System.Globalization.CultureInfo.InvariantCulture), hasBytes = file.Bytes.HasValue,
+                relativePath = file.RelativePath,
+                kind = file.Kind.ToString(),
+                disposition = file.Disposition.ToString(),
+                retention = file.Retention.ToString(),
+                bytes = file.Bytes?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                hasBytes = file.Bytes.HasValue,
                 ownershipConfirmed = file.OwnershipConfirmed
             }).ToArray()
         };
 
         private static CacheCount Count(ResourceCacheByteCount count) => new CacheCount
         {
-            certainty = count.Certainty.ToString(), bytes = count.Bytes?.ToString(System.Globalization.CultureInfo.InvariantCulture), hasBytes = count.Bytes.HasValue
+            certainty = count.Certainty.ToString(),
+            bytes = count.Bytes?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            hasBytes = count.Bytes.HasValue
         };
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -246,6 +333,15 @@ namespace YLFramework.Testing
             var configuration = JsonUtility.FromJson<PlayerTrust>(embedded.text);
             Require(configuration.baseUrl == request.baseUrl, "The requested publisher differs from the sealed Player.");
             var publisher = new Uri(configuration.baseUrl);
+            if (request.publicHttps)
+            {
+                Require(publisher.Scheme == Uri.UriSchemeHttps && !publisher.IsLoopback,
+                    "Public delivery requires the sealed HTTPS namespace.");
+                result.publicPublisher = publisher.AbsoluteUri;
+            }
+
+            Require(!request.blockPublisher || request.publicHttps, "Transport isolation applies only to the HTTPS fixture.");
+            using var offline = request.blockPublisher ? new UnavailablePublisherProxy() : null;
             var publicKey = new RSAParameters
             {
                 Modulus = Convert.FromBase64String(configuration.modulus),
@@ -254,13 +350,13 @@ namespace YLFramework.Testing
             var trust = new ResourceContentManifestTrust(configuration.application, configuration.channel, configuration.platform,
                 configuration.compatibility, configuration.settingsSha256,
                 new Dictionary<string, RSAParameters>(StringComparer.Ordinal) { [configuration.keyId] = publicKey },
-                new[] { publisher }, allowLoopbackHttp: true);
+                new[] { publisher }, allowLoopbackHttp: publisher.IsLoopback);
 
             IResourceContentExtension extension = null;
 #if YL_CONTENT_UPDATE_ENCRYPTION
             Require(request.encrypted, "The installed test Player contains the encryption extension.");
             var keys = new Keys(request.k1Path, request.k2Path);
-            var encrypted = new EncryptedResourceContentExtension(keys, allowLoopback: true);
+            var encrypted = new EncryptedResourceContentExtension(keys, allowLoopback: publisher.IsLoopback);
             extension = encrypted;
 #else
             Require(!request.encrypted, "The ordinary Player cannot accept encrypted content.");
@@ -268,8 +364,25 @@ namespace YLFramework.Testing
             var updates = new ResourceContentUpdates(trust, new Uri(publisher, request.announcementRoute), request.userDataPath, extension);
             using var cancelTransfer = request.transferCancelAfterBytes > 0 ? new CancellationTokenSource() : null;
             var transfers = new Dictionary<string, TransferRead>(StringComparer.Ordinal);
+            var responses = new List<TransferResponse>();
             if (request.observeTransfers)
             {
+#if !YL_CONTENT_UPDATE_REPLAY && YL_CONTENT_UPDATE_TUNED
+                updates.OrdinaryResponseReceived = (sent, received) =>
+                {
+                    responses.Add(new TransferResponse
+                    {
+                        target = sent.RequestUri.AbsolutePath,
+                        range = sent.Headers.Range?.ToString(),
+                        ifRange = sent.Headers.IfRange?.ToString(),
+                        status = (int)received.StatusCode,
+                        entity = received.Headers.ETag?.ToString(),
+                        contentRange = received.Content.Headers.ContentRange?.ToString(),
+                        contentEncoding = string.Join(",", received.Content.Headers.ContentEncoding),
+                        declared = received.Content.Headers.ContentLength ?? -1
+                    });
+                };
+#endif
                 updates.ArtifactReceived = (uri, count) =>
                 {
                     string now = DateTime.UtcNow.ToString("o");
@@ -286,6 +399,17 @@ namespace YLFramework.Testing
                         cancelTransfer.Cancel();
                 };
             }
+#if !YL_CONTENT_UPDATE_REPLAY
+            if (request.publicHttps && request.observeTransfers)
+            {
+                updates.BeforeArtifactWrite = (uri, output, _) =>
+                {
+                    var transfer = transfers[uri.AbsolutePath];
+                    if (transfer.firstWriteOffset < 0)
+                        transfer.firstWriteOffset = output.Position;
+                };
+            }
+#endif
 #if !YL_CONTENT_UPDATE_REPLAY && YL_CONTENT_UPDATE_TUNED
             if (!string.IsNullOrEmpty(request.reclaimTestPart))
             {
@@ -374,7 +498,11 @@ namespace YLFramework.Testing
                     var state = updates.ReadState();
                     WriteAtomic(request.stopMarkerPath, JsonUtility.ToJson(new Marker
                     {
-                        pid = result.pid, point = request.stopAt, path = path, generation = state.Generation, activeDigest = state.ActiveDigest
+                        pid = result.pid,
+                        point = request.stopAt,
+                        path = path,
+                        generation = state.Generation,
+                        activeDigest = state.ActiveDigest
                     }));
                     var limit = DateTime.UtcNow.AddSeconds(140);
                     while (!File.Exists(request.releaseMarkerPath))
@@ -516,20 +644,21 @@ namespace YLFramework.Testing
             switch (request.operation)
             {
                 case "prepare":
-                {
-                    using var lease = await startup.Resources.AcquireAsync<ContentUpdateMaterial>(request.oldAddress);
-                    result.held = new Held { before = Measure(lease.Asset) };
+                    {
+                        using var lease = await startup.Resources.AcquireAsync<ContentUpdateMaterial>(request.oldAddress);
+                        result.held = new Held { before = Measure(lease.Asset) };
 #if YL_CONTENT_UPDATE_ENCRYPTION
                     long keyRents = encrypted.KeyRents;
                     long mountAttempts = encrypted.MountAttempts;
                     long keyRequests = keys.TotalRequests;
 #endif
-                    var checkedUpdate = await updates.CheckAsync();
-                    result.operationStatus = checkedUpdate.Status.ToString();
-                    result.operationDetail = checkedUpdate.Rejection?.ToString() + " " + checkedUpdate.Detail;
-                    if (checkedUpdate.Status == ResourceContentCheckStatus.Available)
-                    {
-                        FileStream heldRejected = null;
+                        var checkedUpdate = await updates.CheckAsync();
+                        result.checkedDigest = checkedUpdate.Manifest?.Digest;
+                        result.operationStatus = checkedUpdate.Status.ToString();
+                        result.operationDetail = checkedUpdate.Rejection?.ToString() + " " + checkedUpdate.Detail;
+                        if (checkedUpdate.Status == ResourceContentCheckStatus.Available)
+                        {
+                            FileStream heldRejected = null;
 #if !YL_CONTENT_UPDATE_REPLAY && YL_CONTENT_UPDATE_TUNED
                         if (!string.IsNullOrEmpty(request.holdRejectedCheckpoint))
                         {
@@ -542,32 +671,30 @@ namespace YLFramework.Testing
                             };
                         }
 #endif
-                        try
-                        {
-                            await updates.PrepareAsync(checkedUpdate, cancelTransfer?.Token ?? default);
-                            result.operationStatus = "Prepared";
+                            try
+                            {
+                                await updates.PrepareAsync(checkedUpdate, cancelTransfer?.Token ?? default);
+                                result.operationStatus = "Prepared";
+                            }
+                            catch (Exception error) when (request.observeTransfers &&
+                                error is OperationCanceledException or IOException or System.Net.Http.HttpRequestException or InvalidDataException or ResourceException)
+                            {
+                                result.operationStatus = error is OperationCanceledException
+                                    ? (cancelTransfer?.IsCancellationRequested == true ? "TransferCanceled" : "TransferTimeout") :
+                                    error is ResourceException resourceFailure ? resourceFailure.Kind.ToString() : "TransferFailed";
+                                result.operationDetail = error.ToString();
+                            }
+                            finally { heldRejected?.Dispose(); }
                         }
-                        catch (Exception error) when (request.observeTransfers &&
-                            error is OperationCanceledException or IOException or System.Net.Http.HttpRequestException or InvalidDataException or ResourceException)
-                        {
-                            result.operationStatus = error is OperationCanceledException
-                                ? (cancelTransfer?.IsCancellationRequested == true ? "TransferCanceled" : "TransferTimeout") :
-                                error is ResourceException resourceFailure ? resourceFailure.Kind.ToString() : "TransferFailed";
-                            result.operationDetail = error.ToString();
-                        }
-                        finally { heldRejected?.Dispose(); }
-                    }
-                    if (request.observeTransfers)
-                        result.transferReads = transfers.Values.ToArray();
 #if YL_CONTENT_UPDATE_ENCRYPTION
                     result.prepareKeyRents = encrypted.KeyRents - keyRents;
                     result.prepareMountAttempts = encrypted.MountAttempts - mountAttempts;
                     result.prepareKeyRequests = keys.TotalRequests - keyRequests;
 #endif
-                    result.held.after = Measure(lease.Asset);
-                    result.held.newFound = await HasLocationAsync(request.newAddress);
-                    break;
-                }
+                        result.held.after = Measure(lease.Asset);
+                        result.held.newFound = await HasLocationAsync(request.newAddress);
+                        break;
+                    }
                 case "retry":
                     Require(await updates.RetryPreparedAsync(), "No local candidate was available for explicit retry.");
                     result.operationStatus = "RetryQueued";
@@ -586,17 +713,17 @@ namespace YLFramework.Testing
                     result.operationStatus = "OptionalCold";
                     break;
                 case "optional-prepare":
-                {
-                    result.optional = DescribeOptional(updates.LastStartup.Manifest, request);
-                    using var lease = await startup.Resources.AcquireAsync<ContentUpdateMaterial>(found ? request.newAddress : request.oldAddress);
-                    result.held = new Held { before = Measure(lease.Asset) };
-                    await ReadColdOptionalAsync(startup.Resources, scope, request, result.optional);
+                    {
+                        result.optional = DescribeOptional(updates.LastStartup.Manifest, request);
+                        using var lease = await startup.Resources.AcquireAsync<ContentUpdateMaterial>(found ? request.newAddress : request.oldAddress);
+                        result.held = new Held { before = Measure(lease.Asset) };
+                        await ReadColdOptionalAsync(startup.Resources, scope, request, result.optional);
 #if YL_CONTENT_UPDATE_ENCRYPTION
                     long keyRents = encrypted.KeyRents;
                     long mountAttempts = encrypted.MountAttempts;
                     long keyRequests = keys.TotalRequests;
 #endif
-                    await updates.PrepareActiveAsync(result.optional.routes);
+                        await updates.PrepareActiveAsync(result.optional.routes);
 #if YL_CONTENT_UPDATE_ENCRYPTION
                     result.optional.prepareKeyRents = encrypted.KeyRents - keyRents;
                     result.optional.prepareMountAttempts = encrypted.MountAttempts - mountAttempts;
@@ -604,12 +731,12 @@ namespace YLFramework.Testing
                     Require(result.optional.prepareKeyRents == 0 && result.optional.prepareMountAttempts == 0 &&
                         result.optional.prepareKeyRequests == 0, "Optional preparation requested a key or tried to mount a Bundle.");
 #endif
-                    await ReadPreparedOptionalAsync(startup.Resources, scope, request, result.optional);
-                    result.held.after = Measure(lease.Asset);
-                    result.held.newFound = await HasLocationAsync(request.newAddress);
-                    result.operationStatus = "OptionalPrepared";
-                    break;
-                }
+                        await ReadPreparedOptionalAsync(startup.Resources, scope, request, result.optional);
+                        result.held.after = Measure(lease.Asset);
+                        result.held.newFound = await HasLocationAsync(request.newAddress);
+                        result.operationStatus = "OptionalPrepared";
+                        break;
+                    }
                 case "optional-read":
                     result.optional = DescribeOptional(updates.LastStartup.Manifest, request);
                     await ReadPreparedOptionalAsync(startup.Resources, scope, request, result.optional);
@@ -625,6 +752,21 @@ namespace YLFramework.Testing
                     break;
                 default:
                     throw new ArgumentException("Unknown signed update probe operation.");
+            }
+
+            if (request.observeTransfers)
+            {
+                result.transferReads = transfers.Values.ToArray();
+                result.transferResponses = responses.ToArray();
+            }
+            if (offline != null)
+            {
+                Require(offline.BlockedConnections == 0, "Offline asset operations attempted to reach the public publisher.");
+                var offlineCheck = await updates.CheckAsync();
+                result.offlineRejection = offlineCheck.Rejection?.ToString();
+                result.offlineBlockedConnections = offline.BlockedConnections;
+                Require(offlineCheck.Rejection == ResourceContentRejection.Transport && result.offlineBlockedConnections > 0,
+                    $"Offline proof failed. Rejection={offlineCheck.Rejection}, blocked connections={offline.BlockedConnections}.");
             }
 
             if (cacheCatalog != null)

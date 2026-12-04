@@ -1,0 +1,9 @@
+<linker>
+  <assembly fullname="Unity.Addressables">
+    <type fullname="UnityEngine.AddressableAssets.ResourceLocators.ContentCatalogData" preserve="nothing">
+      <field name="m_Reader" />
+      <method signature="UnityEngine.AddressableAssets.ResourceLocators.ContentCatalogData LoadFromFile(System.String)" />
+      <method signature="UnityEngine.AddressableAssets.ResourceLocators.IResourceLocator CreateCustomLocator(System.String,System.String)" />
+    </type>
+  </assembly>
+</linker>

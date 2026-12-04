@@ -278,6 +278,20 @@ namespace YLFramework.Tests.Resource
             var owned = Take(load);
             var ownScene = owned.Scene;
             Assert.That(ownScene.handle, Is.Not.EqualTo(externalScene.handle));
+            // 等官方完成回调登记，再用同路径的外部场景作阳性对照，避免空表误判。
+            yield return null;
+            var instance = typeof(Addressables).GetProperty("Instance", BindingFlags.NonPublic | BindingFlags.Static)
+                .GetValue(null);
+            const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var tracked = (HashSet<AsyncOperationHandle>)instance.GetType().GetField("m_SceneInstances", Fields)
+                .GetValue(instance);
+            var results = (Dictionary<object, AsyncOperationHandle>)instance.GetType()
+                .GetField("m_resultToHandle", Fields).GetValue(instance);
+            var ownedHandle = LoadHandle(owned);
+            Assert.That(tracked.Contains(external), Is.True);
+            Assert.That(results[external.Result], Is.EqualTo((AsyncOperationHandle)external));
+            Assert.That(tracked.Contains(ownedHandle), Is.False);
+            Assert.That(results.ContainsKey(ownedHandle.Result), Is.False);
             using var unload = owned.UnloadAsync();
             yield return Wait(() => unload.IsDone);
             Assert.That(unload.TakeResult(), Is.True);
@@ -719,12 +733,30 @@ namespace YLFramework.Tests.Resource
             var handle = LoadHandle(first);
             var destroyed = 0;
             handle.Destroyed += _ => destroyed++;
-            var native = SceneManager.UnloadSceneAsync(first.Scene);
-            yield return native;
-            yield return Wait(() => first.IsSettled);
-            Assert.That(handle.IsValid(), Is.False);
-            Assert.That(destroyed, Is.EqualTo(1));
-            Assert.That(second.Scene.isLoaded && LoadHandle(second).IsValid(), Is.True);
+            var firstScene = first.Scene;
+            var retainedDuringEvent = false;
+            void ObserveUnload(Scene scene)
+            {
+                if (scene == firstScene)
+                {
+                    retainedDuringEvent = handle.IsValid() && destroyed == 0;
+                }
+            }
+
+            SceneManager.sceneUnloaded += ObserveUnload;
+            try
+            {
+                yield return SceneManager.UnloadSceneAsync(firstScene);
+                yield return Wait(() => first.IsSettled);
+                Assert.That(retainedDuringEvent, Is.True);
+                Assert.That(handle.IsValid(), Is.False);
+                Assert.That(destroyed, Is.EqualTo(1));
+                Assert.That(second.Scene.isLoaded && LoadHandle(second).IsValid(), Is.True);
+            }
+            finally
+            {
+                SceneManager.sceneUnloaded -= ObserveUnload;
+            }
         }
 
         [UnityTest]
@@ -853,7 +885,7 @@ namespace YLFramework.Tests.Resource
             _extraLocator = new ResourceLocationMap(prefix);
             _extraLocator.Add(prefix + ".ambiguous", original);
             _extraLocator.Add(prefix + ".ambiguous", new ResourceLocationBase(prefix, original.InternalId,
-                typeof(SceneProvider).FullName, typeof(SceneInstance), original.Dependencies.ToArray()));
+                ResourceSystem.OfficialSceneProviderId, typeof(SceneInstance), original.Dependencies.ToArray()));
             _extraLocator.Add(prefix + ".custom", new ResourceLocationBase(prefix, original.InternalId,
                 "Unsupported.Custom.SceneProvider", typeof(SceneInstance), original.Dependencies.ToArray()));
             Addressables.AddResourceLocator(_extraLocator);
@@ -876,6 +908,27 @@ namespace YLFramework.Tests.Resource
             yield return Wait(() => custom.IsDone);
             Assert.That(custom.Status, Is.EqualTo(ResourceRequestStatus.Failed));
             Assert.That(custom.Error.Kind, Is.EqualTo(ResourceError.Unsupported));
+            if (ResourceContentCatalog.AddressablesVersion.StartsWith("5.", StringComparison.Ordinal))
+            {
+                var instanceProperty = typeof(Addressables).GetProperty("Instance", BindingFlags.NonPublic | BindingFlags.Static);
+                var instance = instanceProperty.GetValue(null);
+                var providerField = instanceProperty.PropertyType.GetField("SceneProvider");
+                var saved = providerField.GetValue(instance);
+                Assert.That(saved, Is.Not.Null);
+                providerField.SetValue(instance, null);
+                try
+                {
+                    using var absent = _system.LoadSceneAsync(SceneAddress);
+                    yield return Wait(() => absent.IsDone);
+                    Assert.That(absent.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+                    Assert.That(absent.Error.Kind, Is.EqualTo(ResourceError.Unsupported));
+                }
+                finally
+                {
+                    providerField.SetValue(instance, saved);
+                }
+            }
+
             Assert.That(LoadedSceneCount(), Is.EqualTo(count));
             Assert.That(Owners(), Is.Empty);
         }

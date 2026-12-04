@@ -84,6 +84,10 @@ function Invoke-UpdateRun {
         [string] $InspectStagingPath,
         [string] $HoldRejectedCheckpoint
     )
+    $isPublicHttps = $null -ne $Context.PSObject.Properties['publicHttps']
+    if ($isPublicHttps -and ($Stop -or $ObserveBeforeReady)) {
+        throw 'Public HTTPS rounds use actual receiver cancellation and cannot shape or pause the public endpoint.'
+    }
     $Context.report.phase = $Name
     Write-Host "$($Context.id) $Name"
     $Context.perRun++
@@ -115,6 +119,11 @@ function Invoke-UpdateRun {
         oldAddress = $Context.oldAddress; newAddress = $Context.newAddress; preexisting = $Preexisting
         legacyCacheCatalog = $legacyCatalog
     }
+    if ($isPublicHttps) {
+        $request['publicHttps'] = $true
+        $request['blockPublisher'] = -not $Context.online
+        $request['observeTransfers'] = $true
+    }
     if ($ObserveBeforeReady) { $request['releaseMarkerPath'] = "$prefix-release" }
     if ($StopArtifactSha256) {
         $stopArtifact = @($Context.versions.valid.manifest.artifacts | Where-Object sha256 -CEQ $StopArtifactSha256)
@@ -141,7 +150,8 @@ function Invoke-UpdateRun {
         $request['spaceWriteLimit'] = $SpaceWriteLimit
     }
     if ($Operation.StartsWith('optional-', [StringComparison]::Ordinal)) {
-        $build = if ($Active -ceq 'C') { $Context.updateC } else { $Context.update }
+        $build = if ($Active -ceq 'A' -and $isPublicHttps) { $Context.baseline }
+            elseif ($Active -ceq 'C') { $Context.updateC } else { $Context.update }
         if ($Retained) {
             $request['retainedAddress'] = $build.retainedAddress
             $request['retainedRoutes'] = @($build.retainedRoutes)
@@ -157,9 +167,12 @@ function Invoke-UpdateRun {
         }
     }
     Write-YLTestJson -Path $requestPath -Value $request
-    $reachable = Test-UpdateEndpoint $Context
-    if ($reachable -ne $Context.online) { throw 'The content service reachability contradicts the requested state.' }
-    $preceding = @($Context.server.CaptureRoundAsync().GetAwaiter().GetResult())
+    $reachable = $Context.online
+    if (-not $isPublicHttps) {
+        $reachable = Test-UpdateEndpoint $Context
+        if ($reachable -ne $Context.online) { throw 'The content service reachability contradicts the requested state.' }
+        $preceding = @($Context.server.CaptureRoundAsync().GetAwaiter().GetResult())
+    }
     $start = New-UpdateProcess $Context.exe $Context.userData @('-batchmode', '-logFile', "$prefix-game.log", '-ylContentUpdateRequest', $requestPath)
     $processArguments = @{ StartInfo = $start; Log = "$prefix-process.log"; DescendantGraceMilliseconds = 45000
         TimeoutMilliseconds = $(if ($ObserveTransfers) { 440000 } else { 180000 }) }
@@ -261,11 +274,13 @@ function Invoke-UpdateRun {
     $Context.report.runs.Add($row)
     $progressPath = Join-Path $Context.results 'runs.json'
     Write-UpdateProgress $progressPath $Context.report.runs
-    $row.requests = @($Context.server.CaptureRoundAsync().GetAwaiter().GetResult() | Select-Object -Skip $preceding.Count)
-    if (-not $reachable -and $row.requests.Count -ne 0) { throw 'An offline Player reached the stopped content service.' }
-    if ($reachable -and $Operation -ceq 'prepare' -and
-        -not @($row.requests | Where-Object { $_.target -ceq '/announcement.json' -and $_.status -eq 200 -and $_.completed }).Count) {
-        throw 'The Player did not receive the planned online announcement.'
+    if (-not $isPublicHttps) {
+        $row.requests = @($Context.server.CaptureRoundAsync().GetAwaiter().GetResult() | Select-Object -Skip $preceding.Count)
+        if (-not $reachable -and $row.requests.Count -ne 0) { throw 'An offline Player reached the stopped content service.' }
+        if ($reachable -and $Operation -ceq 'prepare' -and
+            -not @($row.requests | Where-Object { $_.target -ceq '/announcement.json' -and $_.status -eq 200 -and $_.completed }).Count) {
+            throw 'The Player did not receive the planned online announcement.'
+        }
     }
     if ($Stop) {
         if ($process.status -cne 'ObservationKill' -or -not $process.observedExit -or $process.exitCode -eq 0 -or
@@ -311,6 +326,7 @@ function Invoke-UpdateRun {
         throw 'The Player did not report material and state observations for its actual process.'
     }
     Assert-YLFrozenPlayerBackend -Row $observed -Expected $Context.backend
+    if ($isPublicHttps) { Assert-PublicPlayerTransport $Context $observed $reachable }
     if ($observed.bootStatus -cnotin $Boot -or ($Outcome -and $observed.operationStatus -cnotin $Outcome)) {
         throw "Unexpected Player operation outcome: boot=$($observed.bootStatus), operation=$($observed.operationStatus)."
     }
@@ -335,7 +351,7 @@ function Invoke-UpdateRun {
     $digests = @{ A = $Context.baseline.baselineDigest }
     if ($null -ne $Context.versions -and $Context.versions.Contains('valid')) {
         $digests['B'] = $Context.versions.valid.digest
-        $digests['S'] = $Context.versions.successor.digest
+        if ($Context.versions.Contains('successor')) { $digests['S'] = $Context.versions.successor.digest }
         if ($Context.versions.Contains('cValid')) { $digests['C'] = $Context.versions.cValid.digest }
     }
     $previousSequence = if ($Previous) { $sequence[$Previous] } else { 0 }
@@ -402,6 +418,16 @@ function Invoke-UpdateRun {
     $row.status = 'Passed'
     Write-UpdateProgress $progressPath $Context.report.runs
     return $observed
+}
+
+function Assert-PublicPlayerTransport([object] $Context, [object] $Observed, [bool] $Online) {
+    if ($Observed.publicPublisher -cne $Context.server.Prefix) {
+        throw 'The Player reported an unexpected HTTPS publisher.'
+    }
+    if (-not $Online -and ($Observed.offlineRejection -cne 'Transport' -or $Observed.offlineBlockedConnections -lt 1 -or
+        @($Observed.transferReads).Count -ne 0 -or @($Observed.transferResponses).Count -ne 0)) {
+        throw 'The offline Player did not prove blocked transport alongside zero artifact reads.'
+    }
 }
 
 function New-UpdateVerificationKey([object] $Context) {
@@ -473,8 +499,10 @@ function Register-UpdateFileRoutes([object] $Context, [string] $ArtifactRoot, [o
     foreach ($entry in $Entries) {
         $path = Get-UpdateOwnedPath $root $entry.path -File
         $relative = [IO.Path]::GetRelativePath($root, $path).Replace('\', '/')
-        $route = '/' + $entry.route.TrimStart('/')
-        if ($route -ceq '/announcement.json') { throw 'An immutable artifact cannot occupy the announcement endpoint.' }
+        $isPublicHttps = $null -ne $Context.PSObject.Properties['publicHttps']
+        $route = if ($isPublicHttps) { [Uri]::new([Uri]$Context.server.Prefix, $entry.route).AbsolutePath }
+            else { '/' + $entry.route.TrimStart('/') }
+        if ($entry.route.TrimStart('/') -ceq 'announcement.json') { throw 'An immutable artifact cannot occupy the announcement endpoint.' }
         $artifact = @{ path = $path; bytes = [IO.FileInfo]::new($path).Length; sha256 = Get-YLFrozenFileSha256 $path }
         if ($files.ContainsKey($route)) {
             $existing = $files[$route]
@@ -484,7 +512,7 @@ function Register-UpdateFileRoutes([object] $Context, [string] $ArtifactRoot, [o
             continue
         }
         $files.Add($route, $artifact)
-        $Context.server.AddUpdateArtifact($root, $route, $relative)
+        if (-not $isPublicHttps) { $Context.server.AddUpdateArtifact($root, $route, $relative) }
     }
 }
 
@@ -641,12 +669,15 @@ function Assert-UpdateOptionalInventory([object] $Context, [object] $Build, [obj
 }
 
 function Assert-UpdateOptionalRun([object] $Context, [object] $Row, [string] $Active, [switch] $Retained) {
+    $isPublicHttps = $null -ne $Context.PSObject.Properties['publicHttps']
     $version = switch ($Active) {
+        A { if ($isPublicHttps) { $Context.report.baselineAnnouncement } else { $Context.versions.valid } }
         S { $Context.versions.successor }
         C { $Context.versions.cValid }
         default { $Context.versions.valid }
     }
-    $build = if ($Active -ceq 'C') { $Context.updateC } else { $Context.update }
+    $build = if ($Active -ceq 'A' -and $isPublicHttps) { $Context.baseline }
+        elseif ($Active -ceq 'C') { $Context.updateC } else { $Context.update }
     $roots = if ($Retained) { @($build.retainedRoutes) } else { @($build.optionalRoutes) }
     $manifest = $version.manifest
     $startup = @(Get-UpdateArtifactClosure $manifest (@($manifest.catalogRoute, $manifest.descriptionRoute) + $manifest.startupRoutes))
@@ -680,14 +711,19 @@ function Assert-UpdateOptionalRun([object] $Context, [object] $Row, [string] $Ac
             $observed.prepareKeyRents -ne 0 -or $observed.prepareMountAttempts -ne 0)) {
             throw 'Encrypted optional preparation acquired keys or mounted a Bundle.'
         }
-        Assert-UpdatePaths $cdnPaths @($Row.requests.target) 'Actual optional download paths'
+        if ($isPublicHttps) {
+            Assert-PublicTransferBodies $Context $Row.results.transferReads $closure
+        } else {
+            Assert-UpdatePaths $cdnPaths @($Row.requests.target) 'Actual optional download paths'
+        }
         foreach ($request in $Row.requests) {
             if ($request.method -cne 'GET' -or $request.status -ne 200 -or -not $request.completed -or $request.held -or
                 $request.bytes -ne $Context.versions.artifacts[$request.target].bytes) {
                 throw "Optional preparation did not transfer the full signed object at $($request.target)."
             }
         }
-    } elseif ($Row.online -or $Row.requests.Count -ne 0 -or $observed.sizeAfter -ne 0) {
+    } elseif (($Row.online -and -not $isPublicHttps) -or $Row.requests.Count -ne 0 -or $observed.sizeAfter -ne 0 -or
+        ($isPublicHttps -and @($Row.results.transferReads).Count -ne 0)) {
         throw 'Warm optional content did not report zero bytes and read during an offline restart.'
     }
     if ($Retained) {
@@ -1406,7 +1442,8 @@ function Get-UpdateResumeFiles([object] $Context, [object] $Artifact) {
     return @{ published = $published; part = "$prefix.part"; marker = "$prefix.mark" }
 }
 
-function Read-UpdateCheckpoint([object] $Context, [object] $Artifact, [switch] $AllowUncommitted, [switch] $AllowRetired) {
+function Read-UpdateCheckpoint([object] $Context, [object] $Artifact, [switch] $AllowUncommitted, [switch] $AllowRetired,
+        [switch] $AllowPublisherTag) {
     $paths = Get-UpdateResumeFiles $Context $Artifact
     $published = $paths.published
     $part = $paths.part
@@ -1449,9 +1486,13 @@ function Read-UpdateCheckpoint([object] $Context, [object] $Artifact, [switch] $
         $matchingPrefix = $offset -gt 0 -and $partBytes -eq $offset
         $pendingSlot = $AllowUncommitted -and $offset -ge 0 -and $offset -lt $partBytes -and $partBytes -eq $length
         $retired = $AllowRetired -and $offset -eq -1 -and $partBytes -eq $length -and $revision -gt 0
+        $entityTag = $null
+        $hasExpectedTag = if ($AllowPublisherTag) {
+            [Net.Http.Headers.EntityTagHeaderValue]::TryParse($tag, [ref]$entityTag) -and -not $entityTag.IsWeak -and $entityTag.Tag -cne '*'
+        } else { $tag -ceq ('"' + $digest + '"') }
         if ($source -cne $Artifact.source -or $digest -cne $Artifact.sha256 -or
             $length -ne $Artifact.length -or $offset -gt $length -or -not ($matchingPrefix -or $pendingSlot -or $retired) -or
-            $tag -cne ('"' + $digest + '"') -or
+            -not $hasExpectedTag -or
             $reader.BaseStream.Position -ne $reader.BaseStream.Length) {
             throw 'The checkpoint is not bound to its durable prefix and signed identity.'
         }
@@ -1782,7 +1823,17 @@ function Invoke-UpdateContinuation([object] $Context, [string] $Target, [object]
             }
         }
     }
+    $received = @($second.transferResponses | Where-Object target -CEQ $target)
+    if ($received.Count -ne $gets.Count) { throw 'The Player response observation did not match the actual server request count.' }
+    for ($i = 0; $i -lt $received.Count; $i++) {
+        foreach ($field in @('status', 'range', 'ifRange', 'entity', 'contentRange', 'contentEncoding')) {
+            if ([string]$received[$i][$field] -cne [string]$gets[$i].$field) {
+                throw "Player and server retry evidence differs at response $i ($field)."
+            }
+        }
+    }
     $observe['retryRequests'] = $gets
+    $observe['retryResponses'] = $received
     $observe['retryClient'] = $suffix
     if ($fault -ceq 'same-session-resume') {
         $stage = $second.inFlightStage

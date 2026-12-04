@@ -34,6 +34,7 @@ try {
     . (Join-Path $PSScriptRoot 'PackageCatalogFixtures.ps1')
     $packages = @(foreach ($id in @((Read-YLPackageCatalog).packages.id)) {
         $deps = Get-YLFixtureInternalDependencies -PackageId $id -Version $version
+        if ($id -ceq 'com.kano.ylframework') { $deps['com.unity.addressables'] = '1.29.0' }
         if ($id.EndsWith('.hybridclr')) { $deps['com.code-philosophy.hybridclr'] = '9.0.3' }
         $line = 'package.json' + [char]0 + ('b' * 64) + "`n"
         $archive = Join-Path $root "$id-$version.tgz"
@@ -73,17 +74,17 @@ try {
     $missingAdapter = Copy-Value $bothGraph
     $missingAdapter.compilation.player = @($missingAdapter.compilation.player | Where-Object name -CNE 'YLFramework.RedDots.Save')
     Reject { Assert-YLRegistryLifecycleCompilation -Report $missingAdapter -Roots $reddotRoots -Release $source.release } 'compilation|assembly|adapter'
-    $stateOriginal = @{ dependencies = [ordered]@{ 'com.kano.ylframework' = 'file:C:/main.tgz'; 'com.kano.ylframework.reddot' = 'file:C:/reddot.tgz'; 'com.kano.ylframework.save' = 'file:C:/save.tgz' }; scopedRegistries = @() }
+    $stateOriginal = @{ dependencies = [ordered]@{ 'com.kano.ylframework' = 'file:C:/main.tgz'; 'com.kano.ylframework.reddot' = 'file:C:/reddot.tgz'; 'com.kano.ylframework.save' = 'file:C:/save.tgz'; 'com.unity.addressables' = '1.29.0' }; scopedRegistries = @() }
     foreach ($case in @(
-        @{ phase = 'Inspect'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save'; remove = ''; add = '' },
-        @{ phase = 'Reopen'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save'; remove = ''; add = '' },
-        @{ phase = 'RemoveSave'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot'; remove = 'com.kano.ylframework.save'; add = '' },
-        @{ phase = 'VerifyReddotOnly'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot'; remove = ''; add = '' },
-        @{ phase = 'RestoreSave'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save'; remove = ''; add = 'file:C:/save.tgz' },
-        @{ phase = 'RemoveReddot'; ids = 'com.kano.ylframework.save'; remove = 'com.kano.ylframework,com.kano.ylframework.reddot'; add = '' },
+        @{ phase = 'Inspect'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save,com.unity.addressables'; remove = ''; add = '' },
+        @{ phase = 'Reopen'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save,com.unity.addressables'; remove = ''; add = '' },
+        @{ phase = 'RemoveSave'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot,com.unity.addressables'; remove = 'com.kano.ylframework.save'; add = '' },
+        @{ phase = 'VerifyReddotOnly'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot,com.unity.addressables'; remove = ''; add = '' },
+        @{ phase = 'RestoreSave'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save,com.unity.addressables'; remove = ''; add = 'file:C:/save.tgz' },
+        @{ phase = 'RemoveReddot'; ids = 'com.kano.ylframework.save'; remove = 'com.kano.ylframework,com.kano.ylframework.reddot,com.unity.addressables'; add = '' },
         @{ phase = 'VerifySaveOnly'; ids = 'com.kano.ylframework.save'; remove = ''; add = '' },
-        @{ phase = 'RestoreReddot'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save'; remove = ''; add = 'file:C:/main.tgz,file:C:/reddot.tgz' },
-        @{ phase = 'Remove'; ids = ''; remove = 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save'; add = '' },
+        @{ phase = 'RestoreReddot'; ids = 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save,com.unity.addressables'; remove = ''; add = 'file:C:/main.tgz,file:C:/reddot.tgz,com.unity.addressables@1.29.0' },
+        @{ phase = 'Remove'; ids = ''; remove = 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save,com.unity.addressables'; add = '' },
         @{ phase = 'VerifyRemoved'; ids = ''; remove = ''; add = '' })) {
         $stateRequest = @{ entryPackage = $reddotRoots[0]; entryPackages = $reddotRoots; packageOrigin = 'LocalTarball'; verifyCombinations = $true; phase = $case.phase }
         $state = Get-YLRegistryLifecycleState -Request $stateRequest -Release $source.release -Original $stateOriginal
@@ -153,19 +154,31 @@ try {
                     foreach ($dependency in (Get-YLFixtureInternalDependencies -PackageId $id -Version $version).Keys) { $fixturePending.Enqueue($dependency) }
                     if ($id -ceq 'com.kano.ylframework.hybridclr') { $fixturePending.Enqueue('com.code-philosophy.hybridclr') }
                 }
+                if ($fixtureIds.Contains('com.kano.ylframework')) {
+                    $null = $fixtureIds.Add('com.unity.addressables')
+                    $null = $fixtureIds.Add('com.unity.scriptablebuildpipeline')
+                }
                 $ids = @($fixtureIds | Sort-Object -CaseSensitive)
                 $manifest = Read-YLPackageEvidenceJson $manifestPath
                 $apis = @(foreach ($id in $ids) {
                     $api = [UnityEditor.PackageManager.PackageInfo]::new()
-                    $api.name = $id; $api.version = $(if ($id -ceq 'com.code-philosophy.hybridclr') { '9.0.3' } else { '0.1.0-preview.1' })
-                    $local = $request.packageOrigin -ceq 'LocalTarball' -and $id -cne 'com.code-philosophy.hybridclr'
+                    $api.name = $id
+                    $api.version = switch -CaseSensitive ($id) {
+                        'com.code-philosophy.hybridclr' { '9.0.3' }
+                        'com.unity.addressables' { '1.29.0' }
+                        'com.unity.scriptablebuildpipeline' { '1.23.4' }
+                        default { '0.1.0-preview.1' }
+                    }
+                    $local = $request.packageOrigin -ceq 'LocalTarball' -and $id.StartsWith('com.kano.', [StringComparison]::Ordinal)
                     $api.packageId = $id + '@' + $(if ($local) { $manifest.dependencies[$id] } else { $api.version })
                     $api.source = if ($local) { [UnityEditor.PackageManager.PackageSource]::LocalTarball } else { [UnityEditor.PackageManager.PackageSource]::Registry }; $api.isDirectDependency = $manifest.dependencies.Contains($id)
                     $api.resolvedPath = Join-Path $hostRoot ('Library/PackageCache/' + $id)
                     $null = [IO.Directory]::CreateDirectory($api.resolvedPath)
                     [IO.File]::WriteAllText((Join-Path $api.resolvedPath 'cached.bytes'), 'cache may survive removal')
-                    if (-not $local) { $api.registry = [UnityEditor.PackageManager.RegistryInfo]::new(); $api.registry.url = 'https://package.openupm.com' }
-                    $deps = if ($id -ceq 'com.code-philosophy.hybridclr') { @{} } else { Get-YLFixtureInternalDependencies -PackageId $id -Version $version }
+                    if (-not $local) { $api.registry = [UnityEditor.PackageManager.RegistryInfo]::new(); $api.registry.url = if ($id.StartsWith('com.unity.', [StringComparison]::Ordinal)) { 'https://packages.unity.com' } else { 'https://package.openupm.com' } }
+                    $deps = if ($id.StartsWith('com.kano.', [StringComparison]::Ordinal)) { Get-YLFixtureInternalDependencies -PackageId $id -Version $version } else { @{} }
+                    if ($id -ceq 'com.kano.ylframework') { $deps['com.unity.addressables'] = '1.29.0' }
+                    if ($id -ceq 'com.unity.addressables') { $deps['com.unity.scriptablebuildpipeline'] = '1.23.4' }
                     if ($id -ceq 'com.kano.ylframework.hybridclr') { $deps['com.code-philosophy.hybridclr'] = '9.0.3' }
                     $api.dependencies = @($deps.GetEnumerator() | ForEach-Object { $d = [UnityEditor.PackageManager.DependencyInfo]::new(); $d.name = $_.Key; $d.version = $_.Value; $d })
                     $api
@@ -174,7 +187,7 @@ try {
                 $lock = @{ dependencies = @{} }
                 foreach ($api in $apis) {
                     $deps = @{}; foreach ($d in $api.dependencies) { $deps[$d.name] = $d.version }
-                    $lock.dependencies[$api.name] = @{ version = $(if ($api.source -eq [UnityEditor.PackageManager.PackageSource]::LocalTarball) { $manifest.dependencies[$api.name] } else { $api.version }); source = $(if ($api.source -eq [UnityEditor.PackageManager.PackageSource]::LocalTarball) { 'local-tarball' } else { 'registry' }); url = 'https://package.openupm.com'; dependencies = $deps }
+                    $lock.dependencies[$api.name] = @{ version = $(if ($api.source -eq [UnityEditor.PackageManager.PackageSource]::LocalTarball) { $manifest.dependencies[$api.name] } else { $api.version }); source = $(if ($api.source -eq [UnityEditor.PackageManager.PackageSource]::LocalTarball) { 'local-tarball' } else { 'registry' }); url = $(if ($api.registry) { $api.registry.url } else { 'https://package.openupm.com' }); dependencies = $deps }
                 }
                 $depths = @{}; $pending = [Collections.Generic.Queue[string]]::new()
                 foreach ($id in $manifest.dependencies.Keys) { $depths[$id] = 0; $pending.Enqueue($id) }
@@ -186,7 +199,7 @@ try {
                 }
                 Check ($depths.Count -eq $apis.Count) 'The observed fixture contains a package outside its declared dependency closure.'
                 if ($script:scenarioRoots.Count -eq 2 -and $script:scenarioEntry -ceq 'com.kano.ylframework.excel') {
-                    Check ($depths.Count -eq 4 -and $depths['com.kano.ylframework.excel'] -eq 0 -and $depths['com.kano.ylframework.gameplay'] -eq 0 -and
+                    Check ($depths.Count -eq 6 -and $depths['com.kano.ylframework.excel'] -eq 0 -and $depths['com.kano.ylframework.gameplay'] -eq 0 -and
                         $depths['com.kano.ylframework.data-assets'] -eq $(if ($request.packageOrigin -ceq 'Registry') { 1 } else { 0 })) 'ExcelGameplay must reach its four-package closure from both direct roots.'
                 }
                 Save $lockPath $lock
@@ -338,9 +351,9 @@ try {
             $report.status -ceq 'Completed' -and $report.phase -ceq $phase.phase -and
             $report.requestSha256 -ceq (Get-FileHash -LiteralPath (Join-Path $phase.output 'request.json') -Algorithm SHA256).Hash.ToLowerInvariant()) 'A completed lifecycle phase must retain its independently read report, request binding and normal exit.'
         if ($phase.phase -cin @('Inspect', 'Reopen')) {
-            Check (($phase.graph.packages.name -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.data-assets,com.kano.ylframework.excel,com.kano.ylframework.gameplay' -and
+            Check (($phase.graph.packages.name -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.data-assets,com.kano.ylframework.excel,com.kano.ylframework.gameplay,com.unity.addressables,com.unity.scriptablebuildpipeline' -and
                 ($report.packages.name -join ',') -ceq ($phase.graph.packages.name -join ',')) 'Initial and warm phase receipts must retain the full observed ExcelGameplay closure.'
-            Check ($lock.dependencies.Count -eq 4 -and $lock.dependencies['com.kano.ylframework.excel'].depth -eq 0 -and
+            Check ($lock.dependencies.Count -eq 6 -and $lock.dependencies['com.kano.ylframework.excel'].depth -eq 0 -and
                 $lock.dependencies['com.kano.ylframework'].depth -eq 1 -and $lock.dependencies['com.kano.ylframework.data-assets'].depth -eq 1 -and
                 $lock.dependencies['com.kano.ylframework.gameplay'].depth -eq 0) 'Initial and warm lock receipts must retain shortest distances from both roots.'
         } else {
@@ -444,10 +457,10 @@ try {
         foreach ($phase in $combination.phases) {
             $names = @($phase.graph.packages | ForEach-Object name)
             switch -CaseSensitive ($phase.phase) {
-                { $_ -cin @('RemoveGameplay', 'VerifyExcelOnly') } { Check (($names -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.data-assets,com.kano.ylframework.excel') 'Excel-only lost its actual backend or retained Gameplay.' }
-                { $_ -cin @('RemoveExcel', 'VerifyGameplayOnly') } { Check (($names -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.gameplay') 'Gameplay-only retained Excel/DataAssets or lost main.' }
+                { $_ -cin @('RemoveGameplay', 'VerifyExcelOnly') } { Check (($names -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.data-assets,com.kano.ylframework.excel,com.unity.addressables,com.unity.scriptablebuildpipeline') 'Excel-only lost its actual backend or retained Gameplay.' }
+                { $_ -cin @('RemoveExcel', 'VerifyGameplayOnly') } { Check (($names -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.gameplay,com.unity.addressables,com.unity.scriptablebuildpipeline') 'Gameplay-only retained Excel/DataAssets or lost main.' }
                 { $_ -cin @('Remove', 'VerifyRemoved') } { Check ($names.Count -eq 0) 'Final artifact removal retained a direct/indirect package.' }
-                default { Check (($names -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.data-assets,com.kano.ylframework.excel,com.kano.ylframework.gameplay') 'Restoration did not recover the actual four-package graph.' }
+                default { Check (($names -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.data-assets,com.kano.ylframework.excel,com.kano.ylframework.gameplay,com.unity.addressables,com.unity.scriptablebuildpipeline') 'Restoration did not recover the actual four-package graph.' }
             }
             if ($phase.phase -cin @('RestoreExcel', 'RestoreGameplay')) {
                 Check ($phase.report.removal.requestKind -ceq 'AddAndRemove' -and $phase.report.removal.completion -ceq 'ResolvedAfterReload') 'Restore must use a bound actual AddAndRemove, not rewrite or fake request Success after reload.'
@@ -486,10 +499,10 @@ try {
             foreach ($phase in $combination.phases) {
                 $ids = @($phase.graph.packages | ForEach-Object name) -join ','
                 $want = switch ($phase.phase) {
-                    { $_ -cin @('RemoveSave', 'VerifyReddotOnly') } { 'com.kano.ylframework,com.kano.ylframework.reddot' }
+                    { $_ -cin @('RemoveSave', 'VerifyReddotOnly') } { 'com.kano.ylframework,com.kano.ylframework.reddot,com.unity.addressables,com.unity.scriptablebuildpipeline' }
                     { $_ -cin @('RemoveReddot', 'VerifySaveOnly') } { 'com.kano.ylframework.save' }
                     { $_ -cin @('Remove', 'VerifyRemoved') } { '' }
-                    default { 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save' }
+                    default { 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save,com.unity.addressables,com.unity.scriptablebuildpipeline' }
                 }
                 Check ($ids -ceq $want) "Incorrect observed ReddotSave $origin closure: $($phase.phase)"
                 if ($null -ne $phase.report.removal) {
@@ -530,10 +543,10 @@ try {
             }
             if ($origin -ceq 'LocalTarball') {
                 $remove = @($combination.phases | Where-Object phase -CEQ 'RemoveReddot')[0].report.removal
-                Assert-YLPackageStringArray -Actual $remove.removePackages -Expected @('com.kano.ylframework', 'com.kano.ylframework.reddot') -Label 'RemoveReddot removes orphan main'; $checks++
+                Assert-YLPackageStringArray -Actual $remove.removePackages -Expected @('com.kano.ylframework', 'com.kano.ylframework.reddot', 'com.unity.addressables') -Label 'RemoveReddot removes orphan main and its official Addressables pin'; $checks++
                 $restored = @($combination.phases | Where-Object phase -CEQ 'RestoreReddot')[0].report.removal
                 $before = Read-YLPackageEvidenceJson (Join-Path $combination.output 'manifest.before.json')
-                Assert-YLPackageStringArray -Actual $restored.addPackages -Expected @($before.dependencies['com.kano.ylframework'], $before.dependencies[$reddotRoots[0]]) -Label 'RestoreReddot original file locators'; $checks++
+                Assert-YLPackageStringArray -Actual $restored.addPackages -Expected @($before.dependencies['com.kano.ylframework'], $before.dependencies[$reddotRoots[0]], 'com.unity.addressables@1.29.0') -Label 'RestoreReddot original file locators and official Addressables pin'; $checks++
             }
         }
         $script:reload = $false

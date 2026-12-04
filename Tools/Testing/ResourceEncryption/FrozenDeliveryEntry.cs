@@ -42,8 +42,16 @@ namespace YLFramework.Testing
             string layout = (string)input["deliveryLayout"];
             bool ordinaryControl = mode == "Performance" && ((string)input["experiment"] ?? "Default") == "Default";
             using var process = System.Diagnostics.Process.GetCurrentProcess();
-            var report = new JObject { ["status"] = "Failed", ["token"] = token, ["mode"] = mode, ["pid"] = process.Id,
-                ["unity"] = Application.unityVersion, ["input"] = (string)input["input"], ["requestSha256"] = ProtectedAssetAudit.DigestFile(requestPath) };
+            var report = new JObject
+            {
+                ["status"] = "Failed",
+                ["token"] = token,
+                ["mode"] = mode,
+                ["pid"] = process.Id,
+                ["unity"] = Application.unityVersion,
+                ["input"] = (string)input["input"],
+                ["requestSha256"] = ProtectedAssetAudit.DigestFile(requestPath)
+            };
             int code = 1;
             try
             {
@@ -52,10 +60,10 @@ namespace YLFramework.Testing
                 string catalogName = (string)input["catalogName"];
                 string inputHash = (string)input["input"];
                 FrozenPlayerBuildEvidence.Configure(backend);
-                FrozenPlayerBuildEvidence.CapturePackageInputs(report, host, ProtectedAssetAudit.DigestFile);
+                FrozenPlayerBuildEvidence.CapturePackageInputs(report, host, ProtectedAssetAudit.DigestFile, (string)input["scriptableBuildPipelineVersion"]);
                 var package = PackageInfo.FindForAssembly(typeof(Addressables).Assembly);
                 Require(package.version == (string)input["addressables"] && package.source == UnityEditor.PackageManager.PackageSource.Registry &&
-                    (package.version == "2.10.3" ? catalogName == "catalog.bin" : package.version == "1.25.0" && catalogName == "catalog.json"),
+                    (package.version == "5.0.0" ? catalogName == "catalog.bin" : package.version == "1.29.0" && catalogName == "catalog.json"),
                     "Addressables fixture must use the planned exact Registry package.");
                 report["addressables"] = package.version; report["source"] = package.source.ToString();
                 var main = PackageInfo.FindForAssembly(typeof(YLFramework.Resource.ResourceStartup).Assembly);
@@ -75,10 +83,11 @@ namespace YLFramework.Testing
                 var settings = AddressableAssetSettings.Create("Assets/AddressableAssetsData", "AddressableAssetSettings", true, true);
                 AddressableAssetSettingsDefaultObject.Settings = settings;
                 string privateRoot = Path.Combine(host, "Private");
-                settings.ContentStateBuildPath = Path.Combine(privateRoot, "State").Replace('\\','/');
+                settings.ContentStateBuildPath = Path.Combine(privateRoot, "State").Replace('\\', '/');
                 settings.BuildRemoteCatalog = false;
                 settings.DisableCatalogUpdateOnStartup = true;
                 settings.BuildAddressablesWithPlayerBuild = AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
+                FrozenPlayerBuildEvidence.ConfigureAddressables(settings, report);
                 settings.AddLabel(Mixed);
 
                 var local = settings.DefaultGroup;
@@ -110,7 +119,7 @@ namespace YLFramework.Testing
                     return;
                 }
                 var plain = settings.CreateGroup("Plain", false, false, false, null, typeof(BundledAssetGroupSchema));
-                settings.profileSettings.CreateValue("FrozenPlainBuild", Path.Combine(host, mode == "OutputOverlap" ? "Delivery" : "Ordinary").Replace('\\','/'));
+                settings.profileSettings.CreateValue("FrozenPlainBuild", Path.Combine(host, mode == "OutputOverlap" ? "Delivery" : "Ordinary").Replace('\\', '/'));
                 settings.profileSettings.CreateValue("FrozenPlainLoad", prefix + "o");
                 Configure(settings, plain, "FrozenPlainBuild", "FrozenPlainLoad");
                 string remotePrefix = layout == "Embedded" ? null : prefix + "r/" + ReleaseId + "/";
@@ -217,7 +226,9 @@ namespace YLFramework.Testing
                 };
                 var options = new BuildPlayerOptions
                 {
-                    scenes = new[] { scenePath }, locationPathName = player, target = BuildTarget.StandaloneWindows64
+                    scenes = new[] { scenePath },
+                    locationPathName = player,
+                    target = BuildTarget.StandaloneWindows64
                 };
                 if (mode is "MissingPlayerRuntime" or "ChangedPlayerOutput") PlayerOutputDriftFixture.Arm(privateRoot, backend, mode);
                 if (mode == "Positive")
@@ -385,13 +396,20 @@ namespace YLFramework.Testing
             var input = JObject.Parse(File.ReadAllText(request));
             string backend = (string)input["backend"], catalogName = (string)input["catalogName"];
             using var process = System.Diagnostics.Process.GetCurrentProcess();
-            var report = new JObject { ["status"] = "Failed", ["token"] = (string)input["token"], ["pid"] = process.Id,
-                ["unity"] = Application.unityVersion, ["input"] = (string)input["input"], ["requestSha256"] = ProtectedAssetAudit.DigestFile(request) };
+            var report = new JObject
+            {
+                ["status"] = "Failed",
+                ["token"] = (string)input["token"],
+                ["pid"] = process.Id,
+                ["unity"] = Application.unityVersion,
+                ["input"] = (string)input["input"],
+                ["requestSha256"] = ProtectedAssetAudit.DigestFile(request)
+            };
             int code = 1;
             try
             {
                 FrozenPlayerBuildEvidence.Configure(backend);
-                FrozenPlayerBuildEvidence.CapturePackageInputs(report, host, ProtectedAssetAudit.DigestFile);
+                FrozenPlayerBuildEvidence.CapturePackageInputs(report, host, ProtectedAssetAudit.DigestFile, (string)input["scriptableBuildPipelineVersion"]);
                 var package = PackageInfo.FindForAssembly(typeof(Addressables).Assembly);
                 Require(package.version == (string)input["addressables"] && package.source == UnityEditor.PackageManager.PackageSource.Registry,
                     "The replay Player must resolve the same Addressables package.");
@@ -403,6 +421,7 @@ namespace YLFramework.Testing
                 settings.BuildRemoteCatalog = false;
                 settings.DisableCatalogUpdateOnStartup = true;
                 settings.BuildAddressablesWithPlayerBuild = AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
+                FrozenPlayerBuildEvidence.ConfigureAddressables(settings, report);
                 string scene = CreateScene((string)input["token"], backend, (string)input["input"], catalogName, null);
                 string player = Path.Combine(host, "ReplayPlayer", "P.exe");
                 string library = Path.Combine(host, "ReplayContent") + Path.DirectorySeparatorChar;
@@ -413,8 +432,13 @@ namespace YLFramework.Testing
                 CopyFixtureTree(Path.Combine(host, "ReplayFixture"), aa);
                 Require(File.Exists(Path.Combine(aa, "AddressablesLink", "link.xml")) && File.Exists(Path.Combine(aa, catalogName)) &&
                     File.Exists(Path.Combine(aa, EncryptedBundleDescription.FileName)), "The stock builder did not resolve the common frozen content.");
-                var result = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { scene }, locationPathName = player,
-                    target = BuildTarget.StandaloneWindows64, options = BuildOptions.StrictMode | BuildOptions.DetailedBuildReport });
+                var result = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                {
+                    scenes = new[] { scene },
+                    locationPathName = player,
+                    target = BuildTarget.StandaloneWindows64,
+                    options = BuildOptions.StrictMode | BuildOptions.DetailedBuildReport
+                });
                 Require(result.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded && result.summary.totalErrors == 0,
                     "The comparison Player build failed.");
                 string data = Path.Combine(host, "ReplayPlayer", "P_Data");
@@ -536,8 +560,13 @@ namespace YLFramework.Testing
             AddressableAssetSettings.BuildPlayerContent(out var content);
             Require(string.IsNullOrEmpty(content.Error), "Stock local build failed: " + content.Error);
             string player = Path.Combine(host, "P", "P.exe");
-            var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { scene }, locationPathName = player,
-                target = BuildTarget.StandaloneWindows64, options = BuildOptions.StrictMode });
+            var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { scene },
+                locationPathName = player,
+                target = BuildTarget.StandaloneWindows64,
+                options = BuildOptions.StrictMode
+            });
             Require(build.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded && build.summary.totalErrors == 0, "Disabled-extension Player build failed.");
             string data = Path.Combine(host, "P", "P_Data");
             CaptureShippedContent(report, data, catalogName);
@@ -565,7 +594,8 @@ namespace YLFramework.Testing
             settings.profileSettings.CreateValue("ControlBuild", plainPacked.Replace('\\', '/'));
             settings.profileSettings.CreateValue("ControlLoad", prefix + "p");
             settings.profileSettings.CreateValue("ControlOrdinaryBuild", Path.Combine(host, "PlainOrdinary").Replace('\\', '/'));
-            var builder = ScriptableObject.CreateInstance<BuildScriptPackedMode>();
+            var builder = (BuildScriptBase)
+                ScriptableObject.CreateInstance(FrozenPlayerBuildEvidence.OfficialContentBuilderType);
             try
             {
                 Addressables.LibraryPath = ControlLibrary;
@@ -624,9 +654,15 @@ namespace YLFramework.Testing
             report["plainCatalogSha256"] = ProtectedAssetAudit.DigestFile(Path.Combine(control, aa, catalogName));
         }
 
-        private static JObject PerformanceInput(EncryptedBundleRecord row) => new JObject { ["path"] = row.Binding.RelativePath,
-            ["clearBytes"] = row.Binding.PlainLength, ["clearSha256"] = row.Binding.PlainSha256,
-            ["cipherBytes"] = row.CipherLength, ["cipherSha256"] = row.CipherSha256, ["mode"] = row.Binding.Mode.ToString() };
+        private static JObject PerformanceInput(EncryptedBundleRecord row) => new JObject
+        {
+            ["path"] = row.Binding.RelativePath,
+            ["clearBytes"] = row.Binding.PlainLength,
+            ["clearSha256"] = row.Binding.PlainSha256,
+            ["cipherBytes"] = row.CipherLength,
+            ["cipherSha256"] = row.CipherSha256,
+            ["mode"] = row.Binding.Mode.ToString()
+        };
 
         private static void CopyFixtureTree(string from, string to, string skip = null)
         {
@@ -683,7 +719,7 @@ namespace YLFramework.Testing
         {
             oldProtected.address = "frozen/original-asset";
             oldPlain.address = ProtectedKey;
-            var builder = ScriptableObject.CreateInstance<EncryptedPackedBuilder>();
+            var builder = ScriptableObject.CreateInstance<EncryptedContentBuilder>();
             try
             {
                 builder.ProtectedGroups = groups; builder.ApplicationNamespace = expected.Application;
@@ -728,7 +764,7 @@ namespace YLFramework.Testing
             schema.AssetBundleProviderType = provider;
 #else
             var setter = typeof(BundledAssetGroupSchema).GetProperty(nameof(schema.AssetBundleProviderType)).GetSetMethod(true);
-            Require(setter != null, "The pinned Addressables 1.25 provider setter is unavailable.");
+            Require(setter != null, "The pinned legacy Addressables provider setter is unavailable.");
             setter.Invoke(schema, new object[] { provider });
 #endif
             Require(schema.AssetBundleProviderType.Value == type, "The official bundle provider did not change.");
@@ -737,6 +773,11 @@ namespace YLFramework.Testing
         private static BundledAssetGroupSchema Configure(AddressableAssetSettings settings, AddressableAssetGroup group, string build, string load)
         {
             var schema = group.GetSchema<BundledAssetGroupSchema>();
+#if UNITY_6000_3_OR_NEWER
+            group.IncludeInBuild = true;
+            schema.IsEnabled = true;
+            schema.UseDefaultSchemaSettings = false;
+#endif
             schema.Compression = BundledAssetGroupSchema.BundleCompressionMode.LZ4;
             schema.BundleMode = BundledAssetGroupSchema.BundlePackingMode.PackTogether;
             schema.BundleNaming = BundledAssetGroupSchema.BundleNamingStyle.AppendHash;

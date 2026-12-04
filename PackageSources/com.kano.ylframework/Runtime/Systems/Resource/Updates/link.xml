@@ -1,9 +1,15 @@
 <linker>
   <assembly fullname="Unity.Addressables">
-    <type fullname="UnityEngine.AddressableAssets.ResourceLocators.ContentCatalogData" preserve="nothing">
+    <type fullname="UnityEngine.AddressableAssets.ResourceLocators.BinaryContentCatalogData" preserve="nothing">
       <field name="m_Reader" />
-      <method name="LoadFromFile" />
-      <method name="CreateCustomLocator" />
+      <method signature="UnityEngine.AddressableAssets.ResourceLocators.BinaryContentCatalogData LoadFromFile(System.String,System.Boolean)" />
+      <method signature="UnityEngine.AddressableAssets.ResourceLocators.IResourceLocator CreateCustomLocator(System.String,System.String)" />
+    </type>
+    <type fullname="UnityEngine.AddressableAssets.Addressables" preserve="nothing">
+      <method name="get_Instance" />
+    </type>
+    <type fullname="UnityEngine.AddressableAssets.AddressablesImpl" preserve="nothing">
+      <field name="SceneProvider" />
     </type>
   </assembly>
 </linker>

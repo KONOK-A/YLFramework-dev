@@ -50,7 +50,11 @@ namespace YLFramework.Editor.Resource
                 HasOwner = hasOwner;
                 CanEdit = hasOwner && !asset.ReadOnly && !string.IsNullOrEmpty(Guid);
                 var schema = asset.GetSchema<BundledAssetGroupSchema>();
-                Excluded = schema && !schema.IncludeInBuild;
+#if YL_ADDRESSABLES_5
+                Excluded = !ResourceAddressablesAuthoring.IsGroupIncludedInBuild(asset, schema);
+#else
+                Excluded = schema && !ResourceAddressablesAuthoring.IsGroupIncludedInBuild(asset, schema);
+#endif
             }
         }
 
@@ -95,7 +99,7 @@ namespace YLFramework.Editor.Resource
                 }
                 Type = Folder ? "文件夹" : IsMissingAsset ? "资产丢失" :
                     type?.Name ?? "未知";
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
                 IsCollection = ResourceEntryCollection.IsCollection(Path);
 #else
                 IsCollection = false;
@@ -104,6 +108,9 @@ namespace YLFramework.Editor.Resource
                 LabelText = string.Join("、", Labels);
                 CanEdit = sourceGuid == null && group.CanEdit && !entry.ReadOnly && !entry.IsSubAsset &&
                     !string.IsNullOrEmpty(AssetGuid);
+#if YL_ADDRESSABLES_5
+                CanEdit &= ResourceAddressablesAuthoring.ReadHomeFolderGuid(entry) == null;
+#endif
             }
 
             internal bool Matches(string query, LabelFilter? label, bool showMissingOnly = false)
@@ -316,7 +323,7 @@ namespace YLFramework.Editor.Resource
                 return null;
             }
 
-            // 1.25 优先从官方集合解析；随后才按路径前缀枚举候选文件夹。
+            // 1.29 优先从官方集合解析；随后才按路径前缀枚举候选文件夹。
             var collection = _explicit.FirstOrDefault(row => row.IsCollection && (!group || row.Group.Asset == group) &&
                 FindChild(row, assetGuid) != null);
             return collection ?? _explicit.Where(row => row.Folder && (!group || row.Group.Asset == group) &&

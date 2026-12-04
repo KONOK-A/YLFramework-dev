@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+#if YL_ADDRESSABLES_5
+using System.Reflection;
+#endif
 using System.Threading;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
@@ -12,7 +15,17 @@ namespace YLFramework.Resource
 {
     public sealed partial class ResourceSystem
     {
+        internal const string OfficialSceneProviderId = "UnityEngine.ResourceManagement.ResourceProviders.SceneProvider";
+
+#if YL_ADDRESSABLES_5
+        // Addressables 5 将 SceneProvider 转为 internal，也未公开当前会话使用的 ISceneProvider。
+        private static readonly PropertyInfo _addressablesInstance = typeof(Addressables).GetProperty("Instance",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        private static readonly FieldInfo _addressablesSceneProvider = _addressablesInstance?.PropertyType.GetField(
+            "SceneProvider", BindingFlags.Instance | BindingFlags.Public);
+#else
         private readonly SceneProvider _sceneProvider = new();
+#endif
         private readonly HashSet<SceneLease> _sceneLeases = new();
         private long _nextSceneSequence;
         private bool _stopOwnsSceneCleanup;
@@ -85,6 +98,10 @@ namespace YLFramework.Resource
                         "The scene ended before its lease could be taken: " + key);
                 }
             };
+#if UNITY_EDITOR
+            // 退出 Play 会销毁官方更新宿主。保留提交时的 Manager，供编辑器排空尚未完成的场景操作。
+            _editorDrainManager ??= Addressables.ResourceManager;
+#endif
             _sceneLeases.Add(owner);
             RegisterLease(owner, key, "SceneLease #" + owner.LoadSequence);
             MakeInternal(owner);
@@ -93,13 +110,39 @@ namespace YLFramework.Resource
             return request;
         }
 
+        internal static bool IsOfficialSceneProvider(Type type) =>
+            type?.Assembly == typeof(ISceneProvider).Assembly && type.FullName == OfficialSceneProviderId;
+
         internal AsyncOperationHandle<SceneInstance> ProvideResourceScene(IResourceLocation location,
-            LoadSceneMode mode, bool activateOnLoad, int priority) =>
-            Addressables.ResourceManager.ProvideScene(_sceneProvider, location, new LoadSceneParameters(mode), activateOnLoad, priority);
+            LoadSceneMode mode, bool activateOnLoad, int priority)
+        {
+#if YL_ADDRESSABLES_5
+            if (_addressablesSceneProvider == null || _addressablesSceneProvider.FieldType != typeof(ISceneProvider) ||
+                _addressablesSceneProvider.GetValue(_addressablesInstance.GetValue(null)) is not ISceneProvider provider ||
+                !IsOfficialSceneProvider(provider.GetType()))
+            {
+                throw new ResourceException(ResourceError.Unsupported, "The scene requires the official Addressables scene provider.");
+            }
+
+            // 官方门面会在退出 Play 时清理登记的场景句柄。直接提交给已验证的会话 Provider，
+            // 使 SceneLease 能等原生场景结束后独占归还这次加载引用。
+            return Addressables.ResourceManager.ProvideScene(provider, location, new LoadSceneParameters(mode),
+                SceneReleaseMode.OnlyReleaseSceneOnHandleRelease, activateOnLoad, priority);
+#else
+            return Addressables.ResourceManager.ProvideScene(_sceneProvider, location,
+                new LoadSceneParameters(mode), activateOnLoad, priority);
+#endif
+        }
 
         internal void ForgetResourceScene(SceneLease lease)
         {
             _sceneLeases.Remove(lease);
+#if UNITY_EDITOR
+            if (_sceneLeases.Count == 0)
+            {
+                ClearEditorCallbackStep();
+            }
+#endif
             UnregisterLease(lease);
         }
 

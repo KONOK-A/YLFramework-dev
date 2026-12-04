@@ -8,7 +8,6 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.ResourceLocators;
-using UnityEngine.AddressableAssets.ResourceProviders;
 using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using UnityEngine.SceneManagement;
@@ -17,14 +16,14 @@ namespace YLFramework.Resource.Encryption
 {
     internal static class FrozenAddressablesRoutes
     {
-        internal const string RuntimeToken = "{UnityEngine.AddressableAssets.Addressables.RuntimePath}";
+        internal const string RuntimeToken = ResourceContentCatalog.RuntimeToken;
         internal const string EmbeddedPrefix = EncryptedBundleBinding.EmbeddedPrefix;
         internal const string MountPrefix = "yl-encrypted-mount/";
         private const string BuiltInLocator = "DynamicResourceLocator";
-        private const string LocalCatalogId = "AddressablesMainContentCatalog";
+        private const string LocalCatalogId = ResourceContentCatalog.CatalogId;
 
         internal static string MountId(EncryptedBundleBinding item) => MountPrefix + item.GroupPath;
-        internal static bool IsBundle(Type type) => type == typeof(IAssetBundleResource) || type == typeof(EncryptedMountedBundle);
+        internal static bool IsBundle(Type type) => type == typeof(IAssetBundleResource) || type == typeof(EncryptedBundleMount);
         internal static bool NoUnityCacheVersion(string hash) => string.IsNullOrEmpty(hash) || hash == "00000000000000000000000000000000";
         internal static bool IsSupportedAssetProvider(string provider, int dependencies) =>
             provider == typeof(BundledAssetProvider).FullName ||
@@ -65,24 +64,31 @@ namespace YLFramework.Resource.Encryption
                 provider.Length == stock.Length + 33 && Guid.TryParseExact(provider.Substring(stock.Length + 1), "N", out _));
         }
 
+        internal const string CatalogName = ResourceContentCatalog.CatalogName;
+        internal static Type CatalogProviderType => ResourceContentCatalog.CatalogProviderType;
+
         internal static void CheckRuntimeSettings(string settings, string catalogName)
         {
-            var data = JObject.Parse(settings, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
-            if (data["m_buildTarget"]?.Value<string>() != EncryptedBundleBinding.Platform ||
-                data["m_DisableCatalogUpdateOnStart"]?.Type != JTokenType.Boolean || !data["m_DisableCatalogUpdateOnStart"].Value<bool>() ||
-                data["m_IsLocalCatalogInBundle"]?.Value<bool>() != false ||
-                data["m_CertificateHandlerType"]?["m_ClassName"]?.Value<string>() != "" ||
-                !(data["m_ExtraInitializationData"] is JArray initializers) || initializers.Count != 0 ||
-                !(data["m_CatalogLocations"] is JArray locations) || locations.Count != 1 ||
-                !(locations[0]["m_Keys"] is JArray keys) || keys.Count != 1 || keys[0].Value<string>() != LocalCatalogId ||
-                !(locations[0]["m_Dependencies"] is JArray dependencies) || dependencies.Count != 0 ||
-                locations[0]["m_Provider"]?.Value<string>() != "UnityEngine.AddressableAssets.ResourceProviders.ContentCatalogProvider" ||
-                locations[0]["m_InternalId"]?.Value<string>() != RuntimeToken + "/" + catalogName ||
-                data["m_AddressablesVersion"]?.Value<string>() != (catalogName == "catalog.bin" ? "2.10.3" : "1.25.0"))
-            {
-                throw new InvalidDataException("Encrypted delivery requires the fixed default local catalog and no catalog initialization or update hooks.");
-            }
+            using var input = new MemoryStream(Encoding.UTF8.GetBytes(settings));
+            ResourceContentCatalog.RequireStartupSettings(input, RuntimeToken + "/" + catalogName, EncryptedBundleBinding.Platform);
         }
+
+#if UNITY_EDITOR
+        internal static IResourceLocator CreateLocator(ContentCatalogData data) => ResourceContentCatalog.CreateLocator(data);
+
+        internal static byte[] SerializeCatalog(IList<ContentCatalogDataEntry> entries, ContentCatalogData official)
+        {
+            var delivery = ResourceContentCatalog.CreateCatalogData(entries, LocalCatalogId);
+#if YL_ADDRESSABLES_5
+            delivery.ProviderId = LocalCatalogId;
+#endif
+            delivery.InstanceProviderData = official.InstanceProviderData;
+            delivery.SceneProviderData = official.SceneProviderData;
+            delivery.ResourceProviderData = official.ResourceProviderData;
+            delivery.BuildResultHash = official.BuildResultHash;
+            return ResourceContentCatalog.SerializeCatalogData(delivery);
+        }
+#endif
 
         internal static IResourceLocator[] CheckLocators(IResourceLocator shipped)
         {
@@ -140,7 +146,7 @@ namespace YLFramework.Resource.Encryption
         internal static void CheckResolved(IResourceLocator catalog, EncryptedBundleDescription description)
         {
             var manager = Addressables.ResourceManager;
-            if (manager.ResourceProviders.Count(provider => provider.GetType() == typeof(ContentCatalogProvider)) != 1 ||
+            if (manager.ResourceProviders.Count(provider => provider.GetType() == CatalogProviderType) != 1 ||
                 manager.ResourceProviders.Count(provider => provider.GetType() == typeof(JsonAssetProvider)) != 1)
                 throw new InvalidDataException("The official metadata providers were not registered by default startup.");
 
@@ -177,17 +183,18 @@ namespace YLFramework.Resource.Encryption
             var bundles = new Dictionary<string, IResourceLocation>(StringComparer.Ordinal);
             var bundleNodes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var bundleKeys = new HashSet<string>(StringComparer.Ordinal);
-#if UNITY_6000_3_OR_NEWER
+#if YL_ADDRESSABLES_5
             var officialIdentities = new Dictionary<IResourceLocation, string>(new ResourceLocationComparer());
-#else
+#endif
+#if !YL_ADDRESSABLES_5 && !ENABLE_BINARY_CATALOG
             var compactBuckets = new HashSet<string>(StringComparer.Ordinal);
             var dependencySets = new HashSet<string>(StringComparer.Ordinal);
 #endif
 
             void CheckEquality(IResourceLocation location, string identity)
             {
-#if UNITY_6000_3_OR_NEWER
-                // The official 2.10 comparer considers equal hashes the same location during dependency and download deduplication.
+#if YL_ADDRESSABLES_5
+                // 使用官方去重规则检查不同路由是否会被合并。
                 if (officialIdentities.TryGetValue(location, out string previous) && previous != identity)
                     throw new InvalidDataException("Addressables conflates different frozen Catalog locations: " + location.PrimaryKey);
                 officialIdentities[location] = identity;
@@ -211,7 +218,7 @@ namespace YLFramework.Resource.Encryption
                 CheckEquality(bundle, node);
                 if (bundle.ProviderId == encryptedProvider)
                 {
-                    if (bundle.ResourceType == typeof(EncryptedMountedBundle))
+                    if (bundle.ResourceType == typeof(EncryptedBundleMount))
                     {
                         if (!mounts.ContainsKey(id) || bundle.PrimaryKey != id || bundle.Data != null)
                             throw new InvalidDataException("Unrecognized protected mount: " + id);
@@ -247,8 +254,8 @@ namespace YLFramework.Resource.Encryption
                         bundleKeys.Add(bundleKey);
                         continue;
                     }
-#if !UNITY_6000_3_OR_NEWER
-                    // 1.25 adds a numeric bucket for each distinct dependency list before writing JSON.
+#if !YL_ADDRESSABLES_5 && !ENABLE_BINARY_CATALOG
+                    // JSON Catalog 使用数字键编码多个 Bundle 的依赖组合。
                     if (locations.Count >= 2 && key is string compact && int.TryParse(compact, out _) &&
                         compactBuckets.Add(DependencyKeys(locations)))
                         continue;
@@ -285,7 +292,7 @@ namespace YLFramework.Resource.Encryption
                         if (dep.ProviderId != encryptedProvider)
                             continue;
                         string id = CanonicalId(dep.InternalId, localRoot);
-                        if (dep.ResourceType == typeof(EncryptedMountedBundle))
+                        if (dep.ResourceType == typeof(EncryptedBundleMount))
                         {
                             if (i == 0 || CanonicalId(depends[i - 1].InternalId, localRoot) != mounts[id].SourceId)
                                 throw new InvalidDataException("A protected mount lost its adjacent transfer: " + id);
@@ -300,7 +307,7 @@ namespace YLFramework.Resource.Encryption
                     }
                     if (nodes.Distinct(StringComparer.Ordinal).Count() != nodes.Count)
                         throw new InvalidDataException("A Catalog asset repeats a Bundle dependency: " + location.PrimaryKey);
-#if !UNITY_6000_3_OR_NEWER
+#if !YL_ADDRESSABLES_5 && !ENABLE_BINARY_CATALOG
                     if (depends.Count >= 2)
                         dependencySets.Add(DependencyKeys(depends));
 #endif
@@ -310,7 +317,7 @@ namespace YLFramework.Resource.Encryption
             }
             if (seenTransfers.Count != transfers.Count || seenMounts.Count != mounts.Count || Digest(rows) != expectedDigest ||
                 bundles.Values.Any(bundle => !bundleKeys.Contains(bundle.PrimaryKey))
-#if !UNITY_6000_3_OR_NEWER
+#if !YL_ADDRESSABLES_5 && !ENABLE_BINARY_CATALOG
                 || !compactBuckets.SetEquals(dependencySets)
 #endif
                 )
@@ -320,7 +327,7 @@ namespace YLFramework.Resource.Encryption
             return bundles;
         }
 
-#if !UNITY_6000_3_OR_NEWER
+#if !YL_ADDRESSABLES_5 && !ENABLE_BINARY_CATALOG
         private static string DependencyKeys(IEnumerable<IResourceLocation> dependencies) =>
             new JArray(dependencies.Select(location => location.PrimaryKey)).ToString(Formatting.None);
 #endif

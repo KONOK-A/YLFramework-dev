@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Build;
@@ -10,6 +11,8 @@ using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine;
+using UnityEngine.ResourceManagement.ResourceProviders;
+using UnityEngine.ResourceManagement.Util;
 using YLFramework.Integrations.HybridCLR.Editor;
 
 namespace YLFramework.Tests.Integrations.HybridCLR
@@ -78,6 +81,31 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             settings.hotUpdateAssemblies = _names;
             settings.preserveHotUpdateAssemblies = _preserved;
             AssetDatabase.DeleteAsset(_root);
+        }
+
+        [TestCase("", "")]
+        [TestCase("Custom.Assembly", "")]
+        [TestCase("", "Custom.Provider")]
+        [TestCase("Custom.Assembly", "Custom.Provider")]
+        public void FrozenProviderDefaultsOnlyFillCompletelyEmptyIdentities(string assembly, string className)
+        {
+            var inputs = typeof(HybridCLRBuildPipeline).Assembly.GetType(
+                "YLFramework.Integrations.HybridCLR.Editor.HybridCLRBuildInputs", true);
+            var asset = inputs.GetNestedType("AssetInput", BindingFlags.NonPublic);
+            var fill = asset.GetMethod("FillOfficialProviderDefault", BindingFlags.NonPublic | BindingFlags.Static);
+            const string Field = "m_BundledAssetProviderType";
+            var provider = new JObject
+            {
+                ["m_AssemblyName"] = assembly,
+                ["m_ClassName"] = className
+            };
+            var definition = new JObject { [Field] = provider };
+            Invoke(fill, null, new object[] { definition, Field, typeof(BundledAssetProvider) });
+
+            var official = new SerializedType { Value = typeof(BundledAssetProvider) };
+            bool isEmpty = assembly.Length == 0 && className.Length == 0;
+            Assert.That((string)provider["m_AssemblyName"], Is.EqualTo(isEmpty ? official.AssemblyName : assembly));
+            Assert.That((string)provider["m_ClassName"], Is.EqualTo(isEmpty ? official.ClassName : className));
         }
 
         [Test]

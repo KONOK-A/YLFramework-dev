@@ -195,27 +195,27 @@ namespace UnityEditor.SceneManagement
         $sdkPackage.name = 'com.unity.test-framework'; $sdkPackage.version = '1.6.0'; $sdkPackage.source = [UnityEditor.PackageManager.PackageSource]::BuiltIn
         $sdkPackage.isDirectDependency = $false; $sdkPackage.assetPath = 'Packages/com.unity.test-framework'; $sdkPackage.resolvedPath = $materialized
         $sdkPackage.errors = @(); $sdkPackage.registry = $null
-        $aa.name = 'com.unity.addressables'; $aa.version = '2.10.3'; $aa.source = [UnityEditor.PackageManager.PackageSource]::Registry
-        $aa.resolvedPath = $aaRoot; $aa.assetPath = 'Packages/com.unity.addressables'; $aa.isDirectDependency = $false
+        $aa.name = 'com.unity.addressables'; $aa.version = '5.0.0'; $aa.source = [UnityEditor.PackageManager.PackageSource]::Registry
+        $aa.resolvedPath = $aaRoot; $aa.assetPath = 'Packages/com.unity.addressables'; $aa.isDirectDependency = $true
         $aa.registry = [UnityEditor.PackageManager.RegistryInfo]::new(); $aa.registry.url = 'https://packages.unity.com'
         $dependency = [UnityEditor.PackageManager.DependencyInfo]::new(); $dependency.name = 'com.unity.test-framework'; $dependency.version = '1.4.5'
         $aa.dependencies = @($dependency)
         $sdkAssembly.name = 'UnityEngine.TestRunner'; $sdkAssembly.sourceFiles = @('Packages/com.unity.test-framework/' + $sourceRelative)
         $script:sdkLockValue = @{ dependencies = @{
             'com.unity.test-framework' = @{ version = '1.6.0'; source = 'builtin'; depth = 2 }
-            'com.unity.addressables' = @{ version = '2.10.3'; source = 'registry'; depth = 1; url = 'https://packages.unity.com' }
+            'com.unity.addressables' = @{ version = '5.0.0'; source = 'registry'; depth = 0; url = 'https://packages.unity.com' }
         } }
         $script:resolutionValue = @{ context = @{ projectPath = (Join-Path $sdkHost.path 'Packages'); unityVersion = [UnityEngine.Application]::unityVersion }
             outputs = @{ 'com.unity.test-framework@1.6.0' = @{ name = 'com.unity.test-framework'; version = '1.6.0'; source = 'builtin'
                 resolvedPath = $materialized; fingerprint = $fingerprint; testable = $false } } }
         $script:cachePackageValue = @{ name = 'com.unity.test-framework'; version = '1.6.0'; _fingerprint = $fingerprint; _upm = @{ copied = $true } }
         $script:originPackageValue = @{ name = 'com.unity.test-framework'; version = '1.6.0' }
-        Write-SdkFixture $sdkManifest @{ dependencies = @{} }
+        Write-SdkFixture $sdkManifest @{ dependencies = @{ 'com.unity.addressables' = '5.0.0' } }
         Write-SdkFixture $sdkLock $sdkLockValue
         Write-SdkFixture $resolutionPath $resolutionValue
         Write-SdkFixture (Join-Path $materialized 'package.json') $cachePackageValue
         Write-SdkFixture (Join-Path $origin 'package.json') $originPackageValue
-        Write-SdkFixture (Join-Path $aaRoot 'package.json') @{ name = 'com.unity.addressables'; version = '2.10.3' }
+        Write-SdkFixture (Join-Path $aaRoot 'package.json') @{ name = 'com.unity.addressables'; version = '5.0.0' }
         [IO.File]::WriteAllText($copiedSource, '// exact installed source'); [IO.File]::WriteAllText($installedSource, '// exact installed source')
         [IO.File]::WriteAllText((Join-Path $aaRoot 'Editor/DocExampleCode/Example.cs'), '// official registry SDK source')
     }
@@ -238,10 +238,70 @@ namespace UnityEditor.SceneManagement
         [string]$observedSdk['sources'][0]['sha256'] -cne [string]$observedSdk['sources'][0]['installedSha256']) {
         throw 'A genuine materialized BuiltIn copy was not proved independently of injected UPM manifest bytes.'
     }; $checks++
+    # 2022 的官方测试基础设施须有精确来源且不能被生产程序集消费。
+    $verifyRunner = [YLFramework.Testing.DistributionEntry].GetMethod('RequireUnconsumedTestRunner', [Reflection.BindingFlags]'NonPublic,Static')
+    $runnerDefinition = Join-Path $materialized 'UnityEngine.TestRunner/UnityEngine.TestRunner.asmdef'
+    $runner = $observedSdk.DeepClone()
+    $runner['version'] = [Newtonsoft.Json.Linq.JToken]::FromObject('1.1.33')
+    $runner['sourceProofMode'] = [Newtonsoft.Json.Linq.JToken]::FromObject('OfficialRegistry')
+    foreach ($variant in 'valid', 'version', 'direct', 'auto', 'foreign', 'empty', 'editor') {
+        $evidence = $runner.DeepClone()
+        $unity = '2022.3.62f3'
+        Write-SdkFixture $runnerDefinition @{ name = 'UnityEngine.TestRunner'; autoReferenced = ($variant -eq 'auto') }
+        switch ($variant) {
+            version { $evidence['version'] = [Newtonsoft.Json.Linq.JToken]::FromObject('0.0.0') }
+            direct { $evidence['isDirectDependency'] = [Newtonsoft.Json.Linq.JToken]::FromObject($true) }
+            foreign { $evidence['sources'][0]['path'] = [Newtonsoft.Json.Linq.JToken]::FromObject($installedSource) }
+            empty { $evidence['sources'].Clear() }
+            editor { $unity = '6000.3.27f1' }
+        }
+        $accepted = $true
+        try { $verifyRunner.Invoke($null, @($unity, $evidence)) }
+        catch {
+            if ($_.Exception.GetBaseException().Message -notmatch 'Unexpected test infrastructure|official test runner must be isolated') { throw }
+            $accepted = $false
+        }
+        if ($accepted -ne ($variant -eq 'valid')) { throw "Incorrect Player test infrastructure classification: $variant" }
+        $checks++
+    }
+    $inspectRunner = [YLFramework.Testing.DistributionEntry].GetMethod('InspectUnconsumedTestSdk', [Reflection.BindingFlags]'NonPublic,Static')
+    foreach ($variant in 'foreign-node', 'reference', 'compiled') {
+        $consumer = [UnityEditor.Compilation.Assembly]::new()
+        $consumer.name = 'Game.Runtime'
+        switch ($variant) {
+            'foreign-node' { $consumer.name = 'Foreign.Tests' }
+            reference { $consumer.assemblyReferences = @($sdkAssembly) }
+            compiled { $consumer.compiledAssemblyReferences = @('nunit.framework.dll') }
+        }
+        $denied = $false
+        try { $null = $inspectRunner.Invoke($null, (,[UnityEditor.Compilation.Assembly[]]@($consumer, $sdkAssembly))) }
+        catch { $denied = $_.Exception.GetBaseException().Message -like 'Unexpected Player test assembly or reference*' }
+        if (-not $denied) { throw "Accepted a Player test dependency: $variant" }
+        $checks++
+    }
     $sdkAssembly.name = 'Unity.Addressables.DocExampleCode.Editor.Tests'
     $sdkAssembly.sourceFiles = @('Packages/com.unity.addressables/Editor/DocExampleCode/Example.cs')
     $observedSdk = Invoke-SdkFixture
     if ([string]$observedSdk['sourceProofMode'] -cne 'OfficialRegistry') { throw 'AA DocExample acquired the BuiltIn exception.' }; $checks++
+    foreach ($fault in 'indirect', 'wrong-depth', 'missing-pin', 'wrong-pin') {
+        Reset-SdkFixture
+        $sdkAssembly.name = 'Unity.Addressables.DocExampleCode.Editor.Tests'
+        $sdkAssembly.sourceFiles = @('Packages/com.unity.addressables/Editor/DocExampleCode/Example.cs')
+        switch ($fault) {
+            'indirect' { $aa.isDirectDependency = $false }
+            'wrong-depth' {
+                $sdkLockValue.dependencies['com.unity.addressables'].depth = 1
+                Write-SdkFixture $sdkLock $sdkLockValue
+            }
+            'missing-pin' { Write-SdkFixture $sdkManifest @{ dependencies = @{} } }
+            'wrong-pin' { Write-SdkFixture $sdkManifest @{ dependencies = @{ 'com.unity.addressables' = '1.29.0' } } }
+        }
+        $rejected = $false
+        try { $null = Invoke-SdkFixture }
+        catch { $rejected = $_.Exception.Message -like '*does not match the official installation*' }
+        if (-not $rejected) { throw "Expected the Addressables Editor SDK guard to reject $fault." }
+        $checks++
+    }
     foreach ($fault in @('lock-source', 'lock-version', 'direct', 'manifest-direct', 'assetPath', 'errors', 'context-project', 'context-version',
         'missing-output', 'duplicate-package-output', 'row-source', 'row-version', 'row-testable', 'row-fingerprint', 'row-root', 'package-root',
         'cache-name', 'cache-version', 'cache-fingerprint', 'origin-name', 'origin-version', 'cached-source', 'installed-source', 'foreign-source', 'aa-builtin')) {
@@ -599,6 +659,7 @@ namespace UnityEditor.SceneManagement
             if ($Origin -ceq 'Registry') { $locks[$id].url = $script:valid.registryUrl }
         }
         $script:valid.packages = $expected
+        $direct['com.unity.addressables'] = (Get-YLResourcePackageProfile $script:valid.unityVersion).addressables
         Save $manifest @{ dependencies = $direct }; Save (Join-Path $hostRecord.path 'Packages/packages-lock.json') @{ dependencies = $locks }
         $script:valid.manifestSha256 = (Get-FileHash -LiteralPath $manifest).Hash
         [UnityEditor.PackageManager.PackageInfo]::Registered = $script:publishedApis

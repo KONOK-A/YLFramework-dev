@@ -276,6 +276,14 @@ namespace YLFramework.Editor.Resource
                 AddToggle(catalogValues, "发布标签", "group-policy-label-key", draft.LabelKey,
                     "让按标签查询或批量加载能够命中此组条目。关闭后，生成常量时也会跳过此组提供的标签。",
                     selected => draft.LabelKey = selected, InputChanged);
+#if YL_ADDRESSABLES_5
+                AddToggle(catalogValues, "发布文件夹键", "group-policy-folder-key", draft.FolderKey,
+                    "将文件夹的地址发布为共享键，用于查询该文件夹的条目。",
+                    selected => draft.FolderKey = selected, InputChanged);
+                AddToggle(catalogValues, "发布文件夹中的单项地址", "group-policy-folder-child-address", draft.FolderChildAddress,
+                    "发布文件夹键时，仍为继承条目保留单项地址。还需要开启地址键发布。",
+                    selected => draft.FolderChildAddress = selected, InputChanged);
+#endif
                 AddInspectorButton(groupActions);
                 scroll.Add(groupActions);
                 refreshFields = editable =>
@@ -369,7 +377,8 @@ namespace YLFramework.Editor.Resource
                     var schema = group ? FindStandardSchema(group) : null;
                     savePreview = ResourceConfigurationSave.InspectPolicy(settings, schema);
                     storageStatus.text = savePreview.Blocked.Count > 0 ? string.Join("\n", savePreview.Blocked) :
-                        savePreview.Pending.Count > 0 ? "已应用策略尚未写入磁盘。" : string.Empty;
+                        savePreview.Pending.Count > 0
+                            ? "待保存资产文件：\n" + string.Join("\n", savePreview.Pending) : string.Empty;
                     storageStatus.style.display = string.IsNullOrEmpty(storageStatus.text)
                         ? DisplayStyle.None : DisplayStyle.Flex;
                 }
@@ -456,10 +465,11 @@ namespace YLFramework.Editor.Resource
                 groupTitle.text = string.IsNullOrEmpty(name) ? "未命名分组" : name;
 
                 var schema = group ? group.GetSchema<BundledAssetGroupSchema>() : null;
-                bool inBuild = schema && schema.IncludeInBuild;
-                buildStatus.text = inBuild ? "参与构建" : "已排除";
-                buildStatus.EnableInClassList("yl-group-status-success", inBuild);
-                buildStatus.EnableInClassList("yl-group-status-warning", !inBuild);
+                bool inBuild = ResourceAddressablesAuthoring.IsGroupIncludedInBuild(group, schema);
+                bool schemaEnabled = ResourceAddressablesAuthoring.IsBundleSchemaEnabled(schema);
+                buildStatus.text = inBuild ? (schemaEnabled ? "参与构建" : "打包规则未启用") : "已排除";
+                buildStatus.EnableInClassList("yl-group-status-success", inBuild && schemaEnabled);
+                buildStatus.EnableInClassList("yl-group-status-warning", !inBuild || !schemaEnabled);
                 buildStatus.style.display = schema ? DisplayStyle.Flex : DisplayStyle.None;
 
                 var currentDefault = ResourceGroupLifecycleEdits.GetDefault(settings);

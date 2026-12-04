@@ -322,7 +322,7 @@ namespace YLFramework.Resource.Encryption.Editor
                 foreach (string root in new[] { library, buildReports, scratch, buildPath, stateFolder, officialCatalogRoot }
                     .Concat(plans.Values.Select(plan => plan.Root)).Concat(removalDirectories))
                     paths.Prepare(root);
-                var builder = ScriptableObject.CreateInstance<EncryptedPackedBuilder>();
+                var builder = ScriptableObject.CreateInstance<EncryptedContentBuilder>();
                 var sources = new Dictionary<string, FrozenFile>(StringComparer.OrdinalIgnoreCase);
                 List<BundleSource> bundles;
                 string versionedCatalog = Path.Combine(deliveryFolder, catalogName);
@@ -340,7 +340,7 @@ namespace YLFramework.Resource.Encryption.Editor
                     builder.PreviousDelivery = original;
                     builder.PreviousCatalogPath = installedCatalog;
                     builder.DeliveryCatalogPath = versionedCatalog;
-                    var output = BuildPacked(settings, builder, baseline.ContentStatePath);
+                    var output = BuildEncryptedContent(settings, builder, baseline.ContentStatePath);
                     if (output == null || !output.IsUpdateContentBuild || !string.IsNullOrEmpty(output.Error) ||
                         builder.CatalogName != catalogName || !File.Exists(layoutPath) || !File.Exists(versionedCatalog))
                         throw new InvalidDataException("Official update did not produce the expected Catalog and Build Layout.");
@@ -430,7 +430,7 @@ namespace YLFramework.Resource.Encryption.Editor
             }
         }
 
-        private static AddressablesPlayerBuildResult BuildOfficialUpdate(AddressableAssetSettings settings, EncryptedPackedBuilder builder, string state)
+        private static AddressablesPlayerBuildResult BuildOfficialUpdate(AddressableAssetSettings settings, EncryptedContentBuilder builder, string state)
         {
             // ActivePlayerDataBuilderIndex's setter dirties the authored settings and raises a project event.
             // Scope the transient builder to this official call without writing the settings asset.
@@ -459,7 +459,7 @@ namespace YLFramework.Resource.Encryption.Editor
             !paths.Overlap(removal, packed) || StrictlyBelow(paths.Identity(removal), paths.Identity(packed));
 
         private static Dictionary<string, (ResourceContentArtifact Artifact, FrozenFile File)> VerifyRetainedOrdinaryBundles(
-            IEnumerable<EncryptedPackedBuilder.PackedBundle> bundles, ResourceContentManifestTrust trust,
+            IEnumerable<EncryptedContentBuilder.PackedBundle> bundles, ResourceContentManifestTrust trust,
             string baselineRoot, string installedAa, JObject receipt, EncryptedBundleDescription original, bool allowLoopback)
         {
             if (trust == null)

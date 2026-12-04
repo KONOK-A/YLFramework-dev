@@ -14,7 +14,11 @@ using YLFramework.Acceptance;
 namespace YLFramework.Testing
 {
     // Only this experiment has a fixed-length sample envelope. The production exporter is not implemented here.
+#if UNITY_6000_3_OR_NEWER
+    public sealed class P0SizePackedBuilder : BuildScriptSchemaDriven
+#else
     public sealed class P0SizePackedBuilder : BuildScriptPackedMode
+#endif
     {
         public const int FixtureCipherOverhead = 12 + 16;
         public AddressableAssetGroup ProtectedGroup { get; set; }
@@ -50,7 +54,7 @@ namespace YLFramework.Testing
                         !(entry.Keys.Contains(ResourceAddressablesPlayerProbe.SizeProtectedA) || entry.Keys.Contains(ResourceAddressablesPlayerProbe.SizeProtectedB))))
                         throw new InvalidOperationException("P0-B permits only the two audited protected fixture assets.");
                     foreach (var owner in owners) owner.Dependencies.Add(mountKey);
-                    _context.locations.Add(new ContentCatalogDataEntry(typeof(P0HeldMountedBundle), mountKey, transfer.Provider, new[] { mountKey }));
+                    _context.locations.Add(new ContentCatalogDataEntry(typeof(P0HeldBundleMount), mountKey, transfer.Provider, new[] { mountKey }));
                 }
             }
             return base.ConstructAssetBundleName(group, schema, info, assetBundleName);

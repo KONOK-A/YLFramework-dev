@@ -5,5 +5,6 @@
     "includePlatforms": ["Editor"],
     "overrideReferences": true,
     "precompiledReferences": [],
-    "autoReferenced": true
+    "autoReferenced": true,
+    "versionDefines": [{ "name": "com.unity.addressables", "expression": "[5.0.0,6.0.0)", "define": "YL_ADDRESSABLES_5" }]
 }

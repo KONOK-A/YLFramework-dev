@@ -26,28 +26,48 @@ function Get-YLNativeTestAssembly {
     return ,$copy
 }
 
-function Get-YLUnityAddressablesVersion([object] $EditorProfile) {
+function Get-YLUnityResourcePackageProfile([object] $EditorProfile) {
     $null = Get-YLUnityPackageInputs $EditorProfile
-    $expected = if ($EditorProfile.version.StartsWith('2022.', [StringComparison]::Ordinal)) { '1.25.0' } else { '2.10.3' }
-    if ($null -eq $EditorProfile.PSObject.Properties['addressables'] -or $EditorProfile.addressables -cne $expected) {
-        throw 'The exact Editor profile must declare its verified Addressables version.'
+    $expected = Get-YLResourcePackageProfile $EditorProfile.version
+    foreach ($field in $expected.Keys) {
+        if ($null -eq $EditorProfile.PSObject.Properties[$field] -or $EditorProfile.$field -cne $expected[$field]) {
+            throw "The exact Unity $($EditorProfile.version) profile requires $field $($expected[$field])."
+        }
     }
     return $expected
 }
 
+function Get-YLUnityAddressablesVersion([object] $EditorProfile) {
+    return (Get-YLUnityResourcePackageProfile $EditorProfile).addressables
+}
+
+function Get-YLUnityScriptableBuildPipelineVersion([object] $EditorProfile) {
+    return (Get-YLUnityResourcePackageProfile $EditorProfile).scriptableBuildPipeline
+}
+
+function Assert-YLUnityResourcePackageVersion {
+    param([string] $PackageId, [string] $Label, [string] $ExpectedVersion, [Collections.IDictionary] $Lock,
+        [object] $Response, [string] $Field)
+    $dependencies = $Lock['dependencies']
+    $entry = if ($dependencies -is [Collections.IDictionary]) { $dependencies[$PackageId] }
+    $versionProperty = $Response.PSObject.Properties[$Field + 'Version']
+    $sourceProperty = $Response.PSObject.Properties[$Field + 'Source']
+    if ($null -eq $entry -or $entry.version -cne $ExpectedVersion -or $entry.source -cne 'registry' -or
+        $null -eq $versionProperty -or $versionProperty.Value -cne $ExpectedVersion -or
+        $null -eq $sourceProperty -or $sourceProperty.Value -cne 'Registry') {
+        throw "$Label must resolve from the official Registry at version $ExpectedVersion. Check Packages/manifest.json and the generated packages-lock.json."
+    }
+    return [ordered]@{ requested = $ExpectedVersion; resolved = $entry.version; source = $entry.source; loaded = $versionProperty.Value }
+}
+
 function Assert-YLUnityAddressablesVersion {
     param([string] $ExpectedVersion, [Collections.IDictionary] $Lock, [object] $Response)
-    if (-not $Lock.Contains('dependencies') -or -not $Lock.dependencies.Contains('com.unity.addressables')) {
-        throw 'Addressables is absent from the actual host package resolution.'
-    }
-    $entry = $Lock.dependencies['com.unity.addressables']
-    if ($entry.version -cne $ExpectedVersion -or $entry.source -cne 'registry' -or
-        $null -eq $Response.PSObject.Properties['addressablesVersion'] -or
-        $null -eq $Response.PSObject.Properties['addressablesSource'] -or
-        $Response.addressablesVersion -cne $ExpectedVersion -or $Response.addressablesSource -cne 'Registry') {
-        throw 'Actual Addressables package version/source differs from the declared host profile.'
-    }
-    return [ordered]@{ requested = $ExpectedVersion; resolved = $entry.version; source = $entry.source; loaded = $Response.addressablesVersion }
+    return Assert-YLUnityResourcePackageVersion -PackageId 'com.unity.addressables' -Label 'Addressables' -ExpectedVersion $ExpectedVersion -Lock $Lock -Response $Response -Field 'addressables'
+}
+
+function Assert-YLUnityScriptableBuildPipelineVersion {
+    param([string] $ExpectedVersion, [Collections.IDictionary] $Lock, [object] $Response)
+    return Assert-YLUnityResourcePackageVersion -PackageId 'com.unity.scriptablebuildpipeline' -Label 'Scriptable Build Pipeline' -ExpectedVersion $ExpectedVersion -Lock $Lock -Response $Response -Field 'scriptableBuildPipeline'
 }
 
 function Get-YLUnityPackageInputs([object] $EditorProfile) {
@@ -76,10 +96,10 @@ function Get-YLPackedCatalogProfile([string] $Module, [object] $EditorProfile) {
     if ($Module -cnotin @('ResourcePackedCatalog', 'ResourcePackedCatalogBinary')) { return }
     $addressables = Get-YLUnityAddressablesVersion $EditorProfile
     $legacyBinary = $Module -ceq 'ResourcePackedCatalogBinary'
-    if ($legacyBinary -and $addressables -cne '1.25.0') { throw 'ResourcePackedCatalogBinary requires a pinned Unity 2022 Editor and Registry Addressables 1.25.0.' }
+    if ($legacyBinary -and $addressables -cne '1.29.0') { throw 'ResourcePackedCatalogBinary requires a pinned Unity 2022 Editor and Registry Addressables 1.29.0.' }
     $define = if ($legacyBinary) { 'ENABLE_BINARY_CATALOG' } else { '' }
     $symbolIdentity = if ($legacyBinary) { $define } else { 'None' }
-    $encoding = if ($addressables -ceq '1.25.0' -and -not $legacyBinary) { 'json' } else { 'binary' }
+    $encoding = if ($addressables -ceq '1.29.0' -and -not $legacyBinary) { 'json' } else { 'binary' }
     return [pscustomobject]@{ define = $define; expectedEncoding = $encoding; keySuffix = "-$Module-Win64-Defines$symbolIdentity-$encoding" }
 }
 
@@ -540,6 +560,7 @@ function Invoke-YLUnitySuite {
                 if ($addressablesVersion) {
                     $actualLock = [IO.File]::ReadAllText((Join-Path $hostRecord.path 'Packages/packages-lock.json')) | ConvertFrom-Json -AsHashtable -DateKind String
                     $Summary['addressables'] = Assert-YLUnityAddressablesVersion -ExpectedVersion $addressablesVersion -Lock $actualLock -Response $response
+                    $Summary['scriptableBuildPipeline'] = Assert-YLUnityScriptableBuildPipelineVersion -ExpectedVersion (Get-YLUnityScriptableBuildPipelineVersion $EditorProfile) -Lock $actualLock -Response $response
                 }
                 if ($response.isBatchMode -isnot [bool] -or $response.isBatchMode -eq $desktop) { throw 'The actual Editor desktop/batch mode differs from the explicit host profile.' }
                 $Summary.unity['isBatchMode'] = $response.isBatchMode

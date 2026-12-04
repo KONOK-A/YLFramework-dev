@@ -5,7 +5,7 @@ using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine;
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.ResourceManagement.ResourceProviders;
 #endif
@@ -40,13 +40,13 @@ namespace YLFramework.Editor.Resource
             }
 
             var runtimePaths = new Dictionary<string, bool>(StringComparer.Ordinal);
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             var collectionMembers = new Dictionary<string, IReadOnlyList<EntryState>>(StringComparer.Ordinal);
 #endif
             var beforeKeys = ProjectKeys(before, beforeLabels);
             if (requestedAddress != null)
             {
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
                 // 旧版内建位置只为待比较的键计算，包含尚未被任何 Bundle 发布的键。
                 beforeKeys.TryAdd(requestedAddress, new List<PublishedKey>());
                 AddBuiltInKeys(settings, beforeLabels, beforeKeys);
@@ -59,7 +59,7 @@ namespace YLFramework.Editor.Resource
             }
 
             var afterKeys = ProjectKeys(after, afterLabels);
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             AddBuiltInKeys(settings, beforeLabels, beforeKeys);
             AddBuiltInKeys(settings, afterLabels, afterKeys);
 #endif
@@ -86,7 +86,7 @@ namespace YLFramework.Editor.Resource
                 {
                     if (!entry.IsFolder)
                     {
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
                         if (!collectionMembers.TryGetValue(entry.Path, out var members))
                         {
                             members = ReadCollectionMembers(entry.Path);
@@ -104,19 +104,30 @@ namespace YLFramework.Editor.Resource
                             continue;
                         }
 #endif
-                        Publish(entry);
+                        EntryState home = null;
+#if YL_ADDRESSABLES_5
+                        if (entry.HomeFolderGuid != null &&
+                            explicitEntries.TryGetValue(entry.HomeFolderGuid, out var candidate) &&
+                            candidate.IsFolder && candidate.HomeFolderGuid == null &&
+                            entry.Path.StartsWith(candidate.Path + "/", StringComparison.Ordinal))
+                        {
+                            home = candidate;
+                        }
+#endif
+                        Publish(entry, home);
                     }
                 }
                 foreach (var asset in folderAssets.Values)
                 {
                     if (!explicitEntries.ContainsKey(asset.Guid) && FindFolder(asset.Path, folders) is EntryState folder)
                     {
-                        Publish(asset.With(folder.Group, folder.Address + asset.Path.Substring(folder.Path.Length), folder.Labels));
+                        Publish(asset.With(folder.Group, folder.Address + asset.Path.Substring(folder.Path.Length),
+                            folder.Labels), folder);
                     }
                 }
                 return keys;
 
-                void Publish(EntryState entry)
+                void Publish(EntryState entry, EntryState folder = null)
                 {
                     if (entry.Group == null || string.IsNullOrEmpty(entry.Path))
                     {
@@ -124,10 +135,10 @@ namespace YLFramework.Editor.Resource
                     }
                     if (!schemas.TryGetValue(entry.Group, out var schema))
                     {
-                        schema = entry.Group.GetSchema<BundledAssetGroupSchema>();
+                        schema = ResourceAddressablesAuthoring.GetIncludedBundleSchema(entry.Group);
                         schemas.Add(entry.Group, schema);
                     }
-                    if (!schema || !schema.IncludeInBuild)
+                    if (!schema)
                     {
                         return;
                     }
@@ -141,7 +152,13 @@ namespace YLFramework.Editor.Resource
                         return;
                     }
 
-                    if (schema.IncludeAddressInCatalog && !string.IsNullOrWhiteSpace(entry.Address))
+                    var folderKey = ResourceAddressablesAuthoring.GetFolderPublication(folder?.Group, folder?.Address,
+                        entry.Address, out bool includesChildAddress);
+                    if (folderKey != null)
+                    {
+                        AddKey(keys, folderKey, new PublishedKey(entry, isLabel: true));
+                    }
+                    if (schema.IncludeAddressInCatalog && includesChildAddress && !string.IsNullOrWhiteSpace(entry.Address))
                     {
                         AddKey(keys, entry.Address, new PublishedKey(entry, isLabel: false));
                     }
@@ -160,7 +177,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
         private static IReadOnlyList<EntryState> ReadCollectionMembers(string path)
         {
             return ResourceEntryCollection.ReadMembers(path)?

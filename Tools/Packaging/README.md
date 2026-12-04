@@ -86,7 +86,9 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLDistrib
 pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLDistribution.ps1 -Unity $unity -WorkspaceRoot $workspace -Backend IL2CPP -RunPlayer -TimeoutSeconds 2400
 ```
 
-普通生产图不含 Tests/UTF/探针；运行模式向产品根外显式安装独立 probe，以 `BuildOptions.None` 构建，检查初始化、Resources、事件、Busy lease 保护、归还与关闭。IL2CPP 还检查实际 GameAssembly、metadata 和裁剪后程序集边界。
+消费宿主直接固定对应 Editor 的 Addressables，核对 Registry 来源、锁和实际加载版本。Unity 2022.3 的候选编译图可能列出官方测试框架 1.1.33 的 `UnityEngine.TestRunner`。分发检查仅在核实间接依赖来源、官方源码、禁用自动引用且其他候选程序集没有引用它时，单独记录这个 SDK 节点。实际 Player 仍拒绝 TestRunner、NUnit 和框架测试程序集。
+
+运行模式向产品根外显式安装独立 probe，以 `BuildOptions.None` 构建，检查初始化、Resources、事件、Busy lease 保护、归还与关闭。IL2CPP 还检查实际 GameAssembly、metadata 和裁剪后程序集边界。
 
 构建、首次运行、重复运行分别保存报告，要求普通退出、Job 后代清零、准确进程/版本/后端身份、完整阶段、无运行错误且产物摘要不变。`-batchmode -nographics` 逻辑冒烟不证明图形、真实音频、任意反射保留或其他平台。
 

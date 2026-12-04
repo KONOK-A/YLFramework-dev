@@ -50,9 +50,10 @@ namespace YLFramework.Resource
         private static readonly List<ResourceSystem> _drainingSessions = new();
 #if UNITY_EDITOR
         private static bool _isEditorPlayTransition;
+        internal bool HasReturnedToEditMode { get; private set; }
         private static bool _isTickingEditorDrains;
-        private ResourceManager _startupManager;
-        private AsyncOperationHandle<bool> _startupCallbackStep;
+        private ResourceManager _editorDrainManager;
+        private AsyncOperationHandle<bool> _editorCallbackStep;
 #endif
         private readonly object _executionSession = SingletonSessionState.ExecutionSession;
         private readonly HashSet<IResourceLease> _leases = new();
@@ -115,6 +116,21 @@ namespace YLFramework.Resource
                 if (state == PlayModeStateChange.ExitingPlayMode)
                 {
                     EndSession();
+                    foreach (var system in _drainingSessions.ToArray())
+                    {
+                        foreach (var scene in system._sceneLeases.ToArray())
+                        {
+                            system.InvokeCleanup(scene.PrepareForEditorExit);
+                        }
+                    }
+                }
+                else if (state == PlayModeStateChange.EnteredEditMode)
+                {
+                    // 只标记已经结束的会话。编辑器可能直接销毁 Play 场景而不发送 sceneUnloaded。
+                    foreach (var system in _drainingSessions)
+                    {
+                        system.HasReturnedToEditMode = true;
+                    }
                 }
             };
             EditorApplication.update += TickEditorDrainingSessions;
@@ -176,7 +192,7 @@ namespace YLFramework.Resource
             if (EditorSettings.enterPlayModeOptionsEnabled &&
                 (EditorSettings.enterPlayModeOptions & EnterPlayModeOptions.DisableDomainReload) != 0)
             {
-                _startupManager = manager;
+                _editorDrainManager = manager;
             }
 #endif
             AddressablesHandleOwner<IResourceLocator> pin = null;
@@ -214,7 +230,7 @@ namespace YLFramework.Resource
             finally
             {
 #if UNITY_EDITOR
-                ClearStartupCallbackStep();
+                ClearEditorCallbackStep();
 #endif
                 try
                 {
@@ -337,7 +353,16 @@ namespace YLFramework.Resource
                     }
                     throw CreateAmbiguousAssetError(key, typeof(T), locations);
                 }
-                yield return AcquireLocationRoutine(locations[0], key, request, scope);
+                // 已选定位置后只保留位置本身。退出 Play 时官方会回收仍登记的定位句柄，
+                // 而实际资源请求可能要到下一次编辑器更新才能排空。
+                var location = locations[0];
+                var completedLookup = owner;
+                owner = null;
+                DisposeOwner(completedLookup, request.DiagnosticIdentity, scope);
+                if (!request.IsDone)
+                {
+                    yield return AcquireLocationRoutine(location, key, request, scope);
+                }
             }
             finally
             {
@@ -934,10 +959,10 @@ namespace YLFramework.Resource
             {
                 foreach (var system in _drainingSessions.ToArray())
                 {
-                    var manager = system._startupManager;
+                    var manager = system._editorDrainManager;
                     if (manager != null && (steppedManagers ??= new HashSet<ResourceManager>()).Add(manager))
                     {
-                        system.StepRetiredStartupCallbacks(manager);
+                        system.StepRetiredCallbacks(manager);
                     }
 
                     system.AdvanceDrainingSession();
@@ -949,35 +974,35 @@ namespace YLFramework.Resource
             }
         }
 
-        private void StepRetiredStartupCallbacks(ResourceManager manager)
+        private void StepRetiredCallbacks(ResourceManager manager)
         {
             try
             {
-                if (!_startupCallbackStep.IsValid())
+                if (!_editorCallbackStep.IsValid())
                 {
-                    _startupCallbackStep = manager.CreateCompletedOperation(true, null);
+                    _editorCallbackStep = manager.CreateCompletedOperation(true, null);
                 }
-                if (!_startupCallbackStep.IsDone)
+                if (!_editorCallbackStep.IsDone)
                 {
                     throw new InvalidOperationException("The retired Addressables callback step must already be complete.");
                 }
                 // 旧回调宿主已销毁。对已完成的独立句柄只推进一次原 Manager，不等待初始化或 IO。
-                _startupCallbackStep.WaitForCompletion();
+                _editorCallbackStep.WaitForCompletion();
             }
             catch (Exception error)
             {
                 // Manager 的回调可能来自其他所有者，不把其异常归为本方归还失败，也不递归重试。
                 Debug.LogException(error);
-                ClearStartupCallbackStep();
+                ClearEditorCallbackStep();
             }
         }
 
-        private void ClearStartupCallbackStep()
+        private void ClearEditorCallbackStep()
         {
-            var manager = _startupManager;
-            _startupManager = null;
-            var step = _startupCallbackStep;
-            _startupCallbackStep = default;
+            var manager = _editorDrainManager;
+            _editorDrainManager = null;
+            var step = _editorCallbackStep;
+            _editorCallbackStep = default;
             if (step.IsValid())
             {
                 InvokeCleanup(() => manager.Release(step));

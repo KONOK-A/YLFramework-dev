@@ -282,7 +282,9 @@ namespace YLFramework.Tests.Resource
                 "physical drain after a different result failed to return");
             var report = _system.GetDiagnostics();
             Assert.That(report.LeaseCount + report.ScopeCount + report.RequestCount +
-                report.PendingWorkCount + report.DrainingHandleCount, Is.Zero);
+                report.PendingWorkCount + report.DrainingHandleCount, Is.Zero,
+                $"未归还的责任：租约 {report.LeaseCount}，作用域 {report.ScopeCount}，请求 {report.RequestCount}，" +
+                $"工作 {report.PendingWorkCount}，排空 {report.DrainingHandleCount}。");
             ClearExitProvider();
             yield return new EnterPlayMode(false);
             yield return LoadInNewSession();
@@ -341,7 +343,9 @@ namespace YLFramework.Tests.Resource
             Assert.That(faulting.Releases, Is.EqualTo(1), "A throwing release cannot be retried.");
             var report = system.GetDiagnostics();
             Assert.That(report.LeaseCount + report.ScopeCount + report.RequestCount +
-                report.PendingWorkCount + report.DrainingHandleCount, Is.Zero);
+                report.PendingWorkCount + report.DrainingHandleCount, Is.Zero,
+                $"未归还的责任：租约 {report.LeaseCount}，作用域 {report.ScopeCount}，请求 {report.RequestCount}，" +
+                $"工作 {report.PendingWorkCount}，排空 {report.DrainingHandleCount}。");
             Assert.That(stop.Status, Is.EqualTo(ResourceRequestStatus.Failed));
             Assert.That(stop.Error.Kind, Is.EqualTo(ResourceError.LoadFailed));
             Assert.That(stop.Error.InnerException, Is.TypeOf<AggregateException>());
@@ -916,7 +920,8 @@ namespace YLFramework.Tests.Resource
             yield return Wait(() => _exitProvider.Releases == 1 && _system.GetDiagnostics().DrainingHandleCount == 0 &&
                 _system.GetDiagnostics().PendingWorkCount == 0, "retired session returns its late official operation");
             var snapshot = _system.GetDiagnostics();
-            Assert.That(snapshot.LeaseCount + snapshot.ScopeCount + snapshot.RequestCount, Is.Zero);
+            Assert.That(snapshot.LeaseCount + snapshot.ScopeCount + snapshot.RequestCount, Is.Zero,
+                $"租约 {snapshot.LeaseCount}，作用域 {snapshot.ScopeCount}，请求 {snapshot.RequestCount}。");
             Assert.That(snapshot.Errors, Is.Empty);
             Assert.That(_lateText.text, Is.EqualTo("old session late result"));
             ClearExitProvider();

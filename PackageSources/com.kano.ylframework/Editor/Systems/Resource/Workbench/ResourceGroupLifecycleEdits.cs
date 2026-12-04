@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine;
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
 using UnityEditor.AddressableAssets.Build;
 #endif
 using Object = UnityEngine.Object;
@@ -197,7 +197,7 @@ namespace YLFramework.Editor.Resource
 
         private static bool IsOrdinaryGroup(AddressableAssetGroup group)
         {
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             if (group.GetSchema<PlayerDataGroupSchema>())
             {
                 return false;
@@ -302,6 +302,19 @@ namespace YLFramework.Editor.Resource
                 result.EntryGuids.Add(entry.guid);
                 result.HasFolderEntries |= AssetDatabase.IsValidFolder(AssetDatabase.GUIDToAssetPath(entry.guid));
             }
+
+#if YL_ADDRESSABLES_5
+            if (result.HasFolderEntries)
+            {
+                var entryGuids = result.EntryGuids.ToHashSet(StringComparer.Ordinal);
+                if (settings.groups.Where(other => other && other != group).Any(other =>
+                    other.entries.Any(entry => entry != null &&
+                        ResourceAddressablesAuthoring.ReadHomeFolderGuid(entry) is { } homeGuid && entryGuids.Contains(homeGuid))))
+                {
+                    result.Block("此组的文件夹仍与其他分组中的条目关联，请先在官方 Groups 中管理该关系。", group);
+                }
+            }
+#endif
 
             var schemas = group.Schemas;
             if (schemas == null || schemas.Any(schema => !schema || !_standardSchemas.Contains(schema.GetType()) || schema.Group != group))
@@ -481,7 +494,7 @@ namespace YLFramework.Editor.Resource
 
         private static void InspectSharedBundle(Preview result)
         {
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
             var settings = result.Settings;
             if (settings.SharedBundleSettings != SharedBundleSettings.CustomGroup)
             {
@@ -508,7 +521,7 @@ namespace YLFramework.Editor.Resource
 
         private static void PreserveSharedBundle(Preview preview)
         {
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
             if (!preview.SharedBundleGroup)
             {
                 return;
@@ -937,7 +950,7 @@ namespace YLFramework.Editor.Resource
             private readonly string[] _schemaNames;
             private readonly string _groupName;
             private readonly string _defaultGroupId;
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
             private readonly int _sharedBundleGroupIndex;
 #endif
 
@@ -949,7 +962,7 @@ namespace YLFramework.Editor.Resource
                 using var data = new SerializedObject(settings);
                 _defaultGroupId = data.FindProperty("m_DefaultGroup")?.stringValue ??
                     throw new NotSupportedException("当前 Addressables 版本缺少默认分组字段。");
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
                 _sharedBundleGroupIndex = settings.SharedBundleSettingsCustomGroupIndex;
 #endif
                 if (preview.Kind is Operation.Delete or Operation.Rename)
@@ -979,7 +992,7 @@ namespace YLFramework.Editor.Resource
                     settings.groups.Clear();
                     settings.groups.AddRange(groups);
                     RestoreReference(settings, "m_DefaultGroup", _defaultGroupId);
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
                     settings.SharedBundleSettingsCustomGroupIndex = _sharedBundleGroupIndex;
 #endif
                 }

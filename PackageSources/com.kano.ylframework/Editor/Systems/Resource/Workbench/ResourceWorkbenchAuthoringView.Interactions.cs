@@ -110,14 +110,30 @@ namespace YLFramework.Editor.Resource
                     // HostView 在 OnLostFocus 之后才 Blur，先保留原生编辑器的选区。
                     detail.AddressSelection = new InlineAddressDraft(detail.BaselineAddress, detail.AddressInput);
                     _addressBeforeWindowSwitch = detail;
+                    // 部分原生窗口切换只转移窗口焦点，面板仍保留文本焦点。给 HostView 一轮正常交接。
+                    detail.AddressInput.schedule.Execute(() =>
+                    {
+                        if (_isDetailsWindowUnfocused && _addressBeforeWindowSwitch == detail &&
+                            _singleEntryDetail == detail &&
+                            IsInside(detail.AddressInput, Root.focusController?.focusedElement as VisualElement))
+                        {
+                            detail.AddressInput.Blur();
+                        }
+                    });
                 }
                 return;
             }
 
             var previous = _addressBeforeWindowSwitch;
             _addressBeforeWindowSwitch = null;
-            if (previous?.AddressSelection is { } selection)
+            if (previous?.AddressSelection is { } selection && previous == _singleEntryDetail &&
+                _editor == null && CanReturnFocus(previous.AddressInput))
             {
+                // 主动失焦后原生面板可能没有返焦目标。已有其他输入目标时尊重用户选择。
+                if (Root.focusController?.focusedElement == null)
+                {
+                    previous.AddressInput.Focus();
+                }
                 // 等 HostView 恢复原来的输入焦点，原生文本编辑器可能在这个过程中全选。
                 RestoreAddressSelection(previous, selection, hasFocus: true, deferUntilLayout: true);
             }

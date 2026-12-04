@@ -128,7 +128,11 @@ namespace YLFramework.Resource.Encryption.Tests
                 ValidKeyId, "https://example.invalid/releases/a/");
             var excluded = CreateProtected("Excluded protected", EncryptedBundleDeliveryMode.RemoteHttps,
                 "", "http://example.invalid/releases/a/");
+#if YL_ADDRESSABLES_5
+            excluded.IncludeInBuild = false;
+#else
             excluded.GetSchema<BundledAssetGroupSchema>().IncludeInBuild = false;
+#endif
             var noPacked = _settings.CreateGroup("No Bundled schema", false, false, false,
                 null, typeof(EncryptedBundleGroupSchema));
             SetProtection(noPacked.GetSchema<EncryptedBundleGroupSchema>(), EncryptedBundleDeliveryMode.Embedded,
@@ -157,8 +161,15 @@ namespace YLFramework.Resource.Encryption.Tests
                 Does.Contain("（Embedded）"));
             Assert.That(RowText(card, embedded.name), Does.Contain("keyId 格式有效").And.Contain("公有依赖豁免 0 项"));
             Assert.That(RowText(card, remote.name), Does.Contain("RemoteHttps").And.Contain("keyId 格式有效"));
-            Assert.That(RowText(card, excluded.name),
+            var excludedDetail = RowText(card, excluded.name);
+            Assert.That(excludedDetail,
                 Does.Contain("未参与构建").And.Contain("keyId 缺失").And.Contain("HTTPS 发布子目录"));
+#if YL_ADDRESSABLES_5
+            Assert.That(excludedDetail, Does.Contain("请在分组上启用参与构建（Include in Build）")
+                .And.Not.Contain("请启用 BundledAssetGroupSchema").And.Not.Contain("请启用 EncryptedBundleGroupSchema"));
+#else
+            Assert.That(excludedDetail, Does.Contain("请在 BundledAssetGroupSchema 中启用参与构建（Include in Build）"));
+#endif
             Assert.That(RowText(card, noPacked.name),
                 Does.Contain("缺少 BundledAssetGroupSchema").And.Contain("keyId 格式无效")
                     .And.Contain("公有依赖豁免 3 项").And.Contain("无效或重复"));
@@ -173,6 +184,39 @@ namespace YLFramework.Resource.Encryption.Tests
             Submit(locate);
             Assert.That(Selection.activeObject, Is.SameAs(reverse));
         }
+
+#if YL_ADDRESSABLES_5
+        [UnityTest]
+        public IEnumerator EffectiveParticipationRequiresEnabledBundleAndProtectionSchemas()
+        {
+            var disabledBundle = CreateProtected("Disabled Bundle schema", EncryptedBundleDeliveryMode.Embedded,
+                ValidKeyId, EmbeddedLoadPath);
+            disabledBundle.GetSchema<BundledAssetGroupSchema>().IsEnabled = false;
+            Assert.That(disabledBundle.IncludeInBuild, Is.True);
+
+            var disabledProtection = CreateProtected("Disabled protection schema", EncryptedBundleDeliveryMode.Embedded,
+                ValidKeyId, EmbeddedLoadPath);
+            disabledProtection.GetSchema<EncryptedBundleGroupSchema>().IsEnabled = false;
+            Assert.That(disabledProtection.IncludeInBuild, Is.True);
+            Assert.That(disabledProtection.GetSchema<BundledAssetGroupSchema>().IsEnabled, Is.True);
+
+            var enabled = CreateProtected("Enabled protected group", EncryptedBundleDeliveryMode.Embedded,
+                ValidKeyId, EmbeddedLoadPath);
+            SaveSettings();
+
+            yield return OpenDelivery(_settings);
+            var card = _window.rootVisualElement.Q("workbench-delivery-extension");
+            Assert.That(RowText(card, "保护组"), Does.Contain("共 3 个").And.Contain("参与构建 1 个"));
+            Assert.That(RowText(card, disabledBundle.Name), Does.Contain("未参与构建")
+                .And.Contain("请启用 BundledAssetGroupSchema").And.Not.Contain("请在分组上启用参与构建")
+                .And.Not.Contain("请启用 EncryptedBundleGroupSchema"));
+            Assert.That(RowText(card, disabledProtection.Name), Does.Contain("未参与构建")
+                .And.Contain("请启用 EncryptedBundleGroupSchema").And.Not.Contain("请在分组上启用参与构建")
+                .And.Not.Contain("请启用 BundledAssetGroupSchema"));
+            Assert.That(RowText(card, enabled.Name), Does.Contain("参与构建").And.Not.Contain("未参与构建")
+                .And.Not.Contain("请启用").And.Not.Contain("请在分组上启用参与构建"));
+        }
+#endif
 
         [UnityTest]
         public IEnumerator MalformedProviderIdentityAndInvalidKeyIdAreReportedIndependently()
@@ -327,7 +371,7 @@ namespace YLFramework.Resource.Encryption.Tests
 #if !UNITY_6000_0_OR_NEWER
                 Assert.That(TextIn(root.Q("workbench-build-check-Configuration")), Does.Contain("受阻"));
                 Assert.That(ResourceAddressablesAuthoring.Validate(_settings),
-                    Does.Contain("Addressables 1.25 Catalog key validation requires a confirmed current Profile format."));
+                    Does.Contain("Addressables 1.29 Catalog key validation requires a confirmed current Profile format."));
 #endif
                 settingsData.Update();
                 Assert.That(settingsData.FindProperty("m_ProfileSettings.m_ProfileVersion").intValue, Is.Zero);

@@ -124,10 +124,17 @@ function Test-LockedDeliveryKey([switch] $BuildFails) {
         $job = Read-YLPackageEvidenceJson $request
         $foreign = [IO.Directory]::CreateDirectory((Join-Path $state.host 'ForeignOutput')).FullName
         [IO.File]::WriteAllText((Join-Path $foreign 'must-remain'), 'unchanged')
+        $lockPath = Join-Path $state.host 'Packages/packages-lock.json'
+        Write-YLTestJson $lockPath @{ dependencies = @{
+            'com.unity.addressables' = @{ version = $job.addressables; source = 'registry'; dependencies = @{ 'com.unity.scriptablebuildpipeline' = $job.scriptableBuildPipelineVersion } }
+            'com.unity.scriptablebuildpipeline' = @{ version = $job.scriptableBuildPipelineVersion; source = 'registry'; dependencies = @{} }
+        } }
         Write-YLTestJson $job.output @{ status = 'Rejected'; error = 'Official Addressables output path'; pid = 123;
             token = $job.token; mode = $job.mode; deliveryLayout = $job.deliveryLayout; input = $job.input; unity = '2022.3.62f3'; addressables = $job.addressables;
             source = 'Registry'; encryptionSource = 'Local'; mainSource = 'Local'; requestSha256 = Get-YLFrozenFileSha256 $request;
-            manifestSha256 = Get-YLFrozenFileSha256 (Join-Path $state.host 'Packages/manifest.json') }
+            manifestSha256 = Get-YLFrozenFileSha256 (Join-Path $state.host 'Packages/manifest.json')
+            contentBuilder = 'BuildScriptPackedMode'; packageLockSha256 = Get-YLFrozenFileSha256 $lockPath
+            scriptableBuildPipelineVersion = $job.scriptableBuildPipelineVersion; scriptableBuildPipelineSource = 'Registry' }
         [pscustomobject]@{ status = 'Exited'; pid = 123; exitCode = 0; activeProcesses = 0; observedExit = $true;
             jobAssigned = $true; streamsDrained = $true; timedOut = $false; cancelled = $false; forcedCleanup = $false;
             cleanupError = $null; observerError = $null }
@@ -587,13 +594,14 @@ Reject { & $readPerformance } 'opaque.*read metrics'
 $fixtures[2].observed.performance.bundles = @()
 
 $historicalCommit = '8a848d4eaf3854b8e5b35c76af2e287858be9a47'
+$historicalAddressables = '2.10.3'
 $performanceHost = @{ os = 'Windows'; processor = 'AMD64'; logicalProcessors = 16L; volume = 'G:\'; fileSystem = 'NTFS'; timingOrigin = 'SubsystemRegistration';
     runtime = '.NET'; systemLoad = 'controlled-serial'; osFileCache = 'not flushed' }
 $candidate = @{ purpose = 'YLResource.FrozenDelivery.LocalFixture'; status = 'Passed'; metricsVersion = 3; mode = 'Performance'; deliveryLayout = 'Remote';
-    profile = 'Unity6'; addressables = '2.10.3'; backend = 'IL2CPP'; performanceHost = $performanceHost.Clone(); build = $performanceBuild.Clone(); runs = $fixtures }
+    profile = 'Unity6'; addressables = $historicalAddressables; backend = 'IL2CPP'; performanceHost = $performanceHost.Clone(); build = $performanceBuild.Clone(); runs = $fixtures }
 $candidate.build.unity = '6000.3.27f1'; $candidate.build.stripping = 'Medium'
 $baseline = @{ purpose = 'YLResource.FrozenDelivery.HistoricalRemoteControl'; sourceCommit = $historicalCommit; status = 'Passed'; metricsVersion = 2;
-    mode = 'Performance'; deliveryLayout = 'Remote'; profile = 'Unity6'; backend = 'IL2CPP'; addressables = '2.10.3';
+    mode = 'Performance'; deliveryLayout = 'Remote'; profile = 'Unity6'; backend = 'IL2CPP'; addressables = $historicalAddressables;
     pluginSha256 = '963ba62687c2f895649923138083b78acff7bba470ce92ba90228c27e9a46f5c'; performanceHost = $performanceHost.Clone();
     build = $candidate.build.Clone(); performanceInputs = @(foreach ($inputFile in $performanceBuild.performanceInputs) {
         @{ plainLength = $inputFile.clearBytes; plainSha256 = $inputFile.clearSha256; cipherLength = $inputFile.cipherBytes; cipherSha256 = $inputFile.cipherSha256 }
@@ -618,6 +626,14 @@ $baseline.runs = @(foreach ($run in ($fixtures | Where-Object scenario -CLike 'p
 $window = @{ startUtc = $utc.ToString('o'); endUtc = $utc.AddMinutes(10).ToString('o') }
 $compare = { Get-YLFrozenRemoteStartupComparison -Candidate $candidate -Baseline $baseline -ControlledWindow $window }
 Check ((& $compare).status -ceq 'Passed') 'Comparable evidence with faster startup was rejected.'
+$currentCandidate = $candidate.Clone()
+$currentCandidate.addressables = (Get-YLResourcePackageProfile $candidate.build.unity).addressables
+$crossVersion = Get-YLFrozenRemoteStartupComparison -Candidate $currentCandidate -Baseline $baseline -ControlledWindow $window
+Check ($crossVersion.status -ceq 'NotComparable' -and $null -eq $crossVersion.comparison -and
+    ($crossVersion.reasons -join ',') -ceq 'Different Player profile: addressables') 'The current Addressables profile was accepted against the fixed historical version.'
+$relabeledBaseline = $baseline.Clone()
+$relabeledBaseline.addressables = $currentCandidate.addressables
+Reject { Get-YLFrozenRemoteStartupComparison -Candidate $currentCandidate -Baseline $relabeledBaseline -ControlledWindow $window } 'fixed historical measurement identity'
 Check ((Get-YLFrozenRemoteStartupComparison -Candidate $candidate -Baseline $baseline).status -ceq 'NotComparable') 'An unspecified workload window was treated as comparable.'
 $candidate.performanceHost.volume = 'C:\'
 Check ((& $compare).status -ceq 'NotComparable') 'A different disk was treated as comparable.'

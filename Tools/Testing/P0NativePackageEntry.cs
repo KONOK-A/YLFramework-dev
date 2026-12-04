@@ -38,8 +38,16 @@ namespace YLFramework.Testing
                 !EditorUtility.scriptCompilationFailed && !EditorApplication.isCompiling && !EditorApplication.isUpdating,
                 "Invalid package fixture host/stage or unsettled compile.");
             using var process = System.Diagnostics.Process.GetCurrentProcess();
-            var report = new JObject { ["status"] = "Failed", ["stage"] = job.stage, ["token"] = job.token,
-                ["unityVersion"] = Application.unityVersion, ["pid"] = process.Id, ["requestSha256"] = FileHash(requestPath), ["inputHash"] = job.inputHash };
+            var report = new JObject
+            {
+                ["status"] = "Failed",
+                ["stage"] = job.stage,
+                ["token"] = job.token,
+                ["unityVersion"] = Application.unityVersion,
+                ["pid"] = process.Id,
+                ["requestSha256"] = FileHash(requestPath),
+                ["inputHash"] = job.inputHash
+            };
             int code = 1;
             try
             {
@@ -52,7 +60,7 @@ namespace YLFramework.Testing
                     aa.source == UnityEditor.PackageManager.PackageSource.Registry && aa.version == (string)request["addressablesVersion"] &&
                     (ext != null) == installed, "Installed package source/version does not match the frozen fixture.");
                 report["mainSource"] = main.source.ToString(); report["addressablesVersion"] = aa.version; report["addressablesSource"] = aa.source.ToString();
-                FrozenPlayerBuildEvidence.CapturePackageInputs(report, host, FileHash);
+                FrozenPlayerBuildEvidence.CapturePackageInputs(report, host, FileHash, (string)request["scriptableBuildPipelineVersion"]);
                 string nativeName = job.finalArchive ? ReleasePlugin : Plugin;
                 string managedName = job.finalArchive ? ReleaseAssembly : ExtensionAssembly;
                 var plugins = PluginImporter.GetAllImporters().Where(importer => Path.GetFileName(importer.assetPath) == nativeName).ToArray();
@@ -94,6 +102,7 @@ namespace YLFramework.Testing
                 settings.BuildRemoteCatalog = false;
                 settings.DisableCatalogUpdateOnStartup = true;
                 settings.BuildAddressablesWithPlayerBuild = AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
+                FrozenPlayerBuildEvidence.ConfigureAddressables(settings, report);
                 AssetDatabase.SaveAssets();
                 AddressableAssetSettings.BuildPlayerContent(out AddressablesPlayerBuildResult content);
                 Require(content != null && string.IsNullOrEmpty(content.Error), "The ordinary control catalog failed to build: " + content?.Error);
@@ -106,9 +115,14 @@ namespace YLFramework.Testing
                 string scenePath = "Assets/P0C" + job.stage + ".unity";
                 Require(!File.Exists(scenePath) && EditorSceneManager.SaveScene(scene, scenePath), "Could not save the owned scene fixture.");
                 string player = Path.Combine(job.playerRoot, "S.exe");
-                var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { scenePath }, locationPathName = player,
-                    target = BuildTarget.StandaloneWindows64, options = BuildOptions.StrictMode,
-                    extraScriptingDefines = installed && !job.finalArchive ? new[] { "YL_P0_PACKAGED_NATIVE" } : Array.Empty<string>() });
+                var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                {
+                    scenes = new[] { scenePath },
+                    locationPathName = player,
+                    target = BuildTarget.StandaloneWindows64,
+                    options = BuildOptions.StrictMode,
+                    extraScriptingDefines = installed && !job.finalArchive ? new[] { "YL_P0_PACKAGED_NATIVE" } : Array.Empty<string>()
+                });
                 Require(build.summary.result == BuildResult.Succeeded && build.summary.totalErrors == 0, "Native package acceptance BuildPlayer failed.");
                 string data = Path.Combine(job.playerRoot, "S_Data");
                 Require(FileHash(Path.Combine(data, "StreamingAssets", "aa", job.catalogName)) == job.catalogSha256, "Build processor deployed a different catalog.");

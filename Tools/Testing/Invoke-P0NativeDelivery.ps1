@@ -79,8 +79,12 @@ $module = @(Get-YLFrozenWin64Module -Unity $Unity -Backend $Backend)
 $config = Read-YLPackageEvidenceJson (Join-Path $PSScriptRoot 'TestSuites.json')
 $editor = [pscustomobject](Get-YLTestEditorProfile -Editors $config.editors -VersionInfo ([Diagnostics.FileVersionInfo]::GetVersionInfo($Unity)))
 $aa = Get-YLUnityAddressablesVersion $editor
-if (($Profile -ceq 'Unity6' -and ($editor.version -cne '6000.3.27f1' -or $aa -cne '2.10.3')) -or
-    ($Profile -ceq 'Unity2022' -and ($editor.version -cne '2022.3.62f3' -or $aa -cne '1.25.0'))) { throw 'P0-C requires the planned Unity/Addressables versions.' }
+$sbp = Get-YLUnityScriptableBuildPipelineVersion $editor
+if (($Profile -ceq 'Unity6' -and ($editor.version -cne '6000.3.27f1' -or $aa -cne '5.0.0')) -or
+    ($Profile -ceq 'Unity2022' -and ($editor.version -cne '2022.3.62f3' -or $aa -cne '1.29.0'))) {
+    throw 'P0-C requires a pinned Unity/Addressables profile.'
+}
+$builderName = if ($Profile -ceq 'Unity6') { 'BuildScriptSchemaDriven' } else { 'BuildScriptPackedMode' }
 $catalog = if ($Profile -ceq 'Unity6') { 'catalog.bin' } else { 'catalog.json' }
 $mainId = 'com.kano.ylframework'; $extId = 'com.kano.ylframework.resource-encryption'
 if ($Backend -ceq 'Mono' -and -not $finalArchive) { throw 'Mono package testing requires the final encryption extension archive, not the historical P0 plugin.' }
@@ -92,7 +96,7 @@ $runLease = Lock-YLTestDirectory -Workspace $workspace -Path $run.path
 $hostLease = $null
 $summary = [ordered]@{ purpose = $(if ($fixedRelease) { 'YLResource.NativeDelivery.LocalTarball' } else { 'YLResource.NativeDelivery.LocalFixture' });
     status = 'Incomplete'; packageSource = 'LocalTarball'; formalCandidate = $fixedRelease;
-    profile = $Profile; backend = $Backend; unityVersion = $editor.version; addressablesVersion = $aa; host = $hostRecord.path; result = $run.path;
+    profile = $Profile; backend = $Backend; unityVersion = $editor.version; addressablesVersion = $aa; scriptableBuildPipelineVersion = $sbp; host = $hostRecord.path; result = $run.path;
     hostId = $hostRecord.id; resultId = $run.id; finalArchive = $finalArchive; artifacts = [ordered]@{}; evidence = [ordered]@{} }
 if ($fixedRelease) {
     $summary['sourceCommit'] = $release.sourceCommit
@@ -135,7 +139,7 @@ try {
     }
     $profileLock = Read-YLPackageEvidenceJson (Join-Path $source $profilePins[1])
     $jsonVersion = $profileLock.dependencies['com.unity.nuget.newtonsoft-json'].version
-    $deps = [ordered]@{ 'com.unity.addressables' = $aa; 'com.unity.ugui' = $editor.ugui; 'com.unity.nuget.newtonsoft-json' = $jsonVersion }
+    $deps = [ordered]@{ 'com.unity.addressables' = $aa; 'com.unity.scriptablebuildpipeline' = $sbp; 'com.unity.ugui' = $editor.ugui; 'com.unity.nuget.newtonsoft-json' = $jsonVersion }
     foreach ($item in $packages) {
         $name = "$($item.id)-$($item.version).tgz"
         $inputs['P0C/' + $name] = Get-YLFrozenTarballBytes $item
@@ -206,6 +210,7 @@ try {
         $summary.evidence[$stage] = $row
         Write-YLTestJson -Path $reqPath -Value @{
             unityVersion = $editor.version; addressablesVersion = $aa; packageVersion = $packages[0].version;
+            scriptableBuildPipelineVersion = $sbp
             metaSha256 = $metaHash; output = $buildPath;
             job = @{ token = $token; stage = $stage; playerRoot = $playerRoot; ready = $resultPath; exit = $quitPath;
                 catalogName = $catalog; plainLength = $clearLength; ranges = $ranges; pluginSha256 = $nativeHash; finalArchive = $finalArchive;
@@ -223,7 +228,8 @@ try {
             (Get-YLFrozenFileSha256 $reqPath) -cne $expectedRequestHash -or $built.inputHash -cne $identity.sha256 -or $built.manifestSha256 -cne $expectedManifestHash -or
             $built.token -cne $token -or $built.stage -cne $stage -or $built.unityVersion -cne $editor.version -or
             $built.player -ine $player -or $built.mainSource -cne 'LocalTarball' -or
-            $built.addressablesVersion -cne $aa -or $built.addressablesSource -cne 'Registry') { throw 'P0-C build or package identity differs.' }
+            $built.addressablesVersion -cne $aa -or $built.addressablesSource -cne 'Registry' -or
+            $built.contentBuilder -cne $builderName) { throw 'P0-C build or package identity differs.' }
         # Removed replaces the same host manifest and package lock; retain Installed before advancing.
         $row['inputEvidence'] = Save-P0NativeStageInputs -HostRecord $hostRecord -ResultRoot $run.path -Stage $stage -Build $built
         $extensionAssembly = if ($stage -ceq 'Installed') { if ($finalArchive) { 'YLFramework.Resource.Encryption' } else { 'YLFramework.ResourceEncryption.P0' } }

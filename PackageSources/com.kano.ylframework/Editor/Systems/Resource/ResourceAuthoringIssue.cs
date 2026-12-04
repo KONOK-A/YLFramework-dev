@@ -1,3 +1,9 @@
+#if UNITY_6000_0_OR_NEWER && !YL_ADDRESSABLES_5
+#error YLFramework on Unity 6 requires Addressables 5.0.0 (Scriptable Build Pipeline 4.0.4). Set com.unity.addressables to 5.0.0 in Packages/manifest.json and let Unity resolve its dependencies.
+#elif !UNITY_6000_0_OR_NEWER && YL_ADDRESSABLES_5
+#error YLFramework on Unity 2022 requires Addressables 1.29.0 (Scriptable Build Pipeline 1.23.4). Set com.unity.addressables to 1.29.0 in Packages/manifest.json and let Unity resolve its dependencies.
+#endif
+
 using System.Collections.Generic;
 
 namespace YLFramework.Editor.Resource

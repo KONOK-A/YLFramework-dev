@@ -180,6 +180,7 @@ function Get-YLFrozenRemoteStartupComparison {
     if ($Candidate.purpose -cnotin @('YLResource.FrozenDelivery.LocalFixture', 'YLResource.FrozenDelivery.LocalTarball') -or
         $Baseline.purpose -cne 'YLResource.FrozenDelivery.HistoricalRemoteControl' -or
         $Baseline.sourceCommit -cne '8a848d4eaf3854b8e5b35c76af2e287858be9a47' -or
+        $Baseline['addressables'] -isnot [string] -or $Baseline.addressables -cne '2.10.3' -or
         $Baseline.pluginSha256 -cne '963ba62687c2f895649923138083b78acff7bba470ce92ba90228c27e9a46f5c' -or
         $Candidate.metricsVersion -ne 3 -or $Baseline.metricsVersion -ne 2) { throw 'Unrecognized candidate or fixed historical measurement identity.' }
     foreach ($run in $Candidate, $Baseline) {
@@ -191,7 +192,9 @@ function Get-YLFrozenRemoteStartupComparison {
     if (-not $candidateTiming.passed) { throw 'The candidate did not satisfy its own performance budgets.' }
     $reasons = [Collections.Generic.List[string]]::new()
     foreach ($name in 'profile','backend','addressables') {
-        if ([string]::IsNullOrEmpty($Candidate[$name]) -or $Candidate[$name] -cne $Baseline[$name]) { $reasons.Add("Different Player profile: $name") }
+        if ($Candidate[$name] -isnot [string] -or [string]::IsNullOrEmpty($Candidate[$name]) -or $Candidate[$name] -cne $Baseline[$name]) {
+            $reasons.Add("Different Player profile: $name")
+        }
     }
     foreach ($name in 'unity','stripping') {
         if ([string]::IsNullOrEmpty($Candidate.build[$name]) -or $Candidate.build[$name] -cne $Baseline.build[$name]) { $reasons.Add("Different Player build setting: $name") }

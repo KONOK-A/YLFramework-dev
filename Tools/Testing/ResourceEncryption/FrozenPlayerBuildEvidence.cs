@@ -3,7 +3,10 @@ using System.IO;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
+using UnityEditor.AddressableAssets.Build.DataBuilders;
+using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.Build;
+using UnityEngine.AddressableAssets.ResourceProviders;
 using PackageInfo = UnityEditor.PackageManager.PackageInfo;
 
 namespace YLFramework.Testing
@@ -18,6 +21,29 @@ namespace YLFramework.Testing
 #if UNITY_6000_3_OR_NEWER
             UnityEditor.WindowsStandalone.UserBuildSettings.architecture = OSArchitecture.x64;
 #endif
+        }
+
+        internal static Type OfficialContentBuilderType =>
+#if UNITY_6000_3_OR_NEWER
+            typeof(BuildScriptSchemaDriven);
+#else
+            typeof(BuildScriptPackedMode);
+#endif
+
+        internal static void ConfigureAddressables(AddressableAssetSettings settings, JObject report)
+        {
+#if UNITY_6000_3_OR_NEWER
+            settings.CatalogProviderType = typeof(BinaryCatalogProvider);
+#endif
+            var type = OfficialContentBuilderType;
+            int index = settings.DataBuilders.FindIndex(candidate => candidate && candidate.GetType() == type);
+            if (index < 0)
+            {
+                throw new InvalidOperationException("Missing fixture content builder: " + type.Name);
+            }
+            settings.ActivePlayerDataBuilderIndex = index;
+            EditorUtility.SetDirty(settings);
+            report["contentBuilder"] = type.Name;
         }
 
         internal static void Capture(JObject report, string backend, string player, Func<string, string> hash, string extensionAssembly, Type probe)
@@ -48,15 +74,29 @@ namespace YLFramework.Testing
             report["binaries"] = files;
         }
 
-        internal static void CapturePackageInputs(JObject report, string root, Func<string, string> hash)
+        internal static void CapturePackageInputs(JObject report, string root, Func<string, string> hash, string expectedSbp)
         {
+            var registered = PackageInfo.GetAllRegisteredPackages();
+            var sbp = registered.Single(package => package.name == "com.unity.scriptablebuildpipeline");
+            if (sbp.version != expectedSbp || sbp.source != UnityEditor.PackageManager.PackageSource.Registry)
+            {
+                throw new InvalidOperationException("The actual registry Scriptable Build Pipeline does not match the fixture.");
+            }
+            report["scriptableBuildPipelineVersion"] = sbp.version;
+            report["scriptableBuildPipelineSource"] = sbp.source.ToString();
             report["manifestSha256"] = hash(Path.Combine(root, "Packages", "manifest.json"));
             report["packageLockSha256"] = hash(Path.Combine(root, "Packages", "packages-lock.json"));
-            report["registeredPackages"] = new JArray(PackageInfo.GetAllRegisteredPackages().OrderBy(package => package.name, StringComparer.Ordinal)
+            report["registeredPackages"] = new JArray(registered.OrderBy(package => package.name, StringComparer.Ordinal)
                 .Select(package => JObject.FromObject(new
                 {
-                    package.name, package.version, source = package.source.ToString(), package.assetPath, package.packageId,
-                    package.resolvedPath, package.isDirectDependency, registryUrl = package.registry?.url
+                    package.name,
+                    package.version,
+                    source = package.source.ToString(),
+                    package.assetPath,
+                    package.packageId,
+                    package.resolvedPath,
+                    package.isDirectDependency,
+                    registryUrl = package.registry?.url
                 })));
             report["cacheEnvironment"] = JObject.FromObject(new
             {

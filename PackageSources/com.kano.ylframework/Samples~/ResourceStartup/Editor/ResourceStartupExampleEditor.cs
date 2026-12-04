@@ -95,7 +95,15 @@ namespace YLFramework.Samples.Resource.Editor
                 throw new InvalidOperationException(string.Join("\n", errors));
             }
             var entries = new List<AddressableAssetEntry>();
-            settings.GetAllAssets(entries, false, group => group.GetSchema<BundledAssetGroupSchema>() is { IncludeInBuild: true });
+            settings.GetAllAssets(entries, false, group =>
+            {
+                var schema = group.GetSchema<BundledAssetGroupSchema>();
+#if YL_ADDRESSABLES_5
+                return group.IncludeInBuild && schema && schema.IsEnabled;
+#else
+                return schema && schema.IncludeInBuild;
+#endif
+            });
             var message = Check(example.message, typeof(TextAsset));
             Check(example.data, typeof(ResourceStartupExampleData));
             Check(example.prefab, typeof(GameObject));
@@ -113,10 +121,17 @@ namespace YLFramework.Samples.Resource.Editor
                 CheckNamed(cue, example.contentProjectId + "/cue");
                 if (!string.IsNullOrEmpty(example.audioPreloadLabel))
                 {
-                    if (!cue.parentGroup.GetSchema<BundledAssetGroupSchema>().IncludeLabelsInCatalog ||
-                        !settings.GetLabels().Contains(example.audioPreloadLabel) || !cue.labels.Contains(example.audioPreloadLabel))
+                    if (!cue.parentGroup.GetSchema<BundledAssetGroupSchema>().IncludeLabelsInCatalog)
                     {
-                        throw new InvalidOperationException("Publish and assign the cue's exact preload Label: " + example.audioPreloadLabel);
+                        throw new InvalidOperationException("Publish the cue's preload Label in the Catalog: " + example.audioPreloadLabel);
+                    }
+                    if (!settings.GetLabels().Contains(example.audioPreloadLabel))
+                    {
+                        throw new InvalidOperationException("Register the cue's preload Label in Settings: " + example.audioPreloadLabel);
+                    }
+                    if (!cue.labels.Contains(example.audioPreloadLabel))
+                    {
+                        throw new InvalidOperationException("Assign the cue's exact preload Label: " + example.audioPreloadLabel);
                     }
                 }
             }
@@ -147,8 +162,17 @@ namespace YLFramework.Samples.Resource.Editor
 
             static void CheckNamed(AddressableAssetEntry entry, string address)
             {
+                var schema = entry.parentGroup.GetSchema<BundledAssetGroupSchema>();
+#if YL_ADDRESSABLES_5
+                entry.GetCatalogFolderKey(schema.IncludeFolderKeysInCatalog, schema.IncludeAddressesForFolderChildren,
+                    out var includesAddress);
+                if (!includesAddress)
+                {
+                    throw new InvalidOperationException("The Addressables folder policy suppresses the individual address used by the bridge: " + address);
+                }
+#endif
                 // 跨条目的已发布键冲突由上面的通用校验处理；本条目的同名 Label 不构成第二个位置。
-                if (entry.address != address || !entry.parentGroup.GetSchema<BundledAssetGroupSchema>().IncludeAddressInCatalog)
+                if (entry.address != address || !schema.IncludeAddressInCatalog)
                 {
                     throw new InvalidOperationException("Publish this entry with the exact address used by the bridge: " + address);
                 }
@@ -238,12 +262,19 @@ namespace YLFramework.Samples.Resource.Editor
             var bundles = group.GetSchema<BundledAssetGroupSchema>();
             bundles.BuildPath.SetVariableByName(settings, AddressableAssetSettings.kLocalBuildPath);
             bundles.LoadPath.SetVariableByName(settings, AddressableAssetSettings.kLocalLoadPath);
+#if YL_ADDRESSABLES_5
+            group.IncludeInBuild = true;
+#else
             bundles.IncludeInBuild = true;
+#endif
             bundles.IncludeAddressInCatalog = true;
             bundles.IncludeGUIDInCatalog = true;
             bundles.IncludeLabelsInCatalog = true;
             group.GetSchema<ContentUpdateGroupSchema>().StaticContent = false;
             var cueLabel = id + "/audio-warmup";
+            // 先持久化官方标签表，避免保存分组及 Schema 引起的重新导入丢掉尚未保存的登记。
+            settings.AddLabel(cueLabel);
+            AssetDatabase.SaveAssetIfDirty(settings);
             foreach (var item in new[] { (messagePath, "message"), (dataPath, "data"), (prefabPath, "prefab"), (businessPath, "scene"),
                 (previewPath, "preview"), (cuePath, "cue") })
             {
@@ -251,7 +282,7 @@ namespace YLFramework.Samples.Resource.Editor
                 entry.SetAddress(id + "/" + item.Item2);
                 if (item.Item2 == "cue")
                 {
-                    entry.SetLabel(cueLabel, true, true);
+                    entry.SetLabel(cueLabel, true);
                 }
             }
             foreach (var schema in group.Schemas)

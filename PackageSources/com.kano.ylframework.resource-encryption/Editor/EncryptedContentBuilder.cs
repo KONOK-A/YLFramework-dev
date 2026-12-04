@@ -2,15 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Build;
 using UnityEditor.AddressableAssets.Build.DataBuilders;
+#if YL_ADDRESSABLES_5
+using UnityEditor.AddressableAssets.Build.DataBuilders.SchemaBuilders;
+#endif
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
-using UnityEngine.AddressableAssets.Initialization;
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.Build.Pipeline;
 using UnityEngine.ResourceManagement.ResourceLocations;
@@ -19,7 +20,11 @@ using YLFramework.Editor.Resource;
 
 namespace YLFramework.Resource.Encryption.Editor
 {
-    internal sealed class EncryptedPackedBuilder : BuildScriptPackedMode
+#if YL_ADDRESSABLES_5
+    internal sealed class EncryptedContentBuilder : BuildScriptSchemaDriven
+#else
+    internal sealed class EncryptedContentBuilder : BuildScriptPackedMode
+#endif
     {
         internal IReadOnlyList<AddressableAssetGroup> ProtectedGroups;
         internal string[] PlayerScenes;
@@ -53,8 +58,39 @@ namespace YLFramework.Resource.Encryption.Editor
         private Dictionary<ContentCatalogDataEntry, object[]> _keys;
         private IResourceLocator _previousCatalog;
 
+#if YL_ADDRESSABLES_5
+        public override ISchemaBuilder[] CreateSchemaBuilders() =>
+            new ISchemaBuilder[] { new EncryptedBundleSchemaBuilder(this) };
+
+        private sealed class EncryptedBundleSchemaBuilder : BundledAssetSchemaBuilder, ISchemaBuilder
+        {
+            private readonly EncryptedContentBuilder _owner;
+
+            internal EncryptedBundleSchemaBuilder(EncryptedContentBuilder owner)
+            {
+                _owner = owner;
+            }
+
+            Dictionary<string, List<ContentCatalogDataEntry>> ISchemaBuilder.GenerateCatalogLocations(
+                AddressableAssetsBuildContext context, AddressablesPlayerBuildResult result)
+            {
+                var catalogs = base.GenerateCatalogLocations(context, result);
+                // Addressables 5 在命名时缓存依赖下标，等官方改完所有依赖键后再插入挂载项。
+                if (_owner.PreviousDelivery == null)
+                {
+                    foreach (var bundle in _owner._bundles.Values.Where(bundle => bundle.Binding != null))
+                    {
+                        _owner.SplitTransferAndMount(_owner._original[bundle.OriginalKey].Entry, bundle.Binding);
+                    }
+                }
+                return catalogs;
+            }
+        }
+#endif
+
         protected override string ProcessAllGroups(AddressableAssetsBuildContext context)
         {
+            ValidateBuildSettings(context.Settings);
             var embedded = ProtectedGroups.Where(group => group.GetSchema<EncryptedBundleGroupSchema>().DeliveryMode == EncryptedBundleDeliveryMode.Embedded)
                 .Select(group => group.GetSchema<BundledAssetGroupSchema>()).ToArray();
             if (embedded.Length == 0)
@@ -91,19 +127,28 @@ namespace YLFramework.Resource.Encryption.Editor
             if ((input.PreviousContentState != null) != (PreviousDelivery != null) ||
                 (PreviousDelivery != null && (string.IsNullOrEmpty(PreviousCatalogPath) || string.IsNullOrEmpty(DeliveryCatalogPath))) ||
                 ProtectedGroups == null || ProtectedGroups.Count == 0 || _original != null)
-                throw new InvalidDataException("Expected one Packed Builder invocation for the selected delivery mode.");
+                throw new InvalidDataException("Expected one Addressables builder invocation for the selected delivery mode.");
+            CatalogName = FrozenAddressablesRoutes.CatalogName;
+#if YL_ADDRESSABLES_5
+            string expectedInputName = Path.GetFileNameWithoutExtension(CatalogName);
+#else
+            string expectedInputName = CatalogName;
+#endif
+            if (input.RuntimeCatalogFilename != expectedInputName)
+            {
+                throw new InvalidDataException("Encrypted delivery requires the default official Catalog filename.");
+            }
             _context = context;
-            CatalogName = input.RuntimeCatalogFilename;
             try
             {
                 if (PreviousDelivery != null)
-                    _previousCatalog = CreateLocator(ReadCatalog(PreviousCatalogPath));
+                    _previousCatalog = FrozenAddressablesRoutes.CreateLocator(ReadCatalog(PreviousCatalogPath));
                 TResult result = base.DoBuild<TResult>(input, context);
                 if (result is AddressablesPlayerBuildResult built && string.IsNullOrEmpty(built.Error))
                 {
                     if (_original == null || _bundles.Count != _original.Count ||
                         ProtectedGroups.Any(group => !_bundles.Values.Any(bundle => bundle.Binding?.GroupGuid == group.Guid)))
-                        throw new InvalidDataException("Official Packed Builder did not produce the attributed protected and ordinary Bundle inventory.");
+                        throw new InvalidDataException("Official Addressables builder did not produce the attributed protected and ordinary Bundle inventory.");
                     if (PreviousDelivery != null)
                         FinalizeUpdateCatalog();
                     RoutesSha256 = FreezeRoutes();
@@ -126,7 +171,7 @@ namespace YLFramework.Resource.Encryption.Editor
             if (Versioned && (filename.Length > 64 || filename.Any(character =>
                 character is not (>= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '.' or '_' or '-'))))
             {
-                // PackSeparately can include the authored address, including separators in 1.25.
+                // PackSeparately can include the authored address, including separators in Addressables 1.x.
                 // Use a short deterministic leaf for the Windows publication tree.
                 string suffix = schema.BundleNaming == BundledAssetGroupSchema.BundleNamingStyle.NoHash ? "_" + info.Hash : "";
                 string logicalName = filename.Substring(0, filename.Length - ".bundle".Length - suffix.Length);
@@ -153,7 +198,7 @@ namespace YLFramework.Resource.Encryption.Editor
                 string suffix = "_" + hash + ".bundle";
                 if (!filename.EndsWith(suffix, StringComparison.Ordinal) || ProtectedGroups.Contains(source.Group) ||
                     !FrozenAddressablesRoutes.IsStockLocalBundle(loadPrefix + filename, location.Provider))
-                    throw new InvalidDataException("The ordinary local NoHash Bundle has an unexpected Packed Builder name: " + filename);
+                    throw new InvalidDataException("The ordinary local NoHash Bundle has an unexpected Addressables builder name: " + filename);
                 installedName = filename.Substring(0, filename.Length - suffix.Length) + ".bundle";
                 CheckBundleLeaf(installedName);
                 if (!_filenames.Add(installedName))
@@ -174,16 +219,18 @@ namespace YLFramework.Resource.Encryption.Editor
                 binding = new EncryptedBundleBinding(ApplicationNamespace, ReleaseId, ReleasePrefix, auth.DeliveryMode, group.Guid,
                     internalName, hash, location.Provider, filename, auth.KeyId, options.BundleSize, new string('0', 64), Loopback);
                 expectedId = binding.SourceId;
-                // The next Packed Builder step replaces exactly the old SBP key suffix, not the load prefix.
+                // The next Addressables builder step replaces exactly the old SBP key suffix, not the load prefix.
                 // Insert the GUID in the logical path only; official filenames/source paths remain unchanged.
                 location.InternalId = loadPrefix + group.Guid + "/" + originalKey;
                 options.BundleSize = checked((uint)EncryptedBundleBinding.GetCipherLength(binding.PlainLength));
+#if !YL_ADDRESSABLES_5
                 if (PreviousDelivery == null)
                     SplitTransferAndMount(location, binding);
+#endif
             }
             else
             {
-#if UNITY_6000_3_OR_NEWER
+#if YL_ADDRESSABLES_5
                 // Stock prefetch checks the request options before its local no-op for a mixed Union.
                 if (location.Data == null && FrozenAddressablesRoutes.IsStockLocalBundle(expectedId, location.Provider))
                     location.Data = new AssetBundleRequestOptions { BundleName = internalName };
@@ -217,9 +264,10 @@ namespace YLFramework.Resource.Encryption.Editor
         {
             // The official updater can retain A's exact route and request options after PostProcessBundles.
             // Take that decision before deriving B's encrypted transport and mount locations.
-            string officialPath = Path.Combine(Addressables.BuildPath, CatalogName);
-            ContentCatalogData official = ResourceContentUpdateAuthoring.ReadCatalogData(officialPath);
-            CheckOfficialUpdateGraph(CreateLocator(official));
+            // 官方 BuildPath 可以相对工程根目录。文件保护要求先明确本机绝对路径。
+            string officialPath = Path.GetFullPath(Path.Combine(Addressables.BuildPath, CatalogName));
+            ContentCatalogData official = ReadCatalog(officialPath);
+            CheckOfficialUpdateGraph(FrozenAddressablesRoutes.CreateLocator(official));
             var prior = PreviousDelivery.Bundles.ToDictionary(row => row.Binding.SourceId, StringComparer.Ordinal);
             var priorByGroupPath = PreviousDelivery.Bundles.ToDictionary(row => row.Binding.GroupPath, StringComparer.Ordinal);
             foreach (var asset in _keys.Keys)
@@ -273,20 +321,8 @@ namespace YLFramework.Resource.Encryption.Editor
                 location.InternalId = binding.SourceId;
                 SplitTransferAndMount(location, binding);
             }
-            var delivery = new ContentCatalogData(_context.locations.OrderBy(entry => entry.InternalId).ToList(),
-                ResourceManagerRuntimeData.kCatalogAddress)
-            {
-                InstanceProviderData = official.InstanceProviderData,
-                SceneProviderData = official.SceneProviderData,
-                ResourceProviderData = official.ResourceProviderData,
-                BuildResultHash = official.BuildResultHash
-            };
+            byte[] bytes = FrozenAddressablesRoutes.SerializeCatalog(SortedCatalogEntries(), official);
             using var output = OwnedWindowsFiles.CreateTemporaryPinned(DeliveryCatalogPath);
-#if UNITY_6000_3_OR_NEWER
-            byte[] bytes = delivery.SerializeToByteArray();
-#else
-            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(delivery));
-#endif
             output.Write(bytes, 0, bytes.Length);
             output.Flush(true);
         }
@@ -370,7 +406,7 @@ namespace YLFramework.Resource.Encryption.Editor
         private void SplitTransferAndMount(ContentCatalogDataEntry transfer, EncryptedBundleBinding binding)
         {
             string id = FrozenAddressablesRoutes.MountId(binding);
-            var mount = new ContentCatalogDataEntry(typeof(EncryptedMountedBundle), id, transfer.Provider, new[] { id });
+            var mount = new ContentCatalogDataEntry(typeof(EncryptedBundleMount), id, transfer.Provider, new[] { id });
             bool hasOwner = false;
             foreach (var asset in _keys.Keys)
             {
@@ -396,8 +432,7 @@ namespace YLFramework.Resource.Encryption.Editor
             var counts = new Dictionary<object, int>();
             var bundleKeys = new HashSet<string>(_filenames, StringComparer.OrdinalIgnoreCase);
             var uniqueAssets = new HashSet<string>(StringComparer.Ordinal);
-            // Both pinned serializers keep this stable candidate order within each alias.
-            foreach (var asset in _keys.Keys.OrderBy(entry => entry.InternalId))
+            foreach (var asset in SortedCatalogEntries().Where(_keys.ContainsKey))
             {
                 string identity = Node(asset);
                 if (!uniqueAssets.Add(identity))
@@ -415,27 +450,27 @@ namespace YLFramework.Resource.Encryption.Editor
             return FrozenAddressablesRoutes.Digest(rows);
         }
 
-        private ContentCatalogData ReadCatalog(string path)
+        private List<ContentCatalogDataEntry> SortedCatalogEntries()
+        {
+#if YL_ADDRESSABLES_5
+            // 保持与官方 Schema Driven Catalog 相同的别名候选顺序。
+            var entries = _context.locations.ToList();
+            entries.Sort((left, right) => string.Compare(left.InternalId, right.InternalId, StringComparison.Ordinal));
+            return entries;
+#else
+            return _context.locations.OrderBy(entry => entry.InternalId).ToList();
+#endif
+        }
+
+        private static ContentCatalogData ReadCatalog(string path)
         {
             using var input = OwnedWindowsFiles.OpenRead(path);
-#if UNITY_6000_3_OR_NEWER
-            // The pinned binary reader is internal. Use it rather than reimplementing the serializer or registering a project Locator.
-            var type = typeof(ContentCatalogData);
-            var read = type.GetMethod("LoadFromFile", BindingFlags.Static | BindingFlags.NonPublic, null,
-                new[] { typeof(string), typeof(bool) }, null);
-            if (CatalogName != "catalog.bin" || read == null)
-                throw new InvalidDataException("Encrypted delivery requires the pinned Addressables binary Catalog reader.");
-            return (ContentCatalogData)read.Invoke(null, new object[] { path, false });
-#else
-            if (CatalogName != "catalog.json")
-                throw new InvalidDataException("Encrypted delivery requires the pinned Addressables JSON Catalog reader.");
-            return JsonUtility.FromJson<ContentCatalogData>(EncryptedDeliverySession.ReadText(input));
-#endif
+            return ResourceContentUpdateAuthoring.ReadCatalogData(path);
         }
 
         internal Dictionary<string, IResourceLocation> VerifySerializedCatalog(string path, string[] scenes)
         {
-            var locator = CreateLocator(ReadCatalog(path));
+            var locator = FrozenAddressablesRoutes.CreateLocator(ReadCatalog(path));
             var actual = FrozenAddressablesRoutes.CheckCatalog(locator, _bundles.Values.Where(bundle => bundle.Binding != null)
                 .Select(bundle => bundle.Binding), RoutesSha256, scenes.Select(FrozenAddressablesRoutes.BuiltInSceneId).ToArray(), Addressables.RuntimePath);
             if (actual.Count != _bundles.Count + _bundles.Values.Count(bundle => bundle.Binding != null))
@@ -450,16 +485,24 @@ namespace YLFramework.Resource.Encryption.Editor
             return actual;
         }
 
-        private static IResourceLocator CreateLocator(ContentCatalogData catalog)
+        internal static void ValidateBuildSettings(AddressableAssetSettings settings)
         {
-#if UNITY_6000_3_OR_NEWER
-            var create = typeof(ContentCatalogData).GetMethod("CreateCustomLocator", BindingFlags.Instance | BindingFlags.NonPublic, null,
-                new[] { typeof(string), typeof(string) }, null);
-            if (create == null)
-                throw new InvalidDataException("Encrypted delivery requires the pinned Addressables binary Catalog reader.");
-            return (IResourceLocator)create.Invoke(catalog, new object[] { "", null });
+#if YL_ADDRESSABLES_5
+            if (settings.CatalogProviderType != FrozenAddressablesRoutes.CatalogProviderType ||
+                settings.groups.Any(group => group && group.IncludeInBuild &&
+                    group.Schemas.OfType<ContentDirectoryGroupSchema>().Any(schema => schema && schema.IsEnabled)))
+            {
+                throw new InvalidDataException("Encrypted delivery requires the official binary Catalog and AssetBundle groups.");
+            }
+#endif
+        }
+
+        internal static bool IsIncludedInBuild(AddressableAssetGroup group, BundledAssetGroupSchema schema)
+        {
+#if YL_ADDRESSABLES_5
+            return schema && group.IncludeInBuild && schema.IsEnabled;
 #else
-            return catalog.CreateLocator();
+            return schema && schema.IncludeInBuild;
 #endif
         }
 

@@ -8,7 +8,6 @@ using Newtonsoft.Json;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.Initialization;
 using UnityEngine.AddressableAssets.ResourceLocators;
-using UnityEngine.AddressableAssets.ResourceProviders;
 using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using Version = YLFramework.Resource.ResourceContentStore.Version;
@@ -477,18 +476,20 @@ namespace YLFramework.Resource
                     location.ProviderId == typeof(JsonAssetProvider).FullName && SamePath(location.InternalId, SettingsPath))
                     return SettingsPath;
 
-                if (location.ResourceType == typeof(ContentCatalogData))
+                if (typeof(ContentCatalogData).IsAssignableFrom(location.ResourceType))
                 {
                     var catalogPath = Files.GetPath(Manifest.CatalogRoute);
-                    if (location.ProviderId == typeof(ContentCatalogProvider).FullName && location.PrimaryKey == ResourceContentCatalog.CatalogId &&
+                    if (location.ResourceType == ResourceContentCatalog.CatalogDataType &&
+                        location.ProviderId == ResourceContentCatalog.CatalogProviderType.FullName &&
+                        location.PrimaryKey == ResourceContentCatalog.CatalogId &&
                         ResourceContentCatalog.CanonicalId(location.InternalId, _owner._installRoot) == Manifest.CatalogRoute)
                     {
                         _selectedCatalogRead = true;
                         return catalogPath;
                     }
-                    if (_selectedCatalogRead && SamePath(location.InternalId, catalogPath) &&
-                        (location.ProviderId == typeof(JsonAssetProvider).FullName ||
-                        location.ProviderId.StartsWith("UnityEngine.ResourceManagement.ResourceProviders.BinaryAssetProvider", StringComparison.Ordinal)))
+                    if (_selectedCatalogRead && location.ResourceType == ResourceContentCatalog.CatalogDataType &&
+                        location.ProviderId == ResourceContentCatalog.CatalogPayloadProviderId &&
+                        SamePath(location.InternalId, catalogPath))
                         return catalogPath;
                     throw new InvalidDataException("A Catalog read attempted to leave the frozen signed route.");
                 }

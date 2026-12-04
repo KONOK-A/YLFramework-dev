@@ -268,6 +268,52 @@ namespace YLFramework.Resource
         private float ReadLoadProgress() => _ownsLoadHandle ? _loadHandle.PercentComplete :
             _ownsLocations ? _locations.PercentComplete * 0.1f : 0;
 
+#if UNITY_EDITOR
+        // 切换期间常规排空暂停。及时归还已结束的定位，避免官方在进入编辑模式时先清理它。
+        // 已提交的原生加载只放行激活，场景句柄仍由 Pump 在确认原生场景结束后归还。
+        internal void PrepareForEditorExit()
+        {
+            BeginClose();
+            if (_ownsLocations)
+            {
+                if (_locations.IsDone)
+                {
+                    ResolveAndStart();
+                }
+                else
+                {
+                    _locations.Completed += _ =>
+                    {
+                        if (_ownsLocations)
+                        {
+                            ResolveAndStart();
+                        }
+                    };
+                }
+            }
+            else if (HasActivationGate && _ownsLoadHandle)
+            {
+                if (_loadHandle.IsDone)
+                {
+                    ReleaseEditorActivationGate(_loadHandle);
+                }
+                else
+                {
+                    _loadHandle.Completed += ReleaseEditorActivationGate;
+                }
+            }
+        }
+
+        private void ReleaseEditorActivationGate(AsyncOperationHandle<SceneInstance> handle)
+        {
+            if (HasActivationGate && _ownsLoadHandle && handle.Status == AsyncOperationStatus.Succeeded &&
+                handle.Result.Scene.IsValid())
+            {
+                TryStartActivation();
+            }
+        }
+#endif
+
         private void Pump()
         {
             System.CheckThread();
@@ -321,9 +367,13 @@ namespace YLFramework.Resource
                         return;
                 }
 
-                if (_unloadedFrame >= 0)
+                bool hasUnloadEvidence = _unloadedFrame >= 0;
+#if UNITY_EDITOR
+                // 返回编辑模式可替代缺失的卸载通知，仍需核对同一场景已失效且原生操作均已结束。
+                hasUnloadEvidence |= System.HasReturnedToEditMode && !_scene.IsValid();
+#endif
+                if (hasUnloadEvidence)
                 {
-                    // EditMode draining has no advancing Time.frameCount, but still runs off the event stack.
                     if ((Time.frameCount > _unloadedFrame || !Application.isPlaying) && (_unload == null || _unload.isDone) &&
                         (_activation == null || _activation.isDone) && !_scene.IsValid() && !_scene.isLoaded)
                     {
@@ -381,10 +431,9 @@ namespace YLFramework.Resource
                     throw Error(ResourceError.SceneIdentityAmbiguous, "The address resolves to multiple scene locations.");
                 }
                 var location = locations.Result[0];
-                // Packed catalogs identify the bundled asset provider, not ISceneProvider. The latter is
-                // selected separately by ProvideScene; Editor asset-database locations use SceneProvider.
+                // Packed Catalog 的场景条目沿用 Bundle 资产 Provider 标识。实际场景 Provider 由加载入口选择。
                 bool officialLocation = location != null &&
-                    (location.ProviderId == typeof(SceneProvider).FullName ||
+                    (location.ProviderId == ResourceSystem.OfficialSceneProviderId ||
                      System.UsesSignedContent && ResourceContentCatalog.IsBuiltInScene(location) ||
                      Addressables.ResourceManager.ResourceProviders.Any(provider =>
                          provider.ProviderId == location.ProviderId && provider.GetType() == typeof(BundledAssetProvider)));
@@ -471,27 +520,37 @@ namespace YLFramework.Resource
             }
         }
 
+        private bool TryStartActivation()
+        {
+            if (_activationStarted)
+            {
+                return true;
+            }
+            _activationStarted = true;
+            try
+            {
+                var instance = _loadHandle.Result;
+                _activation = System.SceneActivator == null ? instance.ActivateAsync() : System.SceneActivator(instance);
+                if (_activation == null)
+                {
+                    throw new InvalidOperationException("Scene activation returned no native operation.");
+                }
+                return true;
+            }
+            catch (Exception error)
+            {
+                _activationStarted = false;
+                FailActivation(Error(ResourceError.LoadFailed, "Scene activation failed; ownership is retained.", error));
+                return false;
+            }
+        }
+
         private void AdvanceActivation()
         {
-            if (!_activationStarted)
+            if (!TryStartActivation() || !_activation.isDone)
             {
-                _activationStarted = true;
-                try
-                {
-                    var instance = _loadHandle.Result;
-                    _activation = System.SceneActivator == null ? instance.ActivateAsync() : System.SceneActivator(instance);
-                    if (_activation == null)
-                        throw new InvalidOperationException("Scene activation returned no native operation.");
-                }
-                catch (Exception error)
-                {
-                    _activationStarted = false;
-                    FailActivation(Error(ResourceError.LoadFailed, "Scene activation failed; ownership is retained.", error));
-                    return;
-                }
-            }
-            if (!_activation.isDone)
                 return;
+            }
             if (!_scene.IsValid() || !_scene.isLoaded)
             {
                 if (_scene.IsValid())
@@ -637,7 +696,7 @@ namespace YLFramework.Resource
                 _releasedLoadHandle = true;
                 try
                 {
-                    // H is the initial ProvideScene reference, not an extra guard pin or an AA unload handle.
+                    // 原生卸载完成后归还加载产生的唯一引用。
                     ReleaseSceneHandle(_loadHandle, _loadWork, _loadObservedLate);
                     _ownsLoadHandle = false;
                     _loadHandle = default;
@@ -666,7 +725,8 @@ namespace YLFramework.Resource
         {
             try
             {
-                Addressables.ResourceManager.Release(handle);
+                // 退出 Play 后排空旧会话时，避免访问门面重新创建全局 ResourceManager。
+                handle.Release();
             }
             catch
             {

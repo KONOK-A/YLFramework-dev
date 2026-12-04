@@ -63,7 +63,9 @@ Runtime 的 Native 入口也仅供 Windows IL2CPP 使用，Mono Player 或其他
 | `hotUpdateAssemblies` | 项目入口的精确程序集简单名称；空集合表示官方全量 |
 | `baseProfile` | 可选的直接基座拥有者，仅允许一层绑定 |
 
-构建前保存 Profile、官方 Settings、Groups、Schemas 与被绑定的基座配置。使用官方 Packed Builder；Player 使用已构建的内容，不在构建 Player 时再次隐式 Build。Validate 不替用户保存或修正设置。
+构建前保存 Profile、官方 Settings、Groups、Schemas 与被绑定的基座配置。Unity 2022.3 使用官方 Packed，Unity 6 使用官方 Schema Driven；Player 使用已构建的内容，不在构建 Player 时再次隐式 Build。Validate 不替用户保存或修正设置。
+
+在 Unity 6 中，代码 Group 须纳入构建，并启用 Bundled 和 Content Update Schema。代码加载依赖每条 Entry 的规范地址。跨组移动后仍关联原文件夹的成员，继续遵从原文件夹的单项地址发布策略。
 
 ### 生成资源映射与归属
 

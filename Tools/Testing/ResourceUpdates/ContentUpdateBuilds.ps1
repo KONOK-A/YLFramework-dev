@@ -89,9 +89,12 @@ function New-UpdateHostInputs([object] $Context, [object] $Editor) {
     $extension = 'com.kano.ylframework.resource-encryption'
     $pins = @(Get-YLUnityPackageInputs $Editor)
     $lock = Read-YLPackageEvidenceJson (Join-Path $repository $pins[1])
+    $sbp = Get-YLUnityScriptableBuildPipelineVersion $Editor
+    $Context.report['scriptableBuildPipelineVersion'] = $sbp
     $dependencies = [ordered]@{
         $main = 'file:../PackageSources/' + $main
         'com.unity.addressables' = $Context.addressables
+        'com.unity.scriptablebuildpipeline' = $sbp
         'com.unity.ugui' = $Editor.ugui
         'com.unity.nuget.newtonsoft-json' = $lock.dependencies['com.unity.nuget.newtonsoft-json'].version
     }
@@ -108,6 +111,9 @@ function New-UpdateHostInputs([object] $Context, [object] $Editor) {
         'Tools/Testing/Common/FrozenEncryptionInputs.ps1', 'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Workspace.ps1',
         'Tools/Testing/Common/Results.ps1', 'Tools/Testing/Common/IntegrationPackageContent.ps1',
         'Tools/Testing/Common/Packages.ps1', 'Tools/Testing/UnityHost.ps1', 'Tools/Testing/TestSuites.json') + $pins
+    if ($Context.PSObject.Properties['publicHttps']) {
+        $tools += 'Tools/Testing/ResourceUpdates/Invoke-PublicContentUpdates.ps1'
+    }
     $sources = @(foreach ($id in @($main, $extension)) {
         if ($dependencies.Contains($id)) {
             foreach ($path in @(Get-YLTestTreeFiles (Join-Path $repository "PackageSources/$id"))) {
@@ -117,7 +123,7 @@ function New-UpdateHostInputs([object] $Context, [object] $Editor) {
     })
     $identityArguments = @{
         Repository = $repository; Paths = $sources + @($projection.Keys) + $tools; Toolchain = $Context.toolchain
-        Profile = "ContentUpdate-$($Editor.productVersion)-AA$($Context.addressables)-$($Context.id)-Win64-Release-Tuned$($Context.tuned)"
+        Profile = "ContentUpdate-$($Editor.productVersion)-AA$($Context.addressables)-SBP$sbp-$($Context.id)-Win64-Release-Tuned$($Context.tuned)"
     }
     $identity = Get-YLTestInputIdentity @identityArguments
     Write-YLTestJson -Path (Join-Path $Context.results 'input-identity.json') -Value $identity
@@ -167,7 +173,8 @@ function Invoke-UpdateEditorBuild([object] $Context, [ValidateSet('A', 'B', 'C',
         phase = $Phase; resultPath = $replyPath; artifactRoot = $output; installRoot = $Context.install
         baselineReceiptPath = $(if ($Phase -cne 'A') { Join-Path $Context.results 'A-build.json' } else { '' })
         baseUrl = $Context.server.Prefix; encrypted = $Context.encrypted; backend = $Context.backend
-        addressables = $Context.addressables; oldAddress = $Context.oldAddress; newAddress = $Context.newAddress
+        addressables = $Context.addressables; scriptableBuildPipelineVersion = $Context.report.scriptableBuildPipelineVersion
+        oldAddress = $Context.oldAddress; newAddress = $Context.newAddress
         oldAssetText = $Context.materialA.asset; oldDependencyText = $Context.materialA.dependency
         ordinaryDependencyText = $Context.materialA.ordinary
         signingPrivateKeyPath = $Context.keys.signingPrivateKeyPath; signingPublicKeyPath = $Context.keys.signingPublicKeyPath
@@ -176,6 +183,7 @@ function Invoke-UpdateEditorBuild([object] $Context, [ValidateSet('A', 'B', 'C',
         k2Path = $(if ($Phase -cne 'A') { $Context.keys.k2Path } else { '' })
         inputHash = $Context.report.inputHash
     }
+    if ($Context.PSObject.Properties['publicHttps']) { $request['publicHttps'] = $true }
     if ($Phase -ceq 'Replay') {
         foreach ($field in @('signingPrivateKeyPath', 'signingPublicKeyPath', 'unknownPrivateKeyPath', 'k1Path', 'k2Path')) {
             $request.Remove($field)
@@ -217,6 +225,11 @@ function Invoke-UpdateEditorBuild([object] $Context, [ValidateSet('A', 'B', 'C',
         $build.playerBuildCalls -ne [int]($Phase -cin @('A', 'Replay')) -or
         $build.contentBuildCalls -ne [int]($Phase -cne 'Replay')) {
         throw "Wrong phase $Phase Editor build receipt."
+    }
+    $packageLock = Read-YLPackageEvidenceJson (Join-Path $Context.host.path 'Packages/packages-lock.json') -ExpectedSha256 $build.packageLockSha256
+    $null = Assert-YLUnityScriptableBuildPipelineVersion -ExpectedVersion $Context.report.scriptableBuildPipelineVersion -Lock $packageLock -Response ([pscustomobject]$build)
+    if ($request['publicHttps'] -and ($build['publicHttps'] -ne $true -or $build['baseUrl'] -cne $Context.server.Prefix)) {
+        throw "Phase $Phase did not build for the requested public HTTPS namespace."
     }
     $Context.report["build$($Phase)ReceiptSha256"] = Get-YLFrozenFileSha256 $replyPath
     return $build
@@ -305,7 +318,7 @@ function Initialize-UpdateReplayContext([object] $Context, [string] $FrozenPacka
     $values.tuned = $false
     $values.report = [ordered]@{
         runs = [Collections.Generic.List[object]]::new(); inputHash = $identified.sha256; sourceInputHash = $source.inputHash
-        trustSha256 = $trustSha256
+        trustSha256 = $trustSha256; scriptableBuildPipelineVersion = $Context.report.scriptableBuildPipelineVersion
         catalogFile = $catalogFile; catalogSha256 = $catalog[0].sha256
         host = $record.path; hostId = $record.id; userData = $values.userData
     }

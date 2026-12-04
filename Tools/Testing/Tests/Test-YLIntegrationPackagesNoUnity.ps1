@@ -43,10 +43,10 @@ try {
                 @($definition.assemblies | Where-Object { $_.name -cin @('YLFramework.HybridCLR', 'YLFramework.HybridCLR.Editor') }).Count -ne 2 -or
                 @($definition.assemblies | Where-Object { $_.name -cin @('YLFramework.Resource.Encryption', 'YLFramework.Resource.Encryption.Editor') }).Count -ne 2) { throw 'The full installation must include the package adapters, HybridCLR and the optional encryption assemblies without DOTween.' }
             $release = @{ packages = @($expectedPackages | ForEach-Object { @{ id = $_.id; version = $_.version; dependencies = $_.manifest.dependencies; path = (Join-Path $root ($_.id + '.tgz')) } }) }
-            $manifest = New-YLRegistryHostManifest -PackageSource LocalTarball -Release $release -EntryPackage $roots[0] -EntryPackages $roots
+            $manifest = New-YLRegistryHostManifest -PackageSource LocalTarball -Release $release -EntryPackage $roots[0] -EntryPackages $roots -EditorVersion '6000.3.27f1'
             Assert-YLPackageStringArray -Actual $manifest.scopedRegistries[0].scopes -Expected @('com.kano.ylframework', 'com.code-philosophy.hybridclr') -Label 'Full installation SDK Registry scope'
-            if (-not [Collections.Generic.HashSet[string]]::new([string[]]$manifest.dependencies.Keys, [StringComparer]::Ordinal).SetEquals([string[]]$roots)) {
-                throw 'The full artifact installation must declare exactly all frozen tarballs, leaving the SDK indirect.'
+            if (-not [Collections.Generic.HashSet[string]]::new([string[]]$manifest.dependencies.Keys, [StringComparer]::Ordinal).SetEquals([string[]]@($roots + 'com.unity.addressables')) -or $manifest.dependencies['com.unity.addressables'] -cne '5.0.0') {
+                throw 'The full artifact installation must declare exactly all frozen tarballs and the official Addressables pin, leaving other SDKs indirect.'
             }
             $reordered = @($roots[0]) + @($roots[2..($roots.Count - 1)]) + @($roots[1])
             Reject { Get-YLRegistryEntryPackages -EntryPackage $roots[0] -EntryPackages $reordered } 'explicit'
