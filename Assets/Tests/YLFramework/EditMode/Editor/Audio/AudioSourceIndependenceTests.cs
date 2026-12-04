@@ -87,7 +87,8 @@ namespace YLFramework.Tests.Audio
                     buildTarget = BuildTarget.StandaloneWindows64,
                     buildTargetGroup = BuildTargetGroup.Standalone,
                     referencesOptions = ReferencesOptions.UseEngineModules,
-                    additionalDefines = Array.Empty<string>()
+                    // AssemblyBuilder 不继承源程序集的 Version Defines，仅带入实际解析的官方包分支。
+                    additionalDefines = profile.defines.Where(value => value == "YL_ADDRESSABLES_5").ToArray()
                 };
                 builder.compilerOptions = new ScriptCompilerOptions
                 {

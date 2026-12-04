@@ -129,6 +129,7 @@ try {
     $manifest = [IO.File]::ReadAllText((Join-Path $repository 'Packages/manifest.json')) | ConvertFrom-Json -AsHashtable -DateKind String
     $dependencies = [ordered]@{
         'com.kano.ylframework' = 'file:../PackageSources/com.kano.ylframework'
+        'com.unity.addressables' = Get-YLUnityAddressablesVersion $editor
         'com.unity.test-framework' = $editor.testFramework
         'com.unity.ugui' = $editor.ugui
         'com.unity.nuget.newtonsoft-json' = $definition.jsonVersion
@@ -181,6 +182,9 @@ try {
             $entry['unityVersion'] -isnot [string] -or $entry['unityVersion'] -cne $editor.version) { throw 'The author entry lacks matching actual process/source evidence.' }
         $response = [IO.File]::ReadAllText((Join-Path $output 'response.json')) | ConvertFrom-Json -DateKind String
         Assert-YLUnityResponseIdentity -Response $response -Request $request -UnityVersion $editor.version
+        $actualLock = Read-YLPackageEvidenceJson (Join-Path $hostRecord.path 'Packages/packages-lock.json')
+        $summary['addressables'] = Assert-YLUnityAddressablesVersion -ExpectedVersion (Get-YLUnityAddressablesVersion $editor) -Lock $actualLock -Response $response
+        $summary['scriptableBuildPipeline'] = Assert-YLUnityScriptableBuildPipelineVersion -ExpectedVersion (Get-YLUnityScriptableBuildPipelineVersion $editor) -Lock $actualLock -Response $response
         if ($response.isBatchMode -isnot [bool] -or -not $response.isBatchMode -or @($response.excludedTests).Count -ne 0) { throw 'Author assertions cannot be excluded or run in the user Editor.' }
         return @{ response = $response; process = $fact; output = $output }
     }

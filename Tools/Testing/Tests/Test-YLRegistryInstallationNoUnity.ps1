@@ -28,7 +28,7 @@ try {
     $ids = @((Read-YLPackageCatalog).packages.id)
     $rows = @(foreach ($id in $ids) {
         $deps = Get-YLFixtureInternalDependencies -PackageId $id -Version $version
-        if ($id -ceq 'com.kano.ylframework') { $deps['com.unity.ugui'] = '1.0.0' }
+        if ($id -ceq 'com.kano.ylframework') { $deps['com.unity.ugui'] = '1.0.0'; $deps['com.unity.addressables'] = '1.29.0' }
         if ($id.EndsWith('.hybridclr')) { $deps['com.code-philosophy.hybridclr'] = '9.0.3' }
         $text = 'package.json' + [char]0 + ('b' * 64) + "`n"
         @{ id = $id; version = $version; dependencies = $deps; assetName = "$id-$version.tgz"; sha256 = ('a' * 64)
@@ -43,9 +43,9 @@ try {
     $reddotClosure = @(Get-YLRegistryClosure -Release $release -EntryPackage $reddotRoots[0] -EntryPackages $reddotRoots)
     Check (($reddotClosure.id -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.reddot,com.kano.ylframework.save') 'ReddotSave must use only main+reddot+save, without making Save depend on main.'
     foreach ($origin in @('Registry', 'LocalTarball')) {
-        $m = New-YLRegistryHostManifest -PackageSource $origin -Release $release -EntryPackage $reddotRoots[0] -EntryPackages $reddotRoots
+        $m = New-YLRegistryHostManifest -PackageSource $origin -Release $release -EntryPackage $reddotRoots[0] -EntryPackages $reddotRoots -EditorVersion '6000.3.27f1'
         $expected = if ($origin -ceq 'Registry') { $reddotRoots } else { @('com.kano.ylframework', 'com.kano.ylframework.reddot', 'com.kano.ylframework.save') }
-        Assert-YLPackageStringArray -Actual @($m.dependencies.Keys) -Expected $expected -Label "$origin ReddotSave direct declarations"; $checks++
+        Assert-YLPackageStringArray -Actual @($m.dependencies.Keys) -Expected @($expected + 'com.unity.addressables') -Label "$origin ReddotSave direct declarations"; $checks++
         Check ($m.scopedRegistries[0].scopes.Count -eq 1 -and $m.scopedRegistries[0].scopes[0] -ceq 'com.kano.ylframework') 'ReddotSave must not acquire SDK Registry scopes.'
     }
     foreach ($bad in @(@{ primary = $reddotRoots[1]; roots = @($reddotRoots[1], $reddotRoots[0]) },
@@ -82,20 +82,24 @@ try {
     }
     Check ($release.packages.Count -eq $ids.Count -and $release.sha256 -cmatch '^[0-9a-f]{64}$') 'A typed complete catalog receipt was not read.'
     foreach ($id in $rows.id) {
-        $manifest = New-YLRegistryHostManifest -PackageSource Registry -Release $release -EntryPackage $id -RegistryUrl $url
-        Check ($manifest.dependencies.Count -eq 1 -and $manifest.dependencies[$id] -ceq $version) 'Registry must declare only the selected entry, never its closure or official packages.'
+        $manifest = New-YLRegistryHostManifest -PackageSource Registry -Release $release -EntryPackage $id -RegistryUrl $url -EditorVersion '6000.3.27f1'
+        $closure = @(Get-YLRegistryClosure -Release $release -EntryPackage $id)
+        $usesResource = 'com.kano.ylframework' -cin $closure.id
+        Check ($manifest.dependencies.Count -eq (1 + [int]$usesResource) -and $manifest.dependencies[$id] -ceq $version -and
+            $(if ($usesResource) { $manifest.dependencies['com.unity.addressables'] -ceq '5.0.0' } else { -not $manifest.dependencies.Contains('com.unity.addressables') })) 'Registry must declare its selected entry and the official Addressables pin only when the closure requires it.'
         Check ($manifest.scopedRegistries.Count -eq 1 -and $manifest.scopedRegistries[0].url -ceq $url -and
             $manifest.scopedRegistries[0].scopes[0] -ceq 'com.kano.ylframework' -and 'com.unity' -cnotin $manifest.scopedRegistries[0].scopes) 'Registry scopes leaked outside the approved names.'
     }
     $domain = $combined
-    $tarManifest = New-YLRegistryHostManifest -PackageSource LocalTarball -Release $release -EntryPackage $roots[0] -EntryPackages $roots -RegistryUrl $url
-    Check ($tarManifest.dependencies.Count -eq 4 -and @($tarManifest.dependencies.Values | Where-Object { $_ -notmatch '^file:.+\.tgz$' }).Count -eq 0) 'ArtifactPreflight must use actual UPM tarball locators for its entire own closure.'
+    $tarManifest = New-YLRegistryHostManifest -PackageSource LocalTarball -Release $release -EntryPackage $roots[0] -EntryPackages $roots -RegistryUrl $url -EditorVersion '6000.3.27f1'
+    Check ($tarManifest.dependencies.Count -eq 5 -and $tarManifest.dependencies['com.unity.addressables'] -ceq '5.0.0' -and
+        @($tarManifest.dependencies.GetEnumerator() | Where-Object { $_.Key -cne 'com.unity.addressables' -and $_.Value -notmatch '^file:.+\.tgz$' }).Count -eq 0) 'ArtifactPreflight must use tarball locators for all own packages and the official Addressables pin.'
     foreach ($badRoots in @(@{ roots = @() }, @{ roots = @($roots[0], $roots[0]) }, @{ roots = @($roots[1], $roots[0]) }, @{ roots = @($roots[0], 'unknown') }, @{ roots = @($roots[0], 'com.kano.ylframework') }, @{ roots = @('') })) {
         Reject { Get-YLRegistryClosure -Release $release -EntryPackage $roots[0] -EntryPackages $badRoots.roots } 'entry|root|primary|composite'
-        Reject { New-YLRegistryHostManifest -PackageSource Registry -Release $release -EntryPackage $roots[0] -EntryPackages $badRoots.roots } 'entry|root|primary|composite'
+        Reject { New-YLRegistryHostManifest -PackageSource Registry -Release $release -EntryPackage $roots[0] -EntryPackages $badRoots.roots -EditorVersion '6000.3.27f1' } 'entry|root|primary|composite'
         Reject { Get-YLRegistryRequestFields -Source $controllerSource -EntryPackage $roots[0] -EntryPackages $badRoots.roots } 'entry|root|primary|composite'
     }
-    $hybrid = New-YLRegistryHostManifest -PackageSource Registry -Release $release -EntryPackage 'com.kano.ylframework.hybridclr' -RegistryUrl $url
+    $hybrid = New-YLRegistryHostManifest -PackageSource Registry -Release $release -EntryPackage 'com.kano.ylframework.hybridclr' -RegistryUrl $url -EditorVersion '6000.3.27f1'
     Check ($hybrid.scopedRegistries[0].scopes.Count -eq 2 -and 'com.code-philosophy.hybridclr' -cin $hybrid.scopedRegistries[0].scopes -and
         -not $hybrid.dependencies.Contains('com.code-philosophy.hybridclr')) 'HybridCLR SDK must be indirect and narrowly routed.'
     foreach ($fault in @('missing', 'missing-schema', 'schema-type', 'unknown-package', 'duplicate-package', 'version', 'internal', 'commit', 'producer', 'toolchain', 'boolean-node', 'boolean-npm', 'boolean-producer-repository', 'path', 'file-hash', 'payload', 'extra-field')) {
@@ -183,8 +187,8 @@ try {
     Reject { Get-DistributionPackageContent -Root $installedRoot -AllowManagedFingerprint -FingerprintSource LocalTarball } 'fingerprint'
 
     $entry = $roots[0]
-    $manifest = New-YLRegistryHostManifest -PackageSource Registry -Release $release -EntryPackage $entry -EntryPackages $roots -RegistryUrl $url
-    Check ($manifest.dependencies.Count -eq 2 -and $manifest.dependencies[$roots[0]] -ceq $version -and $manifest.dependencies[$roots[1]] -ceq $version) 'Both Registry roots must be direct exact semvers.'
+    $manifest = New-YLRegistryHostManifest -PackageSource Registry -Release $release -EntryPackage $entry -EntryPackages $roots -RegistryUrl $url -EditorVersion '6000.3.27f1'
+    Check ($manifest.dependencies.Count -eq 3 -and $manifest.dependencies['com.unity.addressables'] -ceq '5.0.0' -and $manifest.dependencies[$roots[0]] -ceq $version -and $manifest.dependencies[$roots[1]] -ceq $version) 'Both Registry roots must be direct exact semvers.'
     $actual = @(); $lock = @{ dependencies = @{} }
     foreach ($package in $domain) {
         $direct = $package.id -cin $roots
@@ -194,6 +198,14 @@ try {
     }
     $actual += @{ name = 'com.unity.ugui'; version = '2.0.0'; source = 'BuiltIn'; packageId = 'com.unity.ugui@2.0.0'; resolvedPath = 'C:\Editor\BuiltInPackages\com.unity.ugui'; isDirectDependency = $false; registryUrl = $null; dependencies = @{} }
     $lock.dependencies['com.unity.ugui'] = @{ version = '2.0.0'; source = 'builtin'; dependencies = @{} }
+    $aaId = 'com.unity.addressables'; $sbpId = 'com.unity.scriptablebuildpipeline'
+    foreach ($official in @(@{ name = $aaId; version = '5.0.0'; dependencies = @{ $sbpId = '4.0.4' }; direct = $true },
+        @{ name = $sbpId; version = '4.0.4'; dependencies = @{}; direct = $false })) {
+        $actual += @{ name = $official.name; version = $official.version; source = 'Registry'; packageId = $official.name + '@' + $official.version
+            resolvedPath = Join-Path $root ('Host/Library/PackageCache/' + $official.name); isDirectDependency = $official.direct
+            registryUrl = 'https://packages.unity.com'; dependencies = $official.dependencies }
+        $lock.dependencies[$official.name] = @{ version = $official.version; source = 'registry'; url = 'https://packages.unity.com'; dependencies = $official.dependencies }
+    }
     $depths = @{}; $pending = [Collections.Generic.Queue[string]]::new()
     foreach ($id in $manifest.dependencies.Keys) { $depths[$id] = 0; $pending.Enqueue($id) }
     while ($pending.Count -gt 0) {
@@ -202,14 +214,14 @@ try {
             if (-not $depths.ContainsKey($dependency)) { $depths[$dependency] = $depths[$id] + 1; $pending.Enqueue($dependency) }
         }
     }
-    Check ($depths.Count -eq 5 -and $depths['com.kano.ylframework.data-assets'] -eq 1 -and
+    Check ($depths.Count -eq 7 -and $depths['com.kano.ylframework.data-assets'] -eq 1 -and
         $depths['com.kano.ylframework.excel'] -eq 0 -and $depths['com.kano.ylframework.gameplay'] -eq 0 -and $depths['com.unity.ugui'] -eq 2) 'The fixture must represent shortest dependency distances from all direct roots.'
     $graphArgs = @{ Manifest = $manifest; Lock = $lock; Rows = $actual; Release = $release; EntryPackage = $entry; EntryPackages = $roots; PackageSource = 'Registry'; RegistryUrl = $url; EditorVersion = '6000.3.27f1'; HostRoot = (Join-Path $root 'Host'); CacheRoot = (Join-Path $root 'Cache') }
     $evidence = Assert-YLRegistryResolvedGraph @graphArgs
-    Check ($evidence.packages.Count -eq 5 -and $evidence.origin -ceq 'Registry') 'The observed graph lost its Registry/Editor baseline distinction.'
+    Check ($evidence.packages.Count -eq 7 -and $evidence.origin -ceq 'Registry') 'The observed graph lost its Registry/Editor baseline distinction.'
     $foreignOfficial = Copy-Value $graphArgs
-    $foreignOfficial.Rows[-1].source = 'Registry'; $foreignOfficial.Rows[-1].registryUrl = 'https://packages.unity.com'
-    $foreignOfficial.Rows[-1].resolvedPath = 'C:\foreign-global-cache\com.unity.ugui'
+    (@($foreignOfficial.Rows | Where-Object name -CEQ 'com.unity.ugui')[0]).source = 'Registry'; (@($foreignOfficial.Rows | Where-Object name -CEQ 'com.unity.ugui')[0]).registryUrl = 'https://packages.unity.com'
+    (@($foreignOfficial.Rows | Where-Object name -CEQ 'com.unity.ugui')[0]).resolvedPath = 'C:\foreign-global-cache\com.unity.ugui'
     $foreignOfficial.Lock.dependencies['com.unity.ugui'].source = 'registry'; $foreignOfficial.Lock.dependencies['com.unity.ugui'].url = 'https://packages.unity.com'
     Reject { Assert-YLRegistryResolvedGraph @foreignOfficial } 'owned|cache'
     $emptyCache = Join-Path $root 'PostResolutionCache'; $null = [IO.Directory]::CreateDirectory($emptyCache)
@@ -225,10 +237,10 @@ try {
             $row.source = 'LocalTarball'; $row.isDirectDependency = $true; $row.registryUrl = $null
             $row.packageId = $row.name + '@' + $tarManifest.dependencies[$row.name]
             $locked = $tarGraphArgs.Lock.dependencies[$row.name]; $locked.source = 'local-tarball'; $locked.version = $tarManifest.dependencies[$row.name]; $locked.depth = 0; $locked.Remove('url')
-        } else { $tarGraphArgs.Lock.dependencies[$row.name].depth = 1 }
+        } elseif ($row.name -cne $aaId) { $tarGraphArgs.Lock.dependencies[$row.name].depth = 1 }
     }
     $tarEvidence = Assert-YLRegistryResolvedGraph @tarGraphArgs
-    Check ($tarEvidence.origin -ceq 'LocalTarball' -and $tarEvidence.directPackages.Count -eq 4) 'Actual tarball graph must preserve direct locator closure, not Registry indirectness.'
+    Check ($tarEvidence.origin -ceq 'LocalTarball' -and $tarEvidence.directPackages.Count -eq 5) 'Actual tarball graph must preserve direct locator closure, not Registry indirectness.'
     foreach ($fault in @('tar-git', 'tar-folder', 'tar-version', 'tar-depth', 'tar-indirect')) {
         $arguments = Copy-Value $tarGraphArgs
         switch ($fault) {
@@ -260,7 +272,7 @@ try {
             'foreign-cache' { $arguments.Rows[0].resolvedPath = 'C:\Users\unknown\cache' }
             'foreign-package' { $arguments.Rows += @{ name = 'com.developer.mcp'; version = '1.0.0'; source = 'Registry' } }
             'unreachable-official' { $arguments.Rows += @{ name = 'com.unity.unknown'; version = '1.0.0'; source = 'Registry'; packageId = 'com.unity.unknown@1.0.0'; resolvedPath = 'C:\unused'; isDirectDependency = $false; registryUrl = 'https://packages.unity.com'; dependencies = @{} }; $arguments.Lock.dependencies['com.unity.unknown'] = @{ version = '1.0.0'; source = 'registry'; url = 'https://packages.unity.com'; depth = 1; dependencies = @{} } }
-            'official-version' { $arguments.Rows[-1].version = '0.0.1'; $arguments.Lock.dependencies['com.unity.ugui'].version = '0.0.1' }
+            'official-version' { (@($arguments.Rows | Where-Object name -CEQ 'com.unity.ugui')[0]).version = '0.0.1'; $arguments.Lock.dependencies['com.unity.ugui'].version = '0.0.1' }
         }
         Reject { Assert-YLRegistryResolvedGraph @arguments } 'manifest|direct|source|registry|lock|depth|dependenc|package|cache|version|graph|identity'
     }
@@ -271,7 +283,7 @@ try {
     $frozenLocalization.dependencies['com.unity.ugui'] = '1.0.0'
     $localizationGraph.EntryPackage = $localizationId
     $localizationGraph.EntryPackages = @($localizationId)
-    $localizationGraph.Manifest = New-YLRegistryHostManifest -PackageSource Registry -Release $localizationGraph.Release -EntryPackage $localizationId -RegistryUrl $url
+    $localizationGraph.Manifest = New-YLRegistryHostManifest -PackageSource Registry -Release $localizationGraph.Release -EntryPackage $localizationId -RegistryUrl $url -EditorVersion '6000.3.27f1'
     $mainRow = Copy-Value @($graphArgs.Rows | Where-Object name -CEQ 'com.kano.ylframework')[0]
     $mainRow.isDirectDependency = $false
     $localizationGraph.Rows = @($mainRow, @{
@@ -286,25 +298,34 @@ try {
         if ($row.source -cne 'BuiltIn') { $localizationGraph.Lock.dependencies[$row.name].url = $url }
     }
     foreach ($official in @(@{name='com.unity.localization';version='1.5.14';depth=1;dependencies=@{'com.unity.addressables'='1.25.0'}},
-        @{name='com.unity.addressables';version='2.10.3';depth=2;dependencies=@{}})) {
+        @{name='com.unity.addressables';version='5.0.0';depth=0;dependencies=@{'com.unity.scriptablebuildpipeline'='4.0.4'}},
+        @{name='com.unity.scriptablebuildpipeline';version='4.0.4';depth=1;dependencies=@{}})) {
         $localizationGraph.Rows += @{ name=$official.name;version=$official.version;source='Registry';packageId=$official.name+'@'+$official.version;
-            resolvedPath=(Join-Path $localizationGraph.HostRoot ('Library/PackageCache/'+$official.name));isDirectDependency=$false;
+            resolvedPath=(Join-Path $localizationGraph.HostRoot ('Library/PackageCache/'+$official.name));isDirectDependency=($official.depth -eq 0);
             registryUrl='https://packages.unity.com';dependencies=$official.dependencies }
         $localizationGraph.Lock.dependencies[$official.name] = @{version=$official.version;source='registry';url='https://packages.unity.com';
             depth=$official.depth;dependencies=$official.dependencies}
     }
     $localizationEvidence = Assert-YLRegistryResolvedGraph @localizationGraph
-    Check ($localizationEvidence.packages.Count -eq 5) 'The actual Unity 6 Addressables baseline must preserve the frozen Localization closure.'
-    foreach ($fault in @('other-minor', 'other-major', 'other-editor', 'other-declaration')) {
+    Check ($localizationEvidence.packages.Count -eq 6) 'The actual Unity 6 Addressables baseline must preserve the frozen Localization closure.'
+    foreach ($fault in @('other-minor', 'other-major', 'other-editor', 'other-declaration', 'other-sbp', 'other-sbp-edge')) {
         $bad = Copy-Value $localizationGraph
         $addressablesRow = @($bad.Rows | Where-Object name -CEQ 'com.unity.addressables')[0]
         switch ($fault) {
             'other-minor' { $addressablesRow.version='2.9.0';$addressablesRow.packageId='com.unity.addressables@2.9.0';$bad.Lock.dependencies['com.unity.addressables'].version='2.9.0' }
             'other-major' { $addressablesRow.version='3.0.0';$addressablesRow.packageId='com.unity.addressables@3.0.0';$bad.Lock.dependencies['com.unity.addressables'].version='3.0.0' }
-            'other-editor' { $bad.EditorVersion='2022.3.62f3' }
+            'other-editor' { $bad.EditorVersion='2022.3.62f3'; $bad.Manifest.dependencies[$aaId] = '1.29.0' }
+            'other-sbp' {
+                $sbpRow = @($bad.Rows | Where-Object name -CEQ $sbpId)[0]
+                $sbpRow.version = '4.0.3'; $sbpRow.packageId = "$sbpId@4.0.3"; $bad.Lock.dependencies[$sbpId].version = '4.0.3'
+            }
+            'other-sbp-edge' {
+                $addressablesRow.dependencies[$sbpId] = '4.0.3'
+                $bad.Lock.dependencies[$aaId].dependencies[$sbpId] = '4.0.3'
+            }
             'other-declaration' { @($bad.Rows | Where-Object name -CEQ 'com.unity.localization')[0].dependencies['com.unity.addressables']='1.24.0';$bad.Lock.dependencies['com.unity.localization'].dependencies['com.unity.addressables']='1.24.0' }
         }
-        Reject { Assert-YLRegistryResolvedGraph @bad } 'version|baseline|declaration'
+        Reject { Assert-YLRegistryResolvedGraph @bad } 'version|baseline|declaration|requires|must declare'
     }
     if ($ControllerUnity) {
         $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))

@@ -106,7 +106,9 @@ namespace YLFramework.Resource
         {
             // 与两个受支持版本的 Addressables.InitializeAsync(bool) 使用完全相同的路径规则。
             var path = Addressables.RuntimePath + "/settings.json";
-#if UNITY_EDITOR
+#if UNITY_EDITOR && YL_ADDRESSABLES_5
+            path = UnityEditor.SessionState.GetString(Addressables.kAddressablesRuntimeDataPath, path);
+#elif UNITY_EDITOR
             path = PlayerPrefs.GetString(Addressables.kAddressablesRuntimeDataPath, path);
 #endif
             return Addressables.ResolveInternalId(path);

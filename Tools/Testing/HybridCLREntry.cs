@@ -248,7 +248,10 @@ namespace YLFramework.Testing
             {
                 var bundle = group.GetSchema<BundledAssetGroupSchema>();
                 if (!bundle) continue;
+#if UNITY_6000_0_OR_NEWER
+                // 此夹具固定使用两个已核对的 Editor 与包组合，1.29 的 Schema 直接保存本地设置。
                 bundle.UseDefaultSchemaSettings = false;
+#endif
                 bundle.BuildPath.SetVariableByName(settings, "Smoke.Build");
                 bundle.LoadPath.SetVariableByName(settings, "Smoke.Load");
                 var update = group.GetSchema<ContentUpdateGroupSchema>();

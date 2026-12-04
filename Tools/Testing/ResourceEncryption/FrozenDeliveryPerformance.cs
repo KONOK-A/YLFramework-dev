@@ -96,7 +96,8 @@ namespace YLFramework.Testing
             var target = small ? byLength.First() : byLength.Last();
             var evidence = _row.largeDownload = new LargeDownloadEvidence
             {
-                expectedBytes = target.CipherLength, cipherSha256 = target.CipherSha256
+                expectedBytes = target.CipherLength,
+                cipherSha256 = target.CipherSha256
             };
             using var keys = new Keys(Argument("-ylFrozenKey"), _row.scenario, peerKeyFile: OptionalArgument("-ylFrozenPeerKey"));
             var open = EncryptedDeliverySession.StartCoreAsync(cache, keys, true);
@@ -236,9 +237,18 @@ namespace YLFramework.Testing
             BufferRead(values, values.Length);
             return new Capacity
             {
-                current = checked(values[0] + values[1] + values[2]), managed = values[0], bridge = values[1],
-                upstream = values[2], peakManaged = values[3], peakBridge = values[4], peakUpstream = values[5],
-                currentReaders = values[6], peakReaders = values[7], peak = values[8], phase = values[9], events = values[10]
+                current = checked(values[0] + values[1] + values[2]),
+                managed = values[0],
+                bridge = values[1],
+                upstream = values[2],
+                peakManaged = values[3],
+                peakBridge = values[4],
+                peakUpstream = values[5],
+                currentReaders = values[6],
+                peakReaders = values[7],
+                peak = values[8],
+                phase = values[9],
+                events = values[10]
             };
         }
 
@@ -472,8 +482,13 @@ namespace YLFramework.Testing
             Require(sorted.Length == 2 && sorted[0].Binding.PlainLength >= 8L * MiB && sorted[0].Binding.PlainLength < 9L * MiB &&
                 sorted[1].Binding.PlainLength >= 128L * MiB && sorted[1].Binding.PlainLength < 130L * MiB,
                 "Performance input must preserve two low-compressibility physical Bundles.");
-            evidence.bundles = sorted.Select(row => new BundleMeasure { clearBytes = row.Binding.PlainLength,
-                clearSha256 = row.Binding.PlainSha256, cipherBytes = row.CipherLength, cipherSha256 = row.CipherSha256 }).ToArray();
+            evidence.bundles = sorted.Select(row => new BundleMeasure
+            {
+                clearBytes = row.Binding.PlainLength,
+                clearSha256 = row.Binding.PlainSha256,
+                cipherBytes = row.CipherLength,
+                cipherSha256 = row.CipherSha256
+            }).ToArray();
             using var keys = new Keys(Argument("-ylFrozenKey"), _row.scenario, peerKeyFile: OptionalArgument("-ylFrozenPeerKey"));
             evidence.bundleReadKind = "native-measured";
             evidence.nativeBufferEvidence = "source-bound";
@@ -607,7 +622,7 @@ namespace YLFramework.Testing
             try
             {
                 yield return Until(() => assets.IsDone);
-                var mount = assets.Result.Single().Dependencies.Single(dep => dep.ResourceType == typeof(EncryptedMountedBundle));
+                var mount = assets.Result.Single().Dependencies.Single(dep => dep.ResourceType == typeof(EncryptedBundleMount));
                 bundle = Addressables.ResourceManager.ProvideResource<IAssetBundleResource>(mount);
                 yield return Until(() => bundle.IsDone);
                 var reader = ((EncryptedMountedBundle)bundle.Result).Reader;

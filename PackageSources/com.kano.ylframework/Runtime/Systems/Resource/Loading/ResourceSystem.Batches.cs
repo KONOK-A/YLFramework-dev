@@ -76,7 +76,7 @@ namespace YLFramework.Resource
                         // 同一官方 location 可同时被地址和 label 命中。不要把自定义依赖、Data 或哈希碰撞当成等价。
                         if (!seen.Add(location))
                             continue;
-                        // Addressables 1.25 can share two different locations with this identity in its provider cache.
+                        // 不同位置可能共享同一个 Provider 缓存身份，先检查歧义。
                         var identity = (location.ProviderId, location.InternalId, location.ResourceType);
                         if (identities.TryGetValue(identity, out var first))
                         {

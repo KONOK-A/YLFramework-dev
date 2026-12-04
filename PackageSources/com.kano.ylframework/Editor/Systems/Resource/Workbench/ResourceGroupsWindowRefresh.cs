@@ -218,8 +218,7 @@ namespace YLFramework.Editor.Resource
 
             if (resetLabels)
             {
-                // Unity restores the serialized names. The SDK keeps a separate, nonserialized
-                // membership set in 2.10.3 and a cached label hash in both supported versions.
+                // 撤销只恢复序列化名称。两版都要同步标签哈希，版本 5 还需更新未序列化的成员集合。
                 var table = _labelTable?.GetValue(settings);
                 if (table == null || _labelHash?.FieldType != typeof(Hash128))
                 {
@@ -282,7 +281,7 @@ namespace YLFramework.Editor.Resource
 
             // Reload can save if the sort state is stale. Only these verified Groups implementations can be rebuilt here.
             string version = PackageInfo.FindForAssembly(_addressablesAssembly)?.version;
-            if ((version != "1.25.0" && version != "2.10.3") ||
+            if ((version != "1.29.0" && version != "5.0.0") ||
                 _editorSettings == null || _entryTree == null || _editorWindow == null || _windowEditor == null ||
                 _treeState == null || _reload == null || _clearEntryCache == null ||
                 !TryGetGroupGuids(settings, out var groupGuids))
@@ -336,8 +335,8 @@ namespace YLFramework.Editor.Resource
                         return false;
                     }
 
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
-                    // The 1.25.0 tree updates labels on obsolete collection members while expanding.
+#if !YL_ADDRESSABLES_5
+                    // 1.29 展开集合时会改写旧集合成员的标签。
 #pragma warning disable CS0618
                     if (AssetDatabase.GetMainAssetTypeAtPath(entry.AssetPath) == typeof(AddressableAssetEntryCollection))
                     {

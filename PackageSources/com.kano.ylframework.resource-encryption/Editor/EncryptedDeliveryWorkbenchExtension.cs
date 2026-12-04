@@ -80,6 +80,13 @@ namespace YLFramework.Resource.Encryption.Editor
                 issues.Add("请保留普通默认分组。");
             }
 
+#if YL_ADDRESSABLES_5
+            if (!group.IsGroupIncludedInBuild)
+            {
+                issues.Add("请在分组上启用参与构建（Include in Build）。");
+            }
+#endif
+
             if (!group.Packed)
             {
                 issues.Add("缺少 BundledAssetGroupSchema。");
@@ -91,14 +98,27 @@ namespace YLFramework.Resource.Encryption.Editor
                     issues.Add("加密 Schema 需要配套的加密 Bundle Provider。");
                 }
 
-                if (!group.IsIncluded)
+#if YL_ADDRESSABLES_5
+                if (!group.Packed.IsEnabled)
                 {
-                    issues.Add("请启用参与构建。");
+                    issues.Add("请启用 BundledAssetGroupSchema。");
                 }
+#else
+                if (!group.Packed.IncludeInBuild)
+                {
+                    issues.Add("请在 BundledAssetGroupSchema 中启用参与构建（Include in Build）。");
+                }
+#endif
 
                 CheckPackedOptions(group.Packed, issues);
             }
 
+#if YL_ADDRESSABLES_5
+            if (!group.Protection.IsEnabled)
+            {
+                issues.Add("请启用 EncryptedBundleGroupSchema。");
+            }
+#endif
             var keyIdStatus = GetKeyIdStatus(group.Protection.KeyId, issues);
             var exemptions = group.Protection.PublicDependencyGuids ?? Array.Empty<string>();
             if (HasInvalidExemptions(exemptions))
@@ -180,7 +200,7 @@ namespace YLFramework.Resource.Encryption.Editor
                 return;
             }
 
-            var loadPrefix = EncryptedPackedBuilder.NormalizeLoadPrefix(raw);
+            var loadPrefix = EncryptedContentBuilder.NormalizeLoadPrefix(raw);
             if (mode == EncryptedBundleDeliveryMode.Embedded)
             {
                 if (loadPrefix != FrozenAddressablesRoutes.EmbeddedPrefix)
@@ -331,6 +351,11 @@ namespace YLFramework.Resource.Encryption.Editor
                 Protection = group.Schemas.OfType<EncryptedBundleGroupSchema>().FirstOrDefault(schema => schema);
                 Packed = group.Schemas.OfType<BundledAssetGroupSchema>()
                     .FirstOrDefault(schema => schema && schema.GetType() == typeof(BundledAssetGroupSchema));
+                IsIncluded = EncryptedContentBuilder.IsIncludedInBuild(group, Packed);
+#if YL_ADDRESSABLES_5
+                IsGroupIncludedInBuild = group.IncludeInBuild;
+                IsIncluded &= !Protection || Protection.IsEnabled;
+#endif
             }
 
             internal string Name
@@ -349,7 +374,16 @@ namespace YLFramework.Resource.Encryption.Editor
             {
                 get;
             }
-            internal bool IsIncluded => Packed && Packed.IncludeInBuild;
+            internal bool IsIncluded
+            {
+                get;
+            }
+#if YL_ADDRESSABLES_5
+            internal bool IsGroupIncludedInBuild
+            {
+                get;
+            }
+#endif
             internal bool HasEncryptedProvider => Packed &&
                 UsesProvider(Packed.AssetBundleProviderType, typeof(EncryptedAssetBundleProvider));
         }

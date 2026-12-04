@@ -83,8 +83,15 @@ namespace YLFramework.Editor.Resource
         internal static Result Inspect(AddressableAssetSettings settings, Scope scope) =>
             InspectAssets(settings, SelectAssets(settings, scope));
 
-        internal static Result InspectPolicy(AddressableAssetSettings settings, BundledAssetGroupSchema schema) =>
-            InspectAssets(settings, new Object[] { schema });
+        internal static Result InspectPolicy(AddressableAssetSettings settings, BundledAssetGroupSchema schema)
+        {
+#if YL_ADDRESSABLES_5
+            // 分组保留构建开关，保存时以所列资产文件为单位。
+            return InspectAssets(settings, new Object[] { schema, schema ? schema.Group : null });
+#else
+            return InspectAssets(settings, new Object[] { schema });
+#endif
+        }
 
         internal static Result Save(Result preview)
         {

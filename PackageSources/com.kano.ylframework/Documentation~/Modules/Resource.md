@@ -4,6 +4,8 @@
 
 YL Resource 以官方 Addressables 为资源内核。官方负责定位、依赖、加载、Bundle、Catalog、缓存和内容构建。YL 负责业务 Scope、独立 Lease、实例复用、框架接入与责任诊断。显式启用 Win64 签名更新时，YL 另行保存本应用和渠道的版本记录及已验证制品，每次进程启动选用一份官方 Catalog。
 
+构建前按[安装说明](../Installation.md)核对 Addressables 版本和 Player 构建器。Unity 6 使用 Schema Driven，Unity 2022.3 使用 Packed。两版均可在编辑器选择直接读取资产或使用已构建内容。
+
 Runtime namespace 为 `YLFramework.Resource`，Editor 为 `YLFramework.Editor.Resource`，属于主包。主包正式依赖 Addressables；安装包、构造配置、读取 `ResourceSystem.Current` 或打开工作台都不会初始化资源。操作及 Unity 对象访问在主线程，不把 `Task.Run` 当加载入口。
 
 先按[作者指南](Resource/Authoring.md#第一次配置)配置官方 Settings 与 Entries。可从[资源工作台](Resource/Authoring.md#打开资源工作台)进入总览、资源编排、构建与交付、运行诊断。需要 Windows x64 加密 Bundle 时，[另选加密交付](Resource/Delivery.md#可选的-bundle-加密)，不改变普通资源的安装要求。
@@ -154,7 +156,7 @@ await world.CloseAsync();
 
 分阶段加载使用独立 `SceneLease` 的 `ActivateAsync/UnloadAsync`，也可显式交给 Scope。`SceneLease.Dispose` 发起收尾但不代表已卸载；完成依真实 Scene identity、原生操作和卸载事件确认，不按名称猜测。
 
-依赖与加载仍走官方 ResourceManager/default SceneProvider；原生卸载由 YL 协调，真实结束后恰一次归还 H，不进入官方门面的另一份场景自动追踪。首版不支持自定义 SceneProvider 或自定义场景资产数据 Provider。
+两版都通过官方 `ResourceManager.ProvideScene` 提交加载。Unity 6 使用当前 Addressables 会话中已核对的官方 SceneProvider，Unity 2022.3 使用官方默认实现。YL 独立持有每次加载的句柄，原生场景结束后由 `SceneLease` 归还一次。运行期间需要收到对应场景的卸载事件。关闭 Domain Reload 后退出 Play 时，Unity 可能直接销毁场景并省略该事件。此时仅对已结束的会话，在返回编辑模式、原场景失效且相关原生操作结束后归还句柄。应用直接通过 Addressables 加载的场景仍由应用负责。当前仅支持官方场景和场景资产数据 Provider。
 
 延迟激活保护默认 30 秒，范围 `(0,300]`。取消也须放行并排空原生队列。Single 已发生的切换不承诺回滚；最后场景无法卸载时保留 owner 和可重试错误。保留明确的 Bootstrap 中立场景，不运行时制造空场景让停止假成功。
 

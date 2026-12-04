@@ -44,14 +44,18 @@ function Get-YLRegistryLifecycleState {
     $manifests = @(foreach ($selection in @(@{ roots = $before }, @{ roots = $after })) {
         $dependencies = [ordered]@{}
         if ($selection.roots.Count) {
-            $ids = if ($Request.packageOrigin -ceq 'LocalTarball') { @(Get-YLRegistryClosure -Release $Release -EntryPackage $selection.roots[0] -EntryPackages $selection.roots).id } else { $selection.roots }
+            $closure = @(Get-YLRegistryClosure -Release $Release -EntryPackage $selection.roots[0] -EntryPackages $selection.roots).id
+            $ids = if ($Request.packageOrigin -ceq 'LocalTarball') { $closure } else { $selection.roots }
             foreach ($id in $ids) { $dependencies[$id] = $Original.dependencies[$id] }
+            if ('com.kano.ylframework' -cin $closure) {
+                $dependencies['com.unity.addressables'] = $Original.dependencies['com.unity.addressables']
+            }
         }
         @{ dependencies = $dependencies; scopedRegistries = $Original.scopedRegistries }
     })
     $remove = @($manifests[0].dependencies.Keys | Where-Object { -not $manifests[1].dependencies.Contains($_) } | Sort-Object -CaseSensitive)
     $add = @(foreach ($id in @($manifests[1].dependencies.Keys | Where-Object { -not $manifests[0].dependencies.Contains($_) } | Sort-Object -CaseSensitive)) {
-        if ($Request.packageOrigin -ceq 'Registry') { $id + '@' + $Original.dependencies[$id] } else { $Original.dependencies[$id] }
+        if ($Request.packageOrigin -ceq 'Registry' -or $id -ceq 'com.unity.addressables') { $id + '@' + $Original.dependencies[$id] } else { $Original.dependencies[$id] }
     })
     return @{ roots = $after; before = $manifests[0]; after = $manifests[1]; removePackages = $remove; addPackages = $add; mutation = ($remove.Count + $add.Count -gt 0) }
 }
@@ -283,7 +287,7 @@ function Invoke-YLRegistryLifecycle {
     $release = Read-YLRegistryRelease -Path $Source.release.path
     if ($release.sha256 -cne $Source.release.sha256 -or $Source.registryUrl -cne 'https://package.openupm.com' -or $Source.registryVersion -cne $release.packages[0].version) { throw 'Lifecycle frozen source/release identity changed.' }
     if ($Source.packageOrigin -ceq 'Registry' -and $release.producer.kind -cne 'GitHubActions') { throw 'Registry lifecycle requires the CI producer receipt.' }
-    $original = New-YLRegistryHostManifest -PackageSource $Source.packageOrigin -Release $release -EntryPackage $EntryPackage -EntryPackages $roots -RegistryUrl $Source.registryUrl
+    $original = New-YLRegistryHostManifest -PackageSource $Source.packageOrigin -Release $release -EntryPackage $EntryPackage -EntryPackages $roots -RegistryUrl $Source.registryUrl -EditorVersion $Editor.version
     $token = [Guid]::NewGuid().ToString('N')
     $outputRoot = Get-YLTestPath (Join-Path $run.path ('RegistryLifecycle-' + $token))
     if ([IO.Path]::Exists($outputRoot)) { throw 'Preserve an existing lifecycle output.' }

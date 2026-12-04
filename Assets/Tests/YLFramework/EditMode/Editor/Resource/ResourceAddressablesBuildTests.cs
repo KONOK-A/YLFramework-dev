@@ -754,7 +754,7 @@ namespace YLFramework.Tests.Resource
         public void TransactionSettingsFreezeOnlyOfficialHashLocations(bool addUnexpectedLocation)
         {
             var version = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(AddressableAssetSettings).Assembly).version;
-            var leaf = version == "1.25.0" ? "catalog.json" : "catalog.bin";
+            var leaf = ResourceContentCatalog.CatalogName;
             var runtimePath = "{UnityEngine.AddressableAssets.Addressables.RuntimePath}";
             var catalogRoute = runtimePath + "/" + leaf;
             var key = ResourceManagerRuntimeData.kCatalogAddress;
@@ -770,14 +770,14 @@ namespace YLFramework.Tests.Resource
             runtime.CatalogLocations.Add(new ResourceLocationData(new[] { remoteKey },
                 "https://example.invalid/catalog_a.hash", typeof(TextDataProvider), typeof(string)));
             runtime.CatalogLocations.Add(new ResourceLocationData(new[] { key }, catalogRoute,
-                typeof(ContentCatalogProvider), typeof(ContentCatalogData), new[] { remoteKey, cacheKey })
+                ResourceContentCatalog.CatalogProviderType, ResourceContentCatalog.CatalogDataType, new[] { remoteKey, cacheKey })
             {
                 Data = new ProviderLoadRequestOptions { IgnoreFailures = true }
             });
             if (addUnexpectedLocation)
             {
                 runtime.CatalogLocations.Add(new ResourceLocationData(new[] { "OtherCatalog" },
-                    runtimePath + "/other.json", typeof(ContentCatalogProvider), typeof(ContentCatalogData)));
+                    runtimePath + "/other.json", ResourceContentCatalog.CatalogProviderType, ResourceContentCatalog.CatalogDataType));
             }
 
             var path = Path.Combine(Path.GetTempPath(), "kilo", "YLStartupSettings-" + Guid.NewGuid().ToString("N") + ".json");
@@ -931,7 +931,10 @@ namespace YLFramework.Tests.Resource
         {
             Add("content", "demo/text/content");
             SaveSettings();
-            var path = Path.Combine(Path.GetTempPath(), "kilo", "YLContentState-" + Guid.NewGuid().ToString("N") + ".bin");
+            // 目标和 .meta 均可访问，但在目标名后追加完整 GUID 会超过传统 Windows 路径长度。
+            var directory = Path.Combine(Path.GetTempPath(), "kilo");
+            var stem = "YLContentState-" + Guid.NewGuid().ToString("N");
+            var path = Path.Combine(directory, stem.PadRight(Math.Max(stem.Length, 230 - directory.Length), 'a') + ".bin");
             try
             {
                 var report = ResourceEditorOperations.BuildContent(_settings, path);
@@ -1064,12 +1067,112 @@ namespace YLFramework.Tests.Resource
                 AssertLocations(locator, hiddenGuid.address, typeof(TextAsset), hiddenGuid.AssetPath);
                 AssertLocations(locator, hiddenLabel.address, typeof(TextAsset), hiddenLabel.AssetPath);
                 foreach (var absent in new[] { hiddenAddress.address, hiddenGuid.guid, "excluded-label", "unassigned-pack",
-                    excludedEntry.address, excludedEntry.guid, "packed/no-schema", folder.address })
+                    excludedEntry.address, excludedEntry.guid, "packed/no-schema" })
                 {
                     AssertLocations(locator, absent, typeof(TextAsset));
                 }
+#if YL_ADDRESSABLES_5
+                AssertLocations(locator, folder.address, typeof(TextAsset), childPath);
+#else
+                AssertLocations(locator, folder.address, typeof(TextAsset));
+#endif
             });
         }
+
+#if YL_ADDRESSABLES_5
+        [Test]
+        [Category(PackedContract)]
+        public void SchemaDrivenFolderPublicationUsesEnabledSchemaAndFindsSharedKeyCollisions()
+        {
+            const string FolderKey = "packed/shared-folder";
+            AssetDatabase.CreateFolder(_root, "SharedFolder");
+            var childPath = WriteText("SharedFolder/first", "first child");
+            var peerPath = WriteText("SharedFolder/peer", "peer child");
+            var folderGroup = Group("Shared folder keys");
+            var folder = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(_root + "/SharedFolder"), folderGroup);
+            folder.SetAddress(FolderKey);
+            var schema = folderGroup.GetSchema<BundledAssetGroupSchema>();
+            schema.IncludeFolderKeysInCatalog = true;
+            schema.IncludeAddressesForFolderChildren = false;
+
+            // 官方 Groups 可跨组搬移文件夹成员，同时保留原文件夹的键策略。
+            var movedGroup = Group("Moved folder member");
+            movedGroup.GetSchema<BundledAssetGroupSchema>().IncludeFolderKeysInCatalog = false;
+            var moved = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(peerPath), movedGroup, postEvent: false);
+            var linkFolder = typeof(AddressableAssetEntry).GetMethod("SetHomeFolder", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(linkFolder, Is.Not.Null);
+            linkFolder.Invoke(moved, new object[] { folder, false });
+
+            var disabledGroup = Group("Disabled bundled schema");
+            disabledGroup.GetSchema<BundledAssetGroupSchema>().IsEnabled = false;
+            var disabled = Add("disabled-schema", FolderKey, disabledGroup);
+            SaveSettings();
+
+            var published = ResourceAddressablesAuthoring.Inspect(_settings);
+            Assert.That(published.Errors, Is.Empty);
+            Assert.That(published.FolderKeys, Does.Contain(FolderKey));
+            Assert.That(published.Addresses, Does.Not.Contain(FolderKey));
+            Assert.That(published.Addresses, Does.Not.Contain(FolderKey + "/first.txt"));
+            Assert.That(published.Addresses, Does.Not.Contain(moved.address));
+            Assert.That(published.Labels, Does.Not.Contain(FolderKey));
+            var generated = ResourceCodeGenerator.GenerateSource(_settings, "BuildTest.ResourceNames");
+            StringAssert.DoesNotContain(FolderKey, generated);
+
+            var report = ResourceEditorOperations.BuildContent(_settings, _root + "/schema-folder-state.bin");
+            WithPackedLocator(report.Result, locator =>
+            {
+                AssertLocations(locator, FolderKey, typeof(TextAsset), childPath, peerPath);
+                AssertLocations(locator, FolderKey + "/first.txt", typeof(TextAsset));
+                AssertLocations(locator, AssetDatabase.AssetPathToGUID(childPath), typeof(TextAsset), childPath);
+                AssertLocations(locator, moved.address, typeof(TextAsset));
+                AssertLocations(locator, moved.guid, typeof(TextAsset), peerPath);
+                AssertLocations(locator, disabled.guid, typeof(TextAsset));
+            });
+
+            var linkedEdit = ResourceEntryEdits.Capture(_settings, new[] { folder.guid });
+            var proposed = new ResourceEntryEdits.Edit
+            {
+                Addresses = new Dictionary<string, string> { [folder.guid] = FolderKey + "-renamed" }
+            };
+            Assert.That(linkedEdit.Preview(proposed).Errors.Single(), Does.Contain("跨分组文件夹成员"));
+            Assert.That(folder.address, Is.EqualTo(FolderKey));
+            Assert.That(moved.address, Is.EqualTo(FolderKey + "/peer.txt"));
+
+            var collision = Add("collision", "packed/other");
+            var edit = new ResourceEntryEdits.Edit
+            {
+                Addresses = new Dictionary<string, string> { [collision.guid] = FolderKey }
+            };
+            var draft = ResourceEntryEdits.Capture(_settings, new[] { collision.guid });
+            var conflicts = draft.Preview(edit).Errors;
+            Assert.That(conflicts, Has.Count.EqualTo(2));
+            Assert.That(conflicts, Has.All.Contains(FolderKey));
+            collision.SetAddress(FolderKey);
+            var errors = ResourceAddressablesAuthoring.Validate(_settings);
+            Assert.That(errors, Has.Length.EqualTo(2));
+            Assert.That(errors, Has.All.Contains(FolderKey));
+        }
+
+        [Test]
+        public void SchemaDrivenGateRejectsPackedCompatibilityBuilderWithoutSwitching()
+        {
+            var packed = _settings.DataBuilders.FindIndex(builder => builder is BuildScriptPackedMode);
+            Assert.That(packed, Is.GreaterThanOrEqualTo(0));
+            _settings.ActivePlayerDataBuilderIndex = packed;
+            SaveSettings();
+
+            var settingsPath = AssetDatabase.GetAssetPath(_settings);
+            var before = File.ReadAllBytes(settingsPath);
+            var check = ResourceEditorOperations.InspectBuild(_settings).Checks.Single(item =>
+                item.Kind == ResourceEditorOperations.BuildCheckKind.Builder);
+            Assert.That(check.State, Is.EqualTo(ResourceEditorOperations.BuildCheckState.Blocked));
+            StringAssert.Contains("Schema Driven", Assert.Throws<InvalidOperationException>(() =>
+                ResourceEditorOperations.ValidateBuild(_settings)).Message);
+            Assert.That(_settings.ActivePlayerDataBuilderIndex, Is.EqualTo(packed));
+            Assert.That(EditorUtility.IsDirty(_settings), Is.False);
+            Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(before));
+        }
+#endif
 
         [Test]
         [Category(PackedContract)]
@@ -1122,7 +1225,7 @@ namespace YLFramework.Tests.Resource
         public void OnlyEmittedBuiltInResourcesKeysCanConflictWithBundles(bool includeResources, bool overlap)
         {
             var version = PackedPackageVersion();
-            var legacy = version == "1.25.0";
+            var legacy = version == "1.29.0";
             var builtIn = _settings.groups.SingleOrDefault(group => group && group.GetSchema<PlayerDataGroupSchema>());
             if (legacy)
             {
@@ -1135,7 +1238,7 @@ namespace YLFramework.Tests.Resource
             }
             else
             {
-                Assert.That(builtIn, Is.Null, "2.10.3 does not create the legacy pseudo-group.");
+                Assert.That(builtIn, Is.Null, "5.0.0 does not create the legacy pseudo-group.");
             }
 
             AssetDatabase.CreateFolder(_root, "Resources");
@@ -1303,6 +1406,11 @@ namespace YLFramework.Tests.Resource
                 }
                 AssertSceneKeyLocations(locator, assets.DisabledKey, typeof(SceneInstance));
                 AssertSceneKeyLocations(locator, SceneLabel, typeof(SceneInstance), assets.Bundled.AssetPath);
+                var enabledScenePaths = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray();
+                int builtInIndex = Array.IndexOf(enabledScenePaths, assets.ScenePath);
+                Assert.That(builtInIndex, Is.GreaterThanOrEqualTo(0));
+                AssertSceneKeyLocations(locator, builtInIndex, typeof(SceneInstance),
+                    assets.EmitsBuiltInScenes ? new[] { BuiltInSceneId(assets.ScenePath) } : Array.Empty<string>());
 
                 var runtimeRoot = Addressables.RuntimePath;
                 var catalog = ResourceContentCatalog.InspectLocator(locator, runtimeRoot);
@@ -1315,7 +1423,7 @@ namespace YLFramework.Tests.Resource
                 }
             }));
 
-            // Addressables 1.25 strips Assets/ and the .unity extension for Build Settings scene locations.
+            // 1.29 为构建设置场景生成位置时会去掉 Assets/ 和 .unity 扩展名。
             static string BuiltInSceneId(string path) => path.Substring("Assets/".Length, path.Length - "Assets/".Length - ".unity".Length);
         }
 
@@ -1409,9 +1517,9 @@ namespace YLFramework.Tests.Resource
         private static string PackedPackageVersion()
         {
             var version = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(AddressableAssetSettings).Assembly)?.version;
-            if (version != "1.25.0" && version != "2.10.3")
+            if (version != "1.29.0" && version != "5.0.0")
             {
-                Assert.Ignore("Packed contract is characterized only for Addressables 1.25.0 and 2.10.3; installed: " + version);
+                Assert.Ignore("Packed contract is characterized only for Addressables 1.29.0 and 5.0.0; installed: " + version);
             }
             return version;
         }
@@ -1566,7 +1674,7 @@ namespace YLFramework.Tests.Resource
             var assembly = typeof(AddressableAssetEntry).Assembly;
             const BindingFlags NonPublicInstance = BindingFlags.Instance | BindingFlags.NonPublic;
             var collectionType = assembly.GetType("UnityEditor.AddressableAssets.Settings.AddressableAssetEntryCollection");
-            Assert.That(collectionType != null, Is.EqualTo(PackedPackageVersion() == "1.25.0"));
+            Assert.That(collectionType != null, Is.EqualTo(PackedPackageVersion() == "1.29.0"));
             var denyMigration = typeof(AddressableAssetSettings).GetProperty("DenyEntryCollectionPermission", NonPublicInstance);
             var migrationTargets = new List<(AddressableAssetSettings Settings, bool Denied)>();
             try
@@ -1752,8 +1860,7 @@ namespace YLFramework.Tests.Resource
 
         private static IEnumerable<AddressableAssetSettings> FindCollectionImportHandlers(System.Reflection.Assembly assembly)
         {
-            // In 1.25 every registered Settings instance gets the same import, even fixtures whose native asset was deleted.
-            // Apply each instance's own refusal policy while exercising the real import path.
+            // 1.29 向所有已注册的 Settings 分发导入事件，包括原生资产已删除的夹具。逐个应用各实例的拒绝策略。
             const BindingFlags NonPublicInstance = BindingFlags.Instance | BindingFlags.NonPublic;
             var postProcessor = assembly.GetType("UnityEditor.AddressableAssets.Settings.AddressablesAssetPostProcessor", throwOnError: true);
             var handler = postProcessor.GetProperty("OnPostProcess", BindingFlags.Static | BindingFlags.Public).GetValue(null);
@@ -1797,7 +1904,11 @@ namespace YLFramework.Tests.Resource
         private AddressablesPlayerBuildResult BuildOfficialOracle()
         {
             Assert.That(AddressableAssetSettingsDefaultObject.Settings, Is.SameAs(_settings));
-            Assert.That(_settings.ActivePlayerDataBuilder, Is.InstanceOf<UnityEditor.AddressableAssets.Build.DataBuilders.BuildScriptPackedMode>());
+#if YL_ADDRESSABLES_5
+            Assert.That(_settings.ActivePlayerDataBuilder, Is.InstanceOf<BuildScriptSchemaDriven>());
+#else
+            Assert.That(_settings.ActivePlayerDataBuilder, Is.InstanceOf<BuildScriptPackedMode>());
+#endif
             // The reference artifact must exist even when YL correctly refuses this configuration.
             AddressableAssetSettings.BuildPlayerContent(out var result);
             Assert.That(result, Is.Not.Null);
@@ -1819,24 +1930,40 @@ namespace YLFramework.Tests.Resource
 #else
             const bool IsJsonCatalogEnabled = false;
 #endif
-            var binary = version == "1.25.0" ? IsBinaryCatalogEnabled : !IsJsonCatalogEnabled;
+#if YL_ADDRESSABLES_5
+            const bool IsBinary = true;
+#else
+            const bool IsBinary = IsBinaryCatalogEnabled;
+#endif
             var runtime = JsonUtility.FromJson<ResourceManagerRuntimeData>(File.ReadAllText(result.OutputPath));
             var catalog = Path.Combine(Path.GetDirectoryName(result.OutputPath), Path.GetFileName(runtime.CatalogLocations.Single().InternalId));
             Debug.Log($"[PackedContract] Addressables {version}, ENABLE_BINARY_CATALOG={IsBinaryCatalogEnabled}, " +
                 $"ENABLE_JSON_CATALOG={IsJsonCatalogEnabled}, runtime catalog={catalog}");
-            Assert.That(Path.GetExtension(catalog), Is.EqualTo(binary ? ".bin" : ".json"));
+            Assert.That(Path.GetExtension(catalog), Is.EqualTo(IsBinary ? ".bin" : ".json"));
             Assert.That(File.Exists(catalog), Is.True, catalog);
-            Assert.That(File.ReadAllText(catalog).TrimStart().StartsWith("{", StringComparison.Ordinal), Is.EqualTo(!binary), catalog);
+            Assert.That(File.ReadAllText(catalog).TrimStart().StartsWith("{", StringComparison.Ordinal), Is.EqualTo(!IsBinary), catalog);
             using var manager = new ResourceManager();
-            var provider = new ContentCatalogProvider(manager) { DisableCatalogUpdateOnStart = true };
+#if YL_ADDRESSABLES_5
+            var provider = new BinaryCatalogProvider(manager) { DisableCatalogUpdateOnStart = true };
+            var catalogType = typeof(BinaryContentCatalogData);
+            var payloadType = typeof(BinaryDataProvider).Assembly.GetType(
+                "UnityEngine.ResourceManagement.ResourceProviders.BinaryAssetProvider`1", throwOnError: true)
+                .MakeGenericType(catalogType.GetNestedType("Serializer", BindingFlags.NonPublic));
+            manager.ResourceProviders.Add((IResourceProvider)Activator.CreateInstance(payloadType));
             manager.ResourceProviders.Add(provider);
+            var load = manager.ProvideResource<BinaryContentCatalogData>(new ResourceLocationBase(catalog, catalog, provider.ProviderId, catalogType));
+#else
+            var provider = new ContentCatalogProvider(manager) { DisableCatalogUpdateOnStart = true };
             manager.ResourceProviders.Add(new JsonAssetProvider());
-            var load = manager.ProvideResource<ContentCatalogData>(new ResourceLocationBase(catalog, catalog, provider.ProviderId, typeof(ContentCatalogData)));
+            var catalogType = typeof(ContentCatalogData);
+            manager.ResourceProviders.Add(provider);
+            var load = manager.ProvideResource<ContentCatalogData>(new ResourceLocationBase(catalog, catalog, provider.ProviderId, catalogType));
+#endif
             try
             {
                 var data = load.WaitForCompletion();
                 Assert.That(load.Status, Is.EqualTo(AsyncOperationStatus.Succeeded), load.OperationException?.ToString());
-                var create = typeof(ContentCatalogData).GetMethod("CreateCustomLocator", BindingFlags.Instance | BindingFlags.NonPublic);
+                var create = catalogType.GetMethod("CreateCustomLocator", BindingFlags.Instance | BindingFlags.NonPublic);
                 Assert.That(create, Is.Not.Null, "The official ContentCatalogData locator factory is missing.");
                 var parameters = create.GetParameters();
                 var signature = parameters.Select(parameter => parameter.ParameterType).ToArray();
@@ -1908,7 +2035,7 @@ namespace YLFramework.Tests.Resource
         private static string LocationDescription(IResourceLocation location) =>
             $"{location.ResourceType.FullName} | {location.ProviderId} | {location.InternalId}";
 
-        private static void AssertSceneKeyLocations(IResourceLocator locator, string key, Type type, params string[] expectedIds)
+        private static void AssertSceneKeyLocations(IResourceLocator locator, object key, Type type, params string[] expectedIds)
         {
             var query = $"{type.Name} at '{key}'";
             IList<IResourceLocation> locations = null;
@@ -2018,7 +2145,7 @@ namespace YLFramework.Tests.Resource
         {
             Assert.That(Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).Where(scene => scene.isDirty),
                 Is.Empty, "The packed scene test does not save or close pre-existing scenes.");
-            var legacy = PackedPackageVersion() == "1.25.0";
+            var legacy = PackedPackageVersion() == "1.29.0";
             var builtinGroup = _settings.groups.SingleOrDefault(group => group && group.GetSchema<PlayerDataGroupSchema>());
             Assert.That(builtinGroup != null, Is.EqualTo(legacy));
             if (builtinGroup)

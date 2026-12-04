@@ -140,7 +140,8 @@ namespace YLFramework.Tests.ResourceBuild
                             ApiCompatibilityLevel = graph.compilerOptions.ApiCompatibilityLevel,
                             AllowUnsafeCode = graph.compilerOptions.AllowUnsafeCode
                         },
-                        additionalDefines = Array.Empty<string>()
+                        // AssemblyBuilder 不继承源程序集的 Version Defines，仅带入实际解析的官方包分支。
+                        additionalDefines = graph.defines.Where(value => value == "YL_ADDRESSABLES_5").ToArray()
                     };
                     var frameworkEditor = editors.Single(assembly => assembly.name == "YLFramework.Editor");
                     var frameworkEditorPath = Path.GetFullPath(frameworkEditor.outputPath);

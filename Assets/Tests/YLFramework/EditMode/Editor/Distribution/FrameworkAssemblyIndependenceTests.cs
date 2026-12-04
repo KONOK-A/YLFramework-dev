@@ -89,7 +89,7 @@ namespace YLFramework.Tests.Resource
                     "Unity.ScriptableBuildPipeline", "Unity.ScriptableBuildPipeline.Editor" };
                 foreach (var name in names)
                 {
-                    // Addressables 1.25 has no Profiling Core dependency. Exercise the reserved filename in that profile too.
+                    // Addressables 1.29 不依赖 Profiling Core，此组合仍需验证保留文件名。
                     var actual = System.Reflection.Assembly.Load(name == ProfilingCoreAssembly && !requiresProfilingCore
                         ? "Unity.Addressables" : name).Location;
                     var copy = Path.Combine(directory, name + ".dll");
@@ -560,7 +560,8 @@ namespace YLFramework.Tests.Resource
                             ApiCompatibilityLevel = graph.compilerOptions.ApiCompatibilityLevel,
                             AllowUnsafeCode = graph.compilerOptions.AllowUnsafeCode
                         },
-                        additionalDefines = Array.Empty<string>()
+                        // AssemblyBuilder 不继承源程序集的 Version Defines，仅带入实际解析的官方包分支。
+                        additionalDefines = graph.defines.Where(value => value == "YL_ADDRESSABLES_5").ToArray()
                     };
                     var json = graph.compiledAssemblyReferences.Single(p => Path.GetFileName(p) == "Newtonsoft.Json.dll");
                     var ui = typeof(UnityEngine.UI.Image).Assembly.Location;

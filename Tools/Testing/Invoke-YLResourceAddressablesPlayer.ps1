@@ -7,6 +7,7 @@ param(
     [string] $Unity = $env:YL_TEST_UNITY,
     [string] $WorkspaceRoot = $env:YL_TEST_WORKSPACE,
     [switch] $Graphics,
+    [switch] $BinaryCatalog,
     [switch] $ScopeCloseBenchmark,
     [switch] $EncryptedRemoteGroup,
     [switch] $StockSizeControl,
@@ -26,6 +27,9 @@ param(
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Resource Addressables Player acceptance requires Windows.' }
+if ($BinaryCatalog -and ($Profile -cne 'Unity2022' -or $ContentUpdate -or $EncryptedRemoteGroup -or $ScopeCloseBenchmark)) {
+    throw '-BinaryCatalog selects the Unity2022 standalone Addressables Player workload.'
+}
 if ($ContentUpdate) {
     if ($BuildFlavor -cne 'Release' -or $ScopeCloseBenchmark -or $HeldDownload -or $StockSizeControl -or
         $VerifiedSizeSnapshot -or $EncryptionPackReceipt -or $ReleaseManifest -or $SourceCommit -or
@@ -94,6 +98,11 @@ if ($editor.version -cnotmatch "^$major\.\d+\.\d+f\d+$") {
     throw "The installed Editor $($editor.productVersion) does not match the standard $Profile Player profile."
 }
 $addressables = Get-YLUnityAddressablesVersion $editor
+$sbp = Get-YLUnityScriptableBuildPipelineVersion $editor
+$catalogEncoding = if ($Profile -ceq 'Unity6') { 'binary-v3' } elseif ($BinaryCatalog) { 'binary-v1' } else { 'json' }
+$catalogName = if ($catalogEncoding -ceq 'json') { 'catalog.json' } else { 'catalog.bin' }
+$builderName = if ($Profile -ceq 'Unity6') { 'BuildScriptSchemaDriven' } else { 'BuildScriptPackedMode' }
+if ($VerifiedSizeSnapshot -or $HeldDownload -ceq 'Separated') { $builderName = 'P0SizePackedBuilder' }
 $packageInputs = @(Get-YLUnityPackageInputs -EditorProfile $editor)
 
 $mainId = 'com.kano.ylframework'
@@ -124,7 +133,7 @@ $toolInputs += 'Tools/Testing/Common/ResourceAddressablesHeldExperiment.ps1'
 . (Join-Path $PSScriptRoot 'Common/ResourceAddressablesHeldExperiment.ps1')
 $il2cpp = Join-Path ([IO.Path]::GetDirectoryName($Unity)) 'Data/il2cpp/build/deploy/il2cpp.exe'
 if (-not [IO.File]::Exists($il2cpp)) { throw 'The selected Editor is missing its IL2CPP toolchain.' }
-$identityProfile = "ResourceAA-$($editor.productVersion)-AA$addressables-Win64-IL2CPP-Medium-$BuildFlavor-Graphics$([bool]$Graphics)-ScopeClose$([bool]$ScopeCloseBenchmark)"
+$identityProfile = "ResourceAA-$($editor.productVersion)-AA$addressables-SBP$sbp-$catalogEncoding-Win64-IL2CPP-Medium-$BuildFlavor-Graphics$([bool]$Graphics)-ScopeClose$([bool]$ScopeCloseBenchmark)"
 if ($EncryptedRemoteGroup) { $identityProfile += $(if ($HeldDownload) { "-P0B-$HeldDownload" } elseif ($VerifiedSizeSnapshot) { '-P0A-Verified' } else { '-P0A-Stock' }) }
 
 function Get-ResourcePlayerInputIdentity {
@@ -159,6 +168,7 @@ foreach ($item in $identity.files) {
 $dependencies = [ordered]@{
     $mainId = 'file:../' + $package.relative
     'com.unity.addressables' = $addressables
+    'com.unity.scriptablebuildpipeline' = $sbp
     'com.unity.ugui' = $editor.ugui
     $jsonPackage = $jsonPin['version']
 }
@@ -191,12 +201,16 @@ try {
         heldDownload = $HeldDownload
         inputHash = $identity.sha256; inputIdentity = Join-Path $run.path 'input-identity.json'
         buildReport = Join-Path $run.path 'build.json'; runtimeSummary = Join-Path $run.path 'player-summary.json'
-        addressables = $null; build = $null; runtime = $null
+        addressables = $null; scriptableBuildPipeline = $null; catalogEncoding = $catalogEncoding; catalogName = $catalogName
+        builderName = $builderName; build = $null; runtime = $null
     }
     Assert-YLUnityHostIdle $hostRecord
     Start-YLPlayerRetention $hostRecord $run -KeepArtifacts:$KeepArtifacts
     Write-YLTestJson -Path $summary.inputIdentity -Value $identity
     Sync-YLUnityHost -HostRecord $hostRecord -Files $files -Identity $identity -EditorVersion $editor.version
+    if ($BinaryCatalog) {
+        $null = Initialize-YLPackedBinarySettings -HostRecord $hostRecord
+    }
 
     $request = Join-Path $run.path 'request.json'
     $buildReport = Get-YLTestPath $summary.buildReport
@@ -208,6 +222,7 @@ try {
         schemaVersion = 1; purpose = 'YLResource.Addressables.PlayerBuildRequest'
         hostId = $hostRecord.id; resultId = $run.id; workspaceId = $workspace.id; inputHash = $identity.sha256
         resultRoot = $run.path; output = $buildReport; unityVersion = $editor.version; addressablesVersion = $addressables
+        scriptableBuildPipelineVersion = $sbp; catalogEncoding = $catalogEncoding
         backend = 'IL2CPP'; stripping = 'Medium'; buildFlavor = $BuildFlavor
         graphics = [bool]$Graphics; scopeCloseBenchmark = [bool]$ScopeCloseBenchmark
         encryptedRemoteGroup = [bool]$EncryptedRemoteGroup
@@ -228,6 +243,9 @@ try {
     $built = Read-YLPackageEvidenceJson $buildReport
     if ($built['requestPath'] -ine $request -or $built['requestSha256'] -cne $requestSha256 -or
         $built['stripping'] -cne 'Medium' -or $built['graphics'] -isnot [bool] -or $built.graphics -ne [bool]$Graphics -or
+        $built['builderName'] -cne $builderName -or $built['catalogName'] -cne $catalogName -or
+        $built['catalogEncoding'] -cne $catalogEncoding -or
+        ($BinaryCatalog -and $built['builtInScenePath'] -cnotmatch '^Assets/__YLResourceAA_[0-9a-f]{8}/Player\.unity$') -or
         $built['scopeCloseBenchmark'] -isnot [bool] -or $built.scopeCloseBenchmark -ne [bool]$ScopeCloseBenchmark) {
         throw 'The Editor build report differs from the original frozen request.'
     }
@@ -238,6 +256,7 @@ try {
         throw 'The independent Player package resolution differs from the build or contains optional packages.'
     }
     $summary.addressables = Assert-YLUnityAddressablesVersion -ExpectedVersion $addressables -Lock $hostLock -Response ([pscustomobject]$built)
+    $summary.scriptableBuildPipeline = Assert-YLUnityScriptableBuildPipelineVersion -ExpectedVersion $sbp -Lock $hostLock -Response ([pscustomobject]$built)
     $runs = @{
         Workspace = $workspace; HostRecord = $hostRecord; Result = $run; InputIdentity = $identity
         BuildProcess = $summary.build; BuildReport = $buildReport; UnityVersion = $editor.version; AddressablesVersion = $addressables

@@ -13,12 +13,10 @@ MonoBehaviour:
   m_Name: AddressableAssetSettings
   m_EditorClassIdentifier: Unity.Addressables.Editor::UnityEditor.AddressableAssets.Settings.AddressableAssetSettings
   m_DefaultGroup: cc6f6f77ab7d91443946aa2bcb38aa56
-  m_currentHash:
-    serializedVersion: 2
-    Hash: 6e31ee36fbb323f6670bc2c0a21bcb80
   m_DisableWriteTypeTree: 0
   m_OptimizeCatalogSize: 0
   m_BuildRemoteCatalog: 0
+  m_BundleLocalCatalog: 0
   m_CatalogRequestsTimeout: 0
   m_DisableCatalogUpdateOnStart: 1
   m_InternalIdNamingMode: 0
@@ -33,9 +31,13 @@ MonoBehaviour:
   m_IgnoreUnsupportedFilesInBuild: 0
   m_UniqueBundleIds: 0
   m_EnableJsonCatalog: 0
+  m_CatalogProviderType:
+    m_AssemblyName: Unity.Addressables
+    m_ClassName: UnityEngine.AddressableAssets.ResourceProviders.BinaryCatalogProvider
   m_NonRecursiveBuilding: 1
   m_AllowNestedBundleFolders: 0
   m_CCDEnabled: 0
+  m_ContentDirectoryGroupTemplateCreated: 0
   m_maxConcurrentWebRequests: 3
   m_UseUWRForLocalBundles: 0
   m_BundleTimeout: 0
@@ -45,7 +47,7 @@ MonoBehaviour:
   m_SharedBundleSettingsCustomGroupIndex: 0
   m_simulatedLoadDelay: 0.1
   m_ContiguousBundles: 1
-  m_StripUnityVersionFromBundleBuild: 0
+  mStripUnityVersion: 0
   m_DisableVisibleSubAssetRepresentations: 0
   m_BuiltInBundleNaming: 0
   mBuiltInBundleCustomNaming: 
@@ -123,5 +125,8 @@ MonoBehaviour:
   m_DataBuilders:
   - {fileID: 11400000, guid: 82a3517264e7e184593fe3ffc7a78749, type: 2}
   - {fileID: 11400000, guid: 53b015aabd51f9d419298ac3e02d9f49, type: 2}
-  - {fileID: 11400000, guid: 51e9a8bd8fcd0954e9995c8bc7b50105, type: 2}
+  - {fileID: 11400000, guid: b10102ec735345f469033ea61a06b961, type: 2}
   m_ActiveProfileId: c6b493e2ad9616a4da76b7c99284bf20
+  m_ContentDirectoryCatalogNameMigrated: 0
+  m_CatalogFormatMigrated: 1
+  m_CrcCachedBundleFlagMigrated: 1

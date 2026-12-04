@@ -19,6 +19,12 @@ namespace YLFramework.Resource.Encryption
         Task<AuthenticatedBundleStream> OpenBundleAsync(EncryptedBundleRecord record, Action<EncryptedBundleCache.TransferProgress> progress);
     }
 
+    // Catalog 只用此类型标识挂载。Addressables 的预下载会跳过非 IAssetBundleResource 类型。
+    [Preserve]
+    internal sealed class EncryptedBundleMount
+    {
+    }
+
     [Preserve]
     internal sealed class EncryptedMountedBundle : IAssetBundleResource
     {
@@ -164,7 +170,7 @@ namespace YLFramework.Resource.Encryption
                     result = CiphertextReceipt.Instance;
                     _ownedTransfers++;
                 }
-                else if (location.ResourceType == typeof(EncryptedMountedBundle))
+                else if (location.ResourceType == typeof(EncryptedBundleMount))
                 {
                     var record = owner.ResolveMount(location);
                     string id = location.InternalId;

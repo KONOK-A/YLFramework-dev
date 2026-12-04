@@ -684,6 +684,9 @@ namespace YLFramework.Tests.Resource
         {
             using var projectDefault = new FixtureDefaultRegistration(_settings, _root);
             var group = ResourceGroupLifecycleEdits.Apply(CreatePreview("Original"));
+#if YL_ADDRESSABLES_5
+            using var sort = new FixtureGroupsWindowSort(_settings, _root);
+#endif
             string path = _root + "/Unrelated.prefab";
             var transient = new GameObject("Unrelated");
             GameObject prefab;
@@ -928,26 +931,15 @@ namespace YLFramework.Tests.Resource
             Assert.That(prefab, Is.Not.Null);
             byte[] prefabBytes = File.ReadAllBytes(path);
 
-            const string RegistrationKey = AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName;
-            EditorBuildSettings.TryGetConfigObject(RegistrationKey, out Object previousRegistration);
-            var cache = typeof(AddressableAssetSettingsDefaultObject).GetField("s_DefaultSettingsObject", BindingFlags.Static | BindingFlags.NonPublic);
-            var previousCache = cache.GetValue(null);
+            using var projectDefault = new FixtureDefaultRegistration(_settings, _root);
+#if YL_ADDRESSABLES_5
+            using var sort = new FixtureGroupsWindowSort(_settings, _root);
+#endif
             var windowType = typeof(AddressableAssetSettings).Assembly.GetType("UnityEditor.AddressableAssets.GUI.AddressableAssetsWindow");
             Assert.That(Resources.FindObjectsOfTypeAll(windowType), Is.Empty);
             EditorWindow window = null;
             try
             {
-                var registration = ScriptableObject.CreateInstance<AddressableAssetSettingsDefaultObject>();
-                AssetDatabase.CreateAsset(registration, _root + "/Registration.asset");
-                using (var data = new SerializedObject(registration))
-                {
-                    data.FindProperty("m_AddressableAssetSettingsGuid").stringValue =
-                        AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(_settings));
-                    data.ApplyModifiedPropertiesWithoutUndo();
-                }
-                AssetDatabase.SaveAssetIfDirty(registration);
-                EditorBuildSettings.AddConfigObject(RegistrationKey, registration, true);
-                cache.SetValue(null, null);
                 Assert.That(EditorApplication.ExecuteMenuItem("Window/Asset Management/Addressables/Groups"), Is.True);
                 window = (EditorWindow)Resources.FindObjectsOfTypeAll(windowType).Single();
                 yield return null;
@@ -993,12 +985,6 @@ namespace YLFramework.Tests.Resource
                 {
                     window.Close();
                 }
-                EditorBuildSettings.RemoveConfigObject(RegistrationKey);
-                if (previousRegistration)
-                {
-                    EditorBuildSettings.AddConfigObject(RegistrationKey, previousRegistration, true);
-                }
-                cache.SetValue(null, previousCache);
             }
         }
 
@@ -1185,6 +1171,39 @@ namespace YLFramework.Tests.Resource
             pending = (IList)handler.GetType().GetField("m_RegisterQueue", Fields).GetValue(handler);
             return (IDictionary)handler.GetType().GetField("m_SortedInvocationList", Fields).GetValue(handler);
         }
+
+#if YL_ADDRESSABLES_5
+        private sealed class FixtureGroupsWindowSort : IDisposable
+        {
+            private readonly FieldInfo _sortPath;
+            private readonly object _previousPath;
+
+            internal FixtureGroupsWindowSort(AddressableAssetSettings settings, string root)
+            {
+                _sortPath = typeof(AddressableAssetGroupSortSettings)
+                    .GetField("DEFAULT_SETTING_PATH", BindingFlags.Static | BindingFlags.NonPublic);
+                Assert.That(_sortPath, Is.Not.Null);
+                _previousPath = _sortPath.GetValue(null);
+                try
+                {
+                    // 官方 Groups 初始化时会创建并标脏排序资产。仅准备本夹具的排序记录。
+                    _sortPath.SetValue(null, root + "/GroupsSort.asset");
+                    var sort = AddressableAssetGroupSortSettings.GetSettings();
+                    sort.sortOrder = settings.groups.Where(group => group).Select(group => group.Guid).ToArray();
+                    EditorUtility.SetDirty(sort);
+                    AssetDatabase.SaveAssetIfDirty(sort);
+                    Assert.That(EditorUtility.IsDirty(sort), Is.False);
+                }
+                catch
+                {
+                    Dispose();
+                    throw;
+                }
+            }
+
+            public void Dispose() => _sortPath.SetValue(null, _previousPath);
+        }
+#endif
 
         private sealed class FixtureDefaultRegistration : IDisposable
         {

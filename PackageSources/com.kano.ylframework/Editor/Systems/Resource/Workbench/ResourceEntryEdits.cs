@@ -5,7 +5,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
 using System.Reflection;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using UnityEngine.ResourceManagement.Util;
@@ -303,7 +303,7 @@ namespace YLFramework.Editor.Resource
                     var labels = new HashSet<string>(current.Labels, StringComparer.Ordinal);
                     labels.ExceptWith(removes);
                     labels.UnionWith(adds);
-#if !YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if YL_ADDRESSABLES_5
                     if (adds.Count != 0 && FindEquivalentLabels(labels) is { } conflict)
                     {
                         errors.Add($"“{current.DisplayPath}”上的标签“{conflict.First}”和“{conflict.Second}”" +
@@ -313,6 +313,18 @@ namespace YLFramework.Editor.Resource
                     rows.Add(new Row(current, current.With(group, address, labels)));
                 }
 
+#if YL_ADDRESSABLES_5
+                var linkedFolders = catalog.Entries.Values.Where(entry => entry.HomeFolderGuid != null)
+                    .Select(entry => entry.HomeFolderGuid).ToHashSet(StringComparer.Ordinal);
+                foreach (var row in rows.Where(row => row.Changed))
+                {
+                    if (row.Before.HomeFolderGuid != null || linkedFolders.Contains(row.Guid))
+                    {
+                        // SDK 的移动、移除、改地址及改标签可能隐式重写其他组中的文件夹成员。
+                        errors.Add($"“{row.Path}”涉及跨分组文件夹成员，请在官方 Groups 中管理该关系。");
+                    }
+                }
+#endif
                 if (errors.Count == 0 && (newLabel != null || rows.Any(row => row.Changed)))
                 {
                     var future = new Dictionary<string, EntryState>(catalog.Entries, StringComparer.Ordinal);
@@ -379,7 +391,7 @@ namespace YLFramework.Editor.Resource
                 {
                     owners.Add(_settings);
                 }
-                // The SDK may also dirty Settings during an Undo on another object (2.10.3 ResetHashes).
+                // Addressables 5 在撤销其他资产时可能通过 ResetHashes 将 Settings 标脏。
                 var originalDirty = owners.Append(_settings).Distinct()
                     .ToDictionary(owner => owner, EditorUtility.IsDirty);
                 var providers = preview.NewLabel != null ? CaptureProviderState(_settings) : null;
@@ -515,10 +527,10 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-#if !YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if YL_ADDRESSABLES_5
         private static (string First, string Second)? FindEquivalentLabels(IEnumerable<string> labels)
         {
-            // 2.10.3 stores entry labels in a default SortedSet<string>, while the Settings label table uses ordinal keys.
+            // Addressables 5 的条目用默认排序集合保存标签，Settings 却按序号比较，需防止不同名称合并。
             var stored = new SortedSet<string>();
             foreach (var label in labels)
             {
@@ -638,11 +650,10 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        // A 2.10.3 Settings edit can use a property-level Undo. Unity still runs OnAfterDeserialize,
-        // which fills missing provider types. Preserve the two unrelated raw fields when this happens.
+        // 撤销后官方反序列化可能自动填充 Provider。保留编辑前未设置的两个字段，避免无关改动。
         internal static string CaptureProviderState(AddressableAssetSettings settings)
         {
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
             var state = new ProviderState(settings);
             if (state.NeedsRestore)
             {
@@ -654,7 +665,7 @@ namespace YLFramework.Editor.Resource
 
         internal static void RestoreProviderState(AddressableAssetSettings settings, string serialized)
         {
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
             if (!string.IsNullOrEmpty(serialized))
             {
                 JsonUtility.FromJson<ProviderState>(serialized).Restore(settings);
@@ -662,7 +673,7 @@ namespace YLFramework.Editor.Resource
 #endif
         }
 
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
         [Serializable]
         private sealed class ProviderState
         {
@@ -691,7 +702,7 @@ namespace YLFramework.Editor.Resource
 
             internal void Restore(AddressableAssetSettings settings)
             {
-                // The public setters propagate to every group. Only undo the SDK normalization on Settings.
+                // 公开 setter 会联动全部分组，这里仅恢复 Settings 被自动填充的字段。
                 if (restoreBundle && IsDefault(settings.AssetBundleProviderType, typeof(AssetBundleProvider)))
                 {
                     _bundleField.SetValue(settings, bundle);
@@ -702,8 +713,12 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-            private static bool IsDefault(SerializedType value, Type type) =>
-                value.ClassName == type.FullName && value.AssemblyName == type.Assembly.FullName;
+            private static bool IsDefault(SerializedType value, Type type)
+            {
+                // 按当前 SDK 的字段编码比较，Addressables 5 使用程序集短名。
+                var normalized = new SerializedType { Value = type };
+                return value.ClassName == normalized.ClassName && value.AssemblyName == normalized.AssemblyName;
+            }
         }
 #endif
 
@@ -862,7 +877,8 @@ namespace YLFramework.Editor.Resource
         internal sealed class EntryState
         {
             internal EntryState(string guid, string path, AddressableAssetGroup group = null,
-                string address = null, IEnumerable<string> labels = null, bool readOnly = false, string implicitSource = null)
+                string address = null, IEnumerable<string> labels = null, bool readOnly = false,
+                string implicitSource = null, string homeFolderGuid = null)
             {
                 Guid = guid;
                 Path = path ?? string.Empty;
@@ -871,6 +887,7 @@ namespace YLFramework.Editor.Resource
                 Labels = labels?.OrderBy(label => label, StringComparer.Ordinal).ToArray() ?? Array.Empty<string>();
                 ReadOnly = readOnly;
                 ImplicitSource = implicitSource;
+                HomeFolderGuid = homeFolderGuid;
             }
 
             internal string Guid
@@ -901,17 +918,21 @@ namespace YLFramework.Editor.Resource
             {
                 get;
             }
+            internal string HomeFolderGuid
+            {
+                get;
+            }
             internal string DisplayPath => string.IsNullOrEmpty(Path) ? Guid : Path;
             internal bool IsFolder => !string.IsNullOrEmpty(Path) && AssetDatabase.IsValidFolder(Path);
             internal bool IsScene => Path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase);
 
             internal EntryState With(AddressableAssetGroup group, string address, IEnumerable<string> labels) =>
-                new(Guid, Path, group, address, labels, ReadOnly, ImplicitSource);
+                new(Guid, Path, group, address, labels, ReadOnly, ImplicitSource, HomeFolderGuid);
 
             internal bool Matches(EntryState value) =>
                 Group == value.Group && string.Equals(Path, value.Path, StringComparison.Ordinal) &&
                 Address == value.Address && ReadOnly == value.ReadOnly && ImplicitSource == value.ImplicitSource &&
-                Labels.SequenceEqual(value.Labels, StringComparer.Ordinal);
+                HomeFolderGuid == value.HomeFolderGuid && Labels.SequenceEqual(value.Labels, StringComparer.Ordinal);
         }
 
         private sealed class EntryCatalog
@@ -933,8 +954,12 @@ namespace YLFramework.Editor.Resource
                         {
                             continue;
                         }
+                        string homeFolderGuid = null;
+#if YL_ADDRESSABLES_5
+                        homeFolderGuid = ResourceAddressablesAuthoring.ReadHomeFolderGuid(entry);
+#endif
                         var state = new EntryState(entry.guid, AssetDatabase.GUIDToAssetPath(entry.guid), group,
-                            entry.address, entry.labels, entry.ReadOnly);
+                            entry.address, entry.labels, entry.ReadOnly, homeFolderGuid: homeFolderGuid);
                         if (!Entries.TryAdd(state.Guid, state))
                         {
                             DuplicateGuid ??= state.Guid;

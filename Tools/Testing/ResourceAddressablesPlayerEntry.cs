@@ -20,6 +20,7 @@ using UnityEditor.PackageManager;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
+using UnityEngine.AddressableAssets.ResourceProviders;
 using UnityEngine.SceneManagement;
 using YLFramework.Acceptance;
 using YLFramework.Editor.Resource;
@@ -110,6 +111,7 @@ namespace YLFramework.Testing
             AssetDatabase.CreateFolder("Assets", "AddressableAssetsData");
             var beforeBackend = PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone);
             var beforeStripping = PlayerSettings.GetManagedStrippingLevel(NamedBuildTarget.Standalone);
+            var beforeScenes = EditorBuildSettings.scenes;
             string defaultObjectGuid = null;
             try
             {
@@ -122,8 +124,22 @@ namespace YLFramework.Testing
                 var verifiedSizeSnapshot = (bool?)request["verifiedSizeSnapshot"] == true;
                 var heldDownload = (string)request["heldDownload"] ?? "";
                 if (encryptedRemoteGroup) settings.DisableCatalogUpdateOnStartup = true;
-                int builder = settings.DataBuilders.FindIndex(value => value is BuildScriptPackedMode);
-                Require(builder >= 0, "The official packed player content builder is unavailable.");
+                string catalogEncoding = Text(request, "catalogEncoding");
+                string catalogName = catalogEncoding == "json" ? "catalog.json" : "catalog.bin";
+#if UNITY_6000_3_OR_NEWER
+                Require(catalogEncoding == "binary-v3", "The Unity 6 fixture requires Binary V3.");
+                settings.CatalogProviderType = typeof(BinaryCatalogProvider);
+                var builderType = typeof(BuildScriptSchemaDriven);
+#else
+#if ENABLE_BINARY_CATALOG
+                Require(catalogEncoding == "binary-v1", "The requested catalog differs from the actual binary compile symbol.");
+#else
+                Require(catalogEncoding == "json", "Unity 2022 defaults to JSON without ENABLE_BINARY_CATALOG.");
+#endif
+                var builderType = typeof(BuildScriptPackedMode);
+#endif
+                int builder = settings.DataBuilders.FindIndex(value => value && value.GetType() == builderType);
+                Require(builder >= 0, "The official Player content builder is unavailable: " + builderType.Name);
                 settings.ActivePlayerDataBuilderIndex = builder;
                 var local = settings.DefaultGroup;
                 ConfigureGroup(settings, local, AddressableAssetSettings.kLocalBuildPath, AddressableAssetSettings.kLocalLoadPath);
@@ -200,6 +216,17 @@ namespace YLFramework.Testing
                 new GameObject("Official AA additive marker");
                 Require(EditorSceneManager.SaveScene(additive, assets + "/Additive.unity"), "Additive scene save failed.");
                 Add(settings, local, assets + "/Additive.unity", ResourceAddressablesPlayerProbe.SceneKey);
+                string bootPath = assets + "/" + ResourceAddressablesPlayerProbe.BootSceneName + ".unity";
+                string builtInScenePath = string.Empty;
+                if (catalogEncoding == "binary-v1")
+                {
+                    builtInScenePath = bootPath;
+                    var builtInScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                    Require(EditorSceneManager.SaveScene(builtInScene, builtInScenePath), "Built-in scene save failed.");
+                    EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(builtInScenePath, true) };
+                    Require(settings.groups.Any(group => group && group.GetSchema<PlayerDataGroupSchema>()?.IncludeBuildSettingsScenes == true),
+                        "The default Player Data group must publish Build Settings scene aliases.");
+                }
                 var (guidOnly, addressOnly) = AddPublishedKeyContent(settings, assets, token);
                 var packedSprite = AddPackedSprite(settings, assets, report);
                 settings.AddLabel("unassigned-publication-label");
@@ -207,6 +234,16 @@ namespace YLFramework.Testing
                 var names = ResourceCodeGenerator.GenerateSource(settings, "YLFramework.Acceptance.Published");
                 AddressableAssetSettings.BuildPlayerContent(out AddressablesPlayerBuildResult content);
                 Require(content != null && string.IsNullOrEmpty(content.Error), "Official BuildPlayerContent failed: " + content?.Error);
+                string catalogPath = Path.Combine(localRoot, catalogName);
+                Require(File.Exists(catalogPath), "The requested catalog file was not written: " + catalogName);
+                if (catalogEncoding != "json")
+                {
+                    using var catalog = new BinaryReader(File.OpenRead(catalogPath));
+                    int magic = catalog.ReadInt32();
+                    int formatVersion = catalog.ReadInt32();
+                    Require(catalogEncoding == "binary-v3" ? magic == 0x0de38942 && formatVersion == 3 : formatVersion == 1,
+                        "The binary catalog header does not match the requested format.");
+                }
                 var files = Inventory(localRoot, remoteRoot);
                 if (encryptedRemoteGroup)
                 {
@@ -216,12 +253,10 @@ namespace YLFramework.Testing
                         Require(Inside(path, remoteRoot) && File.Exists(path), "Expected a real remote output owned by " + group.Name);
                         return path.Substring(remoteRoot.Length + 1).Replace('\\', '/');
                     }
-                    string catalog = Text(request, "addressablesVersion") == "2.10.3" ? "catalog.bin" : "catalog.json";
-                    Require(File.Exists(Path.Combine(localRoot, catalog)), "The version's default catalog file was not written: " + catalog);
                     report["p0ProtectedGroupGuid"] = protectedGroup.Guid;
                     report["p0ProtectedBundle"] = RelativeBundle(protectedGroup);
                     report["p0OrdinaryBundle"] = RelativeBundle(remote);
-                    report["p0Catalog"] = catalog;
+                    report["p0Catalog"] = catalogName;
                     report["p0PackedPlainBytes"] = sizeBuilder == null ? new FileInfo(Path.Combine(remoteRoot, (string)report["p0ProtectedBundle"])).Length : sizeBuilder.PackedPlainBytes;
                 }
                 Require(files.Any(file => (string)file["area"] == "aa" && ((string)file["path"]).EndsWith("settings.json", StringComparison.Ordinal)) &&
@@ -232,6 +267,12 @@ namespace YLFramework.Testing
                 var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(Addressables).Assembly);
                 Require(package != null && package.version == Text(request, "addressablesVersion") && package.source == PackageSource.Registry,
                     "The loaded official registry Addressables package does not match the requested profile.");
+                var sbp = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()
+                    .Single(candidate => candidate.name == "com.unity.scriptablebuildpipeline");
+                Require(sbp.version == Text(request, "scriptableBuildPipelineVersion") && sbp.source == PackageSource.Registry,
+                    "The loaded Scriptable Build Pipeline package does not match the requested profile.");
+                report["builderName"] = settings.ActivePlayerDataBuilder.GetType().Name;
+                report["scriptableBuildPipelineSource"] = sbp.source.ToString();
                 // Only the isolated test assembly consumes this generated source. Editor compilation does not reference it.
                 const string GeneratedNames = "Assets/Acceptance/Runtime/PublishedResourceNames.cs";
                 var generatedPath = Path.Combine(project, GeneratedNames);
@@ -247,11 +288,12 @@ namespace YLFramework.Testing
                     scopeCloseBenchmark = benchmarkClose, encryptedRemoteGroup = encryptedRemoteGroup,
                     verifiedSizeSnapshot = verifiedSizeSnapshot, heldDownload = heldDownload, publishedSourceSha256 = Hash(generatedPath),
                     guidOnlyKey = guidOnly.guid, suppressedGuidKey = addressOnly.guid, packedSpriteGuid = packedSprite.guid,
-                    packedResourceImageTypedTargets = true
+                    packedResourceImageTypedTargets = true, catalogEncoding = catalogEncoding, catalogName = catalogName,
+                    builtInScenePath = builtInScenePath, scriptableBuildPipelineVersion = sbp.version
                 };
                 var boot = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 new GameObject("Resource Addressables IL2CPP acceptance").AddComponent<ResourceAddressablesPlayerProbe>().Configure(identity);
-                Require(EditorSceneManager.SaveScene(boot, assets + "/Player.unity"), "Player boot scene save failed.");
+                Require(EditorSceneManager.SaveScene(boot, bootPath), "Player boot scene save failed.");
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.IL2CPP);
                 PlayerSettings.SetManagedStrippingLevel(NamedBuildTarget.Standalone, (ManagedStrippingLevel)Enum.Parse(typeof(ManagedStrippingLevel), identity.stripping));
                 string executable = Path.Combine(playerRoot, "P.exe");
@@ -282,7 +324,8 @@ namespace YLFramework.Testing
                     "The actual Player backend/stripping settings differ from the acceptance request.");
                 var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
-                    scenes = new[] { assets + "/Player.unity" }, locationPathName = executable,
+                    scenes = new[] { bootPath },
+                    locationPathName = executable,
                     target = BuildTarget.StandaloneWindows64,
                     options = BuildOptions.StrictMode | (identity.buildFlavor == "Development" ? BuildOptions.Development : BuildOptions.None),
                     extraScriptingDefines = new[] { ResourceAddressablesPlayerProbe.Define }
@@ -319,6 +362,10 @@ namespace YLFramework.Testing
             {
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, beforeBackend);
                 PlayerSettings.SetManagedStrippingLevel(NamedBuildTarget.Standalone, beforeStripping);
+                if ((string)request["catalogEncoding"] == "binary-v1")
+                {
+                    EditorBuildSettings.scenes = beforeScenes;
+                }
                 if (defaultObjectGuid != null)
                 {
                     string path = AddressableAssetSettingsDefaultObject.kDefaultConfigFolder + "/DefaultObject.asset";
@@ -412,7 +459,11 @@ namespace YLFramework.Testing
             noLabels.SetLabel(ResourceAddressablesPlayerProbe.BatchLabel, true);
             noLabels.SetLabel(ResourceAddressablesPlayerProbe.SuppressedLabel, true, true);
             var excluded = AddText("Excluded", ResourceAddressablesPlayerProbe.ExcludedAddress, "excluded:");
+#if UNITY_6000_3_OR_NEWER
+            excluded.parentGroup.IncludeInBuild = false;
+#else
             Schema(excluded).IncludeInBuild = false;
+#endif
             return (guidOnly, addressOnly);
 
             AddressableAssetEntry AddText(string name, string key, string payload)
@@ -430,13 +481,13 @@ namespace YLFramework.Testing
         {
             var schema = group.GetSchema<BundledAssetGroupSchema>();
             Require(schema != null, "Official packed bundle schema is missing.");
-            using (var serialized = new SerializedObject(schema))
-            {
-                // Addressables 1.25 has no inherited-defaults toggle; configure only the real 2.x field.
-                var defaults = serialized.FindProperty("m_UseDefaultSchemaSettings");
-                if (defaults != null) { defaults.boolValue = false; serialized.ApplyModifiedPropertiesWithoutUndo(); }
-            }
+#if UNITY_6000_3_OR_NEWER
+            group.IncludeInBuild = true;
+            schema.IsEnabled = true;
+            schema.UseDefaultSchemaSettings = false;
+#else
             schema.IncludeInBuild = true;
+#endif
             schema.Compression = BundledAssetGroupSchema.BundleCompressionMode.LZ4;
             schema.UseAssetBundleCache = true;
             schema.UseAssetBundleCrc = true;

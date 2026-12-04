@@ -8,16 +8,16 @@
 
 先安装同一批次的主包和本包。调用运行时 API 的业务 asmdef 引用 `YLFramework.Resource.Encryption`（namespace 同名），使用 YL Resource 时同时引用 `YLFramework.Runtime`。构建代码放 Editor-only 程序集，引用 `YLFramework.Resource.Encryption.Editor`（namespace 同名）、`YLFramework.Resource.Encryption` 和 `Unity.Addressables.Editor`。签名内容构建还引用 `YLFramework.Editor` 与 `YLFramework.Runtime`。直接使用官方运行时类型的代码按需引用 `Unity.Addressables`。
 
-加密会话在 Windows x64 Release Player 中使用。下表列出固定交付已有本地验证的组合。Editor 程序集用于内容构建。
+加密会话在 Windows x64 Release Player 中使用。下表列出固定交付的目标组合。Unity 6 工程需显式安装 Addressables 5.0.0。选装包在 Unity 6 使用 Schema Driven，在 Unity 2022.3 使用 Packed。Editor 程序集用于内容构建。
 
 | Unity | Addressables / 默认 Catalog | 后端 / 裁剪 |
 | --- | --- | --- |
-| `6000.3.27f1` | `2.10.3` / `catalog.bin` | Mono / Disabled，IL2CPP / Medium |
-| `2022.3.62f3` | `1.25.0` / `catalog.json` | Mono / Disabled，IL2CPP / Medium |
+| `6000.3.27f1` | `5.0.0` / `catalog.bin` | Mono / Disabled，IL2CPP / Medium |
+| `2022.3.62f3` | `1.29.0` / `catalog.json` | Mono / Disabled，IL2CPP / Medium |
 
 ## 工作台只读概览
 
-安装本包后，在 **工作台 → 构建与交付 → 加密交付概览** 核对当前 Settings 的保护组数量、参与构建数量、`Embedded`／`RemoteHttps` 模式、`keyId` 配置状态和公有依赖豁免数量。报告显示标识是否缺失或符合格式，可通过行内按钮定位对应组或 Schema。面板只检查可只读确定的配置，依赖闭包、制品放置、密钥与签名交由正式发布流程核验。
+安装本包后，在 **工作台 → 构建与交付 → 加密交付概览** 核对当前 Settings 的保护组数量、参与构建数量、`Embedded`／`RemoteHttps` 模式、`keyId` 配置状态和公有依赖豁免数量。参与构建数量只统计实际启用保护的组。Unity 6 分别检查分组、Bundle Schema 和加密 Schema 的开关。报告显示标识是否缺失或符合格式，可通过行内按钮定位对应组或 Schema。面板只检查可只读确定的配置，依赖闭包、制品放置、密钥与签名交由正式发布流程核验。
 
 存在保护组或 Provider 配对问题时，普通全量／更新构建卡片和确认页会显示提醒。由项目构建脚本调用 `EncryptedBundleExporter.Build` 生成固定交付，或按[签名内容更新与重启回滚](#签名内容更新与重启回滚)调用 `BuildVersionedBaseline`／`BuildVersionedUpdate`。
 
@@ -33,7 +33,7 @@ EncryptedBundleExporter.Build(settings, protectedGroups, options,
     applicationNamespace, privateRoot, releaseRoot, keys);
 ```
 
-导出器校验 Win64 后端必需文件及官方 Player 构建报告记录的文件列表和大小；构建回调不得删改已记录的 Player 文件。只使用可信的应用回调：官方报告没有提供生成文件的原始摘要，不能用来识别任意等长替换。所有构建和密钥归还回调结束后，导出器复核来源和完整候选，再用一次同卷、不覆盖的目录改名产出 `releaseRoot`。用独占的发布账户和支持 Windows ACL 的本地卷；应用回调返回时须结束派生写入，不得改暂存区权限。暂存目录只授权给发布账户，改名不会把该权限变成安装权限；安装工具应另行复制 `Player/` 到目标安装目录。发布工具用预期的应用、版本及 URL 校验 `delivery.json` 和实物；只分发 `Player/`，只把 `uploads` 中列出的 `Upload/` 文件发到清单里的准确 URL（包括普通远端依赖）。服务器须原样返回完整密文（HTTP 200，不重定向、不添加内容编码）。确认所有上传对象齐全后再发 Player。不要上传私有明文、`ContentState/` 或调试产物。
+导出器校验 Win64 后端必需文件及官方 Player 构建报告记录的文件列表和大小；构建回调不得删改已记录的 Player 文件。只使用可信的应用回调：官方报告没有提供生成文件的原始摘要，不能用来识别任意等长替换。所有构建和密钥归还回调结束后，导出器复核来源和完整候选，再用一次同卷、不覆盖的目录改名产出 `releaseRoot`。用独占的发布账户和支持 Windows ACL 的本地卷；应用回调返回时须结束派生写入，不得改暂存区权限。暂存目录只授权给发布账户，改名不会把该权限变成安装权限；安装工具应另行复制 `Player/` 到目标安装目录。发布工具用预期的应用、版本及 URL 校验 `delivery.json` 和实物；只分发 `Player/`，只把 `uploads` 中列出的 `Upload/` 文件发到清单里的准确 URL（包括普通远端依赖）。服务器须原样返回完整密文（HTTP 200，不重定向、不添加内容编码）。经实际 CDN 地址核对每个对象的长度和摘要后再发 Player。普通签名补丁的断点续传不适用于此处的密文请求。不要上传私有明文、`ContentState/` 或调试产物。
 
 把这套安装内容作为初始版本 A，保留其 `ContentState/addressables_content_state.bin`、Build Layout、清单，以及 `Player/.../StreamingAssets/aa` 中配套的 Catalog、settings 和 `yl-encrypted-bundles.json`。这些归档与游戏内容清单不能替代 UPM 发布回执。不要用另一次构建的内容状态替换 A 的归档。
 

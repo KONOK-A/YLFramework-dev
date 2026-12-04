@@ -122,7 +122,14 @@ namespace YLFramework.Resource
         private const int MaximumAnnouncementBytes = 12 * 1024 * 1024;
         private const string InstalledPrefix = "install:";
         private const int CopyBufferBytes = 128 * 1024;
-        private static readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        private static readonly HttpClient _http = new(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+#if YL_RESOURCE_PUBLIC_DELIVERY_PROBE
+            Proxy = ResourceContentAcceptanceAccess.Proxy,
+#endif
+        });
         private static readonly UTF8Encoding _utf8 = new(false, true);
 
         private readonly ResourceContentStore _store;

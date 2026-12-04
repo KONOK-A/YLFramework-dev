@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using NUnit.Framework;
 using UnityEditor;
@@ -28,6 +29,8 @@ namespace YLFramework.Tests.Resource
         private string _rootGuid;
         private AddressableAssetSettings _settings;
         private string _spritePath;
+        private ResourceWorkbenchWindow _batchWindow;
+        private Object[] _batchSelection;
         private string AtlasDirectory => _root + "/Atlases";
 
         [SetUp]
@@ -42,9 +45,25 @@ namespace YLFramework.Tests.Resource
             _settings.DisableCatalogUpdateOnStartup = true;
         }
 
+        private void RestoreBatchWindow()
+        {
+            if (_batchWindow)
+            {
+                _batchWindow.Close();
+            }
+            _batchWindow = null;
+            if (_batchSelection != null)
+            {
+                Selection.objects = _batchSelection;
+                _batchSelection = null;
+            }
+        }
+
         [TearDown]
         public void TearDown()
         {
+            // 嵌套的 UnityTest 等待失败时，外层迭代器可能没有执行 finally。
+            RestoreBatchWindow();
             if (_settings)
             {
                 Undo.ClearUndo(_settings);
@@ -96,7 +115,7 @@ namespace YLFramework.Tests.Resource
             var draft = ResourceEntryEdits.Capture(_settings, new[] { firstGuid, secondGuid });
             var preview = draft.Preview(edit);
             var addressablesVersion = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(AddressableAssetSettings).Assembly).version;
-            if (addressablesVersion == "1.25.0")
+            if (addressablesVersion == "1.29.0")
             {
                 Assert.That(preview.Errors, Is.Empty);
                 Assert.That(draft.Apply(edit), Is.EqualTo(2));
@@ -222,16 +241,19 @@ namespace YLFramework.Tests.Resource
             _settings.AddLabel(DeletedRemoval, postEvent: false);
             _settings.AddLabel(Retained, postEvent: false);
             Assert.That(entry.SetLabel(DeletedRemoval, true, postEvent: false), Is.True);
-            var previousSelection = Selection.objects;
-            ResourceWorkbenchWindow window = null;
+            _batchSelection = Selection.objects;
             try
             {
                 Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
                 Selection.objects = new Object[] { _settings };
                 ResourceWorkbenchWindow.OpenWorkbench();
-                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                _batchWindow = window;
+                window.ShowTab();
+                window.Focus();
                 var root = window.rootVisualElement;
-                yield return WaitForLivePreview(() => root.Q("workbench-shell")?.panel != null);
+                yield return WaitForLivePreview(() => EditorWindow.focusedWindow == window &&
+                    root.Q("workbench-shell")?.panel != null);
                 var applied = 0;
                 var view = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Labels, new[] { guid },
                     Array.Empty<ResourceWorkbenchQuery.Group>(), _settings.GetLabels().ToArray(), null, null,
@@ -251,7 +273,8 @@ namespace YLFramework.Tests.Resource
                 FindToggle(DeletedRemoval).value = false;
                 FindToggle(Retained).value = true;
                 field.value = NewLabel;
-                window.Focus();
+                // 先让初始弹窗和标签列表完成布局，再模拟用户聚焦并用回车确认。
+                yield return WaitForLivePreview(() => apply.enabledInHierarchy && field.worldBound.height > 0);
                 field.Focus();
                 yield return WaitForLivePreview(() => EditorWindow.focusedWindow == window &&
                     apply.enabledInHierarchy && IsFocused(field));
@@ -291,11 +314,7 @@ namespace YLFramework.Tests.Resource
             }
             finally
             {
-                if (window)
-                {
-                    window.Close();
-                }
-                Selection.objects = previousSelection;
+                RestoreBatchWindow();
             }
         }
 
@@ -306,14 +325,16 @@ namespace YLFramework.Tests.Resource
             var firstGuid = Add("batch-first", "batch/first").guid;
             var secondGuid = Add("batch-second", "batch/second").guid;
             var group = _settings.DefaultGroup;
-            var previousSelection = Selection.objects;
-            ResourceWorkbenchWindow window = null;
+            _batchSelection = Selection.objects;
             try
             {
                 Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
                 Selection.objects = new Object[] { _settings };
                 ResourceWorkbenchWindow.OpenWorkbench();
-                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                _batchWindow = window;
+                window.ShowTab();
+                window.Focus();
                 var root = window.rootVisualElement;
                 yield return WaitForLivePreview(() => root.Q("workbench-shell")?.panel != null);
 
@@ -341,22 +362,35 @@ namespace YLFramework.Tests.Resource
                 keepExtension.value = true;
                 yield return WaitForLivePreview(() => apply.enabledInHierarchy);
                 Assert.That(preview.itemsSource.Cast<string>(), Has.Some.EndsWith("batch/first → batch-first.txt"));
+                apply.Focus();
+                yield return WaitForLivePreview(() => IsFocused(apply));
                 mode.index = 0;
                 var list = view.Q<ListView>("workbench-edit-address-list");
+                // 切换模式会重新布局虚拟列表。等窗口和行均就绪后再取得仍绑定第一条的输入框。
                 TextField field = null;
                 yield return WaitForLivePreview(() =>
                 {
-                    field = list.Query<TextField>().ToList().FirstOrDefault(input => Equals(input.userData, firstGuid));
+                    field = list.Query<TextField>().ToList().FirstOrDefault(input => Equals(input.userData, firstGuid) &&
+                        input.panel == root.panel && input.enabledInHierarchy && input.worldBound.width > 0 &&
+                        input.worldBound.height > 0);
                     return field != null;
-                });
-                var isFocused = false;
-                field.RegisterCallback<FocusInEvent>(_ => isFocused = true, TrickleDown.TrickleDown);
+                }, () => $"列表已挂载 {list.panel != null}，宽度 {list.layout.width}，已绑定目标行 {field != null}。");
+                // 原生窗口可能在布局切换时暂时失焦。输入前显式激活测试窗口，再核对实际行焦点。
+                window.ShowTab();
                 window.Focus();
+                yield return WaitForLivePreview(() => EditorWindow.focusedWindow == window);
+                // 面板会把复合控件内的焦点重定向为 ListView。跟踪实际输入框的进入和离开事件。
+                bool hasRowFocus = false;
+                field.RegisterCallback<FocusInEvent>(_ => hasRowFocus = true, TrickleDown.TrickleDown);
+                field.RegisterCallback<FocusOutEvent>(_ => hasRowFocus = false, TrickleDown.TrickleDown);
                 field.Focus();
-                yield return WaitForLivePreview(() => isFocused);
+                yield return WaitForLivePreview(() => EditorWindow.focusedWindow == window && hasRowFocus,
+                    () => $"输入框已挂载 {field.panel != null}，焦点 {root.focusController.focusedElement}。");
                 field.value = "batch/updated";
                 yield return WaitForLivePreview(() => apply.enabledInHierarchy);
 
+                Assert.That(hasRowFocus && IsFocused(list), Is.True);
+                Assert.That(field.userData, Is.EqualTo(firstGuid));
                 var native = new Event { type = EventType.KeyDown, keyCode = KeyCode.Return, character = '\n' };
                 using (var press = KeyDownEvent.GetPooled(native))
                 using (var repeat = KeyDownEvent.GetPooled(native))
@@ -373,11 +407,7 @@ namespace YLFramework.Tests.Resource
             }
             finally
             {
-                if (window)
-                {
-                    window.Close();
-                }
-                Selection.objects = previousSelection;
+                RestoreBatchWindow();
             }
         }
 
@@ -549,7 +579,7 @@ namespace YLFramework.Tests.Resource
         {
             Assert.That(IsFocused(field), Is.True,
                 $"回车应由弹窗中已聚焦的控件接收。当前窗口 {EditorWindow.focusedWindow?.GetType().Name}，" +
-                $"焦点控件 {(field.focusController?.focusedElement as VisualElement)?.name}。");
+                $"焦点控件 {field.focusController?.focusedElement}。");
             var native = new Event
             {
                 type = eventType,
@@ -563,14 +593,16 @@ namespace YLFramework.Tests.Resource
             field.SendEvent(key);
         }
 
-        private static IEnumerator WaitForLivePreview(Func<bool> condition)
+        private static IEnumerator WaitForLivePreview(Func<bool> condition, Func<string> describe = null,
+            [CallerLineNumber] int line = 0)
         {
             var deadline = EditorApplication.timeSinceStartup + 10;
             while (!condition() && EditorApplication.timeSinceStartup < deadline)
             {
                 yield return null;
             }
-            Assert.That(condition(), Is.True, "The live preview did not refresh.");
+            Assert.That(condition(), Is.True,
+                $"等待工作台交互状态超时（第 {line} 行），当前窗口 {EditorWindow.focusedWindow?.GetType().Name}。{describe?.Invoke()}");
         }
 
         [Test]

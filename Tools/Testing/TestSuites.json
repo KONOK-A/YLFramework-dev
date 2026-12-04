@@ -22,7 +22,8 @@
       "fileVersion": "2022.3.62",
       "productVersion": "2022.3.62f3c1_1623fc0bbb97",
       "version": "2022.3.62f3c1",
-      "addressables": "1.25.0",
+      "addressables": "1.29.0",
+      "scriptableBuildPipeline": "1.23.4",
       "testFramework": "1.3.9",
       "ugui": "1.0.0"
     },
@@ -30,7 +31,8 @@
       "fileVersion": "2022.3.62",
       "productVersion": "2022.3.62f3_96770f904ca7",
       "version": "2022.3.62f3",
-      "addressables": "1.25.0",
+      "addressables": "1.29.0",
+      "scriptableBuildPipeline": "1.23.4",
       "testFramework": "1.3.9",
       "ugui": "1.0.0"
     },
@@ -38,7 +40,8 @@
       "fileVersion": "6000.3.27",
       "productVersion": "6000.3.27f1_672d562a42a7",
       "version": "6000.3.27f1",
-      "addressables": "2.10.3",
+      "addressables": "5.0.0",
+      "scriptableBuildPipeline": "4.0.4",
       "testFramework": "1.6.0",
       "ugui": "2.0.0"
     }
@@ -315,7 +318,7 @@
       "nativeLayout": "Framework",
       "graphics": false,
       "sortingLayer": "",
-      "description": "Opt-in Packed catalog contract with ENABLE_BINARY_CATALOG on Unity 2022 and Registry Addressables 1.25.0 only.",
+      "description": "Opt-in Packed catalog contract with ENABLE_BINARY_CATALOG on Unity 2022 and Registry Addressables 1.29.0 only.",
       "nativeFixtureInputs": [
         "Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs",
         "Assets/Tests/YLFramework/Fixtures/Shared/YLFramework.Tests.Fixtures.asmdef"

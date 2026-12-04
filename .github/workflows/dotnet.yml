@@ -100,6 +100,9 @@ jobs:
       - name: Test frozen inventory and paired performance contracts, not Unity acceptance
         run: pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLFrozenEncryptionNoUnity.ps1 -TemporaryRoot $env:RUNNER_TEMP
 
+      - name: Test public delivery manifests and response evidence offline
+        run: pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLPublicContentUpdatesNoUnity.ps1 -TemporaryRoot $env:RUNNER_TEMP
+
       - name: Test native stream harness inputs, not performance acceptance
         run: pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLEncryptionStreamsNoUnity.ps1 -TemporaryRoot $env:RUNNER_TEMP
 

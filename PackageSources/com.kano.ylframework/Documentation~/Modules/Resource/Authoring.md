@@ -9,7 +9,7 @@
 1. 在 `Window > Asset Management > Addressables > Groups` 建立本工程的默认 Settings。在官方工具中确定目标平台，已配置的 Profile 可从工作台顶栏切换。
 2. 打开 **YLFramework → Resource → 工作台**，在 **资源编排** 中把真实资产拖入已有分组。建议使用稳定且唯一的资源地址，如 `game/ui/inventory`。根据实际加载方式，在分组详情中启用资源目录的地址、GUID 或标签发布键。
 3. 使用 Labels 表达 Runtime 集合。Group 表达编辑与分包策略，不当作可运行时查询的私有组。
-4. 启用官方 Settings 中的 **Only update catalogs manually**（对应 `DisableCatalogUpdateOnStartup`），关闭自动启动更新检查。只用本地 Catalog 时，若此选项置灰，先勾选 **Build Remote Catalog** 以修改此选项，再将 **Build Remote Catalog** 关回去，之后才构建。使用正式 Packed Builder，保存确认过的 Settings、Group、Schema 和场景。
+4. 启用官方 Settings 中的 **Only update catalogs manually**（对应 `DisableCatalogUpdateOnStartup`），关闭自动启动更新检查。只用本地 Catalog 时，若此选项置灰，先勾选 **Build Remote Catalog** 以修改此选项，再将 **Build Remote Catalog** 关回去，之后才构建。在 Settings 中核对正式 Player 构建器，Unity 2022.3 使用 `BuildScriptPackedMode`，Unity 6 使用 `BuildScriptSchemaDriven`。已有 Settings 可能仍登记旧构建器，请在官方工具中显式选择对应脚本。编辑器运行模式可以独立选择。保存确认过的 Settings、Group、Schema 和场景。
 5. 在工作台点击 **检查配置**。如果报告键冲突，可分别定位涉及的条目。浏览窗口不初始化 Runtime，也不自动切换 Profile、平台或保存场景。
 
 ## 打开资源工作台
@@ -32,7 +32,7 @@
 - 默认组在左栏和详情头均有徽章。通过详情中的 **设为默认分组** 核对原组、新组和 Settings 写入路径，再确认切换。删除分组需再次确认文件和登记条目数，原始项目资产保留。默认组须先切换，只读组、内建组及归属不明的 Schema 受保护。这些磁盘操作无法保证单步撤销。
 - 在分组详情调整路径、打包、压缩和发布键。头部徽章显示已应用的状态。有草稿时可 **应用分组策略** 或 **放弃更改**，已应用的改动可通过 **保存资源配置** 写入对应策略文件。外部修改使草稿过期时，核对后再重新读取。
 - 左侧组名的右键菜单提供添加资产、重命名、设为默认、在项目中选中及删除分组操作。通过它或标准组详情选择 **重命名分组…**，输入新名称，核对 Group 及其各个 Schema 的原路径与目标路径后确认。改名保留资产 GUID 和条目登记，后续构建的 Bundle 文件名可能变化。只读组、特殊组、共享或归属不明的 Schema 会提示阻断原因。自定义 Schema 仍通过官方 Groups 管理。
-- 批量修改、撤销和重做会同步已打开的官方 Groups 树。若分组排序信息已过期，或 Addressables 1.25.0 的工程含旧式官方条目集合，工作台会保留官方树的当前显示，以免重建时保存其他脏资产。处理好待保存的资产后，可重新打开 Groups 查看最新结构。
+- 批量修改、撤销和重做会同步已打开的官方 Groups 树。若分组排序信息已过期，或 Addressables 1.29.0 的工程含旧式官方条目集合，工作台会保留官方树的当前显示，以免重建时保存其他脏资产。处理好待保存的资产后，可重新打开 Groups 查看最新结构。
 - 窗口顶栏可显式切换 **编辑器运行模式**。**快速直读资产数据库**适合首次 Play 验证。切换到 **使用已构建内容** 前应构建与当前平台匹配的内容，远端组还须能访问对应的加载路径。该模式是本机的编辑器偏好，Player 仍使用正式构建。
 - 工作台中的 **修改方式**、**目标分组** 等下拉菜单会勾选当前值。控件获焦时，可按 Enter、空格或 ↓ 打开。
 
@@ -40,19 +40,21 @@
 
 工作台、常量生成和构建预检共用同一检查。检查不写入持久资产、不主动改变资产脏状态，也不改变 `.meta` 文件字节；官方目录枚举可以刷新 `IsFolder`、`SubAssets` 等内存缓存，不保证这些列表或其对象实例不变。
 
-Addressables 1.25.0 工程若使用旧 Profile 格式，请先在官方 Profiles 中核对并保存，再执行 Catalog 键检查。工作台保留原始配置并说明待确认项。
+Addressables 1.29.0 工程若使用旧 Profile 格式，请先在官方 Profiles 中核对并保存，再执行 Catalog 键检查。工作台保留原始配置并说明待确认项。
 
-安装 Addressables 1.25.0 时，检查按官方 `PlayerDataGroupSchema` 识别启用的 Resources 资产和 Build Settings 场景。如果它们与 Bundle 实际启用的地址、GUID 或已登记 Label 共享同一字符串键，且双方都有匹配 `UnityEngine.Object` 或 `SceneInstance` 的位置，就报告冲突；双方仅共享 Label 不算冲突。内建场景的整数索引不参与比较。一个资产发布多个类型或位置本身不算冲突。Addressables 2.10.3 的官方 Packed 构建不发布这些旧式位置，因此不做此项检查。
+安装 Addressables 1.29.0 时，检查按官方 `PlayerDataGroupSchema` 识别启用的 Resources 资产和 Build Settings 场景。如果它们与 Bundle 实际启用的地址、GUID 或已登记 Label 共享同一字符串键，且双方都有匹配 `UnityEngine.Object` 或 `SceneInstance` 的位置，就报告冲突；双方仅共享 Label 不算冲突。内建场景的整数索引不参与比较。一个资产发布多个类型或位置本身不算冲突。Addressables 5.0.0 的默认 Schema Driven 构建不发布这些旧式位置，因此不做此项检查。
 
-**目录格式选择：** 如果使用 `1.25.0` 并依赖 Build Settings 场景键，请保留默认 JSON，不添加 `ENABLE_BINARY_CATALOG`。在 Unity 2022.3 的实建二进制目录中，启用 `IncludeBuildSettingsScenes` 后，官方定位器查询场景键可能抛异常，即使 Bundle 地址与场景键不重名。YL 作者预检通过不代表官方定位器一定能读取它。关闭该选项会停止发布这些内建场景键，并非等价修复；这个非默认组合尚无 Win64 Player 验证。`2.10.3` 默认使用二进制目录，不需要此宏。两版各自的默认目录均已通过 Win64 IL2CPP Player 验证。
+**目录格式选择**　正式签名和加密交付使用各版本默认格式。Unity 2022.3 使用 JSON，`ENABLE_BINARY_CATALOG` 为单独的普通内容选项。Unity 6 在官方 Settings 中选择二进制 Catalog。切换格式或构建工具链后重新建立内容基线。
+
+**分组保存**　Unity 6 的参与构建状态保存在 Group，Unity 2022.3 保存在 Bundle Schema。修改策略后请按工作台的待保存提示检查实际资产。文件夹条目的发布键以官方构建出的 Catalog 为准。
 
 官方支持的 Folder、AssetReference 子对象、共享依赖、分包和 Analyze/Build Report 按实际安装版本使用。通过官方 AssetReference 选择子对象，遇到名称冲突时修正资产引用。
 
 ## 常量与图集
 
-只为参与 Packed 构建的普通 Bundle Group 生成实际启用的地址、已登记且被使用的 Label。`IncludeInBuild` 关闭、无 Bundle schema、关闭对应 Catalog 键输出的条目不提供这些常量；关闭 `IncludeGUIDInCatalog` 会影响通过 GUID 加载的 `AssetReference`。工作台说明开关的影响，不会自动打开。内建键仅用于冲突检查，不生成常量；不支持推断自定义 schema 发布的键。
+只为参与内容构建且启用 Bundle Schema 的普通分组 生成实际启用的地址、已登记且被使用的 Label。`IncludeInBuild` 关闭、无 Bundle schema、关闭对应 Catalog 键输出的条目不提供这些常量；关闭 `IncludeGUIDInCatalog` 会影响通过 GUID 加载的 `AssetReference`。工作台说明开关的影响，不会自动打开。内建键仅用于冲突检查，不生成常量；不支持推断自定义 schema 发布的键。
 
-修改上述设置后重新生成并检查消费者编译：不再发布的常量会被移除，未变化的键保留原字面值与排序。生成与校验不能替代从实际 Packed Catalog 反查，尤其是自定义 Builder、导入器或复杂子对象。
+修改上述设置后重新生成并检查消费者编译：不再发布的常量会被移除，未变化的键保留原字面值与排序。生成与校验不能替代从实际生成的 Catalog 反查，尤其是自定义 Builder、导入器或复杂子对象。
 
 在 **构建与交付 → 常量代码生成** 输入或浏览输出目录。点 **预览代码** 可只读核对地址数、标签数和文件变化，点 **查看代码** 可展开源码，也可直接复制预览。要生成时可直接点 **生成并写入代码**。若此前看过同一目标目录的预览，随后发布键或生成物被外部修改，工作台会展示最新预览，待再次确认后写入。默认输出是 `Assets/YLFrameworkData/Generated/ResourceReferences/YLResourceReferences.cs`，消费方 asmdef 引用 `YLFramework.Generated.ResourceNames`。未知文件、被手写修改的生成物或其他位置的同名 asmdef 会阻断生成。先保留文件及 `.meta`，核对消费者和程序集归属后再处理冲突。
 
@@ -83,7 +85,7 @@ UnityEngine.Debug.Log(report.Summary);
 
 在 **构建与交付** 中选择与目标 Player 配套的历史归档，核对文件路径后确认构建内容更新，或调用 `BuildContentUpdate(settings, previousContentStatePath, cancellation)`。选择目标 Player 的归档 `.bin`，不是当前活跃构建输出。保持同一 Unity 版本、匹配的 Addressables 版本、平台、Profile 与远端 Catalog LoadPath；该入口在显式构建时使用工作副本读取官方状态，检查其中的 Editor 版本与 Catalog 地址。回执中的输入归档路径指向所选原件。
 
-先在官方工具检查并处理内容更新限制；YL 工具不会移动 Entry/Group 来掩盖冲突。Bundle 身份、缓存复用与 Catalog 变化仍由官方决定，参见 [Unity Content Update](https://docs.unity3d.com/Packages/com.unity.addressables@2.10/manual/ContentUpdateWorkflow.html) 与[启动更新窗口](Delivery.md#启动更新窗口)。
+先在官方工具检查并处理内容更新限制；YL 工具不会移动 Entry/Group 来掩盖冲突。Bundle 身份、缓存复用与 Catalog 变化仍由官方决定，Unity 2022.3 请查阅已安装的 Addressables 1.29 包内 `Documentation~/ContentUpdateWorkflow.md`，Unity 6 参见 [Addressables 5 内容更新指南](https://docs.unity3d.com/Packages/com.unity.addressables@5.0/manual/ContentUpdateWorkflow.html)。运行时接入见[启动更新窗口](Delivery.md#启动更新窗口)。
 
 ### 签名版本发布
 
@@ -92,7 +94,7 @@ UnityEngine.Debug.Log(report.Summary);
 使用事务启动的普通交付分两步构建。先构建安装基线 A 和一次 Player，后续版本 B 只构建官方内容更新。发布端的 Editor 脚本引用 `YLFramework.Editor`、`YLFramework.Runtime` 和 Addressables 程序集。加密交付由选装包构建器封装制品并沿用同一份清单协议。
 
 1. 在 A 的官方 Settings 开启 **Build Remote Catalog**，填好远端 Catalog 的构建及加载路径。保留 **Only update catalogs manually**，把 **Build Addressables on Player Build** 设为 **Do not Build Addressables content on Player Build**。以已保存的目标平台和 Profile 构建 A。为官方内容状态和封存文件准备独立的归档目录。
-2. 调用 `BuildBaseline`。它保留官方内容状态的原样字节和随包 Catalog，原位改写 Player 将复制的构建输出 `settings.json`。结果只有一个本地 Catalog 入口，且该入口没有远端、持久缓存或本地 hash 依赖。归档记录包含启动配置摘要、Catalog 摘要、官方状态摘要及构建身份。使用默认 Catalog 格式，Unity 2022.3 / Addressables 1.25.0 为 JSON，Unity 6.3 / Addressables 2.10.3 为二进制。
+2. 调用 `BuildBaseline`。它保留官方内容状态的原样字节和随包 Catalog，原位改写 Player 将复制的构建输出 `settings.json`。结果只有一个本地 Catalog 入口，且该入口没有远端、持久缓存或本地 hash 依赖。归档记录包含启动配置摘要、Catalog 摘要、官方状态摘要及构建身份。使用默认 Catalog 格式，Unity 2022.3 / Addressables 1.29.0 为 JSON，Unity 6.3 / Addressables 5.0.0 为二进制。
 3. 把 A 的所有 Bundle 放入约定的安装源根。可用 `InspectCatalog(baseline.CatalogPath, Addressables.RuntimePath)` 获取准确的 Bundle 路由和依赖，再用 `DescribeInstalledArtifacts` 对照实际待安装的目录及相对路径生成 A 的制品表。以 `ResourceContentManifestWriter.Serialize` 生成 A 的清单，为需要离线启动的 Bundle 填写启动根，签名验证会展开这些根的依赖。A 的清单和分离签名随 Player 安装。核对实际安装的 `settings.json`、Catalog 和 Bundle 与封存值一致。
 4. 保存 A 的归档、已签清单、实际包解析、BuildReport、Build Layout 及安装文件清点，再制作 B 的资源。保持 A 的 Editor、Addressables、平台、Settings、Profile、官方 Player 内容版本及逻辑远端 Catalog 加载路径。将 B 的 Catalog 构建路径设置为新建的私有空目录。Bundle 构建路径使用该目录或官方本地构建临时目录。
 

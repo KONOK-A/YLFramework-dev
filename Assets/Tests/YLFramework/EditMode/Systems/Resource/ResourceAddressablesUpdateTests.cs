@@ -10,7 +10,6 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Build;
-using UnityEditor.AddressableAssets.Build.DataBuilders;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.Initialization;
@@ -47,16 +46,17 @@ namespace YLFramework.Tests.Resource
             if (!Application.isPlaying)
             {
                 Assert.That(Application.isPlaying, Is.False);
-                Assert.That(SessionState.GetBool(StateKey + "saved", false), Is.False, "Do not overwrite an unfinished fixture's original PlayerPrefs.");
-                SessionState.SetBool(StateKey + "hadPath", PlayerPrefs.HasKey(Addressables.kAddressablesRuntimeDataPath));
-                SessionState.SetString(StateKey + "oldPath", PlayerPrefs.GetString(Addressables.kAddressablesRuntimeDataPath));
+                Assert.That(SessionState.GetBool(StateKey + "saved", false), Is.False, "Do not overwrite an unfinished fixture's original runtime path.");
+                var previous = ReadRuntimePath();
+                SessionState.SetBool(StateKey + "hadPath", previous != null);
+                SessionState.SetString(StateKey + "oldPath", previous ?? "");
                 SessionState.SetBool(StateKey + "saved", true);
                 ResourceAddressablesTestContent.Build();
                 if (Equals(TestContext.CurrentContext.Test.Properties.Get(DisableStartupChecks), 0))
                 {
                     var settings = AddressableAssetSettingsDefaultObject.Settings;
                     settings.DisableCatalogUpdateOnStartup = false;
-                    var build = settings.DataBuilders.OfType<BuildScriptPackedMode>().Single()
+                    var build = settings.ActivePlayerDataBuilder
                         .BuildData<AddressablesPlayerBuildResult>(new AddressablesDataBuilderInput(settings));
                     Assert.That(build.Error, Is.Null.Or.Empty);
                 }
@@ -99,14 +99,47 @@ namespace YLFramework.Tests.Resource
             {
                 var hadPath = SessionState.GetBool(StateKey + "hadPath", false);
                 var oldPath = SessionState.GetString(StateKey + "oldPath", "");
-                if (hadPath) PlayerPrefs.SetString(Addressables.kAddressablesRuntimeDataPath, oldPath);
-                else PlayerPrefs.DeleteKey(Addressables.kAddressablesRuntimeDataPath);
-                Assert.That(PlayerPrefs.HasKey(Addressables.kAddressablesRuntimeDataPath), Is.EqualTo(hadPath));
-                if (hadPath) Assert.That(PlayerPrefs.GetString(Addressables.kAddressablesRuntimeDataPath), Is.EqualTo(oldPath));
+                SetRuntimePath(hadPath ? oldPath : null);
+                Assert.That(ReadRuntimePath(), Is.EqualTo(hadPath ? oldPath : null));
                 SessionState.EraseBool(StateKey + "saved");
                 SessionState.EraseBool(StateKey + "hadPath");
                 SessionState.EraseString(StateKey + "oldPath");
             }
+        }
+
+        private static string ReadRuntimePath()
+        {
+            const string Key = Addressables.kAddressablesRuntimeDataPath;
+#if YL_ADDRESSABLES_5
+            var value = SessionState.GetString(Key, "");
+            return value == SessionState.GetString(Key, "?") ? value : null;
+#else
+            return PlayerPrefs.HasKey(Key) ? PlayerPrefs.GetString(Key) : null;
+#endif
+        }
+
+        private static void SetRuntimePath(string path)
+        {
+            const string Key = Addressables.kAddressablesRuntimeDataPath;
+#if YL_ADDRESSABLES_5
+            if (path == null)
+            {
+                SessionState.EraseString(Key);
+            }
+            else
+            {
+                SessionState.SetString(Key, path);
+            }
+#else
+            if (path == null)
+            {
+                PlayerPrefs.DeleteKey(Key);
+            }
+            else
+            {
+                PlayerPrefs.SetString(Key, path);
+            }
+#endif
         }
 
         private static void RequireOwnedHost()
@@ -173,7 +206,7 @@ namespace YLFramework.Tests.Resource
         {
             _temporaryRuntimeData = Path.Combine(Application.temporaryCachePath, "yl-runtime-policy-" + Guid.NewGuid().ToString("N") + ".json");
             File.WriteAllText(_temporaryRuntimeData, JsonUtility.ToJson(new ResourceManagerRuntimeData { DisableCatalogUpdateOnStartup = false }));
-            PlayerPrefs.SetString(Addressables.kAddressablesRuntimeDataPath, _temporaryRuntimeData);
+            SetRuntimePath(_temporaryRuntimeData);
             _startup = new ResourceStartup(new ResourceConfiguration(enableStartupCatalogUpdates: true), bindCoreResourceProvider: false);
             using var start = _startup.StartAsync();
             yield return Wait(start);
@@ -212,7 +245,7 @@ namespace YLFramework.Tests.Resource
         public IEnumerator MissingRuntimeData_FailsClosed_NotAnImplicitDisabledPolicy()
         {
             _temporaryRuntimeData = Path.Combine(Application.temporaryCachePath, "yl-runtime-missing-" + Guid.NewGuid().ToString("N") + ".json");
-            PlayerPrefs.SetString(Addressables.kAddressablesRuntimeDataPath, _temporaryRuntimeData);
+            SetRuntimePath(_temporaryRuntimeData);
             _startup = new ResourceStartup(new ResourceConfiguration(enableStartupCatalogUpdates: true), bindCoreResourceProvider: false);
             using var start = _startup.StartAsync();
             yield return Wait(start);
@@ -600,22 +633,13 @@ namespace YLFramework.Tests.Resource
             Assert.That(catalog.Locator.Locate(PublishedKey, typeof(string), out _), Is.False);
             var remoteHashPath = catalog.HashLocation.InternalId;
             var remoteCatalogPath = Path.ChangeExtension(remoteHashPath, Path.GetExtension(catalog.CatalogLocation.InternalId));
-            var data = new ContentCatalogData(new[]
+            var data = ResourceContentCatalog.CreateCatalogData(new[]
             {
                 new ContentCatalogDataEntry(typeof(string), remoteHashPath, typeof(TextDataProvider).FullName,
                     new object[] { PublishedKey })
-            }, PackedCatalogId) { BuildResultHash = PublishedCatalogHash };
-            if (Path.GetExtension(remoteCatalogPath) == ".bin")
-            {
-                // The public serializer exists only in binary-catalog builds, which use different symbols in 1.25 and 2.10.
-                var serialize = typeof(ContentCatalogData).GetMethod("SerializeToByteArray", Type.EmptyTypes);
-                Assert.That(serialize, Is.Not.Null);
-                File.WriteAllBytes(remoteCatalogPath, (byte[])serialize.Invoke(data, null));
-            }
-            else
-            {
-                File.WriteAllText(remoteCatalogPath, JsonUtility.ToJson(data));
-            }
+            }, PackedCatalogId);
+            data.BuildResultHash = PublishedCatalogHash;
+            File.WriteAllBytes(remoteCatalogPath, ResourceContentCatalog.SerializeCatalogData(data));
             File.WriteAllText(remoteHashPath, PublishedCatalogHash);
 
             using var apply = _startup.Resources.ApplyCatalogUpdatesAsync(new[] { PackedCatalogId });
@@ -807,8 +831,7 @@ namespace YLFramework.Tests.Resource
             _packedCatalogDirectory = Path.GetFullPath(Path.Combine(Application.dataPath, "../Temp",
                 "yl-packed-catalog-" + Guid.NewGuid().ToString("N")));
             Directory.CreateDirectory(_packedCatalogDirectory);
-            var builderInput = new AddressablesDataBuilderInput(AddressableAssetSettingsDefaultObject.Settings);
-            var packedPath = Path.Combine(Addressables.RuntimePath, builderInput.RuntimeCatalogFilename);
+            var packedPath = Path.Combine(Addressables.RuntimePath, ResourceContentCatalog.CatalogName);
             var extension = Path.GetExtension(packedPath);
             var hashes = Enum.GetNames(typeof(ContentCatalogProvider.DependencyHashIndex))
                 .Take((int)ContentCatalogProvider.DependencyHashIndex.Count).Select(name =>
@@ -826,7 +849,7 @@ namespace YLFramework.Tests.Resource
             var localPath = Path.Combine(_packedCatalogDirectory, "packed" + extension);
             File.Copy(packedPath, localPath);
             var location = new ResourceLocationBase(PackedCatalogId, localPath,
-                typeof(ContentCatalogProvider).FullName, typeof(IResourceLocator), hashes);
+                ResourceContentCatalog.CatalogProviderType.FullName, ResourceContentCatalog.CatalogDataType, hashes);
             var locator = new ResourceLocationMap(PackedCatalogId);
             _locators.Add(locator);
             Addressables.AddResourceLocator(locator, PackedCatalogHash, location);

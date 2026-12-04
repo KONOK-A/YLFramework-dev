@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 using UnityEngine.ResourceManagement.ResourceProviders;
+using UnityEngine.ResourceManagement.Util;
 
 namespace YLFramework.Integrations.HybridCLR.Editor
 {
@@ -159,14 +160,15 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
             private static void FillOfficialProviderDefault(JObject definition, string field, Type fallback)
             {
-                // Addressables 2.x 在冷读时填这两个空默认值；自定义和部分填写的值仍按原样比较。
+                // 冷读时官方会补齐空 Provider。沿用当前 SDK 的程序集名编码，保留自定义和部分填写的值。
                 if (definition[field] is not JObject provider || !provider.ContainsKey("m_AssemblyName") || !provider.ContainsKey("m_ClassName") ||
                     !string.IsNullOrEmpty((string)provider["m_AssemblyName"]) || !string.IsNullOrEmpty((string)provider["m_ClassName"]))
                 {
                     return;
                 }
-                provider["m_AssemblyName"] = fallback.Assembly.FullName;
-                provider["m_ClassName"] = fallback.FullName;
+                var official = new SerializedType { Value = fallback };
+                provider["m_AssemblyName"] = official.AssemblyName;
+                provider["m_ClassName"] = official.ClassName;
             }
 
             private static string FirstDifference(JToken expected, JToken actual)

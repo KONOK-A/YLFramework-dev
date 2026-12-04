@@ -121,7 +121,7 @@ try {
         $root = Join-Path $repository 'PackageSources/com.kano.ylframework.gameplay'
         $manifest = Read-YLPackageEvidenceJson (Join-Path $root 'package.json')
         Check ($manifest.dependencies.Count -eq 3 -and $manifest.dependencies['com.kano.ylframework'] -ceq '0.1.0-preview.1' -and
-            $manifest.dependencies['com.unity.addressables'] -ceq '1.25.0' -and $manifest.dependencies['com.unity.nuget.newtonsoft-json'] -ceq '3.2.1') 'Gameplay must declare its main, Addressables and Newtonsoft dependencies only.'
+            $manifest.dependencies['com.unity.addressables'] -ceq '1.29.0' -and $manifest.dependencies['com.unity.nuget.newtonsoft-json'] -ceq '3.2.1') 'Gameplay must declare its main, Addressables and Newtonsoft dependencies only.'
         foreach ($domain in @('Skill', 'Buff', 'Mission', 'Equipment')) {
             $runtime = Read-YLPackageEvidenceJson (Join-Path $root "Runtime/$domain/YLFramework.$domain.asmdef")
             Check ($runtime.name -ceq "YLFramework.$domain" -and ($runtime.references -join ',') -ceq 'YLFramework.Runtime,Unity.Addressables' -and $runtime.overrideReferences) "$domain must use only the main runtime and Addressables, not another gameplay runtime or an implicit vendor assembly."
@@ -140,9 +140,11 @@ try {
         Check ($approval.package.name -ceq 'com.code-philosophy.hybridclr' -and $approval.package.version -ceq '9.0.3') 'The existing approval must retain the explicitly supported SDK identity and version.'
         foreach ($path in @('Runtime/YLFramework.HybridCLR.asmdef', 'Editor/YLFramework.HybridCLR.Editor.asmdef')) {
             $definition = Read-YLPackageEvidenceJson (Join-Path $repository "PackageSources/com.kano.ylframework.hybridclr/$path")
-            Check ($definition.versionDefines.Count -eq 1 -and $definition.versionDefines[0].name -ceq $approval.package.name -and
-                $definition.versionDefines[0].expression -ceq '[9.0.3,9.0.4)' -and
-                $definition.versionDefines[0].define -ceq 'YL_HYBRIDCLR_9_0_3' -and
+            $sdkConditions = @($definition.versionDefines | Where-Object name -CEQ $approval.package.name)
+            $expectedCount = if ($path.StartsWith('Editor/', [StringComparison]::Ordinal)) { 2 } else { 1 }
+            Check ($definition.versionDefines.Count -eq $expectedCount -and $sdkConditions.Count -eq 1 -and
+                $sdkConditions[0].expression -ceq '[9.0.3,9.0.4)' -and
+                $sdkConditions[0].define -ceq 'YL_HYBRIDCLR_9_0_3' -and
                 ($definition.defineConstraints -join ',') -ceq 'YL_HYBRIDCLR_9_0_3') 'Runtime and Editor must agree with the approved explicit SDK gate, not any later SDK version.'
         }
     }
@@ -332,40 +334,48 @@ try {
     if (-not [IO.File]::Exists($contractSource)) { throw 'RED: the compiled package catalog/source-set contract is missing.' }
     $references = @([IO.Directory]::EnumerateFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @([Newtonsoft.Json.Linq.JObject].Assembly.Location)
     Add-Type -Path $contractSource -ReferencedAssemblies $references -CompilerOptions @('/langversion:9.0', '/nowarn:1701')
-    Case 'Both Addressables code conditions apply without gating the main Editor assembly' {
-        $definition = @($catalog.packages | Where-Object id -CEQ 'com.kano.ylframework')[0].assemblies | Where-Object name -CEQ 'YLFramework.Editor'
-        Check (-not $definition.player -and $definition.defineConstraints.Count -eq 0 -and $definition.versionDefines.Count -eq 2 -and
-            $definition.versionDefines[0].name -ceq 'com.unity.addressables' -and $definition.versionDefines[0].expression -ceq '[1.25.0]' -and
-            $definition.versionDefines[0].define -ceq 'YL_ADDRESSABLES_LEGACY_PLAYER_DATA' -and
-            $definition.versionDefines[1].name -ceq 'com.unity.addressables' -and $definition.versionDefines[1].expression -ceq '[2.10.3,3.0.0)' -and
-            $definition.versionDefines[1].define -ceq 'YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS') 'The Registry catalog must exactly mirror both main Editor code conditions.'
-        $inputs = [Newtonsoft.Json.Linq.JArray]::Parse('[{"name":"com.kano.ylframework","version":"0.1.0-preview.1"}]')
+    $addressablesAssemblies = @('YLFramework.Runtime', 'YLFramework.Editor', 'YLFramework.Resource.Encryption',
+        'YLFramework.Resource.Encryption.Editor', 'YLFramework.HybridCLR.Editor', 'YLFramework.ResourceStartup.Sample.Editor')
+    Case 'Addressables 5 switches code without gating any assembly' {
+        foreach ($definition in @($catalog.packages.assemblies | Where-Object { $_.name -cin $addressablesAssemblies })) {
+            $conditions = @($definition.versionDefines | Where-Object name -CEQ 'com.unity.addressables')
+            Check (($definition.defineConstraints -join ',') -ceq $(if ($definition.name -ceq 'YLFramework.HybridCLR.Editor') { 'YL_HYBRIDCLR_9_0_3' } else { '' }) -and
+                $conditions.Count -eq 1 -and $conditions[0].expression -ceq '[5.0.0,6.0.0)' -and
+                $conditions[0].define -ceq 'YL_ADDRESSABLES_5') 'Each affected assembly must have one Addressables 5 code condition and retain its assembly gate.'
+        }
+        $inputs = [Newtonsoft.Json.Linq.JArray]::Parse('[{"name":"com.kano.ylframework","version":"0.1.0-preview.1"},{"name":"com.kano.ylframework.resource-encryption","version":"0.1.0-preview.1"},{"name":"com.kano.ylframework.hybridclr","version":"0.1.0-preview.1"}]')
         $json = [Newtonsoft.Json.Linq.JObject]::Parse((ConvertTo-Json -InputObject $catalog -Depth 40))
-        $plan = [YLFramework.Testing.PackageCatalogContract]::Definitions($json, $inputs, 'Package', '')
-        $editor = @($plan | Where-Object { [string]$_['name'] -ceq 'YLFramework.Editor' })
-        Check ($editor.Count -eq 1 -and [bool]$editor[0]['enabled'].Value -and -not [bool]$editor[0]['player'].Value) 'The Editor must remain present without the legacy code path.'
+        $plan = [YLFramework.Testing.PackageCatalogContract]::Definitions($json, $inputs, 'HybridCLR', '')
+        $definitions = @($plan | Where-Object { [string]$_['name'] -cin $addressablesAssemblies })
+        $disabled = @($definitions | Where-Object { -not [bool]$_['enabled'].Value })
+        Check ($definitions.Count -eq $addressablesAssemblies.Count -and $disabled.Count -eq 1 -and
+            [string]$disabled[0]['name'] -ceq 'YLFramework.ResourceStartup.Sample.Editor') 'Only the unimported sample can be absent.'
     }
-    foreach ($index in 0, 1) {
-        foreach ($fault in @('other-package', 'other-assembly', 'other-version', 'other-symbol', 'swapped-symbol', 'assembly-gate', 'player')) {
-            Case "Both catalog readers refuse Addressables condition $index / $fault" {
+    foreach ($assembly in $addressablesAssemblies) {
+        foreach ($fault in @('other-package', 'other-assembly', 'other-version', 'other-symbol', 'missing', 'duplicate', 'assembly-gate', 'player')) {
+            Case "Both catalog readers refuse Addressables condition $assembly / $fault" {
                 $bad = Clone $catalog
-                $main = @($bad.packages | Where-Object id -CEQ 'com.kano.ylframework')[0]
-                $editor = @($main.assemblies | Where-Object name -CEQ 'YLFramework.Editor')[0]
-                $condition = $editor.versionDefines[$index]
+                $definition = @($bad.packages.assemblies | Where-Object name -CEQ $assembly)[0]
+                $condition = @($definition.versionDefines | Where-Object name -CEQ 'com.unity.addressables')[0]
                 switch ($fault) {
                     'other-package' { $condition.name = 'com.unknown.sdk' }
-                    'other-assembly' { $main.assemblies[0].versionDefines = $editor.versionDefines; $editor.versionDefines = @() }
-                    'other-version' { $condition.expression = '[1.25.0,3.0.0)' }
+                    'other-assembly' {
+                        $adapter = @($bad.packages.assemblies | Where-Object name -CEQ 'YLFramework.Actions.DOTween')[0]
+                        $adapter.versionDefines = @($condition)
+                        $definition.versionDefines = @($definition.versionDefines | Where-Object name -CNE 'com.unity.addressables')
+                    }
+                    'other-version' { $condition.expression = '[4.0.0,6.0.0)' }
                     'other-symbol' { $condition.define = 'OTHER_MACRO' }
-                    'swapped-symbol' { $condition.define = $editor.versionDefines[1 - $index].define; $editor.versionDefines = @($condition) }
-                    'assembly-gate' { $editor.defineConstraints = @($condition.define) }
-                    'player' { $editor.player = $true }
+                    'missing' { $definition.versionDefines = @($definition.versionDefines | Where-Object name -CNE 'com.unity.addressables') }
+                    'duplicate' { $definition.versionDefines += (Clone $condition) }
+                    'assembly-gate' { $definition.defineConstraints += $condition.define }
+                    'player' { $definition.player = -not $definition.player }
                 }
                 $path = Join-Path $root 'InvalidAddressablesCatalog.json'
-                $text = ConvertTo-Json -InputObject $bad -Depth 40
-                [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
+                $content = ConvertTo-Json -InputObject $bad -Depth 40
+                [IO.File]::WriteAllText($path, $content, [Text.UTF8Encoding]::new($false))
                 Reject { Read-YLPackageCatalog -Path $path } 'catalog|condition|define'
-                Reject { [YLFramework.Testing.PackageCatalogContract]::Validate([Newtonsoft.Json.Linq.JObject]::Parse($text)) } 'catalog|condition|define'
+                Reject { [YLFramework.Testing.PackageCatalogContract]::Validate([Newtonsoft.Json.Linq.JObject]::Parse($content)) } 'catalog|condition|define'
             }
         }
     }
@@ -395,10 +405,11 @@ try {
         Reject { [YLFramework.Testing.PackageCatalogContract]::Validate($invalid) } 'catalog|condition|define'
     }
     $feature = 'com.kano.ylframework.fixture-feature'; $backend = 'com.kano.ylframework.fixture-backend'
+    $addressablesCondition = @{ name = 'com.unity.addressables'; expression = '[5.0.0,6.0.0)'; define = 'YL_ADDRESSABLES_5' }
     $fixtureCatalog = @{ schemaVersion = 1; packages = @(
         @{ id = 'com.kano.ylframework'; requiredFiles = @(); samples = @(); assemblies = @(
-            @{ name = 'YLFramework.Runtime'; path = 'Runtime/YLFramework.Runtime.asmdef'; player = $true; defineConstraints = @(); versionDefines = @() },
-            @{ name = 'YLFramework.Editor'; path = 'Editor/YLFramework.Editor.asmdef'; player = $false; defineConstraints = @(); versionDefines = @() }) },
+            @{ name = 'YLFramework.Runtime'; path = 'Runtime/YLFramework.Runtime.asmdef'; player = $true; defineConstraints = @(); versionDefines = @($addressablesCondition) },
+            @{ name = 'YLFramework.Editor'; path = 'Editor/YLFramework.Editor.asmdef'; player = $false; defineConstraints = @(); versionDefines = @($addressablesCondition) }) },
         @{ id = $feature; requiredFiles = @(); samples = @(); assemblies = @(
             @{ name = 'YLFramework.FixtureFeature'; path = 'Runtime/YLFramework.FixtureFeature.asmdef'; player = $true; defineConstraints = @(); versionDefines = @() },
             @{ name = 'YLFramework.FixtureAdapter'; path = 'Runtime/Integration/YLFramework.FixtureAdapter.asmdef'; player = $true;

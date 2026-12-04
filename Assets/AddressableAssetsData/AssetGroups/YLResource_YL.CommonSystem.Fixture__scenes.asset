@@ -21,15 +21,20 @@ MonoBehaviour:
     m_SerializedLabels:
     - YL.CommonSystem.Fixture/scenes
     FlaggedDuringContentUpdateRestriction: 0
+    m_FolderGuid:
   - m_GUID: 9ed0b9e556ce68a4a97bdf47f35940e0
     m_Address: YL.CommonSystem.Fixture/CommonTarget
     m_ReadOnly: 0
     m_SerializedLabels:
     - YL.CommonSystem.Fixture/scenes
     FlaggedDuringContentUpdateRestriction: 0
+    m_FolderGuid:
   m_ReadOnly: 0
   m_Settings: {fileID: 11400000, guid: f5e1b459864e8bc4ba5c3b59b2d9aafc, type: 2}
   m_SchemaSet:
     m_Schemas:
     - {fileID: 11400000, guid: 8abd5e232e4732741be85cc84c2a9290, type: 2}
     - {fileID: 11400000, guid: b0ec7035e2a96cf41ab798b1d81030b6, type: 2}
+    m_SchemaDisplayOrder: []
+  m_IncludeInBuild: 1
+  m_IncludeInBuildMigrated: 1

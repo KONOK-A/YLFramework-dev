@@ -114,7 +114,8 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             }
             CollectionAssert.AreEquivalent(expectedConstraints, constraints);
             var versions = definition["versionDefines"].ToArray();
-            Assert.That(versions.Length, Is.EqualTo(test ? 2 : 1));
+            var expectedVersionCount = test || editorOnly ? 2 : 1;
+            Assert.That(versions.Length, Is.EqualTo(expectedVersionCount));
             var version = versions.Single(value => value.Value<string>("name") == PackageName);
             Assert.That(version.Value<string>("name"), Is.EqualTo(PackageName));
             Assert.That(version.Value<string>("expression"), Is.EqualTo("[9.0.3,9.0.4)"));
@@ -124,6 +125,12 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 var product = versions.Single(value => value.Value<string>("name") == "com.kano.ylframework.hybridclr");
                 Assert.That(product.Value<string>("expression"), Is.EqualTo("0.1.0-preview.1"));
                 Assert.That(product.Value<string>("define"), Is.EqualTo("YL_HYBRIDCLR_PACKAGE"));
+            }
+            if (editorOnly && !test)
+            {
+                var addressables = versions.Single(value => value.Value<string>("name") == "com.unity.addressables");
+                Assert.That(addressables.Value<string>("expression"), Is.EqualTo("[5.0.0,6.0.0)"));
+                Assert.That(addressables.Value<string>("define"), Is.EqualTo("YL_ADDRESSABLES_5"));
             }
             CollectionAssert.AreEqual(editorOnly ? new[] { "Editor" } : Array.Empty<string>(), definition["includePlatforms"].Values<string>());
             var expectedReferences = test

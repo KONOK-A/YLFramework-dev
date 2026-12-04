@@ -553,6 +553,9 @@ namespace YLFramework.Resource.Encryption
             AllowAutoRedirect = false,
             UseCookies = false,
             UseProxy = useProxy,
+#if YL_RESOURCE_PUBLIC_DELIVERY_PROBE
+            Proxy = ResourceContentAcceptanceAccess.Proxy,
+#endif
             AutomaticDecompression = DecompressionMethods.None
         });
 

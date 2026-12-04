@@ -1,4 +1,4 @@
-#if (UNITY_6000_3_OR_NEWER && !ENABLE_JSON_CATALOG) || (!UNITY_6000_3_OR_NEWER && ENABLE_BINARY_CATALOG)
+#if YL_ADDRESSABLES_5 || ENABLE_BINARY_CATALOG
 #define YL_RESOURCE_BINARY_CATALOG
 #endif
 using System;
@@ -29,15 +29,44 @@ namespace YLFramework.Resource
         internal const string RuntimeToken = "{UnityEngine.AddressableAssets.Addressables.RuntimePath}";
         internal const string CatalogId = "AddressablesMainContentCatalog";
         private const string LegacyProvider = "UnityEngine.ResourceManagement.ResourceProviders.LegacyResourcesProvider";
-#if YL_RESOURCE_BINARY_CATALOG
+#if YL_ADDRESSABLES_5
+        internal const string AddressablesVersion = "5.0.0";
         internal const string CatalogName = "catalog.bin";
+        internal static Type CatalogDataType => typeof(BinaryContentCatalogData);
+        internal static Type CatalogProviderType => typeof(BinaryCatalogProvider);
+        internal static string CatalogPayloadProviderId => BinaryContentCatalogData.kBinaryAssetProviderId;
+#else
+        internal const string AddressablesVersion = "1.29.0";
+        internal static Type CatalogDataType => typeof(ContentCatalogData);
+        internal static Type CatalogProviderType => typeof(ContentCatalogProvider);
+#if ENABLE_BINARY_CATALOG
+        internal const string CatalogName = "catalog.bin";
+        // 1.29 在运行时以闭合泛型的 FullName 标记二进制 Provider。
+        internal static string CatalogPayloadProviderId { get; } =
+            "UnityEngine.ResourceManagement.ResourceProviders.BinaryAssetProvider`1[[" +
+            typeof(ContentCatalogData).AssemblyQualifiedName.Replace(
+                typeof(ContentCatalogData).FullName, typeof(ContentCatalogData).FullName + "+Serializer") + "]]";
 #else
         internal const string CatalogName = "catalog.json";
+        internal static string CatalogPayloadProviderId => typeof(JsonAssetProvider).FullName;
 #endif
-#if UNITY_6000_3_OR_NEWER
-        private const string AddressablesVersion = "2.10.3";
+#endif
+
+#if YL_RESOURCE_BINARY_CATALOG
+        private static readonly MethodInfo _loadBinaryCatalog = CatalogDataType.GetMethod("LoadFromFile",
+            BindingFlags.Static | BindingFlags.NonPublic, null,
+#if YL_ADDRESSABLES_5
+            new[] { typeof(string), typeof(bool) }, null);
 #else
-        private const string AddressablesVersion = "1.25.0";
+            new[] { typeof(string) }, null);
+#endif
+        private static readonly FieldInfo _binaryCatalogReader =
+            CatalogDataType.GetField("m_Reader", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly MethodInfo _readBinaryCatalog = _binaryCatalogReader?.FieldType.GetMethod("ReadObject",
+            BindingFlags.Instance | BindingFlags.Public, null,
+            new[] { typeof(Type), typeof(uint), typeof(uint).MakeByRefType(), typeof(bool) }, null);
+        private static readonly MethodInfo _createBinaryLocator = CatalogDataType.GetMethod("CreateCustomLocator",
+            BindingFlags.Instance | BindingFlags.NonPublic, null, new[] { typeof(string), typeof(string) }, null);
 #endif
 
         private readonly ContentCatalogData _data;
@@ -67,31 +96,27 @@ namespace YLFramework.Resource
         internal static ResourceContentCatalog ReadLocal(string path)
         {
             var data = ReadCatalogData(path);
+            return new ResourceContentCatalog(CreateLocator(data), data);
+        }
+
+        internal static IResourceLocator CreateLocator(ContentCatalogData data)
+        {
 #if YL_RESOURCE_BINARY_CATALOG
-#if UNITY_6000_3_OR_NEWER
-            var signature = new[] { typeof(string), typeof(string) };
-            var arguments = new object[] { CatalogId, null };
-#else
-            // 1.25 的二进制定位器单独接收缓存容量，沿用官方默认值。
-            var signature = new[] { typeof(string), typeof(string), typeof(int) };
-            var arguments = new object[] { CatalogId, null, Type.Missing };
-#endif
-            var create = typeof(ContentCatalogData).GetMethod("CreateCustomLocator", BindingFlags.Instance | BindingFlags.NonPublic,
-                null, signature, null);
-            if (create == null)
+            if (_createBinaryLocator == null)
             {
                 throw new InvalidDataException("The installed binary Catalog locator is unsupported.");
             }
+
             try
             {
-                return new ResourceContentCatalog((IResourceLocator)create.Invoke(data, arguments), data);
+                return (IResourceLocator)_createBinaryLocator.Invoke(data, new object[] { CatalogId, null });
             }
             catch (TargetInvocationException error)
             {
                 throw new InvalidDataException("The binary Catalog has no usable business locator.", error.InnerException ?? error);
             }
 #else
-            return new ResourceContentCatalog(data.CreateLocator(), data);
+            return data.CreateLocator();
 #endif
         }
 
@@ -101,37 +126,23 @@ namespace YLFramework.Resource
             {
                 throw new InvalidDataException("The selected Catalog format does not match the installed Addressables version.");
             }
+
 #if YL_RESOURCE_BINARY_CATALOG
-            var type = typeof(ContentCatalogData);
-#if UNITY_6000_3_OR_NEWER
-            var loadSignature = new[] { typeof(string), typeof(bool) };
-            var loadArguments = new object[] { path, false };
-            var readSignature = new[] { typeof(Type), typeof(uint), typeof(uint).MakeByRefType(), typeof(bool) };
-            var readArguments = new object[] { type, 0u, 0u, false };
-#else
-            var loadSignature = new[] { typeof(string), typeof(int) };
-            var loadArguments = new object[] { path, Type.Missing };
-            var readSignature = new[] { typeof(Type), typeof(uint), typeof(bool) };
-            var readArguments = new object[] { type, 0u, false };
-#endif
-            var load = type.GetMethod("LoadFromFile", BindingFlags.Static | BindingFlags.NonPublic, null, loadSignature, null);
-            var readerField = type.GetField("m_Reader", BindingFlags.Instance | BindingFlags.NonPublic);
-            if (load == null || readerField == null)
+            if (_loadBinaryCatalog == null || _readBinaryCatalog == null)
             {
                 throw new InvalidDataException("The installed binary Catalog reader is unsupported.");
             }
+
             try
             {
-                // LoadFromFile 只包装 Addressables 的 Reader。与官方 BinaryAssetProvider 一样从偏移零读取完整对象。
-                var wrapper = load.Invoke(null, loadArguments);
-                var reader = readerField.GetValue(wrapper);
-                var deserialize = readerField.FieldType.GetMethod("ReadObject", BindingFlags.Instance | BindingFlags.Public, null,
-                    readSignature, null);
-                if (deserialize == null)
-                {
-                    throw new InvalidDataException("The installed binary Catalog deserializer is unsupported.");
-                }
-                return (ContentCatalogData)deserialize.Invoke(reader, readArguments) ??
+                // 使用官方 Reader 从偏移零读取完整 Catalog（含 Provider 注册），并保留原始 AA5 路由用于验证。
+#if YL_ADDRESSABLES_5
+                var wrapper = _loadBinaryCatalog.Invoke(null, new object[] { path, false });
+#else
+                var wrapper = _loadBinaryCatalog.Invoke(null, new object[] { path });
+#endif
+                var reader = _binaryCatalogReader.GetValue(wrapper);
+                return (ContentCatalogData)_readBinaryCatalog.Invoke(reader, new object[] { CatalogDataType, 0u, 0u, false }) ??
                     throw new InvalidDataException("The binary Catalog is missing its content data.");
             }
             catch (TargetInvocationException error)
@@ -139,14 +150,32 @@ namespace YLFramework.Resource
                 throw new InvalidDataException("The binary Catalog could not be read.", error.InnerException ?? error);
             }
 #else
-            var data = JsonUtility.FromJson<ContentCatalogData>(File.ReadAllText(path));
-            if (data == null)
-            {
+            return JsonUtility.FromJson<ContentCatalogData>(File.ReadAllText(path)) ??
                 throw new InvalidDataException("The JSON Catalog is missing its content data.");
-            }
-            return data;
 #endif
         }
+
+#if UNITY_EDITOR
+        internal static ContentCatalogData CreateCatalogData(IList<ContentCatalogDataEntry> entries, string id)
+        {
+#if YL_ADDRESSABLES_5
+            var data = new BinaryContentCatalogData(id);
+            data.SetData(entries);
+            return data;
+#else
+            return new ContentCatalogData(entries, id);
+#endif
+        }
+
+        internal static byte[] SerializeCatalogData(ContentCatalogData data)
+        {
+#if YL_RESOURCE_BINARY_CATALOG
+            return data.SerializeToByteArray();
+#else
+            return Encoding.UTF8.GetBytes(JsonUtility.ToJson(data));
+#endif
+        }
+#endif
 
         internal static void RequireStartupSettings(Stream settings, string catalogRoute, string targetPlatform)
         {
@@ -163,14 +192,15 @@ namespace YLFramework.Resource
                 !(data["m_CatalogLocations"] is JArray locations) || locations.Count != 1 ||
                 !(locations[0]["m_Keys"] is JArray keys) || keys.Count != 1 || keys[0].Value<string>() != CatalogId ||
                 !(locations[0]["m_Dependencies"] is JArray dependencies) || dependencies.Count != 0 ||
-                locations[0]["m_Provider"]?.Value<string>() != typeof(ContentCatalogProvider).FullName ||
+                locations[0]["m_Provider"]?.Value<string>() != CatalogProviderType.FullName ||
                 locations[0]["m_InternalId"]?.Value<string>() != catalogRoute)
             {
                 throw new InvalidDataException("The installed settings must register one local Catalog without hash or initialization hooks.");
             }
             var runtimeData = JsonUtility.FromJson<ResourceManagerRuntimeData>(data.ToString(Formatting.None));
             var location = new ResourceLocationMap("SettingsAudit", runtimeData.CatalogLocations);
-            if (!location.Locate(CatalogId, typeof(ContentCatalogData), out var catalogs) || catalogs.Count != 1)
+            if (!location.Locate(CatalogId, CatalogDataType, out var catalogs) || catalogs.Count != 1 ||
+                catalogs[0].ResourceType != CatalogDataType)
                 throw new InvalidDataException("The runtime settings do not register the official Catalog type.");
         }
 
@@ -233,7 +263,7 @@ namespace YLFramework.Resource
                 bool isBuiltInScene = IsBuiltInScene(location);
                 bool isPackedProvider = IsStockId(location.ProviderId, typeof(BundledAssetProvider));
                 bool isScene = location.ResourceType == typeof(SceneInstance) && location.Data == null &&
-                    (isBuiltInScene || location.ProviderId == typeof(SceneProvider).FullName || isPackedProvider && dependencies.Length > 0) &&
+                    (isBuiltInScene || location.ProviderId == ResourceSystem.OfficialSceneProviderId || isPackedProvider && dependencies.Length > 0) &&
                     dependencies.All(item => item.Route != null);
                 bool isLegacy = location.ProviderId == LegacyProvider && dependencies.Length == 0;
 
@@ -284,7 +314,7 @@ namespace YLFramework.Resource
                 if (isScene)
                     _sceneRoutes.Add((internalId, location.ProviderId, location.PrimaryKey));
 
-                if (manager != null && !isBuiltInScene && location.ProviderId != typeof(SceneProvider).FullName)
+                if (manager != null && !isBuiltInScene && location.ProviderId != ResourceSystem.OfficialSceneProviderId)
                 {
                     // SceneProvider owns scene loading. The packed location's asset provider is only a Catalog identity.
                     var provider = manager.GetResourceProvider(isScene ? null :
@@ -296,7 +326,7 @@ namespace YLFramework.Resource
                         throw new InvalidDataException("The selected Catalog location resolved to an unexpected provider.");
                 }
 
-                if (!isBuiltInScene && location.ProviderId != typeof(SceneProvider).FullName)
+                if (!isBuiltInScene && location.ProviderId != ResourceSystem.OfficialSceneProviderId)
                     _suppliedProviders.Add(location.ProviderId);
                 if (route != null)
                 {
@@ -445,7 +475,7 @@ namespace YLFramework.Resource
                       _extensionProviders.Contains(provider.Id) && typeof(IResourceProvider).IsAssignableFrom(type)))
                     throw new InvalidDataException("The Catalog registers an unsupported resource provider.");
 
-                // 1.25 官方 Catalog 可重复输出相同注册。区分同一项与同 ID 的不同配置。
+                // 官方 Catalog 可重复输出相同注册。区分同一项与同 ID 的不同配置。
                 string identity = ProviderData(provider);
                 if (declared.TryGetValue(provider.Id, out var existing) && existing != identity)
                     throw new InvalidDataException("The Catalog has ambiguous registrations for one resource provider.");
@@ -455,7 +485,7 @@ namespace YLFramework.Resource
                 throw new InvalidDataException("The Catalog refers to unregistered providers: " +
                     string.Join(", ", _suppliedProviders.Except(declared.Keys, StringComparer.Ordinal)));
 
-            if (_data.SceneProviderData.ObjectType.Value != typeof(SceneProvider) ||
+            if (!ResourceSystem.IsOfficialSceneProvider(_data.SceneProviderData.ObjectType.Value) ||
                 _data.InstanceProviderData.ObjectType.Value != typeof(InstanceProvider))
                 throw new InvalidDataException("The Catalog must use the default scene and instance providers.");
         }

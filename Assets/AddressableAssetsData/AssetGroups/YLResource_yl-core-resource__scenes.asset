@@ -21,15 +21,20 @@ MonoBehaviour:
     m_SerializedLabels:
     - yl-core-resource/scenes
     FlaggedDuringContentUpdateRestriction: 0
+    m_FolderGuid:
   - m_GUID: ac85017a8b836064593eeb23fb9d0fe4
     m_Address: yl-core-resource/YLCoreSmokeScene
     m_ReadOnly: 0
     m_SerializedLabels:
     - yl-core-resource/scenes
     FlaggedDuringContentUpdateRestriction: 0
+    m_FolderGuid:
   m_ReadOnly: 0
   m_Settings: {fileID: 11400000, guid: f5e1b459864e8bc4ba5c3b59b2d9aafc, type: 2}
   m_SchemaSet:
     m_Schemas:
     - {fileID: 11400000, guid: d19879b1f4b009245aed3de8bbccba08, type: 2}
     - {fileID: 11400000, guid: a55b560c7eaab8b4ca452a17a9a17f4b, type: 2}
+    m_SchemaDisplayOrder: []
+  m_IncludeInBuild: 1
+  m_IncludeInBuildMigrated: 1

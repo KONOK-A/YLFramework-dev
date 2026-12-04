@@ -1336,7 +1336,12 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var update = profile.codeGroup.GetSchema<ContentUpdateGroupSchema>();
             var localLoadPath = new ProfileValueReference();
             localLoadPath.SetVariableByName(profile.addressableSettings, AddressableAssetSettings.kLocalLoadPath);
-            if (bundle == null || !bundle.IncludeInBuild || !bundle.IncludeAddressInCatalog || update == null || update.StaticContent ||
+#if YL_ADDRESSABLES_5
+            var includesCode = profile.codeGroup.IncludeInBuild && bundle && bundle.IsEnabled && update && update.IsEnabled;
+#else
+            var includesCode = bundle && bundle.IncludeInBuild && update;
+#endif
+            if (!includesCode || !bundle.IncludeAddressInCatalog || update.StaticContent ||
                 !profile.addressableSettings.BuildRemoteCatalog ||
                 bundle.LoadPath.Id == localLoadPath.Id)
             {
@@ -1358,6 +1363,9 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 .Append(HybridCLRManifest.ManifestPath).ToArray();
             var all = new List<AddressableAssetEntry>();
             profile.addressableSettings.GetAllAssets(all, false);
+#if YL_ADDRESSABLES_5
+            var bundle = profile.codeGroup.GetSchema<BundledAssetGroupSchema>();
+#endif
             var inputs = new List<(string Guid, string Key)>();
             foreach (var relative in paths)
             {
@@ -1374,6 +1382,18 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 {
                     throw new InvalidDataException("Official Addressables entry conflicts with the canonical generated source/key: " + key);
                 }
+#if YL_ADDRESSABLES_5
+                var existing = profile.addressableSettings.FindAssetEntry(guid);
+                if (existing != null)
+                {
+                    existing.GetCatalogFolderKey(bundle.IncludeFolderKeysInCatalog, bundle.IncludeAddressesForFolderChildren,
+                        out var includesAddress);
+                    if (!includesAddress)
+                    {
+                        throw new InvalidDataException("The Addressables folder policy suppresses the canonical code address: " + key);
+                    }
+                }
+#endif
                 inputs.Add((guid, key));
             }
             foreach (var payload in manifest.HotUpdateAssemblies.Concat(manifest.AotMetadata))

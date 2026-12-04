@@ -33,6 +33,7 @@ namespace YLFramework.Acceptance
         public const string TextKey = "acceptance/text";
         public const string PrefabKey = "acceptance/prefab";
         public const string SceneKey = "acceptance/scene";
+        public const string BootSceneName = "Player";
         public const string CachedKey = "acceptance/cached";
         public const string ParallelKey = "acceptance/parallel";
         public const string BatchLabel = "acceptance-performance-texts";
@@ -58,6 +59,7 @@ namespace YLFramework.Acceptance
             public string publishedSourceSha256, guidOnlyKey, suppressedGuidKey, packedSpriteGuid;
             public bool graphics, scopeCloseBenchmark, encryptedRemoteGroup, verifiedSizeSnapshot, packedResourceImageTypedTargets;
             public string heldDownload;
+            public string builtInScenePath, catalogEncoding, catalogName, scriptableBuildPipelineVersion;
         }
 
         [Serializable]
@@ -75,6 +77,7 @@ namespace YLFramework.Acceptance
             public bool isEditor, isBatchMode, cacheBefore, cacheAfter;
             public string buildFlavor;
             public string publishedSourceSha256;
+            public string builtInScenePath, catalogEncoding, catalogName, scriptableBuildPipelineVersion;
             public Performance performance;
             public ScopeCloseMeasurement scopeClose;
             public PackedSpriteEvidence packedSprite;
@@ -414,6 +417,11 @@ namespace YLFramework.Acceptance
                     finally { SceneManager.sceneUnloaded -= unloaded; }
                 }
                 _checks.Add("AdditiveSceneClosed");
+                if (_build.catalogEncoding == "binary-v1")
+                {
+                    VerifyBuildSettingsSceneAliases();
+                    _checks.Add("BuildSettingsSceneAliases");
+                }
 
                 AssetBundleRequestOptions bundle = null;
                 var locations = Addressables.LoadResourceLocationsAsync(CachedKey, typeof(TextAsset));
@@ -654,6 +662,21 @@ namespace YLFramework.Acceptance
 #else
             throw new InvalidOperationException("Generated publication keys are only compiled in the isolated acceptance Player.");
 #endif
+        }
+
+        private void VerifyBuildSettingsSceneAliases()
+        {
+            var catalog = Addressables.ResourceLocators.Single(locator => locator.LocatorId == "AddressablesMainContentCatalog");
+            string path = _build.builtInScenePath;
+            string locationId = path.Substring("Assets/".Length, path.Length - "Assets/".Length - ".unity".Length);
+            Require(SceneManager.GetActiveScene().path == path && SceneUtility.GetScenePathByBuildIndex(0) == path,
+                "The configured scene did not boot as native scene index zero.");
+            Require(catalog.Locate(0, typeof(SceneInstance), out var byIndex) && byIndex.Count == 1 &&
+                catalog.Locate(BootSceneName, typeof(SceneInstance), out var byName) && byName.Count == 1 &&
+                byIndex[0].InternalId == locationId && byName[0].InternalId == locationId &&
+                string.IsNullOrEmpty(byIndex[0].ProviderId) && string.IsNullOrEmpty(byName[0].ProviderId) &&
+                !byIndex[0].HasDependencies && !byName[0].HasDependencies && !catalog.Locate("0", typeof(SceneInstance), out _),
+                "The legacy binary Catalog must publish exact integer and named aliases for the native Build Settings scene.");
         }
 
         private IEnumerator VerifyPackedSprite(string address)
@@ -1497,7 +1520,9 @@ namespace YLFramework.Acceptance
                 owner.buildToken == _build.buildToken && owner.inputHash == _build.inputHash && owner.contentHash == _build.contentHash &&
                 owner.buildFlavor == _build.buildFlavor && owner.scopeCloseBenchmark == _build.scopeCloseBenchmark &&
                 owner.encryptedRemoteGroup == _build.encryptedRemoteGroup && owner.verifiedSizeSnapshot == _build.verifiedSizeSnapshot &&
-                owner.heldDownload == _build.heldDownload &&
+                owner.heldDownload == _build.heldDownload && owner.catalogEncoding == _build.catalogEncoding &&
+                owner.catalogName == _build.catalogName && owner.builtInScenePath == _build.builtInScenePath &&
+                owner.scriptableBuildPipelineVersion == _build.scriptableBuildPipelineVersion &&
                 !string.IsNullOrEmpty(_build.publishedSourceSha256) && owner.publishedSourceSha256 == _build.publishedSourceSha256 &&
                 owner.guidOnlyKey == _build.guidOnlyKey && owner.suppressedGuidKey == _build.suppressedGuidKey &&
                 !string.IsNullOrEmpty(_build.packedSpriteGuid) && owner.packedSpriteGuid == _build.packedSpriteGuid &&
@@ -1525,7 +1550,9 @@ namespace YLFramework.Acceptance
             _report = new Report
             {
                 buildToken = _build.buildToken, inputHash = _build.inputHash, contentHash = _build.contentHash,
-                publishedSourceSha256 = _build.publishedSourceSha256,
+                publishedSourceSha256 = _build.publishedSourceSha256, catalogEncoding = _build.catalogEncoding,
+                catalogName = _build.catalogName, builtInScenePath = _build.builtInScenePath,
+                scriptableBuildPipelineVersion = _build.scriptableBuildPipelineVersion,
                 unityVersion = Application.unityVersion, addressablesVersion = _build.addressablesVersion,
                 addressablesAssemblyVersion = typeof(Addressables).Assembly.GetName().Version.ToString(), stripping = _build.stripping,
                 graphicsDeviceType = SystemInfo.graphicsDeviceType.ToString(), platform = Application.platform.ToString(),

@@ -217,12 +217,15 @@ try {
     if (($PackageSource -ceq 'Registry' -and -not ($profileName -ceq 'DOTween' -and $DOTweenSdkMode -ceq 'Absent')) -or
         ($PackageSource -ceq 'LocalTarball' -and $profileName -cin @('ExcelGameplay', 'ReddotSave', 'MovementOverlap', 'AllPackages'))) { $inputPaths += @('Tools/Testing/RegistryLifecycleEntry.cs', 'Tools/Testing/Common/RegistryLifecycle.ps1') }
     if ($artifact) {
-        $manifestObject = New-YLRegistryHostManifest -PackageSource $PackageSource -Release $source.release -EntryPackage $definition.id -EntryPackages $definition.roots -RegistryUrl $source.registryUrl
+        $manifestObject = New-YLRegistryHostManifest -PackageSource $PackageSource -Release $source.release -EntryPackage $definition.id -EntryPackages $definition.roots -RegistryUrl $source.registryUrl -EditorVersion $editor.version
         $dependencies = $manifestObject.dependencies
         $summary['release'] = @{ sourceCommit = $source.release.sourceCommit; manifestSha256 = $source.release.sha256; producer = $source.release.producer }
         $summary['acceptanceKind'] = if ($PackageSource -ceq 'LocalTarball') { 'ArtifactPreflight' } else { 'RegistryInstallation' }
     } else {
         $dependencies = [ordered]@{ 'com.unity.ugui' = $editor.ugui }
+        if ('com.kano.ylframework' -cin $products.id) {
+            $dependencies['com.unity.addressables'] = Get-YLUnityAddressablesVersion $editor
+        }
         $profileManifest = [IO.File]::ReadAllText((Join-Path $repository $profileInputs[0])) | ConvertFrom-Json -AsHashtable -DateKind String
         $profileLock = [IO.File]::ReadAllText((Join-Path $repository $profileInputs[1])) | ConvertFrom-Json -AsHashtable -DateKind String
         foreach ($item in $profileManifest['dependencies'].GetEnumerator()) {
@@ -358,6 +361,9 @@ try {
         $report['packages'] -isnot [array] -or $report['packages'].Count -ne $expectedPackages.Count) { throw 'Integration report lacks actual complete compilation evidence.' }
     $lockPath = Get-YLHostManagedPath $hostRecord 'Packages/packages-lock.json'
     $actualLock = (Read-YLIntegrationJson $lockPath).ToString() | ConvertFrom-Json -AsHashtable -DateKind String
+    if (-not $artifact -and 'com.kano.ylframework' -cin $products.id) {
+        Assert-YLResourcePackageGraph -Lock $actualLock -Rows $report['resolvedDependencies'] -EditorVersion $editor.version
+    }
     if ($artifact) {
         Assert-YLRegistryCacheObservation -Actual $report['cacheEnvironment'] -CacheRoot $cache.path
         $sdkDeps = if ($profileName -cin @('HybridCLR', 'AllPackages')) { $sdk.dependencies } else { @{} }

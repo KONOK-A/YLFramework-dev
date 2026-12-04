@@ -776,7 +776,7 @@ namespace YLFramework.Tests.Resource
             if (!reopenExistingSettings)
             {
                 var version = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(AddressableAssetSettings).Assembly).version;
-                if (version == "2.10.3")
+                if (version == "5.0.0")
                 {
                     var rawSettings = ParseSerializedObject(savedJson[_settings]);
                     Assert.That((string)rawSettings["m_AssetBundleProviderType"]["m_ClassName"], Is.Null.Or.Empty);

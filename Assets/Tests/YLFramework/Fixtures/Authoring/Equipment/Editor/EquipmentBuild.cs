@@ -9,7 +9,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
-using UnityEditor.AddressableAssets.Build.DataBuilders;
+using UnityEditor.AddressableAssets.Build;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.Build.Reporting;
@@ -214,9 +214,9 @@ namespace YLFramework.Tests.EquipmentAcceptance
                 settings.DisableCatalogUpdateOnStartup = true;
                 settings.BuildRemoteCatalog = false;
                 settings.BuildAddressablesWithPlayerBuild = AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
-                int packed = settings.DataBuilders.FindIndex(builder => builder is BuildScriptPackedMode);
-                Require(packed >= 0, "The official packed Player content builder is missing.");
-                settings.ActivePlayerDataBuilderIndex = packed;
+                Require(settings.ActivePlayerDataBuilder != null &&
+                    settings.ActivePlayerDataBuilder.CanBuildData<AddressablesPlayerBuildResult>(),
+                    "The new official settings must select a Player content builder.");
                 var group = settings.DefaultGroup;
                 var bundle = group.GetSchema<BundledAssetGroupSchema>();
                 Require(bundle != null, "The official bundled group schema is missing.");

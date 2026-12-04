@@ -43,7 +43,7 @@ namespace YLFramework.Acceptance
             RejectLinks(definition);
             var fixture = JsonUtility.FromJson<HeldFixture>(File.ReadAllText(definition));
             Require(fixture != null && fixture.buildToken == _build.buildToken && fixture.protectedPath == Path.GetFileName(fixture.protectedPath) &&
-                fixture.catalog == (_build.addressablesVersion == "2.10.3" ? "catalog.bin" : "catalog.json") && fixture.deliveredBytes > 0,
+                fixture.catalog == _build.catalogName && fixture.deliveredBytes > 0,
                 "The P0-B fixture does not identify the shipped remote bundle.");
             row.catalogSha256 = FileDigest(Path.Combine(Addressables.RuntimePath, fixture.catalog));
             Require(row.catalogSha256 == fixture.catalogSha256, "P0-B did not open the shipped default catalog.");

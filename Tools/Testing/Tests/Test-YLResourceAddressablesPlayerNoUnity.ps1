@@ -31,7 +31,7 @@ $sandbox = Join-Path (Get-YLTestPath $TemporaryRoot) ('yl-resource-player-contra
 $null = [IO.Directory]::CreateDirectory($sandbox)
 $manifest = @{
     buildToken = '1234567890abcdef1234567890abcdef'; inputHash = ('a' * 64); contentHash = ('b' * 64)
-    unityVersion = '6000.3.27f1'; addressablesVersion = '2.10.3'; stripping = 'Medium'; graphics = $false; buildFlavor = 'Release'
+    unityVersion = '6000.3.27f1'; addressablesVersion = '5.0.0'; stripping = 'Medium'; graphics = $false; buildFlavor = 'Release'
     playerRoot = $sandbox
 }
 $process = [pscustomobject]@{
@@ -158,7 +158,7 @@ foreach ($change in @(
     @{ field = 'pid'; value = 1 }, @{ field = 'round'; value = 2 }, @{ field = 'isEditor'; value = $true },
     @{ field = 'backend'; value = 'Mono' }, @{ field = 'pointerBits'; value = 32 },
     @{ field = 'platform'; value = 'WindowsEditor' }, @{ field = 'stripping'; value = 'Low' }, @{ field = 'buildFlavor'; value = 'Development' },
-    @{ field = 'addressablesVersion'; value = '1.25.0' }, @{ field = 'unityVersion'; value = '2022.3.62f3' },
+    @{ field = 'addressablesVersion'; value = '1.29.0' }, @{ field = 'unityVersion'; value = '2022.3.62f3' },
     @{ field = 'cacheBefore'; value = $true }, @{ field = 'cacheAfter'; value = $false },
     @{ field = 'downloadBytesBefore'; value = 0 }, @{ field = 'downloadBytesAfter'; value = 1 },
     @{ field = 'leaseCount'; value = 1 }, @{ field = 'scopeCount'; value = 1 },

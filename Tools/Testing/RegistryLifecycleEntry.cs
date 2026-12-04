@@ -21,6 +21,7 @@ namespace YLFramework.Testing
     public static class RegistryLifecycleEntry
     {
         private const string RequestFlag = "-ylRegistryLifecycleRequest";
+        private const string Addressables = "com.unity.addressables";
         private static Context current;
         private static ListRequest listing;
         private static RemoveRequest removing;
@@ -111,7 +112,7 @@ namespace YLFramework.Testing
                     AssertPackages(current, packages, current.before);
                     var remove = Object(Value(current.before, "dependencies")).Keys.Except(Object(Value(current.after, "dependencies")).Keys, StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray();
                     var add = Object(Value(current.after, "dependencies")).Keys.Except(Object(Value(current.before, "dependencies")).Keys, StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal)
-                        .Select(id => Text(current.request, "packageOrigin") == "Registry" ? id + "@" + Text(Object(Value(current.original, "dependencies")), id) : Text(Object(Value(current.original, "dependencies")), id)).ToArray();
+                        .Select(id => Text(current.request, "packageOrigin") == "Registry" || id == Addressables ? id + "@" + Text(Object(Value(current.original, "dependencies")), id) : Text(Object(Value(current.original, "dependencies")), id)).ToArray();
                     operation = new Operation
                     {
                         requestSha256 = current.sha256, hostId = Text(current.request, "hostId"), resultId = Text(current.request, "resultId"),
@@ -274,9 +275,19 @@ namespace YLFramework.Testing
                 throw new InvalidOperationException("Registry lifecycle requires the CI producer receipt.");
             var original = Read(Text(request, "originalManifest"));
             var dependencies = Object(Value(original, "dependencies"));
-            var direct = Text(request, "packageOrigin") == "Registry" ? roots : Closure(released, roots);
-            if (original.Count != 2 || dependencies.Count != direct.Length || direct.Any(id => !dependencies.ContainsKey(id)))
-                throw new InvalidOperationException("The original artifact manifest must declare its exact frozen direct roots/closure.");
+            var closure = Closure(released, roots);
+            var direct = Text(request, "packageOrigin") == "Registry" ? roots : closure;
+            bool usesResource = closure.Contains("com.kano.ylframework");
+            string addressablesVersion = usesResource ? Application.unityVersion switch
+            {
+                "2022.3.62f3" or "2022.3.62f3c1" => "1.29.0",
+                "6000.3.27f1" => "5.0.0",
+                _ => throw new InvalidOperationException("No Addressables profile is declared for this Editor.")
+            } : null;
+            if (original.Count != 2 || dependencies.Count != direct.Length + (usesResource ? 1 : 0) ||
+                direct.Any(id => !dependencies.ContainsKey(id)) ||
+                (usesResource ? Text(dependencies, Addressables) != addressablesVersion : dependencies.ContainsKey(Addressables)))
+                throw new InvalidOperationException("The original artifact manifest must declare the exact frozen roots/closure and required official Addressables pin.");
             foreach (var id in direct)
             {
                 var row = released.Single(p => Text(p, "id") == id);
@@ -390,7 +401,13 @@ namespace YLFramework.Testing
         {
             var expected = new Dictionary<string, object>(original, StringComparer.Ordinal);
             var dependencies = Object(Value(original, "dependencies"));
-            expected["dependencies"] = (origin == "Registry" ? roots : Closure(released, roots)).ToDictionary(id => id, id => Value(dependencies, id), StringComparer.Ordinal);
+            var closure = Closure(released, roots);
+            var direct = (origin == "Registry" ? roots : closure).ToDictionary(id => id, id => Value(dependencies, id), StringComparer.Ordinal);
+            if (closure.Contains("com.kano.ylframework"))
+            {
+                direct.Add(Addressables, Value(dependencies, Addressables));
+            }
+            expected["dependencies"] = direct;
             return expected;
         }
 
@@ -407,7 +424,7 @@ namespace YLFramework.Testing
         private static void AssertPackages(Context context, PackageRow[] packages, Dictionary<string, object> manifest)
         {
             var direct = Object(Value(manifest, "dependencies"));
-            var expected = Closure(context.released, direct.Keys.ToArray());
+            var expected = Closure(context.released, direct.Keys.Where(id => id != Addressables).ToArray());
             var own = packages.Where(p => p.name.StartsWith("com.kano.", StringComparison.Ordinal)).ToArray();
             if (!new HashSet<string>(own.Select(p => p.name), StringComparer.Ordinal).SetEquals(expected))
                 throw new InvalidOperationException("The actual resolved graph contains missing/remaining own packages.");
@@ -453,7 +470,7 @@ namespace YLFramework.Testing
             if (!(Value(state, "requestStatusObserved") is bool observed) || (observed ? requestStatus != "Success" : requestStatus != "")) throw new InvalidOperationException("Invalid removal observation types/status.");
             var remove = Object(Value(context.before, "dependencies")).Keys.Except(Object(Value(context.after, "dependencies")).Keys, StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray();
             var add = Object(Value(context.after, "dependencies")).Keys.Except(Object(Value(context.before, "dependencies")).Keys, StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal)
-                .Select(id => Text(context.request, "packageOrigin") == "Registry" ? id + "@" + Text(Object(Value(context.original, "dependencies")), id) : Text(Object(Value(context.original, "dependencies")), id)).ToArray();
+                .Select(id => Text(context.request, "packageOrigin") == "Registry" || id == Addressables ? id + "@" + Text(Object(Value(context.original, "dependencies")), id) : Text(Object(Value(context.original, "dependencies")), id)).ToArray();
             var kind = add.Length == 0 && remove.Length == 1 ? "Remove" : "AddAndRemove";
             if (Text(state, "phase") != Text(context.request, "phase") || Text(state, "requestKind") != kind || !Strings(state, "entryPackages").SequenceEqual(context.roots) ||
                 !Strings(state, "removePackages").SequenceEqual(remove) || !Strings(state, "addPackages").SequenceEqual(add) ||

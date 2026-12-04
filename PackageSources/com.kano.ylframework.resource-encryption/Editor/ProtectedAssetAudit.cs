@@ -84,7 +84,7 @@ namespace YLFramework.Resource.Encryption.Editor
                     .Select(path => (path, "Resources " + resource)))).ToArray();
         }
 
-        internal void AuditLayout(BuildLayout layout, EncryptedPackedBuilder builder)
+        internal void AuditLayout(BuildLayout layout, EncryptedContentBuilder builder)
         {
             if (layout == null || layout.BuildTarget != BuildTarget.StandaloneWindows64 || !string.IsNullOrEmpty(layout.BuildError))
                 throw new InvalidDataException("The current official Addressables Build Layout is missing or invalid.");
@@ -94,7 +94,7 @@ namespace YLFramework.Resource.Encryption.Editor
             var byKey = builder.Bundles.Values.ToDictionary(row => row.OriginalKey, StringComparer.Ordinal);
             var byFile = builder.Bundles.Values.ToDictionary(row => row.FileName, StringComparer.Ordinal);
             var places = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-            var explicitSites = new Dictionary<string, (BuildLayout.ExplicitAsset Asset, EncryptedPackedBuilder.PackedBundle Bundle)>(StringComparer.Ordinal);
+            var explicitSites = new Dictionary<string, (BuildLayout.ExplicitAsset Asset, EncryptedContentBuilder.PackedBundle Bundle)>(StringComparer.Ordinal);
             foreach (var (bundle, owner, shared) in inventory)
             {
                 if (!seen.Add(bundle.Name) || !byFile.TryGetValue(bundle.Name, out var packed) || packed.IsShared != shared ||
@@ -177,7 +177,7 @@ namespace YLFramework.Resource.Encryption.Editor
         }
 
         private static void CheckLayoutEdges(string bundle, List<BuildLayout.Bundle> layout, string[] sbp,
-            Dictionary<string, EncryptedPackedBuilder.PackedBundle> byKey)
+            Dictionary<string, EncryptedContentBuilder.PackedBundle> byKey)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             if ((layout != null && layout.Any(dependency => dependency == null || !seen.Add(dependency.Name))) ||
@@ -185,8 +185,8 @@ namespace YLFramework.Resource.Encryption.Editor
                 throw new InvalidDataException("Build Layout and SBP Bundle dependencies disagree: " + bundle);
         }
 
-        private static HashSet<string> BundleClosure(EncryptedPackedBuilder.PackedBundle root,
-            Dictionary<string, EncryptedPackedBuilder.PackedBundle> byKey)
+        private static HashSet<string> BundleClosure(EncryptedContentBuilder.PackedBundle root,
+            Dictionary<string, EncryptedContentBuilder.PackedBundle> byKey)
         {
             var pending = new Stack<string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);

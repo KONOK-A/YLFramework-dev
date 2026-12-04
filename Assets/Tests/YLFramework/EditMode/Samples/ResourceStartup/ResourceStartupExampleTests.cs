@@ -3,6 +3,9 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+#if YL_ADDRESSABLES_5
+using System.Reflection;
+#endif
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -274,6 +277,18 @@ namespace YLFramework.Tests.ResourceBuild
                 }
 
                 Assert.DoesNotThrow(() => ResourceStartupExampleEditor.Validate(example, settings));
+#if YL_ADDRESSABLES_5
+                group.IncludeInBuild = false;
+                Assert.That(Invalid(), Does.Contain("included official entry").And.Contain("Cue.wav"));
+                group.IncludeInBuild = true;
+                schema.IsEnabled = false;
+                Assert.That(Invalid(), Does.Contain("included official entry").And.Contain("Cue.wav"));
+                schema.IsEnabled = true;
+#else
+                schema.IncludeInBuild = false;
+                Assert.That(Invalid(), Does.Contain("included official entry").And.Contain("Cue.wav"));
+                schema.IncludeInBuild = true;
+#endif
                 schema.IncludeLabelsInCatalog = false;
                 Assert.That(Invalid(), Does.Contain(example.audioPreloadLabel));
                 schema.IncludeLabelsInCatalog = true;
@@ -297,6 +312,60 @@ namespace YLFramework.Tests.ResourceBuild
                 Assert.That(AssetDatabase.DeleteAsset(folder), Is.True);
             }
         }
+
+#if YL_ADDRESSABLES_5
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FolderPolicySuppressesNamedMessageButRetainsItsGuid(bool moveToAnotherGroup)
+        {
+            OpenBootstrap();
+            var example = Example();
+            var previousCore = example.bindCoreResourceProvider;
+            var owner = AssetDatabase.CreateFolder("Assets", "SampleFolderKeys-" + Guid.NewGuid().ToString("N"));
+            var folder = AssetDatabase.GUIDToAssetPath(owner);
+            Assert.That(folder, Does.StartWith("Assets/SampleFolderKeys-"));
+            try
+            {
+                var settings = AddressableAssetSettings.Create(folder, "Publication", true, true);
+                settings.DisableCatalogUpdateOnStartup = true;
+                var ordinary = settings.DefaultGroup;
+                foreach (var reference in new AssetReference[] { example.data, example.prefab, example.scene, example.preview, example.audioCue })
+                {
+                    var source = Settings().FindAssetEntry(reference.AssetGUID);
+                    settings.CreateOrMoveEntry(reference.AssetGUID, ordinary).SetAddress(source.address);
+                }
+                settings.FindAssetEntry(example.audioCue.AssetGUID).SetLabel(example.audioPreloadLabel, true, true);
+
+                var homeGroup = settings.CreateGroup("Message folder", false, false, false, null, typeof(BundledAssetGroupSchema));
+                var homeSchema = homeGroup.GetSchema<BundledAssetGroupSchema>();
+                homeSchema.IncludeFolderKeysInCatalog = true;
+                homeSchema.IncludeAddressesForFolderChildren = false;
+                var home = settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(Folder + "/Content"), homeGroup);
+                home.SetAddress(example.contentProjectId);
+                if (moveToAnotherGroup)
+                {
+                    ordinary.GetSchema<BundledAssetGroupSchema>().IncludeFolderKeysInCatalog = false;
+                    var moved = settings.CreateOrMoveEntry(example.message.AssetGUID, ordinary);
+                    var linkFolder = typeof(AddressableAssetEntry).GetMethod("SetHomeFolder", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Assert.That(linkFolder, Is.Not.Null);
+                    linkFolder.Invoke(moved, new object[] { home, false });
+                    Assert.That(moved.ParentFolderAddress, Is.EqualTo(home.address));
+                }
+
+                example.bindCoreResourceProvider = false;
+                Assert.DoesNotThrow(() => ResourceStartupExampleEditor.Validate(example, settings));
+                example.bindCoreResourceProvider = true;
+                var error = Assert.Throws<InvalidOperationException>(() => ResourceStartupExampleEditor.Validate(example, settings));
+                Assert.That(error.Message, Does.Contain("folder policy").And.Contain(example.contentProjectId + "/message"));
+            }
+            finally
+            {
+                example.bindCoreResourceProvider = previousCore;
+                Assert.That(AssetDatabase.AssetPathToGUID(folder), Is.EqualTo(owner));
+                Assert.That(AssetDatabase.DeleteAsset(folder), Is.True);
+            }
+        }
+#endif
 
         [Test]
         public void PublicAsyncSurfaceDoesNotSerializeRuntimeOwnersOrCompletionAsConfiguration()

@@ -21,9 +21,13 @@ MonoBehaviour:
     m_SerializedLabels:
     - yl-core-resource/views
     FlaggedDuringContentUpdateRestriction: 0
+    m_FolderGuid:
   m_ReadOnly: 0
   m_Settings: {fileID: 11400000, guid: f5e1b459864e8bc4ba5c3b59b2d9aafc, type: 2}
   m_SchemaSet:
     m_Schemas:
     - {fileID: 11400000, guid: ba04e1f8332fc9d4c827750a8a980c97, type: 2}
     - {fileID: 11400000, guid: 2cb718a9c49ebd443bfff3a821e7694c, type: 2}
+    m_SchemaDisplayOrder: []
+  m_IncludeInBuild: 1
+  m_IncludeInBuildMigrated: 1

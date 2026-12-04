@@ -350,7 +350,7 @@ namespace YLFramework.Testing
             $null=Boundary ValidateGraph @((Request),$officialEditor,$ordinaryPlayer);$checks++
         } finally {$officialAssembly.name=$originalName;$officialAssembly.sourceFiles=$originalSources}
         $bridgePackage=[UnityEditor.PackageManager.PackageInfo]::new()
-        $bridgePackage.name='com.unity.addressables';$bridgePackage.version='2.10.3'
+        $bridgePackage.name='com.unity.addressables';$bridgePackage.version='5.0.0'
         $bridgePackage.source=[UnityEditor.PackageManager.PackageSource]::Registry
         $bridgePackage.registry=[UnityEditor.PackageManager.RegistryInfo]::new();$bridgePackage.registry.url='https://packages.unity.com'
         $bridgePackage.resolvedPath=Join-Path $hostRecord.path 'Library/PackageCache/com.unity.addressables@fixture'
@@ -537,6 +537,9 @@ namespace YLFramework.Testing
         $script:valid.packages = $expected
         $mode = if ($Integration -ceq 'DOTween') { 'Required' } else { $null }
         $script:valid.assemblies = @(Get-YLPackageAssemblyPlan -Catalog $fixtureCatalog -Packages $expected -Profile $Integration -DOTweenSdkMode $mode -MetadataOnly | Where-Object enabled)
+        if ('com.kano.ylframework' -cin $ids) {
+            $direct['com.unity.addressables'] = (Get-YLResourcePackageProfile $script:valid.unityVersion).addressables
+        }
         Save $manifest @{ dependencies = $direct }; Save $lockPath @{ dependencies = $locks }
         $script:valid.manifestSha256 = (Get-FileHash -LiteralPath $manifest).Hash
         [UnityEditor.PackageManager.PackageInfo]::Registered = $script:publishedApis
@@ -608,6 +611,9 @@ namespace YLFramework.Testing
                 $locked[$api.name] = @{ source = $(if ($origin -ceq 'Registry') { 'registry' } else { 'local-tarball' }); version = $locator
                     depth = $(if ($api.isDirectDependency) { 0 } else { 1 }); dependencies = (Get-YLFixtureInternalDependencies -PackageId $api.name -Version '0.1.0-preview.1') }
                 if ($origin -ceq 'Registry') { $locked[$api.name].url = $valid.registryUrl }
+            }
+            if ('com.kano.ylframework' -cin $ids) {
+                $direct['com.unity.addressables'] = (Get-YLResourcePackageProfile $valid.unityVersion).addressables
             }
             Save $manifest @{ dependencies = $direct }; Save $lockPath @{ dependencies = $locked }
             $valid.manifestSha256 = (Get-FileHash -LiteralPath $manifest).Hash
@@ -708,7 +714,7 @@ namespace YLFramework.Testing
         $publishedLock = [IO.File]::ReadAllText($lockPath) | ConvertFrom-Json -AsHashtable
         $expectedDirect = if ($origin -ceq 'Registry') { 'com.kano.ylframework.excel,com.kano.ylframework.gameplay' }
             else { 'com.kano.ylframework,com.kano.ylframework.data-assets,com.kano.ylframework.excel,com.kano.ylframework.gameplay' }
-        Check ((@($publishedManifest.dependencies.Keys | Sort-Object) -join ',') -ceq $expectedDirect) "$origin must declare exactly its permitted direct roots."
+        Check ((@($publishedManifest.dependencies.Keys | Sort-Object) -join ',') -ceq ($expectedDirect + ',com.unity.addressables') -and $publishedManifest.dependencies['com.unity.addressables'] -ceq '1.29.0') "$origin must declare exactly its permitted direct roots and the official Addressables pin."
         foreach ($row in $rows) {
             $id = [string]$row['name']; $direct = $origin -ceq 'LocalTarball' -or $id -cin @('com.kano.ylframework.excel', 'com.kano.ylframework.gameplay')
             Check ([bool]$row['isDirectDependency'] -eq $direct -and $publishedLock.dependencies[$id].depth -eq $(if ($direct) { 0 } else { 1 })) "$origin API/lock directness and depth differ for $id."
@@ -731,7 +737,7 @@ namespace YLFramework.Testing
             $publishedApis[0].packageId = $publishedApis[0].packageId.Replace('/', '\')
             $null = Call CapturePackages (Request); $checks++
         }
-        foreach ($fault in @('source', 'version', 'url', 'package-id', 'direct', 'second-root-direct', 'manifest-direct', 'missing-second-root', 'official-direct', 'sdk-direct', 'lock-source', 'lock-version', 'lock-url', 'lock-depth', 'second-root-depth', 'lock-dependencies', 'api-dependencies', 'expected-dependencies', 'expected-content', 'expected-files', 'outside-root', 'source-copy', 'fingerprint', 'unknown-managed', 'trailing-json', 'duplicate-json', 'comment-json', 'trailing-comma', 'single-quote-json', 'sdk-payload')) {
+        foreach ($fault in @('source', 'version', 'url', 'package-id', 'direct', 'second-root-direct', 'manifest-direct', 'missing-second-root', 'official-direct', 'wrong-addressables-pin', 'sdk-direct', 'lock-source', 'lock-version', 'lock-url', 'lock-depth', 'second-root-depth', 'lock-dependencies', 'api-dependencies', 'expected-dependencies', 'expected-content', 'expected-files', 'outside-root', 'source-copy', 'fingerprint', 'unknown-managed', 'trailing-json', 'duplicate-json', 'comment-json', 'trailing-comma', 'single-quote-json', 'sdk-payload')) {
             New-PublishedFixture $origin
             $api = $publishedApis[0]; $path = Join-Path $api.resolvedPath 'package.json'
             switch ($fault) {
@@ -744,6 +750,7 @@ namespace YLFramework.Testing
                 'manifest-direct' { $m = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json -AsHashtable; if ($origin -ceq 'Registry') { $m.dependencies[$api.name] = $api.version } else { $m.dependencies.Remove($api.name) }; Save $manifest $m }
                 'missing-second-root' { $m = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json -AsHashtable; $m.dependencies.Remove('com.kano.ylframework.gameplay'); Save $manifest $m }
                 'official-direct' { $m = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json -AsHashtable; $m.dependencies['com.unity.ugui'] = '1.0.0'; Save $manifest $m }
+                'wrong-addressables-pin' { $m = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json -AsHashtable; $m.dependencies['com.unity.addressables'] = '5.0.0'; Save $manifest $m }
                 'sdk-direct' { $m = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json -AsHashtable; $m.dependencies['com.code-philosophy.hybridclr'] = '9.0.3'; Save $manifest $m }
                 'api-dependencies' { $publishedApis[2].dependencies = @() }
                 'expected-dependencies' { $valid.packages[2].dependencies = @{} }

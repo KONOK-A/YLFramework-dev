@@ -32,6 +32,11 @@ function Assert-YLResourceAddressablesPlayerReport {
     foreach ($field in @('buildToken', 'inputHash', 'contentHash', 'unityVersion', 'addressablesVersion', 'stripping', 'buildFlavor')) {
         if ($Report[$field] -isnot [string] -or $Report[$field] -cne $Build[$field]) { throw "Player build/input identity differs: $field" }
     }
+    foreach ($field in @('catalogEncoding', 'catalogName', 'scriptableBuildPipelineVersion', 'builtInScenePath')) {
+        if ($Build.Contains($field) -and $Report[$field] -cne $Build[$field]) {
+            throw "Player catalog or package runtime evidence differs: $field"
+        }
+    }
     if ($Build.buildFlavor -cnotin @('Release', 'Development')) { throw 'Unknown Player build flavor.' }
     if ([string]::IsNullOrWhiteSpace($Report.graphicsDeviceType) -or
         ($Build.graphics -and $Report.graphicsDeviceType -ceq 'Null') -or
@@ -70,6 +75,7 @@ function Assert-YLResourceAddressablesPlayerReport {
     }
     $required = @('ScopeReadOnce', 'ScopedFinalReleaseFailure', 'ProviderProgressReentrantCancel', 'IndependentLease', 'StopBusy', 'FreshVsRent', 'AdditiveSceneClosed', 'OfficialCache', 'FinalOwnershipZero')
     if ($null -ne $publicationHash) { $required += 'PackedPublishedKeys' }
+    if ($Build['catalogEncoding'] -ceq 'binary-v1') { $required += 'BuildSettingsSceneAliases' }
     $hasSprite = $Build.Contains('packedSpriteGuid') -or $Build.Contains('packedSpriteFixture')
     if ($hasSprite) { $required += 'PackedSpriteTypedOwnership', 'PackedSpriteBroadAmbiguity' }
     if ($Build.Contains('packedResourceImageTypedTargets')) {
@@ -398,6 +404,9 @@ function Invoke-YLResourceAddressablesPlayerRuns {
         if (-not $request.StartsWith($resultPrefix, [StringComparison]::OrdinalIgnoreCase) -or
             (Get-FileHash -LiteralPath $request -Algorithm SHA256).Hash.ToLowerInvariant() -cne $build.requestSha256) { throw 'The original owned build request changed.' }
         $buildRequest = Read-YLPackageEvidenceJson $request
+        foreach ($field in @('catalogEncoding', 'scriptableBuildPipelineVersion')) {
+            if ($build[$field] -cne $buildRequest[$field]) { throw "Player build differs from its request: $field" }
+        }
         if ($build['scopeCloseBenchmark'] -isnot [bool] -or
             $build.scopeCloseBenchmark -ne ($buildRequest['scopeCloseBenchmark'] -eq $true)) { throw 'Scope close workload differs from its build request.' }
         $binaryFiles = @(
@@ -407,7 +416,8 @@ function Invoke-YLResourceAddressablesPlayerRuns {
         )
         $manifest = Read-YLPackageEvidenceJson (Join-Path $build.playerRoot '.yl-resource-addressables-player.json')
         foreach ($field in @('buildToken', 'inputHash', 'contentHash', 'unityVersion', 'addressablesVersion', 'stripping', 'buildFlavor',
-                'publishedSourceSha256', 'guidOnlyKey', 'suppressedGuidKey', 'packedSpriteGuid', 'packedResourceImageTypedTargets')) {
+                'publishedSourceSha256', 'guidOnlyKey', 'suppressedGuidKey', 'packedSpriteGuid', 'packedResourceImageTypedTargets',
+                'catalogEncoding', 'catalogName', 'scriptableBuildPipelineVersion', 'builtInScenePath')) {
             if ($manifest[$field] -cne $build[$field]) { throw "The actual Player identity differs from its build report: $field" }
         }
         $publishedSource = Get-YLTestPath (Join-Path $HostRecord.path 'Assets/Acceptance/Runtime/PublishedResourceNames.cs')

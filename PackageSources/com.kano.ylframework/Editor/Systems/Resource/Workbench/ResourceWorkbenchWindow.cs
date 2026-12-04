@@ -818,7 +818,7 @@ namespace YLFramework.Editor.Resource
 
         private void LocateEntry(string groupGuid, string assetGuid, string sourceGuid)
         {
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             if (!string.IsNullOrEmpty(sourceGuid) && ResourceEntryCollection.IsCollection(AssetDatabase.GUIDToAssetPath(sourceGuid)))
             {
                 Locate(groupGuid, sourceGuid);
@@ -1045,7 +1045,11 @@ namespace YLFramework.Editor.Resource
             AddButton(row, "打开分组", () => OpenOfficial("Groups"), settings ? "yl-secondary" : "yl-primary");
             AddButton(row, "打开环境配置", () => OpenOfficial("Profiles"), "yl-secondary");
             AddButton(row, "打开分析", () => OpenOfficial("Analyze"), "yl-secondary");
+#if YL_ADDRESSABLES_5
+            AddButton(row, "打开构建报告", () => OpenOfficial("Report"), "yl-secondary");
+#else
             AddButton(row, "打开构建报告", () => OpenOfficial("Addressables Report"), "yl-secondary");
+#endif
         }
 
         private static VisualElement AddMetric(VisualElement parent, string caption, string value, Action activate = null)

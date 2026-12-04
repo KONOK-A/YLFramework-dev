@@ -38,10 +38,11 @@ try {
     $cache = New-YLTestDirectory -Workspace $workspace -Kind Cache -Key ('OA-' + $run.id)
     $leases.Add((Lock-YLTestDirectory -Workspace $workspace -Path $cache.path))
     $main = 'com.kano.ylframework'; $feature = 'com.kano.ylframework.fixture-feature'; $backend = 'com.kano.ylframework.fixture-backend'
+    $addressablesCondition = @{ name = 'com.unity.addressables'; expression = '[5.0.0,6.0.0)'; define = 'YL_ADDRESSABLES_5' }
     $catalog = @{ schemaVersion = 1; packages = @(
         @{ id = $main; requiredFiles = @(); samples = @(); assemblies = @(
-            @{ name = 'YLFramework.Runtime'; path = 'Runtime/YLFramework.Runtime.asmdef'; player = $true; defineConstraints = @(); versionDefines = @() },
-            @{ name = 'YLFramework.Editor'; path = 'Editor/YLFramework.Editor.asmdef'; player = $false; defineConstraints = @(); versionDefines = @() }) },
+            @{ name = 'YLFramework.Runtime'; path = 'Runtime/YLFramework.Runtime.asmdef'; player = $true; defineConstraints = @(); versionDefines = @($addressablesCondition) },
+            @{ name = 'YLFramework.Editor'; path = 'Editor/YLFramework.Editor.asmdef'; player = $false; defineConstraints = @(); versionDefines = @($addressablesCondition) }) },
         @{ id = $feature; requiredFiles = @(); samples = @(); assemblies = @(
             @{ name = 'YLFramework.FixtureFeature'; path = 'Runtime/YLFramework.FixtureFeature.asmdef'; player = $true; defineConstraints = @(); versionDefines = @() },
             @{ name = 'YLFramework.FixtureAdapter'; path = 'Runtime/Integration/Backend/YLFramework.FixtureAdapter.asmdef'; player = $true;

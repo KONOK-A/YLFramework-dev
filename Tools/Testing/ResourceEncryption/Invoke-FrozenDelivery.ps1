@@ -66,9 +66,13 @@ $module = @(Get-YLFrozenWin64Module -Unity $Unity -Backend $Backend)
 $configuration = Read-YLPackageEvidenceJson (Join-Path $repo 'Tools/Testing/TestSuites.json')
 $editor = [pscustomobject](Get-YLTestEditorProfile -Editors $configuration.editors -VersionInfo ([Diagnostics.FileVersionInfo]::GetVersionInfo($Unity)))
 $aa = Get-YLUnityAddressablesVersion $editor
-$catalogName = if ($aa -ceq '2.10.3') { 'catalog.bin' } else { 'catalog.json' }
-if (($Profile -ceq 'Unity6' -and ($aa -cne '2.10.3' -or $editor.version -cne '6000.3.27f1')) -or
-    ($Profile -ceq 'Unity2022' -and ($aa -cne '1.25.0' -or $editor.version -cne '2022.3.62f3'))) { throw 'Incorrect acceptance profile.' }
+$sbp = Get-YLUnityScriptableBuildPipelineVersion $editor
+$catalogName = if ($Profile -ceq 'Unity6') { 'catalog.bin' } else { 'catalog.json' }
+$builderName = if ($Profile -ceq 'Unity6') { 'BuildScriptSchemaDriven' } else { 'BuildScriptPackedMode' }
+if (($Profile -ceq 'Unity6' -and ($aa -cne '5.0.0' -or $editor.version -cne '6000.3.27f1')) -or
+    ($Profile -ceq 'Unity2022' -and ($aa -cne '1.29.0' -or $editor.version -cne '2022.3.62f3'))) {
+    throw 'Incorrect acceptance profile.'
+}
 $pins = @(Get-YLUnityPackageInputs -EditorProfile $editor)
 $lock = Read-YLPackageEvidenceJson (Join-Path $repo $pins[1])
 $workspace = Initialize-YLTestWorkspace -WorkspaceRoot $WorkspaceRoot -Repository $repo
@@ -80,7 +84,7 @@ $runLease = Lock-YLTestDirectory -Workspace $workspace -Path $run.path
 $summary = [ordered]@{ purpose = $(if ($fixedRelease) { 'YLResource.FrozenDelivery.LocalTarball' } else { 'YLResource.FrozenDelivery.LocalFixture' });
     status = 'Failed'; profile = $Profile; mode = $Mode; backend = $Backend; deliveryLayout = $DeliveryLayout; metricsVersion = 3;
     experiment = $Experiment;
-    addressables = $aa; formalCandidate = $fixedRelease;
+    addressables = $aa; scriptableBuildPipelineVersion = $sbp; formalCandidate = $fixedRelease;
     host = $hostRecord.path; hostId = $hostRecord.id; results = $run.path; resultId = $run.id; build = $null; runs = @(); packageArtifacts = [ordered]@{} }
 $keyFile = Join-Path $hostRecord.path 'fixture.key'
 $peerKeyFile = Join-Path $hostRecord.path 'fixture-peer.key'
@@ -207,7 +211,7 @@ function New-TransferReplayPlayer($Previous, $ReplayHost, $CurrentInputs, $Curre
     $projection = @($projectionInputs.Keys | Sort-Object -CaseSensitive | ForEach-Object {
         @{ path = $_; sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$projectionInputs[$_])).ToLowerInvariant() }
     })
-    $evidence = [ordered]@{ profile = $Profile; addressables = $aa; backend = $Backend; sourceReceipt = $Previous.inputHash
+    $evidence = [ordered]@{ profile = $Profile; addressables = $aa; scriptableBuildPipelineVersion = $sbp; backend = $Backend; sourceReceipt = $Previous.inputHash
         priorHostId = $oldHost.id; files = $projection; toolchain = $identity.toolchain; recoveredMeta = $recoveredMeta.ToArray() }
     $encoded = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $evidence -Depth 12 -Compress))
     $evidence['sha256'] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoded)).ToLowerInvariant()
@@ -217,7 +221,7 @@ function New-TransferReplayPlayer($Previous, $ReplayHost, $CurrentInputs, $Curre
     $request = Join-Path $ReplayHost.path 'fixture.json'
     $receipt = Join-Path $run.path 'replay-build.json'
     Write-YLTestJson -Path $request -Value @{ token = $token; output = $receipt; addressables = $aa
-        input = $evidence.sha256; backend = $Backend; catalogName = $catalogName }
+        input = $evidence.sha256; backend = $Backend; catalogName = $catalogName; scriptableBuildPipelineVersion = $sbp }
     $requestedHash = Get-YLFrozenFileSha256 $request
     $process = Execute-Process $Unity $ReplayHost.path @('-batchmode','-nographics','-projectPath',$ReplayHost.path,
         '-buildTarget','StandaloneWindows64','-executeMethod','YLFramework.Testing.FrozenDeliveryEntry.RebuildForReplay',
@@ -230,7 +234,11 @@ function New-TransferReplayPlayer($Previous, $ReplayHost, $CurrentInputs, $Curre
     if ($built.status -cne 'Built' -or $built.pid -ne $process.pid -or $built.requestSha256 -cne $requestedHash -or
         $built.token -cne $token -or $built.input -cne $evidence.sha256 -or $built.unity -cne $editor.version -or $built.addressables -cne $aa -or
         $built.shippedCatalogSha256 -cne $CurrentBuild.shippedCatalogSha256 -or $built.descriptionSha256 -cne $CurrentBuild.descriptionSha256 -or
-        $built.pluginSha256 -cne $summary.pluginSha256) { throw 'The baseline replay did not bind to the exact published inputs.' }
+        $built.pluginSha256 -cne $summary.pluginSha256 -or $built.contentBuilder -cne $builderName) {
+        throw 'The baseline replay did not bind to the exact published inputs.'
+    }
+    $packageLock = Read-YLPackageEvidenceJson (Join-Path $ReplayHost.path 'Packages/packages-lock.json') -ExpectedSha256 $built.packageLockSha256
+    $null = Assert-YLUnityScriptableBuildPipelineVersion -ExpectedVersion $sbp -Lock $packageLock -Response ([pscustomobject]$built)
     $install = Join-Path $ReplayHost.path 'ReplayPlayer'
     $shipped = Join-Path $install 'P_Data/StreamingAssets/aa'
     $files = @(Get-YLTestTreeFiles $ContentRoot)
@@ -260,7 +268,7 @@ try {
         'FrozenFixture.Editor.asmdef' = 'Assets/Fixture/Editor/FrozenFixture.Editor.asmdef'
     }
     $inputs = [ordered]@{}
-    $deps = [ordered]@{ 'com.unity.addressables' = $aa; 'com.unity.ugui' = $editor.ugui;
+    $deps = [ordered]@{ 'com.unity.addressables' = $aa; 'com.unity.scriptablebuildpipeline' = $sbp; 'com.unity.ugui' = $editor.ugui;
         'com.unity.nuget.newtonsoft-json' = $lock.dependencies['com.unity.nuget.newtonsoft-json'].version }
     $sources = @(); $binaries = @($Unity) + $module; $packageSource = 'Local'; $packages = @(); $cacheRoot = ''
     $dllPath = "$base$extension/Runtime/Plugins/Win64/ylresource_tink.dll"
@@ -352,7 +360,7 @@ try {
         $reply = Join-Path $run.path 'build.json'
         Write-YLTestJson -Path $request -Value @{ mode = $Mode; token = $token; prefix = $server.Prefix; output = $reply; addressables = $aa;
             input = $identity.sha256; packageSource = $packageSource; pluginSha256 = $summary.pluginSha256; backend = $Backend;
-            catalogName = $catalogName; deliveryLayout = $DeliveryLayout; experiment = $Experiment }
+            catalogName = $catalogName; scriptableBuildPipelineVersion = $sbp; deliveryLayout = $DeliveryLayout; experiment = $Experiment }
         $expectedRequestHash = Get-YLFrozenFileSha256 $request
         $execution = Execute-Process $Unity $hostRecord.path @('-batchmode','-nographics','-projectPath',$hostRecord.path,
             '-buildTarget','StandaloneWindows64','-executeMethod','YLFramework.Testing.FrozenDeliveryEntry.Build',
@@ -369,7 +377,9 @@ try {
             $built.unity -cne $editor.version -or $built.addressables -cne $aa -or $built.source -cne 'Registry' -or $built['deliveryLayout'] -cne $DeliveryLayout -or
             $built.encryptionSource -cne $packageSource -or $built.mainSource -cne $packageSource -or
             $built.requestSha256 -cne $expectedRequestHash -or (Get-YLFrozenFileSha256 $request) -cne $expectedRequestHash -or
-            $built.manifestSha256 -cne $expectedManifestHash) { throw 'Wrong build report.' }
+            $built.manifestSha256 -cne $expectedManifestHash -or $built.contentBuilder -cne $builderName) { throw 'Wrong build report.' }
+        $packageLock = Read-YLPackageEvidenceJson (Join-Path $hostRecord.path 'Packages/packages-lock.json') -ExpectedSha256 $built.packageLockSha256
+        $null = Assert-YLUnityScriptableBuildPipelineVersion -ExpectedVersion $sbp -Lock $packageLock -Response ([pscustomobject]$built)
         if ($packages.Count) {
             if ($built.importedPluginSha256 -cne $summary.pluginSha256 -or $built.importerSha256 -cne $summary.importerSha256) {
                 throw 'The imported plugin DLL or importer metadata differs from the archive.'

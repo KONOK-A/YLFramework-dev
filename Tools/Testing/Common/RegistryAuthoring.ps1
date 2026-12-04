@@ -114,7 +114,7 @@ function Invoke-YLRegistryAuthoring {
     $release = Read-YLRegistryRelease -Path $Source.release.path
     if ($release.sha256 -cne $Source.release.sha256 -or $Source.registryUrl -cne 'https://package.openupm.com' -or $Source.registryVersion -cne $release.packages[0].version) { throw 'Authoring frozen source/release identity changed.' }
     if ($Source.packageOrigin -ceq 'Registry' -and $release.producer['kind'] -cne 'GitHubActions') { throw 'Registry authoring requires the CI producer receipt from Get-YLRegistrySource.' }
-    $original = New-YLRegistryHostManifest -PackageSource $Source.packageOrigin -Release $release -EntryPackage $EntryPackage -RegistryUrl $Source.registryUrl
+    $original = New-YLRegistryHostManifest -PackageSource $Source.packageOrigin -Release $release -EntryPackage $EntryPackage -RegistryUrl $Source.registryUrl -EditorVersion $Editor.version
     $sourceFields = Get-YLRegistryRequestFields -Source $Source -EntryPackage $EntryPackage
     $token = [Guid]::NewGuid().ToString('N'); $outputRoot = Get-YLTestPath (Join-Path $run.path ('RegistryAuthoring-' + $token))
     if ([IO.Path]::Exists($outputRoot)) { throw 'Preserve existing authoring evidence.' }

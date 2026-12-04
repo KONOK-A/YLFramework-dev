@@ -10,7 +10,6 @@ using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Build;
-using UnityEditor.AddressableAssets.Build.DataBuilders;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.Build.Reporting;
@@ -77,8 +76,13 @@ namespace YLFramework.Testing
                 Directory.Exists(artifacts) && !Directory.EnumerateFileSystemEntries(artifacts).Any(),
                 "Expected a fresh phase directory in the owned Unity fixture host.");
             var baseUri = new Uri(Required(request, "baseUrl"));
-            Require(baseUri.Scheme == "http" && baseUri.Host == "127.0.0.1" &&
-                baseUri.AbsoluteUri.EndsWith("/", StringComparison.Ordinal), "Expected the controller's loopback origin.");
+            bool isPublicHttps = (bool?)request["publicHttps"] == true;
+            bool hasExpectedOrigin = isPublicHttps
+                ? baseUri.Scheme == Uri.UriSchemeHttps && !baseUri.IsLoopback && baseUri.HostNameType == UriHostNameType.Dns
+                : baseUri.Scheme == Uri.UriSchemeHttp && baseUri.Host == "127.0.0.1";
+            Require(hasExpectedOrigin && baseUri.UserInfo.Length == 0 && baseUri.Query.Length == 0 &&
+                baseUri.Fragment.Length == 0 && baseUri.AbsoluteUri.EndsWith("/", StringComparison.Ordinal),
+                "The fixture origin must match the explicitly selected delivery test.");
             string backend = Required(request, "backend");
             using var process = System.Diagnostics.Process.GetCurrentProcess();
             var receipt = new JObject
@@ -88,6 +92,8 @@ namespace YLFramework.Testing
                 ["pid"] = process.Id,
                 ["unity"] = Application.unityVersion,
                 ["backend"] = backend,
+                ["publicHttps"] = isPublicHttps,
+                ["baseUrl"] = baseUri.AbsoluteUri,
                 ["inputHash"] = Required(request, "inputHash"),
                 ["requestSha256"] = HashFile(requestPath),
                 ["packageLockPath"] = Path.Combine(host, "Packages", "packages-lock.json"),
@@ -108,7 +114,7 @@ namespace YLFramework.Testing
                     EditorUserBuildSettings.activeBuildTarget == BuildTarget.StandaloneWindows64,
                     "Fixture requires the requested registry Addressables and Win64 target.");
                 receipt["addressables"] = package.version;
-                FrozenPlayerBuildEvidence.CapturePackageInputs(receipt, host, HashFile);
+                FrozenPlayerBuildEvidence.CapturePackageInputs(receipt, host, HashFile, Required(request, "scriptableBuildPipelineVersion"));
                 if (phase == "Replay")
                 {
                     FrozenPlayerBuildEvidence.Configure(backend);
@@ -171,7 +177,7 @@ namespace YLFramework.Testing
             PlayerSettings.productName = "YLResourceUpdates-" + Path.GetFileName(Path.GetDirectoryName(Application.dataPath));
             string player = Path.Combine(install, "P.exe");
             receipt["playerBuildCalls"] = 1;
-            var report = BuildPipeline.BuildPlayer(PlayerOptions(player));
+            var report = BuildPipeline.BuildPlayer(PlayerOptions(player, request));
             Require(report != null && report.summary.result == BuildResult.Succeeded && report.summary.totalErrors == 0,
                 "The replay Win64 Release Player build failed.");
             receipt["playerExe"] = player;
@@ -197,7 +203,7 @@ namespace YLFramework.Testing
             PlayerSettings.productName = "YLResourceUpdates-" + Path.GetFileName(Path.GetDirectoryName(Application.dataPath));
             AssetDatabase.CreateFolder("Assets", "ContentUpdate");
             AssetDatabase.CreateFolder(Root, "Resources");
-            // Addressables 1.25 indexes Resources before the trust payload can bind the actual startup settings.
+            // 先把信任资产放入 Resources，再绑定实际的 Addressables 启动设置。
             WriteNew(TrustPath, Utf8.GetBytes("{}"));
             AssetDatabase.ImportAsset(TrustPath, ImportAssetOptions.ForceSynchronousImport);
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -206,11 +212,11 @@ namespace YLFramework.Testing
             Require(settings, "Could not create the official default Addressables config and groups.");
             settings.BuildRemoteCatalog = true;
             settings.DisableCatalogUpdateOnStartup = true;
+            if (baseUri.Scheme == Uri.UriSchemeHttps)
+                PlayerSettings.insecureHttpOption = InsecureHttpOption.NotAllowed;
             settings.BuildAddressablesWithPlayerBuild = AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
             settings.OverridePlayerVersion = "yl-content-updates-v1";
-            int packed = settings.DataBuilders.FindIndex(builder => builder is BuildScriptPackedMode);
-            Require(packed >= 0, "Missing the official Packed Player builder.");
-            settings.ActivePlayerDataBuilderIndex = packed;
+            FrozenPlayerBuildEvidence.ConfigureAddressables(settings, receipt);
             var ordinary = AddGroup(settings, "Ordinary");
             var material = AddGroup(settings, "Material");
             var dependency = AddGroup(settings, "Dependency");
@@ -267,7 +273,7 @@ namespace YLFramework.Testing
 #endif
                 aPayload = Manifest("A", 10, DateTimeOffset.UtcNow.AddDays(30), Channel, sha, catalog, description,
                     artifacts, remote.Select(artifact => artifact.Route));
-                aSignature = ResourceContentManifestWriter.Sign(aPayload, KeyId, signer);
+                aSignature = ResourceContentManifestWriter.Sign(aPayload, SigningKeyId(baseUri), signer);
                 var manifest = ResourceContentManifest.Verify(aPayload, aSignature, Trust(baseUri, sha, publicKey));
                 Require(manifest.StartupRoutes.All(route => IsInstalled(manifest.Artifacts[route])),
                     "A startup must be completely independent of remote content.");
@@ -283,8 +289,8 @@ namespace YLFramework.Testing
             using var keys = new AuthorKey("K1", ReadKey(request, "k1Path"));
             receipt["contentBuildCalls"] = 1;
             var build = EncryptedBundleExporter.BuildVersionedBaselineCore(settings, new[] { material, dependency },
-                PlayerOptions(Path.Combine(release, "Player", "P.exe")), ApplicationId, privateRoot, release, keys,
-                allowLoopback: true, configurePlayer: audited =>
+                PlayerOptions(Path.Combine(release, "Player", "P.exe"), request), ApplicationId, privateRoot, release, keys,
+                allowLoopback: baseUri.IsLoopback, configurePlayer: audited =>
                 {
                     var signed = SignBaseline(audited.SettingsSha256, audited.CatalogRoute, audited.DescriptionRoute,
                         audited.CreateArtifacts(new Uri(baseUri, "A/").AbsoluteUri));
@@ -334,7 +340,7 @@ namespace YLFramework.Testing
             WriteNew(Path.Combine(builtAa, ManifestName), aPayload);
             WriteNew(Path.Combine(builtAa, SignatureName), aSignature);
             receipt["playerBuildCalls"] = 1;
-            playerReport = BuildPipeline.BuildPlayer(PlayerOptions(player));
+            playerReport = BuildPipeline.BuildPlayer(PlayerOptions(player, request));
             archivePath = baseline.ContentStatePath;
             settingsHash = baseline.StartupSettingsSha256;
             receipt["baselineArchiveReceipt"] = baseline.ReceiptPath;
@@ -389,6 +395,14 @@ namespace YLFramework.Testing
             var original = ResourceContentManifest.Verify(Convert.FromBase64String((string)originalEnvelope["payload"]),
                 Convert.FromBase64String((string)originalEnvelope["signature"]), trust);
             var settings = AddressableAssetSettingsDefaultObject.GetSettings(false);
+            if (baseUri.Scheme == Uri.UriSchemeHttps)
+            {
+                var builder = settings.ActivePlayerDataBuilder;
+                Require(builder?.GetType() == FrozenPlayerBuildEvidence.OfficialContentBuilderType,
+                    "The HTTPS content update did not preserve the official A builder.");
+                receipt["contentBuilder"] = builder.GetType().Name;
+            }
+
             var material = settings.FindGroup("Material");
             var dependency = settings.FindGroup("Dependency");
             Require(AssetDatabase.LoadAssetAtPath<TextAsset>(OrdinaryPath).text == Required(request, "ordinaryDependencyText"),
@@ -463,7 +477,7 @@ namespace YLFramework.Testing
             receipt["contentBuildCalls"] = 1;
             var build = EncryptedBundleExporter.BuildVersionedUpdateCore(settings,
                 new[] { material, dependency, optional, optionalDependency }, Required(baseline, "baselineReleaseRoot"),
-                privateRoot, release, keys, allowLoopback: true, baselineTrust: trust);
+                privateRoot, release, keys, allowLoopback: baseUri.IsLoopback, baselineTrust: trust);
             upload = build.UploadRoot;
             uploadPrefix = releaseId + "/";
             catalog = build.CatalogRoute;
@@ -566,8 +580,9 @@ namespace YLFramework.Testing
             byte[] Payload(long sequence, IEnumerable<ResourceContentArtifact> inventory, DateTimeOffset expires,
                 string channel = Channel) => Manifest(releaseId, sequence, expires, channel, settingsHash,
                     catalog, description, inventory, excludedRoutes);
+            string keyId = SigningKeyId(baseUri);
             void Sign(string name, byte[] payload) =>
-                Announcement(name, payload, ResourceContentManifestWriter.Sign(payload, KeyId, signer));
+                Announcement(name, payload, ResourceContentManifestWriter.Sign(payload, keyId, signer));
             ResourceContentArtifact Variant(string folder, ResourceContentArtifact artifact, byte[] bytes)
             {
                 string relative = folder + "/" + Path.GetFileName(RemotePath(artifact));
@@ -582,7 +597,7 @@ namespace YLFramework.Testing
 
             long sequence = releaseId == "B" ? 11 : 14;
             var valid = Payload(sequence, artifacts, expiration);
-            var signature = ResourceContentManifestWriter.Sign(valid, KeyId, signer);
+            var signature = ResourceContentManifestWriter.Sign(valid, keyId, signer);
             var manifest = ResourceContentManifest.Verify(valid, signature, trust);
             Require(excludedRoutes.All(route => !manifest.StartupRoutes.Contains(route)) &&
                 manifest.StartupRoutes.Contains(realDependency.Route),
@@ -609,7 +624,7 @@ namespace YLFramework.Testing
 
             var alteredDependency = Variant("tampered", realDependency, altered);
             Announcement("tampered", Payload(11, Replace(alteredDependency), expiration),
-                ResourceContentManifestWriter.Sign(valid, KeyId, signer));
+                ResourceContentManifestWriter.Sign(valid, keyId, signer));
             if (description != null)
             {
                 receipt["cipherArtifactSha256"] = realDependency.Sha256;
@@ -666,6 +681,11 @@ namespace YLFramework.Testing
             var group = settings.CreateGroup(name, false, false, false, null,
                 typeof(BundledAssetGroupSchema), typeof(ContentUpdateGroupSchema));
             var schema = group.GetSchema<BundledAssetGroupSchema>();
+#if UNITY_6000_3_OR_NEWER
+            group.IncludeInBuild = true;
+            schema.IsEnabled = true;
+            schema.UseDefaultSchemaSettings = false;
+#endif
             schema.Compression = BundledAssetGroupSchema.BundleCompressionMode.LZ4;
             // 节点按职责拆到不同 Bundle，实际随机地址不参与 Windows 安装文件名。
             schema.BundleMode = BundledAssetGroupSchema.BundlePackingMode.PackTogether;
@@ -870,7 +890,7 @@ namespace YLFramework.Testing
             schema.AssetBundleProviderType = provider;
 #else
             var setter = typeof(BundledAssetGroupSchema).GetProperty(nameof(schema.AssetBundleProviderType)).GetSetMethod(true);
-            Require(setter != null, "Missing Addressables 1.25 bundle Provider setter.");
+            Require(setter != null, "Missing legacy Addressables bundle Provider setter.");
             setter.Invoke(schema, new object[] { provider });
 #endif
             var fields = new SerializedObject(encryption);
@@ -912,12 +932,15 @@ namespace YLFramework.Testing
         }
 #endif
 
-        private static BuildPlayerOptions PlayerOptions(string player) => new()
+        private static BuildPlayerOptions PlayerOptions(string player, JObject request) => new()
         {
             scenes = new[] { ScenePath },
             locationPathName = player,
             target = BuildTarget.StandaloneWindows64,
-            options = BuildOptions.StrictMode
+            options = BuildOptions.StrictMode,
+            extraScriptingDefines = (bool?)request["publicHttps"] == true
+                ? new[] { "YL_RESOURCE_PUBLIC_DELIVERY_PROBE" }
+                : Array.Empty<string>()
         };
 
         private static TResult WithLayout<TResult>(Func<TResult> build)
@@ -964,15 +987,18 @@ namespace YLFramework.Testing
                 ["settingsSha256"] = settingsHash,
                 ["modulus"] = Convert.ToBase64String(publicKey.Modulus),
                 ["exponent"] = Convert.ToBase64String(publicKey.Exponent),
-                ["keyId"] = KeyId,
+                ["keyId"] = SigningKeyId(baseUri),
                 ["baseUrl"] = baseUri.AbsoluteUri
             }));
             AssetDatabase.ImportAsset(TrustPath, ImportAssetOptions.ForceSynchronousImport);
         }
 
+        private static string SigningKeyId(Uri baseUri) => baseUri.IsLoopback ? KeyId : "public-acceptance";
+
         private static ResourceContentManifestTrust Trust(Uri baseUri, string sha, RSAParameters publicKey) =>
-            new(ApplicationId, Channel, Platform, Compatibility, sha, new Dictionary<string, RSAParameters> { [KeyId] = publicKey },
-                new[] { baseUri }, allowLoopbackHttp: true);
+            new(ApplicationId, Channel, Platform, Compatibility, sha,
+                new Dictionary<string, RSAParameters> { [SigningKeyId(baseUri)] = publicKey },
+                new[] { baseUri }, allowLoopbackHttp: baseUri.IsLoopback);
 
         private static byte[] Manifest(string release, long sequence, DateTimeOffset expires, string channel, string settings,
             string catalog, string description, IEnumerable<ResourceContentArtifact> artifacts, IEnumerable<string> excludedRoutes) =>
@@ -1006,8 +1032,14 @@ namespace YLFramework.Testing
             byte[] Field(string name) => json[name] == null ? null : Convert.FromBase64String((string)json[name]);
             return new RSAParameters
             {
-                Modulus = Field("Modulus"), Exponent = Field("Exponent"), D = Field("D"), P = Field("P"), Q = Field("Q"),
-                DP = Field("DP"), DQ = Field("DQ"), InverseQ = Field("InverseQ")
+                Modulus = Field("Modulus"),
+                Exponent = Field("Exponent"),
+                D = Field("D"),
+                P = Field("P"),
+                Q = Field("Q"),
+                DP = Field("DP"),
+                DQ = Field("DQ"),
+                InverseQ = Field("InverseQ")
             };
         }
 

@@ -9,8 +9,7 @@ using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Build;
 using UnityEditor.AddressableAssets.Settings;
-using UnityEditor.AddressableAssets.Settings.GroupSchemas;
-#if UNITY_6000_3_OR_NEWER
+#if YL_ADDRESSABLES_5 || ENABLE_BINARY_CATALOG
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEditor.UnityLinker;
@@ -19,7 +18,6 @@ using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.Initialization;
 using UnityEngine.AddressableAssets.ResourceLocators;
-using UnityEngine.AddressableAssets.ResourceProviders;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using YLFramework.Resource;
 using PackageInfo = UnityEditor.PackageManager.PackageInfo;
@@ -179,7 +177,7 @@ namespace YLFramework.Editor.Resource
             return PrepareBaseline(settings, build);
         }
 
-        /// <summary>封存本次官方 Packed 基线，原位改写 Player 将复制的临时 settings.json。</summary>
+        /// <summary>封存本次官方内容构建基线，原位改写 Player 将复制的临时 settings.json。</summary>
         public static ResourceContentBaseline PrepareBaseline(AddressableAssetSettings settings, ResourceEditorBuildReport build)
         {
             if (!settings || build == null || build.IsContentUpdate || build.Result == null ||
@@ -214,6 +212,7 @@ namespace YLFramework.Editor.Resource
                 throw new InvalidOperationException("The sealed baseline must come from an official Build Remote Catalog content build.");
             }
 
+            RequireCatalogFormat(settings);
             var statePath = Path.GetFullPath(contentStateArchivePath);
             var receiptPath = RequireArchivePaths(statePath);
             var contentStateSha256 = Sha256File(statePath);
@@ -350,6 +349,7 @@ namespace YLFramework.Editor.Resource
             cancellation.ThrowIfCancellationRequested();
             RequireSignedBuildTarget(EditorUserBuildSettings.activeBuildTarget);
             ResourceEditorOperations.ValidateBuild(settings);
+            RequireCatalogFormat(settings);
             VerifyArchive(baseline);
             if (baseline.EditorVersion != Application.unityVersion || baseline.AddressablesVersion != GetAddressablesVersion() ||
                 baseline.Target != EditorUserBuildSettings.activeBuildTarget || baseline.ProfileId != settings.activeProfileId ||
@@ -370,8 +370,8 @@ namespace YLFramework.Editor.Resource
 
             foreach (var group in settings.groups.Where(group => group))
             {
-                var schema = group.GetSchema<BundledAssetGroupSchema>();
-                if (!schema || !schema.IncludeInBuild)
+                var schema = ResourceAddressablesAuthoring.GetIncludedBundleSchema(group);
+                if (!schema)
                 {
                     continue;
                 }
@@ -417,6 +417,7 @@ namespace YLFramework.Editor.Resource
 
         private static void RequirePlayerBuildSettings(AddressableAssetSettings settings)
         {
+            RequireCatalogFormat(settings);
             if (!settings.BuildRemoteCatalog ||
                 settings.BuildAddressablesWithPlayerBuild != AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer)
             {
@@ -425,11 +426,22 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+        private static void RequireCatalogFormat(AddressableAssetSettings settings)
+        {
+#if YL_ADDRESSABLES_5
+            if (settings.CatalogProviderType != ResourceContentCatalog.CatalogProviderType)
+            {
+                throw new InvalidOperationException("Signed content requires the official Addressables 5 binary Catalog provider.");
+            }
+#endif
+        }
+
         private static string StartupCatalogRoute(string name)
         {
-            if (name != "catalog.json" && name != "catalog.bin")
+            if (name != ResourceContentCatalog.CatalogName)
             {
-                throw new InvalidDataException("Transactional startup requires an unpacked official catalog.json or catalog.bin.");
+                throw new InvalidDataException("Transactional startup requires an unpacked official " +
+                    ResourceContentCatalog.CatalogName + ".");
             }
             return ResourceContentCatalog.RuntimeToken + "/" + name;
         }
@@ -454,7 +466,8 @@ namespace YLFramework.Editor.Resource
                 location.Keys.Contains(ResourceManagerRuntimeData.kCatalogAddress));
             if (data.IsLocalCatalogInBundle || data.InitializationObjects == null || data.InitializationObjects.Count != 0 ||
                 data.CertificateHandlerType != null || catalog == null || catalog.Keys.Length != 1 ||
-                catalog.Provider != typeof(ContentCatalogProvider).FullName || catalog.ResourceType != typeof(ContentCatalogData) ||
+                catalog.Provider != ResourceContentCatalog.CatalogProviderType.FullName ||
+                catalog.ResourceType != ResourceContentCatalog.CatalogDataType ||
                 catalog.InternalId != StartupCatalogRoute(catalogName ?? Path.GetFileName(catalog.InternalId)) ||
                 (catalog.Data != null && !(catalog.Data is ProviderLoadRequestOptions)))
             {
@@ -489,7 +502,7 @@ namespace YLFramework.Editor.Resource
             data.DisableCatalogUpdateOnStartup = true;
             data.CatalogLocations.Clear();
             data.CatalogLocations.Add(new ResourceLocationData(catalog.Keys, catalog.InternalId,
-                typeof(ContentCatalogProvider), typeof(ContentCatalogData), Array.Empty<string>()));
+                ResourceContentCatalog.CatalogProviderType, ResourceContentCatalog.CatalogDataType, Array.Empty<string>()));
             var bytes = StrictUtf8.GetBytes(JsonUtility.ToJson(data, true));
             using var stream = new MemoryStream(bytes, writable: false);
             ResourceContentCatalog.RequireStartupSettings(stream, catalog.InternalId, data.BuildTarget);
@@ -605,22 +618,21 @@ namespace YLFramework.Editor.Resource
         }
     }
 
-#if UNITY_6000_3_OR_NEWER
+#if YL_ADDRESSABLES_5 || ENABLE_BINARY_CATALOG
     internal sealed class ResourceContentCatalogLinker : IUnityLinkerProcessor
     {
         public int callbackOrder => 0;
 
         public string GenerateAdditionalLinkXmlFile(BuildReport report, UnityLinkerBuildPipelineData data)
         {
-            if (report.summary.platform != BuildTarget.StandaloneWindows64 ||
-                PackageInfo.FindForAssembly(typeof(ContentCatalogData).Assembly)?.version != "2.10.3")
-                return null;
-
             // Unity 不会直接消费 UPM 包目录里的 link.xml。通过正式构建回调交给 UnityLinker。
             var package = PackageInfo.FindForAssembly(typeof(ResourceContentCatalogLinker).Assembly);
-            if (package == null)
-                return null;
-            return Path.Combine(package.resolvedPath, "Runtime/Systems/Resource/Updates/link.xml");
+#if YL_ADDRESSABLES_5
+            const string FileName = "link.xml";
+#else
+            const string FileName = "link-addressables-1.xml";
+#endif
+            return package == null ? null : Path.Combine(package.resolvedPath, "Runtime/Systems/Resource/Updates", FileName);
         }
     }
 #endif

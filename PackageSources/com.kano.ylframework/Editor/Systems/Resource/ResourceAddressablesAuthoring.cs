@@ -2,12 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+#if YL_ADDRESSABLES_5
+using System.Reflection;
+#endif
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.Animations;
 using UnityEngine;
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.ResourceManagement.ResourceProviders;
 #endif
@@ -24,12 +27,18 @@ namespace YLFramework.Editor.Resource
         /// <returns>当前配置的错误快照；没有错误时为空数组。</returns>
         public static string[] Validate(AddressableAssetSettings settings) => Inspect(settings, validateStartup: true).Errors.ToArray();
 
+#if YL_ADDRESSABLES_5
+        private static readonly FieldInfo _homeFolderGuid = typeof(AddressableAssetEntry)
+            .GetField("m_FolderGuid", BindingFlags.Instance | BindingFlags.NonPublic);
+#endif
+
         internal sealed class PublishedKeys
         {
             internal readonly List<string> Errors = new();
             internal readonly List<string> Warnings = new();
             internal readonly HashSet<string> Addresses = new(StringComparer.Ordinal);
             internal readonly HashSet<string> Labels = new(StringComparer.Ordinal);
+            internal readonly HashSet<string> FolderKeys = new(StringComparer.Ordinal);
             internal readonly List<ResourceAuthoringIssue> Issues = new();
 
             internal void AddIssue(ResourceAuthoringIssueCode code, bool isError, string title, string detail,
@@ -59,22 +68,22 @@ namespace YLFramework.Editor.Resource
                     new ResourceAuthoringTarget("定位启动更新设置", field: nameof(settings.DisableCatalogUpdateOnStartup)));
             }
 
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             // 旧配置仍需先在官方 Profiles 中确认，避免键检查与作者使用的构建配置脱节。
             if (!ResourceGroupPolicyEdits.HasCurrentProfileFormat(settings))
             {
                 result.AddIssue(ResourceAuthoringIssueCode.UnsupportedProfileFormat, true,
                     "请先在官方 Profiles 中确认并保存当前 Profile 格式，再检查 Catalog 键",
-                    "Addressables 1.25 Catalog key validation requires a confirmed current Profile format.");
+                    "Addressables 1.29 Catalog key validation requires a confirmed current Profile format.");
                 return result;
             }
 #endif
             var groups = new Dictionary<AddressableAssetGroup, (string Guid, string Name)>();
             var singleKeys = new Dictionary<string, AddressableAssetEntry>(StringComparer.Ordinal);
-            var labelEntries = new Dictionary<string, List<AddressableAssetEntry>>(StringComparer.Ordinal);
+            var sharedKeys = new Dictionary<string, List<AddressableAssetEntry>>(StringComparer.Ordinal);
             var registeredLabels = new HashSet<string>(settings.GetLabels(), StringComparer.Ordinal);
             var entryReader = new EntryReader(settings);
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             var playerKeys = GatherPlayerDataKeys(settings, registeredLabels, entryReader);
             var locationChecks = new Dictionary<(AddressableAssetEntry Entry, bool Bundled), bool>();
             var locations = new List<ContentCatalogDataEntry>();
@@ -102,27 +111,27 @@ namespace YLFramework.Editor.Resource
                     continue;
                 }
                 var schema = group.GetSchema<BundledAssetGroupSchema>();
-                if (!schema || !schema.IncludeInBuild)
+                if (!schema || !IsGroupIncludedInBuild(group, schema) || !IsBundleSchemaEnabled(schema))
                 {
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
                     if (!schema && group.GetSchema<PlayerDataGroupSchema>())
                     {
                         continue;
                     }
 #endif
                     var (guid, name) = GetGroup(group);
-                    if (schema)
+                    if (schema && !IsGroupIncludedInBuild(group, schema))
                     {
                         result.AddIssue(ResourceAuthoringIssueCode.GroupExcludedFromBuild, false,
                             $"分组「{name}」已排除，不生成该组的资源键常量",
                             $"Group '{name}' is excluded by IncludeInBuild; it contributes no generated keys.",
-                            new ResourceAuthoringTarget("定位分组", guid, field: nameof(schema.IncludeInBuild)));
+                            new ResourceAuthoringTarget("定位分组", guid, field: "IncludeInBuild"));
                     }
                     else
                     {
                         result.AddIssue(ResourceAuthoringIssueCode.UnsupportedGroupSchema, false,
-                            $"分组「{name}」没有受支持的打包规则",
-                            $"Group '{name}' has no packed Bundle schema or supported Player Data schema; custom key publication is unsupported.",
+                            $"分组「{name}」没有启用受支持的打包规则",
+                            $"Group '{name}' has no enabled supported Bundle schema; this group contributes no generated keys.",
                             new ResourceAuthoringTarget("定位分组", guid));
                     }
                     continue;
@@ -177,7 +186,16 @@ namespace YLFramework.Editor.Resource
                             Locate(entry));
                         continue;
                     }
-                    if (schema.IncludeAddressInCatalog)
+                    var folder = entryReader.GetPublishingFolder(entry);
+                    var folderKey = GetFolderPublication(folder?.parentGroup, folder?.address, entry.address,
+                        out bool includesChildAddress);
+                    if (folderKey != null)
+                    {
+                        result.FolderKeys.Add(folderKey);
+                        RegisterSharedKey(folderKey, entry);
+                    }
+
+                    if (schema.IncludeAddressInCatalog && includesChildAddress)
                     {
                         if (string.IsNullOrWhiteSpace(entry.address))
                         {
@@ -203,43 +221,51 @@ namespace YLFramework.Editor.Resource
                     // CreateKeyList removes unregistered labels; validation must not modify authoring data.
                     foreach (var label in entry.labels.Where(registeredLabels.Contains))
                     {
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
-                        CheckPlayerDataCollision(label, entry, isLabel: true);
-#endif
-                        if (!labelEntries.TryGetValue(label, out var members))
-                        {
-                            labelEntries.Add(label, members = new List<AddressableAssetEntry>());
-                        }
-                        members.Add(entry);
+                        RegisterSharedKey(label, entry);
                         result.Labels.Add(label);
                     }
                 }
             }
 
-            foreach (var (key, members) in labelEntries)
+            foreach (var (key, members) in sharedKeys)
             {
                 if (!singleKeys.TryGetValue(key, out var single))
                 {
                     continue;
                 }
-                foreach (var member in members.Where(entry => entry.guid != single.guid))
+                foreach (var member in members.Where(entry => entry.guid != single.guid).Distinct())
                 {
                     // All ordinary assets can match an Object query; scenes use the separate SceneInstance query.
                     if (member.IsScene == single.IsScene)
                     {
                         var queryType = single.IsScene ? "SceneInstance" : "UnityEngine.Object";
+                        var folder = entryReader.GetPublishingFolder(member);
+                        bool isFolderKey = folder?.address == key && result.FolderKeys.Contains(key);
+                        var kind = isFolderKey ? "folder key" : "label";
                         result.AddIssue(ResourceAuthoringIssueCode.AmbiguousKey, true,
-                            $"资源键「{key}」同时指向单条目和标签中的另一条目",
-                            $"Ambiguous Addressables key '{key}' for {queryType}: {Describe(single)} / label on {Describe(member)}",
-                            Locate(single), Locate(member, "定位标签引用的条目"));
+                            $"资源键「{key}」同时指向单条目和批量查询中的另一条目",
+                            $"Ambiguous Addressables key '{key}' for {queryType}: {Describe(single)} / {kind} on {Describe(member)}",
+                            Locate(single), Locate(member, "定位批量查询中的条目"));
                     }
                 }
             }
             return result;
 
+            void RegisterSharedKey(string key, AddressableAssetEntry entry)
+            {
+#if !YL_ADDRESSABLES_5
+                CheckPlayerDataCollision(key, entry, isLabel: true);
+#endif
+                if (!sharedKeys.TryGetValue(key, out var members))
+                {
+                    sharedKeys.Add(key, members = new List<AddressableAssetEntry>());
+                }
+                members.Add(entry);
+            }
+
             void RegisterSingleKey(string key, AddressableAssetEntry entry)
             {
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
                 CheckPlayerDataCollision(key, entry, isLabel: false);
 #endif
                 if (singleKeys.TryGetValue(key, out var previous) && previous.guid != entry.guid)
@@ -255,7 +281,7 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             void CheckPlayerDataCollision(string key, AddressableAssetEntry bundle, bool isLabel)
             {
                 if (!playerKeys.TryGetValue((key, bundle.IsScene), out var matches))
@@ -319,7 +345,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
         internal static bool HasPlayerDataLocation(AddressableAssetEntry entry, bool bundled, Type queryType,
             List<ContentCatalogDataEntry> locations, HashSet<Type> providerTypes)
         {
@@ -390,12 +416,15 @@ namespace YLFramework.Editor.Resource
         /// <summary>按官方条目的显式归属只读展开继承条目。</summary>
         internal sealed class EntryReader
         {
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             private const string SceneListId = "EditorSceneList";
             private const string ResourcesId = "Resources";
             private const string ResourcesSegment = "/Resources/";
             private readonly EditorBuildSettingsScene[] _scenes;
             private string[] _resourceFolders;
+#endif
+#if YL_ADDRESSABLES_5
+            private readonly Dictionary<string, AddressableAssetEntry> _explicitFolders = new(StringComparer.Ordinal);
 #endif
             private readonly HashSet<string> _explicitGuids;
             private readonly HashSet<string> _explicitPaths;
@@ -404,15 +433,44 @@ namespace YLFramework.Editor.Resource
 
             internal EntryReader(AddressableAssetSettings settings)
             {
-                _explicitGuids = settings.groups.Where(group => group).SelectMany(group => group.entries)
-                    .Where(entry => entry != null).Select(entry => entry.guid).ToHashSet(StringComparer.Ordinal);
+                var entries = settings.groups.Where(group => group).SelectMany(group => group.entries)
+                    .Where(entry => entry != null).ToArray();
+                _explicitGuids = entries.Select(entry => entry.guid).ToHashSet(StringComparer.Ordinal);
+#if YL_ADDRESSABLES_5
+                foreach (var entry in entries)
+                {
+                    if (AssetDatabase.IsValidFolder(AssetDatabase.GUIDToAssetPath(entry.guid)))
+                    {
+                        _explicitFolders.TryAdd(entry.guid, entry);
+                    }
+                }
+#endif
                 _explicitPaths = _explicitGuids.Select(AssetDatabase.GUIDToAssetPath).ToHashSet(StringComparer.Ordinal);
                 var scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).ToArray();
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
                 _scenes = scenes;
 #endif
                 _scenePaths = scenes.Select(scene => scene.path).ToHashSet(StringComparer.Ordinal);
                 _defaultSettingsFolder = ResourceEntryEdits.ReadDefaultSettingsFolder();
+            }
+
+            internal AddressableAssetEntry GetPublishingFolder(AddressableAssetEntry entry)
+            {
+#if YL_ADDRESSABLES_5
+                if (entry.ParentEntry is { } parent && _explicitFolders.ContainsKey(parent.guid))
+                {
+                    return parent;
+                }
+
+                var homeGuid = ReadHomeFolderGuid(entry);
+                if (homeGuid != null && _explicitFolders.TryGetValue(homeGuid, out var home) &&
+                    !home.IsSubAsset && ReadHomeFolderGuid(home) == null &&
+                    entry.AssetPath.StartsWith(home.AssetPath + "/", StringComparison.Ordinal))
+                {
+                    return home;
+                }
+#endif
+                return null;
             }
 
             internal void Append(AddressableAssetEntry source, List<AddressableAssetEntry> entries,
@@ -422,7 +480,7 @@ namespace YLFramework.Editor.Resource
                 {
                     return;
                 }
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
                 if (AppendCollection(source, collectionEntries ?? entries))
                 {
                     return;
@@ -447,7 +505,7 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             private bool AppendCollection(AddressableAssetEntry source, List<AddressableAssetEntry> entries)
             {
                 var members = ResourceEntryCollection.ReadMembers(source.AssetPath);
@@ -499,14 +557,14 @@ namespace YLFramework.Editor.Resource
             private static AddressableAssetEntry ProjectFolderMember(string guid, string path, AddressableAssetEntry source)
             {
                 var address = source.address + path.Substring(source.AssetPath.Length);
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
                 return ResourceEntryCollection.ProjectEntry(guid, address, source, source.labels, source.IsInResources);
 #else
                 return ResourceEntryCollection.ProjectEntry(guid, address, source, source.labels);
 #endif
             }
 
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             internal AddressableAssetEntry FindBuiltInMember(string guid, string path, AddressableAssetGroup[] groups)
             {
                 if (_explicitGuids.Contains(guid))
@@ -628,14 +686,82 @@ namespace YLFramework.Editor.Resource
 
         }
 
+#if YL_ADDRESSABLES_5
+        internal static string ReadHomeFolderGuid(AddressableAssetEntry entry)
+        {
+            // 直接读序列化归属，避免通过 SDK 默认 Settings 或隐式条目查询填充缓存。
+            if (_homeFolderGuid == null)
+            {
+                throw new NotSupportedException("当前 Addressables 版本缺少文件夹成员归属字段。");
+            }
+            var value = (string)_homeFolderGuid.GetValue(entry);
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+#endif
+
+        internal static string GetFolderPublication(AddressableAssetGroup folderGroup, string folderAddress,
+            string address, out bool includesChildAddress)
+        {
+            includesChildAddress = true;
+#if YL_ADDRESSABLES_5
+            if (folderGroup && !string.IsNullOrEmpty(folderAddress) && folderAddress != address)
+            {
+                // 同官方生效规则：搬至其他组的成员使用原始文件夹所属组的共享键策略。
+                foreach (var schema in folderGroup.Schemas)
+                {
+                    if (!schema || !schema.IsEnabled)
+                    {
+                        continue;
+                    }
+                    switch (schema)
+                    {
+                        case BundledAssetGroupSchema bundle when bundle.IncludeFolderKeysInCatalog:
+                            includesChildAddress = bundle.IncludeAddressesForFolderChildren;
+                            return folderAddress;
+                        case ContentDirectoryGroupSchema directory when directory.IncludeFolderKeysInCatalog:
+                            includesChildAddress = directory.IncludeAddressesForFolderChildren;
+                            return folderAddress;
+                    }
+                }
+            }
+#endif
+            return null;
+        }
+
+        internal const string IncludeInBuildProperty = "m_IncludeInBuild";
+
+        internal static bool IsGroupIncludedInBuild(AddressableAssetGroup group, BundledAssetGroupSchema schema)
+        {
+#if YL_ADDRESSABLES_5
+            return group && group.IncludeInBuild;
+#else
+            return schema && schema.IncludeInBuild;
+#endif
+        }
+
+        internal static bool IsBundleSchemaEnabled(BundledAssetGroupSchema schema)
+        {
+#if YL_ADDRESSABLES_5
+            return schema && schema.IsEnabled;
+#else
+            return schema;
+#endif
+        }
+
+        internal static BundledAssetGroupSchema GetIncludedBundleSchema(AddressableAssetGroup group)
+        {
+            var schema = group ? group.GetSchema<BundledAssetGroupSchema>() : null;
+            return IsBundleSchemaEnabled(schema) && IsGroupIncludedInBuild(group, schema) ? schema : null;
+        }
+
         internal static string GetAddressPublicationBlock(AddressableAssetGroup group)
         {
             var schema = group.GetSchema<BundledAssetGroupSchema>();
-            if (!schema)
+            if (!IsBundleSchemaEnabled(schema))
             {
-                return "此分组没有受支持的打包规则";
+                return "此分组没有启用受支持的打包规则";
             }
-            if (!schema.IncludeInBuild)
+            if (!IsGroupIncludedInBuild(group, schema))
             {
                 return "此分组已排除出构建";
             }
@@ -716,8 +842,8 @@ namespace YLFramework.Editor.Resource
                     return entry;
                 }
             }
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
-            // Addressables 1.25 resolves an official collection member before an inherited folder member.
+#if !YL_ADDRESSABLES_5
+            // Addressables 1.29 优先解析官方集合成员，再解析文件夹继承成员。
             foreach (var group in ownedGroups)
             {
                 foreach (var source in group.entries)
@@ -766,7 +892,7 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             // 普通未登记资产不展开 Player Data。只有实际 Resources 路径或场景可能命中内置条目。
             if (!string.IsNullOrEmpty(assetPath) &&
                 (assetPath.IndexOf("/Resources/", StringComparison.OrdinalIgnoreCase) >= 0 ||

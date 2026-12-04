@@ -12,6 +12,7 @@ namespace YLFramework.Editor.Resource
 {
     internal static partial class ResourceGroupPolicyEdits
     {
+        private static bool _isApplying;
         private const string UndoLabel = "修改 Addressables 分组策略";
 
         internal enum PathTemplate
@@ -73,9 +74,19 @@ namespace YLFramework.Editor.Resource
             private readonly BuildTarget _target;
             private readonly string _profileId;
             private readonly PathTemplate _initialPath;
-            private readonly (PackingMode, CompressionMode, bool, bool, bool, bool) _initialPolicy;
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+            private readonly (PackingMode Packing, CompressionMode Compression, bool InBuild,
+                bool AddressKey, bool GuidKey, bool LabelKey) _initialPolicy;
+#if YL_ADDRESSABLES_5
             private BundledAssetGroupSchema.DefaultSchemaSettings _inheritedValues;
+            private readonly (bool FolderKey, bool FolderChildAddress) _initialFolderPolicy;
+            internal bool FolderKey
+            {
+                get; set;
+            }
+            internal bool FolderChildAddress
+            {
+                get; set;
+            }
 #endif
 
             internal PathTemplate Path
@@ -149,9 +160,9 @@ namespace YLFramework.Editor.Resource
                     _remote.Available && _current.Matches(_remote) ? PathTemplate.Remote : PathTemplate.Existing;
                 Path = _initialPath;
                 Packing = _schema.BundleMode;
-                // 官方取值可显示平台默认值，Packed 构建器使用这里的存储字段。
+                // 官方取值可显示平台默认值，内容构建使用这里的存储字段。
                 Compression = (CompressionMode)Property(serialized, "m_Compression").intValue;
-                InBuild = _schema.IncludeInBuild;
+                InBuild = ResourceAddressablesAuthoring.IsGroupIncludedInBuild(_group, _schema);
                 AddressKey = _schema.IncludeAddressInCatalog;
                 GuidKey = _schema.IncludeGUIDInCatalog;
                 LabelKey = _schema.IncludeLabelsInCatalog;
@@ -161,7 +172,10 @@ namespace YLFramework.Editor.Resource
                     throw new InvalidOperationException("分组包含未识别的打包或压缩方式，请在官方 Inspector 中核对。");
                 }
 
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
+                FolderKey = _schema.IncludeFolderKeysInCatalog;
+                FolderChildAddress = _schema.IncludeAddressesForFolderChildren;
+                _initialFolderPolicy = (FolderKey, FolderChildAddress);
                 InheritsDefaults = _schema.UseDefaultSchemaSettings;
                 CanOverrideDefaults = InheritsDefaults && _initialPath != PathTemplate.Existing && HasCurrentProfileFormat(_settings);
 #endif
@@ -174,11 +188,15 @@ namespace YLFramework.Editor.Resource
 
             internal bool IsReadOnly => !_group || !_schema || _group.ReadOnly ||
                 ((_group.hideFlags | _schema.hideFlags) & HideFlags.NotEditable) != 0 ||
-                !EditorUtility.IsPersistent(_schema);
+                !EditorUtility.IsPersistent(_schema) || !EditorUtility.IsPersistent(_group);
 
             internal bool ContainsCustomPath => _initialPath == PathTemplate.Existing;
             internal bool HasPathChange => Path != _initialPath;
-            internal bool HasChanges => HasPathChange || CurrentPolicy != _initialPolicy || OverrideDefaults;
+            internal bool HasChanges => HasPathChange || CurrentPolicy != _initialPolicy || OverrideDefaults
+#if YL_ADDRESSABLES_5
+                || (FolderKey, FolderChildAddress) != _initialFolderPolicy
+#endif
+                ;
             private (PackingMode, CompressionMode, bool, bool, bool, bool) CurrentPolicy =>
                 (Packing, Compression, InBuild, AddressKey, GuidKey, LabelKey);
 
@@ -225,7 +243,7 @@ namespace YLFramework.Editor.Resource
 
             internal void UseGroupCompression()
             {
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
                 EnsureCurrent();
                 if (!CanOverrideDefaults)
                 {
@@ -241,8 +259,17 @@ namespace YLFramework.Editor.Resource
 
             internal bool Apply()
             {
+                if (_isApplying)
+                {
+                    throw new InvalidOperationException("请等待当前分组策略与通知完成。");
+                }
                 EnsureCurrent();
-                if (IsReadOnly || !AssetDatabase.IsOpenForEdit(_schema))
+                if (IsReadOnly || !AssetDatabase.IsOpenForEdit(_schema)
+#if YL_ADDRESSABLES_5
+                    || (InBuild != ResourceAddressablesAuthoring.IsGroupIncludedInBuild(_group, _schema) &&
+                        !AssetDatabase.IsOpenForEdit(_group))
+#endif
+                    )
                 {
                     throw new InvalidOperationException("此分组策略资产不可写。");
                 }
@@ -287,40 +314,91 @@ namespace YLFramework.Editor.Resource
                     SetNumber(serialized, "m_Compression", (int)Compression);
                 }
 
-                SetFlag(serialized, "m_IncludeInBuild", InBuild);
+#if YL_ADDRESSABLES_5
+                using var serializedGroup = new SerializedObject(_group);
+                SetFlag(serializedGroup, ResourceAddressablesAuthoring.IncludeInBuildProperty, InBuild);
+                SetFlag(serialized, "m_IncludeFolderKeysInCatalog", FolderKey);
+                SetFlag(serialized, "m_IncludeAddressesForFolderChildren", FolderChildAddress);
+#else
+                SetFlag(serialized, ResourceAddressablesAuthoring.IncludeInBuildProperty, InBuild);
+#endif
                 SetFlag(serialized, "m_IncludeAddressInCatalog", AddressKey);
                 SetFlag(serialized, "m_IncludeGUIDInCatalog", GuidKey);
                 SetFlag(serialized, "m_IncludeLabelsInCatalog", LabelKey);
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
                 if (OverrideDefaults)
                 {
                     FreezeInheritedSettings(serialized);
                 }
 #endif
-                if (!serialized.hasModifiedProperties)
+                if (!serialized.hasModifiedProperties
+#if YL_ADDRESSABLES_5
+                    && !serializedGroup.hasModifiedProperties
+#endif
+                    )
                 {
                     return false;
                 }
 
+#if YL_ADDRESSABLES_5
+                if (serializedGroup.hasModifiedProperties)
+                {
+                    ResourceConfigurationSave.EnsureWritable(AssetDatabase.GetAssetPath(_group), save: false);
+                }
+#endif
+                using var groupsProtection = ResourceGroupsWindowRefresh.Protect(_settings);
+                bool groupWasDirty = EditorUtility.IsDirty(_group);
+                bool schemaWasDirty = EditorUtility.IsDirty(_schema);
+                bool settingsWereDirty = EditorUtility.IsDirty(_settings);
                 Undo.IncrementCurrentGroup();
                 int undoGroup = Undo.GetCurrentGroup();
                 Undo.SetCurrentGroupName(UndoLabel);
-                bool hasChanges = serialized.ApplyModifiedProperties();
-                Undo.CollapseUndoOperations(undoGroup);
-                if (hasChanges)
+                _isApplying = true;
+                try
                 {
-                    NotifyAddressables();
+                    bool hasChanges = serialized.ApplyModifiedProperties();
+#if YL_ADDRESSABLES_5
+                    hasChanges |= serializedGroup.ApplyModifiedProperties();
+#endif
+                    Undo.CollapseUndoOperations(undoGroup);
+                    if (hasChanges)
+                    {
+                        NotifyAddressables();
+                    }
+                    return hasChanges;
                 }
-
-                return hasChanges;
+                catch
+                {
+                    Undo.RevertAllDownToGroup(undoGroup);
+                    if (!groupWasDirty)
+                    {
+                        EditorUtility.ClearDirty(_group);
+                    }
+                    if (!schemaWasDirty)
+                    {
+                        EditorUtility.ClearDirty(_schema);
+                    }
+                    if (!settingsWereDirty)
+                    {
+                        EditorUtility.ClearDirty(_settings);
+                    }
+                    throw;
+                }
+                finally
+                {
+                    Undo.IncrementCurrentGroup();
+                    ResourceGroupsWindowRefresh.Refresh(_settings);
+                    _isApplying = false;
+                }
             }
 
-#if YL_ADDRESSABLES_DEFAULT_SCHEMA_SETTINGS
+#if YL_ADDRESSABLES_5
             private void FreezeInheritedSettings(SerializedObject serialized)
             {
                 SetFlag(serialized, "m_UseDefaultSchemaSettings", false);
                 SetFlag(serialized, "m_UseAssetBundleCache", _inheritedValues.useAssetBundleCache);
                 SetNumber(serialized, "m_CacheClearBehavior", (int)_inheritedValues.assetBundledCacheClearBehavior);
+                SetNumber(serialized, "m_CacheProbeMode", (int)_inheritedValues.cacheProbeMode);
                 SetFlag(serialized, "m_UseAssetBundleCrc", _inheritedValues.useAssetBundleCrc);
                 SetFlag(serialized, "m_UseAssetBundleCrcForCachedBundles", _inheritedValues.useAssetBundleCrcForCachedBundles);
                 SetNumber(serialized, "m_BundleNaming", (int)_inheritedValues.bundleNaming);
@@ -334,6 +412,7 @@ namespace YLFramework.Editor.Resource
                     !_settings.groups.Contains(_group) || FindStandardSchema(_group) != _schema ||
                     _schema.Group != _group ||
                     EditorJsonUtility.ToJson(_schema) != _original ||
+                    ResourceAddressablesAuthoring.IsGroupIncludedInBuild(_group, _schema) != _initialPolicy.InBuild ||
                     ReadActiveProfileId(_settings) != _profileId || EditorUserBuildSettings.activeBuildTarget != _target)
                 {
                     return false;

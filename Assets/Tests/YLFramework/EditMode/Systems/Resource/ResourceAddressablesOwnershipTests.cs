@@ -762,8 +762,16 @@ namespace YLFramework.Tests.Resource
             var restorePreparation = (!includeAmbiguous || restoreSessionAnchor) && prepared.IsValid() && prepared.isLoaded && prepared.rootCount == 0;
             if (AssetDatabase.IsValidFolder(Root))
             {
-                if (!File.Exists(Root + "/.yl-owned")) throw new InvalidOperationException("Preserve the unknown fixture output.");
-                AssetDatabase.DeleteAsset(Root);
+                if (!File.Exists(Root + "/.yl-owned"))
+                {
+                    throw new InvalidOperationException("Preserve the unknown fixture output.");
+                }
+                // 连续运行时上一轮的 Settings 和分组可能仍在导入队列中。先等隔离宿主导入完成再重建夹具。
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                if (!AssetDatabase.DeleteAsset(Root))
+                {
+                    throw new IOException("Could not retire the owned Addressables test fixture.");
+                }
             }
             AssetDatabase.CreateFolder("Assets", "YLAddressablesOwnershipContent");
             File.WriteAllText(Root + "/.yl-owned", "YL.Resource.Addressables.NativeContent");
@@ -836,7 +844,12 @@ namespace YLFramework.Tests.Resource
             }
             else
             {
+#if YL_ADDRESSABLES_5
+                var builder = settings.DataBuilders.OfType<BuildScriptSchemaDriven>().Single();
+#else
                 var builder = settings.DataBuilders.OfType<BuildScriptPackedMode>().Single();
+#endif
+                settings.ActivePlayerDataBuilderIndex = settings.DataBuilders.IndexOf(builder);
                 var result = builder.BuildData<AddressablesPlayerBuildResult>(new AddressablesDataBuilderInput(settings));
                 if (!string.IsNullOrEmpty(result.Error)) throw new InvalidOperationException(result.Error);
                 settings.ActivePlayModeDataBuilderIndex = settings.DataBuilders.FindIndex(value => value is BuildScriptPackedPlayMode);

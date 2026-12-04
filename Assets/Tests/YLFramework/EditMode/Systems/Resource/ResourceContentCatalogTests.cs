@@ -1,10 +1,14 @@
+using System;
 using System.IO;
+using System.Text;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.AddressableAssets.Initialization;
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.ResourceManagement;
 using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
+using UnityEngine.ResourceManagement.Util;
 using UnityEngine.U2D;
 using YLFramework.Resource;
 
@@ -16,6 +20,72 @@ namespace YLFramework.Tests.EditMode
         private const string RuntimeRoot = "G:/Project/StreamingAssets/aa";
         private const string Parent = ResourceContentCatalog.RuntimeToken + "/root.bundle";
         private const string Child = ResourceContentCatalog.RuntimeToken + "/child.bundle";
+
+        [Test]
+        public void OfficialCatalogRoundTripReadsLocatorAndProviderRegistration()
+        {
+            const string Key = "catalog-test/root";
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") +
+                Path.GetExtension(ResourceContentCatalog.CatalogName));
+            var providerId = typeof(AssetBundleProvider).FullName;
+            var data = ResourceContentCatalog.CreateCatalogData(new[]
+            {
+                new ContentCatalogDataEntry(typeof(IAssetBundleResource), Parent, providerId, new object[] { Key })
+            }, ResourceContentCatalog.CatalogId);
+            data.BuildResultHash = "catalog-test";
+            data.ResourceProviderData.Add(ObjectInitializationData.CreateSerializedInitializationData<AssetBundleProvider>(providerId));
+
+            try
+            {
+                File.WriteAllBytes(path, ResourceContentCatalog.SerializeCatalogData(data));
+                var restored = ResourceContentCatalog.ReadCatalogData(path);
+                Assert.That(restored.GetType(), Is.EqualTo(ResourceContentCatalog.CatalogDataType));
+                Assert.That(restored.BuildResultHash, Is.EqualTo(data.BuildResultHash));
+                Assert.That(restored.ResourceProviderData.Count, Is.EqualTo(1));
+                Assert.That(restored.ResourceProviderData[0].Id, Is.EqualTo(providerId));
+                Assert.That(restored.ResourceProviderData[0].ObjectType.Value, Is.EqualTo(typeof(AssetBundleProvider)));
+                var locator = ResourceContentCatalog.CreateLocator(restored);
+                Assert.That(locator.LocatorId, Is.EqualTo(ResourceContentCatalog.CatalogId));
+                Assert.That(locator.Locate(Key, typeof(IAssetBundleResource), out var locations), Is.True);
+                Assert.That(locations.Count, Is.EqualTo(1));
+                Assert.That(locations[0].ProviderId, Is.EqualTo(providerId));
+
+                var otherExtension = Path.GetExtension(path) == ".bin" ? ".json" : ".bin";
+                Assert.Throws<InvalidDataException>(() => ResourceContentCatalog.ReadCatalogData(Path.ChangeExtension(path, otherExtension)));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void SignedStartupSettingsRequireTheExactOfficialCatalogProviderAndDataType()
+        {
+            const string Platform = "StandaloneWindows64";
+            const string Route = ResourceContentCatalog.RuntimeToken + "/" + ResourceContentCatalog.CatalogName;
+            var settings = new ResourceManagerRuntimeData
+            {
+                AddressablesVersion = ResourceContentCatalog.AddressablesVersion,
+                BuildTarget = Platform,
+                DisableCatalogUpdateOnStartup = true
+            };
+
+            void RequireSettings(Type provider, Type dataType)
+            {
+                settings.CatalogLocations.Clear();
+                settings.CatalogLocations.Add(new ResourceLocationData(new[] { ResourceContentCatalog.CatalogId }, Route,
+                    provider, dataType, Array.Empty<string>()));
+                using var stream = new MemoryStream(Encoding.UTF8.GetBytes(JsonUtility.ToJson(settings)));
+                ResourceContentCatalog.RequireStartupSettings(stream, Route, Platform);
+            }
+
+            Assert.DoesNotThrow(() => RequireSettings(ResourceContentCatalog.CatalogProviderType, ResourceContentCatalog.CatalogDataType));
+            Assert.Throws<InvalidDataException>(() =>
+                RequireSettings(typeof(JsonAssetProvider), ResourceContentCatalog.CatalogDataType));
+            Assert.Throws<InvalidDataException>(() =>
+                RequireSettings(ResourceContentCatalog.CatalogProviderType, typeof(TextAsset)));
+        }
 
         [Test]
         public void CanonicalizesLocalRoutesAndKeepsBundleDependencyEdges()

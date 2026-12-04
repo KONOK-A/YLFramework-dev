@@ -60,7 +60,7 @@ namespace YLFramework.Acceptance
             var fixture = JsonUtility.FromJson<SizeFixture>(File.ReadAllText(description));
             Require(fixture != null && fixture.buildToken == _build.buildToken && fixture.protectedPlainBytes > 0 &&
                 fixture.cipherBytes > fixture.protectedPlainBytes && fixture.ordinaryBytes > 0 &&
-                fixture.catalog == (_build.addressablesVersion == "2.10.3" ? "catalog.bin" : "catalog.json") &&
+                fixture.catalog == _build.catalogName &&
                 fixture.protectedPath == Path.GetFileName(fixture.protectedPath) && fixture.ordinaryPath == Path.GetFileName(fixture.ordinaryPath) &&
                 fixture.protectedPath != fixture.ordinaryPath && fixture.cipherSha256?.Length == 64,
                 "The isolated cipher fixture is not the matching frozen deployment description.");

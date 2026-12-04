@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
 using UnityEditor;
 #endif
 using UnityEditor.AddressableAssets.Settings;
@@ -12,7 +12,7 @@ namespace YLFramework.Editor.Resource
     /// <summary>投影继承条目，保留 Addressables 对来源和标签的语义。</summary>
     internal static class ResourceEntryCollection
     {
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
 #pragma warning disable CS0618
         internal static bool IsCollection(string path) =>
             !string.IsNullOrEmpty(path) && AssetDatabase.GetMainAssetTypeAtPath(path) == typeof(AddressableAssetEntryCollection);
@@ -52,7 +52,7 @@ namespace YLFramework.Editor.Resource
             projected.parentGroup = container.parentGroup;
             projected.ParentEntry = container;
             projected.IsSubAsset = true;
-#if YL_ADDRESSABLES_LEGACY_PLAYER_DATA
+#if !YL_ADDRESSABLES_5
             projected.IsInResources = isInResources;
             projected.IsInSceneList = isInSceneList;
 #endif

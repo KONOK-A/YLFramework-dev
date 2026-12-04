@@ -18,18 +18,21 @@ Test-Case 'Distribution Smoke asmdefs declare only the exact public Runtime and 
     $addition = @($assignments | Where-Object Operator -EQ PlusEquals)[0]
     $conditional = $addition.Parent
     while ($conditional -isnot [Management.Automation.Language.IfStatementAst]) { $conditional = $conditional.Parent }
-    foreach ($hybrid in @($false, $true)) {
-        $actual = & {
-            param([bool] $HybridCLR)
-            . ([scriptblock]::Create($declaration.Extent.Text))
-            . ([scriptblock]::Create($conditional.Extent.Text))
-            return ,$probeReferences
-        } $hybrid
-        $expected = @('YLFramework.Runtime', 'Unity.Addressables', 'Unity.ResourceManager', 'Unity.Profiling.Core')
-        if ($hybrid) { $expected += @('YLFramework.HybridCLR', 'YLFramework.HybridCLR.Sample.Host') }
-        Assert-That ($actual.Count -eq $expected.Count -and @($actual | Select-Object -Unique).Count -eq $expected.Count -and
-            @($expected | Where-Object { $_ -cnotin $actual }).Count -eq 0) 'The generated bare/Hybrid Runtime closure is incomplete or broadened.'
-        Assert-That (@($actual | Where-Object { $_ -match 'Editor|Test|NUnit|\*' }).Count -eq 0) 'No Editor, test or wildcard reference may enter a Player Smoke assembly.'
+    foreach ($editorVersion in @('2022.3.62f3', '6000.3.27f1')) {
+        foreach ($hybrid in @($false, $true)) {
+            $actual = & {
+                param([bool] $HybridCLR, [hashtable] $editor)
+                . ([scriptblock]::Create($declaration.Extent.Text))
+                . ([scriptblock]::Create($conditional.Extent.Text))
+                return ,$probeReferences
+            } $hybrid @{ version = $editorVersion }
+            $expected = @('YLFramework.Runtime', 'Unity.Addressables', 'Unity.ResourceManager')
+            if ($editorVersion -ceq '6000.3.27f1') { $expected += 'Unity.Profiling.Core' }
+            if ($hybrid) { $expected += @('YLFramework.HybridCLR', 'YLFramework.HybridCLR.Sample.Host') }
+            Assert-That ($actual.Count -eq $expected.Count -and @($actual | Select-Object -Unique).Count -eq $expected.Count -and
+                @($expected | Where-Object { $_ -cnotin $actual }).Count -eq 0) 'The generated bare/Hybrid Runtime closure is incomplete or broadened.'
+            Assert-That (@($actual | Where-Object { $_ -match 'Editor|Test|NUnit|\*' }).Count -eq 0) 'No Editor, test or wildcard reference may enter a Player Smoke assembly.'
+        }
     }
 }
 
@@ -100,7 +103,7 @@ function Invoke-UpmDistributionFixture {
             $smoke = @{
                 schemaVersion = 2; purpose = 'YLTesting.PlayerSmoke'; status = 'Passed'; resultId = $request.resultId; hostId = $request.hostId
                 unityVersion = $EditorVersion; pid = 42; isEditor = $false; platform = 'WindowsPlayer'; frames = 2; error = ''; backend = $Backend
-                inputHash = $request.inputHash; contentHash = ('a' * 64); addressablesVersion = $(if ($EditorVersion.StartsWith('2022')) { '1.25.0' } else { '2.10.3' })
+                inputHash = $request.inputHash; contentHash = ('a' * 64); addressablesVersion = $(if ($EditorVersion.StartsWith('2022')) { '1.29.0' } else { '5.0.0' })
                 diagnosticsSchemaVersion = 2; ledgerMeasured = $true; resourceState = 'Closed'; leaseCount = 0; scopeCount = 0; requestCount = 0; pendingWorkCount = 0; drainingHandleCount = 0; cleanupErrors = @()
                 stages = @('Started', 'ResourceLoaded', 'EventLifecycle', 'BusyOwnerProtected', 'ResourceReleased', 'Shutdown')
             }
@@ -126,7 +129,8 @@ function Invoke-UpmDistributionFixture {
         $project = $StartInfo.ArgumentList[$StartInfo.ArgumentList.IndexOf('-projectPath') + 1]
         if ($phase -ceq 'Build') {
             $smoke = [IO.File]::ReadAllText((Join-Path $project 'Assets/YLTestingDistribution/Smoke/YLTesting.PlayerSmoke.asmdef')) | ConvertFrom-Json -AsHashtable
-            $expected = @('YLFramework.Runtime', 'Unity.Addressables', 'Unity.ResourceManager', 'Unity.Profiling.Core')
+            $expected = @('YLFramework.Runtime', 'Unity.Addressables', 'Unity.ResourceManager')
+            if ($EditorVersion -ceq '6000.3.27f1') { $expected += 'Unity.Profiling.Core' }
             if ($smoke.references.Count -ne $expected.Count -or @($expected | Where-Object { $_ -cnotin $smoke.references }).Count -ne 0) {
                 throw 'The actual generated bare Smoke asmdef is missing its exact public AA dependencies.'
             }
@@ -169,13 +173,20 @@ function Invoke-UpmDistributionFixture {
             $resolved += @{ name = $entry.Key; version = $entry.Value; source = $source }
             $locked[$entry.Key] = @{ version = $entry.Value; source = $source.ToLowerInvariant(); dependencies = @{} }
         }
+        $sbpId = 'com.unity.scriptablebuildpipeline'
+        $aaId = 'com.unity.addressables'
+        $sbp = (Get-YLResourcePackageProfile $EditorVersion).scriptableBuildPipeline
+        $resolved += @{ name = $sbpId; version = $sbp; source = 'Registry' }
+        $locked[$sbpId] = @{ version = $sbp; source = 'registry'; dependencies = @{}; url = 'https://packages.unity.com' }
+        $locked[$aaId].url = 'https://packages.unity.com'
+        $locked[$aaId].dependencies[$sbpId] = $sbp
         [IO.File]::WriteAllText((Join-Path $project 'Packages/packages-lock.json'), (ConvertTo-Json -Depth 15 -InputObject @{ dependencies = $locked }))
         $result = @{ status = 'Passed' }
         if ($phase -ceq 'Build') {
             $executable = Join-Path $output 'Player/YLDistribution.exe'; $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($executable))
             [IO.File]::WriteAllText($executable, 'player-artifact-fixture')
             $result = @{ status = 'Passed'; backend = $Backend; executable = $executable; contentHash = ('a' * 64)
-                addressablesVersion = $(if ($EditorVersion.StartsWith('2022')) { '1.25.0' } else { '2.10.3' }) }
+                addressablesVersion = $(if ($EditorVersion.StartsWith('2022')) { '1.29.0' } else { '5.0.0' }) }
             if ($Fault -like 'prerequisite-*') { $result.status = 'PrerequisiteNotMet'; $fact.status = 'NonZeroExit'; $fact.exitCode = 2 }
             switch -CaseSensitive ($Fault) {
                 'prerequisite-timeout' { $fact.timedOut = $true }
@@ -348,12 +359,12 @@ Test-Case 'HybridCLR schema2 receipt distinguishes v2 from repeated v1 and binds
         $report = @{ schemaVersion = 2; purpose = 'YLTesting.PlayerSmoke'; status = 'Passed'; error = ''; resultId = 'r'; hostId = 'h'; unityVersion = 'u'
             runtimeAssembly = 'YLFramework.Runtime'; backend = 'IL2CPP'; isEditor = $false; platform = 'WindowsPlayer'; pid = 42; frames = 2; resourceState = 'Closed'; ledgerMeasured = $true
             leaseCount = 0; scopeCount = 0; requestCount = 0; pendingWorkCount = 0; drainingHandleCount = 0; cleanupErrors = @()
-            inputHash = $expectedInputHash; contentHash = $content; addressablesVersion = '2.10.3'; graphicsDevice = 'Direct3D11'
+            inputHash = $expectedInputHash; contentHash = $content; addressablesVersion = '5.0.0'; graphicsDevice = 'Direct3D11'
             stages = @('Started', 'HybridCLRMetadata', 'HybridCLRModule', 'HybridCLRReflection', 'HybridCLRShutdown')
             startupCatalogUpdated = ($version -ceq 'v2'); hybridClr = $detail }
         Write-YLTestJson $path $report
         $null = Read-YLPlayerSmoke -Path $path -ResultId r -HostId h -UnityVersion u -ProcessResult $process -Backend IL2CPP -HybridCLR $expected `
-            -InputHash $expectedInputHash -ContentHash $content -AddressablesVersion '2.10.3'
+            -InputHash $expectedInputHash -ContentHash $content -AddressablesVersion '5.0.0'
         $badCatalogs = [ordered]@{ missing = $null; string = 'true'; opposite = ($version -ceq 'v1') }
         foreach ($badCatalog in $badCatalogs.GetEnumerator()) {
             $invalid = $report.Clone()
@@ -361,19 +372,19 @@ Test-Case 'HybridCLR schema2 receipt distinguishes v2 from repeated v1 and binds
             else { $invalid['startupCatalogUpdated'] = $badCatalog.Value }
             $badPath = Join-Path $root "invalid-$version-catalog-$($badCatalog.Key).json"; Write-YLTestJson $badPath $invalid
             Assert-Rejected { Read-YLPlayerSmoke -Path $badPath -ResultId r -HostId h -UnityVersion u -ProcessResult $process -Backend IL2CPP -HybridCLR $expected `
-                -InputHash $expectedInputHash -ContentHash $content -AddressablesVersion '2.10.3' } 'catalog evidence'
+                -InputHash $expectedInputHash -ContentHash $content -AddressablesVersion '5.0.0' } 'catalog evidence'
         }
         foreach ($field in @('sha256', 'mvid', 'fullName', 'length', 'address')) {
             $bad = $payload.Clone(); $bad[$field] = $(if ($field -ceq 'length') { 129 } else { 'different' })
             $detail.payloads = @($expected.payloads[0].Clone(), $bad); $badPath = Join-Path $root "invalid-$version-$field.json"; Write-YLTestJson $badPath $report
             Assert-Rejected { Read-YLPlayerSmoke -Path $badPath -ResultId r -HostId h -UnityVersion u -ProcessResult $process -Backend IL2CPP -HybridCLR $expected `
-                -InputHash $expectedInputHash -ContentHash $content -AddressablesVersion '2.10.3' } 'payload|bytes|SHA'
+                -InputHash $expectedInputHash -ContentHash $content -AddressablesVersion '5.0.0' } 'payload|bytes|SHA'
         }
         $detail.payloads = @($expected.payloads[0].Clone(), $payload.Clone())
         $detail.message = $(if ($version -ceq 'v2') { 'v1' } else { 'v2' }) + ': YL Resource configuration; dependency-count=2'
         $badPath = Join-Path $root "wrong-version-$version.json"; Write-YLTestJson $badPath $report
         Assert-Rejected { Read-YLPlayerSmoke -Path $badPath -ResultId r -HostId h -UnityVersion u -ProcessResult $process -Backend IL2CPP -HybridCLR $expected `
-            -InputHash $expectedInputHash -ContentHash $content -AddressablesVersion '2.10.3' } 'native identity'
+            -InputHash $expectedInputHash -ContentHash $content -AddressablesVersion '5.0.0' } 'native identity'
     }
 }
 
