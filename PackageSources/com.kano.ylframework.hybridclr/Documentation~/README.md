@@ -48,7 +48,7 @@ Runtime 的 Native 入口也仅供 Windows IL2CPP 使用，Mono Player 或其他
 
 先在官方 HybridCLRSettings 登记热更 asmdef 或外部 DLL 的明确集合。不使用 Assembly-CSharp，不让 AOT 静态引用热更类型，也不手写 DLL 加载顺序。
 
-打开 `YLFramework/HybridCLR 构建`，在「构建配置」中选择已有配置，也可点击「新建 Addressables 构建配置」。单独创建配置的菜单是 `Assets/Create/YLFramework/HybridCLR 构建配置`。显式选择现有的「Addressables 设置」及其可写「代码分组」，完成后点击「保存当前配置」。
+打开 `YLFramework/HybridCLR 构建`，从顶栏选择已有配置，也可点击「新建」。单独创建配置的菜单是 `Assets/Create/YLFramework/HybridCLR 构建配置`。在配置区选择现有的「Addressables 设置」及其可写「代码分组」，然后点击顶栏「保存」。窄窗可通过「配置」「构建」「结果」页签切换。
 
 `HybridCLRBuildProfile` 当前字段如下，不用其他拼写推断数据：
 
@@ -69,7 +69,7 @@ Runtime 的 Native 入口也仅供 Windows IL2CPP 使用，Mono Player 或其他
 
 ### 生成资源映射与归属
 
-按生成文件 GUID 登记到代码 Group，使用 `projectId` 加以下相对地址。选择官方 Entries，不使用文件夹别名或私有分包规则：
+按生成文件 GUID 登记到代码 Group，使用 `projectId` 加以下相对地址。选择官方 Entries，不使用文件夹别名或私有分包规则。需要手动登记已有生成资产时，在「构建」页点击「登记已生成的 Addressables 条目」，完成后保存对应分组和设置。
 
 ```text
 hybridclr/manifest.json
@@ -85,10 +85,10 @@ owner 记录、原生生成目录及原始 `.dll` 不进入 Entries。其他 Gro
 
 1. 在专用构建工程准备上述 SDK/native、目标与工具链，保存所有输入。
 2. 准备官方本地或远端 Load/Build 路径。需要启动更新时，显式开启远端 Catalog 并在官方 Settings 禁用自动启动检查。
-3. 在窗口点击「检查构建输入（只读）」，查看入口、当前 Player 脚本图/外部 DLL、目录与映射。这个检查可在 Mono Editor 执行，不代表正式编译或原生可用。
+3. 在「构建」页点击「检查构建输入（只读）」，查看入口、当前 Player 脚本图/外部 DLL、目录与映射。这个检查可在 Mono Editor 执行，不代表正式编译或原生可用。
 4. 点击「检查原生构建环境」，即 `HybridCLRBuildPipeline.Validate(profile)`，处理严格 Preflight 的首因。
-5. 在窗口点击「构建新原生基座及 Addressables 内容」，或调用 `HybridCLRBuildPipeline.BuildBasePlayer` 提交新/空 Player 输出目录及与 enabled scenes 完全一致的场景列表。绑定了 baseProfile 的项目不能执行此操作。
-6. 查阅窗口中的中文阶段结果、Player 输出和最终冻结基线，不能只检查生成目录存在或某条成功日志。
+5. 点击「构建新基座」，选择新建或空目录中的 Player 输出路径并确认。脚本使用 `HybridCLRBuildPipeline.BuildBasePlayer`，提交相同的输出要求及与 enabled scenes 完全一致的场景列表。使用基座所属配置执行此操作。
+6. 在自动打开的「结果」页核对中文阶段结果、Player 路径和最终冻结基线。失败时先查看首个失败阶段，可展开「异常与诊断」或点击「复制报告」。切换配置后结果清空。
 
 编译和生成原生桥接后提交 manifest/metadata 与 DLL，并通过 `BuildPlayerContent` 生成正式内容。若官方内容新增了链接根，基座以其 `link.xml` 再剥离一次；不能稳定到相同链接输入就拒绝构建。最终 Player 的 AOT 字节和身份必须与准备阶段匹配，才冻结基线。
 
@@ -102,7 +102,7 @@ owner 记录、原生生成目录及原始 `.dll` 不进入 Entries。其他 Gro
 
 PlayerBuildHash 是构建输出身份，不是运行成功证明。AOT / native / 程序集 API、泛型或裁剪输入变化时，即使程序集名称相同也不代表基座兼容。
 
-热更代码改变后，在窗口点击「基于冻结基座构建内容更新」，或调用 `HybridCLRBuildPipeline.PublishPatch`。它针对冻结 AOT 校验新编译输出，提交代码资源，并用该基座的内容状态执行官方 Content Update。不会重新剥离 AOT、构建 Player、改写冻结基线或自动部署。
+热更代码改变后，在「构建」页点击「构建内容更新」，或调用 `HybridCLRBuildPipeline.PublishPatch`。它针对冻结 AOT 校验新编译输出，提交代码资源，并用该基座的内容状态执行官方 Content Update。运行中的应用需要重启以加载更新后的代码。这个流程不会重新剥离 AOT、构建 Player、改写冻结基线或自动部署。
 
 以下情况须使用新目录、新兼容号与新基座，不覆盖冻结制品：
 

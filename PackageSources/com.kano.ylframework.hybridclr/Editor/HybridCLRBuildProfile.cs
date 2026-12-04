@@ -45,8 +45,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
     {
         public override void OnInspectorGUI() => DrawProfile(serializedObject);
 
-        // 构建窗口和独立 Inspector 共用字段文案，并保留 Unity 的序列化编辑。
-        internal static void DrawProfile(SerializedObject profile)
+        private static void DrawProfile(SerializedObject profile)
         {
             profile.Update();
             using var property = profile.GetIterator();
@@ -54,26 +53,33 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             while (property.NextVisible(enterChildren))
             {
                 enterChildren = false;
-                var label = property.name switch
-                {
-                    "m_Script" => "脚本",
-                    nameof(HybridCLRBuildProfile.schemaVersion) => "配置格式版本",
-                    nameof(HybridCLRBuildProfile.addressableSettings) => "Addressables 设置",
-                    nameof(HybridCLRBuildProfile.codeGroup) => "代码分组",
-                    nameof(HybridCLRBuildProfile.projectId) => "项目 ID",
-                    nameof(HybridCLRBuildProfile.target) => "构建目标",
-                    nameof(HybridCLRBuildProfile.appContentCompatibilityId) => "内容兼容性 ID",
-                    nameof(HybridCLRBuildProfile.development) => "开发构建",
-                    nameof(HybridCLRBuildProfile.generatedAssetDirectory) => "生成资产目录",
-                    nameof(HybridCLRBuildProfile.baselineDirectory) => "冻结基线目录",
-                    nameof(HybridCLRBuildProfile.hotUpdateAssemblies) => "热更新程序集",
-                    nameof(HybridCLRBuildProfile.baseProfile) => "基座所属配置",
-                    _ => property.displayName
-                };
-                using var scriptReadOnly = new EditorGUI.DisabledScope(property.name == "m_Script");
-                EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip), true);
+                DrawProperty(property);
             }
+
             profile.ApplyModifiedProperties();
+        }
+
+        // 构建窗口和独立 Inspector 共用字段文案及 Unity 的序列化控件。
+        internal static void DrawProperty(SerializedProperty property)
+        {
+            var label = property.name switch
+            {
+                "m_Script" => "脚本",
+                nameof(HybridCLRBuildProfile.schemaVersion) => "配置格式版本",
+                nameof(HybridCLRBuildProfile.addressableSettings) => "Addressables 设置",
+                nameof(HybridCLRBuildProfile.codeGroup) => "代码分组",
+                nameof(HybridCLRBuildProfile.projectId) => "项目 ID",
+                nameof(HybridCLRBuildProfile.target) => "构建目标",
+                nameof(HybridCLRBuildProfile.appContentCompatibilityId) => "内容兼容性 ID",
+                nameof(HybridCLRBuildProfile.development) => "开发构建",
+                nameof(HybridCLRBuildProfile.generatedAssetDirectory) => "生成资产目录",
+                nameof(HybridCLRBuildProfile.baselineDirectory) => "冻结基线目录",
+                nameof(HybridCLRBuildProfile.hotUpdateAssemblies) => "热更新程序集",
+                nameof(HybridCLRBuildProfile.baseProfile) => "基座所属配置",
+                _ => property.displayName
+            };
+            using var scriptReadOnly = new EditorGUI.DisabledScope(property.name == "m_Script");
+            EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip), true);
         }
     }
 }
