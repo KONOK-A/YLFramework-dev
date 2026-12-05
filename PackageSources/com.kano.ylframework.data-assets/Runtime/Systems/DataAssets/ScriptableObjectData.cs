@@ -10,10 +10,10 @@ namespace YLFramework.DataAssets
     public class IconInfo
     {
         /// <summary>图标所在 YL Resource 项目的显式标识。</summary>
-        [Tooltip("图标所在 YL Resource 项目的标识（ProjectId）。")]
+        [Tooltip("图标的 Project ID，对应 ResourceAddress.ProjectId。例如 Addressables 地址 game/ui/icons/sword.png 中的 game。")]
         public string projectName;
         /// <summary>图标在资源目录中的逻辑地址。</summary>
-        [Tooltip("图标在资源目录中的逻辑地址。")]
+        [Tooltip("图标在当前 Project ID 下登记的 Addressables 逻辑路径，对应 ResourceAddress.Path。例如 ui/icons/sword.png。")]
         public string iconName;
 
         /// <summary>将非空项目标识和图标地址组合为资源地址，不加载图标。</summary>

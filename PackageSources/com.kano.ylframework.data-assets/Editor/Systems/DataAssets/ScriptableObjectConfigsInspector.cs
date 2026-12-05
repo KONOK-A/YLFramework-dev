@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using YLFramework.DataAssets;
@@ -12,61 +14,120 @@ namespace YLFramework.Editor.DataAssets
         public override void OnInspectorGUI()
         {
             var root = (ScriptableObjectConfigs)target;
-            serializedObject.Update();
-            var displayName = serializedObject.FindProperty(nameof(ScriptableObjectConfigs.displayName));
-            EditorGUILayout.PropertyField(displayName, new GUIContent("显示名称", displayName.tooltip));
-            DrawPropertiesExcluding(serializedObject, "m_Script", nameof(ScriptableObjectConfigs.displayName), "configs", "typeScriptGuid");
-            serializedObject.ApplyModifiedProperties();
-            var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(root.typeScriptGuid));
-            EditorGUI.BeginChangeCheck();
-            var next = (MonoScript)EditorGUILayout.ObjectField("数据类型", script, typeof(MonoScript), false);
-            if (EditorGUI.EndChangeCheck())
-            {
-                try
-                {
-                    ScriptableObjectConfigsController.SetDataType(root, next);
-                }
-                catch (System.Exception error) when (error is System.ArgumentException || error is System.InvalidOperationException)
-                {
-                    EditorUtility.DisplayDialog("配置数据类型", error.Message, "关闭");
-                }
-            }
-            if (!script && !string.IsNullOrEmpty(root.typeScriptGuid) && GUILayout.Button("清除无效的类型绑定"))
-            {
-                ScriptableObjectConfigsController.SetDataType(root, null);
-            }
-
-            EditorGUILayout.HelpBox("类型绑定为空时，可使用 ScriptableObjectData 及其所有具体派生类。绑定脚本后，可使用所绑定的类型及其派生类。", MessageType.Info);
+            bool canEdit = ScriptableObjectConfigsController.CanEditRoot(root);
+            DrawSettings(serializedObject, root, canEdit);
             DrawDiagnostics(root);
             if (GUILayout.Button("打开通用数据配置"))
             {
                 ConfigsWindow.Open(root);
             }
-
-            if (GUILayout.Button("保存配置根及所属条目"))
+            using (new EditorGUI.DisabledScope(!canEdit))
             {
-                ScriptableObjectConfigsController.Save(root);
+                if (GUILayout.Button("保存配表及自有条目"))
+                {
+                    ScriptableObjectConfigsController.Save(root);
+                }
+            }
+        }
+
+        // 配表设置同时供主窗口与独立 Inspector 使用。
+        internal static bool DrawSettings(SerializedObject data, ScriptableObjectConfigs root, bool canEdit)
+        {
+            data.Update();
+            bool changed = false;
+            using (new EditorGUI.DisabledScope(!canEdit))
+            {
+                using var displayName = data.FindProperty(nameof(ScriptableObjectConfigs.displayName));
+                EditorGUILayout.PropertyField(displayName, new GUIContent("显示名称", displayName.tooltip));
+                EditorGUILayout.LabelField(new GUIContent("资产名", "ScriptableObjectManager.GetConfig 使用此资产名查询。"),
+                    new GUIContent(root.name, AssetDatabase.GetAssetPath(root)));
+                DrawPropertiesExcluding(data, "m_Script", nameof(ScriptableObjectConfigs.displayName),
+                    nameof(ScriptableObjectConfigs.configs), nameof(ScriptableObjectConfigs.typeScriptGuid));
+                if (canEdit)
+                {
+                    changed = data.ApplyModifiedProperties();
+                }
+            }
+
+            EditorGUILayout.Space(8);
+            GUIContent typeLabel;
+            bool invalidBinding = false;
+            try
+            {
+                var type = root.GetDataType();
+                typeLabel = new GUIContent(type.Name, type.FullName);
+            }
+            catch (InvalidOperationException error)
+            {
+                invalidBinding = true;
+                typeLabel = new GUIContent("绑定失效", error.Message);
+            }
+            EditorGUILayout.LabelField(new GUIContent("条目基类"), typeLabel);
+
+            using var readOnly = new EditorGUI.DisabledScope(!canEdit);
+            var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(root.typeScriptGuid));
+            var bindingLabel = new GUIContent("基类脚本",
+                "留空时用 ScriptableObjectData 作为条目基类。新建菜单列出可实例化的基类及派生类。");
+            EditorGUI.BeginChangeCheck();
+            var next = (MonoScript)EditorGUILayout.ObjectField(bindingLabel, script, typeof(MonoScript), false);
+            bool bindingChanged = EditorGUI.EndChangeCheck();
+            if (invalidBinding && GUILayout.Button("清除无效绑定"))
+            {
+                next = null;
+                bindingChanged = true;
+            }
+            if (!canEdit || !bindingChanged)
+            {
+                return changed;
+            }
+            try
+            {
+                ScriptableObjectConfigsController.SetDataType(root, next);
+                return true;
+            }
+            catch (Exception error) when (error is ArgumentException || error is InvalidOperationException)
+            {
+                EditorUtility.DisplayDialog("绑定条目基类失败", error.Message, "关闭");
+                return changed;
             }
         }
 
         /// <summary>显示根诊断及条目定位按钮，解除引用须由作者明确点击并通过槽位快照校验。</summary>
         public static void DrawDiagnostics(ScriptableObjectConfigs root)
         {
-            foreach (var issue in ScriptableObjectConfigsController.Validate(root))
+            Action<DataAssetDiagnostic> unlink = null;
+            if (ScriptableObjectConfigsController.CanEditRoot(root))
             {
-                EditorGUILayout.HelpBox((issue.Row >= 0 ? "第 " + issue.Row + " 行：" : string.Empty) + issue.Message, MessageType.Error);
-                GUILayout.BeginHorizontal();
-                if (issue.Asset && GUILayout.Button("定位条目"))
+                unlink = issue =>
                 {
-                    EditorGUIUtility.PingObject(issue.Asset);
-                }
-
-                var unlink = issue.Row >= 0 && GUILayout.Button("解除引用（可撤销）");
-                GUILayout.EndHorizontal();
-                if (unlink)
-                {
-                    ScriptableObjectConfigsController.RemoveReference(root, issue.Row, issue.Asset);
+                    ScriptableObjectConfigsController.RemoveReference(root, issue.Row, issue.SlotAsset);
                     GUIUtility.ExitGUI();
+                };
+            }
+            DrawDiagnostics(ScriptableObjectConfigsController.Validate(root),
+                issue => EditorGUIUtility.PingObject(issue.Asset), unlink, false);
+        }
+
+        internal static void DrawDiagnostics(IReadOnlyList<DataAssetDiagnostic> issues, Action<DataAssetDiagnostic> locate,
+            Action<DataAssetDiagnostic> unlink, bool locateInList)
+        {
+            string locateLabel = locateInList ? "定位列表行" : "定位资产";
+            foreach (var issue in issues)
+            {
+                string message = issue.Row >= 0 ? $"第 {issue.Row + 1} 行 · {issue.Message}" : issue.Message;
+                EditorGUILayout.HelpBox(message, MessageType.Error);
+                if (issue.Row < 0)
+                {
+                    continue;
+                }
+                using var row = new EditorGUILayout.HorizontalScope();
+                if ((issue.Asset || locateInList) && GUILayout.Button(locateLabel, EditorStyles.miniButton))
+                {
+                    locate(issue);
+                }
+                if (unlink != null && GUILayout.Button("解除引用（可撤销）", EditorStyles.miniButton))
+                {
+                    unlink(issue);
                 }
             }
         }

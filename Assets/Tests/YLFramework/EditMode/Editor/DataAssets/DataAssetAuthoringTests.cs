@@ -421,6 +421,45 @@ namespace YLFramework.Tests.DataAssets
         }
 
         [Test]
+        public void MissingAssetDiagnosticKeepsPublicAssetNullForDestroyedReference()
+        {
+            var missing = ScriptableObject.CreateInstance<ScriptableObjectData>();
+            _root.configs.Add(missing);
+            Object.DestroyImmediate(missing);
+            Assert.That(missing == null, Is.True);
+            Assert.That(ReferenceEquals(_root.configs[0], missing), Is.True);
+
+            var issue = ScriptableObjectConfigsController.Validate(_root).Single();
+            Assert.That(issue.Row, Is.Zero);
+            Assert.That(ReferenceEquals(issue.Asset, null), Is.True);
+            using var tree = new ScriptableObjectListTree(_root, new TreeViewState());
+            var expected = tree.GetData(issue.Row + 1);
+            Assert.That(ReferenceEquals(expected, missing), Is.True);
+            ScriptableObjectConfigsController.RemoveReference(_root, issue.Row, expected);
+            Assert.That(_root.configs, Is.Empty);
+        }
+
+        [TestCase(DataAssetSort.Id, false)]
+        [TestCase(DataAssetSort.Name, true)]
+        public void FilteredRowsFollowTheSortedSlotOrder(DataAssetSort field, bool ascending)
+        {
+            var first = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            var second = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            first.id = 2;
+            first.configName = "Shared Zeta";
+            second.id = 10;
+            second.configName = "Shared Alpha";
+            using var tree = new ScriptableObjectListTree(_root, new TreeViewState());
+            tree.searchString = "Shared";
+
+            ScriptableObjectConfigsController.Sort(_root, field, ascending);
+            tree.RefreshKeepingSelection();
+
+            Assert.That(_root.configs, Is.EqualTo(new[] { second, first }));
+            Assert.That(tree.GetRows().Select(row => tree.GetData(row.id)), Is.EqualTo(new[] { second, first }));
+        }
+
+        [Test]
         public void DuplicateBusinessIdsAndMissingRowsKeepDistinctSelectableTreeRows()
         {
             var first = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);

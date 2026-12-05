@@ -62,7 +62,7 @@ namespace YLFramework.Integrations.Excel.Editor
             if (diagnostics.Count != 0)
             {
                 throw new InvalidOperationException(string.Join("\n",
-                    diagnostics.Select(d => d.Row >= 0 ? $"第 {d.Row} 行：{d.Message}" : d.Message)));
+                    diagnostics.Select(d => d.Row >= 0 ? $"第 {d.Row + 1} 行：{d.Message}" : d.Message)));
             }
 
             foreach (var item in root.configs)

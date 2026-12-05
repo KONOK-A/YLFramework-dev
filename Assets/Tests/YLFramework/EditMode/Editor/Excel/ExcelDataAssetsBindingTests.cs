@@ -122,6 +122,20 @@ namespace YLFramework.Tests.Extensions.Data
             Assert.That(_root.configs, Is.Empty);
             Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_folder + "/Root.asset")), Is.EqualTo(before));
         }
+
+        [Test]
+        public void DuplicateDataAssetDiagnosticUsesOneBasedRowNumbers()
+        {
+            var first = ScriptableObjectConfigsController.CreateData(typeof(ExcelBoundDataFixture), _root);
+            var second = ScriptableObjectConfigsController.CreateData(typeof(ExcelBoundDataFixture), _root);
+            second.id = first.id;
+            EditorUtility.SetDirty(second);
+            ScriptableObjectConfigsController.Save(_root);
+
+            using var plan = (IDisposable)Adapter("PreviewImport", _root, _workbook);
+            Assert.That(ExcelAuthoringTests.Errors(plan),
+                Has.Some.Contains("第 2 行：ID 1 重复，首次出现在第 1 行。"));
+        }
         [Test]
         public void SelectedRootWorkbookMenuReplacesDirectImportAndExportMenus()
         {

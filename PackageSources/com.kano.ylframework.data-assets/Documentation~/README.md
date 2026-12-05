@@ -7,8 +7,8 @@ DataAssets 用于组织共享 ScriptableObject 定义：根保存有序条目引
 安装主包与 `com.kano.ylframework.data-assets`，业务 asmdef 引用 `YLFramework.DataAssets`；运行时 namespace 为 `YLFramework.DataAssets`。Editor 作者 API 位于 `YLFramework.DataAssets.Editor` 程序集、`YLFramework.Editor.DataAssets` namespace，只能由 Editor 代码引用。
 
 1. 通过 Project 的 `Create/YLFramework/通用数据配置` 创建 `ScriptableObjectConfigs`，保存在使用工程的 `Assets/` 下。
-2. 打开 `YLFramework/数据/通用数据配置`，选择要编辑的根。可绑定一个 `ScriptableObjectData` 派生脚本作为条目基类。
-3. 创建条目并设置根内唯一 `id`、`configName` 及业务字段，显式保存。新条目位于 `Assets/YLFrameworkData/DataAssets/<根GUID>/`，不写入安装包。
+2. 打开 `YLFramework/数据/通用数据配置`，在顶栏选择或新建配表。在「配表设置」中，通过「基类脚本」可绑定 `ScriptableObjectData` 或其派生类。
+3. 在列表上方点击「新建条目」并选择具体类型。在详情中填写根内唯一的 `id`、`configName` 及业务字段，再点击顶栏「保存」。新条目位于 `Assets/YLFrameworkData/DataAssets/<根GUID>/`。
 
 自定义条目继承 `ScriptableObjectData`；`typeScriptGuid` 为空时使用默认基类，非空时必须解析为可用且无开放泛型参数的条目类型。切换绑定不能排除根中已有条目。
 
@@ -99,6 +99,10 @@ var root = registration.Config; // registration 独立保活，不借用 warm �
 
 作者窗口支持条目复制、改名、排序和诊断。字段编辑、改名、排序等操作保留相应 Undo；创建新条目不注册创建 Undo。删除会核对根引用、`parent` 和实际资产位置，只删除本根拥有的条目；外部条目只解除引用。独立主资产和根的物理删除不可 Undo，须明确确认，根内子资产删除使用 Undo；删除根按顺序处理，不提供整批失败回滚。保存是显式操作，不把 getter 当成扫描或写盘入口。
 
+宽窗口可以拖动分隔线。窄窗口使用「条目」「详情」「配表设置」切换，双击条目可打开详情。底栏的问题数能跳到配表诊断，从诊断选「定位列表行」可找到重复 ID 或缺失引用所在的行。右键「创建副本」会为选中的条目创建新资产并分配新的 ID。如果当前筛选会隐藏新建的条目，窗口会清除筛选并选中新条目。
+
+编辑条目名称或 ID 后可直接点击顶栏「保存」。外部引用在当前配表窗口中只读，可从可编辑配表的列表右键解除引用，或通过「定位资产」找到原资产。
+
 需要工作簿时，安装 Excel 包并打开 `YLFramework/数据/Excel 数据工作簿`。工作簿路径只按根 GUID 保存到本机 `EditorPrefs`。MiniExcel 和 Excel Editor 后端归 Excel 包所有。
 
 ## 字段与地址
@@ -107,7 +111,7 @@ var root = registration.Config; // registration 独立保活，不借用 warm �
 | --- | --- |
 | 配置根 | `displayName/configs/typeScriptGuid`；显示名、条目列表、作者类型脚本 GUID |
 | 配置条目 | `parent/id/configName/icon/description`；所属根、根内 ID、名称、图标定位和说明 |
-| 图标定位 | `projectName/iconName`；投影为官方 `projectName/iconName` 地址，`TryGetAddress` 只构造地址、不加载 |
+| 图标定位 | 序列化字段 `projectName/iconName` 分别对应 Project ID 和项目内路径，共同组成 Addressables 地址 `projectId/path`。`TryGetAddress` 构造地址。 |
 | 工作簿表头 | `configName` 显式对应 `config_name`，`description` 对应 `des`，`typeScriptGuid` 对应 `type_script_guid` |
 
 工作簿列名是独立格式协议，按 `ExcelColumnName` 声明解释，不从 namespace 或程序集名推断。配置资产和生成数据属于使用工程，包的更新或移除不会替应用删除它们。
