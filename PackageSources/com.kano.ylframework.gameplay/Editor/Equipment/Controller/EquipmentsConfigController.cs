@@ -93,7 +93,7 @@ namespace YLFramework.Editor.Equipment
 
             if (!root.GetDataType().IsInstanceOfType(data))
             {
-                throw new InvalidOperationException("装备类型不符合本配表数据类型。");
+                throw new InvalidOperationException("装备配置类型不符合配表绑定的数据类型。");
             }
 
             var id = GenerateId(root);

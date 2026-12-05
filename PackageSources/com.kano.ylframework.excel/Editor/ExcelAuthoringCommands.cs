@@ -116,7 +116,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 EditorGUILayout.HelpBox("预览已关闭或脚本已重载。请重新生成预览。", MessageType.Info);
                 return;
             }
-            EditorGUILayout.HelpBox("点击「应用预览」前，请检查新增、更新和删除项。提交可能覆盖或删除已保存的资产，请先通过版本控制备份。", MessageType.Info);
+            EditorGUILayout.HelpBox("应用变更前，请检查新增、更新和删除项，并通过版本控制备份可能被覆盖或删除的资产。", MessageType.Info);
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
             foreach (var error in _plan.Errors)
             {
@@ -157,8 +157,8 @@ namespace YLFramework.Integrations.Excel.Editor
             {
                 using (new EditorGUI.DisabledScope(!_plan.CanCommit))
                 {
-                    if (GUILayout.Button("应用预览") && EditorUtility.DisplayDialog("应用 Excel 预览",
-                        "应用预览中列出的全部变更（含删除项）？", "应用", "取消"))
+                    if (GUILayout.Button("应用变更") && EditorUtility.DisplayDialog("确认应用变更",
+                        "是否应用全部变更（含删除项）？", "应用变更", "取消"))
                     {
                         if (_plan.Commit(true) == ExcelCommitResult.Applied)
                         {
@@ -419,7 +419,8 @@ namespace YLFramework.Integrations.Excel.Editor
             if (_showWorkbookGuide)
             {
                 EditorGUILayout.LabelField("第 1 至 3 行依次填写字段名、类型和说明。从第 4 行开始填数据。" +
-                    "缺少 CLR 目标类型的枚举值和 GUID[:localFileID] 对象引用均保留为字符串。",
+                    "导出列的字段名原样用作 JSON 键。第 2 行的枚举类型填 enum，对象引用类型填 objectreference。" +
+                    "对象引用值使用 GUID[:localFileID] 格式。两类值均输出为字符串。",
                     EditorStyles.wordWrappedMiniLabel);
             }
         }

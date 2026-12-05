@@ -23,14 +23,14 @@ namespace YLFramework.Buff
         /// <summary>
         /// 添加新实例前移除该宿主已有的同 ID 实例，不在旧实例上刷新时间。
         /// </summary>
-        [Tooltip("不可叠加")]
-        [InspectorName("不可叠加")]
+        [Tooltip("先移除该宿主已有的同 ID 实例，再添加新实例。")]
+        [InspectorName("Single（替换已有实例）")]
         Single,
         /// <summary>
         /// 保留多个同 ID 实例，各自持有配置副本并独立计时，不合并为层数计数器。
         /// </summary>
-        [Tooltip("可叠加")]
-        [InspectorName("可叠加")]
+        [Tooltip("同一宿主的同 ID 实例可以共存，并各自计时。")]
+        [InspectorName("Additive（保留独立实例）")]
         Additive
     }
 
@@ -72,8 +72,8 @@ namespace YLFramework.Buff
         [Header("持续时间(如果小于等于0,认为该Buff长期存在!)")]
         public float duration;
         /// <summary>同宿主、同 ID Buff 的实例共存策略。</summary>
-        [Tooltip("模式(如果有多个相同的buff，它们的效果是否能够叠加?)")]
-        [Header("模式(如果有多个相同的buff，它们的效果是否能够叠加?)")]
+        [Tooltip("再次为同一宿主添加相同 ID 的 Buff 时，Single 替换已有实例，Additive 保留各自独立计时的实例。")]
+        [Header("同 ID Buff 处理")]
         public BuffMode mode = BuffMode.Additive;
         /// <summary>本 Buff 引用的效果定义，添加时逐项复制，保留列表中的重复项。</summary>
         [Tooltip("Buff效果(当前Buff有哪些效果)")]

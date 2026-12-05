@@ -98,7 +98,7 @@ namespace YLFramework.Editor.Equipment
             }
 
             var type = serializedObject.FindProperty(nameof(EquipmentConfigData.equipmentType));
-            _showMode = DrawSection(_showMode, "装备方式");
+            _showMode = DrawSection(_showMode, "来源设置");
             if (_showMode)
             {
                 DrawProperty(type);

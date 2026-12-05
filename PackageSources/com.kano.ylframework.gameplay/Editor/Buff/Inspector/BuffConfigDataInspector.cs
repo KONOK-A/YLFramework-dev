@@ -187,7 +187,7 @@ namespace YLFramework.Editor.Buff
             {
                 nameof(BuffConfigData.buffName) => "Buff 名称",
                 nameof(BuffConfigData.duration) => "持续时间（秒）",
-                nameof(BuffConfigData.mode) => "叠加方式",
+                nameof(BuffConfigData.mode) => "同 ID Buff 处理",
                 _ => null
             };
             if (label == null)

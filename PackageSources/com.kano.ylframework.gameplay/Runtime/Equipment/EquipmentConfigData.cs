@@ -18,10 +18,10 @@ namespace YLFramework.Equipment
     public enum EquipmentType
     {
         /// <summary>通过 ResourceSystem 实例化 Prefab，根节点须恰有一个 IEquipment 组件。</summary>
-        [InspectorName("资源 Prefab")]
+        [InspectorName("Asset（Prefab）")]
         Asset = 0,
         /// <summary>从对象池取得普通 IEquipment 类，要求 public 无参构造且不能继承 UnityEngine.Object。</summary>
-        [InspectorName("脚本类型")]
+        [InspectorName("Script（IEquipment 类）")]
         Script = 1
     }
 
@@ -39,6 +39,7 @@ namespace YLFramework.Equipment
         /// <summary>供作者工具或业务界面展示的说明文本。</summary>
         [TextArea(3, 8)] public string description;
         /// <summary>运行实例的取得方式，决定使用脚本类型还是 Prefab 地址。</summary>
+        [InspectorName("实例来源")]
         public EquipmentType equipmentType;
         /// <summary>Script 模式下用于反射创建的普通装备类全名。</summary>
         [ExcelColumnName("equipment_class_full_name")] public string equipmentClassFullName;

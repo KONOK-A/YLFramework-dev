@@ -357,7 +357,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             var root = SelectedRoot() as MissionsConfig;
             if (!root)
                 throw new InvalidOperationException("请选择任务配表或其中的条目。");
-            var path = SavePath(root.name + ".params");
+            var path = SavePath(root.name + ".params", isMissionParameterWorkbook: true);
             if (path.Length != 0)
                 ExportParameters(root.parameters, path);
         }
@@ -436,13 +436,25 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             if (type == null || type.IsAbstract || !typeof(T).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null)
                 throw new InvalidOperationException($"领域脚本类型无效: ID={id}, class={name}");
         }
-        // 选择整本工作簿的输出路径，并提示任务参数须独立导出以免覆盖条目表。
-        private static string SavePath(string name)
+        // 选择整本工作簿的输出路径并确认覆盖。导出任务参数时提醒使用独立工作簿。
+        private static string SavePath(string name, bool isMissionParameterWorkbook = false)
         {
-            var path = EditorUtility.SaveFilePanel("导出领域工作簿", string.Empty, name, "xlsx");
-            if (path.Length != 0 && File.Exists(path) && !EditorUtility.DisplayDialog("覆盖整个工作簿", "现有工作表及格式将被替换。请将任务参数导出到独立的 .params.xlsx 文件。\n" + path, "覆盖", "取消"))
-                return string.Empty;
-            return path;
+            string title = isMissionParameterWorkbook ? "导出任务参数工作簿" : "导出条目工作簿";
+            var path = EditorUtility.SaveFilePanel(title, string.Empty, name, "xlsx");
+            if (path.Length == 0 || !File.Exists(path))
+            {
+                return path;
+            }
+
+            string message = "现有工作表及格式将被替换。";
+            if (isMissionParameterWorkbook)
+            {
+                message += "请将任务参数导出到独立的 .params.xlsx 文件。";
+            }
+
+            return EditorUtility.DisplayDialog("覆盖整个工作簿", message + "\n" + path, "覆盖", "取消")
+                ? path
+                : string.Empty;
         }
         // 仅清除已应用领域根的作者查询缓存，不重建管理器的运行实例。
         private static void Invalidate(ScriptableObject root)

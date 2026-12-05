@@ -341,7 +341,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
         private void DrawBuildPage(bool isWide, float width)
         {
-            string mode = profile.development ? "Development" : "常规构建";
+            string mode = profile.development ? "Development Build" : "常规构建";
             DrawHint($"目标  {profile.target}  ·  {mode}");
             DrawHint(profile.baseProfile ? $"已绑定基座所属配置  {profile.baseProfile.name}" : "基座归属  当前配置");
 
@@ -720,7 +720,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 foreach (var stage in result.Report.Stages)
                 {
-                    text.AppendLine(FormatStage(stage));
+                    text.AppendLine(FormatStage(stage, includeId: true));
                 }
 
                 var outputs = GetOutputs(result);
@@ -760,7 +760,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                         continue;
                     }
 
-                    text.AppendLine(FormatStage(stage));
+                    text.AppendLine(FormatStage(stage, includeId: true));
                     if (stage.Error != null)
                     {
                         text.AppendLine(stage.Error.ToString());
@@ -776,21 +776,29 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             return text.ToString().TrimEnd();
         }
 
-        private static string FormatStage(HybridCLRBuildStageResult stage) =>
-            StageLabel(stage.Name) + (stage.HasSucceeded ? "  ·  成功" : "  ·  失败");
+        private static string FormatStage(HybridCLRBuildStageResult stage, bool includeId = false)
+        {
+            string label = StageLabel(stage.Name);
+            if (includeId && label != stage.Name)
+            {
+                label += $" [{stage.Name}]";
+            }
+
+            return label + (stage.HasSucceeded ? "  ·  成功" : "  ·  失败");
+        }
 
         private static string StageLabel(string name) => name switch
         {
             "Preflight" => "原生构建环境检查",
             "PlayerPreflight" => "Player 构建选项检查",
             "Compile" => "编译程序集",
-            "Il2CppDef" => "生成 IL2CPP 配置",
+            "Il2CppDef" => "生成 Il2CppDef",
             "LinkXml" => "生成 link.xml",
-            "EmptyMethodBridge" => "生成空方法桥接",
+            "EmptyMethodBridge" => "生成空 MethodBridge",
             "StripAot" => "裁剪 AOT 程序集",
-            "FullMethodBridge" => "生成完整方法桥接",
+            "FullMethodBridge" => "生成完整 MethodBridge",
             "Manifest" => "生成代码清单",
-            "PayloadCommit" => "提交代码载荷",
+            "PayloadCommit" => "写入代码资产",
             "AddressablesContent" => "构建 Addressables 内容",
             "Player" => "构建原生 Player",
             "Baseline" => "冻结基线",

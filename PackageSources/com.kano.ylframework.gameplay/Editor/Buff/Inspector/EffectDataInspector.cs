@@ -73,7 +73,7 @@ namespace YLFramework.Editor.Buff
                     using var script = _serializedEffect.FindProperty("m_Script");
                     using (new EditorGUI.DisabledScope(true))
                     {
-                        EditorGUILayout.PropertyField(script, new GUIContent("脚本类型"));
+                        EditorGUILayout.PropertyField(script, new GUIContent("配置脚本"));
                     }
                 }
 

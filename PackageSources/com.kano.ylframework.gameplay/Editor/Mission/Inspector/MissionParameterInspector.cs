@@ -20,9 +20,9 @@ namespace YLFramework.Editor.Mission
 
         internal static string GetTypeLabel(MissionParamType type) => type switch
         {
-            MissionParamType.Float => "浮点数",
-            MissionParamType.Int => "整数",
-            MissionParamType.Bool => "布尔值",
+            MissionParamType.Float => nameof(MissionParamType.Float),
+            MissionParamType.Int => nameof(MissionParamType.Int),
+            MissionParamType.Bool => nameof(MissionParamType.Bool),
             _ => "无效类型"
         };
 

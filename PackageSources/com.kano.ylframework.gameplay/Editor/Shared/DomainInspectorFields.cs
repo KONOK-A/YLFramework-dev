@@ -53,19 +53,19 @@ namespace YLFramework.Editor.Domain
                 (SkillConfigData, nameof(SkillConfigData.skillClassFullName)) => "技能脚本类型",
                 (BuffsConfig, nameof(BuffsConfig.buffs)) => "Buff 列表",
                 (BuffConfigData, nameof(BuffConfigData.buffName)) => "Buff 名称",
-                (BuffConfigData, nameof(BuffConfigData.mode)) => "叠加方式",
+                (BuffConfigData, nameof(BuffConfigData.mode)) => "同 ID Buff 处理",
                 (BuffConfigData, nameof(BuffConfigData.effects)) => "效果列表",
                 (BuffConfigData, nameof(BuffConfigData.buffClassFullName)) => "Buff 脚本类型",
                 (EffectData, nameof(EffectData.effectName)) => "效果名称",
-                (EffectData, nameof(EffectData.type)) => "类型",
+                (EffectData, nameof(EffectData.type)) => "效果分类",
                 (MissionConfigData, nameof(MissionConfigData.missionName)) => "任务名称",
                 (MissionConfigData, nameof(MissionConfigData.conditions)) => "完成条件",
                 (MissionConfigData, nameof(MissionConfigData.rewards)) => "奖励",
                 (MissionConfigData, nameof(MissionConfigData.missionTypeClassFullName)) => "任务脚本类型",
                 (MissionConfigData, nameof(MissionConfigData.resetParamOnCompleted)) => "完成后重置参数",
                 (EquipmentConfigData, nameof(EquipmentConfigData.equipmentName)) => "装备名称",
-                (EquipmentConfigData, nameof(EquipmentConfigData.equipmentType)) => "装备类型",
-                (BuffSystemSettings, "allEffectDataWithType") => "效果类型分组",
+                (EquipmentConfigData, nameof(EquipmentConfigData.equipmentType)) => "实例来源",
+                (BuffSystemSettings, "allEffectDataWithType") => "效果脚本类型分组",
                 _ => null
             };
             if (text == null)

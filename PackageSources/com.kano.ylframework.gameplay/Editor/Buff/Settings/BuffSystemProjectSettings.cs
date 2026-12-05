@@ -173,7 +173,7 @@ namespace YLFramework.Editor.Buff
         private void HeaderCallbackDelegate(Rect rect)
         {
             rect.width /= 2;
-            GUI.Label(rect, "类型");
+            GUI.Label(rect, "分类 ID");
 
             rect.x += rect.width;
             GUI.Label(rect, "名称");

@@ -13,7 +13,9 @@ namespace YLFramework.Editor.Mission
     /// <summary>在任务详情中编辑条件、显示失效引用，并定位配表中的参数。</summary>
     public class CustomMissionConfigDataCompleteConditionGui : CustomPropertyGui
     {
-        private static readonly string[] _boolLabels = { "假", "真" };
+        private static readonly string[] _boolLabels = { "false", "true" };
+        private static readonly GUIContent _existingFloatEqualityTooltip = new(string.Empty,
+            "已有的 Float 相等和不相等条件仍会执行。新建 Float 条件可选 >、<、>=、<=。");
         private ReorderableList _conditions;
         private MissionConfigData _mission;
         private GUIStyle _popupStyle;
@@ -144,21 +146,27 @@ namespace YLFramework.Editor.Mission
             var indices = new List<int>();
             var options = new List<string>();
             int selected = -1;
+            bool showExistingEquality = false;
             for (int i = 0; i < names.Length; i++)
             {
-                bool unsupported = names[i] == nameof(CompareType.Equals) || names[i] == nameof(CompareType.NotEquals);
-                if (unsupported && i != compareType.enumValueIndex)
+                bool isEquality = names[i] == nameof(CompareType.Equals) || names[i] == nameof(CompareType.NotEquals);
+                if (isEquality && i != compareType.enumValueIndex)
                 {
                     continue;
                 }
                 if (compareType.enumValueIndex == i)
                 {
                     selected = indices.Count;
+                    showExistingEquality = isEquality;
                 }
                 indices.Add(i);
-                options.Add(unsupported ? labels[i] + "（不支持）" : labels[i]);
+                options.Add(isEquality ? labels[i] + "（已有条件）" : labels[i]);
             }
             int next = EditorGUI.Popup(rect, selected, options.ToArray());
+            if (showExistingEquality)
+            {
+                GUI.Label(rect, _existingFloatEqualityTooltip, GUIStyle.none);
+            }
             if (next >= 0 && next < indices.Count && next != selected)
             {
                 compareType.enumValueIndex = indices[next];

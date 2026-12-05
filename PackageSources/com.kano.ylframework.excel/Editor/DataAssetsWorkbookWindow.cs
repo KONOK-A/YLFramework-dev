@@ -87,13 +87,15 @@ namespace YLFramework.Integrations.Excel.Editor
                         catch (Exception error) { EditorUtility.DisplayDialog("Excel 导出失败", error.Message, "关闭"); }
                     }
                 }
-                if (GUILayout.Button("清除工作簿记录"))
+                if (GUILayout.Button("忘记工作簿路径"))
                 {
                     DataAssetsWorkbookMemory.Forget(_root);
                     _path = string.Empty;
                 }
             }
-            EditorGUILayout.HelpBox("工作簿路径按已保存的配置根 GUID 记录在本机。预览只展示差异。清除路径记录会保留文件。", MessageType.Info);
+            EditorGUILayout.HelpBox(
+                "导出或应用变更成功后，会在本机记录当前配置根的工作簿路径。「忘记工作簿路径」只清除此记录。",
+                MessageType.Info);
         }
     }
 }

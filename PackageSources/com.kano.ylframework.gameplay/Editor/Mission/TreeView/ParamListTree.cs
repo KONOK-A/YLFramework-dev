@@ -164,7 +164,7 @@ namespace YLFramework.Editor.Mission
             {
                 MissionParamType.Int => ((int)Math.Round(runtime.Value)).ToString(),
                 MissionParamType.Float => runtime.Value.ToString("G"),
-                MissionParamType.Bool => runtime.Value == 1f ? "真" : "假",
+                MissionParamType.Bool => runtime.Value == 1f ? "true" : "false",
                 _ => null
             };
         }

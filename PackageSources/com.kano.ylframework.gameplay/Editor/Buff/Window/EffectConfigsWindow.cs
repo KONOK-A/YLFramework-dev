@@ -189,7 +189,7 @@ namespace YLFramework.Editor.Buff
         protected override void DrawGuiLeft(Rect rect)
         {
             var search = new Rect(rect.x + 8, rect.y + 8, rect.width - 16, 20);
-            string query = _gui.DrawSearch(search, EffectListTree.Query, "搜索名称、ID 或类型");
+            string query = _gui.DrawSearch(search, EffectListTree.Query, "搜索名称、ID、分类或脚本类型");
             if (query != EffectListTree.Query)
             {
                 EffectListTree.SetFilters(query, EffectListTree.Category);

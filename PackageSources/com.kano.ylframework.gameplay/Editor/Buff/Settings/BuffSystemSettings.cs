@@ -104,8 +104,8 @@ namespace YLFramework.Editor.Buff
 
         #region 字段
 
-        [Tooltip("效果类型")]
-        [Header("效果类型")]
+        [Tooltip("效果的业务分类。")]
+        [Header("效果分类")]
         [SerializeField]
         private List<EffectType> allEffectTypes;
 

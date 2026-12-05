@@ -16,15 +16,15 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         public AddressableAssetSettings addressableSettings;
         [Tooltip("请选择属于这份 Addressables 设置的可写分组，用于登记生成的代码资产。")]
         public AddressableAssetGroup codeGroup;
-        /// <summary>官方 Addressables 地址使用的业务命名空间。</summary>
-        [Tooltip("作为官方 Addressables 代码地址的业务前缀。")]
+        /// <summary>用于生成代码地址和校验代码清单归属的热更新项目标识。</summary>
+        [Tooltip("projectId 用于生成 Addressables 代码地址。加载时会校验代码清单中的 ProjectId。")]
         public string projectId;
         [Tooltip("请选择与当前活动平台匹配的 Windows x64 目标。")]
         public BuildTarget target = BuildTarget.StandaloneWindows64;
         [Tooltip("代码内容与冻结基座的兼容性标识。绑定基座后须使用所属配置的相同值。")]
         public string appContentCompatibilityId = "aa-base-v2";
-        /// <summary>须与当前 Editor 和 Player 选项完全匹配的 Development 标记。</summary>
-        [Tooltip("须与当前 Editor 以及 Player 的 Development 设置一致。")]
+        /// <summary>须与当前 Editor 和 Player 选项完全匹配的 Development Build 标记。</summary>
+        [Tooltip("须与当前 Unity 构建设置和 Player 的 Development Build 选项一致。")]
         public bool development;
         /// <summary>本配置拥有的 Assets 相对生成根，只交付规范 .bytes/.json 代码资源。</summary>
         [Tooltip("指向 Assets 下由当前配置持有的生成目录，用于保存 .bytes 和 .json 代码资产。")]
@@ -68,10 +68,10 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 nameof(HybridCLRBuildProfile.schemaVersion) => "配置格式版本",
                 nameof(HybridCLRBuildProfile.addressableSettings) => "Addressables 设置",
                 nameof(HybridCLRBuildProfile.codeGroup) => "代码分组",
-                nameof(HybridCLRBuildProfile.projectId) => "项目 ID",
+                nameof(HybridCLRBuildProfile.projectId) => "Project ID",
                 nameof(HybridCLRBuildProfile.target) => "构建目标",
                 nameof(HybridCLRBuildProfile.appContentCompatibilityId) => "内容兼容性 ID",
-                nameof(HybridCLRBuildProfile.development) => "开发构建",
+                nameof(HybridCLRBuildProfile.development) => "Development Build",
                 nameof(HybridCLRBuildProfile.generatedAssetDirectory) => "生成资产目录",
                 nameof(HybridCLRBuildProfile.baselineDirectory) => "冻结基线目录",
                 nameof(HybridCLRBuildProfile.hotUpdateAssemblies) => "热更新程序集",

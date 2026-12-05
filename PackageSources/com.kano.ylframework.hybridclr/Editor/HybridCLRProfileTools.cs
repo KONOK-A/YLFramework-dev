@@ -65,7 +65,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var path = profile.generatedAssetDirectory.TrimEnd('/') + "/" + HybridCLRManifest.ManifestPath;
             if (!File.Exists(path))
             {
-                throw new FileNotFoundException("请先构建载荷。此操作仅登记已有生成资产的 GUID。", path);
+                throw new FileNotFoundException("请先生成代码资产。此操作会按 GUID 将已有代码资产登记到 Addressables 代码分组。", path);
             }
             var manifest = HybridCLRManifest.Parse(File.ReadAllText(path));
             HybridCLRBuildPipeline.RegisterResourceEntries(profile, manifest);

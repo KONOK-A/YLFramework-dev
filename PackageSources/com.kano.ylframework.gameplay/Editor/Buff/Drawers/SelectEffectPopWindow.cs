@@ -120,7 +120,7 @@ namespace YLFramework.Editor.Buff
             retVal[1].autoResize = true;
 
 
-            retVal[2].headerContent = new GUIContent("类型", "类型,可根据类型查询效果!");
+            retVal[2].headerContent = new GUIContent("效果分类", "效果的业务分类。");
             retVal[2].minWidth = 30;
             retVal[2].width = 100;
             retVal[2].maxWidth = 300;
@@ -129,7 +129,7 @@ namespace YLFramework.Editor.Buff
             retVal[2].autoResize = true;
 
 
-            retVal[3].headerContent = new GUIContent("效果分类", "效果分类!");
+            retVal[3].headerContent = new GUIContent("效果脚本类型", "将鼠标悬停在类型上可查看 C# 类型全名。");
             retVal[3].minWidth = 30;
             retVal[3].width = 150;
             retVal[3].maxWidth = 1000;
@@ -253,7 +253,7 @@ namespace YLFramework.Editor.Buff
             }
         }
 
-        /// <summary>按列展示效果 ID、名称、业务类型、数据分类或描述。</summary>
+        /// <summary>按列展示效果 ID、名称、效果分类、效果脚本类型或描述。</summary>
         private void CellGui(Rect cellRect, SelectEffectDataTreeViewItem item, int column, ref RowGUIArgs args)
         {
             if (!_contents.ContainsKey(item.id))
@@ -283,7 +283,7 @@ namespace YLFramework.Editor.Buff
                     break;
                 case 2:
 
-                    content.text = BuffSystemSettings.Instance.GetType(item.EffectData.type);
+                    content.text = EffectListTree.CategoryName(item.EffectData.type);
                     content.tooltip = content.text;
 
                     GUI.Label(cellRect, content);
@@ -292,8 +292,10 @@ namespace YLFramework.Editor.Buff
 
                 case 3:
 
-                    content.text = GetEffectData(item.EffectData);
-                    content.tooltip = content.text;
+                    var effectType = item.EffectData.GetType();
+                    var effectName = effectType.GetCustomAttribute<EffectName>();
+                    content.text = string.IsNullOrEmpty(effectName?.Name) ? effectType.FullName : effectName.Name;
+                    content.tooltip = effectType.FullName;
 
                     GUI.Label(cellRect, content);
 
@@ -310,19 +312,6 @@ namespace YLFramework.Editor.Buff
 
             }
 
-        }
-
-
-        /// <summary>优先使用 EffectName 显示效果数据类型，未标注时使用类型全名。</summary>
-        private string GetEffectData(EffectData effect)
-        {
-
-            if (effect.GetType().GetCustomAttribute<EffectName>() != null)
-            {
-                return effect.GetType().GetCustomAttribute<EffectName>().Name;
-            }
-
-            return effect.GetType().FullName;
         }
 
 

@@ -300,7 +300,7 @@ namespace YLFramework.Editor.Domain
                 return new GUIContent("—", "未设置图标");
             }
             var icon = string.IsNullOrEmpty(project) || string.IsNullOrEmpty(address)
-                ? new GUIContent(string.Empty, "请补全图标的资源项目标识和资源地址。")
+                ? new GUIContent(string.Empty, "请补全图标的 Project ID 和项目内路径。")
                 : EditorAssetTool.GetTextureGuiContent(project, address);
             if (!string.IsNullOrEmpty(icon.tooltip))
             {

@@ -453,7 +453,9 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             ResourceEditorOperations.ValidateBuild(profile.addressableSettings);
             if (profile.addressableSettings.BuildAddressablesWithPlayerBuild != AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer)
             {
-                throw new InvalidDataException("请显式禁用随 Player 自动构建 Addressables 的选项。此管线会先构建并冻结内容，再构建 Player。");
+                throw new InvalidDataException(
+                    "请在 Addressables Settings 中将 Build Addressables on Player Build 设为 " +
+                    "Do not Build Addressables content on Player build。HybridCLR 会先构建并冻结内容，再构建 Player。");
             }
             ValidateInputPaths(profile);
             var owner = ResolveBaseProfile(profile);
@@ -473,7 +475,8 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             if (profile.target != BuildTarget.StandaloneWindows64 || EditorUserBuildSettings.activeBuildTarget != profile.target ||
                 profile.development != EditorUserBuildSettings.development || Application.platform != RuntimePlatform.WindowsEditor)
             {
-                throw new InvalidDataException("请先将活动目标设为 Windows x64，并确保 Development 设置与配置完全一致。");
+                throw new InvalidDataException(
+                    "原生构建需要 Windows Editor 和活动的 Windows x64 目标。请确保 Development Build 与当前配置一致。");
             }
 
             if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64) ||
@@ -1018,7 +1021,8 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 string.IsNullOrWhiteSpace(owner.baselineDirectory) || string.IsNullOrWhiteSpace(profile.baselineDirectory) ||
                 !Path.GetFullPath(owner.baselineDirectory).TrimEnd('\\', '/').Equals(Path.GetFullPath(profile.baselineDirectory).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidDataException("绑定项目的目标、Development、内容兼容性 ID 和原生基线目录必须与基座所属配置完全一致。");
+                throw new InvalidDataException(
+                    "当前配置的构建目标、Development Build、内容兼容性 ID、Addressables 设置和冻结基线目录必须与基座所属配置一致。");
             }
 
             ProfileGuid(owner);
@@ -1345,7 +1349,11 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 !profile.addressableSettings.BuildRemoteCatalog ||
                 bundle.LoadPath.Id == localLoadPath.Id)
             {
-                throw new InvalidDataException("官方代码分组必须发布精确地址、允许发布后变更，并配置非本地加载路径和远端 Catalog。请显式完成官方设置。");
+                throw new InvalidDataException(
+                    "代码分组须参与构建并启用 Content Packing & Loading 和 Content Update Restriction。" +
+                    "请开启 Included in Catalog 下的 Addresses（Addressables 1.x 中为 Include Addresses in Catalog），" +
+                    "关闭 Prevent Updates，在 Build & Load Paths 中使用非本地 Load Path，" +
+                    "并在 Addressables Settings 中开启 Build Remote Catalog。");
             }
         }
 

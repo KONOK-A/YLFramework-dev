@@ -68,7 +68,7 @@ namespace YLFramework.Editor.Equipment
             }
             if (types.Length == 0)
             {
-                menu.AddDisabledItem(new GUIContent("项目中没有可用的装备类型"));
+                menu.AddDisabledItem(new GUIContent("没有可用的 IEquipment 实现类"));
             }
             menu.DropDown(rect);
         }

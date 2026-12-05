@@ -29,7 +29,6 @@ namespace YLFramework.Editor.Domain
                     EditorGUIUtility.PingObject(preview.image);
                 }
             }
-            EditorGUILayout.HelpBox("projectName/iconName 对应官方 project/path 地址，预览只借用资产。", MessageType.Info);
         }
     }
 }
