@@ -37,6 +37,7 @@ namespace YLFramework.Audio
         internal static bool IsClosing => _isShuttingDown || _isQuitting ||
             Application.isPlaying && !YLFramework.Singletons.SingletonSessionState.CanRunExecution;
         internal static AudioKitSettings CurrentSettings => _settings;
+        internal static PlaySoundModes CurrentPlaySoundMode => _channels?.DefaultPlaySoundMode ?? PlaySoundModes.EveryOne;
         internal static SoundDeduplicator Channels
         {
             get

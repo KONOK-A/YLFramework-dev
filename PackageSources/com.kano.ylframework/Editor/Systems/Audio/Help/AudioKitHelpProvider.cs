@@ -395,8 +395,8 @@ namespace YLFramework.Editor.Audio
                      "通用注销与生命周期工具使用 YLFramework.Events，不再提供 Audio 专属包装。完整 Timer API 与组件示例见 Foundation / Tools 的 timing 指南及 Documentation~/Modules/Timing.md。")),
             Guide("diagnostics", "诊断与平台入口", "被动读取 Sound 统计与实际 Clip 预算，唯一写操作为显式统计清零，不创建音频宿主。",
                 new[] { typeof(AudioKitDiagnostics), typeof(AudioKitDebugWindow), typeof(AudioKit), typeof(AudioSoundStats) },
-                HelpBlock.Paragraph("打开方式", "YLFramework/诊断/音频诊断 打开独立 Editor 窗口，复用 Runtime 诊断绘制器；运行 GUI 入口仅存在于 Editor/Development Build。" +
-                    "快捷键：桌面/WebGL F1、Android Escape/返回、iOS 四指触屏；旧 Input Manager 或 Both 必须可用。"),
+                HelpBlock.Paragraph("打开方式", "YLFramework/诊断/音频诊断 打开 Editor 窗口，可查看音效概览、分组统计并按需展开播放详情。运行时浮窗入口位于 Editor/Development Build。" +
+                    "快捷键为桌面/WebGL 的 F1、Android 返回键、iOS 四指触屏，支持 Input Manager 和 Input System，Both 时使用 Input Manager。"),
                 HelpBlock.Code("查询与显示", "查询不会初始化播放宿主；List 可复用以减少快照分配。",
                     "int count = AudioKit.SoundCount;\nAudioHandle[] snapshot = AudioKit.GetPlayingSounds();\n" +
                     "AudioKit.CopyPlayingSounds(reusableList);\nAudioSoundStats stats = AudioKit.SoundStats;\nAudioKit.ResetSoundStats();\nAudioKitDebugWindow.Toggle();"),
@@ -407,7 +407,7 @@ namespace YLFramework.Editor.Audio
                     "Reset 清累计，PeakActiveCount 设为当前 ActiveCount，保留当前 active/cache/source gauges，不停播、不清 Clip 规则或去重；Shutdown/新会话全部重置。"),
                 HelpBlock.Notice("性能边界", "SoundCount 是有效请求数，包含暂停声音，不等于发声数。快照数组只在显式查询时分配；List 扩容仍可能分配。" +
                     "诊断显示分类开关、音量、Mute、默认输出组及有效句柄的 Time/Duration/Progress、路由模式和实际输出组/Mixer；Sound 每请求显示实际 Clip 实例 ID、count/effective limit/Priority，不按名字合并。" +
-                    "全局显示 peak、主要拒播、抢占/裁剪、cache/source，冷态也显示；只提供 「重置音效统计」 按钮，不提供播放控制或预算编辑。" +
+                    "冷态也会显示峰值、主要拒播、抢占与缩容裁剪、缓存及音源统计。顶栏可切换运行时诊断浮窗或重置音效统计。" +
                     "SoundConcurrency 是独立运行时并发配置，SoundCount 包含暂停、Mute 与 Loop；Music 查询为最新目标而非旧尾轨。SoundCacheCapacity 默认 10 不是并发上限，不宣称零 GC。打开诊断不创建 Settings/AudioManager/Source/Listener。"))
         };
 

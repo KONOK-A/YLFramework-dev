@@ -355,9 +355,11 @@ ActionKit.Sequence()
 
 ## 诊断与帮助
 
-菜单 `YLFramework/诊断/音频诊断` 打开被动编辑器窗口，显示分类设置、播放时间、时长、进度、输出路由、音频片段实例、并发上限与优先级，以及拒播和池统计。播放未初始化时也能查看已有统计，无需创建 Settings、AudioManager、AudioSource 或 AudioListener。点击「重置音效统计」可清零累计计数，播放和预算由业务代码管理。
+菜单 `YLFramework/诊断/音频诊断` 打开编辑器窗口。音效概览显示有效请求数、峰值和累计拒播。统计详情分为「接纳与拒播」「并发与策略」「缓存与音源」。顶栏「重置音效统计」清零累计计数，峰值重新记为当前有效请求数。
 
-运行 GUI 只在 Editor/Development Build，默认隐藏，使用旧 Input：桌面/WebGL F1、Android Escape/返回、iOS 四指；项目需启用旧 Input Manager 或 Both。GUI 的平台快捷键不表示 Resource Bundle/远端也支持该平台。
+当前播放按音乐、语音和音效分组，音乐的当前轨与淡出轨分别显示。展开条目可查看播放进度、请求路由、AudioSource 的实际输出组及相关参数。Sound 条目还显示 Clip 实例 ID、生效上限与接纳优先级（AudioSoundOptions.Priority）。「并发与策略」中的默认去重策略可由单次请求覆盖。分类的开关、静音、音量和默认输出组可在「分类设置」查看。Play Mode 中每 0.2 秒请求更新快照，编辑状态也可查看已有音效统计。窗口被动读取数据，播放和预算由业务代码管理。
+
+运行时浮窗在 Editor/Development Build 默认隐藏，可从音频诊断窗口顶栏切换。快捷键为桌面/WebGL 的 F1、Android 返回键、iOS 四指触屏，支持 Input Manager 和 Input System，Both 时使用 Input Manager。GUI 的平台快捷键不表示 Resource Bundle/远端也支持该平台。
 
 在 `YLFramework/帮助` 中选择 AudioKit，也可从音频诊断窗口直接打开。提供方稳定 id 为 `audiokit`，指南页包括 overview/control/settings/spatial/mixer/components/action/timer/diagnostics，API 页反射当前公开类型。timer 页导航至独立 Timing。XML 来自本地构建产物 `Library/YLFramework.Runtime.xml`。 [帮助系统](../Help.md)
 

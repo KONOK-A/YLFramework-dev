@@ -30,6 +30,7 @@ namespace YLFramework.Audio
             get; private set;
         }
         internal AudioCrossfadeCurve CurrentCurve => _curve;
+        internal AudioCrossfadeCurve? ActiveCurve => _isTransitioning ? _curve : null;
 
         /// <summary>建立两个固定声部并选择初始当前槽，不在此处创建 AudioSource。</summary>
         internal AudioMusicPlayback(AudioManager owner)
