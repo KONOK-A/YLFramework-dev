@@ -10,16 +10,17 @@ namespace YLFramework.Editor.StateMachine
     /// <summary>以 IMGUI 绘制过渡边、默认入口和运行时切换提示，同时提供边命中及检查选择。</summary>
     public class FsmTransitionBackground : ImmediateModeElement
     {
-        private float EdgeDistanceMultiplier => Mathf.Clamp(_graphView.scale, 0.1f, 1);
+        private const float HitDistance = 10f;
+        private const float DirectionOffset = 5f;
+        private const float MinimumArrowSize = 3.5f;
 
-        private float EdgeSizeMultiplier => Mathf.Clamp(_graphView.scale, 0.1f, 1);
+        private float EdgeSizeMultiplier => Mathf.Clamp(Graph.scale, 0.1f, 1f);
 
         private float LineWidth => Mathf.Max(1f, 2f * EdgeSizeMultiplier);
 
+        private FsmStateGraphView Graph => parent as FsmStateGraphView;
 
-        private FsmStateGraphView _graphView;
-
-        private static Vector3 EdgeToSelfOffsetVector => new Vector3(0f, 30f, 0f);
+        private Vector2? _pointerPanelPosition;
 
         private static Color SelectedEdgeColor => new Color(0.42f, 0.7f, 1f, 1f);
 
@@ -35,15 +36,17 @@ namespace YLFramework.Editor.StateMachine
             get; set;
         }
 
-        private FsmTransitionData _entryToDefault = new FsmTransitionData();
-
-        private Vector3[] _vectors = new Vector3[2];
-
-        private Vector3[] _points = new Vector3[2];
+        private readonly FsmTransitionData _entryToDefault = new FsmTransitionData();
+        private readonly Vector3[] _previewPoints = new Vector3[2];
+        private readonly Vector3[] _edgePoints = new Vector3[2];
+        private readonly Vector3[] _pairedEdgePoints = new Vector3[4];
+        private readonly Vector3[] _loopPoints = new Vector3[6];
+        private readonly Vector3[] _arrowPoints = new Vector3[4];
+        private readonly HashSet<(string From, string To)> _visibleDirections = new HashSet<(string, string)>();
 
         private static Color DefaultTransitionColor => new Color(0.6f, 0.4f, 0f, 1f);
 
-        private static FsmTransitionData _currentChangeTransition;
+        private FsmTransitionData _currentChangeTransition;
         private float _currentChangeTransitionTimer = 0;
 
         private float _lastRealTime;
@@ -58,12 +61,23 @@ namespace YLFramework.Editor.StateMachine
         private float _exitStateTimer = 0;
         #endregion
 
-        /// <summary>按当前浏览层重绘配置边及预览，合成 Entry 到默认节点的显示边，并更新最近命中过渡。</summary>
+        public FsmTransitionBackground()
+        {
+            RegisterCallback<DetachFromPanelEvent>(_ => EditorApplication.delayCall -= DelayCallSelection);
+        }
+
+        /// <summary>在叠加层局部坐标内重绘配置边、合成入口边和连线预览。</summary>
         protected override void ImmediateRepaint()
         {
-            List<FsmTransitionData> transitions = Context.Instance.GetCurrentShowTransitionData();
-            //if (transitions == null || transitions.Count == 0)
-            //    return;
+            if (Event.current.type != EventType.Repaint)
+            {
+                return;
+            }
+
+            if (Graph == null)
+            {
+                throw new InvalidOperationException("FsmTransitionBackground 只能添加到 FsmStateGraphView。");
+            }
 
             _deltaTime = Time.realtimeSinceStartup - _lastRealTime;
             _lastRealTime = Time.realtimeSinceStartup;
@@ -73,21 +87,22 @@ namespace YLFramework.Editor.StateMachine
                 _deltaTime = 0;
             }
 
-            if (Event.current.type == EventType.Repaint)
+            using (new Handles.DrawingScope(Matrix4x4.identity))
             {
-                VisualElement visualElement = base.parent;
-                _graphView = visualElement as FsmStateGraphView;
-                if (_graphView == null)
-                {
-                    throw new InvalidOperationException("FSMTransitionBackground 只能添加到 GraphView。");
-                }
-
+                var transitions = GetVisibleTransitions();
                 if (transitions != null)
                 {
                     foreach (var transition in transitions)
                     {
-                        DrawTransiton(transition, Color.white);
-                        DrawCurrentTransition(transition);
+                        Vector3[] points = GetTransitionPoints(transition);
+                        if (points == null)
+                        {
+                            continue;
+                        }
+
+                        DrawTransition(points, transition == Selection ? SelectedEdgeColor : Color.white,
+                            transition == CloseTransition);
+                        DrawCurrentTransition(transition, points);
                     }
                 }
 
@@ -110,234 +125,293 @@ namespace YLFramework.Editor.StateMachine
                         }
                     }
 
-                    DrawTransiton(_entryToDefault, DefaultTransitionColor);
+                    Vector3[] points = GetTransitionPoints(_entryToDefault.fromStateName, _entryToDefault.toStateName);
+                    if (points != null)
+                    {
+                        DrawTransition(points, DefaultTransitionColor, false);
+                    }
                 }
 
                 DrawMakeTransition();
 
                 DrawStateExitTransition();
             }
-
-            if (_graphView.HoverNode == null)
-            {
-                CloseTransition = FindClosestTransition();
-            }
         }
 
-        /// <summary>解析过渡端点，按选中与悬停状态绘制边；端点未显示时不绘制。</summary>
-        private void DrawTransiton(FsmTransitionData data, Color color)
+        /// <summary>绘制给定路径，低缩放时保留方向箭头的可见尺寸。</summary>
+        private void DrawTransition(Vector3[] edgePoints, Color color, bool bold)
         {
-
-            FsmNodeView fromNode = _graphView.GetNode(data.fromStateName);
-            FsmNodeView toNode = _graphView.GetNode(data.toStateName);
-
-            if (fromNode == null || toNode == null)
-            {
-                return;
-            }
-
-            if (data == Selection)
-            {
-                color = SelectedEdgeColor;
-            }
-
-            Vector3[] edgePoints = GetTransitionPoints(data);
-
-            DrawTransiton(edgePoints, color, data == CloseTransition, true);
-        }
-
-        /// <summary>按缩放系数绘制给定线段及可选箭头，加粗仅改变显示尺寸。</summary>
-        private void DrawTransiton(Vector3[] edgePoints, Color color, bool bold, bool isDrawArrow)
-        {
-            float arrowSize = 5f * EdgeSizeMultiplier;
-            float outlineWidth = 2f * EdgeSizeMultiplier;
-            float arrowLength = 13f * EdgeSizeMultiplier;
+            float emphasis = bold ? 1.5f : 1f;
             Handles.color = color;
-            float width = LineWidth;
+            Handles.DrawAAPolyLine(LineWidth * emphasis, edgePoints);
+            float arrowSize = Mathf.Max(MinimumArrowSize, 5f * EdgeSizeMultiplier * emphasis);
+            DrawArrow(edgePoints, arrowSize, Mathf.Max(1f, 2f * EdgeSizeMultiplier));
+        }
 
-            if (bold)
+        private List<FsmTransitionData> GetVisibleTransitions()
+        {
+            var transitions = Context.Instance.GetCurrentShowTransitionData();
+            _visibleDirections.Clear();
+            if (transitions != null && EdgeSizeMultiplier < 1f)
             {
-                arrowSize *= 1.5f;
-                width *= 1.5f;
+                foreach (var transition in transitions)
+                {
+                    _visibleDirections.Add((transition.fromStateName, transition.toStateName));
+                }
             }
 
-            Handles.DrawAAPolyLine(width, edgePoints[0], edgePoints[1]);
-            if (isDrawArrow)
-            {
-                Vector3 cross = Vector3.Cross((edgePoints[0] - edgePoints[1]).normalized, Vector3.forward);
-                DrawArrows(color, cross, edgePoints, isSelf: false, arrowSize, outlineWidth, arrowLength);
-            }
+            return transitions;
         }
 
         /// <summary>使用过渡定义中的端点名称取得当前绘制线段。</summary>
         private Vector3[] GetTransitionPoints(FsmTransitionData data)
         {
-            return GetTransitionPoints(data.fromStateName, data.toStateName);
+            return data == null ? null : GetTransitionPoints(data.fromStateName, data.toStateName,
+                _visibleDirections.Contains((data.toStateName, data.fromStateName)));
         }
 
-        /// <summary>将端点中心变换到图绘制坐标并沿垂线偏移，以区分反向边；返回复用数组。</summary>
-        private Vector3[] GetTransitionPoints(string fromStateName, string toStateName)
+        /// <summary>返回绘制和命中共用的叠加层局部路径，数组供当前调用期间使用。</summary>
+        private Vector3[] GetTransitionPoints(string fromStateName, string toStateName, bool separateDirections = false)
         {
-            FsmNodeView fromNode = _graphView.GetNode(fromStateName);
-            FsmNodeView toNode = _graphView.GetNode(toStateName);
+            FsmNodeView fromNode = Graph?.GetNode(fromStateName);
+            FsmNodeView toNode = Graph?.GetNode(toStateName);
 
-            if (fromNode == null || toNode == null)
+            if (fromNode == null || toNode == null || !(fromNode.layout.width > 0) || !(toNode.layout.width > 0))
             {
                 return null;
             }
 
-            float num = 5f * EdgeDistanceMultiplier;
-
-            _points[0] = GetNodeViewPosition(fromNode);
-            _points[1] = GetNodeViewPosition(toNode);
-
-            Vector3 cross = Vector3.Cross((_points[0] - _points[1]).normalized, Vector3.forward);
-            _points[0] += cross * num;
-            _points[1] += cross * num;
-            return _points;
-        }
-
-        /// <summary>将节点内容坐标中心转换为叠加层使用的图绘制坐标。</summary>
-        private Vector3 GetNodeViewPosition(FsmNodeView node)
-        {
-            return _graphView.contentViewContainer.Matrix().MultiplyPoint(node.GetPosition().center);
-        }
-
-        /// <summary>在线段中部计算箭头中心及方向，并交由单箭头绘制入口输出。</summary>
-        private static void DrawArrows(Color color, Vector3 cross, Vector3[] edgePoints, bool isSelf, float arrowSize, float outlineWidth, float arrowLength)
-        {
-            Vector3 vector = edgePoints[1] - edgePoints[0];
-            Vector3 normalized = vector.normalized;
-            Vector3 vector2 = vector * 0.5f + edgePoints[0];
-            vector2 -= cross * 0.5f;
-            float num = Mathf.Min(arrowLength * 1.5f, (vector2 - edgePoints[0]).magnitude) * 0.66f;
-            int num2 = 1;
-
-            for (int i = 0; i < num2; i++)
+            Vector2 from = GetNodeViewPosition(fromNode);
+            if (fromNode == toNode)
             {
-                Color color2 = color;
-
-                Vector3 center = vector2 + (float)((num2 == 1) ? i : (i - 1)) * num * (isSelf ? cross : normalized);
-                DrawArrow(color2, cross, normalized, center, arrowSize, outlineWidth);
+                // 工厂拒绝创建自环，仍为已有配置中的自环提供可见且可选的路径。
+                Rect nodeBounds = this.WorldToLocal(fromNode.worldBound);
+                float bottom = nodeBounds.yMax + 10f;
+                _loopPoints[0] = from + new Vector2(10f, 0f);
+                _loopPoints[1] = new Vector2(from.x + 15f, nodeBounds.yMax);
+                _loopPoints[2] = new Vector2(from.x + 10f, bottom);
+                _loopPoints[3] = new Vector2(from.x - 10f, bottom);
+                _loopPoints[4] = new Vector2(from.x - 15f, nodeBounds.yMax);
+                _loopPoints[5] = from - new Vector2(10f, 0f);
+                return _loopPoints;
             }
-        }
 
-        /// <summary>仅在重绘事件中以填充三角形及轮廓线绘制单个方向箭头。</summary>
-        private static void DrawArrow(Color color, Vector3 cross, Vector3 direction, Vector3 center, float arrowSize, float outlineWidth)
-        {
-            if (Event.current.type == EventType.Repaint)
+            Vector2 to = GetNodeViewPosition(toNode);
+            Vector2 delta = to - from;
+            if (delta == Vector2.zero)
             {
-                Vector3[] array = new Vector3[4];
-                array[0] = center + direction * arrowSize;
-                array[1] = center - direction * arrowSize + cross * arrowSize;
-                array[2] = center - direction * arrowSize - cross * arrowSize;
-                array[3] = array[0];
-                Handles.color = color;
-                Handles.DrawAAPolyLine(outlineWidth, array);
-                Handles.DrawAAConvexPolygon(array);
-
+                return null;
             }
+
+            Vector2 direction = delta.normalized;
+            Vector2 normal = Vector2.Perpendicular(direction);
+            if (separateDirections)
+            {
+                // 两条反向线的中段保持屏幕间距，端部回到节点，缩小后仍能看出连接关系。
+                var lead = direction * Mathf.Min(8f, delta.magnitude * 0.25f);
+                var lane = normal * DirectionOffset;
+                _pairedEdgePoints[0] = from;
+                _pairedEdgePoints[1] = from + lead + lane;
+                _pairedEdgePoints[2] = to - lead + lane;
+                _pairedEdgePoints[3] = to;
+                return _pairedEdgePoints;
+            }
+
+            Vector2 offset = normal * (DirectionOffset * EdgeSizeMultiplier);
+            _edgePoints[0] = from + offset;
+            _edgePoints[1] = to + offset;
+            return _edgePoints;
         }
 
-        /// <summary>在当前显示层中查找距鼠标最近且小于十像素的配置边，不包含合成的默认入口边。</summary>
+        private Vector2 GetNodeViewPosition(FsmNodeView node)
+        {
+            // localBound 已包含节点的父空间变换，面板边界只需转换到叠加层一次。
+            return this.WorldToLocal(node.worldBound.center);
+        }
+
+        /// <summary>取得叠加层局部箭头中心，可用 LocalToWorld 映射为面板输入位置。</summary>
+        internal bool TryGetTransitionArrowPosition(FsmTransitionData transition, out Vector2 position)
+        {
+            GetVisibleTransitions();
+            Vector3[] points = GetTransitionPoints(transition);
+            if (points == null)
+            {
+                position = default;
+                return false;
+            }
+
+            position = GetArrowCenter(points);
+            return true;
+        }
+
+        private static Vector3 GetArrowCenter(Vector3[] edgePoints)
+        {
+            int index = (edgePoints.Length - 1) / 2;
+            return (edgePoints[index] + edgePoints[index + 1]) * 0.5f;
+        }
+
+        private void DrawArrow(Vector3[] edgePoints, float arrowSize, float outlineWidth)
+        {
+            int index = (edgePoints.Length - 1) / 2;
+            Vector3 direction = (edgePoints[index + 1] - edgePoints[index]).normalized;
+            if (direction == Vector3.zero)
+            {
+                return;
+            }
+
+            Vector3 center = GetArrowCenter(edgePoints);
+            Vector3 normal = Vector3.Cross(Vector3.forward, direction);
+            _arrowPoints[0] = center + direction * arrowSize;
+            _arrowPoints[1] = center - direction * arrowSize + normal * arrowSize;
+            _arrowPoints[2] = center - direction * arrowSize - normal * arrowSize;
+            _arrowPoints[3] = _arrowPoints[0];
+            Handles.DrawAAConvexPolygon(_arrowPoints);
+            Handles.DrawAAPolyLine(outlineWidth, _arrowPoints);
+        }
+
+        /// <summary>用最近一次图输入事件的位置重新命中当前显示层的配置边。</summary>
         /// <returns>最近的过渡；没有命中时为 null。</returns>
         public FsmTransitionData FindClosestTransition()
         {
-            FsmTransitionData result = null;
-            float num = float.PositiveInfinity;
-            Vector3 vector = Event.current.mousePosition;
+            return _pointerPanelPosition.HasValue ? FindClosestTransition(_pointerPanelPosition.Value) : null;
+        }
 
-#if UNITY_6000_2_OR_NEWER
-            // 独立 GraphView 宿主没有 FsmEditorWindow 的侧栏和工具栏偏移。
-            if (_graphView.Window != null)
-            {
-                vector.x -= _graphView.Window.position.width * _graphView.Window.PercentOfParam + 2;
-                vector.y -= _graphView.Window.docked ? 44 : 46; // 20
-            }
-#endif
+        internal FsmTransitionData FindClosestTransition(Vector2 panelPosition)
+        {
+            return TryGetLocalPointer(panelPosition, out Vector2 localPosition) && Graph.FindNodeAt(panelPosition) == null
+                ? FindClosestTransitionLocal(localPosition)
+                : null;
+        }
 
-            List<FsmTransitionData> transitions = Context.Instance.GetCurrentShowTransitionData();
-            if (transitions == null || transitions.Count == 0)
+        private FsmTransitionData FindClosestTransitionLocal(Vector2 localPosition)
+        {
+            var transitions = GetVisibleTransitions();
+            if (transitions == null)
             {
                 return null;
             }
 
+            FsmTransitionData result = null;
+            float closestDistance = HitDistance;
             foreach (var transition in transitions)
             {
                 Vector3[] edgePoints = GetTransitionPoints(transition);
-
                 if (edgePoints == null)
                 {
                     continue;
                 }
 
-                float num2 = float.PositiveInfinity;
-                num2 = ((!(edgePoints[0] == edgePoints[1])) ? HandleUtility.DistancePointLine(vector, edgePoints[0], edgePoints[1]) : Vector3.Distance(EdgeToSelfOffsetVector + edgePoints[0], vector));
-                if (num2 < num && num2 < 10f)
+                for (int i = 1; i < edgePoints.Length; i++)
                 {
-                    num = num2;
-                    result = transition;
+                    float distance = HandleUtility.DistancePointLine(localPosition, edgePoints[i - 1], edgePoints[i]);
+                    if (distance < closestDistance)
+                    {
+                        closestDistance = distance;
+                        result = transition;
+                    }
                 }
             }
 
             return result;
         }
 
-        /// <summary>更新选中边并去重安排延迟 Inspector 绑定，清空选择时立即清除原检查目标。</summary>
+        private bool TryGetLocalPointer(Vector2 panelPosition, out Vector2 localPosition)
+        {
+            if (Graph == null || panel == null || (Graph.Window != null && !Graph.Window.IsCanvasVisible))
+            {
+                localPosition = default;
+                return false;
+            }
+
+            localPosition = this.WorldToLocal(panelPosition);
+            return ContainsPoint(localPosition);
+        }
+
+        internal void SetPointerPosition(Vector2 panelPosition)
+        {
+            _pointerPanelPosition = panelPosition;
+            RefreshPointer();
+        }
+
+        internal void RefreshPointer()
+        {
+            if (!_pointerPanelPosition.HasValue ||
+                !TryGetLocalPointer(_pointerPanelPosition.Value, out Vector2 localPosition))
+            {
+                ClearPointer();
+                return;
+            }
+
+            Graph.HoverNode = Graph.FindNodeAt(_pointerPanelPosition.Value);
+            FsmTransitionData edge = Graph.HoverNode == null ? FindClosestTransitionLocal(localPosition) : null;
+            if (edge != CloseTransition || Graph.IsMakingTransition)
+            {
+                CloseTransition = edge;
+                MarkDirtyRepaint();
+            }
+        }
+
+        internal void ClearPointer()
+        {
+            _pointerPanelPosition = null;
+            if (Graph != null)
+            {
+                Graph.HoverNode = null;
+            }
+            if (CloseTransition != null || Graph?.IsMakingTransition == true)
+            {
+                CloseTransition = null;
+                MarkDirtyRepaint();
+            }
+        }
+
+        /// <summary>更新选中边，独立图通过延迟回调同步检查代理。</summary>
         /// <param name="transition">要选中的过渡，null 表示取消选择。</param>
         public void OnTransitionSelection(FsmTransitionData transition)
         {
             EditorApplication.delayCall -= DelayCallSelection;
-            if (this.Selection != null && transition == null)
+            FsmTransitionData previous = Selection;
+            Selection = transition;
+            if (previous != transition)
             {
-                FsmTransitionInspectorHelper.Instance.Inspect(Context.Instance.RuntimeFsmController, null);
+                MarkDirtyRepaint();
             }
 
-            this.Selection = transition;
-            //Debug.Log("OnTransitionSelection");
+            if (Graph == null || Graph.Window != null)
+            {
+                return;
+            }
 
-
-            if (Selection != null)
+            if (transition != null)
             {
                 EditorApplication.delayCall += DelayCallSelection;
             }
-
+            else if (previous != null && FsmTransitionInspectorHelper.Instance.transition == previous)
+            {
+                FsmTransitionInspectorHelper.Instance.Inspect(Context.Instance.RuntimeFsmController, null);
+            }
         }
 
         /// <summary>预览从来源节点到悬停普通节点或鼠标位置的连线，不创建配置过渡。</summary>
         private void DrawMakeTransition()
         {
-            if (!_graphView.IsMakingTransition)
+            if (!Graph.IsMakingTransition || Graph.MakeTransitionFrom == null || !_pointerPanelPosition.HasValue ||
+                !TryGetLocalPointer(_pointerPanelPosition.Value, out Vector2 localPosition))
             {
                 return;
             }
 
-            _vectors[0] = GetNodeViewPosition(_graphView.MakeTransitionFrom);
-
-            if (_graphView.HoverNode != null && !_graphView.HoverNode.Data.isBuiltInState)
-            {
-                _vectors[1] = GetNodeViewPosition(_graphView.HoverNode);
-            }
-            else
-            {
-                _vectors[1] = Event.current.mousePosition;
-#if UNITY_6000_2_OR_NEWER
-                if (_graphView.Window != null)
-                {
-                    _vectors[1].x -= _graphView.Window.position.width * _graphView.Window.PercentOfParam + 2;
-                    _vectors[1].y -= _graphView.Window.docked ? 44 : 46; // 20
-                }
-#endif
-            }
-
-            DrawTransiton(_vectors, Color.white, false, true);
+            FsmNodeView node = Graph.HoverNode;
+            _previewPoints[0] = GetNodeViewPosition(Graph.MakeTransitionFrom);
+            _previewPoints[1] = node != null && !node.Data.isBuiltInState ? GetNodeViewPosition(node) : localPosition;
+            DrawTransition(_previewPoints, Color.white, false);
         }
 
 
         /// <summary>
         /// 为宿主最近记录的过渡绘制一次短暂高亮，不表示过渡仍在执行，也不改变运行时状态。
         /// </summary>
-        private void DrawCurrentTransition(FsmTransitionData transition)
+        private void DrawCurrentTransition(FsmTransitionData transition, Vector3[] edgePoints)
         {
             if (Context.Instance.FsmController == null)
             {
@@ -360,8 +434,6 @@ namespace YLFramework.Editor.StateMachine
             {
                 width *= 1.5f;
             }
-
-            Vector3[] edgePoints = GetTransitionPoints(transition);
 
             int index = Context.Instance.FsmController.RuntimeFsmController.IndexOf(Context.Instance.RuntimeFsmController);
 
@@ -400,11 +472,7 @@ namespace YLFramework.Editor.StateMachine
 
             _currentChangeTransitionTimer += _deltaTime * 3;
 
-            if (edgePoints != null && edgePoints.Length >= 2)
-            {
-                Handles.color = SelectedEdgeColor;
-                Handles.DrawAAPolyLine(width, edgePoints[0], Vector2.Lerp(edgePoints[0], edgePoints[1], _currentChangeTransitionTimer));
-            }
+            DrawTransitionProgress(edgePoints, width, _currentChangeTransitionTimer);
 
         }
 
@@ -468,12 +536,11 @@ namespace YLFramework.Editor.StateMachine
             {
                 _exitStateTimer += Time.unscaledDeltaTime * 3;
 
-                Handles.color = SelectedEdgeColor;
                 Vector3[] edgePoints = GetTransitionPoints(_exitStateName, _exitStateToName);
 
                 if (edgePoints != null)
                 {
-                    Handles.DrawAAPolyLine(width, edgePoints[0], Vector2.Lerp(edgePoints[0], edgePoints[1], _exitStateTimer));
+                    DrawTransitionProgress(edgePoints, width, _exitStateTimer);
                 }
 
                 if (_exitStateTimer >= 1 || !_exitStateParent.Equals(Context.Instance.LayerParent))
@@ -489,10 +556,24 @@ namespace YLFramework.Editor.StateMachine
 
         }
 
+        private static void DrawTransitionProgress(Vector3[] edgePoints, float width, float progress)
+        {
+            Handles.color = SelectedEdgeColor;
+            float segmentProgress = Mathf.Clamp01(progress) * (edgePoints.Length - 1);
+            for (int i = 0; i < edgePoints.Length - 1 && i < segmentProgress; i++)
+            {
+                Handles.DrawAAPolyLine(width, edgePoints[i],
+                    Vector3.Lerp(edgePoints[i], edgePoints[i + 1], segmentProgress - i));
+            }
+        }
+
         /// <summary>将当前边选择交给检查代理，代理再次验证其是否仍属于当前配置。</summary>
         private void DelayCallSelection()
         {
-            FsmTransitionInspectorHelper.Instance.Inspect(Context.Instance.RuntimeFsmController, Selection);
+            if (panel != null && Graph != null && Graph.Window == null)
+            {
+                FsmTransitionInspectorHelper.Instance.Inspect(Context.Instance.RuntimeFsmController, Selection);
+            }
         }
 
     }

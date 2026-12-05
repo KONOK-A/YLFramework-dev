@@ -8,10 +8,10 @@ namespace YLFramework.Editor.StateMachine
     {
         internal static string GetComparisonLabel(CompareType comparison) => comparison switch
         {
-            CompareType.Greater => "大于",
-            CompareType.Less => "小于",
-            CompareType.Equal => "等于",
-            CompareType.NotEqual => "不等于",
+            CompareType.Greater => ">",
+            CompareType.Less => "<",
+            CompareType.Equal => "==",
+            CompareType.NotEqual => "!=",
             _ => "无效比较方式"
         };
 

@@ -15,19 +15,20 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="controller">拥有条件的配置。</param>
         public override void OnGUI(Rect rect, FsmConditionData condition, RuntimeFsmController controller)
         {
-            string text = condition.targetValue == 1 ? "真" : "假";
+            const string TrueLabel = "true";
+            const string FalseLabel = "false";
+            string text = condition.targetValue == 1 ? TrueLabel : FalseLabel;
             if (EditorGUI.DropdownButton(rect, new GUIContent(text), FocusType.Keyboard))
             {
 
                 GenericMenu menu = new GenericMenu();
 
-                menu.AddItem(new GUIContent("真"), condition.targetValue == 1, () =>
+                menu.AddItem(new GUIContent(TrueLabel), condition.targetValue == 1, () =>
                 {
                     FsmConditionFactory.SetTargetValue(controller, condition, 1);
                 });
 
-                //tempContent.text = "假";
-                menu.AddItem(new GUIContent("假"), condition.targetValue == 0, () =>
+                menu.AddItem(new GUIContent(FalseLabel), condition.targetValue == 0, () =>
                 {
                     FsmConditionFactory.SetTargetValue(controller, condition, 0);
                 });

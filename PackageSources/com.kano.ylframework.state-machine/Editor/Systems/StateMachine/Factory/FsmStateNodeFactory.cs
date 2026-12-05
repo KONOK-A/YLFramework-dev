@@ -203,6 +203,17 @@ namespace YLFramework.Editor.StateMachine
 
             if (node.isSubStateMachine)
             {
+                if (controller.layers != null)
+                {
+                    for (int i = 0; i < controller.layers.Count; i++)
+                    {
+                        if (controller.layers[i] == oldName)
+                        {
+                            controller.layers[i] = newName;
+                        }
+                    }
+                }
+
                 // 后代通过祖先名称关联容器，容器改名必须同步整条祖先链而不只更新显示标题。
                 List<FsmStateNodeData> subStates = new List<FsmStateNodeData>();
                 foreach (var item in controller.states)

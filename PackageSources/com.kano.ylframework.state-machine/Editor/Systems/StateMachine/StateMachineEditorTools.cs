@@ -30,12 +30,14 @@ namespace YLFramework.Editor.StateMachine
         {
             if (state.IsAnyState)
             {
-                return "任意状态";
+                return FsmConst.AnyState;
             }
+
             if (state.IsEntryState)
             {
-                return "入口";
+                return FsmConst.EntryState;
             }
+
             if (state.IsUpState)
             {
                 var parent = state.parents != null && state.parents.Count > 1
@@ -63,7 +65,8 @@ namespace YLFramework.Editor.StateMachine
         }
 
         /// <summary>判断类型是否为非抽象、非开放泛型且具有公开无参构造器的 FsmState。</summary>
-        private static bool IsStateType(Type type) => type != null && !type.IsAbstract && !type.ContainsGenericParameters && typeof(FsmState).IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) != null;
+        internal static bool IsStateType(Type type) => type != null && !type.IsAbstract && !type.ContainsGenericParameters &&
+            typeof(FsmState).IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) != null;
 
         /// <summary>校验已导入的状态脚本并按 GUID 去重后追加绑定，Undo 与保存交由作者入口处理。</summary>
         private static void AddScript(FsmStateNodeData node, UnityEngine.Object value)
@@ -105,6 +108,11 @@ namespace YLFramework.Editor.StateMachine
         {
             foreach (var info in node.stateScripts)
             {
+                if (info == null || string.IsNullOrEmpty(info.guid))
+                {
+                    continue;
+                }
+
                 var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(info.guid));
                 // 编译中暂时失效的绑定不删除；运行前验证会报告状态和类型，保留可修复数据。
                 if (!script || !IsStateType(script.GetClass()))

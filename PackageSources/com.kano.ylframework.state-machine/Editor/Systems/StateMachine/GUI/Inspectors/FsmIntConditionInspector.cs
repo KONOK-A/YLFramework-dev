@@ -47,7 +47,12 @@ namespace YLFramework.Editor.StateMachine
 
             }
 
-            FsmConditionFactory.SetTargetValue(controller, condition, EditorGUI.IntField(_rightRect, (int)condition.targetValue));
+            EditorGUI.BeginChangeCheck();
+            int value = EditorGUI.IntField(_rightRect, (int)condition.targetValue);
+            if (EditorGUI.EndChangeCheck() && GUI.enabled)
+            {
+                FsmConditionFactory.SetTargetValue(controller, condition, value);
+            }
         }
     }
 

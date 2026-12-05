@@ -1,298 +1,386 @@
-using System;
 using UnityEditor;
-using UnityEditorInternal;
 using UnityEngine;
 using YLFramework.StateMachine;
 
 namespace YLFramework.Editor.StateMachine
 {
-    /// <summary>检查节点名称与脚本绑定；以配置资产记录修改，不把状态脚本作为组件绘制。</summary>
+    /// <summary>检查节点配置与脚本绑定，编辑时以所属配置资产记录撤销。</summary>
     [CustomEditor(typeof(FsmStateInspectorHelper))]
     public class FsmStateInspector : UnityEditor.Editor
     {
-        //private string stateName;
+        private const float DetailLabelWidth = 48f;
+        private const float ScriptPopupHeight = 300f;
+        private const float MinScriptPopupWidth = 220f;
+        private const float MaxScriptPopupWidth = 360f;
+        private const string NameField = "YL.Fsm.StateName";
 
-        private ReorderableList _reorderableList;
+        private bool _showScripts = true;
+        private bool _isStandalone;
+        private RuntimeFsmController _nameEditController;
+        private FsmStateNodeData _nameEditTarget;
+        private FsmStateNodeData _renaming;
+        private string _nameBeforeEdit;
+        private string _nameDraft;
+        private int _nameControlId;
+        private bool _shouldClearNameFocus;
+        private EditorWindow _nameEditWindow;
 
-
-        internal static Rect PopupRect;
-
-        private GUIContent _btnAddStateScript = new GUIContent("添加状态脚本");
-
-        private GUIStyle _projectBrowserHeaderBgMiddle = null;
-
-        private GUIStyle _headerStyle = null;
-
-        private GUIStyle _prefixLabel = null;
-
-        private GUIContent _scriptGuiContent = new GUIContent();
-
-        private Vector2 _scroll;
-
-        /// <summary>检查启用时的选择代理；脚本列表由实际 Inspector 绘制流程读取。</summary>
-        private void OnEnable()
-        {
-            FsmStateInspectorHelper helper = target as FsmStateInspectorHelper;
-            if (helper == null)
-            {
-                return;
-            }
-
-            //reorderableList = new ReorderableList(helper.node.StateScripts, typeof(FSMStateScriptInfo), true, true, true, true);
-            //reorderableList.drawHeaderCallback += OnDrawHeaderCallback;
-            //reorderableList.onAddCallback += this.OnAddCallback;
-            //reorderableList.onRemoveCallback += this.OnRemoveCallback;
-            //reorderableList.drawElementCallback += this.DrawItem;
-        }
-
-        /// <summary>按 GUID 显示绑定脚本和缺失诊断，提供脚本添加与移除入口；运行期和内置节点禁用编辑。</summary>
+        /// <summary>在 Unity Inspector 中绘制与图窗口共用的状态详情。</summary>
         public override void OnInspectorGUI()
         {
-            //base.OnInspectorGUI();
-
-            if (_projectBrowserHeaderBgMiddle == null)
-            {
-                _projectBrowserHeaderBgMiddle = new GUIStyle(StateStyles.Named("AC BoldHeader", EditorStyles.boldLabel));
-            }
-
-            if (_headerStyle == null)
-            {
-                _headerStyle = new GUIStyle(StateStyles.Named("IconButton", EditorStyles.miniButton));
-            }
-
-            if (_prefixLabel == null)
-            {
-                _prefixLabel = new GUIStyle(StateStyles.Named("PrefixLabel", EditorStyles.label));
-                _prefixLabel.richText = true;
-            }
-
-            FsmStateInspectorHelper helper = target as FsmStateInspectorHelper;
-            if (helper == null || !helper.controller || helper.node == null || !helper.controller.states.Contains(helper.node))
-            {
-                return;
-            }
-
-            bool disabled = EditorApplication.isPlaying || helper.node.IsAnyState || helper.node.IsEntryState || helper.node.IsUpState;
-
-            EditorGUI.BeginDisabledGroup(disabled);
-
-            //GUILayout.Space(-10);
-            //scroll = GUILayout.BeginScrollView(scroll);
-            Vector2 mousePosition = Event.current.mousePosition;
-            helper.node.RefreshStateScripts(helper.controller);
-            foreach (var item in helper.node.stateScripts)
-            {
-
-                string path = AssetDatabase.GUIDToAssetPath(item.guid);
-                MonoScript script = AssetDatabase.LoadAssetAtPath<MonoScript>(path);
-                if (script == null)
-                {
-                    EditorGUILayout.HelpBox($"状态「{helper.node.name}」的状态脚本缺失（MonoScript GUID {item.guid}，类型 {item.className}）。", MessageType.Error);
-                    continue;
-                }
-                Type type = script.GetClass();
-                if (type == null)
-                {
-                    continue;
-                }
-
-                var r = EditorGUILayout.BeginHorizontal(GUILayout.Height(25));
-                r.x = 0;
-                r.width += 30;
-                GUI.Box(r, string.Empty, _projectBrowserHeaderBgMiddle);
-                GUILayout.Space(-10);
-                GUILayout.Label(EditorGUIUtility.IconContent("d_cs Script Icon"), GUILayout.Width(20), GUILayout.Height(20));
-
-                string displayName = string.Empty;
-
-                if (type.IsSubclassOf(typeof(FsmState)))
-                {
-                    displayName = type.Name;
-                    _scriptGuiContent.tooltip = string.Empty;
-                }
-                else
-                {
-                    displayName = string.Format("{0}<color=yellow>（脚本缺失）</color>", type.Name);
-                    _scriptGuiContent.tooltip = "脚本丢失,请检查该脚本是否继承自FSMState!";
-                }
-
-                _scriptGuiContent.text = displayName;
-
-
-                GUILayout.Label(_scriptGuiContent, _prefixLabel, GUILayout.Height(20));
-
-                GUILayout.FlexibleSpace();
-
-                GUILayout.BeginVertical();
-
-                GUILayout.Space(5);
-
-                if (GUILayout.Button(EditorGUIUtility.IconContent("d__Menu"), _headerStyle, GUILayout.Width(25), GUILayout.Height(25)))
-                {
-                    ShowMenu(script);
-                }
-
-                GUILayout.EndVertical();
-
-                GUILayout.EndHorizontal();
-
-                if (Event.current.type == EventType.MouseUp && Event.current.button == 1 && r.Contains(mousePosition))
-                {
-                    ShowMenu(script);
-                    Event.current.Use();
-                }
-
-                if (Event.current.type == EventType.MouseUp && Event.current.button == 0 && r.Contains(mousePosition))
-                {
-
-                    EditorGUIUtility.PingObject(script);
-                    Event.current.Use();
-                }
-            }
-
-
-            GUILayout.Space(30);
-
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.FlexibleSpace();
-
-            Rect rect = GUILayoutUtility.GetRect(_btnAddStateScript, GUI.skin.button, GUILayout.Width(260), GUILayout.Height(25));
-
-            if (GUI.Button(rect, _btnAddStateScript))
-            {
-                PopupRect = new Rect(rect);
-                PopupRect.height = 300;
-
-                PopupWindow.Show(rect, new FsmSelectStateWindow(PopupRect, helper.controller, helper.node));
-            }
-
-            GUILayout.FlexibleSpace();
-
-
-
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.FlexibleSpace();
-
-            //if (Event.current.type == EventType.Layout)
-            //{
-
-            //}
-
-            GUILayout.FlexibleSpace();
-            EditorGUILayout.EndHorizontal();
-
-            if (helper.controller != null)
-            {
-                helper.controller.Save();
-            }
-
-            //GUILayout.EndScrollView();
-
-            EditorGUI.EndDisabledGroup();
+            _isStandalone = true;
+            DrawDetails();
         }
 
-        /// <summary>绘制节点名称，改名成功后同步图索引；失效选择不继续绘制。</summary>
         protected override void OnHeaderGUI()
         {
-            //base.OnHeaderGUI();
-            FsmStateInspectorHelper helper = target as FsmStateInspectorHelper;
-            if (helper == null || !helper.controller || helper.node == null || !helper.controller.states.Contains(helper.node))
+            var icon = EditorGUIUtility.IconContent("icons/processed/unityeditor/animations/animatorstate icon.asset");
+            EditorGUILayout.LabelField(new GUIContent("状态", icon.image), EditorStyles.boldLabel);
+        }
+
+        internal void DrawDetails()
+        {
+            var helper = target as FsmStateInspectorHelper;
+            if (!helper || !helper.controller || helper.controller.states == null || helper.node == null)
+            {
+                CancelNameEdit();
+                return;
+            }
+
+            var node = helper.node;
+            if (!helper.controller.states.Contains(node))
+            {
+                CancelNameEdit();
+                EditorGUILayout.HelpBox("此状态已移除。", MessageType.Info);
+                return;
+            }
+
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                DrawSettings(helper, node);
+            }
+
+            GUILayout.Space(4);
+            _showScripts = EditorGUILayout.Foldout(_showScripts, $"状态脚本（{node.stateScripts.Count}）", true);
+            if (_showScripts)
+            {
+                DrawScripts(helper.controller, node);
+            }
+        }
+
+        internal void CommitNameEdit()
+        {
+            if (_renaming == null)
+            {
+                CancelNameEdit();
+                return;
+            }
+
+            var helper = target as FsmStateInspectorHelper;
+            bool canCommit = HasNameEditTarget(helper);
+            var controller = _nameEditController;
+            var node = _renaming;
+            var window = _nameEditWindow;
+            string before = _nameBeforeEdit;
+            string draft = _nameDraft;
+            CancelNameEdit();
+
+            if (!canCommit || draft == before || !FsmStateNodeFactory.Rename(controller, node, draft))
             {
                 return;
             }
 
-            string name = null;
-            EditorGUI.BeginChangeCheck();
+            if (_isStandalone)
             {
-                EditorGUILayout.Space();
-                EditorGUILayout.BeginHorizontal();
-
-                GUILayout.Label(EditorGUIUtility.IconContent("icons/processed/unityeditor/animations/animatorstate icon.asset"), GUILayout.Width(30), GUILayout.Height(30));
-
-                EditorGUILayout.LabelField("名称", GUILayout.Width(60));
-
-                bool disabled = EditorApplication.isPlaying
-                    || helper.node.IsAnyState || helper.node.IsEntryState || helper.node.IsUpState;
-
-                EditorGUI.BeginDisabledGroup(disabled);
-                name = EditorGUILayout.DelayedTextField(StateMachineEditorTools.GetStateLabel(helper.node));
-                EditorGUI.EndDisabledGroup();
-
-                EditorGUILayout.EndHorizontal();
+                helper.name = StateMachineEditorTools.GetStateLabel(node);
             }
-            if (EditorGUI.EndChangeCheck())
+
+            var graph = helper.grap?.panel != null ? helper.grap : FsmEditorWindow.GetGraphForController(controller);
+            if (graph?.panel != null && ReferenceEquals(graph.GetNode(before)?.Data, node))
             {
-                string oldName = helper.node.name;
-                bool success = FsmStateNodeFactory.Rename(helper.controller, helper.node, name);
-                if (success)
+                graph.RenameState(before, draft);
+            }
+
+            if (window)
+            {
+                window.Repaint();
+            }
+        }
+
+        internal void CancelNameEdit()
+        {
+            _nameEditController = null;
+            _nameEditTarget = null;
+            _renaming = null;
+            _nameBeforeEdit = null;
+            _nameDraft = null;
+            _shouldClearNameFocus = _nameControlId != 0;
+            if (_isStandalone)
+            {
+                EditorApplication.update -= TrackStandaloneNameFocus;
+                Undo.undoRedoPerformed -= HandleStandaloneNameUndo;
+                _nameEditWindow = null;
+            }
+        }
+
+        private void OnDisable() => CancelNameEdit();
+
+        private static bool CanEdit(FsmStateNodeData node) =>
+            !EditorApplication.isPlayingOrWillChangePlaymode &&
+            !node.IsAnyState && !node.IsEntryState && !node.IsUpState;
+
+        private void DrawSettings(FsmStateInspectorHelper helper, FsmStateNodeData node)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField("名称", GUILayout.Width(DetailLabelWidth));
+                using (new EditorGUI.DisabledScope(!CanEdit(node)))
                 {
-                    helper.grap.RenameState(oldName, name);
+                    DrawName(EditorGUILayout.GetControlRect(false), helper, node);
                 }
             }
-            EditorGUILayout.Space();
-            var rect = EditorGUILayout.BeginHorizontal();
 
-            Handles.color = Color.black;
-            Handles.DrawLine(new Vector2(rect.x, rect.y), new Vector3(rect.x + rect.width, rect.y));
-
-            EditorGUILayout.EndHorizontal();
-            EditorGUILayout.Space();
+            DrawDetail("层级", node.BaseLayer() ? "基础层" : $"基础层 / {node.ParentPath}");
+            string type = node.isBuiltInState ? "内置节点" : node.isSubStateMachine ? "子状态机" : "普通状态";
+            DrawDetail("类型", node.isDefaultState ? type + " · 默认状态" : type);
         }
 
-
-
-        /// <summary>显示脚本编辑与解绑菜单；解绑记录配置 Undo 并标脏，不删除脚本文件。</summary>
-        private void ShowMenu(MonoScript script)
+        private void DrawName(Rect rect, FsmStateInspectorHelper helper, FsmStateNodeData node)
         {
-            FsmStateInspectorHelper helper = target as FsmStateInspectorHelper;
-            if (helper == null)
+            if (_renaming != null && (!GUI.enabled || !HasNameEditTarget(helper) || !ReferenceEquals(_renaming, node)))
+            {
+                CancelNameEdit();
+            }
+
+            ClearNameFocus();
+            var evt = Event.current;
+            bool hasFocus = _nameControlId != 0 && GUIUtility.keyboardControl == _nameControlId;
+            bool isNameKey = GUI.enabled && hasFocus && evt.type == EventType.KeyDown;
+            bool isSubmit = isNameKey && (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter);
+            bool clickedOutside = hasFocus && evt.rawType == EventType.MouseDown &&
+                !rect.Contains(evt.mousePosition);
+            if (isNameKey && evt.keyCode == KeyCode.Escape)
+            {
+                CancelNameEdit();
+                evt.Use();
+            }
+            else if (isSubmit || clickedOutside || (_renaming != null && !hasFocus))
+            {
+                CommitNameEdit();
+                if (isSubmit)
+                {
+                    evt.Use();
+                }
+            }
+
+            ClearNameFocus();
+            GUI.SetNextControlName(NameField);
+            EditorGUI.BeginChangeCheck();
+            // 详情可能在切换选择时立即卸载，草稿要在输入时保留。
+            string label = _renaming == null ? StateMachineEditorTools.GetStateLabel(node) : _nameDraft;
+            string name = EditorGUI.TextField(rect, label);
+            bool nameChanged = EditorGUI.EndChangeCheck();
+            if (GUI.GetNameOfFocusedControl() == NameField)
+            {
+                _nameControlId = GUIUtility.keyboardControl;
+                if (GUI.enabled && nameChanged)
+                {
+                    if (_renaming == null)
+                    {
+                        BeginNameEdit(helper, node);
+                    }
+
+                    _nameDraft = name;
+                }
+            }
+        }
+
+        private void BeginNameEdit(FsmStateInspectorHelper helper, FsmStateNodeData node)
+        {
+            _nameEditController = helper.controller;
+            _nameEditTarget = helper.node;
+            _renaming = node;
+            _nameBeforeEdit = node.name;
+            if (_isStandalone)
+            {
+                _nameEditWindow = EditorWindow.focusedWindow;
+                EditorApplication.update += TrackStandaloneNameFocus;
+                Undo.undoRedoPerformed += HandleStandaloneNameUndo;
+            }
+        }
+
+        private bool HasNameEditTarget(FsmStateInspectorHelper helper) =>
+            helper && _nameEditController && helper.controller == _nameEditController &&
+            ReferenceEquals(helper.node, _nameEditTarget) && _renaming != null &&
+            _nameEditController.states?.Contains(_renaming) == true &&
+            _renaming.name == _nameBeforeEdit && CanEdit(_renaming);
+
+        private void TrackStandaloneNameFocus()
+        {
+            if (EditorWindow.focusedWindow != _nameEditWindow)
+            {
+                CommitNameEdit();
+            }
+        }
+
+        private void HandleStandaloneNameUndo()
+        {
+            if (!HasNameEditTarget(target as FsmStateInspectorHelper))
+            {
+                CancelNameEdit();
+            }
+        }
+
+        private void ClearNameFocus()
+        {
+            if (!_shouldClearNameFocus)
             {
                 return;
             }
 
-            var genricMenu = new GenericMenu();
-
-            genricMenu.AddItem(new GUIContent("移除脚本"), false, () =>
+            if (GUIUtility.keyboardControl == _nameControlId)
             {
-                Undo.RecordObject(helper.controller, "移除状态机状态脚本");
-                helper.node.RemoveStateScript(script);
-                helper.controller.Save();
-            });
+                GUI.FocusControl(null);
+                EditorGUIUtility.editingTextField = false;
+            }
 
-            genricMenu.AddItem(new GUIContent("编辑脚本"), false, () =>
-            {
-                AssetDatabase.OpenAsset(script);
-            });
-
-            genricMenu.ShowAsContext();
+            _nameControlId = 0;
+            _shouldClearNameFocus = false;
         }
 
+        private static void DrawDetail(string label, string value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField(label, GUILayout.Width(DetailLabelWidth));
+                EditorGUILayout.LabelField(new GUIContent(value, value), EditorStyles.wordWrappedLabel);
+            }
+        }
 
+        private static void DrawScripts(RuntimeFsmController controller, FsmStateNodeData node)
+        {
+            using (new EditorGUI.DisabledScope(!CanEdit(node)))
+            {
+                foreach (var binding in node.stateScripts)
+                {
+                    if (binding == null)
+                    {
+                        EditorGUILayout.HelpBox("状态脚本绑定缺失。", MessageType.Error);
+                        continue;
+                    }
 
-        //private void DrawItem(Rect rect, int index, bool isActive, bool isFocused)
-        //{
+                    string path = string.IsNullOrEmpty(binding.guid)
+                        ? string.Empty
+                        : AssetDatabase.GUIDToAssetPath(binding.guid);
+                    var script = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<MonoScript>(path);
+                    if (!script)
+                    {
+                        EditorGUILayout.HelpBox(
+                            $"状态脚本缺失（{binding.className}，GUID {binding.guid}）。", MessageType.Error);
+                        continue;
+                    }
 
+                    DrawScript(controller, node, binding, script);
+                }
 
-        //    if (index < 0 || index >= reorderableList.list.Count) return;
-        //    FSMStateScriptInfo info = reorderableList.list[index] as FSMStateScriptInfo;
-        //    if (info == null) return;
-        //    info.className = GUI.TextField(rect, info.className);
-        //    if (string.IsNullOrEmpty(info.className))
-        //    {
-        //        EditorGUI.BeginDisabledGroup(true);
-        //        GUI.Label(rect, "请输入类的全名(含命名空间)!");
-        //        EditorGUI.EndDisabledGroup();
-        //    }
-        //}
+                var rect = EditorGUILayout.GetControlRect(false);
+                if (GUI.Button(rect, "添加状态脚本"))
+                {
+                    float width = Mathf.Clamp(rect.width, MinScriptPopupWidth, MaxScriptPopupWidth);
+                    var size = new Rect(0, 0, width, ScriptPopupHeight);
+                    PopupWindow.Show(rect, new FsmSelectStateWindow(size, controller, node));
+                }
+            }
+        }
 
-        //private void OnDrawHeaderCallback(Rect rect)
-        //{
-        //    GUI.Label(rect, "State Scripts");
-        //}
+        private static void DrawScript(RuntimeFsmController controller, FsmStateNodeData node,
+            FsmStateScriptInfo binding, MonoScript script)
+        {
+            var type = script.GetClass();
+            bool isStateScript = StateMachineEditorTools.IsStateType(type);
+            bool needsRefresh = isStateScript && type.FullName != binding.className;
+            var title = new GUIContent(type?.Name ?? script.name, type?.FullName ?? binding.className);
+            if (!isStateScript)
+            {
+                title.text += "（类型不可用）";
+                title.tooltip = "脚本类须是带公共无参构造函数的具体 FsmState 类型。";
+            }
+            else if (needsRefresh)
+            {
+                title.text += "（绑定待刷新）";
+                title.tooltip = $"配置绑定为 {binding.className}，脚本类型为 {type.FullName}。";
+            }
 
+            using var row = new EditorGUILayout.HorizontalScope(EditorStyles.helpBox);
+            float iconWidth = EditorGUIUtility.singleLineHeight;
+            GUILayout.Label(EditorGUIUtility.IconContent("d_cs Script Icon"), GUILayout.Width(iconWidth));
+            Rect labelRect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
+            EditorGUI.LabelField(labelRect, title);
+
+            var menuRect = GUILayoutUtility.GetRect(iconWidth + 6f, EditorGUIUtility.singleLineHeight);
+            var menuIcon = EditorGUIUtility.IconContent("d__Menu");
+            if (GUI.Button(menuRect, new GUIContent(menuIcon.image, "脚本操作"), EditorStyles.miniButton))
+            {
+                ShowScriptMenu(menuRect, controller, node, script, needsRefresh);
+            }
+
+            var currentEvent = Event.current;
+            if (currentEvent.type == EventType.ContextClick && row.rect.Contains(currentEvent.mousePosition) &&
+                GUI.enabled)
+            {
+                ShowScriptMenu(new Rect(currentEvent.mousePosition, Vector2.zero), controller, node, script,
+                    needsRefresh);
+                currentEvent.Use();
+            }
+
+            if (currentEvent.type == EventType.MouseUp && currentEvent.button == 0 &&
+                labelRect.Contains(currentEvent.mousePosition))
+            {
+                EditorGUIUtility.PingObject(script);
+                currentEvent.Use();
+            }
+        }
+
+        private static void ShowScriptMenu(Rect anchor, RuntimeFsmController controller, FsmStateNodeData node,
+            MonoScript script, bool needsRefresh)
+        {
+            var menu = new GenericMenu();
+            menu.AddItem(new GUIContent("编辑脚本"), false, () =>
+            {
+                if (script)
+                {
+                    AssetDatabase.OpenAsset(script);
+                }
+            });
+            if (needsRefresh)
+            {
+                menu.AddItem(new GUIContent("刷新脚本绑定"), false, () =>
+                {
+                    if (controller && CanEdit(node) && controller.states.Contains(node))
+                    {
+                        node.RefreshStateScripts(controller);
+                    }
+                });
+            }
+
+            menu.AddItem(new GUIContent("移除脚本"), false, () => RemoveScript(controller, node, script));
+            menu.DropDown(anchor);
+        }
+
+        private static void RemoveScript(RuntimeFsmController controller, FsmStateNodeData node, MonoScript script)
+        {
+            if (!controller || !script || !CanEdit(node) || !controller.states.Contains(node))
+            {
+                return;
+            }
+
+            if (EditorUtility.DisplayDialog("移除状态脚本",
+                $"将从「{node.name}」移除「{script.name}」的绑定。", "移除", "取消"))
+            {
+                Undo.RecordObject(controller, "移除状态机状态脚本");
+                node.RemoveStateScript(script);
+                controller.Save();
+            }
+        }
     }
-
-
 }

@@ -11,6 +11,7 @@ namespace YLFramework.Editor.StateMachine
     /// <summary>单个节点的图视图，负责网格定位、选择代理、默认状态操作及运行标记，不承载状态脚本。</summary>
     public class FsmNodeView : Node
     {
+        internal const int GridSize = 20;
 
         /// <summary>此视图直接编辑的配置节点数据。</summary>
         public FsmStateNodeData Data
@@ -21,9 +22,12 @@ namespace YLFramework.Editor.StateMachine
 
         private FsmStateGraphView _graphView = null;
 
-        private GUIStyle _labelStyle = null;
-
-        private float _runingTimer;
+        private GUIStyle _labelStyle;
+        private GUIStyle _runtimeLabelStyle;
+        private GUIContent _nodeLabel;
+        private string _measuredName;
+        private float _measuredWidth;
+        private bool _isDarkSkin;
 
 
         /// <summary>绑定节点与所属图，建立自绘内容，并在脱离面板时取消尚未执行的选择回调。</summary>
@@ -43,27 +47,7 @@ namespace YLFramework.Editor.StateMachine
             IMGUIContainer container = new IMGUIContainer();
             container.pickingMode = PickingMode.Ignore;
             container.focusable = false;
-            container.onGUIHandler += () =>
-            {
-
-                if (Context.Instance.RuntimeFsmController == null)
-                {
-                    return;
-                }
-
-                if (_labelStyle == null)
-                {
-                    _labelStyle = new GUIStyle(GUI.skin.label);
-                    _labelStyle.alignment = TextAnchor.MiddleCenter;
-                    _labelStyle.fontSize = 15;
-                    _labelStyle.padding.top = -5;
-                }
-
-                GUI.Label(container.layout, string.Empty, GetStateStyle(selected));
-                GUI.Label(container.layout, StateMachineEditorTools.GetStateLabel(Data), _labelStyle);
-
-                DrawRuning(container.layout);
-            };
+            container.onGUIHandler += () => DrawNode(new Rect(Vector2.zero, container.contentRect.size));
 
             container.StretchToParentSize();
 
@@ -84,8 +68,13 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="newPos">请求的新位置和尺寸，尺寸会替换为默认值。</param>
         public override void SetPosition(Rect newPos)
         {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                PlaceFromData();
+                return;
+            }
 
-            newPos.Set((int)(newPos.x / 20) * 20, (int)(newPos.y / 20) * 20, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
+            newPos = SnapToGrid(newPos);
 
             // 视图有两像素边缘偏移，配置记录的仍是未偏移的网格位置。
             base.SetPosition(new Rect(newPos.x - 2, newPos.y - 2, newPos.width, newPos.height));
@@ -107,75 +96,75 @@ namespace YLFramework.Editor.StateMachine
             }
         }
 
+        // 载入或刷新时只投影已有数据，移动节点才进行吸附和写入。
+        internal void PlaceFromData()
+        {
+            var rect = Data.rect;
+            base.SetPosition(new Rect(rect.x - 2, rect.y - 2, FsmConst.StateNodeWith, FsmConst.StateNodeHeight));
+        }
+
+        internal void RefreshFromData(FsmStateNodeData data)
+        {
+            bool isRebound = !ReferenceEquals(Data, data);
+            Data = data;
+            title = StateMachineEditorTools.GetStateLabel(data);
+            PlaceFromData();
+            MarkDirtyRepaint();
+            if (isRebound && selected)
+            {
+                ScheduleInspectorSelection();
+            }
+        }
+
+        internal static Rect SnapToGrid(Rect rect) =>
+            new Rect((int)(rect.x / GridSize) * GridSize, (int)(rect.y / GridSize) * GridSize,
+                FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
 
         /// <summary>按内置节点身份提供连线、同层默认状态和删除操作；结构删除统一走图的选中项入口。</summary>
         /// <param name="evt">待填充的节点菜单事件。</param>
         public void ShowMenu(ContextualMenuPopulateEvent evt)
         {
 
-            bool isAny = Data.IsAnyState;
-            bool isEntry = Data.IsEntryState;
+            var controller = Context.Instance.RuntimeFsmController;
+            bool canEdit = controller && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                controller.states.Contains(Data);
+            var edit = canEdit ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled;
+            var connect = Data.IsEntryState || Data.IsUpState ? DropdownMenuAction.Status.Disabled : edit;
+            evt.menu.AppendAction("创建过渡", _ => _graphView.StartMakeTransition(this), connect);
 
-            if (!isEntry && !Data.IsUpState)
+            if (!Data.IsEntryState && !Data.IsAnyState && !Data.IsUpState)
             {
-                evt.menu.AppendAction("创建过渡", (a) =>
-                {
-                    _graphView.StartMakeTransition(this);
-                });
+                var defaultState = Data.isDefaultState ? DropdownMenuAction.Status.Disabled : edit;
+                evt.menu.AppendAction("设为层默认状态", _ => SetDefaultState(), defaultState);
+                evt.menu.AppendAction("删除", _ => _graphView.DeleteSelectedElements(), edit);
             }
-            else
-            {
-                evt.menu.AppendAction("创建过渡", null, DropdownMenuAction.Status.Disabled);
-            }
-
-            if (!isEntry && !isAny && !Data.IsUpState)
-            {
-
-                if (Data.isDefaultState)
-                {
-                    evt.menu.AppendAction("设为层默认状态", null, DropdownMenuAction.Status.Disabled);
-                }
-                else
-                {
-                    evt.menu.AppendAction("设为层默认状态", (a) =>
-                    {
-                        //SetDefaultState(node);
-                        SetDefaultState();
-                        _graphView.RefreshNodes();
-                    });
-                }
-
-                evt.menu.AppendAction("删除", (a) =>
-                {
-                    DeleteStates();
-                });
-            }
-
-
         }
 
-
-        /// <summary>删除当前图选择，而非仅删除菜单所在节点，以复用统一 Undo 组合与关联边清理。</summary>
-        private void DeleteStates()
-        {
-
-            _graphView.DeleteSelectedElements();
-        }
 
         /// <summary>记录配置 Undo，取消当前显示层的旧默认并将自身设为默认，最后标脏。</summary>
         private void SetDefaultState()
         {
-            Undo.RecordObject(Context.Instance.RuntimeFsmController, "设置状态机默认状态");
-            List<FsmStateNodeData> states = Context.Instance.GetCurrentShowStateNodeData();
-            if (states != null)
+            var context = Context.Instance;
+            var controller = context.RuntimeFsmController;
+            var states = context.GetCurrentShowStateNodeData();
+            if (!controller || EditorApplication.isPlayingOrWillChangePlaymode || Data.isDefaultState ||
+                Data.IsEntryState || Data.IsAnyState || Data.IsUpState || states == null || !states.Contains(Data))
             {
-                foreach (var item in states)
+                return;
+            }
+
+            Undo.RecordObject(controller, "设置状态机默认状态");
+            foreach (var item in states)
+            {
+                if (item != null)
                 {
                     item.isDefaultState = false;
                 }
             }
-            this.Data.isDefaultState = true;
-            Context.Instance.RuntimeFsmController.Save();
+
+            Data.isDefaultState = true;
+            controller.Save();
+            _graphView.RefreshNodes();
         }
 
 
@@ -231,14 +220,23 @@ namespace YLFramework.Editor.StateMachine
         public override void OnSelected()
         {
             base.OnSelected();
-            EditorApplication.delayCall -= DelayCallSelection;
-            EditorApplication.delayCall += DelayCallSelection;
+            ScheduleInspectorSelection();
+        }
+
+        private void ScheduleInspectorSelection()
+        {
+            if (!_graphView.Window)
+            {
+                EditorApplication.delayCall -= DelayCallSelection;
+                EditorApplication.delayCall += DelayCallSelection;
+            }
         }
 
         /// <summary>仅在节点仍挂接面板且属于当前配置时更新检查代理，跳过删除或切图后的旧回调。</summary>
         private void DelayCallSelection()
         {
-            if (panel == null || !Context.Instance.RuntimeFsmController || !Context.Instance.RuntimeFsmController.states.Contains(Data))
+            if (_graphView.Window || panel == null || !Context.Instance.RuntimeFsmController ||
+                !Context.Instance.RuntimeFsmController.states.Contains(Data))
             {
                 return;
             }
@@ -251,39 +249,86 @@ namespace YLFramework.Editor.StateMachine
         {
             EditorApplication.delayCall -= DelayCallSelection;
             base.OnUnselected();
-            FsmStateInspectorHelper.Instance.Inspect(Context.Instance.RuntimeFsmController, null, _graphView);
+            if (!_graphView.Window)
+            {
+                FsmStateInspectorHelper.Instance.Inspect(Context.Instance.RuntimeFsmController, null, _graphView);
+            }
         }
 
 
-        /// <summary>当前运行节点与此节点同名时绘制循环运行条，仅用于显示而非状态进度。</summary>
-        private void DrawRuning(Rect rect)
+        private void DrawNode(Rect rect)
         {
-
-            FsmStateNode currentState = GetCurrentState();
-
-            if (currentState == null)
+            if (Event.current.type != EventType.Repaint || !Context.Instance.RuntimeFsmController)
             {
                 return;
             }
 
-            if (Event.current.type != EventType.Repaint || (!(currentState.Data.name == Data.name)))
+            bool isDark = EditorGUIUtility.isProSkin;
+            if (_labelStyle == null || _isDarkSkin != isDark)
             {
-                return;
+                _isDarkSkin = isDark;
+                _labelStyle = new GUIStyle(EditorStyles.label)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    clipping = TextClipping.Clip,
+                    fontSize = 13,
+                    padding = new RectOffset()
+                };
+                _runtimeLabelStyle = new GUIStyle(EditorStyles.whiteMiniLabel)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    clipping = TextClipping.Clip,
+                    fontSize = 10,
+                    padding = new RectOffset()
+                };
+                _runtimeLabelStyle.normal.textColor = new Color(1f, 1f, 1f, 0.84f);
+                _nodeLabel = null;
             }
 
-            rect.Set(15, 28, rect.width - 30, 20);
+            string label = StateMachineEditorTools.GetStateLabel(Data);
+            string kind = Data.isDefaultState ? "默认状态" : string.Empty;
+            if (Data.isSubStateMachine)
+            {
+                kind = string.IsNullOrEmpty(kind) ? "子状态机" : kind + " · 子状态机";
+            }
 
-            _runingTimer = Time.realtimeSinceStartup % 1;
+            var current = GetCurrentState();
+            bool isRunning = current != null && current.Data.name == Data.name;
+            const string RunningLabel = "运行中";
+            if (isRunning)
+            {
+                kind = string.IsNullOrEmpty(kind) ? RunningLabel : kind + " · " + RunningLabel;
+            }
 
-            GUIStyle guiStyle = "MeLivePlayBackground";
-            GUIStyle guiStyle2 = "MeLivePlayBar";
-            rect = guiStyle.margin.Remove(rect);
-            Rect rect2 = guiStyle.padding.Remove(rect);
+            GUI.Label(rect, GUIContent.none, GetStateStyle(selected));
+            string fullLabel = string.IsNullOrEmpty(kind) ? label : label + " · " + kind;
+            if (tooltip != fullLabel)
+            {
+                tooltip = fullLabel;
+            }
 
-            rect2.width *= _runingTimer;
+            float inset = Data.isSubStateMachine || Data.IsUpState ? 16f : 8f;
+            const float NameHeight = 17f;
+            const float SubtitleHeight = 12f;
+            float textTop = rect.center.y - (NameHeight + SubtitleHeight) * 0.5f;
+            var name = new Rect(inset, isRunning ? textTop : rect.y,
+                Mathf.Max(0, rect.width - inset * 2f), isRunning ? NameHeight : rect.height);
+            if (_nodeLabel == null || _measuredName != label || _measuredWidth != name.width)
+            {
+                _nodeLabel = StateStyles.FitLabel(label, _labelStyle, name.width);
+                _measuredName = label;
+                _measuredWidth = name.width;
+            }
 
-            guiStyle2.Draw(rect2, isHover: false, isActive: false, on: false, hasKeyboardFocus: false);
-            guiStyle.Draw(rect, isHover: false, isActive: false, on: false, hasKeyboardFocus: false);
+            _nodeLabel.tooltip = fullLabel;
+            GUI.Label(name, _nodeLabel, _labelStyle);
+            if (isRunning)
+            {
+                var subtitle = new Rect(name.x, name.yMax, name.width, SubtitleHeight);
+                GUI.Label(subtitle, new GUIContent(RunningLabel, fullLabel), _runtimeLabelStyle);
+                EditorGUI.DrawRect(new Rect(12, rect.height - 5, Mathf.Max(0, rect.width - 24), 2),
+                    new Color(0.34f, 0.78f, 0.49f));
+            }
         }
 
         /// <summary>运行期按当前配置和浏览父层查询宿主当前节点，未绑定宿主时返回 null。</summary>
@@ -317,23 +362,20 @@ namespace YLFramework.Editor.StateMachine
         }
 
 
-        /// <summary>单击完成连线目标及检查选择，双击容器进入其浏览层，双击 Up 节点返回上层。</summary>
+        /// <summary>单击更新检查选择，双击容器进入其浏览层，双击 Up 节点返回上层。</summary>
         /// <param name="evt">节点接收到的鼠标按下事件。</param>
         public void OnMouseDownEvent(MouseDownEvent evt)
         {
-            if (evt != null && evt.pressedButtons == 1 && evt.clickCount == 1)
+            if (evt == null || evt.button != 0 || evt.altKey || evt.pressedButtons != 1)
             {
-
-                if (_graphView.IsMakingTransition)
-                {
-                    _graphView.StopMakeTransition(this);
-                }
-
-                //graphView.selector.DragStateNodeStart();
-                DelayCallSelection();
+                return;
             }
 
-            if (evt != null && evt.pressedButtons == 1 && evt.clickCount == 2)
+            if (evt.clickCount == 1)
+            {
+                DelayCallSelection();
+            }
+            else if (evt.clickCount == 2)
             {
                 if (Data.isSubStateMachine)
                 {
