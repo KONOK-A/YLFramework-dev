@@ -322,13 +322,15 @@ Snapshot duration 有限且非负；混合数组非空、等长，Snapshot 存�
 
 Emitter/MusicPlayer 只在首次 Start 执行 playOnAwake，不在每次 OnEnable；编辑器/运行时创建分别统一 useGlobalPlaySoundMode=true 与 curve=EqualPower，明确保存 false/Linear 优先。它们不加载 Clip、不另建池，从字段构造内部值配置；Inspector 折叠/隐藏不清值。autoFade 默认全零。
 
+播放组件的 Inspector 默认展开素材与播放。可分别展开「输出路由」和「自动淡入淡出」。路由使用 `Inherit`、`MixerGroup`、`Direct`，多选时先统一路由模式再编辑输出组。切换至 `Inherit` 或 `Direct` 后，可在路由分组显式清除隐藏的输出组引用。「配置诊断」按对象显示校验结果。
+
 Emitter 先验证、抽一次、检查 Clip/位置/目标，再停需替换的自有循环；坏候选/目标不改变原播放，非法配置抛错，容量拒播不重抽。Started 为无参 UnityEvent，先登记句柄/停用策略再通知，可重入 Stop/失活/递归 Play；拒播不通知。MusicPlayer 空 Clip 不停旧曲，启用 Crossfade 后先校验，不预先停尾轨；未启用过渡的参数不参与校验。输入保护不表示原生/回调/容量失败可回滚。跨场景完整尾轨交接应由长寿命音乐 owner 发起。
 
 ### 控制 Mixer 的组件
 
 AudioMixerController 的 Awake 只在 applyOnAwake=true 且 config 有效时 Apply 路由，不写参数或切 Snapshot。**编辑器新建/Reset** 为 applyOnAwake=false、transitionDuration=0.5；字段初始化为 true/0，运行时 AddComponent 不承诺调用 Reset，因此不能把编辑器预设当运行时创建保证。无 config 的 Awake 跳过，显式缺配置/非法配置及原生 false 会报告带组件上下文的错误。
 
-UnityEvent 可绑 Apply/ClearRouting/ClearParameter/TransitionToSnapshot/TransitionToSnapshots 及 SetParameter(float)/SetVolume(float)，使用 config.Mixer。参数写入从 Start 或之后触发。仅控制参数或快照时，关闭「在 Awake 时应用路由」；完整 Apply 的空 Group 明确清 Direct，不表示保留。transitionDuration 只供显式 Snapshot 过渡。路由为全局状态，停用/销毁不恢复路由/参数/Snapshot，多组件最后一次 Apply 生效。
+UnityEvent 可绑 Apply/ClearRouting/ClearParameter/TransitionToSnapshot/TransitionToSnapshots 及 SetParameter(float)/SetVolume(float)，使用 config.Mixer。参数写入从 Start 或之后触发。仅控制参数或 Snapshot 时，请关闭「Awake 应用路由」。完整 Apply 将空 Group 对应分类切到 Direct。「Snapshot」中的过渡时长供单个和混合 Snapshot 共用。路由为全局状态，停用/销毁不恢复路由/参数/Snapshot，多组件最后一次 Apply 生效。
 
 ### 音效动作桥
 

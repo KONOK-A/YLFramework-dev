@@ -9,67 +9,85 @@ namespace YLFramework.Editor.Audio
     [CustomEditor(typeof(AudioMixerController)), CanEditMultipleObjects]
     public sealed class AudioMixerControllerEditor : UnityEditor.Editor
     {
+        private bool _isRouteOpen = true;
+        private bool _isParameterOpen;
+        private bool _isSnapshotOpen;
+
         /// <summary>绘制并提交序列化配置以支持 Undo 和 Prefab Override，然后显示各组件的配置告警。</summary>
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
-            AudioInspectorUtility.Field(serializedObject, "config", "混音器配置");
-            EditorGUILayout.LabelField("路由应用", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "applyOnAwake", "在 Awake 时应用路由");
-            EditorGUILayout.HelpBox("Awake 只负责应用路由。仅控制参数时请关闭自动应用。空输出组会改为直接输出。停用此组件时会保留当前共享路由。", MessageType.Info);
-            EditorGUILayout.LabelField("手动控制参数", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "parameterName", "参数名称");
-            EditorGUILayout.HelpBox("请在混音器中手动暴露对应的参数。在 Start 或之后调用 SetParameter 或 SetVolume。音频设置音量与混音器音量相乘。参数由调用方显式写入。", MessageType.Info);
-            EditorGUILayout.LabelField("手动切换快照", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "snapshot", "快照");
-            AudioInspectorUtility.Field(serializedObject, "transitionDuration", "过渡时长（秒）");
-            AudioInspectorUtility.Field(serializedObject, "snapshots", "快照数组");
-            AudioInspectorUtility.Field(serializedObject, "weights", "权重数组");
-            EditorGUILayout.HelpBox("单个快照使用 TransitionToSnapshot，混合数组使用 TransitionToSnapshots。过渡由调用方显式触发。两个数组长度须一致，权重须为有限的非负数且总和大于 0。", MessageType.Info);
+            if (AudioInspectorUtility.Section("路由", ref _isRouteOpen))
+            {
+                AudioInspectorUtility.Field(serializedObject, "config", "Mixer 配置");
+                AudioInspectorUtility.Field(serializedObject, "applyOnAwake", "Awake 应用路由",
+                    "仅自动应用分类路由。只控制参数或 Snapshot 时可关闭。");
+            }
+
+            if (AudioInspectorUtility.Section("暴露参数", ref _isParameterOpen))
+            {
+                AudioInspectorUtility.Field(serializedObject, "parameterName", "参数名称",
+                    "填写 Mixer 中已暴露的参数名。在 Start 或之后调用 SetParameter 或 SetVolume。");
+            }
+
+            if (AudioInspectorUtility.Section("Snapshot", ref _isSnapshotOpen))
+            {
+                AudioInspectorUtility.Field(serializedObject, "transitionDuration", "过渡时长（秒）",
+                    "单个和混合 Snapshot 共用时长。0 表示立即切换。");
+                AudioInspectorUtility.Field(serializedObject, "snapshot", "单个 Snapshot");
+                EditorGUILayout.Space(3f);
+                EditorGUILayout.LabelField("混合 Snapshot", EditorStyles.boldLabel);
+                AudioInspectorUtility.Field(serializedObject, "snapshots", "Snapshot 列表");
+                AudioInspectorUtility.Field(serializedObject, "weights", "权重",
+                    "与 Snapshot 一一对应，使用有限非负数，且总和大于 0。");
+            }
+
             serializedObject.ApplyModifiedProperties();
+            var diagnostics = new AudioInspectorUtility.Diagnostics();
             foreach (var selected in targets)
             {
-                using (var serialized = new SerializedObject(selected))
-                {
-                    DrawWarnings(serialized);
-                }
+                using var serialized = new SerializedObject(selected);
+                DrawWarnings(serialized, diagnostics);
             }
         }
 
         /// <summary>检查配置引用、快照归属、过渡时长和权重，不试写 Mixer 参数或执行过渡。</summary>
-        /// <param name="serialized">单个 AudioMixerController 的序列化视图。</param>
-        private static void DrawWarnings(SerializedObject serialized)
+        private static void DrawWarnings(SerializedObject serialized, AudioInspectorUtility.Diagnostics diagnostics)
         {
+            var controller = serialized.targetObject;
             var config = serialized.FindProperty("config").objectReferenceValue as AudioMixerConfig;
             if (!config)
             {
-                AudioInspectorUtility.Message(serialized, "缺少混音器配置，Awake 会跳过自动应用。显式调用 Apply 或控制参数、快照时仍会报错。基础音频播放无需混音器。", MessageType.Warning);
+                diagnostics.Add(controller, "请指定 Mixer 配置。缺少配置时 Awake 会跳过应用。", MessageType.Warning);
                 return;
             }
-            AudioInspectorUtility.Validate(serialized, config.Validate);
-            if (serialized.FindProperty("applyOnAwake").boolValue && !config.MusicGroup && !config.VoiceGroup && !config.SoundGroup)
+
+            bool isConfigValid = diagnostics.Validate(controller, config.Validate);
+            if (isConfigValid && serialized.FindProperty("applyOnAwake").boolValue &&
+                !config.MusicGroup && !config.VoiceGroup && !config.SoundGroup)
             {
-                AudioInspectorUtility.Message(serialized, "自动应用会将所有分类路由清为直接输出。仅控制参数时请关闭自动应用。", MessageType.Warning);
+                diagnostics.Add(controller, "Awake 将把所有分类路由切到 Direct。仅控制参数时请关闭自动应用。",
+                    MessageType.Warning);
             }
 
             var mixer = config.Mixer;
             var parameter = serialized.FindProperty("parameterName").stringValue;
             if (!string.IsNullOrEmpty(parameter) && !mixer)
             {
-                AudioInspectorUtility.Message(serialized, "控制参数需要在配置中指定有效的混音器。", MessageType.Error);
+                diagnostics.Add(controller, "请在配置中指定有效的 Mixer，再控制参数。", MessageType.Error);
             }
 
             var duration = serialized.FindProperty("transitionDuration").floatValue;
             if (!AudioSoundOptions.IsFinite(duration) || duration < 0f)
             {
-                AudioInspectorUtility.Message(serialized, "快照过渡时长须为有限的非负数。", MessageType.Error);
+                diagnostics.Add(controller, "Snapshot 过渡时长须为有限的非负数。", MessageType.Error);
             }
 
             var snapshot = serialized.FindProperty("snapshot").objectReferenceValue as AudioMixerSnapshot;
             if (snapshot && snapshot.audioMixer != mixer)
             {
-                AudioInspectorUtility.Message(serialized, "快照须属于配置指定的混音器。", MessageType.Error);
+                diagnostics.Add(controller, "Snapshot 须属于配置中的 Mixer。", MessageType.Error);
             }
 
             var snapshots = serialized.FindProperty("snapshots");
@@ -81,7 +99,7 @@ namespace YLFramework.Editor.Audio
 
             if (snapshots.arraySize != weights.arraySize)
             {
-                AudioInspectorUtility.Message(serialized, "快照数组和权重数组的长度须一致。", MessageType.Error);
+                diagnostics.Add(controller, "Snapshot 和权重列表的长度须一致。", MessageType.Error);
             }
 
             for (var i = 0; i < snapshots.arraySize; i++)
@@ -89,7 +107,7 @@ namespace YLFramework.Editor.Audio
                 var entry = snapshots.GetArrayElementAtIndex(i).objectReferenceValue as AudioMixerSnapshot;
                 if (!entry || entry.audioMixer != mixer)
                 {
-                    AudioInspectorUtility.Message(serialized, $"索引为 {i} 的快照须有效且属于配置指定的混音器。", MessageType.Error);
+                    diagnostics.Add(controller, $"索引 {i} 的 Snapshot 须有效且属于配置中的 Mixer。", MessageType.Error);
                 }
             }
             double total = 0d;
@@ -98,7 +116,7 @@ namespace YLFramework.Editor.Audio
                 var weight = weights.GetArrayElementAtIndex(i).floatValue;
                 if (!AudioSoundOptions.IsFinite(weight) || weight < 0f)
                 {
-                    AudioInspectorUtility.Message(serialized, $"索引为 {i} 的权重须为有限的非负数。", MessageType.Error);
+                    diagnostics.Add(controller, $"索引 {i} 的权重须为有限的非负数。", MessageType.Error);
                 }
                 else
                 {
@@ -107,7 +125,7 @@ namespace YLFramework.Editor.Audio
             }
             if (total <= 0d)
             {
-                AudioInspectorUtility.Message(serialized, "快照权重总和须大于 0。", MessageType.Error);
+                diagnostics.Add(controller, "Snapshot 权重总和须大于 0。", MessageType.Error);
             }
         }
     }

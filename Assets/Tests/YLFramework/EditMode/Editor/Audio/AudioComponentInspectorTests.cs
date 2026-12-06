@@ -323,8 +323,9 @@ namespace YLFramework.Tests.Audio
                 serialized.FindProperty("outputRoute").FindPropertyRelative("Group").objectReferenceValue = groups[0];
                 serialized.FindProperty("pitch").floatValue = 0f;
                 serialized.ApplyModifiedPropertiesWithoutUndo();
-                Assert.IsTrue(AudioInspectorUtility.HasRouteOrFade(serialized));
                 var options = AudioInspectorUtility.Options(serialized);
+                Assert.AreSame(groups[0], options.OutputRoute.Group, "Reading options must retain the hidden reference.");
+                Assert.AreEqual(.5f, options.AutoFade.FadeOutSeconds, "Reading options must retain the hidden fade.");
                 Assert.Throws<System.ArgumentException>(() => options.Validate(false));
                 options.OutputRoute = AudioOutputRoute.Direct;
                 Assert.Throws<System.ArgumentException>(() => options.Validate(false), "Loop tail fade is also invalid, not silently cleared.");

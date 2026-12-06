@@ -9,84 +9,95 @@ namespace YLFramework.Editor.Audio
     [CustomEditor(typeof(AudioMusicPlayer)), CanEditMultipleObjects]
     public sealed class AudioMusicPlayerEditor : UnityEditor.Editor
     {
-        private bool _showAdvanced;
+        private bool _isPlaybackOpen = true;
+        private bool _isRouteOpen;
+        private bool _isFadeOpen;
+        private bool _isCrossfadeOpen;
 
         /// <summary>绘制音乐配置，通过序列化提交保留 Undo 和 Prefab Override，再逐对象校验已启用的选项。</summary>
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
-            AudioInspectorUtility.Field(serializedObject, "clip", "音频片段");
-            AudioInspectorUtility.Field(serializedObject, "volume", "音量倍率");
-            AudioInspectorUtility.Field(serializedObject, "loop", "循环播放");
-            AudioInspectorUtility.Field(serializedObject, "playOnAwake", "首次 Start 时播放");
-            var configured = false;
-            foreach (var selected in targets)
+            if (AudioInspectorUtility.Section("素材与播放", ref _isPlaybackOpen))
             {
-                using (var serialized = new SerializedObject(selected))
-                {
-                    configured |= AudioInspectorUtility.HasRouteOrFade(serialized) || serialized.FindProperty("crossFadeOnPlay").boolValue ||
-                        serialized.FindProperty("crossFadeDuration").floatValue != 1f || !serialized.FindProperty("crossFadeIgnoreTimeScale").boolValue ||
-                        serialized.FindProperty("crossFadeCurve").intValue != (int)AudioCrossfadeCurve.EqualPower;
-                }
-            }
-            _showAdvanced = EditorGUILayout.Foldout(_showAdvanced, configured ? "高级设置（已配置）" : "高级设置", true);
-            if (configured && !_showAdvanced)
-            {
-                EditorGUILayout.HelpBox("已设置高级选项。展开可查看路由、淡变和过渡，收起时保留现有配置。", MessageType.Info);
+                AudioInspectorUtility.Field(serializedObject, "clip", "AudioClip");
+                AudioInspectorUtility.Field(serializedObject, "volume", "音量倍率");
+                AudioInspectorUtility.Field(serializedObject, "loop", "循环播放");
+                AudioInspectorUtility.Field(serializedObject, "playOnAwake", "首次 Start 播放");
             }
 
-            if (_showAdvanced)
+            if (AudioInspectorUtility.Section("输出路由", ref _isRouteOpen))
             {
-                AudioInspectorUtility.Route(serializedObject);
-                AudioInspectorUtility.Fade(serializedObject);
-                AudioInspectorUtility.Field(serializedObject, "crossFadeOnPlay", "播放时交叉淡变");
+                AudioInspectorUtility.Route(serializedObject.FindProperty("outputRoute"));
+            }
+
+            if (AudioInspectorUtility.Section("自动淡入淡出", ref _isFadeOpen))
+            {
+                AudioInspectorUtility.FadeFields(serializedObject.FindProperty("autoFade"));
+            }
+
+            if (AudioInspectorUtility.Section("交叉淡变", ref _isCrossfadeOpen))
+            {
+                AudioInspectorUtility.Field(serializedObject, "crossFadeOnPlay", "播放时启用");
                 if (AudioInspectorUtility.ShowWhen(serializedObject.FindProperty("crossFadeOnPlay")))
                 {
                     AudioInspectorUtility.Field(serializedObject, "crossFadeDuration", "过渡时长（秒）");
                     AudioInspectorUtility.Field(serializedObject, "crossFadeIgnoreTimeScale", "忽略时间缩放");
-                    AudioInspectorUtility.Field(serializedObject, "crossFadeCurve", "过渡曲线");
+                    AudioInspectorUtility.TechnicalEnum<AudioCrossfadeCurve>(
+                        serializedObject.FindProperty("crossFadeCurve"), "过渡曲线",
+                        "Linear 按线性增益切换，EqualPower 使用等功率曲线。");
                 }
             }
+
             serializedObject.ApplyModifiedProperties();
+            var diagnostics = new AudioInspectorUtility.Diagnostics();
             foreach (var selected in targets)
             {
-                using (var serialized = new SerializedObject(selected))
-                {
-                    AudioInspectorUtility.RouteWarnings(serialized);
-                    var clip = serialized.FindProperty("clip").objectReferenceValue as AudioClip;
-                    if (!clip)
-                    {
-                        AudioInspectorUtility.Message(serialized, "请选择要播放的音频片段。音频片段为空时会保留现有音乐。", MessageType.Warning);
-                    }
-
-                    AudioInspectorUtility.Validate(serialized, () =>
-                    {
-                        var options = AudioInspectorUtility.Options(serialized);
-                        options.Validate(false);
-                        if (clip)
-                        {
-                            options.ValidateClip(clip);
-                        }
-
-                        if (!serialized.FindProperty("crossFadeOnPlay").boolValue)
-                        {
-                            return;
-                        }
-
-                        var duration = serialized.FindProperty("crossFadeDuration").floatValue;
-                        if (!AudioSoundOptions.IsFinite(duration) || duration < 0f)
-                        {
-                            throw new ArgumentOutOfRangeException("crossFadeDuration", "请选择有效的交叉淡变时长。");
-                        }
-
-                        if (!Enum.IsDefined(typeof(AudioCrossfadeCurve), serialized.FindProperty("crossFadeCurve").intValue))
-                        {
-                            throw new ArgumentOutOfRangeException("crossFadeCurve", "请选择有效的过渡曲线。");
-                        }
-                    });
-                }
+                using var serialized = new SerializedObject(selected);
+                DrawWarnings(serialized, diagnostics);
             }
+        }
+
+        private static void DrawWarnings(SerializedObject serialized, AudioInspectorUtility.Diagnostics diagnostics)
+        {
+            var player = serialized.targetObject;
+            if (AudioInspectorUtility.HasMissingOutputGroup(serialized.FindProperty("outputRoute")))
+            {
+                diagnostics.Add(player, "输出组引用已丢失。请在「输出路由」中重新指定或清除。", MessageType.Error);
+            }
+
+            var clip = serialized.FindProperty("clip").objectReferenceValue as AudioClip;
+            if (!clip)
+            {
+                diagnostics.Add(player, "请选择 AudioClip。留空会保留现有音乐。", MessageType.Warning);
+            }
+
+            diagnostics.Validate(player, () =>
+            {
+                var options = AudioInspectorUtility.Options(serialized);
+                options.Validate(false);
+                if (clip)
+                {
+                    options.ValidateClip(clip);
+                }
+
+                if (!serialized.FindProperty("crossFadeOnPlay").boolValue)
+                {
+                    return;
+                }
+
+                var duration = serialized.FindProperty("crossFadeDuration").floatValue;
+                if (!AudioSoundOptions.IsFinite(duration) || duration < 0f)
+                {
+                    throw new ArgumentOutOfRangeException("crossFadeDuration", "交叉淡变时长须为有限的非负数。");
+                }
+
+                if (!Enum.IsDefined(typeof(AudioCrossfadeCurve), serialized.FindProperty("crossFadeCurve").intValue))
+                {
+                    throw new ArgumentOutOfRangeException("crossFadeCurve", "请选择有效的过渡曲线。");
+                }
+            });
         }
     }
 }

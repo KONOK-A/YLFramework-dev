@@ -589,6 +589,24 @@ namespace YLFramework.Tests.Audio
         }
 
         [Test]
+        public void ExternalProviderWithAKeyDoesNotProduceAConfigurationWarning()
+        {
+            var library = Library("ExternalProvider");
+            var entry = new AudioClipEntry { source = AudioClipSource.ExternalProvider, key = "ui/click" };
+            library.groups.Add(new AudioClipGroup
+            {
+                name = "click",
+                entries = new List<AudioClipEntry> { entry }
+            });
+
+            Assert.That(AudioClipLibraryEditor.GetWarnings(library), Is.Empty,
+                "Provider wiring is a runtime responsibility and is not diagnosable from a valid asset.");
+
+            entry.key = string.Empty;
+            Assert.That(AudioClipLibraryEditor.GetWarnings(library), Has.Some.Contains("缺少有效的音频片段或地址"));
+        }
+
+        [Test]
         public void PlayerDiagnosticsIdentifyMissingGroupInvalidChannelAndOptionsWithoutRepairingThem()
         {
             var library = Library("Library");

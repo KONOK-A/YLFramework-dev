@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Audio;
@@ -20,16 +21,59 @@ namespace YLFramework.Editor.Audio
             }
         }
 
-        /// <summary>绘制序列化字段及其子项，替换标签时保留原 Tooltip。</summary>
+        /// <summary>绘制序列化字段及其子项，默认沿用原 Tooltip。</summary>
         /// <param name="serialized">包含目标字段的序列化视图。</param>
         /// <param name="name">字段的序列化路径。</param>
         /// <param name="label">字段的显示标签。</param>
-        internal static void Field(SerializedObject serialized, string name, string label) =>
-            Field(serialized.FindProperty(name), label);
+        /// <param name="tooltip">可选的提示覆盖。</param>
+        internal static void Field(SerializedObject serialized, string name, string label, string tooltip = null) =>
+            Field(serialized.FindProperty(name), label, tooltip);
 
-        /// <summary>保留字段提示并绘制中文标签。复合字段折叠时只绘制自身标签。</summary>
-        internal static bool Field(SerializedProperty property, string label, bool includeChildren = true) =>
-            EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip), includeChildren);
+        /// <summary>按指定标签绘制序列化属性及其子项。</summary>
+        internal static void Field(SerializedProperty property, string label, string tooltip = null) =>
+            EditorGUILayout.PropertyField(property, new GUIContent(label, tooltip ?? property.tooltip), true);
+
+        internal static bool Section(string title, ref bool isExpanded)
+        {
+            EditorGUILayout.Space(4f);
+            isExpanded = EditorGUILayout.BeginFoldoutHeaderGroup(isExpanded, title);
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            return isExpanded;
+        }
+
+        internal static bool Section(string title, SerializedProperty property)
+        {
+            EditorGUILayout.Space(4f);
+            var rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight,
+                EditorStyles.foldoutHeader);
+            // 标题仍代表父属性，让 Unity 在收起时提供 Prefab 覆盖标记和右键操作。
+            using var scope = new EditorGUI.PropertyScope(rect, new GUIContent(title, property.tooltip), property);
+            // 展开状态由界面控制，混合值标记留给对应的字段。
+            EditorGUI.showMixedValue = false;
+            bool wasExpanded = property.isExpanded;
+            bool isExpanded = EditorGUI.BeginFoldoutHeaderGroup(rect, wasExpanded, scope.content);
+            EditorGUI.EndFoldoutHeaderGroup();
+            if (isExpanded != wasExpanded)
+            {
+                property.isExpanded = isExpanded;
+            }
+
+            return isExpanded;
+        }
+
+        /// <summary>显示枚举成员原名，按实际数值编辑序列化字段。</summary>
+        internal static void TechnicalEnum<T>(SerializedProperty property, string label, string tooltip = null)
+            where T : Enum =>
+            EditorGUILayout.IntPopup(property, EnumOptions<T>.Labels, EnumOptions<T>.Values,
+                new GUIContent(label, tooltip ?? property.tooltip));
+
+        private static class EnumOptions<T> where T : Enum
+        {
+            internal static readonly GUIContent[] Labels = Array.ConvertAll(Enum.GetNames(typeof(T)),
+                name => new GUIContent(name, name));
+            internal static readonly int[] Values = Array.ConvertAll((T[])Enum.GetValues(typeof(T)),
+                value => Convert.ToInt32(value));
+        }
 
         /// <summary>判断整数条件字段是否匹配；多选混合值时仍展示相关配置。</summary>
         /// <param name="property">整数或枚举条件字段。</param>
@@ -42,64 +86,45 @@ namespace YLFramework.Editor.Audio
         internal static bool ShowWhen(SerializedProperty property) =>
             property.hasMultipleDifferentValues || property.boolValue;
 
-        /// <summary>绘制输出路由，混合模式下禁改组引用，仅在用户明确操作时清除隐藏引用。</summary>
-        /// <param name="serialized">包含 outputRoute 的序列化视图。</param>
-        internal static void Route(SerializedObject serialized)
+        /// <summary>混合模式下只读显示组引用，统一为 Inherit 或 Direct 后才可清除隐藏引用。</summary>
+        internal static void Route(SerializedProperty route)
         {
-            EditorGUILayout.LabelField("输出路由（可选）", EditorStyles.boldLabel);
-            var route = serialized.FindProperty("outputRoute");
             var mode = route.FindPropertyRelative("Mode");
             var group = route.FindPropertyRelative("Group");
-            Field(mode, "路由模式");
-            var showGroup = mode.intValue == (int)AudioOutputRoute.RouteMode.MixerGroup;
+            TechnicalEnum<AudioOutputRoute.RouteMode>(mode, "路由模式",
+                "Inherit 跟随分类输出组，MixerGroup 使用指定组，Direct 直接输出。");
             if (mode.hasMultipleDifferentValues)
             {
-                showGroup = false;
-                foreach (var target in serialized.targetObjects)
+                foreach (var target in route.serializedObject.targetObjects)
                 {
-                    using (var selected = new SerializedObject(target))
+                    using var selected = new SerializedObject(target);
+                    if (selected.FindProperty(mode.propertyPath).intValue == (int)AudioOutputRoute.RouteMode.MixerGroup)
                     {
-                        showGroup |= selected.FindProperty("outputRoute").FindPropertyRelative("Mode").intValue == (int)AudioOutputRoute.RouteMode.MixerGroup;
+                        using var disabled = new EditorGUI.DisabledScope(true);
+                        Field(group, "输出组", tooltip: "先统一路由模式，再编辑或清除输出组。");
+                        break;
                     }
                 }
             }
-            if (showGroup)
+            else if (mode.intValue == (int)AudioOutputRoute.RouteMode.MixerGroup)
             {
-                using (new EditorGUI.DisabledScope(mode.hasMultipleDifferentValues))
-                {
-                    Field(group, "输出组");
-                }
-
-                if (mode.hasMultipleDifferentValues)
-                {
-                    EditorGUILayout.HelpBox("各对象的路由模式不同时，请先统一选择混音器组模式，再编辑输出组。", MessageType.Info);
-                }
+                Field(group, "输出组");
             }
-            else if (group.objectReferenceValue || group.objectReferenceInstanceIDValue != 0 || group.hasMultipleDifferentValues)
+            else if ((mode.intValue is (int)AudioOutputRoute.RouteMode.Inherit or (int)AudioOutputRoute.RouteMode.Direct) &&
+                (group.objectReferenceInstanceIDValue != 0 || group.hasMultipleDifferentValues) &&
+                GUILayout.Button(new GUIContent("清除隐藏的输出组", "当前路由模式要求输出组为空。")))
             {
-                EditorGUILayout.HelpBox("继承和直接输出模式不接受隐藏的输出组引用。切换模式会保留该引用。", MessageType.Warning);
-                if (GUILayout.Button("清除隐藏的输出组引用"))
-                {
-                    group.objectReferenceValue = null;
-                }
+                group.objectReferenceValue = null;
             }
         }
 
-        /// <summary>绘制按片段秒配置的自动首尾淡变字段及限制提示。</summary>
-        /// <param name="serialized">包含 autoFade 的序列化视图。</param>
-        internal static void Fade(SerializedObject serialized)
-        {
-            EditorGUILayout.LabelField("自动淡变（片段秒数）", EditorStyles.boldLabel);
-            var fade = serialized.FindProperty("autoFade");
-            FadeFields(fade);
-            EditorGUILayout.HelpBox("时长为 0 时停用对应淡变。短片段会压缩淡变时长。循环播放要求尾部淡出时长为 0。", MessageType.Info);
-        }
-
-        /// <summary>绘制与路由配置并列的首尾淡变字段。</summary>
+        /// <summary>绘制按 Clip 时间计算的首尾淡变字段。</summary>
         internal static void FadeFields(SerializedProperty fade)
         {
-            Field(fade.FindPropertyRelative("FadeInSeconds"), "淡入（秒）");
-            Field(fade.FindPropertyRelative("FadeOutSeconds"), "尾部淡出（秒）");
+            Field(fade.FindPropertyRelative("FadeInSeconds"), "淡入（秒）",
+                tooltip: "以 Clip 秒数计算，0 表示关闭。短 Clip 会压缩淡变时长。");
+            Field(fade.FindPropertyRelative("FadeOutSeconds"), "尾部淡出（秒）",
+                tooltip: "以 Clip 秒数计算，0 表示关闭。循环播放时须为 0。");
         }
 
         /// <summary>从序列化字段构造独立的检查用配置，不提交播放或反写组件。</summary>
@@ -132,50 +157,47 @@ namespace YLFramework.Editor.Audio
             return options;
         }
 
-        /// <summary>判断路由或淡变是否偏离默认值，包括隐藏或失效的组引用。</summary>
-        /// <param name="serialized">包含 outputRoute 与 autoFade 的序列化视图。</param>
-        internal static bool HasRouteOrFade(SerializedObject serialized)
+        internal static bool HasMissingOutputGroup(SerializedProperty route)
         {
-            var route = serialized.FindProperty("outputRoute");
             var group = route.FindPropertyRelative("Group");
-            var fade = serialized.FindProperty("autoFade");
-            return route.FindPropertyRelative("Mode").intValue != (int)AudioOutputRoute.RouteMode.Inherit ||
-                group.objectReferenceValue || group.objectReferenceInstanceIDValue != 0 ||
-                fade.FindPropertyRelative("FadeInSeconds").floatValue != 0f || fade.FindPropertyRelative("FadeOutSeconds").floatValue != 0f;
+            return !group.objectReferenceValue && group.objectReferenceInstanceIDValue != 0;
         }
 
-        /// <summary>提示仍保有实例标识但对象已丢失的输出组引用，不自动清理配置。</summary>
-        /// <param name="serialized">包含 outputRoute 的序列化视图。</param>
-        internal static void RouteWarnings(SerializedObject serialized)
+        /// <summary>首条诊断出现时绘制标题。同一对象的重复问题只显示一次。</summary>
+        internal sealed class Diagnostics
         {
-            var group = serialized.FindProperty("outputRoute").FindPropertyRelative("Group");
-            if (!group.objectReferenceValue && group.objectReferenceInstanceIDValue != 0)
+            private readonly HashSet<(UnityEngine.Object Target, string Message, MessageType Type)> _messages = new();
+
+            internal bool Validate(UnityEngine.Object target, Action validation)
             {
-                Message(serialized, "输出组引用已丢失。使用混音器组模式时，请指定有效的输出组。使用继承或直接输出模式时，请在高级设置中清除隐藏的引用。", MessageType.Error);
+                try
+                {
+                    validation();
+                    return true;
+                }
+                catch (ArgumentException exception)
+                {
+                    Add(target, exception.Message, MessageType.Error);
+                    return false;
+                }
+            }
+
+            internal void Add(UnityEngine.Object target, string message, MessageType type)
+            {
+                if (!_messages.Add((target, message, type)))
+                {
+                    return;
+                }
+
+                if (_messages.Count == 1)
+                {
+                    EditorGUILayout.Space(6f);
+                    EditorGUILayout.LabelField("配置诊断", EditorStyles.boldLabel);
+                }
+
+                EditorGUILayout.HelpBox(target.name + ": " + message, type);
             }
         }
-
-        /// <summary>执行配置检查，将参数异常转为带对象名称的 Inspector 错误提示。</summary>
-        /// <param name="serialized">用于标明错误归属的序列化视图。</param>
-        /// <param name="validation">只负责检查配置的回调；其他异常不在此捕获。</param>
-        internal static void Validate(SerializedObject serialized, Action validation)
-        {
-            try
-            {
-                validation();
-            }
-            catch (ArgumentException exception)
-            {
-                Message(serialized, exception.Message, MessageType.Error);
-            }
-        }
-
-        /// <summary>绘制带目标对象名称的诊断消息。</summary>
-        /// <param name="serialized">消息所属对象的序列化视图。</param>
-        /// <param name="message">诊断消息正文。</param>
-        /// <param name="type">消息严重级别。</param>
-        internal static void Message(SerializedObject serialized, string message, MessageType type) =>
-            EditorGUILayout.HelpBox(serialized.targetObject.name + ": " + message, type);
 
         /// <summary>检查位置的三个分量是否均为有限值。</summary>
         /// <param name="position">待检查的位置。</param>

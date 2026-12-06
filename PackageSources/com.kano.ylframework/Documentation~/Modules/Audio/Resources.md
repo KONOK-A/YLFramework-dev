@@ -115,7 +115,7 @@ AudioKit.ClearClipCache(); // 不影响活跃 Music。
 
 ## 素材库
 
-通过 `Assets/Create/YLFramework/音频/音频库` 创建 `AudioClipLibrary`，点击「添加素材组」，填写区分大小写的组名称，选择抽选方式，再点击「添加条目」。同组可混用直接 Clip 与命名定位。每次提交只抽选一次，并保存定位快照，不在异步完成后重抽。
+通过 `Assets/Create/YLFramework/音频/音频库` 创建 `AudioClipLibrary`，点击「添加素材组」，填写区分大小写的组名称，选择抽选方式，再点击「添加条目」。组标题显示名称与条目数。按来源填写 `AudioClip`、`Key` 或 `ProjectId`，选择加权抽选时可编辑权重。同组可混用直接 Clip 与命名定位。每次提交只抽选一次，并保存定位快照，不在异步完成后重抽。
 
 `AudioClipEntry` 当前字段只有 `source/clip/key/projectId/weight`：
 
@@ -144,8 +144,8 @@ if (library.TrySelect("ambience", out var selected))
 1. 添加 `YLFramework/音频/Group Player`，绑定音频库，填写素材组名称和本所有者唯一且稳定的通道名称，如 `menu/clicks`。组名选素材，通道名控请求，相同登记名冲突拒绝。
 2. 点击音选择 Sound + Overlap、Loop=false；独立环境循环可选 Music + Exclusive，并显式 Loop=true。仅切 Music 不会自动改写 Loop，也不占缺省 Music 双声部。
 3. 「自动播放」默认为「手动」，可在 UnityEvent 中绑定无参 Play、Stop 或接收字符串的 PlayGroup。「首次启动」仅在第一次 Start 时播放。「每次启用」也会在之后每次重新启用时播放。
-4. Load Async 默认 true；Persistence ID 默认空，不读写通道键。AutoPauseWhenTimeScaleZero 默认 false，路由 Inherit。Inspector Sound 继承全局去重，因为 Unity 不序列化 Nullable 枚举。
-5. 需要保留外部 Source 空间曲线/滤镜时显式配置「借用音源（可选）」，通道模式须为「独占」；调用前 Stop 并让渡控制，规则见[受控借源](Advanced.md#受控借源)。
+4. 「异步加载」默认开启。「借用与持久化」中的「持久化 ID」默认留空。「播放策略」中的「零 timeScale 暂停」默认关闭。路由默认 `Inherit`。Inspector 中的 Sound 请求继承全局去重，因为 Unity 不序列化 Nullable 枚举。
+5. 需要保留外部 Source 的空间曲线或滤镜时，在「借用与持久化」填写「借用 AudioSource」，并将通道模式设为「独占」。调用前 Stop 并让渡控制，规则见[受控借源](Advanced.md#受控借源)。
 
 停用取消自己的 pending 并停止通道，销毁撤销登记，不调用全局 StopMusic/StopAllSound。Started UnityEvent 在原句柄归入通道后通知，事件内 Stop、失活、销毁或抛错仍收尾原身份。Channel 只返回已登记身份，读取不创建；LastHandle 为最近开始身份，LastRequest 仅记录最近异步命名提交，可查 Error/EndReason，不是额外请求管理表。登记后的 category/mode/name/persistence 身份固定，运行中改 Inspector 不重登；重新创建 owner 才应用新身份。SetProvider 会先 Stop 本 owner 旧请求，再设置显式 Provider。
 
