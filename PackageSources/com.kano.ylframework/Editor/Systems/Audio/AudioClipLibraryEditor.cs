@@ -12,8 +12,11 @@ namespace YLFramework.Editor.Audio
     [CustomEditor(typeof(AudioClipLibrary)), CanEditMultipleObjects]
     public sealed class AudioClipLibraryEditor : UnityEditor.Editor
     {
+        private const float RowControlSpacing = 4f;
+
         private bool _isLibraryOpen = true;
         private GUIStyle _groupFoldout;
+        private GUIStyle _groupCount;
 
         /// <summary>绘制素材组，提交字段修改后显示只读配置诊断。</summary>
         public override void OnInspectorGUI()
@@ -38,6 +41,8 @@ namespace YLFramework.Editor.Audio
 
         private bool DrawGroups()
         {
+            _groupFoldout ??= new GUIStyle(EditorStyles.foldout) { clipping = TextClipping.Clip };
+            _groupCount ??= new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight };
             var groups = serializedObject.FindProperty("groups");
             for (var i = 0; i < groups.arraySize; i++)
             {
@@ -46,20 +51,14 @@ namespace YLFramework.Editor.Audio
                 var entries = group.FindPropertyRelative("entries");
                 string title = name.hasMultipleDifferentValues || string.IsNullOrWhiteSpace(name.stringValue)
                     ? $"素材组 {i}" : name.stringValue;
-                using (new EditorGUILayout.HorizontalScope())
+                int count = entries.minArraySize;
+                string countText = targets.Length == 1 ? $"{count} 项" : $"共同 {count} 项";
+                string countHint = count > 0 && entries.arraySize == 0
+                    ? "超出 Unity 的多选编辑上限，请单选素材库后编辑条目。" : null;
+                if (DrawRow(group, new GUIContent(title, title), "移除组", 58f, new GUIContent(countText, countHint)))
                 {
-                    group.isExpanded = DrawGroupFoldout(group.isExpanded, title);
-                    int count = entries.minArraySize;
-                    string titleCount = targets.Length == 1 ? $"{count} 项" : $"共同 {count} 项";
-                    string countHint = count > 0 && entries.arraySize == 0
-                        ? "超出 Unity 的多选编辑上限，请单选素材库后编辑条目。" : null;
-                    GUILayout.Label(new GUIContent(titleCount, countHint), EditorStyles.miniLabel,
-                        GUILayout.ExpandWidth(false));
-                    if (GUILayout.Button("移除组", GUILayout.Width(58f)))
-                    {
-                        RemoveGroup(serializedObject, i);
-                        return true;
-                    }
+                    RemoveGroup(serializedObject, i);
+                    return true;
                 }
 
                 if (!group.isExpanded)
@@ -69,21 +68,18 @@ namespace YLFramework.Editor.Audio
 
                 using (new EditorGUI.IndentLevelScope())
                 {
-                    AudioInspectorUtility.Field(name, "组名称", tooltip: "组名区分大小写。");
+                    AudioInspectorUtility.Field(name, "组名称", tooltip: "组名区分大小写，须在同一音频库内唯一。");
                     var selection = group.FindPropertyRelative("selection");
                     AudioInspectorUtility.Field(selection, "抽选方式", tooltip: "均匀抽选忽略权重；加权抽选跳过零权重。");
                     for (var j = 0; j < entries.arraySize; j++)
                     {
                         var entry = entries.GetArrayElementAtIndex(j);
-                        using (new EditorGUILayout.HorizontalScope())
+                        if (DrawRow(entry, new GUIContent("条目 " + j), "移除条目", 70f))
                         {
-                            entry.isExpanded = EditorGUILayout.Foldout(entry.isExpanded, "条目 " + j, true);
-                            if (GUILayout.Button("移除条目", GUILayout.Width(70f)))
-                            {
-                                RemoveEntry(serializedObject, i, j);
-                                return true;
-                            }
+                            RemoveEntry(serializedObject, i, j);
+                            return true;
                         }
+
                         if (!entry.isExpanded)
                         {
                             continue;
@@ -107,12 +103,14 @@ namespace YLFramework.Editor.Audio
 
                             if (AudioInspectorUtility.ShowWhen(source, (int)AudioClipSource.Resource))
                             {
-                                AudioInspectorUtility.Field(entry.FindPropertyRelative("projectId"), "ProjectId");
+                                AudioInspectorUtility.Field(entry.FindPropertyRelative("projectId"), "ProjectId",
+                                    "填写 ResourceSystem 中已初始化的资源项目 ID。Key 填该项目内的逻辑地址。");
                             }
 
                             if (AudioInspectorUtility.ShowWhen(selection, (int)AudioClipSelectionMode.Weighted))
                             {
-                                AudioInspectorUtility.Field(entry.FindPropertyRelative("weight"), "权重");
+                                AudioInspectorUtility.Field(entry.FindPropertyRelative("weight"), "权重",
+                                    "加权抽选时使用的相对权重。须为有限非负数，数值越大越容易被抽中，0 跳过该条目。");
                             }
                         }
                     }
@@ -132,23 +130,47 @@ namespace YLFramework.Editor.Audio
             return false;
         }
 
-        private bool DrawGroupFoldout(bool isExpanded, string title)
+        private bool DrawRow(SerializedProperty property, GUIContent title, string removeLabel, float removeWidth,
+            GUIContent count = null)
         {
-            _groupFoldout ??= new GUIStyle(EditorStyles.foldout) { clipping = TextClipping.Clip };
-            var rect = GUILayoutUtility.GetRect(GUIContent.none, _groupFoldout, GUILayout.MinWidth(0f),
-                GUILayout.ExpandWidth(true));
-            var content = new GUIContent(title, title);
-            if (Event.current.type == EventType.Repaint)
+            var foldoutStyle = count == null ? EditorStyles.foldout : _groupFoldout;
+            var buttonStyle = GUI.skin.button;
+            var remove = new GUIContent(removeLabel);
+            float foldoutHeight = foldoutStyle.CalcSize(title).y;
+            float buttonHeight = buttonStyle.CalcSize(remove).y;
+            var row = EditorGUILayout.GetControlRect(false, Mathf.Max(foldoutHeight, buttonHeight), buttonStyle);
+            var removeRect = new Rect(row.xMax - removeWidth, row.center.y - buttonHeight * 0.5f,
+                removeWidth, buttonHeight);
+            var titleRect = row;
+            titleRect.xMax = removeRect.xMin - RowControlSpacing;
+            if (count != null)
             {
-                FitGroupTitle(content, Mathf.Max(0f, rect.width - 18f));
+                float countWidth = _groupCount.CalcSize(count).x;
+                var countRect = new Rect(titleRect.xMax - countWidth, row.y, countWidth, row.height);
+                titleRect.xMax = countRect.xMin - RowControlSpacing;
+                GUI.Label(countRect, count, _groupCount);
+                if (Event.current.type == EventType.Repaint)
+                {
+                    FitGroupTitle(title, Mathf.Max(0f, titleRect.width - foldoutStyle.padding.horizontal));
+                }
             }
 
+            titleRect.y = row.center.y - foldoutHeight * 0.5f;
+            titleRect.height = foldoutHeight;
+            titleRect.width = Mathf.Max(0f, titleRect.width);
+            property.isExpanded = DrawFoldout(titleRect, property.isExpanded, title, foldoutStyle);
+            return GUI.Button(removeRect, remove, buttonStyle);
+        }
+
+        private static bool DrawFoldout(Rect rect, bool isExpanded, GUIContent content, GUIStyle style)
+        {
             // 使用这一行实际分配的宽度，避免 Inspector 标签宽度把标题提前截断。
             float labelWidth = EditorGUIUtility.labelWidth;
             EditorGUIUtility.labelWidth = rect.width;
             try
             {
-                return EditorGUI.Foldout(rect, isExpanded, content, true, _groupFoldout);
+                // EditorGUI.Foldout 自行扣除样式外边距，先补回以保持行内居中。
+                return EditorGUI.Foldout(style.margin.Add(rect), isExpanded, content, true, style);
             }
             finally
             {

@@ -14,9 +14,13 @@ namespace YLFramework.Editor.StateMachine
         private const float StackedRowWidth = 360f;
 
         private static readonly GUIContent _autoSwitchLabel = new GUIContent(
-            "自动切换", "仅当基础组和附加组均为空时可用。");
+            "自动切换", "基础组和附加组均无条件时可用。启用后，检查该过渡时直接判定条件满足。");
         private static readonly GUIContent _conditionalSwitchLabel = new GUIContent(
             "按条件切换", "清空所有条件后可启用自动切换。");
+        private static readonly GUIContent _conditionsLabel = new GUIContent(
+            "条件", "组内使用 AND，须满足同组的全部条件。组间使用 OR，任意非空组满足即可。");
+        private static readonly GUIContent _triggerConditionLabel = new GUIContent(nameof(ParameterType.Trigger),
+            "SetTrigger 置位后此条件满足。请求切换会消耗此过渡各条件组引用的 Trigger 当前值，排队的触发仍保留。");
 
         private static readonly Dictionary<ParameterType, FsmConditionInspector> _conditionInspectors =
             new Dictionary<ParameterType, FsmConditionInspector>
@@ -162,7 +166,7 @@ namespace YLFramework.Editor.StateMachine
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                _showConditions = EditorGUILayout.Foldout(_showConditions, "条件", true);
+                _showConditions = EditorGUILayout.Foldout(_showConditions, _conditionsLabel, true);
                 if (hasConditions)
                 {
                     GUILayout.Label(_conditionalSwitchLabel, EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
@@ -231,11 +235,6 @@ namespace YLFramework.Editor.StateMachine
         private void DrawConditions(RuntimeFsmController controller, FsmTransitionData transition,
             SerializedProperty transitionProperty)
         {
-            if (transition.groupConditions.Count > 0)
-            {
-                EditorGUILayout.LabelField("组内全部满足，组间任一组满足。", EditorStyles.wordWrappedMiniLabel);
-            }
-
             string transitionPath = transitionProperty.propertyPath;
             bool isPlaying = EditorApplication.isPlaying;
             using (new EditorGUI.DisabledScope(isPlaying))
@@ -531,7 +530,7 @@ namespace YLFramework.Editor.StateMachine
             }
             else if (parameter.parameterType == ParameterType.Trigger)
             {
-                EditorGUI.LabelField(valueRect, nameof(ParameterType.Trigger), EditorStyles.miniLabel);
+                EditorGUI.LabelField(valueRect, _triggerConditionLabel, EditorStyles.miniLabel);
             }
             else if (_conditionInspectors.TryGetValue(parameter.parameterType, out var inspector))
             {

@@ -22,6 +22,41 @@ namespace YLFramework.Editor.Overlap
 
     internal abstract class OverlapDetectorInspector : UnityEditor.Editor
     {
+        private const string ProjectionError = "二维中心手柄已禁用。本地 XY 到世界 XY 的投影不可逆或精度不稳定。点查询仍可使用，可在 Inspector 中编辑局部中心。";
+        private const string AreaTooltip = "每对相邻节点构成世界 XY 轴对齐边界框（AABB）。路径不闭合，缺失或零宽高的节点对会跳过，非有限坐标或边界溢出会使结果无效。";
+        private const string Shape2DTooltip = "使用组件的局部 XY。体积轴必须保持在世界 XY 平面，圆形、胶囊和扇区要求均匀 XY 缩放。";
+        private const string Shape3DTooltip = "使用组件的局部坐标。圆形几何要求均匀 XYZ 缩放。扇区和圆锥使用保守凸体近似，查询需要播放模式，支持 BoxCollider、SphereCollider 和 CapsuleCollider 目标。";
+
+        private static readonly GUIContent[] _triggerOptions =
+        {
+            new GUIContent(nameof(QueryTriggerInteraction.Ignore), "忽略触发器。"),
+            new GUIContent(nameof(QueryTriggerInteraction.Collide), "包含触发器。")
+        };
+        private static readonly int[] _triggerValues =
+        {
+            (int)QueryTriggerInteraction.Ignore, (int)QueryTriggerInteraction.Collide
+        };
+        private static readonly GUIContent[] _samplingOptions =
+        {
+            new GUIContent(nameof(OverlapSamplingMode.Manual), "由调用方显式采样。"),
+            new GUIContent(nameof(OverlapSamplingMode.Update), "逐帧按缩放时间采样。"),
+            new GUIContent(nameof(OverlapSamplingMode.FixedUpdate), "在物理更新中按固定步长采样。"),
+            new GUIContent(nameof(OverlapSamplingMode.UnscaledUpdate), "逐帧按未缩放时间采样。")
+        };
+        private static readonly int[] _samplingValues =
+        {
+            (int)OverlapSamplingMode.Manual, (int)OverlapSamplingMode.Update, (int)OverlapSamplingMode.FixedUpdate,
+            (int)OverlapSamplingMode.UnscaledUpdate
+        };
+        private static readonly GUIContent[] _capsuleDirections =
+        {
+            new GUIContent("竖直"), new GUIContent("水平")
+        };
+        private static readonly int[] _capsuleDirectionValues =
+        {
+            (int)CapsuleDirection2D.Vertical, (int)CapsuleDirection2D.Horizontal
+        };
+
         internal readonly struct Diagnostics
         {
             internal readonly int Count;
@@ -45,6 +80,13 @@ namespace YLFramework.Editor.Overlap
             }
         }
 
+        private bool _showGeometry = true;
+        private bool _showSampling = true;
+        private bool _showFilter = true;
+        private bool _showCapacity;
+        private bool _showEvents;
+        private bool _showContacts;
+        private bool _showPreviewCandidates;
         private int _child;
         private int _previewCapacity = 32;
         private bool _cast;
@@ -53,8 +95,8 @@ namespace YLFramework.Editor.Overlap
         private bool _autoSample;
         private float _previewFrequency = 2;
         private double _nextSample;
-        private bool _showContacts;
-        private string _previewStatus = "尚未采样。编辑器预览与运行时接触数据相互独立。";
+        private string _previewStatus;
+        private MessageType _previewMessageType;
         private Collider2D[] _raw2D;
         private Collider2D[] _accepted2D;
         private RaycastHit2D[] _hits2D;
@@ -66,15 +108,6 @@ namespace YLFramework.Editor.Overlap
         private int _rawCount;
         private int _acceptedCount;
         private int _hitCount;
-        private static readonly GUIContent[] _triggerOptions =
-        {
-            new GUIContent("使用全局设置"), new GUIContent("忽略触发器"), new GUIContent("包含触发器")
-        };
-        private static readonly GUIContent[] _capsuleDirections =
-        {
-            new GUIContent("竖直"), new GUIContent("水平")
-        };
-        private const string ProjectionError = "二维中心手柄已禁用。本地 XY 到世界 XY 的投影不可逆或精度不稳定。点查询仍可使用，可在 Inspector 中编辑局部中心。";
         private bool TwoD => target is OverlapDetector2D;
         private Component Detector => (Component)target;
 
@@ -188,7 +221,7 @@ namespace YLFramework.Editor.Overlap
                 "frequency" => "采样频率必须为有限正数。",
                 "mode" => "采样模式无效。",
                 "initialCapacity" => "初始容量必须大于零且不超过最大容量。",
-                "triggerInteraction" => "触发器处理方式必须明确选择忽略或包含。",
+                "triggerInteraction" => "触发器处理方式无效。请选择 Ignore（忽略）或 Collide（包含）。",
                 "contactFilter" when error.Message.StartsWith("Depth", StringComparison.Ordinal)
                     => "最小深度不得大于最大深度，两者均不得为 NaN。",
                 "contactFilter" => "最小法线角不得大于最大法线角，角度须在 0° 至 360° 内。",
@@ -242,187 +275,305 @@ namespace YLFramework.Editor.Overlap
 
         private static string DescribeReason(OverlapQueryInvalidationReason reason) => reason switch
         {
-            OverlapQueryInvalidationReason.None => "无",
-            OverlapQueryInvalidationReason.InvalidScene => "物理场景无效（InvalidScene）",
-            OverlapQueryInvalidationReason.TriggerQueriesDisabled => "触发器查询已禁用（TriggerQueriesDisabled）",
-            OverlapQueryInvalidationReason.WorkspaceRequired => "需要工作区（WorkspaceRequired）",
-            OverlapQueryInvalidationReason.UnsupportedGeometry => "不支持此几何（UnsupportedGeometry）",
-            OverlapQueryInvalidationReason.GeometryBudgetExceeded => "超过几何预算（GeometryBudgetExceeded）",
-            OverlapQueryInvalidationReason.InvalidGeometry => "几何无效（InvalidGeometry）",
-            OverlapQueryInvalidationReason.UnsupportedCast => "不支持扫掠（UnsupportedCast）",
-            OverlapQueryInvalidationReason.RequiresPlayMode => "需要播放模式（RequiresPlayMode）",
-            OverlapQueryInvalidationReason.CookingFailed => "凸体烘焙失败（CookingFailed）",
+            OverlapQueryInvalidationReason.None => "None · 无失效原因",
+            OverlapQueryInvalidationReason.InvalidScene => "InvalidScene · 物理场景无效",
+            OverlapQueryInvalidationReason.TriggerQueriesDisabled => "TriggerQueriesDisabled · 触发器查询已禁用",
+            OverlapQueryInvalidationReason.WorkspaceRequired => "WorkspaceRequired · 需要工作区",
+            OverlapQueryInvalidationReason.UnsupportedGeometry => "UnsupportedGeometry · 不支持此几何",
+            OverlapQueryInvalidationReason.GeometryBudgetExceeded => "GeometryBudgetExceeded · 超过几何预算",
+            OverlapQueryInvalidationReason.InvalidGeometry => "InvalidGeometry · 几何无效",
+            OverlapQueryInvalidationReason.UnsupportedCast => "UnsupportedCast · 不支持此形状的扫掠",
+            OverlapQueryInvalidationReason.RequiresPlayMode => "RequiresPlayMode · 三维曲面查询需要播放模式",
+            OverlapQueryInvalidationReason.CookingFailed => "CookingFailed · 凸体烘焙失败",
             _ => reason.ToString()
         };
 
-        private static string DescribeQuery(OverlapQueryStatus status, OverlapQueryInvalidationReason reason)
+        private static string DescribeStatus(OverlapQueryStatus status) => status switch
         {
-            return status switch
-            {
-                OverlapQueryStatus.Complete => "完整",
-                OverlapQueryStatus.MayBeTruncated => "可能已截断",
-                OverlapQueryStatus.Invalidated when reason == OverlapQueryInvalidationReason.None => "尚无可靠结果",
-                OverlapQueryStatus.Invalidated => "无效 · " + DescribeReason(reason),
-                _ => status.ToString()
-            };
-        }
+            OverlapQueryStatus.Complete => "Complete · 完整",
+            OverlapQueryStatus.MayBeTruncated => "MayBeTruncated · 可能已截断",
+            OverlapQueryStatus.Invalidated => "Invalidated · 无效",
+            _ => status.ToString()
+        };
 
-        private static string DescribePreview(OverlapQueryStatus status, OverlapQueryInvalidationReason reason, int count, int rawCount)
-            => $"{DescribeQuery(status, reason)}（有效数 / 原始数 {count}/{rawCount}）";
+        private static string DescribePreview(OverlapQueryStatus status, OverlapQueryInvalidationReason reason,
+            int count, int rawCount)
+        {
+            string result = $"{DescribeStatus(status)}（Count {count} / RawCount {rawCount}）";
+            return reason == OverlapQueryInvalidationReason.None ? result : result + "\n" + DescribeReason(reason);
+        }
 
         public override void OnInspectorGUI()
         {
+            if (!target)
+            {
+                return;
+            }
+
             serializedObject.Update();
-            using (new EditorGUI.DisabledScope(EditorUtility.IsPersistent(target)))
+            var inspected = targets;
+            bool hasPrefabAsset = Array.Exists(inspected, EditorUtility.IsPersistent);
+
+            using (new EditorGUI.DisabledScope(true))
             {
-                if (TwoD)
-                {
-                    var source = serializedObject.FindProperty("areaSource");
-                    DrawField(source, "几何输入");
-                    if (source.hasMultipleDifferentValues || source.intValue == 0)
-                        DrawComposite2D();
-                    if (source.hasMultipleDifferentValues || source.intValue == 1)
-                        DrawField(serializedObject.FindProperty("areaPositions"), "区域局部坐标", true);
-                    if (source.hasMultipleDifferentValues || source.intValue == 2)
-                        DrawField(serializedObject.FindProperty("areaTransforms"), "区域 Transform 节点", true);
-                    if (source.hasMultipleDifferentValues || source.intValue != 0)
-                        EditorGUILayout.HelpBox("区域由相邻节点构成世界 XY 轴对齐边界框（AABB），路径不会闭合。缺失 Transform 或宽高为零的节点对会跳过。空路径或全部退化时会提交完整空结果。节点坐标非有限或边界溢出时，结果无效。请在此处编辑节点。", MessageType.Info);
-                }
-                else
-                {
-                    DrawComposite3D();
-                }
-                DrawSettings();
-                if (serializedObject.ApplyModifiedProperties())
-                {
-                    ClearPreview();
-                }
+                DrawField(serializedObject.FindProperty("m_Script"), "脚本");
             }
-            if (targets.Length != 1)
+            if (DrawSection("几何", ref _showGeometry))
             {
-                EditorGUILayout.HelpBox(EditorUtility.IsPersistent(target) ?
-                    "共享 Prefab 资产为只读。请选中场景实例或进入 Prefab 模式编辑。" :
-                    "多选可编辑序列化设置。使用手柄、查看接触或预览时，请单选一个场景实例。", MessageType.Info);
-                return;
+                DrawGeometry(hasPrefabAsset);
             }
-            if (EditorUtility.IsPersistent(target))
-            {
-                EditorGUILayout.HelpBox("共享 Prefab 资产在此处为只读。请进入 Prefab 模式或选中实例编辑几何。", MessageType.Info);
-                return;
-            }
-            string error = ValidateConfiguration(Detector);
-            if (error.Length != 0)
-            {
-                EditorGUILayout.HelpBox(error, MessageType.Error);
-            }
-            var diagnostic = ReadDiagnostics(Detector);
-            EditorGUILayout.LabelField("实际运行状态", EditorStyles.boldLabel);
-            bool isRunning = TwoD ? ((OverlapDetector2D)target).IsRunning : ((OverlapDetector3D)target).IsRunning;
-            bool isSampling = TwoD ? ((OverlapDetector2D)target).IsSampling : ((OverlapDetector3D)target).IsSampling;
-            EditorGUILayout.LabelField("运行 / 采样中", (isRunning ? "是" : "否") + " / " + (isSampling ? "是" : "否"));
-            EditorGUILayout.LabelField("最近查询", DescribeQuery(diagnostic.Status, diagnostic.Reason), EditorStyles.wordWrappedLabel);
-            EditorGUILayout.LabelField("有效数 / 原始数", diagnostic.Count + " / " + diagnostic.RawCount);
-            EditorGUILayout.LabelField("已分配缓冲容量", diagnostic.Capacity.ToString());
-            EditorGUILayout.LabelField("上次完整接触数（借用）", diagnostic.LastCompleteCount.ToString());
-            EditorGUILayout.HelpBox("LastComplete 保留上一次提交的完整结果。最近一次观测仍可能不完整或无效。RawCount 包含相同目标在多个子形状中的重复命中。", MessageType.Info);
-            if (TwoD)
-            {
-                var two = (OverlapDetector2D)target;
-                EditorGUILayout.HelpBox("扇区工作区 · 每个碰撞体最多 " + two.MaxShapesPerCollider + " 个形状 · 每个形状最多 " +
-                    two.MaxVerticesPerShape + " 个顶点 · 容差 " + two.GeometryTolerance +
-                    " 世界单位。不支持的几何或提取前超出预算时，本次观测无效。", MessageType.Info);
-            }
-            else
-            {
-                var three = (OverlapDetector3D)target;
-                var workspace = three.GeometryWorkspace;
-                EditorGUILayout.HelpBox("三维曲面使用生成的保守凸体近似。目标支持 BoxCollider、SphereCollider、CapsuleCollider，请配置业务目标所在的层。" +
-                    "预期细分误差 " + three.RequestedBoundaryError + "，分段数 / 凸体数上限 " + three.MaxSegments + "/" + three.MaxParts +
-                    "。误差不包含原生烘焙、浮点和相切误差。新的曲面查询需要播放模式。", MessageType.Info);
-                if (workspace != null)
-                {
-                    EditorGUILayout.LabelField("分段 / 凸体 / 烘焙 / 误差",
-                        $"{workspace.SegmentCount} / {workspace.PartCount} / {workspace.CookCount} / {workspace.GeneratedBoundaryError}");
-                    EditorGUILayout.LabelField("几何诊断", DescribeReason(workspace.GeometryReason), EditorStyles.wordWrappedLabel);
-                    if (workspace.CookingError.Length != 0)
-                        EditorGUILayout.HelpBox("原生凸体烘焙诊断 · " + workspace.CookingError, MessageType.Error);
-                }
-            }
-            if (!string.IsNullOrEmpty(diagnostic.Error))
-            {
-                EditorGUILayout.HelpBox(DescribeConfigurationError(diagnostic.Error), MessageType.Error);
-            }
-            using (new EditorGUI.DisabledScope(!Application.isPlaying))
-            {
-                if (GUILayout.Button("对运行中的检测器采样一次"))
-                {
-                    if (TwoD)
-                        ((OverlapDetector2D)target).Sample();
-                    else
-                        ((OverlapDetector3D)target).Sample();
-                }
-            }
-            _showContacts = EditorGUILayout.Foldout(_showContacts, "上次完整目标（借用）", true);
-            if (_showContacts)
-            {
-                if (TwoD)
-                {
-                    foreach (var contact in ((OverlapDetector2D)target).LastComplete)
-                    {
-                        EditorGUILayout.ObjectField("标识 " + contact.Identity, contact.Target, typeof(UnityEngine.Object), true);
-                    }
-                }
-                else
-                {
-                    foreach (var contact in ((OverlapDetector3D)target).LastComplete)
-                    {
-                        EditorGUILayout.ObjectField("标识 " + contact.Identity, contact.Target, typeof(UnityEngine.Object), true);
-                    }
-                }
-            }
-            EditorGUILayout.LabelField("选中子形状预览（仅编辑器）", EditorStyles.boldLabel);
-            EditorGUI.BeginChangeCheck();
-            _child = EditorGUILayout.IntField(TwoD && ((OverlapDetector2D)target).UsesArea ? "区域相邻节点对" : "子形状 / 中心手柄", _child);
-            if (TwoD && !((OverlapDetector2D)target).UsesArea && error.Length == 0 && _child >= 0 && _child < ((OverlapDetector2D)target).InputShapeCount &&
-                !TryLocalCenter2D(Detector.transform.localToWorldMatrix, World2D((OverlapDetector2D)target, _child).Center, out _))
-            {
-                EditorGUILayout.HelpBox(ProjectionError, MessageType.Warning);
-            }
-            _previewCapacity = EditorGUILayout.IntField("预览缓冲容量", _previewCapacity);
-            _cast = EditorGUILayout.Toggle("绘制并采样扫掠（Cast）", _cast);
-            if (TwoD && !((OverlapDetector2D)target).UsesArea && error.Length == 0 && _child >= 0 && _child < ((OverlapDetector2D)target).InputShapeCount &&
-                World2D((OverlapDetector2D)target, _child).Kind == OverlapShapeKind2D.Sector)
-            {
-                EditorGUILayout.HelpBox("扇区、环形扇区和圆环不支持扫掠（Cast）。预览仅查询和绘制重叠区域，无法判断扇区扫掠、可见性或遮挡。", MessageType.Info);
-            }
-            _direction = EditorGUILayout.Vector3Field("世界扫掠方向（二维取 XY）", _direction);
-            _distance = EditorGUILayout.FloatField("世界扫掠距离", _distance);
-            bool requiresPlayMode = !TwoD && error.Length == 0 && _child >= 0 && _child < ((OverlapDetector3D)target).Composite.Count &&
-                World3D((OverlapDetector3D)target, _child).NeedsWorkspace && !Application.isPlaying;
-            if (requiresPlayMode)
-                EditorGUILayout.HelpBox("三维曲面查询需要播放模式（RequiresPlayMode）。编辑模式仍可编辑几何、尺寸并撤销手柄修改。扇区和圆锥不支持扫掠（Cast）。", MessageType.Info);
-            if (EditorGUI.EndChangeCheck())
+            DrawSection("采样", ref _showSampling, hasPrefabAsset, DrawSampling);
+            DrawSection("过滤", ref _showFilter, hasPrefabAsset, DrawFilter);
+            DrawSection("容量与几何预算", ref _showCapacity, hasPrefabAsset, DrawCapacity);
+            DrawSection("事件", ref _showEvents, hasPrefabAsset, DrawEvents);
+            if (!hasPrefabAsset && serializedObject.ApplyModifiedProperties())
             {
                 ClearPreview();
                 SceneView.RepaintAll();
             }
-            _autoSample = EditorGUILayout.Toggle("选中时自动采样", _autoSample);
-            _previewFrequency = EditorGUILayout.FloatField("每秒预览次数", _previewFrequency);
-            if (!OverlapShape3D.IsFinite(_previewFrequency) || _previewFrequency <= 0)
+
+            string configurationError = string.Empty;
+            foreach (var item in inspected)
             {
-                EditorGUILayout.HelpBox("预览频率必须为有限正数，已暂停自动采样。", MessageType.Error);
-            }
-            using (new EditorGUI.DisabledScope(error.Length != 0 || requiresPlayMode || !Selection.Contains(Detector.gameObject)))
-            {
-                if (GUILayout.Button("采样所选子形状 / 扫掠一次"))
+                if (!item)
                 {
-                    SamplePreview();
+                    continue;
+                }
+
+                configurationError = ValidateConfiguration((Component)item);
+                if (configurationError.Length > 0)
+                {
+                    string message = inspected.Length == 1 ? configurationError : $"{item.name} · {configurationError}";
+                    EditorGUILayout.HelpBox(message, MessageType.Error);
+                    break;
                 }
             }
-            EditorGUILayout.HelpBox("上次预览结果 · " + _previewStatus, MessageType.Info);
-            EditorGUILayout.LabelField(TwoD ?
-                "原始候选遵循原生分层、触发器和深度规则。扇区使用外圆收集候选。橙色表示处于区域外、被忽略或纳入刚体分组。" :
-                "原始候选遵循原生规则。曲面区域使用扩张后的边界框收集候选。橙色表示几何未通过、被忽略、已分组或输出无效，请查看状态。", EditorStyles.wordWrappedLabel);
+            if (hasPrefabAsset)
+            {
+                EditorGUILayout.HelpBox("共享 Prefab 资产在此处为只读。可进入 Prefab 模式或选择场景实例编辑。",
+                    MessageType.Info);
+                return;
+            }
+            if (inspected.Length != 1)
+            {
+                EditorGUILayout.HelpBox("多选可编辑序列化设置。运行诊断、预览和手柄需要单选实例。", MessageType.Info);
+                return;
+            }
+
+            DrawRuntimeStatus();
+            DrawPreview(configurationError.Length == 0);
+        }
+
+        private void DrawRuntimeStatus()
+        {
+            EditorGUILayout.Space(6f);
+            EditorGUILayout.LabelField("运行状态", EditorStyles.boldLabel);
+            bool isPlaying = Application.isPlaying;
+            var two = target as OverlapDetector2D;
+            var three = target as OverlapDetector3D;
+            bool isRunning = TwoD ? two.IsRunning : three.IsRunning;
+            bool isSampling = TwoD ? two.IsSampling : three.IsSampling;
+            if (isPlaying)
+            {
+                var diagnostic = ReadDiagnostics(Detector);
+                string status = diagnostic.Status == OverlapQueryStatus.Invalidated &&
+                    diagnostic.Reason == OverlapQueryInvalidationReason.None && string.IsNullOrEmpty(diagnostic.Error)
+                    ? "尚无可靠结果"
+                    : DescribeStatus(diagnostic.Status);
+                EditorGUILayout.LabelField("运行 / 采样中", (isRunning ? "是" : "否") + " / " + (isSampling ? "是" : "否"));
+                EditorGUILayout.LabelField("最近查询", status, EditorStyles.wordWrappedLabel);
+                if (diagnostic.Reason != OverlapQueryInvalidationReason.None)
+                {
+                    EditorGUILayout.LabelField("失效原因", DescribeReason(diagnostic.Reason), EditorStyles.wordWrappedLabel);
+                }
+                EditorGUILayout.LabelField(new GUIContent("Count", "最近尝试的唯一有效目标数。"),
+                    new GUIContent(diagnostic.Count.ToString()));
+                EditorGUILayout.LabelField(new GUIContent("RawCount", "最近尝试的原生命中累加数，包含子形状之间的重复命中。"),
+                    new GUIContent(diagnostic.RawCount.ToString()));
+                EditorGUILayout.LabelField(new GUIContent("LastComplete", "上次完整提交的接触数，当前结果无效或可能截断时仍保留。"),
+                    new GUIContent(diagnostic.LastCompleteCount.ToString()));
+                EditorGUILayout.LabelField("已分配缓冲容量", diagnostic.Capacity.ToString());
+                if (!string.IsNullOrEmpty(diagnostic.Error))
+                {
+                    EditorGUILayout.HelpBox(DescribeConfigurationError(diagnostic.Error), MessageType.Error);
+                }
+                if (three && three.GeometryWorkspace != null)
+                {
+                    var workspace = three.GeometryWorkspace;
+                    EditorGUILayout.LabelField("分段 / 凸体 / 烘焙 / 误差",
+                        $"{workspace.SegmentCount} / {workspace.PartCount} / {workspace.CookCount} / {workspace.GeneratedBoundaryError}");
+                    if (workspace.GeometryReason != OverlapQueryInvalidationReason.None)
+                    {
+                        EditorGUILayout.HelpBox(DescribeReason(workspace.GeometryReason), MessageType.Warning);
+                    }
+                    if (workspace.CookingError.Length != 0)
+                    {
+                        EditorGUILayout.HelpBox("原生凸体烘焙 · " + workspace.CookingError, MessageType.Error);
+                    }
+                }
+            }
+            else
+            {
+                EditorGUILayout.LabelField("运行诊断在 Play Mode 更新。");
+            }
+
+            using (new EditorGUI.DisabledScope(!isPlaying || !isRunning || isSampling ||
+                !((MonoBehaviour)Detector).isActiveAndEnabled))
+            {
+                if (GUILayout.Button(new GUIContent("运行时采样一次",
+                        "立即采样当前运行中的检测器。完整结果会更新接触状态并派发事件。")))
+                {
+                    if (TwoD)
+                    {
+                        two.Sample();
+                    }
+                    else
+                    {
+                        three.Sample();
+                    }
+                }
+            }
+            if (!isPlaying)
+            {
+                return;
+            }
+
+            _showContacts = EditorGUILayout.Foldout(_showContacts,
+                new GUIContent("上次完整目标", "最近一次完整采样提交的目标。查询无效或截断时仍保留。"), true);
+            if (_showContacts)
+            {
+                using var indent = new EditorGUI.IndentLevelScope();
+                if (TwoD)
+                {
+                    foreach (var contact in two.LastComplete)
+                    {
+                        DrawReference("标识 " + contact.Identity, contact.Target);
+                    }
+                }
+                else
+                {
+                    foreach (var contact in three.LastComplete)
+                    {
+                        DrawReference("标识 " + contact.Identity, contact.Target);
+                    }
+                }
+            }
+        }
+
+        private void DrawPreview(bool hasValidConfiguration)
+        {
+            EditorGUILayout.Space(6f);
+            EditorGUILayout.LabelField("编辑器预览", EditorStyles.boldLabel);
+            bool usesArea = TwoD && ((OverlapDetector2D)target).UsesArea;
+            using (var changed = new EditorGUI.ChangeCheckScope())
+            {
+                var childLabel = usesArea
+                    ? new GUIContent("区域相邻节点对", "从 0 开始。索引 i 预览以第 i 和第 i+1 个节点为对角点的世界 XY 矩形。")
+                    : new GUIContent("子形状 / 中心手柄", "从 0 开始。指定要预览的子形状，也决定场景中显示哪个中心手柄。");
+                _child = EditorGUILayout.IntField(childLabel, _child);
+                _previewCapacity = EditorGUILayout.IntField(new GUIContent("预览缓冲容量",
+                    "编辑器预览单次查询的缓冲槽位数，须为正数。填满时结果可能被截断。"), _previewCapacity);
+                _cast = EditorGUILayout.Toggle(new GUIContent("Cast", "额外扫掠当前子形状并显示命中。"), _cast);
+                if (_cast)
+                {
+                    var directionLabel = new GUIContent("世界扫掠方向",
+                        "用世界坐标填写有限、非零向量。2D 使用 X 和 Y。方向会自动归一化。");
+                    if (TwoD)
+                    {
+                        Vector2 direction = EditorGUILayout.Vector2Field(directionLabel, _direction);
+                        _direction = new Vector3(direction.x, direction.y, _direction.z);
+                    }
+                    else
+                    {
+                        _direction = EditorGUILayout.Vector3Field(directionLabel, _direction);
+                    }
+                    _distance = EditorGUILayout.FloatField(new GUIContent("世界扫掠距离",
+                        "沿指定方向扫掠的最大距离，以世界单位计。允许 0，须为有限非负数。"), _distance);
+                }
+                if (changed.changed)
+                {
+                    ClearPreview();
+                    SceneView.RepaintAll();
+                }
+            }
+
+            bool requiresPlayMode = false;
+            bool supportsCast = true;
+            if (hasValidConfiguration && _child >= 0)
+            {
+                if (TwoD)
+                {
+                    var detector = (OverlapDetector2D)target;
+                    if (!usesArea && _child < detector.InputShapeCount)
+                    {
+                        var shape = World2D(detector, _child);
+                        if (!TryLocalCenter2D(detector.transform.localToWorldMatrix, shape.Center, out _))
+                        {
+                            EditorGUILayout.HelpBox(ProjectionError, MessageType.Warning);
+                        }
+                        supportsCast = shape.Kind != OverlapShapeKind2D.Sector;
+                    }
+                }
+                else
+                {
+                    var detector = (OverlapDetector3D)target;
+                    if (_child < detector.Composite.Count && World3D(detector, _child).NeedsWorkspace)
+                    {
+                        requiresPlayMode = !Application.isPlaying;
+                        supportsCast = false;
+                    }
+                }
+            }
+            if (requiresPlayMode)
+            {
+                EditorGUILayout.HelpBox(DescribeReason(OverlapQueryInvalidationReason.RequiresPlayMode), MessageType.Info);
+            }
+            if (_cast && !supportsCast)
+            {
+                EditorGUILayout.HelpBox("UnsupportedCast · 此形状只支持重叠查询。", MessageType.Info);
+            }
+
+            _autoSample = EditorGUILayout.Toggle(new GUIContent("选中时自动采样", "按下方频率刷新编辑器预览。"), _autoSample);
+            if (_autoSample)
+            {
+                _previewFrequency = EditorGUILayout.FloatField(new GUIContent("每秒预览次数",
+                    "选中对象时自动刷新预览的频率，须为有限正数。"), _previewFrequency);
+                if (!OverlapShape3D.IsFinite(_previewFrequency) || _previewFrequency <= 0)
+                {
+                    EditorGUILayout.HelpBox("预览频率必须为有限正数，自动采样已暂停。", MessageType.Error);
+                }
+            }
+            using (new EditorGUI.DisabledScope(!hasValidConfiguration || requiresPlayMode ||
+                !Selection.Contains(Detector.gameObject)))
+            {
+                if (GUILayout.Button(_previewStatus == null ? "查询预览" : "更新预览"))
+                {
+                    SamplePreview();
+                    SceneView.RepaintAll();
+                }
+            }
+            if (_previewStatus == null)
+            {
+                EditorGUILayout.LabelField("暂无预览结果。");
+                return;
+            }
+            EditorGUILayout.HelpBox(_previewStatus, _previewMessageType);
+            if (_rawCount > 0)
+            {
+                DrawPreviewCandidates();
+            }
+        }
+
+        private void DrawPreviewCandidates()
+        {
+            _showPreviewCandidates = EditorGUILayout.Foldout(_showPreviewCandidates,
+                new GUIContent($"原始候选（{_rawCount}）",
+                    "候选遵循原生过滤规则。绿色表示有效，橙色可能源于区域外、忽略、刚体分组或结果无效。"), true);
+            if (!_showPreviewCandidates)
+            {
+                return;
+            }
+            using var indent = new EditorGUI.IndentLevelScope();
             for (int i = 0; i < _rawCount; i++)
             {
                 UnityEngine.Object item = TwoD ? _raw2D[i] : (UnityEngine.Object)_raw3D[i];
@@ -431,8 +582,14 @@ namespace YLFramework.Editor.Overlap
                 {
                     accepted |= item == (TwoD ? _accepted2D[j] : (UnityEngine.Object)_accepted3D[j]);
                 }
-                EditorGUILayout.ObjectField(accepted ? "有效" : TwoD ? "区域外 / 忽略 / 已分组" : "未纳入（见状态）", item, typeof(UnityEngine.Object), true);
+                DrawReference(accepted ? "有效" : "未纳入", item);
             }
+        }
+
+        private static void DrawReference(string label, UnityEngine.Object item)
+        {
+            using var disabled = new EditorGUI.DisabledScope(true);
+            EditorGUILayout.ObjectField(label, item, typeof(UnityEngine.Object), true);
         }
 
         private void AutoSample()
@@ -449,64 +606,169 @@ namespace YLFramework.Editor.Overlap
             SceneView.RepaintAll();
         }
 
-        private void DrawSettings()
+        private static bool DrawSection(string title, ref bool show)
         {
-            using var property = serializedObject.GetIterator();
-            if (!property.NextVisible(true))
+            EditorGUILayout.Space(4f);
+            show = EditorGUILayout.BeginFoldoutHeaderGroup(show, title);
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            return show;
+        }
+
+        private static void DrawSection(string title, ref bool show, bool isReadOnly, Action draw)
+        {
+            if (DrawSection(title, ref show))
+            {
+                using var disabled = new EditorGUI.DisabledScope(isReadOnly);
+                draw();
+            }
+        }
+
+        private void DrawGeometry(bool isReadOnly)
+        {
+            if (!TwoD)
+            {
+                DrawComposite(Shape3DTooltip, isReadOnly);
+                return;
+            }
+
+            var source = serializedObject.FindProperty("areaSource");
+            using (new EditorGUI.DisabledScope(isReadOnly))
+            {
+                DrawField(source, "几何输入",
+                    tooltip: "局部形状并集使用下方的形状列表。两种区域模式都按相邻节点生成矩形，可用局部坐标或 Transform 指定节点。");
+            }
+            if (source.hasMultipleDifferentValues)
+            {
+                EditorGUILayout.LabelField("统一几何输入后可编辑节点或子形状。", EditorStyles.wordWrappedLabel);
+                return;
+            }
+            switch (source.intValue)
+            {
+                case 0:
+                    DrawComposite(Shape2DTooltip, isReadOnly);
+                    break;
+                case 1:
+                    DrawArea("areaPositions", "区域局部坐标", isReadOnly);
+                    break;
+                case 2:
+                    DrawArea("areaTransforms", "区域 Transform 节点", isReadOnly);
+                    break;
+            }
+        }
+
+        private void DrawArea(string path, string title, bool isReadOnly)
+        {
+            var nodes = serializedObject.FindProperty(path);
+            if (!isReadOnly)
+            {
+                DrawField(nodes, title, true, AreaTooltip);
+                return;
+            }
+            if (!DrawReadOnlyFoldout(nodes, title, AreaTooltip))
             {
                 return;
             }
-            do
+            using var disabled = new EditorGUI.DisabledScope(true);
+            using var indent = new EditorGUI.IndentLevelScope();
+            DrawField(nodes.FindPropertyRelative("Array.size"), "节点数");
+            for (int i = 0; i < nodes.arraySize; i++)
             {
-                if (property.name is "m_Script" or "composite" or "areaSource" or "areaPositions" or "areaTransforms")
-                {
-                    continue;
-                }
-                if (property.name == "contactFilter")
-                {
-                    DrawContactFilter(property);
-                    continue;
-                }
-                if (property.name == "triggerInteraction")
-                {
-                    DrawNativeEnum(property, "触发器处理方式", _triggerOptions);
-                    continue;
-                }
-                var label = property.name switch
-                {
-                    "samplingMode" => "采样模式",
-                    "frequency" => "采样频率",
-                    "initialCapacity" => "初始容量",
-                    "maxCapacity" => "最大容量",
-                    "growBuffer" => "允许扩展缓冲",
-                    "runOnEnable" => "启用时开始检测",
-                    "enteredEvent" => "进入时",
-                    "stayedEvent" => "持续接触时",
-                    "exitedEvent" => "离开时",
-                    "layerMask" => "检测层",
-                    "ignoredCollider" => "忽略的碰撞体",
-                    "ignoredRoot" => "忽略的根对象",
-                    "groupByRigidbody" => "按刚体分组",
-                    "sortByDistance" => "按距离排序",
-                    "maxShapesPerCollider" => "每碰撞体最大形状数",
-                    "maxVerticesPerShape" => "每形状最大顶点数",
-                    "geometryTolerance" => "几何容差",
-                    "requestedBoundaryError" => "预期边界误差",
-                    "maxSegments" => "最大分段数",
-                    "maxParts" => "最大凸体数",
-                    "maxHierarchyDepth" => "最大层级深度",
-                    _ => property.displayName
-                };
-                DrawField(property, label, true);
-            } while (property.NextVisible(false));
+                DrawField(nodes.GetArrayElementAtIndex(i), $"节点 {i}");
+            }
+        }
+
+        private static bool DrawReadOnlyFoldout(SerializedProperty property, string title, string tooltip)
+        {
+            // 折叠状态属于 Inspector 界面，在只读资产上也可查看属性子项。
+            property.isExpanded = EditorGUILayout.Foldout(property.isExpanded, new GUIContent(title, tooltip), true);
+            return property.isExpanded;
+        }
+
+        private void DrawSampling()
+        {
+            DrawNativeEnum(serializedObject.FindProperty("samplingMode"), "采样模式", _samplingOptions, _samplingValues,
+                "Manual 由调用方触发，Update 按帧，FixedUpdate 按物理步长，UnscaledUpdate 使用未缩放时间。");
+            DrawField(serializedObject.FindProperty("frequency"), "采样频率（次/秒）",
+                tooltip: "自动模式按此频率累计时间，每次更新最多采样一次。Manual 由调用方触发。");
+            DrawField(serializedObject.FindProperty("runOnEnable"), "启用时开始检测",
+                tooltip: "勾选后由 OnEnable 调用 StartDetection。关闭时，可在代码里显式启动。");
+        }
+
+        private void DrawFilter()
+        {
+            if (TwoD)
+            {
+                DrawContactFilter(serializedObject.FindProperty("contactFilter"));
+            }
+            else
+            {
+                DrawField(serializedObject.FindProperty("layerMask"), "检测层");
+                DrawNativeEnum(serializedObject.FindProperty("triggerInteraction"), "触发器处理方式",
+                    _triggerOptions, _triggerValues, "Ignore 忽略触发器，Collide 包含触发器。");
+            }
+            DrawField(serializedObject.FindProperty("ignoredCollider"), "忽略的碰撞体",
+                tooltip: "从结果中排除指定的单个 Collider 或 Collider2D。");
+            DrawField(serializedObject.FindProperty("ignoredRoot"), "忽略的根对象",
+                tooltip: "排除该 Transform 自身及其所有子对象上的碰撞体。可填自身根节点来忽略整组碰撞体。");
+            DrawField(serializedObject.FindProperty("groupByRigidbody"), "按刚体分组",
+                tooltip: "同一刚体上的多个碰撞体合并为一个接触目标。没有附属刚体的碰撞体仍各自计数。");
+            DrawField(serializedObject.FindProperty("sortByDistance"), "按距离排序",
+                tooltip: "单形状重叠查询按形状中心到目标世界 AABB 的距离排序。Cast 使用命中距离。");
+        }
+
+        private void DrawCapacity()
+        {
+            DrawField(serializedObject.FindProperty("initialCapacity"), "初始容量",
+                tooltip: "检测器首次分配的查询缓冲槽位数。须为正数且不超过最大容量。");
+            DrawField(serializedObject.FindProperty("maxCapacity"), "最大容量",
+                tooltip: "允许运行时扩展时的缓冲槽位上限。到达上限仍溢出时，本次结果可能截断。");
+            DrawField(serializedObject.FindProperty("growBuffer"), "允许扩展缓冲",
+                tooltip: "原生缓冲填满时可能截断。有界扩展后重新查询整个几何输入。");
+            if (TwoD)
+            {
+                DrawField(serializedObject.FindProperty("maxShapesPerCollider"), "每碰撞体最大形状数",
+                    tooltip: "二维扇区提取候选碰撞体几何前检查预算，超出时本次查询无效。");
+                DrawField(serializedObject.FindProperty("maxVerticesPerShape"), "每形状最大顶点数",
+                    tooltip: "二维扇区允许提取的单个候选物理形状顶点数。超过上限会使本次查询无效。");
+                DrawField(serializedObject.FindProperty("geometryTolerance"), "几何容差",
+                    tooltip: "二维扇区的几何容差，以世界单位计。");
+            }
+            else
+            {
+                DrawField(serializedObject.FindProperty("requestedBoundaryError"), "预期边界误差",
+                    tooltip: "三维曲面的预期细分误差，以世界单位计。原生烘焙、浮点和相切另有误差。");
+                DrawField(serializedObject.FindProperty("maxSegments"), "最大分段数",
+                    tooltip: "3D 扇区或圆锥达到预期边界误差时允许使用的分段上限。预算不足返回 GeometryBudgetExceeded。");
+                DrawField(serializedObject.FindProperty("maxParts"), "最大凸体数",
+                    tooltip: "单个 3D 扇区或圆锥近似可生成的凸体上限。预算不足返回 GeometryBudgetExceeded。");
+                DrawField(serializedObject.FindProperty("maxHierarchyDepth"), "最大层级深度",
+                    tooltip: "3D 曲面查询复制候选碰撞体时允许读取的 Transform 链长度，包含碰撞体自身。");
+            }
+        }
+
+        private void DrawEvents()
+        {
+            DrawEvent("enteredEvent", "进入时", "一次完整采样提交后，对新出现的接触目标触发。");
+            DrawEvent("stayedEvent", "持续接触时", "对连续两次完整采样中都存在的目标触发。");
+            DrawEvent("exitedEvent", "离开时",
+                "目标从完整结果中移除或检测器释放接触时触发。ExitReason 表示离开原因。");
+        }
+
+        private void DrawEvent(string propertyPath, string label, string tooltip)
+        {
+            DrawField(serializedObject.FindProperty(propertyPath), label, true);
+            if (Event.current.type == EventType.Repaint)
+            {
+                // UnityEvent 的原生 IMGUI Drawer 只保留标题文本。
+                var header = EditorGUI.IndentedRect(GUILayoutUtility.GetLastRect());
+                header.height = EditorGUIUtility.singleLineHeight;
+                GUI.Label(header, new GUIContent(string.Empty, tooltip), GUIStyle.none);
+            }
         }
 
         private static void DrawContactFilter(SerializedProperty property)
         {
-            if (!DrawField(property, "接触过滤条件"))
-            {
-                return;
-            }
+            DrawPropertyHeading(property, "原生接触过滤");
             using var child = property.Copy();
             using var end = property.GetEndProperty();
             using var indent = new EditorGUI.IndentLevelScope();
@@ -514,148 +776,215 @@ namespace YLFramework.Editor.Overlap
             {
                 return;
             }
-            while (!SerializedProperty.EqualContents(child, end))
+            do
             {
-                var label = child.name switch
-                {
-                    "useTriggers" => "包含触发器",
-                    "useLayerMask" => "启用层过滤",
-                    "layerMask" => "检测层",
-                    "useDepth" => "启用深度过滤",
-                    "useOutsideDepth" => "包含深度范围外",
-                    "minDepth" => "最小深度",
-                    "maxDepth" => "最大深度",
-                    "useNormalAngle" => "启用法线角过滤",
-                    "useOutsideNormalAngle" => "包含法线角范围外",
-                    "minNormalAngle" => "最小法线角",
-                    "maxNormalAngle" => "最大法线角",
-                    _ => child.displayName
-                };
-                DrawField(child, label, true);
-                if (!child.NextVisible(false))
+                if (SerializedProperty.EqualContents(child, end))
                 {
                     break;
                 }
-            }
+                var (label, tooltip) = child.name switch
+                {
+                    "useTriggers" => ("包含触发器", "勾选后可命中 Trigger Collider。需要项目启用 Physics2D.queriesHitTriggers。"),
+                    "useLayerMask" => ("启用层过滤", "勾选后，查询范围限定为「检测层」中选中的 Layer。"),
+                    "layerMask" => ("检测层", "启用层过滤时使用的 LayerMask。"),
+                    "useDepth" => ("启用深度过滤", "按目标的世界 Z 坐标筛选。深度以世界单位计。"),
+                    "useOutsideDepth" => ("包含深度范围外", "启用深度过滤后，勾选此项会保留最小和最大深度之外的目标。"),
+                    "minDepth" => ("最小深度", "目标世界 Z 的下限。启用深度过滤时生效。"),
+                    "maxDepth" => ("最大深度", "目标世界 Z 的上限。启用深度过滤时生效。"),
+                    "useNormalAngle" => ("启用法线角过滤", "按 2D Cast 的命中法线角度筛选。重叠查询仅校验此角度配置。"),
+                    "useOutsideNormalAngle" => ("包含法线角范围外", "启用法线角过滤后，勾选此项会保留角度范围之外的 Cast 命中。"),
+                    "minNormalAngle" => ("最小法线角", "2D Cast 法线角度的下限。取值 0° 至 360°，0° 沿 +X，90° 沿 +Y。"),
+                    "maxNormalAngle" => ("最大法线角", "2D Cast 法线角度的上限。取值 0° 至 360°，且须大于或等于下限。"),
+                    _ => (child.displayName, null)
+                };
+                DrawField(child, label, true, tooltip);
+            } while (child.NextVisible(false));
         }
 
-        private static bool DrawField(SerializedProperty property, string label, bool includeChildren = false) =>
-            EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip), includeChildren);
+        private static bool DrawField(SerializedProperty property, string label, bool includeChildren = false,
+            string tooltip = null) =>
+            EditorGUILayout.PropertyField(property, new GUIContent(label, tooltip ?? property.tooltip), includeChildren);
 
-        private static void DrawNativeEnum(SerializedProperty property, string text, GUIContent[] options)
+        private static void DrawPropertyHeading(SerializedProperty property, string text)
         {
             var rect = EditorGUILayout.GetControlRect();
             using var scope = new EditorGUI.PropertyScope(rect, new GUIContent(text, property.tooltip), property);
-            using var change = new EditorGUI.ChangeCheckScope();
-            int selected = EditorGUI.Popup(rect, scope.content, property.hasMultipleDifferentValues ? -1 : property.enumValueIndex, options);
-            if (change.changed)
+            EditorGUI.showMixedValue = false;
+            EditorGUI.LabelField(rect, scope.content, EditorStyles.boldLabel);
+        }
+
+        private static void DrawNativeEnum(SerializedProperty property, string label, GUIContent[] options,
+            int[] values, string tooltip = null)
+        {
+            var rect = EditorGUILayout.GetControlRect();
+            int value = property.intValue;
+            bool hasInvalidValue = !property.hasMultipleDifferentValues && Array.IndexOf(values, value) < 0;
+            using (var scope = new EditorGUI.PropertyScope(rect, new GUIContent(label, tooltip ?? property.tooltip), property))
             {
-                property.enumValueIndex = selected;
+                using var change = new EditorGUI.ChangeCheckScope();
+                int selected = EditorGUI.IntPopup(rect, scope.content, value, options, values);
+                if (change.changed)
+                {
+                    property.intValue = selected;
+                    return;
+                }
+            }
+
+            if (hasInvalidValue)
+            {
+                EditorGUILayout.HelpBox($"「{label}」当前保存的是无效值 {value}。", MessageType.Warning);
             }
         }
 
-        private void DrawComposite2D()
+        private void DrawComposite(string tooltip, bool isReadOnly)
         {
             var composite = serializedObject.FindProperty("composite");
-            EditorGUILayout.PropertyField(composite, new GUIContent("局部形状并集"), false);
-            if (!composite.isExpanded)
+            bool expanded = isReadOnly
+                ? DrawReadOnlyFoldout(composite, "局部形状并集", tooltip)
+                : DrawField(composite, "局部形状并集", tooltip: tooltip);
+            if (!expanded)
             {
                 return;
             }
+
+            using var disabled = new EditorGUI.DisabledScope(isReadOnly);
+            using var indent = new EditorGUI.IndentLevelScope();
             var shapes = composite.FindPropertyRelative("shapes");
-            EditorGUILayout.PropertyField(shapes.FindPropertyRelative("Array.size"), new GUIContent("子形状数"));
+            DrawField(shapes.FindPropertyRelative("Array.size"), "子形状数");
             for (int i = 0; i < shapes.arraySize; i++)
             {
                 using var box = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
                 var child = shapes.GetArrayElementAtIndex(i);
+                DrawPropertyHeading(child, $"子形状 {i}");
                 var kind = child.FindPropertyRelative("kind");
-                EditorGUILayout.PropertyField(kind, new GUIContent("子形状 " + i));
-                DrawField(child.FindPropertyRelative("center"), "中心");
-                switch ((OverlapShapeKind2D)kind.intValue)
+                DrawField(kind, "形状类型");
+                if (TwoD)
                 {
-                    case OverlapShapeKind2D.Circle:
-                        DrawField(child.FindPropertyRelative("radius"), "半径");
-                        break;
-                    case OverlapShapeKind2D.Box:
-                    case OverlapShapeKind2D.Capsule:
-                        DrawField(child.FindPropertyRelative("size"), "尺寸");
-                        EditorGUILayout.PropertyField(child.FindPropertyRelative("angle"), new GUIContent("旋转角度"));
-                        if ((OverlapShapeKind2D)kind.intValue == OverlapShapeKind2D.Capsule)
-                        {
-                            DrawNativeEnum(child.FindPropertyRelative("direction"), "胶囊方向", _capsuleDirections);
-                        }
-                        break;
-                    case OverlapShapeKind2D.Sector:
-                        DrawField(child.FindPropertyRelative("outerRadius"), "外半径");
-                        DrawField(child.FindPropertyRelative("innerRadius"), "内半径");
-                        EditorGUILayout.PropertyField(child.FindPropertyRelative("angleDegrees"), new GUIContent("张角（度）"));
-                        DrawField(child.FindPropertyRelative("rotationDegrees"), "旋转角度");
-                        break;
-                }
-            }
-        }
-
-        private void DrawComposite3D()
-        {
-            var composite = serializedObject.FindProperty("composite");
-            EditorGUILayout.PropertyField(composite, new GUIContent("局部形状并集"), false);
-            if (!composite.isExpanded)
-                return;
-            var shapes = composite.FindPropertyRelative("shapes");
-            EditorGUILayout.PropertyField(shapes.FindPropertyRelative("Array.size"), new GUIContent("子形状数"));
-            for (int i = 0; i < shapes.arraySize; i++)
-            {
-                using var box = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
-                var child = shapes.GetArrayElementAtIndex(i);
-                var kind = child.FindPropertyRelative("kind");
-                EditorGUILayout.PropertyField(kind, new GUIContent("子形状 " + i));
-                var type = (OverlapShapeKind3D)kind.intValue;
-                if (type == OverlapShapeKind3D.Capsule)
-                {
-                    DrawField(child.FindPropertyRelative("point1"), "端点 1");
-                    DrawField(child.FindPropertyRelative("point2"), "端点 2");
-                    DrawField(child.FindPropertyRelative("radius"), "半径");
-                    continue;
-                }
-                EditorGUILayout.PropertyField(child.FindPropertyRelative("center"), new GUIContent(type == OverlapShapeKind3D.Cone ? "顶点" : "中心"));
-                if (type == OverlapShapeKind3D.Box)
-                {
-                    DrawField(child.FindPropertyRelative("size"), "尺寸");
-                    DrawField(child.FindPropertyRelative("orientation"), "朝向");
+                    DrawShape2D(child, kind);
                 }
                 else
                 {
-                    EditorGUILayout.PropertyField(child.FindPropertyRelative("radius"), new GUIContent(type == OverlapShapeKind3D.Cone ? "底面半径" : type == OverlapShapeKind3D.Sector ? "外半径" : "半径"));
-                    if (type == OverlapShapeKind3D.Sector || type == OverlapShapeKind3D.Cone)
-                    {
-                        var orientation = child.FindPropertyRelative("orientation");
-                        EditorGUI.BeginChangeCheck();
-                        var euler = EditorGUILayout.Vector3Field("旋转角度", orientation.quaternionValue.eulerAngles);
-                        if (EditorGUI.EndChangeCheck())
-                            orientation.quaternionValue = Quaternion.Euler(euler);
-                        EditorGUILayout.PropertyField(child.FindPropertyRelative("height"), new GUIContent(type == OverlapShapeKind3D.Cone ? "长度（+Z）" : "厚度（+Y）"));
-                        if (type == OverlapShapeKind3D.Sector)
-                        {
-                            DrawField(child.FindPropertyRelative("innerRadius"), "内半径");
-                            EditorGUILayout.PropertyField(child.FindPropertyRelative("angleDegrees"), new GUIContent("张角（360° 为圆环或圆盘）"));
-                        }
-                    }
+                    DrawShape3D(child, kind);
                 }
             }
+        }
+
+        private static void DrawShape2D(SerializedProperty child, SerializedProperty kind)
+        {
+            DrawField(child.FindPropertyRelative("center"), "中心");
+            if (kind.hasMultipleDifferentValues)
+            {
+                EditorGUILayout.LabelField("统一类型后可编辑对应尺寸。", EditorStyles.wordWrappedLabel);
+                return;
+            }
+            switch ((OverlapShapeKind2D)kind.intValue)
+            {
+                case OverlapShapeKind2D.Circle:
+                    DrawField(child.FindPropertyRelative("radius"), "半径");
+                    break;
+                case OverlapShapeKind2D.Box:
+                case OverlapShapeKind2D.Capsule:
+                    DrawField(child.FindPropertyRelative("size"), "尺寸");
+                    DrawField(child.FindPropertyRelative("angle"), "旋转角度");
+                    if ((OverlapShapeKind2D)kind.intValue == OverlapShapeKind2D.Capsule)
+                    {
+                        DrawNativeEnum(child.FindPropertyRelative("direction"), "胶囊方向",
+                            _capsuleDirections, _capsuleDirectionValues, "胶囊长轴在形状局部坐标中的方向。旋转角度会转动整个胶囊。");
+                    }
+                    break;
+                case OverlapShapeKind2D.Sector:
+                    DrawField(child.FindPropertyRelative("outerRadius"), "外半径");
+                    DrawField(child.FindPropertyRelative("innerRadius"), "内半径");
+                    DrawField(child.FindPropertyRelative("angleDegrees"), "张角（度）",
+                        tooltip: "360° 表示圆环或圆盘。");
+                    DrawField(child.FindPropertyRelative("rotationDegrees"), "旋转角度");
+                    break;
+            }
+        }
+
+        private static void DrawShape3D(SerializedProperty child, SerializedProperty kind)
+        {
+            if (kind.hasMultipleDifferentValues)
+            {
+                if (ShareLocalPosition(kind))
+                {
+                    DrawField(child.FindPropertyRelative("center"), "局部位置");
+                }
+                EditorGUILayout.LabelField("统一类型后可编辑对应尺寸。", EditorStyles.wordWrappedLabel);
+                return;
+            }
+            var type = (OverlapShapeKind3D)kind.intValue;
+            if (type == OverlapShapeKind3D.Capsule)
+            {
+                DrawField(child.FindPropertyRelative("point1"), "端点 1");
+                DrawField(child.FindPropertyRelative("point2"), "端点 2");
+                DrawField(child.FindPropertyRelative("radius"), "半径");
+                return;
+            }
+
+            DrawField(child.FindPropertyRelative("center"), type == OverlapShapeKind3D.Cone ? "顶点" : "中心");
+            switch (type)
+            {
+                case OverlapShapeKind3D.Box:
+                    DrawField(child.FindPropertyRelative("size"), "尺寸");
+                    DrawField(child.FindPropertyRelative("orientation"), "朝向");
+                    break;
+                case OverlapShapeKind3D.Sphere:
+                    DrawField(child.FindPropertyRelative("radius"), "半径");
+                    break;
+                case OverlapShapeKind3D.Sector:
+                    DrawField(child.FindPropertyRelative("radius"), "外半径");
+                    DrawField(child.FindPropertyRelative("orientation"), "朝向",
+                        tooltip: "扇区位于形状局部 XZ 平面，局部 +Z 是扇区的中间方向。");
+                    DrawField(child.FindPropertyRelative("height"), "厚度（Y 轴）",
+                        tooltip: "沿形状局部 Y 轴的总厚度，从中心向两侧各延伸一半。");
+                    DrawField(child.FindPropertyRelative("innerRadius"), "内半径");
+                    DrawField(child.FindPropertyRelative("angleDegrees"), "张角（度）",
+                        tooltip: "360° 表示圆环或圆盘。");
+                    break;
+                case OverlapShapeKind3D.Cone:
+                    DrawField(child.FindPropertyRelative("radius"), "底面半径");
+                    DrawField(child.FindPropertyRelative("orientation"), "朝向",
+                        tooltip: "以顶点为基准旋转圆锥。形状局部 +Z 指向底面中心。");
+                    DrawField(child.FindPropertyRelative("height"), "长度（+Z）",
+                        tooltip: "从顶点沿形状局部 +Z 到底面中心的距离。");
+                    break;
+            }
+        }
+
+        private static bool ShareLocalPosition(SerializedProperty mixedKind)
+        {
+            foreach (var item in mixedKind.serializedObject.targetObjects)
+            {
+                if (!item)
+                {
+                    return false;
+                }
+
+                using var single = new SerializedObject(item);
+                var kind = single.FindProperty(mixedKind.propertyPath);
+                if (kind == null || (OverlapShapeKind3D)kind.intValue is not
+                    (OverlapShapeKind3D.Box or OverlapShapeKind3D.Sphere or OverlapShapeKind3D.Sector or OverlapShapeKind3D.Cone))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         internal void SamplePreview()
         {
             ClearPreview();
-            if (targets.Length != 1 || EditorUtility.IsPersistent(target) || !Selection.Contains(Detector.gameObject))
+            if (targets.Length != 1 || !target || EditorUtility.IsPersistent(target) ||
+                !Selection.Contains(Detector.gameObject))
             {
-                _previewStatus = "请单选一个场景或 Prefab 模式中的实例，再进行显式采样。";
+                SetPreviewError("请单选一个场景或 Prefab 模式中的实例，再查询预览。");
                 return;
             }
             string error = ValidateConfiguration(Detector);
             if (error.Length != 0)
             {
-                _previewStatus = "无效 · " + error;
+                SetPreviewError("Invalidated · " + error);
                 return;
             }
             try
@@ -670,7 +999,7 @@ namespace YLFramework.Editor.Overlap
                     if (detector.InputShapeCount == 0 || _child >= 0 && _child < detector.InputShapeCount &&
                         !detector.TryGetWorldShape(_child, out _))
                     {
-                        _previewStatus = "完整空结果。当前输入无几何，或缺少区域相邻节点对。";
+                        _previewStatus = "Complete · 空结果。当前输入无几何，或区域节点对缺失或退化。";
                         return;
                     }
                     var shape = World2D(detector, _child);
@@ -698,7 +1027,7 @@ namespace YLFramework.Editor.Overlap
                         }
                         if (!_workspace2D.TryBroadRadius(shape.OuterRadius, out float radius))
                         {
-                            _previewStatus = "无效 · 粗筛半径非有限（InvalidGeometry）。";
+                            SetPreviewError("InvalidGeometry · 粗筛半径非有限。");
                             return;
                         }
                         broad = OverlapShape2D.Circle(shape.Center, radius);
@@ -707,12 +1036,12 @@ namespace YLFramework.Editor.Overlap
                     var accepted = OverlapQuery2D.Query(scene, shape, filter, _accepted2D, _workspace2D);
                     _rawCount = raw.Count;
                     _acceptedCount = accepted.Count;
-                    _previewStatus = DescribePreview(accepted.Status, accepted.InvalidationReason, accepted.Count, accepted.RawCount);
+                    RecordPreviewQuery("重叠", accepted.Status, accepted.InvalidationReason, accepted.Count, accepted.RawCount);
                     if (_cast)
                     {
                         var cast = OverlapQuery2D.Cast(scene, shape, _direction, _distance, filter, _hits2D);
                         _hitCount = cast.Count;
-                        _previewStatus += "\n扫掠 · " + DescribePreview(cast.Status, cast.InvalidationReason, cast.Count, cast.RawCount);
+                        RecordPreviewQuery("Cast", cast.Status, cast.InvalidationReason, cast.Count, cast.RawCount);
                     }
                 }
                 else
@@ -723,7 +1052,7 @@ namespace YLFramework.Editor.Overlap
                     if (shape.NeedsWorkspace && !Application.isPlaying)
                     {
                         ReleaseWorkspace3D();
-                        _previewStatus = "无效 · 此查询需要播放模式（RequiresPlayMode）。未创建编辑器物理场景。";
+                        SetPreviewError(DescribeReason(OverlapQueryInvalidationReason.RequiresPlayMode));
                         return;
                     }
                     if (_raw3D == null || _raw3D.Length != _previewCapacity)
@@ -739,14 +1068,22 @@ namespace YLFramework.Editor.Overlap
                         if (_workspace3D != null && (_workspace3D.RequestedBoundaryError != detector.RequestedBoundaryError ||
                             _workspace3D.MaxSegments != detector.MaxSegments || _workspace3D.MaxParts != detector.MaxParts ||
                             _workspace3D.MaxHierarchyDepth != detector.MaxHierarchyDepth))
+                        {
                             ReleaseWorkspace3D();
+                        }
                         if (_workspace3D == null)
+                        {
                             _workspace3D = new OverlapQueryWorkspace3D(detector.RequestedBoundaryError,
-                            detector.MaxSegments, detector.MaxParts, detector.MaxHierarchyDepth);
+                                detector.MaxSegments, detector.MaxParts, detector.MaxHierarchyDepth);
+                        }
                         var reason = _workspace3D.Prepare(shape);
                         if (reason != OverlapQueryInvalidationReason.None)
                         {
-                            _previewStatus = DescribeQuery(OverlapQueryStatus.Invalidated, reason);
+                            SetPreviewError(DescribeReason(reason));
+                            if (_workspace3D.CookingError.Length > 0)
+                            {
+                                _previewStatus += "\n" + _workspace3D.CookingError;
+                            }
                             return;
                         }
                         broad = _workspace3D.BroadShape;
@@ -755,23 +1092,44 @@ namespace YLFramework.Editor.Overlap
                     var accepted = OverlapQuery3D.Query(scene, shape, filter, _accepted3D, _workspace3D);
                     _rawCount = raw.Count;
                     _acceptedCount = accepted.Count;
-                    _previewStatus = DescribePreview(accepted.Status, accepted.InvalidationReason, accepted.Count, accepted.RawCount);
+                    RecordPreviewQuery("重叠", accepted.Status, accepted.InvalidationReason, accepted.Count, accepted.RawCount);
                     if (_cast)
                     {
                         var cast = OverlapQuery3D.Cast(scene, shape, _direction, _distance, filter, _hits3D);
                         _hitCount = cast.Count;
-                        _previewStatus += "\n扫掠 · " + DescribePreview(cast.Status, cast.InvalidationReason, cast.Count, cast.RawCount);
+                        RecordPreviewQuery("Cast", cast.Status, cast.InvalidationReason, cast.Count, cast.RawCount);
                     }
                 }
             }
             catch (ArgumentException failure)
             {
-                _previewStatus = "无效 · " + DescribeArgumentError(failure);
+                SetPreviewError("Invalidated · " + DescribeArgumentError(failure));
             }
             catch (IndexOutOfRangeException)
             {
-                _previewStatus = "无效 · 请选择一个现有的并集子形状。";
+                SetPreviewError("Invalidated · 请选择一个现有的子形状或区域节点对。");
             }
+        }
+
+        private void RecordPreviewQuery(string title, OverlapQueryStatus status, OverlapQueryInvalidationReason reason,
+            int count, int rawCount)
+        {
+            string result = $"{title} · {DescribePreview(status, reason, count, rawCount)}";
+            _previewStatus = _previewStatus == null ? result : _previewStatus + "\n" + result;
+            if (status == OverlapQueryStatus.Invalidated)
+            {
+                _previewMessageType = MessageType.Error;
+            }
+            else if (status == OverlapQueryStatus.MayBeTruncated && _previewMessageType != MessageType.Error)
+            {
+                _previewMessageType = MessageType.Warning;
+            }
+        }
+
+        private void SetPreviewError(string error)
+        {
+            _previewStatus = error;
+            _previewMessageType = MessageType.Error;
         }
 
         private void ClearPreview()
@@ -782,7 +1140,8 @@ namespace YLFramework.Editor.Overlap
                 if (array != null)
                     Array.Clear(array, 0, array.Length);
             }
-            _previewStatus = "暂无预览结果。采样参数变化后需要重新采样。";
+            _previewStatus = null;
+            _previewMessageType = MessageType.Info;
         }
 
         internal static void MoveCenter(Component detector, int index, Vector3 world)

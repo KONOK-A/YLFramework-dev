@@ -42,8 +42,10 @@ namespace YLFramework.Editor.Audio
                 AudioInspectorUtility.Field(serializedObject, "crossFadeOnPlay", "播放时启用");
                 if (AudioInspectorUtility.ShowWhen(serializedObject.FindProperty("crossFadeOnPlay")))
                 {
-                    AudioInspectorUtility.Field(serializedObject, "crossFadeDuration", "过渡时长（秒）");
-                    AudioInspectorUtility.Field(serializedObject, "crossFadeIgnoreTimeScale", "忽略时间缩放");
+                    AudioInspectorUtility.Field(serializedObject, "crossFadeDuration", "过渡时长（秒）",
+                        "旧音乐淡出与新音乐淡入的交叉时间。须为有限非负数，0 表示立即切换。");
+                    AudioInspectorUtility.Field(serializedObject, "crossFadeIgnoreTimeScale", "忽略时间缩放",
+                        "勾选后按未缩放时间推进交叉淡变。关闭时，交叉淡变计时跟随 Time.timeScale。");
                     AudioInspectorUtility.TechnicalEnum<AudioCrossfadeCurve>(
                         serializedObject.FindProperty("crossFadeCurve"), "过渡曲线",
                         "Linear 按线性增益切换，EqualPower 使用等功率曲线。");

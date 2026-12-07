@@ -91,7 +91,8 @@ namespace YLFramework.Editor.Audio
             if (AudioInspectorUtility.Section("空间", ref _isSpatialOpen))
             {
                 var mode = serializedObject.FindProperty("positionMode");
-                AudioInspectorUtility.Field(mode, "位置模式");
+                AudioInspectorUtility.Field(mode, "位置模式",
+                    "2D 播放的音量与世界距离无关。固定位置取每次 Play 时的组件世界坐标。跟随目标会持续更新 3D 位置。");
                 if (AudioInspectorUtility.ShowWhen(mode, (int)AudioEmitter.PositionMode.FollowTransform))
                 {
                     AudioInspectorUtility.Field(serializedObject, "followTarget", "跟随目标");
@@ -99,10 +100,12 @@ namespace YLFramework.Editor.Audio
 
                 if (mode.hasMultipleDifferentValues || mode.intValue != (int)AudioEmitter.PositionMode.TwoDimensional)
                 {
-                    AudioInspectorUtility.Field(serializedObject, "minDistance", "最小距离", "使用世界单位。");
-                    AudioInspectorUtility.Field(serializedObject, "maxDistance", "最大距离", "使用世界单位。");
+                    AudioInspectorUtility.Field(serializedObject, "minDistance", "最小距离",
+                        "听者超过此距离时开始衰减。以世界单位计，范围为 0 到最大距离。");
+                    AudioInspectorUtility.Field(serializedObject, "maxDistance", "最大距离",
+                        "以世界单位计，须大于 0 且不小于最小距离。Linear 在此距离降到静音。Logarithmic 忽略此值，音量仍随距离衰减。");
                     AudioInspectorUtility.TechnicalEnum<AudioRolloffMode>(serializedObject.FindProperty("rolloffMode"),
-                        "衰减模式", "空间播放支持 Linear 和 Logarithmic。");
+                        "衰减模式", "Linear 随距离线性衰减。Logarithmic 近处衰减较快，远处变化较缓。");
                 }
             }
 

@@ -62,7 +62,8 @@ namespace YLFramework.Editor.Audio
             if (AudioInspectorUtility.Section("播放策略", ref _isPolicyOpen))
             {
                 AudioInspectorUtility.Field(options.FindPropertyRelative("AutoPauseWhenTimeScaleZero"),
-                    "零 timeScale 暂停");
+                    "零 timeScale 暂停",
+                    "Time.timeScale 为 0 时自动暂停。时间恢复后解除自动暂停，手动暂停仍需手动恢复。");
                 if (AudioInspectorUtility.ShowWhen(serializedObject.FindProperty("category"), (int)AudioCategory.Sound))
                 {
                     AudioInspectorUtility.Field(options.FindPropertyRelative("Priority"), "接纳优先级",

@@ -4,25 +4,67 @@ using YLFramework.StateMachine;
 
 namespace YLFramework.Editor.StateMachine
 {
-    /// <summary>为配置资产提供图窗口入口及只读配置诊断。</summary>
+    /// <summary>显示状态机配置概览，并提供打开图编辑器的入口。</summary>
     [CustomEditor(typeof(RuntimeFsmController))]
     internal sealed class FsmConfigurationInspector : UnityEditor.Editor
     {
-        /// <summary>绘制图窗口入口与默认属性，并显示首个配置错误；打开图前刷新脚本绑定。</summary>
+        private bool _isOverviewOpen = true;
+
         public override void OnInspectorGUI()
         {
             var controller = (RuntimeFsmController)target;
-            if (GUILayout.Button("打开状态机编辑器"))
+            if (!controller)
             {
-                controller.RefreshStateScripts();
-                Context.Instance.RuntimeFsmControllerGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(controller));
-                Context.Instance.FsmControllerInstanceId = 0;
-                EditorWindow.GetWindow<FsmEditorWindow>().Show();
+                return;
             }
-            DrawDefaultInspector();
-            if (!controller.ValidateConfiguration(out string error))
+
+            serializedObject.UpdateIfRequiredOrScript();
+            using (new EditorGUI.DisabledScope(true))
             {
-                EditorGUILayout.HelpBox($"资产「{controller.name}」\n{error}", MessageType.Error);
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Script"), new GUIContent("脚本"));
+            }
+
+            EditorGUILayout.Space(4f);
+            string path = AssetDatabase.GetAssetPath(controller);
+            string guid = string.IsNullOrEmpty(path) ? string.Empty : AssetDatabase.AssetPathToGUID(path);
+            using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(guid)))
+            {
+                var open = new GUIContent("打开状态机编辑器",
+                    string.IsNullOrEmpty(guid) ? "请在项目窗口选择源配置资产。" : null);
+                if (GUILayout.Button(open, GUILayout.Height(24f)))
+                {
+                    // 保留显式打开时的脚本绑定刷新。
+                    controller.RefreshStateScripts();
+                    Context.Instance.RuntimeFsmControllerGuid = guid;
+                    Context.Instance.FsmControllerInstanceId = 0;
+                    EditorWindow.GetWindow<FsmEditorWindow>().Show();
+                }
+            }
+
+            EditorGUILayout.Space(4f);
+            _isOverviewOpen = EditorGUILayout.BeginFoldoutHeaderGroup(_isOverviewOpen, "配置概览");
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            if (_isOverviewOpen)
+            {
+                EditorGUILayout.LabelField("节点", controller.states?.Count.ToString() ?? "—");
+                EditorGUILayout.LabelField("过渡", controller.transitions?.Count.ToString() ?? "—");
+                EditorGUILayout.LabelField("参数", controller.parameters?.Count.ToString() ?? "—");
+            }
+
+            DrawPropertiesExcluding(serializedObject, "m_Script");
+            serializedObject.ApplyModifiedProperties();
+
+            if (controller.ValidateConfiguration(out string error))
+            {
+                return;
+            }
+
+            EditorGUILayout.Space(6f);
+            EditorGUILayout.LabelField("配置诊断", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox(error, MessageType.Error);
+            if (GUILayout.Button("复制错误", GUILayout.Height(22f)))
+            {
+                EditorGUIUtility.systemCopyBuffer = error;
             }
         }
     }

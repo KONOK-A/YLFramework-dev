@@ -61,6 +61,12 @@ namespace YLFramework.Editor.StateMachine
             }
 
             GUILayout.Space(4);
+            if (node.stateScripts == null)
+            {
+                EditorGUILayout.HelpBox("状态脚本列表缺失。", MessageType.Error);
+                return;
+            }
+
             _showScripts = EditorGUILayout.Foldout(_showScripts, $"状态脚本（{node.stateScripts.Count}）", true);
             if (_showScripts)
             {
@@ -284,7 +290,8 @@ namespace YLFramework.Editor.StateMachine
                 }
 
                 var rect = EditorGUILayout.GetControlRect(false);
-                if (GUI.Button(rect, "添加状态脚本"))
+                if (GUI.Button(rect, new GUIContent("添加状态脚本",
+                        "脚本类须是带公共无参构造函数的具体 FsmState 类型。")))
                 {
                     float width = Mathf.Clamp(rect.width, MinScriptPopupWidth, MaxScriptPopupWidth);
                     var size = new Rect(0, 0, width, ScriptPopupHeight);
