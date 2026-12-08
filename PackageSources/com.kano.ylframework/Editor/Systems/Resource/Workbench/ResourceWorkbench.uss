@@ -2321,12 +2321,25 @@
     background-color: var(--yl-input);
 }
 
-.yl-shell .yl-delivery-code-text {
-    --unity-selection-color: var(--yl-text-selection);
+.yl-shell .yl-delivery-code-text,
+.yl-shell .yl-delivery-code-highlight {
     margin: 0;
     padding: 0;
     white-space: normal;
     font-size: 12px;
+}
+
+.yl-shell .yl-delivery-code-text {
+    --unity-selection-color: var(--yl-text-selection);
+    color: rgba(0, 0, 0, 0);
+}
+
+.yl-shell .yl-delivery-code-highlight {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
     color: var(--yl-text);
 }
 

@@ -9,6 +9,7 @@ using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Resource;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using ExtensionNotice = YLFramework.Editor.Resource.ResourceWorkbenchExtensionHost.Notice;
@@ -198,6 +199,9 @@ namespace YLFramework.Editor.Resource
             private string _previewDirectory;
             private ScrollView _code;
             private Label _codeSource;
+            private Label _codeHighlight;
+            private string _codeText;
+            private bool _isCodeHighlightDark;
             private bool _isCodeExpanded;
             private BuildPreflight _preflight;
             private BuildCheck _configuredCheck;
@@ -250,7 +254,7 @@ namespace YLFramework.Editor.Resource
                 _toggleCode = AddAction(codeReview, "workbench-reference-toggle-code", ShowCode,
                     () => SetCodeExpanded(!_isCodeExpanded), "yl-delivery-code-toggle");
                 _copyCode = AddCopyAction(codeReview, "workbench-reference-copy", "复制代码", "已复制代码到剪贴板",
-                    () => EditorGUIUtility.systemCopyBuffer = _codeSource.text);
+                    () => EditorGUIUtility.systemCopyBuffer = _codeText);
                 var codeActions = Styled(new VisualElement(), "yl-delivery-code-actions");
                 codeBar.Add(codeActions);
                 AddAction(codeActions, "workbench-reference-preview", "预览代码", PreviewCode,
@@ -582,6 +586,8 @@ namespace YLFramework.Editor.Resource
                     _code?.RemoveFromHierarchy();
                     _code = null;
                     _codeSource = null;
+                    _codeHighlight = null;
+                    _codeText = null;
                     _isCodeExpanded = false;
                     _previewDirectory = key;
                 }
@@ -619,9 +625,12 @@ namespace YLFramework.Editor.Resource
                 {
                     CreateCodePreview();
                 }
-                if (_codeSource.text != sourceText)
+                if (_codeText != sourceText)
                 {
-                    _codeSource.text = sourceText;
+                    _codeText = sourceText;
+                    // Unity 2022 即使关闭转义解析也会解码 Unicode 序列。成对的反斜杠会按字面显示并保留原生选区。
+                    _codeSource.text = sourceText.Replace(@"\", @"\\");
+                    RefreshCodeHighlight();
                 }
                 if (_code.parent == null)
                 {
@@ -642,6 +651,7 @@ namespace YLFramework.Editor.Resource
                 _code = new ScrollView { name = "workbench-reference-code" };
                 _code.AddToClassList("yl-delivery-code");
                 var source = Styled(LiteralLabel(""), "yl-delivery-code-text");
+                source.parseEscapeSequences = true;
                 source.selection.isSelectable = true;
                 source.RegisterCallback<CustomStyleResolvedEvent>(evt =>
                 {
@@ -652,9 +662,76 @@ namespace YLFramework.Editor.Resource
                         source.selection.selectionColor = color;
 #pragma warning restore CS0618
                     }
+
+                    if (_codeSource == source && _isCodeHighlightDark != _window.rootVisualElement.ClassListContains("yl-dark"))
+                    {
+                        RefreshCodeHighlight();
+                    }
                 });
                 _codeSource = source;
-                _code.Add(source);
+                _codeHighlight = Styled(new Label
+                {
+                    name = "workbench-reference-code-highlight",
+                    enableRichText = true,
+                    parseEscapeSequences = true,
+                    pickingMode = PickingMode.Ignore
+                }, "yl-delivery-code-highlight");
+#if UNITY_6000_2_OR_NEWER
+                // Advanced Text 的默认换行会折叠缩进，减少原生选择和复制中的字符。
+                source.style.whiteSpace = WhiteSpace.PreWrap;
+                _codeHighlight.style.whiteSpace = WhiteSpace.PreWrap;
+#endif
+                var codeText = new VisualElement();
+                codeText.Add(source);
+                codeText.Add(_codeHighlight);
+                _code.Add(codeText);
+            }
+
+            private void RefreshCodeHighlight()
+            {
+                _isCodeHighlightDark = _window.rootVisualElement.ClassListContains("yl-dark");
+                var source = _codeText;
+                var markup = new StringBuilder(source.Length);
+                var position = 0;
+                foreach (var token in CSharpSyntax.Tokenize(source))
+                {
+                    AppendCodeLiteral(markup, source, position, token.Start);
+                    var color = CSharpCodePalette.ColorFor(token.Kind, _isCodeHighlightDark);
+                    markup.Append("<color=#").Append(ColorUtility.ToHtmlStringRGB(color)).Append('>');
+                    position = token.Start + token.Length;
+                    AppendCodeLiteral(markup, source, token.Start, position);
+                    markup.Append("</color>");
+                }
+                AppendCodeLiteral(markup, source, position, source.Length);
+                _codeHighlight.text = markup.ToString();
+            }
+
+            private static void AppendCodeLiteral(StringBuilder markup, string source, int start, int end)
+            {
+                if (start == end)
+                {
+                    return;
+                }
+
+                markup.Append("<noparse>");
+                for (var index = start; index < end; index++)
+                {
+                    if (source[index] == '\\')
+                    {
+                        markup.Append(source, start, index - start).Append(@"\\");
+                    }
+                    else if (source[index] == '<')
+                    {
+                        // 将左尖括号和后续原文字面片段隔开，避免 C# 字符串被当成富文本标签。
+                        markup.Append(source, start, index + 1 - start).Append("</noparse><noparse>");
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                    start = index + 1;
+                }
+                markup.Append(source, start, end - start).Append("</noparse>");
             }
 
             private void CheckBuild(bool validateConfiguration)

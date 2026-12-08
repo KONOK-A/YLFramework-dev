@@ -193,8 +193,8 @@ namespace YLFramework.Editor.Help
             if (member is MethodInfo method)
             {
                 var generic = method.IsGenericMethod ? method.GetGenericArguments() : Type.EmptyTypes;
-                return Access(method) + Modifiers(method) + FormatType(method.ReturnType, shortNamespaces) + " " + method.Name +
-                    (generic.Length == 0 ? "" : "<" + string.Join(", ", generic.Select(argument => FormatType(argument, shortNamespaces))) + ">") +
+                return Access(method) + Modifiers(method) + FormatType(method.ReturnType, shortNamespaces) + " " +
+                    MethodName(method, generic, shortNamespaces) +
                     "(" + Parameters(method, shortNamespaces) + ")" + Constraints(generic, shortNamespaces) + ";";
             }
             if (member is PropertyInfo property)
@@ -206,8 +206,7 @@ namespace YLFramework.Editor.Help
                     (method.IsPrivate ? "private " : method.IsAssembly ? "internal " :
                         Accessible(method) && Access(method) != Access(primary) ? Access(method) : "") + name + "; ";
                 return Access(primary) + Modifiers(primary) + FormatType(property.PropertyType, shortNamespaces) + " " +
-                    (index.Length == 0 ? property.Name : "this[" + string.Join(", ", index.Select(parameter =>
-                        FormatType(parameter.ParameterType, shortNamespaces) + " " + parameter.Name)) + "]") +
+                    (index.Length == 0 ? property.Name : IndexerName(index, shortNamespaces)) +
                     " { " + Accessor(property.GetGetMethod(true), "get") + Accessor(property.GetSetMethod(true), "set") + "}";
             }
             if (member is FieldInfo field)
@@ -230,6 +229,36 @@ namespace YLFramework.Editor.Help
             throw new ArgumentException("不支持的 API 成员：" + member);
         }
 
+        /// <summary>目录结果保留可区分重载的泛型与参数，完整声明交由正文和悬浮提示展示。</summary>
+        internal static string FormatNavigationLabel(MemberInfo member, string typeName, string[] shortNamespaces)
+        {
+            if (member is MethodInfo method)
+            {
+                var generic = method.IsGenericMethod ? method.GetGenericArguments() : Type.EmptyTypes;
+                return typeName + "." + MethodName(method, generic, shortNamespaces) +
+                    "(" + Parameters(method, shortNamespaces, includeDefaults: false) + ")";
+            }
+
+            if (member is ConstructorInfo constructor)
+            {
+                return typeName + "(" + Parameters(constructor, shortNamespaces, includeDefaults: false) + ")";
+            }
+
+            if (member is PropertyInfo property && property.GetIndexParameters() is { Length: > 0 } index)
+            {
+                return typeName + "." + IndexerName(index, shortNamespaces);
+            }
+
+            return typeName + "." + member.Name;
+        }
+
+        private static string MethodName(MethodInfo method, Type[] genericArguments, string[] shortNamespaces) =>
+            genericArguments.Length == 0 ? method.Name :
+                method.Name + "<" + string.Join(", ", genericArguments.Select(argument => FormatType(argument, shortNamespaces))) + ">";
+
+        private static string IndexerName(ParameterInfo[] index, string[] shortNamespaces) =>
+            "this[" + string.Join(", ", index.Select(parameter => FormatType(parameter.ParameterType, shortNamespaces) + " " + parameter.Name)) + "]";
+
         /// <summary>从方法元数据选择静态、覆写或虚方法修饰符，接口成员不额外展示隐含的 abstract。</summary>
         private static string Modifiers(MethodInfo method) => method.IsStatic ? "static " :
             method.GetBaseDefinition() != method ? (method.IsFinal ? "sealed override " : "override ") :
@@ -237,14 +266,14 @@ namespace YLFramework.Editor.Help
             method.IsVirtual && !method.IsFinal && !method.DeclaringType.IsInterface ? "virtual " : "";
 
         /// <summary>组织声明参数列表，从元数据读取扩展接收者、参数数组、引用方式与可选默认值。</summary>
-        private static string Parameters(MethodBase method, string[] shortNamespaces)
+        private static string Parameters(MethodBase method, string[] shortNamespaces, bool includeDefaults = true)
         {
             var extension = method.IsDefined(typeof(ExtensionAttribute), false);
             return string.Join(", ", method.GetParameters().Select((parameter, index) =>
                 (extension && index == 0 ? "this " : "") +
                 (parameter.IsDefined(typeof(ParamArrayAttribute), false) ? "params " : parameter.ParameterType.IsByRef ? parameter.IsOut ? "out " : "ref " : "") +
                 FormatType(parameter.ParameterType, shortNamespaces) + " " + parameter.Name +
-                (parameter.HasDefaultValue ? " = " + Literal(parameter.DefaultValue, shortNamespaces) : "")));
+                (includeDefaults && parameter.HasDefaultValue ? " = " + Literal(parameter.DefaultValue, shortNamespaces) : "")));
         }
 
         /// <summary>按泛型参数元数据组织 where 子句，避免为 struct 再重复输出 ValueType 或 new()。</summary>
@@ -326,11 +355,14 @@ namespace YLFramework.Editor.Help
         /// <summary>模块覆盖优先于 XML 的字段级合并说明。</summary>
         public readonly HelpDocumentation Help;
 
+        internal readonly string NavigationLabel;
+
         /// <summary>为一个真实成员建立展示签名和类别，保存已由索引构建流程合并的说明。</summary>
-        internal HelpApiMember(MemberInfo member, string[] shortNamespaces, HelpDocumentation help)
+        internal HelpApiMember(MemberInfo member, string typeName, string[] shortNamespaces, HelpDocumentation help)
         {
             Member = member;
             Signature = HelpApiFormatter.FormatSignature(member, shortNamespaces);
+            NavigationLabel = HelpApiFormatter.FormatNavigationLabel(member, typeName, shortNamespaces);
             Name = member.Name;
             Group = member is ConstructorInfo ? "构造函数" : member is PropertyInfo ? "属性" : member is EventInfo ? "事件" :
                 member is FieldInfo ? member.DeclaringType.IsEnum ? "枚举值" : "字段与常量" :
@@ -404,7 +436,7 @@ namespace YLFramework.Editor.Help
             Summary = Help.Summary;
             Members = HelpApiFormatter.GetDeclaredApi(Type)
                 .OrderBy(member => HelpApiFormatter.FormatSignature(member, shortNamespaces), StringComparer.Ordinal).ToArray();
-            Entries = Members.Select(member => new HelpApiMember(member, shortNamespaces,
+            Entries = Members.Select(member => new HelpApiMember(member, Name, shortNamespaces,
                 HelpXmlDocumentation.Merge(xml.Get(member), documentation?.Invoke(member)))).ToArray();
             MemberSignatures = Entries.Select(member => member.Signature).ToArray();
             Signatures = string.Join("\n\n", MemberSignatures);

@@ -3,32 +3,52 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Help
 {
-    /// <summary>标题区各控件按窗口宽度算出的矩形布局；所有位置在构造时一次确定。</summary>
+    /// <summary>按窗口宽度为帮助工具栏分配无重叠的控件区域。</summary>
     internal readonly struct HelpHeaderLayout
     {
-        internal readonly Rect Title;
+        internal const float CompactWidthPoints = 700f;
+        internal const float ControlHeightPoints = 24f;
+        internal const float GapPoints = 6f;
+        internal const float ClearWidthPoints = 50f;
+
+        private const float InsetPoints = 8f;
+        private const float BackWidthPoints = 56f;
+        private const float PaneToggleWidthPoints = 60f;
+        private const float WideModuleWidthPoints = 250f;
+        private const float WideTabsWidthPoints = 264f;
+
+        internal readonly bool IsCompact;
         internal readonly Rect Module;
         internal readonly Rect Back;
+        internal readonly Rect PaneToggle;
         internal readonly Rect Tabs;
         internal readonly Rect Search;
         internal readonly Rect Clear;
-        internal readonly Rect Scope;
         internal readonly float BodyY;
 
-        /// <summary>根据窗口宽度分配标题、模块选择、页签和搜索区域，不改动窗口状态。</summary>
         internal HelpHeaderLayout(float width)
         {
-            Title = new Rect(12, 10, 100, 32);
-            Back = new Rect(width - 92, Title.y, 80, Title.height);
-            Module = new Rect(Title.xMax + 10, Title.y, Mathf.Max(0, Back.x - Title.xMax - 20), Title.height);
-            Tabs = new Rect(12, Title.yMax + 12, width - 24, 34);
-            Clear = new Rect(width - 86, Tabs.yMax + 12, 74, 30);
-            Search = new Rect(12, Clear.y, Mathf.Max(0, Clear.x - 22), Clear.height);
-            Scope = new Rect(12, Search.yMax + 8, width - 24, 20);
-            BodyY = Scope.yMax + 10;
+            IsCompact = width < CompactWidthPoints;
+            float right = width - InsetPoints;
+            Back = new Rect(InsetPoints, InsetPoints, BackWidthPoints, ControlHeightPoints);
+            PaneToggle = IsCompact
+                ? new Rect(right - PaneToggleWidthPoints, Back.y, PaneToggleWidthPoints, ControlHeightPoints)
+                : default;
+            float moduleX = Back.xMax + GapPoints;
+            float moduleWidth = IsCompact ? Mathf.Max(0, PaneToggle.xMin - GapPoints - moduleX) : WideModuleWidthPoints;
+            Module = new Rect(moduleX, Back.y, moduleWidth, ControlHeightPoints);
+
+            float tabsWidth = IsCompact ? Mathf.Max(0, right - InsetPoints) : WideTabsWidthPoints;
+            Tabs = new Rect(InsetPoints, Back.yMax + GapPoints, tabsWidth, ControlHeightPoints);
+            float searchX = IsCompact ? InsetPoints : Tabs.xMax + GapPoints;
+            float searchY = IsCompact ? Tabs.yMax + GapPoints : Tabs.y;
+            Clear = new Rect(right - ClearWidthPoints, searchY, ClearWidthPoints, ControlHeightPoints);
+            Search = new Rect(searchX, searchY, Mathf.Max(0, Clear.xMin - GapPoints - searchX), ControlHeightPoints);
+            BodyY = Search.yMax + InsetPoints;
         }
 
         /// <summary>取得三个等宽页签之一的矩形；调用方提供 0 到 2 的索引。</summary>
@@ -168,33 +188,15 @@ namespace YLFramework.Editor.Help
             // 与缓存路径共用局部原点，避免 TextCore 的绝对坐标像素取整改变平移后的几何。
             var origin = rect.position;
             rect.position = Vector2.zero;
-            var content = new GUIContent(text);
+            var cursor = new ImGuiTextCursor(text, style, rect);
             var fragments = new List<Rect>();
             GUIStyle unwrapped = null;
-#if UNITY_6000_2_OR_NEWER
-            // TextCore 接收元素索引；CRLF 和有效 surrogate pair 各只占一个元素，原文区间仍保留 UTF-16 索引。
-            var cursorIndices = new int[text.Length + 1];
-            var cursorIndex = 0;
-            for (var i = 0; i < text.Length; i++)
-            {
-                cursorIndices[i] = cursorIndex;
-                if (i + 1 < text.Length && ((text[i] == '\r' && text[i + 1] == '\n') ||
-                    (char.IsHighSurrogate(text[i]) && char.IsLowSurrogate(text[i + 1]))))
-                {
-                    cursorIndices[++i] = cursorIndex;
-                }
-                cursorIndices[i + 1] = ++cursorIndex;
-            }
-            int CursorIndex(int sourceIndex) => cursorIndices[sourceIndex];
-#else
-            int CursorIndex(int sourceIndex) => sourceIndex;
-#endif
             foreach (var range in ranges)
             {
-                var start = style.GetCursorPixelPosition(rect, content, CursorIndex(range.Start));
+                var start = cursor.GetPosition(range.Start);
                 for (var i = range.Start; i < range.End; i++)
                 {
-                    var end = style.GetCursorPixelPosition(rect, content, CursorIndex(i + 1));
+                    var end = cursor.GetPosition(i + 1);
                     if (text[i] != '\r' && text[i] != '\n')
                     {
                         var right = end.x;
@@ -206,8 +208,7 @@ namespace YLFramework.Editor.Help
                                 unwrapped = new GUIStyle(style) { wordWrap = false };
                             }
 
-                            right = start.x + unwrapped.GetCursorPixelPosition(rect, content, CursorIndex(i + 1)).x -
-                                unwrapped.GetCursorPixelPosition(rect, content, CursorIndex(i)).x;
+                            right = start.x + cursor.GetPosition(i + 1, unwrapped).x - cursor.GetPosition(i, unwrapped).x;
                         }
                         var fragment = Rect.MinMaxRect(Mathf.Max(rect.xMin, start.x), Mathf.Max(rect.yMin, start.y),
                             Mathf.Min(rect.xMax, right), Mathf.Min(rect.yMax, start.y + style.lineHeight));

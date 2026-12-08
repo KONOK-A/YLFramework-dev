@@ -15,6 +15,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using Object = UnityEngine.Object;
 
@@ -221,7 +222,8 @@ namespace YLFramework.Tests.Resource
         [UnityTest]
         public IEnumerator CodePreviewPreservesDiskAndRequiresAReviewAfterInputsChange()
         {
-            const string Address = "delivery/test";
+            const string Address = @"delivery/<color=red>literal</color></noparse><br>/\u0000after";
+            const string EscapedAddressSuffix = @"\\u0000after";
             const string LabelName = "delivery-label";
             var path = _root + "/entry.txt";
             File.WriteAllText(path, Address);
@@ -271,9 +273,16 @@ namespace YLFramework.Tests.Resource
             Assert.That(toggle.text, Is.EqualTo("查看代码 ▾"));
             Assert.That(bar.Q<Foldout>(), Is.Null);
             var code = codePanel.Q<Label>(className: "yl-delivery-code-text");
+            var highlight = codePanel.Q<Label>("workbench-reference-code-highlight");
+            var generatedCode = ResourceCodeGenerator.PreviewReferences(_settings, output).Source;
             Assert.That(code.enableRichText, Is.False);
             Assert.That(code.selection.isSelectable, Is.True);
-            Assert.That(code.text, Does.Contain(Address).And.Contain(LabelName));
+            Assert.That(generatedCode, Does.Contain(EscapedAddressSuffix).And.Contain(LabelName));
+            Assert.That(code.text, Is.EqualTo(generatedCode.Replace(@"\", @"\\")));
+            Assert.That(highlight.enableRichText, Is.True);
+            Assert.That(highlight.pickingMode, Is.EqualTo(PickingMode.Ignore));
+            Assert.That(highlight.selection.isSelectable, Is.False);
+            Assert.That(highlight.focusable, Is.False);
             Assert.That(Directory.Exists(output) || File.Exists(output + ".meta"), Is.False);
 
             var copy = bar.Q<Button>("workbench-reference-copy");
@@ -302,7 +311,7 @@ namespace YLFramework.Tests.Resource
                 var copyBounds = copy.worldBound;
                 Submit(copy);
                 var copyFeedback = root.Q<Label>("workbench-copy-feedback");
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(code.text));
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(generatedCode));
                 Assert.That(copyFeedback.text, Is.EqualTo("已复制代码到剪贴板"));
                 Assert.That(copyFeedback.style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(copyFeedback.pickingMode, Is.EqualTo(PickingMode.Ignore));
@@ -321,7 +330,21 @@ namespace YLFramework.Tests.Resource
             Submit(toggle);
             Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
             Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.Flex));
-            yield return VerifySelectionColors(root, field, code);
+            yield return WaitFor(() => code.contentRect.width > 0 && highlight.contentRect.width > 0);
+            Assert.That(highlight.contentRect.width, Is.EqualTo(code.contentRect.width).Within(layoutTolerance));
+            Assert.That(highlight.worldBound.position, Is.EqualTo(code.worldBound.position));
+            code.Focus();
+            yield return null;
+            AssertEscapedCodeCopy(code, generatedCode, EscapedAddressSuffix);
+            foreach (var width in new[] { 140f, 320f })
+            {
+                var originalSize = code.MeasureTextSize(code.text, width, VisualElement.MeasureMode.Exactly,
+                    0, VisualElement.MeasureMode.Undefined);
+                var highlightedSize = highlight.MeasureTextSize(highlight.text, width, VisualElement.MeasureMode.Exactly,
+                    0, VisualElement.MeasureMode.Undefined);
+                Assert.That(highlightedSize.y, Is.EqualTo(originalSize.y).Within(layoutTolerance));
+            }
+            yield return VerifySelectionColors(root, field, code, highlight);
             Assert.That(codePanel.parent.layout.yMin, Is.GreaterThanOrEqualTo(bar.layout.yMax - layoutTolerance));
             Submit(toggle);
             Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.None));
@@ -414,6 +437,7 @@ namespace YLFramework.Tests.Resource
             Submit(toggle);
             var code = root.Q<ScrollView>("workbench-reference-code");
             var source = code.Q<Label>(className: "yl-delivery-code-text");
+            var highlight = code.Q<Label>("workbench-reference-code-highlight");
             yield return WaitFor(() => code.verticalScroller.highValue > 100);
             code.scrollOffset = new Vector2(0, 75);
             yield return WaitFor(() => Mathf.Abs(code.scrollOffset.y - 75) < 1);
@@ -423,10 +447,12 @@ namespace YLFramework.Tests.Resource
             Submit(preview);
             Assert.That(root.Q<ScrollView>("workbench-reference-code"), Is.SameAs(code));
             Assert.That(root.Q<Label>(className: "yl-delivery-code-text"), Is.SameAs(source));
+            Assert.That(root.Q<Label>("workbench-reference-code-highlight"), Is.SameAs(highlight));
             Assert.That(root.Q<Button>("workbench-reference-toggle-code"), Is.SameAs(toggle));
             Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
             Assert.That(code.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(source.text, Does.Contain("preview/current-25").And.Not.Contain("preview/original-25"));
+            Assert.That(highlight.text, Does.Contain("preview/current-25").And.Not.Contain("preview/original-25"));
             yield return null;
             Assert.That(code.scrollOffset.y, Is.EqualTo(75f).Within(1f));
 
@@ -1365,7 +1391,34 @@ namespace YLFramework.Tests.Resource
             ContentStatePath = archive
         };
 
-        private static IEnumerator VerifySelectionColors(VisualElement root, TextField field, Label code)
+        private static void AssertEscapedCodeCopy(Label code, string generatedCode, string suffix)
+        {
+            var previousClipboard = EditorGUIUtility.systemCopyBuffer;
+            try
+            {
+                var start = generatedCode.IndexOf(suffix, StringComparison.Ordinal);
+                code.selection.SelectRange(start, start + suffix.Length);
+                ExecuteCopy(code);
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(suffix));
+
+                code.selection.SelectAll();
+                ExecuteCopy(code);
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(generatedCode));
+            }
+            finally
+            {
+                EditorGUIUtility.systemCopyBuffer = previousClipboard;
+            }
+
+            static void ExecuteCopy(Label label)
+            {
+                using var copy = ExecuteCommandEvent.GetPooled("Copy");
+                copy.target = label;
+                label.SendEvent(copy);
+            }
+        }
+
+        private static IEnumerator VerifySelectionColors(VisualElement root, TextField field, Label code, Label highlight)
         {
             const float ColorTolerance = 1f / 255;
             var originalDarkTheme = root.ClassListContains("yl-dark");
@@ -1380,12 +1433,14 @@ namespace YLFramework.Tests.Resource
                     root.EnableInClassList("yl-light", !isDarkTheme);
                     field.SelectAll();
                     code.selection.SelectAll();
+                    var keywordColor = ColorUtility.ToHtmlStringRGB(CSharpCodePalette.ColorFor(CSharpTokenKind.Keyword, isDarkTheme));
 
                     // 读取绘制实际使用的颜色，同时验证输入框和可选中的只读文本。
 #pragma warning disable CS0618
                     yield return WaitFor(() =>
                             Mathf.Abs(field.textSelection.selectionColor.a - expectedAlpha) <= ColorTolerance &&
-                            Mathf.Abs(code.selection.selectionColor.a - expectedAlpha) <= ColorTolerance,
+                            Mathf.Abs(code.selection.selectionColor.a - expectedAlpha) <= ColorTolerance &&
+                            highlight.text.Contains($"<color=#{keywordColor}>", StringComparison.Ordinal),
                         () => $"Dark theme {isDarkTheme}, input {field.textSelection.selectionColor}, " +
                             $"code preview {code.selection.selectionColor}.");
 #pragma warning restore CS0618
