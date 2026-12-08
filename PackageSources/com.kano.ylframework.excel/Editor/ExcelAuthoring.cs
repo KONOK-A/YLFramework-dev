@@ -52,7 +52,12 @@ namespace YLFramework.Integrations.Excel.Editor
                     throw new ArgumentNullException(nameof(values));
                 }
 
-                var table = ExcelTable.Read(path, sheetName);
+                var table = ReadImportTable(path, sheetName, plan);
+                if (table == null)
+                {
+                    return plan;
+                }
+
                 var previous = values.ToArray();
                 var previousStates = previous.Select(item => ExcelValues.State(item)).ToArray();
                 var before = Snapshots(previous.Cast<object>());
@@ -173,6 +178,19 @@ namespace YLFramework.Integrations.Excel.Editor
                 plan.Error(path + ": " + e.Message);
             }
             return plan;
+        }
+
+        private static ExcelTable ReadImportTable(string path, string sheetName, ExcelImportPlan plan)
+        {
+            try
+            {
+                return ExcelTable.Read(path, sheetName);
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                plan.ReportWorkbookReadError(path + ": " + error.Message);
+                return null;
+            }
         }
 
         // 将已识别的列写入暂存行，并收集单元格转换、非空未知列和缺少 ID 列的错误。

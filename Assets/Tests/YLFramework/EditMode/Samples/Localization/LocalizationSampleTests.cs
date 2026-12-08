@@ -91,6 +91,51 @@ namespace YLFramework.Tests.Localization.Samples
             }
         }
 
+        [Test]
+        public void BuiltInFontsAreRejectedBeforeAnyAuthoringOutputIsCreated()
+        {
+            var type = Type.GetType("YLFramework.Localization.Samples.Editor.LocalizationSampleBuilder, YLFramework.Localization.Sample.Editor");
+            Assert.That(type, Is.Not.Null);
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            Assert.That(font, Is.Not.Null);
+            var folder = "Assets/__YLLocalizationBuiltInFont_" + Guid.NewGuid().ToString("N");
+            try
+            {
+                var error = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+                    type.GetMethod("Create").Invoke(null, new object[] { folder, font, font }));
+                Assert.That(error.InnerException, Is.TypeOf<ArgumentException>());
+                Assert.That(error.InnerException.Message, Does.Contain("Font"));
+                Assert.That(Directory.Exists(folder), Is.False);
+                Assert.That(File.Exists(folder + ".meta"), Is.False);
+            }
+            finally
+            {
+                if (AssetDatabase.IsValidFolder(folder))
+                {
+                    AssetDatabase.DeleteAsset(folder);
+                }
+            }
+        }
+
+        [TestCase("CON")]
+        [TestCase("NUL.asset")]
+        public void WindowsDeviceNamesAreRejectedBeforeAnyOutput(string name)
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor)
+            {
+                Assert.Ignore("Windows file system constraints");
+            }
+
+            var type = Type.GetType("YLFramework.Localization.Samples.Editor.LocalizationSampleBuilder, YLFramework.Localization.Sample.Editor");
+            Assert.That(type, Is.Not.Null);
+            string folder = "Assets/" + name;
+            var error = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+                type.GetMethod("Create").Invoke(null, new object[] { folder, null, null }));
+            Assert.That(error.InnerException, Is.TypeOf<InvalidOperationException>());
+            Assert.That(error.InnerException.Message, Does.Contain("Windows"));
+            Assert.That(AssetDatabase.IsValidFolder(folder), Is.False);
+        }
+
         [Test, Order(-10)]
         public void UnrelatedDirtyPersistentAssetsCannotBeSavedIndirectlyByOfficialGroupCreation()
         {

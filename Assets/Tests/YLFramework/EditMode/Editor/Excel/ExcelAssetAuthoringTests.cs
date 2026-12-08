@@ -267,6 +267,40 @@ namespace YLFramework.Tests.Extensions.Data
             Assert.That(OwnerBytes(), Is.EqualTo(before));
             Assert.That(Resources.FindObjectsOfTypeAll<AssetRow>().Length, Is.EqualTo(originalCount));
         }
+
+        [Test]
+        public void PreviewReportsAppliedOnceEvenWhenStagingCleanupFails()
+        {
+            var excel = AppDomain.CurrentDomain.GetAssemblies().Single(assembly =>
+                assembly.GetName().Name == "YLFramework.Excel.Editor");
+            using var plan = (IDisposable)Activator.CreateInstance(excel.GetType("YLFramework.Integrations.Excel.Editor.ExcelImportPlan"));
+            const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            int writes = 0;
+            Action apply = () => writes++;
+            Action release = () => throw new IOException("Fixture cleanup failure");
+            plan.GetType().GetMethod("Prepare", PrivateInstance).Invoke(plan, new object[] { apply, release });
+            var windowType = excel.GetType("YLFramework.Integrations.Excel.Editor.ExcelPreviewWindow");
+            var window = (EditorWindow)ScriptableObject.CreateInstance(windowType);
+            try
+            {
+                windowType.GetMethod("SetPlan", PrivateInstance).Invoke(window, new object[] { plan });
+                int notifications = 0;
+                Action observed = () => notifications++;
+                windowType.GetEvent("Applied").AddEventHandler(window, observed);
+                var applyPlan = windowType.GetMethod("ApplyPlan", PrivateInstance);
+                applyPlan.Invoke(window, null);
+                applyPlan.Invoke(window, null);
+                Assert.That(writes, Is.EqualTo(1));
+                Assert.That(notifications, Is.EqualTo(1));
+                Assert.That(window, Is.Not.Null);
+                Assert.That(windowType.GetField("_applyError", PrivateInstance).GetValue(window),
+                    Does.Contain("Fixture cleanup failure"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(window);
+            }
+        }
         private string UseStandaloneRows()
         {
             AssetDatabase.CreateFolder(_assetFolder, "Entries");

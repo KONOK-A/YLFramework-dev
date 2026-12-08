@@ -121,7 +121,12 @@ namespace YLFramework.Integrations.Excel.Editor
                 string ownerState = EditorJsonUtility.ToJson(owner);
                 var originalStates = previous.ToDictionary(item => item, item => EditorJsonUtility.ToJson(item));
                 var files = CaptureAssetFiles(previous.Select(AssetDatabase.GetAssetPath).Concat(new[] { ownerPath }));
-                var table = ExcelTable.Read(path, sheetName);
+                var table = ReadImportTable(path, sheetName, plan);
+                if (table == null)
+                {
+                    return plan;
+                }
+
                 var existing = previous.ToDictionary(item => ExcelValues.Key(item, 0, true));
                 var importedKeys = new HashSet<string>(StringComparer.Ordinal);
                 var typeColumn = table.Columns.FirstOrDefault(c => c.Name == DataTypeColumn);

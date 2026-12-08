@@ -305,7 +305,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             if (path.Length == 0)
                 return;
             var plan = root is SkillsConfig skill ? PreviewImport(skill, path) : root is BuffsConfig buff ? PreviewImport(buff, path) : root is EquipmentsConfig equipment ? PreviewImport(equipment, path) : PreviewImport((MissionsConfig)root, path);
-            var window = ExcelAuthoringCommands.ShowPreview(plan);
+            var window = ExcelAuthoringCommands.ShowPreviewWithContext(plan, path, AssetDatabase.GetAssetPath(root));
             window.Applied += () =>
             {
                 Invalidate(root);
@@ -342,7 +342,8 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             var path = EditorUtility.OpenFilePanel("预览任务参数工作表（params）", string.Empty, "xlsx");
             if (path.Length == 0)
                 return;
-            var window = ExcelAuthoringCommands.ShowPreview(PreviewParameters(root, path));
+            var window = ExcelAuthoringCommands.ShowPreviewWithContext(PreviewParameters(root, path),
+                path, AssetDatabase.GetAssetPath(root));
             window.Applied += () =>
             {
                 EditorUtility.SetDirty(root);

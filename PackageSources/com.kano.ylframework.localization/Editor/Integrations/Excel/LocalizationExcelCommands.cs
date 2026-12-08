@@ -99,7 +99,8 @@ namespace YLFramework.Editor.Localization.Excel
             var path = EditorUtility.OpenFilePanel("选择本地化引用工作簿", "", "xlsx");
             if (path.Length != 0)
             {
-                var window = ExcelAuthoringCommands.ShowPreview(PreviewImport(root, path));
+                var window = ExcelAuthoringCommands.ShowPreviewWithContext(PreviewImport(root, path),
+                    path, AssetDatabase.GetAssetPath(root));
                 window.Applied += () => { if (root) root.ClearCache(); };
             }
         }
