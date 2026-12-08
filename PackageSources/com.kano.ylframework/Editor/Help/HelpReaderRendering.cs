@@ -175,12 +175,85 @@ namespace YLFramework.Editor.Help
                 return;
             }
 
-            var color = dark ? new Color(0.66f, 0.46f, 0.13f, 0.42f) : new Color(0.92f, 0.65f, 0.20f, 0.36f);
+            var color = MatchColor(dark);
             foreach (var fragment in GetFragments(text, style, rect.size))
             {
                 EditorGUI.DrawRect(new Rect(rect.position + fragment.position, fragment.size), color);
             }
         }
+
+        /// <summary>沿用全文匹配结果，只为当前代码视口覆盖的行绘制背景。</summary>
+        internal void DrawVisibleCode(Rect rect, string text, GUIStyle style, CSharpCodeRenderer.VisibleRuns visible, bool dark)
+        {
+            if (Event.current.type != EventType.Repaint)
+            {
+                return;
+            }
+
+            var ranges = GetRanges(text);
+            if (visible.IsEmpty || ranges.Length == 0)
+            {
+                return;
+            }
+
+            var color = MatchColor(dark);
+            var origin = rect.position;
+            rect.position = Vector2.zero;
+            var limit = visible.SourceEnd;
+            var height = style.lineHeight;
+            GUIStyle unwrapped = null;
+            List<Rect> fragments = null;
+            for (var index = FirstOverlappingRange(ranges, visible.SourceStart);
+                index < ranges.Length && ranges[index].Start < limit; index++)
+            {
+                var range = ranges[index];
+                var start = visible.Cursor.GetPosition(range.Start);
+                var end = visible.Cursor.GetPosition(range.End);
+                // 搜索按空白分词。同一视觉行内可以直接用匹配的两端，避免逐字调用 Unity。
+                if (Mathf.Abs(start.y - end.y) <= 0.5f && end.x >= start.x)
+                {
+                    var fragment = FragmentRect(rect, start, end.x, height);
+                    if (fragment.width > 0 && fragment.height > 0)
+                    {
+                        fragment.position += origin;
+                        EditorGUI.DrawRect(fragment, color);
+                    }
+
+                    continue;
+                }
+
+                fragments ??= new List<Rect>();
+                fragments.Clear();
+                AppendRange(text, style, rect, visible.Cursor, range, fragments, ref unwrapped);
+                foreach (var fragment in fragments)
+                {
+                    EditorGUI.DrawRect(new Rect(fragment.position + origin, fragment.size), color);
+                }
+            }
+        }
+
+        private static int FirstOverlappingRange(Range[] ranges, int sourceStart)
+        {
+            int first = 0;
+            int end = ranges.Length;
+            while (first < end)
+            {
+                int index = first + (end - first) / 2;
+                if (ranges[index].End <= sourceStart)
+                {
+                    first = index + 1;
+                }
+                else
+                {
+                    end = index;
+                }
+            }
+
+            return first;
+        }
+
+        private static Color MatchColor(bool dark) =>
+            dark ? new Color(0.66f, 0.46f, 0.13f, 0.42f) : new Color(0.92f, 0.65f, 0.20f, 0.36f);
 
         /// <summary>把字符区间转换成逐行的像素矩形；换行处不绘制，同一行的相邻片段合并。</summary>
         internal static Rect[] BuildFragments(string text, GUIStyle style, Rect rect, Range[] ranges)
@@ -193,45 +266,60 @@ namespace YLFramework.Editor.Help
             GUIStyle unwrapped = null;
             foreach (var range in ranges)
             {
-                var start = cursor.GetPosition(range.Start);
-                for (var i = range.Start; i < range.End; i++)
-                {
-                    var end = cursor.GetPosition(i + 1);
-                    if (text[i] != '\r' && text[i] != '\n')
-                    {
-                        var right = end.x;
-                        if (Mathf.Abs(end.y - start.y) > 0.5f)
-                        {
-                            // 换行边界的光标属于下一行；使用相同字体关闭自动换行，测量本行最后一个字形的宽度。
-                            if (unwrapped == null)
-                            {
-                                unwrapped = new GUIStyle(style) { wordWrap = false };
-                            }
-
-                            right = start.x + cursor.GetPosition(i + 1, unwrapped).x - cursor.GetPosition(i, unwrapped).x;
-                        }
-                        var fragment = Rect.MinMaxRect(Mathf.Max(rect.xMin, start.x), Mathf.Max(rect.yMin, start.y),
-                            Mathf.Min(rect.xMax, right), Mathf.Min(rect.yMax, start.y + style.lineHeight));
-                        fragment.position += origin;
-                        if (fragment.width > 0 && fragment.height > 0)
-                        {
-                            if (fragments.Count != 0 && Mathf.Abs(fragments[fragments.Count - 1].y - fragment.y) < 0.5f &&
-                                fragment.xMin <= fragments[fragments.Count - 1].xMax + 0.5f)
-                            {
-                                var previous = fragments[fragments.Count - 1];
-                                previous.xMax = Mathf.Max(previous.xMax, fragment.xMax);
-                                fragments[fragments.Count - 1] = previous;
-                            }
-                            else
-                            {
-                                fragments.Add(fragment);
-                            }
-                        }
-                    }
-                    start = end;
-                }
+                AppendRange(text, style, rect, cursor, range, fragments, ref unwrapped);
             }
+
+            for (var index = 0; index < fragments.Count; index++)
+            {
+                var fragment = fragments[index];
+                fragment.position += origin;
+                fragments[index] = fragment;
+            }
+
             return fragments.ToArray();
         }
+
+        private static void AppendRange(string text, GUIStyle style, Rect rect, ImGuiTextCursor cursor, Range range,
+            List<Rect> fragments, ref GUIStyle unwrapped)
+        {
+            var start = cursor.GetPosition(range.Start);
+            var height = style.lineHeight;
+            for (var i = range.Start; i < range.End; i++)
+            {
+                var end = cursor.GetPosition(i + 1);
+                if (text[i] != '\r' && text[i] != '\n')
+                {
+                    var right = end.x;
+                    if (Mathf.Abs(end.y - start.y) > 0.5f)
+                    {
+                        // 换行边界的光标属于下一行，关闭自动换行来度量本行末尾的字形。
+                        unwrapped ??= new GUIStyle(style) { wordWrap = false };
+                        right = start.x + cursor.GetPosition(i + 1, unwrapped).x - cursor.GetPosition(i, unwrapped).x;
+                    }
+
+                    var fragment = FragmentRect(rect, start, right, height);
+                    if (fragment.width > 0 && fragment.height > 0)
+                    {
+                        if (fragments.Count != 0 && Mathf.Abs(fragments[fragments.Count - 1].y - fragment.y) < 0.5f &&
+                            fragment.xMin <= fragments[fragments.Count - 1].xMax + 0.5f)
+                        {
+                            var previous = fragments[fragments.Count - 1];
+                            previous.xMax = Mathf.Max(previous.xMax, fragment.xMax);
+                            fragments[fragments.Count - 1] = previous;
+                        }
+                        else
+                        {
+                            fragments.Add(fragment);
+                        }
+                    }
+                }
+
+                start = end;
+            }
+        }
+
+        private static Rect FragmentRect(Rect rect, Vector2 start, float right, float height) =>
+            Rect.MinMaxRect(Mathf.Max(rect.xMin, start.x), Mathf.Max(rect.yMin, start.y),
+                Mathf.Min(rect.xMax, right), Mathf.Min(rect.yMax, start.y + height));
     }
 }

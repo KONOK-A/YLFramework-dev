@@ -761,6 +761,7 @@ namespace YLFramework.Tests.Help
             var clipboard = EditorGUIUtility.systemCopyBuffer;
             var text = "Task<T> Delay(string label = \"屏幕 <color> a+b\");";
             var code = new string(' ', 18) + text + "\n" + text;
+            const string ShortCode = "int value = 1;";
             var first = Vector2.zero;
             var last = Vector2.zero;
             try
@@ -787,14 +788,21 @@ namespace YLFramework.Tests.Help
                     last = style.GetCursorPixelPosition(rect, new GUIContent(text), text.Length) + new Vector2(2, style.lineHeight * 0.5f);
                     highlight.Draw(rect, text, style, EditorGUIUtility.isProSkin);
                     wrappedRenderer.DrawSelectable(rect, text);
-                    GUI.BeginScrollView(new Rect(10, 110, 290, 80), new Vector2(65, 5), new Rect(0, 0, 800, 160));
-                    var codeRect = new Rect(8, 5, 780, 140);
-                    highlight.Draw(codeRect, code, unwrapped, EditorGUIUtility.isProSkin);
-                    codeRenderer.DrawSelectable(codeRect, code);
+                    var scroll = GUI.BeginScrollView(new Rect(10, 110, 290, 80), new Vector2(65, 5), new Rect(0, 0, 800, 160));
+                    var codeRect = new Rect(new Vector2(8, 5), codeRenderer.GetNaturalSize(code));
+                    var viewport = new Rect(scroll, new Vector2(290, 80));
+                    var visible = codeRenderer.GetVisibleRuns(codeRect, code, viewport);
+                    highlight.DrawVisibleCode(codeRect, code, unwrapped, visible, EditorGUIUtility.isProSkin);
+                    codeRenderer.DrawSelectable(codeRect, code, visible, new Rect(8, 5, 780, codeRect.height));
                     GUI.EndScrollView();
+
+                    var shortRect = new Rect(new Vector2(10, 198), codeRenderer.GetNaturalSize(ShortCode));
+                    var shortSelection = new Rect(shortRect.position, new Vector2(290, shortRect.height));
+                    var shortVisible = codeRenderer.GetVisibleRuns(shortRect, ShortCode, shortSelection);
+                    codeRenderer.DrawSelectable(shortRect, ShortCode, shortVisible, shortSelection);
                     Assert.That(GUI.skin.settings.selectionColor, Is.EqualTo(selectionColor));
                 };
-                probe.position = new Rect(100, 100, 330, 220);
+                probe.position = new Rect(100, 100, 330, 250);
                 probe.ShowUtility();
                 probe.Focus();
                 probe.Repaint();
@@ -820,6 +828,11 @@ namespace YLFramework.Tests.Help
                 probe.SendEvent(EditorGUIUtility.CommandEvent("SelectAll"));
                 probe.SendEvent(EditorGUIUtility.CommandEvent("Copy"));
                 Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(code));
+                probe.SendEvent(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = new Vector2(260, 205) });
+                probe.SendEvent(new Event { type = EventType.MouseUp, button = 0, mousePosition = new Vector2(260, 205) });
+                probe.SendEvent(EditorGUIUtility.CommandEvent("SelectAll"));
+                probe.SendEvent(EditorGUIUtility.CommandEvent("Copy"));
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(ShortCode));
                 if (probe.Failure != null)
                 {
                     throw probe.Failure;
@@ -834,6 +847,41 @@ namespace YLFramework.Tests.Help
                     previous.Focus();
                 }
             }
+        }
+
+        [UnityTest]
+        public IEnumerator CSharpCodeViewportKeepsPartialRowsAtBothEdges()
+        {
+            const string Row = "\tconst string Label = \"屏幕\U0001F600\"; // match";
+            const int RowCount = 80;
+            const int Middle = 47;
+            var source = string.Join("\r\n", Enumerable.Repeat(Row, RowCount));
+            var rowLength = Row.Length + 2;
+
+            yield return RunGuiAction(() =>
+            {
+                var style = new GUIStyle(EditorStyles.label)
+                {
+                    alignment = TextAnchor.UpperLeft,
+                    padding = new RectOffset(),
+                    wordWrap = false
+                };
+                var renderer = new Common.CSharpCodeRenderer(style, EditorGUIUtility.isProSkin);
+                var size = renderer.GetNaturalSize(source);
+                var rect = new Rect(new Vector2(10, 8), size);
+                var cursor = new Common.ImGuiTextCursor(source, style, new Rect(Vector2.zero, size));
+                var top = rect.y + cursor.GetPosition(Middle * rowLength + 1).y;
+                var next = rect.y + cursor.GetPosition((Middle + 1) * rowLength + 1).y;
+                var viewport = Rect.MinMaxRect(rect.x + 10, top + 2, rect.xMax, next + 2);
+                var visible = renderer.GetVisibleRuns(rect, source, viewport);
+                Assert.That(visible.IsEmpty, Is.False);
+                Assert.That(visible.SourceStart, Is.InRange((Middle - 1) * rowLength, Middle * rowLength + 1));
+                Assert.That(visible.SourceEnd, Is.InRange((Middle + 1) * rowLength + Row.Length, (Middle + 2) * rowLength));
+                viewport.width *= 0.5f;
+                Assert.That(renderer.GetVisibleRuns(rect, source, viewport).Runs, Is.SameAs(visible.Runs));
+                viewport.y = rect.yMax + 5;
+                Assert.That(renderer.GetVisibleRuns(rect, source, viewport).IsEmpty, Is.True);
+            });
         }
 
         [UnityTest]

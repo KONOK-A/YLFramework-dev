@@ -114,6 +114,7 @@ namespace YLFramework.Editor.Help
         private string _hoverBlockKey;
         private bool _isDarkTheme;
         private float _readingWidth;
+        private Rect _readerViewport;
         private readonly HelpSearchHighlight _highlights = new HelpSearchHighlight();
         private readonly HashSet<string> _searchCollapsed = new HashSet<string>();
         private readonly HashSet<string> _detailExpanded = new HashSet<string>();
@@ -1159,6 +1160,7 @@ namespace YLFramework.Editor.Help
             }
             GUILayout.BeginArea(area);
             _readerScroll = EditorGUILayout.BeginScrollView(_readerScroll, false, false, GUIStyle.none, scrollbar, GUIStyle.none);
+            _readerViewport = new Rect(_readerScroll, area.size);
             if (tab == 0)
             {
                 var topic = _visibleTopics.FirstOrDefault(entry => entry.Id == guideId);
@@ -2078,11 +2080,10 @@ namespace YLFramework.Editor.Help
             EditorGUI.SelectableLabel(rect, text, style);
         }
 
-        private void DrawCodeText(Rect rect, string text, bool wrap = true)
+        private void DrawCodeText(Rect rect, string text)
         {
-            DrawHighlight(EditorGUI.IndentedRect(rect), text, wrap ? _codeWrap : _code);
-            var renderer = wrap ? _wrappedCodeRenderer : _codeRenderer;
-            renderer.DrawSelectable(rect, text);
+            DrawHighlight(EditorGUI.IndentedRect(rect), text, _codeWrap);
+            _wrappedCodeRenderer.DrawSelectable(rect, text);
         }
 
         /// <summary>按正文高度绘制带图标和边框的提示块，空内容不占用布局。</summary>
@@ -2122,10 +2123,9 @@ namespace YLFramework.Editor.Help
         /// <summary>绘制只读代码块及复制反馈，按稳定键保留各块独立的滚动位置。</summary>
         private void DrawCode(string key, string text)
         {
-            var label = new GUIContent(text);
-            var codeWidth = _code.CalcSize(label).x + 16;
-            var textHeight = Mathf.Max(_code.lineHeight, _code.CalcHeight(label, codeWidth));
-            var codeHeight = textHeight + 20;
+            var textSize = _codeRenderer.GetNaturalSize(text);
+            var codeWidth = textSize.x + 20;
+            var codeHeight = textSize.y + 20;
             // 高度按文本估算并限制在 96~384；横向需要滚动时额外留出滚动条的空间。
             var height = Mathf.Clamp(codeHeight + 46 + (codeWidth > _readingWidth - 24 ? 16 : 0), 96, 384);
             var block = GUILayoutUtility.GetRect(_readingWidth, height, GUILayout.Width(_readingWidth));
@@ -2152,7 +2152,18 @@ namespace YLFramework.Editor.Help
             _codeScroll.TryGetValue(key, out var scroll);
             var content = new Rect(0, 0, Mathf.Max(view.width - 16, codeWidth), Mathf.Max(view.height - 16, codeHeight));
             scroll = GUI.BeginScrollView(view, scroll, content);
-            DrawCodeText(new Rect(10, 8, content.width - 20, textHeight), text, wrap: false);
+            // 把正文与代码的裁剪交集转换到代码内容坐标。Unity 继续负责滚动条与像素裁剪。
+            var viewport = Rect.MinMaxRect(Mathf.Max(view.xMin, _readerViewport.xMin), Mathf.Max(view.yMin, _readerViewport.yMin),
+                Mathf.Min(view.xMax, _readerViewport.xMax), Mathf.Min(view.yMax, _readerViewport.yMax));
+            viewport.position += scroll - view.position;
+            var textRect = new Rect(new Vector2(10, 8), textSize);
+            var visible = _codeRenderer.GetVisibleRuns(textRect, text, viewport);
+            _highlights.SetQuery(search);
+            _highlights.DrawVisibleCode(EditorGUI.IndentedRect(textRect), text, _code, visible, _isDarkTheme);
+            // 原生选区覆盖行尾空白，并与不换行的着色布局一样使用稳定宽度。滚动视口负责裁剪。
+            var selectionWidth = Mathf.Max(textRect.width, position.width);
+            var selectionRect = new Rect(textRect.position, new Vector2(selectionWidth, textRect.height));
+            _codeRenderer.DrawSelectable(textRect, text, visible, selectionRect);
             GUI.EndScrollView();
             _codeScroll[key] = scroll;
             GUILayout.Space(10);
