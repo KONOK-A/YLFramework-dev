@@ -400,8 +400,7 @@ namespace YLFramework.Editor.Overlap
                 if (three && three.GeometryWorkspace != null)
                 {
                     var workspace = three.GeometryWorkspace;
-                    EditorGUILayout.LabelField("分段 / 凸体 / 烘焙 / 误差",
-                        $"{workspace.SegmentCount} / {workspace.PartCount} / {workspace.CookCount} / {workspace.GeneratedBoundaryError}");
+                    DrawGeometryStatistics(workspace);
                     if (workspace.GeometryReason != OverlapQueryInvalidationReason.None)
                     {
                         EditorGUILayout.HelpBox(DescribeReason(workspace.GeometryReason), MessageType.Warning);
@@ -458,6 +457,35 @@ namespace YLFramework.Editor.Overlap
                     }
                 }
             }
+        }
+
+        private static void DrawGeometryStatistics(OverlapQueryWorkspace3D workspace)
+        {
+            const string SegmentTooltip = "当前扇区或圆锥的细分段数。";
+            const string PartTooltip = "当前工作区中的凸体数量。";
+            const string CookTooltip = "当前工作区累计发起的凸体烘焙次数。";
+            const string ErrorTooltip = "按细分几何计算的边界偏差上限，以世界单位计。";
+            string error = workspace.GeneratedBoundaryError.ToString();
+            var summary = new GUIContent(
+                $"分段 {workspace.SegmentCount} · 凸体 {workspace.PartCount} · 烘焙 {workspace.CookCount} · 误差 {error}",
+                $"{SegmentTooltip}\n{PartTooltip}\n{CookTooltip}\n{ErrorTooltip}");
+
+            // 给 Inspector 的内边距和纵向滚动条留出空间。
+            const float InspectorGutterPoints = 40f;
+            float valueWidth = EditorGUIUtility.currentViewWidth - EditorGUIUtility.labelWidth - InspectorGutterPoints;
+            if (EditorStyles.label.CalcSize(summary).x <= valueWidth)
+            {
+                EditorGUILayout.LabelField(new GUIContent("几何统计", summary.tooltip), summary);
+                return;
+            }
+
+            EditorGUILayout.LabelField(new GUIContent("分段数", SegmentTooltip),
+                new GUIContent(workspace.SegmentCount.ToString()));
+            EditorGUILayout.LabelField(new GUIContent("凸体数", PartTooltip),
+                new GUIContent(workspace.PartCount.ToString()));
+            EditorGUILayout.LabelField(new GUIContent("烘焙次数", CookTooltip),
+                new GUIContent(workspace.CookCount.ToString()));
+            EditorGUILayout.LabelField(new GUIContent("细分边界误差", ErrorTooltip), new GUIContent(error));
         }
 
         private void DrawPreview(bool hasValidConfiguration)
