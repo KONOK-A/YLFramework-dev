@@ -102,6 +102,20 @@ namespace YLFramework.Editor.Buff
         private static readonly HashSet<int> _effectOrderUndoGroups = new HashSet<int>();
         private static WeakReference<BuffSystemSettings> _effectOrderUndoOwner;
 
+        /// <summary>读取当前文件的字节，用于确认保存重试仍针对原有设置。</summary>
+        internal static byte[] ReadPersistedSettings()
+        {
+            string path = GetFilePath();
+            try
+            {
+                return File.ReadAllBytes(path);
+            }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return null;
+            }
+        }
+
         #region 字段
 
         [Tooltip("效果的业务分类。")]

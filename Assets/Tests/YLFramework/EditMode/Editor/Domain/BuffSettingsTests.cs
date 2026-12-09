@@ -29,7 +29,7 @@ namespace YLFramework.Tests.Extensions.Domain
         private static readonly FieldInfo ProviderInstance = typeof(BuffSettingsProvider)
             .GetField("_instance", PrivateStatic);
         private static readonly string[] ProviderCaches =
-            { "_serializedObject", "_serializedProperties", "_reorderableListType" };
+            { "_serializedObject", "_reorderableListType" };
 
         private readonly Dictionary<string, (byte[] Bytes, DateTime Written)> _ownedFiles =
             new Dictionary<string, (byte[], DateTime)>(StringComparer.OrdinalIgnoreCase);
@@ -261,6 +261,92 @@ namespace YLFramework.Tests.Extensions.Domain
             AssertFiles(CurrentPath);
             Assert.That(Matches(_assetFolder + "/Effect.asset", _effectBefore), Is.True);
             Assert.That(Matches(_assetFolder + "/Effect.asset.meta", _effectMetaBefore), Is.True);
+        }
+
+        [Test]
+        public void AddingAfterMiddleRemovalReservesAnUnregisteredEffectId()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var provider = CacheProviderBindings(settings);
+            var serialized = (SerializedObject)ProviderField("_serializedObject").GetValue(provider);
+            var categories = serialized.FindProperty("allEffectTypes");
+            categories.arraySize = 3;
+            for (int index = 0; index < 3; index++)
+            {
+                var category = categories.GetArrayElementAtIndex(index);
+                category.FindPropertyRelative("type").intValue = index + 1;
+                category.FindPropertyRelative("name").stringValue = "Fixture " + index;
+            }
+            categories.DeleteArrayElementAtIndex(1);
+            serialized.FindProperty("allEffectDatas").ClearArray();
+            serialized.FindProperty("allEffectDataWithType").ClearArray();
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            var list = (ReorderableList)ProviderField("_reorderableListType").GetValue(provider);
+            var add = typeof(BuffSettingsProvider).GetMethod("AddCategory", PrivateInstance);
+            Assert.That(add, Is.Not.Null);
+            var maximumUsedId = AssetDatabase.FindAssets("t:" + typeof(EffectData).FullName)
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .SelectMany(AssetDatabase.LoadAllAssetsAtPath)
+                .OfType<EffectData>()
+                .Max(effect => effect.type);
+            Assert.That(maximumUsedId, Is.GreaterThanOrEqualTo(_effect.type));
+            ObserveWrites(() => add.Invoke(provider, new object[] { list }));
+
+            Assert.That(categories.arraySize, Is.EqualTo(3));
+            Assert.That(categories.GetArrayElementAtIndex(0).FindPropertyRelative("type").intValue, Is.EqualTo(1));
+            Assert.That(categories.GetArrayElementAtIndex(1).FindPropertyRelative("type").intValue, Is.EqualTo(3));
+            var added = categories.GetArrayElementAtIndex(2);
+            Assert.That(added.FindPropertyRelative("type").intValue, Is.EqualTo(maximumUsedId + 1));
+            Assert.That(added.FindPropertyRelative("name").stringValue, Is.Empty);
+            Assert.That(Matches(_assetFolder + "/Effect.asset", _effectBefore), Is.True);
+            AssertFiles();
+        }
+
+        [Test]
+        public void CategoryAllocatorSkipsGapsAndStopsAtTheIntegerLimit()
+        {
+            Assert.That(BuffSettingsProvider.NextCategoryId(Array.Empty<int>(), new[] { 0 }), Is.EqualTo(1));
+            Assert.That(BuffSettingsProvider.NextCategoryId(new[] { 1, 3, 3 }, new[] { 2 }), Is.EqualTo(4));
+            Assert.Throws<InvalidOperationException>(
+                () => BuffSettingsProvider.NextCategoryId(new[] { 1 }, new[] { int.MaxValue }));
+        }
+
+        [Test]
+        public void RetryingCategorySaveProtectsNewerCompatibleSettings()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var provider = CacheProviderBindings(settings);
+            var save = typeof(BuffSettingsProvider).GetMethod("Save", PrivateInstance);
+            var reload = typeof(BuffSettingsProvider).GetMethod("ReadSettingsFromDisk", PrivateInstance);
+            string path = global::YLFramework.Testing.PackageTestPaths.Physical(CurrentPath);
+            ObserveWrites(() => save.Invoke(provider, new object[] { settings }));
+            Assert.That(ProviderField("_saveError").GetValue(provider), Is.Null);
+
+            settings.AllEffectType[0].name = "待保存";
+            var wrongType = ScriptableObject.CreateInstance<EffectData>();
+            _ownedObjects.Add(wrongType);
+            ObserveWrites(() => InternalEditorUtility.SaveToSerializedFileAndForget(new Object[] { wrongType }, path, true));
+            ObserveWrites(() => save.Invoke(provider, new object[] { settings }));
+            Assert.That(ProviderField("_saveError").GetValue(provider), Is.Not.Null);
+
+            var replacement = CreatePayload("-replacement");
+            replacement.AllEffectType[0].name = "磁盘上的分类";
+            ObserveWrites(() => InternalEditorUtility.SaveToSerializedFileAndForget(new Object[] { replacement }, path, true));
+            var persisted = Snapshot(CurrentPath);
+            ObserveWrites(() => save.Invoke(provider, new object[] { settings }));
+
+            Assert.That(ProviderField("_hasSaveConflict").GetValue(provider), Is.EqualTo(true));
+            Assert.That(settings.AllEffectType[0].name, Is.EqualTo("待保存"));
+            Assert.That(Matches(CurrentPath, persisted), Is.True);
+
+            ObserveWrites(() => reload.Invoke(provider, null));
+            Assert.That(BuffSettings.Instance.AllEffectType[0].name, Is.EqualTo("磁盘上的分类"));
+            Assert.That(ProviderField("_pendingSave").GetValue(provider), Is.Null);
+            Assert.That(ProviderField("_saveError").GetValue(provider), Is.Null);
+            AssertFiles(CurrentPath);
         }
 
         [Test]
@@ -585,7 +671,6 @@ namespace YLFramework.Tests.Extensions.Domain
             _ownedSerializedObjects.Add(serialized);
             var property = serialized.FindProperty("allEffectTypes");
             ProviderField("_serializedObject").SetValue(provider, serialized);
-            ProviderField("_serializedProperties").SetValue(provider, new List<SerializedProperty> { property });
             ProviderField("_reorderableListType").SetValue(provider, new ReorderableList(serialized, property));
             foreach (string name in ProviderCaches)
             {

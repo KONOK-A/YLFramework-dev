@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -76,6 +77,34 @@ namespace YLFramework.Core.Editor.Tests
             var reason = (string)Invoke(ProviderType().GetMethod("ConfigurationBlock", Members),
                 root, name, definition, referencesRuntime, new[] { source });
             Assert.That(reason == null, Is.EqualTo(writable), reason);
+        }
+
+        [TestCase("编译完成", false, true, "当前有编译错误")]
+        [TestCase("编译失败", true, true, "正在编译")]
+        [TestCase("编译完成", false, false, "上次观察到编译完成")]
+        [TestCase("编译失败", false, false, "上次观察到编译失败")]
+        public void CompileSummaryPrioritizesCurrentStateAndLabelsRecordedResults(string activity, bool isCompiling,
+            bool hasErrors, string expected)
+        {
+            Assert.That(AnalyzerRuleSettingsProvider.DescribeCompileActivity(activity, isCompiling, hasErrors), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void RuleEditAndReturnToLegacyActionDiscardAnExistingPreview()
+        {
+            var provider = (AnalyzerRuleSettingsProvider)AnalyzerRuleSettingsProvider.CreateProvider();
+            var preview = ProviderType().GetField("_preview", Members);
+            var changes = (Dictionary<string, string>)ProviderType().GetField("_changes", Members).GetValue(provider);
+            preview.SetValue(provider, new RuleSetPreview { HasChanges = true });
+
+            provider.SetRuleAction("YL0001", "Info", "Error");
+            Assert.That(changes["YL0001"], Is.EqualTo("Error"));
+            Assert.That(preview.GetValue(provider), Is.Null);
+
+            preview.SetValue(provider, new RuleSetPreview { HasChanges = true });
+            provider.SetRuleAction("YL0001", "Info", "Info");
+            Assert.That(changes, Is.Empty);
+            Assert.That(preview.GetValue(provider), Is.Null);
         }
 
         [UnityTest]
