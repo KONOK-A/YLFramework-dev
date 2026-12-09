@@ -1,183 +1,217 @@
-using System.Collections;
 using System.Collections.Generic;
-using System.Reflection;
 using UnityEditor;
+using UnityEditorInternal;
 using UnityEngine;
 using YLFramework.Character2D;
 
 namespace YLFramework.Editor.Character2D
 {
-    /// <summary>编辑角色控制器的检测、重力与事件配置，并展示控制器已有的接触和移动诊断。</summary>
+    /// <summary>编辑角色的移动、接触检测和事件配置，并显示已有的运行状态。</summary>
     [CustomEditor(typeof(CharacterController2D))]
     public class CharacterController2DInspector : UnityEditor.Editor
     {
+        private readonly List<Collider2D> _colliders = new List<Collider2D>();
+        private UnityEventDrawer _eventDrawer;
+        private SerializedProperty _onGroundValueChange;
+        private SerializedProperty _onTouchWallValueChange;
+        private SerializedProperty _onTopValueChange;
+        private SerializedProperty _onVelocityValueChange;
+        private SerializedProperty _onJumpCountValueChange;
+        private bool _showMovement = true;
+        private bool _showDetection = true;
+        private bool _showEvents;
+        private bool _showRuntime;
 
-        private SerializedProperty _autoRotation = null;
-        private SerializedProperty _showDebugLine = null;
-        private SerializedProperty _maxJumpCount = null;
-        private SerializedProperty _isCheckGround = null;
-        private SerializedProperty _isCheckWall = null;
-        private SerializedProperty _isCheckTop = null;
-        private SerializedProperty _gravityScale = null;
-        private SerializedProperty _maxFallingVelocity = null;
-        private SerializedProperty _groundAngle = null;
-        private SerializedProperty _wallAngle = null;
-        private SerializedProperty _topAngle = null;
-        private SerializedProperty _onGroundValueChange = null;
-        private SerializedProperty _onTouchWallValueChange = null;
-        private SerializedProperty _onTopValueChange = null;
-        private SerializedProperty _onVelocityValueChange = null;
-        private SerializedProperty _onJumpCountValueChange = null;
-
-
-        private CharacterController2D _character;
-
-        private bool _showEvents = true;
-
-        private FieldInfo _checkCountInfo = null;
-
-        private static void DrawField(SerializedProperty property, string label) =>
-            EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip));
-
-        /// <summary>为当前控制器缓存序列化属性及诊断计数字段的反射入口。</summary>
         private void OnEnable()
         {
-            _autoRotation = serializedObject.FindProperty("autoRotation");
-            _showDebugLine = serializedObject.FindProperty("showDebugLine");
-            _maxJumpCount = serializedObject.FindProperty("maxJumpCount");
-            _isCheckGround = serializedObject.FindProperty("isCheckGround");
-            _isCheckWall = serializedObject.FindProperty("isCheckWall");
-            _isCheckTop = serializedObject.FindProperty("isCheckTop");
-            _gravityScale = serializedObject.FindProperty("gravityScale");
-            _maxFallingVelocity = serializedObject.FindProperty("maxFallingVelocity");
-            _groundAngle = serializedObject.FindProperty("groundAngle");
-            _wallAngle = serializedObject.FindProperty("wallAngle");
-            _topAngle = serializedObject.FindProperty("topAngle");
+            _eventDrawer = new UnityEventDrawer();
             _onGroundValueChange = serializedObject.FindProperty("onGroundValueChange");
             _onTouchWallValueChange = serializedObject.FindProperty("onTouchWallValueChange");
             _onTopValueChange = serializedObject.FindProperty("onTopValueChange");
             _onVelocityValueChange = serializedObject.FindProperty("onVelocityValueChange");
             _onJumpCountValueChange = serializedObject.FindProperty("onJumpCountValueChange");
-
-            _character = target as CharacterController2D;
-
-
-            _checkCountInfo = _character.GetType().GetField("CheckCount", BindingFlags.NonPublic | BindingFlags.Instance);
         }
 
-        /// <summary>提示碰撞体和 Layer 配置问题，按检测开关绘制配置并应用序列化修改，再显示诊断。</summary>
+        private void OnDisable()
+        {
+            _eventDrawer = null;
+            _onGroundValueChange?.Dispose();
+            _onTouchWallValueChange?.Dispose();
+            _onTopValueChange?.Dispose();
+            _onVelocityValueChange?.Dispose();
+            _onJumpCountValueChange?.Dispose();
+        }
+
+        public override bool RequiresConstantRepaint() => EditorApplication.isPlaying && _showRuntime;
+
         public override void OnInspectorGUI()
         {
-
-            serializedObject.Update();
-
-            var colliders = new List<Collider2D>();
-            _character.Rigidbody.GetAttachedColliders(colliders);
-            if (!colliders.Exists(c => c && !c.isTrigger && (c is BoxCollider2D || c is CircleCollider2D || c is CapsuleCollider2D)))
+            if (!(target is CharacterController2D motor) || !motor)
             {
-                EditorGUILayout.HelpBox("Rigidbody2D 缺少非触发器的 BoxCollider2D、CircleCollider2D 或 CapsuleCollider2D。运行时添加后需调用 RefreshColliders()。", MessageType.Error);
+                return;
             }
 
-            if (string.IsNullOrEmpty(LayerMask.LayerToName(_character.gameObject.layer)))
+            serializedObject.Update();
+            DrawSetup(motor);
+
+            _showMovement = EditorGUILayout.Foldout(_showMovement, "移动与跳跃", true);
+            if (_showMovement)
+            {
+                DrawField("autoRotation", "随地面旋转");
+                DrawField("maxJumpCount", "最大跳跃次数");
+                DrawField("gravityScale", "重力倍率");
+                DrawField("maxFallingVelocity", "最大下落速度");
+            }
+
+            EditorGUILayout.Space();
+            _showDetection = EditorGUILayout.Foldout(_showDetection, "接触检测", true);
+            if (_showDetection)
+            {
+                DrawDetector("isCheckGround", "检测地面", "groundAngle", "最大地面坡度");
+                DrawDetector("isCheckWall", "检测墙面", "wallAngle", "墙面允许偏角");
+                DrawDetector("isCheckTop", "检测头顶", "topAngle", "头顶允许偏角");
+                DrawDebugToggle();
+            }
+
+            EditorGUILayout.Space();
+            _showEvents = EditorGUILayout.Foldout(_showEvents, "事件", true);
+            if (_showEvents)
+            {
+                MovementInspectorEvents.Draw(_eventDrawer, _onGroundValueChange, "地面状态变化时");
+                MovementInspectorEvents.Draw(_eventDrawer, _onTouchWallValueChange, "墙面接触变化时");
+                MovementInspectorEvents.Draw(_eventDrawer, _onTopValueChange, "头顶接触变化时");
+                MovementInspectorEvents.Draw(_eventDrawer, _onVelocityValueChange, "速度变化时");
+                MovementInspectorEvents.Draw(_eventDrawer, _onJumpCountValueChange, "跳跃次数变化时");
+            }
+
+            if (serializedObject.ApplyModifiedProperties())
+            {
+                SceneView.RepaintAll();
+            }
+
+            if (EditorApplication.isPlaying)
+            {
+                EditorGUILayout.Space();
+                DrawResult(ref _showRuntime);
+            }
+        }
+
+        private void DrawSetup(CharacterController2D motor)
+        {
+            if (!motor.TryGetComponent<Rigidbody2D>(out var body))
+            {
+                EditorGUILayout.HelpBox("请在角色对象上添加 Rigidbody2D。", MessageType.Error);
+            }
+            else if (!HasUsableCollider(body, _colliders))
+            {
+                EditorGUILayout.HelpBox(
+                    "请为此 Rigidbody2D 配置已启用、在激活层级内且未勾选 Is Trigger 的 Box、Circle 或 Capsule Collider2D。"
+                    + "运行时调整后调用 RefreshColliders()。", MessageType.Warning);
+            }
+
+            if (string.IsNullOrEmpty(LayerMask.LayerToName(motor.gameObject.layer)))
             {
                 EditorGUILayout.HelpBox("当前对象使用未命名的层。请检查对象所在的层与 Physics2D 碰撞矩阵。", MessageType.Warning);
             }
-
-            DrawField(_autoRotation, "随地面旋转");
-            DrawField(_showDebugLine, "绘制调试线");
-            DrawField(_maxJumpCount, "最大跳跃次数");
-            DrawField(_isCheckGround, "检测地面");
-            if (_isCheckGround.boolValue)
-            {
-                GUILayout.BeginHorizontal();
-                GUILayout.Space(15);
-                GUILayout.BeginVertical();
-
-                DrawField(_gravityScale, "重力倍率");
-                DrawField(_groundAngle, "最大地面坡度");
-                DrawField(_maxFallingVelocity, "最大下落速度");
-                DrawField(_onGroundValueChange, "地面状态变化时");
-
-                GUILayout.EndVertical();
-
-                GUILayout.EndHorizontal();
-            }
-
-
-
-            DrawField(_isCheckWall, "检测墙面");
-            if (_isCheckWall.boolValue)
-            {
-
-
-                GUILayout.BeginHorizontal();
-                GUILayout.Space(15);
-                GUILayout.BeginVertical();
-
-                DrawField(_wallAngle, "墙面允许偏角");
-                DrawField(_onTouchWallValueChange, "墙面接触变化时");
-
-                GUILayout.EndVertical();
-
-                GUILayout.EndHorizontal();
-
-            }
-
-
-            DrawField(_isCheckTop, "检测头顶");
-            if (_isCheckTop.boolValue)
-            {
-
-                GUILayout.BeginHorizontal();
-                GUILayout.Space(15);
-                GUILayout.BeginVertical();
-
-                DrawField(_topAngle, "头顶接触允许偏角");
-                DrawField(_onTopValueChange, "头顶接触变化时");
-
-                GUILayout.EndVertical();
-
-                GUILayout.EndHorizontal();
-
-            }
-
-            DrawField(_onVelocityValueChange, "速度变化时");
-            DrawField(_onJumpCountValueChange, "跳跃次数变化时");
-
-            serializedObject.ApplyModifiedProperties();
-
-            DrawResult(ref _showEvents);
         }
 
+        internal static bool HasUsableCollider(Rigidbody2D body, List<Collider2D> colliders)
+        {
+            if (!body)
+            {
+                return false;
+            }
 
+            colliders.Clear();
+            body.GetAttachedColliders(colliders);
+            foreach (var collider in colliders)
+            {
+                if (collider && collider.enabled && collider.gameObject.activeInHierarchy && !collider.isTrigger
+                    && (collider is BoxCollider2D || collider is CircleCollider2D || collider is CapsuleCollider2D))
+                {
+                    return true;
+                }
+            }
 
-        /// <summary>只读显示控制器当前接触状态、速度、跳跃次数及射线计数，不触发新的检测。</summary>
+            return false;
+        }
+
+        private void DrawDetector(string toggleName, string toggleLabel, string angleName, string angleLabel)
+        {
+            using var toggle = serializedObject.FindProperty(toggleName);
+            EditorGUILayout.PropertyField(toggle, new GUIContent(toggleLabel, toggle.tooltip));
+            if (toggle.boolValue)
+            {
+                using var indent = new EditorGUI.IndentLevelScope();
+                DrawField(angleName, angleLabel);
+            }
+        }
+
+        private void DrawDebugToggle()
+        {
+            using var property = serializedObject.FindProperty("showDebugLine");
+            var row = EditorGUILayout.GetControlRect();
+            var label = new GUIContent("运行时显示接触法线与角度", "showDebugLine · " + property.tooltip);
+            using var propertyScope = new EditorGUI.PropertyScope(row, label, property);
+            using var changed = new EditorGUI.ChangeCheckScope();
+            bool show = EditorGUI.ToggleLeft(row, propertyScope.content, property.boolValue);
+            if (changed.changed)
+            {
+                property.boolValue = show;
+            }
+
+            if (show)
+            {
+                CharacterControllerGizmos.DrawLegend();
+            }
+        }
+
+        private void DrawField(string name, string label)
+        {
+            using var property = serializedObject.FindProperty(name);
+            EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip), true);
+        }
+
+        /// <summary>在播放模式下显示已有的接触、速度、跳跃次数及检测计数。</summary>
         /// <param name="resultFoldout">由调用方保存并接收本次变化的折叠状态。</param>
         public void DrawResult(ref bool resultFoldout)
         {
-            resultFoldout = EditorGUILayout.Foldout(resultFoldout, "运行状态");
-            if (resultFoldout)
+            if (!EditorApplication.isPlaying || !(target is CharacterController2D motor) || !motor)
             {
-                var oldColor = GUI.color;
-                GUI.color = Color.gray;
-
-
-                EditorGUILayout.LabelField("已着地", _character.IsGrounded ? "是" : "否");
-                EditorGUILayout.LabelField("接触墙面", _character.IsTouchingWall ? "是" : "否");
-                EditorGUILayout.LabelField("接触头顶", _character.IsTouchingCeiling ? "是" : "否");
-                EditorGUILayout.LabelField("速度", _character.Velocity.ToString());
-
-                EditorGUILayout.LabelField("当前跳跃次数", _character.CurrentJumpCount.ToString());
-
-
-                int checkCount = (int)_checkCountInfo.GetValue(_character);
-                EditorGUILayout.LabelField("每秒射线检测次数", checkCount.ToString());
-                GUI.color = oldColor;
+                return;
             }
+
+            resultFoldout = EditorGUILayout.Foldout(resultFoldout, "运行状态", true);
+            if (!resultFoldout)
+            {
+                return;
+            }
+
+            EditorGUILayout.LabelField("已着地", CharacterControllerDiagnostics.IsGrounded(motor) ? "是" : "否");
+            EditorGUILayout.LabelField("接触墙面", motor.IsTouchingWall ? "是" : "否");
+            EditorGUILayout.LabelField("接触头顶", motor.IsTouchingCeiling ? "是" : "否");
+            EditorGUILayout.LabelField("速度", motor.Velocity.ToString());
+            EditorGUILayout.LabelField("当前跳跃次数", motor.CurrentJumpCount.ToString());
+            EditorGUILayout.LabelField(
+                new GUIContent("当前窗口检测次数", "CheckCount · 统计窗口随游戏时间整数秒推进，数值为当前窗口累计次数。"),
+                new GUIContent(CharacterControllerDiagnostics.ReadCheckCount(motor)?.ToString() ?? "不可用"));
         }
-
-
-
     }
+}
 
+namespace YLFramework.Editor
+{
+    internal static class MovementInspectorEvents
+    {
+        internal static void Draw(UnityEventDrawer drawer, SerializedProperty property, string label, string tooltip = null)
+        {
+            var content = new GUIContent(label, tooltip ?? property.name);
+            var rect = EditorGUILayout.GetControlRect(false, drawer.GetPropertyHeight(property, content));
+            using var scope = new EditorGUI.PropertyScope(rect, content, property);
+            // 原生 UnityEvent 处理绑定和参数；直接绘制可省略字段上的旧 Header。
+            drawer.OnGUI(rect, property, scope.content);
+            var header = new Rect(rect.x, rect.y, rect.width, EditorGUIUtility.singleLineHeight);
+            GUI.Label(header, new GUIContent(string.Empty, content.tooltip));
+        }
+    }
 }

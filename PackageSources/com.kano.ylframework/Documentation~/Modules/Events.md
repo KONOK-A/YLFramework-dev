@@ -96,11 +96,11 @@ changed.ResetOwner(); // 截断旧 owner 的在途快照；实例仍可重新注
 - 始终先代码监听、后 Inspector UnityEvent；代码异常仍阻断后续 UnityEvent。默认 `UnregisterAll()` 不动 Inspector 通道；显式 `UnregisterAll(true)` 把全部 20 个 UnityEvent 字段置 null，不重置物理掩码，仅断开组件的运行时通道，不改资产，也不清外部持有的旧 UnityEvent 对象。
 - `PhysicsLayerMask`（序列化字段 `physicsLayerMask`）仅过滤12个Collision/Trigger消息的**对方 GameObject 层**，3D/2D共用，同时约束代码和Inspector；八种指针/拖拽消息不受影响。默认AllLayers，显式None/0不接收物理通知；不修改Unity碰撞矩阵。一次回调入口只过滤一次，代码回调内改掩码只影响下一次消息，不承诺层变化后的Enter/Exit配对或对Stay去重。
 - 专用 LayerMask 物理监听、`OnAnimationEvent(string)` 和覆盖完整 EventTriggerType 的 UGUI 扩展各自独立；局部监听组件属于 Events，通用 UGUI 扩展属于 `YLFramework.Extensions`。
-- 原生 Inspector 位于 [`Editor/Foundation/Events/EventListenerEditor.cs`](../../Editor/Foundation/Events/EventListenerEditor.cs)，属于 `YLFramework.Editor`。隐藏 Script 字段，默认展开“Unity 事件中心”，按鼠标事件、碰撞事件、触发器事件展示 20 个中文标签；物理掩码与派生类额外字段通过附加属性显示。折叠和页签只保存在 Editor 会话，不写入组件。UnityEvent 使用原生 Drawer，支持多对象编辑、Undo/Redo 和 Prefab override/apply/revert，无需第三方 Inspector。
+- 在原生 Inspector 顶部用「对方物理层」筛选物理事件。所选组件的掩码均为空时（Unity 英文界面显示 `Nothing`），界面会提示物理事件不会转发。「事件回调」按「指针」「碰撞」「触发」展示 20 个 UnityEvent，物理回调按 `3D`、`2D` 分组。页签和折叠状态保存在 Editor 会话。派生组件字段继续可编辑，回调使用原生 UnityEvent Drawer，支持多对象编辑、Undo/Redo 和 Prefab override/apply/revert。 [Inspector 源码](../../Editor/Foundation/Events/EventListenerEditor.cs)
 
 ### 局部 Unity 监听组件
 
-- `YLFramework.Events.AnimationEventListener` 接收 AnimationClip 的 `OnAnimationEvent(string)`，转发至公开 `animationEvent`；不是 Animator 状态变化监听器。配置 Clip 时使用这个方法名，代码订阅使用该字段。
+- `YLFramework.Events.AnimationEventListener` 接收 AnimationClip 的 `OnAnimationEvent(string)`，将 String 参数原样传给公开的 `animationEvent`。在 Inspector 可复制 Function 名称并配置原生 UnityEvent 回调。
 - `YLFramework.Events.CollisionEventListener` / `TriggerEventListener` 各提供六个 3D / 2D UnityEvent，保留序列化字段 `layerMask`，可通过 `PhysicsLayerMask` 在运行时配置。新组件与 Reset 默认 AllLayers，持久化的显式 0 仍是 None；事件默认初始化，可直接 `AddListener`。
 - `YLFramework.Events.MonoEventListener` 提供默认初始化的 `onAwake/onStart/onEnable/onDisable/onDestroy` 五个 UnityEvent，直接对应本对象的原生生命周期；没有 Update、全局宿主、事件总线或 Root 初始化。组件在 `YLFramework/事件/` 菜单中可添加。
 - 需要观察首次Awake/OnEnable时，在Prefab或尚未激活的对象上预先配置；对active对象AddComponent后再AddListener不会补发已发生的回调。从未active对象的OnDestroy遵守Unity原生限制，不强制激活来补事件。
