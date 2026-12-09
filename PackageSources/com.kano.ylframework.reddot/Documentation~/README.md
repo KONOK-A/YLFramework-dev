@@ -77,7 +77,7 @@ public sealed class ReddotExample : MonoBehaviour
 
 ## 绑定指示器
 
-在 GameObject 上添加 `YLFramework/红点/Reddot` 组件，配置 Path 与 Indicator。当前序列化字段是 `path` / `indicator`，运行时属性是 `Path` / `Indicator`。
+在 GameObject 上添加 `YLFramework/红点/Reddot` 组件，配置「红点路径」和「显示对象」。单选时可复制规范路径，进入 Play Mode 后可展开「运行状态」查看路径聚合值和显示对象的激活状态。序列化字段为 `path` / `indicator`，运行时属性为 `Path` / `Indicator`。
 
 组件在启用时订阅自己的路径并立即刷新，停用或销毁时精确退订，不移除业务来源，也不主动重置指示器的现有显隐。`Refresh()` 可显式同步表现。
 

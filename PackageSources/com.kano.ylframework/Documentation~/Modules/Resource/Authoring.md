@@ -18,6 +18,8 @@
 
 在 Project 右键单选 Settings、Group 或已登记主资产，选择 **YLFramework → 在资源工作台中定位**。通过文件夹登记的成员会定位到来源登记。选中一个或多个资产后，可通过 **YLFramework → 添加到资源工作台…** 打开添加表单。Project 菜单查找主资产和添加资产时优先使用窗口当前的 Settings，否则使用工程默认设置。Editor 脚本可调用 `ResourceWorkbenchWindow.OpenWorkbench()`。使用资源地址或官方引用的 `ResourceImage` 也提供 Inspector 定位。
 
+`ResourceImage` Inspector 按 `Location`、`Catalog`、`Atlas` 显示来源字段。`Catalog` 和 `Atlas` 会标出当前使用 `AssetReference` 还是 `Address`。在 Play Mode 中选中正在运行的对象，可查看最近请求和错误详情。「清空图片输入」会清空 URL／本地路径、`Address` 和 `AssetReference`，并通过 `ResourceImage.Clear()` 释放组件持有的图片。
+
 点击顶栏当前环境名称可切换当前 Settings 的 Active Profile。下拉菜单会勾选当前 Profile，预览和构建使用它的路径变量。切换形成一次 Undo，需另行保存资源配置才会写入项目。旧格式、只读或活动 ID 失效时，可查看原因并在官方 Profiles 工具中处理。
 
 ## 资源编排

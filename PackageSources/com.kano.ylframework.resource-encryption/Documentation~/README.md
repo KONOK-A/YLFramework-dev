@@ -19,6 +19,8 @@
 
 安装本包后，在 **工作台 → 构建与交付 → 加密交付概览** 核对当前 Settings 的保护组数量、参与构建数量、`Embedded`／`RemoteHttps` 模式、`keyId` 配置状态和公有依赖豁免数量。参与构建数量只统计实际启用保护的组。Unity 6 分别检查分组、Bundle Schema 和加密 Schema 的开关。报告显示标识是否缺失或符合格式，可通过行内按钮定位对应组或 Schema。面板只检查可只读确定的配置，依赖闭包、制品放置、密钥与签名交由正式发布流程核验。
 
+在 Addressables 分组或 Schema 资产的 Inspector 可修改交付方式和 `keyId`。单选时，展开「公有依赖豁免」可按索引核对 GUID 和定位资产。「配置检查」显示当前分组的加密构建开关和本地字段问题。
+
 存在保护组或 Provider 配对问题时，普通全量／更新构建卡片和确认页会显示提醒。由项目构建脚本调用 `EncryptedBundleExporter.Build` 生成固定交付，或按[签名内容更新与重启回滚](#签名内容更新与重启回滚)调用 `BuildVersionedBaseline`／`BuildVersionedUpdate`。
 
 ## 固定交付的配置与构建

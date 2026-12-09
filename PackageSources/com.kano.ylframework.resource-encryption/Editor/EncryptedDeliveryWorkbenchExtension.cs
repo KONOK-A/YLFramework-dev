@@ -308,7 +308,7 @@ namespace YLFramework.Resource.Encryption.Editor
             return false;
         }
 
-        private static bool UsesProvider(SerializedType serialized, Type expected)
+        internal static bool UsesProvider(SerializedType serialized, Type expected)
         {
             if (serialized.ClassName != expected.FullName || string.IsNullOrWhiteSpace(serialized.AssemblyName))
             {
