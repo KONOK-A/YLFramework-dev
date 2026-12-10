@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
@@ -7,397 +6,334 @@ using YLFramework.StateMachine;
 
 namespace YLFramework.Editor.StateMachine
 {
-    /// <summary>图窗口左侧的配置切换和参数编辑区域，运行时可通过参数 Value 通知驱动过渡。</summary>
-    internal class ParamLayer : GraphLayer
+    /// <summary>显示配置参数和运行副本的实时值。</summary>
+    internal sealed class ParamLayer : GraphLayer
     {
+        private const float Spacing = 8;
+        private const string NameField = "YL.Fsm.ParameterName";
 
-        #region 字段
-        private ReorderableList _reorderableList;
-        private ReorderableList _reorderableListStates;
-        private Vector2 _scrollView;
+        private RuntimeFsmController _controller;
+        private ReorderableList _parameters;
+        private Vector2 _scroll;
+        private bool _canEdit;
+        private bool _isRuntime;
+        private FsmParameterData _renaming;
+        private string _nameBeforeEdit;
+        private string _nameDraft;
+        private int _nameControlId;
+        private bool _shouldClearNameFocus;
 
-        // 参数区域
-        //private Rect paramLabelRect;
-        //private Rect paramValueRect;
-        //const float param_value_width = 50f;
-        //const float param_value_padding = 2f;
-
-        private bool _isRenaming = false;
-        private string _newName;
-        private List<FsmParameterData> _emptyList = new List<FsmParameterData>();
-
-        private Rect _headerRect = new Rect();
-
-        private string[] _toolbars = new string[] { "Controllers", "Paramters" };
-        private int _select = 1;
-
-        private int _index = 0;
-
-        //private Vector3[] lines = new Vector3[2];
-        #endregion
-
-        #region 重写方法
-
-        /// <summary>绘制配置与参数页签，并按当前页签显示对应列表。</summary>
-        /// <param name="rect">左侧区域的绘制范围。</param>
-        public override void OnGUI(Rect rect)
-        {
-            rect.Set(rect.x + 2, rect.y, rect.width, rect.height);
-
-            base.OnGUI(rect);
-
-            _headerRect.Set(rect.x, rect.y, rect.width, 20);
-
-            //EditorGUI.DrawRect(headerRect, ColorConst.ParaBackground);
-
-            _headerRect.Set(_headerRect.x + 5, _headerRect.y, 150, _headerRect.height);
-            _select = GUI.Toolbar(_headerRect, _select, _toolbars, "toolbarbuttonLeft");
-
-            //Handles.color = Color.black;
-            //Handles.DrawLine(new Vector2(rect.x, rect.y + headerRect.height), new Vector2(rect.x + rect.width, rect.y + headerRect.height));
-            //Handles.DrawLine(new Vector2(rect.x + rect.width, rect.y), new Vector2(rect.x + rect.width, rect.y + rect.height));
-            rect.Set(rect.x, rect.y + 20, rect.width, rect.height);
-
-            //EditorGUI.DrawRect(rect, ColorConst.ParaBackground);
-            //GUI.Box(rect, string.Empty, GUI.skin.GetStyle("CN Box"));
-
-            if (_select == 1)
-            {
-                DrawParamters(rect);
-            }
-            else
-            {
-                DrawStates(rect);
-            }
-
-
-        }
-
-        /// <summary>延迟创建参数列表控件并绑定当前配置参数，没有配置时绘制禁用的空列表。</summary>
-        private void DrawParamters(Rect rect)
-        {
-            if (_reorderableList == null)
-            {
-                if (Context.Instance.RuntimeFsmController != null)
-                {
-                    _reorderableList = new ReorderableList(Context.Instance.RuntimeFsmController.parameters, typeof(FsmParameterData), true, true, true, true);
-                }
-                else
-                {
-                    _reorderableList = new ReorderableList(_emptyList, typeof(FsmParameterData), true, true, true, true);
-                }
-
-                _reorderableList.drawHeaderCallback += HeaderCallbackDelegate;
-                _reorderableList.onAddDropdownCallback += OnAddDropdownCallback;
-                _reorderableList.onRemoveCallback += OnRemoveCallback;
-                _reorderableList.drawElementCallback += DrawElementCallback;
-
-                _reorderableList.onCanRemoveCallback += OnCanRemoveCallback;
-                _reorderableList.onCanAddCallback += OnCanRemoveCallback;
-            }
-
-            if (Context.Instance.RuntimeFsmController != null)
-            {
-                _reorderableList.list = Context.Instance.RuntimeFsmController.parameters;
-            }
-            else
-            {
-                _reorderableList.list = _emptyList;
-            }
-
-            EditorGUI.BeginDisabledGroup(Context.Instance.RuntimeFsmController == null);
-
-            GUILayout.BeginArea(rect);
-            _scrollView = GUILayout.BeginScrollView(_scrollView);
-            _reorderableList.DoLayoutList();
-            GUILayout.EndScrollView();
-            GUILayout.EndArea();
-
-            EditorGUI.EndDisabledGroup();
-        }
-
-        /// <summary>绘制上下文中的可用配置列表，并通过行选择切换当前配置索引。</summary>
-        private void DrawStates(Rect rect)
-        {
-            if (_reorderableListStates == null)
-            {
-
-                _reorderableListStates = new ReorderableList(Context.Instance.RuntimeFsmControllers, typeof(RuntimeFsmController), false, true, false, false);
-
-                _reorderableListStates.headerHeight = 0;
-                _reorderableListStates.drawElementCallback += DrawStateElementCallback;
-                _reorderableListStates.onSelectCallback += OnStateChanged;
-            }
-
-            for (int i = 0; i < Context.Instance.RuntimeFsmControllers.Count; i++)
-            {
-                if (Context.Instance.RuntimeFsmControllers[i] == null)
-                {
-                    Context.Instance.RuntimeFsmControllers.RemoveAt(i);
-                    i--;
-                }
-            }
-
-            _reorderableListStates.list = Context.Instance.RuntimeFsmControllers;
-
-            GUILayout.BeginArea(rect);
-            _scrollView = GUILayout.BeginScrollView(_scrollView);
-            _reorderableListStates.DoLayoutList();
-            GUILayout.EndScrollView();
-            GUILayout.EndArea();
-        }
-
-        /// <summary>在左侧区域单击时清空图的上下文选择。</summary>
-        public override void ProcessEvents()
-        {
-            base.ProcessEvents();
-            if (Event.current.type == EventType.MouseDown && Event.current.button == 0 &&
-                Position.Contains(Event.current.mousePosition)
-                )
-            {
-                Context.Instance.ClearSelections();
-            }
-        }
-
-        /// <summary>沿用基础层的选择处理，并终止当前参数重命名状态。</summary>
-        public override void OnLostFocus()
-        {
-            base.OnLostFocus();
-            _isRenaming = false;
-        }
-
-        #endregion
-
-        #region 方法
-        /// <summary>为宿主窗口建立参数区域，列表控件在首次绘制时创建。</summary>
-        /// <param name="editorWindow">拥有此区域的窗口。</param>
         public ParamLayer(EditorWindow editorWindow) : base(editorWindow)
         {
-
         }
 
-        /// <summary>显示参数类型菜单，选择后由参数工厂创建对应定义。</summary>
-        private void OnAddDropdownCallback(Rect buttonRect, ReorderableList list)
+        public override void OnGUI(Rect rect)
         {
-            GenericMenu menu = new GenericMenu();
-
-            for (int i = 0; i < Enum.GetValues(typeof(ParameterType)).Length; i++)
+            base.OnGUI(rect);
+            var controller = Context.Instance.RuntimeFsmController;
+            bool canEdit = controller && !EditorApplication.isPlayingOrWillChangePlaymode;
+            _isRuntime = FsmEditorWindow.IsRuntimePreview(controller);
+            if (controller != _controller || _canEdit != canEdit ||
+                (controller && !ReferenceEquals(_parameters?.list, controller.parameters)))
             {
-                ParameterType v = (ParameterType)Enum.GetValues(typeof(ParameterType)).GetValue(i);
-                menu.AddItem(new GUIContent(v.ToString()), false, () =>
-                {
-
-                    FsmParameterFactory.CreateParamter(Context.Instance.RuntimeFsmController, v);
-                });
+                Bind(controller, canEdit);
             }
 
-            menu.ShowAsContext();
-        }
+            ClearNameFocus();
+            var evt = Event.current;
+            bool clickInPanel = evt.type == EventType.MouseDown && evt.button == 0 &&
+                rect.Contains(evt.mousePosition);
+            rect.x += Spacing;
+            rect.width = Mathf.Max(0, rect.width - Spacing * 2);
+            using var area = new GUILayout.AreaScope(rect);
+            using var scroll = new EditorGUILayout.ScrollViewScope(_scroll);
+            _scroll = scroll.scrollPosition;
+            GUILayout.Space(8);
 
-        /// <summary>将当前行删除请求交给参数工厂处理引用确认及 Undo。</summary>
-        private void OnRemoveCallback(ReorderableList list)
-        {
-            FsmParameterFactory.RemoveParamter(Context.Instance.RuntimeFsmController, list.index);
-        }
-
-        /// <summary>绘制参数名称、类型和值；非运行期记录值修改 Undo，运行期写 Value 同步触发条件通知。</summary>
-        private void DrawElementCallback(Rect rect, int index, bool isActive, bool isFocused)
-        {
-            if (Context.Instance.RuntimeFsmController == null)
+            if (!_controller)
             {
+                EditorGUILayout.HelpBox("选择控制器后可查看参数。", MessageType.Info);
                 return;
             }
 
-            if (index < 0 || index >= Context.Instance.RuntimeFsmController.parameters.Count)
+            if (_parameters == null)
             {
+                EditorGUILayout.HelpBox("当前配置缺少参数列表。", MessageType.Error);
                 return;
             }
 
-            FsmParameterData parameter = Context.Instance.RuntimeFsmController.parameters[index];
+            var listRect = GUILayoutUtility.GetRect(0f, _parameters.GetHeight(), GUILayout.ExpandWidth(true));
+            if (clickInPanel && evt.type == EventType.MouseDown && !listRect.Contains(evt.mousePosition))
+            {
+                ClearSelection();
+                GUIUtility.keyboardControl = 0;
+                EditorGUIUtility.editingTextField = false;
+                ClearNameFocus();
+                evt.Use();
+            }
 
+            _parameters.DoList(listRect);
+            int index = _parameters.index;
+            if (_renaming != null && (!_parameters.IsSelected(index) || index < 0 || index >= _parameters.list.Count ||
+                !ReferenceEquals(_parameters.list[index], _renaming)))
+            {
+                CommitNameEdit();
+                ClearNameFocus();
+            }
+        }
+
+        internal void ClearSelection()
+        {
+            CommitNameEdit();
+            _parameters?.ClearSelection();
+        }
+
+        internal void CommitNameEdit()
+        {
+            var parameter = _renaming;
             if (parameter == null)
             {
                 return;
             }
 
-            rect.width *= 0.6f;
+            var controller = _controller;
+            string before = _nameBeforeEdit;
+            string draft = _nameDraft;
+            CancelNameEdit();
 
-            if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && rect.Contains(Event.current.mousePosition) && isFocused)
+            if (_canEdit && controller && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                controller.parameters != null &&
+                ReferenceEquals(_parameters?.list, controller.parameters) &&
+                controller.parameters.Contains(parameter) && parameter.name == before && draft != before)
             {
-                _isRenaming = true;
-                this._index = index;
+                FsmParameterFactory.RenameParamter(controller, parameter, draft);
+            }
+        }
+
+        internal void CancelNameEdit()
+        {
+            _renaming = null;
+            _nameBeforeEdit = null;
+            _nameDraft = null;
+            _shouldClearNameFocus = _nameControlId != 0;
+        }
+
+        private void Bind(RuntimeFsmController controller, bool canEdit)
+        {
+            CancelNameEdit();
+            _controller = controller;
+            _canEdit = canEdit;
+            _scroll = Vector2.zero;
+            _parameters = null;
+            if (!_controller || _controller.parameters == null)
+            {
+                return;
             }
 
-            if (Event.current.type == EventType.MouseDown && Event.current.button == 0 &&
-                !rect.Contains(Event.current.mousePosition) && index == _reorderableList.index)
-            {
-                EditorApplication.delayCall += () =>
-                {
-                    _isRenaming = false;
-                };
+            _parameters = new ReorderableList(_controller.parameters, typeof(FsmParameterData), canEdit, true, true, true);
+            _parameters.drawHeaderCallback = DrawHeader;
+            _parameters.drawElementCallback = DrawParameter;
+            _parameters.onCanAddCallback = _ => _canEdit;
+            _parameters.onAddDropdownCallback = (anchor, _) => CreateAddMenu(_controller).DropDown(anchor);
+            _parameters.onCanRemoveCallback = CanRemoveParameter;
+            _parameters.onRemoveCallback = RemoveParameter;
+            _parameters.onReorderCallback = _ => _controller.Save();
+        }
 
-                GUI.FocusControl(null);
+        private bool CanRemoveParameter(ReorderableList list)
+        {
+            // Unity 的 index 在没有选中项时会回退到最后一行。
+            int index = list.index;
+            return _canEdit && _controller && ReferenceEquals(list.list, _controller.parameters) &&
+                index >= 0 && index < list.count && list.IsSelected(index);
+        }
+
+        private void RemoveParameter(ReorderableList list)
+        {
+            if (!CanRemoveParameter(list))
+            {
+                return;
             }
 
-            if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Return)
+            int count = list.count;
+            FsmParameterFactory.RemoveParamter(_controller, list.index);
+            if (list.count < count)
             {
-                EditorApplication.delayCall += () =>
-                {
-                    _isRenaming = false;
-                };
-
+                list.ClearSelection();
+                GUIUtility.keyboardControl = 0;
+                EditorGUIUtility.editingTextField = false;
             }
+        }
 
-            if (_isRenaming && index == _reorderableList.index)
+        private static GenericMenu CreateAddMenu(RuntimeFsmController controller)
+        {
+            var menu = new GenericMenu();
+            foreach (ParameterType type in Enum.GetValues(typeof(ParameterType)))
             {
-                EditorGUI.BeginChangeCheck();
-                _newName = EditorGUI.DelayedTextField(rect, parameter.name);
-                if (EditorGUI.EndChangeCheck() && this._index == index)
+                menu.AddItem(new GUIContent(type.ToString()), false, () =>
                 {
-                    _isRenaming = false;
-                    if (parameter.name.Equals(_newName))
+                    if (controller && controller == Context.Instance.RuntimeFsmController &&
+                        !EditorApplication.isPlayingOrWillChangePlaymode)
                     {
-                        return;
+                        FsmParameterFactory.CreateParamter(controller, type);
                     }
+                });
+            }
 
-                    FsmParameterFactory.RenameParamter(Context.Instance.RuntimeFsmController, parameter, _newName);
-                }
+            return menu;
+        }
+
+        private void DrawHeader(Rect rect)
+        {
+            rect.xMin += _canEdit ? 16 : 0;
+            GetColumns(rect, out var name, out var type, out var value);
+            GUI.Label(name, "名称", EditorStyles.miniLabel);
+            GUI.Label(type, "类型", EditorStyles.miniLabel);
+            GUI.Label(value, _isRuntime ? "实时值" : "默认值", EditorStyles.miniLabel);
+        }
+
+        private void DrawParameter(Rect rect, int index, bool isActive, bool _)
+        {
+            if (index < 0 || index >= _controller.parameters.Count || _controller.parameters[index] == null)
+            {
+                return;
+            }
+
+            var parameter = _controller.parameters[index];
+            rect.height = EditorGUIUtility.singleLineHeight;
+            rect.y += 1;
+            GetColumns(rect, out var name, out var type, out var value);
+            if (_canEdit)
+            {
+                DrawName(name, parameter, index, isActive);
             }
             else
             {
-                GUI.Label(rect, parameter.name);
+                GUI.Label(name, StateStyles.FitLabel(parameter.name, EditorStyles.label, name.width));
             }
 
-            rect.x += rect.width;
-            rect.width /= 3;
-            EditorGUI.BeginDisabledGroup(true);
-            GUI.Label(rect, GetParameterType(parameter));
-            EditorGUI.EndDisabledGroup();
-            rect.x += rect.width;
+            GUI.Label(type, parameter.parameterType.ToString(), EditorStyles.miniLabel);
 
-            float value = parameter.Value;
-            switch (parameter.parameterType)
+            using var disabled = new EditorGUI.DisabledScope(!_canEdit && !_isRuntime);
+            float previous = parameter.Value;
+            EditorGUI.BeginChangeCheck();
+            float next = DrawValue(value, parameter.parameterType, previous);
+            if (EditorGUI.EndChangeCheck() && next != previous)
             {
-                case ParameterType.Float:
-                    value = EditorGUI.FloatField(rect, value);
-                    break;
-                case ParameterType.Int:
-                    value = EditorGUI.IntField(rect, (int)value);
-                    break;
-                case ParameterType.Bool:
-                    value = EditorGUI.Toggle(rect, value == 1) ? 1 : 0;
-                    break;
-                case ParameterType.Trigger:
-                    value = EditorGUI.Toggle(rect, value == 1, StateStyles.Named("Radio", EditorStyles.radioButton)) ? 1 : 0;
-                    break;
-            }
-            if (value != parameter.Value)
-            {
-                if (!Application.isPlaying)
+                if (_canEdit)
                 {
-                    Undo.RecordObject(Context.Instance.RuntimeFsmController, "Change FSM Parameter");
+                    Undo.RecordObject(_controller, "修改状态机参数");
                 }
 
-                parameter.Value = value;
-                Context.Instance.RuntimeFsmController.Save();
-            }
-
-        }
-
-        /// <summary>将参数语义类型转换为界面使用的固定标签，未知类型显示空文本。</summary>
-        private string GetParameterType(FsmParameterData parameter)
-        {
-            switch (parameter.parameterType)
-            {
-                case ParameterType.Float:
-                    return "Float";
-                case ParameterType.Int:
-                    return "Int";
-                case ParameterType.Bool:
-                    return "Bool";
-                case ParameterType.Trigger:
-                    return "Trigger";
-            }
-
-            return string.Empty;
-        }
-
-        /// <summary>绘制配置行的当前项标记、图标和名称，不切换执行状态。</summary>
-        private void DrawStateElementCallback(Rect rect, int index, bool isActive, bool isFocused)
-        {
-            if (index < 0 || index >= Context.Instance.RuntimeFsmControllers.Count)
-            {
-                return;
-            }
-
-            RuntimeFsmController controller = Context.Instance.RuntimeFsmControllers[index];
-
-            //if (controller == null) return;
-
-            try
-            {
-                GUIContent content = EditorGUIUtility.IconContent("AnimatorController Icon");
-
-                if (controller == Context.Instance.RuntimeFsmController)
+                parameter.Value = next;
+                if (_canEdit)
                 {
-                    GUI.Label(new Rect(rect.x, rect.y, rect.height, rect.height), "✓");
+                    _controller.Save();
+                }
+            }
+        }
+
+        private void DrawName(Rect rect, FsmParameterData parameter, int index, bool isActive)
+        {
+            var evt = Event.current;
+            if (ReferenceEquals(_renaming, parameter))
+            {
+                if (!GUI.enabled || parameter.name != _nameBeforeEdit)
+                {
+                    CancelNameEdit();
+                }
+                else if (GUIUtility.keyboardControl != _nameControlId ||
+                    (evt.rawType == EventType.MouseDown && !rect.Contains(evt.mousePosition)))
+                {
+                    CommitNameEdit();
+                }
+                else if (evt.type == EventType.KeyDown)
+                {
+                    if (evt.keyCode == KeyCode.Escape)
+                    {
+                        CancelNameEdit();
+                        evt.Use();
+                    }
+                    else if (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter)
+                    {
+                        CommitNameEdit();
+                        evt.Use();
+                    }
                 }
 
-                GUI.Label(new Rect(rect.x + rect.height, rect.y, rect.height, rect.height), content);
-                rect.Set(rect.x + rect.height * 2, rect.y, rect.width - rect.height, rect.height);
-                GUI.Label(rect, controller == null ? "None" : controller.name);
+                ClearNameFocus();
             }
-            catch (Exception)
+
+            bool startsRename = GUI.enabled && !ReferenceEquals(_renaming, parameter) &&
+                evt.type == EventType.MouseDown && evt.button == 0 && evt.clickCount == 2 &&
+                rect.Contains(evt.mousePosition);
+            if (startsRename)
             {
+                CommitNameEdit();
+                ClearNameFocus();
+                _parameters.index = index;
+                _renaming = parameter;
+                _nameBeforeEdit = parameter.name;
+                _nameDraft = parameter.name;
             }
 
+            if (!ReferenceEquals(_renaming, parameter))
+            {
+                string tooltip = parameter.name;
+                if (isActive)
+                {
+                    EditorGUIUtility.AddCursorRect(rect, MouseCursor.Text);
+                    tooltip += "\n双击重命名";
+                }
 
+                GUI.Label(rect, StateStyles.FitLabel(parameter.name, EditorStyles.label, rect.width, tooltip));
+                return;
+            }
+
+            GUI.SetNextControlName(NameField);
+            // 列表选择可能先移除输入框，草稿要在输入时保留。
+            _nameDraft = EditorGUI.TextField(rect, _nameDraft);
+            if (GUI.GetNameOfFocusedControl() == NameField)
+            {
+                _nameControlId = GUIUtility.keyboardControl;
+            }
         }
 
-        /// <summary>仅在非运行期允许列表增删参数定义。</summary>
-        private bool OnCanRemoveCallback(ReorderableList list)
+        private void ClearNameFocus()
         {
-            return Application.isPlaying == false;
-        }
-
-
-        /// <summary>把配置列表选择同步到上下文索引，供图视图在更新时切换显示。</summary>
-        private void OnStateChanged(ReorderableList list)
-        {
-            if (Context.Instance.RuntimeFsmControllers == null || Context.Instance.RuntimeFsmControllers.Count == 0)
+            if (!_shouldClearNameFocus)
             {
                 return;
             }
 
-            if (Context.Instance.RuntimeFsmController == Context.Instance.RuntimeFsmControllers[list.index])
+            if (GUIUtility.keyboardControl == _nameControlId)
             {
-                return;
+                GUI.FocusControl(null);
+                EditorGUIUtility.editingTextField = false;
             }
 
-            Context.Instance.FsmControllerIndex = list.index;
+            _nameControlId = 0;
+            _shouldClearNameFocus = false;
         }
 
-
-        /// <summary>绘制参数名称、类型和值三列的标题。</summary>
-        private void HeaderCallbackDelegate(Rect rect)
+        private static void GetColumns(Rect rect, out Rect name, out Rect type, out Rect value)
         {
-            rect.width *= 0.6f;
-            rect.x += 15;
-            GUI.Label(rect, "名称");
-            rect.x += rect.width;
-            rect.width /= 3;
-            rect.x -= 10;
-            GUI.Label(rect, "类型");
-            rect.x += rect.width;
-            rect.x -= 5;
-            GUI.Label(rect, "值");
+            float valueWidth = Mathf.Clamp(rect.width * 0.27f, 48, 72);
+            const float TypeWidth = 44;
+            const float Gap = 5;
+            name = new Rect(rect.x, rect.y, Mathf.Max(20, rect.width - valueWidth - TypeWidth - Gap * 2), rect.height);
+            type = new Rect(name.xMax + Gap, rect.y, TypeWidth, rect.height);
+            value = new Rect(type.xMax + Gap, rect.y, valueWidth, rect.height);
         }
 
-        #endregion
-
-
-
-
+        private static float DrawValue(Rect rect, ParameterType type, float value) => type switch
+        {
+            ParameterType.Float => EditorGUI.FloatField(rect, value),
+            ParameterType.Int => EditorGUI.IntField(rect, (int)value),
+            ParameterType.Bool => EditorGUI.Toggle(rect, value == 1) ? 1 : 0,
+            ParameterType.Trigger => EditorGUI.Toggle(rect, value == 1,
+                StateStyles.Named("Radio", EditorStyles.radioButton)) ? 1 : 0,
+            _ => value
+        };
     }
-
 }

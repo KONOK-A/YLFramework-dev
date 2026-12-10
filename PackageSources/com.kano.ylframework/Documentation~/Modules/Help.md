@@ -54,16 +54,21 @@ Runtime / Editor 主体的 `autoReferenced` 为 true；具体程序集依赖见[
 
 ```text
 注册：模块 Editor 程序集 [InitializeOnLoad] 静态构造 → HelpRegistry.Register(id, displayName, factory)
-打开：菜单 YLFramework/帮助 或模块快捷菜单 → HelpWindow.Open(id) → SelectModule → LoadModule
+打开：菜单 YLFramework/帮助 → HelpWindow.Open() → 在模块下拉中选择模块
+定位：所属界面调用 HelpWindow.Open(id) → SelectModule → LoadModule
 构建：registration.Create()（调用工厂）→ HelpApiIndex.Build（反射 + XML + Documentation 覆盖合并）
 交互：OnGUI → 页签/模块下拉/搜索/返回；注册表变更时检查当前注册项，替换后重建内容
 ```
+
+宽窗同时显示目录与正文，可拖动分隔条。窄窗默认用全宽显示正文，点击「目录」查看条目，点击「正文」或目录中的当前条目可回到原阅读位置。输入关键词后目录显示当前模块及页签的结果。选择一项后可在正文中查看匹配高亮，API 成员结果会定位到对应的 C# 签名。点击「返回」或按 `Alt+←` 可回到上一阅读或搜索位置。
+
+类型声明、成员签名和指南示例显示 C# 语法颜色。可以选取片段或点击「复制」取得原文，搜索命中通过底色标出。
 
 <a id="extension-points"></a>
 
 ## 接入方式
 
-- 新增模块帮助 = 一个提供方类：`[InitializeOnLoad]` 静态构造中 `HelpRegistry.Register(id, 显示名, Func<HelpModule>)`，并提供模块菜单调用 `HelpWindow.Open(id)`。**不存在 provider 接口**，注册协议就是唯一契约。
+- 新增模块帮助时，在提供方的 `[InitializeOnLoad]` 静态构造中调用 `HelpRegistry.Register(id, 显示名, Func<HelpModule>)`，注册项会出现在统一帮助的模块下拉中。所属界面的帮助按钮可调用 `HelpWindow.Open(id)`。
 - 内容扩展：`HelpPage` / `HelpBlock` 工厂方法；`XmlPaths` 指定实际编译器 XML；通用 `Documentation` 是显式可选覆盖能力，不要求每个提供方维护一套成员模板。`CollapsedGuideGroups` / `CollapsedApiGroups` 控制初始折叠。
 - 无渲染扩展点：窗口与渲染为固定 IMGUI 实现，相关类型多为 internal。
 
@@ -84,9 +89,6 @@ internal static class InventoryHelp
                 HelpBlock.Paragraph("初始化", "在业务入口初始化背包。"))
         }
     });
-
-    [MenuItem("Game/背包帮助")]
-    private static void Open() => HelpWindow.Open("inventory");
 }
 ```
 
@@ -95,10 +97,10 @@ internal static class InventoryHelp
 ## 注册、XML 与菜单
 
 - HelpKit 自身不注册帮助模块；打开 `YLFramework/帮助` 可看到 Core、Foundation / Tools、ActionKit、AudioKit。
-- 窗口标题："项目帮助"或 "`<DisplayName>` 帮助"。
-- 模块快捷菜单：`YLFramework/Action/帮助`、`YLFramework/Audio/帮助`；稳定注册 id 为 `actionkit` / `audiokit`，显示名仍为 ActionKit / AudioKit。
-- `YLFramework/Core/帮助` 的稳定 id 为 `core`：Module/MVC、View/UI 最小接入、现有生成器入口、依赖边界，以及编译器诊断的作用域、配置与源码重建。详细规则只维护在 [Attributes](Attributes.md#core-使用诊断)，Help 按共享目录展示，不另存固定规则数量。
-- `YLFramework/Toolkit/帮助` 的稳定 id 为 `foundation-tools`：Foundation、Tools、Attributes 的简洁导航与精选真实 API。CustomClassNameGui/CustomPropertyGui 仍是显式扩展元数据，不宣称已有自动 Inspector 平台。
+- 窗口标题为 `YL 框架帮助`，选中模块后显示 `YL <DisplayName> 帮助`。
+- ActionKit 和 AudioKit 的稳定注册 id 分别为 `actionkit` 和 `audiokit`。
+- Core 的稳定注册 id 为 `core`，内容包括 Module/MVC、View/UI 最小接入、生成器入口、依赖边界，以及编译器诊断的作用域、配置与源码重建。Help 依据共享目录展示 [Attributes 规则](Attributes.md#core-使用诊断)。
+- Foundation / Tools 的稳定注册 id 为 `foundation-tools`，内容包括 Foundation、Tools、Attributes 的导航与精选 API。CustomClassNameGui/CustomPropertyGui 仍是显式扩展元数据。
 - 内容工厂在实际加载模块时惰性调用；窗口复用未变化的当前注册项，切换模块或替换该注册项才重新构建。API 索引只读取元数据与文档，不执行成员或示例，也不初始化 Runtime 宿主。
 - Action/Audio Provider 按所属 namespace 的精确或点分边界筛选类型；Core/Foundation-Tools 直接列出精选类型，共享 Runtime 不意味着展示全程序集。Observable / Audio bridge 内建，只有 DOTween 指南保留 optional 门控。
 - 主包 [`Runtime/csc.rsp`](../../Runtime/csc.rsp) 生成 `Library/YLFramework.Runtime.xml`，覆盖 Action、Observable、Audio、bridge；optional 生成 `Library/YLFramework.Actions.DOTween.xml`。选装 DataAssets/Localization 输出各自程序集 XML，但没有自动新增 HelpProvider。`XmlPaths` 按真实 Assembly key 去重。

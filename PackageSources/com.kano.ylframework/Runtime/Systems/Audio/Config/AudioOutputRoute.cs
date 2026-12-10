@@ -1,4 +1,5 @@
 using System;
+using UnityEngine;
 using UnityEngine.Audio;
 
 namespace YLFramework.Audio
@@ -11,10 +12,13 @@ namespace YLFramework.Audio
         public enum RouteMode
         {
             /// <summary>随所属分类的当前默认输出组变化。</summary>
+            [InspectorName("继承分类默认路由")]
             Inherit,
             /// <summary>使用请求显式指定的有效输出组。</summary>
+            [InspectorName("混音器组")]
             MixerGroup,
             /// <summary>绕过分类默认组和显式组，直接输出。</summary>
+            [InspectorName("直接输出")]
             Direct
         }
 
@@ -41,19 +45,19 @@ namespace YLFramework.Audio
         {
             if ((uint)Mode > (uint)RouteMode.Direct)
             {
-                throw new ArgumentOutOfRangeException(nameof(Mode));
+                throw new ArgumentOutOfRangeException(nameof(Mode), "请选择有效的路由模式。");
             }
 
             if (Mode == RouteMode.MixerGroup)
             {
                 if (!Group)
                 {
-                    throw new ArgumentException("A mixer route requires a live output group.", nameof(Group));
+                    throw new ArgumentException("混音器组路由要求有效的输出组。", nameof(Group));
                 }
             }
             else if (HasReference(Group))
             {
-                throw new ArgumentException("Only a MixerGroup route can contain an output group.", nameof(Group));
+                throw new ArgumentException("仅混音器组（MixerGroup）路由允许设置输出组。", nameof(Group));
             }
         }
 

@@ -63,6 +63,7 @@ namespace YLFramework.Integrations.Excel.Editor
     public sealed class ExcelImportPlan : IDisposable
     {
         private readonly List<string> _errors = new List<string>();
+        private Dictionary<int, string> _errorSummaries;
         private readonly List<ExcelChange> _changes = new List<ExcelChange>();
         private Action _apply;
         private Action _release;
@@ -81,6 +82,16 @@ namespace YLFramework.Integrations.Excel.Editor
 
         // 记录一条会阻止提交的预检错误。
         internal void Error(string error) => _errors.Add(error);
+
+        internal void ReportWorkbookReadError(string detail)
+        {
+            _errorSummaries ??= new Dictionary<int, string>();
+            _errorSummaries.Add(_errors.Count, "无法读取 .xlsx 工作簿。请检查文件及其访问权限。");
+            Error(detail);
+        }
+
+        internal string GetErrorSummary(int index) =>
+            _errorSummaries != null && _errorSummaries.TryGetValue(index, out string summary) ? summary : null;
         // 安装应用与暂存资源释放回调，由计划在处理终态时调用。
         internal void Prepare(Action commit, Action cleanup = null)
         {
@@ -99,7 +110,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
             if (Result != ExcelCommitResult.Pending)
             {
-                throw new InvalidOperationException("The import plan is already resolved.");
+                throw new InvalidOperationException("导入计划已结束，无法添加校验。");
             }
 
             check();

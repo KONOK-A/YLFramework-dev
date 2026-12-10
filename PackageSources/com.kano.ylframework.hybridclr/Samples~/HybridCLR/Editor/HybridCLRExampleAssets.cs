@@ -22,18 +22,18 @@ namespace YLFramework.Samples.HybridCLR.Editor
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
             {
-                throw new InvalidOperationException("Create sample assets in a settled Editor.");
+                throw new InvalidOperationException("请等待 Editor 空闲后再创建示例资产。");
             }
             if (!settings || !codeGroup || !sampleGroup || codeGroup.Settings != settings || sampleGroup.Settings != settings ||
                 codeGroup.ReadOnly || sampleGroup.ReadOnly)
             {
-                throw new ArgumentException("Explicitly select existing writable official code/sample groups belonging to the same Settings.");
+                throw new ArgumentException("请选择同一 Addressables 设置下现有的可写代码分组和示例分组。");
             }
 
             if (string.IsNullOrEmpty(assetDirectory) || !assetDirectory.StartsWith("Assets/", StringComparison.Ordinal) ||
                 assetDirectory.Contains('\\') || assetDirectory.Contains("..") || Directory.Exists(assetDirectory) || File.Exists(assetDirectory))
             {
-                throw new ArgumentException("Choose a new explicit Assets directory.", nameof(assetDirectory));
+                throw new ArgumentException("请明确指定 Assets/ 下的新目录。", nameof(assetDirectory));
             }
 
             var parent = Path.GetDirectoryName(assetDirectory).Replace('\\', '/');
@@ -61,7 +61,7 @@ namespace YLFramework.Samples.HybridCLR.Editor
                 source.AddComponent(entry.GetType("YLFramework.Samples.HybridCLR.HotUpdate.ExampleBehaviour", true));
                 if (!PrefabUtility.SaveAsPrefabAsset(source, prefabPath))
                 {
-                    throw new IOException("Could not save the owned hot-script prefab.");
+                    throw new IOException("无法保存示例的热更新脚本 Prefab。");
                 }
             }
             finally
@@ -84,7 +84,7 @@ namespace YLFramework.Samples.HybridCLR.Editor
             profile.generatedAssetDirectory = assetDirectory + "/Generated";
             profile.baselineDirectory = persistentBaselineDirectory;
             AssetDatabase.CreateAsset(profile, assetDirectory + "/Profile.asset");
-            Undo.RecordObjects(new UnityEngine.Object[] { settings, sampleGroup }, "Register HybridCLR Sample Entries");
+            Undo.RecordObjects(new UnityEngine.Object[] { settings, sampleGroup }, "登记 HybridCLR 示例条目");
             settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(textPath), sampleGroup).SetAddress(profile.projectId + "/sample/message.json");
             settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(prefabPath), sampleGroup).SetAddress(profile.projectId + "/sample/hot-view");
             AssetDatabase.SaveAssetIfDirty(sampleGroup);

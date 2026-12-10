@@ -1,8 +1,6 @@
 using System;
-using System.IO;
 using System.Linq;
 using UnityEditor;
-using UnityEngine;
 using YLFramework.DataAssets;
 using YLFramework.Editor.DataAssets;
 
@@ -42,90 +40,40 @@ namespace YLFramework.Integrations.Excel.Editor
             DataAssetsWorkbookMemory.Remember(root, path);
         }
 
+        internal static bool IsSavedRoot(ScriptableObjectConfigs root) =>
+            root && AssetDatabase.IsMainAsset(root) &&
+            AssetDatabase.GetAssetPath(root).StartsWith("Assets/", StringComparison.Ordinal);
+
         // 验证已保存的根、可用绑定类型及现有条目所有权，返回实际导出或导入基类型。
         private static Type RequireValidRoot(ScriptableObjectConfigs root)
         {
-            if (root == null || !AssetDatabase.IsMainAsset(root) || !AssetDatabase.GetAssetPath(root).StartsWith("Assets/", StringComparison.Ordinal))
+            if (!IsSavedRoot(root))
             {
-                throw new InvalidOperationException("Select a saved YL DataAssets root under Assets/.");
+                throw new InvalidOperationException("请选择已保存到 Assets/ 下的 YL 通用数据配置根。");
             }
 
             var type = root.GetDataType();
             if (type != typeof(ScriptableObjectData) && !TypeCache.GetTypesDerivedFrom<ScriptableObjectData>().Contains(type))
             {
-                throw new InvalidOperationException("Bound data type is unavailable in TypeCache: " + type.FullName);
+                throw new InvalidOperationException("在 TypeCache 中找不到绑定的数据类型：" + type.FullName);
             }
 
             var diagnostics = ScriptableObjectConfigsController.Validate(root);
             if (diagnostics.Count != 0)
             {
-                throw new InvalidOperationException(string.Join("\n", diagnostics.Select(d => "Row " + d.Row + ": " + d.Message)));
+                throw new InvalidOperationException(string.Join("\n",
+                    diagnostics.Select(d => d.Row >= 0 ? $"第 {d.Row + 1} 行：{d.Message}" : d.Message)));
             }
 
             foreach (var item in root.configs)
             {
                 if (!ScriptableObjectConfigsController.IsOwned(root, item))
                 {
-                    throw new InvalidOperationException("Entry is not owned by this root: " + AssetDatabase.GetAssetPath(item));
+                    throw new InvalidOperationException("条目不归当前配置根所有：" + AssetDatabase.GetAssetPath(item));
                 }
             }
 
             return type;
         }
-
-        // 为当前根选择工作簿并显示预览，成功应用后清除此根的查询缓存。
-        [MenuItem("Assets/YLFramework/Excel/Preview Import Selected Data Root", false, 2100)]
-        private static void ImportSelected()
-        {
-            var root = Selection.activeObject as ScriptableObjectConfigs;
-            string path = EditorUtility.OpenFilePanel("Import YL DataAssets .xlsx", string.Empty, "xlsx");
-            if (path.Length == 0)
-            {
-                return;
-            }
-
-            var window = ExcelAuthoringCommands.ShowPreview(PreviewImport(root, path));
-            window.Applied += () =>
-            {
-                if (root != null)
-                {
-                    root.ClearCache();
-                }
-            };
-        }
-
-        // 仅依据当前选择是否为 DataAssets 根决定导入菜单可用性，不替代导入预检。
-        [MenuItem("Assets/YLFramework/Excel/Preview Import Selected Data Root", true)]
-        private static bool CanImportSelected() => Selection.activeObject is ScriptableObjectConfigs;
-
-        // 导出当前根并在覆盖前确认，将导出异常显示给用户。
-        [MenuItem("Assets/YLFramework/Excel/Export Selected Data Root", false, 2101)]
-        private static void ExportSelected()
-        {
-            var root = Selection.activeObject as ScriptableObjectConfigs;
-            string path = EditorUtility.SaveFilePanel("Export YL DataAssets .xlsx", string.Empty, root == null ? "Data" : root.name, "xlsx");
-            if (path.Length == 0)
-            {
-                return;
-            }
-
-            if (File.Exists(path) && !EditorUtility.DisplayDialog("Replace Workbook", "Replace this entire workbook, including its sheets and formatting?\n" + path, "Replace", "Cancel"))
-            {
-                return;
-            }
-
-            try
-            {
-                Export(root, path);
-            }
-            catch (Exception e)
-            {
-                EditorUtility.DisplayDialog("Excel Export Failed", e.Message, "Close");
-            }
-        }
-
-        // 仅依据当前选择是否为 DataAssets 根决定导出菜单可用性。
-        [MenuItem("Assets/YLFramework/Excel/Export Selected Data Root", true)]
-        private static bool CanExportSelected() => Selection.activeObject is ScriptableObjectConfigs;
     }
 }

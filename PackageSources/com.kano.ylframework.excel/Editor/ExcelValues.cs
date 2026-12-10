@@ -41,7 +41,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
                     if (fields.Any(f => f.Name == field.Name))
                     {
-                        throw new InvalidOperationException("Hidden duplicate field: " + type.FullName + "." + field.Name);
+                        throw new InvalidOperationException("发现被隐藏的同名字段：" + type.FullName + "." + field.Name);
                     }
 
                     fields.Add(field);
@@ -57,7 +57,7 @@ namespace YLFramework.Integrations.Excel.Editor
             var marked = fields.Where(f => f.GetCustomAttribute<ExcelScriptableObjectId>() != null).ToArray();
             if (marked.Length > 1)
             {
-                throw new InvalidOperationException("Multiple Excel ID fields: " + type.FullName);
+                throw new InvalidOperationException("存在多个 Excel ID 字段，类型：" + type.FullName);
             }
 
             return marked.Length == 1 ? marked[0] : fields.FirstOrDefault(f => f.Name.Equals("id", StringComparison.OrdinalIgnoreCase));
@@ -136,7 +136,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     long integer = text.Length == 0 ? 0 : long.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
                     if (integer < int.MinValue || integer > uint.MaxValue)
                     {
-                        throw new OverflowException("Int cell exceeds the signed/unsigned 32-bit range.");
+                        throw new OverflowException("Int 单元格超出有符号或无符号 32 位整数的范围。");
                     }
 
                     return integer;
@@ -156,7 +156,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     float single = text.Length == 0 ? 0 : float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
                     if (float.IsNaN(single) || float.IsInfinity(single))
                     {
-                        throw new FormatException("Non-finite float.");
+                        throw new FormatException("float 值必须为有限数。");
                     }
 
                     return single;
@@ -164,12 +164,12 @@ namespace YLFramework.Integrations.Excel.Editor
                     double number = text.Length == 0 ? 0 : double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
                     if (double.IsNaN(number) || double.IsInfinity(number))
                     {
-                        throw new FormatException("Non-finite double.");
+                        throw new FormatException("double 值必须为有限数。");
                     }
 
                     return number;
                 default:
-                    throw new FormatException("Unsupported Excel field type: " + type);
+                    throw new FormatException("不支持的 Excel 字段类型：" + type);
             }
         }
 
@@ -184,7 +184,7 @@ namespace YLFramework.Integrations.Excel.Editor
             }
             if (FieldType(field.FieldType) != type)
             {
-                throw new FormatException("Header type " + type + " does not match " + field.FieldType.FullName);
+                throw new FormatException("表头类型 " + type + " 与字段类型不匹配：" + field.FieldType.FullName);
             }
 
             object value;
@@ -199,7 +199,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 value = Enum.Parse(field.FieldType, text, true);
                 if (field.FieldType.GetCustomAttribute<FlagsAttribute>() == null && !Enum.IsDefined(field.FieldType, value))
                 {
-                    throw new FormatException("Undefined enum value: " + text);
+                    throw new FormatException("未定义的枚举值：" + text);
                 }
             }
             else if (type == ExcelFieldsType.ObjectReference)
@@ -273,7 +273,7 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (value == null)
             {
-                throw new InvalidOperationException("Null row at index " + index);
+                throw new InvalidOperationException("条目为空，索引：" + index);
             }
 
             var id = Id(value.GetType());
@@ -281,7 +281,7 @@ namespace YLFramework.Integrations.Excel.Editor
             {
                 if (requireId)
                 {
-                    throw new InvalidOperationException("Missing ExcelScriptableObjectId or id field: " + value.GetType().FullName);
+                    throw new InvalidOperationException("缺少 ExcelScriptableObjectId 或 id 字段，类型：" + value.GetType().FullName);
                 }
 
                 return "row:" + index;
@@ -289,7 +289,7 @@ namespace YLFramework.Integrations.Excel.Editor
             string key = ExcelTable.Text(id.GetValue(value));
             if (string.IsNullOrWhiteSpace(key))
             {
-                throw new InvalidOperationException("Empty ID at index " + index);
+                throw new InvalidOperationException("ID 为空，条目索引：" + index);
             }
 
             return key;
@@ -317,7 +317,7 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (text.Length > 0 && !Regex.IsMatch(text, @"\A[0-9a-fA-F]{32}(:-?[0-9]+)?\z"))
             {
-                throw new FormatException("Invalid asset GUID[:localFileID]: " + text);
+                throw new FormatException("资产标识 GUID[:localFileID] 无效：" + text);
             }
         }
         // 按 GUID 及可选 localFileID 加载类型匹配的真实资产，拒绝缺失或身份不匹配。
@@ -327,7 +327,7 @@ namespace YLFramework.Integrations.Excel.Editor
             string path = AssetDatabase.GUIDToAssetPath(parts[0]);
             if (string.IsNullOrEmpty(path))
             {
-                throw new FormatException("Asset GUID not found: " + text);
+                throw new FormatException("找不到资产 GUID：" + text);
             }
 
             Object value;
@@ -342,7 +342,7 @@ namespace YLFramework.Integrations.Excel.Editor
             }
             if (value == null || !type.IsInstanceOfType(value))
             {
-                throw new FormatException("Asset GUID type/localFileID mismatch: " + text + " -> " + type.FullName);
+                throw new FormatException("资产的类型或 localFileID 不匹配，GUID 引用：" + text + " -> " + type.FullName);
             }
 
             return value;
@@ -357,13 +357,13 @@ namespace YLFramework.Integrations.Excel.Editor
 
             if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(value, out string guid, out long local))
             {
-                throw new FormatException("Object reference is not a persistent asset: " + value.name);
+                throw new FormatException("对象引用未指向已保存的资产：" + value.name);
             }
 
             string reference = AssetDatabase.IsSubAsset(value) ? guid + ":" + local.ToString(CultureInfo.InvariantCulture) : guid;
             if (ResolveReference(reference, value.GetType()) != value)
             {
-                throw new FormatException("Asset reference identity changed: " + reference);
+                throw new FormatException("资产引用的标识已变更：" + reference);
             }
 
             return reference;

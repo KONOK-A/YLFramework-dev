@@ -19,10 +19,6 @@ namespace YLFramework.Editor.Core
         /// <summary>在 Editor 初始化时登记惰性内容工厂，尚不建立模块内容或 API 索引。</summary>
         static CoreHelpProvider() => HelpRegistry.Register(ModuleId, "Core", CreateModule);
 
-        /// <summary>从 Core 菜单打开公共帮助窗口并选择本模块。</summary>
-        [MenuItem("YLFramework/Core/帮助")]
-        private static void Open() => HelpWindow.Open(ModuleId);
-
         /// <summary>建立本模块的静态展示数据；XML 路径仅指明读取来源，不生成缺失文档。</summary>
         private static HelpModule CreateModule()
         {
@@ -60,15 +56,15 @@ namespace YLFramework.Editor.Core
                         "UIRootContext 只保留 Canvas、GraphicRaycaster、显式层和可选遮罩；Camera/RenderMode 直接配置 Canvas，缩放只配置原生 CanvasScaler 与 AutomaticAdaptationCanvasScaler。根注册不改变对象寿命。"),
                     HelpBlock.Paragraph("显示与输入", "Layer → 同层 Modal 分组 → Priority → 接受/前置序号生成顺序。CoversRoot 只声明覆盖，不改布局；ParticipatesInTop 独立于 Modal。" +
                         "使用 Hide/Show/BringToFront/UpdateDisplay 五字段更新；OnOpen 中只读显示，不能 Close 当前 Panel/owner 或重入本 Module 的 Panel 打开。输入只门禁标准 UI，不关闭业务 ActionMap，不改写控件业务字段。"),
-                    HelpBlock.Notice("资产核验", "使用 YLFramework/Core/UI Panel/核验选中资产 检查项目自己的窗口或根 Prefab。" +
-                        "核验正式资产 检查随包模板；诊断会指出需要核对的引用或层映射。"),
+                    HelpBlock.Notice("资产核验", "使用 YLFramework/诊断/校验选中 UI 资产 检查项目自己的窗口或根 Prefab。" +
+                        "使用 YLFramework/维护/校验框架 UI 资产 检查随包模板。诊断会指出需要核对的引用或层映射。"),
                     Document("UI 接入、Tips 与 ColorSelector", "Modules/UI.md")),
                 Guide("authoring", "创建与生成入口", "创建操作留在所属工具，帮助只提供导航，不执行生成器。",
                     new[] { typeof(Module), typeof(PanelRule) },
                     HelpBlock.Paragraph("Module 模板", "Assets/Create/YLFramework/Core/Module 输出 " + CreateModuleCommand.OutputRoot + " 下的独立用户代码和 asmdef，拒绝覆盖已有目录。" +
                         "namespace 为 YLFramework.Core.Examples；不会生成完整 MVC/View/Panel 代码或改写 Assets/Games。"),
-                    HelpBlock.Paragraph("默认资源与资源常量", "主包提供默认 Canvas 和 EventSystem。通过核验正式资产菜单检查安装的模板。" +
-                        "使用 YLFramework/Resource/工作台 编辑官方 Addressables 条目、标签和常用分组策略，也可检查配置、生成常量和构建内容。运行时按地址、GUID 或标签查询。" +
+                    HelpBlock.Paragraph("默认资源与资源常量", "主包提供默认 Canvas 和 EventSystem。" +
+                        "使用 YLFramework/资源工作台 编辑官方 Addressables 条目、标签和常用分组策略，也可检查配置、生成常量和构建内容。运行时按地址、GUID 或标签查询。" +
                         "ResourceEditorOperations.BuildContent/BuildContentUpdate 使用官方完整构建与内容更新，并使用目标 Player 的官方内容状态；Editor 作者工具不启动 Native 资源会话。" +
                         "常量默认生成到 Assets/YLFrameworkData/Generated/ResourceReferences/YLResourceReferences.cs，类型为 YLFramework.Resources.ResourceNames，生成程序集为 YLFramework.Generated.ResourceNames。" +
                         "业务 asmdef 显式引用生成程序集，未知/手写承载拒绝覆盖。这些用户生成物不随 UPM 包交付。"),
@@ -88,7 +84,7 @@ namespace YLFramework.Editor.Core
                     HelpBlock.Paragraph("单 ID 配置", "IDE/SDK 使用 .editorconfig 的 dotnet_diagnostic.YL0002.severity 等设置；Unity 2022.3 Console 不自动遵循 IDE 的 editorconfig。" +
                         "Unity 使用消费者 asmdef 目录的叶子 .ruleset 配置单 ID，Error 阻止编译，None 抑制该 ID；不要为局部需求覆盖根 Default.ruleset。" +
                          "故意契约测试可在声明/语句处精确 pragma warning disable 并立即 restore，不禁用整套诊断。"),
-                    HelpBlock.Paragraph("规则设置与接入自检", "打开 Project Settings > YLFramework > Analyzers，或菜单 YLFramework/Core/分析器规则。" +
+                    HelpBlock.Paragraph("规则设置与接入自检", "打开 Project Settings > YLFramework > 分析器规则。" +
                         "支持业务 asmdef 和预定义程序集；原生 ruleset 先预览再应用，保留既有继承与其他规则。Error 可阻断编译，恢复为 Warning/继承或手改目标文件。" +
                         "接入结构检查、保存成功和零诊断都不是规则实际执行的证明，未知状态明确显示未核实。"),
                     HelpBlock.Paragraph("新增使用契约", "YL0008 允许 private setter，不推测注册或容器扫描模式。YL0009 检查可静态证明的窗口类型，提示使用 OpenPanel、OpenPanelAsync 或 AttachPanel。" +

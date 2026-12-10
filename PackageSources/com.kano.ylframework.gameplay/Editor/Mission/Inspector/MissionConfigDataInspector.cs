@@ -1,32 +1,48 @@
 using System;
 using System.Collections.Generic;
-using System.Data;
-using System.Reflection;
-using System.Runtime.Remoting.Messaging;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
-using YLFramework.Foundation;
 using YLFramework.Attributes;
 using YLFramework.Editor.Common;
+using YLFramework.Editor.Domain;
 using YLFramework.Mission;
-
 
 namespace YLFramework.Editor.Mission
 {
-    /// <summary>任务条目 Inspector；普通资产面板只读，专用窗口通过序列化属性和字段绘制器编辑。</summary>
+    /// <summary>普通资产面板只读，任务窗口按分组编辑同一套序列化字段。</summary>
     [CustomEditor(typeof(MissionConfigData))]
     public class MissionConfigDataInspector : UnityEditor.Editor
     {
+        private static readonly string[] _baseFields =
+        {
+            nameof(MissionConfigData.missionName), nameof(MissionConfigData.id), nameof(MissionConfigData.parent),
+            nameof(MissionConfigData.icon), nameof(MissionConfigData.description), nameof(MissionConfigData.resetParamOnCompleted),
+            nameof(MissionConfigData.conditions), nameof(MissionConfigData.rewards),
+            nameof(MissionConfigData.missionTypeClassFullName), "m_Script"
+        };
 
         private static MissionConfigDataInspector _instance;
+        private MissionConfigData _currentMissionConfigData;
+        private SerializedObject _missionConfigSerializedObject;
+        private readonly Dictionary<string, SerializedProperty> _fields = new();
+        private readonly List<SerializedProperty> _customFields = new();
+        private readonly Dictionary<SerializedProperty, CustomPropertyGui> _attributes = new();
+        private Dictionary<string, CustomPropertyGui> _drawers = new();
+        private ReorderableList _rewards;
+        private bool _showBasics = true;
+        private bool _showIcon;
+        private bool _showConditions = true;
+        private bool _showRewards;
+        private bool _showBinding = true;
+        private bool _showCustom = true;
 
         /// <summary>供任务配置窗口复用的按需创建 Inspector 实例，选择缓存需由窗口释放。</summary>
         public static MissionConfigDataInspector Instance
         {
             get
             {
-                if (_instance == null)
+                if (!_instance)
                 {
                     _instance = CreateInstance<MissionConfigDataInspector>();
                 }
@@ -35,120 +51,223 @@ namespace YLFramework.Editor.Mission
             }
         }
 
-        private MissionConfigData _currentMissionConfigData;
+        public override void OnInspectorGUI() => DomainInspectorFields.DrawReadOnly(serializedObject);
 
-        private SerializedObject _missionConfigSerializedObject = null;
-
-        private List<SerializedProperty> _serializedProperties;
-
-        private Vector2 _currentPosition;
-
-        //private SerializedProperty m_Script = null;
-
-
-        /// <summary>在普通资产 Inspector 中以禁用状态绘制默认内容。</summary>
-        public override void OnInspectorGUI()
-        {
-
-            EditorGUI.BeginDisabledGroup(true);
-            base.OnInspectorGUI();
-            EditorGUI.EndDisabledGroup();
-
-        }
-
-
-        /// <summary>绘制窗口内的可编辑详情，应用字段变更，并同步 ID 选择、配表缓存及必要的树重载。</summary>
         internal void OnInspectorGUI(MissionConfigData data, ConfigsWindow window, MissionsConfig missionsConfig)
         {
-            if (data == null)
+            BindSelection(data);
+            if (!data)
             {
-                ReleaseSelection();
-                GUILayout.FlexibleSpace();
-                GUILayout.BeginHorizontal();
-                GUILayout.FlexibleSpace();
-                GUILayout.Label("空");
-                GUILayout.FlexibleSpace();
-                GUILayout.EndHorizontal();
-                GUILayout.FlexibleSpace();
-
                 return;
             }
 
-            BindSelection(data);
-
-            _currentPosition = GUILayout.BeginScrollView(_currentPosition);
-
             _missionConfigSerializedObject.Update();
-
-
-            foreach (var property in _serializedProperties)
+            if (_fields.TryGetValue(nameof(MissionConfigData.parent), out var parent) && !parent.objectReferenceValue)
             {
-
-                //if (property.displayName == "Script") continue;
-
-                if (property.name == "parent" && property.objectReferenceValue == null)
-                {
-                    property.objectReferenceValue = missionsConfig;
-                }
-
-                if (GetPropertyCustomAttribute<HideInInspector>(property) != null)
-                {
-                    continue;
-                }
-
-                CustomPropertyGui customPropertyGui = GetPropertyCustomAttribute<CustomPropertyGui>(property) ?? (_drawers.TryGetValue(property.name, out var drawer) ? drawer : null);
-                EditorGUI.BeginChangeCheck();
-
-                if (customPropertyGui != null)
-                {
-                    customPropertyGui.OnPropertyGui(property);
-                }
-                else
-                {
-                    EditorGUI.BeginDisabledGroup(property.IsScript());
-                    EditorGUILayout.PropertyField(property);
-                    EditorGUI.EndDisabledGroup();
-                }
-
-                if (EditorGUI.EndChangeCheck())
-                {
-                    _missionConfigSerializedObject.ApplyModifiedProperties();
-
-                    if (property.name == "id")
-                    {
-                        window.SetSelection(property.intValue);
-                    }
-
-                    //EditorUtility.SetDirty(currentMissionConfigData);
-
-                    if (_currentMissionConfigData.parent != null)
-                    {
-                        _currentMissionConfigData.parent.ClearCache();
-                    }
-
-                    if (customPropertyGui != null && customPropertyGui.ReloadTreeViewOnValueChange)
-                    {
-                        window.MissionListTree.Reload();
-                    }
-                }
-
+                parent.objectReferenceValue = missionsConfig;
             }
 
-            GUILayout.EndScrollView();
+            if (DrawSection(ref _showBasics, "基础信息"))
+            {
+                DrawField(nameof(MissionConfigData.missionName), window);
+                DrawField(nameof(MissionConfigData.id), window);
+                DrawField(nameof(MissionConfigData.parent), window);
+                DrawField(nameof(MissionConfigData.icon), window);
+                DrawField(nameof(MissionConfigData.description), window);
+            }
+
+            var conditions = _fields[nameof(MissionConfigData.conditions)];
+            if (DrawSection(ref _showConditions, $"完成条件（{conditions.arraySize}）"))
+            {
+                DrawField(nameof(MissionConfigData.resetParamOnCompleted), window);
+                DrawField(nameof(MissionConfigData.conditions), window);
+            }
+
+            var rewards = _fields[nameof(MissionConfigData.rewards)];
+            if (DrawSection(ref _showRewards, $"任务奖励（{rewards.arraySize}）"))
+            {
+                DrawField(nameof(MissionConfigData.rewards), window);
+            }
+
+            if (DrawSection(ref _showBinding, "脚本绑定"))
+            {
+                DrawField(nameof(MissionConfigData.missionTypeClassFullName), window);
+                DrawField("m_Script", window);
+            }
+
+            if (_customFields.Count > 0 && DrawSection(ref _showCustom, "自定义属性"))
+            {
+                foreach (var field in _customFields)
+                {
+                    DrawField(field.name, window);
+                }
+            }
         }
 
-        private Dictionary<string, CustomPropertyGui> _drawers = new();
-        /// <summary>为当前选择创建独立的任务领域绘制器，避免复用旧序列化字段上下文。</summary>
+        private static bool DrawSection(ref bool expanded, string title)
+        {
+            EditorGUILayout.Space(6);
+            expanded = EditorGUILayout.BeginFoldoutHeaderGroup(expanded, title);
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            return expanded;
+        }
+
+        private void DrawField(string name, ConfigsWindow window)
+        {
+            if (!_fields.TryGetValue(name, out var field))
+            {
+                return;
+            }
+            if (name == nameof(MissionConfigData.icon))
+            {
+                var icon = _currentMissionConfigData.icon;
+                string address = string.IsNullOrEmpty(icon?.iconName) ? "未设置" : $"{icon.projectName}/{icon.iconName}";
+                using (new EditorGUI.IndentLevelScope())
+                {
+                    _showIcon = EditorGUILayout.Foldout(_showIcon, new GUIContent($"任务图标    {address}", address), true);
+                }
+                if (!_showIcon)
+                {
+                    return;
+                }
+            }
+
+            if (!_attributes.TryGetValue(field, out var drawer))
+            {
+                drawer = field.GetAttribute<CustomPropertyGui>();
+                if (drawer == null)
+                {
+                    _drawers.TryGetValue(name, out drawer);
+                }
+                _attributes.Add(field, drawer);
+            }
+
+            int previousId = _currentMissionConfigData.id;
+            EditorGUI.BeginChangeCheck();
+            if (drawer != null)
+            {
+                if (drawer is CustomMissionConfigDataCompleteConditionGui conditionDrawer)
+                {
+                    conditionDrawer.Window = window;
+                }
+                drawer.OnPropertyGui(field);
+            }
+            else
+            {
+                DrawDefaultField(field);
+            }
+
+            if (!EditorGUI.EndChangeCheck())
+            {
+                return;
+            }
+            _missionConfigSerializedObject.ApplyModifiedProperties();
+            if (_currentMissionConfigData.parent)
+            {
+                _currentMissionConfigData.parent.ClearCache();
+            }
+            if (_currentMissionConfigData.id != previousId)
+            {
+                window.SetSelection(_currentMissionConfigData.id);
+            }
+            else if (name == nameof(MissionConfigData.missionName) || name == nameof(MissionConfigData.description))
+            {
+                window.MissionListTree.RefreshSearch(previousId);
+            }
+            else if (drawer != null && drawer.ReloadTreeViewOnValueChange && name != nameof(MissionConfigData.id))
+            {
+                window.MissionListTree.Reload();
+            }
+        }
+
+        private void DrawDefaultField(SerializedProperty field)
+        {
+            switch (field.name)
+            {
+                case nameof(MissionConfigData.missionName):
+                    DrawName(field);
+                    break;
+                case nameof(MissionConfigData.description):
+                    DomainInspectorFields.DrawDescription(field);
+                    break;
+                case nameof(MissionConfigData.resetParamOnCompleted):
+                    var rect = EditorGUILayout.GetControlRect();
+                    using (var scope = new EditorGUI.PropertyScope(rect, new GUIContent("完成后重置参数", field.tooltip), field))
+                    {
+                        field.boolValue = EditorGUI.Toggle(rect, scope.content, field.boolValue);
+                    }
+                    break;
+                case nameof(MissionConfigData.rewards):
+                    DrawRewards(field);
+                    break;
+                case "m_Script":
+                    using (new EditorGUI.DisabledScope(true))
+                    {
+                        EditorGUILayout.PropertyField(field, new GUIContent("配置脚本"));
+                    }
+                    break;
+                default:
+                    DomainInspectorFields.Draw(field, true);
+                    break;
+            }
+        }
+
+        private static void DrawName(SerializedProperty field)
+        {
+            var rect = EditorGUILayout.GetControlRect();
+            using var scope = new EditorGUI.PropertyScope(rect, new GUIContent("任务名称", field.tooltip), field);
+            field.stringValue = EditorGUI.TextField(rect, scope.content, field.stringValue);
+        }
+
+
+        private void DrawRewards(SerializedProperty field)
+        {
+            if (_rewards == null)
+            {
+                _rewards = new ReorderableList(_missionConfigSerializedObject, field, true, true, true, true)
+                {
+                    drawHeaderCallback = rect => GUI.Label(rect, "物品 ID 与数量"),
+                    drawElementCallback = DrawReward
+                };
+            }
+            _rewards.DoLayoutList();
+        }
+
+        private void DrawReward(Rect rect, int index, bool active, bool focused)
+        {
+            if (index < 0 || index >= _rewards.serializedProperty.arraySize)
+            {
+                return;
+            }
+            using var reward = _rewards.serializedProperty.GetArrayElementAtIndex(index);
+            using var id = reward.FindPropertyRelative(nameof(RewardInfo.id));
+            using var count = reward.FindPropertyRelative(nameof(RewardInfo.count));
+            float width = Mathf.Max(0, (rect.width - 8) / 2);
+            rect.height = EditorGUIUtility.singleLineHeight;
+            var left = new Rect(rect.x, rect.y + 1, width, rect.height);
+            var right = new Rect(left.xMax + 8, left.y, width, rect.height);
+            float previousLabelWidth = EditorGUIUtility.labelWidth;
+            try
+            {
+                EditorGUIUtility.labelWidth = 48;
+                EditorGUI.PropertyField(left, id, new GUIContent("物品 ID"));
+                EditorGUI.PropertyField(right, count, new GUIContent("数量"));
+            }
+            finally
+            {
+                EditorGUIUtility.labelWidth = previousLabelWidth;
+            }
+        }
+
         private static Dictionary<string, CustomPropertyGui> CreateDrawers() => new()
         {
-            ["id"] = new CustomMissionConfigDataIdGui(),
-            ["parent"] = new CustomMissionConfigDataParentGui(),
-            ["icon"] = new YLFramework.Editor.Domain.DomainResourceIconGui(),
-            ["conditions"] = new CustomMissionConfigDataCompleteConditionGui(),
-            ["missionTypeClassFullName"] = new CustomMissionConfigDataClassGui()
+            [nameof(MissionConfigData.id)] = new CustomMissionConfigDataIdGui(),
+            [nameof(MissionConfigData.parent)] = new CustomMissionConfigDataParentGui(),
+            [nameof(MissionConfigData.icon)] = new DomainResourceIconGui(),
+            [nameof(MissionConfigData.conditions)] = new CustomMissionConfigDataCompleteConditionGui(),
+            [nameof(MissionConfigData.missionTypeClassFullName)] = new CustomMissionConfigDataClassGui()
         };
 
-        /// <summary>选择变化时先释放旧缓存，再为新条目创建 SerializedObject、属性列表和绘制器。</summary>
         internal void BindSelection(MissionConfigData data)
         {
             if (_currentMissionConfigData == data && _missionConfigSerializedObject != null)
@@ -164,44 +283,38 @@ namespace YLFramework.Editor.Mission
 
             _currentMissionConfigData = data;
             _missionConfigSerializedObject = new SerializedObject(data);
-            _serializedProperties = _missionConfigSerializedObject.GetAllSerializedProperty();
+            foreach (var field in _missionConfigSerializedObject.GetAllSerializedProperty())
+            {
+                if (field.GetAttribute<HideInInspector>() != null)
+                {
+                    field.Dispose();
+                    continue;
+                }
+                _fields.Add(field.name, field);
+                if (Array.IndexOf(_baseFields, field.name) < 0)
+                {
+                    _customFields.Add(field);
+                }
+            }
             _drawers = CreateDrawers();
         }
 
-        /// <summary>释放当前 SerializedObject，并清除选择、属性特性及绘制器缓存。</summary>
         internal void ReleaseSelection()
         {
+            _rewards = null;
+            foreach (var field in _fields.Values)
+            {
+                field.Dispose();
+            }
+            _fields.Clear();
+            _customFields.Clear();
+            _attributes.Clear();
+            _drawers.Clear();
             _missionConfigSerializedObject?.Dispose();
             _missionConfigSerializedObject = null;
             _currentMissionConfigData = null;
-            _serializedProperties = null;
-            _attributes.Clear();
-            _drawers.Clear();
         }
-        /// <summary>Inspector 停用时释放当前序列化选择。</summary>
+
         private void OnDisable() => ReleaseSelection();
-
-        private Dictionary<SerializedProperty, Dictionary<Type, Attribute>> _attributes = new Dictionary<SerializedProperty, Dictionary<Type, Attribute>>();
-
-        /// <summary>读取并按属性及特性类型缓存字段特性，未找到的结果也缓存。</summary>
-        private T GetPropertyCustomAttribute<T>(SerializedProperty property) where T : Attribute
-        {
-            if (!_attributes.ContainsKey(property))
-            {
-                _attributes.Add(property, new Dictionary<Type, Attribute>());
-            }
-
-            if (_attributes[property].ContainsKey(typeof(T)))
-            {
-                return _attributes[property][typeof(T)] as T;
-            }
-
-            T customPropertyGui = property.GetAttribute<T>();
-
-            _attributes[property].Add(typeof(T), customPropertyGui);
-            return customPropertyGui;
-        }
-
     }
-
 }

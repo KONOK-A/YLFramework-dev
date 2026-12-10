@@ -13,10 +13,13 @@ namespace YLFramework.Mission
     public enum MissionParamType
     {
         /// <summary>以浮点数参与比较的参数。</summary>
+        [InspectorName(nameof(Float))]
         Float,
         /// <summary>条件比较时四舍五入为整数的参数，底层仍使用浮点数保存。</summary>
+        [InspectorName(nameof(Int))]
         Int,
         /// <summary>由管理器以 0 和 1 表达假、真的参数。</summary>
+        [InspectorName(nameof(Bool))]
         Bool
     }
 
@@ -48,19 +51,14 @@ namespace YLFramework.Mission
         [Tooltip("当前参数的值")]
         private float _value = 0;
 
-        /// <summary>
-        /// 只能在任务执行中设置参数,如果参数对应的任务不在执行中,则无法设置!(默认:true)
-        /// </summary>
-        /// <remarks>通过管理器写入时，只需同配表中任一引用此参数的任务正在执行即可。</remarks>
-        [Tooltip("只能在任务执行中设置参数,如果参数对应的任务不在执行中,则无法设置!(默认:true)")]
-        [Header("只能在任务执行中设置参数,如果参数对应的任务不在执行中,则无法设置!(默认:true)")]
+        /// <summary>通过管理器写入时，要求同配表中至少有一个引用此参数的任务正在执行。</summary>
+        [Tooltip("开启后，通过 MissionManager 写入时，同配表中须有至少一个引用此参数的任务正在执行。")]
+        [Header("仅在任务执行中设置")]
         [JsonProperty("only_can_set_in_progress"), global::YLFramework.Excel.ExcelColumnName("only_can_set_in_progress")] public bool onlySetInProgress = true;
 
-        /// <summary>
-        /// 设置参数时,设置的目标值比当前值大时生效,否则无效(默认:false)
-        /// </summary>
-        [Tooltip("设置参数时,设置的目标值比当前值大时生效,否则无效(默认:false)")]
-        [Header("设置参数时,设置的目标值比当前值大时生效,否则无效(默认:false)")]
+        /// <summary>通过管理器写入时，要求目标值严格大于当前值。</summary>
+        [Tooltip("开启后，MissionManager 只写入严格大于当前值的目标值。")]
+        [Header("仅允许增大值")]
         [JsonProperty("only_can_set_larger"), global::YLFramework.Excel.ExcelColumnName("only_can_set_larger")] public bool onlySetLarger = false;
 
         /// <summary>

@@ -9,12 +9,16 @@ namespace YLFramework.Localization
     /// <summary>只协调本地内容的就绪和布局，不接管 Panel 可见意图、根 CanvasGroup 或全局语言。</summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(-900)]
-    [AddComponentMenu("YLFramework/Localization/Localization Group")]
+    [AddComponentMenu("YLFramework/本地化/Localization Group")]
     public sealed class LocalizationGroup : MonoBehaviour, ILocalizationGroupOwner
     {
+        [Tooltip("请选择专属的子 CanvasGroup。")]
         [SerializeField] private CanvasGroup _content;
+        [Tooltip("可选，须位于业务内容之外。")]
         [SerializeField] private GameObject _loadingRoot;
+        [Tooltip("可选，须位于业务内容之外。")]
         [SerializeField] private GameObject _failureRoot;
+        [Tooltip("普通 GameObject 可自动启动。Panel 通常在 OnOpen 调用 BeginSession。")]
         [SerializeField] private bool _autoStart = true;
         private readonly List<LocalizationBehaviour> _members = new List<LocalizationBehaviour>();
         private LocalizationSession _session;

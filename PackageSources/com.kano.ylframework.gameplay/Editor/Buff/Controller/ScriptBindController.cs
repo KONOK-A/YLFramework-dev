@@ -23,7 +23,7 @@ namespace YLFramework.Editor.Buff
         private static List<Type> _skillConfigDataTypes = null;
 
         /// <summary>从菜单重建脚本映射，刷新全部 Buff 配表的类型绑定并保存资产。</summary>
-        [MenuItem("Tools/YLFramework/Buff/Refresh Script Bindings")]
+        [MenuItem("YLFramework/维护/刷新 Buff 脚本绑定", false, 64)]
         static void RefreshAllSkillScripts()
         {
             RefreshScript();

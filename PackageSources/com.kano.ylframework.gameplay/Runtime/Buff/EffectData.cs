@@ -18,8 +18,8 @@ namespace YLFramework.Buff
         [global::YLFramework.Excel.ExcelColumnName("effect_name")] public string effectName;
 
         /// <summary>业务分类编号，与效果的 C# 派生类型不同。</summary>
-        [Tooltip("类型")]
-        [Header("类型")]
+        [Tooltip("效果的业务分类。")]
+        [Header("效果分类")]
         public int type;
 
         /// <summary>效果的说明文本。</summary>

@@ -23,15 +23,15 @@ namespace YLFramework.Editor.Core
         /// <summary>正式取色窗口资产路径。</summary>
         public const string ColorPath = "Packages/com.kano.ylframework/Prefabs/ColorSelector.prefab";
 
-        private const string SelectionMenu = "YLFramework/Core/UI Panel/核验选中资产";
+        private const string SelectionMenu = "YLFramework/诊断/校验选中 UI 资产";
 
-        [MenuItem("YLFramework/Core/UI Panel/核验正式资产")]
+        [MenuItem("YLFramework/维护/校验框架 UI 资产", false, 66)]
         private static void ValidateMenu() => Debug.Log(ValidateAssets());
 
         [MenuItem(SelectionMenu, true)]
         private static bool CanValidateSelection() => Array.Exists(Selection.gameObjects, IsProjectSelection);
 
-        [MenuItem(SelectionMenu)]
+        [MenuItem(SelectionMenu, false, 62)]
         private static void ValidateSelectionMenu()
         {
             foreach (var target in Selection.gameObjects)
@@ -84,7 +84,7 @@ namespace YLFramework.Editor.Core
             if (!template.GetComponent<YLFrameworkRoot>() || contexts.Length != 1 || !basic.GetComponent<UIRootContext>() ||
                 !color.GetComponent<ColorSelectorWindow>() || !tips.GetComponent<UITipsItem>())
             {
-                throw new InvalidOperationException("Required YL UI template components are missing; reinstall the package.");
+                throw new InvalidOperationException("框架 UI 模板缺少必要组件，请重新安装 YLFramework。");
             }
             foreach (var context in new[] { basic.GetComponent<UIRootContext>(), contexts[0] })
             {
@@ -107,7 +107,7 @@ namespace YLFramework.Editor.Core
                 throw new InvalidOperationException(string.Join("\n", issues));
             }
 
-            return "UI Panel package assets validated read-only. This is not PlayMode, input or Player acceptance.";
+            return "框架 UI 资产只读校验通过。运行模式、输入和 Player 行为需分别验证。";
         }
 
         private static void CollectIssues(GameObject target, List<string> issues)
@@ -286,6 +286,6 @@ namespace YLFramework.Editor.Core
         }
 
         private static GameObject Required(string path) => AssetDatabase.LoadAssetAtPath<GameObject>(path) ??
-            throw new InvalidOperationException("Required package asset is missing; reinstall YLFramework: " + path);
+            throw new InvalidOperationException("框架缺少必要资产，请重新安装 YLFramework。缺失路径为 " + path);
     }
 }

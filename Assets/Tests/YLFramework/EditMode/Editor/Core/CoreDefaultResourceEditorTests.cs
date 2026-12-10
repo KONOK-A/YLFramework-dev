@@ -407,7 +407,7 @@ namespace YLFramework.Core.Editor.Tests
                 Assert.That(product.GetType(type.FullName), Is.Null, "A package consumer must not import author-only writers: " + type.FullName);
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(type.TypeHandle);
             }
-            StringAssert.Contains("assets validated read-only", UIPanelAssetValidator.ValidateAssets());
+            StringAssert.Contains("框架 UI 资产只读校验通过", UIPanelAssetValidator.ValidateAssets());
             Assert.That(typeof(ListenerInitOnLoad).GetMethod("GenerateDefaultResources").IsDefined(typeof(MenuItem), false), Is.True);
             Assert.That(EditorApplication.delayCall?.GetInvocationList() ?? Array.Empty<Delegate>(), Is.EqualTo(before));
             AssertDefaultsUnchanged(snapshots);

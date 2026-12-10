@@ -11,7 +11,7 @@ namespace YLFramework.Editor.Resource
         private const string MenuPath = "Assets/YLFramework/在资源工作台中定位";
         private const string AddMenuPath = "Assets/YLFramework/添加到资源工作台…";
 
-        [MenuItem(MenuPath)]
+        [MenuItem(MenuPath, false, 2090)]
         public static void OpenWorkbench()
         {
             var selection = Selection.activeObject;
@@ -38,7 +38,7 @@ namespace YLFramework.Editor.Resource
                 selection is AddressableAssetGroup || TryFindEntry(selection, out _, out _));
         }
 
-        [MenuItem(AddMenuPath)]
+        [MenuItem(AddMenuPath, false, 2091)]
         internal static void AddSelectedAssets() => ResourceWorkbenchWindow.AddProjectSelection(Selection.objects);
 
         [MenuItem(AddMenuPath, true)]

@@ -11,7 +11,7 @@
 
 ## 开始使用
 
-通过 `Assets/Create/YLFramework/Asset FSM/FSMController` 创建配置，在 `Window/YLFramework/Asset FSM/StateMachineWindow` 编辑，然后将配置加入 GameObject 上的 `FsmController` 运行层。控制器负责转发 Unity 的三个更新阶段，状态脚本继承 `FsmState`。
+通过 `Assets/Create/YLFramework/玩法/状态机控制器` 创建配置，在 `YLFramework/玩法/状态机编辑器` 编辑，然后将配置加入 GameObject 上的 `FsmController` 运行层。控制器负责转发 Unity 的三个更新阶段，状态脚本继承 `FsmState`。
 
 ## 手册
 

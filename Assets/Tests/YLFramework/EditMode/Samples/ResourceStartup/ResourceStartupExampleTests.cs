@@ -279,14 +279,14 @@ namespace YLFramework.Tests.ResourceBuild
                 Assert.DoesNotThrow(() => ResourceStartupExampleEditor.Validate(example, settings));
 #if YL_ADDRESSABLES_5
                 group.IncludeInBuild = false;
-                Assert.That(Invalid(), Does.Contain("included official entry").And.Contain("Cue.wav"));
+                Assert.That(Invalid(), Does.Contain("唯一且参与构建").And.Contain("Cue.wav"));
                 group.IncludeInBuild = true;
                 schema.IsEnabled = false;
-                Assert.That(Invalid(), Does.Contain("included official entry").And.Contain("Cue.wav"));
+                Assert.That(Invalid(), Does.Contain("唯一且参与构建").And.Contain("Cue.wav"));
                 schema.IsEnabled = true;
 #else
                 schema.IncludeInBuild = false;
-                Assert.That(Invalid(), Does.Contain("included official entry").And.Contain("Cue.wav"));
+                Assert.That(Invalid(), Does.Contain("唯一且参与构建").And.Contain("Cue.wav"));
                 schema.IncludeInBuild = true;
 #endif
                 schema.IncludeLabelsInCatalog = false;
@@ -356,7 +356,7 @@ namespace YLFramework.Tests.ResourceBuild
                 Assert.DoesNotThrow(() => ResourceStartupExampleEditor.Validate(example, settings));
                 example.bindCoreResourceProvider = true;
                 var error = Assert.Throws<InvalidOperationException>(() => ResourceStartupExampleEditor.Validate(example, settings));
-                Assert.That(error.Message, Does.Contain("folder policy").And.Contain(example.contentProjectId + "/message"));
+                Assert.That(error.Message, Does.Contain("文件夹策略").And.Contain(example.contentProjectId + "/message"));
             }
             finally
             {

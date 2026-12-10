@@ -1,166 +1,180 @@
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 #if UNITY_EDITOR
 using System.Collections.Generic;
-#if UNITY_EDITOR
 using UnityEditor;
 using UnityEditorInternal;
-#endif
 using UnityEngine;
+using YLFramework.Attributes;
 using YLFramework.Skill;
 
 namespace YLFramework.Editor.Skill
 {
-    /// <summary>编辑技能并行释放 ID 列表，候选限于当前源配表，排除自身和已列入的技能。</summary>
+    /// <summary>编辑当前技能的同时释放列表，候选限于同一张配表。</summary>
     public class CustomSkillConfigDataSkillGui : CustomPropertyGui
     {
+        private bool _showSkills;
+        private ReorderableList _skillList;
+        private SerializedProperty _property;
+        private SkillsConfig _root;
+        private int _removeIndex = -1;
 
-        private bool _showSkill = true;
-
-        private ReorderableList _skillList = null;
-
-        private SerializedProperty _serializedProperty;
-
-        private Dictionary<int, GUIContent> _sameContents = new Dictionary<int, GUIContent>();
-
-        private SkillsConfig _currentSkillConfig;
-        private SkillConfigData _currentSkillConfigData;
-
-        private List<SkillConfigData> _skills = new List<SkillConfigData>();
-
-        /// <summary>字段上下文变化时重建列表绑定，绘制可折叠的并行技能列表。</summary>
+        /// <summary>展示现有引用，新增或替换时直接选择有效候选，避免插入临时 ID。</summary>
         public override void OnPropertyGui(SerializedProperty simultaneousSkillIdsProperty)
         {
-            if (this._serializedProperty != simultaneousSkillIdsProperty)
+            if (_property != simultaneousSkillIdsProperty)
             {
-                _skillList = null;
-                this._serializedProperty = simultaneousSkillIdsProperty;
-
-                _currentSkillConfigData = simultaneousSkillIdsProperty.serializedObject.targetObject as SkillConfigData;
-                _currentSkillConfig = _currentSkillConfigData.parent;
+                _property = simultaneousSkillIdsProperty;
+                _skillList = new ReorderableList(_property.serializedObject, _property, true, false, false, false)
+                {
+                    headerHeight = 1,
+                    footerHeight = 0,
+                    elementHeight = EditorGUIUtility.singleLineHeight + 4f,
+                    drawElementCallback = DrawRow
+                };
             }
 
-
-            EditorGUILayout.LabelField(string.Empty, "能够同时释放的技能(默认所有的技能都不能同时释放)", "BoldLabel");
-            _showSkill = EditorGUILayout.Foldout(_showSkill, "CanbeReleasedAtTheSameTime");
-            if (_showSkill)
+            using var parent = _property.serializedObject.FindProperty(nameof(SkillConfigData.parent));
+            _root = (SkillsConfig)parent.objectReferenceValue;
+            string title = $"可同时释放的技能（{_property.arraySize}）";
+            bool changed = GUI.changed;
+            _showSkills = EditorGUILayout.BeginFoldoutHeaderGroup(_showSkills, new GUIContent(title, _property.tooltip));
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            GUI.changed = changed;
+            if (!_showSkills)
             {
-                if (_skillList == null)
-                {
-                    _skillList = new ReorderableList(simultaneousSkillIdsProperty.serializedObject, simultaneousSkillIdsProperty, true, false, true, true);
-                    _skillList.drawElementCallback += OnDrawRow;
-                    _skillList.onRemoveCallback += OnRemove;
-                    _skillList.headerHeight = 1;
-                }
-                GUILayout.BeginHorizontal();
+                return;
+            }
 
-                GUILayout.Space(15);
-                GUILayout.BeginVertical();
-
-                EditorGUI.BeginChangeCheck();
+            if (_property.arraySize != 0)
+            {
                 _skillList.DoLayoutList();
+            }
+            if (_removeIndex >= 0 && _removeIndex < _property.arraySize)
+            {
+                _property.DeleteArrayElementAtIndex(_removeIndex);
+                _skillList.index = Mathf.Min(_removeIndex, _property.arraySize - 1);
+            }
+            _removeIndex = -1;
+            bool canChoose = _root && _root.skills != null;
+            if (!canChoose)
+            {
+                EditorGUILayout.HelpBox("找不到所属配表，无法选择关联技能。仍可移除已有项。", MessageType.Warning);
+            }
+            else if (_property.arraySize == 0)
+            {
+                EditorGUILayout.LabelField("尚未添加关联技能。", EditorStyles.wordWrappedMiniLabel);
+            }
 
-                GUILayout.EndVertical();
-                GUILayout.EndHorizontal();
+            using (new EditorGUI.DisabledScope(!canChoose))
+            {
+                var rect = EditorGUILayout.GetControlRect(false);
+                if (EditorGUI.DropdownButton(rect, new GUIContent("＋ 添加技能"), FocusType.Keyboard))
+                {
+                    ShowChoices(rect, -1, null);
+                }
             }
         }
 
-
-        /// <summary>绘制一项技能 ID 及候选菜单，菜单选择后写入并应用序列化修改。</summary>
-        private void OnDrawRow(Rect rect, int index, bool isActive, bool isFocused)
+        private void DrawRow(Rect rect, int index, bool isActive, bool isFocused)
         {
-            if (index < 0 || index >= _serializedProperty.arraySize)
+            if (index < 0 || index >= _property.arraySize)
             {
                 return;
             }
 
-            SerializedProperty skillIdProperty = _serializedProperty.GetArrayElementAtIndex(index);
-
-            int v = skillIdProperty.intValue;
-
-            if (!_sameContents.ContainsKey(index))
+            using var item = _property.GetArrayElementAtIndex(index);
+            int id = item.intValue;
+            var owner = (SkillConfigData)_property.serializedObject.targetObject;
+            var skill = _root && _root.skills != null ? _root.skills.Find(entry => entry && entry.id == id) : null;
+            string title = skill && skill != owner ? GetChoiceLabel(skill) : $"失效引用（ID {id}）";
+            string tooltip = skill == owner ? "不能关联当前技能。" :
+                skill ? title : "当前配表中找不到此 ID，可重新选择或移除。";
+            var content = new GUIContent(title, tooltip);
+            using var scope = new EditorGUI.PropertyScope(rect, content, item);
+            rect.y += 2f;
+            rect.height = EditorGUIUtility.singleLineHeight;
+            float removeWidth = Mathf.Min(48f, rect.width * 0.35f);
+            var removeRect = new Rect(rect.xMax - removeWidth, rect.y, removeWidth, rect.height);
+            rect.width = Mathf.Max(0f, rect.width - removeWidth - 4f);
+            using (new EditorGUI.DisabledScope(!_root || _root.skills == null))
             {
-                _sameContents.Add(index, new GUIContent());
-            }
-
-            GUIContent content = _sameContents[index];
-
-            SkillConfigData skillData = _currentSkillConfig.GetSkillConfigData(v);
-
-
-            if (skillData == null)
-            {
-                content.text = "空";
-            }
-            else
-            {
-                content.text = string.Format("{0}({1})", skillData.skillName, skillData.id);
-            }
-
-            if (EditorGUI.DropdownButton(rect, content, FocusType.Passive))
-            {
-                GenericMenu menu = new GenericMenu();
-
-                _skills.Clear();
-
-                foreach (var item in _currentSkillConfig.skills)
+                if (EditorGUI.DropdownButton(rect, content, FocusType.Keyboard))
                 {
-                    if (item == null)
-                    {
-                        continue;
-                    }
+                    ShowChoices(rect, index, id);
+                }
+            }
+            if (GUI.Button(removeRect, new GUIContent("移除", "仅移除当前关联。")))
+            {
+                _removeIndex = index;
+                GUI.changed = true;
+            }
+        }
 
-                    if (item.id == _currentSkillConfigData.id)
-                    {
-                        continue;
-                    }
-
-                    if (_currentSkillConfigData.simultaneousSkillIds.Contains(item.id))
-                    {
-                        continue;
-                    }
-
-                    _skills.Add(item);
+        private void ShowChoices(Rect rect, int index, int? originalId)
+        {
+            var owner = (SkillConfigData)_property.serializedObject.targetObject;
+            var root = _root;
+            var window = EditorWindow.focusedWindow;
+            var menu = new GenericMenu();
+            var usedIds = new HashSet<int>(owner.simultaneousSkillIds);
+            bool hasCandidate = false;
+            foreach (var skill in root.skills)
+            {
+                if (!skill || skill == owner || !usedIds.Add(skill.id))
+                {
+                    continue;
                 }
 
-                if (_skills.Count == 0)
-                {
-                    menu.AddDisabledItem(new GUIContent("无"), false);
-                }
-                else
-                {
-                    foreach (var item in _skills)
+                hasCandidate = true;
+                menu.AddItem(new GUIContent(GetChoiceLabel(skill).Replace("/", "／")), false,
+                    () =>
                     {
-                        string display = string.Format("{0}({1})", item.skillName, item.id);
-                        menu.AddItem(new GUIContent(display), false, () =>
+                        if (ApplyChoice(root, owner, skill, index, originalId) && window)
                         {
-                            skillIdProperty.intValue = item.id;
-                            _serializedProperty.serializedObject.ApplyModifiedProperties();
-                        });
-                    }
-                }
-
-                menu.ShowAsContext();
+                            window.Repaint();
+                        }
+                    });
             }
-        }
-
-        /// <summary>删除有效选中索引的技能 ID，并应用列表修改。</summary>
-        private void OnRemove(ReorderableList list)
-        {
-            if (list.index < 0 || list.index >= list.serializedProperty.arraySize)
+            if (!hasCandidate)
             {
-                return;
+                menu.AddDisabledItem(new GUIContent("当前配表没有其他可关联的技能"));
             }
-
-            int id = list.serializedProperty.GetArrayElementAtIndex(list.index).intValue;
-            list.serializedProperty.DeleteArrayElementAtIndex(list.index);
-            list.serializedProperty.serializedObject.ApplyModifiedProperties();
+            menu.DropDown(rect);
         }
 
+        internal static bool ApplyChoice(SkillsConfig root, SkillConfigData owner, SkillConfigData skill, int index,
+            int? originalId)
+        {
+            // 菜单可能在一次 GUI 绘制结束后提交，重新验证引用和原始行，避免使用已经释放的游标。
+            if (!root || !owner || !skill || owner == skill || (owner.parent && owner.parent != root) ||
+                root.skills == null || !root.skills.Contains(owner) || !root.skills.Contains(skill) ||
+                owner.simultaneousSkillIds.Contains(skill.id))
+            {
+                return false;
+            }
+            using var serialized = new SerializedObject(owner);
+            using var ids = serialized.FindProperty(nameof(SkillConfigData.simultaneousSkillIds));
+            if (index < 0)
+            {
+                index = ids.arraySize;
+                ids.InsertArrayElementAtIndex(index);
+            }
+            else if (index >= ids.arraySize || owner.simultaneousSkillIds[index] != originalId)
+            {
+                return false;
+            }
 
+            using var entry = ids.GetArrayElementAtIndex(index);
+            entry.intValue = skill.id;
+            using var parent = serialized.FindProperty(nameof(SkillConfigData.parent));
+            if (!parent.objectReferenceValue)
+            {
+                parent.objectReferenceValue = root;
+            }
+            return serialized.ApplyModifiedProperties();
+        }
 
+        private static string GetChoiceLabel(SkillConfigData skill) =>
+            $"{(string.IsNullOrWhiteSpace(skill.skillName) ? skill.name : skill.skillName)} · ID {skill.id}";
     }
-
 }
-
 #endif

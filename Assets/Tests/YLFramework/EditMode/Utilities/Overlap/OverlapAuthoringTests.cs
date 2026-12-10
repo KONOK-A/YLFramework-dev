@@ -622,7 +622,7 @@ namespace YLFramework.Tests.Extensions.Behavior
                 two.Composite = new OverlapComposite2D(OverlapShape2D.Box(Vector2.zero, Vector2.one));
                 detector = two;
             }
-            Assert.That(OverlapDetectorInspector.ValidateConfiguration(detector), Does.Contain("Sheared"));
+            Assert.That(OverlapDetectorInspector.ValidateConfiguration(detector), Does.Contain("剪切"));
             Assert.That(OverlapDetectorInspector.ReadDiagnostics(detector).Capacity, Is.Zero);
         }
 
@@ -916,7 +916,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             byte[] meta = File.ReadAllBytes(path + ".meta");
             string guid = AssetDatabase.AssetPathToGUID(path);
             var error = Assert.Throws<InvalidOperationException>(() => OverlapDetectorInspector.MoveCenter(detector, 0, new Vector3(1, 2, 100)));
-            Assert.That(error.Message, Does.Contain("projection"));
+            Assert.That(error.Message, Does.Contain("投影"));
             Undo.FlushUndoRecordObjects();
             Assert.That(EditorJsonUtility.ToJson(detector), Is.EqualTo(serialized));
             Assert.That(_scene.isDirty, Is.False);

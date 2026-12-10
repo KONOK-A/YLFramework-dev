@@ -7,18 +7,22 @@
 ## 第一次配置
 
 1. 在 `Window > Asset Management > Addressables > Groups` 建立本工程的默认 Settings。在官方工具中确定目标平台，已配置的 Profile 可从工作台顶栏切换。
-2. 打开 **YLFramework → Resource → 工作台**，在 **资源编排** 中把真实资产拖入已有分组。建议使用稳定且唯一的资源地址，如 `game/ui/inventory`。根据实际加载方式，在分组详情中启用资源目录的地址、GUID 或标签发布键。
+2. 打开 **YLFramework → 资源工作台**，在 **资源编排** 中把真实资产拖入已有分组。建议使用稳定且唯一的资源地址，如 `game/ui/inventory`。根据实际加载方式，在分组详情中启用资源目录的地址、GUID 或标签发布键。
 3. 使用 Labels 表达 Runtime 集合。Group 表达编辑与分包策略，不当作可运行时查询的私有组。
 4. 启用官方 Settings 中的 **Only update catalogs manually**（对应 `DisableCatalogUpdateOnStartup`），关闭自动启动更新检查。只用本地 Catalog 时，若此选项置灰，先勾选 **Build Remote Catalog** 以修改此选项，再将 **Build Remote Catalog** 关回去，之后才构建。在 Settings 中核对正式 Player 构建器，Unity 2022.3 使用 `BuildScriptPackedMode`，Unity 6 使用 `BuildScriptSchemaDriven`。已有 Settings 可能仍登记旧构建器，请在官方工具中显式选择对应脚本。编辑器运行模式可以独立选择。保存确认过的 Settings、Group、Schema 和场景。
 5. 在工作台点击 **检查配置**。如果报告键冲突，可分别定位涉及的条目。浏览窗口不初始化 Runtime，也不自动切换 Profile、平台或保存场景。
 
 ## 打开资源工作台
 
-打开 **YLFramework → Resource → 工作台**（Windows 快捷键 `Ctrl+Shift+R`）。**总览** 可选择当前 Settings、检查配置并打开官方工具。**资源编排** 管理分组、条目和标签。**构建与交付** 提供常量生成、构建预检、全量构建及内容更新。**运行诊断** 提供请求事件与责任快照。分组策略、常量生成、全量构建和运行诊断中的 **?** 可就地展开或收起说明。
+打开 **YLFramework → 资源工作台**（Windows 快捷键 `Ctrl+Shift+R`）。**总览** 可选择当前 Settings、检查配置并打开官方工具。**资源编排** 管理分组、条目和标签。**构建与交付** 在页首显示构建预检和阻断原因，页尾提供 **C# 常量生成**。**运行诊断** 提供请求事件与资源持有快照。分组策略、常量生成、全量构建和运行诊断中的 **?** 可就地展开或收起说明。
+
+点击顶栏的 **检查配置** 执行检查。旁边的状态按钮可重新查看最近一次结果。展开问题行可复制详情或定位相关资产。配置变更后，状态会显示 **已过期**。重新检查后可继续定位问题。
 
 在 Project 右键单选 Settings、Group 或已登记主资产，选择 **YLFramework → 在资源工作台中定位**。通过文件夹登记的成员会定位到来源登记。选中一个或多个资产后，可通过 **YLFramework → 添加到资源工作台…** 打开添加表单。Project 菜单查找主资产和添加资产时优先使用窗口当前的 Settings，否则使用工程默认设置。Editor 脚本可调用 `ResourceWorkbenchWindow.OpenWorkbench()`。使用资源地址或官方引用的 `ResourceImage` 也提供 Inspector 定位。
 
-点击顶栏当前环境名称可切换当前 Settings 的 Active Profile。下拉菜单会勾选当前 Profile，预览和构建使用它的路径变量。切换形成一次 Undo，需另行保存资源配置才会写入项目。旧格式、只读或活动 ID 失效时，可查看原因并在官方 Profiles 工具中处理。
+`ResourceImage` Inspector 按 `Location`、`Catalog`、`Atlas` 显示来源字段。`Catalog` 和 `Atlas` 会标出当前使用 `AssetReference` 还是 `Address`。在 Play Mode 中选中正在运行的对象，可查看最近请求和错误详情。「清空图片输入」会清空 URL／本地路径、`Address` 和 `AssetReference`，并通过 `ResourceImage.Clear()` 释放组件持有的图片。
+
+点击顶栏 **Profile** 可切换当前 Settings 的 Active Profile。下拉菜单会勾选当前 Profile，预览和构建使用它的路径变量。切换形成一次 Undo，需另行保存资源配置才会写入项目。旧格式、只读或活动 ID 失效时，可查看原因并在官方 Profiles 工具中处理。
 
 ## 资源编排
 
@@ -27,13 +31,13 @@
 - 单选或多选后，点击工具栏或右键菜单的 **编辑地址**，或在表格获焦时按 `F2`，均打开 **编辑资源地址**。在 **修改方式** 下拉中可选 **逐项编辑**、**添加前缀**、**替换文字** 或 **简化为文件名**。也可从条目右键或 **更多** 直接选 **简化地址**，对照原地址和按实际文件名生成的新地址。预览会标出冲突。点击 **应用修改** 或在输入框内按 Enter 提交可应用的修改，一次 Undo 可撤销整批。焦点在取消、下拉框或对象选择器时，Enter 操作对应控件。
 - 条目详情可直接改地址，点击标签切换挂载。点 **+ 新标签**，输入名称并回车，会在同一步 Undo 中创建标签并挂到当前条目。批量编辑用复选框显示全部、部分或未分配。右键已选条目会保留当前多选，右键未选条目会改为单选该条目。条目菜单可编辑地址和标签、移动、复制地址或常量名、定位源资产及移除登记。未参与构建或未发布地址的条目会禁用常量复制并说明原因。点击复制时才检查全部发布键和常量名冲突，校验失败会保留原剪贴板内容。表格获焦时使用 `Ctrl+C` 复制地址、`Delete` 打开移除表单、`Ctrl+F` 聚焦搜索。移除条目只取消登记，源资产仍保存在项目中。
 - 侧栏顶部的 **全部条目** 可按所属组排序，**丢失资产** 筛出源文件已丢失的登记，可与分组、搜索和标签条件叠加。下方 **分组** 和 **标签** 可分别折叠或滚动，两区展开时拖动中间的横线调整高度。点筛选芯片上的 × 可单独清除条件。精确输入 GUID 或资产路径可以找到通过文件夹登记的成员。
-- 窄窗以抽屉展示详情。双击条目或点 **查看详情** 打开条目详情，选中分组后可点 **分组设置**。点关闭按钮、遮罩或按 `Esc` 可收起抽屉。切页后仍保留选区，可重新展开。
+- 窄窗以抽屉展示详情。列表空间不足时优先显示资源地址，类型和标签可在详情中查看。双击条目或点 **查看详情** 打开条目详情，选中分组后可点 **分组设置**。点关闭按钮、遮罩或按 `Esc` 可收起抽屉。切页后仍保留选区，可重新展开。
 - 点左侧 **＋ 新建**，填写组名、路径模板和打包方式，点击 **检查** 核对将写入的 Settings、Group 和两个标准 Schema。官方挂接 Schema 会全局保存。存在未保存的资产时，可在弹窗中定位资产，自行处理后点 **重新检查**，原表单会保留。
 - 默认组在左栏和详情头均有徽章。通过详情中的 **设为默认分组** 核对原组、新组和 Settings 写入路径，再确认切换。删除分组需再次确认文件和登记条目数，原始项目资产保留。默认组须先切换，只读组、内建组及归属不明的 Schema 受保护。这些磁盘操作无法保证单步撤销。
 - 在分组详情调整路径、打包、压缩和发布键。头部徽章显示已应用的状态。有草稿时可 **应用分组策略** 或 **放弃更改**，已应用的改动可通过 **保存资源配置** 写入对应策略文件。外部修改使草稿过期时，核对后再重新读取。
 - 左侧组名的右键菜单提供添加资产、重命名、设为默认、在项目中选中及删除分组操作。通过它或标准组详情选择 **重命名分组…**，输入新名称，核对 Group 及其各个 Schema 的原路径与目标路径后确认。改名保留资产 GUID 和条目登记，后续构建的 Bundle 文件名可能变化。只读组、特殊组、共享或归属不明的 Schema 会提示阻断原因。自定义 Schema 仍通过官方 Groups 管理。
 - 批量修改、撤销和重做会同步已打开的官方 Groups 树。若分组排序信息已过期，或 Addressables 1.29.0 的工程含旧式官方条目集合，工作台会保留官方树的当前显示，以免重建时保存其他脏资产。处理好待保存的资产后，可重新打开 Groups 查看最新结构。
-- 窗口顶栏可显式切换 **编辑器运行模式**。**快速直读资产数据库**适合首次 Play 验证。切换到 **使用已构建内容** 前应构建与当前平台匹配的内容，远端组还须能访问对应的加载路径。该模式是本机的编辑器偏好，Player 仍使用正式构建。
+- 窗口顶栏可切换 **Play Mode Script**。**Use Asset Database (fastest)** 可直接读取项目资产。选择 **Use Existing Build (requires built groups)** 前应构建与当前平台匹配的内容，远端组还须能访问对应的加载路径。该选项是本机的编辑器偏好，Player 使用正式构建。
 - 工作台中的 **修改方式**、**目标分组** 等下拉菜单会勾选当前值。控件获焦时，可按 Enter、空格或 ↓ 打开。
 
 `ResourceAddressablesAuthoring.Validate` 只读检查启动更新前置、参与构建的 Group 中失效的条目，以及正式包单资产键冲突。一个 Label 对应多个资产本身合法，但不能与另一个普通资产的地址或 GUID 撞名：即使具体类型不同，`UnityEngine.Object` 查询也会返回多项。场景按 `SceneInstance` 单独判断；同一条目以同一个字符串发布地址和 Label 不算歧义。`FindUniqueEntry` 是作者导航，不用于证明正式 Catalog 可解析。
@@ -56,7 +60,7 @@ Addressables 1.29.0 工程若使用旧 Profile 格式，请先在官方 Profiles
 
 修改上述设置后重新生成并检查消费者编译：不再发布的常量会被移除，未变化的键保留原字面值与排序。生成与校验不能替代从实际生成的 Catalog 反查，尤其是自定义 Builder、导入器或复杂子对象。
 
-在 **构建与交付 → 常量代码生成** 输入或浏览输出目录。点 **预览代码** 可只读核对地址数、标签数和文件变化，点 **查看代码** 可展开源码，也可直接复制预览。要生成时可直接点 **生成并写入代码**。若此前看过同一目标目录的预览，随后发布键或生成物被外部修改，工作台会展示最新预览，待再次确认后写入。默认输出是 `Assets/YLFrameworkData/Generated/ResourceReferences/YLResourceReferences.cs`，消费方 asmdef 引用 `YLFramework.Generated.ResourceNames`。未知文件、被手写修改的生成物或其他位置的同名 asmdef 会阻断生成。先保留文件及 `.meta`，核对消费者和程序集归属后再处理冲突。
+在 **构建与交付** 页尾展开 **C# 常量生成**，输入或浏览输出目录。点 **预览代码** 可只读核对地址数、标签数和文件变化，点 **查看代码** 可展开带 C# 语法颜色的源码，再选择片段或直接复制原文。要生成时可直接点 **生成并写入代码**。若此前看过同一目标目录的预览，随后发布键或生成物被外部修改，工作台会展示最新预览，待再次确认后写入。默认输出是 `Assets/YLFrameworkData/Generated/ResourceReferences/YLResourceReferences.cs`，消费方 asmdef 引用 `YLFramework.Generated.ResourceNames`。未知文件、被手写修改的生成物或其他位置的同名 asmdef 会阻断生成。先保留文件及 `.meta`，核对消费者和程序集归属后再处理冲突。
 
 在 **资源编排** 的工具栏打开 **创建图集…**，工具栏较窄时可在 **更多** 中找到。向导自动带入 Project 选区中的 Sprite、Texture2D 和文件夹。也可把来源拖到提示区域，或用 **导入 Project 选区**、**添加来源** 补充。向导优先选择当前可写分组，其次选择已确认的可写默认分组。保存路径按首个来源建议，登记地址默认取图集文件名并去掉扩展名。手动编辑路径或地址后，自动建议会保留对应字段的输入。
 
@@ -127,8 +131,8 @@ var signature = ResourceContentManifestWriter.Sign(payload, keyId, signingKey);
 
 ## 运行资源样例
 
-1. 在 Package Manager 的 Samples 中导入 **Resource Startup**。准备并保存官方 Settings 后，执行 `YLFramework/Samples/Create Resource Startup Example`。生成器只保存本次创建的样例资产和场景，不保存或关闭用户已有场景。
-2. 打开生成的 `Bootstrap.unity`，进入 Play Mode。在 `ResourceStartupExample` 组件上下文菜单选择 **Start Addressables Example (Play Only)**，查看 Inspector 的 **Runtime Result**。
-3. 用 **Stop Or Retry Example Shutdown** 等待正常关闭；Player 验证则先按上述流程构建正式内容。源码见[样例运行组件](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)。
+1. 在 Package Manager 的 Samples 中导入 **Resource Startup**。准备并保存官方 Settings 后，执行 `YLFramework/样例/创建资源启动示例`。生成器只保存本次创建的样例资产和场景，不保存或关闭用户已有场景。
+2. 打开生成的 `Bootstrap.unity`，进入 Play Mode。在 `ResourceStartupExample` 组件上下文菜单选择 **YLFramework → 样例 → 启动资源示例（仅运行模式）**，查看 Inspector 的「运行结果」。展开「原始结果（Result）」可核对脚本返回的诊断信息。
+3. 用 **YLFramework → 样例 → 停止示例或重试关闭** 等待正常关闭；Player 验证则先按上述流程构建正式内容。源码见[样例运行组件](../../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)。
 
-若需复查进入 Play 时很快结束的请求，在 **工作台 → 运行诊断 → 请求事件** 点 **预约下次运行**，也可从 **YLFramework → Resource → 录制下次运行** 菜单预约。复现后可按状态或关键词筛选，再复制脱敏事件。需要查看当前责任时，在 **责任快照** 中显式采集。录制周期、历史和分享规则见[停止与诊断](../Resource.md#停止与诊断)。
+若需复查进入 Play 时很快结束的请求，在 **工作台 → 运行诊断 → 请求事件** 点 **下次运行时录制**。复现后可按状态或关键词筛选，再复制脱敏事件。需要查看资源持有和归还状态时，在 **资源持有快照** 中点 **采集快照**。录制周期、历史和分享规则见[停止与诊断](../Resource.md#停止与诊断)。

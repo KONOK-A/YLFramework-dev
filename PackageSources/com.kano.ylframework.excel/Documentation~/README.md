@@ -11,12 +11,12 @@ Excel 包把 `.xlsx` 作为作者输入：先解析和校验为一次性预览�
 ## 最小作者流程
 
 1. 在使用工程创建并保存 DataAssets 根，使用 DataAssets 工具创建条目、修复诊断；根和条目不能有未保存改动。
-2. 打开 `YLFramework/Excel/Data Assets Workbook`，明确选择 `Data Root`，点击 `Export Workbook` 选择输出文件。父目录必须存在。
+2. 打开 `YLFramework/数据/Excel 数据工作簿`，选择「配表」，点击「导出工作簿…」并选择输出文件。父目录必须存在。
 3. 编辑导出的 `.xlsx`，保留三行表头和稳定 ID。导出会替换整个目标工作簿，包括其他工作表与格式，覆盖前先确认。
-4. 选择已有工作簿后点击 `Preview Import`，检查 `Errors`、新增 / 更新 / 删除差异，再确认提交；关闭窗口或取消均不写入目标。
+4. 浏览或输入工作簿路径，点击「预览导入」。按类型筛选并选择条目，可查看变更前后的内容。检查整批变更后，点击「应用全部变更…」并确认。筛选只影响显示。有错误时请先修正并重新预览。点击「取消」或关闭窗口可放弃预览。
 5. 确认成功后检查资产字段和引用。文件、目标或依赖引用在预览后变化时，重新生成预览，不能强行复用原计划。
 
-Project 右键菜单位于 `Assets/YLFramework/Excel/`，这是菜单名而非输出目录。普通 DataAssets Inspector 不需要 Excel。最近工作簿按根 GUID 以 `YLFramework.DataAssets.LastWorkbook.` 前缀保存在本机 `EditorPrefs`，不序列化到配置中；忘记路径不删除文件，工作簿存在时才允许定位目录。
+也可以在 Project 中右键单击 DataAssets 根，选择 `YLFramework/编辑数据工作簿` 打开绑定该根的面板。普通 DataAssets Inspector 可独立使用。成功导出或应用导入后，最近工作簿按配表 GUID 保存在本机 `EditorPrefs`，键前缀为 `YLFramework.DataAssets.LastWorkbook.`。路径旁的 `⋯` 菜单提供「定位工作簿」和「清除路径记录」。
 
 ## 工作簿格式
 
@@ -48,6 +48,16 @@ SO 必须有唯一 `ExcelScriptableObjectId` 标记字段，或可识别的 `id`
 
 `ObjectReference` 使用 `GUID[:localFileID]`，SO / List 导入会解析真实资产并检查目标类型；JSON 输出只校验格式并保留文本。`Json` 列解释为 JSON 值，enum 使用枚举文本；不根据 namespace、程序集或 Unity 字段别名猜列名。
 
+## Excel 转 JSON
+
+1. 打开 `YLFramework/数据/Excel 转 JSON`，在「工作簿」输入或浏览选择 `.xlsx` 文件。
+2. 「工作表」默认使用工作簿中的第一张表，也可从列表指定。填写「JSON 输出路径」，输出文件的父目录须已存在。「导出选项」中的「排除字段前缀」是可选项，按大小写精确匹配列名。
+3. 点击「生成预览」，检查错误以及「新建文件」「覆盖已有文件」或「内容相同」的提示。有变更时可查看拟导出的 JSON，覆盖时也可切换查看现有 JSON。长内容显示片段，可点击「复制全文」。生成预览不会写入输出文件。
+4. 点击「确认导出」，在当前窗口核对输出路径和新建或覆盖提示，再点击「导出」或「覆盖并导出」。点击「取消」会返回原预览。可点击「放弃预览」结束本次预览。修改设置后需重新生成预览。写入前会复核工作簿和输出文件的哈希，文件已变化时需重新预览。
+5. 导出成功后，可「复制路径」或「定位输出」。
+
+窗口较宽时，设置与预览并排显示。缩窄时，通过「设置」和「预览与结果」两个页签切换。
+
 ## 代码入口
 
 ### SO、List 与 JSON
@@ -61,8 +71,6 @@ SO 必须有唯一 `ExcelScriptableObjectId` 标记字段，或可识别的 `id`
 | JSON 预览 | `PreviewJson(path, jsonPath, excludePrefix, sheetName)`；输出 JSON 数组，输入输出必须不同 |
 | DataAssets | `DataAssetsExcelCommands.Export(root, path)` / `PreviewImport(root, path)`，校验根绑定与条目所有权 |
 | 公共预览窗口 | `ExcelAuthoringCommands.ShowPreview(plan)`，窗口持有并在关闭时释放计划 |
-
-JSON 的界面入口为 `YLFramework/Excel/Workbook To JSON`。`excludePrefix` 按大小写精确排除列；输出父目录须存在，提交前会复核输入和输出文件哈希。
 
 对于自定义 Editor 代码，可让公共窗口接管计划：
 

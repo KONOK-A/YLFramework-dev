@@ -101,7 +101,7 @@ namespace YLFramework.StateMachine
                         continue;
                     }
 
-                    error = $"state '{state.name}'.StateScripts className '{script?.className}' must resolve to a concrete FSMState with a public parameterless constructor.";
+                    error = $"状态「{state.name}」的脚本类型「{script?.className}」必须是带公共无参构造函数的具体 FSMState 类型（stateScripts.className）。";
                     return false;
                 }
             }

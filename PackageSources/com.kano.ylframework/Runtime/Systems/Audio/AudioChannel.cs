@@ -8,18 +8,23 @@ namespace YLFramework.Audio
     public enum AudioCategory
     {
         /// <summary>Music 分类设置；命名请求不占缺省双声部。</summary>
+        [InspectorName("音乐")]
         Music,
         /// <summary>Voice 分类设置；命名请求不占缺省独占槽。</summary>
+        [InspectorName("语音")]
         Voice,
         /// <summary>Sound 分类设置、帧去重及全局/Clip 并发预算。</summary>
+        [InspectorName("音效")]
         Sound
     }
     /// <summary>Exclusive 替换本通道请求；Overlap 为每次播放分配独立 Source。</summary>
     public enum AudioChannelMode
     {
         /// <summary>新请求替换本通道原请求，支持受控 Source 借用。</summary>
+        [InspectorName("独占")]
         Exclusive,
         /// <summary>每个请求独立播放和控制，不支持借用同一 Source。</summary>
+        [InspectorName("重叠")]
         Overlap
     }
 
@@ -198,14 +203,14 @@ namespace YLFramework.Audio
         {
             if (string.IsNullOrWhiteSpace(identity) || identity != identity.Trim())
             {
-                throw new ArgumentException("A nonempty, unpadded identity is required.", parameter);
+                throw new ArgumentException("标识不能为空，也不能有首尾空白。", parameter);
             }
 
             foreach (var c in identity)
             {
                 if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' || c == '/'))
                 {
-                    throw new ArgumentException("Use stable ASCII letters, digits, '.', '_', '-' or '/'.", parameter);
+                    throw new ArgumentException("标识仅接受 ASCII 字母、数字和 . _ - /。", parameter);
                 }
             }
         }

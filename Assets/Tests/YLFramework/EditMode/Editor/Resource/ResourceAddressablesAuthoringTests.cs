@@ -654,6 +654,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(error.Code, Is.EqualTo(ResourceAuthoringIssueCode.AmbiguousKey));
             Assert.That(error.Title, Does.Contain(explicitEntry.address));
             Assert.That(error.Detail, Does.StartWith("Ambiguous Addressables key 'expanded/child.txt'"));
+            Assert.That(error.DisplayDetail, Does.Contain("分组").And.Contain(child).And.Contain(explicitEntry.AssetPath));
             CollectionAssert.AreEqual(new[] { error.Detail }, ResourceAddressablesAuthoring.Validate(_settings));
             CollectionAssert.AreEquivalent(new[] { explicitEntry.guid, childGuid }, error.Targets.Select(target => target.AssetGuid));
             Assert.That(error.Targets.All(target => target.GroupGuid == group.Guid), Is.True);
@@ -664,6 +665,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(warning.Code, Is.EqualTo(ResourceAuthoringIssueCode.CatalogKeysDisabled));
             Assert.That(warning.Targets.Single().Field, Is.EqualTo(nameof(schema.IncludeGUIDInCatalog)));
             Assert.That(warning.Detail, Is.EqualTo($"Group '{group.Name}' omits keys disabled by IncludeGUIDInCatalog."));
+            Assert.That(warning.DisplayDetail, Does.Contain("关闭的 Catalog 发布项").And.Contain(nameof(schema.IncludeGUIDInCatalog)));
             Assert.That(EditorJsonUtility.ToJson(group), Is.EqualTo(json));
             Assert.That(EditorUtility.IsDirty(group), Is.EqualTo(dirty));
         }
@@ -968,7 +970,7 @@ namespace YLFramework.Tests.Resource
             var before = Capture();
             var sourceFolder = AssetDatabase.LoadMainAssetAtPath(folder);
             Assert.That(Assert.Throws<InvalidOperationException>(() => CreateAtlas(output, new[] { first, sourceFolder }, _settings.DefaultGroup, "atlas/ambiguous")).Message,
-                Does.Contain("unique names").And.Contain("Source"));
+                Does.Contain("图集中存在同名 Sprite「Source」"));
             AssertProtected(before);
             Assert.That(File.Exists(Physical(output)) || File.Exists(Physical(output + ".meta")), Is.False);
         }

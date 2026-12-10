@@ -1465,6 +1465,79 @@ try {
             Assert-That (-not $result.forcedCleanup -and $result.activeProcesses -eq 0) 'An ordinary failure must not be mislabeled as a forced exit.'
         }
 
+        Test-Case 'only opted-in Unity Editor results can accept complete, sole Hub cleanup evidence' {
+            $result = (New-ResultFixture).process
+            $result.status = 'ExitedWithOwnedHubCleanup'
+            $result.forcedCleanup = $true
+            $result | Add-Member -NotePropertyMembers @{
+                pid = 201
+                exe = 'C:\Program Files\Unity\Editor\Unity.exe'
+                startUtc = '2026-01-01T00:00:00.0000000Z'
+                activeProcessesAtGrace = 1
+                ownedUnityHubCleanup = [ordered]@{
+                    pid = 202; parentPid = 201; startUtc = '2026-01-01T00:00:01.0000000Z'
+                    editorExitUtc = '2026-01-01T00:00:02.0000000Z'
+                    executablePath = 'C:\Program Files\WindowsApps\UnityTechnologies.UnityHub\app\Unity Hub.exe'
+                    registeredExecutablePath = 'C:\Program Files\WindowsApps\UnityTechnologies.UnityHub\app\Unity Hub.exe'
+                    packageFamilyName = 'UnityTechnologies.UnityHub_2vrhnee42bhxm'
+                    terminationRequested = $true; exited = $true; jobEmpty = $true; error = $null
+                }
+            }
+            Assert-Rejected { Assert-YLTestProcessSucceeded $result } 'ordinary'
+            Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup
+
+            $registered = $result.ownedUnityHubCleanup.registeredExecutablePath
+            $result.ownedUnityHubCleanup.Remove('registeredExecutablePath')
+            Assert-Rejected { Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup } 'registeredExecutablePath'
+            $result.ownedUnityHubCleanup['registeredExecutablePath'] = $registered
+            $result.ownedUnityHubCleanup.startUtc = 'not-a-timestamp'
+            Assert-Rejected { Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup } 'timestamp'
+            $result.ownedUnityHubCleanup.startUtc = '2025-12-31T23:59:59.0000000Z'
+            Assert-Rejected { Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup } 'Editor lifetime'
+            $result.ownedUnityHubCleanup.startUtc = '2026-01-01T00:00:03.0000000Z'
+            Assert-Rejected { Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup } 'Editor lifetime'
+            $result.ownedUnityHubCleanup.startUtc = '2026-01-01T00:00:01.0000000Z'
+            $editorExecutable = $result.exe
+            $result.PSObject.Properties.Remove('exe')
+            Assert-Rejected { Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup } 'evidence'
+            $result | Add-Member -NotePropertyName exe -NotePropertyValue $editorExecutable
+            Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup
+
+            $result.activeProcessesAtGrace = 2
+            Assert-Rejected { Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup } 'sole'
+            $result.activeProcessesAtGrace = 1
+            $result.ownedUnityHubCleanup.parentPid = 203
+            Assert-Rejected { Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup } 'evidence'
+            $result.ownedUnityHubCleanup.parentPid = 201
+            $result.ownedUnityHubCleanup.jobEmpty = $false
+            Assert-Rejected { Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup } 'jobEmpty'
+            $result.ownedUnityHubCleanup.jobEmpty = $true
+            $result.status = 'DescendantsAlive'
+            Assert-Rejected { Assert-YLTestProcessSucceeded $result -AllowOwnedUnityHubCleanup } 'ordinary'
+        }
+
+        Test-Case 'batch Unity launch rejects the Hub cleanup option before starting' {
+            $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $sandbox 'Unity.exe'))
+            $start.WorkingDirectory = $sandbox
+            $start.UseShellExecute = $false
+            $start.ArgumentList.Add('-BatchMode')
+            $log = Join-Path $sandbox 'batch-hub.log'
+            Assert-Rejected { Invoke-YLTestProcess -StartInfo $start -Log $log -TimeoutMilliseconds 1000 -CleanupOwnedUnityHub } 'graphical Unity Editor'
+            Assert-That (-not [IO.File]::Exists($log + '.identity.json')) 'A rejected batch opt-in must not create launch evidence.'
+        }
+
+        Test-Case 'process executable identity follows Windows file aliases and excludes identical copies' {
+            Initialize-YLTestProcessJob
+            $file = Join-Path $sandbox 'executable-identity.bin'
+            $alias = Join-Path $sandbox 'executable-alias.bin'
+            $copy = Join-Path $sandbox 'executable-copy.bin'
+            [IO.File]::WriteAllText($file, 'same bytes')
+            $null = New-Item -ItemType HardLink -Path $alias -Target $file
+            [IO.File]::Copy($file, $copy)
+            Assert-That ([YLTesting.ProcessJob]::IsSameFile($file, $alias)) 'A second file name must preserve executable identity.'
+            Assert-That (-not [YLTesting.ProcessJob]::IsSameFile($file, $copy)) 'Identical bytes must not establish installed executable identity.'
+        }
+
         Test-Case 'timeout kills the real process and does not become an ordinary pass' {
             $result = Invoke-YLTestProcess -StartInfo (New-ProcessFixture -Mode Wait) -Log (Join-Path $sandbox 'timeout.log') -TimeoutMilliseconds 1000
             Assert-That ($result.status -ceq 'TimedOut' -and $result.timedOut -and $result.forcedCleanup) 'Timeout must remain a distinct forced outcome.'

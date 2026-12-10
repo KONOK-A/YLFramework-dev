@@ -1,294 +1,309 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
-using YLFramework.Buff;
 using YLFramework.Editor.Common;
+using YLFramework.Editor.Domain;
+using YLFramework.Buff;
 
+#if UNITY_6000_2_OR_NEWER
+using BuffRow = UnityEditor.IMGUI.Controls.TreeViewItem<int>;
+using BuffTreeState = UnityEditor.IMGUI.Controls.TreeViewState<int>;
+#else
+using BuffRow = UnityEditor.IMGUI.Controls.TreeViewItem;
+using BuffTreeState = UnityEditor.IMGUI.Controls.TreeViewState;
+#endif
 
 namespace YLFramework.Editor.Buff
 {
-
-
-    /// <summary>展示单个 Buff 配表的定义，并把创建、复制、删除及拖拽重排接入作者工具。</summary>
-    /// <remarks>拖拽沿用基类的 Undo 与标脏，不在此立即保存；创建、复制和删除各自按对应入口处理保存。</remarks>
+    /// <summary>以Buff ID 构建可搜索、重排的平面列表。资产操作仍由配表控制器和归属检查负责。</summary>
     public class BuffListTree : ReorderableTreeView<BuffConfigData>
     {
-
-        private BuffsConfig _buffsConfig;
-
         private bool _isContextClickItem;
 
-        private Rect _iconRect;
-        private Rect _nameRect;
-        private Rect _idRect;
-
-
-        private Dictionary<int, GUIContent> _nameContents = new Dictionary<int, GUIContent>();
-
-
-        private GUIStyle _styleName;
-
-
-        /// <summary>此树当前维护的共享配表资产。</summary>
-        public BuffsConfig BuffsConfig => _buffsConfig;
-        /// <summary>把 Buff 业务 ID 映射为配表列表的首个匹配槽位。</summary>
-        protected override int GetItemIndex(int id) => _buffsConfig.buffs.FindIndex(data => data && data.id == id);
-
-
-#if UNITY_6000_2_OR_NEWER
-        /// <summary>为配表建立可重排的定义树；使用结束后须 Dispose 以解除基类订阅。</summary>
-        public BuffListTree(TreeViewState<int> state, BuffsConfig buffsConfig) : base(buffsConfig, () => buffsConfig.buffs, state)
-#else
-        /// <summary>为配表建立可重排的定义树；使用结束后须 Dispose 以解除基类订阅。</summary>
-        public BuffListTree(TreeViewState state, BuffsConfig buffsConfig) : base(buffsConfig, () => buffsConfig.buffs, state)
-#endif
-
+        public BuffsConfig BuffsConfig
         {
-            this._buffsConfig = buffsConfig;
-            showBorder = true;
-            rowHeight = 25;
+            get;
+        }
+        internal int TotalCount
+        {
+            get; private set;
+        }
+        internal int MatchCount => GetRows().Count;
+        internal event Action OpenDetails;
+
+        /// <summary>绑定配表及其当前Buff列表，创建后由调用方重载。</summary>
+        public BuffListTree(BuffTreeState state, BuffsConfig buffsConfig)
+            : base(buffsConfig, () => buffsConfig.buffs, state)
+        {
+            BuffsConfig = buffsConfig;
+            rowHeight = 28;
+            showAlternatingRowBackgrounds = true;
         }
 
-#if UNITY_6000_2_OR_NEWER
-        /// <summary>按定义列表顺序构建平面行，跳过空项并使用业务 ID 作为行标识。</summary>
-        protected override void OnBuildRoot(TreeViewItem<int> root, IList<BuffConfigData> datas)
-#else
-        /// <summary>按定义列表顺序构建平面行，跳过空项并使用业务 ID 作为行标识。</summary>
-        protected override void OnBuildRoot(TreeViewItem root, IList<BuffConfigData> datas)
-#endif
-
+        protected override void OnBuildRoot(BuffRow root, IList<BuffConfigData> datas)
         {
-
-            for (int i = 0; i < datas.Count; i++)
+            BuffsConfig.ClearCache();
+            TotalCount = 0;
+            foreach (var item in datas)
             {
-                BuffConfigData info = datas[i];
-                if (info == null)
+                if (!item)
                 {
                     continue;
                 }
 
-#if UNITY_6000_2_OR_NEWER
-                TreeViewItem<int> child = new TreeViewItem<int>(info.id, 0, string.Format("{0}-{1}", info.buffName, info.id));
-#else
-                TreeViewItem child = new TreeViewItem(info.id, 0, string.Format("{0}-{1}", info.buffName, info.id));
-#endif
-
-                root.AddChild(child);
+                root.AddChild(new BuffRow(item.id, 0, $"{item.buffName} {item.id}"));
+                TotalCount++;
             }
-
         }
 
-        /// <summary>绘制 Buff 图标、名称、描述提示与 ID，不编辑定义内容。</summary>
         protected override void RowGUI(RowGUIArgs args)
         {
-            if (_buffsConfig == null)
+            var data = BuffsConfig.GetBuffData(args.item.id);
+            if (!data)
             {
                 return;
             }
 
-            BuffConfigData info = _buffsConfig.GetBuffData(args.item.id);
-
-            if (info == null)
-            {
-                return;
-            }
-
-            _iconRect.Set(0, args.rowRect.y, args.rowRect.height, args.rowRect.height);
-            _nameRect.Set(args.rowRect.height, args.rowRect.y, args.rowRect.width - args.rowRect.height - 70, args.rowRect.height);
-
-            _idRect.Set(args.rowRect.width - 70, args.rowRect.y, 70, args.rowRect.height);
-
-            GUIContent iconContent = EditorAssetTool.GetTextureGuiContent(info.icon.projectName, info.icon.iconName);
-
-            EditorGUI.LabelField(_iconRect, iconContent);
-
-            if (!_nameContents.ContainsKey(info.id))
-            {
-                _nameContents.Add(info.id, new GUIContent());
-            }
-
-            if (string.IsNullOrEmpty(info.description))
-            {
-                _nameContents[info.id].text = info.buffName;
-                _nameContents[info.id].tooltip = string.Empty;
-            }
-            else
-            {
-                string des = info.description.Replace('\n', '\0');
-                _nameContents[info.id].text = string.Format("{0}(<color=grey>{1}</color>)", info.buffName, des);
-                _nameContents[info.id].tooltip = info.description;
-            }
-
-            if (_styleName == null)
-            {
-
-                _styleName = GUI.skin.label;
-                _styleName.richText = true;
-            }
-
-            EditorGUI.LabelField(_nameRect, _nameContents[info.id], _styleName);
-
-            GUI.Label(_idRect, string.Format("id:{0}", info.id), "AnimationTimelineTick");
-
-            GUI.Box(args.rowRect, string.Empty, "CN Box");
+            var icon = GameplayWindowGUI.GetIcon(data.icon?.projectName, data.icon?.iconName);
+            GameplayWindowGUI.DrawListRow(args.rowRect, icon, data.id, DisplayName(data), data.description,
+                args.selected, args.focused);
         }
 
-#if UNITY_6000_2_OR_NEWER
-        /// <summary>允许同时选择多行以执行批量复制、删除或重排。</summary>
-        protected override bool CanMultiSelect(TreeViewItem<int> item)
-#else
-        /// <summary>允许同时选择多行以执行批量复制、删除或重排。</summary>
-        protected override bool CanMultiSelect(TreeViewItem item)
-#endif
+        private static string DisplayName(BuffConfigData data) =>
+            string.IsNullOrWhiteSpace(data.buffName) ? "（未命名 Buff）" : data.buffName;
 
+        protected override bool CanMultiSelect(BuffRow item) => true;
+
+        protected override void DoubleClickedItem(int id)
         {
-            return true;
+            SetSelection(new[] { id });
+            OpenDetails?.Invoke();
         }
 
-        /// <summary>在空白区提供创建菜单，并避开同次右键已经处理过的条目菜单。</summary>
+        // 搜索时保留树的原始选择，清空搜索后可回到原位置。详情与菜单只接受当前可见的行。
+        internal bool IsVisible(int id) => string.IsNullOrEmpty(searchString)
+            ? BuffsConfig.GetBuffData(id)
+            : GetRows().Any(row => row.id == id);
+
+        internal IEnumerable<int> VisibleSelection()
+        {
+            var selected = GetSelection();
+            if (selected.Count <= 1 || string.IsNullOrEmpty(searchString))
+            {
+                return selected.Where(IsVisible);
+            }
+
+            // 筛选后全选时，只扫描一次结果列表。
+            var visible = new HashSet<int>(GetRows().Select(row => row.id));
+            return selected.Where(visible.Contains);
+        }
+
+        internal void RefreshName(int id)
+        {
+            Reload();
+            // 改名可能使正在编辑的行不再匹配搜索词。保留输入焦点和选择，让用户能继续输入。
+            if (!string.IsNullOrEmpty(searchString) && !IsVisible(id))
+            {
+                searchString = string.Empty;
+                FrameItem(id);
+            }
+        }
+
+        internal void SelectAndReveal(IList<int> ids)
+        {
+            searchString = string.Empty;
+            Reload();
+            SetSelection(ids, TreeViewSelectionOptions.RevealAndFrame);
+            if (ids.Count == 1)
+            {
+                OpenDetails?.Invoke();
+            }
+        }
+
         protected override void ContextClicked()
         {
-            base.ContextClicked();
-
             if (_isContextClickItem)
             {
                 _isContextClickItem = false;
                 return;
             }
 
-            GenericMenu menu = new GenericMenu();
-            CreateBuff(menu);
-        }
-
-        /// <summary>为当前选择提供删除、复制和创建入口，完成后刷新树与资产状态。</summary>
-        protected override void ContextClickedItem(int id)
-        {
-            base.ContextClickedItem(id);
-            _isContextClickItem = true;
-
-            if (_buffsConfig == null)
-            {
-                return;
-            }
-
-            GenericMenu menu = new GenericMenu();
-            menu.AddItem(new GUIContent("删除"), false, () =>
-            {
-                foreach (var item in state.selectedIDs)
-                {
-                    DeleteBuff(item);
-                }
-
-                // 保存
-                EditorUtility.SetDirty(_buffsConfig);
-                AssetDatabase.SaveAssets();
-                Reload();
-            });
-
-            menu.AddItem(new GUIContent("复制"), false, () =>
-            {
-                List<int> temp = new List<int>();
-
-                foreach (var item in state.selectedIDs)
-                {
-                    BuffConfigData data = _buffsConfig.GetBuffData(item);
-                    int copyId = CopyBuff(data);
-                    if (copyId != -1)
-                    {
-                        temp.Add(copyId);
-                    }
-                }
-                SetSelection(temp);
-                Reload();
-                if (temp.Count > 0)
-                {
-                    FrameItem(temp[temp.Count - 1]); // 定位
-                }
-            });
-
-            menu.AddSeparator(string.Empty);
-            CreateBuff(menu);
-        }
-
-        /// <summary>按配表绑定的数据基类列出创建菜单，创建后选中并定位新条目。</summary>
-        private void CreateBuff(GenericMenu menu)
-        {
-            //  查找项目中所有继承自
-            List<Type> buffs = GetAllBuffTypes(_buffsConfig.GetDataType());
-
-            foreach (var item in buffs)
-            {
-                string name = string.Format("创建Buff/{0}", item.Name);
-                if (!string.IsNullOrEmpty(item.Namespace))
-                {
-                    name = string.Format("{0}-{1}", name, item.Namespace);
-                }
-
-                if (item == typeof(BuffConfigData))
-                {
-                    name = "创建Buff/基础配置";
-                }
-
-                GUIContent content = new GUIContent(name);
-
-                menu.AddItem(content, false, () =>
-                {
-                    int id = BuffsConfigController.CreateBuffConfigData(item, _buffsConfig);
-                    Reload();
-                    if (id != -1)
-                    {
-                        SetSelection(new int[] { id });
-                        FrameItem(id);
-                    }
-                });
-            }
-
-
+            var menu = new GenericMenu();
+            AddCreationItems(menu, "新建 Buff/");
             menu.ShowAsContext();
         }
 
-        /// <summary>按资产归属删除条目或仅解除外部引用，再清除配表缓存并刷新树。</summary>
-        private void DeleteBuff(int id)
+        protected override void ContextClickedItem(int id)
         {
-            if (_buffsConfig == null)
+            _isContextClickItem = true;
+            var ids = VisibleSelection().ToArray();
+            if (!ids.Contains(id))
             {
-                return;
+                ids = new[] { id };
             }
 
-            BuffConfigData data = _buffsConfig.GetBuffData(id);
-            if (data == null)
+            // 菜单可能在下一次编辑器事件才执行，避免把操作转移到新选择或复用同一 ID 的另一项。
+            var targets = ids.Select(BuffsConfig.GetBuffData).ToArray();
+            var menu = new GenericMenu();
+            AddCreationItems(menu, "新建 Buff/");
+            menu.AddSeparator(string.Empty);
+            menu.AddItem(new GUIContent("创建副本"), false, () => Duplicate(targets));
+            if (targets.Length == 1)
             {
-                return;
+                menu.AddItem(new GUIContent("定位 Buff 资产"), false, () => EditorGUIUtility.PingObject(targets[0]));
             }
-
-            YLFramework.Editor.Domain.DomainAssetOwnership.DeleteEntry(_buffsConfig, _buffsConfig.buffs, data, BuffsConfigController.GetBuffConfigDataPath(_buffsConfig));
-            _buffsConfig.ClearCache();
-            Reload();
-
+            menu.AddSeparator(string.Empty);
+            menu.AddItem(new GUIContent("删除…"), false, () => ConfirmDelete(targets, EditorUtility.DisplayDialog));
+            menu.ShowAsContext();
         }
 
-        /// <summary>复制定义后通过创建入口分配新 ID，再设置本表内不重名的显示名。</summary>
-        private int CopyBuff(BuffConfigData buff)
+        internal void ShowCreateMenu(Rect button)
         {
-            if (buff == null)
+            var menu = new GenericMenu();
+            AddCreationItems(menu, string.Empty);
+            menu.DropDown(button);
+        }
+
+        private void AddCreationItems(GenericMenu menu, string prefix)
+        {
+            Type parent;
+            try
+            {
+                parent = BuffsConfig.GetDataType();
+            }
+            catch (InvalidOperationException error)
+            {
+                menu.AddDisabledItem(new GUIContent(prefix + error.Message));
+                return;
+            }
+
+            bool added = false;
+            foreach (var type in GetAllBuffTypes(parent))
+            {
+                if (type.IsAbstract || type.ContainsGenericParameters)
+                {
+                    continue;
+                }
+
+                string label = type == typeof(BuffConfigData) ? "基础配置" : type.FullName;
+                added = true;
+                menu.AddItem(new GUIContent(prefix + label), false, () =>
+                {
+                    if (!BuffsConfig)
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        if (!BuffsConfig.GetDataType().IsAssignableFrom(type))
+                        {
+                            EditorUtility.DisplayDialog("无法新建 Buff", "配表的数据类型已更改，请重新选择 Buff 类型。", "确定");
+                            return;
+                        }
+                    }
+                    catch (InvalidOperationException error)
+                    {
+                        EditorUtility.DisplayDialog("无法新建 Buff", error.Message, "确定");
+                        return;
+                    }
+
+                    int id = BuffsConfigController.CreateBuffConfigData(type, BuffsConfig);
+                    if (id != -1)
+                    {
+                        SelectAndReveal(new[] { id });
+                    }
+                });
+            }
+            if (!added)
+            {
+                menu.AddDisabledItem(new GUIContent(prefix + "当前配表没有可创建的 Buff 类型"));
+            }
+        }
+
+        private bool StillInTable(BuffConfigData[] targets) => BuffsConfig && targets.Length > 0 &&
+            targets.All(data => data && BuffsConfig.buffs.Contains(data) && BuffsConfig.GetBuffData(data.id) == data);
+
+        internal void Duplicate(BuffConfigData[] targets)
+        {
+            if (!StillInTable(targets))
+            {
+                return;
+            }
+
+            var ids = new List<int>();
+            foreach (var data in targets)
+            {
+                int id = CopyBuff(data);
+                if (id != -1)
+                {
+                    ids.Add(id);
+                }
+            }
+            SelectAndReveal(ids);
+        }
+
+        private int CopyBuff(BuffConfigData data)
+        {
+            if (!data)
             {
                 return -1;
             }
 
-            BuffConfigData data = GameObject.Instantiate(buff);
+            var copy = UnityEngine.Object.Instantiate(data);
+            int newId = BuffsConfigController.CreateBuffConfigData(copy, BuffsConfig);
+            if (newId == -1)
+            {
+                UnityEngine.Object.DestroyImmediate(copy);
+                return -1;
+            }
 
-            BuffsConfigController.CreateBuffConfigData(data, _buffsConfig);
+            copy.buffName = GetBuffName(DisplayName(data));
+            EditorUtility.SetDirty(copy);
+            AssetDatabase.SaveAssetIfDirty(copy);
+            return newId;
+        }
 
-            data.buffName = GetBuffName(buff.buffName);
+        internal void ConfirmDelete(BuffConfigData[] targets, Func<string, string, string, string, bool> confirm)
+        {
+            if (!StillInTable(targets))
+            {
+                return;
+            }
 
-            EditorUtility.SetDirty(data);
+            var names = string.Join("\n", targets.Take(8).Select(data => $"• {DisplayName(data)}（ID {data.id}）"));
+            if (targets.Length > 8)
+            {
+                names += $"\n另有 {targets.Length - 8} 项";
+            }
+            string message = $"从「{BuffsConfig.name}」移除以下 {targets.Length} 项 Buff？\n\n{names}\n\n" +
+                "配表内的子资产和受管目录下的独占Buff文件会被删除，外部资产仅解除引用。删除文件无法撤销，其他引用可能失效。";
+            if (!confirm("删除 Buff", message, "删除", "取消") || !StillInTable(targets))
+            {
+                return;
+            }
 
-            return data.id;
+            foreach (var data in targets)
+            {
+                DeleteBuff(data.id);
+            }
+            SetSelection(Array.Empty<int>());
+        }
+
+        private void DeleteBuff(int id)
+        {
+            var data = BuffsConfig.GetBuffData(id);
+            if (!data)
+            {
+                return;
+            }
+
+            DomainAssetOwnership.DeleteEntry(BuffsConfig, BuffsConfig.buffs, data, BuffsConfigController.GetBuffConfigDataPath(BuffsConfig));
+            Reload();
         }
 
         /// <summary>从原名称的数字后缀继续寻找本表内未占用的复制名称。</summary>
@@ -329,9 +344,9 @@ namespace YLFramework.Editor.Buff
         private bool IsContainsBuffName(string buffName)
         {
 
-            foreach (var item in _buffsConfig.buffs)
+            foreach (var item in BuffsConfig.buffs)
             {
-                if (item.buffName == buffName)
+                if (item && item.buffName == buffName)
                 {
                     return true;
                 }
@@ -375,16 +390,6 @@ namespace YLFramework.Editor.Buff
             return states;
         }
 
-        /// <summary>沿用基类重建树的流程，并使配表的 ID 查询缓存失效。</summary>
-        protected override void RefreshDatas()
-        {
-            base.RefreshDatas();
-
-            if (_buffsConfig)
-            {
-                _buffsConfig.ClearCache();
-            }
-        }
-
+        protected override int GetItemIndex(int id) => BuffsConfig.buffs.FindIndex(data => data && data.id == id);
     }
 }

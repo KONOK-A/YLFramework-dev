@@ -18,12 +18,12 @@ namespace YLFramework.Editor.Actions
 
         /// <summary>在预览场景中构建并保存新预制体，保留已有资源，最后释放本次临时对象和场景。</summary>
         /// <remarks>资产创建直接写入磁盘，不登记 Undo；失败清理不回滚已创建的目录或已保存的资产。</remarks>
-        [MenuItem("YLFramework/Action/创建屏幕过渡资源")]
+        [MenuItem("YLFramework/开发/创建屏幕过渡资源", false, 93)]
         private static void CreateResource()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
-                throw new InvalidOperationException("Exit Play Mode before creating the ActionKit resource.");
+                throw new InvalidOperationException("请先退出运行模式，再创建屏幕过渡资源。");
             }
 
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(ScreenTransitionCanvas).Assembly);
@@ -37,7 +37,7 @@ namespace YLFramework.Editor.Actions
                     EditorGUIUtility.PingObject(existing);
                 }
 
-                Debug.Log("Existing ActionKit ScreenTransition resource or metadata was kept unchanged: " + AssetPath);
+                Debug.Log("屏幕过渡资源或其元数据已存在，已保留原文件。路径为 " + AssetPath);
                 return;
             }
 
@@ -112,12 +112,12 @@ namespace YLFramework.Editor.Actions
                 var prefab = PrefabUtility.SaveAsPrefabAsset(root, AssetPath, out var success);
                 if (!success || !prefab)
                 {
-                    throw new InvalidOperationException("Could not save the new ActionKit ScreenTransition resource: " + AssetPath);
+                    throw new InvalidOperationException("无法保存屏幕过渡资源，路径为 " + AssetPath);
                 }
 
                 Selection.activeObject = prefab;
                 EditorGUIUtility.PingObject(prefab);
-                Debug.Log("Created ActionKit ScreenTransition resource: " + AssetPath);
+                Debug.Log("已创建屏幕过渡资源，路径为 " + AssetPath);
             }
             finally
             {
@@ -149,7 +149,7 @@ namespace YLFramework.Editor.Actions
                 var next = parent + "/" + segments[index];
                 if (!AssetDatabase.IsValidFolder(next) && string.IsNullOrEmpty(AssetDatabase.CreateFolder(parent, segments[index])))
                 {
-                    throw new IOException("Could not create the ActionKit resource folder: " + next);
+                    throw new IOException("无法创建屏幕过渡资源目录，路径为 " + next);
                 }
 
                 parent = next;

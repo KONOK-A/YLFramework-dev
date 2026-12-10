@@ -125,7 +125,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 {
                     if (profile.baseProfile)
                     {
-                        throw new InvalidDataException("Build the native Player through its base owner; a bound project may publish patches only.");
+                        throw new InvalidDataException("请通过基座所属配置构建原生 Player。已绑定基座的项目只能发布补丁。");
                     }
 
                     ValidatePlayerOptions(profile, options);
@@ -177,7 +177,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                             global::HybridCLR.Commands.StripAOTDllCommand.GenerateStripedAOTDlls(profile.target);
                             if (AddressablesLinkFingerprint() != strippedWithLink)
                             {
-                                throw new InvalidDataException("The official Addressables linker input changed during the AOT strip.");
+                                throw new InvalidDataException("AOT 裁剪期间 Addressables 官方链接器输入发生变化。");
                             }
                         }, cancellation))
                         {
@@ -225,7 +225,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                         addressablesLink = AddressablesLinkFingerprint();
                         if (addressablesLink == null || (attempt != 0 && addressablesLink != strippedWithLink))
                         {
-                            throw new InvalidDataException("The packed Addressables linker input is absent or did not stabilize after a second AOT strip. No Player baseline was produced.");
+                            throw new InvalidDataException("打包后的 Addressables 链接器输入缺失，或在第二次 AOT 裁剪后仍不稳定。未生成 Player 基线。");
                         }
                     }, cancellation))
                     {
@@ -244,7 +244,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                         report.PlayerBuild = BuildPipeline.BuildPlayer(options);
                         if (report.PlayerBuild == null || report.PlayerBuild.summary.result != BuildResult.Succeeded)
                         {
-                            throw new InvalidOperationException("The explicit base Player build did not succeed.");
+                            throw new InvalidOperationException("显式发起的基座 Player 构建未成功。");
                         }
 
                         ValidatePlayerOutputs(options.locationPathName, report.PlayerBuild.summary.outputPath);
@@ -291,7 +291,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             HybridCLRBuildBaseline.RejectLinks(path);
             if (Directory.Exists(path))
             {
-                throw new InvalidDataException("The official Addressables linker path is a directory.");
+                throw new InvalidDataException("Addressables 官方链接器路径指向目录。");
             }
             return File.Exists(path) ? HybridCLRManifest.Hash(File.ReadAllBytes(path)) : null;
         }
@@ -300,7 +300,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (expected == null || AddressablesLinkFingerprint() != expected)
             {
-                throw new InvalidDataException("The final Player must use the exact official Addressables linker input that produced its prepared AOT assemblies.");
+                throw new InvalidDataException("最终 Player 必须使用与准备 AOT 程序集时完全相同的 Addressables 官方链接器输入。");
             }
         }
 
@@ -352,7 +352,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     {
                         if (!checker.Check(assembly.Path))
                         {
-                            throw new InvalidDataException("Patch references missing frozen AOT metadata: " + assembly.Name);
+                            throw new InvalidDataException("补丁引用了冻结基座中缺失的 AOT 元数据：" + assembly.Name);
                         }
                     }
 
@@ -404,7 +404,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 action();
                 if (messages.Count != 0)
                 {
-                    throw new InvalidOperationException("Unity reported errors during " + name + ":\n" + string.Join("\n", messages));
+                    throw new InvalidOperationException($"Unity 在阶段 {name} 报告错误。\n" + string.Join("\n", messages));
                 }
 
                 report.Add(name, diagnostics: messages.AsReadOnly());
@@ -426,7 +426,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (Thread.CurrentThread.ManagedThreadId != _mainThread)
             {
-                throw new InvalidOperationException("HybridCLR build operations require the Unity Editor main thread.");
+                throw new InvalidOperationException("HybridCLR 构建操作必须在 Unity Editor 主线程执行。");
             }
 
             if (!profile)
@@ -436,30 +436,32 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
             if (_isBusy || BuildPipeline.isBuildingPlayer || EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
             {
-                throw new InvalidOperationException("A settled Editor without another active build is required.");
+                throw new InvalidOperationException("请等待 Editor 空闲及其他构建结束后重试。");
             }
 
             if (EditorUtility.scriptCompilationFailed)
             {
-                throw new InvalidOperationException("Resolve existing Unity script compilation errors first.");
+                throw new InvalidOperationException("请先解决现有的 Unity 脚本编译错误。");
             }
 
             if (string.IsNullOrEmpty(AssetDatabase.GetAssetPath(profile)) || EditorUtility.IsDirty(profile))
             {
-                throw new InvalidOperationException("Save the selected HybridCLR profile first.");
+                throw new InvalidOperationException("请先保存选中的 HybridCLR 配置。");
             }
 
             ValidateResourceInputs(profile);
             ResourceEditorOperations.ValidateBuild(profile.addressableSettings);
             if (profile.addressableSettings.BuildAddressablesWithPlayerBuild != AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer)
             {
-                throw new InvalidDataException("Explicitly disable automatic Addressables builds with Player builds; this pipeline builds and freezes content before its Player.");
+                throw new InvalidDataException(
+                    "请在 Addressables Settings 中将 Build Addressables on Player Build 设为 " +
+                    "Do not Build Addressables content on Player build。HybridCLR 会先构建并冻结内容，再构建 Player。");
             }
             ValidateInputPaths(profile);
             var owner = ResolveBaseProfile(profile);
             if (EditorUtility.IsDirty(owner))
             {
-                throw new InvalidOperationException("Save the explicitly bound native base configuration first.");
+                throw new InvalidOperationException("请先保存所绑定的原生基座配置。");
             }
 
             ValidateEnvironment(profile);
@@ -473,19 +475,20 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             if (profile.target != BuildTarget.StandaloneWindows64 || EditorUserBuildSettings.activeBuildTarget != profile.target ||
                 profile.development != EditorUserBuildSettings.development || Application.platform != RuntimePlatform.WindowsEditor)
             {
-                throw new InvalidDataException("Only the already-active Windows64 target with the exact Development profile is supported.");
+                throw new InvalidDataException(
+                    "原生构建需要 Windows Editor 和活动的 Windows x64 目标。请确保 Development Build 与当前配置一致。");
             }
 
             if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64) ||
                 !Directory.Exists(EditorApplication.applicationContentsPath + "/il2cpp"))
             {
-                throw new InvalidOperationException("Install Windows IL2CPP build support first.");
+                throw new InvalidOperationException("请先安装 Windows IL2CPP 构建支持。");
             }
 
             if (PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone) != ScriptingImplementation.IL2CPP ||
                 PlayerSettings.GetApiCompatibilityLevel(BuildTargetGroup.Standalone) != ApiCompatibilityLevel.NET_4_6)
             {
-                throw new InvalidOperationException("Explicitly configure the receiving project for IL2CPP and .NET Framework; this operation never switches PlayerSettings.");
+                throw new InvalidOperationException("请在目标项目明确设置 IL2CPP 和 .NET Framework。本操作保留现有 PlayerSettings。");
             }
 
             var package = PackageInfo.GetAllRegisteredPackages().Single(p => p.name == "com.code-philosophy.hybridclr");
@@ -493,7 +496,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             ValidateSupportedVersions(package.version, installer.PackageVersion, installer.InstalledLibil2cppVersion);
             if (!installer.HasInstalledHybridCLR())
             {
-                throw new InvalidOperationException("Explicitly install the local official HybridCLR runtime first.");
+                throw new InvalidOperationException("请先显式安装本地官方 HybridCLR 运行时。");
             }
 
             var declared = JObject.Parse(File.ReadAllText("Packages/manifest.json"))["dependencies"]?["com.code-philosophy.hybridclr"]?.Value<string>();
@@ -502,7 +505,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 locked?.Value<string>("version"), locked?.Value<string>("hash"), package.git?.revision, package.git?.hash);
             if (!Settings.instance.enable || Settings.instance.useGlobalIl2cpp)
             {
-                throw new InvalidOperationException("Enable the officially installed local HybridCLR runtime explicitly.");
+                throw new InvalidOperationException("请显式启用已安装的本地官方 HybridCLR 运行时。");
             }
 
             using var kits = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows Kits\Installed Roots");
@@ -515,7 +518,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (resolvedVersion != "9.0.3" || declaredVersion != "9.0.3" || installedVersion != "9.0.3")
             {
-                throw new InvalidOperationException("The official package and explicitly installed local runtime must match exactly 9.0.3.");
+                throw new InvalidOperationException("官方包和显式安装的本地运行时都必须是 9.0.3。");
             }
         }
 
@@ -529,7 +532,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             if (version != "9.0.3" || source != "Git" || declared != Url || lockSource != "git" || lockVersion != Url || lockHash != Hash ||
                 !string.IsNullOrEmpty(apiRevision) && apiRevision != "v9.0.3" || !string.IsNullOrEmpty(apiHash) && apiHash != Hash)
             {
-                throw new InvalidOperationException("The resolved manifest/lock/package/API provenance is not the exact supported official Git tag.");
+                throw new InvalidOperationException("manifest、packages-lock、已解析包或 API 来源与受支持的官方 Git 标签不一致。");
             }
         }
 
@@ -538,13 +541,13 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (!File.Exists(vswherePath) || string.IsNullOrEmpty(sdkRoot) || !Directory.Exists(Path.Combine(sdkRoot, "Lib")))
             {
-                throw new InvalidOperationException("Windows IL2CPP requires Visual Studio C++ tools and a Windows 10/11 SDK; no automatic installation is attempted.");
+                throw new InvalidOperationException("Windows IL2CPP 需要 Visual Studio C++ 工具以及 Windows 10/11 SDK，请手动安装。");
             }
 
             var libraries = Path.Combine(sdkRoot, "Lib");
             if (!Directory.GetDirectories(libraries).Any(d => File.Exists(Path.Combine(d, "um/x64/kernel32.lib")) && File.Exists(Path.Combine(d, "ucrt/x64/ucrt.lib"))))
             {
-                throw new InvalidOperationException("The Windows SDK lacks x64 UM/UCRT libraries.");
+                throw new InvalidOperationException("Windows SDK 缺少 x64 UM 或 UCRT 库。");
             }
 
             using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(vswherePath,
@@ -556,18 +559,18 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             });
             if (process == null)
             {
-                throw new InvalidOperationException("Visual Studio C++ discovery could not start.");
+                throw new InvalidOperationException("无法启动 Visual Studio C++ 工具链探测。");
             }
 
             if (!process.WaitForExit(30000))
             {
                 process.Kill();
-                throw new InvalidOperationException("Visual Studio C++ discovery timed out.");
+                throw new InvalidOperationException("探测 Visual Studio C++ 工具链超时。");
             }
             var installation = process.StandardOutput.ReadToEnd().Trim();
             if (process.ExitCode != 0 || string.IsNullOrEmpty(installation) || !Directory.Exists(Path.Combine(installation, "VC/Tools/MSVC")))
             {
-                throw new InvalidOperationException("No supported x64 Visual Studio C++ toolchain was found.");
+                throw new InvalidOperationException("未找到受支持的 x64 Visual Studio C++ 工具链。");
             }
         }
 
@@ -578,7 +581,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             if (names.Length == 0 || names.Length > HybridCLRManifest.MaximumAssemblyCount || names.Any(string.IsNullOrWhiteSpace) ||
                 names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length)
             {
-                throw new InvalidDataException("Configure a nonempty, unique hot-update assembly set in official HybridCLRSettings.");
+                throw new InvalidDataException("请在官方 HybridCLRSettings 中配置非空且无重复的热更新程序集集合。");
             }
 
             foreach (var name in names)
@@ -586,7 +589,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 _ = new ResourceAddress(name, "assembly");
                 if (name == "Assembly-CSharp" || name == "Assembly-CSharp-firstpass")
                 {
-                    throw new InvalidDataException("Use explicit asmdefs or external DLLs, not Assembly-CSharp.");
+                    throw new InvalidDataException("请使用显式 asmdef 或外部 DLL。Assembly-CSharp 不受支持。");
                 }
             }
             return names.OrderBy(n => n, StringComparer.Ordinal).ToArray();
@@ -598,7 +601,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var output = workspace + "/Compiled";
             if (Directory.Exists(workspace) || File.Exists(workspace))
             {
-                throw new IOException("Compilation staging must be new.");
+                throw new IOException("请使用新的编译暂存目录。");
             }
 
             Directory.CreateDirectory(output);
@@ -608,7 +611,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var editorOnly = CompilationPipeline.GetAssemblies(AssembliesType.Editor).Where(a => names.Contains(a.name) && !sourceNames.Contains(a.name)).ToArray();
             if (editorOnly.Length != 0)
             {
-                throw new InvalidDataException("An Editor-only assembly cannot be hot-update input: " + editorOnly[0].name);
+                throw new InvalidDataException("仅供 Editor 使用的程序集不能用作热更新输入：" + editorOnly[0].name);
             }
 
             var settings = new ScriptCompilationSettings
@@ -620,13 +623,13 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var result = PlayerBuildInterface.CompilePlayerScripts(settings, output);
             if (result.assemblies == null || result.assemblies.Count == 0)
             {
-                throw new InvalidDataException("CompilePlayerScripts did not report successful assembly outputs.");
+                throw new InvalidDataException("CompilePlayerScripts 未报告成功的程序集产物。");
             }
 
             var returned = result.assemblies.Select(p => Path.IsPathRooted(p) || File.Exists(p) ? Path.GetFullPath(p) : Path.GetFullPath(Path.Combine(output, p))).ToArray();
             if (returned.Any(p => !Within(p, output)))
             {
-                throw new InvalidDataException("A compiler result escaped its fresh staging directory.");
+                throw new InvalidDataException("编译产物位于新建的暂存目录之外。");
             }
 
             var hot = VerifyCompiledOutputs(returned, sourceNames).ToList();
@@ -635,7 +638,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (hot.Any(h => string.Equals(h.Name, assembly.Name, StringComparison.OrdinalIgnoreCase)))
                 {
-                    throw new InvalidDataException("An asmdef and an external DLL both claim the same assembly: " + assembly.Name);
+                    throw new InvalidDataException("asmdef 和外部 DLL 同时声明了同一个程序集：" + assembly.Name);
                 }
 
                 var path = workspace + "/External/" + assembly.Name + ".dll";
@@ -644,14 +647,14 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 var staged = HybridCLRAssemblyAnalysis.Read(path);
                 if (staged.Sha256 != assembly.Sha256 || staged.Identity != assembly.Identity)
                 {
-                    throw new InvalidDataException("External DLL changed during staging.");
+                    throw new InvalidDataException("暂存过程中外部 DLL 发生变化。");
                 }
 
                 hot.Add(staged);
             }
             if (!names.SequenceEqual(hot.Select(a => a.Name).OrderBy(n => n, StringComparer.Ordinal)))
             {
-                throw new InvalidDataException("Configured hot-update input is missing or ambiguous.");
+                throw new InvalidDataException("已配置的热更新输入缺失或无法唯一确定。");
             }
 
             foreach (var path in returned)
@@ -659,7 +662,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 var assembly = HybridCLRAssemblyAnalysis.Read(path);
                 if (!names.Contains(assembly.Name) && assembly.References.Any(r => names.Contains(new AssemblyName(r).Name)))
                 {
-                    throw new InvalidDataException("AOT script assembly statically references hot-update code: " + assembly.Name);
+                    throw new InvalidDataException("AOT 脚本程序集静态引用了热更新代码：" + assembly.Name);
                 }
             }
             return new HybridCLRAssemblySet { HotUpdate = hot.AsReadOnly(), Aot = Array.Empty<HybridCLRAssemblyRecord>() };
@@ -670,13 +673,13 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (returnedAssemblies == null || expectedNames == null)
             {
-                throw new InvalidDataException("Missing compiler results.");
+                throw new InvalidDataException("未取得编译结果。");
             }
 
             var expected = expectedNames.ToArray();
             if (expected.Distinct(StringComparer.OrdinalIgnoreCase).Count() != expected.Length)
             {
-                throw new InvalidDataException("Duplicate expected compiler identities.");
+                throw new InvalidDataException("预期的编译产物标识有重复项。");
             }
 
             var candidates = returnedAssemblies.Select(HybridCLRAssemblyAnalysis.Read).ToArray();
@@ -686,7 +689,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 var matches = candidates.Where(r => r.Name == name).ToArray();
                 if (matches.Length != 1)
                 {
-                    throw new InvalidDataException("Compiler did not report exactly one valid output for: " + name);
+                    throw new InvalidDataException("编译器未为下列程序集报告唯一且有效的产物：" + name);
                 }
 
                 output.Add(matches[0]);
@@ -703,7 +706,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (string.IsNullOrWhiteSpace(declared) || declared.StartsWith("\\\\", StringComparison.Ordinal) || declared.StartsWith("//", StringComparison.Ordinal))
                 {
-                    throw new InvalidDataException("External hot-update directories must be explicit local paths.");
+                    throw new InvalidDataException("外部热更新程序集目录必须使用明确的本地路径。");
                 }
 
                 var root = Path.GetFullPath(declared);
@@ -731,7 +734,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
                         if (!found.Add(record.Name))
                         {
-                            throw new InvalidDataException("Duplicate external assembly identity: " + record.Name);
+                            throw new InvalidDataException("外部程序集标识重复：" + record.Name);
                         }
 
                         yield return record;
@@ -750,44 +753,44 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 ((options.options & BuildOptions.Development) != 0) != profile.development ||
                 (options.options & (BuildOptions.BuildScriptsOnly | BuildOptions.IncludeTestAssemblies)) != 0 || options.subtarget != (int)StandaloneBuildSubtarget.Player)
             {
-                throw new InvalidDataException("Explicit Player options must match the supported base profile, not a scripts-only/test/server build.");
+                throw new InvalidDataException("Player 选项必须与受支持的基座配置一致。请构建完整客户端，勿使用仅脚本、测试或服务器构建。");
             }
 
             var scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
             if (options.scenes == null || scenes.Length == 0 || !options.scenes.SequenceEqual(scenes) || scenes.Any(s => !File.Exists(s)))
             {
-                throw new InvalidDataException("The explicit base scene list must equal the official Strip AOT enabled-scene list.");
+                throw new InvalidDataException("显式选择的基座场景列表必须与官方 Strip AOT 的已启用场景列表完全一致。");
             }
 
             for (var i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
             {
                 if (UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).isDirty)
                 {
-                    throw new InvalidOperationException("Save your own scenes explicitly before building a base.");
+                    throw new InvalidOperationException("请手动保存场景后再构建基座。");
                 }
             }
 
             if (string.IsNullOrWhiteSpace(options.locationPathName) || !options.locationPathName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidDataException("Use an explicit new Windows Player executable destination.");
+                throw new InvalidDataException("请明确指定 Windows Player 可执行文件的新建路径。");
             }
 
             var output = Path.GetDirectoryName(Path.GetFullPath(options.locationPathName));
             HybridCLRBuildBaseline.RejectLinks(output);
             if (Directory.Exists(output) && Directory.GetFileSystemEntries(output).Length != 0)
             {
-                throw new IOException("Player output must be new or empty; existing Players are not overwritten.");
+                throw new IOException("Player 输出目录必须全新或为空。已有 Player 文件会保留原样。");
             }
 
             if (Within(output, profile.generatedAssetDirectory) || Within(output, profile.baselineDirectory) ||
                 Within(profile.generatedAssetDirectory, output) || Within(profile.baselineDirectory, output))
             {
-                throw new InvalidDataException("Player, payload and baseline outputs must be separate.");
+                throw new InvalidDataException("Player、载荷和基线必须分别输出到独立目录。");
             }
 
             if (Directory.Exists(profile.baselineDirectory) || File.Exists(profile.baselineDirectory))
             {
-                throw new IOException("Build a new base into a new immutable baseline directory.");
+                throw new IOException("请为新基座指定新的不可变基线目录。");
             }
         }
 
@@ -797,14 +800,14 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var relative = Settings.instance.outputLinkFile;
             if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.Split('/', '\\').Any(p => p == "." || p == ".." || p.Length == 0))
             {
-                throw new InvalidDataException("The official link.xml output must be an explicit Assets-relative path.");
+                throw new InvalidDataException("官方 link.xml 输出必须使用明确的 Assets 相对路径。");
             }
 
             var path = Path.GetFullPath(Path.Combine(Application.dataPath, relative));
             HybridCLRBuildBaseline.RejectLinks(path);
             if (!Within(path, Application.dataPath) || Path.GetFileName(path) != "link.xml")
             {
-                throw new InvalidDataException("The official linker output must be an Assets link.xml file.");
+                throw new InvalidDataException("官方链接器输出必须是 Assets 下的 link.xml 文件。");
             }
 
             return path;
@@ -825,7 +828,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var directory = SettingsUtil.GetAssembliesPostIl2CppStripDir(profile.target);
             if (!Directory.Exists(directory) || Directory.GetFiles(directory, "*.dll").Length == 0)
             {
-                throw new InvalidDataException("The actual Player strip output is absent.");
+                throw new InvalidDataException("未找到实际 Player 的裁剪产物。");
             }
 
             return HybridCLRAssemblyAnalysis.Analyze(hot.Select(a => a.Path), Directory.GetFiles(directory, "*.dll").OrderBy(p => p, StringComparer.Ordinal), UnityAotAliases());
@@ -896,7 +899,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (!prepared.Aot.Select(a => a.Identity).SequenceEqual(final.Aot.Select(a => a.Identity)))
             {
-                throw new InvalidDataException("The final Player AOT set differs from the prepared base.");
+                throw new InvalidDataException("最终 Player 的 AOT 程序集集合与准备阶段的基座不一致。");
             }
 
             foreach (var original in prepared.Aot)
@@ -904,7 +907,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 var actual = final.Aot.Single(a => a.Name == original.Name);
                 if (actual.Sha256 != original.Sha256 || actual.Mvid != original.Mvid)
                 {
-                    throw new InvalidDataException("Final AOT bytes differ from the prepared SuperSet inputs; compatibility was not established: " + original.Name);
+                    throw new InvalidDataException("最终 AOT 文件与准备阶段的 SuperSet 输入字节不一致，无法确认兼容性：" + original.Name);
                 }
             }
             foreach (var payload in manifest.AotMetadata)
@@ -912,7 +915,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 var actual = final.Aot.Single(a => a.Name == payload.Name);
                 if (actual.Identity != payload.Identity || actual.Sha256 != payload.Sha256 || actual.Mvid != payload.Mvid)
                 {
-                    throw new InvalidDataException("Published metadata does not match the final Player: " + payload.Name);
+                    throw new InvalidDataException("已发布的元数据与最终 Player 不匹配：" + payload.Name);
                 }
             }
         }
@@ -923,19 +926,19 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var registered = new HashSet<string>(baseline.InitialManifest.HotUpdateAssemblies.Select(a => a.Name), StringComparer.Ordinal);
             if (patch.HotUpdate.Any(a => !registered.Contains(a.Name)))
             {
-                throw new InvalidDataException("An assembly outside the frozen global registration requires a new base.");
+                throw new InvalidDataException("使用冻结全局登记之外的程序集需要构建新基座。");
             }
 
             var required = HybridCLRAssemblyAnalysis.CollectRequiredAotMetadata(patch, Math.Min(20, Settings.instance.maxGenericReferenceIteration));
             if (required.Any(a => !baseline.InitialManifest.AotMetadata.Any(m => m.Name == a.Name)))
             {
-                throw new InvalidDataException("New AOT metadata dependencies require a new base.");
+                throw new InvalidDataException("新增 AOT 元数据依赖需要构建新基座。");
             }
 
             var allowed = new HashSet<string>(baseline.NativeRequirements, StringComparer.Ordinal);
             if (NativeRequirements(patch).Any(r => !allowed.Contains(r)))
             {
-                throw new InvalidDataException("New AOT generic/native bridge requirements need a new base; this static check does not certify arbitrary dynamic generic use.");
+                throw new InvalidDataException("新增 AOT 泛型或原生桥接需求时，须重新构建基座。动态泛型的兼容性须另行验证。");
             }
         }
 
@@ -953,7 +956,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (string.IsNullOrEmpty(name) || !all.Contains(name) || !unique.Add(name))
                 {
-                    throw new InvalidDataException("Project assembly roots must be unique exact names from the official registration: " + name);
+                    throw new InvalidDataException("项目根程序集必须使用官方登记中的精确名称，且不得重复：" + name);
                 }
             }
 
@@ -1009,7 +1012,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var owner = profile.baseProfile;
             if (owner == profile || owner.baseProfile)
             {
-                throw new InvalidDataException("A native base binding must point directly to a different, unbound owner profile.");
+                throw new InvalidDataException("原生基座须直接绑定到另一份未绑定基座的所属配置。");
             }
 
             ValidateResourceInputs(owner);
@@ -1018,7 +1021,8 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 string.IsNullOrWhiteSpace(owner.baselineDirectory) || string.IsNullOrWhiteSpace(profile.baselineDirectory) ||
                 !Path.GetFullPath(owner.baselineDirectory).TrimEnd('\\', '/').Equals(Path.GetFullPath(profile.baselineDirectory).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidDataException("Bound projects must use the owner's exact target, Development, compatibility id and native baseline directory.");
+                throw new InvalidDataException(
+                    "当前配置的构建目标、Development Build、内容兼容性 ID、Addressables 设置和冻结基线目录必须与基座所属配置一致。");
             }
 
             ProfileGuid(owner);
@@ -1032,7 +1036,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             baseline.InitialManifest.Validate(owner.projectId, profile.appContentCompatibilityId, Application.unityVersion, profile.development);
             if (baseline.ProfileGuid != ProfileGuid(owner) || baseline.SettingsFingerprint != fingerprint)
             {
-                throw new InvalidDataException("The explicit base owner/tool/settings identity changed; build a new base with a new compatibility id.");
+                throw new InvalidDataException("基座所属配置、工具或设置标识已变化。请使用新的兼容性 ID 构建新基座。");
             }
         }
 
@@ -1076,7 +1080,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (scriptsOnly || createSolution)
             {
-                throw new InvalidDataException("A native executable base requires Build Scripts Only=false and Windows Create Solution=false; configure them explicitly before building.");
+                throw new InvalidDataException("构建原生可执行基座前，请关闭 Build Scripts Only 和 Windows Create Solution。");
             }
         }
 
@@ -1086,7 +1090,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             if (string.IsNullOrEmpty(actual) || Path.GetFullPath(requested) != Path.GetFullPath(actual) || !File.Exists(requested) ||
                 !File.Exists(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(requested)), "GameAssembly.dll")))
             {
-                throw new InvalidDataException("BuildReport success is not a native Player until the exact requested executable and GameAssembly.dll exist.");
+                throw new InvalidDataException("构建报告已返回成功。请确认实际生成了指定的可执行文件和 GameAssembly.dll。");
             }
         }
 
@@ -1105,7 +1109,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         // 记录类型的完整名称与定义程序集，缺少范围时拒绝构建需求描述。
         private static JObject TypeReference(ITypeDefOrRef type) => new JObject
         {
-            ["assembly"] = type.DefinitionAssembly?.FullName ?? throw new InvalidDataException("A native type requirement has no assembly scope."),
+            ["assembly"] = type.DefinitionAssembly?.FullName ?? throw new InvalidDataException("原生类型需求缺少程序集作用域。"),
             ["name"] = type.FullName
         };
 
@@ -1114,7 +1118,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (signature == null || depth > 64)
             {
-                throw new InvalidDataException("Missing or deeply nested native method signature.");
+                throw new InvalidDataException("原生方法签名缺失或嵌套过深。");
             }
 
             return new JObject
@@ -1132,7 +1136,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (type == null || depth > 64)
             {
-                throw new InvalidDataException("Missing or deeply nested native type signature.");
+                throw new InvalidDataException("原生类型签名缺失或嵌套过深。");
             }
 
             var value = new JObject { ["kind"] = (int)type.ElementType };
@@ -1164,7 +1168,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 case FnPtrSig pointer:
                     if (!(pointer.Signature is MethodSig method))
                     {
-                        throw new InvalidDataException("Unsupported native function-pointer signature.");
+                        throw new InvalidDataException("原生函数指针签名不受支持。");
                     }
 
                     value["method"] = MethodSignature(method, depth + 1);
@@ -1172,7 +1176,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 default:
                     if (type.Next == null)
                     {
-                        throw new InvalidDataException("Unsupported leaf native type signature: " + type.ElementType);
+                        throw new InvalidDataException("原生类型签名的末端类型不受支持：" + type.ElementType);
                     }
 
                     value["next"] = TypeSignature(type.Next, depth + 1);
@@ -1209,7 +1213,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var implementationRoot = EditorApplication.applicationContentsPath + "/MonoBleedingEdge/lib/mono/unityaot-win32";
             if (!Directory.Exists(referenceRoot) || !Directory.Exists(implementationRoot))
             {
-                throw new InvalidOperationException("The supported Unity Framework reference/native profiles are missing.");
+                throw new InvalidOperationException("缺少受支持的 Unity Framework 引用或原生配置。");
             }
 
             var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -1234,7 +1238,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
                 if (aliases.TryGetValue(reference.Identity, out var prior) && prior != implementation.Identity)
                 {
-                    throw new InvalidDataException("Ambiguous installed framework identity binding.");
+                    throw new InvalidDataException("已安装的 Framework 标识绑定无法唯一确定。");
                 }
 
                 aliases[reference.Identity] = implementation.Identity;
@@ -1278,7 +1282,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (!File.Exists(executable))
             {
-                throw new FileNotFoundException("The base Player executable is missing.", executable);
+                throw new FileNotFoundException("基座 Player 可执行文件缺失。", executable);
             }
 
             var root = Path.GetDirectoryName(Path.GetFullPath(executable));
@@ -1290,7 +1294,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             }).ToArray();
             if (!files.Any(f => f.Path == "GameAssembly.dll"))
             {
-                throw new InvalidDataException("No native IL2CPP GameAssembly.dll was produced.");
+                throw new InvalidDataException("未生成原生 IL2CPP GameAssembly.dll。");
             }
 
             return HybridCLRManifest.Hash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(files)));
@@ -1307,7 +1311,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (string.IsNullOrEmpty(workspace))
                 {
-                    throw new ArgumentException("A fresh base build workspace is required.", nameof(workspace));
+                    throw new ArgumentException("必须使用新的基座构建工作目录。", nameof(workspace));
                 }
                 report.ResourceBuild = ResourceEditorOperations.BuildContent(profile.addressableSettings,
                     Path.Combine(workspace, "addressables_content_state.bin"), cancellation);
@@ -1323,12 +1327,12 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (!profile || profile.schemaVersion != 2)
             {
-                throw new InvalidDataException("A schema 2 Addressables HybridCLR profile is required. Create one to build a new native base.");
+                throw new InvalidDataException("需要格式版本为 2 的 Addressables HybridCLR 配置。请创建新配置以构建原生基座。");
             }
             if (!profile.addressableSettings || !profile.codeGroup || profile.codeGroup.Settings != profile.addressableSettings ||
                 !profile.addressableSettings.groups.Contains(profile.codeGroup) || profile.codeGroup.ReadOnly)
             {
-                throw new InvalidDataException("Select existing official Addressables settings and a writable code group belonging to them.");
+                throw new InvalidDataException("请选择现有的官方 Addressables 设置及其所属的可写代码分组。");
             }
             _ = new ResourceAddress(profile.projectId, HybridCLRManifest.ManifestPath);
             _ = new ResourceAddress(profile.appContentCompatibilityId, "compatibility");
@@ -1345,7 +1349,11 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 !profile.addressableSettings.BuildRemoteCatalog ||
                 bundle.LoadPath.Id == localLoadPath.Id)
             {
-                throw new InvalidDataException("The official code group must include exact addresses, allow post-release changes and use a nonlocal load path with a remote Catalog. Configure official settings explicitly.");
+                throw new InvalidDataException(
+                    "代码分组须参与构建并启用 Content Packing & Loading 和 Content Update Restriction。" +
+                    "请开启 Included in Catalog 下的 Addresses（Addressables 1.x 中为 Include Addresses in Catalog），" +
+                    "关闭 Prevent Updates，在 Build & Load Paths 中使用非本地 Load Path，" +
+                    "并在 Addressables Settings 中开启 Build Remote Catalog。");
             }
         }
 
@@ -1374,13 +1382,13 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 var guid = AssetDatabase.AssetPathToGUID(path);
                 if (string.IsNullOrEmpty(guid) || !File.Exists(path) || !AssetDatabase.LoadAssetAtPath<TextAsset>(path))
                 {
-                    throw new InvalidDataException("Generated code must resolve to a real TextAsset and source GUID: " + path);
+                    throw new InvalidDataException("生成的代码必须能解析为实际 TextAsset 和源资产 GUID：" + path);
                 }
                 var key = HybridCLRManifest.ResourceKey(profile.projectId, relative);
                 if (all.Any(entry => (entry.address == key || entry.guid == key) && entry.guid != guid || entry.labels.Contains(key)) ||
                     all.Any(entry => entry.guid == guid && (entry.address != key || entry.parentGroup != profile.codeGroup || entry.ReadOnly)))
                 {
-                    throw new InvalidDataException("Official Addressables entry conflicts with the canonical generated source/key: " + key);
+                    throw new InvalidDataException("Addressables 官方条目与生成资源的规范源或键冲突：" + key);
                 }
 #if YL_ADDRESSABLES_5
                 var existing = profile.addressableSettings.FindAssetEntry(guid);
@@ -1390,7 +1398,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                         out var includesAddress);
                     if (!includesAddress)
                     {
-                        throw new InvalidDataException("The Addressables folder policy suppresses the canonical code address: " + key);
+                        throw new InvalidDataException("Addressables 文件夹策略屏蔽了规范代码地址：" + key);
                     }
                 }
 #endif
@@ -1403,15 +1411,15 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var descriptor = HybridCLRManifest.Parse(File.ReadAllText(root + HybridCLRManifest.ManifestPath));
             if (descriptor.CodePackageId != manifest.CodePackageId)
             {
-                throw new InvalidDataException("The generated manifest file does not match the checked code package.");
+                throw new InvalidDataException("生成的清单文件与已校验的代码包不匹配。");
             }
             if (all.Any(entry => entry.AssetPath.StartsWith(root, StringComparison.Ordinal) &&
                 !inputs.Any(input => input.Guid == entry.guid)) || all.Any(entry => entry.IsFolder &&
                 root.StartsWith(entry.AssetPath.TrimEnd('/') + "/", StringComparison.Ordinal)))
             {
-                throw new InvalidDataException("Official entries include undeclared generated files or an implicit code folder; use exact generated entries only.");
+                throw new InvalidDataException("官方条目包含未声明的生成文件或隐式代码目录。请仅使用明确的生成条目。");
             }
-            Undo.RecordObjects(new UnityEngine.Object[] { profile.addressableSettings, profile.codeGroup }, "Register HybridCLR Addressables");
+            Undo.RecordObjects(new UnityEngine.Object[] { profile.addressableSettings, profile.codeGroup }, "登记 HybridCLR 的 Addressables 条目");
             foreach (var input in inputs)
             {
                 if (profile.addressableSettings.FindAssetEntry(input.Guid) == null)
@@ -1434,12 +1442,12 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             if (!profile || string.IsNullOrWhiteSpace(profile.generatedAssetDirectory) || !profile.generatedAssetDirectory.StartsWith("Assets/", StringComparison.Ordinal) ||
                 profile.generatedAssetDirectory.Contains('\\') || profile.generatedAssetDirectory.Split('/').Any(p => p.Length == 0 || p == "." || p == ".."))
             {
-                throw new InvalidDataException("Use an explicit owned Assets-relative payload directory.");
+                throw new InvalidDataException("请明确指定受管载荷的 Assets 相对目录。");
             }
 
             if (string.IsNullOrWhiteSpace(profile.baselineDirectory) || profile.baselineDirectory.StartsWith("\\\\", StringComparison.Ordinal) || profile.baselineDirectory.StartsWith("//", StringComparison.Ordinal))
             {
-                throw new InvalidDataException("Use an explicit local persistent baseline directory.");
+                throw new InvalidDataException("请明确指定本地持久化基线目录。");
             }
 
             var baseline = Path.GetFullPath(profile.baselineDirectory);
@@ -1448,13 +1456,13 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (Within(baseline, reserved))
                 {
-                    throw new InvalidDataException("Baseline must be persistent and outside Assets/Packages/Library/Temp/configuration: " + baseline);
+                    throw new InvalidDataException("基线必须持久化，且位于 Assets、Packages、Library、Temp 和配置目录之外：" + baseline);
                 }
             }
 
             if (Within(generated, baseline) || Within(baseline, generated))
             {
-                throw new InvalidDataException("Payload and baseline roots overlap.");
+                throw new InvalidDataException("载荷目录与基线根目录重叠。");
             }
 
             HybridCLRBuildBaseline.RejectLinks(baseline);
@@ -1482,7 +1490,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             if (Directory.Exists(root) && Directory.GetDirectories(root, "*", SearchOption.AllDirectories)
                 .Any(p => !folders.Contains(p.Substring(root.Length + 1).Replace('\\', '/'))))
             {
-                throw new InvalidDataException("Generated directory contains an unknown subdirectory.");
+                throw new InvalidDataException("生成目录包含未知子目录。");
             }
 
             var path = Path.Combine(root, OwnerFile);
@@ -1490,14 +1498,14 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (files.Any(f => !IsPayloadDirectoryMeta(root, f)))
                 {
-                    throw new InvalidDataException("Generated directory contains unowned files; nothing was overwritten.");
+                    throw new InvalidDataException("生成目录包含归属不明的文件，操作已在覆盖前停止。");
                 }
 
                 return new Owner { ProfileGuid = ProfileGuid(profile) };
             }
             if (new FileInfo(path).Length > 1024 * 1024)
             {
-                throw new InvalidDataException("Oversized output ownership record.");
+                throw new InvalidDataException("输出归属记录超出大小限制。");
             }
 
             Owner owner;
@@ -1507,11 +1515,11 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             }
             catch (JsonException exception)
             {
-                throw new InvalidDataException("Invalid output ownership record.", exception);
+                throw new InvalidDataException("输出归属记录无效。", exception);
             }
             if (owner == null || owner.SchemaVersion != 2 || owner.ProfileGuid != ProfileGuid(profile) || owner.Files == null || owner.Files.Length > 257)
             {
-                throw new InvalidDataException("The generated directory belongs to another or incomplete profile.");
+                throw new InvalidDataException("生成目录属于其他配置，或归属记录不完整。");
             }
 
             var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { path, path + ".meta" };
@@ -1520,13 +1528,13 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 if (record == null || !IsPayloadPath(record.Path) || !HybridCLRBuildBaseline.IsHash(record.Sha256) ||
                     record.Length <= 0 || record.Length > HybridCLRManifest.MaximumPayloadBytes)
                 {
-                    throw new InvalidDataException("Invalid owned payload record.");
+                    throw new InvalidDataException("受管载荷记录无效。");
                 }
 
                 var file = HybridCLRBuildBaseline.Child(root, record.Path);
                 if (!expected.Add(file) || !File.Exists(file) || new FileInfo(file).Length != record.Length || HybridCLRManifest.Hash(File.ReadAllBytes(file)) != record.Sha256)
                 {
-                    throw new InvalidDataException("An owned generated payload is missing or was modified outside this pipeline: " + record.Path);
+                    throw new InvalidDataException("所属的已生成载荷文件缺失，或在本管线之外被修改：" + record.Path);
                 }
 
                 expected.Add(file + ".meta");
@@ -1535,7 +1543,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (!expected.Contains(file) && !IsPayloadDirectoryMeta(root, file))
                 {
-                    throw new InvalidDataException("Unknown generated file: " + file);
+                    throw new InvalidDataException("未知的生成文件：" + file);
                 }
             }
             return owner;
@@ -1569,7 +1577,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var descriptor = Encoding.UTF8.GetBytes(manifest.ToJson());
             if (descriptor.Length > HybridCLRManifest.MaximumManifestBytes)
             {
-                throw new InvalidDataException("Generated manifest exceeds its byte budget.");
+                throw new InvalidDataException("生成的清单超出字节限制。");
             }
 
             payloads.Add(HybridCLRManifest.ManifestPath, descriptor);
@@ -1584,7 +1592,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     if (entry.address != HybridCLRManifest.ResourceKey(profile.projectId, record.Path) ||
                         entry.parentGroup != profile.codeGroup || entry.ReadOnly)
                     {
-                        throw new InvalidDataException("A retired generated source is registered by another authoring owner: " + path);
+                        throw new InvalidDataException("已退役的生成资源被另一作者工具登记：" + path);
                     }
                     retiredEntries.Add(record.Path, guid);
                 }
@@ -1605,11 +1613,11 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (retiredEntries.ContainsKey(obsolete.Path))
                 {
-                    Undo.RecordObjects(new UnityEngine.Object[] { profile.addressableSettings, profile.codeGroup }, "Retire HybridCLR Addressables");
+                    Undo.RecordObjects(new UnityEngine.Object[] { profile.addressableSettings, profile.codeGroup }, "移除过时的 HybridCLR Addressables 条目");
                 }
                 if (!AssetDatabase.DeleteAsset(profile.generatedAssetDirectory.TrimEnd('/') + "/" + obsolete.Path))
                 {
-                    throw new IOException("Could not remove a verified obsolete owned payload: " + obsolete.Path);
+                    throw new IOException("无法移除已核实的过时受管载荷文件：" + obsolete.Path);
                 }
                 if (retiredEntries.TryGetValue(obsolete.Path, out var guid))
                 {
@@ -1666,7 +1674,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     HybridCLRBuildBaseline.RejectLinks(pending);
                     if (!File.Exists(target) || !File.Exists(pending) || !File.ReadAllBytes(target).SequenceEqual(previous) || !File.ReadAllBytes(pending).SequenceEqual(bytes))
                     {
-                        throw new InvalidOperationException("Owned payload changed after atomic replacement failed; retry refused.", error);
+                        throw new InvalidOperationException("原子替换失败后受管载荷发生变化，操作已停止。", error);
                     }
 
                     if (attempt >= 5)
@@ -1694,7 +1702,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var guid = AssetDatabase.AssetPathToGUID(path);
             if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(guid))
             {
-                throw new InvalidDataException("A saved profile with a stable GUID is required.");
+                throw new InvalidDataException("需要具有稳定 GUID 的已保存配置。");
             }
 
             return guid;

@@ -30,6 +30,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             Assert.That(typeof(FsmController).Assembly, Is.Not.SameAs(typeof(YLFramework.Foundation.AssemblyTool).Assembly));
             Assert.That(typeof(FsmEditorWindow).Assembly, Is.SameAs(typeof(FsmStateCreator).Assembly));
             Assert.That(typeof(FsmStateCreator).Assembly.GetType("YLFramework.StateMachine.FsmEditorWindow"), Is.Null);
+            Assert.That(typeof(FsmEditorWindow).Assembly.GetType("YLFramework.Editor.StateMachine.FsmAboutWindow"), Is.Null);
         }
 
         [TestCase(typeof(FsmController), "runtimeFsmControllerLayers")]
@@ -279,7 +280,8 @@ namespace YLFramework.Tests.Extensions.Behavior
         public void DuplicateDefaultsAndCyclicParentsAreRejected()
         {
             var states = new[] { new FsmStateNodeData { name = "A", isDefaultState = true }, new FsmStateNodeData { name = "B", isDefaultState = true } };
-            Assert.That(Validate(states, new FsmParameterData[0], new FsmTransitionData[0]), Does.Contain("default"));
+            Assert.That(Validate(states, new FsmParameterData[0], new FsmTransitionData[0]),
+                Does.Contain("状态「B」").And.Contain("默认状态重复"));
             states[1].isDefaultState = false;
             states[1].parents = new List<string> { "B" };
             Assert.That(Validate(states, new FsmParameterData[0], new FsmTransitionData[0]), Does.Contain("parents"));

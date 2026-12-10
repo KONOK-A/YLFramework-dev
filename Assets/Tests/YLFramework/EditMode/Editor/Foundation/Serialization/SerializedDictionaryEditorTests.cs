@@ -17,6 +17,26 @@ namespace YLFramework.Tests
 {
     public class SerializedDictionaryEditorTests
     {
+        private static Label Summary(VisualElement drawer) => drawer.Q<Label>("dictionary-summary");
+
+        private static bool HasEditableRows(VisualElement drawer) =>
+            drawer.Query<PropertyField>().ToList().Any(field => field.enabledInHierarchy);
+
+        private static void Submit(Button button)
+        {
+            Assert.That(button, Is.Not.Null);
+            using var submit = NavigationSubmitEvent.GetPooled();
+            submit.target = button;
+            button.SendEvent(submit);
+        }
+
+        private static void SendLegacyValueEdit(IMGUIContainer container)
+        {
+            using var key = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, keyCode = KeyCode.F8 });
+            key.target = container;
+            container.SendEvent(key);
+        }
+
         private static IEnumerator WaitForBinding(Func<bool> ready, string message, Func<string> diagnostic = null)
         {
             // Unity 2022.3 的绑定按时间间隔轮询，固定帧数不能代表绑定或结构刷新完成。
@@ -57,7 +77,8 @@ namespace YLFramework.Tests
                     Assert.That(drawer.GetType().GetMethod("OnGUI").DeclaringType, Is.EqualTo(drawer.GetType()));
                     var ui = drawer.CreatePropertyGUI(property);
                     Assert.That(ui.Q<PropertyField>(), Is.Not.Null);
-                    Assert.That(ui.Q<HelpBox>().text, Does.Contain("原始 0").And.Contain("有效 0"));
+                    Assert.That(Summary(ui).text, Is.EqualTo("条目 0 · 有效 0 · 无效 0"));
+                    Assert.That(ui.Q<Button>("dictionary-issues-toggle").style.display.value, Is.EqualTo(DisplayStyle.None));
                 }
             }
             finally
@@ -79,11 +100,17 @@ namespace YLFramework.Tests
                 {
                     var property = serialized.FindProperty("Direct");
                     var rows = property.FindPropertyRelative("datas");
+                    var row = rows.GetArrayElementAtIndex(1);
+                    var rowUi = GetDrawer(row).CreatePropertyGUI(row);
+                    Assert.That(rowUi.Q<Foldout>().text, Is.EqualTo("行 [1]"));
+                    CollectionAssert.AreEqual(new[] { "键", "值" },
+                        rowUi.Query<PropertyField>().ToList().Select(field => field.label));
                     rows.GetArrayElementAtIndex(1).FindPropertyRelative("Key").stringValue = "a";
                     var drawer = GetDrawer(property);
                     Assert.That(drawer, Is.Not.Null);
                     var ui = drawer.CreatePropertyGUI(property);
-                    Assert.That(ui.Q<HelpBox>().text, Does.Contain("原始 2").And.Contain("有效 1").And.Contain("重复").And.Contain("1"));
+                    Assert.That(Summary(ui).text, Is.EqualTo("条目 2 · 有效 1 · 无效 1"));
+                    Assert.That(ui.Q<Button>("dictionary-issues-toggle").text, Is.EqualTo("查看问题"));
                     Assert.That(rows.arraySize, Is.EqualTo(2));
                     serialized.ApplyModifiedProperties();
                     Assert.That(asset.Direct.Count, Is.EqualTo(1));
@@ -114,11 +141,11 @@ namespace YLFramework.Tests
                 using (var serialized = new SerializedObject(component))
                 {
                     var element = serialized.FindProperty("Listed").GetArrayElementAtIndex(0);
-                    Assert.That(GetDrawer(element).CreatePropertyGUI(element).Q<HelpBox>().text, Does.Contain("有效 1"));
+                    Assert.That(Summary(GetDrawer(element).CreatePropertyGUI(element)).text, Does.Contain("有效 1"));
                     var property = serialized.FindProperty("EnumKeys");
                     var key = property.FindPropertyRelative("datas").GetArrayElementAtIndex(1).FindPropertyRelative("Key");
                     key.enumValueIndex = 0;
-                    Assert.That(GetDrawer(property).CreatePropertyGUI(property).Q<HelpBox>().text, Does.Contain("有效 1").And.Contain("重复"));
+                    Assert.That(Summary(GetDrawer(property).CreatePropertyGUI(property)).text, Is.EqualTo("条目 2 · 有效 1 · 无效 1"));
                     serialized.ApplyModifiedProperties();
                     Assert.That(component.EnumKeys.Count, Is.EqualTo(1));
                     Assert.That(component.EnumKeys.InvalidEntryCount, Is.EqualTo(1));
@@ -141,12 +168,237 @@ namespace YLFramework.Tests
                 using (var serialized = new SerializedObject(asset))
                 {
                     var property = serialized.FindProperty("ObjectKeys");
-                    Assert.That(GetDrawer(property).CreatePropertyGUI(property).Q<HelpBox>().text,
-                        Does.Contain("待确认 1").And.Contain("fake-null"));
+                    Assert.That(Summary(GetDrawer(property).CreatePropertyGUI(property)).text,
+                        Is.EqualTo("条目 1 · 有效 0 · 无效 0 · 待确认 1"));
                 }
             }
             finally
             {
+                Object.DestroyImmediate(asset);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ToolkitIssueEditorEditsOriginalRowAndClosesAfterSameLengthReorder()
+        {
+            var asset = ScriptableObject.CreateInstance<SerializedDictionaryTestAsset>();
+            var window = ScriptableObject.CreateInstance<DictionaryInspectorTestWindow>();
+            UnityEditor.Editor editor = null;
+            try
+            {
+                JsonUtility.FromJsonOverwrite("{\"Direct\":{\"datas\":[{\"Key\":\"a\",\"Value\":1}," +
+                    "{\"Key\":\"a\",\"Value\":2},{\"Key\":\"b\",\"Value\":3}]}}", asset);
+                var inspectorType = typeof(UnityEditor.Editor).Assembly.GetType("UnityEditor.GenericInspector");
+                editor = UnityEditor.Editor.CreateEditor(asset, inspectorType);
+                var inspector = new InspectorElement(editor);
+                window.rootVisualElement.Add(inspector);
+                window.Show();
+                var before = JsonUtility.ToJson(asset);
+                yield return WaitForBinding(() => Summary(inspector)?.text == "条目 3 · 有效 2 · 无效 1",
+                    "原生 Inspector 未显示重复键摘要。");
+                var drawer = Summary(inspector).parent;
+                var issueEditor = drawer.Q<VisualElement>("dictionary-issue-editor");
+                var toggle = drawer.Q<Button>("dictionary-issues-toggle");
+                Submit(toggle);
+                var diagnostics = drawer.Q<ScrollView>("dictionary-issues");
+                Assert.That(diagnostics.Query<Label>().ToList().Any(label =>
+                    label.text.Contains("行 [1]") && label.text.Contains("重复键") && label.text.Contains("首个有效行是 [0]")),
+                    Is.True);
+                var issueRow = diagnostics.Q<Button>("dictionary-open-issue-row-1");
+                Assert.That(issueRow, Is.Not.Null);
+                var unselectedBackground = issueRow.style.backgroundColor.value;
+                Submit(issueRow);
+                yield return WaitForBinding(() => issueEditor.Q<IntegerField>()?.value == 2,
+                    "问题行未绑定到原始 Value。");
+                Assert.That(diagnostics.Q<Button>("dictionary-open-issue-row-1"), Is.SameAs(issueRow),
+                    "选中问题行时应保留原行控件及其焦点。");
+                Assert.That(issueRow.style.backgroundColor.value, Is.Not.EqualTo(unselectedBackground));
+                Submit(issueRow);
+                Assert.That(issueEditor.childCount, Is.Zero, "再次选中当前行应收起键值编辑区。");
+                Assert.That(issueRow.style.backgroundColor.value, Is.EqualTo(unselectedBackground));
+                Submit(issueRow);
+                yield return WaitForBinding(() => issueEditor.Q<IntegerField>()?.value == 2,
+                    "再次展开后应绑定同一原始问题行。");
+                CollectionAssert.AreEqual(new[] { "键", "值" },
+                    issueEditor.Query<PropertyField>().ToList().Select(field => field.label));
+                Assert.That(JsonUtility.ToJson(asset), Is.EqualTo(before), "打开诊断和问题行只更改显示状态。");
+
+                var valueField = issueEditor.Q<IntegerField>();
+                SerializedObject detailContext = null;
+                issueEditor.Query<PropertyField>().ToList().Single(field => field.label == "值")
+                    .RegisterValueChangeCallback(evt => detailContext = evt.changedProperty.serializedObject);
+                valueField.value = 6;
+                yield return WaitForBinding(() => editor.serializedObject.FindProperty("Direct.datas.Array.data[1].Value")
+                    .intValue == 6, "问题行的原生 Value 修改未写入。");
+                yield return null;
+                Assert.That(issueEditor.Q<IntegerField>(), Is.SameAs(valueField), "详情自己的编辑应保留同一个绑定。");
+                Assert.That(detailContext, Is.Not.Null.And.Not.SameAs(editor.serializedObject),
+                    "问题详情的真实 Value 字段应通过其独立序列化快照写入。");
+
+                window.Focus();
+                var focusedKey = issueEditor.Q<TextField>();
+                focusedKey.Focus();
+                yield return WaitForBinding(() => focusedKey.focusController?.focusedElement is VisualElement focused &&
+                    (focused == focusedKey || focusedKey.Contains(focused)), "替换前未能聚焦详情的原始键字段。");
+                using (var external = new SerializedObject(asset))
+                {
+                    var externalRows = external.FindProperty("Direct.datas");
+                    externalRows.DeleteArrayElementAtIndex(1);
+                    externalRows.InsertArrayElementAtIndex(1);
+                    var replacement = externalRows.GetArrayElementAtIndex(1);
+                    replacement.FindPropertyRelative("Key").stringValue = "a";
+                    replacement.FindPropertyRelative("Value").intValue = 12;
+                    Assert.That(external.ApplyModifiedProperties(), Is.True);
+                }
+
+                yield return WaitForBinding(() => issueEditor.childCount == 0,
+                    "外部在同一索引替换了仍重复的行，旧详情绑定应关闭。");
+                Submit(diagnostics.Q<Button>("dictionary-open-issue-row-1"));
+                yield return WaitForBinding(() => issueEditor.Q<IntegerField>()?.value == 12,
+                    "重新打开后未绑定到同一索引的新行。");
+
+                var serialized = editor.serializedObject;
+                var rows = serialized.FindProperty("Direct.datas");
+                rows.MoveArrayElement(1, 2);
+                Assert.That(serialized.ApplyModifiedProperties(), Is.True);
+                yield return WaitForBinding(() => issueEditor.childCount == 0 &&
+                    diagnostics.Q<Button>("dictionary-open-issue-row-2") != null,
+                    "重排未关闭旧索引的编辑器或刷新诊断行号。");
+                Submit(diagnostics.Q<Button>("dictionary-open-issue-row-2"));
+                yield return WaitForBinding(() => issueEditor.Q<IntegerField>()?.value == 12 &&
+                    issueEditor.Q<TextField>()?.value == "a", "重排后未绑定正确的原始问题行。");
+
+                Undo.IncrementCurrentGroup();
+                issueEditor.Q<TextField>().value = "repaired";
+                yield return WaitForBinding(() => Summary(drawer).text == "条目 3 · 有效 3 · 无效 0",
+                    "修复问题行后有效计数未更新。");
+                Assert.That(asset.Direct["a"], Is.EqualTo(1));
+                Assert.That(asset.Direct["b"], Is.EqualTo(3));
+                Assert.That(asset.Direct["repaired"], Is.EqualTo(12));
+                Undo.FlushUndoRecordObjects();
+                Undo.PerformUndo();
+                yield return WaitForBinding(() => Summary(drawer).text == "条目 3 · 有效 2 · 无效 1" &&
+                    issueEditor.childCount == 0, "撤销后摘要未恢复，或仍保留过时的问题行绑定。");
+                Assert.That(asset.Direct.ContainsKey("repaired"), Is.False);
+            }
+            finally
+            {
+                window.Release();
+                if (editor != null)
+                {
+                    Object.DestroyImmediate(editor);
+                }
+
+                Undo.ClearUndo(asset);
+                Object.DestroyImmediate(asset);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ToolkitLegacyOnlyIssueFieldPreservesBorrowedPendingEdit()
+        {
+            var asset = ScriptableObject.CreateInstance<DictionaryLegacyOnlyValueAsset>();
+            var window = ScriptableObject.CreateInstance<DictionaryInspectorTestWindow>();
+            using var serialized = new SerializedObject(asset);
+            try
+            {
+                JsonUtility.FromJsonOverwrite("{\"dictionary\":{\"datas\":[{\"Key\":\"a\",\"Value\":{\"number\":1}}," +
+                    "{\"Key\":\"a\",\"Value\":{\"number\":2}}]}}", asset);
+                serialized.Update();
+                var property = serialized.FindProperty("dictionary");
+                property.FindPropertyRelative("datas").isExpanded = false;
+                var ui = GetDrawer(property).CreatePropertyGUI(property);
+                // 只测详情自有的回退，原生列表的 Inspector 绑定由其他用例覆盖。
+                window.position = new Rect(100, 100, 650, 700);
+                window.rootVisualElement.Add(ui);
+                window.Show();
+                yield return WaitForBinding(() => Summary(ui).text == "条目 2 · 有效 1 · 无效 1",
+                    "仅实现 IMGUI 的值夹具没有加载重复键诊断。");
+
+                var pending = serialized.FindProperty("pending");
+                pending.intValue = 37;
+                Submit(ui.Q<Button>("dictionary-issues-toggle"));
+                Submit(ui.Q<Button>("dictionary-open-issue-row-1"));
+                var issueEditor = ui.Q<VisualElement>("dictionary-issue-editor");
+                Assert.That(issueEditor.Q<Label>("dictionary-issue-pending"), Is.Not.Null);
+                Assert.That(issueEditor.Q<PropertyField>(), Is.Null);
+                Assert.That(serialized.hasModifiedProperties, Is.True);
+                Assert.That(pending.intValue, Is.EqualTo(37));
+                Assert.That(asset.pending, Is.Zero);
+
+                Assert.That(serialized.ApplyModifiedProperties(), Is.True);
+                yield return WaitForBinding(() => issueEditor.Q<IMGUIContainer>() != null,
+                    "待提交改动清除后，问题行没有恢复原生 IMGUI 回退。");
+                Assert.That(asset.pending, Is.EqualTo(37));
+
+                var valueField = issueEditor.Query<PropertyField>().ToList().Single(field => field.label == "值");
+                var fallback = valueField.Q<IMGUIContainer>();
+                SendLegacyValueEdit(fallback);
+                Assert.That(DictionaryLegacyOnlyValueDrawer.EditContext, Is.Not.Null,
+                    "直接送达详情 Value 回退控件的输入必须到达对应 Drawer。");
+                Assert.That(DictionaryLegacyOnlyValueDrawer.EditPath, Is.EqualTo("dictionary.datas.Array.data[1].Value"));
+                Assert.That(DictionaryLegacyOnlyValueDrawer.EditContext, Is.Not.SameAs(serialized),
+                    "详情 Value 回退实际写入时必须使用独立快照。");
+                yield return WaitForBinding(() => serialized.FindProperty("dictionary.datas.Array.data[1].Value.number")
+                    .intValue == 3, "原生 IMGUI 回退未写入自己绑定的问题行。");
+                yield return null;
+                Assert.That(issueEditor.Q<IMGUIContainer>(), Is.SameAs(fallback));
+
+                DictionaryLegacyOnlyValueDrawer.BorrowedContext = serialized;
+                var borrowedDrawsBeforeInput = DictionaryLegacyOnlyValueDrawer.BorrowedDrawCount;
+                pending.intValue = 41;
+                SendLegacyValueEdit(fallback);
+                Assert.That(serialized.hasModifiedProperties, Is.True, "处理详情回退输入时必须保留调用方的待提交状态。");
+                Assert.That(pending.intValue, Is.EqualTo(41));
+                using (var observed = new SerializedObject(asset))
+                {
+                    Assert.That(observed.FindProperty("dictionary.datas.Array.data[1].Value.number").intValue,
+                        Is.EqualTo(3), "调用方有待提交改动时，详情回退输入必须保持原始行不变。");
+                }
+
+                window.Repaint();
+                yield return WaitForBinding(() => issueEditor.Q<Label>("dictionary-issue-pending") != null,
+                    "问题行打开后没有暂停编辑以保留新产生的待提交改动。");
+                Assert.That(serialized.hasModifiedProperties, Is.True, "重绘前后使用调用方快照的 IMGUI 次数 " +
+                    $"{borrowedDrawsBeforeInput}/{DictionaryLegacyOnlyValueDrawer.BorrowedDrawCount}。");
+                Assert.That(pending.intValue, Is.EqualTo(41));
+                Assert.That(asset.pending, Is.EqualTo(37));
+
+                Assert.That(serialized.ApplyModifiedProperties(), Is.True);
+                Assert.That(asset.pending, Is.EqualTo(41));
+                yield return WaitForBinding(() => issueEditor.Q<IMGUIContainer>() != null, "详情没有恢复回退字段。");
+                fallback = issueEditor.Q<IMGUIContainer>();
+                using (var external = new SerializedObject(asset))
+                {
+                    var rows = external.FindProperty("dictionary.datas");
+                    rows.DeleteArrayElementAtIndex(1);
+                    rows.InsertArrayElementAtIndex(1);
+                    var replacement = rows.GetArrayElementAtIndex(1);
+                    replacement.FindPropertyRelative("Key").stringValue = "a";
+                    replacement.FindPropertyRelative("Value").FindPropertyRelative("number").intValue = 19;
+                    Assert.That(external.ApplyModifiedProperties(), Is.True);
+
+                    // 同一个消息轮次直接把原生输入送到旧回退控件，观察回调尚未来得及关闭详情。
+                    SendLegacyValueEdit(fallback);
+                    external.Update();
+                    Assert.That(external.FindProperty("dictionary.datas.Array.data[1].Value.number").intValue,
+                        Is.EqualTo(19), "旧回退控件不能编辑占用同一索引的新行。");
+                }
+
+                yield return WaitForBinding(() => issueEditor.childCount == 0, "外部替换后旧回退详情没有关闭。");
+                pending.intValue = 43;
+                ui.RemoveFromHierarchy();
+                Assert.That(serialized.ApplyModifiedProperties(), Is.True, "分离详情不能释放调用方快照。");
+                Assert.That(asset.pending, Is.EqualTo(43));
+            }
+            finally
+            {
+                window.Release();
+                DictionaryLegacyOnlyValueDrawer.EditContext = null;
+                DictionaryLegacyOnlyValueDrawer.EditPath = null;
+                DictionaryLegacyOnlyValueDrawer.BorrowedContext = null;
+                DictionaryLegacyOnlyValueDrawer.BorrowedDrawCount = 0;
+                Undo.ClearUndo(asset);
                 Object.DestroyImmediate(asset);
             }
         }
@@ -378,10 +630,12 @@ namespace YLFramework.Tests
                 {
                     var property = serialized.FindProperty("Direct");
                     var ui = GetDrawer(property).CreatePropertyGUI(property);
-                    var help = ui.Q<HelpBox>().text;
+                    var help = Summary(ui).tooltip;
                     Assert.That(help, Does.Contain("First target").And.Contain("Second target").And.Contain("禁止批量增删/重排"));
                     Assert.That(ui.Query<PropertyField>().ToList().Any(f => f.bindingPath == "Direct.datas"), Is.False);
-                    Assert.That(ui.Q<Foldout>().enabledSelf, Is.EqualTo(!differentLength));
+                    Assert.That(ui.Q<Foldout>().enabledSelf, Is.True);
+                    Assert.That(HasEditableRows(ui), Is.EqualTo(!differentLength));
+                    Assert.That(ui.Q<Button>("dictionary-issues-toggle").text, Is.EqualTo(differentLength ? "查看问题" : "查看各目标"));
                     Assert.That(JsonUtility.ToJson(a), Is.EqualTo(beforeA));
                     Assert.That(JsonUtility.ToJson(b), Is.EqualTo(beforeB));
                     if (!differentLength)
@@ -413,6 +667,8 @@ namespace YLFramework.Tests
             var b = ScriptableObject.CreateInstance<SerializedDictionaryTestAsset>();
             var window = ScriptableObject.CreateInstance<DictionaryInspectorTestWindow>();
             var serialized = new SerializedObject(new Object[] { a, b });
+            a.name = "First target";
+            b.name = "Second target";
             try
             {
                 a.Direct.Add("a", 1);
@@ -430,7 +686,7 @@ namespace YLFramework.Tests
                     using var second = new SerializedObject(b);
                     return $"callbacks={notifications}, panel={ui.panel != null}, merged={serialized.FindProperty("Direct.datas").arraySize}, " +
                         $"targets={first.FindProperty("Direct.datas").arraySize}/{second.FindProperty("Direct.datas").arraySize}, " +
-                        $"enabled={ui.Q<Foldout>().enabledSelf}, help={ui.Q<HelpBox>().text}";
+                        $"editable={HasEditableRows(ui)}, help={Summary(ui).tooltip}";
                 }
                 ui.Bind(serialized);
                 window.rootVisualElement.Add(ui);
@@ -438,6 +694,10 @@ namespace YLFramework.Tests
                 yield return WaitForBinding(() => ui.Query<IntegerField>().ToList()
                     .Any(f => f.bindingPath == "Direct.datas.Array.data[0].Value" && f.showMixedValue),
                     "多选 Value 控件未在时限内完成混合值绑定。");
+                Submit(ui.Q<Button>("dictionary-issues-toggle"));
+                var targetSummaries = ui.Q<ScrollView>("dictionary-issues").Query<Label>().ToList().Select(label => label.text);
+                Assert.That(targetSummaries, Does.Contain("First target　条目 1 · 有效 1 · 无效 0")
+                    .And.Contain("Second target　条目 1 · 有效 1 · 无效 0"));
                 var value = ui.Query<IntegerField>().ToList().Single(f => f.bindingPath == "Direct.datas.Array.data[0].Value");
                 Assert.That(value.showMixedValue, Is.True);
                 var beforeValue = notifications;
@@ -464,10 +724,10 @@ namespace YLFramework.Tests
                     Assert.That(second.FindProperty("Direct.datas").arraySize, Is.EqualTo(2));
                 }
                 serialized.Update();
-                yield return WaitForBinding(() => !ui.Q<Foldout>().enabledSelf && ui.Q<HelpBox>().text.Contains("禁止批量编辑"),
+                yield return WaitForBinding(() => !HasEditableRows(ui) && Summary(ui).tooltip.Contains("禁止批量编辑"),
                     "目标结构不一致后，原生变更监听未在时限内禁用多选结构编辑。" + $" beforeStructure={beforeStructure};", DescribeBinding);
-                Assert.That(ui.Q<Foldout>().enabledSelf, Is.False);
-                Assert.That(ui.Q<HelpBox>().text, Does.Contain("禁止批量编辑"));
+                Assert.That(ui.Q<Foldout>().enabledSelf, Is.True);
+                Assert.That(Summary(ui).tooltip, Does.Contain("禁止批量编辑"));
                 Assert.That(a.Direct.Count, Is.EqualTo(1));
                 Assert.That(b.Direct.Count, Is.EqualTo(2));
             }
@@ -547,7 +807,7 @@ namespace YLFramework.Tests
                     Assert.That(second.ApplyModifiedProperties(), Is.True);
                 }
                 window.rootVisualElement.Add(ui);
-                yield return WaitForBinding(() => !ui.Q<Foldout>().enabledSelf && ui.Q<HelpBox>().text.Contains("禁止批量编辑"),
+                yield return WaitForBinding(() => !HasEditableRows(ui) && Summary(ui).tooltip.Contains("禁止批量编辑"),
                     "Reattaching did not rebuild per-target observation after a detached structure change.");
                 Assert.That(a.Direct["a"], Is.EqualTo(11));
                 Assert.That(b.Direct["b"], Is.EqualTo(11));
@@ -558,7 +818,7 @@ namespace YLFramework.Tests
                     second.FindProperty("Direct.datas").arraySize = 1;
                     Assert.That(second.ApplyModifiedProperties(), Is.True);
                 }
-                yield return WaitForBinding(() => ui.Q<Foldout>().enabledSelf && ui.Query<IntegerField>().ToList()
+                yield return WaitForBinding(() => HasEditableRows(ui) && ui.Query<IntegerField>().ToList()
                     .Any(field => field.bindingPath == "Direct.datas.Array.data[0].Value" && !field.showMixedValue && field.value == 11),
                     "A target change after reattachment did not notify the rebuilt observer.");
                 Assert.That(a.Direct.Count, Is.EqualTo(1));
@@ -662,6 +922,47 @@ namespace YLFramework.Tests
                 EditorSceneManager.ClosePreviewScene(scene);
                 AssetDatabase.DeleteAsset(folder);
             }
+        }
+    }
+
+    [Serializable]
+    internal class DictionaryLegacyOnlyValue
+    {
+        public int number = 0;
+    }
+
+    internal class DictionaryLegacyOnlyValueAsset : ScriptableObject
+    {
+        public global::YLFramework.Serialization.SerializedDictionary<string, DictionaryLegacyOnlyValue> dictionary = new();
+        public int pending = 0;
+    }
+
+    [CustomPropertyDrawer(typeof(DictionaryLegacyOnlyValue))]
+    internal class DictionaryLegacyOnlyValueDrawer : PropertyDrawer
+    {
+        internal static SerializedObject EditContext;
+        internal static string EditPath;
+        internal static SerializedObject BorrowedContext;
+        internal static int BorrowedDrawCount;
+
+        public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
+        {
+            if (ReferenceEquals(property.serializedObject, BorrowedContext))
+            {
+                BorrowedDrawCount++;
+            }
+
+            var number = property.FindPropertyRelative("number");
+            if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.F8)
+            {
+                EditContext = property.serializedObject;
+                EditPath = property.propertyPath;
+                number.intValue++;
+                GUI.changed = true;
+                Event.current.Use();
+            }
+
+            EditorGUI.PropertyField(position, number, label);
         }
     }
 

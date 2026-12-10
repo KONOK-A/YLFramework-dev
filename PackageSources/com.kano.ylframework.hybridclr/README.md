@@ -12,7 +12,7 @@
 
 ## 开始使用
 
-先配置官方热更程序集与项目本地 native runtime，再打开 `YLFramework/Integrations/HybridCLR` 创建配置并检查环境。首发用 `BuildBasePlayer` 建立新的冻结基座，后续代码发布用 `PublishPatch`。运行时先启动 Resource，再由应用持有 `HybridCLRLoader`；关闭 Module 后才释放 loader，最后关闭自有 ResourceStartup。
+先配置官方热更程序集与项目本地 native runtime，再打开 `YLFramework/HybridCLR 构建` 创建配置并检查环境。首发用 `BuildBasePlayer` 建立新的冻结基座，后续代码发布用 `PublishPatch`。运行时先启动 Resource，再由应用持有 `HybridCLRLoader`；关闭 Module 后才释放 loader，最后关闭自有 ResourceStartup。
 
 ## 手册
 

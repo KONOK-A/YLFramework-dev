@@ -7,7 +7,7 @@ namespace YLFramework.Audio
     /// <summary>默认关闭的运行时音频诊断窗口，支持 F1、Android 返回键和 iOS 四指入口。</summary>
     /// <remarks>运行初始化只创建隐藏的入口宿主，不访问 AudioKit；显式打开后才绘制诊断。宿主跨场景保留。快捷键入口和绘制仅在 Editor 或 Development Build 编译。</remarks>
     [DisallowMultipleComponent]
-    [AddComponentMenu("YLFramework/Audio/AudioKit Debug Window")]
+    [AddComponentMenu("YLFramework/音频/AudioKit Debug Window")]
     public sealed class AudioKitDebugWindow : MonoSingletonHost<AudioKitDebugWindow>
     {
         private bool _isVisible;
@@ -77,7 +77,7 @@ namespace YLFramework.Audio
         private static AudioKitDebugWindow EnsureInstance()
         {
 #if !UNITY_EDITOR && !DEVELOPMENT_BUILD
-            throw new InvalidOperationException("AudioKit diagnostics are available only in development builds.");
+            throw new InvalidOperationException("AudioKit 运行时诊断仅在开发构建中可用。");
 #else
             if (!Application.isPlaying)
             {
@@ -87,7 +87,7 @@ namespace YLFramework.Audio
             var instance = GetInstance(includeInactive: false);
             if (!instance)
             {
-                throw new InvalidOperationException("AudioKit diagnostics are shutting down.");
+                throw new InvalidOperationException("AudioKit 诊断正在关闭。");
             }
 
             return instance;
@@ -165,7 +165,7 @@ namespace YLFramework.Audio
             _windowRect.height = Mathf.Min(560, Mathf.Max(1, Screen.height - 24));
             _windowRect.x = Mathf.Clamp(_windowRect.x, 0, Mathf.Max(0, Screen.width - _windowRect.width));
             _windowRect.y = Mathf.Clamp(_windowRect.y, 0, Mathf.Max(0, Screen.height - _windowRect.height));
-            _windowRect = GUILayout.Window(GetInstanceID(), _windowRect, DrawWindow, "AudioKit Debug");
+            _windowRect = GUILayout.Window(GetInstanceID(), _windowRect, DrawWindow, "AudioKit 音频诊断");
         }
 
         /// <summary>绘制关闭按钮与被动诊断，并允许拖动窗口标题区域。</summary>

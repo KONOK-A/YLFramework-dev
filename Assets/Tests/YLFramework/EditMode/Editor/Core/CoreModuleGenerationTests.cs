@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEngine;
 using YLFramework.Editor.Core;
 
 namespace YLFramework.Core.Editor.Tests
@@ -137,6 +138,23 @@ namespace YLFramework.Core.Editor.Tests
         {
             var before = SnapshotOutputFiles();
             Assert.Throws<ArgumentException>(() => CreateModuleCommand.CreateModule(name, "YLCoreEditorTestProject", false, ""));
+            Assert.That(SnapshotOutputFiles(), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void WindowsNamesThatCannotProduceBothFilesAreRejectedBeforeWriting()
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor)
+            {
+                Assert.Ignore("Windows file system constraints");
+            }
+
+            var before = SnapshotOutputFiles();
+            foreach (string name in new[] { "Nul", "COM1", new string('A', 250) })
+            {
+                Assert.Throws<ArgumentException>(() => CreateModuleCommand.CreateModule(name, "Project", false, ""));
+            }
+
             Assert.That(SnapshotOutputFiles(), Is.EqualTo(before));
         }
 

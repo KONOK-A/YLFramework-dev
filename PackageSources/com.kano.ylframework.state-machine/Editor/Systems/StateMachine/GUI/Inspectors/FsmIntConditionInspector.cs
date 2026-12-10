@@ -24,7 +24,7 @@ namespace YLFramework.Editor.StateMachine
             _rightRect.Set(rect.x + rect.width / 2, rect.y, rect.width / 2, rect.height);
 
             //tempContent.text = condition.compareType.ToString();
-            if (EditorGUI.DropdownButton(_leftRect, new GUIContent(condition.compareType.ToString()), FocusType.Keyboard))
+            if (EditorGUI.DropdownButton(_leftRect, new GUIContent(GetComparisonLabel(condition.compareType)), FocusType.Keyboard))
             {
 
                 GenericMenu menu = new GenericMenu();
@@ -36,7 +36,7 @@ namespace YLFramework.Editor.StateMachine
                     //if (v == CompareType.Equal || v == CompareType.NotEqual) continue;
 
                     //tempContent.text = v.ToString();
-                    menu.AddItem(new GUIContent(v.ToString()), condition.compareType == v, () =>
+                    menu.AddItem(new GUIContent(GetComparisonLabel(v)), condition.compareType == v, () =>
                     {
                         FsmConditionFactory.SetComparison(controller, condition, v);
                     });
@@ -47,7 +47,12 @@ namespace YLFramework.Editor.StateMachine
 
             }
 
-            FsmConditionFactory.SetTargetValue(controller, condition, EditorGUI.IntField(_rightRect, (int)condition.targetValue));
+            EditorGUI.BeginChangeCheck();
+            int value = EditorGUI.IntField(_rightRect, (int)condition.targetValue);
+            if (EditorGUI.EndChangeCheck() && GUI.enabled)
+            {
+                FsmConditionFactory.SetTargetValue(controller, condition, value);
+            }
         }
     }
 

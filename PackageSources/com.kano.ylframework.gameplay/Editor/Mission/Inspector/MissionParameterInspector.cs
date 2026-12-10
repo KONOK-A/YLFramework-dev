@@ -1,173 +1,145 @@
-using System.Collections;
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using UnityEditor;
-using UnityEditor.PackageManager.UI;
 using UnityEditorInternal;
 using UnityEngine;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
+using YLFramework.Editor.Domain;
 using YLFramework.Mission;
 
 namespace YLFramework.Editor.Mission
 {
-    /// <summary>在任务窗口内编辑配表中的参数元素，维护序列化选择和自定义数据列表缓存。</summary>
+    /// <summary>编辑当前配表中的参数，运行值仅从已登记的运行快照读取。</summary>
     public class MissionParameterInspector
     {
-
         private static SerializedObject _serializedObject;
-
+        private static SerializedProperty _customData;
         private static MissionsConfig _currentMissionConfig;
+        private static MissionParameter _currentParameter;
+        private static int _currentIndex;
+        private static ReorderableList _customList;
+        private static bool _showConfiguration = true;
+        private static bool _showCustom;
 
-        private static float _updateTime;
+        internal static string GetTypeLabel(MissionParamType type) => type switch
+        {
+            MissionParamType.Float => nameof(MissionParamType.Float),
+            MissionParamType.Int => nameof(MissionParamType.Int),
+            MissionParamType.Bool => nameof(MissionParamType.Bool),
+            _ => "无效类型"
+        };
 
-        private static ParamListTree _paramListTree;
-
-        private static int _lastIndex;
-
-        private static ReorderableList _reorderableList = null;
-
-
-
-        /// <summary>定位配表内参数元素，绘制配置并应用序列化修改；参数改名交由参数树同步引用。</summary>
         public static void OnInspectorGUI(MissionsConfig missionsConfig, MissionParameter missionParameter, ParamListTree paramListTree)
         {
-            if (missionParameter == null)
+            if (!missionsConfig || missionParameter == null)
             {
-
-                GUILayout.FlexibleSpace();
-                GUILayout.BeginHorizontal();
-                GUILayout.FlexibleSpace();
-                GUILayout.Label("空");
-                GUILayout.FlexibleSpace();
-                GUILayout.EndHorizontal();
-                GUILayout.FlexibleSpace();
-
                 return;
             }
-
-            int paramIndex = missionsConfig.parameters.IndexOf(missionParameter);
-
-            MissionParameterInspector._paramListTree = paramListTree;
-
-            if (_currentMissionConfig != missionsConfig)
+            int index = missionsConfig.parameters.IndexOf(missionParameter);
+            if (index < 0)
             {
-                _serializedObject?.Dispose();
-                _currentMissionConfig = missionsConfig;
-                _serializedObject = null;
-                _reorderableList = null;
+                return;
             }
-
-            if (_serializedObject == null)
+            if (_currentMissionConfig != missionsConfig || _currentIndex != index ||
+                !ReferenceEquals(_currentParameter, missionParameter))
             {
+                ReleaseSelection();
+                _currentMissionConfig = missionsConfig;
+                _currentParameter = missionParameter;
+                _currentIndex = index;
                 _serializedObject = new SerializedObject(missionsConfig);
             }
 
-            _serializedObject.Update();
-
-            if (_lastIndex != paramIndex)
+            _serializedObject.UpdateIfRequiredOrScript();
+            using var parameters = _serializedObject.FindProperty(nameof(MissionsConfig.parameters));
+            using var parameter = parameters.GetArrayElementAtIndex(index);
+            if (Application.isPlaying)
             {
-                _updateTime = Time.realtimeSinceStartup;
-                _lastIndex = paramIndex;
-                _reorderableList = null;
+                string value = paramListTree.GetRuntimeValue(missionParameter) ?? "当前运行配表中未登记此参数";
+                EditorGUILayout.LabelField("运行值", value);
             }
 
-            SerializedProperty param = _serializedObject.FindProperty("parameters");
-
-            SerializedProperty property = param.GetArrayElementAtIndex(paramIndex);
-
-            if (property == null)
+            _showConfiguration = EditorGUILayout.BeginFoldoutHeaderGroup(_showConfiguration, "参数设置");
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            if (_showConfiguration)
             {
-                return;
+                using var name = parameter.FindPropertyRelative(nameof(MissionParameter.name));
+                string previous = name.stringValue;
+                string next = EditorGUILayout.DelayedTextField("名称", previous);
+                if (next != previous)
+                {
+                    paramListTree.RenameParam(previous, next);
+                    _serializedObject.Update();
+                }
+                using var type = parameter.FindPropertyRelative(nameof(MissionParameter.type));
+                using var onlyInProgress = parameter.FindPropertyRelative(nameof(MissionParameter.onlySetInProgress));
+                using var onlyLarger = parameter.FindPropertyRelative(nameof(MissionParameter.onlySetLarger));
+                using var description = parameter.FindPropertyRelative(nameof(MissionParameter.description));
+                bool updateSearch = DomainInspectorFields.DrawDescription(description);
+                var names = type.enumDisplayNames;
+                var typeRect = EditorGUILayout.GetControlRect();
+                using (var scope = new EditorGUI.PropertyScope(typeRect, new GUIContent("类型", type.tooltip), type))
+                {
+                    var input = EditorGUI.PrefixLabel(typeRect, scope.content);
+                    int value = EditorGUI.Popup(input, type.enumValueIndex, names);
+                    if (value != type.enumValueIndex)
+                    {
+                        type.enumValueIndex = value;
+                    }
+                }
+                DrawToggle(onlyInProgress, "仅在任务执行中设置");
+                DrawToggle(onlyLarger, "仅允许增大值");
+                if (updateSearch)
+                {
+                    _serializedObject.ApplyModifiedProperties();
+                    paramListTree.Reload();
+                    paramListTree.TrySelectParameter(missionParameter.name);
+                }
             }
 
-            EditorGUI.BeginChangeCheck();
-
-            //EditorGUILayout.PropertyField(property.FindPropertyRelative("name"));
-
-            OnInspectorId(property.FindPropertyRelative("name"));
-
-            EditorGUILayout.PropertyField(property.FindPropertyRelative("type"));
-
-            EditorGUILayout.PropertyField(property.FindPropertyRelative("onlySetInProgress"));
-
-            EditorGUILayout.PropertyField(property.FindPropertyRelative("onlySetLarger"));
-
-            EditorGUILayout.PropertyField(property.FindPropertyRelative("description"));
-
-            OnInspectorCustomData(property.FindPropertyRelative("customData"));
-
-
-            if (EditorGUI.EndChangeCheck())
+            EditorGUILayout.Space(6);
+            _customData ??= parameter.FindPropertyRelative("customData");
+            _showCustom = EditorGUILayout.BeginFoldoutHeaderGroup(_showCustom, $"自定义数据（{_customData.arraySize}）");
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            if (_showCustom)
             {
-                EditorUtility.SetDirty(missionsConfig);
+                _customList ??= new ReorderableList(_serializedObject, _customData, true, false, true, true)
+                {
+                    headerHeight = 0,
+                    drawElementCallback = DrawCustomEntry
+                };
+                _customList.DoLayoutList();
             }
-
             _serializedObject.ApplyModifiedProperties();
         }
 
 
-        /// <summary>用延迟输入编辑参数名称，选择索引变化后的首秒内不提交改名。</summary>
-        private static void OnInspectorId(SerializedProperty data)
+        private static void DrawToggle(SerializedProperty field, string label)
         {
-            GUILayout.Space(10);
-
-            EditorGUILayout.LabelField(string.Empty, "参数名称", "BoldLabel");
-
-            string name = data.stringValue;
-
-            EditorGUI.BeginChangeCheck();
-            name = EditorGUILayout.DelayedTextField("name", data.stringValue);
-            if (EditorGUI.EndChangeCheck() && Time.realtimeSinceStartup - _updateTime > 1)
-            {
-                _paramListTree.RenameParam(data.stringValue, name);
-                _paramListTree.Reload();
-            }
+            var rect = EditorGUILayout.GetControlRect();
+            using var scope = new EditorGUI.PropertyScope(rect, new GUIContent(label, field.tooltip), field);
+            field.boolValue = EditorGUI.Toggle(rect, scope.content, field.boolValue);
         }
 
-        /// <summary>按当前序列化自定义数据字段创建并绘制可重排列表。</summary>
-        private static void OnInspectorCustomData(SerializedProperty data)
+        private static void DrawCustomEntry(Rect rect, int index, bool active, bool focused)
         {
-            GUILayout.Space(10);
-
-            EditorGUILayout.LabelField(string.Empty, "自定义数据(Custom_data)", "BoldLabel");
-
-
-            if (_reorderableList == null)
-            {
-                _reorderableList = new ReorderableList(_serializedObject, data);
-                _reorderableList.headerHeight = 1;
-                _reorderableList.drawElementCallback = ElementCallbackDelegate;
-            }
-
-            _reorderableList.DoLayoutList();
-        }
-
-        /// <summary>确认元素索引有效后绘制一项自定义数据。</summary>
-        private static void ElementCallbackDelegate(Rect rect, int index, bool isActive, bool isFocused)
-        {
-            if (index < 0 || index >= _reorderableList.serializedProperty.arraySize)
+            if (index < 0 || index >= _customList.serializedProperty.arraySize)
             {
                 return;
             }
-
-            SerializedProperty serialized = _reorderableList.serializedProperty.GetArrayElementAtIndex(index);
-            EditorGUI.PropertyField(rect, serialized);
-
-
+            using var item = _customList.serializedProperty.GetArrayElementAtIndex(index);
+            rect.y += 1;
+            rect.height = EditorGUIUtility.singleLineHeight;
+            EditorGUI.PropertyField(rect, item, new GUIContent($"条目 {index + 1}"));
         }
 
-        /// <summary>释放配表 SerializedObject，并清空参数选择、树引用和重排列表。</summary>
         internal static void ReleaseSelection()
         {
+            _customList = null;
+            _customData?.Dispose();
+            _customData = null;
             _serializedObject?.Dispose();
             _serializedObject = null;
             _currentMissionConfig = null;
-            _paramListTree = null;
-            _reorderableList = null;
-            _lastIndex = -1;
+            _currentParameter = null;
+            _currentIndex = -1;
         }
-
     }
-
 }

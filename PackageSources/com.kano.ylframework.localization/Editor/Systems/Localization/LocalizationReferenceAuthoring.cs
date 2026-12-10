@@ -18,7 +18,7 @@ namespace YLFramework.Editor.Localization
         public static IReadOnlyList<string> ValidateObject(UnityEngine.Object target)
         {
             if (!target)
-                return new[] { "The configuration object is missing." };
+                return new[] { "配置对象缺失。" };
             var errors = new List<string>();
             foreach (var field in Fields(target.GetType()))
             {
@@ -53,7 +53,7 @@ namespace YLFramework.Editor.Localization
         public static string CopyReference(LocalizedReference reference)
         {
             if (reference == null || reference.IsEmpty)
-                throw new ArgumentException("Choose an official localization entry.");
+                throw new ArgumentException("请选择官方本地化表项。");
             var resolved = Resolve(reference, reference.GetType(), false);
             return "{\"tableGuid\":\"" + resolved.Collection.SharedData.TableCollectionNameGuid.ToString("N") +
                 "\",\"entryId\":\"" + resolved.Key.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\"}";
@@ -87,7 +87,7 @@ namespace YLFramework.Editor.Localization
             {
                 if (allowEmpty)
                     return default;
-                throw new InvalidOperationException("A required localization reference is empty.");
+                throw new InvalidOperationException("必填的本地化引用为空。");
             }
             var strings = reference is LocalizedString;
             var candidates = strings
@@ -99,24 +99,24 @@ namespace YLFramework.Editor.Localization
                     ? collection.SharedData.TableCollectionNameGuid == table.TableCollectionNameGuid
                     : string.Equals(collection.TableCollectionName, table.TableCollectionName, StringComparison.Ordinal))).ToArray();
             if (matches.Length != 1)
-                throw new InvalidOperationException("Missing or ambiguous " + (strings ? "String" : "Asset") + " Table collection: " + table);
+                throw new InvalidOperationException("缺少或无法唯一确定" + (strings ? "字符串" : "资产") + "表集合：" + table);
             var collection = matches[0];
             var key = reference.TableEntryReference;
             var entry = key.ReferenceType == TableEntryReference.Type.Id
                 ? collection.SharedData.GetEntry(key.KeyId) : collection.SharedData.GetEntry(key.Key);
             if (entry == null)
-                throw new InvalidOperationException("Missing entry '" + key + "' in '" + collection.TableCollectionName + "'.");
+                throw new InvalidOperationException("找不到表项「" + key + "」，表集合为「" + collection.TableCollectionName + "」。");
             if (!strings)
             {
                 var baseType = type;
                 while (baseType != null && (!baseType.IsGenericType || baseType.GetGenericTypeDefinition() != typeof(LocalizedAsset<>)))
                     baseType = baseType.BaseType;
                 if (baseType == null)
-                    throw new InvalidOperationException("Use a typed official LocalizedAsset reference.");
+                    throw new InvalidOperationException("请使用指定资产类型的官方 LocalizedAsset 引用。");
                 var expected = baseType.GetGenericArguments()[0];
                 var actual = ((AssetTableCollection)collection).GetEntryAssetType(entry.Id);
                 if (actual != null && actual != typeof(UnityEngine.Object) && !expected.IsAssignableFrom(actual))
-                    throw new InvalidOperationException("Entry asset type is " + actual.Name + ", expected " + expected.Name + ".");
+                    throw new InvalidOperationException($"表项资产类型为 {actual.Name}，需要 {expected.Name}。");
             }
             return (collection, entry.Id);
         }

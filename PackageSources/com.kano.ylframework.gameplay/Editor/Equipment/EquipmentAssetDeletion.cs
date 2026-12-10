@@ -36,7 +36,7 @@ namespace YLFramework.Editor.Equipment
         {
             var state = ScriptableObject.CreateInstance<EquipmentDeletionRecord>();
             state.hideFlags = HideFlags.HideAndDontSave;
-            state.name = "Equipment file deletion";
+            state.name = "装备文件删除";
             state.root = root;
             state.path = path;
             state.guid = AssetDatabase.AssetPathToGUID(path);
@@ -48,8 +48,8 @@ namespace YLFramework.Editor.Equipment
             state.indices = Enumerable.Range(0, root.Equipments.Count).Where(i => ReferenceEquals(root.Equipments[i], data)).ToArray();
             Undo.IncrementCurrentGroup();
             var group = Undo.GetCurrentGroup();
-            Undo.RegisterCompleteObjectUndo(state, "Delete equipment");
-            Undo.RecordObject(root, "Delete equipment");
+            Undo.RegisterCompleteObjectUndo(state, "删除装备");
+            Undo.RecordObject(root, "删除装备");
             state.deleted = true;
             root.Equipments.RemoveAll(item => ReferenceEquals(item, data));
             Undo.FlushUndoRecordObjects();
@@ -58,7 +58,7 @@ namespace YLFramework.Editor.Equipment
                 state.IsApplied = !File.Exists(path);
                 Undo.RevertAllDownToGroup(group);
                 root.ClearCache();
-                throw new IOException("Could not delete equipment asset: " + path);
+                throw new IOException("无法删除装备资产 " + path);
             }
             state.IsApplied = true;
             Undo.CollapseUndoOperations(group);
@@ -89,7 +89,7 @@ namespace YLFramework.Editor.Equipment
                         RequireOriginal(state);
                         if (!AssetDatabase.DeleteAsset(state.path))
                         {
-                            throw new IOException("Could not redo equipment deletion: " + state.path);
+                            throw new IOException("无法重做装备删除 " + state.path);
                         }
                     }
                     else
@@ -101,18 +101,18 @@ namespace YLFramework.Editor.Equipment
 
                         if (!Directory.Exists(Path.GetDirectoryName(state.path)))
                         {
-                            throw new IOException("Equipment owner directory was removed outside Undo: " + state.path);
+                            throw new IOException("装备所属目录已在撤销记录之外移除 " + state.path);
                         }
 
                         if (File.Exists(state.path + ".meta") && !File.ReadAllBytes(state.path + ".meta").SequenceEqual(state.metaBytes))
                         {
-                            throw new IOException("Foreign equipment meta occupies the deleted path: " + state.path);
+                            throw new IOException("已删除装备的路径有其他 .meta 文件 " + state.path);
                         }
 
                         var current = AssetDatabase.GUIDToAssetPath(state.guid);
                         if (!string.IsNullOrEmpty(current) && current != state.path)
                         {
-                            throw new IOException("Equipment GUID moved outside Undo: " + current);
+                            throw new IOException("装备 GUID 已在撤销记录之外移动 " + current);
                         }
 
                         File.WriteAllBytes(state.path, state.assetBytes);
@@ -121,7 +121,7 @@ namespace YLFramework.Editor.Equipment
                         var restored = AssetDatabase.LoadAssetAtPath<EquipmentConfigData>(state.path);
                         if (!restored || AssetDatabase.AssetPathToGUID(state.path) != state.guid)
                         {
-                            throw new IOException("Could not restore equipment identity: " + state.path);
+                            throw new IOException("无法恢复装备资产的身份 " + state.path);
                         }
 
                         EditorJsonUtility.FromJsonOverwrite(state.memory, restored);
@@ -162,7 +162,7 @@ namespace YLFramework.Editor.Equipment
             if (AssetDatabase.AssetPathToGUID(state.path) != state.guid || !File.ReadAllBytes(state.path).SequenceEqual(state.assetBytes) ||
                 !File.Exists(state.path + ".meta") || !File.ReadAllBytes(state.path + ".meta").SequenceEqual(state.metaBytes))
             {
-                throw new IOException("Equipment file changed outside Undo; preserving it: " + state.path);
+                throw new IOException("装备文件已在撤销记录之外更改，已保留该文件 " + state.path);
             }
         }
     }

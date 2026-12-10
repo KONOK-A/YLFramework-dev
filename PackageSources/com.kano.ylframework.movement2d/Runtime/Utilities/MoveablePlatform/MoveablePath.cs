@@ -8,29 +8,36 @@ namespace YLFramework.Platform2D
     public enum PositionType
     {
         /// <summary>使用配置列表中的世界坐标。</summary>
-        [Tooltip("使用坐标点作为路径")] Positions,
+        [InspectorName("世界坐标节点"), Tooltip("使用世界坐标点作为路径。")]
+        Positions,
         /// <summary>在构建时读取节点 Transform 的世界位置。</summary>
-        [Tooltip("使用transform作为路径")] Transforms
+        [InspectorName("Transform 节点"), Tooltip("读取 Transform 的世界坐标构建路径。")]
+        Transforms
     }
 
     /// <summary>路径到达终点后的进度变化方式。</summary>
     public enum MoveType
     {
         /// <summary>在起点和终点之间连续往返。</summary>
-        [Tooltip("在起点和终点之间来回移动")] PingPong,
+        [InspectorName("往返移动"), Tooltip("在起点与终点之间连续往返。")]
+        PingPong,
         /// <summary>走完路径后将进度跳回起点，不补建终点到起点的线段。</summary>
-        [Tooltip("循环移动")] Loop,
+        [InspectorName("循环移动"), Tooltip("到达终点后从起点重新移动。")]
+        Loop,
         /// <summary>到达终点后停止本轮移动。</summary>
-        [Tooltip("移动到终点之后自动停止")] Once
+        [InspectorName("移动一次"), Tooltip("到达终点后停止移动。")]
+        Once
     }
 
     /// <summary>固定更新中的路径计时来源，不改变 FixedUpdate 的调度方式。</summary>
     public enum UpdateMode
     {
         /// <summary>使用受时间缩放影响的固定时间步长。</summary>
-        [Tooltip("正常模式")] Normal,
+        [InspectorName("受时间缩放影响"), Tooltip("使用受时间缩放影响的固定时间步长。")]
+        Normal,
         /// <summary>使用未缩放的固定时间步长，仍须等待固定更新被调用。</summary>
-        [Tooltip("忽略时间缩放")] UnscaledTime
+        [InspectorName("忽略时间缩放"), Tooltip("使用未缩放的固定时间步长。")]
+        UnscaledTime
     }
 
     /// <summary>记录路径节点的位置及累计路程标记。</summary>

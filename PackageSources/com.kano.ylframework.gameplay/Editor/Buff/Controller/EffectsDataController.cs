@@ -29,7 +29,8 @@ namespace YLFramework.Editor.Buff
             }
 
             string name = GetName(string.IsNullOrEmpty(preName) ? scriptableObject.GetType().Name : preName, path);
-            AssetDatabase.CreateAsset(scriptableObject, string.Format("{0}/{1}.asset", path, name));
+            string assetPath = AssetDatabase.GenerateUniqueAssetPath($"{path.TrimEnd('/')}/{name}.asset");
+            AssetDatabase.CreateAsset(scriptableObject, assetPath);
             Selection.activeObject = scriptableObject;
 
 

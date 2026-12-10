@@ -341,7 +341,7 @@ namespace YLFramework.Tests.ResourceBuild
         [UnityTest]
         public IEnumerator FirstOpenShowsReleasedProviderFailureBeforeAndAfterStopWithoutCapture()
         {
-            ResourceWorkbenchWindow.ArmNextPlay();
+            ResourceEventHistory.SetNextPlayRecording(true);
             yield return new EnterPlayMode(false);
             Assert.That(DomainToken, Is.EqualTo(_domain));
             yield return OpenAfterFailure(false);
@@ -357,7 +357,7 @@ namespace YLFramework.Tests.ResourceBuild
         [UnityTest]
         public IEnumerator ArmedPlayWithoutServiceConsumesFlagBeforeFollowingPlay()
         {
-            ResourceWorkbenchWindow.ArmNextPlay();
+            ResourceEventHistory.SetNextPlayRecording(true);
             yield return new EnterPlayMode(false);
             Assert.That(ResourceSystem.Current, Is.Null);
             Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.False);

@@ -1,8 +1,10 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.Events;
 using UnityEditor.Localization;
 using UnityEditor.SceneManagement;
@@ -22,35 +24,47 @@ namespace YLFramework.Localization.Samples.Editor
         /// <summary>创建官方设置/表、两色 Sprite、UI 场景和 Core Panel 模板。可选字体只借用项目资产，不复制系统字体。</summary>
         public static string Create(string folder, Font englishFont = null, Font frenchFont = null)
         {
-            if (Application.isPlaying)
-                throw new InvalidOperationException("Create the sample outside Play Mode.");
-            for (var i = 0; i < SceneManager.sceneCount; i++)
-                if (string.IsNullOrEmpty(SceneManager.GetSceneAt(i).path))
-                    throw new InvalidOperationException("Save or close untitled scenes explicitly before creating the sample; no existing scene will be saved automatically.");
-            folder = (folder ?? "").Replace('\\', '/').TrimEnd('/');
-            if (!folder.StartsWith("Assets/", StringComparison.Ordinal) || folder.Split('/').Any(part => part == "." || part == "..") ||
-                Directory.Exists(folder) || File.Exists(folder))
-                throw new InvalidOperationException("Choose a new, unoccupied sample folder under Assets/.");
-            var parent = Path.GetDirectoryName(folder).Replace('\\', '/');
-            if (!AssetDatabase.IsValidFolder(parent))
-                throw new InvalidOperationException("The sample parent folder must already exist.");
-            foreach (var font in new[] { englishFont, frenchFont })
-                if (font && !EditorUtility.IsPersistent(font))
-                    throw new ArgumentException("Use a project font asset with an appropriate distribution license.");
-            if ((bool)englishFont != (bool)frenchFont)
-                throw new ArgumentException("Choose both locale fonts, or leave both unset.");
+            string issue = GetSceneIssue();
+            if (issue != null)
+            {
+                throw new InvalidOperationException(issue);
+            }
+
+            issue = GetDirectoryIssue(folder, out folder, out string parent);
+            if (issue != null)
+            {
+                throw new InvalidOperationException(issue);
+            }
+
+            string fontIssue = GetFontIssue(englishFont, frenchFont);
+            if (fontIssue != null)
+            {
+                throw new ArgumentException(fontIssue);
+            }
+
             // 官方 Addressables 创建组/Schema 的内部流程可能 SaveAssets；先拒绝整个保存范围内的未知脏输入。
             var dirty = Resources.FindObjectsOfTypeAll<UnityEngine.Object>()
                 .Where(asset => asset && EditorUtility.IsPersistent(asset) && EditorUtility.IsDirty(asset))
                 .Select(AssetDatabase.GetAssetPath)
                 .Where(path => path.StartsWith("Assets/", StringComparison.Ordinal) || path.StartsWith("Packages/", StringComparison.Ordinal)).Distinct().ToArray();
             if (dirty.Length != 0)
-                throw new InvalidOperationException("Explicitly save or discard dirty persistent assets before generating the sample: " + string.Join(", ", dirty));
-            var addressables = AddressableAssetSettingsDefaultObject.Settings;
+                throw new InvalidOperationException("请先手动保存或撤销以下资产的改动，再创建示例：" + string.Join(", ", dirty));
+            // 旧版 Settings getter 会迁移项目并调用 SaveAssets，先用只读入口检查其原对象。
+            var addressables = EditorBuildSettings.TryGetConfigObject(
+                    AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName, out AddressableAssetSettingsDefaultObject _)
+                ? AddressableAssetSettingsDefaultObject.Settings
+                : GetLegacyAddressablesSettings();
             if (addressables && (EditorUtility.IsDirty(addressables) || addressables.groups.Where(item => item)
                 .Any(group => EditorUtility.IsDirty(group) || group.Schemas.Any(schema => schema && EditorUtility.IsDirty(schema)))))
-                throw new InvalidOperationException("Save or discard existing Addressables edits explicitly before generating the sample.");
-            AssetDatabase.CreateFolder(parent, Path.GetFileName(folder));
+                throw new InvalidOperationException("请先手动保存或撤销当前 Addressables 改动，再创建示例。");
+            string folderGuid = AssetDatabase.CreateFolder(parent, Path.GetFileName(folder));
+            string createdFolder = AssetDatabase.GUIDToAssetPath(folderGuid);
+            if (!string.Equals(createdFolder, folder, StringComparison.Ordinal))
+            {
+                throw new IOException(string.IsNullOrEmpty(createdFolder)
+                    ? $"无法创建示例目录 {folder}。"
+                    : $"Unity 创建的目录与预览路径不一致。实际目录为 {createdFolder}。");
+            }
             var settings = LocalizationEditorSettings.ActiveLocalizationSettings;
             if (!settings)
             {
@@ -178,7 +192,7 @@ namespace YLFramework.Localization.Samples.Editor
                 UnityEngine.Object.DestroyImmediate(panelObject);
                 var path = folder + "/LocalizationDemo.unity";
                 if (!EditorSceneManager.SaveScene(scene, path))
-                    throw new InvalidOperationException("Could not save the new sample scene.");
+                    throw new InvalidOperationException("无法保存新的示例场景。");
                 return path;
             }
             finally
@@ -187,6 +201,118 @@ namespace YLFramework.Localization.Samples.Editor
                 if (previous.IsValid() && previous.isLoaded)
                     SceneManager.SetActiveScene(previous);
             }
+        }
+
+        private static AddressableAssetSettings GetLegacyAddressablesSettings()
+        {
+            EditorBuildSettings.TryGetConfigObject(AddressableAssetSettingsDefaultObject.kDefaultConfigAssetName,
+                out AddressableAssetSettings settings);
+            return settings;
+        }
+
+        internal static string GetSceneIssue()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                return "请退出 Play Mode 后创建示例。";
+            }
+
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                if (string.IsNullOrEmpty(SceneManager.GetSceneAt(i).path))
+                {
+                    return "请先保存或关闭未命名场景。";
+                }
+            }
+
+            return null;
+        }
+
+        internal static string GetDirectoryIssue(string input, out string folder, out string parent)
+        {
+            folder = (input ?? string.Empty).Replace('\\', '/').TrimEnd('/');
+            parent = null;
+            if (!folder.StartsWith("Assets/", StringComparison.Ordinal))
+            {
+                return "请填写 Assets/ 下的新目录。";
+            }
+
+            var invalidCharacters = Path.GetInvalidFileNameChars();
+            foreach (string part in folder.Split('/'))
+            {
+                if (part.Length == 0 || part.EndsWith(".", StringComparison.Ordinal) ||
+                    part.EndsWith(" ", StringComparison.Ordinal) || part.IndexOfAny(invalidCharacters) >= 0)
+                {
+                    return "目录名称无效。请检查空目录段、.、..、尾随空格或非法字符。";
+                }
+            }
+
+            int separator = folder.LastIndexOf('/');
+            parent = folder.Substring(0, separator);
+            string name = folder.Substring(separator + 1);
+            if (Application.platform == RuntimePlatform.WindowsEditor)
+            {
+                const string WindowsDeviceNames = @"\A(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|\z)";
+                if (Regex.IsMatch(name, WindowsDeviceNames, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                {
+                    return "Windows 保留了此目录名。请选择其他目录名。";
+                }
+
+                const int MaxFileNameLength = 255;
+                if (name.Length > MaxFileNameLength - ".meta".Length)
+                {
+                    return "目录名过长，对应的 .meta 文件名将超过 Windows 上限。";
+                }
+            }
+
+            if (!AssetDatabase.IsValidFolder(parent))
+            {
+                return "请先创建上级目录。";
+            }
+
+            // 使用 AssetDatabase 中的父目录路径，使预览与创建后的路径一致。
+            string assetParent = AssetDatabase.GUIDToAssetPath(AssetDatabase.AssetPathToGUID(parent));
+            if (!string.IsNullOrEmpty(assetParent))
+            {
+                parent = assetParent;
+                folder = parent + folder.Substring(separator);
+            }
+
+            if (Directory.Exists(folder) || File.Exists(folder) ||
+                File.Exists(folder + ".meta") || Directory.Exists(folder + ".meta"))
+            {
+                return "输出目录已被目录、文件或 .meta 占用。";
+            }
+
+            return null;
+        }
+
+        internal static string GetFontIssue(Font english, Font french)
+        {
+            if (!IsProjectFont(english) || !IsProjectFont(french))
+            {
+                return "请选择 Assets/ 或 Packages/ 下的 Font 资产。使用 Unity 默认字体时，请同时留空。";
+            }
+
+            return (bool)english != (bool)french ? "请同时选择两种字体，或将两项都留空。" : null;
+        }
+
+        private static bool IsProjectFont(Font font)
+        {
+            if (!font)
+            {
+                return true;
+            }
+
+            if (!EditorUtility.IsPersistent(font))
+            {
+                return false;
+            }
+
+            // Unity Localization 的 Asset Table 拒绝登记内置资源。
+            string path = AssetDatabase.GetAssetPath(font);
+            return path.StartsWith("Assets/", StringComparison.Ordinal) ||
+                path.StartsWith("Packages/", StringComparison.Ordinal);
         }
 
         private static Locale LocaleFor(string code, string folder)
@@ -251,36 +377,327 @@ namespace YLFramework.Localization.Samples.Editor
             label.rectTransform.sizeDelta = rect.sizeDelta;
         }
 
-        [MenuItem("YLFramework/Localization/Samples/Create Basic UI")]
+        [MenuItem("YLFramework/样例/创建本地化 UI 示例", false, 91)]
         private static void CreateFromMenu()
         {
-            EditorWindow.GetWindow<LocalizationSampleWindow>("Localization UI");
+            LocalizationSampleWindow.Open();
         }
     }
 
     /// <summary>用户显式选择输出与项目字体；绘制窗口时不写入任何资产。</summary>
     public sealed class LocalizationSampleWindow : EditorWindow
     {
-        private string _folder;
-        private Font _english;
-        private Font _french;
+        private const string WindowTitle = "YL 本地化 UI 示例";
+        private const float InsetPoints = 8f;
+        private const float RowHeightPoints = 22f;
+        private const float LabelWidthPoints = 86f;
+        private const float FooterHeightPoints = 36f;
+        private const float ActionWidthPoints = 106f;
 
-        private void OnEnable() => _folder = "Assets/YLLocalizationDemo_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        private static readonly GUIContent _folderLabel = new GUIContent("输出目录", "填写 Assets/ 下的新目录。上级目录须已存在。");
+        private static readonly GUIContent _fontGroupLabel = new GUIContent("字体（可选）",
+            "同时选择两种语言的 Font 资产，或留空使用 Unity 默认字体。请确认资产许可适用于该示例。");
+        private static readonly GUIContent _englishLabel = new GUIContent("英语字体", "选择用于 en 的 Font 资产。");
+        private static readonly GUIContent _frenchLabel = new GUIContent("法语字体", "选择用于 fr 的 Font 资产。");
+
+        [SerializeField] private bool isInitialized;
+        [SerializeField] private string folder;
+        [SerializeField] private Font englishFont;
+        [SerializeField] private Font frenchFont;
+        [SerializeField] private bool showFonts;
+        [SerializeField] private string createdScenePath;
+
+        private Vector2 _scroll;
+        private string _outputPath;
+        private string _folderIssue;
+        private string _fontIssue;
+        private string _failure;
+        private string _failureDetails;
+        private bool _showFailureDetails;
+
+        internal static void Open()
+        {
+            bool alreadyOpen = HasOpenInstances<LocalizationSampleWindow>();
+            var window = GetWindow<LocalizationSampleWindow>();
+            if (!alreadyOpen && !window.docked)
+            {
+                window.position = new Rect(window.position.position, new Vector2(500, 360));
+            }
+        }
+
+        private void OnEnable()
+        {
+            titleContent = new GUIContent(WindowTitle);
+            minSize = new Vector2(360, 260);
+            if (!isInitialized)
+            {
+                isInitialized = true;
+                folder = "Assets/YLLocalizationDemo_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            }
+
+            RefreshInputs();
+        }
+
+        private void OnFocus() => RefreshInputs();
+
+        private void OnProjectChange() => RefreshInputs();
+
         private void OnGUI()
         {
-            EditorGUILayout.HelpBox("Creates a new scene, official tables/locales and Addressables entries. Existing settings are not replaced and existing scenes are not saved. Optional fonts must be project assets with appropriate licenses.", MessageType.Info);
-            _folder = EditorGUILayout.TextField("New Folder", _folder);
-            _english = (Font)EditorGUILayout.ObjectField("English Font (optional)", _english, typeof(Font), false);
-            _french = (Font)EditorGUILayout.ObjectField("French Font (optional)", _french, typeof(Font), false);
-            if (!GUILayout.Button("Create Sample Assets"))
+            string sceneIssue = LocalizationSampleBuilder.GetSceneIssue();
+            var footer = new Rect(0, position.height - FooterHeightPoints, position.width, FooterHeightPoints);
+            var body = new Rect(InsetPoints, InsetPoints, Mathf.Max(0, position.width - InsetPoints * 2),
+                Mathf.Max(0, footer.y - InsetPoints * 2));
+            using (new GUILayout.AreaScope(body))
+            using (var scroll = new EditorGUILayout.ScrollViewScope(_scroll))
+            {
+                _scroll = scroll.scrollPosition;
+                DrawInputs();
+                if (sceneIssue != null && string.IsNullOrEmpty(createdScenePath))
+                {
+                    EditorGUILayout.HelpBox(sceneIssue, MessageType.Warning);
+                }
+
+                if (_failure != null)
+                {
+                    DrawFailure();
+                }
+                else if (!string.IsNullOrEmpty(createdScenePath))
+                {
+                    DrawResult(body.width);
+                }
+                else
+                {
+                    DrawPreview();
+                }
+            }
+
+            DrawFooter(footer, sceneIssue);
+        }
+
+        private void DrawInputs()
+        {
+            Rect pathField = DrawFieldLabel(_folderLabel);
+            string nextFolder = EditorGUI.TextField(pathField, folder);
+            if (nextFolder != folder)
+            {
+                folder = nextFolder;
+                HandleInputChange();
+            }
+
+            if (Event.current.type == EventType.Repaint && !string.IsNullOrEmpty(folder))
+            {
+                GUI.Label(pathField, new GUIContent(string.Empty, folder), GUIStyle.none);
+            }
+
+            if (_folderIssue != null && string.IsNullOrEmpty(createdScenePath))
+            {
+                EditorGUILayout.HelpBox(_folderIssue, MessageType.Error);
+            }
+
+            EditorGUILayout.Space(InsetPoints);
+            var row = EditorGUILayout.GetControlRect(false, RowHeightPoints);
+            const float FontHeadingWidthPoints = 116f;
+            var heading = new Rect(row.x, row.y, FontHeadingWidthPoints, row.height);
+            showFonts = EditorGUI.Foldout(heading, showFonts, _fontGroupLabel, true) || _fontIssue != null;
+            row.xMin += FontHeadingWidthPoints;
+            if (_fontIssue == null)
+            {
+                GUI.Label(row, englishFont ? "使用所选字体" : "Unity 默认字体", EditorStyles.miniLabel);
+            }
+
+            if (!showFonts)
+            {
                 return;
-            if (!EditorUtility.DisplayDialog("Create Localization UI", "Create new assets under " + _folder + "?", "Create", "Cancel"))
+            }
+
+            using (var changed = new EditorGUI.ChangeCheckScope())
+            {
+                englishFont = (Font)EditorGUI.ObjectField(DrawFieldLabel(_englishLabel), englishFont, typeof(Font), false);
+                frenchFont = (Font)EditorGUI.ObjectField(DrawFieldLabel(_frenchLabel), frenchFont, typeof(Font), false);
+                if (changed.changed)
+                {
+                    HandleInputChange();
+                }
+            }
+
+            if (_fontIssue != null)
+            {
+                EditorGUILayout.HelpBox(_fontIssue, MessageType.Error);
+            }
+        }
+
+        private static Rect DrawFieldLabel(GUIContent label)
+        {
+            var row = EditorGUILayout.GetControlRect(false, RowHeightPoints);
+            float height = EditorGUIUtility.singleLineHeight;
+            float y = row.center.y - height / 2;
+            EditorGUI.LabelField(new Rect(row.x, y, LabelWidthPoints, height), label);
+            return new Rect(row.x + LabelWidthPoints, y, Mathf.Max(0, row.width - LabelWidthPoints), height);
+        }
+
+        private static void DrawPreview()
+        {
+            EditorGUILayout.Space(InsetPoints);
+            EditorGUILayout.LabelField("创建预览", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("LocalizationDemo.unity");
+            EditorGUILayout.LabelField("LocalizedCounterPanel.prefab");
+            EditorGUILayout.LabelField("String Table、Asset Table 和两张 Sprite", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("Locale（en / fr）复用已有资产，缺少时创建。", EditorStyles.wordWrappedMiniLabel);
+        }
+
+        private void DrawResult(float width)
+        {
+            EditorGUILayout.Space(InsetPoints);
+            EditorGUILayout.LabelField("示例已创建", EditorStyles.boldLabel);
+            DrawWrapped(createdScenePath, width);
+        }
+
+        private void DrawFailure()
+        {
+            EditorGUILayout.Space(InsetPoints);
+            EditorGUILayout.HelpBox(_failure, MessageType.Error);
+            if (_failureDetails == null)
+            {
                 return;
+            }
+
+            _showFailureDetails = EditorGUILayout.Foldout(_showFailureDetails, "错误详情", true);
+            if (_showFailureDetails)
+            {
+                if (GUILayout.Button("复制错误", GUILayout.Width(ActionWidthPoints)))
+                {
+                    EditorGUIUtility.systemCopyBuffer = _failureDetails;
+                }
+
+                DrawWrapped(_failureDetails, position.width - InsetPoints * 2);
+            }
+        }
+
+        private static void DrawWrapped(string text, float width)
+        {
+            var content = new GUIContent(text, text);
+            var style = EditorStyles.wordWrappedLabel;
+            float textWidth = Mathf.Max(1, width - InsetPoints - GUI.skin.verticalScrollbar.fixedWidth);
+            float height = Mathf.Max(EditorGUIUtility.singleLineHeight, style.CalcHeight(content, textWidth));
+            GUI.Label(EditorGUILayout.GetControlRect(false, height), content, style);
+        }
+
+        private void DrawFooter(Rect footer, string sceneIssue)
+        {
+            if (Event.current.type == EventType.Repaint)
+            {
+                bool dark = EditorGUIUtility.isProSkin;
+                EditorGUI.DrawRect(footer, dark ? new Color(0.23f, 0.23f, 0.23f) : new Color(0.81f, 0.81f, 0.81f));
+                EditorGUI.DrawRect(new Rect(footer.x, footer.y, footer.width, 1f),
+                    new Color(0f, 0f, 0f, dark ? 0.45f : 0.22f));
+            }
+
+            float y = footer.center.y - RowHeightPoints / 2;
+            var action = new Rect(footer.xMax - InsetPoints - ActionWidthPoints, y, ActionWidthPoints, RowHeightPoints);
+            var status = new Rect(InsetPoints, y, Mathf.Max(0, action.xMin - InsetPoints * 2), RowHeightPoints);
+            bool hasResult = !string.IsNullOrEmpty(createdScenePath);
+            bool canCreate = sceneIssue == null && _folderIssue == null && _fontIssue == null;
+            string statusText = hasResult ? "已创建" :
+                _failure != null ? "创建失败" : canCreate ? "可以创建示例" : "请先处理上方问题";
+            GUI.Label(status, statusText, EditorStyles.miniLabel);
+
+            if (hasResult)
+            {
+                if (GUI.Button(action, "定位场景"))
+                {
+                    LocateScene();
+                }
+            }
+            else
+            {
+                using var disabled = new EditorGUI.DisabledScope(!canCreate);
+                if (GUI.Button(action, "创建示例…"))
+                {
+                    ConfirmCreation();
+                }
+            }
+        }
+
+        private void ConfirmCreation()
+        {
+            RefreshInputs();
+            if (_folderIssue != null || _fontIssue != null || LocalizationSampleBuilder.GetSceneIssue() != null)
+            {
+                _scroll = Vector2.zero;
+                return;
+            }
+
+            string output = _outputPath;
+            var english = englishFont;
+            var french = frenchFont;
+            var settings = LocalizationEditorSettings.ActiveLocalizationSettings;
+            string settingsSummary = settings ? "复用当前 Localization Settings。" : "创建并启用 Localization Settings。";
+            string message = $"输出目录\n{output}\n\n{settingsSummary}\n登记或更新相关 Addressables 组和条目。" +
+                "\n首次使用会创建 Addressables Settings，旧版设置可能会迁移。";
+            if (!EditorUtility.DisplayDialog("创建本地化 UI 示例", message, "创建", "取消"))
+            {
+                return;
+            }
+
+            _failure = null;
+            _failureDetails = null;
+            _showFailureDetails = false;
+            _scroll = Vector2.zero;
             try
             {
-                Selection.activeObject = AssetDatabase.LoadAssetAtPath<SceneAsset>(LocalizationSampleBuilder.Create(_folder, _english, _french));
+                createdScenePath = LocalizationSampleBuilder.Create(output, english, french);
+                LocateScene();
             }
-            catch (Exception error) { EditorUtility.DisplayDialog("Sample Creation Failed", error.Message, "Close"); }
+            catch (Exception error) when (error is not ExitGUIException)
+            {
+                string summary = error.Message.Split('\n')[0].TrimEnd('\r');
+                const int SummaryLimit = 150;
+                if (summary.Length > SummaryLimit)
+                {
+                    int length = char.IsHighSurrogate(summary[SummaryLimit - 1]) ? SummaryLimit - 1 : SummaryLimit;
+                    summary = summary.Substring(0, length) + "…";
+                }
+
+                _failure = Directory.Exists(output)
+                    ? summary + "\n请检查输出目录是否留有部分文件，再重试。"
+                    : summary;
+                _failureDetails = output + "\n\n" + error;
+            }
+
+            RefreshInputs();
+        }
+
+        private void LocateScene()
+        {
+            var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(createdScenePath);
+            if (scene)
+            {
+                Selection.activeObject = scene;
+                EditorGUIUtility.PingObject(scene);
+                return;
+            }
+
+            _failure = "示例场景已移动或删除。请核对输出目录。";
+            _failureDetails = createdScenePath;
+            createdScenePath = null;
+            RefreshInputs();
+        }
+
+        private void HandleInputChange()
+        {
+            createdScenePath = null;
+            _failure = null;
+            _failureDetails = null;
+            _showFailureDetails = false;
+            RefreshInputs();
+        }
+
+        private void RefreshInputs()
+        {
+            _folderIssue = LocalizationSampleBuilder.GetDirectoryIssue(folder, out _outputPath, out _);
+            _fontIssue = LocalizationSampleBuilder.GetFontIssue(englishFont, frenchFont);
+            Repaint();
         }
     }
 }

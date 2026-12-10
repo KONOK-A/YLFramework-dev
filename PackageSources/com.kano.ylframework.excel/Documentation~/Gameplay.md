@@ -13,8 +13,8 @@ Excel 没有 Gameplay 产品依赖：不装 Gameplay 仍可使用通用 SO / Lis
 ## 最小流程
 
 1. 退出 Play，选择已保存且无未保存改动的领域根，或该根的条目。先用各域普通作者工具完成类型绑定和基础配置。
-2. 使用 Project 右键 `Assets/YLFramework/Domain Excel/Export Entries` 导出工作簿，按需要编辑下面表中的工作表。
-3. 使用 `Preview Import Entries` 选择明确的 `.xlsx` 路径，检查错误和新增 / 更新 / 删除差异，再在公共预览窗口确认或取消。
+2. 在 Project 中右键单击配表根或所属条目，选择 `YLFramework/玩法数据/导出条目`，按需要编辑对应工作表。
+3. 在同一菜单下选择 `预览条目导入` 并打开 `.xlsx` 文件。检查错误和新增、更新、删除项，再点击「应用全部变更…」并在对话框中确认，或在预览窗口点击「取消」放弃预览。
 4. 仅 `Applied` 后执行菜单接线的缓存刷新；Equipment 同时记录最近工作簿路径。运行时重新登记按应用生命周期完成，不由作者导入隐式接管。
 
 | 根 | 工作表 | 主要校验 |
@@ -25,6 +25,8 @@ Excel 没有 Gameplay 产品依赖：不装 Gameplay 仍可使用通用 SO / Lis
 | `EquipmentsConfig` | `equipments` | Script 装备类型或 Asset 资源地址，跨根 ID 唯一 |
 
 上述路径是 Project 菜单，不是包安装或生成目录。导出替换整个目标工作簿，不保留其他 sheet 或格式。
+
+菜单按当前选中的根或条目判断可用性。导入预览和装备导出要求退出 Play 并保存配表。装备根还必须是主资产，校验通过后才会写入工作簿。技能、Buff、任务及任务参数的导出可以读取当前编辑值。定位装备工作簿目录只要求该主资产有仍然有效的工作簿记录。
 
 ## API 与校验责任
 
@@ -51,14 +53,14 @@ Equipment 在暂存阶段同步 Script 类型及 `equipmentClassGuid`。Script �
 
 Equipment 采用本根独占目录 `Assets/YLFrameworkData/Equipment/<根GUID>/`，即使目录尚不存在也不回退到不明确的输出；预览 / 取消不创建该目录。跨根 ID 在预览和提交前复核，失败不作为部分导入成功。
 
-`ExportEquipment(root, path)` 导出并记录路径；`GetEquipmentWorkbook(root)` 读取本机记录，键为 `YLFramework.Equipment.Excel.<根GUID>`。成功菜单导入同样记住路径；`Open Equipment Workbook Folder` 仅在文件存在时启用。Skill、Buff、Mission 没有最近工作簿入口，路径也不存入根资产。
+`ExportEquipment(root, path)` 导出并记录路径，`GetEquipmentWorkbook(root)` 从本机偏好键 `YLFramework.Equipment.Excel.<根GUID>` 读取记录。通过菜单成功导入后也会记录路径。`打开装备工作簿目录` 在文件存在时启用。最近工作簿入口专用于装备配表，路径仅保存到本机偏好。
 
 ## Mission 参数
 
 任务条目与参数使用独立工作簿、独立提交，没有跨 sheet 的原子导入。推荐先准备参数，再导入引用它们的任务条件；不能把两次覆盖同一工作簿当作合并导出。
 
 - `ExportParameters(values, path)` 输出单独的 `params` 工作表，建议使用不同的 `.params.xlsx` 文件。
-- Project 菜单 `Export Mission Parameters` / `Preview Import Mission Parameters` 为选中根操作参数，复用公共 `ExcelPreviewWindow`。
+- 选中任务配表根或所属条目后，可在 Project 右键菜单 `YLFramework/玩法数据` 使用 `导出任务参数` 或 `预览任务参数导入`。参数导入使用公共 `ExcelPreviewWindow`。
 - 根感知参数计划在预览和提交前检查根为干净状态，以及变更后所有任务条件仍能找到参数；改名或删除会破坏引用时，先通过普通作者工具同步条件。
 - 只有 `Applied` 后菜单才保存根并 `ClearCache()`。计划自身承担只读约束，不依赖窗口来维持提交前检查。
 - public 的 `PreviewParameters(path, List<MissionParameter>)` 是通用列表计划，不知道所属根，不检查任务条件、不保存根、不刷新 Manager；自定义调用者承担这些额外责任，不能把该重载当成根感知事务。

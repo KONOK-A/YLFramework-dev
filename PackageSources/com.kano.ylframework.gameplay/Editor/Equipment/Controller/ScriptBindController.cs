@@ -49,7 +49,7 @@ namespace YLFramework.Editor.Equipment
                         continue;
                     }
 
-                    Undo.RecordObject(data, "Refresh equipment binding");
+                    Undo.RecordObject(data, "刷新装备脚本绑定");
                     data.equipmentClassFullName = type.FullName;
                     EditorUtility.SetDirty(data);
                     AssetDatabase.SaveAssetIfDirty(data);

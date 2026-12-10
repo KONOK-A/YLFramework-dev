@@ -1,5 +1,7 @@
 using UnityEditor;
 using YLFramework.Attributes;
+using YLFramework.Editor.Domain;
+
 namespace YLFramework.Editor.Equipment
 {
     /// <summary>只读显示装备定义的所属配表，归属变化由作者操作维护。</summary>
@@ -10,7 +12,7 @@ namespace YLFramework.Editor.Equipment
         {
             using (new EditorGUI.DisabledScope(true))
             {
-                EditorGUILayout.PropertyField(property);
+                DomainInspectorFields.Draw(property);
             }
         }
     }

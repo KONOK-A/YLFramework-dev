@@ -6,7 +6,7 @@
 
 ## 配置局部 Union
 
-添加对应 Detector，在 Inspector 配置子形状和 Filter；也可用对应 shape 工厂构造局部数值，再赋值 `new OverlapComposite2D(localShapes)` / `new OverlapComposite3D(localShapes)` 给 `Composite`。
+添加对应 Detector，在 Inspector 的「几何」中展开「局部形状并集」，再到「过滤」设置接触过滤条件。也可用对应 shape 工厂构造局部数值，再赋值 `new OverlapComposite2D(localShapes)` / `new OverlapComposite3D(localShapes)` 给 `Composite`。
 
 例如在已经取得 `OverlapDetector2D detector` 的主线程方法内：
 
@@ -108,28 +108,28 @@ Stop/禁用立即改变运行意图，但当前 UnityEvent 批次结束后才清
 
 ## Inspector 编辑
 
-两个 Detector Inspector 都通过 SerializedObject 编辑局部 Union、采样模式/频率、初始/最大容量、增长与 Filter，支持 Undo 和 Prefab instance override。
+两个 Detector Inspector 都通过 SerializedObject 编辑配置，支持 Undo 和 Prefab instance override。默认展开「几何」「采样」「过滤」，按需展开「容量与几何预算」和「事件」。
 
-- 二维持久保存原生 ContactFilter2D 的层、Trigger、深度/法线策略；三维持久保存层与 Ignore/Collide，以及忽略对象、刚体分组、距离排序。
+- 二维持久保存原生 ContactFilter2D 的层、Trigger、深度与法线策略。三维触发器选项为 `Ignore` 和 `Collide`。旧配置中的 `UseGlobal` 等非法值会显示诊断，直到明确选择合法值。
 - 程序化赋值 Filter 立即更新同一 backing state，下一次 Sample 不会恢复旧 Inspector 副本。
-- 二维输入选择器可编辑 Union、局部 Area 位置或实时 Transform 数组。Area 校验、选中 Gizmos 和逐相邻对预览复用 Runtime 世界 AABB 转换；Union Handle 不暗改 Area 节点。
+- 二维「几何输入」可选择「局部形状并集」「区域局部坐标」或「区域 Transform 节点」。Area 校验、选中 Gizmos 和相邻节点对预览复用 Runtime 世界 AABB 转换，节点从 Inspector 编辑。
 - 非法序列化值保持可见并在查询前拒绝。共享 Prefab asset Inspector 只读，需要编辑时进入 Prefab Mode 或选择 instance，保存由用户明确执行，不自动保存场景。
-- 多选仅编辑序列化设置；Handle 和物理预览要求单选实例。
+- 多选时，先统一几何输入或子形状类型，再编辑对应尺寸和节点。二维子形状的中心以及共享同一局部位置字段的三维子形状仍可多选编辑。运行诊断、Handle 和物理预览需要单选实例。
 
 选中 Gizmos 复用 Composite 的真实世界转换，不用近似 Transform 数学。子项中心 Handle 使用完整父矩阵，Capsule 两端中心一起移动；不支持的 shear/椭圆有诊断，不画误导线框。
 
 ### 运行诊断
 
-Inspector 分列实际缓冲容量、唯一 Count / 累计 RawCount、状态/原因、ConfigurationError 和借用的上次完整接触。首个样本前 Query struct 仍是默认值。
+「运行状态」在 Play Mode 显示最近查询的状态与原因、`Count`、`RawCount`、已分配缓冲容量和 `LastComplete` 接触数。展开「上次完整目标」可查看借用的只读引用。首次采样前显示「尚无可靠结果」。配置问题也会在编辑模式显示。
 
-部分或无效结果不把旧基线标为“当前完整”。`RawCount - Count` 不是被过滤的 Collider 数，它还包括 Union 重复与刚体分组。Inspector 不构造全部 contact 历史快照。
+仅当 Play Mode 中组件已在运行且当前空闲时，可点击「运行时采样一次」调用 `Sample()`，正常提交接触差分和通知。`MayBeTruncated` 和 `Invalidated` 保留上次完整基线。`RawCount - Count` 包含原始命中重复、过滤与刚体分组造成的差异。
 
 ### 显式预览
 
 预览独立于 Runtime 采样，不持久化。选择一个 Union 子项或 Area 原相邻对，提供调用方容量和明确的世界 Cast 方向/距离。轨迹只表示该子项 Cast，不是 compound Cast。
 
-只有显式采样按钮或主动开启、限频的选中自动采样才执行物理查询。创建 Inspector、OnGUI 与 Gizmo 重绘不查询。
+在「编辑器预览」点击「查询预览」或「更新预览」。勾选 `Cast` 时可填写世界方向和距离，二维方向只使用 XY。主动勾选「选中时自动采样」后，可为当前选择定期更新预览。创建 Inspector、展开设置和重绘 Gizmos 都不触发查询。
 
-预览在忽略/分组前后各作一次具有相同原生层/Trigger/深度策略的观测。绿色/橙色借用结果不声称列出了被原生过滤排除的对象；关闭 Inspector 即释放每 Inspector 引用，不创建全局调试缓存、Resource authority 或更新服务。
+预览在忽略、分组前后各作一次具有相同原生层、Trigger 和深度策略的观测。可展开「原始候选」查看只读引用。绿色表示有效，橙色可来自几何排除、忽略、刚体分组或无效结果。关闭 Inspector 即释放预览引用和 Workspace。
 
-二维全局 Trigger 抑制仍明确显示为前置，工具不切换它。二维 Sector 的圆弧/候选与三维曲面的 Play Mode、精度包络、独立 Workspace 生命周期见相应几何页。
+二维全局 Trigger 抑制会显示为 `TriggerQueriesDisabled`。二维 Sector、三维 Sector/Cone 的 Cast 显示 `UnsupportedCast`。三维曲面在编辑模式显示 `RequiresPlayMode`，仍可编辑几何。圆弧、候选、精度包络和 Workspace 生命周期见相应几何页。

@@ -19,7 +19,7 @@ namespace YLFramework.Editor.Common
         public static List<SerializedProperty> GetAllSerializedProperty(this SerializedObject serializedObject)
         {
             var list = new List<SerializedProperty>();
-            var iterator = serializedObject.GetIterator();
+            using var iterator = serializedObject.GetIterator();
 
             if (iterator.NextVisible(true))
             {

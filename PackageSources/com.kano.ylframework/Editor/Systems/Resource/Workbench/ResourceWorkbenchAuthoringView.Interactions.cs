@@ -163,6 +163,7 @@ namespace YLFramework.Editor.Resource
             _focusBeforeDrawer = trigger ?? Root.focusController?.focusedElement as VisualElement;
             _isDrawerOpen = true;
             UpdateDrawer();
+            DrawerOpened?.Invoke();
             ResourceWorkbenchInteraction.Enter(_detailsShade, "yl-overlay-enter");
             ResourceWorkbenchInteraction.Enter(_drawer, "yl-drawer-enter");
             if (!_isDetailsWindowUnfocused)
@@ -203,7 +204,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        private void CloseDrawer(bool animate = false)
+        internal void CloseDrawer(bool animate = false)
         {
             if (!_isDrawerOpen)
             {

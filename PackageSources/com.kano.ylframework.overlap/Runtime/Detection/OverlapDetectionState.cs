@@ -7,9 +7,13 @@ namespace YLFramework.Overlap
 {
     public enum OverlapSamplingMode
     {
+        [InspectorName("手动")]
         Manual,
+        [InspectorName("逐帧更新（Update）")]
         Update,
+        [InspectorName("固定更新（FixedUpdate）")]
         FixedUpdate,
+        [InspectorName("逐帧更新（忽略时间缩放）")]
         UnscaledUpdate
     }
 

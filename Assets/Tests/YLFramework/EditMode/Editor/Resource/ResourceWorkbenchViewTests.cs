@@ -26,8 +26,7 @@ namespace YLFramework.Tests.Resource
     [Category("YL.Resource.Addressables")]
     public sealed class ResourceWorkbenchViewTests
     {
-        private const string OpenMenu = "YLFramework/Resource/工作台 %#r";
-        private const string RecordMenu = "YLFramework/Resource/录制下次运行";
+        private const string OpenMenu = "YLFramework/资源工作台";
         private const string LocateMenu = "Assets/YLFramework/在资源工作台中定位";
         private const string WorkbenchRoot = "Editor/Systems/Resource/Workbench/";
         private const string DefaultRegistration = AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName;
@@ -49,23 +48,19 @@ namespace YLFramework.Tests.Resource
         {
             var menuItems = new[] { typeof(ResourceWorkbenchWindow), typeof(ResourceWorkbenchAssetsMenu) }
                 .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
-                .SelectMany(method => method.CustomAttributes)
-                .Where(attribute => attribute.AttributeType == typeof(MenuItem))
-                .Select(attribute => (
-                    Path: (string)attribute.ConstructorArguments[0].Value,
-                    Validate: attribute.ConstructorArguments.Count > 1 && (bool)attribute.ConstructorArguments[1].Value))
+                .SelectMany(method => method.GetCustomAttributes<MenuItem>())
                 .ToArray();
 
-            Assert.That(menuItems, Is.EquivalentTo(new[]
+            const string AddMenu = "Assets/YLFramework/添加到资源工作台…";
+            var commands = menuItems.Where(menu => !menu.validate).Select(menu => (menu.menuItem, menu.priority));
+            Assert.That(commands, Is.EquivalentTo(new[]
             {
-                (OpenMenu, false),
-                (RecordMenu, false),
-                (RecordMenu, true),
-                (LocateMenu, false),
-                (LocateMenu, true),
-                ("Assets/YLFramework/添加到资源工作台…", false),
-                ("Assets/YLFramework/添加到资源工作台…", true)
+                (OpenMenu + " %#r", 10),
+                (LocateMenu, 2090),
+                (AddMenu, 2091)
             }));
+            Assert.That(menuItems.Where(menu => menu.validate).Select(menu => menu.menuItem),
+                Is.EquivalentTo(new[] { LocateMenu, AddMenu }));
         }
 
         [UnityTest]
@@ -96,8 +91,9 @@ namespace YLFramework.Tests.Resource
                 var buildTarget = EditorUserBuildSettings.activeBuildTarget;
                 Assert.That(ResourceSystem.Current, Is.Null);
 
-                ResourceWorkbenchWindow.OpenWorkbench();
+                Assert.That(EditorApplication.ExecuteMenuItem(OpenMenu), Is.True);
                 window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                Assert.That(window.titleContent.text, Is.EqualTo("YL 资源工作台"));
                 yield return WaitFor(() => window.rootVisualElement.Q("workbench-shell") != null);
                 AssertImportedView(window);
                 using (var serialized = new SerializedObject(window))
@@ -286,15 +282,28 @@ namespace YLFramework.Tests.Resource
                 var searchElement = windowRoot.Q("workbench-search");
                 var search = (INotifyValueChanged<string>)searchElement;
                 var placeholder = windowRoot.Q<Label>("workbench-search-placeholder");
+                var entryCount = windowRoot.Q<Label>("workbench-entry-count");
                 Assert.That(windowRoot.Q("workbench-search-slot").Contains(searchElement), Is.True);
-                Assert.That(tools.Contains(windowRoot.Q<Label>("workbench-entry-count")), Is.True);
-                Assert.That(placeholder.text, Is.EqualTo("搜索资源地址、路径、标签或 GUID"));
+                Assert.That(tools.Contains(entryCount), Is.True);
+                Assert.That(placeholder.text, Is.EqualTo("搜索资源"));
+                Assert.That(searchElement.parent.tooltip, Does.Contain("资源地址、路径、标签或 GUID"));
                 yield return WaitFor(() => topbar.layout.height >= 34 && topbar.layout.height <= 48,
                     () => $"Top bar height {topbar.layout.height}, root layout {windowRoot.layout}.");
                 var stateDot = windowRoot.Q("workbench-validation-dot");
+                var validationStatus = windowRoot.Q<Button>("workbench-validation-status");
                 Assert.That(stateDot.ClassListContains("yl-status-neutral"), Is.True);
+                Assert.That(ReadTooltip(entryCount), Is.Null.Or.Empty);
+                Assert.That(ReadTooltip(validationStatus), Is.Null.Or.Empty);
                 Submit(windowRoot.Q<Button>("workbench-validate"));
+                var result = windowRoot.Q("workbench-problems");
+                yield return WaitFor(() => HasFocusWithin(result));
                 CheckAndDismissValidationBar(windowRoot, "yl-status-success", "配置检查通过", false);
+                Assert.That(ReadTooltip(validationStatus), Is.EqualTo("查看上次检查结果"));
+                Submit(validationStatus);
+                yield return WaitFor(() => HasFocusWithin(result));
+                SendWindowKey(window, KeyCode.Escape, '\0');
+                Assert.That(result.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(HasFocusWithin(validationStatus), Is.True);
 
                 var left = windowRoot.Q<TwoPaneSplitView>("workbench-left-split");
                 var right = windowRoot.Q<TwoPaneSplitView>("workbench-right-split");
@@ -502,6 +511,7 @@ namespace YLFramework.Tests.Resource
                 var content = windowRoot.Q("workbench-delivery-content");
                 Assert.That(constants, Is.Not.Null);
                 Assert.That(content, Is.Not.Null);
+                Submit(constants.Q<Button>("workbench-reference-section-toggle"));
                 yield return WaitFor(() => constants.layout.width > 0 && content.layout.width > 0,
                     () => $"Delivery cards {constants.layout} and {content.layout}.");
                 VerifyActionWidths(constants);
@@ -524,6 +534,8 @@ namespace YLFramework.Tests.Resource
                     () => $"保存的分组高度 {savedGroupHeight}，重开后 {reopenedSplit.fixedPane?.layout.height}。");
                 Assert.That(placeholder.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
 
+                reopened.columns["type"].visible = false;
+                reopened.sortColumnDescriptions.Add(new SortColumnDescription("labels", SortDirection.Descending));
                 windowRoot.style.width = 540;
                 var narrowAuthoring = windowRoot.Q("workbench-authoring");
                 yield return WaitFor(() => WidthIs(narrowAuthoring, 540) ||
@@ -534,18 +546,68 @@ namespace YLFramework.Tests.Resource
                 Assert.That(narrowActions.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(narrowActions.worldBound.xMax, Is.LessThanOrEqualTo(narrowTools.worldBound.xMax + 1));
                 Assert.That(searchElement.resolvedStyle.width, Is.GreaterThan(80));
+                yield return WaitFor(() => !reopened.columns["type"].visible && !reopened.columns["labels"].visible);
+                Assert.That(reopened.columns["address"].visible, Is.True);
+                Assert.That(reopened.sortedColumns.Single().columnName, Is.EqualTo("labels"));
+                Assert.That(((ResourceWorkbenchQuery.Row)reopened.itemsSource[0]).Address, Is.EqualTo(TaggedAddress));
+                Assert.That(search.value, Is.EqualTo(TaggedAddress));
                 group.GetSchema<BundledAssetGroupSchema>().IncludeInBuild = false;
                 // 等 Schema 的延迟刷新更新分组徽章，再检查配置，避免测量已被替换的旧问题行。
                 yield return WaitFor(() => windowRoot.Q("workbench-group-" + group.Guid)
                     .Query<Label>(className: "yl-group-status-warning").ToList().Any(label => label.text == "已排除"));
                 Submit(windowRoot.Q<Button>("workbench-validate"));
                 yield return WaitFor(() => windowRoot.Q(className: "yl-issue-row")?.layout.height > 0);
-                var issue = windowRoot.Q(className: "yl-issue-row");
+                var issue = windowRoot.Q<Foldout>(className: "yl-issue-row");
+                Assert.That(issue.value, Is.False);
+                issue.value = true;
                 var issueActions = issue.Q(className: "yl-issue-actions");
                 Assert.That(issueActions, Is.Not.Null);
-                Assert.That(issueActions.worldBound.yMin, Is.GreaterThanOrEqualTo(issue.Q<Label>().worldBound.yMax));
+                var issueDetail = issue.Q<Label>(className: "yl-issue-detail");
+                yield return WaitFor(() => issueActions.layout.height > 0);
+                Assert.That(searchElement.layout.width, Is.GreaterThan(80f));
+                Assert.That(searchElement.worldBound.yMax, Is.LessThanOrEqualTo(narrowActions.worldBound.yMin));
+                Assert.That(issueActions.worldBound.yMin, Is.GreaterThanOrEqualTo(issueDetail.worldBound.yMax));
                 Assert.That(issueActions.worldBound.xMax, Is.LessThanOrEqualTo(issue.worldBound.xMax + 1));
+                var clipboard = EditorGUIUtility.systemCopyBuffer;
+                try
+                {
+                    Submit(issue.Q<Button>("workbench-issue-copy"));
+                    Assert.That(EditorGUIUtility.systemCopyBuffer, Does.Contain(issueDetail.text));
+                }
+                finally
+                {
+                    EditorGUIUtility.systemCopyBuffer = clipboard;
+                }
                 CheckAndDismissValidationBar(windowRoot, "yl-status-warning", "提示", true);
+                Submit(windowRoot.Q<Button>("workbench-toggle-groups"));
+                yield return WaitFor(() => windowRoot.Q("workbench-groups").parent.resolvedStyle.display == DisplayStyle.None);
+                Submit(validationStatus);
+                yield return WaitFor(() => HasFocusWithin(result));
+                issue.value = true;
+                var locateGroup = issueActions.Query<Button>().ToList().Single(button => button.text == "定位分组");
+                locateGroup.Focus();
+                yield return WaitFor(() => HasFocusWithin(locateGroup));
+                Submit(locateGroup);
+                var locatedDrawer = windowRoot.Q("workbench-details-drawer");
+                yield return WaitFor(() => HasFocusWithin(locatedDrawer.Q("group-policy-in-build")),
+                    () => $"定位分组后的焦点 {windowRoot.focusController.focusedElement}，检查结果 {result.style.display.value}。");
+                Assert.That(locatedDrawer.Q<Label>("group-policy-title").text, Is.EqualTo(group.Name));
+                Assert.That(result.style.display.value, Is.EqualTo(DisplayStyle.None));
+                windowRoot.style.width = 1280;
+                yield return WaitFor(() => reopened.columns["labels"].visible);
+                Assert.That(reopened.columns["type"].visible, Is.False);
+                Assert.That(reopened.sortedColumns.Single().columnName, Is.EqualTo("labels"));
+
+                windowRoot.style.width = 540;
+                Navigate(windowRoot, "delivery");
+                Submit(validationStatus);
+                yield return WaitFor(() => HasFocusWithin(result));
+                locateGroup.Focus();
+                yield return WaitFor(() => HasFocusWithin(locateGroup));
+                Submit(locateGroup);
+                yield return WaitFor(() => HasFocusWithin(windowRoot.Q("workbench-details-drawer")?.Q("group-policy-in-build")),
+                    () => $"跨页定位后的焦点 {windowRoot.focusController.focusedElement}。");
+                Assert.That(result.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(ResourceSystem.Current, Is.Null);
             }
             finally
@@ -1130,8 +1192,9 @@ namespace YLFramework.Tests.Resource
                 Assert.That(settings.groups.Count, Is.EqualTo(groupsBefore));
 
                 var locate = dialog.Query<Button>("workbench-group-lifecycle-locate").ToList()
-                    .Single(button => button.tooltip == sentinelPath);
+                    .Single(button => button.parent.Q<Label>(className: "yl-lifecycle-problem-path")?.text == sentinelPath);
                 Assert.That(locate.text, Is.EqualTo("在项目中定位"));
+                Assert.That(locate.tooltip, Is.Null.Or.Empty);
                 yield return WaitFor(() => locate.layout.width > 0);
                 var warning = dialog.Q<HelpBox>();
                 Assert.That(warning.worldBound.xMin, Is.EqualTo(locate.worldBound.xMin).Within(1));
@@ -1150,9 +1213,9 @@ namespace YLFramework.Tests.Resource
                     EditorUtility.SetDirty(buildSettings);
                     Submit(recheck);
                     var select = dialog.Query<Button>("workbench-group-lifecycle-locate").ToList()
-                        .Single(button => button.tooltip.StartsWith(BuildSettingsPath, StringComparison.Ordinal));
+                        .Single(button => button.parent.Q<Label>(className: "yl-lifecycle-problem-path")?.text == BuildSettingsPath);
                     Assert.That(select.text, Is.EqualTo("选中资产"));
-                    Assert.That(select.tooltip, Does.Contain("File → Save Project"));
+                    Assert.That(select.tooltip, Does.Contain("File → Save Project").And.Not.Contain(BuildSettingsPath));
                     Submit(select);
                     Assert.That(Selection.activeObject, Is.SameAs(buildSettings));
                     Assert.That(EditorUtility.IsDirty(buildSettings), Is.True);
@@ -2468,7 +2531,9 @@ namespace YLFramework.Tests.Resource
             Assert.That(split.flexedPane.Contains(labels), Is.True);
             VerifySplitterHitArea(split);
             float oldHeight = split.fixedPane.layout.height;
-            float drag = oldHeight + 30 < split.layout.height - 100 ? 30 : -30;
+            // 留出窄窗第二行顶栏和标签区的空间，验证实际可恢复的分栏高度。
+            float targetHeight = Mathf.Min(oldHeight + 30, split.layout.height - 160);
+            float drag = Mathf.Abs(targetHeight - oldHeight) < 1.5f ? -30 : targetHeight - oldHeight;
             DragSplitter(split, drag);
             yield return WaitFor(() => Mathf.Abs(split.fixedPane.layout.height - oldHeight - drag) < 1.5f);
             float groupHeight = split.fixedPane.layout.height;
@@ -2857,8 +2922,14 @@ namespace YLFramework.Tests.Resource
             Assert.That(details.style.display.value, Is.EqualTo(DisplayStyle.None));
             var restoredEntries = restored.Q<MultiColumnListView>("workbench-entries");
             Assert.That(restoredEntries.selectedIndex, Is.EqualTo(0));
-            yield return WaitFor(() => restoredEntries.GetRootElementForIndex(0) != null);
-            var row = restoredEntries.GetRootElementForIndex(0);
+            yield return WaitFor(() =>
+            {
+                var cell = restoredEntries.GetRootElementForIndex(0)?.Q("workbench-cell-address");
+                var hit = cell?.panel?.Pick(cell.worldBound.center);
+                return cell != null && cell.worldBound.width > 0 && cell.worldBound.height > 0 &&
+                    (hit == cell || (hit != null && cell.Contains(hit)));
+            });
+            var row = restoredEntries.GetRootElementForIndex(0).Q("workbench-cell-address");
             using var doubleClick = PointerDownEvent.GetPooled(new Event
             {
                 type = EventType.MouseDown,
@@ -3054,6 +3125,12 @@ namespace YLFramework.Tests.Resource
             Submit(bar.Q<Button>("workbench-result-close"));
             Assert.That(bar.style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(root.Q("workbench-validation-dot").ClassListContains(state), Is.True);
+            var status = root.Q<Button>("workbench-validation-status");
+            Assert.That(status, Is.Not.Null, "The dismissed result can be reopened from the toolbar.");
+            Submit(status);
+            Assert.That(bar.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(bar.Q<Label>("workbench-result-message").text, Does.Contain(message));
+            Submit(bar.Q<Button>("workbench-result-close"));
         }
 
         private static bool WidthIs(VisualElement element, float width) =>
@@ -3151,7 +3228,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(hint.pickingMode, Is.EqualTo(PickingMode.Ignore));
             Assert.That(magnifier, Is.Not.Null);
             Assert.That(clear, Is.Not.Null);
-            Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#6B7380" : "#8D96A3", out var color), Is.True);
+            Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#909AA8" : "#66717D", out var color), Is.True);
             string previousQuery = search.value;
             try
             {

@@ -350,7 +350,14 @@ namespace YLFramework.Tests.Resource
                     Assert.That(menu, Is.Not.Null);
                     var choices = menu.Query<VisualElement>(className: "yl-workbench-menu-row").ToList();
                     Assert.That(choices, Has.Count.EqualTo(3));
-                    Assert.That(choices.All(choice => !choice.enabledSelf && choice.tooltip.Contains(expectedReason)), Is.True);
+                    Assert.That(choices.All(choice => !choice.enabledSelf), Is.True);
+                    var reason = choices[0];
+                    Assert.That(reason.Q<Label>(className: "yl-workbench-menu-caption").text, Does.Contain(expectedReason));
+                    Assert.That(reason.tooltip, Is.Null.Or.Empty);
+                    foreach (var choice in choices.Skip(1))
+                    {
+                        Assert.That(choice.tooltip, Does.Contain(expectedReason));
+                    }
                     Assert.That(EditorJsonUtility.ToJson(_settings), Is.EqualTo(before));
                     Assert.That(EditorUtility.IsDirty(_settings), Is.EqualTo(wasDirty));
                     Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));

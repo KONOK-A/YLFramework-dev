@@ -24,7 +24,7 @@ namespace YLFramework.Editor.Buff
 
             foreach (var item in config.buffs)
             {
-                if (item.id > maxId)
+                if (item && item.id > maxId)
                 {
                     maxId = item.id;
                 }

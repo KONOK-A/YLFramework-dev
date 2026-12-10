@@ -243,7 +243,7 @@ namespace YLFramework.Tests.Extensions.Data
             EditorUtility.SetDirty(_owner.rows[0]);
             using (var plan = (IDisposable)Preview(path))
             {
-                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("Save the item")), Is.True);
+                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("请先保存条目")), Is.True);
                 Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Failed"));
             }
             Assert.That(_owner.rows[0].Text, Is.EqualTo("unsaved user edit"));
@@ -258,12 +258,48 @@ namespace YLFramework.Tests.Extensions.Data
             var plan = Preview(path);
             var commands = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("YLFramework.Integrations.Excel.Editor.ExcelAuthoringCommands")).Single(t => t != null);
             var window = (EditorWindow)commands.GetMethod("ShowPreview").Invoke(null, new[] { plan });
+            string initialTitle = window.titleContent.text;
             window.titleContent = new GUIContent(WindowTitle);
             window.Repaint();
             window.Close();
+            Assert.That(initialTitle, Is.EqualTo("YL Excel 导入预览"));
             Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Cancelled"));
             Assert.That(OwnerBytes(), Is.EqualTo(before));
             Assert.That(Resources.FindObjectsOfTypeAll<AssetRow>().Length, Is.EqualTo(originalCount));
+        }
+
+        [Test]
+        public void PreviewReportsAppliedOnceEvenWhenStagingCleanupFails()
+        {
+            var excel = AppDomain.CurrentDomain.GetAssemblies().Single(assembly =>
+                assembly.GetName().Name == "YLFramework.Excel.Editor");
+            using var plan = (IDisposable)Activator.CreateInstance(excel.GetType("YLFramework.Integrations.Excel.Editor.ExcelImportPlan"));
+            const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            int writes = 0;
+            Action apply = () => writes++;
+            Action release = () => throw new IOException("Fixture cleanup failure");
+            plan.GetType().GetMethod("Prepare", PrivateInstance).Invoke(plan, new object[] { apply, release });
+            var windowType = excel.GetType("YLFramework.Integrations.Excel.Editor.ExcelPreviewWindow");
+            var window = (EditorWindow)ScriptableObject.CreateInstance(windowType);
+            try
+            {
+                windowType.GetMethod("SetPlan", PrivateInstance).Invoke(window, new object[] { plan });
+                int notifications = 0;
+                Action observed = () => notifications++;
+                windowType.GetEvent("Applied").AddEventHandler(window, observed);
+                var applyPlan = windowType.GetMethod("ApplyPlan", PrivateInstance);
+                applyPlan.Invoke(window, null);
+                applyPlan.Invoke(window, null);
+                Assert.That(writes, Is.EqualTo(1));
+                Assert.That(notifications, Is.EqualTo(1));
+                Assert.That(window, Is.Not.Null);
+                Assert.That(windowType.GetField("_applyError", PrivateInstance).GetValue(window),
+                    Does.Contain("Fixture cleanup failure"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(window);
+            }
         }
         private string UseStandaloneRows()
         {
@@ -320,7 +356,7 @@ namespace YLFramework.Tests.Extensions.Data
             byte[] itemBefore = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(folder + "/1.asset"));
             using (var plan = (IDisposable)Preview(path, _assetFolder))
             {
-                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("ownership boundary")), Is.True);
+                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("仅适用于明确归属的资产")), Is.True);
                 Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Failed"));
             }
             Assert.That(OwnerBytes(), Is.EqualTo(rootBefore));
@@ -344,7 +380,7 @@ namespace YLFramework.Tests.Extensions.Data
             byte[] before = OwnerBytes();
             using (var plan = (IDisposable)Preview(path))
             {
-                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("Reference") && e.Contains("deletion")), Is.True);
+                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("Reference") && e.Contains("待删除")), Is.True);
                 Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Failed"));
             }
             Assert.That(OwnerBytes(), Is.EqualTo(before));

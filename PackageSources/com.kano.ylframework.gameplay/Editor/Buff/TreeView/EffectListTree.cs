@@ -1,798 +1,766 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 using YLFramework.Buff;
-using YLFramework.Editor.Common;
+
+#if UNITY_6000_2_OR_NEWER
+using EffectTree = UnityEditor.IMGUI.Controls.TreeView<int>;
+using EffectNode = UnityEditor.IMGUI.Controls.TreeViewItem<int>;
+using EffectTreeState = UnityEditor.IMGUI.Controls.TreeViewState<int>;
+#else
+using EffectTree = UnityEditor.IMGUI.Controls.TreeView;
+using EffectNode = UnityEditor.IMGUI.Controls.TreeViewItem;
+using EffectTreeState = UnityEditor.IMGUI.Controls.TreeViewState;
+#endif
 
 namespace YLFramework.Editor.Buff
 {
-#if UNITY_6000_2_OR_NEWER
-    /// <summary>把效果定义及所属类型分组关联到一行树节点。</summary>
-    public class EffectTreeViewItem : TreeViewItem<int>
-#else
-    /// <summary>把效果定义及所属类型分组关联到一行树节点。</summary>
-    public class EffectTreeViewItem : TreeViewItem
-#endif
-
+    /// <summary>效果定义行，关联资产及其脚本类型分组。</summary>
+    public class EffectTreeViewItem : EffectNode
     {
-        /// <summary>本行展示的效果定义资产。</summary>
         public EffectData EffectData;
-
-        /// <summary>本行所在的 C# 类型分组，不是业务分类。</summary>
         public GroupEffectData GroupEffectData;
 
-        /// <summary>以效果 ID、显示名和给定深度构造数据行。</summary>
-        public EffectTreeViewItem(GroupEffectData groupEffectData, EffectData data, int depth) : base(data.id, depth, data.effectName)
+        public EffectTreeViewItem(GroupEffectData groupEffectData, EffectData data, int depth)
+            : base(data.id, depth, data.effectName)
         {
-            this.EffectData = data;
-            this.GroupEffectData = groupEffectData;
+            EffectData = data;
+            GroupEffectData = groupEffectData;
         }
     }
 
-#if UNITY_6000_2_OR_NEWER
-    /// <summary>按 C# 类型分组展示效果定义，支持组内排序、拖拽及资产编辑菜单。</summary>
-    public class EffectListTree : TreeView<int>
-#else
-    /// <summary>按 C# 类型分组展示效果定义，支持组内排序、拖拽及资产编辑菜单。</summary>
-    public class EffectListTree : TreeView
-#endif
-
+    /// <summary>按脚本类型分组展示效果，并保留列排序、组内拖拽及原生多选。</summary>
+    public class EffectListTree : EffectTree
     {
-
         private const string EffectDraggedDataKey = "YLFramework.Buff.EffectList.DraggedItemId";
+        private const string EffectsFolder = "Assets/YLFrameworkData/Buff/Effects";
+        private const float DescriptionColumnWidthThreshold = 400;
 
-
+        private readonly Dictionary<int, EffectData> _effectsById = new Dictionary<int, EffectData>();
+        private readonly Dictionary<int, EffectTreeViewItem> _visibleEffects = new Dictionary<int, EffectTreeViewItem>();
+        private string _query = string.Empty;
+        private int? _category;
+        private int _groupCount;
         private bool _isContextClickItem;
+        private bool? _isCompact;
+        private float _lastWidth;
+        private int[] _expandedBeforeFilter;
+        private GUIStyle _classificationPopup;
 
-        private GUIStyle _styleLabel;
+        internal event Action OpenDetails;
 
-        private GUIStyle _styleDropdown;
+        internal string Query => _query;
+        internal int? Category => _category;
+        internal bool IsFiltered => !string.IsNullOrWhiteSpace(_query) || _category.HasValue;
+        internal int TotalCount => _effectsById.Count;
+        internal int MatchCount => _visibleEffects.Count;
+        internal int GroupCount => _groupCount;
 
-        private Dictionary<int, GUIContent> _desContents = new Dictionary<int, GUIContent>();
-
-        private Dictionary<int, GUIContent> _typeContents = new Dictionary<int, GUIContent>();
-
-        private Dictionary<int, GUIContent> _displayContents = new Dictionary<int, GUIContent>();
-
-        private float _lastRefreshTime;
-
-#if UNITY_6000_2_OR_NEWER
-        /// <summary>用给定状态和多列表头建立效果树，并订阅列头排序变化。</summary>
-        public EffectListTree(TreeViewState<int> state , MultiColumnHeaderState multiColumnHeaderState) : base(state, new MultiColumnHeader(multiColumnHeaderState))
-#else
-        /// <summary>用给定状态和多列表头建立效果树，并订阅列头排序变化。</summary>
-        public EffectListTree(TreeViewState state, MultiColumnHeaderState multiColumnHeaderState) : base(state, new MultiColumnHeader(multiColumnHeaderState))
-#endif
-
+        /// <summary>创建使用当前状态和列头的效果树。</summary>
+        public EffectListTree(EffectTreeState state, MultiColumnHeaderState multiColumnHeaderState)
+            : base(state, new MultiColumnHeader(multiColumnHeaderState))
         {
-            showBorder = true;
-            rowHeight = 25;
+            rowHeight = 28;
             showAlternatingRowBackgrounds = true;
-
             multiColumnHeader.sortingChanged += SortChanged;
-
         }
 
-        /// <summary>按列头状态对各分组的列表排序，然后保存项目设置并重建树。</summary>
-        private void SortChanged(MultiColumnHeader multiColumnHeader)
+        internal static MultiColumnHeaderState CreateDefaultMultiColumnHeaderState() => new MultiColumnHeaderState(new[]
         {
-            bool asc = false;
+            Column("名称", 148, 88, true),
+            Column("ID", 58, 44, true),
+            Column("效果分类", 88, 66, true),
+            Column("描述", 126, 84, false)
+        });
 
-            if (multiColumnHeader.sortedColumnIndex >= 0 && multiColumnHeader.sortedColumnIndex < 3)
+        private static MultiColumnHeaderState.Column Column(string name, float width, float minWidth, bool canSort) =>
+            new MultiColumnHeaderState.Column
             {
-                asc = multiColumnHeader.IsSortedAscending(multiColumnHeader.sortedColumnIndex);
-            }
-
-            foreach (var groupEffectData in BuffSystemSettings.Instance.AllEffectDataWithType)
-            {
-                switch (multiColumnHeader.sortedColumnIndex)
-                {
-                    case 0:
-                        // 根据名称排序
-                        groupEffectData.effectDatas.Sort((x, y) =>
-                        {
-                            return !asc ? x.effectName.CompareTo(y.effectName) : y.effectName.CompareTo(x.effectName);
-                        });
-                        break;
-                    case 1:
-                        // 根据id排序
-                        groupEffectData.effectDatas.Sort((x, y) =>
-                        {
-                            return !asc ? x.id.CompareTo(y.id) : y.id.CompareTo(x.id);
-                        });
-                        break;
-
-                    case 2:
-                        // 根据类型排序
-                        groupEffectData.effectDatas.Sort((x, y) =>
-                        {
-                            return !asc ? x.type.CompareTo(y.type) : y.type.CompareTo(x.type);
-                        });
-                        break;
-                }
-
-            }
-
-            BuffSystemSettings.Save();
-
-            Reload();
-        }
-#if UNITY_6000_2_OR_NEWER
-        /// <summary>从当前效果分组构造根节点和数据行。</summary>
-        protected override TreeViewItem<int> BuildRoot()
-#else
-        /// <summary>从当前效果分组构造根节点和数据行。</summary>
-        protected override TreeViewItem BuildRoot()
-#endif
-
-        {
-            return CreateView();
-        }
-
-
-        /// <summary>创建效果列表的默认多列表头状态。</summary>
-        internal static MultiColumnHeaderState CreateDefaultMultiColumnHeaderState()
-        {
-            MultiColumnHeaderState state = new MultiColumnHeaderState(GetColumns());
-
-            return state;
-        }
-        /// <summary>配置名称、ID、业务类型与描述列的宽度和排序能力。</summary>
-        private static MultiColumnHeaderState.Column[] GetColumns()
-        {
-            var retVal = new MultiColumnHeaderState.Column[] {
-                new MultiColumnHeaderState.Column(),
-                new MultiColumnHeaderState.Column(),
-                new MultiColumnHeaderState.Column(),
-                new MultiColumnHeaderState.Column(),
-                //new MultiColumnHeaderState.Column()
+                headerContent = new GUIContent(name),
+                width = width,
+                minWidth = minWidth,
+                maxWidth = 1000,
+                headerTextAlignment = TextAlignment.Left,
+                canSort = canSort,
+                autoResize = true
             };
-            retVal[0].headerContent = new GUIContent("名称", "名称");
-            retVal[0].minWidth = 50;
-            retVal[0].width = 320;
-            retVal[0].maxWidth = 1000;
-            retVal[0].headerTextAlignment = TextAlignment.Left;
-            retVal[0].canSort = true;
-            retVal[0].autoResize = true;
 
+        /// <summary>宽栏展示描述列，窄栏优先保留名称、ID 和分类。</summary>
+        public override void OnGUI(Rect rect)
+        {
+            bool compact = rect.width < DescriptionColumnWidthThreshold;
+            if (_isCompact != compact)
+            {
+                _isCompact = compact;
+                multiColumnHeader.state.visibleColumns = compact ? new[] { 0, 1, 2 } : new[] { 0, 1, 2, 3 };
+                _lastWidth = 0;
+            }
 
-            retVal[1].headerContent = new GUIContent("ID", "ID");
-            retVal[1].minWidth = 30;
-            retVal[1].width = 80;
-            retVal[1].maxWidth = 1000;
-            retVal[1].headerTextAlignment = TextAlignment.Left;
-            retVal[1].canSort = true;
-            retVal[1].autoResize = true;
-
-
-            retVal[2].headerContent = new GUIContent("类型", "类型,可根据类型查询效果!");
-            retVal[2].minWidth = 30;
-            retVal[2].width = 100;
-            retVal[2].maxWidth = 1000;
-            retVal[2].headerTextAlignment = TextAlignment.Left;
-            retVal[2].canSort = true;
-            retVal[2].autoResize = true;
-
-            retVal[3].headerContent = new GUIContent("描述", "描述!");
-            retVal[3].minWidth = 30;
-            retVal[3].width = 180;
-            retVal[3].maxWidth = 1000;
-            retVal[3].headerTextAlignment = TextAlignment.Left;
-            retVal[3].canSort = false;
-            retVal[3].autoResize = true;
-
-            return retVal;
+            base.OnGUI(rect);
+            if (Event.current.type == EventType.Repaint && _lastWidth != rect.width)
+            {
+                _lastWidth = rect.width;
+                multiColumnHeader.ResizeToFit();
+                Repaint();
+            }
         }
 
-#if UNITY_6000_2_OR_NEWER
-        /// <summary>按分组顺序建立树；跨分组遇到重复效果 ID 时只展示首项。</summary>
-        public TreeViewItem<int> CreateView()
-#else
-        /// <summary>按分组顺序建立树；跨分组遇到重复效果 ID 时只展示首项。</summary>
-        public TreeViewItem CreateView()
-#endif
-
+        internal void SetFilters(string query, int? category)
         {
-
-#if UNITY_6000_2_OR_NEWER
-
-            TreeViewItem<int> root = new TreeViewItem<int>(0, -1);
-#else
-            TreeViewItem root = new TreeViewItem(0, -1);
-#endif
-
-
-            List<int> ids = new List<int>();
-
-            foreach (GroupEffectData groupEffectData in BuffSystemSettings.Instance.AllEffectDataWithType)
+            query ??= string.Empty;
+            if (_query == query && _category == category)
             {
-                if (groupEffectData == null || groupEffectData.IsEmpty())
+                return;
+            }
+
+            bool wasFiltered = IsFiltered;
+            if (!wasFiltered)
+            {
+                _expandedBeforeFilter = state.expandedIDs.ToArray();
+            }
+            _query = query;
+            _category = category;
+            Reload();
+            if (IsFiltered)
+            {
+                // 只改变筛选视图的展开状态，保留使用者原先保存的分组展开状态。
+                foreach (var node in rootItem.children)
+                {
+                    SetExpanded(node.id, true);
+                }
+            }
+            else if (wasFiltered)
+            {
+                CollapseAll();
+                foreach (int id in _expandedBeforeFilter)
+                {
+                    SetExpanded(id, true);
+                }
+                _expandedBeforeFilter = null;
+            }
+            Repaint();
+        }
+
+        internal void ClearFilters()
+        {
+            SetFilters(string.Empty, null);
+            var selected = GetSelection();
+            if (selected.Count > 0 && GetVisibleEffectData(selected[0]))
+            {
+                FrameItem(selected[0]);
+            }
+        }
+
+        protected override EffectNode BuildRoot() => CreateView();
+
+        /// <summary>保留已登记的类型分组，统一处理重复 ID 和可见行。</summary>
+        public EffectNode CreateView()
+        {
+            var root = new EffectNode(0, -1) { children = new List<EffectNode>() };
+            _effectsById.Clear();
+            _visibleEffects.Clear();
+            _groupCount = 0;
+
+            var settings = BuffSystemSettings.Instance;
+            var groupIds = new HashSet<int>(settings.AllEffectDatas.Where(effect => effect).Select(effect => effect.id)) { root.id };
+            string query = _query.Trim();
+            foreach (var group in settings.AllEffectDataWithType)
+            {
+                if (group == null || group.IsEmpty())
                 {
                     continue;
                 }
 
-                string groupName = groupEffectData.GroupName;
-#if UNITY_6000_2_OR_NEWER
-                TreeViewItem<int> child = new TreeViewItem<int>(groupName.GetHashCode(), 0, groupName);
-#else
-                TreeViewItem child = new TreeViewItem(groupName.GetHashCode(), 0, groupName);
-#endif
-
-                foreach (EffectData data in groupEffectData.effectDatas)
+                string groupName = group.GroupName;
+                var first = group.effectDatas.First(effect => effect);
+                var scriptType = first.GetType();
+                int groupId = (scriptType.FullName ?? scriptType.Name).GetHashCode();
+                while (!groupIds.Add(groupId))
                 {
-
-                    if (data == null)
-                    {
-                        continue;
-                    }
-
-                    // 过滤掉重复的数据
-                    if (ids.Contains(data.id))
-                    {
-                        continue;
-                    }
-
-                    ids.Add(data.id);
-
-                    EffectTreeViewItem d = new EffectTreeViewItem(groupEffectData, data, 1);
-                    child.AddChild(d);
+                    groupId = unchecked(groupId + 1);
                 }
 
-                root.AddChild(child);
+                var header = new EffectNode(groupId, 0, groupName);
+                int groupCount = 0;
+                foreach (var effect in group.effectDatas)
+                {
+                    if (!effect || !_effectsById.TryAdd(effect.id, effect))
+                    {
+                        continue;
+                    }
+
+                    groupCount++;
+                    if (!Matches(effect, groupName, query))
+                    {
+                        continue;
+                    }
+
+                    var item = new EffectTreeViewItem(group, effect, 1);
+                    header.AddChild(item);
+                    _visibleEffects.Add(effect.id, item);
+                }
+
+                if (header.hasChildren)
+                {
+                    int count = header.children.Count;
+                    header.displayName = count == groupCount ? $"{groupName}（{count}）" : $"{groupName}（{count}/{groupCount}）";
+                    root.AddChild(header);
+                    _groupCount++;
+                }
             }
 
             return root;
         }
 
-        /// <summary>移除登记列表中的空项，并返回当前最大效果 ID 加一。</summary>
-        private int GenerateId()
+        private bool Matches(EffectData effect, string groupName, string query)
         {
-            int id = 0;
-
-
-            for (int i = BuffSystemSettings.Instance.AllEffectDatas.Count - 1; i >= 0; i--)
+            if (_category.HasValue && effect.type != _category.Value)
             {
-                EffectData item = BuffSystemSettings.Instance.AllEffectDatas[i];
-
-                if (!item)
-                {
-                    BuffSystemSettings.Instance.AllEffectDatas.RemoveAt(i);
-                    continue;
-                }
-
-                if (item.id > id)
-                {
-                    id = item.id;
-                }
+                return false;
             }
-
-
-            return ++id;
+            return query.Length == 0 || Contains(effect.effectName, query) || Contains(effect.id.ToString(), query) ||
+                Contains(groupName, query) || Contains(effect.GetType().FullName, query) ||
+                Contains(CategoryName(effect.type), query);
         }
 
-#if UNITY_6000_2_OR_NEWER
-        /// <summary>允许多选效果行，以执行批量复制、删除或同组拖拽。</summary>
-        protected override bool CanMultiSelect(TreeViewItem<int> item)
-#else
-        /// <summary>允许多选效果行，以执行批量复制、删除或同组拖拽。</summary>
-        protected override bool CanMultiSelect(TreeViewItem item)
-#endif
+        private static bool Contains(string value, string query) =>
+            value != null && value.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
 
+        internal static string CategoryName(int category)
         {
+            if (category == 0)
+            {
+                return "未分类";
+            }
+
+            var registered = BuffSystemSettings.Instance.AllEffectType.FirstOrDefault(item => item != null && item.type == category);
+            if (registered == null)
+            {
+                return $"未登记（{category}）";
+            }
+
+            return string.IsNullOrEmpty(registered.name) ? category.ToString() : $"{registered.name}（{category}）";
+        }
+
+        internal bool SelectEffect(EffectData effect)
+        {
+            if (!effect || GetVisibleEffectData(effect.id) != effect)
+            {
+                return false;
+            }
+
+            SetSelection(new[] { effect.id }, TreeViewSelectionOptions.RevealAndFrame);
             return true;
         }
 
-        /// <summary>为空白区展示创建菜单，避免与本次条目右键菜单重复弹出。</summary>
+        protected override bool CanMultiSelect(EffectNode item) => item is EffectTreeViewItem;
+
+        protected override void DoubleClickedItem(int id)
+        {
+            if (GetVisibleEffectData(id))
+            {
+                SetSelection(new[] { id });
+                OpenDetails?.Invoke();
+            }
+        }
+
+        /// <summary>按 ID 查询整张效果表，查询结果不受编辑器筛选影响。</summary>
+        public EffectData GetEffectData(int id) => _effectsById.TryGetValue(id, out var effect) ? effect : null;
+
+        internal EffectData GetVisibleEffectData(int id) =>
+            _visibleEffects.TryGetValue(id, out var item) ? item.EffectData : null;
+
+        protected override void RowGUI(RowGUIArgs args)
+        {
+            for (int i = 0; i < args.GetNumVisibleColumns(); i++)
+            {
+                var cell = args.GetCellRect(i);
+                CenterRectUsingSingleLineHeight(ref cell);
+                int column = args.GetColumn(i);
+                if (!(args.item is EffectTreeViewItem item))
+                {
+                    if (column == 0)
+                    {
+                        cell.xMin += GetContentIndent(args.item);
+                        DrawLabel(cell, args.item.displayName, args.item.displayName, ref args);
+                    }
+                    continue;
+                }
+
+                var effect = item.EffectData;
+                if (!effect)
+                {
+                    continue;
+                }
+
+                switch (column)
+                {
+                    case 0:
+                        cell.xMin += GetContentIndent(item);
+                        string name = string.IsNullOrWhiteSpace(effect.effectName) ? effect.name : effect.effectName;
+                        DrawLabel(cell, name, name, ref args);
+                        break;
+                    case 1:
+                        DrawLabel(cell, effect.id.ToString(), null, ref args);
+                        break;
+                    case 2:
+                        _classificationPopup ??= new GUIStyle(EditorStyles.miniPullDown) { fixedHeight = 0 };
+                        string category = CategoryName(effect.type);
+                        using (new EditorGUI.DisabledScope(!CanEditAsset(effect)))
+                        {
+                            if (EditorGUI.DropdownButton(cell, new GUIContent(category, category), FocusType.Passive,
+                                _classificationPopup))
+                            {
+                                ShowCategoryMenu(cell, effect, Reload);
+                            }
+                        }
+                        break;
+                    case 3:
+                        if (!string.IsNullOrEmpty(effect.description))
+                        {
+                            DrawLabel(cell, effect.description.Replace('\r', ' ').Replace('\n', ' '),
+                                effect.description, ref args);
+                        }
+                        break;
+                }
+            }
+        }
+
+        private static void DrawLabel(Rect rect, string text, string tooltip, ref RowGUIArgs args)
+        {
+            if (rect.width <= 0)
+            {
+                return;
+            }
+
+            DefaultGUI.Label(rect, text, args.selected, args.focused);
+            if (!string.IsNullOrEmpty(tooltip))
+            {
+                GUI.Label(rect, new GUIContent(string.Empty, tooltip), GUIStyle.none);
+            }
+        }
+
+        internal static bool CanEditAsset(EffectData effect)
+        {
+            if (!effect)
+            {
+                return false;
+            }
+
+            string path = AssetDatabase.GetAssetPath(effect);
+            return path.StartsWith("Assets/", StringComparison.Ordinal) && AssetDatabase.IsOpenForEdit(path);
+        }
+
+        internal static void ShowCategoryMenu(Rect rect, EffectData effect, Action onChanged)
+        {
+            var menu = new GenericMenu();
+            menu.AddItem(new GUIContent("未分类"), effect.type == 0, () => SetCategory(effect, 0, onChanged));
+            foreach (var item in BuffSystemSettings.Instance.AllEffectType.Where(item => item != null && item.type != 0))
+            {
+                int id = item.type;
+                menu.AddItem(new GUIContent(CategoryName(id).Replace('/', '／')), effect.type == id,
+                    () => SetCategory(effect, id, onChanged));
+            }
+
+            menu.AddSeparator(string.Empty);
+            menu.AddItem(new GUIContent("编辑效果分类"), false, BuffSettingsProvider.Open);
+            menu.DropDown(rect);
+        }
+
+        private static void SetCategory(EffectData effect, int category, Action onChanged)
+        {
+            if (!CanEditAsset(effect) || effect.type == category)
+            {
+                return;
+            }
+
+            Undo.RecordObject(effect, "修改效果分类");
+            effect.type = category;
+            EditorUtility.SetDirty(effect);
+            AssetDatabase.SaveAssetIfDirty(effect);
+            onChanged();
+        }
+
         protected override void ContextClicked()
         {
-            base.ContextClicked();
-
             if (_isContextClickItem)
             {
                 _isContextClickItem = false;
                 return;
             }
 
-            GenericMenu menu = new GenericMenu();
-            ShowCreateEffectMenu(menu);
+            var menu = new GenericMenu();
+            AddCreationItems(menu, "新建效果/");
+            menu.ShowAsContext();
         }
 
-        /// <summary>按右键节点提供创建入口，效果数据行还提供批量删除和复制。</summary>
         protected override void ContextClickedItem(int id)
         {
-            base.ContextClickedItem(id);
             _isContextClickItem = true;
-
-            EffectTreeViewItem item = FindItem(id, rootItem) as EffectTreeViewItem;
-
-            GenericMenu menu = new GenericMenu();
-
-            if (item != null)
+            var menu = new GenericMenu();
+            AddCreationItems(menu, "新建效果/");
+            var effect = GetVisibleEffectData(id);
+            if (effect)
             {
-                menu.AddItem(new GUIContent("删除"), false, () =>
+                var targets = GetSelection().Select(GetVisibleEffectData).Where(data => data).ToArray();
+                if (!targets.Contains(effect))
                 {
-                    foreach (var item in GetSelection())
-                    {
-                        EffectTreeViewItem tree = FindItem(item, rootItem) as EffectTreeViewItem;
-                        if (tree == null)
-                        {
-                            continue;
-                        }
-
-                        DeleteEffect(tree.EffectData.id);
-                    }
-
-                    AssetDatabase.SaveAssets();
-                    Reload();
-                });
-
-                menu.AddItem(new GUIContent("复制"), false, () =>
-                {
-                    List<int> ints = new List<int>();
-
-                    foreach (var item in GetSelection())
-                    {
-                        EffectTreeViewItem tree = FindItem(item, rootItem) as EffectTreeViewItem;
-                        if (tree == null)
-                        {
-                            continue;
-                        }
-
-                        ints.Add(CopyEffect(tree.EffectData));
-                    }
-
-                    AssetDatabase.SaveAssets();
-                    AssetDatabase.Refresh();
-
-                    Reload();
-
-                    SetSelection(ints);
-                });
+                    targets = new[] { effect };
+                }
 
                 menu.AddSeparator(string.Empty);
-            }
-
-
-            ShowCreateEffectMenu(menu);
-        }
-
-#if UNITY_6000_2_OR_NEWER
-        /// <summary>沿用 TreeView 的行构建与搜索流程。</summary>
-        protected override IList<TreeViewItem<int>> BuildRows(TreeViewItem<int> root)
-#else
-        /// <summary>沿用 TreeView 的行构建与搜索流程。</summary>
-        protected override IList<TreeViewItem> BuildRows(TreeViewItem root)
-#endif
-
-        {
-            return base.BuildRows(root);
-        }
-
-        /// <summary>创建指定效果数据类型，再交给实例入口登记为效果资产。</summary>
-        private int CreateEffect(Type type)
-        {
-
-            EffectData effect = ScriptableObject.CreateInstance(type) as EffectData;
-
-            return CreateEffect(effect);
-        }
-
-        /// <summary>创建并登记效果资产后赋予显示名与新 ID，由菜单调用方保存最终字段。</summary>
-        private int CreateEffect(EffectData effect, string preName = null)
-        {
-            string path = "Assets/YLFrameworkData/Buff/Effects";
-
-            EffectsDataController.CreateAsset(effect, path, true, preName);
-
-            effect.effectName = effect.name;
-            effect.id = GenerateId();
-            EditorUtility.SetDirty(effect);
-            return effect.id;
-        }
-
-        /// <summary>复制效果定义，并通过创建入口分配新名称与 ID。</summary>
-        private int CopyEffect(EffectData effect)
-        {
-            EffectData data = GameObject.Instantiate(effect);
-            return CreateEffect(data, data.effectName);
-        }
-
-        /// <summary>为基础效果与派生类型建立创建菜单，完成创建后保存并定位新行。</summary>
-        private void ShowCreateEffectMenu(GenericMenu menu)
-        {
-            menu.AddItem(new GUIContent("创建Effect/基础效果"), false, () =>
-            {
-                int id = CreateEffect(typeof(EffectData));
-
-                AssetDatabase.SaveAssets();
-                AssetDatabase.Refresh();
-                Reload();
-                SetSelection(new int[] { id });
-                FrameItem(id);
-            });
-
-            //  查找项目中所有继承自
-            List<Type> effects = GetAllBuffTypes();
-
-            List<string> temps = new List<string>();
-
-            if (effects.Count > 0)
-            {
-                menu.AddSeparator("创建Effect/");
-            }
-
-            foreach (var item in effects)
-            {
-                string name = null;
-
-                EffectName effectName = item.GetCustomAttribute<EffectName>();
-
-                if (effectName != null && !temps.Contains(effectName.Name))
+                menu.AddItem(new GUIContent("创建副本"), false, () => CopyEffects(targets));
+                if (targets.Length == 1)
                 {
-                    name = string.Format("创建Effect/{0}", effectName.Name);
-                    temps.Add(effectName.Name);
+                    menu.AddItem(new GUIContent("定位效果资产"), false, () => EditorGUIUtility.PingObject(effect));
+                }
+
+                if (targets.All(CanDeleteFile))
+                {
+                    menu.AddItem(new GUIContent("删除…"), false, () => ConfirmDelete(targets, EditorUtility.DisplayDialog));
                 }
                 else
                 {
-                    name = string.Format("创建Effect/{0}", item.Name);
-                    if (!string.IsNullOrEmpty(item.Namespace))
-                    {
-                        name = string.Format("{0}-{1}", name, item.Namespace);
-                    }
+                    menu.AddDisabledItem(new GUIContent("删除…（仅支持项目中的独立效果资产）"));
                 }
-
-
-                GUIContent content = new GUIContent(name);
-
-                menu.AddItem(content, false, () =>
-                {
-                    int id = CreateEffect(item);
-
-                    AssetDatabase.SaveAssets();
-                    AssetDatabase.Refresh();
-                    Reload();
-                    SetSelection(new int[] { id });
-                    FrameItem(id);
-                });
             }
-
 
             menu.ShowAsContext();
         }
 
-        /// <summary>先从项目设置撤销效果引用，再请求删除对应资产文件。</summary>
-        private void DeleteEffect(int id)
+        internal void ShowCreateMenu(Rect rect)
         {
-            EffectData data = BuffSystemSettings.Instance.GetEffectDataById(id);
-            if (data == null)
+            var menu = new GenericMenu();
+            AddCreationItems(menu, string.Empty);
+            menu.DropDown(rect);
+        }
+
+        private void AddCreationItems(GenericMenu menu, string prefix)
+        {
+            var names = new HashSet<string> { "基础效果" };
+            menu.AddItem(new GUIContent(prefix + "基础效果"), false, () => CreateAndSelect(typeof(EffectData)));
+            foreach (var type in GetAllBuffTypes().Where(type => !type.IsAbstract && !type.ContainsGenericParameters))
+            {
+                string name = type.GetCustomAttribute<EffectName>()?.Name;
+                if (string.IsNullOrEmpty(name) || !names.Add(name))
+                {
+                    name = type.FullName ?? type.Name;
+                }
+                menu.AddItem(new GUIContent(prefix + name.Replace('/', '／')), false, () => CreateAndSelect(type));
+            }
+        }
+
+        private void CreateAndSelect(Type type)
+        {
+            if (ScriptableObject.CreateInstance(type) is EffectData data)
+            {
+                CreateEffect(data, null);
+                SelectChanges(new[] { data });
+            }
+        }
+
+        private void CopyEffects(EffectData[] effects)
+        {
+            var copies = new List<EffectData>();
+            foreach (var source in effects)
+            {
+                if (source && GetVisibleEffectData(source.id) == source &&
+                    BuffSystemSettings.Instance.AllEffectDatas.Contains(source))
+                {
+                    var copy = UnityEngine.Object.Instantiate(source);
+                    CreateEffect(copy, source.effectName);
+                    copies.Add(copy);
+                }
+            }
+
+            if (copies.Count > 0)
+            {
+                SelectChanges(copies);
+            }
+        }
+
+        private static void CreateEffect(EffectData effect, string name)
+        {
+            var settings = BuffSystemSettings.Instance;
+            var effects = settings.AllEffectDatas;
+            int previousId = effects.Where(item => item).Select(item => item.id).DefaultIfEmpty().Max();
+            effect.id = Math.Max(0, previousId) + 1;
+            if (!string.IsNullOrWhiteSpace(name) && name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                name = null;
+            }
+
+            EffectsDataController.CreateAsset(effect, EffectsFolder, true, name);
+            effect.effectName = effect.name;
+            EditorUtility.SetDirty(effect);
+            AssetDatabase.SaveAssetIfDirty(effect);
+            settings.ClearCache();
+        }
+
+        private void SelectChanges(IReadOnlyList<EffectData> effects)
+        {
+            ClearFilters();
+            Reload();
+            SetSelection(effects.Select(effect => effect.id).ToArray(), TreeViewSelectionOptions.RevealAndFrame);
+            if (effects.Count == 1)
+            {
+                OpenDetails?.Invoke();
+            }
+        }
+
+        private static bool CanDeleteFile(EffectData effect)
+        {
+            if (!CanEditAsset(effect) || !AssetDatabase.IsMainAsset(effect))
+            {
+                return false;
+            }
+
+            return AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(effect)).Length == 1;
+        }
+
+        internal void ConfirmDelete(EffectData[] targets, Func<string, string, string, string, bool> confirm)
+        {
+            if (targets.Length == 0 || !targets.All(effect => CanDeleteFile(effect) && GetVisibleEffectData(effect.id) == effect))
             {
                 return;
             }
-            // 移除
-            BuffSystemSettings.Instance.RemoveEffectData(data);
 
-            AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(data));
+            string names = string.Join("\n", targets.Take(8).Select(effect =>
+                $"• {effect.effectName}（ID {effect.id}）\n  {AssetDatabase.GetAssetPath(effect)}"));
+            if (targets.Length > 8)
+            {
+                names += $"\n另有 {targets.Length - 8} 项";
+            }
+            if (!confirm("删除效果资产",
+                $"即将删除 {targets.Length} 项效果。删除后无法通过 Undo 恢复，Buff 中已有的引用可能失效。\n\n{names}",
+                "删除资产", "取消"))
+            {
+                return;
+            }
 
+            var settings = BuffSystemSettings.Instance;
+            var registered = settings.AllEffectDatas;
+            var failed = new List<string>();
+            foreach (var effect in targets)
+            {
+                if (!CanDeleteFile(effect) || GetVisibleEffectData(effect.id) != effect || !registered.Contains(effect))
+                {
+                    continue;
+                }
+
+                string path = AssetDatabase.GetAssetPath(effect);
+                if (AssetDatabase.DeleteAsset(path))
+                {
+                    registered.RemoveAll(item => ReferenceEquals(item, effect));
+                }
+                else
+                {
+                    failed.Add(path);
+                }
+            }
+
+            settings.UpdateAllEffectDataWithType();
+            settings.ClearCache();
+            BuffSystemSettings.Save();
+            Reload();
+            SetSelection(Array.Empty<int>());
+            if (failed.Count > 0)
+            {
+                EditorUtility.DisplayDialog("部分效果未删除", string.Join("\n", failed), "确定");
+            }
         }
 
-        /// <summary>扫描 EffectData 的派生脚本类型，不包含基础类型，也不过滤抽象类型。</summary>
+        /// <summary>扫描 EffectData 的派生脚本类型。</summary>
         public static List<Type> GetAllBuffTypes()
         {
-            List<Type> states = new List<Type>();
-
-            string[] scripts = AssetDatabase.FindAssets("t:Script");
-
-            foreach (var item in scripts)
+            var types = new List<Type>();
+            foreach (var guid in AssetDatabase.FindAssets("t:Script"))
             {
-                string path = AssetDatabase.GUIDToAssetPath(item);
-                MonoScript script = AssetDatabase.LoadAssetAtPath<MonoScript>(path);
-
-                if (script == null)
+                var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(guid));
+                var type = script ? script.GetClass() : null;
+                if (type != null && type.IsSubclassOf(typeof(EffectData)))
                 {
-                    continue;
-                }
-
-                Type type = script.GetClass();
-
-                if (type == null)
-                {
-                    continue;
-                }
-
-                if (type.IsSubclassOf(typeof(EffectData)))
-                {
-                    states.Add(type);
+                    types.Add(type);
                 }
             }
-
-            return states;
+            return types;
         }
 
-
-        /// <summary>按当前可见列逐格绘制效果行或分组行。</summary>
-        protected override void RowGUI(RowGUIArgs args)
+        private void SortChanged(MultiColumnHeader header)
         {
-            for (int i = 0; i < args.GetNumVisibleColumns(); ++i)
+            int column = header.sortedColumnIndex;
+            if (column >= 0)
             {
-                CellGui(args.GetCellRect(i), args.item, args.GetColumn(i), ref args);
+                SortEffects(column, header.IsSortedAscending(column));
             }
         }
 
-#if UNITY_6000_2_OR_NEWER
-
-        /// <summary>绘制效果字段与业务分类菜单；分组节点只在首列显示分组名称。</summary>
-        private void CellGui(Rect cellRect, TreeViewItem<int> item, int column, ref RowGUIArgs args)
-#else
-        /// <summary>绘制效果字段与业务分类菜单；分组节点只在首列显示分组名称。</summary>
-        private void CellGui(Rect cellRect, TreeViewItem item, int column, ref RowGUIArgs args)
-#endif
-
+        internal void SortEffects(int column, bool ascending)
         {
-
-            if (_styleLabel == null)
-            {
-                _styleLabel = GUI.skin.label;
-                _styleLabel.richText = true;
-            }
-
-            EffectTreeViewItem effectItem = item as EffectTreeViewItem;
-
-            if (effectItem != null)
-            {
-                switch (column)
-                {
-                    case 0:
-                        cellRect.x += 30;
-                        cellRect.width -= 30;
-                        GUI.Label(cellRect, effectItem.EffectData.effectName, _styleLabel);
-                        break;
-
-                    case 1:
-                        GUI.Label(cellRect, effectItem.EffectData.id.ToString(), _styleLabel);
-                        break;
-
-                    case 2:
-
-                        if (!_typeContents.ContainsKey(effectItem.EffectData.id))
-                        {
-                            _typeContents.Add(effectItem.EffectData.id, new GUIContent());
-                        }
-
-                        _typeContents[effectItem.EffectData.id].text = BuffSystemSettings.Instance.GetType(effectItem.EffectData.type);
-                        _typeContents[effectItem.EffectData.id].tooltip = BuffSystemSettings.Instance.GetType(effectItem.EffectData.type, false);
-
-                        if (_styleDropdown == null)
-                        {
-                            _styleDropdown = new GUIStyle("DropDown");
-                            _styleDropdown.richText = true;
-                        }
-
-                        if (EditorGUI.DropdownButton(cellRect, _typeContents[effectItem.EffectData.id], FocusType.Passive, _styleDropdown))
-                        {
-                            GenericMenu menu = new GenericMenu();
-
-                            menu.AddItem(new GUIContent("0(空)"), effectItem.EffectData.type == 0, () =>
-                            {
-                                effectItem.EffectData.type = 0;
-                                EditorUtility.SetDirty(effectItem.EffectData);
-                                AssetDatabase.SaveAssets();
-
-                                Reload();
-                            });
-
-                            if (BuffSystemSettings.Instance.AllEffectType.Count > 0)
-                            {
-                                menu.AddSeparator(string.Empty);
-                            }
-
-                            foreach (var type in BuffSystemSettings.Instance.AllEffectType)
-                            {
-                                GUIContent content = new GUIContent(BuffSystemSettings.Instance.GetType(type.type, false));
-
-                                menu.AddItem(content, effectItem.EffectData.type == type.type, () =>
-                                {
-                                    effectItem.EffectData.type = type.type;
-                                    EditorUtility.SetDirty(effectItem.EffectData);
-                                    AssetDatabase.SaveAssets();
-
-                                    Reload();
-                                });
-                            }
-
-                            if (BuffSystemSettings.Instance.AllEffectType.Count > 0)
-                            {
-                                menu.AddSeparator(string.Empty);
-                            }
-
-                            menu.AddItem(new GUIContent("编辑"), false, () =>
-                            {
-                                OpenProjectSettings("YLFramework/Buff");
-                            });
-
-                            menu.ShowAsContext();
-                        }
-
-                        break;
-
-                    case 3:
-
-                        if (!_desContents.ContainsKey(effectItem.EffectData.id))
-                        {
-                            _desContents.Add(effectItem.EffectData.id, new GUIContent());
-                        }
-
-                        if (string.IsNullOrEmpty(effectItem.EffectData.description))
-                        {
-                            return;
-                        }
-
-                        _desContents[effectItem.EffectData.id].text = effectItem.EffectData.description.Replace('\n', '\0');
-                        _desContents[effectItem.EffectData.id].tooltip = effectItem.EffectData.description;
-
-                        GUI.Label(cellRect, _desContents[effectItem.EffectData.id], _styleLabel);
-                        break;
-                }
-            }
-            else
-            {
-                if (column == 0)
-                {
-                    cellRect.x += 20;
-                    cellRect.width -= 20;
-
-                    if (!_displayContents.ContainsKey(args.item.GetHashCode()))
-                    {
-                        _displayContents.Add(args.item.GetHashCode(), new GUIContent());
-                    }
-
-                    _displayContents[args.item.GetHashCode()].text = args.item.displayName;
-                    _displayContents[args.item.GetHashCode()].tooltip = args.item.displayName;
-
-                    GUI.Label(cellRect, _displayContents[args.item.GetHashCode()], _styleLabel);
-                }
-            }
-
-
-
-        }
-
-        /// <summary>打开指定的项目设置页。</summary>
-        internal static void OpenProjectSettings(string path)
-        {
-            SettingsService.OpenProjectSettings(path);
-        }
-
-        /// <summary>记录点击效果的分组与父节点，并处理可能存在的 ID 列表拖拽载荷。</summary>
-        protected override void SingleClickedItem(int id)
-        {
-            base.SingleClickedItem(id);
-
-            EffectTreeViewItem treeViewItem = FindItem(id, rootItem) as EffectTreeViewItem;
-
-            if (treeViewItem == null)
+            if (column < 0 || column > 2)
             {
                 return;
             }
 
-            _currentDragGroup = treeViewItem.GroupEffectData;
-
-            _dragItemParent = treeViewItem.parent;
-
-            // 若载荷是 ID 列表，则剔除不同父节点的项；当前 SetupDragAndDrop 使用 EffectDrag，不进入此分支。
-            IList<int> draggedItemIDs = DragAndDrop.GetGenericData(EffectDraggedDataKey) as IList<int>;
-
-            if (draggedItemIDs != null)
+            var settings = BuffSystemSettings.Instance;
+            var all = settings.AllEffectDatas;
+            bool hasFilter = IsFiltered || hasSearch;
+            var searchRows = hasSearch ? new HashSet<EffectData>(GetRows().OfType<EffectTreeViewItem>()
+                .Select(row => row.EffectData)) : null;
+            var changes = new List<GroupOrder>();
+            foreach (var group in settings.AllEffectDataWithType)
             {
-                for (int i = draggedItemIDs.Count - 1; i >= 0; i--)
+                var order = group.effectDatas.ToArray();
+                // 筛选时只排列匹配的资产，隐藏资产保留自己的槽位。
+                var slots = Enumerable.Range(0, order.Length).Where(index => !hasFilter ||
+                    (order[index] && GetVisibleEffectData(order[index].id) == order[index] &&
+                    (searchRows == null || searchRows.Contains(order[index])))).ToArray();
+                var visible = slots.Select(index => order[index]);
+                var sorted = column switch
                 {
-#if UNITY_6000_2_OR_NEWER
-                    TreeViewItem<int> item = FindItem(draggedItemIDs[i], rootItem);
-#else
-                    TreeViewItem item = FindItem(draggedItemIDs[i], rootItem);
-#endif
-                    if (item.parent != _dragItemParent)
-                    {
-                        draggedItemIDs.RemoveAt(i);
-                    }
+                    0 => Sort(visible, effect => effect ? effect.effectName : null, ascending, StringComparer.OrdinalIgnoreCase),
+                    1 => Sort(visible, effect => effect ? effect.id : 0, ascending),
+                    _ => Sort(visible, effect => effect ? effect.type : 0, ascending)
+                };
+                int next = 0;
+                foreach (var effect in sorted)
+                {
+                    order[slots[next++]] = effect;
+                }
+                var change = PrepareGroupOrder(all, group, order);
+                if (change != null)
+                {
+                    changes.Add(change);
                 }
             }
+
+            if (changes.Count > 0)
+            {
+                CommitGroupOrders(settings, all, changes, BuffSystemSettings.SortEffectUndoName);
+            }
         }
 
-        /// <summary>绘制树后限频检查失效的效果登记。</summary>
-        public override void OnGUI(Rect rect)
+        private static IOrderedEnumerable<EffectData> Sort<TKey>(IEnumerable<EffectData> effects,
+            Func<EffectData, TKey> select, bool ascending, IComparer<TKey> comparer = null) =>
+            ascending ? effects.OrderBy(select, comparer) : effects.OrderByDescending(select, comparer);
+
+        private sealed class GroupOrder
         {
-            base.OnGUI(rect);
-            RefreshList();
+            internal GroupEffectData Group;
+            internal IReadOnlyList<EffectData> Effects;
+            internal int[] Slots;
         }
 
-        /// <summary>限频清除登记列表的空引用，实际移除后清缓存、保存设置并重建树。</summary>
-        private void RefreshList()
+        private static GroupOrder PrepareGroupOrder(List<EffectData> all, GroupEffectData group, IReadOnlyList<EffectData> order)
         {
-            if (Time.realtimeSinceStartup - _lastRefreshTime < 1)
-            {
-                return;
-            }
-
-            _lastRefreshTime = Time.realtimeSinceStartup;
-
-            bool remove = false;
-
-            for (int i = BuffSystemSettings.Instance.AllEffectDatas.Count - 1; i >= 0; i--)
-            {
-                EffectData effectData = BuffSystemSettings.Instance.AllEffectDatas[i];
-                if (effectData != null)
-                {
-                    continue;
-                }
-
-                remove = true;
-                BuffSystemSettings.Instance.AllEffectDatas.RemoveAt(i);
-            }
-
-            if (remove)
-            {
-                BuffSystemSettings.Instance.ClearCache();
-                BuffSystemSettings.Save();
-                Reload();
-            }
-
-        }
-
-
-        /// <summary>按当前树节点 ID 返回效果定义；分组或不存在的节点返回 null。</summary>
-        public EffectData GetEffectData(int id)
-        {
-            EffectTreeViewItem item = FindItem(id, rootItem) as EffectTreeViewItem;
-            if (item == null)
+            if (order.SequenceEqual(group.effectDatas))
             {
                 return null;
             }
 
-            return item.EffectData;
+            var members = new HashSet<EffectData>(group.effectDatas);
+            var slots = Enumerable.Range(0, all.Count).Where(index => members.Contains(all[index])).ToArray();
+            if (slots.Length != order.Count || members.Count != order.Count || members.Any(effect => !effect))
+            {
+                return null;
+            }
+
+            return new GroupOrder { Group = group, Effects = order, Slots = slots };
         }
 
-        #region 拖拽功能实现
+        private void CommitGroupOrders(BuffSystemSettings settings, List<EffectData> all, IEnumerable<GroupOrder> changes,
+            string undoName)
+        {
+            settings.RecordEffectOrderUndo(undoName);
+            try
+            {
+                foreach (var change in changes)
+                {
+                    for (int i = 0; i < change.Slots.Length; i++)
+                    {
+                        all[change.Slots[i]] = change.Effects[i];
+                    }
+                    change.Group.effectDatas.Clear();
+                    change.Group.effectDatas.AddRange(change.Effects);
+                }
 
-        private float _startDragTime;
+                settings.ClearCache();
+                BuffSystemSettings.Save();
+            }
+            finally
+            {
+                Undo.IncrementCurrentGroup();
+            }
 
-        private int _dragCount;
-#if UNITY_6000_2_OR_NEWER
-        private TreeViewItem<int> _dragItemParent; // 拖拽的parent
-#else
-        private TreeViewItem _dragItemParent; // 拖拽的parent
-#endif
-        private GroupEffectData _currentDragGroup;
-        /// <summary>保留拖拽起点树、类型分组、槽位与快照，以校验同组重排的目标。</summary>
+            Reload();
+        }
+
         private sealed class EffectDrag
         {
             internal EffectListTree Owner;
+            internal EffectNode Parent;
             internal GroupEffectData Group;
             internal int[] Indices;
             internal EffectData[] Snapshot;
         }
 
-        /// <summary>只允许拖拽已选中的效果数据行，且所有拖拽项必须属于同一分组。</summary>
         protected override bool CanStartDrag(CanStartDragArgs args)
         {
-            if (!(args.draggedItem is EffectTreeViewItem first) || !GetSelection().Contains(first.id))
+            if (IsFiltered || hasSearch || !(args.draggedItem is EffectTreeViewItem first) || !GetSelection().Contains(first.id))
             {
                 return false;
             }
 
-            return args.draggedItemIDs != null && args.draggedItemIDs.All(id => FindItem(id, rootItem) is EffectTreeViewItem item && ReferenceEquals(item.GroupEffectData, first.GroupEffectData));
+            // 重复 ID 或失效引用也会压缩显示行，不能将其显示索引用于实际资产顺序。
+            return first.parent.children.Count == first.GroupEffectData.effectDatas.Count &&
+                args.draggedItemIDs != null && args.draggedItemIDs.All(id =>
+                    _visibleEffects.TryGetValue(id, out var item) && ReferenceEquals(item.GroupEffectData, first.GroupEffectData));
         }
 
-        /// <summary>核对起点树、分组与快照后执行组内移动，并记录 Undo、保存设置。</summary>
+        protected override void SetupDragAndDrop(SetupDragAndDropArgs args)
+        {
+            var items = args.draggedItemIDs.Select(id =>
+                _visibleEffects.TryGetValue(id, out var item) ? item : null).ToArray();
+            if (IsFiltered || hasSearch || items.Length == 0 || items.Any(item => item == null))
+            {
+                return;
+            }
+
+            var first = items[0];
+            var group = first.GroupEffectData;
+            if (first.parent.children.Count != group.effectDatas.Count ||
+                items.Any(item => !ReferenceEquals(item.GroupEffectData, group)))
+            {
+                return;
+            }
+
+            var indices = items.Select(item => group.effectDatas.IndexOf(item.EffectData)).Distinct().OrderBy(index => index).ToArray();
+            if (indices.Any(index => index < 0))
+            {
+                return;
+            }
+
+            DragAndDrop.PrepareStartDrag();
+            DragAndDrop.SetGenericData(EffectDraggedDataKey, new EffectDrag
+            {
+                Owner = this,
+                Parent = first.parent,
+                Group = group,
+                Indices = indices,
+                Snapshot = group.effectDatas.ToArray()
+            });
+            DragAndDrop.StartDrag("调整 Buff 效果顺序");
+        }
+
         protected override DragAndDropVisualMode HandleDragAndDrop(DragAndDropArgs args)
         {
-            var drag = DragAndDrop.GetGenericData(EffectDraggedDataKey) as EffectDrag;
-            if (drag == null || !ReferenceEquals(drag.Owner, this) || args.parentItem != _dragItemParent ||
+            if (IsFiltered || hasSearch || !(DragAndDrop.GetGenericData(EffectDraggedDataKey) is EffectDrag drag) ||
+                !ReferenceEquals(drag.Owner, this) || args.parentItem != drag.Parent ||
                 args.insertAtIndex < 0 || args.insertAtIndex > drag.Snapshot.Length ||
                 !drag.Group.effectDatas.SequenceEqual(drag.Snapshot))
             {
@@ -804,66 +772,32 @@ namespace YLFramework.Editor.Buff
                 return DragAndDropVisualMode.Move;
             }
 
-            var list = new List<EffectData>(drag.Snapshot);
-            var moved = drag.Indices.Select(index => list[index]).ToArray();
-            for (var i = drag.Indices.Length - 1; i >= 0; i--)
-            {
-                list.RemoveAt(drag.Indices[i]);
-            }
-
-            list.InsertRange(args.insertAtIndex - drag.Indices.Count(index => index < args.insertAtIndex), moved);
-            if (!list.SequenceEqual(drag.Snapshot))
-            {
-                Undo.RecordObject(BuffSystemSettings.Instance, "Reorder Buff effects");
-                // 只替换总表中属于本组的槽位；否则后续按类型重建分组时会丢失这次拖拽顺序。
-                var all = BuffSystemSettings.Instance.AllEffectDatas;
-                var next = 0;
-                for (var i = 0; i < all.Count; i++)
-                {
-                    if (drag.Snapshot.Contains(all[i]))
-                    {
-                        all[i] = list[next++];
-                    }
-                }
-
-                drag.Group.effectDatas.Clear();
-                drag.Group.effectDatas.AddRange(list);
-                BuffSystemSettings.Save();
-                Reload();
-            }
-            Dispose();
+            MoveEffects(drag.Group, drag.Indices, args.insertAtIndex);
+            ClearDrag();
             return DragAndDropVisualMode.Move;
         }
 
-        /// <summary>把同组所选行转换为升序槽位快照，并建立本树拥有的拖拽载荷。</summary>
-        protected override void SetupDragAndDrop(SetupDragAndDropArgs args)
+        // 拖拽入口已按快照校验分组、目标槽位及升序源索引。
+        internal void MoveEffects(GroupEffectData group, int[] indices, int insertAtIndex)
         {
-            var items = args.draggedItemIDs.Select(id => FindItem(id, rootItem) as EffectTreeViewItem).ToArray();
-            if (items.Length == 0 || items.Any(item => item == null))
+            var ordered = new List<EffectData>(group.effectDatas);
+            var moved = indices.Select(index => ordered[index]).ToArray();
+            for (int i = indices.Length - 1; i >= 0; i--)
             {
-                return;
+                ordered.RemoveAt(indices[i]);
             }
 
-            _currentDragGroup = items[0].GroupEffectData;
-            _dragItemParent = items[0].parent;
-            if (items.Any(item => !ReferenceEquals(item.GroupEffectData, _currentDragGroup)))
+            ordered.InsertRange(insertAtIndex - indices.Count(index => index < insertAtIndex), moved);
+            var settings = BuffSystemSettings.Instance;
+            var all = settings.AllEffectDatas;
+            var change = PrepareGroupOrder(all, group, ordered);
+            if (change != null)
             {
-                return;
+                CommitGroupOrders(settings, all, new[] { change }, BuffSystemSettings.MoveEffectUndoName);
             }
-
-            var indices = items.Select(item => _currentDragGroup.effectDatas.IndexOf(item.EffectData)).Distinct().OrderBy(index => index).ToArray();
-            if (indices.Any(index => index < 0))
-            {
-                return;
-            }
-
-            DragAndDrop.PrepareStartDrag();
-            DragAndDrop.SetGenericData(EffectDraggedDataKey, new EffectDrag { Owner = this, Group = _currentDragGroup, Indices = indices, Snapshot = _currentDragGroup.effectDatas.ToArray() });
-            DragAndDrop.StartDrag("Reorder Buff effects");
         }
 
-        /// <summary>仅清除本树拥有的拖拽载荷，不清除其他树的拖拽，也不删除效果资产。</summary>
-        public void Dispose()
+        private void ClearDrag()
         {
             if (DragAndDrop.GetGenericData(EffectDraggedDataKey) is EffectDrag drag && ReferenceEquals(drag.Owner, this))
             {
@@ -871,26 +805,11 @@ namespace YLFramework.Editor.Buff
             }
         }
 
-
-        /// <summary>在当前拖拽父节点中查询行索引，未找到时返回 -1。</summary>
-        private int GetItemIndex(int id)
+        /// <summary>释放列排序订阅和本树拥有的拖拽载荷。</summary>
+        public void Dispose()
         {
-#if UNITY_6000_2_OR_NEWER
-            TreeViewItem<int> treeViewItem = FindItem(id, _dragItemParent);
-#else
-            TreeViewItem treeViewItem = FindItem(id, _dragItemParent);
-#endif
-
-            if (treeViewItem == null)
-            {
-                return -1;
-            }
-
-            return _dragItemParent.children.IndexOf(treeViewItem);
+            multiColumnHeader.sortingChanged -= SortChanged;
+            ClearDrag();
         }
-
-        #endregion
-
     }
-
 }

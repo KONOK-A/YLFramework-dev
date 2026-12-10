@@ -240,7 +240,7 @@ Camera/RenderMode 直接配置原生 Canvas；分辨率和 match 使用原生 Ca
 
 ### 资产准备
 
-UPM 包内已保存下列正式资产，路径相对逻辑包根 `Packages/com.kano.ylframework/`，不属于 `Samples~`。可显式调用 `YLFramework.Editor.Core.UIPanelAssetValidator.ValidateAssets()`（菜单 `YLFramework/Core/UI Panel/核验正式资产`）只读检查。对于自己的 Prefab，在 Project 中选定后执行 `YLFramework/Core/UI Panel/核验选中资产`；按诊断中的资产路径、对象和字段修复绑定。
+UPM 包内已保存下列正式资产，路径相对逻辑包根 `Packages/com.kano.ylframework/`，不属于 `Samples~`。可显式调用 `YLFramework.Editor.Core.UIPanelAssetValidator.ValidateAssets()`（菜单 `YLFramework/维护/校验框架 UI 资产`）只读检查。对于自己的 Prefab，在 Project 中选定后执行 `YLFramework/诊断/校验选中 UI 资产`；按诊断中的资产路径、对象和字段修复绑定。
 
 | 资产 | 准备内容 |
 |---|---|

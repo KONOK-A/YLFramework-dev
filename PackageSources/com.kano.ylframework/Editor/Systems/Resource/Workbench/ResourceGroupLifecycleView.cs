@@ -253,7 +253,7 @@ namespace YLFramework.Editor.Resource
                             }
                         });
                         locate.name = "workbench-group-lifecycle-locate";
-                        locate.tooltip = isInAssets ? problem.Path : $"{problem.Path}\n可通过 File → Save Project 保存修改。";
+                        locate.tooltip = isInAssets ? null : "可通过 File → Save Project 保存修改。";
                         row.Add(locate);
                     }
                     _result.Add(row);

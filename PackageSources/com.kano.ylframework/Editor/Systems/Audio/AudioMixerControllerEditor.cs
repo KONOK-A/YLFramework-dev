@@ -9,67 +9,85 @@ namespace YLFramework.Editor.Audio
     [CustomEditor(typeof(AudioMixerController)), CanEditMultipleObjects]
     public sealed class AudioMixerControllerEditor : UnityEditor.Editor
     {
+        private bool _isRouteOpen = true;
+        private bool _isParameterOpen;
+        private bool _isSnapshotOpen;
+
         /// <summary>绘制并提交序列化配置以支持 Undo 和 Prefab Override，然后显示各组件的配置告警。</summary>
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
-            AudioInspectorUtility.Field(serializedObject, "config");
-            EditorGUILayout.LabelField("Routing Application", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "applyOnAwake", "Apply Routing On Awake");
-            EditorGUILayout.HelpBox("Awake only applies routing. Disable automatic Apply for parameter-only use. Empty Groups become Direct; disabling this component does not restore previous shared routing.", MessageType.Info);
-            EditorGUILayout.LabelField("Explicit Parameter Control", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "parameterName");
-            EditorGUILayout.HelpBox("Expose the exact Mixer parameter manually. Call SetParameter/SetVolume in Start or later, not Awake/OnEnable. Settings volume and Mixer volume multiply; no parameter is written automatically.", MessageType.Info);
-            EditorGUILayout.LabelField("Explicit Snapshot Transitions", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "snapshot");
-            AudioInspectorUtility.Field(serializedObject, "transitionDuration", "Transition Seconds");
-            AudioInspectorUtility.Field(serializedObject, "snapshots");
-            AudioInspectorUtility.Field(serializedObject, "weights");
-            EditorGUILayout.HelpBox("Use TransitionToSnapshot for the single Snapshot or TransitionToSnapshots for the arrays. No transition starts automatically. Arrays need matching lengths and finite, nonnegative weights with a positive total.", MessageType.Info);
+            if (AudioInspectorUtility.Section("路由", ref _isRouteOpen))
+            {
+                AudioInspectorUtility.Field(serializedObject, "config", "Mixer 配置");
+                AudioInspectorUtility.Field(serializedObject, "applyOnAwake", "Awake 应用路由",
+                    "仅自动应用分类路由。只控制参数或 Snapshot 时可关闭。");
+            }
+
+            if (AudioInspectorUtility.Section("暴露参数", ref _isParameterOpen))
+            {
+                AudioInspectorUtility.Field(serializedObject, "parameterName", "参数名称",
+                    "填写 Mixer 中已暴露的参数名。在 Start 或之后调用 SetParameter 或 SetVolume。");
+            }
+
+            if (AudioInspectorUtility.Section("Snapshot", ref _isSnapshotOpen))
+            {
+                AudioInspectorUtility.Field(serializedObject, "transitionDuration", "过渡时长（秒）",
+                    "单个和混合 Snapshot 共用时长。0 表示立即切换。");
+                AudioInspectorUtility.Field(serializedObject, "snapshot", "单个 Snapshot");
+                EditorGUILayout.Space(3f);
+                EditorGUILayout.LabelField("混合 Snapshot", EditorStyles.boldLabel);
+                AudioInspectorUtility.Field(serializedObject, "snapshots", "Snapshot 列表");
+                AudioInspectorUtility.Field(serializedObject, "weights", "权重",
+                    "与 Snapshot 一一对应，使用有限非负数，且总和大于 0。");
+            }
+
             serializedObject.ApplyModifiedProperties();
+            var diagnostics = new AudioInspectorUtility.Diagnostics();
             foreach (var selected in targets)
             {
-                using (var serialized = new SerializedObject(selected))
-                {
-                    DrawWarnings(serialized);
-                }
+                using var serialized = new SerializedObject(selected);
+                DrawWarnings(serialized, diagnostics);
             }
         }
 
         /// <summary>检查配置引用、快照归属、过渡时长和权重，不试写 Mixer 参数或执行过渡。</summary>
-        /// <param name="serialized">单个 AudioMixerController 的序列化视图。</param>
-        private static void DrawWarnings(SerializedObject serialized)
+        private static void DrawWarnings(SerializedObject serialized, AudioInspectorUtility.Diagnostics diagnostics)
         {
+            var controller = serialized.targetObject;
             var config = serialized.FindProperty("config").objectReferenceValue as AudioMixerConfig;
             if (!config)
             {
-                AudioInspectorUtility.Message(serialized, "No Config: automatic Awake application is skipped. Explicit Apply/parameter/snapshot calls still report an error. Basic audio playback does not need a Mixer.", MessageType.Warning);
+                diagnostics.Add(controller, "请指定 Mixer 配置。缺少配置时 Awake 会跳过应用。", MessageType.Warning);
                 return;
             }
-            AudioInspectorUtility.Validate(serialized, config.Validate);
-            if (serialized.FindProperty("applyOnAwake").boolValue && !config.MusicGroup && !config.VoiceGroup && !config.SoundGroup)
+
+            bool isConfigValid = diagnostics.Validate(controller, config.Validate);
+            if (isConfigValid && serialized.FindProperty("applyOnAwake").boolValue &&
+                !config.MusicGroup && !config.VoiceGroup && !config.SoundGroup)
             {
-                AudioInspectorUtility.Message(serialized, "Automatic Apply will clear all category routes to Direct. Turn it off for parameter-only control.", MessageType.Warning);
+                diagnostics.Add(controller, "Awake 将把所有分类路由切到 Direct。仅控制参数时请关闭自动应用。",
+                    MessageType.Warning);
             }
 
             var mixer = config.Mixer;
             var parameter = serialized.FindProperty("parameterName").stringValue;
             if (!string.IsNullOrEmpty(parameter) && !mixer)
             {
-                AudioInspectorUtility.Message(serialized, "Parameter control requires a live Mixer in Config.", MessageType.Error);
+                diagnostics.Add(controller, "请在配置中指定有效的 Mixer，再控制参数。", MessageType.Error);
             }
 
             var duration = serialized.FindProperty("transitionDuration").floatValue;
             if (!AudioSoundOptions.IsFinite(duration) || duration < 0f)
             {
-                AudioInspectorUtility.Message(serialized, "Snapshot transition duration must be finite and nonnegative.", MessageType.Error);
+                diagnostics.Add(controller, "Snapshot 过渡时长须为有限的非负数。", MessageType.Error);
             }
 
             var snapshot = serialized.FindProperty("snapshot").objectReferenceValue as AudioMixerSnapshot;
             if (snapshot && snapshot.audioMixer != mixer)
             {
-                AudioInspectorUtility.Message(serialized, "The Snapshot must belong to Config's Mixer.", MessageType.Error);
+                diagnostics.Add(controller, "Snapshot 须属于配置中的 Mixer。", MessageType.Error);
             }
 
             var snapshots = serialized.FindProperty("snapshots");
@@ -81,7 +99,7 @@ namespace YLFramework.Editor.Audio
 
             if (snapshots.arraySize != weights.arraySize)
             {
-                AudioInspectorUtility.Message(serialized, "Snapshots and Weights must have matching lengths.", MessageType.Error);
+                diagnostics.Add(controller, "Snapshot 和权重列表的长度须一致。", MessageType.Error);
             }
 
             for (var i = 0; i < snapshots.arraySize; i++)
@@ -89,7 +107,7 @@ namespace YLFramework.Editor.Audio
                 var entry = snapshots.GetArrayElementAtIndex(i).objectReferenceValue as AudioMixerSnapshot;
                 if (!entry || entry.audioMixer != mixer)
                 {
-                    AudioInspectorUtility.Message(serialized, "Snapshot entry " + i + " must be live and belong to Config's Mixer.", MessageType.Error);
+                    diagnostics.Add(controller, $"索引 {i} 的 Snapshot 须有效且属于配置中的 Mixer。", MessageType.Error);
                 }
             }
             double total = 0d;
@@ -98,7 +116,7 @@ namespace YLFramework.Editor.Audio
                 var weight = weights.GetArrayElementAtIndex(i).floatValue;
                 if (!AudioSoundOptions.IsFinite(weight) || weight < 0f)
                 {
-                    AudioInspectorUtility.Message(serialized, "Weight entry " + i + " must be finite and nonnegative.", MessageType.Error);
+                    diagnostics.Add(controller, $"索引 {i} 的权重须为有限的非负数。", MessageType.Error);
                 }
                 else
                 {
@@ -107,7 +125,7 @@ namespace YLFramework.Editor.Audio
             }
             if (total <= 0d)
             {
-                AudioInspectorUtility.Message(serialized, "Snapshot weights need a positive total.", MessageType.Error);
+                diagnostics.Add(controller, "Snapshot 权重总和须大于 0。", MessageType.Error);
             }
         }
     }

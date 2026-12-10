@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Help
 {
@@ -13,8 +14,28 @@ namespace YLFramework.Editor.Help
     public sealed class HelpWindow : EditorWindow
     {
         internal const string MenuPath = "YLFramework/帮助";
+        private const string WindowTitle = "YL 框架帮助";
+        private const string SearchControl = "ProjectHelpSearch";
+        private const string MemberSearchControl = "ProjectHelpMemberSearch";
+        private const float SplitterWidthPoints = 6f;
+        private const float MinReaderWidthPoints = 480f;
+        private const float MinSidebarWidthPoints = 160f;
+        private const float MaxSidebarWidthPoints = 360f;
+        private const float ReaderInsetPoints = 8f;
         private static readonly string[] _tabs = { "使用指南", "API 参考", "关于" };
         private static readonly string[] _memberGroups = { "构造函数", "属性", "事件", "字段与常量", "枚举值", "方法", "扩展方法" };
+        private static readonly GUIContent[] _searchHints =
+        {
+            new GUIContent("搜索指南", "搜索当前模块指南的标题、分组和正文，标题命中优先。空格分隔的词须同时匹配。"),
+            new GUIContent("搜索类型或成员", "搜索当前模块的 API，名称命中优先，支持限定名，例如 ActionKit.Sequence。空格分隔的词须同时匹配。"),
+            new GUIContent("搜索关于内容", "搜索当前模块的来源和说明。空格分隔的词须同时匹配。")
+        };
+        private static readonly GUIContent _memberSearchHint = new GUIContent("搜索此类型的成员",
+            "按名称、签名和说明搜索当前类型的成员。空格分隔的词须同时匹配。");
+        private static readonly GUIContent _showDirectory = new GUIContent("目录", "显示目录和搜索结果");
+        private static readonly GUIContent _showReader = new GUIContent("正文", "阅读当前条目");
+        private static readonly GUIContent _clearSearch = new GUIContent("清空", "清空当前搜索");
+
         [SerializeField] private string moduleId = "";
         [SerializeField] private string search = "";
         [SerializeField] private string guideId = "";
@@ -28,6 +49,9 @@ namespace YLFramework.Editor.Help
         [SerializeField] private bool hasInitializedGroups;
         private Vector2 _navScroll;
         private Vector2 _readerScroll;
+        private bool _isDirectoryVisible;
+        private int _splitterHotControl;
+        private float _splitterGrabOffsetPoints;
         private HelpApiType[] _index = Array.Empty<HelpApiType>();
         private HelpApiType[] _visibleTypes = Array.Empty<HelpApiType>();
         private HelpPage[] _visibleTopics = Array.Empty<HelpPage>();
@@ -43,7 +67,6 @@ namespace YLFramework.Editor.Help
         private string _memberFilterKey;
         private HelpApiMember[] _memberFiltered = Array.Empty<HelpApiMember>();
         [NonSerialized] private GUIStyle _title;
-        [NonSerialized] private GUIStyle _headerTitle;
         [NonSerialized] private GUIStyle _heading;
         [NonSerialized] private GUIStyle _subheading;
         [NonSerialized] private GUIStyle _body;
@@ -57,6 +80,7 @@ namespace YLFramework.Editor.Help
         [NonSerialized] private GUIStyle _tabButton;
         [NonSerialized] private GUIStyle _tabCurrent;
         [NonSerialized] private GUIStyle _searchField;
+        [NonSerialized] private GUIStyle _searchPlaceholder;
         [NonSerialized] private GUIStyle _button;
         [NonSerialized] private GUIStyle _navGroup;
         [NonSerialized] private GUIStyle _apiGroup;
@@ -72,6 +96,8 @@ namespace YLFramework.Editor.Help
         [NonSerialized] private GUIStyle _chip;
         [NonSerialized] private GUIStyle _chipSelected;
         [NonSerialized] private GUIStyle _codeWrap;
+        [NonSerialized] private CSharpCodeRenderer _codeRenderer;
+        [NonSerialized] private CSharpCodeRenderer _wrappedCodeRenderer;
         [NonSerialized] private GUIStyle _bodyClamp;
         [NonSerialized] private GUIStyle _smallLink;
         [NonSerialized] private GUIStyle _memberBox;
@@ -88,6 +114,7 @@ namespace YLFramework.Editor.Help
         private string _hoverBlockKey;
         private bool _isDarkTheme;
         private float _readingWidth;
+        private Rect _readerViewport;
         private readonly HelpSearchHighlight _highlights = new HelpSearchHighlight();
         private readonly HashSet<string> _searchCollapsed = new HashSet<string>();
         private readonly HashSet<string> _detailExpanded = new HashSet<string>();
@@ -102,7 +129,7 @@ namespace YLFramework.Editor.Help
         private bool _revealInNav;
         private float _navViewportHeight;
 
-        /// <summary>返回导航使用的位置快照，保存页签、选中项、全局搜索、目录折叠与滚动位置。</summary>
+        /// <summary>返回导航使用的位置快照，包括目录、正文和成员筛选的当前位置。</summary>
         private struct Navigation
         {
             internal int Tab;
@@ -110,6 +137,11 @@ namespace YLFramework.Editor.Help
             internal string Api;
             internal string About;
             internal string Search;
+            internal string MemberSearch;
+            internal string ApiCategory;
+            internal string ApiStateId;
+            internal string OverloadKey;
+            internal bool IsDirectoryVisible;
             internal string[] Collapsed;
             internal string[] SearchCollapsed;
             internal Vector2 Reader;
@@ -117,10 +149,10 @@ namespace YLFramework.Editor.Help
         }
 
         /// <summary>从公共菜单打开窗口，保留当前模块选择。</summary>
-        [MenuItem(MenuPath)]
+        [MenuItem(MenuPath, false, 120)]
         private static void OpenMenu() => Open();
 
-        /// <summary>打开公共窗口；可指定模块标识作为模块菜单的快捷入口。</summary>
+        /// <summary>打开公共帮助窗口，可按模块标识定位。</summary>
         /// <param name="moduleId">已注册的模块标识；null 保留当前选择，未注册标识回退到第一个模块。</param>
         /// <returns>已显示的公共帮助窗口，重复打开时复用现有窗口。</returns>
         public static HelpWindow Open(string moduleId = null)
@@ -139,7 +171,7 @@ namespace YLFramework.Editor.Help
         /// <summary>恢复窗口入口状态并订阅注册变化，将模块内容留到加载流程重建。</summary>
         private void OnEnable()
         {
-            titleContent = new GUIContent("项目帮助");
+            titleContent = new GUIContent(WindowTitle);
             minSize = new Vector2(440, 360);
             HelpRegistry.Changed += RegistryChanged;
             _registration = null;
@@ -173,12 +205,15 @@ namespace YLFramework.Editor.Help
         {
             search = guideId = apiId = aboutId = "";
             tab = 0;
+            _isDirectoryVisible = false;
             _navScroll = _readerScroll = Vector2.zero;
             collapsedGroups.Clear();
             hasInitializedGroups = false;
             _searchCollapsed.Clear();
             _detailExpanded.Clear();
             _codeScroll.Clear();
+            _codeRenderer?.Clear();
+            _wrappedCodeRenderer?.Clear();
             _history.Clear();
             memberSearch = "";
             apiCategory = "";
@@ -223,7 +258,7 @@ namespace YLFramework.Editor.Help
             _module = next?.Create();
             _index = _module == null ? Array.Empty<HelpApiType>() : HelpApiIndex.Build(_module);
             _shortNamespaces = _index.Select(entry => entry.Type.Namespace).Where(name => !string.IsNullOrEmpty(name)).Distinct().ToArray();
-            titleContent = new GUIContent(next == null ? "项目帮助" : next.DisplayName + " 帮助");
+            titleContent = new GUIContent(next == null ? WindowTitle : $"YL {next.DisplayName} 帮助");
             _filterKey = null;
             _history.Clear();
             _detailExpanded.Clear();
@@ -252,6 +287,7 @@ namespace YLFramework.Editor.Help
         /// <summary>退订注册变化，销毁窗口自有字体与纹理，并丢弃依赖它们的样式和高亮缓存。</summary>
         private void OnDisable()
         {
+            ReleaseSplitter();
             HelpRegistry.Changed -= RegistryChanged;
             // 动态字体与成员块纹理由当前窗口创建和销毁；GUIStyle 是窗口副本，不修改 EditorStyles 的共享样式。
             if (_monoFont)
@@ -286,7 +322,11 @@ namespace YLFramework.Editor.Help
             _tag = null;
             _palette = null;
             _highlights.Clear();
+            _codeRenderer = null;
+            _wrappedCodeRenderer = null;
         }
+
+        private void OnLostFocus() => ReleaseSplitter();
 
         /// <summary>在复制提示有效期间驱动重绘，到期后清除按钮反馈。</summary>
         private void OnInspectorUpdate()
@@ -309,7 +349,7 @@ namespace YLFramework.Editor.Help
         {
             var dark = EditorGUIUtility.isProSkin;
             // 样式字段是 NonSerialized：域重载后会变 null 需要重建；皮肤切换时配色也要更新。
-            if (_body != null && _headerTitle != null && _notice != null && _isDarkTheme == dark)
+            if (_body != null && _searchPlaceholder != null && _notice != null && _isDarkTheme == dark)
             {
                 return;
             }
@@ -332,13 +372,6 @@ namespace YLFramework.Editor.Help
             _body.normal.textColor = dark ? new Color(0.86f, 0.87f, 0.88f) : new Color(0.17f, 0.18f, 0.20f);
             _title = new GUIStyle(_body) { fontSize = 24, fontStyle = FontStyle.Bold, padding = new RectOffset(0, 0, 3, 10) };
             _title.normal.textColor = dark ? new Color(0.96f, 0.97f, 0.98f) : new Color(0.10f, 0.11f, 0.13f);
-            _headerTitle = new GUIStyle(_title)
-            {
-                fontSize = 20,
-                wordWrap = false,
-                alignment = TextAnchor.MiddleLeft,
-                padding = new RectOffset(0, 0, 0, 0)
-            };
             _heading = new GUIStyle(_body) { fontSize = 18, fontStyle = FontStyle.Bold, padding = new RectOffset(0, 0, 20, 8) };
             _heading.normal.textColor = dark ? new Color(0.92f, 0.93f, 0.95f) : new Color(0.12f, 0.13f, 0.15f);
             _subheading = new GUIStyle(_body) { fontSize = 15, fontStyle = FontStyle.Bold, padding = new RectOffset(0, 0, 12, 5) };
@@ -410,6 +443,13 @@ namespace YLFramework.Editor.Help
                 alignment = TextAnchor.MiddleLeft,
                 padding = new RectOffset(Mathf.Max(20, EditorStyles.toolbarSearchField.padding.left), 6, 4, 4)
             };
+            _searchPlaceholder = new GUIStyle(_small)
+            {
+                alignment = TextAnchor.MiddleLeft,
+                clipping = TextClipping.Clip,
+                wordWrap = false,
+                padding = _searchField.padding
+            };
             _button = new GUIStyle(GUI.skin.button)
             {
                 fixedHeight = 0,
@@ -443,7 +483,7 @@ namespace YLFramework.Editor.Help
                 padding = new RectOffset(0, 0, 0, 0)
             };
             _memberName.normal.textColor = dark ? new Color(0.93f, 0.94f, 0.96f) : new Color(0.10f, 0.12f, 0.15f);
-            _memberBrief = new GUIStyle(_memberName) { fontStyle = FontStyle.Normal, fontSize = 13 };
+            _memberBrief = new GUIStyle(_memberName) { fontStyle = FontStyle.Normal };
             _memberBrief.normal.textColor = _palette.Muted;
             _memberSummary = new GUIStyle(_body)
             {
@@ -479,6 +519,8 @@ namespace YLFramework.Editor.Help
             _chipSelected = new GUIStyle(_chip) { fontStyle = FontStyle.Bold };
             _chipSelected.normal.textColor = dark ? Color.white : new Color(0.06f, 0.13f, 0.20f);
             _codeWrap = new GUIStyle(_code) { wordWrap = true };
+            _codeRenderer = new CSharpCodeRenderer(_code, dark);
+            _wrappedCodeRenderer = new CSharpCodeRenderer(_codeWrap, dark);
             _bodyClamp = new GUIStyle(_body) { clipping = TextClipping.Clip };
             _smallLink = new GUIStyle(EditorStyles.linkLabel) { fontSize = 13, wordWrap = false, richText = false };
             // 成员信息块：3 个状态各一张九宫格圆角纹理（底色、细边框、左侧强调线）。
@@ -533,6 +575,11 @@ namespace YLFramework.Editor.Help
             }
 
             var header = new HelpHeaderLayout(position.width);
+            if (header.IsCompact || position.height < header.BodyY + 36f)
+            {
+                ReleaseSplitter();
+            }
+
             if (position.width < 360 || position.height < header.BodyY + 36)
             {
                 GUI.Label(new Rect(6, 6, Mathf.Max(0, position.width - 12), Mathf.Max(0, position.height - 12)),
@@ -547,25 +594,49 @@ namespace YLFramework.Editor.Help
             DrawHeader(header);
             UpdateResults();
             var body = new Rect(0, header.BodyY, position.width, Mathf.Max(0, position.height - header.BodyY));
-            sidebarWidth = ClampSidebar(sidebarWidth, body.width);
-            var nav = new Rect(body.x, body.y, sidebarWidth, body.height);
-            var splitter = new Rect(nav.xMax, body.y, 6, body.height);
-            var reading = new Rect(splitter.xMax, body.y, Mathf.Max(0, body.width - splitter.xMax), body.height);
+            if (header.IsCompact)
+            {
+                if (_isDirectoryVisible)
+                {
+                    DrawNavigation(body);
+                }
+                else
+                {
+                    DrawReader(body);
+                }
+
+                return;
+            }
+
+            float visibleSidebarWidth = ClampSidebar(sidebarWidth, body.width);
+            var nav = new Rect(body.x, body.y, visibleSidebarWidth, body.height);
+            var splitter = new Rect(nav.xMax, body.y, SplitterWidthPoints, body.height);
+            var reading = new Rect(splitter.xMax, body.y, body.xMax - splitter.xMax, body.height);
             DrawSplitter(splitter, body.width);
             DrawNavigation(nav);
             DrawReader(reading);
         }
 
-        /// <summary>限制侧栏宽度：下限 132；窗口够宽时为正文区保留至少 240 像素。</summary>
-        internal static float ClampSidebar(float width, float windowWidth) => Mathf.Clamp(width, 132, Mathf.Max(132, windowWidth - 240));
+        /// <summary>计算宽窗侧栏的显示宽度，为正文区和分隔条留出空间。</summary>
+        internal static float ClampSidebar(float width, float windowWidth)
+        {
+            float maximum = Mathf.Min(MaxSidebarWidthPoints, windowWidth - SplitterWidthPoints - MinReaderWidthPoints);
+            return Mathf.Clamp(width, MinSidebarWidthPoints, Mathf.Max(MinSidebarWidthPoints, maximum));
+        }
 
         /// <summary>绘制模块选择、返回和全局搜索入口；条件变化时终止旧布局事件以待重绘。</summary>
         private void DrawHeader(HelpHeaderLayout layout)
         {
             EditorGUI.DrawRect(new Rect(0, 0, position.width, layout.BodyY), _palette.HeaderBg);
             HelpDraw.Rule(new Rect(0, layout.BodyY - 1, position.width, 1), _palette.HeaderRule);
-            EditorGUI.DrawRect(new Rect(layout.Title.x - 8, layout.Title.y + 4, 3, layout.Title.height - 8), _palette.TabAccent);
-            GUI.Label(layout.Title, "项目帮助", _headerTitle);
+            using (new EditorGUI.DisabledScope(_history.Count == 0))
+            {
+                if (GUI.Button(layout.Back, new GUIContent("返回", "返回上一阅读位置（Alt+左箭头）"), _button))
+                {
+                    GoBack();
+                }
+            }
+
             using (new EditorGUI.DisabledScope(_registrations.Length == 0))
             {
                 var selected = Array.FindIndex(_registrations, module => module.Id == moduleId);
@@ -577,40 +648,58 @@ namespace YLFramework.Editor.Help
                     GUIUtility.ExitGUI();
                 }
             }
-            using (new EditorGUI.DisabledScope(_history.Count == 0))
+
+            if (layout.IsCompact &&
+                GUI.Button(layout.PaneToggle, _isDirectoryVisible ? _showReader : _showDirectory, _button))
             {
-                if (GUI.Button(layout.Back, new GUIContent("返回", "返回上一阅读位置（Alt+左箭头）"), _button))
-                {
-                    GoBack();
-                }
+                SetDirectoryVisible(!_isDirectoryVisible);
             }
 
             DrawTabs(layout);
-            GUI.SetNextControlName("ProjectHelpSearch");
-            var search = GUI.TextField(layout.Search, this.search, _searchField);
-            using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(this.search)))
+            string query = DrawSearch(layout.Search, layout.Clear, SearchControl, search, _searchHints[tab]);
+            if (query != search)
             {
-                if (GUI.Button(layout.Clear, "清空", _button))
-                {
-                    search = "";
-                }
-            }
-
-            if (search != this.search)
-            {
-                this.search = search;
+                search = query;
                 _searchCollapsed.Clear();
                 _navScroll = _readerScroll = Vector2.zero;
                 _filterKey = null;
                 _revealInNav = true;
+                if (layout.IsCompact && !string.IsNullOrWhiteSpace(query))
+                {
+                    _isDirectoryVisible = true;
+                }
+
                 _highlights.Clear();
-                // 过滤条件变化会改变后续布局与控件数量，终止本次事件后重绘。
+                // 搜索框保持焦点，下一次布局再绘制更新后的结果。
                 Repaint();
                 GUIUtility.ExitGUI();
             }
-            var scope = tab == 0 ? "搜索全部指南：标题、分组与正文；标题命中优先。" :
-                tab == 1 ? "搜索类型与成员：名称命中优先，支持 ActionKit.Sequence 限定名。" : "搜索关于信息、来源与说明。";
-            GUI.Label(layout.Scope, new GUIContent(scope + " 空格分词同时匹配。"), _small);
+        }
+
+        private string DrawSearch(Rect field, Rect clear, string controlName, string value, GUIContent hint)
+        {
+            GUI.SetNextControlName(controlName);
+            string query = GUI.TextField(field, value, _searchField);
+            if (Event.current.type == EventType.Repaint)
+            {
+                if (string.IsNullOrEmpty(value) && GUI.GetNameOfFocusedControl() != controlName)
+                {
+                    GUI.Label(field, hint, _searchPlaceholder);
+                }
+                else
+                {
+                    GUI.Label(field, new GUIContent("", hint.tooltip), GUIStyle.none);
+                }
+            }
+
+            using var disabled = new EditorGUI.DisabledScope(string.IsNullOrEmpty(value));
+            if (GUI.Button(clear, _clearSearch, _button))
+            {
+                EditorGUI.FocusTextInControl(controlName);
+                return "";
+            }
+
+            return query;
         }
 
         /// <summary>绘制指南、API 与关于页签，通过统一导航记录切换前的位置。</summary>
@@ -626,24 +715,20 @@ namespace YLFramework.Editor.Help
             {
                 var rect = layout.Tab(index);
                 var current = index == tab;
-                var inner = new Rect(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 3);
+                var inner = new Rect(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2);
                 if (current)
                 {
                     EditorGUI.DrawRect(inner, _palette.TabSelectedBg);
+                    EditorGUI.DrawRect(new Rect(inner.x, inner.yMax - 2, inner.width, 2), _palette.TabAccent);
                 }
                 else if (rect.Contains(Event.current.mousePosition))
                 {
                     EditorGUI.DrawRect(inner, _palette.TabHoverBg);
                 }
 
-                if (current)
-                {
-                    EditorGUI.DrawRect(new Rect(rect.x + 3, rect.yMax - 3, rect.width - 6, 2), _palette.TabAccent);
-                }
-
                 if (GUI.Button(rect, _tabs[index], current ? _tabCurrent : _tabButton) && !current)
                 {
-                    Navigate(index, index == 0 ? guideId : index == 1 ? apiId : aboutId, false);
+                    NavigateTo(index, index == 0 ? guideId : index == 1 ? apiId : aboutId, false, _isDirectoryVisible);
                 }
             }
         }
@@ -791,7 +876,7 @@ namespace YLFramework.Editor.Help
                 return;
             }
 
-            _navViewportHeight = Mathf.Max(1, rect.height - 40);
+            _navViewportHeight = Mathf.Max(1, rect.height - 10);
             EditorGUI.DrawRect(rect, _palette.NavBg);
             GUILayout.BeginArea(new Rect(rect.x + 4, rect.y + 5, rect.width - 8, rect.height - 10));
             _navScroll = EditorGUILayout.BeginScrollView(_navScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
@@ -807,7 +892,7 @@ namespace YLFramework.Editor.Help
             }
 
             GUILayout.Label(!searching ? $"{count} 项" :
-                memberCount > 0 ? $"找到 {count} 个类型、{memberCount} 个成员匹配" : $"找到 {count} 项匹配结果", _small);
+                memberCount > 0 ? $"类型 {count} · 成员 {memberCount}" : $"{count} 项结果", _small);
             GUILayout.Space(2);
             HelpDraw.Rule(GUILayoutUtility.GetRect(0, 1, GUILayout.ExpandWidth(true)), _palette.NavRule);
             GUILayout.Space(5);
@@ -824,7 +909,7 @@ namespace YLFramework.Editor.Help
                     var stripe = 0;
                     foreach (var topic in topics)
                     {
-                        DrawNavItem(topic.Id, topic.Title, topic.Summary, guideId, stripe++, searching ? "指南" : null);
+                        DrawNavItem(topic.Id, topic.Title, topic.Summary, guideId, stripe++);
                     }
                 }
             }
@@ -841,7 +926,7 @@ namespace YLFramework.Editor.Help
                     var stripe = 0;
                     foreach (var type in types)
                     {
-                        DrawNavItem(type.Id, type.Name, type.Summary, apiId, stripe++, searching ? "类型" : null);
+                        DrawNavItem(type.Id, type.Name, type.Summary, apiId, stripe++);
                         if (!searching || !_visibleMembers.TryGetValue(type.Id, out var members))
                         {
                             continue;
@@ -849,11 +934,10 @@ namespace YLFramework.Editor.Help
 
                         foreach (var member in members)
                         {
-                            var memberTitle = member.Name == ".ctor" ? type.Name + "()" : type.Name + "." + member.Name;
                             var memberType = type;
                             var memberEntry = member;
-                            DrawNavItem(type.Id + "::" + member.Signature, memberTitle, member.Signature, "", stripe++, member.Group, 14f,
-                                () => JumpToMember(memberType, memberEntry));
+                            DrawNavItem(type.Id + "::" + member.Signature, member.NavigationLabel, member.Signature, "", stripe++,
+                                14f, () => JumpToMember(memberType, memberEntry));
                         }
                     }
                 }
@@ -863,12 +947,12 @@ namespace YLFramework.Editor.Help
                 var stripe = 0;
                 foreach (var page in _visibleAbout)
                 {
-                    DrawNavItem(page.Id, page.Title, page.Summary, aboutId, stripe++, searching ? "关于" : null);
+                    DrawNavItem(page.Id, page.Title, page.Summary, aboutId, stripe++);
                 }
             }
             if (count == 0)
             {
-                GUILayout.Label("没有找到结果。可尝试类型名、方法名或中文功能词；清空搜索可恢复全部条目。", _body);
+                GUILayout.Label("没有匹配内容。可减少关键词或清空搜索。", _body);
             }
 
             EditorGUILayout.EndScrollView();
@@ -936,7 +1020,7 @@ namespace YLFramework.Editor.Help
 
         /// <summary>绘制可点击目录行，处理选中定位；自定义点击用于成员跳转，否则导航到页面或类型。</summary>
         private void DrawNavItem(string id, string title, string summary, string selected, int stripe,
-            string tag = null, float indent = 0f, Action click = null)
+            float indent = 0f, Action click = null)
         {
             var rect = GUILayoutUtility.GetRect(0, 29, GUILayout.ExpandWidth(true));
             var current = id == selected;
@@ -969,9 +1053,7 @@ namespace YLFramework.Editor.Help
                 _revealInNav = false;
                 Repaint();
             }
-            // 结果来源标签复用导航行：整行可点，标签前缀在文本层，不改变行高与配色。
-            var label = tag == null ? title : "[" + tag + "] " + title;
-            var tooltip = title + "\n" + summary;
+            var tooltip = string.IsNullOrWhiteSpace(summary) ? title : title + "\n" + summary;
             if (GUI.Button(rect, new GUIContent("", tooltip), GUIStyle.none))
             {
                 if (click != null)
@@ -982,26 +1064,29 @@ namespace YLFramework.Editor.Help
                 {
                     Navigate(tab, id, false);
                 }
+                else if (position.width < HelpHeaderLayout.CompactWidthPoints)
+                {
+                    // 搜索可能已选中首条结果，打开正文时仍要保存搜索目录的位置。
+                    if (!string.IsNullOrWhiteSpace(search))
+                    {
+                        SaveNavigation();
+                    }
+
+                    SetDirectoryVisible(false);
+                }
             }
-            GUI.Label(new Rect(rect.x + indent, rect.y, Mathf.Max(0, rect.width - indent), rect.height),
-                new GUIContent(label, tooltip), current ? _selectedNav : _nav);
+
+            var textRect = new Rect(rect.x + indent, rect.y, Mathf.Max(0, rect.width - indent), rect.height);
+            var style = current ? _selectedNav : _nav;
+            DrawHighlight(textRect, title, style);
+            GUI.Label(textRect, new GUIContent(title, tooltip), style);
         }
 
         /// <summary>从搜索结果跳到具体成员：切换类型、展开该成员并滚动到它的信息块。</summary>
         private void JumpToMember(HelpApiType type, HelpApiMember member)
         {
-            _history.Push(new Navigation
-            {
-                Tab = tab,
-                Guide = guideId,
-                Api = apiId,
-                About = aboutId,
-                Search = search,
-                Nav = _navScroll,
-                Reader = _readerScroll,
-                Collapsed = collapsedGroups.ToArray(),
-                SearchCollapsed = _searchCollapsed.ToArray()
-            });
+            SaveNavigation();
+            _isDirectoryVisible = false;
             tab = 1;
             apiId = type.Id;
             _apiStateId = type.Id;
@@ -1015,8 +1100,7 @@ namespace YLFramework.Editor.Help
             _filterKey = null;
             _revealInNav = true;
             _highlights.Clear();
-            Repaint();
-            GUIUtility.ExitGUI();
+            RefreshView();
         }
 
         /// <summary>以 hotControl 持有一次分隔条拖动，在正文宽度约束内更新侧栏宽度。</summary>
@@ -1029,21 +1113,32 @@ namespace YLFramework.Editor.Help
             var evt = Event.current;
             if (evt.type == EventType.MouseDown && evt.button == 0 && rect.Contains(evt.mousePosition))
             {
-                GUIUtility.hotControl = id;
+                _splitterHotControl = GUIUtility.hotControl = id;
+                _splitterGrabOffsetPoints = evt.mousePosition.x - rect.x;
                 evt.Use();
             }
-            else if (evt.type == EventType.MouseDrag && GUIUtility.hotControl == id)
+            else if (_splitterHotControl == id && GUIUtility.hotControl == id && evt.type == EventType.MouseDrag)
             {
-                sidebarWidth = ClampSidebar(evt.mousePosition.x, windowWidth);
+                sidebarWidth = ClampSidebar(evt.mousePosition.x - _splitterGrabOffsetPoints, windowWidth);
                 evt.Use();
                 Repaint();
                 GUIUtility.ExitGUI();
             }
-            else if (evt.type == EventType.MouseUp && GUIUtility.hotControl == id)
+            else if (_splitterHotControl == id && (evt.type == EventType.MouseUp || evt.type == EventType.Ignore))
             {
-                GUIUtility.hotControl = 0;
+                ReleaseSplitter();
                 evt.Use();
             }
+        }
+
+        private void ReleaseSplitter()
+        {
+            if (_splitterHotControl != 0 && GUIUtility.hotControl == _splitterHotControl)
+            {
+                GUIUtility.hotControl = 0;
+            }
+
+            _splitterHotControl = 0;
         }
 
         /// <summary>在阅读滚动区展示当前页面或类型，并在可用宽度变化时失效高亮几何。</summary>
@@ -1054,15 +1149,18 @@ namespace YLFramework.Editor.Help
                 return;
             }
 
-            var width = Mathf.Max(80, rect.width - 44);
-            // 阅读宽度变化后字符的像素位置失效，丢弃高亮几何缓存。
+            var area = new Rect(rect.x + ReaderInsetPoints, rect.y + 6, rect.width - ReaderInsetPoints * 2, rect.height - 12);
+            var scrollbar = GUI.skin.verticalScrollbar;
+            float width = Mathf.Max(1f, area.width - scrollbar.fixedWidth - scrollbar.margin.left);
+            // 阅读宽度变化后字符位置失效，丢弃高亮几何缓存。
             if (_readingWidth != width)
             {
                 _readingWidth = width;
                 _highlights.ClearGeometry();
             }
-            GUILayout.BeginArea(new Rect(rect.x + 16, rect.y + 6, rect.width - 22, rect.height - 12));
-            _readerScroll = EditorGUILayout.BeginScrollView(_readerScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
+            GUILayout.BeginArea(area);
+            _readerScroll = EditorGUILayout.BeginScrollView(_readerScroll, false, false, GUIStyle.none, scrollbar, GUIStyle.none);
+            _readerViewport = new Rect(_readerScroll, area.size);
             if (tab == 0)
             {
                 var topic = _visibleTopics.FirstOrDefault(entry => entry.Id == guideId);
@@ -1124,7 +1222,7 @@ namespace YLFramework.Editor.Help
                 return;
             }
             DrawText("没有匹配内容", _title, false);
-            DrawText("可清空搜索，或减少关键词。搜索按名称、说明与正文加权，空格分词且所有词都需要匹配。", _body, false);
+            DrawText("可减少关键词或清空搜索。", _body, false);
         }
 
         /// <summary>按内容块顺序绘制静态页面与精选 API；链接只在用户点击后打开。</summary>
@@ -1261,7 +1359,7 @@ namespace YLFramework.Editor.Help
             var header = new Rect(block.x + 1, block.y + 1, block.width - 2, 24);
             EditorGUI.DrawRect(header, _palette.CodeHeaderBg);
             HelpDraw.Rule(new Rect(header.x, header.yMax, header.width, 1), _palette.CodeBorder);
-            var tag = new GUIContent("C# · 只读");
+            var tag = new GUIContent("C#");
             var tagSize = _tag.CalcSize(tag);
             var tagRect = new Rect(block.x + 10, block.y + 3, tagSize.x + 10, 20);
             EditorGUI.DrawRect(tagRect, _palette.CodeTagBg);
@@ -1276,8 +1374,7 @@ namespace YLFramework.Editor.Help
                 Repaint();
             }
             var view = new Rect(block.x + 10, header.yMax + 8, inner, textHeight);
-            DrawHighlight(view, text, _codeWrap);
-            EditorGUI.SelectableLabel(view, text, _codeWrap);
+            DrawCodeText(view, text);
             GUILayout.Space(10);
         }
 
@@ -1388,28 +1485,24 @@ namespace YLFramework.Editor.Help
         /// <summary>绘制当前类型的局部搜索与分类，将筛选后的同名成员归为重载组。</summary>
         private void DrawMemberBrowser(HelpApiType type)
         {
-            GUILayout.Space(18);
             DrawText("成员", _sectionTitle);
-            GUILayout.BeginHorizontal();
-            GUI.SetNextControlName("ProjectHelpMemberSearch");
-            var search = GUILayout.TextField(memberSearch, _searchField, GUILayout.MinWidth(60));
-            using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(memberSearch)))
-            {
-                if (GUILayout.Button("清空", _button, GUILayout.Width(54), GUILayout.Height(26)))
-                {
-                    search = "";
-                }
-            }
-
-            GUILayout.EndHorizontal();
-            if (search != memberSearch)
+            var row = GUILayoutUtility.GetRect(_readingWidth, HelpHeaderLayout.ControlHeightPoints,
+                GUILayout.Width(_readingWidth));
+            var clear = new Rect(row.xMax - HelpHeaderLayout.ClearWidthPoints, row.y,
+                HelpHeaderLayout.ClearWidthPoints, row.height);
+            row.xMax = clear.xMin - HelpHeaderLayout.GapPoints;
+            // Unity 搜索框的背景会向左偏移 1 pt，在滚动区内补偿该偏移。
+            row.x += 1f;
+            string query = DrawSearch(row, clear, MemberSearchControl, memberSearch, _memberSearchHint);
+            if (query != memberSearch)
             {
                 // 过滤只改变可见行；已展开的成员详情按稳定键保留，重新可见时继续展开。
-                memberSearch = search;
+                memberSearch = query;
                 Repaint();
                 GUIUtility.ExitGUI();
             }
-            DrawText("搜索范围：当前类型的成员；名称命中优先，其次说明与签名；空格分词同时匹配（不改动全局搜索范围）。", _small, false);
+
+            GUILayout.Space(6);
             var groups = _memberGroups.Where(group => type.Entries.Any(entry => entry.Group == group)).ToArray();
             DrawCategoryChips(type, groups);
             if (type.Entries.Length == 0)
@@ -1588,7 +1681,7 @@ namespace YLFramework.Editor.Help
             GUI.Label(new Rect(header.x, header.y, nameWidth, nameHeight), new GUIContent(display, entry.Signature), _memberName);
             if (!string.IsNullOrEmpty(brief) && lineWidth > nameWidth + 10)
             {
-                GUI.Label(new Rect(header.x + nameWidth + 6, header.y, lineWidth - nameWidth - 6, nameHeight),
+                GUI.Label(new Rect(header.x + nameWidth, header.y, lineWidth - nameWidth, nameHeight),
                     new GUIContent(brief, entry.Signature), _memberBrief);
             }
 
@@ -1697,7 +1790,7 @@ namespace YLFramework.Editor.Help
             var codeArea = GUILayoutUtility.GetRect(inner, signatureHeight + 18, GUILayout.Width(inner));
             EditorGUI.DrawRect(codeArea, _palette.CodeBg);
             HelpDraw.Outline(codeArea, _palette.CodeBorder);
-            DrawSelectable(new Rect(codeArea.x + 9, codeArea.y + 9, codeInner, signatureHeight), entry.Signature, _codeWrap);
+            DrawCodeText(new Rect(codeArea.x + 9, codeArea.y + 9, codeInner, signatureHeight), entry.Signature);
             GUILayout.Space(4);
             // 摘要行已经在成员块顶部显示同一段 XML summary，这里不再重复渲染。
             var hasContent = false;
@@ -1748,9 +1841,18 @@ namespace YLFramework.Editor.Help
             }
 
             const float Gap = 10f;
+            bool hasType = !string.IsNullOrWhiteSpace(type);
             if (width < 340f)
             {
-                DrawTextAt(string.IsNullOrWhiteSpace(type) ? name : name + "  " + type, _code, width);
+                if (hasType)
+                {
+                    var label = name + "  " + type;
+                    DrawCodeText(GetTextRect(label, _codeWrap, width), label);
+                }
+                else
+                {
+                    DrawTextAt(name, _codeWrap, width);
+                }
                 if (!string.IsNullOrWhiteSpace(description))
                 {
                     DrawTextAt(description, _body, Mathf.Max(40, width - 14));
@@ -1760,26 +1862,27 @@ namespace YLFramework.Editor.Help
                 return;
             }
             var nameWidth = Mathf.Clamp(width * 0.22f, 60f, 150f);
-            var typeWidth = Mathf.Clamp(width * 0.30f, 80f, 220f);
-            var descriptionWidth = Mathf.Max(40f, width - nameWidth - typeWidth - Gap * 2);
-            var nameHeight = Mathf.Max(_code.lineHeight, _code.CalcHeight(new GUIContent(name ?? ""), nameWidth));
-            var typeHeight = Mathf.Max(_code.lineHeight, _code.CalcHeight(new GUIContent(type ?? ""), typeWidth));
+            var typeWidth = hasType ? Mathf.Clamp(width * 0.30f, 80f, 220f) : 0f;
+            var descriptionOffset = nameWidth + Gap + (hasType ? typeWidth + Gap : 0f);
+            var descriptionWidth = Mathf.Max(40f, width - descriptionOffset);
+            var nameHeight = Mathf.Max(_codeWrap.lineHeight, _codeWrap.CalcHeight(new GUIContent(name ?? ""), nameWidth));
+            var typeHeight = hasType ? Mathf.Max(_codeWrap.lineHeight, _codeWrap.CalcHeight(new GUIContent(type), typeWidth)) : 0f;
             var descriptionHeight = Mathf.Max(_body.lineHeight, _body.CalcHeight(new GUIContent(description ?? ""), descriptionWidth));
             var height = Mathf.Max(nameHeight, Mathf.Max(typeHeight, descriptionHeight));
             var row = GUILayoutUtility.GetRect(width, height, GUILayout.Width(width));
             if (!string.IsNullOrWhiteSpace(name))
             {
-                DrawSelectable(new Rect(row.x, row.y, nameWidth, height), name, _code);
+                DrawSelectable(new Rect(row.x, row.y, nameWidth, height), name, _codeWrap);
             }
 
-            if (!string.IsNullOrWhiteSpace(type))
+            if (hasType)
             {
-                DrawSelectable(new Rect(row.x + nameWidth + Gap, row.y, typeWidth, height), type, _code);
+                DrawCodeText(new Rect(row.x + nameWidth + Gap, row.y, typeWidth, height), type);
             }
 
             if (!string.IsNullOrWhiteSpace(description))
             {
-                DrawSelectable(new Rect(row.x + nameWidth + typeWidth + Gap * 2, row.y, descriptionWidth, height), description, _body);
+                DrawSelectable(new Rect(row.x + descriptionOffset, row.y, descriptionWidth, height), description, _body);
             }
 
             GUILayout.Space(2);
@@ -1813,7 +1916,7 @@ namespace YLFramework.Editor.Help
             if (member is FieldInfo field)
             {
                 return field.DeclaringType != null && field.DeclaringType.IsEnum
-                ? "= " + field.GetRawConstantValue()
+                ? " = " + field.GetRawConstantValue()
                 : ": " + HelpApiFormatter.FormatType(field.FieldType, _shortNamespaces);
             }
 
@@ -1950,9 +2053,13 @@ namespace YLFramework.Editor.Help
                 return;
             }
 
+            DrawSelectable(GetTextRect(text, style, width), text, style, highlight);
+        }
+
+        private static Rect GetTextRect(string text, GUIStyle style, float width)
+        {
             var height = Mathf.Max(style.lineHeight, style.CalcHeight(new GUIContent(text), width));
-            var rect = GUILayoutUtility.GetRect(width, height, GUILayout.Width(width));
-            DrawSelectable(rect, text, style, highlight);
+            return GUILayoutUtility.GetRect(width, height, GUILayout.Width(width));
         }
 
         /// <summary>将全局搜索词同步给高亮缓存，并在目标文字下绘制匹配背景。</summary>
@@ -1971,6 +2078,12 @@ namespace YLFramework.Editor.Help
             }
 
             EditorGUI.SelectableLabel(rect, text, style);
+        }
+
+        private void DrawCodeText(Rect rect, string text)
+        {
+            DrawHighlight(EditorGUI.IndentedRect(rect), text, _codeWrap);
+            _wrappedCodeRenderer.DrawSelectable(rect, text);
         }
 
         /// <summary>按正文高度绘制带图标和边框的提示块，空内容不占用布局。</summary>
@@ -2010,10 +2123,9 @@ namespace YLFramework.Editor.Help
         /// <summary>绘制只读代码块及复制反馈，按稳定键保留各块独立的滚动位置。</summary>
         private void DrawCode(string key, string text)
         {
-            var label = new GUIContent(text);
-            var codeWidth = _code.CalcSize(label).x + 16;
-            var textHeight = Mathf.Max(_code.lineHeight, _code.CalcHeight(label, codeWidth));
-            var codeHeight = textHeight + 20;
+            var textSize = _codeRenderer.GetNaturalSize(text);
+            var codeWidth = textSize.x + 20;
+            var codeHeight = textSize.y + 20;
             // 高度按文本估算并限制在 96~384；横向需要滚动时额外留出滚动条的空间。
             var height = Mathf.Clamp(codeHeight + 46 + (codeWidth > _readingWidth - 24 ? 16 : 0), 96, 384);
             var block = GUILayoutUtility.GetRect(_readingWidth, height, GUILayout.Width(_readingWidth));
@@ -2022,7 +2134,7 @@ namespace YLFramework.Editor.Help
             var header = new Rect(block.x, block.y, block.width, 30);
             EditorGUI.DrawRect(header, _palette.CodeHeaderBg);
             HelpDraw.Rule(new Rect(header.x + 1, header.yMax - 1, header.width - 2, 1), _palette.CodeBorder);
-            var tag = new GUIContent("C# · 只读");
+            var tag = new GUIContent("C#");
             var tagSize = _tag.CalcSize(tag);
             var tagRect = new Rect(block.x + 10, block.y + 5, tagSize.x + 10, 20);
             EditorGUI.DrawRect(tagRect, _palette.CodeTagBg);
@@ -2040,14 +2152,27 @@ namespace YLFramework.Editor.Help
             _codeScroll.TryGetValue(key, out var scroll);
             var content = new Rect(0, 0, Mathf.Max(view.width - 16, codeWidth), Mathf.Max(view.height - 16, codeHeight));
             scroll = GUI.BeginScrollView(view, scroll, content);
-            DrawSelectable(new Rect(10, 8, content.width - 20, textHeight), text, _code);
+            // 把正文与代码的裁剪交集转换到代码内容坐标。Unity 继续负责滚动条与像素裁剪。
+            var viewport = Rect.MinMaxRect(Mathf.Max(view.xMin, _readerViewport.xMin), Mathf.Max(view.yMin, _readerViewport.yMin),
+                Mathf.Min(view.xMax, _readerViewport.xMax), Mathf.Min(view.yMax, _readerViewport.yMax));
+            viewport.position += scroll - view.position;
+            var textRect = new Rect(new Vector2(10, 8), textSize);
+            var visible = _codeRenderer.GetVisibleRuns(textRect, text, viewport);
+            _highlights.SetQuery(search);
+            _highlights.DrawVisibleCode(EditorGUI.IndentedRect(textRect), text, _code, visible, _isDarkTheme);
+            // 原生选区覆盖行尾空白，并与不换行的着色布局一样使用稳定宽度。滚动视口负责裁剪。
+            var selectionWidth = Mathf.Max(textRect.width, position.width);
+            var selectionRect = new Rect(textRect.position, new Vector2(selectionWidth, textRect.height));
+            _codeRenderer.DrawSelectable(textRect, text, visible, selectionRect);
             GUI.EndScrollView();
             _codeScroll[key] = scroll;
             GUILayout.Space(10);
         }
 
         /// <summary>记录当前位置后切换页签或条目，可按链接语义清除全局搜索并回到正文顶部。</summary>
-        private void Navigate(int tab, string id, bool clearSearch)
+        private void Navigate(int tab, string id, bool clearSearch) => NavigateTo(tab, id, clearSearch, false);
+
+        private void SaveNavigation()
         {
             _history.Push(new Navigation
             {
@@ -2056,11 +2181,22 @@ namespace YLFramework.Editor.Help
                 Api = apiId,
                 About = aboutId,
                 Search = search,
+                MemberSearch = memberSearch,
+                ApiCategory = apiCategory,
+                ApiStateId = _apiStateId,
+                OverloadKey = _overloadKey,
+                IsDirectoryVisible = _isDirectoryVisible,
                 Nav = _navScroll,
                 Reader = _readerScroll,
                 Collapsed = collapsedGroups.ToArray(),
                 SearchCollapsed = _searchCollapsed.ToArray()
             });
+        }
+
+        private void NavigateTo(int tab, string id, bool clearSearch, bool isDirectoryVisible)
+        {
+            SaveNavigation();
+            _isDirectoryVisible = isDirectoryVisible;
             if (this.tab != tab)
             {
                 _navScroll = Vector2.zero;
@@ -2088,9 +2224,9 @@ namespace YLFramework.Editor.Help
             _readerScroll = Vector2.zero;
             _filterKey = null;
             _revealInNav = true;
+            _revealMemberKey = null;
             _highlights.Clear();
-            Repaint();
-            GUIUtility.ExitGUI();
+            RefreshView();
         }
 
         /// <summary>恢复最近的导航位置快照；调用方须先确认历史栈非空。</summary>
@@ -2102,6 +2238,11 @@ namespace YLFramework.Editor.Help
             apiId = previous.Api;
             aboutId = previous.About;
             search = previous.Search;
+            memberSearch = previous.MemberSearch;
+            apiCategory = previous.ApiCategory;
+            _apiStateId = previous.ApiStateId;
+            _overloadKey = previous.OverloadKey;
+            _isDirectoryVisible = previous.IsDirectoryVisible;
             _navScroll = previous.Nav;
             _readerScroll = previous.Reader;
             _filterKey = null;
@@ -2112,6 +2253,18 @@ namespace YLFramework.Editor.Help
             _revealInNav = false;
             _revealMemberKey = null;
             _highlights.Clear();
+            RefreshView();
+        }
+
+        private void SetDirectoryVisible(bool visible)
+        {
+            _isDirectoryVisible = visible;
+            RefreshView();
+        }
+
+        private void RefreshView()
+        {
+            GUI.FocusControl(null);
             Repaint();
             GUIUtility.ExitGUI();
         }

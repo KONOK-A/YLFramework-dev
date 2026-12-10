@@ -53,13 +53,13 @@ namespace YLFramework.Skill
         [Header("持续时间")]
         public float duration;
         /// <summary>允许并行释放的技能 ID；运行判定允许双方任一列表声明对方。</summary>
-        [Tooltip("能够同时释放的技能(默认所有的技能都不能同时释放)")]
-        [Header("能够同时释放的技能(默认所有的技能都不能同时释放)")]
+        [Tooltip("同一宿主的两个技能，任一方配置对方的 ID 即可通过同时释放检查。同 ID 的技能不能同时释放。")]
+        [Header("可同时释放的技能")]
 
         [global::YLFramework.Excel.ExcelColumnName("canbe_released_at_the_same_time")] public List<int> simultaneousSkillIds = new List<int>();
         /// <summary>初始化主动取消开关，仅约束 Cancel，不阻止强制 Interrupt。</summary>
-        [Tooltip("是否能够主动取消")]
-        [Header("是否能够主动取消")]
+        [Tooltip("开启后，Cancel() 可取消正在释放的技能。Interrupt() 强制中断，独立于此开关。")]
+        [Header("允许主动取消")]
         [global::YLFramework.Excel.ExcelColumnName("active_cancellation")] public bool allowCancellation;
 
         /// <summary>供业务和作者工具显示的技能说明。</summary>

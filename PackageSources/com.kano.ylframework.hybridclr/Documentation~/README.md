@@ -38,7 +38,7 @@ UPM 必须实际解析为 Git 来源，lock 的 URL 与上项一致，hash 必�
 
 使用官方 Installer 显式准备项目本地 LocalIl2CppData，启用 HybridCLR 且 `useGlobalIl2cpp=false`。本适配不自动安装、切换后端或改共享 Editor。SDK/native、独立维护补丁及其许可证不在包内；若使用维护 native，应另外保留来源、patch、文件清单、安装树和最终 Player/AOT 指纹。版本标记相同不能单独证明 native 来源或可用性。
 
-当前原生构建只接受 Windows Editor、已激活的 `StandaloneWindows64`、IL2CPP、`.NET Framework` API Compatibility、精确匹配的 Development 设置，以及已安装的 Windows IL2CPP build support、Visual Studio x64 C++ 工具和 Windows 10/11 SDK。生成可运行 Player 时 `Build Scripts Only` 与 Windows `Create Solution` 都必须为 false，导出 Visual Studio 工程不是 Player 成功。
+当前原生构建只接受 Windows Editor、已激活的 `StandaloneWindows64`、IL2CPP、`.NET Framework` API Compatibility、精确匹配的 `Development Build` 设置，以及已安装的 Windows IL2CPP build support、Visual Studio x64 C++ 工具和 Windows 10/11 SDK。生成可运行 Player 时 `Build Scripts Only` 与 Windows `Create Solution` 都必须为 false，导出 Visual Studio 工程不是 Player 成功。
 
 这些是当前实现门禁，不是全部 Unity 补丁、High stripping、其他平台或任意动态泛型的通过承诺。每种 Editor/SDK/native/后端/裁剪组合仍需自己的真实验证。
 
@@ -48,7 +48,7 @@ Runtime 的 Native 入口也仅供 Windows IL2CPP 使用，Mono Player 或其他
 
 先在官方 HybridCLRSettings 登记热更 asmdef 或外部 DLL 的明确集合。不使用 Assembly-CSharp，不让 AOT 静态引用热更类型，也不手写 DLL 加载顺序。
 
-打开 `YLFramework/Integrations/HybridCLR` 选择配置；单独创建 Profile 的菜单是 `Assets/Create/YLFramework/HybridCLR/Build Profile`。显式选择现有官方 Settings 和可写代码 Group，不创建私有资源项目，也不修改官方热更登记。
+打开 `YLFramework/HybridCLR 构建`，从顶栏选择已有配置，也可点击「新建」。单独创建配置的菜单是 `Assets/Create/YLFramework/HybridCLR 构建配置`。在配置区选择现有的「Addressables 设置」及其可写「代码分组」，然后点击顶栏「保存」。窄窗可通过「配置」「构建」「结果」页签切换。
 
 `HybridCLRBuildProfile` 当前字段如下，不用其他拼写推断数据：
 
@@ -56,8 +56,9 @@ Runtime 的 Native 入口也仅供 Windows IL2CPP 使用，Mono Player 或其他
 | --- | --- |
 | `schemaVersion` | Addressables 构建配置的格式版本，必须为 `2` |
 | `addressableSettings` / `codeGroup` | 当前官方默认 Settings 及其明确选择的可写代码 Group |
-| `projectId` / `target` / `appContentCompatibilityId` | 规范地址前缀、构建目标和原生基座兼容身份 |
-| `development` | 与当前 Editor / Player 选项精确匹配的 Development 标记 |
+| `projectId` | Project ID，用于生成 Addressables 代码地址和校验代码清单的项目归属 |
+| `target` / `appContentCompatibilityId` | 构建目标和原生基座兼容身份 |
+| `development` | 与当前 Unity 构建设置和 Player 选项匹配的 Development Build 标记 |
 | `generatedAssetDirectory` | 本配置拥有的 Assets 相对生成根 |
 | `baselineDirectory` | 持久冻结基线绝对目录；不在 Assets、Packages、Library、Temp 内 |
 | `hotUpdateAssemblies` | 项目入口的精确程序集简单名称；空集合表示官方全量 |
@@ -69,7 +70,7 @@ Runtime 的 Native 入口也仅供 Windows IL2CPP 使用，Mono Player 或其他
 
 ### 生成资源映射与归属
 
-按生成文件 GUID 登记到代码 Group，使用 `projectId` 加以下相对地址。选择官方 Entries，不使用文件夹别名或私有分包规则：
+按生成文件 GUID 登记到代码 Group，使用 `projectId` 加以下相对地址。选择官方 Entries，不使用文件夹别名或私有分包规则。需要手动登记已有生成资产时，在「构建」页点击「登记已生成的 Addressables 条目」，完成后保存对应分组和设置。
 
 ```text
 hybridclr/manifest.json
@@ -84,11 +85,11 @@ owner 记录、原生生成目录及原始 `.dll` 不进入 Entries。其他 Gro
 ## 构建新基座
 
 1. 在专用构建工程准备上述 SDK/native、目标与工具链，保存所有输入。
-2. 准备官方本地或远端 Load/Build 路径。需要启动更新时，显式开启远端 Catalog 并在官方 Settings 禁用自动启动检查。
-3. 在窗口执行“检查配置”，查看入口、当前 Player 脚本图/外部 DLL、目录与映射。这个检查可在 Mono Editor 执行，不代表正式编译或原生可用。
-4. 执行“检查原生构建环境”，即 `HybridCLRBuildPipeline.Validate(profile)`，处理严格 Preflight 的首因。
-5. 使用窗口构建新基座，或调用 `HybridCLRBuildPipeline.BuildBasePlayer` 提交新/空 Player 输出目录及与 enabled scenes 完全一致的场景列表。绑定了 baseProfile 的项目不能执行此操作。
-6. 读取真实阶段报告、Player 输出和最终冻结基线，不能只检查生成目录存在或某条成功日志。
+2. 为代码分组配置非本地 Load Path，在 Addressables Settings 中开启 `Build Remote Catalog`，并将 `Build Addressables on Player Build` 设为 `Do not Build Addressables content on Player build`。如果应用自行检查更新，开启 `Only update catalogs manually`。
+3. 在「构建」页点击「检查构建输入（只读）」，查看入口、当前 Player 脚本图/外部 DLL、目录与映射。这个检查可在 Mono Editor 执行，不代表正式编译或原生可用。
+4. 点击「检查原生构建环境」，即 `HybridCLRBuildPipeline.Validate(profile)`，处理严格 Preflight 的首因。
+5. 点击「构建新基座」，选择新建或空目录中的 Player 输出路径并确认。脚本使用 `HybridCLRBuildPipeline.BuildBasePlayer`，提交相同的输出要求及与 enabled scenes 完全一致的场景列表。使用基座所属配置执行此操作。
+6. 在自动打开的「结果」页核对中文阶段结果、Player 路径和最终冻结基线。失败时先查看首个失败阶段，可展开「异常与诊断」或点击「复制报告」。切换配置后结果清空。
 
 编译和生成原生桥接后提交 manifest/metadata 与 DLL，并通过 `BuildPlayerContent` 生成正式内容。若官方内容新增了链接根，基座以其 `link.xml` 再剥离一次；不能稳定到相同链接输入就拒绝构建。最终 Player 的 AOT 字节和身份必须与准备阶段匹配，才冻结基线。
 
@@ -102,12 +103,12 @@ owner 记录、原生生成目录及原始 `.dll` 不进入 Entries。其他 Gro
 
 PlayerBuildHash 是构建输出身份，不是运行成功证明。AOT / native / 程序集 API、泛型或裁剪输入变化时，即使程序集名称相同也不代表基座兼容。
 
-热更代码改变后调用 `HybridCLRBuildPipeline.PublishPatch`。它针对冻结 AOT 校验新编译输出，提交代码资源，并用该基座的内容状态执行官方 Content Update。不会重新剥离 AOT、构建 Player、改写冻结基线或自动部署。
+热更代码改变后，在「构建」页点击「构建内容更新」，或调用 `HybridCLRBuildPipeline.PublishPatch`。它针对冻结 AOT 校验新编译输出，提交代码资源，并用该基座的内容状态执行官方 Content Update。运行中的应用需要重启以加载更新后的代码。这个流程不会重新剥离 AOT、构建 Player、改写冻结基线或自动部署。
 
 以下情况须使用新目录、新兼容号与新基座，不覆盖冻结制品：
 
 - 增加官方全局热更登记，或出现未登记的 AOT metadata、泛型/native bridge、反向回调、calli、P/Invoke 需求。
-- 基座 owner、工具/设置身份、平台、Development、兼容号不符，或冻结基线缺失、损坏、混入未知文件。
+- 基座 owner、工具/设置身份、平台、`Development Build`、兼容号不符，或冻结基线缺失、损坏、混入未知文件。
 - 应用改变 native / AOT 输入，不能再证明补丁属于现有基座的冻结能力集合。
 
 静态分析只覆盖静态可见需求，不承诺任意反射/动态泛型安全。项目入口可以在同一基座已经登记的集合内重新选择，但选择必须明确。
@@ -120,7 +121,7 @@ PlayerBuildHash 是构建输出身份，不是运行成功证明。AOT / native 
 
 原生编译、剥离、桥接与冻结登记覆盖官方全局并集。基线的 `InitialManifest` 表示全局登记，不等于某个项目实际发布的 manifest。
 
-项目 B 可把 `baseProfile` 指向未绑定其他配置的拥有者 A。两者共享规范基线目录、目标、Development 与兼容号，各自保留 `projectId` 和生成目录。拒绝自引用、链式绑定或错误 owner。
+项目 B 可把 `baseProfile` 指向未绑定其他配置的拥有者 A。两者共享规范基线目录、目标、`Development Build` 与兼容号，各自保留 `projectId` 和生成目录。拒绝自引用、链式绑定或错误 owner。
 
 B 首发也走 PublishPatch，不再次构建 Player；其热更集合、metadata 与 native 需求必须是 A 冻结登记的子集。目录中存在某个 AOT DLL 不等于它已经登记为可用 metadata。
 

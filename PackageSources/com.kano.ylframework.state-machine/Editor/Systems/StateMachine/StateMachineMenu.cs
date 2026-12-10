@@ -7,7 +7,7 @@ namespace YLFramework.Editor.StateMachine
     internal class StateMachineMenu
     {
         /// <summary>启动配置资产命名流程，由专用创建器补齐内置节点而非仅创建空资产。</summary>
-        [MenuItem("Assets/Create/YLFramework/Asset FSM/FSMController")]
+        [MenuItem("Assets/Create/YLFramework/玩法/状态机控制器", false, 16)]
         static void CreateFsm()
         {
 
@@ -44,7 +44,7 @@ namespace YLFramework.Editor.StateMachine
         }
 
         /// <summary>打开或显示状态机图编辑窗口。</summary>
-        [MenuItem("Window/YLFramework/Asset FSM/StateMachineWindow", false, 4000)]
+        [MenuItem("YLFramework/玩法/状态机编辑器", false, 38)]
         static void StateMachineWindow()
         {
             FsmEditorWindow window = EditorWindow.GetWindow<FsmEditorWindow>();
@@ -52,7 +52,7 @@ namespace YLFramework.Editor.StateMachine
         }
 
         /// <summary>在 Project 窗口中启动状态脚本命名及模板创建流程。</summary>
-        [MenuItem("Assets/Create/YLFramework/Asset FSM/FSMState")]
+        [MenuItem("Assets/Create/YLFramework/玩法/状态机状态脚本", false, 17)]
         static void CreateFsmState()
         {
             FsmStateCreator stateCreator = ScriptableObject.CreateInstance<FsmStateCreator>();
@@ -63,17 +63,5 @@ namespace YLFramework.Editor.StateMachine
 
             ProjectWindowUtil.StartNameEditingIfProjectWindowExists(stateCreator.GetInstanceID(), stateCreator, fileName, (Texture2D)content.image, string.Empty);
         }
-
-        /// <summary>打开状态机模块的关于窗口。</summary>
-        [MenuItem("Window/YLFramework/Asset FSM/About", false, 5000)]
-        static void About()
-        {
-            //Debug.Log("About");
-            Rect rect = new Rect(0, 0, 550, 350);
-            FsmAboutWindow window = EditorWindow.GetWindowWithRect<FsmAboutWindow>(rect, true, "About YL Asset FSM");
-            window.Show();
-        }
-
     }
-
 }

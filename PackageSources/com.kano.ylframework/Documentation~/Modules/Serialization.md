@@ -57,13 +57,14 @@ Unity 保存 `datas` 列表，每行使用 `Key` / `Value` 字段；列表是事
 
 ## Inspector 操作
 
-- 原生 Drawer 展示条目、有效数量与重复行号，单对象支持增删、重排、字段编辑、Undo/Redo 和 Prefab override/apply/revert。
-- 多对象按目标分别诊断，保留 mixed-value 字段编辑；禁止整组列表增删和重排。列表长度不同或字段缺失时，整组字段编辑也被禁用，应单独选择目标修复。
+- 摘要显示「条目 N · 有效 M · 无效 K」。有问题时，可点「查看问题」在滚动区按从 0 开始的原始行号查看；重复项会标出首个有效行。
+- 单对象可点击诊断行，在诊断区下方编辑所选行的原始「键」和「值」。选择另一行可切换，再选当前行可收起编辑区。也可用 Tab 移动焦点，再用 Enter 或 Space 操作。打开诊断和选择行只改变显示。列表仍使用 Unity 原生的增删、重排、字段编辑、Undo/Redo 和 Prefab override/apply/revert。重排、结构变化或撤销重做后，需按当前行号重新选择问题行。
+- 多对象可用「查看各目标」查看每个目标的摘要，有问题时从「查看问题」进入。结构一致时可编辑同位置的 mixed-value 字段。结构不一致时仍可浏览摘要和同行字段，请单独选择目标修复。增删与重排请在单选下执行。
 - 多对象在相同位置修改 Value 不会将首个目标的 Key 复制到其他目标。
-- UI Toolkit 按每个目标观察结构变化，不依赖合并数组的最小长度变化。自有观察对象只在 UI 附着期间存在，分离时先解绑再释放，重新附着会重建观察；不释放调用方借用的 SerializedObject，也不替调用方应用待修改数据。
+- UI Toolkit 按每个目标观察结构变化。单选问题行使用独立绑定，Inspector 有待提交改动时暂缓详情编辑。分离时先解绑再释放独立绑定与观察对象，调用方自行提交其待修改数据。
 - 同时提供 UI Toolkit `PropertyField`/binding 与 IMGUI 实现，无需第三方 Inspector；第三方接管 Editor 后是否调用原生 Drawer，取决于该 Editor。
 - Key/Value 必须满足 Unity 字段序列化规则。Drawer 不提供任意复杂泛型键、嵌套容器、多态、alias 或固定缓冲的自定义 serializer，Unity inline 序列化也不保证任意 null 行保真。
-- 无法通过 `SerializedProperty.boxedValue` 可靠诊断的键会明确提示。Unity 对象键的 None/Missing 无法可靠区分 CLR null 与 fake-null，Inspector 标为待确认，不用 `ToString` 猜测重复或虚报精确有效数。
+- 无法通过 `SerializedProperty.boxedValue` 诊断的键计入「无法判断」。Unity 对象键的 None/Missing 计入「待确认」，因为序列化属性无法可靠区分 CLR null 与 Unity fake-null。悬停问题描述可查看技术细节。
 
 ## JSON 边界
 

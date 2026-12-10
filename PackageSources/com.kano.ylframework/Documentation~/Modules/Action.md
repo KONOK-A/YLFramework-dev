@@ -11,7 +11,7 @@ ActionKit 是 Unity 动作编排模块：把回调、等待、条件、插值等
 - 主要能力：动作创建与组合、逐帧推进、暂停/取消、池化复用、屏幕过渡、全局 Unity 消息转发、内建 BCL Observable，以及可选 DOTween 扩展。
 - 运行时位于 `Runtime/Systems/Action/`，namespace 为 `YLFramework.Actions`，入口为 `ActionKit`，属于 `YLFramework.Runtime`。
 - 不负责业务资源管线、依赖注入或统一对象生命周期；状态机使用独立的 [FSM 模块](FSM.md)。动作统一使用 `IAction` 契约。
-- API 浏览：`YLFramework/Action/帮助`，由 [Help 核心](Help.md) 承载。
+- API 浏览请打开 `YLFramework/帮助` 并选择 ActionKit。 [帮助系统](Help.md)
 
 | 需求 | 选择 | 默认时间与边界 |
 | --- | --- | --- |
@@ -275,6 +275,6 @@ ActionKit.Sequence().Append(ActionKit.ScreenTransition.FadeIn().Duration(0.3f))
 
 ## 编辑器帮助
 
-`YLFramework/Action/帮助` 与公共 `YLFramework/帮助` 提供分类 API、关联指南和完整示例，浏览文档不会执行示例。API 范围包含内建 Observable 和当前可用的 DOTween 适配，不展示整个共享 Runtime。
+在 `YLFramework/帮助` 中选择 ActionKit，可浏览分类 API、关联指南和完整示例。帮助以只读方式展示示例。API 索引限定在 ActionKit 的公开类型、内建 Observable 和当前可用的 DOTween 适配。
 
 成员说明读取 Runtime 编译产生的 XML；DOTween 使用自己的程序集 XML。它们是本机构建产物，不随包交付，缺失时帮助只显示真实声明。安装与包内容见[安装说明](../Installation.md)，帮助窗口使用见 [Help](Help.md)。

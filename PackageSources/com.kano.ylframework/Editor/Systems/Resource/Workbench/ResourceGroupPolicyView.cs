@@ -188,7 +188,7 @@ namespace YLFramework.Editor.Resource
                     refreshPaths();
                     InputChanged();
                 });
-                values.Add(StyledButton("解析当前环境路径", () => ShowPaths(true), "yl-secondary"));
+                values.Add(StyledButton("解析当前 Profile 路径", () => ShowPaths(true), "yl-secondary"));
 
                 var packing = new ResourceWorkbenchMenu.SelectField<PackingMode>("打包方式",
                     new List<PackingMode> { PackingMode.PackTogether, PackingMode.PackSeparately, PackingMode.PackTogetherByLabel },
@@ -263,15 +263,16 @@ namespace YLFramework.Editor.Resource
                     "关闭后，正式内容构建会跳过此组，生成常量时也会跳过此组的地址和标签。",
                     selected => draft.InBuild = selected, InputChanged);
 
-                var catalog = AddCard("资源目录发布键", "workbench-help-keys",
-                    "为正式资源目录保留业务用到的查询键。字符串地址加载需要地址键，AssetReference 需要 GUID 键，按标签查询或批量加载需要标签键。");
+                var catalog = AddCard("Catalog 发布键", "workbench-help-keys",
+                    "选择正式 Catalog 发布的查询键。按地址加载需要地址键，AssetReference 需要 GUID 键，按标签查询或批量加载需要标签键。",
+                    focusName: "group-policy-catalog-keys");
                 var catalogValues = new VisualElement();
                 catalog.Add(catalogValues);
                 AddToggle(catalogValues, "发布地址", "group-policy-address-key", draft.AddressKey,
-                    "让正式资源目录支持按此组条目的字符串地址加载。关闭后，生成常量时也会跳过这些地址。",
+                    "让正式 Catalog 支持按此组条目的字符串地址加载。关闭后，生成常量时也会跳过这些地址。",
                     selected => draft.AddressKey = selected, InputChanged);
                 AddToggle(catalogValues, "发布 GUID", "group-policy-guid-key", draft.GuidKey,
-                    "让正式资源目录支持按资产 GUID 查找。使用 AssetReference 加载此组条目时请开启。",
+                    "让正式 Catalog 支持按资产 GUID 查找。使用 AssetReference 加载此组条目时请开启。",
                     selected => draft.GuidKey = selected, InputChanged);
                 AddToggle(catalogValues, "发布标签", "group-policy-label-key", draft.LabelKey,
                     "让按标签查询或批量加载能够命中此组条目。关闭后，生成常量时也会跳过此组提供的标签。",
@@ -493,11 +494,17 @@ namespace YLFramework.Editor.Resource
                 groupActions.style.display = canShowSetDefault || canShowDelete || group ? DisplayStyle.Flex : DisplayStyle.None;
             }
 
-            VisualElement AddCard(string title, string helpName, string description)
+            VisualElement AddCard(string title, string helpName, string description, string focusName = null)
             {
                 var card = new VisualElement();
                 card.AddToClassList("yl-card");
                 var heading = new Label(title);
+                if (focusName != null)
+                {
+                    heading.name = focusName;
+                    heading.focusable = true;
+                    heading.tabIndex = -1;
+                }
                 heading.AddToClassList("yl-card-title");
                 card.Add(heading);
                 ResourceWorkbenchWindow.AddSectionHelp(card, heading, helpName, description);

@@ -8,7 +8,7 @@ namespace YLFramework.Events
     /// 需要观察 Awake/首次 OnEnable 时，应在 Prefab 或未激活对象上预先绑定。
     /// </summary>
     /// <remarks>只转发实际收到的消息，不提供监听解绑或逐回调异常隔离；运行时绑定的持有者自行管理其生命周期。</remarks>
-    [AddComponentMenu("YLFramework/Events/Mono Event Listener")]
+    [AddComponentMenu("YLFramework/事件/Mono Event Listener")]
     public class MonoEventListener : MonoBehaviour
     {
         /// <summary>本组件收到 Awake 时的可序列化通知。</summary>

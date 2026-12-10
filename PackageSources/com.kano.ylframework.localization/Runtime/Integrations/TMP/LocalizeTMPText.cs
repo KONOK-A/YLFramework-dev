@@ -8,10 +8,12 @@ namespace YLFramework.Localization
     /// <summary>TMP 文本和字体的强类型绑定，不要求消费者为 text/font 反射成员添加保留规则。</summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(TMP_Text))]
-    [AddComponentMenu("YLFramework/Localization/Localize TMP Text")]
+    [AddComponentMenu("YLFramework/本地化/Localize TMP Text")]
     public sealed class LocalizeTMPText : LocalizationBehaviour
     {
+        [Tooltip("选择要显示的官方字符串表项。")]
         [SerializeField] private LocalizedString _stringReference = new LocalizedString();
+        [Tooltip("可选，留空时沿用原 TMP 字体。")]
         [SerializeField] private LocalizedTmpFont _fontReference = new LocalizedTmpFont();
         private TMP_Text _target;
         private string _originalText;

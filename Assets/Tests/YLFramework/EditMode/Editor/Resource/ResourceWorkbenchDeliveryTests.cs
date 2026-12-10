@@ -15,6 +15,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using Object = UnityEngine.Object;
 
@@ -108,13 +109,23 @@ namespace YLFramework.Tests.Resource
         {
             yield return OpenDelivery();
             var root = _window.rootVisualElement;
+            var preflight = root.Q("workbench-delivery-preflight");
+            var passed = preflight.Q<Foldout>("workbench-delivery-passed-checks");
+            Assert.That(passed.value, Is.False);
+            Assert.That(preflight.parent[0], Is.SameAs(preflight));
+            var constantsForm = root.Q("workbench-reference-settings");
+            Assert.That(constantsForm.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+            Submit(root.Q<Button>("workbench-reference-section-toggle"));
+            yield return WaitFor(() => constantsForm.layout.height > 0);
             var bar = root.Q("workbench-reference-bar");
             var preview = root.Q<Button>("workbench-reference-preview");
             var write = root.Q<Button>("workbench-reference-write");
             Assert.That(preview.parent, Is.SameAs(write.parent));
             Assert.That(preview.parent.parent, Is.SameAs(bar));
             Assert.That(write.ClassListContains("yl-primary"), Is.True);
-            Assert.That(root.Q<Label>("workbench-reference-summary").text, Is.EqualTo("尚未预览"));
+            var codeSummary = root.Q<Label>("workbench-reference-summary");
+            Assert.That(codeSummary.text, Is.EqualTo("尚未预览"));
+            Assert.That(codeSummary.tooltip, Is.Null.Or.Empty);
             AssertCodeReviewUnavailable(bar, "请先预览代码");
 
             var directory = root.Q<TextField>("workbench-reference-directory");
@@ -133,9 +144,12 @@ namespace YLFramework.Tests.Resource
             Assert.That(fullBuild.parent.parent, Is.SameAs(full.parent.parent));
             Assert.That(updateBuild.parent.parent, Is.SameAs(update.parent.parent));
             Assert.That(directory.tooltip, Does.Contain("Assets"));
-            Assert.That(chooseFull.tooltip, Does.Contain("保存位置"));
-            Assert.That(chooseUpdate.tooltip, Does.Contain("历史"));
-            Assert.That(root.Q("workbench-delivery-controlled").tooltip, Does.Contain("远端 Catalog"));
+            Assert.That(full.tooltip, Does.Contain("新建").And.Contain(".bin"));
+            Assert.That(update.tooltip, Does.Contain("历史").And.Contain(".bin"));
+            Assert.That(browse.tooltip, Is.Null.Or.Empty);
+            Assert.That(chooseFull.tooltip, Is.Null.Or.Empty);
+            Assert.That(chooseUpdate.tooltip, Is.Null.Or.Empty);
+            Assert.That(root.Q("workbench-delivery-controlled").tooltip, Does.Contain("签名与信任"));
             Assert.That(root.Q("workbench-build-check-Profile").tooltip, Does.Contain("构建和加载路径"));
 
 #if UNITY_6000_0_OR_NEWER
@@ -205,7 +219,7 @@ namespace YLFramework.Tests.Resource
                 var help = card.Q<Button>(helpName);
                 var note = card.Q<Label>(helpName + "-note");
                 Assert.That(help.text, Is.EqualTo("?"));
-                Assert.That(help.parent, Is.SameAs(card.Q<Label>(className: "yl-card-title").parent));
+                Assert.That(help.parent, Is.SameAs(card.Q(className: "yl-help-heading-content").parent));
                 Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Submit(help);
                 Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.Flex));
@@ -221,7 +235,8 @@ namespace YLFramework.Tests.Resource
         [UnityTest]
         public IEnumerator CodePreviewPreservesDiskAndRequiresAReviewAfterInputsChange()
         {
-            const string Address = "delivery/test";
+            const string Address = @"delivery/<color=red>literal</color></noparse><br>/\u0000after";
+            const string EscapedAddressSuffix = @"\\u0000after";
             const string LabelName = "delivery-label";
             var path = _root + "/entry.txt";
             File.WriteAllText(path, Address);
@@ -232,10 +247,11 @@ namespace YLFramework.Tests.Resource
             entry.SetLabel(LabelName, true, false, false);
             SaveConfiguration();
 
-            yield return OpenDelivery();
+            yield return OpenDelivery(openConstants: true);
             var root = _window.rootVisualElement;
             root.style.width = 1280;
             var preflight = root.Q("workbench-delivery-preflight");
+            preflight.Q<Foldout>("workbench-delivery-passed-checks").value = true;
             var titles = preflight.Query<Label>(className: "yl-delivery-check-title").ToList();
             Assert.That(titles.Select(title => title.text), Does.Contain("分组 / Schema 保存状态"));
             yield return WaitFor(() => root.layout.width >= 1280 && titles.All(title => title.layout.width > 0));
@@ -271,9 +287,16 @@ namespace YLFramework.Tests.Resource
             Assert.That(toggle.text, Is.EqualTo("查看代码 ▾"));
             Assert.That(bar.Q<Foldout>(), Is.Null);
             var code = codePanel.Q<Label>(className: "yl-delivery-code-text");
+            var highlight = codePanel.Q<Label>("workbench-reference-code-highlight");
+            var generatedCode = ResourceCodeGenerator.PreviewReferences(_settings, output).Source;
             Assert.That(code.enableRichText, Is.False);
             Assert.That(code.selection.isSelectable, Is.True);
-            Assert.That(code.text, Does.Contain(Address).And.Contain(LabelName));
+            Assert.That(generatedCode, Does.Contain(EscapedAddressSuffix).And.Contain(LabelName));
+            Assert.That(code.text, Is.EqualTo(generatedCode.Replace(@"\", @"\\")));
+            Assert.That(highlight.enableRichText, Is.True);
+            Assert.That(highlight.pickingMode, Is.EqualTo(PickingMode.Ignore));
+            Assert.That(highlight.selection.isSelectable, Is.False);
+            Assert.That(highlight.focusable, Is.False);
             Assert.That(Directory.Exists(output) || File.Exists(output + ".meta"), Is.False);
 
             var copy = bar.Q<Button>("workbench-reference-copy");
@@ -302,13 +325,14 @@ namespace YLFramework.Tests.Resource
                 var copyBounds = copy.worldBound;
                 Submit(copy);
                 var copyFeedback = root.Q<Label>("workbench-copy-feedback");
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(code.text));
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(generatedCode));
                 Assert.That(copyFeedback.text, Is.EqualTo("已复制代码到剪贴板"));
                 Assert.That(copyFeedback.style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(copyFeedback.pickingMode, Is.EqualTo(PickingMode.Ignore));
                 Assert.That(bar.Contains(copyFeedback), Is.False);
                 yield return null;
-                Assert.That(copy.worldBound, Is.EqualTo(copyBounds));
+                Assert.That(Vector2.Distance(copy.worldBound.position, copyBounds.position), Is.LessThanOrEqualTo(layoutTolerance));
+                Assert.That(Vector2.Distance(copy.worldBound.size, copyBounds.size), Is.LessThanOrEqualTo(layoutTolerance));
                 Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Submit(copy);
                 Assert.That(root.Q<Label>("workbench-copy-feedback"), Is.SameAs(copyFeedback));
@@ -321,7 +345,21 @@ namespace YLFramework.Tests.Resource
             Submit(toggle);
             Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
             Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.Flex));
-            yield return VerifySelectionColors(root, field, code);
+            yield return WaitFor(() => code.contentRect.width > 0 && highlight.contentRect.width > 0);
+            Assert.That(highlight.contentRect.width, Is.EqualTo(code.contentRect.width).Within(layoutTolerance));
+            Assert.That(highlight.worldBound.position, Is.EqualTo(code.worldBound.position));
+            code.Focus();
+            yield return null;
+            AssertEscapedCodeCopy(code, generatedCode, EscapedAddressSuffix);
+            foreach (var width in new[] { 140f, 320f })
+            {
+                var originalSize = code.MeasureTextSize(code.text, width, VisualElement.MeasureMode.Exactly,
+                    0, VisualElement.MeasureMode.Undefined);
+                var highlightedSize = highlight.MeasureTextSize(highlight.text, width, VisualElement.MeasureMode.Exactly,
+                    0, VisualElement.MeasureMode.Undefined);
+                Assert.That(highlightedSize.y, Is.EqualTo(originalSize.y).Within(layoutTolerance));
+            }
+            yield return VerifySelectionColors(root, field, code, highlight);
             Assert.That(codePanel.parent.layout.yMin, Is.GreaterThanOrEqualTo(bar.layout.yMax - layoutTolerance));
             Submit(toggle);
             Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.None));
@@ -384,7 +422,7 @@ namespace YLFramework.Tests.Resource
             field.value = output;
             Submit(root.Q<Button>("workbench-reference-preview"));
             Assert.That(message.ClassListContains("yl-delivery-message-error"), Is.True);
-            Assert.That(message.text, Does.Contain("An exact nonempty address is required"));
+            Assert.That(message.text, Does.Contain($"条目「{path}」需要非空地址"));
             AssertCodeReviewUnavailable(bar, "处理受阻项后再预览代码");
             Assert.That(Directory.Exists(output) || File.Exists(output + ".meta"), Is.False);
         }
@@ -402,7 +440,7 @@ namespace YLFramework.Tests.Resource
                 return entry;
             }).ToArray();
             SaveConfiguration();
-            yield return OpenDelivery();
+            yield return OpenDelivery(openConstants: true);
 
             var root = _window.rootVisualElement;
             var directory = root.Q<TextField>("workbench-reference-directory");
@@ -414,6 +452,7 @@ namespace YLFramework.Tests.Resource
             Submit(toggle);
             var code = root.Q<ScrollView>("workbench-reference-code");
             var source = code.Q<Label>(className: "yl-delivery-code-text");
+            var highlight = code.Q<Label>("workbench-reference-code-highlight");
             yield return WaitFor(() => code.verticalScroller.highValue > 100);
             code.scrollOffset = new Vector2(0, 75);
             yield return WaitFor(() => Mathf.Abs(code.scrollOffset.y - 75) < 1);
@@ -423,10 +462,12 @@ namespace YLFramework.Tests.Resource
             Submit(preview);
             Assert.That(root.Q<ScrollView>("workbench-reference-code"), Is.SameAs(code));
             Assert.That(root.Q<Label>(className: "yl-delivery-code-text"), Is.SameAs(source));
+            Assert.That(root.Q<Label>("workbench-reference-code-highlight"), Is.SameAs(highlight));
             Assert.That(root.Q<Button>("workbench-reference-toggle-code"), Is.SameAs(toggle));
             Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
             Assert.That(code.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(source.text, Does.Contain("preview/current-25").And.Not.Contain("preview/original-25"));
+            Assert.That(highlight.text, Does.Contain("preview/current-25").And.Not.Contain("preview/original-25"));
             yield return null;
             Assert.That(code.scrollOffset.y, Is.EqualTo(75f).Within(1f));
 
@@ -452,7 +493,7 @@ namespace YLFramework.Tests.Resource
         [UnityTest]
         public IEnumerator GenerateWritesOnFirstClickAndReconfirmsChangesToOwnedOutput()
         {
-            yield return OpenDelivery();
+            yield return OpenDelivery(openConstants: true);
             var root = _window.rootVisualElement;
             var output = Path.GetFullPath(_root + "/FirstGeneratedReferences");
             var source = Path.Combine(output, ResourceReferenceOutput.SourceName);
@@ -516,7 +557,7 @@ namespace YLFramework.Tests.Resource
         {
             const string FolderName = "ExternalReferences";
             var path = _root + "/" + FolderName;
-            yield return OpenDelivery();
+            yield return OpenDelivery(openConstants: true);
             var root = _window.rootVisualElement;
             var field = root.Q<TextField>("workbench-reference-directory");
             var locate = root.Q<Button>("workbench-reference-locate");
@@ -615,8 +656,14 @@ namespace YLFramework.Tests.Resource
             Submit(root.Q<Button>("workbench-build-locate-Configuration"));
             Assert.That(root.Q("workbench-delivery-preflight"), Is.Not.Null);
             Assert.That(root.Q<Label>("workbench-result-message").text, Is.EqualTo("配置检查发现 1 个错误"));
-            Assert.That(root.Q("workbench-issue-list").Query<Label>().ToList().Any(label =>
-                label.text.Contains("启动时仍会自动检查资源目录更新")), Is.True);
+            var issue = root.Q<Foldout>("workbench-issue");
+            Assert.That(issue.text, Does.Contain("启动时仍会自动检查 Catalog 更新"));
+            issue.value = true;
+            Assert.That(issue.Q<Label>(className: "yl-issue-detail").text, Does.Contain("Only update catalogs manually"));
+            Selection.activeObject = fallback;
+            Submit(issue.Query<Button>().ToList().Single(button => button.text == "在项目中选中 Settings"));
+            Assert.That(Selection.activeObject, Is.SameAs(_settings));
+            Assert.That(root.Q("workbench-problems").style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(ResourceGroupLifecycleEdits.GetDefault(_settings), Is.EqualTo((fallback, true)));
             AssertDefaultGroupId("obsolete-default-group");
             Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(before));
@@ -638,7 +685,7 @@ namespace YLFramework.Tests.Resource
                 AssertDeliveryOrder(root, hasExtension: false);
                 Assert.That(root.Q("workbench-delivery-build-notices"), Is.Null);
                 var status = root.Q("workbench-delivery-controlled").Q<Label>(className: "yl-delivery-check-detail");
-                Assert.That(status.text, Is.EqualTo("启动 Catalog 检查 手动 · 远端 Catalog 关闭"));
+                Assert.That(status.text, Is.EqualTo("仅手动检查 · 远端 Catalog 关闭"));
 
                 _settings.BuildRemoteCatalog = true;
                 EditorUtility.SetDirty(_settings);
@@ -649,7 +696,7 @@ namespace YLFramework.Tests.Resource
                 var settingsMetaBytes = File.ReadAllBytes(_probeSettingsPath + ".meta");
                 Submit(root.Q<Button>("workbench-delivery-recheck"));
                 AssertDeliveryOrder(root, hasExtension: true);
-                Assert.That(status.text, Is.EqualTo("启动 Catalog 检查 手动 · 远端 Catalog 开启"));
+                Assert.That(status.text, Is.EqualTo("仅手动检查 · 远端 Catalog 开启"));
 
                 var card = root.Q("workbench-delivery-extension");
                 Assert.That(card.Q<Label>(className: "yl-card-title").text, Is.EqualTo("工作台测试扩展"));
@@ -737,11 +784,11 @@ namespace YLFramework.Tests.Resource
             var constants = root.Q("workbench-delivery-constants");
             Assert.That(constants.parent.Children().Select(child => child.name), Is.EqualTo(new[]
             {
-                "workbench-delivery-constants",
                 "workbench-delivery-preflight",
                 "workbench-delivery-extension-slot",
                 "workbench-delivery-content",
-                "workbench-delivery-receipt"
+                "workbench-delivery-receipt",
+                "workbench-delivery-constants"
             }));
             var extension = root.Q("workbench-delivery-extension-slot");
             Assert.That(extension.style.display.value, Is.EqualTo(hasExtension ? DisplayStyle.Flex : DisplayStyle.None));
@@ -1047,7 +1094,7 @@ namespace YLFramework.Tests.Resource
 
                 SelectPage(root, "delivery");
                 var status = root.Q<Label>("workbench-full-message");
-                Assert.That(status.text, Does.Contain("already exists and will not be overwritten").And.Contain(archive));
+                Assert.That(status.text, Does.Contain("内容状态归档路径已占用，请选择新的路径").And.Contain(archive));
                 Assert.That(status.ClassListContains("yl-delivery-message-error"), Is.True);
                 Assert.That(root.Q<Label>("workbench-update-message").text, Is.Empty);
                 Assert.That(root.Q("workbench-delivery-report"), Is.Null);
@@ -1137,6 +1184,10 @@ namespace YLFramework.Tests.Resource
                 Assert.That(receipt, Is.Not.Null);
                 Assert.That(receipt.Query<Label>().ToList().Select(label => label.text),
                     Does.Contain(isUpdate ? "使用的输入归档" : "本次新建归档"));
+                var outputLabel = receipt.Query<Label>(className: "yl-delivery-fact-value").ToList()
+                    .Single(label => label.text == output);
+                Assert.That(outputLabel.selection.isSelectable, Is.True);
+                Assert.That(outputLabel.tooltip, Is.Null.Or.Empty);
                 Submit(receipt.Q<Button>("workbench-delivery-open-output"));
                 Assert.That(opened, Is.EqualTo(Path.GetDirectoryName(output)));
                 Submit(receipt.Q<Button>("workbench-delivery-copy-report"));
@@ -1306,7 +1357,11 @@ namespace YLFramework.Tests.Resource
                 Assert.That(File.ReadAllBytes(settingsPath), Is.EqualTo(settingsBefore));
                 Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(schemaBefore));
 
-                Submit(root.Q<Button>(SettingsSave));
+                var settingsSave = root.Q<Button>(SettingsSave);
+                settingsSave.Focus();
+                yield return WaitFor(() => settingsSave == root.focusController.focusedElement);
+                Submit(settingsSave);
+                Assert.That(root.focusController.focusedElement, Is.SameAs(root.Q<Button>("workbench-delivery-recheck")));
                 Assert.That(CheckDetail(root, "SettingsSaved"), Does.Contain("已保存"));
                 Assert.That(CheckDetail(root, "Configuration"), Does.Contain("配置检查通过"));
                 Assert.That(File.ReadAllBytes(settingsPath), Is.Not.EqualTo(settingsBefore));
@@ -1365,7 +1420,34 @@ namespace YLFramework.Tests.Resource
             ContentStatePath = archive
         };
 
-        private static IEnumerator VerifySelectionColors(VisualElement root, TextField field, Label code)
+        private static void AssertEscapedCodeCopy(Label code, string generatedCode, string suffix)
+        {
+            var previousClipboard = EditorGUIUtility.systemCopyBuffer;
+            try
+            {
+                var start = generatedCode.IndexOf(suffix, StringComparison.Ordinal);
+                code.selection.SelectRange(start, start + suffix.Length);
+                ExecuteCopy(code);
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(suffix));
+
+                code.selection.SelectAll();
+                ExecuteCopy(code);
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(generatedCode));
+            }
+            finally
+            {
+                EditorGUIUtility.systemCopyBuffer = previousClipboard;
+            }
+
+            static void ExecuteCopy(Label label)
+            {
+                using var copy = ExecuteCommandEvent.GetPooled("Copy");
+                copy.target = label;
+                label.SendEvent(copy);
+            }
+        }
+
+        private static IEnumerator VerifySelectionColors(VisualElement root, TextField field, Label code, Label highlight)
         {
             const float ColorTolerance = 1f / 255;
             var originalDarkTheme = root.ClassListContains("yl-dark");
@@ -1380,12 +1462,14 @@ namespace YLFramework.Tests.Resource
                     root.EnableInClassList("yl-light", !isDarkTheme);
                     field.SelectAll();
                     code.selection.SelectAll();
+                    var keywordColor = ColorUtility.ToHtmlStringRGB(CSharpCodePalette.ColorFor(CSharpTokenKind.Keyword, isDarkTheme));
 
                     // 读取绘制实际使用的颜色，同时验证输入框和可选中的只读文本。
 #pragma warning disable CS0618
                     yield return WaitFor(() =>
                             Mathf.Abs(field.textSelection.selectionColor.a - expectedAlpha) <= ColorTolerance &&
-                            Mathf.Abs(code.selection.selectionColor.a - expectedAlpha) <= ColorTolerance,
+                            Mathf.Abs(code.selection.selectionColor.a - expectedAlpha) <= ColorTolerance &&
+                            highlight.text.Contains($"<color=#{keywordColor}>", StringComparison.Ordinal),
                         () => $"Dark theme {isDarkTheme}, input {field.textSelection.selectionColor}, " +
                             $"code preview {code.selection.selectionColor}.");
 #pragma warning restore CS0618
@@ -1426,7 +1510,7 @@ namespace YLFramework.Tests.Resource
             AssetDatabase.SaveAssetIfDirty(_settings);
         }
 
-        private IEnumerator OpenDelivery()
+        private IEnumerator OpenDelivery(bool openConstants = false)
         {
             Selection.activeObject = _settings;
             ResourceWorkbenchWindow.OpenWorkbench();
@@ -1435,6 +1519,10 @@ namespace YLFramework.Tests.Resource
             yield return WaitFor(() => root.Q("workbench-tab-delivery") != null);
             SelectPage(root, "delivery");
             yield return WaitFor(() => root.Q("workbench-delivery-preflight") != null);
+            if (openConstants && root.Q("workbench-reference-settings").style.display.value == DisplayStyle.None)
+            {
+                Submit(root.Q<Button>("workbench-reference-section-toggle"));
+            }
         }
 
         private static void SelectPage(VisualElement root, string name)

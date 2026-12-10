@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 using YLFramework.StateMachine;
@@ -53,39 +54,55 @@ namespace YLFramework.Editor.StateMachine
             return base.BuildRows(root);
         }
 
-        /// <summary>以配置 Undo 提交参数选择，并按类型重置比较方式；Trigger 同时将目标值设为一。</summary>
+        /// <summary>切换参数时记录配置 Undo 并按类型重置比较方式；Trigger 同时将目标值设为一。</summary>
         /// <param name="id">单击的参数行标识。</param>
         protected override void SingleClickedItem(int id)
         {
             base.SingleClickedItem(id);
 
-            string paramterName = FindItem(id, rootItem).displayName;
-
-            FsmParameterData p = _controller.GetParameterData(paramterName);
-
-            if (p != null)
+            if (!_controller || _condition == null || EditorApplication.isPlaying)
             {
-                UnityEditor.Undo.RecordObject(_controller, "Change FSM Condition Parameter");
-                _condition.parameterName = paramterName;
-
-                switch (p.parameterType)
-                {
-                    case ParameterType.Float:
-                    case ParameterType.Int:
-                        _condition.compareType = CompareType.Greater;
-                        break;
-                    case ParameterType.Bool:
-                        _condition.compareType = CompareType.Equal;
-                        break;
-                    case ParameterType.Trigger:
-                        _condition.compareType = CompareType.Equal;
-                        _condition.targetValue = 1;
-                        break;
-                }
+                return;
             }
-            else
+
+            string parameterName = FindItem(id, rootItem)?.displayName;
+            if (parameterName == null || parameterName == _condition.parameterName)
             {
-                Debug.LogErrorFormat("参数查询失败:{0}", paramterName);
+                return;
+            }
+
+            // 弹窗打开后，条件可能已从配置中移除或被 Unity 重新构造。
+            bool isAttached = _controller.transitions != null && _controller.transitions.Exists(transition =>
+                transition != null && (transition.conditions?.Contains(_condition) == true ||
+                    transition.groupConditions?.Exists(group =>
+                        group?.conditions?.Contains(_condition) == true) == true));
+            if (!isAttached)
+            {
+                return;
+            }
+
+            var parameter = _controller.GetParameterData(parameterName);
+            if (parameter == null)
+            {
+                Debug.LogErrorFormat("参数查询失败:{0}", parameterName);
+                return;
+            }
+
+            Undo.RecordObject(_controller, "修改状态机条件参数");
+            _condition.parameterName = parameterName;
+            switch (parameter.parameterType)
+            {
+                case ParameterType.Float:
+                case ParameterType.Int:
+                    _condition.compareType = CompareType.Greater;
+                    break;
+                case ParameterType.Bool:
+                    _condition.compareType = CompareType.Equal;
+                    break;
+                case ParameterType.Trigger:
+                    _condition.compareType = CompareType.Equal;
+                    _condition.targetValue = 1;
+                    break;
             }
 
             _controller.Save();

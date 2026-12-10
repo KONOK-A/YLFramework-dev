@@ -23,7 +23,7 @@ namespace YLFramework.Events
     /// 每条消息独立过滤，不配对补发进入或离开通知；改变层过滤可能使监听收不到对应的离开通知。
     /// 不额外隔离回调异常或管理代码监听的解绑，绑定方应按自己的生命周期移除监听。
     /// </remarks>
-    [AddComponentMenu("YLFramework/Events/Collision Event Listener")]
+    [AddComponentMenu("YLFramework/事件/Collision Event Listener")]
     public class CollisionEventListener : MonoBehaviour
     {
         [SerializeField]

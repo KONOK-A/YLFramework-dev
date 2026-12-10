@@ -77,7 +77,7 @@ public sealed class ReddotExample : MonoBehaviour
 
 ## 绑定指示器
 
-在 GameObject 上添加 `YLFramework/Reddot` 组件，配置 Path 与 Indicator。当前序列化字段是 `path` / `indicator`，运行时属性是 `Path` / `Indicator`。
+在 GameObject 上添加 `YLFramework/红点/Reddot` 组件，配置「红点路径」和「显示对象」。单选时可复制规范路径，进入 Play Mode 后可展开「运行状态」查看路径聚合值和显示对象的激活状态。序列化字段为 `path` / `indicator`，运行时属性为 `Path` / `Indicator`。
 
 组件在启用时订阅自己的路径并立即刷新，停用或销毁时精确退订，不移除业务来源，也不主动重置指示器的现有显隐。`Refresh()` 可显式同步表现。
 
@@ -128,9 +128,13 @@ public sealed class ReddotExample : MonoBehaviour
 
 ## 只读诊断
 
-打开 `YLFramework/Red Dots/Diagnostics`。窗口展示规范路径、值/规则、本节点值、集合与租约计数、数值 sourceId/值、订阅数、generation、dirty 节点和 Batch 状态。它不持有回调/Unity 对象调试引用，也不为业务 sourceId 发明标签。
+打开 `YLFramework/诊断/红点诊断`。宽窗左侧浏览红点树，右侧查看选中节点。宽度小于 640 pt 时，点节点进入详情，用「返回树」回到原来的展开和滚动位置。
 
-自动捕获限频 4 Hz，仅在窗口聚焦或显式启用 `Auto Sample When Unfocused` 时执行；`Capture` 只采样一次。关闭或禁用窗口即解除 Editor 更新回调，不创建 Runtime 宿主或全局采样服务。
+「搜索路径」按规范路径做忽略大小写的子串匹配，「仅有红点」筛选聚合值大于 0 的节点，可与搜索叠加。树保留命中节点的父路径，清除筛选后恢复原展开状态。默认显示所有节点，包括零值节点。
+
+详情显示聚合值、本节点值、`Sum` / `Any` / `Max`、`AddPath` 登记、`RegisterPath` 租约数、`sourceId` 与值，以及直接子节点的聚合值。可复制规范路径。来源行以转义形式显示反斜杠、换行和制表符，右键可复制原始 `sourceId`。「快照详情」集中显示 `Generation`、快照序号、Batch 深度与通知状态。Batch 中聚合值即时更新，「待通知」表示变更通知仍在队列中。
+
+窗口聚焦或开启「后台刷新」时，每 0.25 秒最多自动采样一次。点击「刷新」可立即读取快照。关闭或禁用窗口时解除 Editor 回调。
 
 Runtime 在主线程显式调用 `ReddotManager.CaptureDiagnostics()` 取得不可变副本。`Nodes` 与各节点 `Sources` 都复制、按 Ordinal 排序并只读；订阅或规则创建的零值节点仍可见，没有合成的空路径根。捕获不会刷新 Batch 或调用观察者。
 

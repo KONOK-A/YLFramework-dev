@@ -35,7 +35,7 @@ $cacheLease = $null
 $workspace = $null
 $script:processStep = 0
 
-function Invoke-TestingProcess([string] $Exe, [string[]] $Arguments) {
+function Invoke-TestingProcess([string] $Exe, [string[]] $Arguments, [switch] $CleanupOwnedUnityHub) {
     $script:processStep++
     $start = [Diagnostics.ProcessStartInfo]::new($Exe)
     $start.UseShellExecute = $false
@@ -51,9 +51,10 @@ function Invoke-TestingProcess([string] $Exe, [string[]] $Arguments) {
     # Core UI and ResourceUpdates import native assets. Unity can exit while its import workers are still shutting down.
     $importsAssets = $Module -ceq 'Core' -or ($Suite -ceq 'Special' -and $Module -ceq 'ResourceUpdates')
     $grace = if ($importsAssets -and '-batchmode' -cin $Arguments) { 45000 } else { 2000 }
-    $fact = Invoke-YLTestProcess -StartInfo $start -Log (Join-Path $run.path "process-$script:processStep.log") -TimeoutMilliseconds ($TimeoutSeconds * 1000) -DescendantGraceMilliseconds $grace
+    $fact = Invoke-YLTestProcess -StartInfo $start -Log (Join-Path $run.path "process-$script:processStep.log") `
+        -TimeoutMilliseconds ($TimeoutSeconds * 1000) -DescendantGraceMilliseconds $grace -CleanupOwnedUnityHub:$CleanupOwnedUnityHub
     $summary.processes += $fact
-    Assert-YLTestProcessSucceeded $fact
+    Assert-YLTestProcessSucceeded $fact -AllowOwnedUnityHubCleanup:$CleanupOwnedUnityHub
     return $fact
 }
 

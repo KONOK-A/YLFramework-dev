@@ -17,6 +17,7 @@ namespace YLFramework.Editor.Resource
         private const float GroupsInitialWidth = 220;
         private const float GroupsInitialHeight = 218;
         private const float DetailsInitialWidth = 320;
+        private const float CompactTableWidth = 420f;
         private const float SearchToolbarWidth = 420;
         private const float AddressToolbarWidth = 470;
         private const float AtlasToolbarWidth = 550;
@@ -60,6 +61,7 @@ namespace YLFramework.Editor.Resource
         private readonly Button _closeDetails;
         private readonly Button _viewDetails;
         private readonly Button _moreActions;
+        private (bool Type, bool Labels)? _wideSecondaryColumns;
         private readonly Label _summary;
         private readonly HashSet<(AddressableAssetGroup Group, string Guid)> _expanded = new();
         private readonly HashSet<(AddressableAssetGroup Group, string Guid, string Source)> _selection = new();
@@ -71,11 +73,13 @@ namespace YLFramework.Editor.Resource
         private VisualElement _editor;
         private VisualElement _searchField;
         private VisualElement _focusBeforeEditor;
+        private Action _locateAfterLayout;
         private IVisualElementScheduledItem _scrollToEntry;
         private ResourceCodeGenerator.AddressConstantLookup _constantLookup;
         private string _filter = "";
         private ResourceWorkbenchQuery.LabelFilter? _label;
         private bool _isMissingFilterActive;
+        private bool _isCompactToolbar = true;
         private bool _isNarrow;
         private bool _isDrawerOpen;
         private bool _isShowingGroupDetail;
@@ -114,6 +118,7 @@ namespace YLFramework.Editor.Resource
             get;
         }
         internal event Action SearchResetRequested;
+        internal event Action DrawerOpened;
 
         internal ResourceWorkbenchAuthoringView(AddressableAssetSettings settings, Action<bool> changed, Action<string> showError,
             Action<string> showStatus = null, SessionState state = null, Action<bool> modalChanged = null)
@@ -176,12 +181,15 @@ namespace YLFramework.Editor.Resource
 
             var main = Styled(new VisualElement { name = "workbench-entries-pane" }, "yl-pane", "yl-authoring-main");
             main.style.minWidth = 252;
-            var tools = Styled(new VisualElement { name = "workbench-entry-tools" }, "yl-entry-tools");
+            var tools = Styled(new VisualElement { name = "workbench-entry-tools" }, "yl-entry-tools", "yl-entry-tools-compact");
             var searchSlot = Styled(new VisualElement { name = "workbench-search-slot" }, "yl-entry-search");
             tools.Add(searchSlot);
+            var actions = Styled(new VisualElement(), "yl-entry-tools-actions");
+            tools.Add(actions);
             _summary = Styled(new Label { name = "workbench-entry-count" }, "yl-muted", "yl-selected-summary");
-            tools.Add(_summary);
-            tools.Add(Styled(new VisualElement(), "yl-entry-command-divider"));
+            ResourceWorkbenchInteraction.ShowClippedText(_summary, _summary, tooltipIncludesFullText: true);
+            actions.Add(_summary);
+            actions.Add(Styled(new VisualElement(), "yl-entry-command-divider"));
             var commands = Styled(new VisualElement(), "yl-entry-actions");
             _add = Button("添加资产", "yl-primary", AddSelectedAssets);
             _add.name = "workbench-add-assets";
@@ -211,14 +219,18 @@ namespace YLFramework.Editor.Resource
             commands.Add(_move);
             commands.Add(_moreActions);
             UpdateToolbarVisibility(0);
-            tools.Add(commands);
+            actions.Add(commands);
             tools.RegisterCallback<GeometryChangedEvent>(evt =>
             {
                 float width = evt.newRect.width;
                 UpdateToolbarVisibility(width);
                 bool isCompact = width < SearchToolbarWidth;
-                tools.style.flexWrap = isCompact ? Wrap.Wrap : Wrap.NoWrap;
-                searchSlot.style.flexBasis = isCompact ? Length.Percent(100) : new Length(0);
+                if (_isCompactToolbar != isCompact)
+                {
+                    _isCompactToolbar = isCompact;
+                    tools.EnableInClassList("yl-entry-tools-compact", isCompact);
+                    UpdateEntrySummary(_selection.Count);
+                }
             });
             main.Add(tools);
             _filterChips = Styled(Toolbar(), "yl-entry-filter-chips");
@@ -229,6 +241,11 @@ namespace YLFramework.Editor.Resource
             main.Add(_entryFeedbackActions);
 
             _table = CreateTable();
+            var tableViewport = _table.Q<ScrollView>().contentViewport;
+            var updateColumns = tableViewport.schedule.Execute(() => UpdateTableColumns(tableViewport.layout.width));
+            updateColumns.Pause();
+            // Unity 2022 在本轮布局里仍会派发表头尺寸事件。完成这些事件后再切换可见列。
+            tableViewport.RegisterCallback<GeometryChangedEvent>(_ => updateColumns.ExecuteLater(0));
             RegisterTableInteractions();
             var entries = new VisualElement { name = "workbench-entry-drop-zone" };
             entries.style.flexGrow = 1;
@@ -444,6 +461,38 @@ namespace YLFramework.Editor.Resource
             _move.style.display = width >= MoveToolbarWidth ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
+        private void UpdateTableColumns(float width)
+        {
+            if (!(width > 0))
+            {
+                return;
+            }
+            bool isCompact = width < CompactTableWidth;
+            if (isCompact == _wideSecondaryColumns.HasValue)
+            {
+                return;
+            }
+            var type = _table.columns["type"];
+            var labels = _table.columns["labels"];
+            if (isCompact)
+            {
+                _wideSecondaryColumns = (type.visible, labels.visible);
+                type.optional = false;
+                labels.optional = false;
+                type.visible = false;
+                labels.visible = false;
+            }
+            else
+            {
+                var wide = _wideSecondaryColumns.Value;
+                _wideSecondaryColumns = null;
+                type.optional = true;
+                labels.optional = true;
+                type.visible = wide.Type;
+                labels.visible = wide.Labels;
+            }
+        }
+
         private void OpenMoreActions()
         {
             var selected = SelectedRows();
@@ -619,6 +668,7 @@ namespace YLFramework.Editor.Resource
         public void Dispose()
         {
             CaptureState();
+            _locateAfterLayout = null;
             Root.UnregisterCallback<GeometryChangedEvent>(OnResize);
             _table.UnregisterCallback<KeyDownEvent>(OnTableKeyDown, TrickleDown.TrickleDown);
             _table.selectionChanged -= OnSelection;
@@ -679,7 +729,9 @@ namespace YLFramework.Editor.Resource
                 {
                     var cell = Styled(new VisualElement { name = "workbench-cell-address" }, "yl-entry-cell");
                     cell.Add(Styled(new Image { pickingMode = PickingMode.Ignore }, "yl-entry-icon"));
-                    cell.Add(Styled(LiteralLabel(""), "yl-entry-cell-text"));
+                    var caption = Styled(LiteralLabel(""), "yl-entry-cell-text");
+                    cell.Add(caption);
+                    ResourceWorkbenchInteraction.ShowClippedText(cell, caption);
                     return cell;
                 },
                 bindCell = (cell, index) =>
@@ -690,7 +742,8 @@ namespace YLFramework.Editor.Resource
                     cell.Q<Image>().image = GetAssetIcon(row);
                     cell.Q<Label>().text = row.IsInherited ? "↳ " + address :
                         row.Matches(_filter, _label, _isMissingFilterActive) ? address : "来源 · " + address;
-                    cell.tooltip = address + "\n" + (string.IsNullOrEmpty(row.Path) ? row.AssetGuid : row.Path);
+                    var location = string.IsNullOrEmpty(row.Path) ? row.AssetGuid : row.Path;
+                    cell.tooltip = address == location ? null : location;
                 },
                 unbindCell = (cell, _) =>
                 {
@@ -735,7 +788,9 @@ namespace YLFramework.Editor.Resource
                 makeCell = () =>
                 {
                     var cell = Styled(new VisualElement { name = "workbench-cell-group" }, "yl-entry-cell");
-                    cell.Add(Styled(LiteralLabel(""), "yl-entry-cell-text"));
+                    var caption = Styled(LiteralLabel(""), "yl-entry-cell-text");
+                    cell.Add(caption);
+                    ResourceWorkbenchInteraction.ShowClippedText(cell, caption);
                     return cell;
                 },
                 bindCell = (cell, index) =>
@@ -748,7 +803,6 @@ namespace YLFramework.Editor.Resource
                 {
                     cell.userData = null;
                     cell.Q<Label>().text = "";
-                    cell.tooltip = null;
                 }
             });
             table.columns.Add(new Column
@@ -1016,9 +1070,9 @@ namespace YLFramework.Editor.Resource
             }
             badges.Add(CreateSidebarCount(count));
             button.Add(badges);
-            if (status != null)
+            if (group.Excluded)
             {
-                button.tooltip = group.Excluded ? "此分组已排除出构建。" : "此分组只读，无法在工作台中编辑。";
+                button.tooltip = "内容构建和常量生成都会跳过此分组。";
             }
             button.EnableInClassList("yl-group-button-active", asset == _activeGroup);
             RegisterGroupMenu(button, group);
@@ -1341,10 +1395,7 @@ namespace YLFramework.Editor.Resource
             _remove.SetEnabled(canEdit);
             _viewDetails.SetEnabled(group != null || selected.Length != 0);
             _viewDetails.text = selected.Length != 0 || group == null ? "查看详情" : "分组设置";
-            string count = HasActiveFilters
-                ? $"筛选命中 {_rows.Count(row => row.IsInherited || row.Matches(_filter, _label, _isMissingFilterActive))} 项"
-                : $"共 {_rows.Count} 项";
-            _summary.text = selected.Length == 0 ? count : $"{count} · 已选 {selected.Length}";
+            UpdateEntrySummary(selected.Length);
 
             if (group != null && (_isShowingGroupDetail || selected.Length == 0))
             {
@@ -1411,6 +1462,79 @@ namespace YLFramework.Editor.Resource
 
         private VisualElement GetTableFocusTarget() => _table.Q<ScrollView>()?.contentContainer ?? _table;
 
+        private void UpdateEntrySummary(int selectedCount)
+        {
+            string count = HasActiveFilters
+                ? $"筛选命中 {_rows.Count(row => row.IsInherited || row.Matches(_filter, _label, _isMissingFilterActive))} 项"
+                : $"共 {_rows.Count} 项";
+            string selected = $"已选 {selectedCount} 项";
+            string full = selectedCount == 0 ? count : $"{count} · {selected}";
+            bool isShortSummary = _isCompactToolbar && selectedCount != 0;
+            _summary.text = isShortSummary ? selected : full;
+            _summary.tooltip = isShortSummary ? full : null;
+        }
+
+        internal void FocusLocatedSelection(string groupControl = null)
+        {
+            if (!(Root.layout.width > 0))
+            {
+                // 跨页定位时，首次布局才决定详情是否需要移入抽屉。
+                _locateAfterLayout = () => FocusLocatedSelection(groupControl);
+                return;
+            }
+            if (_table.selectedIndex >= 0)
+            {
+                var table = GetTableFocusTarget();
+                if (_isNarrow)
+                {
+                    ShowItemDetails(table);
+                    _focusBeforeDrawer = table;
+                    FocusDrawerIfNeeded();
+                }
+                else
+                {
+                    table.Focus();
+                }
+            }
+            else if (_activeGroup)
+            {
+                ShowGroupDetails(_activeGroup, _viewDetails);
+                FocusLocatedGroupControl(groupControl);
+            }
+            else
+            {
+                _allEntries.Focus();
+            }
+        }
+
+        private void FocusLocatedGroupControl(string control)
+        {
+            if (_isNarrow && string.IsNullOrEmpty(control))
+            {
+                return;
+            }
+
+            var view = _policyView;
+            var previous = Root.focusController?.focusedElement;
+            view.schedule.Execute(() =>
+            {
+                var focused = Root.focusController?.focusedElement;
+                if (_policyView != view || !_isShowingGroupDetail || _isDetailsWindowUnfocused ||
+                    (_isNarrow && !_isDrawerOpen) || (focused != previous && focused != null && focused != _closeDetails))
+                {
+                    return;
+                }
+
+                var target = string.IsNullOrEmpty(control) ? null : view.Q(control);
+                if (!CanReturnFocus(target))
+                {
+                    target = view.Q("group-policy-title");
+                }
+                target.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(target);
+                target.Focus();
+            });
+        }
+
         private static void AddMetadata(VisualElement metadata, string label, VisualElement value)
         {
             var row = Styled(new VisualElement(), "yl-metadata-row");
@@ -1467,6 +1591,7 @@ namespace YLFramework.Editor.Resource
             var isNarrow = width < NarrowWidth;
             if (_isNarrow == isNarrow)
             {
+                FinishLocatedLayout();
                 return;
             }
 
@@ -1489,6 +1614,14 @@ namespace YLFramework.Editor.Resource
             {
                 _viewDetails.Focus();
             }
+            FinishLocatedLayout();
+        }
+
+        private void FinishLocatedLayout()
+        {
+            var locate = _locateAfterLayout;
+            _locateAfterLayout = null;
+            locate?.Invoke();
         }
 
         private void ShowItemDetails(VisualElement trigger = null)

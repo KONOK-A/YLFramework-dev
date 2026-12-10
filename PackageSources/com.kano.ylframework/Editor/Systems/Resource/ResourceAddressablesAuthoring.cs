@@ -41,10 +41,10 @@ namespace YLFramework.Editor.Resource
             internal readonly HashSet<string> FolderKeys = new(StringComparer.Ordinal);
             internal readonly List<ResourceAuthoringIssue> Issues = new();
 
-            internal void AddIssue(ResourceAuthoringIssueCode code, bool isError, string title, string detail,
+            internal void AddIssue(ResourceAuthoringIssueCode code, bool isError, string title, string detail, string displayDetail,
                 params ResourceAuthoringTarget[] targets)
             {
-                Issues.Add(new ResourceAuthoringIssue(code, isError, title, detail, targets));
+                Issues.Add(new ResourceAuthoringIssue(code, isError, title, detail, displayDetail, targets));
                 (isError ? Errors : Warnings).Add(detail);
             }
         }
@@ -56,16 +56,18 @@ namespace YLFramework.Editor.Resource
             if (!settings)
             {
                 result.AddIssue(ResourceAuthoringIssueCode.MissingSettings, true,
-                    "尚未创建官方资源设置", "Addressables settings have not been created.");
+                    "尚未创建官方资源设置", "Addressables settings have not been created.",
+                    "请在 Addressables 工具中创建并保存资源设置。");
                 return result;
             }
 
             if (validateStartup && !settings.DisableCatalogUpdateOnStartup)
             {
                 result.AddIssue(ResourceAuthoringIssueCode.AutomaticCatalogUpdates, true,
-                    "启动时仍会自动检查资源目录更新",
+                    "启动时仍会自动检查 Catalog 更新",
                     "Controlled startup updates require automatic Catalog update checks to be disabled before initialization.",
-                    new ResourceAuthoringTarget("定位启动更新设置", field: nameof(settings.DisableCatalogUpdateOnStartup)));
+                    "若由应用控制 Catalog 更新，请在 Addressables Settings 中开启 Only update catalogs manually，再初始化 Addressables。",
+                    new ResourceAuthoringTarget("在项目中选中 Settings", field: nameof(settings.DisableCatalogUpdateOnStartup)));
             }
 
 #if !YL_ADDRESSABLES_5
@@ -74,7 +76,8 @@ namespace YLFramework.Editor.Resource
             {
                 result.AddIssue(ResourceAuthoringIssueCode.UnsupportedProfileFormat, true,
                     "请先在官方 Profiles 中确认并保存当前 Profile 格式，再检查 Catalog 键",
-                    "Addressables 1.29 Catalog key validation requires a confirmed current Profile format.");
+                    "Addressables 1.29 Catalog key validation requires a confirmed current Profile format.",
+                    "Addressables 1.29 需要确认使用当前 Profile 格式后才能校验 Catalog 键。");
                 return result;
             }
 #endif
@@ -103,6 +106,7 @@ namespace YLFramework.Editor.Resource
                     result.AddIssue(ResourceAuthoringIssueCode.InvalidGroupOwner, true,
                         $"分组「{name}」缺少有效的 Addressables 设置归属",
                         $"Group '{name}' does not reference the Addressables settings that owns it.",
+                        $"分组「{name}」没有引用登记它的 Addressables 设置。",
                         new ResourceAuthoringTarget("定位分组", guid));
                     continue;
                 }
@@ -125,6 +129,7 @@ namespace YLFramework.Editor.Resource
                         result.AddIssue(ResourceAuthoringIssueCode.GroupExcludedFromBuild, false,
                             $"分组「{name}」已排除，不生成该组的资源键常量",
                             $"Group '{name}' is excluded by IncludeInBuild; it contributes no generated keys.",
+                            $"分组「{name}」的 IncludeInBuild 已关闭。",
                             new ResourceAuthoringTarget("定位分组", guid, field: "IncludeInBuild"));
                     }
                     else
@@ -132,6 +137,7 @@ namespace YLFramework.Editor.Resource
                         result.AddIssue(ResourceAuthoringIssueCode.UnsupportedGroupSchema, false,
                             $"分组「{name}」没有启用受支持的打包规则",
                             $"Group '{name}' has no enabled supported Bundle schema; this group contributes no generated keys.",
+                            $"请为分组「{name}」启用受支持的 Bundle Schema，再生成资源键。",
                             new ResourceAuthoringTarget("定位分组", guid));
                     }
                     continue;
@@ -160,6 +166,7 @@ namespace YLFramework.Editor.Resource
                     result.AddIssue(ResourceAuthoringIssueCode.CatalogKeysDisabled, false,
                         $"分组「{name}」不会发布这些键：{string.Join("、", disabledLabels)}",
                         $"Group '{name}' omits keys disabled by {string.Join(", ", disabled)}.",
+                        $"分组「{name}」关闭的 Catalog 发布项：{string.Join("、", disabled)}。",
                         new ResourceAuthoringTarget("定位分组发布键", guid, field: disabled.Count == 1 ? disabled[0] : null));
                 }
 
@@ -170,7 +177,7 @@ namespace YLFramework.Editor.Resource
                     {
                         result.AddIssue(ResourceAuthoringIssueCode.MissingAsset, true,
                             $"条目「{raw.address}」的资产已丢失",
-                            "Missing asset for Addressables entry: " + Describe(raw), Locate(raw));
+                            "Missing asset for Addressables entry: " + Describe(raw), DescribeForEditor(raw), Locate(raw));
                         continue;
                     }
                     entryReader.Append(raw, entries);
@@ -183,6 +190,7 @@ namespace YLFramework.Editor.Resource
                         result.AddIssue(ResourceAuthoringIssueCode.UnsupportedAssetType, true,
                             $"条目「{entry.address}」的资产类型不会进入构建",
                             "Editor-only or unsupported Addressables asset would be stripped from the build: " + Describe(entry),
+                            DescribeForEditor(entry),
                             Locate(entry));
                         continue;
                     }
@@ -201,7 +209,8 @@ namespace YLFramework.Editor.Resource
                         {
                             result.AddIssue(ResourceAuthoringIssueCode.EmptyAddress, true,
                                 $"条目「{entry.AssetPath}」需要非空地址",
-                                "An exact nonempty address is required: " + Describe(entry), Locate(entry, field: nameof(entry.address)));
+                                "An exact nonempty address is required: " + Describe(entry), DescribeForEditor(entry),
+                                Locate(entry, field: nameof(entry.address)));
                         }
                         else
                         {
@@ -245,6 +254,8 @@ namespace YLFramework.Editor.Resource
                         result.AddIssue(ResourceAuthoringIssueCode.AmbiguousKey, true,
                             $"资源键「{key}」同时指向单条目和批量查询中的另一条目",
                             $"Ambiguous Addressables key '{key}' for {queryType}: {Describe(single)} / {kind} on {Describe(member)}",
+                            $"查询类型 {queryType}\n单条目：{DescribeForEditor(single)}\n" +
+                            $"{(isFolderKey ? "文件夹键" : "标签")}：{DescribeForEditor(member)}",
                             Locate(single), Locate(member, "定位批量查询中的条目"));
                     }
                 }
@@ -273,6 +284,7 @@ namespace YLFramework.Editor.Resource
                     result.AddIssue(ResourceAuthoringIssueCode.AmbiguousKey, true,
                         $"资源键「{key}」指向多个条目",
                         $"Ambiguous Addressables key '{key}': {Describe(previous)} / {Describe(entry)}",
+                        $"第一项：{DescribeForEditor(previous)}\n第二项：{DescribeForEditor(entry)}",
                         Locate(previous, "定位第一项"), Locate(entry, "定位第二项"));
                 }
                 else
@@ -300,6 +312,7 @@ namespace YLFramework.Editor.Resource
                     {
                         result.AddIssue(ResourceAuthoringIssueCode.AmbiguousBuiltInKey, true,
                             $"资源键「{key}」同时由内建数据和已打包条目发布", error,
+                            $"查询类型 {queryType}\n内建数据：{DescribeForEditor(player)}\n打包条目：{DescribeForEditor(bundle)}",
                             Locate(player, "定位内建数据来源", isBuiltIn: true), Locate(bundle, "定位打包条目"));
                     }
                 }
@@ -332,6 +345,9 @@ namespace YLFramework.Editor.Resource
 
             string Describe(AddressableAssetEntry entry) =>
                 $"group '{GetGroup(entry.parentGroup).Name}', address '{entry.address}', GUID '{entry.guid}', path '{entry.AssetPath}'";
+
+            string DescribeForEditor(AddressableAssetEntry entry) =>
+                $"分组「{GetGroup(entry.parentGroup).Name}」，地址「{entry.address}」，GUID {entry.guid}，路径 {entry.AssetPath}";
 
             ResourceAuthoringTarget Locate(AddressableAssetEntry entry, string label = "定位条目", string field = null,
                 bool isBuiltIn = false)
@@ -812,7 +828,7 @@ namespace YLFramework.Editor.Resource
         {
             if (!settings || string.IsNullOrWhiteSpace(key))
             {
-                throw new ArgumentException("An existing settings asset and an exact key are required.");
+                throw new ArgumentException("请选择已有的 Addressables 设置并提供完整的资源键。");
             }
 
             AddressableAssetEntry result = null;
@@ -824,11 +840,11 @@ namespace YLFramework.Editor.Resource
                 }
                 if (result != null && result.guid != entry.guid)
                 {
-                    throw new InvalidOperationException("Ambiguous Addressables key: " + key);
+                    throw new InvalidOperationException($"资源键「{key}」对应多个 Addressables 条目。");
                 }
                 result = entry;
             }
-            return result ?? throw new InvalidOperationException("No Addressables entry matches: " + key);
+            return result ?? throw new InvalidOperationException($"未找到与资源键「{key}」匹配的 Addressables 条目。");
         }
 
         internal static AddressableAssetEntry FindEntryByGuid(AddressableAssetSettings settings, string guid)

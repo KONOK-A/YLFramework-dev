@@ -1,237 +1,178 @@
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 #if UNITY_EDITOR
 
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
+using YLFramework.Attributes;
 using YLFramework.Mission;
-
-
 
 namespace YLFramework.Editor.Mission
 {
-    /// <summary>绘制任务条件重排列表，按所选参数类型提供比较方式和目标值编辑。</summary>
+    /// <summary>在任务详情中编辑条件、显示失效引用，并定位配表中的参数。</summary>
     public class CustomMissionConfigDataCompleteConditionGui : CustomPropertyGui
     {
+        private static readonly string[] _boolLabels = { "false", "true" };
+        private static readonly GUIContent _existingFloatEqualityTooltip = new(string.Empty,
+            "已有的 Float 相等和不相等条件仍会执行。新建 Float 条件可选 >、<、>=、<=。");
+        private ReorderableList _conditions;
+        private MissionConfigData _mission;
+        private GUIStyle _popupStyle;
+        private GUIStyle _labelStyle;
 
-        private ReorderableList _completeReorderableList = null;
+        internal ConfigsWindow Window { get; set; }
 
-        //private MissionConfigData currentMissionConfigData;
-
-        private MissionConfigData _currentMissionConfigDataRead;
-
-        private GUIContent _paramContent;
-
-        private GUIStyle _conditionStyle;
-
-        private GUIContent _compareContent;
-
-        private GUIContent _valueContent;
-
-        /// <summary>为当前条件字段初始化重排列表，绘制后在检测到变更时应用序列化修改。</summary>
         public override void OnPropertyGui(SerializedProperty conditionsProperty)
         {
-
-            if (_completeReorderableList == null)
+            if (_conditions == null)
             {
-                _completeReorderableList = new ReorderableList(conditionsProperty.serializedObject, conditionsProperty);
-                _completeReorderableList.drawElementCallback += CompleteElementCallbackDelegate;
-                _completeReorderableList.drawHeaderCallback += CompleteHeaderCallbackDelegate;
-
-                _currentMissionConfigDataRead = conditionsProperty.serializedObject.targetObject as MissionConfigData;
-
+                _mission = (MissionConfigData)conditionsProperty.serializedObject.targetObject;
+                _conditions = new ReorderableList(conditionsProperty.serializedObject, conditionsProperty)
+                {
+                    elementHeight = EditorGUIUtility.singleLineHeight * 2 + 8,
+                    drawHeaderCallback = rect => GUI.Label(rect, "参数与目标值"),
+                    drawElementCallback = DrawRow
+                };
             }
-
             EditorGUI.BeginChangeCheck();
-
-            GUILayout.Space(10);
-
-            EditorGUILayout.LabelField(string.Empty, "Conditions(条件)", "BoldLabel");
-
-            _completeReorderableList.DoLayoutList();
-
+            _conditions.DoLayoutList();
             if (EditorGUI.EndChangeCheck())
             {
                 conditionsProperty.serializedObject.ApplyModifiedProperties();
             }
         }
 
-        /// <summary>按有效数组索引取得条件字段，并交给单条件绘制入口。</summary>
-        private void CompleteElementCallbackDelegate(Rect rect, int index, bool isActive, bool isFocused)
+        private void DrawRow(Rect rect, int index, bool active, bool focused)
         {
-
-            if (index < 0 || index >= _completeReorderableList.serializedProperty.arraySize)
+            if (index < 0 || index >= _conditions.serializedProperty.arraySize)
             {
                 return;
             }
 
-            SerializedProperty condition = _completeReorderableList.serializedProperty.GetArrayElementAtIndex(index);
-            DrawCondition(condition, rect);
-        }
+            using var condition = _conditions.serializedProperty.GetArrayElementAtIndex(index);
+            using var paramName = condition.FindPropertyRelative(nameof(MissionCondition.paramName));
+            using var compareType = condition.FindPropertyRelative(nameof(MissionCondition.compareType));
+            using var target = condition.FindPropertyRelative(nameof(MissionCondition.target));
 
-        /// <summary>绘制条件列表的标题。</summary>
-        private void CompleteHeaderCallbackDelegate(Rect rect)
-        {
-            GUI.Label(rect, "完成任务条件");
-        }
+            MissionsConfig root = _mission.parent ? _mission.parent : Window?.CurrentMissionConfig;
+            string name = paramName.stringValue;
+            var parameter = string.IsNullOrEmpty(name) || !root
+                ? null : root.parameters.Find(entry => entry != null && entry.name == name);
+            string text = parameter != null ? parameter.name :
+                string.IsNullOrEmpty(name) ? "选择条件参数" : $"缺失参数 · {name}";
+            string tooltip = parameter != null ? $"{parameter.name}\n{parameter.description}".TrimEnd() :
+                string.IsNullOrEmpty(name) ? "选择当前配表中的参数。" : $"当前配表中找不到参数「{name}」。";
 
-        /// <summary>绘制参数选择和类型对应目标值；浮点候选排除等于及不等于，布尔条件隐藏比较选择。</summary>
-        private void DrawCondition(SerializedProperty condition, Rect rect)
-        {
-            rect.width /= 2;
-
-            //rect.height -= 10;
-
-            if (_paramContent == null)
+            float line = EditorGUIUtility.singleLineHeight;
+            bool canLocate = parameter != null && Window;
+            float locateWidth = canLocate ? 60 : 0;
+            var selector = new Rect(rect.x, rect.y + 2, Mathf.Max(0, rect.width - locateWidth - (canLocate ? 4 : 0)), line);
+            _popupStyle ??= new GUIStyle(EditorStyles.popup) { fixedHeight = 0 };
+            using (new EditorGUI.DisabledScope(!root))
             {
-                _paramContent = new GUIContent();
-            }
-
-            SerializedProperty paramName = condition.FindPropertyRelative("paramName");
-            SerializedProperty compareType = condition.FindPropertyRelative("compareType");
-            SerializedProperty target = condition.FindPropertyRelative("target");
-
-            MissionParameter param = _currentMissionConfigDataRead.parent.GetMissionParam(paramName.stringValue);
-
-            //if (param == null)
-            //    condition.param_name = string.Empty;
-
-            if (param != null)
-            {
-                if (string.IsNullOrEmpty(param.description))
+                if (EditorGUI.DropdownButton(selector, new GUIContent(text, tooltip), FocusType.Keyboard, _popupStyle))
                 {
-                    _paramContent.text = param.name;
+                    PopupWindow.Show(selector, new SelectParamPopWindow(Mathf.Max(240, selector.width), root, condition));
                 }
-                else
-                {
-                    _paramContent.text = string.Format("{0}<color=grey>({1})</color>", param.name, param.description.Replace("\n", string.Empty));
-                }
-
-                _paramContent.tooltip = param.description;
             }
-            else
+            if (canLocate && GUI.Button(new Rect(selector.xMax + 4, selector.y, locateWidth, line),
+                new GUIContent("定位参数", $"在参数列表中定位「{name}」。")))
             {
-                _paramContent.text = "空";
+                Window.LocateParameter(name);
             }
 
-
-
-            if (_conditionStyle == null)
+            var value = new Rect(rect.x, selector.yMax + 3, rect.width, line);
+            if (parameter == null)
             {
-                _conditionStyle = new GUIStyle("DropDown");
-                _conditionStyle.richText = true;
-            }
-
-            if (EditorGUI.DropdownButton(rect, _paramContent, FocusType.Passive, _conditionStyle))
-            {
-                PopupWindow.Show(rect, new SelectParamPopWindow(rect.width, _currentMissionConfigDataRead.parent, condition));
-            }
-
-            rect.x += rect.width;
-
-            if (param == null)
-            {
-
-                GUI.Label(rect, EditorGUIUtility.TrTempContent("请选择参数!"));
+                string message = string.IsNullOrEmpty(name) ? "先选择参数，再设置比较方式和目标值" : "重新选择有效参数以修复此条件";
+                _labelStyle ??= new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip };
+                GUI.Label(value, new GUIContent(message, message), _labelStyle);
                 return;
             }
 
-            if (param.type != MissionParamType.Bool)
+            if (parameter.type == MissionParamType.Bool)
             {
-                rect.width /= 2;
-
-                // 先绘制比较方式
-                if (_compareContent == null)
+                float previousWidth = EditorGUIUtility.labelWidth;
+                try
                 {
-                    _compareContent = new GUIContent();
-                }
-
-                if (compareType.enumValueIndex >= 0 && compareType.enumValueIndex < compareType.enumNames.Length)
-                {
-                    _compareContent.text = compareType.enumNames[compareType.enumValueIndex];
-                }
-                else
-                {
-                    _compareContent.text = "Error";
-                }
-
-                if (EditorGUI.DropdownButton(rect, _compareContent, FocusType.Passive, _conditionStyle))
-                {
-                    //string[] names = Enum.GetNames(typeof(CompareType));
-                    GenericMenu menu = new GenericMenu();
-
-                    for (int i = 0; i < compareType.enumNames.Length; i++)
+                    EditorGUIUtility.labelWidth = 45;
+                    EditorGUI.BeginChangeCheck();
+                    int choice = EditorGUI.Popup(value, "目标值", (int)target.floatValue == 1 ? 1 : 0, _boolLabels);
+                    if (EditorGUI.EndChangeCheck())
                     {
-                        CompareType type = (CompareType)Enum.Parse(typeof(CompareType), compareType.enumNames[i]);
-
-                        if (param.type == MissionParamType.Float && type == CompareType.Equals)
-                        {
-                            continue;
-                        }
-
-                        if (param.type == MissionParamType.Float && type == CompareType.NotEquals)
-                        {
-                            continue;
-                        }
-
-                        int index = i;
-
-                        menu.AddItem(new GUIContent(compareType.enumNames[index]), index == compareType.enumValueIndex, () =>
-                        {
-                            compareType.enumValueIndex = index;
-                            condition.serializedObject.ApplyModifiedProperties();
-                            AssetDatabase.SaveAssets();
-                        });
+                        target.floatValue = choice;
                     }
-
-                    menu.ShowAsContext();
                 }
-
-                rect.x += rect.width;
+                finally
+                {
+                    EditorGUIUtility.labelWidth = previousWidth;
+                }
+                return;
             }
-
-            switch (param.type)
+            float compareWidth = Mathf.Min(116, value.width * 0.48f);
+            var comparison = new Rect(value.x, value.y, compareWidth, line);
+            DrawComparison(comparison, compareType, parameter.type);
+            value.xMin = comparison.xMax + 5;
+            float labelWidth = EditorGUIUtility.labelWidth;
+            try
             {
-                case MissionParamType.Float:
-                    target.floatValue = EditorGUI.FloatField(rect, target.floatValue);
-                    break;
-                case MissionParamType.Int:
-                    target.floatValue = EditorGUI.IntField(rect, (int)target.floatValue);
-                    break;
-                case MissionParamType.Bool:
-
-                    if (_valueContent == null)
-                    {
-                        _valueContent = new GUIContent();
-                    }
-
-                    _valueContent.text = (int)target.floatValue == 1 ? "True" : "False";
-
-                    if (EditorGUI.DropdownButton(rect, _valueContent, FocusType.Passive))
-                    {
-                        GenericMenu menu = new GenericMenu();
-                        menu.AddItem(new GUIContent("True"), (int)target.floatValue == 1, () =>
-                        {
-                            target.floatValue = 1;
-                            condition.serializedObject.ApplyModifiedProperties();
-                        });
-                        menu.AddItem(new GUIContent("False"), (int)target.floatValue != 1, () =>
-                        {
-                            target.floatValue = 0;
-                            condition.serializedObject.ApplyModifiedProperties();
-                        });
-
-                        menu.ShowAsContext();
-                    }
-
-                    break;
+                EditorGUIUtility.labelWidth = 45;
+                EditorGUI.BeginChangeCheck();
+                float valueEntered = parameter.type == MissionParamType.Int
+                    ? EditorGUI.IntField(value, "目标值", (int)target.floatValue)
+                    : EditorGUI.FloatField(value, "目标值", target.floatValue);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    target.floatValue = valueEntered;
+                }
+            }
+            finally
+            {
+                EditorGUIUtility.labelWidth = labelWidth;
             }
         }
 
+        private static void DrawComparison(Rect rect, SerializedProperty compareType, MissionParamType type)
+        {
+            if (type != MissionParamType.Float)
+            {
+                EditorGUI.PropertyField(rect, compareType, GUIContent.none);
+                return;
+            }
+
+            var names = compareType.enumNames;
+            var labels = compareType.enumDisplayNames;
+            var indices = new List<int>();
+            var options = new List<string>();
+            int selected = -1;
+            bool showExistingEquality = false;
+            for (int i = 0; i < names.Length; i++)
+            {
+                bool isEquality = names[i] == nameof(CompareType.Equals) || names[i] == nameof(CompareType.NotEquals);
+                if (isEquality && i != compareType.enumValueIndex)
+                {
+                    continue;
+                }
+                if (compareType.enumValueIndex == i)
+                {
+                    selected = indices.Count;
+                    showExistingEquality = isEquality;
+                }
+                indices.Add(i);
+                options.Add(isEquality ? labels[i] + "（已有条件）" : labels[i]);
+            }
+            int next = EditorGUI.Popup(rect, selected, options.ToArray());
+            if (showExistingEquality)
+            {
+                GUI.Label(rect, _existingFloatEqualityTooltip, GUIStyle.none);
+            }
+            if (next >= 0 && next < indices.Count && next != selected)
+            {
+                compareType.enumValueIndex = indices[next];
+            }
+        }
     }
-
 }
 
 #endif

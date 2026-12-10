@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -12,35 +13,29 @@ namespace YLFramework.Editor.Equipment
         /// <summary>仅在 Script 模式列出可构造装备类，按类型全名排序并提供脚本打开入口。</summary>
         public override void OnPropertyGui(SerializedProperty property)
         {
-            var mode = property.serializedObject.FindProperty("equipmentType");
+            using var mode = property.serializedObject.FindProperty(nameof(EquipmentConfigData.equipmentType));
             if (mode.intValue != (int)EquipmentType.Script)
             {
                 return;
             }
 
-            var type = AssemblyTool.GetType(property.stringValue);
-            if (EditorGUILayout.DropdownButton(new GUIContent(string.IsNullOrEmpty(property.stringValue) ? "选择装备类" : property.stringValue), FocusType.Passive))
+            string fullName = property.stringValue;
+            var type = AssemblyTool.GetType(fullName);
+            var content = new GUIContent(type?.Name ?? (string.IsNullOrEmpty(fullName) ? "选择装备类" : "装备类未找到"),
+                string.IsNullOrEmpty(fullName) ? "选择可实例化的 IEquipment 类型。" : fullName);
+            var rect = EditorGUI.PrefixLabel(EditorGUILayout.GetControlRect(), new GUIContent("运行脚本"));
+            if (EditorGUI.DropdownButton(rect, content, FocusType.Keyboard, EditorStyles.popup))
             {
-                var menu = new GenericMenu();
-                foreach (var candidate in TypeCache.GetTypesDerivedFrom<IEquipment>().Where(ScriptBindController.IsEquipmentType).OrderBy(t => t.FullName))
-                {
-                    var selected = candidate;
-                    menu.AddItem(new GUIContent(selected.FullName), type == selected, () =>
-                    {
-                        EquipmentAuthoring.SetString(property, selected.FullName);
-                        using var serialized = new SerializedObject(property.serializedObject.targetObject);
-                        serialized.FindProperty("equipmentClassGuid").stringValue = ScriptBindController.GetScriptGuid(selected);
-                        serialized.ApplyModifiedProperties();
-                    });
-                }
-                menu.ShowAsContext();
+                ShowMenu(rect, (EquipmentConfigData)property.serializedObject.targetObject, type);
             }
             if (!ScriptBindController.IsEquipmentType(type))
             {
-                EditorGUILayout.HelpBox("无效装备类: " + property.stringValue + "。需要普通 IEquipment 类及 public 无参构造。", MessageType.Error);
+                string message = string.IsNullOrEmpty(fullName) ? "尚未选择装备类。" : $"无效装备类：{fullName}。";
+                EditorGUILayout.HelpBox(message + "请选择有 public 无参构造函数的 IEquipment 类。", MessageType.Error);
             }
 
-            var guid = property.serializedObject.FindProperty("equipmentClassGuid").stringValue;
+            using var guidProperty = property.serializedObject.FindProperty(nameof(EquipmentConfigData.equipmentClassGuid));
+            string guid = guidProperty.stringValue;
             var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(guid));
             if (!string.IsNullOrEmpty(guid) && !script)
             {
@@ -48,12 +43,50 @@ namespace YLFramework.Editor.Equipment
             }
 
             using (new EditorGUI.DisabledScope(!script))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("打开装备脚本"))
+                if (GUILayout.Button("打开脚本"))
                 {
                     AssetDatabase.OpenAsset(script);
                 }
+                if (GUILayout.Button("定位脚本"))
+                {
+                    EditorGUIUtility.PingObject(script);
+                }
             }
+        }
+
+        private static void ShowMenu(Rect rect, EquipmentConfigData data, Type currentType)
+        {
+            var menu = new GenericMenu();
+            var types = TypeCache.GetTypesDerivedFrom<IEquipment>().Where(ScriptBindController.IsEquipmentType)
+                .OrderBy(type => type.FullName, StringComparer.Ordinal).ToArray();
+            foreach (var type in types)
+            {
+                var selected = type;
+                menu.AddItem(new GUIContent(selected.FullName), currentType == selected, () => BindType(data, selected));
+            }
+            if (types.Length == 0)
+            {
+                menu.AddDisabledItem(new GUIContent("没有可用的 IEquipment 实现类"));
+            }
+            menu.DropDown(rect);
+        }
+
+        private static void BindType(EquipmentConfigData data, Type type)
+        {
+            // 菜单回调可能在绘制结束后执行，按原对象重建序列化上下文。
+            if (!data || data.equipmentType != EquipmentType.Script || EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                return;
+            }
+
+            using var serialized = new SerializedObject(data);
+            using var name = serialized.FindProperty(nameof(EquipmentConfigData.equipmentClassFullName));
+            using var guid = serialized.FindProperty(nameof(EquipmentConfigData.equipmentClassGuid));
+            name.stringValue = type.FullName;
+            guid.stringValue = ScriptBindController.GetScriptGuid(type);
+            serialized.ApplyModifiedProperties();
         }
     }
 }

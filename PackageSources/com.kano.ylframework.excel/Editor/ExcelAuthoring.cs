@@ -52,7 +52,12 @@ namespace YLFramework.Integrations.Excel.Editor
                     throw new ArgumentNullException(nameof(values));
                 }
 
-                var table = ExcelTable.Read(path, sheetName);
+                var table = ReadImportTable(path, sheetName, plan);
+                if (table == null)
+                {
+                    return plan;
+                }
+
                 var previous = values.ToArray();
                 var previousStates = previous.Select(item => ExcelValues.State(item)).ToArray();
                 var before = Snapshots(previous.Cast<object>());
@@ -66,12 +71,12 @@ namespace YLFramework.Integrations.Excel.Editor
                     {
                         if (!keys.Add(ExcelValues.Key(target, staged.Count)))
                         {
-                            plan.Error(table.Source + ": duplicate ID at row " + row.Key);
+                            plan.Error($"{table.Source} 第 {row.Key} 行：ID 重复。");
                         }
                     }
                     catch (Exception e)
                     {
-                        plan.Error(table.Source + ": row " + row.Key + ": " + e.Message);
+                        plan.Error($"{table.Source} 第 {row.Key} 行：{e.Message}");
                     }
                     staged.Add(target);
                 }
@@ -86,12 +91,12 @@ namespace YLFramework.Integrations.Excel.Editor
                     table.AssertUnchanged();
                     if (!values.SequenceEqual(previous) || !values.Select(item => ExcelValues.State(item)).SequenceEqual(previousStates))
                     {
-                        throw new InvalidOperationException("Target changed after preview; preview again.");
+                        throw new InvalidOperationException("目标在预览后已变更。请重新生成预览。");
                     }
 
                     if (!staged.Select(item => ExcelValues.State(item)).SequenceEqual(stagedStates))
                     {
-                        throw new InvalidOperationException("Staged data or asset references changed after preview; preview again.");
+                        throw new InvalidOperationException("暂存数据或资产引用在预览后已变更。请重新生成预览。");
                     }
 
                     if (values.Capacity < staged.Count)
@@ -127,12 +132,12 @@ namespace YLFramework.Integrations.Excel.Editor
             {
                 if (!string.Equals(Path.GetExtension(jsonPath), ".json", StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new FormatException("JSON output must end with .json.");
+                    throw new FormatException("JSON 输出文件必须以 .json 结尾。");
                 }
 
                 if (Path.GetFullPath(path).Equals(Path.GetFullPath(jsonPath), StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new FormatException("Input and output must differ.");
+                    throw new FormatException("输入和输出必须使用不同文件。");
                 }
 
                 var table = ExcelTable.Read(path, sheetName, excludePrefix);
@@ -162,7 +167,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     table.AssertUnchanged();
                     if (originalHash != ExcelFiles.Hash(jsonPath))
                     {
-                        throw new InvalidOperationException("JSON target changed after preview; preview again.");
+                        throw new InvalidOperationException("JSON 目标在预览后已变更。请重新生成预览。");
                     }
 
                     ExcelFiles.WriteAtomic(jsonPath, temporary => File.WriteAllText(temporary, json, new UTF8Encoding(false)));
@@ -173,6 +178,19 @@ namespace YLFramework.Integrations.Excel.Editor
                 plan.Error(path + ": " + e.Message);
             }
             return plan;
+        }
+
+        private static ExcelTable ReadImportTable(string path, string sheetName, ExcelImportPlan plan)
+        {
+            try
+            {
+                return ExcelTable.Read(path, sheetName);
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                plan.ReportWorkbookReadError(path + ": " + error.Message);
+                return null;
+            }
         }
 
         // 将已识别的列写入暂存行，并收集单元格转换、非空未知列和缺少 ID 列的错误。
@@ -190,7 +208,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 {
                     if (!string.IsNullOrEmpty(ExcelTable.Text(table.Value(row.Value, column))))
                     {
-                        plan.Error(table.Location(row.Key, column) + ": unknown or ignored field on " + target.GetType().FullName);
+                        plan.Error($"{table.Location(row.Key, column)}：目标类型 {target.GetType().FullName} 没有此字段，或该字段已忽略。");
                     }
 
                     continue;
@@ -207,7 +225,7 @@ namespace YLFramework.Integrations.Excel.Editor
             var id = ExcelValues.Id(target.GetType());
             if (id != null && !table.Columns.Any(c => c.Name == ExcelValues.ColumnName(id)))
             {
-                plan.Error(table.Source + ": missing ID column " + ExcelValues.ColumnName(id));
+                plan.Error(table.Source + " 缺少 ID 列：" + ExcelValues.ColumnName(id));
             }
         }
 
@@ -221,7 +239,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 string key = ExcelValues.Key(value, index++, requireId);
                 if (snapshot.ContainsKey(key))
                 {
-                    throw new InvalidOperationException("Duplicate target ID: " + key);
+                    throw new InvalidOperationException("目标 ID 重复：" + key);
                 }
 
                 snapshot.Add(key, value.GetType().FullName + ":" + ExcelValues.State(value));
@@ -233,7 +251,7 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (values.Any(value => value == null))
             {
-                throw new InvalidOperationException("Cannot export null rows.");
+                throw new InvalidOperationException("无法导出空条目。");
             }
 
             var columns = new List<ExcelColumn>();
@@ -251,7 +269,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     var fieldType = ExcelValues.FieldType(field.FieldType);
                     if (existing != null && existing.Type != fieldType)
                     {
-                        throw new InvalidOperationException("Conflicting field types: " + name);
+                        throw new InvalidOperationException("字段类型冲突：" + name);
                     }
 
                     if (existing == null)
@@ -263,7 +281,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
             if (columns.Count == 0)
             {
-                throw new InvalidOperationException("No serializable fields on " + baseType.FullName);
+                throw new InvalidOperationException("找不到可序列化字段，类型：" + baseType.FullName);
             }
 
             var data = new List<IDictionary<string, object>>();

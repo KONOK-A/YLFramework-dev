@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -26,6 +27,7 @@ namespace YLFramework.Core.Editor.Tests
             var factory = type.GetMethods(Members).Single(method => method.IsDefined(typeof(SettingsProviderAttribute), false));
             var provider = (SettingsProvider)Invoke(factory);
             Assert.That(provider.settingsPath, Is.EqualTo("Project/YLFramework/Analyzers"));
+            Assert.That(provider.label, Is.EqualTo("分析器规则"));
             Assert.That(provider.scope, Is.EqualTo(SettingsScope.Project));
             Assert.That(provider.keywords, Does.Contain("YL0010"));
             Assert.That(provider.keywords, Does.Contain("YL0011"));
@@ -34,8 +36,8 @@ namespace YLFramework.Core.Editor.Tests
                 "YL0001", "YL0002", "YL0003", "YL0004", "YL0005", "YL0006", "YL0007", "YL0008", "YL0009", "YL0010", "YL0011"
             }));
             var menus = TypeCache.GetMethodsWithAttribute<MenuItem>().SelectMany(method => method.GetCustomAttributes<MenuItem>())
-                .Where(menu => menu.menuItem == "YLFramework/Core/分析器规则" && !menu.validate).ToArray();
-            Assert.That(menus.Length, Is.EqualTo(1));
+                .Where(menu => menu.menuItem == "YLFramework/Core/分析器规则");
+            Assert.That(menus, Is.Empty);
             Assert.That(Directory.GetFiles(global::YLFramework.Testing.PackageTestPaths.Physical("Assets"), "*.ruleset", SearchOption.AllDirectories).OrderBy(path => path), Is.EqualTo(files));
             Assert.That(Enumerable.Range(0, SceneManager.sceneCount).Select(index => SceneManager.GetSceneAt(index).isDirty), Is.EqualTo(scenes));
         }
@@ -77,6 +79,34 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(reason == null, Is.EqualTo(writable), reason);
         }
 
+        [TestCase("编译完成", false, true, "当前有编译错误")]
+        [TestCase("编译失败", true, true, "正在编译")]
+        [TestCase("编译完成", false, false, "上次观察到编译完成")]
+        [TestCase("编译失败", false, false, "上次观察到编译失败")]
+        public void CompileSummaryPrioritizesCurrentStateAndLabelsRecordedResults(string activity, bool isCompiling,
+            bool hasErrors, string expected)
+        {
+            Assert.That(AnalyzerRuleSettingsProvider.DescribeCompileActivity(activity, isCompiling, hasErrors), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void RuleEditAndReturnToLegacyActionDiscardAnExistingPreview()
+        {
+            var provider = (AnalyzerRuleSettingsProvider)AnalyzerRuleSettingsProvider.CreateProvider();
+            var preview = ProviderType().GetField("_preview", Members);
+            var changes = (Dictionary<string, string>)ProviderType().GetField("_changes", Members).GetValue(provider);
+            preview.SetValue(provider, new RuleSetPreview { HasChanges = true });
+
+            provider.SetRuleAction("YL0001", "Info", "Error");
+            Assert.That(changes["YL0001"], Is.EqualTo("Error"));
+            Assert.That(preview.GetValue(provider), Is.Null);
+
+            preview.SetValue(provider, new RuleSetPreview { HasChanges = true });
+            provider.SetRuleAction("YL0001", "Info", "Info");
+            Assert.That(changes, Is.Empty);
+            Assert.That(preview.GetValue(provider), Is.Null);
+        }
+
         [UnityTest]
         public IEnumerator RealProviderRendersLiveConnectionWithoutCreatingRuleSetsOrDirtyingScenes()
         {
@@ -99,7 +129,7 @@ namespace YLFramework.Core.Editor.Tests
                 Assert.That(provider.GetType().GetField("_dllCount", Members).GetValue(provider), Is.EqualTo(1));
                 Assert.That(provider.GetType().GetField("_readError", Members).GetValue(provider), Is.Null);
                 Assert.That(provider.GetType().GetField("_dllDetails", Members).GetValue(provider),
-                    Does.Contain("Version:").And.Contain("SHA256:"));
+                    Does.Contain("版本：").And.Contain("SHA256："));
                 foreach (var field in new[] { "_hasLabel", "_platformsDisabled", "_explicitReference", "_included" })
                 {
                     Assert.That(provider.GetType().GetField(field, Members).GetValue(provider), Is.EqualTo(true), field);

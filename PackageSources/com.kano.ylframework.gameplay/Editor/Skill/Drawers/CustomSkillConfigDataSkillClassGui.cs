@@ -1,137 +1,107 @@
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Attributes;
+using YLFramework.Foundation;
 using YLFramework.Skill;
 
 namespace YLFramework.Editor.Skill
 {
-
     /// <summary>为技能定义选择运行脚本，同步类型全名与 GUID，并提供脚本打开和定位入口。</summary>
     public class CustomSkillConfigDataSkillClassGui : CustomPropertyGui
     {
-
-
-        //private SkillConfigData currentSkillConfigData;
-
         private string _currentSkillClassFullName;
-
         private Type _currentSkillClassType;
 
-        private SerializedProperty _serializedProperty = null;
-
-        private GUIContent _classTypeContent = null;
-
-        /// <summary>解析并显示当前技能类型，选择候选脚本时同步 GUID 与全名，应用修改并保存资产。</summary>
+        /// <summary>显示当前类型并用完整名称作为提示，脚本操作按详情区宽度独立排列。</summary>
         public override void OnPropertyGui(SerializedProperty skillClassFullNameProperty)
         {
-            if (this._serializedProperty != skillClassFullNameProperty)
+            string className = skillClassFullNameProperty.stringValue;
+            if (_currentSkillClassFullName != className)
             {
-                this._serializedProperty = skillClassFullNameProperty;
+                _currentSkillClassFullName = className;
+                _currentSkillClassType = string.IsNullOrEmpty(className) ? null : AssemblyTool.GetType(className);
             }
 
-
-
-            if (_currentSkillClassFullName != skillClassFullNameProperty.stringValue)
+            string text = _currentSkillClassType?.Name ?? (string.IsNullOrEmpty(className) ? "选择技能脚本" : "脚本未找到");
+            var content = new GUIContent(text, string.IsNullOrEmpty(className) ? "选择 SkillBase 的派生脚本。" : className);
+            var rect = EditorGUI.PrefixLabel(EditorGUILayout.GetControlRect(), new GUIContent("运行脚本"));
+            if (EditorGUI.DropdownButton(rect, content, FocusType.Keyboard, EditorStyles.popup))
             {
-                _currentSkillClassType = AssemblyTool.GetType(skillClassFullNameProperty.stringValue);
-                _currentSkillClassFullName = skillClassFullNameProperty.stringValue;
+                ShowScripts(rect, (SkillConfigData)skillClassFullNameProperty.serializedObject.targetObject, className);
             }
 
-
-            string message = _currentSkillClassType == null ? "无" : _currentSkillClassType.Name;
-
-            if (_currentSkillClassType != null && !string.IsNullOrEmpty(_currentSkillClassType.Namespace))
+            if (!string.IsNullOrEmpty(className) && _currentSkillClassType == null)
             {
-                message = string.Format("{0}({1})", message, _currentSkillClassType.Namespace);
+                EditorGUILayout.HelpBox("当前配置的技能脚本类型无法解析。可在上方重新选择。", MessageType.Warning);
             }
 
-            if (_classTypeContent == null)
+            using (new EditorGUI.DisabledScope(_currentSkillClassType == null))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                _classTypeContent = new GUIContent(EditorGUIUtility.IconContent("d_cs Script Icon"));
-            }
-
-            _classTypeContent.text = message;
-
-            GUILayout.BeginHorizontal();
-
-            GUILayout.Label("技能脚本");
-
-            if (EditorGUILayout.DropdownButton(_classTypeContent, FocusType.Passive))
-            {
-                List<MonoScript> scripts = GetAllStatesType();
-
-                if (scripts.Count != 0)
+                if (GUILayout.Button("打开脚本"))
                 {
-                    GenericMenu generic = new GenericMenu();
+                    OpenAsset(ResolveScriptGuid(skillClassFullNameProperty));
+                }
+                if (GUILayout.Button("定位脚本"))
+                {
+                    SelectAsset(ResolveScriptGuid(skillClassFullNameProperty));
+                }
+            }
+        }
 
-                    foreach (var item in scripts)
+        private static string ResolveScriptGuid(SerializedProperty typeProperty)
+        {
+            using var guid = typeProperty.serializedObject.FindProperty(nameof(SkillConfigData.skillClassGuid));
+            return GetGuid(guid.stringValue, typeProperty.stringValue);
+        }
+
+        private static void ShowScripts(Rect rect, SkillConfigData skill, string currentType)
+        {
+            var window = EditorWindow.focusedWindow;
+            var menu = new GenericMenu();
+            var scripts = GetAllStatesType();
+            foreach (var script in scripts)
+            {
+                var type = script.GetClass();
+                menu.AddItem(new GUIContent(type.FullName), currentType == type.FullName, () =>
+                {
+                    BindScript(skill, script);
+                    if (window)
                     {
-                        GUIContent content = new GUIContent(EditorGUIUtility.IconContent("d_cs Script Icon"));
-                        content.text = item.GetClass().Name;
-                        if (!string.IsNullOrEmpty(item.GetClass().Namespace))
-                        {
-                            content.text = string.Format("{0}({1})", content.text, item.GetClass().Namespace);
-                        }
-
-                        bool isOn = skillClassFullNameProperty.stringValue == item.GetClass().FullName;
-
-                        generic.AddItem(content, isOn, () =>
-                        {
-                            string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(item));
-
-                            if (string.IsNullOrEmpty(guid))
-                            {
-                                return;
-                            }
-
-                            SerializedProperty skillClassGuidProperty = skillClassFullNameProperty.serializedObject.FindProperty("skillClassGuid");
-
-                            skillClassGuidProperty.stringValue = guid;
-                            skillClassFullNameProperty.stringValue = item.GetClass().FullName;
-                            skillClassFullNameProperty.serializedObject.ApplyModifiedProperties();
-                            AssetDatabase.SaveAssets();
-                        });
+                        window.Repaint();
                     }
-
-                    generic.ShowAsContext();
-                }
-                else
-                {
-                    string m = string.Format("未在项目中发现技能脚本,请创建脚本并继承自{0}用来处理技能逻辑!", typeof(SkillBase).FullName);
-                    Debug.LogWarning(m);
-                    EditorWindow.focusedWindow.ShowNotification(new GUIContent(m));
-                }
-
+                });
             }
-
-            EditorGUI.BeginDisabledGroup(_currentSkillClassType == null);
-
-            if (GUILayout.Button("编辑", GUILayout.Width(50)))
+            if (scripts.Count == 0)
             {
-                SerializedProperty skillClassGuidProperty = skillClassFullNameProperty.serializedObject.FindProperty("skillClassGuid");
-
-
-                string guid = GetGuid(skillClassGuidProperty.stringValue, skillClassFullNameProperty.stringValue);
-
-                OpenAsset(guid);
+                menu.AddDisabledItem(new GUIContent("项目中没有 SkillBase 派生脚本"));
             }
+            menu.DropDown(rect);
+        }
 
-            if (GUILayout.Button("选中", GUILayout.Width(50)))
+        private static void BindScript(SkillConfigData skill, MonoScript script)
+        {
+            if (!skill || !script)
             {
-                SerializedProperty skillClassGuidProperty = skillClassFullNameProperty.serializedObject.FindProperty("skillClassGuid");
-
-                string guid = GetGuid(skillClassGuidProperty.stringValue, skillClassFullNameProperty.stringValue);
-                SelectAsset(guid);
+                return;
+            }
+            string guidValue = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(script));
+            string className = script.GetClass()?.FullName;
+            if (string.IsNullOrEmpty(guidValue) || string.IsNullOrEmpty(className))
+            {
+                return;
             }
 
-            EditorGUI.EndDisabledGroup();
-
-            GUILayout.EndHorizontal();
-
+            using var serialized = new SerializedObject(skill);
+            using var guid = serialized.FindProperty(nameof(SkillConfigData.skillClassGuid));
+            using var type = serialized.FindProperty(nameof(SkillConfigData.skillClassFullName));
+            guid.stringValue = guidValue;
+            type.stringValue = className;
+            serialized.ApplyModifiedProperties();
+            AssetDatabase.SaveAssetIfDirty(skill);
         }
 
         /// <summary>扫描 SkillBase 派生类脚本，不排除抽象类型，也不检查公共无参构造器。</summary>

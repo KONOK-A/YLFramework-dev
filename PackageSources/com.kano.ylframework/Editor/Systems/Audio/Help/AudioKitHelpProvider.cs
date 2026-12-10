@@ -18,10 +18,6 @@ namespace YLFramework.Editor.Audio
         /// <summary>在 Editor 程序集初始化时登记内容工厂，不提前构建页面或初始化音频。</summary>
         static AudioKitHelpProvider() => HelpRegistry.Register(ModuleId, "AudioKit", CreateModule);
 
-        /// <summary>打开帮助窗口并选中 AudioKit 模块。</summary>
-        [MenuItem("YLFramework/Audio/帮助")]
-        private static void Open() => HelpWindow.Open(ModuleId);
-
         /// <summary>建立 Audio 命名空间的公开 API 与指南定义，XML 缺失时提示而不生成或伪造文档。</summary>
         internal static HelpModule CreateModule()
         {
@@ -77,7 +73,7 @@ namespace YLFramework.Editor.Audio
                     "需要手动控制时关闭自动播放，通过 UnityEvent 调用无参 Play/Stop，组件停用只停止自有音乐。"),
                 HelpBlock.Paragraph("Button 点击音", "添加 AudioEmitter，在 Clip 列表放入点击音，保持 2D、Loop 关闭；Button.onClick 拖入组件并选择 AudioEmitter.Play。" +
                     "普通 2D one-shot 不因面板停用被截断。编辑器与运行时新建默认继承全局去重；同帧重叠可显式选择 EveryOne。"),
-                HelpBlock.Code("Settings Slider", "常规 Slider 范围 [0,1]；已有合法 PlayerPrefs 优先于默认音量 1，0 静音而非停止。",
+                HelpBlock.Code("音量设置滑条（Slider）", "常规 Slider 范围 [0,1]；已有合法 PlayerPrefs 优先于默认音量 1，0 静音而非停止。",
                     "musicSlider.SetValueWithoutNotify(AudioKit.Settings.MusicVolume.Value);\n" +
                     "musicSlider.onValueChanged.AddListener(value => AudioKit.Settings.MusicVolume.Value = value);"),
                 HelpBlock.Notice("场景 Listener 与 UI 生命周期", "相机或玩家提供有效、启用的 AudioListener，Audio 不自动创建第二个监听器；缺少 Listener 时不能听见声音。" +
@@ -100,7 +96,7 @@ namespace YLFramework.Editor.Audio
                     "MixerController | applyOnAwake=false、transitionDuration=0.5 | 全局路由显式开启，显式 Snapshot 过渡避免默认硬切"),
                 HelpBlock.Notice("统一创建默认与显式保存值", "Emitter 的 useGlobalPlaySoundMode 字段缺省 true，MusicPlayer 的 crossFadeCurve 字段初始值 EqualPower；编辑器与运行时 AddComponent 相同，不依赖 Reset。显式保存的 false/Linear 保持有效，Crossfade 仍关闭。" +
                     "MixerController 字段初始化仍为 applyOnAwake=true、transitionDuration=0，保留旧资产；编辑器新建/Reset 为 false/0.5。" +
-                    "运行时 AddComponent 不承诺触发 Reset，已有序列化选择不自动改写。新 Mixer 预设只绑定 Config 不自动应用或清全局路由，须勾选 Apply Routing On Awake（applyOnAwake）或显式 Apply。" +
+                    "运行时 AddComponent 不承诺触发 Reset，已有序列化选择不自动改写。新 Mixer 预设只绑定 Config 不自动应用或清全局路由，须勾选 在 Awake 时应用路由（applyOnAwake）或显式 Apply。" +
                     "EveryOne 才关闭去重；显式窗口 0 仅在 GlobalFrames/SoundFrames 下做同帧去重，0 不是关闭去重。默认 5 帧约为 60 FPS 下 83 ms、120 FPS 下 42 ms，并非固定毫秒数。显式 10 帧和显式 Linear 仍合法。"),
                 HelpBlock.Code("只改需要的 Options 字段", "AudioSoundOptions 仍是 [Serializable] sealed class，公开字段名/类型与无参构造不变；构造默认值集中来自内部 AudioPlaybackOptions 值工厂。new/Defaults 为有效非循环默认值；循环音乐用 MusicDefaults，每次 Defaults/MusicDefaults 都分配新的独立可变类实例。",
                     "AudioKit.PlaySound(soundClip, new AudioSoundOptions { Volume = 0.5f });\n" +
@@ -305,7 +301,7 @@ namespace YLFramework.Editor.Audio
                     "三个分类默认组通过 BindableProperty<AudioMixerGroup>.Value 设置，默认 null，表示直接输出，不写 PlayerPrefs。" +
                     "默认组变化即刻更新对应 Inherit 项，包括暂停、Mute、等待开关重播的请求与 Crossfade 两条 Music；不重播、不改变进度、代次、音调、音量或回调。" +
                     "MixerGroup 覆盖与 Direct 不受影响；覆盖可以使用另一个 Mixer 的组。未知 Mode、空/已销毁的显式 Group、Inherit/Direct 携带非空 Group 均在替换、分配和去重登记前拒绝。池复用清空旧路由。"),
-                HelpBlock.Code("配置资产", "菜单 Assets/Create/YLFramework/Audio/Mixer Config 创建 AudioMixerConfig，Inspector 配置 Mixer/MusicGroup/VoiceGroup/SoundGroup；公开只读属性。",
+                HelpBlock.Code("配置资产", "菜单 Assets/Create/YLFramework/音频/混音器配置 创建 AudioMixerConfig，Inspector 配置 Mixer/MusicGroup/VoiceGroup/SoundGroup；公开只读属性。",
                     "AudioKit.ApplyMixerConfig(config);\nAudioKit.ClearMixerRouting();"),
                 HelpBlock.Paragraph("配置与资源所有权", "分类组可留空；非空组必须属于 config.Mixer，全部留空表示直接输出。Apply 完整校验后复制默认组，只初始化 Settings，不创建 AudioManager/Source/Listener。" +
                     "资产运行中修改需重新 Apply；Clear 未初始化时安全无操作。Clip、config、Mixer、Group 和 Snapshot 均由调用方拥有，Audio 不加载、卸载或销毁资产。" +
@@ -321,13 +317,13 @@ namespace YLFramework.Editor.Audio
                 HelpBlock.Paragraph("参数控制边界", "合法输入保留原生 SetFloat/GetFloat/ClearFloat 的 false；TryGet 失败时 out 为 0，不是参数的真实值。空/已销毁对象、空白名称、非法数值或数组抛 ArgumentException 或派生异常。" +
                     "音量输入为有限 [0,1]，0 -> -80 dB，正值 Max(-80,20*Log10(v))，1 -> 0 dB；反向 Clamp01(Pow(10,db/20))，<= -80 按 0 处理。-80 是 UI 下限，不保证绝对数字静音；正增益/效果参数用原始 Float API。" +
                     "Settings 音量与单请求包络只写 Source 的 Clamp01(分类音量*请求倍率) * gain * transitionGain（无过渡为 1），不自动绑定 Mixer，两层衰减相乘。SetFloat/SetVolume 接管暴露参数，TryClearFloat 交还原生控制，不清路由；不要让手动音量和 Snapshot 同时争用同一参数。"),
-                HelpBlock.Code("Snapshot", "效果链、Send/Receive 和 Ducking 在 Unity Mixer 编辑器配置，无自动 Ducking 或状态机；句柄淡变不调度 Mixer 参数。",
+                HelpBlock.Code("混音快照（Snapshot）", "效果链、Send/Receive 和 Ducking 在 Unity Mixer 编辑器配置，无自动 Ducking 或状态机；句柄淡变不调度 Mixer 参数。",
                     "AudioMixerControl.TransitionToSnapshot(snapshot, 0.25f);\n" +
                     "AudioMixerControl.TransitionToSnapshots(mixer, snapshots, weights, 0.5f);"),
                 HelpBlock.Paragraph("快照校验", "duration 有限且 >= 0；混合数组非空且等长，每个 Snapshot 存活并属于传入 Mixer，权重有限、非负且总和 > 0。" +
                     "校验后直接传给 Unity，不修改调用方数组，不额外归一化或承诺插值曲线。"),
                 HelpBlock.Paragraph("UnityEvent 与全局生命周期", "AudioMixerController 引用 config，编辑器新建/Reset 设置 applyOnAwake=false、transitionDuration=0.5；applyOnAwake 字段初始值 true，transitionDuration 字段初始值 0，以兼容旧资产，运行时 AddComponent 不承诺 Reset。" +
-                    "新预设只绑定 Config 不自动应用或清全局路由，须显式勾选 Apply Routing On Awake；开启且 config 有效时 Awake 仅 Apply 路由，不自动写初始参数或切 Snapshot。" +
+                    "新预设只绑定 Config 不自动应用或清全局路由，须显式勾选 在 Awake 时应用路由；开启且 config 有效时 Awake 仅 Apply 路由，不自动写初始参数或切 Snapshot。" +
                     "未配置 config 时 Awake 安静跳过，Inspector 提示；开启应用后已配置但非法仍报错。显式 Apply、参数/Snapshot 调用缺配置仍明确报错。" +
                     "仅做参数/Snapshot 控制时保持自动 Apply 关闭；显式完整 Apply 中 Group=null 清为 Direct，不保留先前路由。transitionDuration=0.5 只供显式 Snapshot 调用，不代表自动切换或 Mixer 参数淡变。" +
                     "无参 Apply/ClearRouting/ClearParameter/TransitionToSnapshot/TransitionToSnapshots，以及 SetParameter(float)/SetVolume(float) 供 UnityEvent 绑定；参数名、快照和混合数组来自 Inspector，使用 config.Mixer。" +
@@ -356,11 +352,11 @@ namespace YLFramework.Editor.Audio
                     "旧场景所有者退出可截断自己的旧尾轨；跨场景完整过渡应由长期存活的音乐所有者发起，不忽略 OnDisable 所有权。"),
                 HelpBlock.Paragraph("组件值配置", "AudioEmitter/AudioMusicPlayer 从现有序列化字段直接构造内部 AudioPlaybackOptions，按值提交，不在每次 Play 创建公开配置类，也不缓存共享可变 Options。" +
                     "完整校验、一次选曲、无效输入保护旧播放、跟随目标校验、组件所有权和 Started 回调跟踪保持不变；原字段/GUID 不改。"),
-                HelpBlock.Paragraph("Inspector 基础与高级", "基础区为 Clip、Volume、Loop、首次自动播放和 Emitter 位置模式；playOnAwake 在首次 Start 执行，不是每次 OnEnable。Advanced 默认折叠，但显示已配置/非法高级字段提示。" +
+                HelpBlock.Paragraph("Inspector 基础与高级设置", "基础区为音频片段、音量倍率、循环播放、首次 Start 时播放和 Emitter 位置模式；playOnAwake 在首次 Start 执行，不是每次 OnEnable。「高级设置」默认折叠，但显示已配置/非法高级字段提示。" +
                     "Pitch/Priority、去重、路由、自动淡变和事件按需展开，空间参数仅非 2D 显示，Group 仅 MixerGroup 显示，隐藏字段不静默清空。" +
                     "加权模式切换不擦除另一列表，编辑器新增项 Weight=1，旧 Weight=0 继续表示排除。autoFade Tooltip 说明片段秒、短片段同比缩短、循环不可尾淡出；两个组件原字段/GUID 不改，旧数据无需迁移或重存。"),
                 HelpBlock.Notice("输入保护边界", "空/非法输入先校验，不切断旧自有音频；此保护不保证容量拒播、通道关闭、原生启动失败或回调异常时回滚旧声音。"),
-                HelpBlock.Paragraph("AudioClipLibrary 素材组", "菜单 Assets/Create/YLFramework/Audio/Clip Library 创建共享资产；Groups 的 Name 精确区分大小写，不是控制通道名。" +
+                HelpBlock.Paragraph("AudioClipLibrary 素材组", "菜单 Assets/Create/YLFramework/音频/音频库 创建共享资产；Groups 的 Name 精确区分大小写，不是控制通道名。" +
                     "每组 Selection 为 Uniform/Weighted，Entries 每项 Source/Clip/ProjectId/Key/Weight；Uniform 忽略 Weight，Weighted 的 0 排除，所有加权值必须有限且非负。缺组、重名、非法枚举/权重或无候选返回失败，不停止已有播放。" +
                     "Clip 为借用；Resource 使用正式 ProjectId 与 Key 逻辑地址，物理来源由已初始化的 Resource Catalog 决定。应用先 InitializeAsync，再通过 GetAudioClipProvider 装配领域地址；Library 只读取已初始化的 Current，不隐式初始化。来源编号 Clip=0、ExternalProvider=3、Resource=4；1/2 与未知值整组拒绝，即使该项零权重也不跳过、不猜 BundleName、不自动清空或修复未知库。ExternalProvider 必须代码 SetProvider，不自动注册后端。" +
                     "Inspector 使用 SerializedObject，多对象追加分别保留各自列表长度，新条目为 Clip/null/空 ProjectId/空 Key/Weight=1；Undo 保留旧零权重，不随机抽选、不加载、不静默修复配置。当前小写字段正式保存后冷读，不保留旧 PascalCase reader 或一次性迁移窗口。"),
@@ -372,7 +368,7 @@ namespace YLFramework.Editor.Audio
                     "loadAsync 默认 true，仅控制具名素材；每次只抽选一次，选中定位沿用正式 provider/租约，失败不重抽。onStarted 在句柄归入本通道后触发，Started 可 Stop/失活/销毁；没有自然完成 UnityEvent 或自动 Crossfade。" +
                     "通道配置在首次登记捕获，运行中修改 Inspector 不重建已有通道。Inspector 支持多对象、Undo 与 Prefab Override；诊断不写 Prefs、不创建 Settings 或播放宿主。"),
                 HelpBlock.Paragraph("AudioMixerController", "配置与 UnityEvent 入口详见 Mixer 页；编辑器新建/Reset 的 applyOnAwake=false、transitionDuration=0.5，字段初始化 true/0 保留旧资产。运行时 AddComponent 不承诺 Reset。" +
-                    "新预设只绑定 Config 不自动改全局路由，勾选 Apply Routing On Awake 才自动应用；未配置 config 的 Awake 安静跳过，显式 Apply 缺配置仍报错。仅参数/Snapshot 用途保持自动 Apply 关闭，Group=null 的显式完整 Apply 会清成 Direct。" +
+                    "新预设只绑定 Config 不自动改全局路由，勾选 在 Awake 时应用路由 才自动应用；未配置 config 的 Awake 安静跳过，显式 Apply 缺配置仍报错。仅参数/Snapshot 用途保持自动 Apply 关闭，Group=null 的显式完整 Apply 会清成 Direct。" +
                     "禁用/销毁不恢复旧配置，不采用播放组件的句柄所有权规则。")),
             Guide("action", "ActionKit 音效动作", "Clip-only 动作桥接，等待请求结束，不保证自然播放成功。",
                 new[] { typeof(PlaySoundAction), typeof(PlaySoundExtension), typeof(AudioSoundOptions), typeof(AudioAutoFade) },
@@ -399,8 +395,8 @@ namespace YLFramework.Editor.Audio
                      "通用注销与生命周期工具使用 YLFramework.Events，不再提供 Audio 专属包装。完整 Timer API 与组件示例见 Foundation / Tools 的 timing 指南及 Documentation~/Modules/Timing.md。")),
             Guide("diagnostics", "诊断与平台入口", "被动读取 Sound 统计与实际 Clip 预算，唯一写操作为显式统计清零，不创建音频宿主。",
                 new[] { typeof(AudioKitDiagnostics), typeof(AudioKitDebugWindow), typeof(AudioKit), typeof(AudioSoundStats) },
-                HelpBlock.Paragraph("打开方式", "YLFramework/Audio/Debug 打开独立 Editor 窗口，复用 Runtime 诊断绘制器；运行 GUI 入口仅存在于 Editor/Development Build。" +
-                    "快捷键：桌面/WebGL F1、Android Escape/返回、iOS 四指触屏；旧 Input Manager 或 Both 必须可用。"),
+                HelpBlock.Paragraph("打开方式", "YLFramework/诊断/音频诊断 打开 Editor 窗口，可查看音效概览、分组统计并按需展开播放详情。运行时浮窗入口位于 Editor/Development Build。" +
+                    "快捷键为桌面/WebGL 的 F1、Android 返回键、iOS 四指触屏，支持 Input Manager 和 Input System，Both 时使用 Input Manager。"),
                 HelpBlock.Code("查询与显示", "查询不会初始化播放宿主；List 可复用以减少快照分配。",
                     "int count = AudioKit.SoundCount;\nAudioHandle[] snapshot = AudioKit.GetPlayingSounds();\n" +
                     "AudioKit.CopyPlayingSounds(reusableList);\nAudioSoundStats stats = AudioKit.SoundStats;\nAudioKit.ResetSoundStats();\nAudioKitDebugWindow.Toggle();"),
@@ -411,7 +407,7 @@ namespace YLFramework.Editor.Audio
                     "Reset 清累计，PeakActiveCount 设为当前 ActiveCount，保留当前 active/cache/source gauges，不停播、不清 Clip 规则或去重；Shutdown/新会话全部重置。"),
                 HelpBlock.Notice("性能边界", "SoundCount 是有效请求数，包含暂停声音，不等于发声数。快照数组只在显式查询时分配；List 扩容仍可能分配。" +
                     "诊断显示分类开关、音量、Mute、默认输出组及有效句柄的 Time/Duration/Progress、路由模式和实际输出组/Mixer；Sound 每请求显示实际 Clip 实例 ID、count/effective limit/Priority，不按名字合并。" +
-                    "全局显示 peak、主要拒播、抢占/裁剪、cache/source，冷态也显示；只提供 Reset Sound statistics 按钮，不提供播放控制或预算编辑。" +
+                    "冷态也会显示峰值、主要拒播、抢占与缩容裁剪、缓存及音源统计。顶栏可切换运行时诊断浮窗或重置音效统计。" +
                     "SoundConcurrency 是独立运行时并发配置，SoundCount 包含暂停、Mute 与 Loop；Music 查询为最新目标而非旧尾轨。SoundCacheCapacity 默认 10 不是并发上限，不宣称零 GC。打开诊断不创建 Settings/AudioManager/Source/Listener。"))
         };
 

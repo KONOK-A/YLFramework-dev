@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 
@@ -78,6 +79,43 @@ namespace YLFramework.Editor.StateMachine
         /// <returns>找到的样式或后备样式。</returns>
         public static GUIStyle Named(string name, GUIStyle fallback = null)
             => GUI.skin.FindStyle(name) ?? fallback ?? EditorStyles.label;
+
+        internal static GUIContent FitLabel(string text, GUIStyle style, float width, string tooltip = null)
+        {
+            var content = new GUIContent(text, tooltip ?? text);
+            if (string.IsNullOrEmpty(text) || style.CalcSize(content).x <= width)
+            {
+                return content;
+            }
+
+            content.text = "…";
+            if (style.CalcSize(content).x > width)
+            {
+                content.text = string.Empty;
+                return content;
+            }
+
+            // 按文本元素截取，保留表情符号和带组合标记的名称。
+            var starts = StringInfo.ParseCombiningCharacters(text);
+            int low = 0;
+            int high = starts.Length - 1;
+            while (low < high)
+            {
+                int mid = low + (high - low + 1) / 2;
+                content.text = text.Substring(0, starts[mid]) + "…";
+                if (style.CalcSize(content).x <= width)
+                {
+                    low = mid;
+                }
+                else
+                {
+                    high = mid - 1;
+                }
+            }
+
+            content.text = text.Substring(0, starts[low]) + "…";
+            return content;
+        }
 
     }
 

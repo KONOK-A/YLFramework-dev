@@ -217,6 +217,34 @@ namespace YLFramework.Tests.Extensions.Equipment
         }
 
         [Test]
+        public void FilteredEquipmentActionsKeepTheSelectionAndAssetWhenCancelled()
+        {
+            int first = (int)Call("CreateEquipmentConfigData", typeof(EquipmentConfigData), _root);
+            int second = (int)Call("CreateEquipmentConfigData", typeof(EquipmentConfigData), _root);
+            var selected = _root.GetEquipmentConfigData(first);
+            string path = AssetDatabase.GetAssetPath(selected);
+            selected.equipmentName = "旅人披风";
+            using var tree = new EquipmentListTree(new TreeViewState(), _root);
+            tree.Reload();
+            tree.SelectEquipment(first);
+            tree.searchString = second.ToString();
+            Assert.That(tree.GetVisibleSelection(), Is.Empty);
+            tree.searchString = "披风";
+            Assert.That(tree.GetVisibleSelection().Select(tree.GetDefinition), Is.EqualTo(new[] { selected }));
+            int prompts = 0;
+            tree.ConfirmDelete(new[] { selected }, (_, message, _, _) =>
+            {
+                prompts++;
+                Assert.That(message, Does.Contain("旅人披风").And.Contain(first.ToString()));
+                return false;
+            });
+            Assert.That(prompts, Is.EqualTo(1));
+            Assert.That(tree.Selected, Is.SameAs(selected));
+            Assert.That(AssetDatabase.LoadMainAssetAtPath(path), Is.SameAs(selected));
+            Assert.That(_root.Equipments.Count, Is.EqualTo(2));
+        }
+
+        [Test]
         public void TreeSelectionFollowsObjectAcrossReorderAndUndo()
         {
             var id = (int)Call("CreateEquipmentConfigData", typeof(EquipmentConfigData), _root);
@@ -274,6 +302,7 @@ namespace YLFramework.Tests.Extensions.Equipment
                 window.position = new Rect(80, 80, 900, 600);
                 window.SetCurrentConfigs(_root);
                 window.Show();
+                Assert.That(window.titleContent.text, Is.EqualTo("YL 装备配置"));
                 window.SendEvent(new Event { type = EventType.Layout });
                 window.SendEvent(new Event { type = EventType.Repaint });
                 row.equipmentName = "UpdatedEquipmentMetadata";

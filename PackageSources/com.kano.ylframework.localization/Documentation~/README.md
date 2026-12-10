@@ -9,10 +9,10 @@
 - 主体程序集：`YLFramework.Localization`，namespace `YLFramework.Localization`。
 - TMP：独立 `YLFramework.Localization.TMP`；`LocalizationTMPSupport.IsAvailable` 如实反映实际 SDK。Unity 6 使用 UGUI 内置 TMP，2022 需安装对应 TMP 包。
 - 本包依赖主包、UGUI 和官方 Localization `1.5.14`，实际传递版本以 UPM lock 为准。安装方式见源码仓库当前的[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。
-- 用 `Edit/Project Settings/Localization` 配置官方设置、Locale、启动选择器和回退；用官方 Localization Tables 维护正文、CSV/XLIFF/Sheets、属性变体和伪本地化。
+- 用 `Edit/Project Settings/Localization` 配置官方设置、Locale、启动选择器和回退。通过 `Window/Asset Management/Localization Tables` 维护正文、CSV/XLIFF/Sheets、属性变体和伪本地化。
 - 本地化表、Locale、字体和 Sprite 走官方 Addressables。业务 DataAssets 根仍可走 YL Resource，但本地化内容不通过第二套 Provider 重复加载。
 
-类型化组件 `LocalizeText`、`LocalizeTMPText`、`LocalizeSprite` 的引用字段使用官方 drawer。文本组件可选绑定官方 Font/TMP Font；不指定就保留目标原字体。独立使用时组件自管作用域，停用时精确退订并恢复仍由本方持有的显示值。
+类型化组件 `LocalizeText`、`LocalizeTMPText`、`LocalizeSprite` 的「文本表项」「字体表项」和「Sprite 表项」使用 Unity Localization 原生选择器。字体表项可选，留空时沿用目标字体。点「检查表项」可核对当前引用。独立使用时组件自管作用域，停用时精确退订并恢复仍由本方持有的显示值。
 
 ## 会话与数据
 
@@ -57,7 +57,7 @@ public sealed class LocalizedCountExample : MonoBehaviour
 
 ## 面板级协调
 
-给面板加 `LocalizationGroup`，Content 必须是专属**子** CanvasGroup，不是 Panel 根组。内容保持 active；loading/error 节点放在门外。Panel 关闭 AutoStart，在 `OnOpen` 同步配置：
+给面板加 `LocalizationGroup`，「内容 CanvasGroup」须引用专属的**子** CanvasGroup。内容保持 active。加载与失败提示各用本组下的独立对象，两个对象互不包含，并且都与内容 CanvasGroup 互不包含。关闭 `LocalizationGroup` Inspector 中的「自动开始会话」，并使用 `OnOpen` 同步配置。点「检查配置」可在 Inspector 查看校验结果。
 
 ```csharp
 protected override void OnOpen()
@@ -67,7 +67,7 @@ protected override void OnOpen()
 }
 ```
 
-这是 Panel 覆写片段，使用 `YLFramework.Core`；`group` 是面板上的 `LocalizationGroup`，`counter` 是组内已配置字符串引用的 `LocalizeText`，`model.Count` 是业务可观察属性。只在钩子内借读 `args`，不要把参数容器捕获到 configure 委托。普通 View 在 `OnLoaded` 调用；普通 GameObject 可 AutoStart，或显式 BeginSession。Panel 装配见源码仓库当前的 [UI 指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/UI.md)。
+这是使用 `YLFramework.Core` 的 Panel 覆写片段。`group` 是面板上的 `LocalizationGroup`，`counter` 是组内已配置文本表项的 `LocalizeText`，`model.Count` 是业务可观察属性。只在钩子内借读 `args`，不要把参数容器捕获到 configure 委托。普通 View 在 `OnLoaded` 调用。普通 GameObject 可启用「自动开始会话」，或显式调用 `BeginSession`。Panel 装配见源码仓库当前的 [UI 指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/UI.md)。
 
 - State 为 Inactive/Loading/Ready/Failed；Error 暴露失败，Retry 仅重试本轮。
 - 首次和切语言等待本组必要文本、图片、字体；先应用资产，再文本、合并布局，最后揭示内容。
@@ -88,7 +88,7 @@ protected override void OnOpen()
 [LocalizedExcelReference(AllowEmpty = true)] public LocalizedSprite picture;
 ```
 
-选中根的菜单为 `Assets/YLFramework/Localization/Validate Data References`、`Preview Reference Workbook`、`Export Reference Workbook`。官方字段选择器照常使用；右键官方引用可复制稳定 Excel 文本或定位官方表。
+右键单击配置根，在 `YLFramework/本地化` 下选择 `校验数据引用`、`预览引用工作簿` 或 `导出引用工作簿`。字段继续使用官方选择器，右键单击官方引用字段时，同一子菜单提供 `复制 Excel 稳定引用` 和 `定位本地化表`。打开 `LocalizationGroup` 组件的菜单，可在 `YLFramework/本地化/校验当前内容` 检查组件配置。
 
 Json 列支持两种严格互斥的输入：
 

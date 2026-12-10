@@ -4,7 +4,7 @@ using UnityEngine;
 namespace YLFramework.RedDots
 {
     /// <summary>只切换显式指示器，不批量启停业务子物体，也不持有业务路径来源。</summary>
-    [AddComponentMenu("YLFramework/Reddot")]
+    [AddComponentMenu("YLFramework/红点/Reddot")]
     public sealed class Reddot : MonoBehaviour
     {
         [SerializeField, Tooltip("按段匹配，例如 Mail/Gift；空路径不显示。")]

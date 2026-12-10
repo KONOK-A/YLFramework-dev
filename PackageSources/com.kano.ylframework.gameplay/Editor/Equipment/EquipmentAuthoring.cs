@@ -49,7 +49,7 @@ namespace YLFramework.Editor.Equipment
         {
             if (!path.StartsWith("Assets/", StringComparison.Ordinal))
             {
-                throw new ArgumentException("Expected an Assets folder.", nameof(path));
+                throw new ArgumentException("请选择 Assets 下的目录。", nameof(path));
             }
 
             var current = "Assets";
@@ -57,7 +57,7 @@ namespace YLFramework.Editor.Equipment
             {
                 if (part.Length == 0 || part == "." || part == "..")
                 {
-                    throw new ArgumentException("Invalid asset folder.", nameof(path));
+                    throw new ArgumentException("资产目录无效。", nameof(path));
                 }
 
                 var next = current + "/" + part;
@@ -86,8 +86,8 @@ namespace YLFramework.Editor.Equipment
         /// <summary>绘制地址命名空间，选项来自官方 project/path 条目。</summary>
         internal static void DrawProject(SerializedProperty property)
         {
-            EditorGUILayout.PropertyField(property);
-            if (!EditorGUILayout.DropdownButton(new GUIContent("选择资源命名空间"), FocusType.Passive))
+            EditorGUILayout.PropertyField(property, new GUIContent("Project ID", "资源地址 projectId/path 中的 projectId。"));
+            if (!EditorGUILayout.DropdownButton(new GUIContent("选择 Project ID"), FocusType.Passive))
             {
                 return;
             }
@@ -114,19 +114,19 @@ namespace YLFramework.Editor.Equipment
                 foreach (string project in projects)
                     menu.AddItem(new GUIContent(project), project == property.stringValue, () => SetString(property, project));
                 if (projects.Count == 0)
-                    menu.AddDisabledItem(new GUIContent("没有 project/path 地址"));
+                    menu.AddDisabledItem(new GUIContent("没有可选的 Project ID"));
                 menu.ShowAsContext();
             }
             catch (Exception error)
             {
-                EditorUtility.DisplayDialog("装备资源命名空间", error.Message, "关闭");
+                EditorUtility.DisplayDialog("选择 Project ID 失败", error.Message, "关闭");
             }
         }
         /// <summary>从官方条目按命名空间和主资产类型列出地址，不在此验证 Prefab 装备组件。</summary>
         internal static void DrawAddress(SerializedProperty project, SerializedProperty address, Type type)
         {
-            EditorGUILayout.PropertyField(address);
-            if (!EditorGUILayout.DropdownButton(new GUIContent("选择正式资源地址"), FocusType.Passive))
+            EditorGUILayout.PropertyField(address, new GUIContent("项目内路径", "资源地址 projectId/path 中的 path。"));
+            if (!EditorGUILayout.DropdownButton(new GUIContent("选择资源路径"), FocusType.Passive))
             {
                 return;
             }
@@ -140,12 +140,12 @@ namespace YLFramework.Editor.Equipment
                     menu.AddItem(new GUIContent(path), path == address.stringValue, () => SetString(address, path));
                 }
                 if (paths.Length == 0)
-                    menu.AddDisabledItem(new GUIContent("没有匹配的正式地址"));
+                    menu.AddDisabledItem(new GUIContent("当前 Project ID 下没有匹配的资源"));
                 menu.ShowAsContext();
             }
             catch (Exception error)
             {
-                EditorUtility.DisplayDialog("装备资源地址", error.Message, "关闭");
+                EditorUtility.DisplayDialog("选择资源路径失败", error.Message, "关闭");
             }
         }
 
@@ -173,7 +173,7 @@ namespace YLFramework.Editor.Equipment
         private static List<AddressableAssetEntry> GetEntries(AddressableAssetSettings settings)
         {
             if (!settings)
-                throw new InvalidOperationException("Create official Addressables settings before selecting an equipment address.");
+                throw new InvalidOperationException("请先创建官方 Addressables 设置，再选择装备地址。");
             var entries = new List<AddressableAssetEntry>();
             settings.GetAllAssets(entries, false);
             return entries;

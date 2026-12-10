@@ -21,10 +21,13 @@ namespace YLFramework.Editor.StateMachine
             }
         }
 
-        /// <summary>对象停用时清除该泛型类型的静态缓存，后续访问重新创建。</summary>
+        /// <summary>只在缓存中的共享代理停用时清除缓存。</summary>
         private void OnDisable()
         {
-            _instance = null;
+            if (_instance == this)
+            {
+                _instance = null;
+            }
         }
 
     }

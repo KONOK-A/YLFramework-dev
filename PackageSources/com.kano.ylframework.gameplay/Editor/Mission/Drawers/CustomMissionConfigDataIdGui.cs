@@ -1,10 +1,9 @@
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 #if UNITY_EDITOR
 
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Attributes;
 using YLFramework.Mission;
 
 
@@ -14,59 +13,54 @@ namespace YLFramework.Editor.Mission
     public class CustomMissionConfigDataIdGui : CustomPropertyGui
     {
 
+        private string _validationMessage;
+
         /// <summary>创建绘制器，并请求接入 Inspector 在 ID 变化后重载列表树。</summary>
-        public CustomMissionConfigDataIdGui() : base(true) { }
+        public CustomMissionConfigDataIdGui() : base(true)
+        {
+        }
 
-
-        /// <summary>延迟提交未占用 ID，应用序列化修改后请求资产改名并清除父配表缓存。</summary>
         public override void OnPropertyGui(SerializedProperty serializedProperty)
         {
-            GUILayout.Space(10);
-
-            EditorGUILayout.LabelField(string.Empty, "任务ID(唯一标识,不可重复)", "BoldLabel");
-
-            int id = serializedProperty.intValue;
-
+            var rect = EditorGUILayout.GetControlRect();
+            using var scope = new EditorGUI.PropertyScope(rect, new GUIContent("任务 ID", "在所有任务配表中保持唯一。"),
+                serializedProperty);
             EditorGUI.BeginChangeCheck();
-            id = EditorGUILayout.DelayedIntField("Id", id);
+            int id = EditorGUI.DelayedIntField(rect, scope.content, serializedProperty.intValue);
             if (EditorGUI.EndChangeCheck())
             {
-                if (ContainsId(id))
+                var mission = (MissionConfigData)serializedProperty.serializedObject.targetObject;
+                if (ContainsId(id, mission))
                 {
-                    EditorWindow.focusedWindow.ShowNotification(EditorGUIUtility.TrTempContent(string.Format("ID:{0}已经存在,请使用其他的数字作为ID!", id)));
-                    return;
+                    _validationMessage = $"任务 ID {id} 已被占用，请输入其他 ID。";
                 }
+                else
+                {
+                    _validationMessage = null;
+                    serializedProperty.intValue = id;
+                    serializedProperty.serializedObject.ApplyModifiedProperties();
+                    mission.Rename();
+                }
+            }
 
-                serializedProperty.intValue = id;
-                serializedProperty.serializedObject.ApplyModifiedProperties();
-                MissionConfigData missionConfigData = serializedProperty.serializedObject.targetObject as MissionConfigData;
-                if (missionConfigData != null)
-                {
-                    missionConfigData.Rename();
-                }
-
-                if (missionConfigData != null && missionConfigData.parent != null)
-                {
-                    missionConfigData.parent.ClearCache();
-                }
+            if (!string.IsNullOrEmpty(_validationMessage))
+            {
+                EditorGUILayout.HelpBox(_validationMessage, MessageType.Error);
             }
         }
 
-
-        /// <summary>扫描全部任务配表，通过各配表查找缓存判断 ID 是否已被使用。</summary>
-        private bool ContainsId(int id)
+        private static bool ContainsId(int id, MissionConfigData source)
         {
-
-            List<MissionsConfig> allConfigs = GetAllConfigs();
-
-            foreach (var item in allConfigs)
+            foreach (var root in GetAllConfigs())
             {
-                if (item.GetMissionConfigData(id) != null)
+                foreach (var mission in root.missions)
                 {
-                    return true;
+                    if (mission && mission != source && mission.id == id)
+                    {
+                        return true;
+                    }
                 }
             }
-
             return false;
         }
 

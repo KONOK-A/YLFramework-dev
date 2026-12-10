@@ -39,7 +39,7 @@ namespace YLFramework.Editor.StateMachine
             {
                 if (errorTip)
                 {
-                    EditorUtility.DisplayDialog("提示", $"Script file already exists: {pathName}", "确定");
+                    EditorUtility.DisplayDialog("提示", $"脚本文件已存在（{pathName}）。", "确定");
                 }
 
                 return false;
@@ -78,7 +78,7 @@ namespace YLFramework.Editor.StateMachine
                 typeof(FsmStateCreator).Assembly, "Editor/Systems/StateMachine/Template/FSMStateTemplate.txt"));
             if (!template)
             {
-                Debug.LogError("YL Asset FSM: FSMStateTemplate.txt is missing from the Editor/Systems/StateMachine/Template directory.");
+                Debug.LogError("状态机脚本模板目录 Editor/Systems/StateMachine/Template 缺少 FSMStateTemplate.txt。");
                 return false;
             }
             string content = template.text;

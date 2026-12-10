@@ -9,7 +9,7 @@ namespace YLFramework.Buff
     /// <summary>
     /// 汇集 Buff 定义并提供按 ID 查询的缓存；不保存宿主的运行实例。
     /// </summary>
-    [CreateAssetMenu(menuName = "YLFramework/BuffsConfig(Buff配置)")]
+    [CreateAssetMenu(menuName = "YLFramework/玩法/Buff 配置", order = 13)]
     public class BuffsConfig : ScriptableObject
     {
 

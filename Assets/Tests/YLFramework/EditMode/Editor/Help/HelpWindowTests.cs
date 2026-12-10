@@ -11,6 +11,7 @@ using UnityEngine.TestTools;
 
 namespace YLFramework.Tests.Help
 {
+    using Common = YLFramework.Editor.Common;
     using Editor = YLFramework.Editor.Help;
 
     public sealed class HelpWindowTests
@@ -330,8 +331,13 @@ namespace YLFramework.Tests.Help
         {
             var type = typeof(Editor.HelpWindow);
             Assert.That(type.Assembly.GetName().Name, Is.EqualTo("YLFramework.Editor"));
-            var menu = type.GetMethod("OpenMenu", BindingFlags.NonPublic | BindingFlags.Static).GetCustomAttribute<MenuItem>();
-            Assert.That(menu.menuItem, Is.EqualTo("YLFramework/帮助"));
+            var menus = TypeCache.GetMethodsWithAttribute<MenuItem>()
+                .Where(method => method.DeclaringType.Assembly == type.Assembly)
+                .SelectMany(method => method.GetCustomAttributes<MenuItem>(),
+                    (method, menu) => (Path: menu.menuItem, menu.validate, method.DeclaringType))
+                .Where(menu => menu.Path.StartsWith("YLFramework/", StringComparison.Ordinal) &&
+                    menu.Path.EndsWith("/帮助", StringComparison.Ordinal));
+            Assert.That(menus, Is.EqualTo(new[] { ("YLFramework/帮助", false, type) }));
             var references = type.Assembly.GetReferencedAssemblies().Select(assembly => assembly.Name).ToArray();
             CollectionAssert.IsSubsetOf(_editorPackageReferences, references);
             Assert.That(references.All(name => _editorPackageReferences.Contains(name) ||
@@ -369,37 +375,58 @@ namespace YLFramework.Tests.Help
             public string[] precompiledReferences;
         }
 
-        [TestCase(132, 440)]
-        [TestCase(500, 440)]
-        [TestCase(500, 1200)]
-        public void SidebarKeepsReaderSpace(float requested, float width)
+        [TestCase(132, 700, 160)]
+        [TestCase(230, 700, 214)]
+        [TestCase(260, 800, 260)]
+        [TestCase(500, 1200, 360)]
+        public void WideSidebarKeepsReaderSpace(float requested, float width, float expected)
         {
             var sidebar = Editor.HelpWindow.ClampSidebar(requested, width);
-            Assert.That(sidebar, Is.GreaterThanOrEqualTo(132));
-            Assert.That(width - sidebar, Is.GreaterThanOrEqualTo(240));
+            Assert.That(sidebar, Is.EqualTo(expected));
+            Assert.That(width - sidebar - 6, Is.GreaterThanOrEqualTo(480));
         }
 
-        [TestCase(440)]
-        [TestCase(800)]
-        [TestCase(1200)]
-        public void HeaderHasTallNonOverlappingControlsAndEqualTabs(float width)
+        [TestCase(360, true, 100)]
+        [TestCase(440, true, 100)]
+        [TestCase(699, true, 100)]
+        [TestCase(700, false, 70)]
+        [TestCase(1200, false, 70)]
+        public void HeaderAlignsControlsAndReservesSpaceForTheActiveLayout(float width, bool isCompact, float bodyTop)
         {
             var layout = new Editor.HelpHeaderLayout(width);
-            Assert.That(layout.Module.height, Is.EqualTo(32));
-            Assert.That(layout.Tabs.height, Is.EqualTo(34));
-            Assert.That(layout.Search.height, Is.EqualTo(30));
-            Assert.That(layout.Title.xMax, Is.LessThan(layout.Module.xMin));
-            Assert.That(layout.Module.xMax, Is.LessThan(layout.Back.xMin));
+            Assert.That(layout.IsCompact, Is.EqualTo(isCompact));
+            Assert.That(layout.BodyY, Is.EqualTo(bodyTop));
+            foreach (var control in new[] { layout.Back, layout.Module, layout.Tabs, layout.Search, layout.Clear })
+            {
+                Assert.That(control.height, Is.EqualTo(24));
+                Assert.That(control.xMin, Is.GreaterThanOrEqualTo(8));
+                Assert.That(control.xMax, Is.LessThanOrEqualTo(width - 8));
+                Assert.That(control.yMax, Is.LessThanOrEqualTo(layout.BodyY - 8));
+            }
+
+            Assert.That(layout.Back.center.y, Is.EqualTo(layout.Module.center.y));
+            Assert.That(layout.Back.xMax, Is.LessThan(layout.Module.xMin));
+            Assert.That(layout.Search.center.y, Is.EqualTo(layout.Clear.center.y));
             Assert.That(layout.Search.xMax, Is.LessThan(layout.Clear.xMin));
             Assert.That(layout.Module.yMax, Is.LessThan(layout.Tabs.yMin));
-            Assert.That(layout.Tabs.yMax, Is.LessThan(layout.Search.yMin));
-            Assert.That(layout.Search.yMax, Is.LessThan(layout.Scope.yMin));
-            Assert.That(layout.BodyY, Is.EqualTo(layout.Scope.yMax + 10));
-            Assert.That(layout.BodyY, Is.InRange(166, 170));
+            if (isCompact)
+            {
+                Assert.That(layout.PaneToggle.size, Is.EqualTo(new Vector2(60, 24)));
+                Assert.That(layout.PaneToggle.center.y, Is.EqualTo(layout.Module.center.y));
+                Assert.That(layout.Module.xMax, Is.LessThan(layout.PaneToggle.xMin));
+                Assert.That(layout.Tabs.yMax, Is.LessThan(layout.Search.yMin));
+            }
+            else
+            {
+                Assert.That(layout.PaneToggle, Is.EqualTo(default(Rect)));
+                Assert.That(layout.Tabs.xMax, Is.LessThan(layout.Search.xMin));
+                Assert.That(layout.Tabs.center.y, Is.EqualTo(layout.Search.center.y));
+            }
+
             for (var tab = 0; tab < 3; tab++)
             {
                 Assert.That(layout.Tab(tab).width, Is.EqualTo(layout.Tabs.width / 3).Within(0.01f));
-                Assert.That(layout.Tab(tab).height, Is.EqualTo(34));
+                Assert.That(layout.Tab(tab).height, Is.EqualTo(24));
                 Assert.That(layout.Tab(tab).xMax, Is.LessThanOrEqualTo(layout.Tabs.xMax + 0.01f));
                 if (tab != 0)
                 {
@@ -457,10 +484,13 @@ namespace YLFramework.Tests.Help
                     Set(window, "_body", new GUIStyle(EditorStyles.label));
                     Set(window, "_isDarkTheme", EditorGUIUtility.isProSkin);
                     Invoke(window, "EnsureStyles");
-                    var fields = new[] { "_title", "_headerTitle", "_heading", "_subheading", "_body", "_small", "_code", "_signature",
-                        "_navGroup", "_apiGroup", "_detailFoldout", "_popup", "_tabButton", "_searchField", "_button", "_notice", "_link" };
+                    var fields = new[] { "_title", "_heading", "_subheading", "_body", "_small", "_code", "_signature",
+                        "_navGroup", "_apiGroup", "_detailFoldout", "_popup", "_tabButton", "_searchField", "_searchPlaceholder",
+                        "_button", "_notice", "_link" };
                     var styles = fields.Select(field => Get<GUIStyle>(window, field)).ToArray();
-                    Assert.That(styles.Take(8).Select(style => style.fontSize), Is.EqualTo(new[] { 24, 20, 18, 15, 14, 12, 13, 13 }));
+                    Assert.That(styles.Take(7).Select(style => style.fontSize), Is.EqualTo(new[] { 24, 18, 15, 14, 12, 13, 13 }));
+                    Assert.That(Get<GUIStyle>(window, "_searchPlaceholder").padding.left,
+                        Is.EqualTo(Get<GUIStyle>(window, "_searchField").padding.left));
                     Assert.That(Get<GUIStyle>(window, "_navGroup").fontSize, Is.EqualTo(13));
                     Assert.That(Get<GUIStyle>(window, "_apiGroup").fontSize, Is.EqualTo(18));
                     Assert.That(Get<GUIStyle>(window, "_detailFoldout").fontSize, Is.EqualTo(15));
@@ -729,38 +759,50 @@ namespace YLFramework.Tests.Help
             var probe = ScriptableObject.CreateInstance<RenderingProbe>();
             var previous = EditorWindow.focusedWindow;
             var clipboard = EditorGUIUtility.systemCopyBuffer;
-            var text = "Task<T> Delay 屏幕 <color> a+b";
+            var text = "Task<T> Delay(string label = \"屏幕 <color> a+b\");";
             var code = new string(' ', 18) + text + "\n" + text;
+            const string ShortCode = "int value = 1;";
             var first = Vector2.zero;
             var last = Vector2.zero;
             try
             {
                 probe.Once = false;
+                var style = new GUIStyle(EditorStyles.label)
+                {
+                    fontSize = 14,
+                    richText = false,
+                    wordWrap = true,
+                    alignment = TextAnchor.UpperLeft,
+                    padding = new RectOffset()
+                };
+                var unwrapped = new GUIStyle(style) { wordWrap = false };
+                var wrappedRenderer = new Common.CSharpCodeRenderer(style, EditorGUIUtility.isProSkin);
+                var codeRenderer = new Common.CSharpCodeRenderer(unwrapped, EditorGUIUtility.isProSkin);
+                var highlight = new Editor.HelpSearchHighlight();
+                highlight.SetQuery("Task<T> 屏幕 <color> a+b");
                 probe.Draw = () =>
                 {
-                    var style = new GUIStyle(EditorStyles.label)
-                    {
-                        fontSize = 14,
-                        richText = false,
-                        wordWrap = true,
-                        alignment = TextAnchor.UpperLeft,
-                        padding = new RectOffset(0, 0, 0, 0)
-                    };
-                    var highlight = new Editor.HelpSearchHighlight();
-                    highlight.SetQuery("Task<T> 屏幕 <color> a+b");
+                    var selectionColor = GUI.skin.settings.selectionColor;
                     var rect = new Rect(10, 10, 290, 90);
                     first = style.GetCursorPixelPosition(rect, new GUIContent(text), 0) + new Vector2(1, style.lineHeight * 0.5f);
                     last = style.GetCursorPixelPosition(rect, new GUIContent(text), text.Length) + new Vector2(2, style.lineHeight * 0.5f);
                     highlight.Draw(rect, text, style, EditorGUIUtility.isProSkin);
-                    EditorGUI.SelectableLabel(rect, text, style);
-                    GUI.BeginScrollView(new Rect(10, 110, 290, 80), new Vector2(65, 5), new Rect(0, 0, 800, 160));
-                    style.wordWrap = false;
-                    var codeRect = new Rect(8, 5, 780, 140);
-                    highlight.Draw(codeRect, code, style, EditorGUIUtility.isProSkin);
-                    EditorGUI.SelectableLabel(codeRect, code, style);
+                    wrappedRenderer.DrawSelectable(rect, text);
+                    var scroll = GUI.BeginScrollView(new Rect(10, 110, 290, 80), new Vector2(65, 5), new Rect(0, 0, 800, 160));
+                    var codeRect = new Rect(new Vector2(8, 5), codeRenderer.GetNaturalSize(code));
+                    var viewport = new Rect(scroll, new Vector2(290, 80));
+                    var visible = codeRenderer.GetVisibleRuns(codeRect, code, viewport);
+                    highlight.DrawVisibleCode(codeRect, code, unwrapped, visible, EditorGUIUtility.isProSkin);
+                    codeRenderer.DrawSelectable(codeRect, code, visible, new Rect(8, 5, 780, codeRect.height));
                     GUI.EndScrollView();
+
+                    var shortRect = new Rect(new Vector2(10, 198), codeRenderer.GetNaturalSize(ShortCode));
+                    var shortSelection = new Rect(shortRect.position, new Vector2(290, shortRect.height));
+                    var shortVisible = codeRenderer.GetVisibleRuns(shortRect, ShortCode, shortSelection);
+                    codeRenderer.DrawSelectable(shortRect, ShortCode, shortVisible, shortSelection);
+                    Assert.That(GUI.skin.settings.selectionColor, Is.EqualTo(selectionColor));
                 };
-                probe.position = new Rect(100, 100, 330, 220);
+                probe.position = new Rect(100, 100, 330, 250);
                 probe.ShowUtility();
                 probe.Focus();
                 probe.Repaint();
@@ -786,6 +828,11 @@ namespace YLFramework.Tests.Help
                 probe.SendEvent(EditorGUIUtility.CommandEvent("SelectAll"));
                 probe.SendEvent(EditorGUIUtility.CommandEvent("Copy"));
                 Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(code));
+                probe.SendEvent(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = new Vector2(260, 205) });
+                probe.SendEvent(new Event { type = EventType.MouseUp, button = 0, mousePosition = new Vector2(260, 205) });
+                probe.SendEvent(EditorGUIUtility.CommandEvent("SelectAll"));
+                probe.SendEvent(EditorGUIUtility.CommandEvent("Copy"));
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(ShortCode));
                 if (probe.Failure != null)
                 {
                     throw probe.Failure;
@@ -800,6 +847,87 @@ namespace YLFramework.Tests.Help
                     previous.Focus();
                 }
             }
+        }
+
+        [UnityTest]
+        public IEnumerator CSharpCodeViewportKeepsPartialRowsAtBothEdges()
+        {
+            const string Row = "\tconst string Label = \"屏幕\U0001F600\"; // match";
+            const int RowCount = 80;
+            const int Middle = 47;
+            var source = string.Join("\r\n", Enumerable.Repeat(Row, RowCount));
+            var rowLength = Row.Length + 2;
+
+            yield return RunGuiAction(() =>
+            {
+                var style = new GUIStyle(EditorStyles.label)
+                {
+                    alignment = TextAnchor.UpperLeft,
+                    padding = new RectOffset(),
+                    wordWrap = false
+                };
+                var renderer = new Common.CSharpCodeRenderer(style, EditorGUIUtility.isProSkin);
+                var size = renderer.GetNaturalSize(source);
+                var rect = new Rect(new Vector2(10, 8), size);
+                var cursor = new Common.ImGuiTextCursor(source, style, new Rect(Vector2.zero, size));
+                var top = rect.y + cursor.GetPosition(Middle * rowLength + 1).y;
+                var next = rect.y + cursor.GetPosition((Middle + 1) * rowLength + 1).y;
+                var viewport = Rect.MinMaxRect(rect.x + 10, top + 2, rect.xMax, next + 2);
+                var visible = renderer.GetVisibleRuns(rect, source, viewport);
+                Assert.That(visible.IsEmpty, Is.False);
+                Assert.That(visible.SourceStart, Is.InRange((Middle - 1) * rowLength, Middle * rowLength + 1));
+                Assert.That(visible.SourceEnd, Is.InRange((Middle + 1) * rowLength + Row.Length, (Middle + 2) * rowLength));
+                viewport.width *= 0.5f;
+                Assert.That(renderer.GetVisibleRuns(rect, source, viewport).Runs, Is.SameAs(visible.Runs));
+                viewport.y = rect.yMax + 5;
+                Assert.That(renderer.GetVisibleRuns(rect, source, viewport).IsEmpty, Is.True);
+            });
+        }
+
+        [UnityTest]
+        public IEnumerator CSharpColorsKeepLiteralSourceAndFollowWrappedPositions()
+        {
+            const string Source = "#if UNITY_EDITOR\r\npublic abstract class Module<T>\r\n" +
+                "\tconst string Tag = \"</color>\"; // 屏幕\U0001F600\r\n    int Count = 0x2A;";
+            var tokens = Common.CSharpSyntax.Tokenize(Source)
+                .Select(token => (Source.Substring(token.Start, token.Length), token.Kind))
+                .ToArray();
+            Assert.That(tokens, Does.Contain(("#if UNITY_EDITOR", Common.CSharpTokenKind.Directive)));
+            Assert.That(tokens, Does.Contain(("public", Common.CSharpTokenKind.Keyword)));
+            Assert.That(tokens, Does.Contain(("Module", Common.CSharpTokenKind.Type)));
+            Assert.That(tokens, Does.Contain(("\"</color>\"", Common.CSharpTokenKind.String)));
+            Assert.That(tokens, Does.Contain(("// 屏幕\U0001F600", Common.CSharpTokenKind.Comment)));
+            Assert.That(tokens, Does.Contain(("0x2A", Common.CSharpTokenKind.Number)));
+
+            yield return RunGuiAction(() =>
+            {
+                var style = new GUIStyle(EditorStyles.label)
+                {
+                    fontSize = 14,
+                    richText = false,
+                    wordWrap = true,
+                    alignment = TextAnchor.UpperLeft,
+                    padding = new RectOffset()
+                };
+                var renderer = new Common.CSharpCodeRenderer(style, EditorGUIUtility.isProSkin);
+                var width = new Vector2(128, 340);
+                var runs = renderer.GetRuns(Source, width);
+                Assert.That(renderer.GetRuns(Source, width), Is.SameAs(runs));
+                Assert.That(runs.Select(run => run.Position.y).Distinct().Count(), Is.GreaterThan(4));
+                Assert.That(string.Concat(runs.SelectMany(run => run.Content.text).Where(ch => !char.IsWhiteSpace(ch))),
+                    Is.EqualTo(string.Concat(Source.Where(ch => !char.IsWhiteSpace(ch)))));
+                var declaration = runs.Single(run => run.Kind == Common.CSharpTokenKind.Type &&
+                    run.Content.text == "Module");
+                var match = Editor.HelpSearchHighlight.BuildFragments(Source, style, new Rect(Vector2.zero, width),
+                    new[] { new Editor.HelpSearchHighlight.Range(Source.IndexOf("Module", StringComparison.Ordinal),
+                        Source.IndexOf("Module", StringComparison.Ordinal) + "Module".Length) }).Single();
+                var paintedStyle = new GUIStyle(style) { wordWrap = false, clipping = TextClipping.Overflow };
+                var paintedRect = new Rect(declaration.Position, width - declaration.Position);
+                var paintedCaret = paintedStyle.GetCursorPixelPosition(paintedRect, declaration.Content, 0);
+                Assert.That(paintedCaret.x, Is.EqualTo(match.xMin).Within(0.5f));
+                Assert.That(paintedCaret.y, Is.EqualTo(match.yMin).Within(0.5f));
+                Assert.That(renderer.GetRuns(Source, new Vector2(540, 340)), Is.Not.SameAs(runs));
+            });
         }
 
         [UnityTest]
@@ -878,7 +1006,15 @@ namespace YLFramework.Tests.Help
                     Assert.That(geometry.Count, Is.GreaterThan(0), "Reader received no highlighted Repaint");
                     Assert.That(scrolling["shared:1"].x, Is.GreaterThan(0), "Code must still scroll horizontally");
                     Assert.That(scrolling["shared:1"].y, Is.GreaterThan(0), "Code must still scroll vertically");
-                    Assert.That(Get<float>(window, "_readingWidth"), Is.LessThan(width - 100));
+                    float readingWidth = Get<float>(window, "_readingWidth");
+                    if (width == 440f)
+                    {
+                        Assert.That(readingWidth, Is.GreaterThanOrEqualTo(400));
+                    }
+                    else
+                    {
+                        Assert.That(readingWidth, Is.LessThan(width - 160));
+                    }
                 }
                 Click(window, new Editor.HelpHeaderLayout(window.position.width).Tab(1).center);
                 Assert.That(Get<int>(window, "tab"), Is.EqualTo(1));
@@ -900,6 +1036,137 @@ namespace YLFramework.Tests.Help
                 Assert.That(ranges.ContainsKey(documentation.Returns), Is.True);
                 Assert.That(ranges.ContainsKey(documentation.Remarks), Is.True);
                 Assert.That(code, Does.Contain("<color>").And.Contain("\r\n"));
+            }
+            finally
+            {
+                window.Close();
+                if (previous)
+                {
+                    previous.Focus();
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CompactSearchReturnsToDirectoryAfterOpeningAlreadySelectedResult()
+        {
+            Editor.HelpRegistry.Register(First, "搜索验证", () => new Editor.HelpModule
+            {
+                Guides = new[]
+                {
+                    new Editor.HelpPage("intro", "Intro", "指南", "", Array.Empty<Editor.HelpBlock>()),
+                    new Editor.HelpPage("result", "OnlyResult", "指南", "", Array.Empty<Editor.HelpBlock>())
+                }
+            });
+            var window = ScriptableObject.CreateInstance<Editor.HelpWindow>();
+            var previous = EditorWindow.focusedWindow;
+            try
+            {
+                window.SelectModule(First);
+                window.ShowUtility();
+                window.position = new Rect(100, 100, 440, 360);
+                window.Focus();
+                window.Repaint();
+                for (var frame = 0; frame < 30 && Get<float>(window, "_readingWidth") < 400f; frame++)
+                {
+                    yield return null;
+                }
+
+                Assert.That(Get<string>(window, "guideId"), Is.EqualTo("intro"));
+                var layout = new Editor.HelpHeaderLayout(window.position.width);
+                Click(window, layout.Search.center);
+                foreach (char character in "OnlyResult")
+                {
+                    window.SendEvent(new Event { type = EventType.KeyDown, character = character });
+                }
+
+                yield return null;
+                Assert.That(Get<string>(window, "guideId"), Is.EqualTo("result"));
+                Assert.That(Get<bool>(window, "_isDirectoryVisible"), Is.True);
+                // 窄窗中第一个搜索结果的行中心位于目录工具栏下方。
+                Click(window, new Vector2(layout.Tabs.center.x, layout.BodyY + 82f));
+                Assert.That(Get<bool>(window, "_isDirectoryVisible"), Is.False);
+
+                window.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.LeftArrow,
+                    modifiers = EventModifiers.Alt
+                });
+                Assert.That(Get<bool>(window, "_isDirectoryVisible"), Is.True);
+                Assert.That(Get<string>(window, "search"), Is.EqualTo("OnlyResult"));
+                Assert.That(Get<string>(window, "guideId"), Is.EqualTo("result"));
+            }
+            finally
+            {
+                window.Close();
+                if (previous)
+                {
+                    previous.Focus();
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CompactSearchAndMemberJumpReturnToTheSearchResults()
+        {
+            Editor.HelpRegistry.Register(First, "搜索验证", () => new Editor.HelpModule
+            {
+                ApiTypes = new[] { new Editor.HelpApiTypeDefinition(typeof(Fixtures.ApiFixture<>), "测试 API") }
+            });
+            var window = ScriptableObject.CreateInstance<Editor.HelpWindow>();
+            var previous = EditorWindow.focusedWindow;
+            try
+            {
+                window.SelectModule(First);
+                Set(window, "tab", 1);
+                window.ShowUtility();
+                window.position = new Rect(100, 100, 440, 360);
+                window.Focus();
+                window.Repaint();
+                for (var frame = 0; frame < 30 && Get<float>(window, "_readingWidth") < 400f; frame++)
+                {
+                    yield return null;
+                }
+
+                Assert.That(window.position.width, Is.EqualTo(440f).Within(1f));
+                Assert.That(Get<float>(window, "_readingWidth"), Is.GreaterThanOrEqualTo(400f));
+                Assert.That(Get<bool>(window, "_isDirectoryVisible"), Is.False);
+                var layout = new Editor.HelpHeaderLayout(window.position.width);
+                Click(window, layout.Search.center);
+                foreach (char character in "Run")
+                {
+                    window.SendEvent(new Event { type = EventType.KeyDown, character = character });
+                }
+
+                Assert.That(Get<string>(window, "search"), Is.EqualTo("Run"));
+                Assert.That(Get<bool>(window, "_isDirectoryVisible"), Is.True);
+                Assert.That(Get<ICollection>(window, "_history").Count, Is.Zero);
+                yield return null;
+
+                var type = Get<Editor.HelpApiType[]>(window, "_index").Single();
+                var entry = type.Entries.Single(member => member.Name == "Run");
+                Set(window, "memberSearch", "label");
+                Set(window, "apiCategory", "方法");
+                yield return RunGuiAction(() => typeof(Editor.HelpWindow).GetMethod("JumpToMember",
+                    BindingFlags.NonPublic | BindingFlags.Instance).Invoke(window, new object[] { type, entry }));
+                Assert.That(Get<bool>(window, "_isDirectoryVisible"), Is.False);
+                Assert.That(Get<string>(window, "search"), Is.EqualTo("Run"));
+                Assert.That(Get<HashSet<string>>(window, "_detailExpanded"), Does.Contain(type.Id + "\n" + entry.Signature));
+
+                window.Focus();
+                window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.LeftArrow, modifiers = EventModifiers.Alt });
+                Assert.That(Get<bool>(window, "_isDirectoryVisible"), Is.True);
+                Assert.That(Get<string>(window, "search"), Is.EqualTo("Run"));
+                Assert.That(Get<string>(window, "apiId"), Is.EqualTo(type.Id));
+                Assert.That(Get<string>(window, "memberSearch"), Is.EqualTo("label"));
+                Assert.That(Get<string>(window, "apiCategory"), Is.EqualTo("方法"));
+                Assert.That(Get<ICollection>(window, "_history").Count, Is.Zero);
+
+                yield return null;
+                Click(window, layout.Clear.center);
+                Assert.That(Get<string>(window, "search"), Is.Empty);
+                Assert.That(Get<bool>(window, "_isDirectoryVisible"), Is.True);
             }
             finally
             {

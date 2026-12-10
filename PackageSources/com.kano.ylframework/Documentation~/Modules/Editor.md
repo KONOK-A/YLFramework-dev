@@ -2,7 +2,34 @@
 
 > [文档首页](../README.md) · [架构](../Architecture.md) · [Attributes](Attributes.md) · [Help](Help.md)
 
-本页面向扩展作者工具的开发者。主包 Editor 程序集为 `YLFramework.Editor`，选装包的作者工具归各自安装单元，见[程序集清单](../Architecture.md#目录与程序集)。
+## 编辑器入口
+
+从 Unity 顶栏的 `YLFramework` 打开工具。选装包按安装组合提供对应命令。导入带有编辑器工具的样例后，可在 `样例` 中找到创建命令。
+
+| 顶栏位置 | 可用操作 |
+| --- | --- |
+| 资源工作台 | 编排资源、构建与交付、运行诊断。Windows 快捷键为 `Ctrl+Shift+R` |
+| HybridCLR 构建 | 配置并构建原生基座或内容更新 |
+| 数据 | 通用数据配置、Excel 数据工作簿、Excel 转 JSON |
+| 玩法 | 技能配置、Buff 配置、效果配置、装备配置、任务配置、状态机编辑器 |
+| 诊断 | 音频诊断、红点诊断、校验选中 UI 资产 |
+| 维护 | 刷新技能、Buff 或任务脚本绑定，校验框架 UI 资产，打开持久化数据目录 |
+| 帮助 | 在模块下拉中选择指南和 API 参考 |
+
+需要先选定对象时，按以下位置操作。
+
+- **Project 右键 → YLFramework** 可定位或添加资源、编辑数据工作簿，以及处理玩法数据和本地化引用。导入前先在预览中检查变更。
+- **Assets → Create → YLFramework** 可生成 `Core/Module`，创建通用数据、玩法、音频和 HybridCLR 配置。状态机控制器和状态脚本位于「玩法」。
+- **Inspector** 中的本地化组和引用字段通过上下文菜单 `YLFramework/本地化` 提供校验、复制或定位操作。添加组件时可在 `Add Component/YLFramework` 下按分类查找，也可搜索英文组件名。
+- **Project Settings → YLFramework** 提供「分析器规则」和选装的 Buff 设置页。脚本定位分析器时使用 `Project/YLFramework/Analyzers`。
+
+升级时，请同步使用 `EditorApplication.ExecuteMenuItem` 的外部脚本。原 `Window/YLFramework` 下的配置窗口已移至「数据」或「玩法」，原 `Tools/YLFramework` 下的脚本绑定命令已移至「维护」。脚本绑定刷新会扫描对应配表并保存资产。原 `YLFramework/Resource/工作台` 现为 `YLFramework/资源工作台`。
+
+编辑器脚本升级时，请移除对 `YLFramework.Editor.Tools.ClearLog.MenuClicked()` 和 `OpenFolder.OpenPackageFolder()` 的调用。清空日志可使用 Unity Console 的 **Clear**。原目录命令打开的是工程根目录，脚本可通过 `Directory.GetParent(Application.dataPath).FullName` 获取路径。定位持久化数据仍可调用 `OpenFolder.OpenPersistentFolder()`。使用 Asset FSM 的项目也请移除对已退役的 `FsmAboutWindow` 的引用。
+
+## 扩展开发
+
+主包 Editor 程序集为 `YLFramework.Editor`，选装包的作者工具归各自安装单元，见[程序集清单](../Architecture.md#目录与程序集)。
 
 ## 资产编辑
 
@@ -51,7 +78,7 @@ Core 设置根为 `ProjectSettings/YLFramework/Core`；各工具按自己的当�
 | 职责 | 目录与 namespace |
 | --- | --- |
 | AssetNameTools、EditorAssetTool、属性扩展、Handles、设置基类、TreeView、SplitWindow | `Editor/Common`，`YLFramework.Editor.Common` |
-| ClearLog、OpenFolder 等独立命令 | `Editor/Tools`，`YLFramework.Editor.Tools` |
+| 持久化数据目录菜单与 OpenFolder | `Editor/Tools`，`YLFramework.Editor.Tools` |
 | Core 默认资源、Module 生成、ScriptableObject 创建 | `Editor/Core`，`YLFramework.Editor.Core` |
 | Gameplay 资产所有权与领域共享作者策略 | Gameplay 包 `Editor/Shared`，`YLFramework.Editor.Domain` |
 

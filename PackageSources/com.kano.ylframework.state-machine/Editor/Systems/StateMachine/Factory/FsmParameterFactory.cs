@@ -14,7 +14,7 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="type">参数语义类型。</param>
         public static void CreateParamter(RuntimeFsmController controller, ParameterType type)
         {
-            UnityEditor.Undo.RecordObject(controller, "Create FSM Parameter");
+            UnityEditor.Undo.RecordObject(controller, "创建状态机参数");
 
             FsmParameterData parameter = new FsmParameterData();
             parameter.name = GetDefualtName(controller, type);
@@ -86,7 +86,7 @@ namespace YLFramework.Editor.StateMachine
 
             if (transitions.Count == 0)
             {
-                UnityEditor.Undo.RecordObject(controller, "Delete FSM Parameter");
+                UnityEditor.Undo.RecordObject(controller, "删除状态机参数");
                 controller.RemoveParameters(parameter);
             }
             else
@@ -103,7 +103,7 @@ namespace YLFramework.Editor.StateMachine
 
                 if (UnityEditor.EditorUtility.DisplayDialog("删除参数", content.ToString(), "确定", "取消"))
                 {
-                    UnityEditor.Undo.RecordObject(controller, "Delete FSM Parameter And Conditions");
+                    UnityEditor.Undo.RecordObject(controller, "删除状态机参数及相关条件");
                     controller.RemoveParameters(parameter);
 
                     foreach (var item in transitions)
@@ -151,7 +151,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            UnityEditor.Undo.RecordObject(controller, "Rename FSM Parameter");
+            UnityEditor.Undo.RecordObject(controller, "重命名状态机参数");
             foreach (var item in controller.transitions)
             {
                 foreach (var condition in item.conditions)

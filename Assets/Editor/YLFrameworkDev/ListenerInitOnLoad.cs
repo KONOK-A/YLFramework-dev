@@ -23,12 +23,12 @@ namespace YLFramework.Editor.Core
         {
             if (package == null || package.source != UnityEditor.PackageManager.PackageSource.Local)
             {
-                throw new System.InvalidOperationException("Authoring requires a local source package.");
+                throw new System.InvalidOperationException("请从本地源码安装框架包后再补建资源。");
             }
         }
 
         /// <summary>在非 Play 切换且非 Player 构建阶段补建缺失资源，直接保存 Prefab，不保存用户场景或建立 Undo。</summary>
-        [MenuItem("YLFramework/Core/Create Missing Default Resources")]
+        [MenuItem("YLFramework/开发/补建缺失的默认资源", false, 92)]
         public static void GenerateDefaultResources()
         {
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(YLFrameworkRoot).Assembly);
@@ -148,7 +148,7 @@ namespace YLFramework.Editor.Core
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             if (prefab == null)
             {
-                throw new IOException("Could not create YL default resource: " + path);
+                throw new IOException("无法创建框架默认资源，路径为 " + path);
             }
 
             using (var serialized = new SerializedObject(prefab))

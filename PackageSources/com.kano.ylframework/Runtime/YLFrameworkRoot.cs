@@ -70,7 +70,7 @@ namespace YLFramework
                     var prefab = Resources.Load<GameObject>("YLFramework/Core/Canvas");
                     if (!prefab || !prefab.GetComponent<UIRootContext>())
                     {
-                        throw new InvalidOperationException("默认 Canvas 缺少 UIRootContext。请在 YLFramework/Core/UI Panel/核验正式资产 中检查安装的根 Prefab。");
+                        throw new InvalidOperationException("默认 Canvas 缺少 UIRootContext。请在 YLFramework/维护/校验框架 UI 资产 中检查安装的根 Prefab。");
                     }
 
                     created = Instantiate(prefab, transform, false);

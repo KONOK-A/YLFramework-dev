@@ -5,7 +5,7 @@ using UnityEngine;
 namespace YLFramework.Equipment
 {
     /// <summary>保存共享装备定义及 ID 查询索引，不持有运行装备或执行资产扫描。</summary>
-    [CreateAssetMenu(menuName = "YLFramework/EquipmentSystem(装备配置)")]
+    [CreateAssetMenu(menuName = "YLFramework/玩法/装备配置", order = 14)]
     public class EquipmentsConfig : ScriptableObject
     {
         /// <summary>供作者工具或业务界面展示的配表名称。</summary>

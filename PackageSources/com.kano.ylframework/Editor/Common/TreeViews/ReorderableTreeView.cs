@@ -109,7 +109,7 @@ namespace YLFramework.Editor.Common
             for (var i = 0; i < datas.Count; i++)
             {
                 var item = datas[i];
-                var text = item is UnityEngine.Object obj ? (obj ? obj.name : "(Missing)") : item?.ToString() ?? "(Empty)";
+                var text = item is UnityEngine.Object obj ? (obj ? obj.name : "（引用丢失）") : item?.ToString() ?? "（空）";
                 root.AddChild(new TreeViewItem(i + 1, 0, text));
             }
         }
@@ -142,7 +142,7 @@ namespace YLFramework.Editor.Common
         {
             if (PrepareDrag(args.draggedItemIDs))
             {
-                DragAndDrop.StartDrag("Reorder items");
+                DragAndDrop.StartDrag("调整条目顺序");
             }
         }
 
@@ -221,7 +221,7 @@ namespace YLFramework.Editor.Common
             }
 
             Undo.IncrementCurrentGroup();
-            Undo.RegisterCompleteObjectUndo(_owner, "Reorder list");
+            Undo.RegisterCompleteObjectUndo(_owner, "调整列表顺序");
             datas.Clear();
             foreach (var item in reordered)
             {

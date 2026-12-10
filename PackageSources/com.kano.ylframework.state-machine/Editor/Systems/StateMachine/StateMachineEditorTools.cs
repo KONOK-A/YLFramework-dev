@@ -26,6 +26,28 @@ namespace YLFramework.Editor.StateMachine
             FsmEditorHooks.CloneCreated = (source, clone) => clone.originGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(source));
         }
 
+        internal static string GetStateLabel(FsmStateNodeData state)
+        {
+            if (state.IsAnyState)
+            {
+                return FsmConst.AnyState;
+            }
+
+            if (state.IsEntryState)
+            {
+                return FsmConst.EntryState;
+            }
+
+            if (state.IsUpState)
+            {
+                var parent = state.parents != null && state.parents.Count > 1
+                    ? state.parents[state.parents.Count - 2] : "基础层";
+                return $"返回 {parent}";
+            }
+
+            return state.name;
+        }
+
         /// <summary>从已导入的运行时脚本中筛选可反射创建的具体状态类型。</summary>
         /// <returns>具有公开无参构造器的具体 FsmState 脚本资产列表。</returns>
         public static List<MonoScript> GetAllStatesType()
@@ -43,7 +65,8 @@ namespace YLFramework.Editor.StateMachine
         }
 
         /// <summary>判断类型是否为非抽象、非开放泛型且具有公开无参构造器的 FsmState。</summary>
-        private static bool IsStateType(Type type) => type != null && !type.IsAbstract && !type.ContainsGenericParameters && typeof(FsmState).IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) != null;
+        internal static bool IsStateType(Type type) => type != null && !type.IsAbstract && !type.ContainsGenericParameters &&
+            typeof(FsmState).IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) != null;
 
         /// <summary>校验已导入的状态脚本并按 GUID 去重后追加绑定，Undo 与保存交由作者入口处理。</summary>
         private static void AddScript(FsmStateNodeData node, UnityEngine.Object value)
@@ -51,18 +74,18 @@ namespace YLFramework.Editor.StateMachine
             var script = value as MonoScript;
             if (!script || !IsStateType(script.GetClass()))
             {
-                throw new ArgumentException("State script must be a concrete FSMState with a public parameterless constructor.", nameof(value));
+                throw new ArgumentException("状态脚本必须是带公共无参构造函数的具体 FSMState 类型。", nameof(value));
             }
 
             string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(script));
             if (string.IsNullOrEmpty(guid))
             {
-                throw new ArgumentException("State script has not been imported.", nameof(value));
+                throw new ArgumentException("状态脚本尚未导入。", nameof(value));
             }
 
             if (node.stateScripts.Exists(info => info.guid == guid))
             {
-                throw new InvalidOperationException("State script is already attached.");
+                throw new InvalidOperationException("此状态已绑定该脚本。");
             }
 
             node.stateScripts.Add(new FsmStateScriptInfo { className = script.GetClass().FullName, guid = guid });
@@ -85,6 +108,11 @@ namespace YLFramework.Editor.StateMachine
         {
             foreach (var info in node.stateScripts)
             {
+                if (info == null || string.IsNullOrEmpty(info.guid))
+                {
+                    continue;
+                }
+
                 var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(info.guid));
                 // 编译中暂时失效的绑定不删除；运行前验证会报告状态和类型，保留可修复数据。
                 if (!script || !IsStateType(script.GetClass()))
@@ -101,7 +129,7 @@ namespace YLFramework.Editor.StateMachine
 
                 if (controller)
                 {
-                    Undo.RecordObject(controller, "Refresh FSM Script Binding");
+                    Undo.RecordObject(controller, "刷新状态机脚本绑定");
                 }
 
                 info.guid = guid;

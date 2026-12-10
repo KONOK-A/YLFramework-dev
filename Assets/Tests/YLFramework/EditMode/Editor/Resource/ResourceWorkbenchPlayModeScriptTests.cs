@@ -226,7 +226,7 @@ namespace YLFramework.Tests.Resource
                 {
                     Assert.That(ResourcePlayModeScripts.Switch(settings, builders[target], out string saveError),
                         Is.EqualTo(ResourcePlayModeScripts.SwitchResult.SaveUnconfirmed));
-                    Assert.That(saveError, Does.Contain("重新选择同一模式"));
+                    Assert.That(saveError, Does.Contain("Play Mode Script").And.Contain("重新选择同一选项"));
                     Assert.That(settings.ActivePlayModeDataBuilderIndex, Is.EqualTo(target),
                         "The official setter changes its live index before writing the file.");
                     Assert.That(ResourcePlayModeCache.TryReadInstalledFormat(cachePath, out int stillSaved), Is.True);
@@ -244,7 +244,8 @@ namespace YLFramework.Tests.Resource
                 var anchor = new DateTime(2022, 3, 1, 12, 0, 0, DateTimeKind.Utc);
                 File.SetLastWriteTimeUtc(cachePath, anchor);
                 var button = ResourcePlayModeScripts.CreateButton(() => settings);
-                Assert.That(button.text, Does.Contain(target == fast ? "快速直读资产数据库" : "使用已构建内容"));
+                Assert.That(button.text, Is.EqualTo(target == fast
+                    ? "Use Asset Database (fastest)" : "Use Existing Build (requires built groups)"));
                 Assert.That(ResourcePlayModeScripts.Switch(settings, builders[target], out error),
                     Is.EqualTo(ResourcePlayModeScripts.SwitchResult.Saved), error);
                 Assert.That(notifications, Is.EqualTo(1));
@@ -332,9 +333,10 @@ namespace YLFramework.Tests.Resource
                 button.SendEvent(submit);
                 var menu = button.panel.visualTree.Q("workbench-menu");
                 Assert.That(menu, Is.Not.Null);
-                var item = menu.Query<Label>(className: "yl-workbench-menu-caption").ToList().Single(label =>
-                    label.text == PlayCapablePlayerBuilder.MenuName);
+                var item = menu.Query<VisualElement>(className: "yl-workbench-menu-row").ToList().Single(row =>
+                    row.Q<Label>(className: "yl-workbench-menu-caption")?.text == PlayCapablePlayerBuilder.MenuName);
                 Assert.That(item.enabledInHierarchy, Is.True);
+                Assert.That(item.tooltip, Is.Null.Or.Empty);
                 Assert.That(builder.CapabilityChecks, Is.EqualTo(1));
                 Assert.That(builder.NameReads, Is.EqualTo(1));
             }
@@ -361,7 +363,7 @@ namespace YLFramework.Tests.Resource
 
         private sealed class PlayCapablePlayerBuilder : PlayerBuildScript
         {
-            internal const string MenuName = "自定义播放脚本菜单项";
+            internal const string MenuName = "Custom/Play Mode";
 
             internal int CapabilityChecks
             {

@@ -121,7 +121,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (!aot.ContainsKey(name))
                 {
-                    throw new InvalidDataException("Required metadata is absent from the explicit AOT input set: " + name);
+                    throw new InvalidDataException("显式 AOT 输入缺少必需的元数据：" + name);
                 }
             }
 
@@ -154,7 +154,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
                 if (throwExIfNotFind || assemblyName == "netstandard")
                 {
-                    throw new InvalidDataException("Assembly is outside the checked compilation/AOT inputs: " + assemblyName);
+                    throw new InvalidDataException("程序集不在已校验的编译或 AOT 输入中：" + assemblyName);
                 }
 
                 return null;
@@ -168,27 +168,27 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (string.IsNullOrWhiteSpace(path))
             {
-                throw new ArgumentException("An explicit assembly path is required.", nameof(path));
+                throw new ArgumentException("必须明确指定程序集路径。", nameof(path));
             }
 
             var full = System.IO.Path.GetFullPath(path);
             if (!File.Exists(full))
             {
-                throw new FileNotFoundException("Assembly input does not exist.", full);
+                throw new FileNotFoundException("程序集输入文件不存在。", full);
             }
 
             for (var cursor = full; cursor != null; cursor = System.IO.Path.GetDirectoryName(cursor))
             {
                 if ((File.GetAttributes(cursor) & System.IO.FileAttributes.ReparsePoint) != 0)
                 {
-                    throw new InvalidDataException("Linked assembly input is not supported: " + full);
+                    throw new InvalidDataException("程序集输入不支持链接：" + full);
                 }
             }
 
             var bytes = File.ReadAllBytes(full);
             if (bytes.Length == 0 || bytes.LongLength > HybridCLRManifest.MaximumPayloadBytes)
             {
-                throw new InvalidDataException("Assembly input is empty or oversized: " + full);
+                throw new InvalidDataException("程序集输入为空或超出大小限制：" + full);
             }
 
             try
@@ -196,7 +196,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 using var module = ModuleDefMD.Load(bytes);
                 if (module.Assembly == null || !module.IsILOnly || module.Mvid == null)
                 {
-                    throw new InvalidDataException("A managed manifest assembly with an MVID is required: " + full);
+                    throw new InvalidDataException("必须提供包含 MVID 的托管清单程序集：" + full);
                 }
 
                 return new HybridCLRAssemblyRecord
@@ -213,7 +213,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             }
             catch (Exception exception) when (exception is BadImageFormatException || exception is IOException || exception is ArgumentException)
             {
-                throw new InvalidDataException("Cannot read managed assembly metadata: " + full, exception);
+                throw new InvalidDataException("无法读取托管程序集元数据：" + full, exception);
             }
         }
 
@@ -241,7 +241,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var aot = aotPaths.Select(Read).ToArray();
             if (hot.Length == 0 || hot.Length > HybridCLRManifest.MaximumAssemblyCount)
             {
-                throw new InvalidDataException("An explicit supported hot-update assembly set is required.");
+                throw new InvalidDataException("必须明确提供受支持的热更新程序集集合。");
             }
 
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -249,7 +249,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (!names.Add(record.Name))
                 {
-                    throw new InvalidDataException("Duplicate or case-colliding assembly identity: " + record.Name);
+                    throw new InvalidDataException("程序集标识重复或存在大小写冲突：" + record.Name);
                 }
             }
 
@@ -259,7 +259,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (record.Name == "Assembly-CSharp" || record.Name == "Assembly-CSharp-firstpass")
                 {
-                    throw new InvalidDataException("Explicit asmdef or external DLL inputs are required; Assembly-CSharp is not supported.");
+                    throw new InvalidDataException("请明确提供 asmdef 或外部 DLL。Assembly-CSharp 不受支持。");
                 }
 
                 foreach (var reference in record.References)
@@ -268,13 +268,13 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     if (identity.Name.StartsWith("UnityEditor", StringComparison.Ordinal) ||
                         !all.TryGetValue(identity.Name, out var resolved))
                     {
-                        throw new InvalidDataException("Missing, Editor-only or incompatible dependency: " + record.Name + " -> " + reference);
+                        throw new InvalidDataException("依赖缺失、仅供 Editor 使用或不兼容：" + record.Name + " -> " + reference);
                     }
 
                     if (resolved.Identity != identity.FullName && (hotNames.Contains(identity.Name) || aotIdentityAliases == null ||
                         !aotIdentityAliases.TryGetValue(identity.FullName, out var bound) || bound != resolved.Identity))
                     {
-                        throw new InvalidDataException("Incompatible dependency identity: " + record.Name + " -> " + reference + "; resolved=" + resolved.Identity);
+                        throw new InvalidDataException("依赖标识不兼容：" + record.Name + " -> " + reference + "; resolved=" + resolved.Identity);
                     }
                 }
             }
@@ -282,7 +282,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 if (record.References.Any(r => hotNames.Contains(new AssemblyName(r).Name)))
                 {
-                    throw new InvalidDataException("AOT statically references a hot-update assembly: " + record.Name);
+                    throw new InvalidDataException("AOT 程序集静态引用了热更新程序集：" + record.Name);
                 }
             }
 
@@ -295,7 +295,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     .Where(hotNames.Contains).All(completed.Contains));
                 if (next == null)
                 {
-                    throw new InvalidDataException("Cyclic hot-update assembly dependencies.");
+                    throw new InvalidDataException("热更新程序集存在循环依赖。");
                 }
 
                 ordered.Add(next);

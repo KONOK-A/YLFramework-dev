@@ -56,7 +56,7 @@ namespace YLFramework.Editor
         }
 
         /// <summary>使用 Medium stripping 构建真实输入关口，结束后恢复原后端和裁剪设置；不保存用户场景。</summary>
-        [MenuItem("YLFramework/Core/UI Panel/构建 Windows64 IL2CPP 验收")]
+        [MenuItem("YLFramework/开发/构建 Windows64 IL2CPP UI 验收", false, 94)]
         public static void BuildWindows64IL2CPP()
         {
             if (Application.isPlaying || EditorApplication.isCompiling || PrefabStageUtility.GetCurrentPrefabStage() != null)

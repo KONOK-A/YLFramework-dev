@@ -23,7 +23,7 @@ namespace YLFramework.Editor.Mission
         private static List<Type> _skillConfigDataTypes = null;
 
         /// <summary>重建任务脚本索引，遍历全部任务配表更新绑定并保存资产。</summary>
-        [MenuItem("Tools/YLFramework/Mission/Refresh Script Bindings")]
+        [MenuItem("YLFramework/维护/刷新任务脚本绑定", false, 65)]
         static void RefreshAllSkillScripts()
         {
             RefreshScript();

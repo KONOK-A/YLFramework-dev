@@ -75,13 +75,14 @@ function Assert-YLTestSelection {
 }
 
 function Assert-YLTestProcessSucceeded {
-    param([object] $ProcessResult)
+    param([object] $ProcessResult, [switch] $AllowOwnedUnityHubCleanup)
     $required = @('status', 'observedExit', 'exitCode', 'timedOut', 'cancelled', 'forcedCleanup',
         'observerError', 'cleanupError', 'jobAssigned', 'activeProcesses', 'streamsDrained')
     foreach ($name in $required) {
         if ($null -eq $ProcessResult -or $null -eq $ProcessResult.PSObject.Properties[$name]) { throw "Incomplete process outcome: $name" }
     }
-    if ($ProcessResult.status -cne 'Exited' -or
+    $ownedHubExit = $AllowOwnedUnityHubCleanup -and $ProcessResult.status -ceq 'ExitedWithOwnedHubCleanup'
+    if (($ProcessResult.status -cne 'Exited' -and -not $ownedHubExit) -or
         ($ProcessResult.exitCode -isnot [int] -and $ProcessResult.exitCode -isnot [long]) -or $ProcessResult.exitCode -ne 0 -or
         ($ProcessResult.activeProcesses -isnot [int] -and $ProcessResult.activeProcesses -isnot [uint32] -and $ProcessResult.activeProcesses -isnot [long]) -or
         $ProcessResult.activeProcesses -ne 0 -or -not [string]::IsNullOrEmpty($ProcessResult.observerError) -or
@@ -89,8 +90,51 @@ function Assert-YLTestProcessSucceeded {
     foreach ($name in @('observedExit', 'jobAssigned', 'streamsDrained')) {
         if ($ProcessResult.$name -isnot [bool] -or -not $ProcessResult.$name) { throw "Incomplete process observation: $name" }
     }
-    foreach ($name in @('timedOut', 'cancelled', 'forcedCleanup')) {
+    foreach ($name in @('timedOut', 'cancelled')) {
         if ($ProcessResult.$name -isnot [bool] -or $ProcessResult.$name) { throw "Nonordinary process outcome: $name" }
+    }
+    if ($ProcessResult.forcedCleanup -isnot [bool] -or $ProcessResult.forcedCleanup -ne $ownedHubExit) {
+        throw 'Nonordinary process outcome: forcedCleanup'
+    }
+    if ($ownedHubExit) {
+        foreach ($name in @('ownedUnityHubCleanup', 'activeProcessesAtGrace', 'pid', 'exe', 'startUtc')) {
+            if ($null -eq $ProcessResult.PSObject.Properties[$name]) { throw 'Incomplete owned Unity Hub cleanup evidence.' }
+        }
+        $hub = [pscustomobject]$ProcessResult.ownedUnityHubCleanup
+        if ($null -eq $hub -or ($ProcessResult.activeProcessesAtGrace -isnot [uint32] -and
+                $ProcessResult.activeProcessesAtGrace -isnot [int] -and $ProcessResult.activeProcessesAtGrace -isnot [long]) -or
+            $ProcessResult.activeProcessesAtGrace -ne 1) { throw 'Only a sole owned Unity Hub can use this exit outcome.' }
+        foreach ($name in @('pid', 'parentPid', 'packageFamilyName', 'executablePath', 'registeredExecutablePath',
+                'startUtc', 'editorExitUtc', 'error', 'terminationRequested', 'exited', 'jobEmpty')) {
+            if ($null -eq $hub.PSObject.Properties[$name]) { throw "Incomplete owned Unity Hub cleanup evidence: $name" }
+        }
+        foreach ($processId in @($ProcessResult.pid, $hub.parentPid, $hub.pid)) {
+            if (($processId -isnot [int] -and $processId -isnot [long]) -or $processId -le 0) {
+                throw 'Incomplete owned Unity Hub process identity.'
+            }
+        }
+        if ($hub.parentPid -ne $ProcessResult.pid -or $hub.pid -eq $hub.parentPid -or
+            $hub.packageFamilyName -cne 'UnityTechnologies.UnityHub_2vrhnee42bhxm' -or -not [string]::IsNullOrEmpty($hub.error)) {
+            throw 'Incomplete owned Unity Hub cleanup evidence.'
+        }
+        if ($ProcessResult.exe -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($ProcessResult.exe) -or
+            [IO.Path]::GetFileName($ProcessResult.exe) -ine 'Unity.exe') { throw 'Incomplete Unity Editor executable evidence.' }
+        foreach ($path in @($hub.executablePath, $hub.registeredExecutablePath)) {
+            if ($path -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($path) -or
+                [IO.Path]::GetFileName($path) -ine 'Unity Hub.exe') { throw 'Incomplete owned Unity Hub executable evidence.' }
+        }
+        $times = foreach ($timestamp in @($ProcessResult.startUtc, $hub.startUtc, $hub.editorExitUtc)) {
+            $parsed = [DateTimeOffset]::MinValue
+            if ($timestamp -isnot [string] -or -not [DateTimeOffset]::TryParseExact($timestamp, 'o',
+                    [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+                throw 'Invalid owned Unity Hub cleanup timestamp.'
+            }
+            $parsed
+        }
+        if ($times[1] -lt $times[0] -or $times[1] -gt $times[2]) { throw 'The owned Unity Hub was started outside the Editor lifetime.' }
+        foreach ($name in @('terminationRequested', 'exited', 'jobEmpty')) {
+            if ($hub.$name -isnot [bool] -or -not $hub.$name) { throw "Incomplete owned Unity Hub cleanup: $name" }
+        }
     }
 }
 
@@ -100,10 +144,11 @@ function Read-YLTestXml {
         [object] $Selection,
         [object] $InputIdentity,
         [ValidateSet('Offline', 'EditMode', 'PlayMode')][string] $Mode,
-        [object] $ProcessResult
+        [object] $ProcessResult,
+        [switch] $AllowOwnedUnityHubCleanup
     )
     Assert-YLTestSelection -Selection $Selection -InputIdentity $InputIdentity
-    Assert-YLTestProcessSucceeded $ProcessResult
+    Assert-YLTestProcessSucceeded $ProcessResult -AllowOwnedUnityHubCleanup:($AllowOwnedUnityHubCleanup -and $Mode -cne 'Offline')
     $Path = Get-YLTestPath $Path
     $settings = [Xml.XmlReaderSettings]::new()
     $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit

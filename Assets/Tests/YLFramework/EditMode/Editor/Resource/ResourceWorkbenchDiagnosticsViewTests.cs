@@ -42,7 +42,14 @@ namespace YLFramework.Tests.Resource
                     }
                     var search = root.Q<ToolbarSearchField>(id);
                     Assert.That(search, Is.Not.Null);
-                    Assert.That(search.tooltip, Is.Null.Or.Empty);
+                    if (id == "workbench-event-filter")
+                    {
+                        Assert.That(search.tooltip, Does.Contain("指纹").And.Contain("迟到标记"));
+                    }
+                    else
+                    {
+                        Assert.That(search.tooltip, Is.Null.Or.Empty);
+                    }
                     var placeholder = search.parent.Q<Label>(className: "yl-search-placeholder");
                     Assert.That(placeholder.text, Does.Contain("搜索"));
                     Assert.That(placeholder.style.display.value, Is.EqualTo(DisplayStyle.Flex));
@@ -245,9 +252,8 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
-        public IEnumerator EditReservationUsesTheMenuFlagWithoutRefreshingTheEventProjection()
+        public IEnumerator WorkbenchTogglesEditReservationWithoutRefreshingTheEventProjection()
         {
-            const string RecordMenu = "YLFramework/Resource/录制下次运行";
             bool wasArmed = ResourceEventHistory.IsNextPlayArmed;
             ResourceWorkbenchWindow window = null;
             try
@@ -268,12 +274,14 @@ namespace YLFramework.Tests.Resource
                 var cached = window.DisplayedEvents;
                 var revision = ResourceEventHistory.Revision;
                 Assert.That(root.Q<IMGUIContainer>("workbench-diagnostics"), Is.Null);
-                Assert.That(record.text, Is.EqualTo("预约下次运行"));
-                Assert.That(record.tooltip, Does.Contain("下一次运行").And.Contain("预约仍会失效"));
+                Assert.That(record.enabledSelf, Is.True);
+                Assert.That(record.text, Is.EqualTo("下次运行时录制"));
+                Assert.That(record.tooltip, Does.Contain("下次进入 Play Mode").And.Contain("预约也会失效"));
+                Assert.That(status.text, Is.EqualTo("未预约"));
                 var eventsTab = root.Q<Button>("workbench-diagnostics-events-tab");
                 var snapshotsTab = root.Q<Button>("workbench-diagnostics-snapshots-tab");
                 Assert.That(eventsTab.tooltip, Does.Contain("会话指纹"));
-                Assert.That(snapshotsTab.tooltip, Does.Contain("手动采集").And.Contain("明文"));
+                Assert.That(snapshotsTab.tooltip, Does.Contain("手动采集").And.Contain("原始资源键、持有者和错误"));
                 var help = root.Q<Button>("workbench-help-diagnostics");
                 var note = root.Q<Label>("workbench-help-diagnostics-note");
                 Assert.That(help.text, Is.EqualTo("?"));
@@ -286,20 +294,16 @@ namespace YLFramework.Tests.Resource
 
                 Submit(record);
                 Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.True);
-                Assert.That(record.text, Is.EqualTo("取消预约"));
-                Assert.That(record.tooltip, Does.Contain("取消已预约"));
-                Assert.That(status.text, Is.EqualTo("已预约下次运行"));
+                Assert.That(record.text, Is.EqualTo("取消下次录制"));
+                Assert.That(record.tooltip, Is.Null.Or.Empty);
+                Assert.That(status.text, Is.EqualTo("已预约录制"));
                 Submit(record);
                 Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.False);
+                Assert.That(record.text, Is.EqualTo("下次运行时录制"));
+                Assert.That(status.text, Is.EqualTo("未预约"));
 
-                Assert.That(EditorApplication.ExecuteMenuItem(RecordMenu), Is.True);
-                yield return WaitFor(() => record.text == "取消预约");
-                Assert.That(Menu.GetChecked(RecordMenu), Is.True);
-                Assert.That(EditorApplication.ExecuteMenuItem(RecordMenu), Is.True);
-                yield return WaitFor(() => record.text == "预约下次运行");
-                Assert.That(Menu.GetChecked(RecordMenu), Is.False);
-                ResourceWorkbenchWindow.ArmNextPlay();
-                yield return WaitFor(() => record.text == "取消预约");
+                Submit(record);
+                yield return null;
                 Assert.That(ResourceEventHistory.Revision, Is.EqualTo(revision));
                 Assert.That(window.DisplayedEvents, Is.SameAs(cached));
 
@@ -315,13 +319,12 @@ namespace YLFramework.Tests.Resource
                 Assert.That(emptySnapshot.style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.True);
                 Submit(eventsTab);
-                Assert.That(root.Q<Button>("workbench-event-record").text, Is.EqualTo("取消预约"));
+                Assert.That(root.Q<Button>("workbench-event-record").text, Is.EqualTo("取消下次录制"));
                 Assert.That(window.DisplayedEvents, Is.SameAs(cached));
             }
             finally
             {
                 ResourceEventHistory.SetNextPlayRecording(wasArmed);
-                Menu.SetChecked(RecordMenu, wasArmed);
                 if (window)
                 {
                     window.Close();
@@ -382,6 +385,16 @@ namespace YLFramework.Tests.Resource
                 Assert.That(list.itemsSource.Count, Is.EqualTo(1));
                 Assert.That(list.itemsSource[0], Is.SameAs(state.Events[1]));
                 Assert.That(state.DisplayedEvents, Is.SameAs(cached));
+
+                Submit(failures);
+                Assert.That(list.itemsSource, Is.Empty);
+                var clearFilters = view.Root.Q<Button>("workbench-event-clear-filters");
+                yield return WaitFor(() => clearFilters.layout.height > 0);
+                Submit(clearFilters);
+                Assert.That(query.value, Is.Empty);
+                Assert.That(all.ClassListContains("yl-tab-active"), Is.True);
+                Assert.That(list.itemsSource, Is.EqualTo(state.Events));
+                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(cached[0]));
             }
             finally
             {

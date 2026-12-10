@@ -272,7 +272,7 @@ namespace YLFramework.Resource.Encryption.Editor
         {
             if (string.IsNullOrWhiteSpace(keyId))
             {
-                issues.Add("请配置内容钥标识。");
+                issues.Add("请填写 keyId。");
                 return "缺失";
             }
 
@@ -283,7 +283,7 @@ namespace YLFramework.Resource.Encryption.Editor
             }
             catch (InvalidDataException)
             {
-                issues.Add("请修正内容钥标识格式。");
+                issues.Add("请修正 keyId 格式。");
                 return "格式无效";
             }
         }
@@ -308,7 +308,7 @@ namespace YLFramework.Resource.Encryption.Editor
             return false;
         }
 
-        private static bool UsesProvider(SerializedType serialized, Type expected)
+        internal static bool UsesProvider(SerializedType serialized, Type expected)
         {
             if (serialized.ClassName != expected.FullName || string.IsNullOrWhiteSpace(serialized.AssemblyName))
             {

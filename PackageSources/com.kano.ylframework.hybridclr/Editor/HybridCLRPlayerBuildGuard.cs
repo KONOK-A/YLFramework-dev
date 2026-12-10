@@ -21,7 +21,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (_isActive)
             {
-                throw new InvalidOperationException("Nested HybridCLR Player builds are not supported.");
+                throw new InvalidOperationException("HybridCLR Player 构建不支持嵌套。");
             }
 
             _fingerprint = HybridCLRBuildPipeline.SettingsFingerprint(selected);
@@ -42,7 +42,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             }
             if (!_profile)
             {
-                throw new BuildFailedException("The active HybridCLR build profile was unloaded; this is not an ordinary unscoped build.");
+                throw new BuildFailedException("当前 HybridCLR 构建配置已卸载，显式构建已停止。");
             }
 
             HybridCLRBuildPipeline.ValidateEnvironment(_profile);
@@ -62,7 +62,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 UnityEditor.EditorUserBuildSettings.buildScriptsOnly != _scriptsOnly ||
                 _fingerprint != HybridCLRBuildPipeline.SettingsFingerprint(_profile))
             {
-                throw new BuildFailedException("The explicit HybridCLR Player build context or native settings changed.");
+                throw new BuildFailedException("显式 HybridCLR Player 构建上下文或原生设置发生变化。");
             }
         }
 

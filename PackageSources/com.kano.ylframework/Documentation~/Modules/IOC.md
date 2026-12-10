@@ -105,7 +105,7 @@ class MemberInjectedPresenter
 }
 ```
 
-不要为了消警随意移除 readonly、改成实例成员或添加 setter；按业务所有权选择构造函数注入、显式 `Resolve` 或可写成员。配置入口为 `YLFramework/Core/分析器规则`，不提供猜测业务设计的自动修复。
+不要为了消警随意移除 readonly、改成实例成员或添加 setter；按业务所有权选择构造函数注入、显式 `Resolve` 或可写成员。配置入口为 `Project Settings > YLFramework > 分析器规则`，不提供猜测业务设计的自动修复。
 
 ## 批量解析
 

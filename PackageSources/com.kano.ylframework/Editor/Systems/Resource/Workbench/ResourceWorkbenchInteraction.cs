@@ -16,16 +16,18 @@ namespace YLFramework.Editor.Resource
         private const string ToastName = "workbench-copy-feedback";
         private static readonly ConditionalWeakTable<VisualElement, Entrance> _entrances = new();
 
-        // 复合控件的标题通常忽略指针。悬停时按最新布局判断，兼顾窗口缩放和列表复用。
-        internal static void ShowClippedText(VisualElement owner, TextElement caption)
+        // 悬停时按最新布局补全文字。选项说明与全文一起显示，缩写已有全文时直接使用该提示。
+        internal static void ShowClippedText(VisualElement owner, TextElement caption, bool tooltipIncludesFullText = false)
         {
+            caption.displayTooltipWhenElided = false;
             owner.RegisterCallback<TooltipEvent>(evt =>
             {
-                if (!caption.isElided)
+                var hint = owner.tooltip;
+                if (!caption.isElided || (tooltipIncludesFullText && !string.IsNullOrEmpty(hint)))
                 {
                     return;
                 }
-                evt.tooltip = string.IsNullOrEmpty(owner.tooltip) ? caption.text : caption.text + "\n" + owner.tooltip;
+                evt.tooltip = string.IsNullOrEmpty(hint) ? caption.text : caption.text + "\n" + hint;
                 evt.rect = owner.worldBound;
                 evt.StopImmediatePropagation();
             }, TrickleDown.TrickleDown);

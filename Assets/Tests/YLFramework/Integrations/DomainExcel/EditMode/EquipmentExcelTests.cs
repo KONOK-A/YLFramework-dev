@@ -12,6 +12,7 @@ using YLFramework.Equipment;
 using YLFramework.Editor.Equipment;
 using YLFramework.Integrations.DomainExcel.Editor;
 using YLFramework.Integrations.Excel.Editor;
+using YLFramework.Mission;
 
 namespace YLFramework.Domain.Excel.Tests
 {
@@ -160,7 +161,7 @@ namespace YLFramework.Domain.Excel.Tests
             using var duplicate = Preview();
             Assert.That(duplicate.Errors, Is.Not.Empty);
             Assert.That(duplicate.Commit(true), Is.EqualTo(ExcelCommitResult.Failed));
-            Assert.That(string.Join("\n", duplicate.Errors), Does.Contain("Duplicate ID: 1001"));
+            Assert.That(string.Join("\n", duplicate.Errors), Does.Contain("ID 重复：1001"));
             Assert.That(root.Equipments, Is.Empty);
             CollectionAssert.AreEqual(bytes, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(AssetDatabase.GetAssetPath(root))));
         }
@@ -199,6 +200,80 @@ namespace YLFramework.Domain.Excel.Tests
             using var cancel = Preview();
             cancel.Commit(false);
             Assert.That(Call("GetEquipmentWorkbook", root), Is.EqualTo(Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical(path))));
+        }
+
+        [Test]
+        public void EquipmentSubAssetCannotReplaceAnExistingWorkbook()
+        {
+            var nested = ScriptableObject.CreateInstance<EquipmentsConfig>();
+            AssetDatabase.AddObjectToAsset(nested, root);
+            AssetDatabase.SaveAssetIfDirty(root);
+            Assert.That(AssetDatabase.IsSubAsset(nested), Is.True);
+            Assert.That(EditorUtility.IsDirty(nested), Is.False);
+
+            DomainExcelCommands.ExportParameters(new[] { new MissionParameter { name = "keep" } }, path);
+            var original = File.ReadAllBytes(path);
+            Assert.Throws<InvalidOperationException>(() => DomainExcelCommands.ExportEquipment(nested, path));
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(original));
+            Assert.That(DomainExcelCommands.GetEquipmentWorkbook(root), Is.Empty);
+        }
+
+        [Test]
+        public void ProjectMenusEnableOnlyCommandsForTheSelectedConfiguration()
+        {
+            const string Prefix = "Assets/YLFramework/玩法数据/";
+            var menus = TypeCache.GetMethodsWithAttribute<MenuItem>()
+                .Where(method => method.DeclaringType == typeof(DomainExcelCommands))
+                .SelectMany(method => method.GetCustomAttributes<MenuItem>()
+                    .Select(attribute => (Method: method, Attribute: attribute)))
+                .ToArray();
+            var validation = menus.Where(entry => entry.Attribute.validate)
+                .ToDictionary(entry => entry.Attribute.menuItem, entry => entry.Method);
+            var entries = new[] { Prefix + "预览条目导入", Prefix + "导出条目" };
+            var parameters = new[] { Prefix + "预览任务参数导入", Prefix + "导出任务参数" };
+            const string FolderMenu = Prefix + "打开装备工作簿目录";
+
+            Assert.That(validation.Keys, Is.EquivalentTo(entries.Concat(parameters).Append(FolderMenu)));
+            Assert.That(menus.Where(entry => !entry.Attribute.validate).Select(entry => entry.Attribute.menuItem),
+                Is.EquivalentTo(validation.Keys));
+
+            var previousSelection = Selection.objects;
+            var mission = ScriptableObject.CreateInstance<MissionsConfig>();
+            try
+            {
+                AssetDatabase.CreateAsset(mission, folder + "/Mission.asset");
+                Selection.activeObject = null;
+                Assert.That(EnabledMenus(), Is.Empty);
+
+                Selection.activeObject = root;
+                Assert.That(EnabledMenus(), Is.EquivalentTo(entries));
+                DomainExcelCommands.ExportEquipment(root, path);
+                Assert.That(EnabledMenus(), Is.EquivalentTo(entries.Append(FolderMenu)));
+
+                var entry = Row(1001, EquipmentType.Asset);
+                entry.parent = root;
+                Selection.activeObject = entry;
+                Assert.That(EnabledMenus(), Is.EquivalentTo(entries.Append(FolderMenu)));
+                EditorUtility.SetDirty(root);
+                Assert.That(EnabledMenus(), Is.EquivalentTo(new[] { FolderMenu }));
+
+                Selection.activeObject = mission;
+                Assert.That(EnabledMenus(), Is.EquivalentTo(entries.Concat(parameters)));
+                EditorUtility.SetDirty(mission);
+                Assert.That(EnabledMenus(), Is.EquivalentTo(new[] { Prefix + "导出条目", Prefix + "导出任务参数" }));
+            }
+            finally
+            {
+                Selection.objects = previousSelection;
+                if (mission && !AssetDatabase.Contains(mission))
+                {
+                    UnityEngine.Object.DestroyImmediate(mission);
+                }
+            }
+
+            IEnumerable<string> EnabledMenus() => validation
+                .Where(entry => (bool)entry.Value.Invoke(null, null))
+                .Select(entry => entry.Key);
         }
 
         [Test]
@@ -261,7 +336,7 @@ namespace YLFramework.Domain.Excel.Tests
             try
             {
                 Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Failed));
-                Assert.That(string.Join("\n", plan.Errors), Does.Contain("Unity did not save all imported assets"));
+                Assert.That(string.Join("\n", plan.Errors), Does.Contain("Unity 未保存全部导入资产"));
             }
             finally
             {

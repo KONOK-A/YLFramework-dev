@@ -1,3 +1,7 @@
+using System;
+using System.IO;
+using System.Text.RegularExpressions;
+using Microsoft.CSharp;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
@@ -21,7 +25,7 @@ namespace YLFramework.Editor.StateMachine
 
         #region 字段
 
-        private RuntimeFsmController _controller;
+        private readonly RuntimeFsmController _controller;
 
         // 搜索框
         private SearchField _searchField;
@@ -39,11 +43,12 @@ namespace YLFramework.Editor.StateMachine
 
         private Rect _rect;
 
-        private FsmStateNodeData _nodeData;
+        private readonly FsmStateNodeData _nodeData;
 
-        private bool _showCreateScriptGui = false;
+        private const string ScriptNameField = "FsmNewStateScriptName";
+        private bool _showCreateScriptGui;
         private string _scriptName = string.Empty;
-        private string _scriptName2;
+        private string _requestedScriptName;
         #endregion
 
 
@@ -53,11 +58,9 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="nodeData">接收脚本绑定的节点。</param>
         public FsmSelectStateWindow(Rect rect, RuntimeFsmController controller, FsmStateNodeData nodeData)
         {
-            //this.width = width;
-            this._controller = controller;
-            this._rect = rect;
-            this._nodeData = nodeData;
-            this._showCreateScriptGui = false;
+            _controller = controller;
+            _rect = rect;
+            _nodeData = nodeData;
         }
 
 
@@ -107,7 +110,7 @@ namespace YLFramework.Editor.StateMachine
 
             // 标签
             _labelRect.Set(rect.x, rect.y + SearchHeight, rect.width, LabelHeight);
-            EditorGUI.LabelField(_labelRect, "FSMStates", GUI.skin.GetStyle("AC BoldHeader"));
+            EditorGUI.LabelField(_labelRect, "状态脚本", GUI.skin.GetStyle("AC BoldHeader"));
 
             // 参数列表
 
@@ -115,14 +118,14 @@ namespace YLFramework.Editor.StateMachine
             _stateTree.OnGUI(_stateRect);
 
             _stateRect.Set(rect.x, _stateRect.y + _stateRect.height, rect.width, 23);
-            if (GUI.Button(_stateRect, "New Scripts", "AppToolbarButtonMid"))
+            if (GUI.Button(_stateRect, "新建脚本", "AppToolbarButtonMid"))
             {
                 _showCreateScriptGui = true;
                 _scriptName = string.Empty;
             }
         }
 
-        /// <summary>绘制脚本名称输入，将名称提交及回车产生的创建请求延后到编辑器回调执行。</summary>
+        /// <summary>保留输入草稿，点击创建或在名称字段按回车时提交。</summary>
         private void OnGuiCreateScripts(Rect rect)
         {
 
@@ -141,9 +144,11 @@ namespace YLFramework.Editor.StateMachine
             // 标签
             _labelRect.Set(rect.x, rect.y + SearchHeight, rect.width, LabelHeight);
 
-            if (GUI.Button(_labelRect, "New Script", "AC BoldHeader"))
+            if (GUI.Button(_labelRect, "新建脚本", "AC BoldHeader"))
             {
                 _showCreateScriptGui = false;
+                CancelScriptCreation();
+                return;
             }
             _labelRect.y -= 3;
             GUI.Label(_labelRect, EditorGUIUtility.IconContent("ArrowNavigationLeft"));
@@ -152,32 +157,46 @@ namespace YLFramework.Editor.StateMachine
 
             _stateRect.Set(rect.x, rect.y + SearchHeight + LabelHeight - 5, rect.width, rect.height - SearchHeight - LabelHeight - 20);
 
+            var currentEvent = Event.current;
+            bool shouldSubmitWithEnter = GUI.enabled && currentEvent.type == EventType.KeyDown &&
+                (currentEvent.keyCode is KeyCode.Return or KeyCode.KeypadEnter) &&
+                GUI.GetNameOfFocusedControl() == ScriptNameField && string.IsNullOrEmpty(Input.compositionString);
+            if (shouldSubmitWithEnter)
+            {
+                currentEvent.Use();
+            }
+
             GUILayout.BeginArea(_stateRect);
             GUILayout.Space(10);
-            GUILayout.Label("Name");
-            EditorGUI.BeginChangeCheck();
-
-            _scriptName2 = EditorGUILayout.DelayedTextField(_scriptName);
-
-            if (EditorGUI.EndChangeCheck())
-            {
-                _scriptName = _scriptName2;
-                EditorApplication.delayCall += CreateAndAddScript;
-            }
-            //GUILayout.Label(string.Format("scriptName:{0} scriptName2:{1}", scriptName, scriptName2));
+            GUILayout.Label("脚本名称");
+            GUI.SetNextControlName(ScriptNameField);
+            _scriptName = EditorGUILayout.TextField(_scriptName);
             GUILayout.EndArea();
 
             _stateRect.Set(rect.x, rect.height - 23, rect.width, 23);
-            if (GUI.Button(_stateRect, "Create And Add", "AppToolbarButtonMid"))
+            bool shouldSubmitWithButton = GUI.Button(_stateRect, "创建并添加", "AppToolbarButtonMid");
+            if (shouldSubmitWithEnter || shouldSubmitWithButton)
             {
-                OnButtonClick();
+                GUI.FocusControl(null);
+                RequestScriptCreation();
+            }
+        }
+
+        private void RequestScriptCreation()
+        {
+            if (_requestedScriptName != null)
+            {
+                return;
             }
 
-            if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Return)
-            {
-                EditorApplication.delayCall += CreateAndAddScript;
-            }
+            _requestedScriptName = _scriptName;
+            EditorApplication.delayCall += CreateAndAddScript;
+        }
 
+        private void CancelScriptCreation()
+        {
+            _requestedScriptName = null;
+            EditorApplication.delayCall -= CreateAndAddScript;
         }
 
         /// <summary>在搜索页请求重绘，弹窗不再聚焦时解除此更新订阅。</summary>
@@ -203,17 +222,19 @@ namespace YLFramework.Editor.StateMachine
             EditorApplication.update += Update;
         }
 
-        /// <summary>弹窗关闭时解除本窗口的编辑器更新订阅。</summary>
+        /// <summary>弹窗关闭时解除编辑器更新订阅并取消尚未执行的创建请求。</summary>
         public override void OnClose()
         {
             base.OnClose();
             EditorApplication.update -= Update;
+            CancelScriptCreation();
         }
 
-        /// <summary>解除更新订阅并关闭弹窗，随后终止当前 IMGUI 绘制流程。</summary>
+        /// <summary>解除编辑器订阅并关闭弹窗，随后终止当前 IMGUI 绘制流程。</summary>
         public void Close()
         {
             EditorApplication.update -= Update;
+            CancelScriptCreation();
             if (editorWindow == null)
             {
                 return;
@@ -224,41 +245,77 @@ namespace YLFramework.Editor.StateMachine
         }
 
 
-        /// <summary>仅在弹窗仍聚焦时于配置目录新建脚本，保存节点选择并登记编译后的延迟绑定。</summary>
+        /// <summary>重新校验目标和名称后在配置目录新建脚本，登记编译后的绑定。</summary>
         private void CreateAndAddScript()
         {
-
-            if (EditorWindow.focusedWindow != editorWindow)
+            string scriptName = _requestedScriptName;
+            CancelScriptCreation();
+            if (scriptName == null || !editorWindow || EditorWindow.focusedWindow != editorWindow)
             {
                 return;
             }
 
-            if (string.IsNullOrEmpty(_scriptName2))
+            if (!TryGetControllerFolder(out string folder))
             {
+                editorWindow.ShowNotification(new GUIContent("请在编辑模式下选择本地目录中的状态机主资产及有效节点。"));
                 return;
             }
 
-            FsmStateGraphView.SavePrefsSelection(this._nodeData.name);
-
-            string dir = System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(_controller));
-            string path = string.Format("{0}/{1}.cs", dir, _scriptName2);
-            bool isSuccess = FsmStateCreator.CreateFsmState(path, false, _controller, _nodeData);
-
-            if (!isSuccess)
+            if (!IsBareScriptName(scriptName))
             {
-                GUIContent content = new GUIContent(string.Format("名称:{0}不可用,请修改后重试!", _scriptName));
-                this.editorWindow.ShowNotification(content);
+                editorWindow.ShowNotification(new GUIContent("请输入有效的 C# 类名。"));
                 return;
             }
 
-            //Close();
+            if (Context.Instance.RuntimeFsmController == _controller)
+            {
+                FsmStateGraphView.SavePrefsSelection(_nodeData.name);
+            }
+
+            bool isCreated = FsmStateCreator.CreateFsmState($"{folder}/{scriptName}.cs", false, _controller, _nodeData);
+            if (!isCreated && editorWindow)
+            {
+                editorWindow.ShowNotification(new GUIContent($"无法创建脚本「{scriptName}」，请检查名称和目录后重试。"));
+            }
         }
 
-
-        /// <summary>移除文本输入焦点，使延迟文本字段提交名称并走统一创建入口。</summary>
-        private void OnButtonClick()
+        private bool TryGetControllerFolder(out string folder)
         {
-            GUI.FocusControl(null);
+            folder = null;
+            if (EditorApplication.isPlayingOrWillChangePlaymode || !_controller ||
+                !EditorUtility.IsPersistent(_controller) || _nodeData == null ||
+                _controller.states?.Contains(_nodeData) != true || string.IsNullOrEmpty(_nodeData.name) ||
+                _nodeData.IsAnyState || _nodeData.IsEntryState || _nodeData.IsUpState)
+            {
+                return false;
+            }
+
+            string controllerPath = AssetDatabase.GetAssetPath(_controller);
+            if (string.IsNullOrEmpty(controllerPath) || AssetDatabase.LoadMainAssetAtPath(controllerPath) != _controller)
+            {
+                return false;
+            }
+
+            folder = Path.GetDirectoryName(controllerPath)?.Replace('\\', '/');
+            return !string.IsNullOrEmpty(folder) && Directory.Exists(folder) && AssetDatabase.IsValidFolder(folder);
+        }
+
+        private static bool IsBareScriptName(string scriptName)
+        {
+            if (string.IsNullOrEmpty(scriptName) || !char.IsLetter(scriptName[0]))
+            {
+                return false;
+            }
+
+            using var provider = new CSharpCodeProvider();
+            if (!provider.IsValidIdentifier(scriptName))
+            {
+                return false;
+            }
+
+            return Application.platform != RuntimePlatform.WindowsEditor ||
+                !Regex.IsMatch(scriptName, @"\A(?:CON|PRN|AUX|NUL|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3])\z",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
     }

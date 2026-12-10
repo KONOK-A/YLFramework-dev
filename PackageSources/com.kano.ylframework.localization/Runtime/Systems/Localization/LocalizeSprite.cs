@@ -7,9 +7,10 @@ namespace YLFramework.Localization
     /// <summary>UGUI Image 的官方 Sprite 绑定，资产由 Localization/Addressables 管理。</summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Image))]
-    [AddComponentMenu("YLFramework/Localization/Localize Sprite")]
+    [AddComponentMenu("YLFramework/本地化/Localize Sprite")]
     public sealed class LocalizeSprite : LocalizationBehaviour
     {
+        [Tooltip("选择要显示的官方资产表 Sprite 项。")]
         [SerializeField] private LocalizedSprite _spriteReference = new LocalizedSprite();
         private Image _target;
         private Sprite _original;

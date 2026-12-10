@@ -6,14 +6,18 @@ using YLFramework.Events;
 
 namespace YLFramework.Editor.Foundation
 {
-    /// <summary>以 Unity 原生序列化展示事件中心，保持派生字段、多选、Undo 与 Prefab 语义。</summary>
+    /// <summary>按消息类型组织 UnityEvent 回调与物理过滤设置。</summary>
     [CustomEditor(typeof(EventListener), true)]
     [CanEditMultipleObjects]
     public sealed class EventListenerEditor : UnityEditor.Editor
     {
         private const string ExpandedKey = "YLFramework.EventListenerEditor.Expanded";
         private const string TabKey = "YLFramework.EventListenerEditor.Tab";
-        private static readonly string[] _tabs = { "鼠标事件", "碰撞事件", "Trigger事件" };
+        private const string LayerMaskPath = "physicsLayerMask";
+        private static readonly string[] _tabs = { "指针", "碰撞", "触发" };
+        private static readonly GUIContent _callbacks = new GUIContent("事件回调", "通过 UnityEvent 配置回调。");
+        private static readonly GUIContent _pointer = new GUIContent("指针与拖拽",
+            "来自 Unity EventSystem，参数为 PointerEventData。");
         private static readonly (string Name, GUIContent Label)[][] _eventFields =
         {
             new[]
@@ -25,15 +29,21 @@ namespace YLFramework.Editor.Foundation
             },
             new[]
             {
-                ("collisionEnter", new GUIContent("碰撞进入")), ("collisionStay", new GUIContent("碰撞保持")),
-                ("collisionExit", new GUIContent("碰撞离开")), ("collisionEnter2D", new GUIContent("碰撞进入2D")),
-                ("collisionStay2D", new GUIContent("碰撞保持2D")), ("collisionExit2D", new GUIContent("碰撞离开2D"))
+                ("collisionEnter", new GUIContent(ListenerInspectorFields.CollisionEnter)),
+                ("collisionStay", new GUIContent(ListenerInspectorFields.CollisionStay)),
+                ("collisionExit", new GUIContent(ListenerInspectorFields.CollisionExit)),
+                ("collisionEnter2D", new GUIContent(ListenerInspectorFields.CollisionEnter)),
+                ("collisionStay2D", new GUIContent(ListenerInspectorFields.CollisionStay)),
+                ("collisionExit2D", new GUIContent(ListenerInspectorFields.CollisionExit))
             },
             new[]
             {
-                ("triggerEnter", new GUIContent("Trigger进入")), ("triggerStay", new GUIContent("Trigger保持")),
-                ("triggerExit", new GUIContent("Trigger离开")), ("triggerEnter2D", new GUIContent("Trigger进入2D")),
-                ("triggerStay2D", new GUIContent("Trigger保持2D")), ("triggerExit2D", new GUIContent("Trigger离开2D"))
+                ("triggerEnter", new GUIContent(ListenerInspectorFields.TriggerEnter)),
+                ("triggerStay", new GUIContent(ListenerInspectorFields.TriggerStay)),
+                ("triggerExit", new GUIContent(ListenerInspectorFields.TriggerExit)),
+                ("triggerEnter2D", new GUIContent(ListenerInspectorFields.TriggerEnter)),
+                ("triggerStay2D", new GUIContent(ListenerInspectorFields.TriggerStay)),
+                ("triggerExit2D", new GUIContent(ListenerInspectorFields.TriggerExit))
             }
         };
         private static readonly HashSet<string> _eventPropertyPaths = new HashSet<string>(
@@ -52,16 +62,26 @@ namespace YLFramework.Editor.Foundation
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
-            _isExpanded = EditorGUILayout.Foldout(_isExpanded, "Unity事件中心", true);
-            SessionState.SetBool(ExpandedKey, _isExpanded);
+            using (var filter = serializedObject.FindProperty(LayerMaskPath))
+            {
+                ListenerInspectorFields.DrawPhysicalFilter(filter);
+            }
+            EditorGUILayout.Space(6);
+            bool expanded = EditorGUILayout.Foldout(_isExpanded, _callbacks, true);
+            if (expanded != _isExpanded)
+            {
+                _isExpanded = expanded;
+                SessionState.SetBool(ExpandedKey, _isExpanded);
+            }
             if (_isExpanded)
             {
-                _tab = GUILayout.Toolbar(_tab, _tabs);
-                SessionState.SetInt(TabKey, _tab);
-                foreach (var entry in _eventFields[_tab])
+                int tab = GUILayout.Toolbar(_tab, _tabs, GUILayout.Height(22));
+                if (tab != _tab)
                 {
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty(entry.Name), entry.Label, true);
+                    _tab = tab;
+                    SessionState.SetInt(TabKey, _tab);
                 }
+                DrawCallbacks();
             }
             foreach (var property in AdditionalProperties())
             {
@@ -73,7 +93,27 @@ namespace YLFramework.Editor.Foundation
             serializedObject.ApplyModifiedProperties();
         }
 
-        /// <summary>枚举非事件区的顶层可见属性，保留物理层过滤及派生组件的序列化字段。</summary>
+        private void DrawCallbacks()
+        {
+            var fields = _eventFields[_tab];
+            if (_tab == 0)
+            {
+                EditorGUILayout.Space(3);
+                EditorGUILayout.LabelField(_pointer, EditorStyles.boldLabel);
+            }
+
+            for (int i = 0; i < fields.Length; i++)
+            {
+                if (_tab != 0 && (i == 0 || i == 3))
+                {
+                    ListenerInspectorFields.DrawDimension(i == 3);
+                }
+                using var field = serializedObject.FindProperty(fields[i].Name);
+                EditorGUILayout.PropertyField(field, fields[i].Label, true);
+            }
+        }
+
+        /// <summary>枚举主面板之外的顶层可见属性，包括派生组件的序列化字段。</summary>
         /// <returns>独立的属性副本；调用方负责在绘制后释放每个副本，内部遍历器由本方法释放。</returns>
         private IEnumerable<SerializedProperty> AdditionalProperties()
         {
@@ -86,7 +126,8 @@ namespace YLFramework.Editor.Foundation
 
                 do
                 {
-                    if (iterator.propertyPath != "m_Script" && !_eventPropertyPaths.Contains(iterator.propertyPath))
+                    if (iterator.propertyPath != "m_Script" && iterator.propertyPath != LayerMaskPath &&
+                        !_eventPropertyPaths.Contains(iterator.propertyPath))
                     {
                         yield return iterator.Copy();
                     }

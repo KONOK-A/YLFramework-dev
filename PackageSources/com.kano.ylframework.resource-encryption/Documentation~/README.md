@@ -19,11 +19,13 @@
 
 安装本包后，在 **工作台 → 构建与交付 → 加密交付概览** 核对当前 Settings 的保护组数量、参与构建数量、`Embedded`／`RemoteHttps` 模式、`keyId` 配置状态和公有依赖豁免数量。参与构建数量只统计实际启用保护的组。Unity 6 分别检查分组、Bundle Schema 和加密 Schema 的开关。报告显示标识是否缺失或符合格式，可通过行内按钮定位对应组或 Schema。面板只检查可只读确定的配置，依赖闭包、制品放置、密钥与签名交由正式发布流程核验。
 
+在 Addressables 分组或 Schema 资产的 Inspector 可修改交付方式和 `keyId`。单选时，展开「公有依赖豁免」可按索引核对 GUID 和定位资产。「配置检查」显示当前分组的加密构建开关和本地字段问题。
+
 存在保护组或 Provider 配对问题时，普通全量／更新构建卡片和确认页会显示提醒。由项目构建脚本调用 `EncryptedBundleExporter.Build` 生成固定交付，或按[签名内容更新与重启回滚](#签名内容更新与重启回滚)调用 `BuildVersionedBaseline`／`BuildVersionedUpdate`。
 
 ## 固定交付的配置与构建
 
-1. 在项目默认 Addressables Settings 中，为每个受保护的 LZ4 组打开 `Include In Build`，添加 `Encrypted Bundle Delivery` Schema，选 `Embedded` 或 `RemoteHttps` 并填写组的 `keyId`。使用 `EncryptedAssetBundleProvider`，保留官方资产 Provider、带 hash 的 Bundle 名和 `Requested Asset and Dependencies`，关闭 `Use Asset Bundle Cache` 和 `Force Unique Provider`。组内使用显式的非场景资产。传递依赖默认受保护；公有依赖豁免需在对应组显式登记 GUID，且不能覆盖任何显式保护资产。随包资产的整个 Bundle 依赖闭包必须在安装内，即使远端依赖是通过一个普通本地包间接到达也不允许。
+1. 在项目默认 Addressables Settings 中，为每个受保护的 LZ4 组打开 `Include In Build`，添加 「加密资源包交付」Schema，选 `Embedded` 或 `RemoteHttps` 并填写组的 `keyId`。使用 `EncryptedAssetBundleProvider`，保留官方资产 Provider、带 hash 的 Bundle 名和 `Requested Asset and Dependencies`，关闭 `Use Asset Bundle Cache` 和 `Force Unique Provider`。组内使用显式的非场景资产。传递依赖默认受保护；公有依赖豁免需在对应组显式登记 GUID，且不能覆盖任何显式保护资产。随包资产的整个 Bundle 依赖闭包必须在安装内，即使远端依赖是通过一个普通本地包间接到达也不允许。
 2. 启用 **Only update catalogs manually**（`DisableCatalogUpdateOnStartup`），最终关闭 **Build Remote Catalog**。若手动更新开关置灰，可先临时开启远端 Catalog 设置开关，勾选手动更新，再关闭远端 Catalog；不要在临时状态构建。选择 **Do not Build Addressables content on Player Build**，不要配置 Initialization Objects、**Compress Local Catalog** 或 **Extract TypeTree Data**。保留官方 `Library` / `Temp` 内部路径。激活 Windows x64 目标并保存要构建的场景；Unity 2022 若保留 `Built In Data` 的场景别名，Player 场景列表必须与已启用的 Build Settings 场景及顺序一致。
 3. 选择尚不存在且不重叠的 `privateRoot`、`releaseRoot`，其父目录须已存在并位于同一 Windows 本地卷。为每个保护组指定 `privateRoot` 下不同的明文 BuildPath，官方内容状态也写在私有根内。普通远端组使用独立的新暂存目录、原有 URL 和带 hash 的 Bundle 名；普通本地组可保留官方 `NoHash`，但不允许文件名或路由冲突。`Embedded` 的 LoadPath 使用 `{UnityEngine.AddressableAssets.Addressables.RuntimePath}/yl-encrypted`；所有 `RemoteHttps` 组使用同一个不可覆盖的 HTTPS 发布子目录，末段与 `releaseRoot` 的目录名一致（即本次 `releaseId`）。实际保护包路由会加入组 GUID。
 4. 由正式构建入口调用 `EncryptedBundleExporter.Build`，不要另用普通入口重建同一 Player 或 Catalog。`protectedGroups` 是全部启用的保护组，`options` 包含真实场景且 `locationPathName` 为 `<releaseRoot>/Player/<name>.exe`。`keys` 是构建应用显式提供的 `IEncryptedBundleKeySource`，Schema 不保存密钥。

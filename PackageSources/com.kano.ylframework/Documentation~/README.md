@@ -13,6 +13,7 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 | 打开第一个窗口 | [UI 快速入门](Modules/UI.md#打开第一个窗口) · [Basic Panels 可运行样例](../Samples~/BasicPanels/README.md) |
 | 加载资源、场景及命名音频 | [Resource](Modules/Resource.md) → [Audio 资源](Modules/Audio/Resources.md) |
 | 选择独立能力包 | 下方“选装能力”，完整手册随所属包提供 |
+| 查找编辑器窗口、右键命令和项目设置 | [编辑器入口](Modules/Editor.md#编辑器入口) |
 | 理解或扩展框架 | [架构](Architecture.md) · [代码规范](CodingStyle.md) · [Editor 扩展](Modules/Editor.md) |
 
 ## 主包能力

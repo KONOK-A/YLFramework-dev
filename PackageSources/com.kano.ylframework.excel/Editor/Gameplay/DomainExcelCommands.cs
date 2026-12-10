@@ -25,13 +25,19 @@ namespace YLFramework.Integrations.DomainExcel.Editor
     /// </remarks>
     public static class DomainExcelCommands
     {
+        private const string PreviewEntriesMenu = "Assets/YLFramework/玩法数据/预览条目导入";
+        private const string ExportEntriesMenu = "Assets/YLFramework/玩法数据/导出条目";
+        private const string PreviewParametersMenu = "Assets/YLFramework/玩法数据/预览任务参数导入";
+        private const string ExportParametersMenu = "Assets/YLFramework/玩法数据/导出任务参数";
+        private const string OpenEquipmentWorkbookMenu = "Assets/YLFramework/玩法数据/打开装备工作簿目录";
+
         /// <summary>预览 skills 工作表，对全部类型化暂存行校验技能脚本，未变化的非法行也不能提交。</summary>
         /// <param name="root">已保存、无未保存改动的技能配表根，须在非 Play 模式使用。</param>
         /// <param name="path">包含 skills 工作表的 .xlsx 路径。</param>
         /// <returns>须由调用方确认、取消或释放的一次性计划；领域校验异常可直接抛出。</returns>
         public static ExcelImportPlan PreviewImport(SkillsConfig root, string path)
         {
-            Clean(root);
+            RequireEditableRoot(root);
             var rows = new List<SkillConfigData>();
             var plan = ExcelAuthoring.PreviewScriptableObjects(path, root.skills, root, Folder(SkillsConfigController.GetSkillConfigDataPath(root)),
                 "skills", data => data.parent = root, DataType<SkillConfigData>(root.typeScriptGuid), data =>
@@ -44,7 +50,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 if (plan.CanCommit)
                     plan.AddValidation(() =>
                     {
-                        Clean(root);
+                        RequireEditableRoot(root);
                         foreach (var data in rows)
                             RequireType<SkillBase>(data.skillClassFullName, data.id);
                     });
@@ -63,7 +69,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <remarks>效果列由既有转换器解析为真实 EffectData 引用，不导入或创建全局效果库。</remarks>
         public static ExcelImportPlan PreviewImport(BuffsConfig root, string path)
         {
-            Clean(root);
+            RequireEditableRoot(root);
             var folder = BuffsConfigController.GetBuffConfigDataPath(root);
             var rows = new Dictionary<BuffConfigData, int[]>();
             var plan = ExcelAuthoring.PreviewScriptableObjects(path, root.buffs, root, Folder(folder), "buffs", data => data.parent = root,
@@ -79,7 +85,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 if (plan.CanCommit)
                     plan.AddValidation(() =>
                     {
-                        Clean(root);
+                        RequireEditableRoot(root);
                         foreach (var entry in rows)
                         {
                             RequireType<BuffBase>(entry.Key.buffClassFullName, entry.Key.id);
@@ -102,7 +108,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <remarks>条件必须引用根中已有参数；参数定义不随本计划导入。</remarks>
         public static ExcelImportPlan PreviewImport(MissionsConfig root, string path)
         {
-            Clean(root);
+            RequireEditableRoot(root);
             var folder = "Assets/YLFrameworkData/Mission/" + AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(root));
             var rows = new List<MissionConfigData>();
             var plan = ExcelAuthoring.PreviewScriptableObjects(path, root.missions, root, Folder(folder), "missions", data => data.parent = root,
@@ -116,7 +122,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 if (plan.CanCommit)
                     plan.AddValidation(() =>
                     {
-                        Clean(root);
+                        RequireEditableRoot(root);
                         foreach (var data in rows)
                             ValidateMission(root, data);
                     });
@@ -136,7 +142,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <remarks>领域约束错误可直接抛出；资源地址检查不加载 Prefab，也不验证其装备组件。</remarks>
         public static ExcelImportPlan PreviewImport(EquipmentsConfig root, string path)
         {
-            Clean(root);
+            RequireEditableRoot(root);
             var rows = new List<EquipmentConfigData>();
             // 即使目录尚不存在，也明确选择本根的独占条目目录；预览/取消不创建目录。
             var plan = ExcelAuthoring.PreviewScriptableObjects(path, root.Equipments, root,
@@ -155,7 +161,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                     var ids = new HashSet<int>(rows.Select(data => data.id));
                     plan.AddValidation(() =>
                     {
-                        Clean(root);
+                        RequireEditableRoot(root);
                         foreach (var data in rows)
                             ValidateEquipment(data);
                         foreach (var other in EquipmentsConfigController.GetAllEquipmentsConfig().Where(config => config != root))
@@ -187,20 +193,34 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         // 仅在编辑器偏好中记住完整工作簿路径，不将本机路径写入配置资产。
         private static void RememberEquipmentWorkbook(EquipmentsConfig root, string path) => EditorPrefs.SetString(EquipmentWorkbookKey(root), Path.GetFullPath(path));
         /// <summary>导出装备定义到单一 equipments 工作表，成功后记住工作簿路径。</summary>
-        /// <param name="root">已保存、无未保存改动且绑定数据类型有效的装备配表根。</param>
+        /// <param name="root">已保存、无未保存改动且绑定数据类型有效的装备配表主资产。</param>
         /// <param name="path">父目录已存在的 .xlsx 输出路径，将替换整个工作簿。</param>
         public static void ExportEquipment(EquipmentsConfig root, string path)
         {
-            Clean(root);
+            RequireEditableRoot(root);
             ExcelAuthoring.ScriptableObjectToExcel(root.Equipments, path, "equipments", DataType<EquipmentConfigData>(root.typeScriptGuid));
             RememberEquipmentWorkbook(root, path);
         }
         // 在系统文件浏览器中定位当前装备根记住的工作簿。
-        [MenuItem("Assets/YLFramework/Domain Excel/Open Equipment Workbook Folder")]
-        private static void OpenEquipmentWorkbook() => EditorUtility.RevealInFinder(GetEquipmentWorkbook((EquipmentsConfig)SelectedRoot()));
+        [MenuItem(OpenEquipmentWorkbookMenu, false, 2115)]
+        private static void OpenEquipmentWorkbook()
+        {
+            var path = SelectedEquipmentWorkbook();
+            if (File.Exists(path))
+            {
+                EditorUtility.RevealInFinder(path);
+            }
+        }
+
         // 只有选中装备根且最近工作簿仍存在时才启用定位菜单。
-        [MenuItem("Assets/YLFramework/Domain Excel/Open Equipment Workbook Folder", true)]
-        private static bool HasEquipmentWorkbook() => SelectedRoot() is EquipmentsConfig root && File.Exists(GetEquipmentWorkbook(root));
+        [MenuItem(OpenEquipmentWorkbookMenu, true)]
+        private static bool HasEquipmentWorkbook() => File.Exists(SelectedEquipmentWorkbook());
+
+        private static string SelectedEquipmentWorkbook()
+        {
+            var root = SelectedRoot() as EquipmentsConfig;
+            return root && AssetDatabase.IsMainAsset(root) ? GetEquipmentWorkbook(root) : null;
+        }
 
         private static void ValidateMission(MissionsConfig root, MissionConfigData data)
         {
@@ -239,14 +259,14 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         // 为根参数列表创建计划，并拒绝会让当前任务条件失去参数的变更。
         private static ExcelImportPlan PreviewParameters(MissionsConfig root, string path)
         {
-            Clean(root);
+            RequireEditableRoot(root);
             var plan = PreviewParameters(path, root.parameters);
             try
             {
                 if (plan.CanCommit)
                     plan.AddValidation(() =>
                     {
-                        Clean(root);
+                        RequireEditableRoot(root);
                         ValidateParameterReferences(root, plan);
                     });
                 return plan;
@@ -275,17 +295,17 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         }
 
         // 为选中的领域根显示条目导入预览，并在成功后刷新作者缓存及装备最近路径。
-        [MenuItem("Assets/YLFramework/Domain Excel/Preview Import Entries")]
+        [MenuItem(PreviewEntriesMenu, false, 2111)]
         private static void ImportSelected()
         {
             var root = SelectedRoot();
             if (!root)
-                throw new InvalidOperationException("请选择YL Skill/Buff/Mission/Equipment配表或条目。");
-            var path = EditorUtility.OpenFilePanel("预览领域Excel导入", string.Empty, "xlsx");
+                throw new InvalidOperationException("请选择技能、Buff、任务或装备配表，或其中的条目。");
+            var path = EditorUtility.OpenFilePanel("预览玩法配表导入", string.Empty, "xlsx");
             if (path.Length == 0)
                 return;
             var plan = root is SkillsConfig skill ? PreviewImport(skill, path) : root is BuffsConfig buff ? PreviewImport(buff, path) : root is EquipmentsConfig equipment ? PreviewImport(equipment, path) : PreviewImport((MissionsConfig)root, path);
-            var window = ExcelAuthoringCommands.ShowPreview(plan);
+            var window = ExcelAuthoringCommands.ShowPreviewWithContext(plan, path, AssetDatabase.GetAssetPath(root));
             window.Applied += () =>
             {
                 Invalidate(root);
@@ -294,12 +314,12 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             };
         }
         // 按领域选择对应工作表导出定义条目，不把任务参数并入同次导出。
-        [MenuItem("Assets/YLFramework/Domain Excel/Export Entries")]
+        [MenuItem(ExportEntriesMenu, false, 2112)]
         private static void ExportSelected()
         {
             var root = SelectedRoot();
             if (!root)
-                throw new InvalidOperationException("请选择YL Skill/Buff/Mission/Equipment配表或条目。");
+                throw new InvalidOperationException("请选择技能、Buff、任务或装备配表，或其中的条目。");
             var path = SavePath(root.name);
             if (path.Length == 0)
                 return;
@@ -313,16 +333,17 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 ExportEquipment(equipment, path);
         }
         // 参数复用公共预览，计划负责两阶段只读校验；成功后才保存根并刷新缓存。
-        [MenuItem("Assets/YLFramework/Domain Excel/Preview Import Mission Parameters")]
+        [MenuItem(PreviewParametersMenu, false, 2113)]
         private static void ImportParameters()
         {
             var root = SelectedRoot() as MissionsConfig;
             if (!root)
-                throw new InvalidOperationException("请选择YL Mission配表。");
-            var path = EditorUtility.OpenFilePanel("预览params工作表", string.Empty, "xlsx");
+                throw new InvalidOperationException("请选择任务配表或其中的条目。");
+            var path = EditorUtility.OpenFilePanel("预览任务参数工作表（params）", string.Empty, "xlsx");
             if (path.Length == 0)
                 return;
-            var window = ExcelAuthoringCommands.ShowPreview(PreviewParameters(root, path));
+            var window = ExcelAuthoringCommands.ShowPreviewWithContext(PreviewParameters(root, path),
+                path, AssetDatabase.GetAssetPath(root));
             window.Applied += () =>
             {
                 EditorUtility.SetDirty(root);
@@ -331,16 +352,33 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             };
         }
         // 将所选任务根的参数定义导出到单独工作簿。
-        [MenuItem("Assets/YLFramework/Domain Excel/Export Mission Parameters")]
+        [MenuItem(ExportParametersMenu, false, 2114)]
         private static void ExportMissionParameters()
         {
             var root = SelectedRoot() as MissionsConfig;
             if (!root)
-                throw new InvalidOperationException("请选择YL Mission配表。");
-            var path = SavePath(root.name + ".params");
+                throw new InvalidOperationException("请选择任务配表或其中的条目。");
+            var path = SavePath(root.name + ".params", isMissionParameterWorkbook: true);
             if (path.Length != 0)
                 ExportParameters(root.parameters, path);
         }
+
+        [MenuItem(PreviewEntriesMenu, true)]
+        private static bool CanImportEntries() => GetAuthoringError(SelectedRoot()) == null;
+
+        [MenuItem(ExportEntriesMenu, true)]
+        private static bool CanExportEntries()
+        {
+            var root = SelectedRoot();
+            // 只有装备导出还会按根 GUID 记录路径，并要求配表已保存。
+            return root && (root is not EquipmentsConfig || GetAuthoringError(root) == null);
+        }
+
+        [MenuItem(PreviewParametersMenu, true)]
+        private static bool CanImportParameters() => GetAuthoringError(SelectedRoot() as MissionsConfig) == null;
+
+        [MenuItem(ExportParametersMenu, true)]
+        private static bool CanExportParameters() => SelectedRoot() is MissionsConfig root && root;
 
         // 从选中的领域根或条目的 parent 解析作者操作目标。
         private static ScriptableObject SelectedRoot() => Selection.activeObject switch
@@ -355,14 +393,30 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             EquipmentConfigData data => data.parent,
             _ => null
         };
-        // 拒绝未保存或仍有脏改动的根，以及正在或即将进入 Play 的作者操作。
-        private static void Clean(ScriptableObject root)
+
+        // 菜单和实际读写共用前置检查。装备工作簿按主资产 GUID 记录，须在写文件前排除子资产。
+        private static string GetAuthoringError(ScriptableObject root)
         {
             if (!root || !EditorUtility.IsPersistent(root) || EditorUtility.IsDirty(root))
-                throw new InvalidOperationException("领域配表必须是已保存且无未保存改动的资产。");
-            if (EditorApplication.isPlayingOrWillChangePlaymode)
-                throw new InvalidOperationException("退出Play后才能导入领域配表。");
+            {
+                return "领域配表必须是已保存且无未保存改动的资产。";
+            }
+            if (root is EquipmentsConfig && !AssetDatabase.IsMainAsset(root))
+            {
+                return "装备配表必须是已保存的主资产。";
+            }
+            return EditorApplication.isPlayingOrWillChangePlaymode ? "请退出 Play 模式后再操作领域配表。" : null;
         }
+
+        private static void RequireEditableRoot(ScriptableObject root)
+        {
+            var error = GetAuthoringError(root);
+            if (error != null)
+            {
+                throw new InvalidOperationException(error);
+            }
+        }
+
         // 已有领域目录使用独立条目模式，目录不存在则选择后端的根内子资产模式。
         private static string Folder(string path) => AssetDatabase.IsValidFolder(path) ? path : null;
         // 将可选脚本 GUID 解析为具体数据类型，未绑定时使用领域默认类型。
@@ -383,13 +437,25 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             if (type == null || type.IsAbstract || !typeof(T).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null)
                 throw new InvalidOperationException($"领域脚本类型无效: ID={id}, class={name}");
         }
-        // 选择整本工作簿的输出路径，并提示任务参数须独立导出以免覆盖条目表。
-        private static string SavePath(string name)
+        // 选择整本工作簿的输出路径并确认覆盖。导出任务参数时提醒使用独立工作簿。
+        private static string SavePath(string name, bool isMissionParameterWorkbook = false)
         {
-            var path = EditorUtility.SaveFilePanel("导出领域工作簿", string.Empty, name, "xlsx");
-            if (path.Length != 0 && File.Exists(path) && !EditorUtility.DisplayDialog("覆盖整个工作簿", "旧sheet及格式将被替换。Mission参数请导出为独立.params.xlsx文件。\n" + path, "覆盖", "取消"))
-                return string.Empty;
-            return path;
+            string title = isMissionParameterWorkbook ? "导出任务参数工作簿" : "导出条目工作簿";
+            var path = EditorUtility.SaveFilePanel(title, string.Empty, name, "xlsx");
+            if (path.Length == 0 || !File.Exists(path))
+            {
+                return path;
+            }
+
+            string message = "现有工作表及格式将被替换。";
+            if (isMissionParameterWorkbook)
+            {
+                message += "请将任务参数导出到独立的 .params.xlsx 文件。";
+            }
+
+            return EditorUtility.DisplayDialog("覆盖整个工作簿", message + "\n" + path, "覆盖", "取消")
+                ? path
+                : string.Empty;
         }
         // 仅清除已应用领域根的作者查询缓存，不重建管理器的运行实例。
         private static void Invalidate(ScriptableObject root)

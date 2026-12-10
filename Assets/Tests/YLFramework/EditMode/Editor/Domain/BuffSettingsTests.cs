@@ -29,7 +29,7 @@ namespace YLFramework.Tests.Extensions.Domain
         private static readonly FieldInfo ProviderInstance = typeof(BuffSettingsProvider)
             .GetField("_instance", PrivateStatic);
         private static readonly string[] ProviderCaches =
-            { "_serializedObject", "_serializedProperties", "_reorderableListType" };
+            { "_serializedObject", "_reorderableListType" };
 
         private readonly Dictionary<string, (byte[] Bytes, DateTime Written)> _ownedFiles =
             new Dictionary<string, (byte[], DateTime)>(StringComparer.OrdinalIgnoreCase);
@@ -264,6 +264,92 @@ namespace YLFramework.Tests.Extensions.Domain
         }
 
         [Test]
+        public void AddingAfterMiddleRemovalReservesAnUnregisteredEffectId()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var provider = CacheProviderBindings(settings);
+            var serialized = (SerializedObject)ProviderField("_serializedObject").GetValue(provider);
+            var categories = serialized.FindProperty("allEffectTypes");
+            categories.arraySize = 3;
+            for (int index = 0; index < 3; index++)
+            {
+                var category = categories.GetArrayElementAtIndex(index);
+                category.FindPropertyRelative("type").intValue = index + 1;
+                category.FindPropertyRelative("name").stringValue = "Fixture " + index;
+            }
+            categories.DeleteArrayElementAtIndex(1);
+            serialized.FindProperty("allEffectDatas").ClearArray();
+            serialized.FindProperty("allEffectDataWithType").ClearArray();
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            var list = (ReorderableList)ProviderField("_reorderableListType").GetValue(provider);
+            var add = typeof(BuffSettingsProvider).GetMethod("AddCategory", PrivateInstance);
+            Assert.That(add, Is.Not.Null);
+            var maximumUsedId = AssetDatabase.FindAssets("t:" + typeof(EffectData).FullName)
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .SelectMany(AssetDatabase.LoadAllAssetsAtPath)
+                .OfType<EffectData>()
+                .Max(effect => effect.type);
+            Assert.That(maximumUsedId, Is.GreaterThanOrEqualTo(_effect.type));
+            ObserveWrites(() => add.Invoke(provider, new object[] { list }));
+
+            Assert.That(categories.arraySize, Is.EqualTo(3));
+            Assert.That(categories.GetArrayElementAtIndex(0).FindPropertyRelative("type").intValue, Is.EqualTo(1));
+            Assert.That(categories.GetArrayElementAtIndex(1).FindPropertyRelative("type").intValue, Is.EqualTo(3));
+            var added = categories.GetArrayElementAtIndex(2);
+            Assert.That(added.FindPropertyRelative("type").intValue, Is.EqualTo(maximumUsedId + 1));
+            Assert.That(added.FindPropertyRelative("name").stringValue, Is.Empty);
+            Assert.That(Matches(_assetFolder + "/Effect.asset", _effectBefore), Is.True);
+            AssertFiles();
+        }
+
+        [Test]
+        public void CategoryAllocatorSkipsGapsAndStopsAtTheIntegerLimit()
+        {
+            Assert.That(BuffSettingsProvider.NextCategoryId(Array.Empty<int>(), new[] { 0 }), Is.EqualTo(1));
+            Assert.That(BuffSettingsProvider.NextCategoryId(new[] { 1, 3, 3 }, new[] { 2 }), Is.EqualTo(4));
+            Assert.Throws<InvalidOperationException>(
+                () => BuffSettingsProvider.NextCategoryId(new[] { 1 }, new[] { int.MaxValue }));
+        }
+
+        [Test]
+        public void RetryingCategorySaveProtectsNewerCompatibleSettings()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var provider = CacheProviderBindings(settings);
+            var save = typeof(BuffSettingsProvider).GetMethod("Save", PrivateInstance);
+            var reload = typeof(BuffSettingsProvider).GetMethod("ReadSettingsFromDisk", PrivateInstance);
+            string path = global::YLFramework.Testing.PackageTestPaths.Physical(CurrentPath);
+            ObserveWrites(() => save.Invoke(provider, new object[] { settings }));
+            Assert.That(ProviderField("_saveError").GetValue(provider), Is.Null);
+
+            settings.AllEffectType[0].name = "待保存";
+            var wrongType = ScriptableObject.CreateInstance<EffectData>();
+            _ownedObjects.Add(wrongType);
+            ObserveWrites(() => InternalEditorUtility.SaveToSerializedFileAndForget(new Object[] { wrongType }, path, true));
+            ObserveWrites(() => save.Invoke(provider, new object[] { settings }));
+            Assert.That(ProviderField("_saveError").GetValue(provider), Is.Not.Null);
+
+            var replacement = CreatePayload("-replacement");
+            replacement.AllEffectType[0].name = "磁盘上的分类";
+            ObserveWrites(() => InternalEditorUtility.SaveToSerializedFileAndForget(new Object[] { replacement }, path, true));
+            var persisted = Snapshot(CurrentPath);
+            ObserveWrites(() => save.Invoke(provider, new object[] { settings }));
+
+            Assert.That(ProviderField("_hasSaveConflict").GetValue(provider), Is.EqualTo(true));
+            Assert.That(settings.AllEffectType[0].name, Is.EqualTo("待保存"));
+            Assert.That(Matches(CurrentPath, persisted), Is.True);
+
+            ObserveWrites(() => reload.Invoke(provider, null));
+            Assert.That(BuffSettings.Instance.AllEffectType[0].name, Is.EqualTo("磁盘上的分类"));
+            Assert.That(ProviderField("_pendingSave").GetValue(provider), Is.Null);
+            Assert.That(ProviderField("_saveError").GetValue(provider), Is.Null);
+            AssertFiles(CurrentPath);
+        }
+
+        [Test]
         public void ProviderReloadDropsAllSerializedBindingsWithoutLoadingOrWritingSettings()
         {
             var cached = CreatePayload();
@@ -280,6 +366,229 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(BuffSettingsProvider.Instance, Is.SameAs(provider));
             Assert.That(SettingsInstance.GetValue(null), Is.SameAs(cached));
             AssertFiles();
+        }
+
+        [Test]
+        public void EffectFiltersCombineTextAndCategoryWithoutWritingSettingsOrDeletingTheAsset()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+#if UNITY_6000_2_OR_NEWER
+            var state = new UnityEditor.IMGUI.Controls.TreeViewState<int>();
+#else
+            var state = new UnityEditor.IMGUI.Controls.TreeViewState();
+#endif
+            var tree = new EffectListTree(state, EffectListTree.CreateDefaultMultiColumnHeaderState());
+            try
+            {
+                tree.Reload();
+                Assert.That(tree.TotalCount, Is.EqualTo(1));
+                tree.SetFilters("701", 37);
+                Assert.That(tree.MatchCount, Is.EqualTo(1));
+                Assert.That(tree.SelectEffect(_effect), Is.True);
+                tree.SetFilters("701", 0);
+                Assert.That(tree.MatchCount, Is.Zero);
+                Assert.That(tree.GetEffectData(_effect.id), Is.SameAs(_effect));
+                Assert.That(tree.GetVisibleEffectData(_effect.id), Is.Null);
+                Assert.That(tree.SelectEffect(_effect), Is.False);
+                tree.ConfirmDelete(new[] { _effect }, (_, _, _, _) =>
+                {
+                    Assert.Fail("A filtered-out effect must not be offered for deletion.");
+                    return false;
+                });
+                tree.SetFilters(typeof(EffectData).FullName, 37);
+                Assert.That(tree.GetVisibleEffectData(_effect.id), Is.SameAs(_effect));
+                tree.ClearFilters();
+                Assert.That(tree.IsFiltered, Is.False);
+                Assert.That(tree.SelectEffect(_effect), Is.True);
+                int prompts = 0;
+                tree.ConfirmDelete(new[] { _effect }, (_, message, _, _) =>
+                {
+                    prompts++;
+                    Assert.That(message, Does.Contain(_effect.effectName).And.Contain(AssetDatabase.GetAssetPath(_effect)));
+                    return false;
+                });
+                Assert.That(prompts, Is.EqualTo(1));
+                Assert.That(settings.AllEffectDatas, Does.Contain(_effect));
+                Assert.That(AssetDatabase.LoadMainAssetAtPath(_assetFolder + "/Effect.asset"), Is.SameAs(_effect));
+                AssertFiles();
+            }
+            finally
+            {
+                tree.Dispose();
+            }
+        }
+
+        [Test]
+        public void EffectSortPreservesHiddenSlotsAndDescendingTies()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            bool dirty = scene.isDirty;
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            AddEffect(settings, 702, 0);
+            AddEffect(settings, 703, 37);
+            AddEffect(settings, 704, 0);
+            var tree = CreateEffectTree();
+            try
+            {
+                tree.Reload();
+                tree.SetFilters(string.Empty, 37);
+                ObserveWrites(() => tree.SortEffects(1, false));
+                Assert.That(scene.isDirty, Is.EqualTo(dirty), "Sorting effects must not dirty the active scene.");
+                AssertEffectOrder(settings, 703, 702, 701, 704);
+                AssertSavedEffectOrder(703, 702, 701, 704);
+
+                tree.ClearFilters();
+                ObserveWrites(() => tree.SortEffects(2, false));
+                AssertEffectOrder(settings, 703, 701, 702, 704);
+                AssertSavedEffectOrder(703, 701, 702, 704);
+            }
+            finally
+            {
+                tree.Dispose();
+                Undo.ClearUndo(settings);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EffectOrderUndoAndRedoSaveAfterTreeDisposal(bool useDragOrder)
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            bool dirty = scene.isDirty;
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            AddEffect(settings, 702, 37);
+            AddEffect(settings, 703, 0);
+            ObserveWrites(() => BuffSettings.Save());
+            var tree = CreateEffectTree();
+            var sorted = useDragOrder ? new[] { 702, 703, 701 } : new[] { 703, 702, 701 };
+            try
+            {
+                tree.Reload();
+                try
+                {
+                    if (useDragOrder)
+                    {
+                        var group = settings.AllEffectDataWithType.Single();
+                        ObserveWrites(() => tree.MoveEffects(group, new[] { 0 }, group.effectDatas.Count));
+                    }
+                    else
+                    {
+                        ObserveWrites(() => tree.SortEffects(1, false));
+                    }
+                }
+                finally
+                {
+                    tree.Dispose();
+                }
+
+                Assert.That(scene.isDirty, Is.EqualTo(dirty), "Changing effect order must preserve the active scene.");
+                AssertSavedEffectOrder(sorted);
+                ObserveWrites(Undo.PerformUndo);
+                Assert.That(scene.isDirty, Is.EqualTo(dirty), "Undo must preserve the active scene.");
+                AssertEffectOrder(settings, 701, 702, 703);
+                AssertSavedEffectOrder(701, 702, 703);
+                ObserveWrites(Undo.PerformRedo);
+                Assert.That(scene.isDirty, Is.EqualTo(dirty), "Redo must preserve the active scene.");
+                AssertEffectOrder(settings, sorted);
+                AssertSavedEffectOrder(sorted);
+
+                var saved = Snapshot(CurrentPath);
+                settings.name += "-unsaved";
+                // 对已保存的效果资产做同名编辑，不能触发项目设置写盘或初始化。
+                int originalId = _effect.id;
+                Undo.IncrementCurrentGroup();
+                Undo.SetCurrentGroupName(BuffSettings.SortEffectUndoName);
+                Undo.RegisterCompleteObjectUndo(_effect, BuffSettings.SortEffectUndoName);
+                _effect.id = 41;
+                Undo.IncrementCurrentGroup();
+                ObserveWrites(Undo.PerformUndo);
+                Assert.That(_effect.id, Is.EqualTo(originalId));
+                Assert.That(Matches(CurrentPath, saved), Is.True);
+                SettingsInstance.SetValue(null, null);
+                ObserveWrites(Undo.PerformRedo);
+                Assert.That(_effect.id, Is.EqualTo(41));
+                Assert.That(SettingsInstance.GetValue(null), Is.Null);
+                Assert.That(Matches(CurrentPath, saved), Is.True);
+                Undo.PerformUndo();
+                Assert.That(_effect.id, Is.EqualTo(originalId));
+            }
+            finally
+            {
+                SettingsInstance.SetValue(null, settings);
+                Undo.ClearUndo(_effect);
+                Undo.ClearUndo(settings);
+            }
+        }
+
+        private static EffectListTree CreateEffectTree()
+        {
+#if UNITY_6000_2_OR_NEWER
+            var state = new UnityEditor.IMGUI.Controls.TreeViewState<int>();
+#else
+            var state = new UnityEditor.IMGUI.Controls.TreeViewState();
+#endif
+            return new EffectListTree(state, EffectListTree.CreateDefaultMultiColumnHeaderState());
+        }
+
+        private void AddEffect(BuffSettings settings, int id, int category)
+        {
+            var effect = ScriptableObject.CreateInstance<EffectData>();
+            effect.id = id;
+            effect.type = category;
+            effect.effectName = $"效果 {id}";
+            effect.name = effect.effectName;
+            AssetDatabase.AddObjectToAsset(effect, _effect);
+            EditorUtility.SetDirty(_effect);
+            AssetDatabase.SaveAssetIfDirty(_effect);
+            string path = _assetFolder + "/Effect.asset";
+            _effectBefore = Snapshot(path);
+            _effectMetaBefore = Snapshot(path + ".meta");
+            settings.AllEffectDatas.Add(effect);
+            settings.UpdateAllEffectDataWithType();
+        }
+
+        private static void AssertEffectOrder(BuffSettings settings, params int[] expected)
+        {
+            using var serialized = new SerializedObject(settings);
+            using var all = serialized.FindProperty("allEffectDatas");
+            using var groups = serialized.FindProperty("allEffectDataWithType");
+            Assert.That(groups.arraySize, Is.EqualTo(1));
+            using var group = groups.GetArrayElementAtIndex(0);
+            using var effects = group.FindPropertyRelative("effectDatas");
+            Assert.That(ReadEffectIds(all), Is.EqualTo(expected));
+            Assert.That(ReadEffectIds(effects), Is.EqualTo(expected));
+        }
+
+        private static IEnumerable<int> ReadEffectIds(SerializedProperty effects)
+        {
+            for (int i = 0; i < effects.arraySize; i++)
+            {
+                using var item = effects.GetArrayElementAtIndex(i);
+                Assert.That(item.objectReferenceValue, Is.InstanceOf<EffectData>());
+                yield return ((EffectData)item.objectReferenceValue).id;
+            }
+        }
+
+        private static void AssertSavedEffectOrder(params int[] expected)
+        {
+            var loaded = InternalEditorUtility.LoadSerializedFileAndForget(
+                global::YLFramework.Testing.PackageTestPaths.Physical(CurrentPath));
+            try
+            {
+                Assert.That(loaded.Length, Is.EqualTo(1));
+                Assert.That(loaded[0], Is.TypeOf<BuffSettings>());
+                AssertEffectOrder((BuffSettings)loaded[0], expected);
+            }
+            finally
+            {
+                foreach (var item in loaded)
+                {
+                    Object.DestroyImmediate(item);
+                }
+            }
         }
 
         private BuffSettings CreatePayload(string suffix = "")
@@ -362,7 +671,6 @@ namespace YLFramework.Tests.Extensions.Domain
             _ownedSerializedObjects.Add(serialized);
             var property = serialized.FindProperty("allEffectTypes");
             ProviderField("_serializedObject").SetValue(provider, serialized);
-            ProviderField("_serializedProperties").SetValue(provider, new List<SerializedProperty> { property });
             ProviderField("_reorderableListType").SetValue(provider, new ReorderableList(serialized, property));
             foreach (string name in ProviderCaches)
             {

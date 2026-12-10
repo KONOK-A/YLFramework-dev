@@ -1,9 +1,7 @@
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 #if UNITY_EDITOR
-
 using UnityEditor;
-
+using YLFramework.Attributes;
+using YLFramework.Skill;
 
 namespace YLFramework.Editor.Skill
 {
@@ -15,9 +13,11 @@ namespace YLFramework.Editor.Skill
         /// <summary>在禁用编辑状态下显示归属字段，不应用任何修改。</summary>
         public override void OnPropertyGui(SerializedProperty serializedProperty)
         {
-            EditorGUI.BeginDisabledGroup(true);
-            EditorGUILayout.PropertyField(serializedProperty);
-            EditorGUI.EndDisabledGroup();
+            using (new EditorGUI.DisabledScope(true))
+            {
+                EditorGUILayout.ObjectField("所属配表", serializedProperty.objectReferenceValue, typeof(SkillsConfig),
+                    false);
+            }
         }
 
 

@@ -286,7 +286,7 @@ AudioKit.PlaySound(soundClip, new AudioSoundOptions
 
 分类组三项为 `BindableProperty<AudioMixerGroup>`，默认 null，不持久化。变化即时更新当前 Inherit 请求，包含暂停、Mute、off 等待和 Crossfade 两轨，不重播或改代次/进度；Direct/显式组不受影响。回池清路由引用。
 
-通过 `Assets/Create/YLFramework/Audio/Mixer Config` 创建 AudioMixerConfig，配置 Mixer/MusicGroup/VoiceGroup/SoundGroup。非空组须属于配置 Mixer，空分类明确 Direct。`AudioKit.ApplyMixerConfig(config)` 完整校验后复制三组，只初始化 Settings；改资产后须再 Apply。ClearMixerRouting 只清分类默认，空态 no-op，不停播、不清单次覆盖、不 ClearFloat 或恢复 Snapshot。Shutdown 也不撤销原生参数/Snapshot 操作。
+通过 `Assets/Create/YLFramework/音频/混音器配置` 创建 AudioMixerConfig，配置 Mixer/MusicGroup/VoiceGroup/SoundGroup。非空组须属于配置 Mixer，空分类明确 Direct。`AudioKit.ApplyMixerConfig(config)` 完整校验后复制三组，只初始化 Settings；改资产后须再 Apply。ClearMixerRouting 只清分类默认，空态 no-op，不停播、不清单次覆盖、不 ClearFloat 或恢复 Snapshot。Shutdown 也不撤销原生参数/Snapshot 操作。
 
 Mixer/Group/Snapshot/配置资产归应用；释放前清分类路由、结束仍覆盖该资源的请求。非法初始配置不静默回退，外部卸载也不自动重载。
 
@@ -322,13 +322,15 @@ Snapshot duration 有限且非负；混合数组非空、等长，Snapshot 存�
 
 Emitter/MusicPlayer 只在首次 Start 执行 playOnAwake，不在每次 OnEnable；编辑器/运行时创建分别统一 useGlobalPlaySoundMode=true 与 curve=EqualPower，明确保存 false/Linear 优先。它们不加载 Clip、不另建池，从字段构造内部值配置；Inspector 折叠/隐藏不清值。autoFade 默认全零。
 
+播放组件的 Inspector 默认展开素材与播放。可分别展开「输出路由」和「自动淡入淡出」。路由使用 `Inherit`、`MixerGroup`、`Direct`，多选时先统一路由模式再编辑输出组。切换至 `Inherit` 或 `Direct` 后，可在路由分组显式清除隐藏的输出组引用。「配置诊断」按对象显示校验结果。
+
 Emitter 先验证、抽一次、检查 Clip/位置/目标，再停需替换的自有循环；坏候选/目标不改变原播放，非法配置抛错，容量拒播不重抽。Started 为无参 UnityEvent，先登记句柄/停用策略再通知，可重入 Stop/失活/递归 Play；拒播不通知。MusicPlayer 空 Clip 不停旧曲，启用 Crossfade 后先校验，不预先停尾轨；未启用过渡的参数不参与校验。输入保护不表示原生/回调/容量失败可回滚。跨场景完整尾轨交接应由长寿命音乐 owner 发起。
 
 ### 控制 Mixer 的组件
 
 AudioMixerController 的 Awake 只在 applyOnAwake=true 且 config 有效时 Apply 路由，不写参数或切 Snapshot。**编辑器新建/Reset** 为 applyOnAwake=false、transitionDuration=0.5；字段初始化为 true/0，运行时 AddComponent 不承诺调用 Reset，因此不能把编辑器预设当运行时创建保证。无 config 的 Awake 跳过，显式缺配置/非法配置及原生 false 会报告带组件上下文的错误。
 
-UnityEvent 可绑 Apply/ClearRouting/ClearParameter/TransitionToSnapshot/TransitionToSnapshots 及 SetParameter(float)/SetVolume(float)，使用 config.Mixer。参数写入从 Start 或之后触发。仅控制参数/Snapshot 时关闭自动 Apply；完整 Apply 的空 Group 明确清 Direct，不表示保留。transitionDuration 只供显式 Snapshot 过渡。路由为全局状态，停用/销毁不恢复路由/参数/Snapshot，多组件最后一次 Apply 生效。
+UnityEvent 可绑 Apply/ClearRouting/ClearParameter/TransitionToSnapshot/TransitionToSnapshots 及 SetParameter(float)/SetVolume(float)，使用 config.Mixer。参数写入从 Start 或之后触发。仅控制参数或 Snapshot 时，请关闭「Awake 应用路由」。完整 Apply 将空 Group 对应分类切到 Direct。「Snapshot」中的过渡时长供单个和混合 Snapshot 共用。路由为全局状态，停用/销毁不恢复路由/参数/Snapshot，多组件最后一次 Apply 生效。
 
 ### 音效动作桥
 
@@ -355,11 +357,13 @@ ActionKit.Sequence()
 
 ## 诊断与帮助
 
-菜单 `YLFramework/Audio/Debug` 打开被动编辑器窗口，显示分类设置、Time/Duration/Progress、路由、实际 Clip 实例、Clip count/limit/Priority、并发拒播与池统计。冷态也可读，不创建 Settings/AudioManager/Source/Listener；唯一写操作是显式 Reset Sound statistics，不提供播放或预算编辑。
+菜单 `YLFramework/诊断/音频诊断` 打开编辑器窗口。音效概览显示有效请求数、峰值和累计拒播。统计详情分为「接纳与拒播」「并发与策略」「缓存与音源」。顶栏「重置音效统计」清零累计计数，峰值重新记为当前有效请求数。
 
-运行 GUI 只在 Editor/Development Build，默认隐藏，使用旧 Input：桌面/WebGL F1、Android Escape/返回、iOS 四指；项目需启用旧 Input Manager 或 Both。GUI 的平台快捷键不表示 Resource Bundle/远端也支持该平台。
+当前播放按音乐、语音和音效分组，音乐的当前轨与淡出轨分别显示。展开条目可查看播放进度、请求路由、AudioSource 的实际输出组及相关参数。Sound 条目还显示 Clip 实例 ID、生效上限与接纳优先级（AudioSoundOptions.Priority）。「并发与策略」中的默认去重策略可由单次请求覆盖。分类的开关、静音、音量和默认输出组可在「分类设置」查看。Play Mode 中每 0.2 秒请求更新快照，编辑状态也可查看已有音效统计。窗口被动读取数据，播放和预算由业务代码管理。
 
-帮助菜单为 `YLFramework/Audio/帮助`，提供方稳定 id 为 audiokit；指南页 overview/control/settings/spatial/mixer/components/action/timer/diagnostics，API 页反射当前公开类型。timer 页只导航独立 Timing。XML 来自 `Library/YLFramework.Runtime.xml` 构建产物，不随包交付；系统帮助入口见[帮助系统](../Help.md)。
+运行时浮窗在 Editor/Development Build 默认隐藏，可从音频诊断窗口顶栏切换。快捷键为桌面/WebGL 的 F1、Android 返回键、iOS 四指触屏，支持 Input Manager 和 Input System，Both 时使用 Input Manager。GUI 的平台快捷键不表示 Resource Bundle/远端也支持该平台。
+
+在 `YLFramework/帮助` 中选择 AudioKit，也可从音频诊断窗口直接打开。提供方稳定 id 为 `audiokit`，指南页包括 overview/control/settings/spatial/mixer/components/action/timer/diagnostics，API 页反射当前公开类型。timer 页导航至独立 Timing。XML 来自本地构建产物 `Library/YLFramework.Runtime.xml`。 [帮助系统](../Help.md)
 
 排查无声时分别检查 Listener、分类开关/Mute/音量、句柄有效性、去重/容量统计、空间距离/目标和 Mixer 参数。Audio 不创建第二 Listener；IsPlaying/Started/Source 参数正确不证明系统出声。编译、EditMode、PlayMode、禁用 Domain Reload 重复会话、目标 Player 和人工听感是不同证据，实际设备上的播放与听感须分别观测。
 

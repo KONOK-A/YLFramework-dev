@@ -33,7 +33,7 @@ namespace YLFramework.Integrations.Excel.Editor
             dataType = ValidateDataType<T>(dataType);
             if (rows.Any(item => item != null && !dataType.IsInstanceOfType(item)))
             {
-                throw new InvalidOperationException("An entry does not match the bound data type: " + dataType.FullName);
+                throw new InvalidOperationException("条目与绑定的数据类型不匹配：" + dataType.FullName);
             }
 
             Snapshots(rows, true);
@@ -93,7 +93,7 @@ namespace YLFramework.Integrations.Excel.Editor
             {
                 if (EditorApplication.isPlayingOrWillChangePlaymode)
                 {
-                    throw new InvalidOperationException("Excel asset authoring is only available outside Play Mode.");
+                    throw new InvalidOperationException("请退出播放模式后再用 Excel 编辑资产。");
                 }
 
                 if (owner == null || values == null)
@@ -105,7 +105,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 string ownerPath = AssetDatabase.GetAssetPath(owner);
                 if (!AssetDatabase.IsMainAsset(owner) || !IsAssetPath(ownerPath))
                 {
-                    throw new InvalidOperationException("Owner must be a saved main ScriptableObject asset under Assets/.");
+                    throw new InvalidOperationException("所属的 ScriptableObject 必须是已保存到 Assets/ 下的主资产。");
                 }
 
                 var listField = OwnerListField(owner, values);
@@ -113,7 +113,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 var previous = values.ToArray();
                 if (previous.Any(item => item != null && !dataType.IsInstanceOfType(item)))
                 {
-                    throw new InvalidOperationException("An existing entry does not match the bound data type: " + dataType.FullName);
+                    throw new InvalidOperationException("现有条目与绑定的数据类型不匹配：" + dataType.FullName);
                 }
 
                 ValidateOwnedAssets(owner, ownerPath, previous, folder);
@@ -121,7 +121,12 @@ namespace YLFramework.Integrations.Excel.Editor
                 string ownerState = EditorJsonUtility.ToJson(owner);
                 var originalStates = previous.ToDictionary(item => item, item => EditorJsonUtility.ToJson(item));
                 var files = CaptureAssetFiles(previous.Select(AssetDatabase.GetAssetPath).Concat(new[] { ownerPath }));
-                var table = ExcelTable.Read(path, sheetName);
+                var table = ReadImportTable(path, sheetName, plan);
+                if (table == null)
+                {
+                    return plan;
+                }
+
                 var existing = previous.ToDictionary(item => ExcelValues.Key(item, 0, true));
                 var importedKeys = new HashSet<string>(StringComparer.Ordinal);
                 var typeColumn = table.Columns.FirstOrDefault(c => c.Name == DataTypeColumn);
@@ -134,26 +139,26 @@ namespace YLFramework.Integrations.Excel.Editor
                         var candidates = allowedTypes.Where(t => t.FullName == typeName || t.AssemblyQualifiedName == typeName).ToArray();
                         if (candidates.Length != 1)
                         {
-                            throw new InvalidOperationException("Missing, ambiguous or incompatible ScriptableObject type: " + typeName);
+                            throw new InvalidOperationException("ScriptableObject 类型缺失、重名或不兼容：" + typeName);
                         }
 
                         var type = candidates[0];
                         var id = ExcelValues.Id(type);
                         if (id == null)
                         {
-                            throw new InvalidOperationException("Missing ExcelScriptableObjectId or id field: " + type.FullName);
+                            throw new InvalidOperationException("缺少 ExcelScriptableObjectId 或 id 字段，类型：" + type.FullName);
                         }
 
                         var idColumn = table.Columns.FirstOrDefault(c => c.Name == ExcelValues.ColumnName(id));
                         if (idColumn == null)
                         {
-                            throw new InvalidOperationException("Missing ID column " + ExcelValues.ColumnName(id));
+                            throw new InvalidOperationException("缺少 ID 列：" + ExcelValues.ColumnName(id));
                         }
 
                         string key = RawIdentity(table.Value(row.Value, idColumn), id);
                         if (!importedKeys.Add(key))
                         {
-                            throw new InvalidOperationException("Duplicate ID: " + key);
+                            throw new InvalidOperationException("ID 重复：" + key);
                         }
 
                         T target = existing.TryGetValue(key, out var old) && old.GetType() == type ? Object.Instantiate(old) : (T)ScriptableObject.CreateInstance(type);
@@ -169,12 +174,12 @@ namespace YLFramework.Integrations.Excel.Editor
                         afterImport?.Invoke(target);
                         if (ExcelValues.Key(target, 0, true) != key)
                         {
-                            throw new InvalidOperationException("ID converter changed identity: " + key);
+                            throw new InvalidOperationException("转换器改变了原 ID：" + key);
                         }
                     }
                     catch (Exception e)
                     {
-                        plan.Error(table.Source + ": row " + row.Key + ": " + e.Message);
+                        plan.Error($"{table.Source} 第 {row.Key} 行：{e.Message}");
                     }
                 }
                 var removed = previous.Where(old => !staged.Any(item => item.GetType() == old.GetType() && ExcelValues.Key(item, 0, true) == ExcelValues.Key(old, 0, true))).ToArray();
@@ -185,7 +190,8 @@ namespace YLFramework.Integrations.Excel.Editor
                         var reference = field.GetValue(item) as T;
                         if (reference != null && removed.Contains(reference))
                         {
-                            plan.Error(table.Source + ": ID " + ExcelValues.Key(item, 0, true) + " field " + field.Name + " references an asset listed for deletion.");
+                            plan.Error($"{table.Source} 中 ID 为 {ExcelValues.Key(item, 0, true)} 的条目，" +
+                                $"字段 {field.Name} 引用了待删除的资产。");
                         }
                     }
                 }
@@ -210,12 +216,12 @@ namespace YLFramework.Integrations.Excel.Editor
                     if (owner == null || !ReferenceEquals(listField.GetValue(owner), values) || !values.SequenceEqual(previous)
                         || ownerState != EditorJsonUtility.ToJson(owner) || previous.Any(item => item == null || originalStates[item] != EditorJsonUtility.ToJson(item)))
                     {
-                        throw new InvalidOperationException("Assets changed after preview; preview again.");
+                        throw new InvalidOperationException("资产在预览后已变更。请重新生成预览。");
                     }
 
                     if (!staged.Select(item => ExcelValues.State(item)).SequenceEqual(stagedStates))
                     {
-                        throw new InvalidOperationException("Staged data or asset references changed after preview; preview again.");
+                        throw new InvalidOperationException("暂存数据或资产引用在预览后已变更。请重新生成预览。");
                     }
 
                     ValidateOwnedAssets(owner, ownerPath, previous, folder);
@@ -246,7 +252,7 @@ namespace YLFramework.Integrations.Excel.Editor
             type = type ?? typeof(T);
             if (!typeof(T).IsAssignableFrom(type) || type.ContainsGenericParameters)
             {
-                throw new ArgumentException("Data type must be compatible with " + typeof(T).FullName, nameof(type));
+                throw new ArgumentException("数据类型必须兼容 " + typeof(T).FullName, nameof(type));
             }
 
             return type;
@@ -257,13 +263,13 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (field.GetCustomAttribute<CustomExcelFieldImportAndExport>() != null)
             {
-                throw new InvalidOperationException("Custom conversion on identity is not supported; keep a stable scalar ID.");
+                throw new InvalidOperationException("ID 字段须使用稳定的标量值，不能配置自定义转换。");
             }
 
             string raw = ExcelTable.Text(value);
             if (string.IsNullOrWhiteSpace(raw))
             {
-                throw new FormatException("Empty ID.");
+                throw new FormatException("ID 为空。");
             }
 
             if (field.FieldType == typeof(string))
@@ -278,7 +284,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
             if (!field.FieldType.IsPrimitive || field.FieldType == typeof(bool) || field.FieldType == typeof(float) || field.FieldType == typeof(double))
             {
-                throw new FormatException("ID must be a string, enum or integer: " + field.Name);
+                throw new FormatException("ID 必须为字符串、枚举或整数，字段：" + field.Name);
             }
 
             return ExcelTable.Text(Convert.ChangeType(raw, field.FieldType, CultureInfo.InvariantCulture));
@@ -299,7 +305,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 }
             }
 
-            throw new InvalidOperationException("The supplied List must be the owner's serialized field, not a copy.");
+            throw new InvalidOperationException("请传入所有者的序列化 List 字段本身。");
         }
         // 检查 Assets/ 前缀并拒绝相对目录段，不据此认领资产所有权。
         private static bool IsAssetPath(string path) => path.StartsWith("Assets/", StringComparison.Ordinal) && !path.Split('/').Any(p => p == "." || p == "..");
@@ -309,7 +315,7 @@ namespace YLFramework.Integrations.Excel.Editor
             folder = folder.Replace('\\', '/').TrimEnd('/');
             if (!IsAssetPath(folder))
             {
-                throw new InvalidOperationException("Select an owned asset folder under Assets/: " + folder);
+                throw new InvalidOperationException("请选择位于 Assets/ 下的受管资产目录：" + folder);
             }
 
             string current = "Assets";
@@ -317,13 +323,13 @@ namespace YLFramework.Integrations.Excel.Editor
             {
                 if (string.IsNullOrWhiteSpace(part))
                 {
-                    throw new InvalidOperationException("Invalid asset folder: " + folder);
+                    throw new InvalidOperationException("资产目录无效：" + folder);
                 }
 
                 current += "/" + part;
                 if (File.Exists(current) || !Directory.Exists(current) && File.Exists(current + ".meta"))
                 {
-                    throw new IOException("Folder path conflicts with an existing asset/meta: " + current);
+                    throw new IOException("目录路径与现有资产或 .meta 文件冲突：" + current);
                 }
             }
             return folder;
@@ -333,7 +339,7 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (key == "." || key == ".." || key.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || key.TrimEnd('.', ' ') != key)
             {
-                throw new FormatException("ID is not a safe asset file name: " + key);
+                throw new FormatException("ID 无法用作合法的资产文件名：" + key);
             }
 
             return key;
@@ -343,14 +349,14 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (EditorUtility.IsDirty(owner))
             {
-                throw new InvalidOperationException("Save the owner before preview/import: " + ownerPath);
+                throw new InvalidOperationException("预览或导入前请先保存所有者资产：" + ownerPath);
             }
 
             foreach (var item in previous)
             {
                 if (item == null || ReferenceEquals(item, owner))
                 {
-                    throw new InvalidOperationException("Missing item or owner itself in list.");
+                    throw new InvalidOperationException("列表含缺失条目，或引用了所有者本身。");
                 }
 
                 string path = AssetDatabase.GetAssetPath(item);
@@ -359,12 +365,12 @@ namespace YLFramework.Integrations.Excel.Editor
                       && AssetDatabase.LoadAllAssetsAtPath(path).Length == 1;
                 if (!owned)
                 {
-                    throw new InvalidOperationException("Refusing to update/delete an asset outside the explicit ownership boundary: " + path);
+                    throw new InvalidOperationException("更新和删除仅适用于明确归属的资产。请检查条目路径：" + path);
                 }
 
                 if (EditorUtility.IsDirty(item))
                 {
-                    throw new InvalidOperationException("Save the item before preview/import: " + path);
+                    throw new InvalidOperationException("预览或导入前请先保存条目：" + path);
                 }
             }
         }
@@ -388,12 +394,12 @@ namespace YLFramework.Integrations.Excel.Editor
                 string destination = paths[key];
                 if (!newPaths.Add(destination))
                 {
-                    throw new IOException("Colliding asset paths: " + destination);
+                    throw new IOException("资产路径冲突：" + destination);
                 }
 
                 if (File.Exists(destination) || File.Exists(destination + ".meta"))
                 {
-                    throw new IOException("Destination exists; never overwrite unrelated asset/type: " + destination);
+                    throw new IOException("目标路径已被占用，无法覆盖其他资产或类型：" + destination);
                 }
             }
         }
@@ -416,7 +422,7 @@ namespace YLFramework.Integrations.Excel.Editor
             {
                 if (!File.Exists(file.Key) || !File.ReadAllBytes(file.Key).SequenceEqual(file.Value))
                 {
-                    throw new IOException("Asset file changed after preview: " + file.Key);
+                    throw new IOException("资产文件在预览后已变更：" + file.Key);
                 }
             }
         }
@@ -490,7 +496,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 AssetDatabase.SaveAssetIfDirty(owner);
                 if (EditorUtility.IsDirty(owner) || current.Any(EditorUtility.IsDirty))
                 {
-                    throw new IOException("Unity did not save all imported assets.");
+                    throw new IOException("Unity 未保存全部导入资产。");
                 }
 
                 foreach (var item in previous.Where(item => !current.Contains(item) && !detached.Contains(item)))
@@ -498,7 +504,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     string path = AssetDatabase.GetAssetPath(item);
                     if (!AssetDatabase.DeleteAsset(path))
                     {
-                        throw new IOException("Could not delete owned asset: " + path);
+                        throw new IOException("无法删除所属资产：" + path);
                     }
                 }
             }
@@ -522,7 +528,7 @@ namespace YLFramework.Integrations.Excel.Editor
                         }
                         else if (!string.IsNullOrEmpty(AssetDatabase.GetAssetPath(item)) && !AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(item)))
                         {
-                            throw new IOException("Could not remove created asset.");
+                            throw new IOException("无法移除本次创建的资产。");
                         }
                         else if (item != null && !AssetDatabase.Contains(item))
                         {
@@ -585,7 +591,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     {
                         if (Directory.GetFileSystemEntries(directory).Length == 0 && !AssetDatabase.DeleteAsset(directory))
                         {
-                            throw new IOException("Could not remove created folder: " + directory);
+                            throw new IOException("无法移除本次创建的目录：" + directory);
                         }
                     }
                     catch (Exception e)
@@ -615,7 +621,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 if (rollbackErrors.Count > 1)
                 {
                     keepRecovery = true;
-                    throw new AggregateException("Import failed; rollback incomplete. Original files and manifest are retained at: " + recovery, rollbackErrors);
+                    throw new AggregateException("导入失败，回滚未完整结束。原始文件和清单已保留在：" + recovery, rollbackErrors);
                 }
                 throw;
             }
@@ -629,11 +635,11 @@ namespace YLFramework.Integrations.Excel.Editor
                     }
                     catch (IOException e)
                     {
-                        Debug.LogWarning("Excel recovery cleanup failed: " + recovery + "\n" + e.Message);
+                        Debug.LogWarning("Excel 恢复目录清理失败：" + recovery + "\n" + e.Message);
                     }
                     catch (UnauthorizedAccessException e)
                     {
-                        Debug.LogWarning("Excel recovery cleanup denied: " + recovery + "\n" + e.Message);
+                        Debug.LogWarning("Excel 恢复目录无法清理，访问被拒绝：" + recovery + "\n" + e.Message);
                     }
                 }
             }
@@ -658,7 +664,7 @@ namespace YLFramework.Integrations.Excel.Editor
             EnsureFolder(parent, created);
             if (string.IsNullOrEmpty(AssetDatabase.CreateFolder(parent, Path.GetFileName(folder))))
             {
-                throw new IOException("Could not create Excel target folder: " + folder);
+                throw new IOException("无法创建 Excel 目标目录：" + folder);
             }
 
             created.Add(folder);

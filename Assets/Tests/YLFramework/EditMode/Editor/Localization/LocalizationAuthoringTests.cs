@@ -56,6 +56,12 @@ namespace YLFramework.Tests.Extensions.Data
         [Test]
         public void CurrentGroupDiagnosticsFindUnsafeGatesMissingFontAndDuplicateTextWriters()
         {
+            var menus = TypeCache.GetMethodsWithAttribute<MenuItem>()
+                .Where(method => method.DeclaringType == typeof(LocalizationSetup))
+                .SelectMany(method => method.GetCustomAttributes(typeof(MenuItem), false).Cast<MenuItem>())
+                .Select(attribute => (attribute.menuItem, attribute.validate));
+            Assert.That(menus, Is.EquivalentTo(new[] { ("CONTEXT/LocalizationGroup/YLFramework/本地化/校验当前内容", false) }));
+
             var root = new GameObject("diagnostic-root", typeof(RectTransform), typeof(CanvasGroup));
             try
             {
@@ -73,10 +79,49 @@ namespace YLFramework.Tests.Extensions.Data
                 Assert.That(method, Is.Not.Null, "Authoring assistance must diagnose the selected group, not only provide menu links.");
                 var errors = (System.Collections.Generic.IReadOnlyList<string>)method.Invoke(null, new object[] { group });
                 Assert.That(errors.Any(error => error.Contains("CanvasGroup")), Is.True);
-                Assert.That(errors.Any(error => error.Contains("font")), Is.True);
-                Assert.That(errors.Any(error => error.Contains("writer")), Is.True);
+                Assert.That(errors.Any(error => error.Contains("字体")), Is.True);
+                Assert.That(errors.Any(error => error.Contains("重复写入")), Is.True);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void GroupDiagnosticsRequireIndependentStatusObjects()
+        {
+            var root = new GameObject("localization-group");
+            try
+            {
+                var content = new GameObject("content", typeof(CanvasGroup)).GetComponent<CanvasGroup>();
+                var loading = new GameObject("loading");
+                var failure = new GameObject("failure");
+                content.transform.SetParent(root.transform, false);
+                loading.transform.SetParent(root.transform, false);
+                failure.transform.SetParent(root.transform, false);
+
+                var group = root.AddComponent<YLFramework.Localization.LocalizationGroup>();
+                group.Content = content;
+                group.LoadingRoot = loading;
+                group.FailureRoot = failure;
+                Assert.That(LocalizationSetup.ValidateGroup(group), Is.Empty);
+
+                group.FailureRoot = loading;
+                Assert.That(LocalizationSetup.ValidateGroup(group), Has.Some.Contains("加载提示和失败提示"));
+
+                group.FailureRoot = failure;
+                failure.transform.SetParent(loading.transform, false);
+                Assert.That(LocalizationSetup.ValidateGroup(group), Has.Some.Contains("加载提示和失败提示"));
+
+                failure.transform.SetParent(root.transform, false);
+                loading.transform.SetParent(failure.transform, false);
+                Assert.That(LocalizationSetup.ValidateGroup(group), Has.Some.Contains("加载提示和失败提示"));
+
+                group.FailureRoot = null;
+                Assert.That(LocalizationSetup.ValidateGroup(group), Is.Empty);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
         }
     }
 }

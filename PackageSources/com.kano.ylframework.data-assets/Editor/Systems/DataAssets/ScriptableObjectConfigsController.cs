@@ -27,11 +27,17 @@ namespace YLFramework.Editor.DataAssets
         {
             get;
         }
-        /// <summary>用于定位问题的条目；根级问题或缺失引用时为空。</summary>
+        /// <summary>用于定位问题的条目，根级问题或缺失引用返回空引用。</summary>
         public ScriptableObjectData Asset
         {
             get;
         }
+        // 诊断命令按引用比较槽位，即使 Unity 将已销毁的对象视为空引用。
+        internal ScriptableObjectData SlotAsset
+        {
+            get;
+        }
+
         /// <summary>供作者窗口和检查器显示的问题说明。</summary>
         public string Message
         {
@@ -41,7 +47,8 @@ namespace YLFramework.Editor.DataAssets
         internal DataAssetDiagnostic(int row, ScriptableObjectData asset, string message)
         {
             Row = row;
-            Asset = asset;
+            Asset = asset ? asset : null;
+            SlotAsset = asset;
             Message = message;
         }
     }
@@ -81,7 +88,11 @@ namespace YLFramework.Editor.DataAssets
             var type = script ? script.GetClass() : null;
             if (type == null || !typeof(ScriptableObjectData).IsAssignableFrom(type) || type.ContainsGenericParameters)
             {
-                throw new InvalidOperationException($"DataAssets '{root.name}': invalid typeScriptGuid '{root.typeScriptGuid}'.");
+                string reason = type == null
+                    ? "无法解析绑定的脚本或 C# 类型。"
+                    : $"{type.FullName} 无法用作条目基类。";
+                throw new InvalidOperationException(
+                    $"{reason} 配表「{root.name}」的 typeScriptGuid 为 {root.typeScriptGuid}。");
             }
 
             return type;
@@ -110,22 +121,24 @@ namespace YLFramework.Editor.DataAssets
             var type = script ? script.GetClass() : typeof(ScriptableObjectData);
             if (type == null || !typeof(ScriptableObjectData).IsAssignableFrom(type) || type.ContainsGenericParameters)
             {
-                throw new ArgumentException("Select a ScriptableObjectData script.", nameof(script));
+                throw new ArgumentException(
+                    "请选择定义 ScriptableObjectData 或其派生类的 C# 脚本。类型须不含未绑定的泛型参数。", nameof(script));
             }
 
             if (root.configs != null && root.configs.Any(item => item && !type.IsInstanceOfType(item)))
             {
-                throw new InvalidOperationException("The selected type would exclude existing entries; move or remove those references first.");
+                throw new InvalidOperationException(
+                    $"部分现有条目与基类 {type.FullName} 不兼容。请先解除这些条目在当前配表中的引用。");
             }
 
             var guid = script ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(script)) : string.Empty;
             if (script && string.IsNullOrEmpty(guid))
             {
-                throw new ArgumentException("The type script must be a persistent asset.", nameof(script));
+                throw new ArgumentException("基类脚本必须是已保存的资产。", nameof(script));
             }
 
             Undo.IncrementCurrentGroup();
-            Undo.RegisterCompleteObjectUndo(root, "Change DataAssets type");
+            Undo.RegisterCompleteObjectUndo(root, "修改通用数据类型");
             root.typeScriptGuid = guid;
             EditorUtility.SetDirty(root);
         }
@@ -209,7 +222,7 @@ namespace YLFramework.Editor.DataAssets
                     return candidate;
                 }
             }
-            throw new InvalidOperationException("No copy name is available.");
+            throw new InvalidOperationException("无法生成可用的副本名称。");
         }
 
         /// <summary>仅改变条目字段，不移动文件或GUID；已有引用保持稳定。</summary>
@@ -222,7 +235,7 @@ namespace YLFramework.Editor.DataAssets
             RequireOwned(root, data);
             if (root.configs.Any(item => item && !ReferenceEquals(item, data) && item.id == id))
             {
-                throw new InvalidOperationException($"DataAssets '{root.name}': duplicate ID {id}.");
+                throw new InvalidOperationException($"通用数据配置「{root.name}」中存在重复 ID {id}。");
             }
 
             if (data.id == id && data.configName == displayName)
@@ -231,7 +244,7 @@ namespace YLFramework.Editor.DataAssets
             }
 
             Undo.IncrementCurrentGroup();
-            Undo.RegisterCompleteObjectUndo(data, "Edit DataAssets identity");
+            Undo.RegisterCompleteObjectUndo(data, "编辑通用数据条目标识");
             data.id = id;
             data.configName = displayName;
             root.ClearCache();
@@ -282,7 +295,7 @@ namespace YLFramework.Editor.DataAssets
             {
                 Undo.IncrementCurrentGroup();
                 var group = Undo.GetCurrentGroup();
-                Undo.RegisterCompleteObjectUndo(root, "Delete DataAssets child");
+                Undo.RegisterCompleteObjectUndo(root, "删除通用数据子资产");
                 root.configs.RemoveAll(item => ReferenceEquals(item, data));
                 Undo.DestroyObjectImmediate(data);
                 Undo.CollapseUndoOperations(group);
@@ -292,7 +305,7 @@ namespace YLFramework.Editor.DataAssets
                 RequireSingleObjectFile(data);
                 if (!AssetDatabase.DeleteAsset(path))
                 {
-                    throw new IOException("Could not delete DataAssets child: " + path);
+                    throw new IOException("无法删除通用数据条目：" + path);
                 }
 
                 root.configs.RemoveAll(item => ReferenceEquals(item, data));
@@ -311,11 +324,11 @@ namespace YLFramework.Editor.DataAssets
             RequireRoot(root);
             if (root.configs == null || row < 0 || row >= root.configs.Count || !ReferenceEquals(root.configs[row], expected))
             {
-                throw new InvalidOperationException("The DataAssets row changed; refresh before removing it.");
+                throw new InvalidOperationException("条目列表已变更。请刷新后再解除引用。");
             }
 
             Undo.IncrementCurrentGroup();
-            Undo.RegisterCompleteObjectUndo(root, "Unlink DataAssets entry");
+            Undo.RegisterCompleteObjectUndo(root, "解除通用数据条目引用");
             root.configs.RemoveAt(row);
             root.ClearCache();
             EditorUtility.SetDirty(root);
@@ -340,7 +353,7 @@ namespace YLFramework.Editor.DataAssets
             {
                 if (item && !ReferenceEquals(item, root) && (!(item is ScriptableObjectData data) || !IsOwned(root, data)))
                 {
-                    throw new InvalidOperationException("The root contains unowned sub-assets. Move them out before deleting the root file.");
+                    throw new InvalidOperationException("此配表文件含有归属不明的子资产。请先移出这些子资产，再删除配表。");
                 }
             }
 
@@ -392,7 +405,7 @@ namespace YLFramework.Editor.DataAssets
             }
 
             Undo.IncrementCurrentGroup();
-            Undo.RegisterCompleteObjectUndo(root, "Sort DataAssets entries");
+            Undo.RegisterCompleteObjectUndo(root, "排序通用数据条目");
             root.configs = sorted.Select(item => item.item).ToList();
             root.ClearCache();
             EditorUtility.SetDirty(root);
@@ -419,7 +432,7 @@ namespace YLFramework.Editor.DataAssets
             }
             if (root.configs == null)
             {
-                errors.Add(new DataAssetDiagnostic(-1, null, "Missing entry list."));
+                errors.Add(new DataAssetDiagnostic(-1, null, "缺少条目列表。"));
                 return errors;
             }
             var ids = new Dictionary<int, int>();
@@ -428,12 +441,12 @@ namespace YLFramework.Editor.DataAssets
                 var item = root.configs[row];
                 if (!item)
                 {
-                    errors.Add(new DataAssetDiagnostic(row, null, "Missing entry reference."));
+                    errors.Add(new DataAssetDiagnostic(row, item, "缺少条目引用。"));
                     continue;
                 }
                 if (ids.TryGetValue(item.id, out var previous))
                 {
-                    errors.Add(new DataAssetDiagnostic(row, item, $"duplicate ID {item.id}; first at row {previous}."));
+                    errors.Add(new DataAssetDiagnostic(row, item, $"ID {item.id} 重复，首次出现在第 {previous + 1} 行。"));
                 }
                 else
                 {
@@ -442,12 +455,13 @@ namespace YLFramework.Editor.DataAssets
 
                 if (item.parent != root)
                 {
-                    errors.Add(new DataAssetDiagnostic(row, item, "Parent does not match this root; reference is read-only here."));
+                    errors.Add(new DataAssetDiagnostic(row, item, "条目声明的所属配表与当前配表不同。此引用在这里只读。"));
                 }
 
                 if (type != null && !type.IsInstanceOfType(item))
                 {
-                    errors.Add(new DataAssetDiagnostic(row, item, "Entry does not match the bound type."));
+                    errors.Add(new DataAssetDiagnostic(row, item,
+                        $"条目类型 {item.GetType().FullName} 与基类 {type.FullName} 不兼容。"));
                 }
             }
             return errors;
@@ -474,6 +488,9 @@ namespace YLFramework.Editor.DataAssets
         /// <summary>仅按路径前缀限定 Assets 范围，不检查文件系统或版本控制的可写状态。</summary>
         private static bool IsWritableAssetPath(string path) => !string.IsNullOrEmpty(path) && path.StartsWith("Assets/", StringComparison.Ordinal);
 
+        internal static bool CanEditRoot(ScriptableObjectConfigs root) =>
+            root && IsWritableAssetPath(AssetDatabase.GetAssetPath(root)) && AssetDatabase.IsMainAsset(root);
+
         /// <summary>要求目标为 Assets 下已保存的根主资产，并返回其路径。</summary>
         private static string RequireRoot(ScriptableObjectConfigs root)
         {
@@ -485,7 +502,7 @@ namespace YLFramework.Editor.DataAssets
             var path = AssetDatabase.GetAssetPath(root);
             if (!IsWritableAssetPath(path) || !AssetDatabase.IsMainAsset(root))
             {
-                throw new InvalidOperationException("Save a YL DataAssets root as a main asset under Assets before editing it.");
+                throw new InvalidOperationException("编辑前请先将配表保存为 Assets/ 下的主资产。");
             }
 
             return path;
@@ -497,7 +514,7 @@ namespace YLFramework.Editor.DataAssets
             RequireRoot(root);
             if (type == null || !root.GetDataType().IsAssignableFrom(type) || type.IsAbstract || type.ContainsGenericParameters)
             {
-                throw new ArgumentException("Select a concrete type compatible with the root binding.", nameof(type));
+                throw new ArgumentException("请选择与条目基类兼容且可实例化的 C# 类型。", nameof(type));
             }
         }
 
@@ -507,7 +524,7 @@ namespace YLFramework.Editor.DataAssets
             RequireRoot(root);
             if (!data || root.configs == null || !root.configs.Contains(data))
             {
-                throw new ArgumentException("The entry does not belong to this list.", nameof(data));
+                throw new ArgumentException("该条目不属于当前列表。", nameof(data));
             }
         }
 
@@ -517,7 +534,7 @@ namespace YLFramework.Editor.DataAssets
             RequireMember(root, data);
             if (!IsOwned(root, data))
             {
-                throw new InvalidOperationException("This root does not own the target asset. Unlink the reference instead.");
+                throw new InvalidOperationException("目标资产不归当前配表所有。请使用「解除引用」。");
             }
         }
 
@@ -526,7 +543,7 @@ namespace YLFramework.Editor.DataAssets
         {
             if (AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(data)).Any(item => item && !ReferenceEquals(item, data)))
             {
-                throw new InvalidOperationException("The child file contains other objects; unlink it instead of deleting the file.");
+                throw new InvalidOperationException("条目文件包含其他对象。请解除引用以保留该文件。");
             }
         }
 
@@ -542,7 +559,7 @@ namespace YLFramework.Editor.DataAssets
             EnsureFolder(parent);
             if (string.IsNullOrEmpty(AssetDatabase.CreateFolder(parent, Path.GetFileName(path))))
             {
-                throw new IOException("Could not create DataAssets folder: " + path);
+                throw new IOException("无法创建通用数据目录：" + path);
             }
         }
     }

@@ -17,7 +17,7 @@ Gameplay 包含 Skill、Buff、Mission、Equipment 四个独立领域。Scriptab
 
 ## 最小用法
 
-以 Mission 为例，在 Project Create 菜单 `YLFramework/MissionSystem(任务配置)` 创建根；打开 `Window/YLFramework/MissionSystem` 创建 ID 1 的条目，绑定 `YLFramework.Mission.MissionBase` 或其具体派生类。参数与条件按任务需要配置并保存，然后把根赋给以下脚本。此示例独占该根的登记责任，不与其他代码重复登记。
+以 Mission 为例，在 `Assets/Create/YLFramework/玩法/任务配置` 创建根。打开 `YLFramework/玩法/任务配置` 创建 ID 1 的条目，绑定 `YLFramework.Mission.MissionBase` 或其具体派生类。参数与条件按任务需要配置并保存，然后把根赋给以下脚本。示例独占该根的登记责任。
 
 ```csharp
 using UnityEngine;
@@ -95,6 +95,10 @@ Manager 不返回 DataAssets 式的每消费者登记 token。配置登记和移
 
 ## Skill 技能
 
+从 `YLFramework/玩法/技能配置` 打开窗口。顶部可切换、定位或新建配表，当前选择按工程记住。用名称或 ID 搜索技能，点击「新建技能」选择配表允许的数据类型。宽窗口左侧是列表，右侧编辑详情。窄窗口可切换「技能列表」和「技能详情」，也可双击列表中的技能进入详情。
+
+右键「创建副本」会生成独立条目并选中。删除前请核对确认框中的名称和 ID。受管目录内的独占资产文件删除后无法通过 Undo 恢复，外部借用资产只解除引用。
+
 宿主实现 `IEquippableSkill`，稳定持有已初始化的 `Dictionary<int, SkillBase> Skills`，并实现 `CanRelease()`。配置条目 `skillClassFullName` 绑定有 public 无参构造的具体 `SkillBase` 派生类。
 
 1. `SkillManager.AddSkills(host, id)` 分配池化运行技能和独立配置副本，挂接宿主并接入更新后调用 `OnAdd`；回调中移除或关闭可使返回值为 null。
@@ -169,9 +173,21 @@ Manager 创建的 Asset / Script 实例分别持有 `InstanceLease` 或 CLR 池�
 
 ## 作者工具与格式
 
-窗口分别为 `Window/YLFramework/SkillSystem`、`Window/YLFramework/BuffSystem/Buff` / `Effect`、`Window/YLFramework/MissionSystem`、`Window/YLFramework/EquipmentSystem`。支持对应域的列表重排、字段 Undo 和资源预览；各工具按本域所有权删除自有条目，外部引用只解除关联，冲突不覆盖。资源命名空间与地址选择读取官方 Addressables Entries，按主资产类型筛选，不依赖旧项目目录；手工输入仍须满足同一地址规则。
+从 `YLFramework/玩法` 打开技能配置、Buff 配置、效果配置、装备配置和任务配置。技能、Buff、装备和任务的配置根也可在 `Assets/Create/YLFramework/玩法` 创建。各域工具支持列表重排、字段 Undo 和资源预览；各工具按本域所有权删除自有条目，外部引用只解除关联，冲突不覆盖。
 
-装备条目位于 `Assets/YLFrameworkData/Equipment/<根GUID>/`，显式刷新才补入本根条目，getter 不扫描或写盘。Buff 的项目设置精确位于：
+资源选择器读取 Addressables Entries，并按主资产类型筛选。手工填写 `projectId/path` 地址时，将 `projectId` 填入「Project ID」，将 `path` 填入「项目内路径」。
+
+宽窗口可拖动分隔线调整列表和详情的宽度。窄窗口可通过页签切换，双击条目进入详情。配表窗口顶部负责切换、定位和新建配表，列表中的「新建」负责添加条目。搜索结果为空时可直接清除筛选。删除前请核对确认框中的对象与影响范围。
+
+| 窗口 | 常用操作 |
+|---|---|
+| 技能配置 | 在「可同时释放的技能」中添加、替换或移除同表技能。运行脚本与配置脚本分别显示。 |
+| Buff 配置 | 按顺序添加关联效果，允许重复引用。「移除」只解除这一项关联。「编辑」打开效果配置并定位对应定义。 |
+| 效果配置 | 效果按脚本类型分组，可同时搜索和筛选业务分类。窄栏在详情中查看完整描述。手动调整组内顺序前先清除筛选。删除独立效果资产可能使已有 Buff 引用失效。 |
+| 装备配置 | `Asset` 编辑 Prefab 的 Project ID 和项目内路径，`Script` 编辑运行脚本。运行期间只读。「刷新」会重新扫描当前配表目录，并刷新项目内装备脚本绑定。 |
+| 任务配置 | 「任务」和「参数」分别保留搜索及选择。可从完成条件定位参数，再返回原任务。运行值来自已登记的任务配表。 |
+
+装备条目位于 `Assets/YLFrameworkData/Equipment/<根GUID>/`，显式刷新才补入本根条目，getter 不扫描或写盘。在 `Edit > Project Settings > YLFramework > Buff` 管理效果分类。效果配置窗口的分类下拉中选择「编辑效果分类」也可打开此页。设置文件路径为
 
 ```text
 ProjectSettings/YLFramework/Core/YLFramework.Editor.Buff.BuffSystemSettings.asset
@@ -179,7 +195,7 @@ ProjectSettings/YLFramework/Core/YLFramework.Editor.Buff.BuffSystemSettings.asse
 
 设置保存效果分类、资产登记和类型分组。缺失时创建当前设置，路径存在类型冲突、链接或无法唯一匹配实际类型的对象时拒绝，不覆盖未知输出。配置、效果资产、生成脚本及项目设置属于使用工程，卸载包不会代为删除；卸载前由应用清理自身类型和组件引用。
 
-当前 Unity 字段采用各定义声明的 camelCase。工作簿和 JSON 另有显式格式协议，例如：
+任务及参数列表的右键操作包括「创建副本」「复制」和「粘贴」。参数类型显示为 `Float`、`Int` 或 `Bool`，布尔值显示为 `true` 或 `false`。在任务配置窗口新建 `Float` 条件时可选 `>`、`<`、`>=`、`<=`，已有的 `==` 和 `!=` 条件仍会执行。脚本引用沿用业务类型名。Unity 序列化字段仍采用定义声明的 camelCase，工作簿和 JSON 沿用各自的显式格式协议。
 
 | 位置 | 当前协议 |
 | --- | --- |

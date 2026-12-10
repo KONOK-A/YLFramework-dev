@@ -28,12 +28,12 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 assetPath.Contains('\\') || assetPath.Split('/').Any(part => part.Length == 0 || part == "." || part == "..") ||
                 Path.GetExtension(assetPath) != ".asset" || !AssetDatabase.IsValidFolder(Path.GetDirectoryName(assetPath)?.Replace('\\', '/')))
             {
-                throw new ArgumentException("Select a new profile path in an existing Assets folder.", nameof(assetPath));
+                throw new ArgumentException("请选择 Assets/ 下已存在的目录，并为新配置指定路径。", nameof(assetPath));
             }
             HybridCLRBuildBaseline.RejectLinks(assetPath);
             if (File.Exists(assetPath) || Directory.Exists(assetPath) || File.Exists(assetPath + ".meta"))
             {
-                throw new IOException("Profile destination is already occupied: " + assetPath);
+                throw new IOException("配置的目标路径已被占用：" + assetPath);
             }
             var profile = ScriptableObject.CreateInstance<HybridCLRBuildProfile>();
             try
@@ -65,7 +65,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var path = profile.generatedAssetDirectory.TrimEnd('/') + "/" + HybridCLRManifest.ManifestPath;
             if (!File.Exists(path))
             {
-                throw new FileNotFoundException("Build payloads first; this action registers only real generated source GUIDs.", path);
+                throw new FileNotFoundException("请先生成代码资产。此操作会按 GUID 将已有代码资产登记到 Addressables 代码分组。", path);
             }
             var manifest = HybridCLRManifest.Parse(File.ReadAllText(path));
             HybridCLRBuildPipeline.RegisterResourceEntries(profile, manifest);
@@ -76,7 +76,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var result = new HybridCLRProfileInspection();
             if (!profile)
             {
-                result.Errors.Add("Select a schema 2 HybridCLR profile.");
+                result.Errors.Add("请选择格式版本为 2 的 HybridCLR 配置。");
                 return result;
             }
             void Check(Action action)
@@ -104,7 +104,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     var scripted = graph.TryGetValue(name, out var assembly);
                     if (scripted && external.ContainsKey(name))
                     {
-                        throw new InvalidDataException("An assembly is supplied by scripts and an external DLL: " + name);
+                        throw new InvalidDataException("同一程序集由脚本和外部 DLL 同时提供：" + name);
                     }
                     if (scripted)
                     {
@@ -121,7 +121,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     }
                     else
                     {
-                        throw new InvalidDataException("No Player script or external DLL supplies: " + name);
+                        throw new InvalidDataException("Player 脚本和外部 DLL 均未提供该程序集：" + name);
                     }
                 }
                 var selected = HybridCLRBuildPipeline.SelectAssemblies(profile,
@@ -132,9 +132,9 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             });
             if (EditorUtility.IsDirty(profile))
             {
-                result.Warnings.Add("Save the selected profile explicitly before a formal build.");
+                result.Warnings.Add("正式构建前请手动保存所选配置。");
             }
-            result.Warnings.Add("Run the formal build and verify the native Player separately from this inspection.");
+            result.Warnings.Add("请另行执行正式构建并验证原生 Player。");
             return result;
         }
 
@@ -142,7 +142,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating || BuildPipeline.isBuildingPlayer)
             {
-                throw new InvalidOperationException("Edit profiles in a settled Editor.");
+                throw new InvalidOperationException("请等待 Editor 空闲后再编辑配置。");
             }
         }
     }

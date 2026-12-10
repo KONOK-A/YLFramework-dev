@@ -1,5 +1,4 @@
 using UnityEditor;
-using UnityEngine;
 using YLFramework.Audio;
 
 namespace YLFramework.Editor.Audio
@@ -8,28 +7,36 @@ namespace YLFramework.Editor.Audio
     [CustomEditor(typeof(AudioMixerConfig)), CanEditMultipleObjects]
     public sealed class AudioMixerConfigEditor : UnityEditor.Editor
     {
+        private const string OutputGroupHint = "留空使用 Direct。修改资产后需显式应用。";
+        private bool _isMixerOpen = true;
+        private bool _isOutputsOpen = true;
+
         /// <summary>以支持 Undo 的序列化方式提交 Mixer 与组引用，逐资产校验但不应用路由。</summary>
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
-            AudioInspectorUtility.Field(serializedObject, "mixer");
-            EditorGUILayout.LabelField("Category Routing", EditorStyles.boldLabel);
-            AudioInspectorUtility.Field(serializedObject, "musicGroup");
-            AudioInspectorUtility.Field(serializedObject, "voiceGroup");
-            AudioInspectorUtility.Field(serializedObject, "soundGroup");
-            EditorGUILayout.HelpBox("Mixer routing is optional. Each empty Group means Direct, not 'keep previous routing'. Applying this asset replaces all three category routes; editing the asset alone does not apply it.", MessageType.Info);
+            if (AudioInspectorUtility.Section("Mixer", ref _isMixerOpen))
+            {
+                AudioInspectorUtility.Field(serializedObject, "mixer", "AudioMixer");
+            }
+
+            if (AudioInspectorUtility.Section("分类输出组", ref _isOutputsOpen))
+            {
+                AudioInspectorUtility.Field(serializedObject, "musicGroup", "音乐输出组", OutputGroupHint);
+                AudioInspectorUtility.Field(serializedObject, "voiceGroup", "语音输出组", OutputGroupHint);
+                AudioInspectorUtility.Field(serializedObject, "soundGroup", "音效输出组", OutputGroupHint);
+            }
+
             serializedObject.ApplyModifiedProperties();
+            var diagnostics = new AudioInspectorUtility.Diagnostics();
             foreach (var selected in targets)
             {
-                using (var serialized = new SerializedObject(selected))
+                var config = (AudioMixerConfig)selected;
+                if (diagnostics.Validate(config, config.Validate) &&
+                    !config.MusicGroup && !config.VoiceGroup && !config.SoundGroup)
                 {
-                    var config = (AudioMixerConfig)selected;
-                    AudioInspectorUtility.Validate(serialized, config.Validate);
-                    if (!config.MusicGroup && !config.VoiceGroup && !config.SoundGroup)
-                    {
-                        AudioInspectorUtility.Message(serialized, "All Groups are empty. Apply clears all category Mixer routing to Direct.", MessageType.Warning);
-                    }
+                    diagnostics.Add(config, "输出组均为空。应用后所有分类将切到 Direct。", MessageType.Warning);
                 }
             }
         }

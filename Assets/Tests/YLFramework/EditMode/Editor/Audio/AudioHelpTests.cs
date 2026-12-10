@@ -65,7 +65,7 @@ namespace YLFramework.Tests.Audio
             Assert.That(overview.RelatedTypes.All(type => type.Assembly == typeof(AudioKit).Assembly), Is.True);
             StringAssert.Contains("直接复用 YL 池、Binding 和 Events", overview.SearchText);
             foreach (var contract in new[] { "AudioKit.PlayMusic(musicClip)", "AudioKit.PlayVoice(voiceClip)", "AudioKit.PlaySound(soundClip)",
-                         "AudioMusicPlayer", "Button.onClick", "AudioEmitter.Play", "Settings Slider", "SetValueWithoutNotify", "AudioListener",
+                         "AudioMusicPlayer", "Button.onClick", "AudioEmitter.Play", "音量设置滑条（Slider）", "SetValueWithoutNotify", "AudioListener",
                          "无需初始化", "MusicDefaults", "Defaults.Loop=false", "Volume=0", "Pitch=0", "不自动改 true",
                          "统一初始默认值", "全局 / 每 Clip 窗口 | 5 / 5 帧", "EveryOne 才关闭去重", "0 不是关闭去重",
                          "CrossFadeMusic API | EqualPower", "applyOnAwake=false、transitionDuration=0.5", "已有序列化选择不自动改写",
@@ -116,15 +116,25 @@ namespace YLFramework.Tests.Audio
                  (definition.Type.Namespace != null && definition.Type.Namespace.StartsWith("YLFramework.Audio.", StringComparison.Ordinal)))));
 
             var editor = Assembly.Load("YLFramework.Editor");
-            var provider = editor.GetType("YLFramework.Editor.Audio.AudioKitHelpProvider", true);
             var debug = editor.GetType("YLFramework.Editor.Audio.AudioKitDebugEditorWindow", true);
             var movedFrom = debug.GetCustomAttributesData().Single(attribute => attribute.AttributeType == typeof(MovedFromAttribute));
             CollectionAssert.AreEqual(new object[] { true, "Project.AudioKit.Editor", "Project.AudioKit.Editor", "AudioKitDebugEditorWindow" },
                 movedFrom.ConstructorArguments.Select(argument => argument.Value));
-            Assert.AreEqual("YLFramework/Audio/帮助", provider.GetMethod("Open", BindingFlags.Static | BindingFlags.NonPublic)
-                .GetCustomAttribute<MenuItem>().menuItem);
-            Assert.AreEqual("YLFramework/Audio/Debug", debug.GetMethod("Open", BindingFlags.Static | BindingFlags.NonPublic)
-                .GetCustomAttribute<MenuItem>().menuItem);
+            Assert.That(HelpRegistry.GetModules().Single(registration => registration.Id == "audiokit").DisplayName,
+                Is.EqualTo("AudioKit"));
+            var menu = debug.GetMethod("Open", BindingFlags.Static | BindingFlags.NonPublic).GetCustomAttribute<MenuItem>();
+            Assert.That(menu.menuItem, Is.EqualTo("YLFramework/诊断/音频诊断"));
+            Assert.That(menu.priority, Is.EqualTo(60));
+
+            var window = (EditorWindow)ScriptableObject.CreateInstance(debug);
+            try
+            {
+                Assert.That(window.titleContent.text, Is.EqualTo("YL 音频诊断"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+            }
         }
 
         [Test]
@@ -147,7 +157,7 @@ namespace YLFramework.Tests.Audio
                          "不重播", "不写 PlayerPrefs", "不自动绑定 Mixer", "不加载、卸载或销毁", "禁用/销毁不清全局配置", "不停止单次覆盖",
                          "未配置", "Awake 安静跳过", "显式 Apply", "已配置但非法仍报错", "Group=null", "保持自动 Apply 关闭",
                          "applyOnAwake 字段初始值 true", "Reset 设置 applyOnAwake=false、transitionDuration=0.5",
-                         "只绑定 Config 不自动应用或清全局路由", "Apply Routing On Awake", "运行时 AddComponent 不承诺 Reset" })
+                         "只绑定 Config 不自动应用或清全局路由", "在 Awake 时应用路由", "运行时 AddComponent 不承诺 Reset" })
             {
                 StringAssert.Contains(contract, mixer.SearchText);
             }
@@ -237,7 +247,7 @@ namespace YLFramework.Tests.Audio
                           "不先 Stop 旧曲", "只停自有目标及旧尾轨", "截断自己的旧尾轨", "长期存活的音乐所有者",
                            "useGlobalPlaySoundMode", "字段缺省 true", "playSoundMode=EveryOne", "显式保存 false", "AddComponent",
                           "options.PlaySoundMode=null", "空候选", "旧循环", "空 Clip", "旧音乐", "duration/curve",
-                          "Advanced 默认折叠", "隐藏字段不静默清空", "新增项 Weight=1", "旧 Weight=0" })
+                          "「高级设置」默认折叠", "隐藏字段不静默清空", "新增项 Weight=1", "旧 Weight=0" })
             {
                 StringAssert.Contains(contract, components.SearchText);
             }

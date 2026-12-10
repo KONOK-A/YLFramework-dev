@@ -37,6 +37,7 @@ namespace YLFramework.Audio
         internal static bool IsClosing => _isShuttingDown || _isQuitting ||
             Application.isPlaying && !YLFramework.Singletons.SingletonSessionState.CanRunExecution;
         internal static AudioKitSettings CurrentSettings => _settings;
+        internal static PlaySoundModes CurrentPlaySoundMode => _channels?.DefaultPlaySoundMode ?? PlaySoundModes.EveryOne;
         internal static SoundDeduplicator Channels
         {
             get
@@ -282,10 +283,13 @@ namespace YLFramework.Audio
         public enum PlaySoundModes
         {
             /// <summary>允许所有请求，不做去重。默认值。</summary>
+            [InspectorName("允许全部")]
             EveryOne,
             /// <summary>拒绝在共享全局帧窗口内已接纳过的同一 Clip 实例的请求；窗口由第一个落在窗口外的接纳重新开始计算。</summary>
+            [InspectorName("共享帧窗口去重")]
             IgnoreSameSoundInGlobalFrames,
             /// <summary>拒绝在该 Clip 实例自身帧窗口内已接纳过的同一实例的请求。</summary>
+            [InspectorName("按音频片段的帧窗口去重")]
             IgnoreSameSoundInSoundFrames
         }
         /// <summary>Sound 请求的默认去重模式；单个请求可通过自己的 PlaySoundMode 覆盖。读取会初始化 Settings。</summary>

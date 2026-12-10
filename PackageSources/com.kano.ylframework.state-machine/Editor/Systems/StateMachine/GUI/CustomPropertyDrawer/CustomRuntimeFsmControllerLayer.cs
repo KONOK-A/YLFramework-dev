@@ -1,149 +1,132 @@
-using System.Collections;
-using System.Collections.Generic;
+using System;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.UIElements;
 using YLFramework.StateMachine;
 
 namespace YLFramework.Editor.StateMachine
 {
-
-    /// <summary>绘制宿主的命名配置层，通过序列化属性提交名称并修正新增层造成的重名。</summary>
+    /// <summary>按 Inspector 宽度绘制源配置层，字段编辑由所属 SerializedObject 提交。</summary>
     [CustomPropertyDrawer(typeof(RuntimeFsmControllerLayer))]
     public class CustomRuntimeFsmControllerLayer : PropertyDrawer
     {
+        private const float StackedViewWidth = 360f;
+        private const float StackedLabelWidth = 72f;
+        private const float ColumnGap = 6f;
+        private static readonly GUIContent _nameLabel = new GUIContent("层名",
+            "同一宿主内使用唯一名称，供代码按层名查询当前状态或移除该层。");
+        private static readonly GUIContent _configurationLabel = new GUIContent("配置资产",
+            "绑定该层使用的 RuntimeFsmController 源资产。运行时每层使用独立副本。");
+        private static readonly GUIContent _nameFieldHelp = new GUIContent(string.Empty, _nameLabel.tooltip);
+        private static readonly GUIContent _configurationFieldHelp = new GUIContent(string.Empty, _configurationLabel.tooltip);
 
-        private GUIContent _empty;
+        private static bool IsStacked => EditorGUIUtility.currentViewWidth < StackedViewWidth;
 
-        private int _count;
+        internal static float RowHeight => IsStacked
+            ? EditorGUIUtility.singleLineHeight * 2f + EditorGUIUtility.standardVerticalSpacing
+            : EditorGUIUtility.singleLineHeight;
 
-        /// <summary>绘制层名及配置引用，层数变化时修正重复名称，名称修改通过所属 SerializedObject 提交。</summary>
-        /// <param name="rect">属性绘制区域。</param>
-        /// <param name="property">指向宿主配置层的序列化属性。</param>
-        /// <param name="label">Unity 提供的属性标签，此布局不直接绘制。</param>
+        /// <summary>显示层名与配置资产，保留原生混合值及 Prefab 属性菜单。</summary>
         public override void OnGUI(Rect rect, SerializedProperty property, GUIContent label)
         {
-            rect.height = base.GetPropertyHeight(property, label);
-
+            using var scope = new EditorGUI.PropertyScope(rect, label, property);
             var name = property.FindPropertyRelative("name");
             var controller = property.FindPropertyRelative("controller");
+            var line = new Rect(rect.x, rect.y, rect.width, EditorGUIUtility.singleLineHeight);
 
-            FsmController fsmController = property.serializedObject.targetObject as FsmController;
-
-            if (fsmController.RuntimeFsmControllerLayers.Count != _count)
+            if (IsStacked)
             {
-                _count = fsmController.RuntimeFsmControllerLayers.Count;
-
-                for (int i = _count - 1; i >= 0; i--)
+                float savedLabelWidth = EditorGUIUtility.labelWidth;
+                try
                 {
+                    EditorGUIUtility.labelWidth = Mathf.Min(savedLabelWidth, StackedLabelWidth);
+                    DrawLayerName(line, name, _nameLabel);
+                    line.y += line.height + EditorGUIUtility.standardVerticalSpacing;
+                    EditorGUI.PropertyField(line, controller, _configurationLabel);
+                }
+                finally
+                {
+                    EditorGUIUtility.labelWidth = savedLabelWidth;
+                }
 
-                    bool isRepeat = false;
+                return;
+            }
 
-                    for (int j = 0; j < _count; j++)
+            float nameWidth = Mathf.Max(0f, (line.width - ColumnGap) * .36f);
+            var nameRect = new Rect(line.x, line.y, nameWidth, line.height);
+            var configurationRect = new Rect(nameRect.xMax + ColumnGap, line.y,
+                Mathf.Max(0f, line.width - nameWidth - ColumnGap), line.height);
+            DrawLayerName(nameRect, name, GUIContent.none);
+            EditorGUI.PropertyField(configurationRect, controller, GUIContent.none);
+            // 宽栏两列没有文字标签，沿用原输入框范围提供提示。
+            GUI.Label(nameRect, _nameFieldHelp, GUIStyle.none);
+            GUI.Label(configurationRect, _configurationFieldHelp, GUIStyle.none);
+        }
+
+        private static void DrawLayerName(Rect rect, SerializedProperty name, GUIContent label)
+        {
+            using var scope = new EditorGUI.PropertyScope(rect, label, name);
+            using var change = new EditorGUI.ChangeCheckScope();
+            string value = EditorGUI.DelayedTextField(rect, scope.content, name.stringValue);
+            if (!change.changed)
+            {
+                return;
+            }
+
+            string error = ValidateLayerName(name, value);
+            if (error == null)
+            {
+                name.stringValue = value;
+            }
+            else
+            {
+                ShowLayerMessage(error);
+            }
+        }
+
+        internal static void ShowLayerMessage(string message)
+        {
+            var window = EditorWindow.focusedWindow;
+            if (window)
+            {
+                window.ShowNotification(new GUIContent(message));
+            }
+        }
+
+        internal static string ValidateLayerName(SerializedProperty name, string value)
+        {
+            string path = name.propertyPath;
+            if (!path.StartsWith(FsmControllerInspector.LayersPath + ".Array.data[", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return "层名不能为空。";
+            }
+
+            foreach (var selected in name.serializedObject.targetObjects)
+            {
+                if (!selected)
+                {
+                    continue;
+                }
+
+                using var source = new SerializedObject(selected);
+                using var layers = source.FindProperty(FsmControllerInspector.LayersPath);
+                for (int i = 0; i < layers.arraySize; i++)
+                {
+                    var siblingName = layers.GetArrayElementAtIndex(i).FindPropertyRelative("name");
+                    if (siblingName.propertyPath != path && siblingName.stringValue == value)
                     {
-                        if (i == j)
-                        {
-                            continue;
-                        }
-
-                        if (fsmController.RuntimeFsmControllerLayers[i].name == fsmController.RuntimeFsmControllerLayers[j].name)
-                        {
-                            isRepeat = true;
-                        }
+                        return $"「{selected.name}」已有同名层「{value}」。";
                     }
-
-                    if (isRepeat)
-                    {
-                        var layers = property.serializedObject.FindProperty("runtimeFsmControllerLayers");
-                        var layerName = layers.GetArrayElementAtIndex(i).FindPropertyRelative("name");
-                        layerName.stringValue = GetLayerName(fsmController, i);
-                        layerName.serializedObject.ApplyModifiedProperties();
-                    }
-
-                }
-
-            }
-
-            if (fsmController.RuntimeFsmControllerLayers.Count == 1)
-            {
-                if (string.IsNullOrEmpty(fsmController.RuntimeFsmControllerLayers[0].name))
-                {
-                    var layers = property.serializedObject.FindProperty("runtimeFsmControllerLayers");
-                    var layerName = layers.GetArrayElementAtIndex(0).FindPropertyRelative("name");
-                    layerName.stringValue = "Layer 0";
-                    layerName.serializedObject.ApplyModifiedProperties();
                 }
             }
 
-            rect.width /= 4;
-
-            string nameValue = name.stringValue;
-            EditorGUI.BeginChangeCheck();
-            nameValue = EditorGUI.DelayedTextField(rect, nameValue);
-            if (EditorGUI.EndChangeCheck())
-            {
-                if (IsContainName(fsmController, nameValue))
-                {
-                    EditorWindow.focusedWindow.ShowNotification(new GUIContent(string.Format("名称:{0}已经存在!", nameValue)));
-                }
-                else
-                {
-                    name.stringValue = nameValue;
-                    name.serializedObject.ApplyModifiedProperties();
-                }
-            }
-
-            rect.x += rect.width + 3;
-            rect.width *= 3;
-            rect.width -= 2;
-
-            if (_empty == null)
-            {
-                _empty = new GUIContent();
-            }
-
-            EditorGUI.PropertyField(rect, controller, _empty);
-
+            return null;
         }
 
-        /// <summary>按完整名称查询当前层列表，用于重名拒绝和候选层名生成。</summary>
-        private bool IsContainName(FsmController controller, string name)
-        {
-            foreach (var item in controller.RuntimeFsmControllerLayers)
-            {
-                if (item.name == name)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>在默认单行属性高度上追加一像素间距。</summary>
-        /// <param name="property">当前配置层属性。</param>
-        /// <param name="label">属性标签。</param>
-        /// <returns>该层在 Inspector 中占用的高度。</returns>
-        public override float GetPropertyHeight(SerializedProperty property, GUIContent label)
-        {
-            return base.GetPropertyHeight(property, label) + 1;
-        }
-
-        /// <summary>从指定序号起递增，生成当前层列表尚未使用的层名称。</summary>
-        private string GetLayerName(FsmController controller, int index = 0)
-        {
-            string name = string.Empty;
-
-            do
-            {
-                name = string.Format("Layer {0}", index);
-                index++;
-            } while (IsContainName(controller, name));
-
-            return name;
-
-        }
-
+        public override float GetPropertyHeight(SerializedProperty property, GUIContent label) => RowHeight;
     }
-
 }

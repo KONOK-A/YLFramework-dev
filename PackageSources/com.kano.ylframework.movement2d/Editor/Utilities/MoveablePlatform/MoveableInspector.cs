@@ -1,246 +1,464 @@
-using System.Collections;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
-using UnityEngine.Events;
 using YLFramework.Editor.Common;
 using YLFramework.Platform2D;
 
 namespace YLFramework.Editor.Platform2D
 {
-
-    /// <summary>编辑移动对象的世界坐标路径或 Transform 路径，并提供路径校验、事件配置和 Scene 操作柄。</summary>
+    /// <summary>编辑移动参数及路径源，并为世界坐标路径提供显式的 Scene 编辑。</summary>
     [CustomEditor(typeof(Moveable), true)]
     public class MoveableInspector : UnityEditor.Editor
     {
+        private List<SerializedProperty> _properties;
+        private UnityEventDrawer _eventDrawer;
+        private SerializedProperty _positionType;
+        private SerializedProperty _onStartRun;
+        private SerializedProperty _onMove;
+        private SerializedProperty _onPause;
+        private SerializedProperty _onStop;
+        private SerializedProperty _worldNodePositions;
+        private SerializedProperty _transformNodes;
+        private ReorderableList _worldNodes;
+        private bool _showWorldNodes = true;
+        private bool _showMovement = true;
+        private bool _showEvents;
+        private int _sceneNodeCount;
+        private Vector3 _selectedWorldPoint;
 
-        private List<SerializedProperty> _serializedProperties;
+        private Moveable Moveable => target as Moveable;
 
-        //private SerializedProperty m_Script = null;
-
-        private SerializedProperty _positionType = null;
-        private SerializedProperty _transforms = null;
-        private SerializedProperty _positions = null;
-
-        private SerializedProperty _onStartRun = null;
-        private SerializedProperty _onMove = null;
-        private SerializedProperty _onPause = null;
-        private SerializedProperty _onStop = null;
-
-        private ReorderableList _reorderableList = null;
-
-        //private bool foldout = false;
-
-        private bool _showPositions = false;
-
-        private Moveable _moveable;
-
-        private Vector3 _snap = new Vector3(0.1f, 0.1f, 0.01f);
-
-        /// <summary>缓存序列化属性，为本 Inspector 新建坐标列表并挂接绘制、添加与选择回调。</summary>
         private void OnEnable()
         {
-            _serializedProperties = serializedObject.GetAllSerializedProperty();
-            //m_Script = serializedObject.FindProperty("m_Script");
-
+            _eventDrawer = new UnityEventDrawer();
+            _properties = serializedObject.GetAllSerializedProperty();
             _positionType = serializedObject.FindProperty("positionType");
-            _transforms = serializedObject.FindProperty("transforms");
-            _positions = serializedObject.FindProperty("positions");
-
             _onStartRun = serializedObject.FindProperty("onStartRun");
             _onMove = serializedObject.FindProperty("onMove");
             _onPause = serializedObject.FindProperty("onPause");
             _onStop = serializedObject.FindProperty("onStop");
-
-            _reorderableList = new ReorderableList(serializedObject, _positions);
-            _reorderableList.headerHeight = 1;
-            _reorderableList.drawElementCallback += OnDrawElementCallback;
-            _reorderableList.onAddCallback += OnAddCallback;
-            _reorderableList.onSelectCallback += OnSelect;
-            _moveable = target as Moveable;
+            _worldNodePositions = serializedObject.FindProperty("positions");
+            _worldNodes = CreateWorldNodeList(_worldNodePositions);
+            _transformNodes = serializedObject.FindProperty("transforms");
+            Undo.undoRedoPerformed += ClearListSelection;
         }
 
+        private void OnDisable()
+        {
+            Undo.undoRedoPerformed -= ClearListSelection;
+            MovementSceneEditing.Finish(this);
 
+            _eventDrawer = null;
+            _worldNodes = null;
+            _positionType?.Dispose();
+            _onStartRun?.Dispose();
+            _onMove?.Dispose();
+            _onPause?.Dispose();
+            _onStop?.Dispose();
+            _worldNodePositions?.Dispose();
+            _transformNodes?.Dispose();
+            if (_properties != null)
+            {
+                foreach (var property in _properties)
+                {
+                    property.Dispose();
+                }
 
+                _properties = null;
+            }
+        }
 
-        /// <summary>绘制通用属性、当前路径模式及事件，应用序列化修改后显示路径校验结果。</summary>
         public override void OnInspectorGUI()
         {
+            if (!Moveable)
+            {
+                return;
+            }
 
             serializedObject.Update();
+            DrawPathSource();
 
-            //EditorGUI.BeginDisabledGroup(true);
-            //EditorGUILayout.PropertyField(m_Script);
-            //EditorGUI.EndDisabledGroup();
-
-            foreach (var item in _serializedProperties)
+            EditorGUILayout.Space();
+            _showMovement = EditorGUILayout.Foldout(_showMovement, "移动参数", true);
+            if (_showMovement)
             {
-                //if (item.displayName == "Script") continue;
-                if (item.name == _positionType.name)
-                {
-                    continue;
-                }
-
-                if (item.name == _transforms.name)
-                {
-                    continue;
-                }
-
-                if (item.name == _positions.name)
-                {
-                    continue;
-                }
-
-                if (item.name == _onStartRun.name)
-                {
-                    continue;
-                }
-
-                if (item.name == _onMove.name)
-                {
-                    continue;
-                }
-
-                if (item.name == _onPause.name)
-                {
-                    continue;
-                }
-
-                if (item.name == _onStop.name)
-                {
-                    continue;
-                }
-
-                EditorGUI.BeginDisabledGroup(item.IsScript());
-                EditorGUILayout.PropertyField(item);
-                EditorGUI.EndDisabledGroup();
+                DrawMovementFields();
             }
 
-            EditorGUILayout.PropertyField(_positionType);
-
-            if (_positionType.enumValueIndex == 0)
+            EditorGUILayout.Space();
+            _showEvents = EditorGUILayout.Foldout(_showEvents, "事件", true);
+            if (_showEvents)
             {
-                _showPositions = EditorGUILayout.Foldout(_showPositions, "Positions");
+                MovementInspectorEvents.Draw(_eventDrawer, _onStartRun, "开始移动时");
+                MovementInspectorEvents.Draw(_eventDrawer, _onMove, "提交位置前", "onMove · 参数为本次目标世界坐标。");
+                MovementInspectorEvents.Draw(_eventDrawer, _onPause, "暂停或恢复时");
+                MovementInspectorEvents.Draw(_eventDrawer, _onStop, "停止移动时");
+            }
 
-                if (_showPositions)
+            if (serializedObject.ApplyModifiedProperties())
+            {
+                if (MovementSceneEditing.IsEditing(this))
                 {
-                    _reorderableList.DoLayoutList();
+                    SelectWorldRow(MovementSceneEditing.SelectedIndex);
                 }
+                SceneView.RepaintAll();
+            }
+        }
+
+        private void DrawPathSource()
+        {
+            using (var changed = new EditorGUI.ChangeCheckScope())
+            {
+                EditorGUILayout.PropertyField(_positionType, new GUIContent("路径来源", _positionType.tooltip));
+                if (changed.changed)
+                {
+                    MovementSceneEditing.FinishForTarget(Moveable);
+                    ClearListSelection();
+                }
+            }
+
+            switch ((PositionType)_positionType.intValue)
+            {
+                case PositionType.Positions:
+                    DrawWorldNodes();
+                    break;
+                case PositionType.Transforms:
+                    DrawTransformNodes();
+                    break;
+            }
+
+            if (TryMeasurePath(serializedObject, out int count, out float distance, out string error))
+            {
+                EditorGUILayout.LabelField($"节点 {count} 个 · 单程距离 {distance:G6}");
             }
             else
-            {
-                EditorGUILayout.PropertyField(_transforms);
-            }
-
-            _onStartRun.isExpanded = EditorGUILayout.Foldout(_onStartRun.isExpanded, "事件");
-
-            if (_onStartRun.isExpanded)
-            {
-                EditorGUILayout.PropertyField(_onStartRun);
-                EditorGUILayout.PropertyField(_onMove);
-                EditorGUILayout.PropertyField(_onPause);
-                EditorGUILayout.PropertyField(_onStop);
-            }
-
-
-            serializedObject.ApplyModifiedProperties();
-            if (!_moveable.ValidatePath(out string error))
             {
                 EditorGUILayout.HelpBox(error, MessageType.Error);
             }
         }
 
-        /// <summary>编辑指定世界坐标路径点，值变化时应用到移动对象。</summary>
-        private void OnDrawElementCallback(Rect rect, int index, bool isActive, bool isFocused)
+        private void DrawWorldNodes()
         {
-            EditorGUI.BeginChangeCheck();
-
-            SerializedProperty property = _reorderableList.serializedProperty.GetArrayElementAtIndex(index);
-            property.vector3Value = EditorGUI.Vector3Field(rect, "", property.vector3Value);
-
-            if (EditorGUI.EndChangeCheck())
+            _showWorldNodes = DrawNodeFoldout(_worldNodes.serializedProperty, _showWorldNodes, "世界坐标路径");
+            if (!_showWorldNodes)
             {
-                serializedObject.ApplyModifiedProperties();
+                MovementSceneEditing.Finish(this);
+                _worldNodes.index = -1;
+                return;
             }
 
+            _worldNodes.DoLayoutList();
+            bool isEditing = MovementSceneEditing.IsEditing(this);
+            using var disabled = new EditorGUI.DisabledScope(
+                !isEditing && (!MovementSceneEditing.CanEdit(Moveable) || _worldNodes.count == 0));
+            if (GUILayout.Button(isEditing ? "完成编辑" : "编辑路径"))
+            {
+                if (isEditing)
+                {
+                    MovementSceneEditing.Finish(this);
+                }
+                else
+                {
+                    _sceneNodeCount = _worldNodes.count;
+                    MovementSceneEditing.Begin(this, DrawSceneEditing, SelectWorldRow, _worldNodes.index);
+                }
+            }
         }
 
-        /// <summary>添加世界坐标路径点，起点取对象当前位置，后续点沿已有方向外推并应用。</summary>
-        private void OnAddCallback(ReorderableList list)
+        private void DrawTransformNodes()
         {
-            Vector3 target = Vector3.zero;
-
-            int size = list.serializedProperty.arraySize;
-
-            list.serializedProperty.InsertArrayElementAtIndex(size);
-            SerializedProperty property = list.serializedProperty.GetArrayElementAtIndex(size);
-
-            if (size == 0)
-            {
-                target = _moveable.transform.position;
-            }
-            else if (size == 1)
-            {
-                target = list.serializedProperty.GetArrayElementAtIndex(0).vector3Value + Vector3.right;
-            }
-            else
-            {
-                SerializedProperty last2 = list.serializedProperty.GetArrayElementAtIndex(size - 2);
-                SerializedProperty last1 = list.serializedProperty.GetArrayElementAtIndex(size - 1);
-
-                target = (last1.vector3Value - last2.vector3Value).normalized + last1.vector3Value;
-            }
-
-            property.vector3Value = target;
-            serializedObject.ApplyModifiedProperties();
-        }
-
-        /// <summary>为坐标模式下选中的有效路径点显示位置操作柄，通过序列化属性提交拖动结果。</summary>
-        private void OnSceneGUI()
-        {
-
-            if (_positionType.enumValueIndex != 0 || _reorderableList.index < 0 || _reorderableList.index >= _positions.arraySize)
+            MovementSceneEditing.Finish(this);
+            var label = new GUIContent("Transform 路径节点", _transformNodes.tooltip);
+            EditorGUILayout.PropertyField(_transformNodes, label, true);
+            if (!_transformNodes.isExpanded)
             {
                 return;
             }
 
-            SerializedProperty property = _reorderableList.serializedProperty.GetArrayElementAtIndex(_reorderableList.index);
-
-            if (property == null)
+            var sceneView = SceneView.lastActiveSceneView;
+            var button = EditorGUILayout.GetControlRect();
+            using var disabled = new EditorGUI.DisabledScope(!sceneView || _transformNodes.arraySize == 0);
+            if (!EditorGUI.DropdownButton(button, new GUIContent("定位节点"), FocusType.Keyboard))
             {
                 return;
             }
 
-            EditorGUI.BeginChangeCheck();
-
-
-            float size = HandleUtility.GetHandleSize(property.vector3Value) * 0.1f;
-
-            //Handles.color = Color.green;
-            //property.vector3Value = Handles.FreeMoveHandle(property.vector3Value, Quaternion.identity, size, snap, Handles.CubeHandleCap);
-
-            // 路径点本身就是世界坐标，不像平台捕获区域那样需要经对象 Transform 转回局部坐标。
-            property.vector3Value = Handles.PositionHandle(property.vector3Value, Quaternion.identity);
-
-            if (EditorGUI.EndChangeCheck())
+            var menu = new GenericMenu();
+            for (int index = 0; index < _transformNodes.arraySize; index++)
             {
-                EditorUtility.SetDirty(target);
-                serializedObject.ApplyModifiedProperties();
+                using var property = _transformNodes.GetArrayElementAtIndex(index);
+                var node = property.objectReferenceValue as Transform;
+                string name = MoveableGizmos.PathLabel(index);
+                if (node && MoveableGizmos.IsFinite(node.position))
+                {
+                    string objectName = node.name.Replace('/', '／');
+                    menu.AddItem(new GUIContent($"{name} · {objectName}"), false, () =>
+                    {
+                        if (sceneView && node && MoveableGizmos.IsFinite(node.position))
+                        {
+                            sceneView.Frame(new Bounds(node.position, Vector3.one), false);
+                        }
+                    });
+                }
+                else
+                {
+                    menu.AddDisabledItem(new GUIContent($"{name} · 引用不可用"));
+                }
             }
-
-
+            menu.DropDown(button);
         }
 
-        /// <summary>选择列表项后请求活动 Scene 视图重绘，以更新对应位置操作柄。</summary>
-        private void OnSelect(ReorderableList list)
+        private static bool DrawNodeFoldout(SerializedProperty nodes, bool expanded, string title)
         {
-            if (SceneView.lastActiveSceneView)
+            var rect = EditorGUILayout.GetControlRect();
+            using var scope = new EditorGUI.PropertyScope(rect, new GUIContent(title), nodes);
+            return EditorGUI.Foldout(rect, expanded, scope.content, true);
+        }
+
+        private void DrawMovementFields()
+        {
+            foreach (var property in _properties)
             {
-                SceneView.lastActiveSceneView.Repaint();
+                switch (property.name)
+                {
+                    case "positionType":
+                    case "positions":
+                    case "transforms":
+                    case "onStartRun":
+                    case "onMove":
+                    case "onPause":
+                    case "onStop":
+                        continue;
+                }
+
+                using var disabled = new EditorGUI.DisabledScope(property.IsScript());
+                string label = property.name switch
+                {
+                    "m_Script" => "脚本",
+                    "speed" => "移动速度",
+                    "updateMode" => "固定步长",
+                    "moveType" => "移动模式",
+                    "delay" => "启动延迟（秒）",
+                    "runOnAwake" => "Awake 时自动启动",
+                    _ => property.displayName
+                };
+                string tooltip = property.name == "updateMode"
+                    ? "UpdateMode · FixedUpdate 中使用受时间缩放影响或未缩放的固定步长。"
+                    : property.tooltip;
+                EditorGUILayout.PropertyField(property, new GUIContent(label, tooltip), true);
             }
         }
 
+        private ReorderableList CreateWorldNodeList(SerializedProperty property)
+        {
+            var list = new ReorderableList(serializedObject, property, true, false, true, true);
+            float line = EditorGUIUtility.singleLineHeight;
+            float spacing = EditorGUIUtility.standardVerticalSpacing;
+            list.elementHeight = line * 2 + spacing + 4;
+            list.drawElementCallback = (rect, index, _, _) => DrawWorldNodeRow(list, rect, index);
+            list.onAddCallback = AddWorldNode;
+            list.onChangedCallback = ClearListSelection;
+            list.onSelectCallback = selected => MovementSceneEditing.Select(this, selected.index);
+            list.index = -1;
+            return list;
+        }
+
+        private void DrawWorldNodeRow(ReorderableList list, Rect rect, int index)
+        {
+            if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && rect.Contains(Event.current.mousePosition))
+            {
+                list.index = index;
+                MovementSceneEditing.Select(this, index);
+            }
+
+            using var element = list.serializedProperty.GetArrayElementAtIndex(index);
+            rect.y += 2;
+            rect.height = EditorGUIUtility.singleLineHeight;
+            EditorGUI.LabelField(rect, MoveableGizmos.PathLabel(index));
+            rect.y += rect.height + EditorGUIUtility.standardVerticalSpacing;
+            EditorGUI.PropertyField(rect, element, GUIContent.none, false);
+        }
+
+        private void AddWorldNode(ReorderableList list)
+        {
+            var nodes = list.serializedProperty;
+            int index = nodes.arraySize;
+            Vector3 point = Moveable.transform.position;
+            if (index > 0)
+            {
+                using var last = nodes.GetArrayElementAtIndex(index - 1);
+                point = last.vector3Value + Vector3.right;
+                if (index > 1)
+                {
+                    using var previous = nodes.GetArrayElementAtIndex(index - 2);
+                    point = last.vector3Value + (last.vector3Value - previous.vector3Value).normalized;
+                }
+            }
+
+            nodes.InsertArrayElementAtIndex(index);
+            using var element = nodes.GetArrayElementAtIndex(index);
+            element.vector3Value = point;
+        }
+
+        private void ClearListSelection(ReorderableList list) => ClearListSelection();
+
+        private void ClearListSelection()
+        {
+            _worldNodes.index = -1;
+            MovementSceneEditing.ClearSelection(Moveable);
+            SceneView.RepaintAll();
+        }
+
+        private void SelectWorldRow(int index)
+        {
+            _worldNodes.index = index;
+            var nodes = _worldNodes.serializedProperty;
+            if (index >= 0 && index < nodes.arraySize)
+            {
+                using var point = nodes.GetArrayElementAtIndex(index);
+                _selectedWorldPoint = point.vector3Value;
+            }
+        }
+
+        private void DrawSceneEditing()
+        {
+            serializedObject.Update();
+            if (!_showWorldNodes || (PositionType)_positionType.intValue != PositionType.Positions)
+            {
+                MovementSceneEditing.Finish(this);
+                return;
+            }
+
+            var nodes = _worldNodes.serializedProperty;
+            if (nodes.arraySize != _sceneNodeCount)
+            {
+                _sceneNodeCount = nodes.arraySize;
+                ClearListSelection();
+            }
+
+            int selected = MovementSceneEditing.SelectedIndex;
+            if (selected >= 0 && selected < nodes.arraySize)
+            {
+                using var point = nodes.GetArrayElementAtIndex(selected);
+                if (!point.vector3Value.Equals(_selectedWorldPoint))
+                {
+                    ClearListSelection();
+                    selected = -1;
+                }
+            }
+
+            for (int index = 0; index < nodes.arraySize; index++)
+            {
+                using var node = nodes.GetArrayElementAtIndex(index);
+                var point = node.vector3Value;
+                if (index != selected && MoveableGizmos.IsFinite(point) && MoveableGizmos.DrawSelectionMarker(point))
+                {
+                    MovementSceneEditing.Select(this, index);
+                }
+            }
+
+            selected = MovementSceneEditing.SelectedIndex;
+            if (selected < 0 || selected >= nodes.arraySize)
+            {
+                return;
+            }
+
+            using var element = nodes.GetArrayElementAtIndex(selected);
+            var position = element.vector3Value;
+            if (!MoveableGizmos.IsFinite(position))
+            {
+                return;
+            }
+
+            using var scope = new Handles.DrawingScope(Matrix4x4.identity);
+            using var changed = new EditorGUI.ChangeCheckScope();
+            var moved = Handles.PositionHandle(position, Quaternion.identity);
+            if (changed.changed && MoveableGizmos.IsFinite(moved))
+            {
+                element.vector3Value = moved;
+                serializedObject.ApplyModifiedProperties();
+                _selectedWorldPoint = moved;
+            }
+        }
+
+        internal static bool TryMeasurePath(SerializedObject snapshot, out int count, out float distance, out string error)
+        {
+            count = 0;
+            distance = 0;
+            using var speed = snapshot.FindProperty("speed");
+            if (!MoveableGizmos.IsFinite(speed.floatValue) || speed.floatValue <= 0)
+            {
+                error = "移动速度必须为有限正数。";
+                return false;
+            }
+
+            using var delay = snapshot.FindProperty("delay");
+            if (!MoveableGizmos.IsFinite(delay.floatValue) || delay.floatValue < 0)
+            {
+                error = "启动延迟必须为有限非负数。";
+                return false;
+            }
+
+            using var source = snapshot.FindProperty("positionType");
+            var type = (PositionType)source.intValue;
+            if (type != PositionType.Positions && type != PositionType.Transforms)
+            {
+                error = "请选择有效的路径来源。";
+                return false;
+            }
+
+            bool usesTransforms = type == PositionType.Transforms;
+            using var nodes = snapshot.FindProperty(usesTransforms ? "transforms" : "positions");
+            count = nodes.arraySize;
+            if (count == 0)
+            {
+                error = "路径为空，请添加起始节点。";
+                return false;
+            }
+
+            var previous = Vector3.zero;
+            for (int index = 0; index < count; index++)
+            {
+                using var element = nodes.GetArrayElementAtIndex(index);
+                Vector3 point;
+                if (usesTransforms)
+                {
+                    var node = element.objectReferenceValue as Transform;
+                    if (!node)
+                    {
+                        error = $"{MoveableGizmos.PathLabel(index)} 缺少 Transform。";
+                        return false;
+                    }
+
+                    point = node.position;
+                }
+                else
+                {
+                    point = element.vector3Value;
+                }
+
+                if (!MoveableGizmos.IsFinite(point))
+                {
+                    error = $"{MoveableGizmos.PathLabel(index)} 的坐标必须有限。";
+                    return false;
+                }
+
+                if (index > 0)
+                {
+                    distance += Vector3.Distance(previous, point);
+                    if (!MoveableGizmos.IsFinite(distance))
+                    {
+                        error = $"累计距离在 {MoveableGizmos.PathLabel(index)} 处超出范围。";
+                        return false;
+                    }
+                }
+
+                previous = point;
+            }
+
+            error = null;
+            return true;
+        }
     }
-
 }

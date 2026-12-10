@@ -8,19 +8,19 @@ namespace YLFramework.Audio
     /// <remarks>Awake 只按配置应用路由；停用或销毁本组件不会清除全局路由及 Mixer 状态。</remarks>
     public sealed class AudioMixerController : MonoBehaviour
     {
-        [Tooltip("Routing configuration and Mixer used for explicit parameter and snapshot operations.")]
+        [Tooltip("分类路由配置，其中的混音器用于手动参数和快照操作。")]
         [SerializeField] private AudioMixerConfig config;
-        [Tooltip("Explicitly enable to apply routing in Awake. New Editor components leave global routing unchanged. Does not write parameters or transition snapshots.")]
+        [Tooltip("显式开启后，在 Awake 时应用路由。新建编辑器组件默认保留全局路由。此开关只影响路由。")]
         [SerializeField] private bool applyOnAwake = true;
-        [Tooltip("Explicit exposed parameter name; no automatic binding. Invoke SetParameter/SetVolume in Start or later, not Awake, OnEnable or AfterSceneLoad.")]
+        [Tooltip("填写需要手动控制的已暴露参数名称。请在 Start 或之后调用 SetParameter 或 SetVolume，避开 Awake、OnEnable 和 AfterSceneLoad。")]
         [SerializeField] private string parameterName;
-        [Tooltip("Used only by the explicit TransitionToSnapshot event. Must belong to the configured Mixer.")]
+        [Tooltip("用于显式调用 TransitionToSnapshot。快照须属于配置指定的混音器。")]
         [SerializeField] private AudioMixerSnapshot snapshot;
-        [Tooltip("Finite, non-negative transition seconds. New Editor components use 0.5 seconds; zero is an immediate switch. No transition starts automatically.")]
+        [Tooltip("过渡时长须为有限的非负秒数。新建编辑器组件默认为 0.5 秒，0 表示立即切换。过渡由调用方显式触发。")]
         [SerializeField] private float transitionDuration;
-        [Tooltip("Used only by the explicit TransitionToSnapshots event. All snapshots must belong to the configured Mixer.")]
+        [Tooltip("用于显式调用 TransitionToSnapshots。各快照须属于配置指定的混音器。")]
         [SerializeField] private AudioMixerSnapshot[] snapshots;
-        [Tooltip("One finite, non-negative weight per snapshot, with a positive total. Forwarded to Unity without normalization.")]
+        [Tooltip("每个快照对应一个有限的非负权重，权重总和须大于 0。权重会原样传给 Unity。")]
         [SerializeField] private float[] weights;
 
         /// <summary>新 Editor 组件默认不在 Awake 改全局路由，并提供半秒的显式过渡时长。</summary>

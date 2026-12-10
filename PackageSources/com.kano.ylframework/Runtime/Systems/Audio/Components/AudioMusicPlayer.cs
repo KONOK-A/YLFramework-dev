@@ -10,19 +10,19 @@ namespace YLFramework.Audio
     {
         [SerializeField] private AudioClip clip;
         [SerializeField] private bool loop = true;
-        [Tooltip("Play once in the first Start, not on every enable. Disabling stops this component's owned music and outgoing tail.")]
+        [Tooltip("只在首次 Start 时播放。停用会停止组件自有的音乐和淡出尾轨。")]
         [SerializeField] private bool playOnAwake = true;
-        [Tooltip("Request volume multiplier: 0 is silent, 1 is unchanged; values above 1 are allowed.")]
+        [Tooltip("请求音量倍率。0 为无声，1 为原始音量，可以大于 1。")]
         [SerializeField] private float volume = 1f;
-        [Tooltip("Inherit the Music default, override with a mixer group, or use Direct output. Only MixerGroup accepts a Group.")]
+        [Tooltip("可继承音乐默认路由、指定混音器组或直接输出。仅混音器组模式接受输出组引用。")]
         [SerializeField] private AudioOutputRoute outputRoute;
-        [Tooltip("Fade durations use clip seconds. Short clips compress both fades proportionally. Looping clips cannot use a tail fade.")]
+        [Tooltip("淡变时长以片段秒数计算。短片段会按比例压缩淡变时长。循环播放不支持尾部淡出。")]
         [SerializeField] private AudioAutoFade autoFade;
-        [Tooltip("Overlap music on Play. Disabling this owner also stops its outgoing tail.")]
+        [Tooltip("调用 Play 时交叉淡变。停用此组件也会停止自有的淡出尾轨。")]
         [SerializeField] private bool crossFadeOnPlay = false;
         [SerializeField] private float crossFadeDuration = 1f;
         [SerializeField] private bool crossFadeIgnoreTimeScale = true;
-        [Tooltip("New Editor and runtime components use EqualPower; explicitly saved Linear values stay unchanged. Only used when cross fade is enabled.")]
+        [Tooltip("新建组件在编辑器和运行时默认使用等功率曲线。已明确保存的线性曲线会保留。启用交叉淡变时才使用此配置。")]
         [SerializeField] private AudioCrossfadeCurve crossFadeCurve = AudioCrossfadeCurve.EqualPower;
 
         private readonly List<AudioHandle> _owned = new List<AudioHandle>(2);

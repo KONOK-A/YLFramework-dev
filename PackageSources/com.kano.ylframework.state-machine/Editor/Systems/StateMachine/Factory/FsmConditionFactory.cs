@@ -17,7 +17,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            UnityEditor.Undo.RecordObject(controller, "Change FSM Condition Value");
+            UnityEditor.Undo.RecordObject(controller, "修改状态机条件值");
             condition.targetValue = value;
             controller.Save();
         }
@@ -33,7 +33,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            UnityEditor.Undo.RecordObject(controller, "Change FSM Condition Comparison");
+            UnityEditor.Undo.RecordObject(controller, "修改状态机条件比较方式");
             condition.compareType = value;
             controller.Save();
         }
@@ -44,7 +44,7 @@ namespace YLFramework.Editor.StateMachine
         /// <returns>新追加的条件组。</returns>
         public static GroupCondition AddGroup(RuntimeFsmController controller, FsmTransitionData transition)
         {
-            UnityEditor.Undo.RecordObject(controller, "Add FSM Condition Group");
+            UnityEditor.Undo.RecordObject(controller, "添加状态机条件组");
             var group = new GroupCondition();
             transition.groupConditions.Add(group);
             controller.Save();
@@ -57,7 +57,7 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="group">要移除的条件组。</param>
         public static void RemoveGroup(RuntimeFsmController controller, FsmTransitionData transition, GroupCondition group)
         {
-            UnityEditor.Undo.RecordObject(controller, "Remove FSM Condition Group");
+            UnityEditor.Undo.RecordObject(controller, "移除状态机条件组");
             transition.groupConditions.Remove(group);
             controller.Save();
         }
@@ -67,7 +67,7 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="group">接收条件的附加组。</param>
         public static void AddGroupCondition(RuntimeFsmController controller, GroupCondition group)
         {
-            UnityEditor.Undo.RecordObject(controller, "Add FSM Group Condition");
+            UnityEditor.Undo.RecordObject(controller, "向状态机条件组添加条件");
             group.conditions.Add(CreateCondition(controller));
             controller.Save();
         }
@@ -83,7 +83,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            UnityEditor.Undo.RecordObject(controller, "Remove FSM Group Condition");
+            UnityEditor.Undo.RecordObject(controller, "从状态机条件组移除条件");
             group.conditions.RemoveAt(index);
             controller.Save();
         }
@@ -137,7 +137,7 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="transition">接收基础条件的过渡。</param>
         public static void CreateCondition(RuntimeFsmController controller, FsmTransitionData transition)
         {
-            UnityEditor.Undo.RecordObject(controller, "Create FSM Condition");
+            UnityEditor.Undo.RecordObject(controller, "创建状态机条件");
             FsmConditionData condition = CreateCondition(controller);
             transition.conditions.Add(condition);
             UnityEditor.EditorUtility.SetDirty(controller);
@@ -155,7 +155,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            UnityEditor.Undo.RecordObject(controller, "Delete FSM Condition");
+            UnityEditor.Undo.RecordObject(controller, "删除状态机条件");
             transition.conditions.RemoveAt(index);
 
 

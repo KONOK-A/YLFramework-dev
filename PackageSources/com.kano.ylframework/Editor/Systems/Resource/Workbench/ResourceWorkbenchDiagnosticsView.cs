@@ -38,8 +38,8 @@ namespace YLFramework.Editor.Resource
             _snapshotsTab = new Button(() => SwitchView(true))
             {
                 name = "workbench-diagnostics-snapshots-tab",
-                text = "责任快照",
-                tooltip = "查看手动采集的资源持有和待归还责任。详情可能含明文资源键、持有者和错误。"
+                text = "资源持有快照",
+                tooltip = "查看手动采集的 Scope、Lease 和待归还句柄。详情可能含原始资源键、持有者和错误。"
             };
             foreach (var tab in new[] { _eventsTab, _snapshotsTab })
             {
@@ -50,7 +50,7 @@ namespace YLFramework.Editor.Resource
             ResourceWorkbenchWindow.AddSectionHelp(Root, segments, "workbench-help-diagnostics",
                 "请求事件用于追查请求结果。每次预约只对下一次运行生效，资源会话启动后开始录制。" +
                 "退出运行时清空请求事件和淘汰计数。\n" +
-                "责任快照用于检查资源持有和待归还责任。在活动资源会话中手动采集，详情可能含明文资源键、持有者和错误。分享前请脱敏。");
+                "资源持有快照由活动资源会话手动采集。详情可能含原始资源键、持有者和错误，分享前请脱敏。");
             _body = new VisualElement();
             _body.AddToClassList("yl-diagnostics-body");
             Root.Add(_body);
@@ -210,7 +210,9 @@ namespace YLFramework.Editor.Resource
             private readonly Button _failed;
             private readonly ToolbarSearchField _search;
             private readonly Button _copy;
+            private readonly VisualElement _emptyView;
             private readonly Label _empty;
+            private readonly Button _clearFilters;
             private readonly Label _detail;
             private readonly EventRow _header;
             private readonly ListView _list;
@@ -225,23 +227,24 @@ namespace YLFramework.Editor.Resource
                 Root.AddToClassList("yl-settings-card");
                 Root.AddToClassList("yl-diagnostics-events");
 
-                var toolbar = Toolbar();
+                var toolbar = Toolbar("workbench-event-toolbar");
+                toolbar.AddToClassList("yl-diagnostics-record-controls");
                 _status = LiteralLabel("", "yl-diagnostics-status", "workbench-event-record-status");
                 toolbar.Add(_status);
                 _counts = LiteralLabel("", "yl-muted", "workbench-event-counts");
                 toolbar.Add(_counts);
                 _record = AddButton(toolbar, "workbench-event-record", "", ToggleRecording, "yl-primary");
 
-                var filters = Toolbar();
+                var filters = Toolbar("workbench-event-filters");
+                _search = AddSearch(filters, "workbench-event-filter", "yl-diagnostics-search", "搜索请求事件", state.Query);
+                _search.tooltip = "可搜索来源、阶段、类型、状态、编号、指纹或迟到标记。";
+                _search.RegisterValueChangedCallback(HandleQueryChange);
                 var filterTrack = new VisualElement();
                 filterTrack.AddToClassList("yl-diagnostics-filter-track");
                 filters.Add(filterTrack);
                 _all = AddButton(filterTrack, "workbench-event-all", "全部", () => FilterFailures(false), "yl-diagnostics-segment");
                 _failed = AddButton(filterTrack, "workbench-event-failures", "仅失败",
                     () => FilterFailures(true), "yl-diagnostics-segment");
-                _search = AddSearch(filters, "workbench-event-filter", "yl-diagnostics-search",
-                    "搜索来源、阶段、类型、状态、编号、指纹或迟到标记", state.Query);
-                _search.RegisterValueChangedCallback(HandleQueryChange);
                 _copy = ResourceWorkbenchWindow.AddCopyAction(filters, "workbench-event-copy", "复制筛选结果",
                     "已复制筛选结果", CopyResults);
                 _more = AddButton(filters, "workbench-event-more", "更多操作", ToggleMore, "yl-secondary");
@@ -269,8 +272,12 @@ namespace YLFramework.Editor.Resource
                 _list.selectionChanged += SelectRow;
                 Root.Add(_list);
 
-                _empty = LiteralLabel("", "yl-diagnostics-empty", "workbench-event-empty");
-                Root.Add(_empty);
+                _emptyView = new VisualElement();
+                _emptyView.AddToClassList("yl-diagnostics-empty");
+                _empty = LiteralLabel("", "yl-card-copy", "workbench-event-empty");
+                _emptyView.Add(_empty);
+                _clearFilters = AddButton(_emptyView, "workbench-event-clear-filters", "清除筛选", ClearFilters, "yl-secondary");
+                Root.Add(_emptyView);
                 _detail = LiteralLabel("", "yl-diagnostics-detail", "workbench-event-detail");
                 _detail.AddToClassList("yl-card-copy");
                 _detail.selection.isSelectable = true;
@@ -303,9 +310,9 @@ namespace YLFramework.Editor.Resource
                 get;
             }
 
-            private VisualElement Toolbar()
+            private VisualElement Toolbar(string name)
             {
-                var toolbar = new VisualElement();
+                var toolbar = new VisualElement { name = name };
                 toolbar.AddToClassList("yl-page-actions");
                 toolbar.AddToClassList("yl-diagnostics-controls");
                 Root.Add(toolbar);
@@ -325,17 +332,24 @@ namespace YLFramework.Editor.Resource
                 }
                 _controls = controls;
                 _record.SetEnabled(isPlaying ? controls.IsRecording || controls.HasService : controls.CanArm);
-                _record.text = isPlaying ? (controls.IsRecording ? "停止录制" : "开始录制") :
-                    (controls.IsArmed ? "取消预约" : "预约下次运行");
-                _record.tooltip = isPlaying
-                    ? (controls.IsRecording ? "停止接收新事件，保留已录制的记录。" : "为当前资源会话录制请求事件。")
-                    : (controls.IsArmed ? "取消已预约的下次运行录制。" :
-                        "预约只对下一次运行生效。资源会话启动后开始录制。本轮没有启动资源服务时，预约仍会失效。");
+                if (isPlaying)
+                {
+                    _record.text = controls.IsRecording ? "停止录制" : "开始录制";
+                    _record.tooltip = controls.IsRecording ? "停止录制后保留已有记录。" :
+                        controls.HasService ? null : "启动资源服务后可开始录制。";
+                }
+                else
+                {
+                    _record.text = controls.IsArmed ? "取消下次录制" : "下次运行时录制";
+                    _record.tooltip = controls.IsArmed ? null :
+                        "下次进入 Play Mode 后，资源会话启动时开始录制。即使本轮没有启动资源服务，预约也会失效。";
+                }
+
                 bool isActivelyRecording = isPlaying && controls.IsRecording && controls.HasService;
                 bool isWaiting = controls.IsWaiting || (isPlaying && controls.IsRecording && !controls.HasService);
                 _status.text = isPlaying
                     ? (isActivelyRecording ? "录制中" : isWaiting ? "本轮等待资源会话" : "已停止")
-                    : (controls.IsArmed ? "已预约下次运行" : "未预约");
+                    : (controls.IsArmed ? "已预约录制" : "未预约");
                 ApplyStatus(_status, isSuccess: isActivelyRecording, isWarning: controls.IsArmed || isWaiting);
             }
 
@@ -403,6 +417,15 @@ namespace YLFramework.Editor.Resource
                 RefreshFilter();
             }
 
+            private void ClearFilters()
+            {
+                _state.IsFailureFilterEnabled = false;
+                _state.Query = "";
+                _search.SetValueWithoutNotify("");
+                RefreshFilter();
+                (_search.Q<TextField>() as VisualElement ?? _search).Focus();
+            }
+
             private void RefreshFilter()
             {
                 _all.EnableInClassList("yl-tab-active", !_state.IsFailureFilterEnabled);
@@ -429,8 +452,11 @@ namespace YLFramework.Editor.Resource
                 ShowDetail(selectedIndex < 0 ? null : _shown[selectedIndex]);
                 _copy.SetEnabled(_shown.Count != 0);
                 _empty.text = _state.Events.Length == 0 ? "暂无事件。可在运行前预约，或在活动资源会话中开始录制。" : "没有匹配的事件。";
-                _empty.style.display = _shown.Count == 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                _emptyView.style.display = _shown.Count == 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                _clearFilters.style.display = _state.IsFailureFilterEnabled || _state.Query.Length > 0
+                    ? DisplayStyle.Flex : DisplayStyle.None;
                 _list.style.display = _shown.Count == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+                _header.style.display = _list.style.display;
                 if (_shown.Count == 0)
                 {
                     _header.style.marginLeft = StyleKeyword.Null;
