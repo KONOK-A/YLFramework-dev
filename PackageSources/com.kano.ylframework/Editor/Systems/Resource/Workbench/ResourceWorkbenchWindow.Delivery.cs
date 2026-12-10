@@ -35,6 +35,7 @@ namespace YLFramework.Editor.Resource
                 new(_directoryComparer);
             internal string FullArchivePath = "";
             internal string UpdateArchivePath = "";
+            internal bool IsConstantsSectionOpen;
             internal (string Text, bool IsError) FullBuildResult;
             internal (string Text, bool IsError) UpdateBuildResult;
             internal (ResourceEditorBuildReport Report, DateTimeOffset CompletedAt) LastReceipt;
@@ -170,6 +171,7 @@ namespace YLFramework.Editor.Resource
             private readonly AddressableAssetSettings _settings;
             private readonly DeliverySession _session;
             private readonly VisualElement _checks;
+            private readonly Foldout _passedChecks;
             private readonly VisualElement _report;
             private readonly VisualElement _preview;
             private readonly VisualElement _extensionSlot;
@@ -186,6 +188,7 @@ namespace YLFramework.Editor.Resource
             private readonly Label _updateAvailability;
             private readonly Label _generationMessage;
             private readonly Label _codeSummary;
+            private readonly Button _recheck;
             private readonly Button _toggleCode;
             private readonly Button _copyCode;
             private readonly Button _fullBuild;
@@ -223,11 +226,83 @@ namespace YLFramework.Editor.Resource
                 _session = window.GetDeliverySession(_settings);
                 var page = window.NewPage();
 
-                var constants = Card(page, "workbench-delivery-constants", "常量代码生成");
-                AddSectionHelp(constants, constants.Q<Label>(className: "yl-card-title"), "workbench-help-code",
+                var preflight = Card(page, "workbench-delivery-preflight", "构建前预检");
+                _context = Styled(LiteralLabel(""), "yl-card-copy");
+                _context.name = "workbench-delivery-context";
+                preflight.Add(_context);
+                var deliveryStatus = StatusRow("workbench-delivery-controlled", "Catalog 更新配置", "", "pending");
+                _controlledDelivery = deliveryStatus.Q<Label>(className: "yl-delivery-check-detail");
+                deliveryStatus.tooltip = "Catalog 的签名与信任由应用及发布流程配置。";
+                preflight.Add(deliveryStatus);
+                _recheck = AddAction(ActionRow(preflight), "workbench-delivery-recheck", "重新检查",
+                    () => TryShow(_preflightMessage, () =>
+                    {
+                        ShowMessage(_preflightMessage, null);
+                        CheckBuild(validateConfiguration: true);
+                        RefreshExtensions();
+                    }), tooltip: "重新检查当前构建环境、保存状态和资源配置，并刷新可选扩展的交付提示。");
+                _preflightMessage = Message(preflight, "workbench-delivery-preflight-message");
+                _checks = Styled(new VisualElement(), "yl-delivery-list");
+                preflight.Add(_checks);
+                _passedChecks = Styled(new Foldout { name = "workbench-delivery-passed-checks", value = false },
+                    "yl-delivery-passed-checks");
+                preflight.Add(_passedChecks);
+
+                _extensionSlot = new VisualElement { name = "workbench-delivery-extension-slot" };
+                page.Add(_extensionSlot);
+
+                var content = new VisualElement { name = "workbench-delivery-content" };
+                page.Add(content);
+
+                var full = Card(content, "workbench-delivery-full", "全量构建并归档状态");
+                _fullHeading = BuildHeading(full, "workbench-full-build-heading");
+                AddSectionHelp(full, _fullHeading, "workbench-help-build",
+                    "每次全量构建都要使用新的 .bin 路径。覆盖旧归档会丢失为已发 Player 制作更新的基线。" +
+                    "内容更新读取目标 Player 对应的可信历史归档，" +
+                    "需要开启并保存远端 Catalog。请核对归档与目标 Player 的 Unity、Addressables、平台、Profile 和远端 Catalog。");
+                _fullPath = ArchiveField(full, isUpdate: false);
+                _fullBuild = AddAction(ActionRow(full), "workbench-full-build", "全量构建并归档状态",
+                    () => ConfirmBuild(isUpdate: false), "yl-primary",
+                    "复核预检并确认构建环境，执行 Addressables 全量构建并写入新的 .bin 状态归档。");
+                _fullAvailability = Message(full, "workbench-full-availability");
+                _fullMessage = Message(full, "workbench-full-message");
+                _fullNoticeSlot = new VisualElement();
+                full.Add(_fullNoticeSlot);
+
+                var update = Card(content, "workbench-delivery-update", "从历史归档构建内容更新");
+                _updateHeading = BuildHeading(update, "workbench-update-build-heading");
+                _updatePath = ArchiveField(update, isUpdate: true);
+                _updateBuild = AddAction(ActionRow(update), "workbench-update-build", "从历史归档构建内容更新",
+                    () => ConfirmBuild(isUpdate: true), "yl-primary",
+                    "复核预检并确认所选归档，使用该归档执行 Addressables 内容更新。");
+                _updateAvailability = Message(update, "workbench-update-availability");
+                _updateMessage = Message(update, "workbench-update-message");
+                _updateNoticeSlot = new VisualElement();
+                update.Add(_updateNoticeSlot);
+
+                _report = new VisualElement { name = "workbench-delivery-receipt" };
+                page.Add(_report);
+                RefreshReceipt(_session);
+
+                var constantsCard = Styled(new VisualElement { name = "workbench-delivery-constants" }, "yl-card", "yl-settings-card");
+                var constants = new VisualElement { name = "workbench-reference-settings" };
+                var constantsToggle = AddAction(constantsCard, "workbench-reference-section-toggle", "", null, "yl-delivery-disclosure");
+                AddSectionHelp(constantsCard, constantsToggle, "workbench-help-code",
                     "从 Catalog 的条目地址和标签生成 ResourceNames 类，归入同目录的独立程序集 YLFramework.Generated.ResourceNames（.asmdef）。" +
                     "请在 Assets 下使用独立输出目录。未知或手写文件可能属于项目，工作台会保留这些文件及其程序集归属。" +
                     "预览只读取数据。审阅后的代码或输出若有变化，请核对更新后的预览再写入。");
+                constantsCard.Add(constants);
+                page.Add(constantsCard);
+                constantsToggle.clicked += () => SetConstantsOpen(!_session.IsConstantsSectionOpen);
+                SetConstantsOpen(_session.IsConstantsSectionOpen);
+
+                void SetConstantsOpen(bool isOpen)
+                {
+                    _session.IsConstantsSectionOpen = isOpen;
+                    constantsToggle.text = isOpen ? "▾ C# 常量生成" : "▸ C# 常量生成";
+                    constants.style.display = isOpen ? DisplayStyle.Flex : DisplayStyle.None;
+                }
+
                 var directoryRow = PathRow(constants);
                 var path = PathField(directoryRow, "输出目录", "workbench-reference-directory", window.referenceDirectory,
                     "生成文件所在的目录。请填写本工程 Assets 下的子目录。");
@@ -241,8 +316,7 @@ namespace YLFramework.Editor.Resource
                     }
                     UpdateDirectoryLocation();
                 });
-                AddAction(directoryRow, "workbench-reference-browse", "浏览…", () => BrowseReferenceDirectory(path),
-                    tooltip: "选择本工程 Assets 下的常量输出目录。");
+                AddAction(directoryRow, "workbench-reference-browse", "浏览…", () => BrowseReferenceDirectory(path));
                 _locateDirectory = AddAction(directoryRow, "workbench-reference-locate", "定位", LocateReferenceDirectory);
                 var codeBar = Styled(new VisualElement { name = "workbench-reference-bar" }, "yl-delivery-code-bar");
                 constants.Add(codeBar);
@@ -268,62 +342,6 @@ namespace YLFramework.Editor.Resource
                 var reviewKey = ReviewDirectory(window.referenceDirectory);
                 RenderCode(reviewKey, ReviewedCode(reviewKey));
                 UpdateDirectoryLocation();
-
-                var preflight = Card(page, "workbench-delivery-preflight", "构建前预检");
-                _context = Styled(LiteralLabel(""), "yl-card-copy");
-                _context.name = "workbench-delivery-context";
-                preflight.Add(_context);
-                var deliveryStatus = StatusRow("workbench-delivery-controlled", "受控交付配置", "", "pending");
-                _controlledDelivery = deliveryStatus.Q<Label>(className: "yl-delivery-check-detail");
-                deliveryStatus.tooltip = "读取当前 Settings 的启动 Catalog 更新方式和远端 Catalog 开关。" +
-                    "签名与信任由应用及发布流程配置。";
-                preflight.Add(deliveryStatus);
-                _checks = Styled(new VisualElement(), "yl-delivery-list");
-                preflight.Add(_checks);
-                _preflightMessage = Message(preflight, "workbench-delivery-preflight-message");
-                AddAction(ActionRow(preflight), "workbench-delivery-recheck", "重新检查",
-                    () => TryShow(_preflightMessage, () =>
-                    {
-                        ShowMessage(_preflightMessage, null);
-                        CheckBuild(validateConfiguration: true);
-                        RefreshExtensions();
-                    }), tooltip: "重新检查当前构建环境、保存状态和资源配置，并刷新可选扩展的交付提示。");
-
-                _extensionSlot = new VisualElement { name = "workbench-delivery-extension-slot" };
-                page.Add(_extensionSlot);
-
-                var content = new VisualElement { name = "workbench-delivery-content" };
-                page.Add(content);
-
-                var full = Card(content, "workbench-delivery-full", "全量构建并归档状态");
-                _fullHeading = BuildHeading(full, "workbench-full-build-heading");
-                AddSectionHelp(full, _fullHeading, "workbench-help-build",
-                    "每次全量构建都要使用新的 .bin 路径。覆盖旧归档会丢失为已发 Player 制作更新的基线。" +
-                    "内容更新读取目标 Player 对应的可信历史归档，" +
-                    "需要开启并保存远端 Catalog。请核对归档与目标 Player 的 Unity、Addressables、平台、环境和远端 Catalog。");
-                _fullPath = ArchiveField(full, isUpdate: false);
-                _fullBuild = AddAction(ActionRow(full), "workbench-full-build", "全量构建并归档状态",
-                    () => ConfirmBuild(isUpdate: false), "yl-primary",
-                    "复核预检并确认构建环境，执行 Addressables 全量构建并写入新的 .bin 状态归档。");
-                _fullAvailability = Message(full, "workbench-full-availability");
-                _fullMessage = Message(full, "workbench-full-message");
-                _fullNoticeSlot = new VisualElement();
-                full.Add(_fullNoticeSlot);
-
-                var update = Card(content, "workbench-delivery-update", "从历史归档构建内容更新");
-                _updateHeading = BuildHeading(update, "workbench-update-build-heading");
-                _updatePath = ArchiveField(update, isUpdate: true);
-                _updateBuild = AddAction(ActionRow(update), "workbench-update-build", "从历史归档构建内容更新",
-                    () => ConfirmBuild(isUpdate: true), "yl-primary",
-                    "复核预检并确认所选归档，使用该归档执行 Addressables 内容更新。");
-                _updateAvailability = Message(update, "workbench-update-availability");
-                _updateMessage = Message(update, "workbench-update-message");
-                _updateNoticeSlot = new VisualElement();
-                update.Add(_updateNoticeSlot);
-
-                _report = new VisualElement { name = "workbench-delivery-receipt" };
-                page.Add(_report);
-                RefreshReceipt(_session);
 
                 CheckBuild(validateConfiguration: false);
                 ShowBuildResult(isUpdate: false);
@@ -419,9 +437,7 @@ namespace YLFramework.Editor.Resource
                     UpdateBuildActions();
                 });
                 AddAction(row, isUpdate ? "workbench-update-browse" : "workbench-full-browse", "选择…",
-                    () => BrowseArchive(field, isUpdate),
-                    tooltip: isUpdate ? "选择目标 Player 对应的历史 .bin 状态归档。" :
-                        "选择新的 .bin 状态归档保存位置。")
+                    () => BrowseArchive(field, isUpdate))
                     .SetEnabled(_settings);
                 return field;
             }
@@ -477,7 +493,7 @@ namespace YLFramework.Editor.Resource
             private void UpdateDirectoryLocation()
             {
                 _locateDirectory.SetEnabled(FindReferenceDirectory());
-                _locateDirectory.tooltip = _locateDirectory.enabledSelf ? "在项目窗口中定位输出目录" : "目录尚未导入";
+                _locateDirectory.tooltip = _locateDirectory.enabledSelf ? null : "请选择 Assets 下已导入的输出目录。";
             }
 
             private static string ReviewDirectory(string directory)
@@ -609,7 +625,6 @@ namespace YLFramework.Editor.Resource
                 var sourceText = preview?.Source;
                 var hasSource = !string.IsNullOrEmpty(sourceText);
                 var unavailable = isBlocked ? "处理受阻项后再预览代码。" : "请先预览代码。";
-                _codeSummary.tooltip = hasSource ? null : unavailable;
                 _toggleCode.tooltip = hasSource ? null : unavailable;
                 _toggleCode.SetEnabled(hasSource);
                 _copyCode.tooltip = hasSource ? null : unavailable;
@@ -760,18 +775,13 @@ namespace YLFramework.Editor.Resource
                 {
                     _renderedChecks = checks;
                     _isRenderedConfigurationStale = _isConfigurationStale;
-                    _checks.Clear();
-                    foreach (var check in checks)
-                    {
-                        AddCheck(check);
-                    }
+                    ShowChecks(checks);
                 }
 
-                _context.text = $"{BuildTargetName(state.Target)} · {state.ProfileName ?? "环境未配置"} · {state.BuilderName ?? "构建器未配置"}";
-                _context.tooltip = "显示本次构建将使用的平台、Addressables Profile 和 Player 构建器。" +
-                    (string.IsNullOrEmpty(state.ProfileId) ? "" : $"\nProfile ID：{state.ProfileId}");
+                _context.text = $"{BuildTargetName(state.Target)} · {state.ProfileName ?? "未选 Profile"} · {state.BuilderName ?? "未配置 Player Builder"}";
+                _context.tooltip = string.IsNullOrEmpty(state.ProfileId) ? null : $"Profile ID：{state.ProfileId}";
                 var deliveryStatus = _settings
-                    ? $"启动 Catalog 检查 {(_settings.DisableCatalogUpdateOnStartup ? "手动" : "自动")} · " +
+                    ? $"{(_settings.DisableCatalogUpdateOnStartup ? "仅手动检查" : "启动时自动检查")} · " +
                         $"远端 Catalog {(state.IsRemoteCatalogEnabled ? "开启" : "关闭")}"
                     : "等待选择资源设置";
                 if (_controlledDelivery.text != deliveryStatus)
@@ -815,7 +825,31 @@ namespace YLFramework.Editor.Resource
                     .Where(check => check.Kind is BuildCheckKind.SettingsSaved or BuildCheckKind.GroupsAndSchemasSaved)
                     .Select(CheckIdentity);
 
-            private void AddCheck(BuildCheck check)
+            private void ShowChecks(IReadOnlyList<BuildCheck> checks)
+            {
+                _checks.Clear();
+                _passedChecks.Clear();
+                int passed = 0;
+                foreach (var check in checks.OrderBy(item => item.State switch
+                {
+                    BuildCheckState.Blocked => 0,
+                    BuildCheckState.Warning => 1,
+                    BuildCheckState.Pending => 2,
+                    _ => 3
+                }))
+                {
+                    bool isReady = check.State == BuildCheckState.Ready;
+                    AddCheck(isReady ? _passedChecks : _checks, check);
+                    if (isReady)
+                    {
+                        passed++;
+                    }
+                }
+                _passedChecks.text = $"已通过（{passed}）";
+                _passedChecks.style.display = passed == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+            }
+
+            private void AddCheck(VisualElement parent, BuildCheck check)
             {
                 var id = check.Kind.ToString();
                 var result = check.State switch
@@ -828,21 +862,14 @@ namespace YLFramework.Editor.Resource
                 };
                 var row = StatusRow("workbench-build-check-" + id, check.Title, result + " · " + check.Detail,
                     check.State.ToString().ToLowerInvariant());
-                var about = check.Kind switch
+                row.tooltip = check.Kind switch
                 {
-                    BuildCheckKind.ProjectSettings => "当前 Settings 须登记为工程默认 Addressables 设置。",
-                    BuildCheckKind.EditorState => "编辑器可在退出播放并完成编译后构建内容。",
                     BuildCheckKind.Configuration => "检查资源登记、地址、分组和启动时使用的资源配置。",
-                    BuildCheckKind.DefaultGroup => "构建需要明确指定默认分组。",
-                    BuildCheckKind.SettingsSaved => "构建前须保存当前 Addressables Settings。",
-                    BuildCheckKind.GroupsAndSchemasSaved => "构建前须保存当前 Settings 引用的分组与 Schema。",
-                    BuildCheckKind.Profile => "当前 Profile 决定此环境的构建和加载路径。",
-                    BuildCheckKind.Builder => "使用当前 Addressables 设置中的 Player 构建器。",
-                    BuildCheckKind.ScenesSaved => "请在编辑器中保存场景更改后重新检查。",
-                    _ => ""
+                    BuildCheckKind.Profile => "当前 Profile 的变量用于解析构建和加载路径。",
+                    _ => null
                 };
-                row.tooltip = about;
                 var detail = row.Q<Label>(className: "yl-delivery-check-detail");
+                var actions = Styled(new VisualElement(), "yl-delivery-check-actions");
                 if (check.State == BuildCheckState.Blocked &&
                     check.Kind is BuildCheckKind.SettingsSaved or BuildCheckKind.GroupsAndSchemasSaved)
                 {
@@ -857,7 +884,7 @@ namespace YLFramework.Editor.Resource
 
                     if (assets.Pending.Count > 0)
                     {
-                        var save = AddAction(row, "workbench-build-save-" + id, "保存资源配置",
+                        var save = AddAction(actions, "workbench-build-save-" + id, "保存资源配置",
                             () => SaveConfiguration(assets));
                         save.tooltip = "保存以下资源配置资产。\n" + string.Join("\n", assets.Pending);
                     }
@@ -865,27 +892,30 @@ namespace YLFramework.Editor.Resource
 
                 if (check.Kind == BuildCheckKind.DefaultGroup && check.State == BuildCheckState.Blocked)
                 {
-                    AddAction(row, "workbench-build-locate-" + id, "前往资源编排", _window.GuideDefaultGroup,
-                        tooltip: "在资源编排中选择并确认默认分组。");
+                    AddAction(actions, "workbench-build-locate-" + id, "前往资源编排", _window.GuideDefaultGroup);
                 }
                 else if (check.Kind == BuildCheckKind.Configuration &&
                     (check.State == BuildCheckState.Blocked || check.State == BuildCheckState.Warning))
                 {
-                    AddAction(row, "workbench-build-locate-" + id, "查看问题", _window.ValidateSettings,
-                        tooltip: "查看当前资源配置的校验结果与可用的处理入口。");
+                    AddAction(actions, "workbench-build-locate-" + id, "查看问题", _window.ValidateSettings);
                 }
                 else if (check.State == BuildCheckState.Blocked && check.Target)
                 {
-                    AddAction(row, "workbench-build-locate-" + id, "定位", () => EditorGUIUtility.PingObject(check.Target),
-                        tooltip: "在项目窗口中定位关联的资产。");
+                    AddAction(actions, "workbench-build-locate-" + id, "定位", () => EditorGUIUtility.PingObject(check.Target));
                 }
-                _checks.Add(row);
+                if (actions.childCount > 0)
+                {
+                    row.Add(actions);
+                }
+                parent.Add(row);
             }
 
             private void SaveConfiguration(ResourceConfigurationSave.Result preview)
             {
                 TryShow(_preflightMessage, () =>
                 {
+                    var focused = _checks.focusController?.focusedElement as VisualElement;
+                    bool hadCheckFocus = focused != null && _checks.Contains(focused);
                     var result = ResourceConfigurationSave.Save(preview);
                     CheckBuild(validateConfiguration: true);
                     RefreshExtensions();
@@ -898,6 +928,11 @@ namespace YLFramework.Editor.Resource
                     messages.AddRange(result.Blocked);
                     ShowMessage(_preflightMessage, messages.Count == 0 ? "没有待保存的资源配置。" :
                         string.Join("\n", messages), isError: result.Blocked.Count > 0);
+                    if (hadCheckFocus && focused.panel == null && _recheck.focusController?.focusedElement == null)
+                    {
+                        _recheck.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(_recheck);
+                        _recheck.Focus();
+                    }
                 });
             }
 
@@ -1108,8 +1143,8 @@ namespace YLFramework.Editor.Resource
                     AddFacts(body, new[]
                     {
                         ("构建目标", BuildTargetName(context.Target)),
-                        ("当前环境", ProfileLabel(context.ProfileName, context.ProfileId)),
-                        ("Player 构建器", context.BuilderName),
+                        ("当前 Profile", ProfileLabel(context.ProfileName, context.ProfileId)),
+                        ("Player Builder", context.BuilderName),
                         (isUpdate ? "使用的输入归档" : "本次新建归档", path)
                     });
                     AddCopy(body, isUpdate
@@ -1410,7 +1445,7 @@ namespace YLFramework.Editor.Resource
                 ("完成时间", completedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)),
                 ("构建类型", report.IsContentUpdate ? "普通内容更新" : "普通全量构建"),
                 ("构建目标", BuildTargetName(report.Target)),
-                ("构建环境", ProfileLabel(report.ProfileName, report.ProfileId)),
+                ("构建 Profile", ProfileLabel(report.ProfileName, report.ProfileId)),
                 ("设置资产 GUID", report.SettingsGuid),
                 ("输出文件", output),
                 (report.IsContentUpdate ? "使用的输入归档" : "本次新建归档", report.ContentStatePath)
@@ -1460,6 +1495,7 @@ namespace YLFramework.Editor.Resource
                 var row = Styled(new VisualElement(), "yl-delivery-fact");
                 row.Add(Styled(LiteralLabel(key), "yl-delivery-fact-key"));
                 var text = Styled(LiteralLabel(value ?? "—"), "yl-delivery-fact-value");
+                text.selection.isSelectable = true;
                 row.Add(text);
                 list.Add(row);
             }

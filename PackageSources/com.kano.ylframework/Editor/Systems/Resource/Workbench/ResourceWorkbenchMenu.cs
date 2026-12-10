@@ -110,7 +110,7 @@ namespace YLFramework.Editor.Resource
         }
 
         internal void Add(string caption, Action invoke, string disabledReason = null, string shortcut = null,
-            bool isChecked = false, bool isDangerous = false)
+            bool isChecked = false, bool isDangerous = false, string tooltip = null)
         {
             bool isDisabled = !string.IsNullOrEmpty(disabledReason);
             var itemId = $"Item {_menu.contentContainer.childCount}";
@@ -155,7 +155,8 @@ namespace YLFramework.Editor.Resource
             row.AddToClassList("yl-workbench-menu-row");
             row.EnableInClassList("yl-workbench-menu-row--disabled", isDisabled);
             row.EnableInClassList("yl-workbench-menu-row--dangerous", isDangerous);
-            row.tooltip = disabledReason;
+            var itemTooltip = disabledReason ?? tooltip;
+            row.tooltip = itemTooltip == caption ? null : itemTooltip;
             if (!isDisabled)
             {
                 ResourceWorkbenchInteraction.BindPress(row);
@@ -165,6 +166,7 @@ namespace YLFramework.Editor.Resource
             label.enableRichText = false;
             label.text = caption;
             label.AddToClassList("yl-workbench-menu-caption");
+            ResourceWorkbenchInteraction.ShowClippedText(row, label);
             var itemContent = label.parent;
             if (itemContent != row)
             {

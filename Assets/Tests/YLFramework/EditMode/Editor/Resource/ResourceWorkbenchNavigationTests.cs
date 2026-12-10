@@ -138,22 +138,27 @@ namespace YLFramework.Tests.Resource
                     AssertPickable(tab.Header);
                 }
                 var widePosition = window.position;
-                float wideViewportWidth = viewport.worldBound.width;
                 float topbarHeight = topbar.worldBound.height;
-                var actions = root.Q(className: "yl-topbar-actions");
+                var tabsContainer = root.Q("workbench-tabs");
                 var narrowPosition = new Rect(widePosition.x, widePosition.y, window.minSize.x, widePosition.height);
                 window.position = narrowPosition;
                 overview.Focus();
-                yield return WaitFor(() => viewport.worldBound.width < wideViewportWidth && HasFocus(overview),
+                yield return WaitFor(() => topbar.worldBound.height > topbarHeight + 20f && HasFocus(overview),
                     "narrow tab layout", DescribeBounds);
-                // 按当前字体和 DPI 下的实际标签宽度给右侧工具预留空间。
+                Assert.That(tabs.All(tab => IsTabVisible(tab.Header)), Is.True, DescribeBounds());
+                Assert.That(topbar.worldBound.height, Is.GreaterThan(topbarHeight + 20f));
+                var platform = root.Q<Label>("workbench-context");
+                Assert.That(platform.worldBound.yMin, Is.GreaterThanOrEqualTo(tabsContainer.worldBound.yMax));
+                Assert.That(platform.worldBound.width, Is.GreaterThan(0f));
+                // 进一步限制页签栏，覆盖停靠空间不足时的滚动和焦点交互。
                 float lastTabEdge = diagnostics.worldBound.xMax - overview.worldBound.xMin;
-                actions.style.minWidth = topbar.contentRect.width - lastTabEdge + overview.worldBound.width;
+                float constrainedWidth = lastTabEdge - overview.worldBound.width * 0.5f;
+                tabsContainer.style.width = constrainedWidth;
+                tabsContainer.style.alignSelf = Align.FlexStart;
                 yield return WaitFor(() => IsTabVisible(overview) && !IsTabVisible(diagnostics),
                     "narrow viewport with a clipped last tab", DescribeBounds);
                 AssertTabTitlesFit();
                 Assert.That(viewport.worldBound.width, Is.GreaterThan(tabs.Max(tab => tab.Header.worldBound.width)));
-                Assert.That(topbar.worldBound.height, Is.EqualTo(topbarHeight).Within(1f));
                 AssertPickable(root.Q<Button>("workbench-validate"));
 
                 SendKey(overview, KeyCode.LeftArrow);
@@ -193,6 +198,8 @@ namespace YLFramework.Tests.Resource
                 Assert.That(scroll.scrollOffset.x, Is.LessThan(rightOffset));
                 Assert.That(IsActive(root, "diagnostics"), Is.True);
 
+                tabsContainer.style.width = StyleKeyword.Null;
+                tabsContainer.style.alignSelf = StyleKeyword.Null;
                 window.position = widePosition;
                 yield return WaitFor(() => next.resolvedStyle.display == DisplayStyle.None &&
                     previous.resolvedStyle.display == DisplayStyle.None && IsTabVisible(overview) &&
@@ -204,6 +211,8 @@ namespace YLFramework.Tests.Resource
 
                 diagnostics.Focus();
                 yield return WaitFor(() => HasFocus(diagnostics), "focus the last tab before resizing");
+                tabsContainer.style.width = constrainedWidth;
+                tabsContainer.style.alignSelf = Align.FlexStart;
                 window.position = narrowPosition;
                 yield return WaitFor(() => next.resolvedStyle.display == DisplayStyle.Flex && HasFocus(diagnostics) &&
                     IsTabVisible(diagnostics) && !IsTabVisible(overview), "resize reveals the focused tab",
@@ -466,8 +475,8 @@ namespace YLFramework.Tests.Resource
                 bool hasCachedIndex = ResourcePlayModeCache.TryReadInstalledFormat(cachePath, out int cachedIndex);
                 Assert.That(hasCachedIndex || previousCache == null, Is.True, "Fixture uses the installed preference format.");
                 string modeCaption = hasCachedIndex && cachedIndex == packedIndex
-                    ? "快速直读资产数据库"
-                    : "使用已构建内容";
+                    ? "Use Asset Database (fastest)"
+                    : "Use Existing Build (requires built groups)";
                 string previousLabel = mode.text;
                 yield return VerifySecondaryClicks(window, mode, modeCaption, () =>
                 {

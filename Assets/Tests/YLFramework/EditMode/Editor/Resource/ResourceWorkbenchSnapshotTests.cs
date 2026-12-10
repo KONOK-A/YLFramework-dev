@@ -24,8 +24,8 @@ namespace YLFramework.Tests.Resource
                 var root = empty.Root;
                 var capture = root.Q<Button>("workbench-snapshot-capture");
                 Assert.That(capture.enabledSelf, Is.False);
-                Assert.That(capture.tooltip,
-                    Does.Contain("手动采集").And.Contain("明文资源键、持有者和错误"));
+                Assert.That(capture.tooltip, Does.Contain("只读").And.Contain("待归还句柄"));
+                Assert.That(root.Q<Label>("workbench-snapshot-privacy").text, Does.Contain("原始资源键、持有者和错误"));
                 Assert.That(root.Q<Button>("workbench-snapshot-copy").enabledSelf, Is.False);
                 Assert.That(root.Q<Label>("workbench-snapshot-empty").style.display.value, Is.EqualTo(DisplayStyle.Flex));
             }
@@ -110,7 +110,7 @@ namespace YLFramework.Tests.Resource
                 }
 
                 var feedback = reopened.Root.Q<Label>("workbench-copy-feedback");
-                Assert.That(feedback.text, Is.EqualTo("已复制责任快照摘要"));
+                Assert.That(feedback.text, Is.EqualTo("已复制资源持有快照摘要"));
                 Assert.That(feedback.style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(feedback.style.position.value, Is.EqualTo(Position.Absolute));
                 Assert.That(feedback.pickingMode, Is.EqualTo(PickingMode.Ignore));
@@ -150,7 +150,7 @@ namespace YLFramework.Tests.Resource
                 var input = view.Root.Q<ToolbarSearchField>("workbench-snapshot-filter");
                 input.value = "";
                 yield return WaitFor(() => status.text.Contains("共 126 条"));
-                Assert.That(results.text, Is.EqualTo("共 126 条责任记录"));
+                Assert.That(results.text, Is.EqualTo("共 126 条记录"));
                 Assert.That(resolved.childCount, Is.EqualTo(100));
 
                 input.value = "discarded-query";

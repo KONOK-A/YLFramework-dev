@@ -1156,7 +1156,6 @@ namespace YLFramework.Editor.Resource
                 int split = text.IndexOf('\n');
                 _path.text = split < 0 ? text : text.Substring(0, split);
                 _change.text = split < 0 ? "" : text.Substring(split + 1);
-                tooltip = text;
             }
         }
 

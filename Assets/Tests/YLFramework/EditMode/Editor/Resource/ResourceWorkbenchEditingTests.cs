@@ -1472,7 +1472,17 @@ namespace YLFramework.Tests.Resource
                 Assert.That(lines.Count, Is.EqualTo(2));
                 Assert.That(lines[0].worldBound.xMin, Is.EqualTo(lines[1].worldBound.xMin).Within(1));
                 Assert.That(lines[0].worldBound.yMax, Is.LessThanOrEqualTo(lines[1].worldBound.yMin));
-                Assert.That(change.tooltip, Is.EqualTo(lines[0].text + "\n" + lines[1].text));
+                Assert.That(change.tooltip, Is.Null.Or.Empty);
+                var pathLabel = lines[0];
+                pathLabel.style.maxWidth = 24;
+                yield return WaitForDialogLayout(() => pathLabel.isElided, "clipped preview path");
+                using (var tooltip = TooltipEvent.GetPooled())
+                {
+                    tooltip.target = pathLabel;
+                    pathLabel.SendEvent(tooltip);
+                    Assert.That(tooltip.tooltip, Is.EqualTo(pathLabel.text));
+                }
+                pathLabel.style.maxWidth = StyleKeyword.Null;
                 bool isFirstFocused = false;
                 firstField.RegisterCallback<FocusInEvent>(_ => isFirstFocused = true);
                 firstField.Focus();

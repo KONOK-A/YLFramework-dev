@@ -98,15 +98,15 @@ namespace YLFramework.Editor.Resource
             body.Add(overview);
             var controls = Styled(new VisualElement(), "yl-page-actions");
             overview.Add(controls);
-            _capture = AddButton(controls, "workbench-snapshot-capture", "采集责任快照（只读）", Capture, "yl-primary");
-            _capture.tooltip = "手动采集当前资源会话持有及待归还的责任记录。详情可能含明文资源键、持有者和错误，分享前请脱敏。";
+            _capture = AddButton(controls, "workbench-snapshot-capture", "采集快照", Capture, "yl-primary");
+            _capture.tooltip = "只读采集当前资源会话的持有记录和待归还句柄。";
             _copy = ResourceWorkbenchWindow.AddCopyAction(controls, "workbench-snapshot-copy", "复制当前快照摘要",
-                "已复制责任快照摘要", CopySummary);
+                "已复制资源持有快照摘要", CopySummary);
             _availability = MakeLabel("", "yl-card-copy", "workbench-snapshot-availability");
             overview.Add(_availability);
-            overview.Add(MakeLabel("责任快照详情包含原始资源键、持有者和错误。分享前请脱敏。",
+            overview.Add(MakeLabel("快照详情包含原始资源键、持有者和错误。分享前请脱敏。",
                 "yl-snapshot-notice", "workbench-snapshot-privacy"));
-            _empty = MakeLabel("尚未采集责任快照。", "yl-card-copy", "workbench-snapshot-empty");
+            _empty = MakeLabel("尚未采集快照。", "yl-card-copy", "workbench-snapshot-empty");
             overview.Add(_empty);
             _summary = MakeLabel("", "yl-snapshot-meta", "workbench-snapshot-summary");
             overview.Add(_summary);
@@ -306,7 +306,7 @@ namespace YLFramework.Editor.Resource
                 ($"{row.Owner} | 租约 {row.LeaseCount} | {(row.Closing ? "正在关闭" : "使用中")}", row.Error));
             AddSection("leases", "资源租约", report.Leases, row =>
                 ($"#{row.Id} {row.Kind} | {row.Key} | {row.Owner} | {(row.Internal ? "内部" : "外部")} · " +
-                 (row.Settled ? "已结算" : row.Disposed ? "正在关闭" : "持有中"), null));
+                (row.Settled ? "已归还" : row.Disposed ? "归还中" : "持有中"), null));
             AddSection("pools", "预制体池", report.Pools, row =>
                 ($"{row.Key} | {row.Policy} | {row.Scene} | {(row.Retired ? "已停用" : "使用中")} | " +
                  $"空闲 {row.IdleCount} · 活跃 {row.ActiveCount} · 清理 {row.CleanupCount} · 转换 {row.Transitions}", null));
@@ -443,9 +443,9 @@ namespace YLFramework.Editor.Resource
             {
                 _locate.SetEnabled(canLocate);
             }
-            string summary = !hasFilter ? $"共 {total} 条责任记录" : isSearching
+            string summary = !hasFilter ? $"共 {total} 条记录" : isSearching
                 ? "正在筛选…"
-                : $"命中 {matches} / {total} 条责任记录";
+                : $"命中 {matches} / {total} 条记录";
             if (_results.text != summary)
             {
                 _results.text = summary;
@@ -540,7 +540,7 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
-            EditorGUIUtility.systemCopyBuffer = $"责任快照 {Stamp(report)}\n服务状态 {StateName(report.State)}\n" +
+            EditorGUIUtility.systemCopyBuffer = $"资源持有快照 {Stamp(report)}\n服务状态 {StateName(report.State)}\n" +
                 $"请求 {report.RequestCount} · 作用域 {report.ScopeCount} · 租约 {report.LeaseCount}\n" +
                 $"待完成工作 {report.PendingWorkCount} · 待归还句柄 {report.DrainingHandleCount}\n" +
                 $"预制体池 {report.Pools.Count} · 场景操作 {report.Scenes.Count} · 清理错误 {report.Errors.Count}";
@@ -692,8 +692,8 @@ namespace YLFramework.Editor.Resource
 
             private void RefreshStatus()
             {
-                string message = NeedsScan ? "正在筛选…" : Count == 0 ? "没有责任记录。" :
-                    MatchCount == 0 ? "没有匹配的责任记录。" :
+                string message = NeedsScan ? "正在筛选…" : Count == 0 ? "暂无记录。" :
+                    MatchCount == 0 ? "没有匹配的记录。" :
                     _rows.childCount == Limit && MatchCount > Limit
                         ? $"已显示前 {Limit} 条匹配记录（共 {MatchCount} 条）。"
                         : "";

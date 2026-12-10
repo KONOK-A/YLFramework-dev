@@ -14,9 +14,8 @@ namespace YLFramework.Editor.Resource
     /// <summary>将官方 Play Mode Script 选择器接入资源工作台。</summary>
     internal static class ResourcePlayModeScripts
     {
-        private const string UnknownMode = "运行模式 · 读取当前模式…";
-        private const string ExistingBuildHint = "播放时加载当前平台已构建的内容，远端分组需要能访问加载路径。切换运行模式会保存本机偏好。";
-        private const string LocalPreferenceHint = "选择编辑器播放时如何读取资源。快速直读直接使用项目资产，无需先构建内容。切换会保存本机偏好。";
+        private const string UnknownMode = "Play Mode · 待读取";
+        private const string LocalPreferenceHint = "Play Mode Script 决定编辑器进入 Play Mode 时如何读取资源。切换会保存本机偏好。";
 
         internal static string CachePath => Path.Combine(Application.dataPath, "..", "Library", "AddressablesConfig.dat");
 
@@ -66,7 +65,7 @@ namespace YLFramework.Editor.Resource
             error = null;
             if (!CanSwitch(settings))
             {
-                error = "请在编辑器空闲时使用项目默认资源设置切换运行模式。";
+                error = "请在编辑器空闲时使用项目默认 Addressables Settings 切换 Play Mode Script。";
                 return SwitchResult.Rejected;
             }
 
@@ -78,19 +77,19 @@ namespace YLFramework.Editor.Resource
                 if (index < 0 || !(settings.GetDataBuilder(index) is IDataBuilder builder) ||
                     !builder.CanBuildData<AddressablesPlayModeBuildResult>())
                 {
-                    error = "所选运行脚本已失效。请重新打开列表选择。";
+                    error = "所选 Play Mode Script 已失效。请重新打开列表选择。";
                     return SwitchResult.Rejected;
                 }
 
                 if (index >= settings.DataBuilders.Count || settings.DataBuilders[index] != target || !CanSwitch(settings))
                 {
-                    error = "运行脚本列表在检查期间发生变化。请重新选择。";
+                    error = "Play Mode Script 列表在检查期间发生变化。请重新选择。";
                     return SwitchResult.Rejected;
                 }
             }
             catch (Exception exception)
             {
-                error = "无法检查所选运行脚本。\n" + exception.Message;
+                error = "无法检查所选 Play Mode Script。\n" + exception.Message;
                 return SwitchResult.Rejected;
             }
 
@@ -110,11 +109,11 @@ namespace YLFramework.Editor.Resource
                     return SwitchResult.Saved;
                 }
 
-                error = "已请求切换运行模式，但未能从本机缓存核实保存结果。可重新选择同一模式。";
+                error = "未能从本机缓存确认已保存的 Play Mode Script。可重新选择同一选项。";
             }
             catch (Exception exception)
             {
-                error = "无法确认运行模式已保存。可在本机缓存允许写入后重新选择同一模式。\n" + exception.Message;
+                error = "无法确认 Play Mode Script 已保存。可在本机缓存允许写入后重新选择同一选项。\n" + exception.Message;
             }
 
             return SwitchResult.SaveUnconfirmed;
@@ -139,23 +138,28 @@ namespace YLFramework.Editor.Resource
         private static string BuilderName(ScriptableObject asset, bool useBuilderName = false)
         {
             var type = asset.GetType();
-            if (type == typeof(BuildScriptFastMode))
+            if (type == typeof(BuildScriptFastMode) || type == typeof(BuildScriptPackedPlayMode) ||
+                type.FullName == "UnityEditor.AddressableAssets.Build.DataBuilders.BuildScriptVirtualMode")
             {
-                return "快速直读资产数据库";
-            }
-
-            if (type == typeof(BuildScriptPackedPlayMode))
-            {
-                return "使用已构建内容";
-            }
-
-            if (type.FullName == "UnityEditor.AddressableAssets.Build.DataBuilders.BuildScriptVirtualMode")
-            {
-                return "模拟分组";
+                return ((IDataBuilder)asset).Name;
             }
 
             // 被动刷新读取资产名，避免调用自定义脚本的 Name。
             return useBuilderName && asset is IDataBuilder builder ? builder.Name : asset.name;
+        }
+
+        private static string BuilderHint(Type type)
+        {
+            if (type == typeof(BuildScriptFastMode))
+            {
+                return "直接读取项目资产，无需先构建内容。";
+            }
+            if (type == typeof(BuildScriptPackedPlayMode))
+            {
+                return "读取当前平台已构建的内容。远端分组需要能访问对应的加载路径。";
+            }
+            return type.FullName == "UnityEditor.AddressableAssets.Build.DataBuilders.BuildScriptVirtualMode"
+                ? "在编辑器中模拟 Addressables 分组的加载。" : null;
         }
 
         private static bool IsOfficialPlayerOnlyBuilder(Type type)
@@ -181,8 +185,9 @@ namespace YLFramework.Editor.Resource
             internal ModeControl(Func<AddressableAssetSettings> settings)
             {
                 _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-                Button = new Button(OpenMenu) { name = "resource-play-mode", userData = this };
+                Button = new Button(OpenMenu) { name = "resource-play-mode", userData = this, enableRichText = false };
                 Button.AddToClassList("resource-state-chip");
+                ResourceWorkbenchInteraction.ShowClippedText(Button, Button);
                 ResourceWorkbenchMenu.BindTrigger(Button);
                 Button.RegisterCallback<AttachToPanelEvent>(OnAttach);
                 Button.RegisterCallback<DetachFromPanelEvent>(OnDetach);
@@ -249,15 +254,15 @@ namespace YLFramework.Editor.Resource
                 RefreshAvailability();
                 if (!_defaultSettings)
                 {
-                    Button.text = "运行模式 · 项目默认设置";
-                    Button.tooltip = "在项目默认资源设置中查看和切换编辑器运行模式。";
+                    Button.text = "Play Mode Script";
+                    Button.tooltip = "在项目默认 Addressables Settings 中查看和切换 Play Mode Script。";
                     return;
                 }
 
                 if (_saveUnconfirmed)
                 {
-                    Button.text = "运行模式 · 保存待确认 ▾";
-                    Button.tooltip = "尚未确认运行模式已保存。可重新选择要保存的模式。";
+                    Button.text = "Play Mode · 保存待确认";
+                    Button.tooltip = "尚未确认 Play Mode Script 已保存。可重新选择要保存的选项。";
                     return;
                 }
 
@@ -266,7 +271,7 @@ namespace YLFramework.Editor.Resource
                 if (!_displayIndex.HasValue)
                 {
                     Button.text = UnknownMode;
-                    Button.tooltip = "当前没有可读取的本机缓存。点击查看可用模式或请求 Unity 读取。";
+                    Button.tooltip = "当前没有可读取的本机缓存。展开 Play Mode Script 后可请求 Unity 读取。";
                     return;
                 }
 
@@ -275,13 +280,15 @@ namespace YLFramework.Editor.Resource
                 var asset = current >= 0 && current < builders.Count ? builders[current] : null;
                 if (!asset || asset is not IDataBuilder || IsOfficialPlayerOnlyBuilder(asset.GetType()))
                 {
-                    Button.text = "运行模式 · 当前选项不可用 ▾";
-                    Button.tooltip = "当前索引没有对应的运行脚本。请显式选择可用模式。";
+                    Button.text = "Play Mode · 当前选项不可用";
+                    Button.tooltip = "当前索引没有对应的 Play Mode Script。请选择可用选项。";
                     return;
                 }
 
-                Button.text = "运行模式 · " + BuilderName(asset) + " ▾";
-                Button.tooltip = asset.GetType() == typeof(BuildScriptPackedPlayMode) ? ExistingBuildHint : LocalPreferenceHint;
+                string name = BuilderName(asset);
+                Button.text = name;
+                var hint = BuilderHint(asset.GetType());
+                Button.tooltip = hint == null ? LocalPreferenceHint : hint + "\n" + LocalPreferenceHint;
             }
 
             private void OpenMenu()
@@ -297,7 +304,7 @@ namespace YLFramework.Editor.Resource
                 var menu = new ResourceWorkbenchMenu();
                 if (!_displayIndex.HasValue && !_saveUnconfirmed)
                 {
-                    menu.Add("读取当前模式…", () => ReadOfficial(settings));
+                    menu.Add("读取当前选项…", () => ReadOfficial(settings));
                     menu.AddSeparator();
                 }
 
@@ -320,7 +327,7 @@ namespace YLFramework.Editor.Resource
 
                         string label = BuilderName(asset, useBuilderName: true);
                         label = string.IsNullOrWhiteSpace(label) ? asset.name : label;
-                        label = string.IsNullOrWhiteSpace(label) ? "自定义运行脚本" : label.Replace('/', '／');
+                        label = string.IsNullOrWhiteSpace(label) ? "自定义 Play Mode Script" : label;
                         if (!usedLabels.Add(label))
                         {
                             label += "（" + (i + 1) + "）";
@@ -331,17 +338,19 @@ namespace YLFramework.Editor.Resource
                         }
 
                         int slot = i;
-                        menu.Add(label, () => Select(settings, asset, slot), isChecked: _displayIndex == slot);
+                        var hint = BuilderHint(asset.GetType());
+                        menu.Add(label, () => Select(settings, asset, slot), isChecked: _displayIndex == slot,
+                            tooltip: hint);
                     }
                     catch (Exception)
                     {
-                        menu.Add("不可用 · " + asset.name.Replace('/', '／'), null, disabledReason: "当前脚本无法提供运行模式。");
+                        menu.Add("不可用 · " + asset.name, null, disabledReason: "当前脚本无法用于 Play Mode。");
                     }
                 }
 
                 if (usedLabels.Count == 0)
                 {
-                    menu.Add("未登记可用的编辑器运行脚本", null, disabledReason: "请在官方设置中核对 Data Builders。");
+                    menu.Add("未登记可用的 Play Mode Script", null, disabledReason: "请在官方设置中核对 Data Builders。");
                 }
 
                 menu.Open(Button);
@@ -360,7 +369,7 @@ namespace YLFramework.Editor.Resource
                 }
                 catch (Exception exception)
                 {
-                    EditorUtility.DisplayDialog("读取运行模式失败", exception.Message, "关闭");
+                    EditorUtility.DisplayDialog("读取 Play Mode Script 失败", exception.Message, "关闭");
                 }
 
                 Refresh();
@@ -384,12 +393,12 @@ namespace YLFramework.Editor.Resource
                 Refresh();
                 if (result != SwitchResult.Saved)
                 {
-                    EditorUtility.DisplayDialog("切换运行模式", error, "关闭");
+                    EditorUtility.DisplayDialog("切换 Play Mode Script", error, "关闭");
                 }
             }
 
             private static bool ConfirmOfficialRead() => !File.Exists(CachePath) ||
-                EditorUtility.DisplayDialog("读取本机运行偏好",
+                EditorUtility.DisplayDialog("读取本机 Play Mode Script",
                     "Unity 可能转换或重置无法读取的本机 Addressables 缓存。", "继续", "取消");
         }
     }

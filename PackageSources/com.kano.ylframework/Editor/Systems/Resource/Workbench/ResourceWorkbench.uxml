@@ -3,11 +3,17 @@
         <ui:VisualElement name="workbench-topbar" class="yl-topbar">
             <ui:VisualElement name="workbench-tabs" class="yl-tabs" />
             <ui:VisualElement class="yl-topbar-actions">
-                <ui:Button name="workbench-active-profile" class="resource-state-chip yl-active-profile" tooltip="切换当前资源设置的环境" />
+                <ui:VisualElement class="yl-topbar-menu yl-profile-slot">
+                    <ui:Button name="workbench-active-profile" class="resource-state-chip yl-active-profile" />
+                    <ui:Label text="▾" class="yl-topbar-arrow" picking-mode="Ignore" />
+                </ui:VisualElement>
                 <ui:Label name="workbench-context" class="yl-context yl-muted" />
-                <ui:VisualElement name="workbench-mode-slot" class="yl-mode-slot" />
+                <ui:VisualElement name="workbench-mode-slot" class="yl-topbar-menu yl-mode-slot">
+                    <ui:Label text="▾" class="yl-topbar-arrow" picking-mode="Ignore" />
+                </ui:VisualElement>
+                <ui:Button name="workbench-validate" text="检查配置" class="yl-secondary" />
                 <ui:VisualElement class="yl-validate-slot">
-                    <ui:Button name="workbench-validate" text="检查配置" class="yl-secondary yl-validate" />
+                    <ui:Button name="workbench-validation-status" text="未检查" class="yl-secondary yl-validation-status" />
                     <ui:VisualElement name="workbench-validation-dot" picking-mode="Ignore" class="yl-validation-dot" />
                 </ui:VisualElement>
             </ui:VisualElement>
@@ -15,7 +21,7 @@
         <ui:VisualElement name="workbench-search-parking" class="yl-search-parking">
             <ui:VisualElement name="workbench-search-wrapper" class="yl-search-wrapper">
                 <uie:ToolbarSearchField name="workbench-search" class="yl-search" />
-                <ui:Label name="workbench-search-placeholder" text="搜索资源地址、路径、标签或 GUID" picking-mode="Ignore" class="yl-search-placeholder" />
+                <ui:Label name="workbench-search-placeholder" text="搜索资源" picking-mode="Ignore" class="yl-search-placeholder" />
             </ui:VisualElement>
         </ui:VisualElement>
         <ui:VisualElement name="workbench-page" class="yl-page" />
@@ -24,7 +30,7 @@
                 <ui:Image name="workbench-result-icon" class="yl-result-icon" picking-mode="Ignore" />
                 <ui:Label name="workbench-result-message" class="yl-result-message" />
                 <ui:Button name="workbench-result-recheck" text="重新检查" class="yl-secondary" />
-                <ui:Button name="workbench-result-close" text="×" tooltip="关闭校验结果" class="yl-result-close" />
+                <ui:Button name="workbench-result-close" text="×" tooltip="收起检查结果" class="yl-result-close" />
             </ui:VisualElement>
             <ui:ScrollView name="workbench-issue-list" class="yl-issue-list" />
         </ui:VisualElement>

@@ -215,12 +215,12 @@ namespace YLFramework.Editor.Resource
                     BuildCheckState.Warning => $"发现 {validation.Warnings.Count} 项警告，仍可构建。",
                     _ => "配置检查通过"
                 };
-                checks.Add(new BuildCheck(BuildCheckKind.Configuration, state, "资源配置校验", detail,
+                checks.Add(new BuildCheck(BuildCheckKind.Configuration, state, "资源配置检查", detail,
                     validation.Errors.Count == 0 ? null : string.Join("\n", validation.Errors), null));
             }
             else
             {
-                checks.Add(new BuildCheck(BuildCheckKind.Configuration, BuildCheckState.Pending, "资源配置校验",
+                checks.Add(new BuildCheck(BuildCheckKind.Configuration, BuildCheckState.Pending, "资源配置检查",
                     settings ? "等待重新检查" : "等待选择资源设置", null, null));
             }
 
@@ -253,7 +253,7 @@ namespace YLFramework.Editor.Resource
 
             var builder = ReadPlayerBuilder(settings);
             var builderType = PlayerBuilderType;
-            Add(BuildCheckKind.Builder, builder && builderType.IsInstanceOfType(builder), "Player 构建器",
+            Add(BuildCheckKind.Builder, builder && builderType.IsInstanceOfType(builder), "Player Builder",
                 builder?.GetType() == builderType ? $"官方 {PlayerBuilderName} 构建器" : $"{PlayerBuilderName} 派生构建器",
                 $"请在官方 Groups 工具选择正式 {PlayerBuilderName} 构建器。",
                 $"请选择官方 {PlayerBuilderName} 内容构建器，或与其兼容的派生构建器。",

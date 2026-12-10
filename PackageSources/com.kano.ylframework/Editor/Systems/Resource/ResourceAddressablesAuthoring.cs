@@ -64,10 +64,10 @@ namespace YLFramework.Editor.Resource
             if (validateStartup && !settings.DisableCatalogUpdateOnStartup)
             {
                 result.AddIssue(ResourceAuthoringIssueCode.AutomaticCatalogUpdates, true,
-                    "启动时仍会自动检查资源目录更新",
+                    "启动时仍会自动检查 Catalog 更新",
                     "Controlled startup updates require automatic Catalog update checks to be disabled before initialization.",
-                    "若由应用控制 Catalog 更新，请在初始化 Addressables 前关闭启动时的自动更新检查。",
-                    new ResourceAuthoringTarget("定位启动更新设置", field: nameof(settings.DisableCatalogUpdateOnStartup)));
+                    "若由应用控制 Catalog 更新，请在 Addressables Settings 中开启 Only update catalogs manually，再初始化 Addressables。",
+                    new ResourceAuthoringTarget("在项目中选中 Settings", field: nameof(settings.DisableCatalogUpdateOnStartup)));
             }
 
 #if !YL_ADDRESSABLES_5

@@ -242,7 +242,7 @@ namespace YLFramework.Resource.Encryption.Tests
             Assert.That(malformedRow.Q(className: "yl-delivery-dot-warning"), Is.Not.Null);
             Assert.That(RowText(root, malformed.name), Does.Contain("需要配套的加密 Bundle Provider").And.Contain("keyId 格式有效"));
             Assert.That(keyRow.Q(className: "yl-delivery-dot-warning"), Is.Not.Null);
-            Assert.That(RowText(root, badKey.name), Does.Contain("keyId 格式无效").And.Contain("请修正内容钥标识"));
+            Assert.That(RowText(root, badKey.name), Does.Contain("keyId 格式无效").And.Contain("请修正 keyId 格式"));
             Assert.That(shortNameRow.Q(className: "yl-delivery-dot-ready"), Is.Not.Null);
             Assert.That(TextIn(root.Q("workbench-delivery-extension")), Does.Not.Contain(InvalidKeyId)
                 .And.Not.Contain(InvalidQualifier));

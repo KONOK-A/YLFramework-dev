@@ -4,6 +4,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -17,10 +18,11 @@ namespace YLFramework.Editor.Resource
     {
         private const string OpenMenu = "YLFramework/资源工作台";
         private const string LayoutDirectory = "Editor/Systems/Resource/Workbench/";
-        private const float CompactTopbarWidth = 790f;
-        private const float MinimumTopbarWidth = 620f;
+        private const float CompactTopbarWidth = 960f;
+        private const float MinimumLayoutWidth = 620f;
         private const float CompactDashboardWidth = 700f;
         private const float TabScrollStep = 80f;
+        private const int IssuePageSize = 24;
         private static readonly string[] PageNames = { "总览", "资源编排", "构建与交付", "运行诊断" };
         private enum Page
         {
@@ -37,7 +39,7 @@ namespace YLFramework.Editor.Resource
         private VisualElement _content;
         private VisualElement _problems;
         private ScrollView _issueList;
-        private bool _isResultDismissed;
+        private bool _isResultOpen;
         private VisualElement _searchParking;
         private VisualElement _searchWrapper;
         private VisualElement _validationDot;
@@ -45,6 +47,7 @@ namespace YLFramework.Editor.Resource
         private Label _searchPlaceholder;
         private Button _mode;
         private Button _validate;
+        private Button _validationStatus;
         private IVisualElementScheduledItem _filterUpdate;
         private Button _profileButton;
         private Label _context;
@@ -59,7 +62,6 @@ namespace YLFramework.Editor.Resource
         private ResourceWorkbenchAuthoringView _refreshedAuthoring;
         private bool _isDarkTheme;
         private bool _isValidationStale;
-        private int _issueLimit = 24;
         private IReadOnlyList<ResourceAuthoringIssue> _issues;
         private AddressableAssetGroup _pendingGroup;
         private string _pendingGroupGuid;
@@ -275,32 +277,57 @@ namespace YLFramework.Editor.Resource
             _problems = _shell.Q("workbench-problems");
             _issueList = _problems.Q<ScrollView>("workbench-issue-list");
             _problems.Q<Button>("workbench-result-recheck").clicked += ValidateSettings;
-            _problems.Q<Button>("workbench-result-close").clicked += () =>
+            _problems.Q<Button>("workbench-result-close").clicked += CloseProblems;
+            _problems.RegisterCallback<KeyDownEvent>(evt =>
             {
-                _isResultDismissed = true;
-                _problems.style.display = DisplayStyle.None;
-                _validate.Focus();
-            };
+                if (evt.keyCode == KeyCode.Escape && string.IsNullOrEmpty(Input.compositionString))
+                {
+                    CloseProblems();
+                    evt.StopPropagation();
+                }
+            });
             _feedback = _shell.Q<HelpBox>("workbench-feedback");
             _feedback.style.display = DisplayStyle.None;
             _profileButton = _shell.Q<Button>("workbench-active-profile");
             _profileButton.enableRichText = false;
+            ResourceWorkbenchInteraction.ShowClippedText(_profileButton, _profileButton);
             ResourceWorkbenchMenu.BindTrigger(_profileButton);
             _profileButton.clicked += OpenProfileMenu;
             _context = _shell.Q<Label>("workbench-context");
             _context.enableRichText = false;
+            ResourceWorkbenchInteraction.ShowClippedText(_context, _context, tooltipIncludesFullText: true);
             _shell.RegisterCallback<GeometryChangedEvent>(OnShellResize);
             _validate = _topbar.Q<Button>("workbench-validate");
             _validationDot = _topbar.Q("workbench-validation-dot");
             _validate.clicked += ValidateSettings;
+            _validationStatus = _topbar.Q<Button>("workbench-validation-status");
+            ResourceWorkbenchInteraction.ShowClippedText(_validationStatus, _validationStatus);
+            _validationStatus.clicked += () =>
+            {
+                if (_isResultOpen)
+                {
+                    CloseProblems();
+                }
+                else
+                {
+                    _authoring?.CloseDrawer();
+                    _isResultOpen = true;
+                    ShowProblems();
+                    FocusProblems();
+                }
+            };
             BindSearch();
             _mode = ResourcePlayModeScripts.CreateButton(() => settings);
-            _shell.Q("workbench-mode-slot").Add(_mode);
+            _shell.Q("workbench-mode-slot").Insert(0, _mode);
             if (!settings && _page == Page.Authoring)
             {
                 _page = Page.Overview;
             }
             CreateTabs(_shell.Q("workbench-tabs"));
+            if (_issues != null)
+            {
+                AppendIssues(0);
+            }
             DisplayPage();
             if (_pendingError != null)
             {
@@ -315,6 +342,7 @@ namespace YLFramework.Editor.Resource
             _searchParking = _shell.Q("workbench-search-parking");
             _searchParking.style.display = DisplayStyle.None;
             _searchWrapper = _searchParking.Q("workbench-search-wrapper");
+            _searchWrapper.tooltip = "按资源地址、路径、标签或 GUID 搜索";
             _searchPlaceholder = _searchWrapper.Q<Label>("workbench-search-placeholder");
             _searchPlaceholder.pickingMode = PickingMode.Ignore;
             _search = _searchWrapper.Q<ToolbarSearchField>("workbench-search");
@@ -351,9 +379,10 @@ namespace YLFramework.Editor.Resource
 
         private void OnShellResize(GeometryChangedEvent evt)
         {
-            _shell.EnableInClassList("yl-layout-compact", evt.newRect.width < MinimumTopbarWidth);
+            _shell.EnableInClassList("yl-layout-compact", evt.newRect.width < MinimumLayoutWidth);
             _topbar.EnableInClassList("yl-topbar-compact", evt.newRect.width < CompactTopbarWidth);
-            _topbar.EnableInClassList("yl-topbar-minimum", evt.newRect.width < MinimumTopbarWidth);
+            _topbar.EnableInClassList("yl-topbar-minimum", evt.newRect.width < MinimumLayoutWidth);
+            _problems.style.maxHeight = Mathf.Min(200f, evt.newRect.height * 0.35f);
             UpdatePlatformLabel();
         }
 
@@ -547,6 +576,7 @@ namespace YLFramework.Editor.Resource
             settings = selected;
             _issues = null;
             _isValidationStale = false;
+            _isResultOpen = false;
             _pendingGroup = null;
             _pendingGroupGuid = _pendingAssetGuid = null;
             _pendingAddition = null;
@@ -554,6 +584,7 @@ namespace YLFramework.Editor.Resource
             {
                 return;
             }
+            _issueList.Clear();
             ResourcePlayModeScripts.Refresh(_mode);
             DisplayPage();
         }
@@ -639,6 +670,7 @@ namespace YLFramework.Editor.Resource
                         message => Feedback(message, HelpBoxMessageType.Info), _authoringSession, SetModalActive);
                     _authoring.SetSearchField(_search);
                     _authoring.SearchResetRequested += ClearSearch;
+                    _authoring.DrawerOpened += HideProblems;
                     _content.Add(_authoring.Root);
                     _authoring.Root.Q("workbench-search-slot")?.Add(_searchWrapper);
                     UpdateSearchPlaceholder();
@@ -692,17 +724,16 @@ namespace YLFramework.Editor.Resource
         {
             var snapshot = ResourceActiveProfiles.Read(settings);
             var profile = snapshot.ActiveName;
-            var platform = UpdatePlatformLabel();
-            var summary = (string.IsNullOrEmpty(profile) ? "环境未配置" : profile) + " · " + platform;
-            _profileButton.text = (string.IsNullOrEmpty(profile) ? "未选环境" : profile) + " ▾";
-            _profileButton.tooltip = snapshot.ReadOnlyReason == null
-                ? $"{summary}\n选择当前资源设置的 Profile，预览和构建会使用它的路径变量。切换可撤销，保存后才会写入项目。"
-                : summary + "\n" + snapshot.ReadOnlyReason;
+            UpdatePlatformLabel();
+            _profileButton.text = string.IsNullOrEmpty(profile) ? "未选 Profile" : $"Profile · {profile}";
+            var settingsPath = settings ? AssetDatabase.GetAssetPath(settings) : "";
+            var help = snapshot.ReadOnlyReason ??
+                "预览和构建使用此 Profile 的路径变量。切换可撤销，保存后才会写入项目。";
+            _profileButton.tooltip = string.IsNullOrEmpty(settingsPath) ? help : settingsPath + "\n" + help;
             _profileButton.EnableInClassList("yl-profile-readonly", snapshot.ReadOnlyReason != null);
-            _context.tooltip = summary;
         }
 
-        private string UpdatePlatformLabel()
+        private void UpdatePlatformLabel()
         {
             var target = EditorUserBuildSettings.activeBuildTarget;
             var platform = BuildTargetName(target);
@@ -713,8 +744,9 @@ namespace YLFramework.Editor.Resource
                 BuildTarget.StandaloneLinux64 => "Linux",
                 _ => platform
             };
-            _context.text = _topbar.ClassListContains("yl-topbar-compact") ? compactPlatform : platform;
-            return platform;
+            var caption = _topbar.ClassListContains("yl-topbar-minimum") ? compactPlatform : platform;
+            _context.text = caption;
+            _context.tooltip = caption != platform ? platform : null;
         }
 
         private void OpenProfileMenu()
@@ -775,10 +807,12 @@ namespace YLFramework.Editor.Resource
             if (group)
             {
                 LocateGroup(group);
+                _authoring?.FocusLocatedSelection("group-policy-set-default");
             }
             else
             {
                 Navigate(Page.Authoring);
+                _authoring?.Root.Q<Button>("workbench-new-group")?.Focus();
             }
 
             if (isFallback)
@@ -979,9 +1013,8 @@ namespace YLFramework.Editor.Resource
             var target = EditorUserBuildSettings.activeBuildTarget;
             var groups = settings ? settings.groups.Where(group => group).ToArray() : Array.Empty<AddressableAssetGroup>();
             var entryCount = groups.Sum(group => group.entries.Count);
-            AddMetric(grid, "当前环境", string.IsNullOrEmpty(profile) ? "未配置" : profile);
+            AddMetric(grid, "当前 Profile", string.IsNullOrEmpty(profile) ? "未配置" : profile);
             var targetMetric = AddMetric(grid, "构建目标", BuildTargetName(target));
-            targetMetric.tooltip = target.ToString();
             targetMetric.AddToClassList("yl-kpi-compact-row-end");
             var authoringMetric = AddMetric(grid, "资源编排", settings ? $"{groups.Length} 分组 · {entryCount} 条目" : "未配置",
                 () => Navigate(Page.Authoring));
@@ -998,7 +1031,7 @@ namespace YLFramework.Editor.Resource
             policyValue.AddToClassList(!settings ? "yl-kpi-status-neutral" :
                 settings.DisableCatalogUpdateOnStartup ? "yl-kpi-status-success" : "yl-kpi-status-warning");
 
-            var settingsCard = Card(panel, "workbench-overview-settings", "官方资源设置与校验");
+            var settingsCard = Card(panel, "workbench-overview-settings", "Addressables Settings");
             AddCopy(settingsCard, settings
                 ? "选择要浏览的配置，或检查当前配置的地址及标签是否有效。"
                 : "请先在官方 Groups 窗口创建资源设置，再将资产加入分组。");
@@ -1026,7 +1059,7 @@ namespace YLFramework.Editor.Resource
             var tools = Card(panel, "workbench-official-tools", "官方工具快捷入口");
             var row = ActionRow(tools);
             AddButton(row, "打开分组", () => OpenOfficial("Groups"), settings ? "yl-secondary" : "yl-primary");
-            AddButton(row, "打开环境配置", () => OpenOfficial("Profiles"), "yl-secondary");
+            AddButton(row, "打开 Profiles", () => OpenOfficial("Profiles"), "yl-secondary");
             AddButton(row, "打开分析", () => OpenOfficial("Analyze"), "yl-secondary");
 #if YL_ADDRESSABLES_5
             AddButton(row, "打开构建报告", () => OpenOfficial("Report"), "yl-secondary");
@@ -1046,11 +1079,11 @@ namespace YLFramework.Editor.Resource
             var valueLabel = new Label(value) { enableRichText = false };
             valueLabel.AddToClassList("yl-kpi-value");
             card.Add(valueLabel);
+            ResourceWorkbenchInteraction.ShowClippedText(card, valueLabel);
             if (activate != null)
             {
                 captionLabel.pickingMode = PickingMode.Ignore;
                 valueLabel.pickingMode = PickingMode.Ignore;
-                ResourceWorkbenchInteraction.ShowClippedText(card, valueLabel);
                 var chevron = new Label("›") { pickingMode = PickingMode.Ignore };
                 chevron.AddToClassList("yl-kpi-chevron");
                 card.Add(chevron);
@@ -1154,82 +1187,158 @@ namespace YLFramework.Editor.Resource
         private void ValidateSettings() => Run(() =>
         {
             _issues = ResourceAddressablesAuthoring.Inspect(settings, validateStartup: true).Issues;
-            _issueLimit = 24;
+            _authoring?.CloseDrawer();
             _isValidationStale = false;
-            _isResultDismissed = false;
+            _isResultOpen = true;
             _feedback.style.display = DisplayStyle.None;
+            _issueList.Clear();
+            _issueList.scrollOffset = Vector2.zero;
+            AppendIssues(0);
             ShowProblems();
+            FocusProblems();
         });
+
+        private void CloseProblems()
+        {
+            HideProblems();
+            _validationStatus.Focus();
+        }
+
+        private void HideProblems()
+        {
+            if (!_isResultOpen)
+            {
+                return;
+            }
+            _isResultOpen = false;
+            ShowProblems();
+        }
 
         private void ShowProblems()
         {
+            var focused = _issueList.focusController?.focusedElement as VisualElement;
+            bool wasInspectingIssue = focused != null && _issueList.Contains(focused);
             UpdateValidationStatus();
-            _issueList.Clear();
-            var visible = !_isResultDismissed && _issues != null;
-            _problems.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
-            if (!visible)
+            _problems.style.display = _isResultOpen && _issues != null ? DisplayStyle.Flex : DisplayStyle.None;
+            _problems.Q<Button>("workbench-result-recheck").style.display = _isValidationStale ? DisplayStyle.Flex : DisplayStyle.None;
+            var showList = !_isValidationStale && _issues?.Count > 0;
+            _issueList.style.display = showList ? DisplayStyle.Flex : DisplayStyle.None;
+            if (_isResultOpen && _isValidationStale && wasInspectingIssue)
+            {
+                FocusProblems();
+            }
+        }
+
+        private void FocusProblems(VisualElement target = null)
+        {
+            var previous = _problems.focusController?.focusedElement;
+            target ??= _isValidationStale
+                ? _problems.Q<Button>("workbench-result-recheck")
+                : (VisualElement)_issueList.Q<Foldout>()?.Q<Toggle>() ?? _problems.Q<Button>("workbench-result-close");
+            target.schedule.Execute(() =>
+            {
+                var focused = target.focusController?.focusedElement;
+                bool isIssue = _issueList.Contains(target);
+                if (_isResultOpen && target.enabledInHierarchy && target.resolvedStyle.display != DisplayStyle.None &&
+                    (!isIssue || !_isValidationStale) &&
+                    (focused == previous || focused == null))
+                {
+                    if (isIssue)
+                    {
+                        _issueList.ScrollTo(target);
+                    }
+                    target.Focus();
+                }
+            });
+        }
+
+        private void AppendIssues(int offset)
+        {
+            int end = Math.Min(offset + IssuePageSize, _issues.Count);
+            for (int i = offset; i < end; i++)
+            {
+                var issue = _issues[i];
+                var row = new Foldout
+                {
+                    name = "workbench-issue",
+                    text = (issue.IsError ? "错误 · " : "提示 · ") + issue.Title,
+                    value = false
+                };
+                row.AddToClassList("yl-issue-row");
+                var title = row.Q<Toggle>().Q<Label>();
+                if (title != null)
+                {
+                    title.enableRichText = false;
+                    title.AddToClassList(issue.IsError ? "yl-error" : "yl-warning");
+                }
+                var detail = new Label(issue.DisplayDetail) { enableRichText = false };
+                detail.AddToClassList("yl-issue-detail");
+                detail.selection.isSelectable = true;
+                row.Add(detail);
+                var actions = ActionRow(row);
+                actions.AddToClassList("yl-issue-actions");
+                foreach (var target in issue.Targets)
+                {
+                    AddButton(actions, target.Label, () => LocateIssue(issue.Code, target), "yl-secondary");
+                }
+                AddCopyAction(actions, "workbench-issue-copy", "复制详情", "已复制问题详情",
+                    () => EditorGUIUtility.systemCopyBuffer = issue.Title + "\n" + issue.DisplayDetail);
+                _issueList.Add(row);
+            }
+
+            if (end < _issues.Count)
+            {
+                var more = AddButton(_issueList, $"再显示问题（剩余 {_issues.Count - end}）", null, "yl-secondary");
+                more.clicked += () =>
+                {
+                    int next = _issueList.childCount - 1;
+                    more.RemoveFromHierarchy();
+                    AppendIssues(end);
+                    FocusProblems(_issueList[next].Q<Toggle>());
+                };
+            }
+        }
+
+        private void LocateIssue(ResourceAuthoringIssueCode code, ResourceAuthoringTarget target)
+        {
+            if (!_isResultOpen || _isValidationStale || _isModalActive)
             {
                 return;
             }
 
-            _problems.Q<Button>("workbench-result-recheck").style.display = _isValidationStale ? DisplayStyle.Flex : DisplayStyle.None;
-            var showList = !_isValidationStale && _issues.Count > 0;
-            _issueList.style.display = showList ? DisplayStyle.Flex : DisplayStyle.None;
-            if (!showList)
+            CloseProblems();
+            if (target.IsBuiltIn)
             {
-                return;
+                Locate(target.GroupGuid, null);
+                _authoring?.FocusLocatedSelection();
+                PingAsset(target.AssetGuid);
             }
-            foreach (var issue in _issues.Take(_issueLimit))
+            else if (!string.IsNullOrEmpty(target.GroupGuid))
             {
-                var row = new VisualElement();
-                row.AddToClassList("yl-issue-row");
-                var text = new Label((issue.IsError ? "错误  " : "提示  ") + issue.Title)
+                LocateEntry(target.GroupGuid, target.AssetGuid, target.SourceAssetGuid);
+                var control = target.Field switch
                 {
-                    tooltip = issue.DisplayDetail,
-                    enableRichText = false
+                    "IncludeInBuild" => "group-policy-in-build",
+                    nameof(BundledAssetGroupSchema.IncludeAddressInCatalog) => "group-policy-address-key",
+                    nameof(BundledAssetGroupSchema.IncludeGUIDInCatalog) => "group-policy-guid-key",
+                    nameof(BundledAssetGroupSchema.IncludeLabelsInCatalog) => "group-policy-label-key",
+                    _ when code == ResourceAuthoringIssueCode.CatalogKeysDisabled => "group-policy-catalog-keys",
+                    _ => null
                 };
-                text.AddToClassList(issue.IsError ? "yl-error" : "yl-warning");
-                row.Add(text);
-                var actions = new VisualElement();
-                actions.AddToClassList("yl-issue-actions");
-                foreach (var target in issue.Targets)
-                {
-                    AddButton(actions, target.Label, () =>
-                    {
-                        if (target.IsBuiltIn)
-                        {
-                            Locate(target.GroupGuid, null);
-                            PingAsset(target.AssetGuid);
-                        }
-                        else if (!string.IsNullOrEmpty(target.GroupGuid))
-                        {
-                            LocateEntry(target.GroupGuid, target.AssetGuid, target.SourceAssetGuid);
-                        }
-                        else
-                        {
-                            Navigate(Page.Overview);
-                            var field = string.IsNullOrEmpty(target.Field) ? "workbench-settings" : "workbench-startup-policy";
-                            _content.Q(field)?.Focus();
-                            if (settings)
-                            {
-                                EditorGUIUtility.PingObject(settings);
-                            }
-                        }
-                    }, "yl-secondary");
-                }
-                if (actions.childCount > 0)
-                {
-                    row.Add(actions);
-                }
-                _issueList.Add(row);
+                _authoring?.FocusLocatedSelection(control);
             }
-            if (_issues.Count > _issueLimit)
+            else
             {
-                AddButton(_issueList, $"再显示问题（剩余 {_issues.Count - _issueLimit}）", () =>
+                Navigate(Page.Overview);
+                _content.Q("workbench-settings")?.Focus();
+                if (settings)
                 {
-                    _issueLimit += 24;
-                    ShowProblems();
-                }, "yl-secondary");
+                    if (target.Field == nameof(AddressableAssetSettings.DisableCatalogUpdateOnStartup))
+                    {
+                        Selection.activeObject = settings;
+                    }
+                    EditorGUIUtility.PingObject(settings);
+                }
             }
         }
 
@@ -1237,32 +1346,43 @@ namespace YLFramework.Editor.Resource
         {
             var state = "yl-status-neutral";
             var summary = "尚未检查";
+            var status = "未检查";
             string icon = null;
             if (_isValidationStale)
             {
                 state = "yl-status-warning";
-                summary = "配置已变更，请重新检查";
+                summary = "检查结果已过期，配置已变更，请重新检查";
+                status = "已过期";
                 icon = "console.warnicon.sml";
             }
             else if (_issues != null)
             {
                 var errorCount = _issues.Count(issue => issue.IsError);
+                var warningCount = _issues.Count - errorCount;
                 if (errorCount > 0)
                 {
                     state = "yl-status-error";
                     summary = $"配置检查发现 {errorCount} 个错误";
+                    status = $"{errorCount} 错误";
+                    if (warningCount > 0)
+                    {
+                        summary += $"，{warningCount} 条提示";
+                        status += $" · {warningCount} 提示";
+                    }
                     icon = "console.erroricon.sml";
                 }
-                else if (_issues.Count > 0)
+                else if (warningCount > 0)
                 {
                     state = "yl-status-warning";
-                    summary = $"配置检查有 {_issues.Count} 条提示";
+                    summary = $"配置检查有 {warningCount} 条提示";
+                    status = $"{warningCount} 提示";
                     icon = "console.warnicon.sml";
                 }
                 else
                 {
                     state = "yl-status-success";
                     summary = "配置检查通过";
+                    status = "通过";
                     icon = "TestPassed";
                 }
             }
@@ -1271,7 +1391,13 @@ namespace YLFramework.Editor.Resource
             _validationDot.EnableInClassList("yl-status-error", state == "yl-status-error");
             _validationDot.EnableInClassList("yl-status-warning", state == "yl-status-warning");
             _validationDot.EnableInClassList("yl-status-success", state == "yl-status-success");
-            _validate.tooltip = "检查分组、地址与发布键，查看冲突并定位到对应资源。\n" + summary;
+            _validate.tooltip = "检查分组、地址与发布键，查看冲突并定位到对应资源。";
+            _validationStatus.text = status;
+            var actionHint = _isResultOpen ? "收起检查结果" : "查看上次检查结果";
+            _validationStatus.tooltip = _issues == null ? null :
+                _isValidationStale ? actionHint + "\n配置已变更，请重新检查。" : actionHint;
+            _validationStatus.SetEnabled(_issues != null);
+            _validationStatus.EnableInClassList("yl-validation-open", _isResultOpen);
             _problems.Q<Label>("workbench-result-message").text = summary;
             _problems.Q<Image>("workbench-result-icon").image = icon == null ? null : EditorGUIUtility.IconContent(icon).image;
         }
