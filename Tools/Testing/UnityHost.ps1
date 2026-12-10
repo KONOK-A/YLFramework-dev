@@ -552,7 +552,7 @@ function Invoke-YLUnitySuite {
                 }
                 $arguments += @('-projectPath', $hostRecord.path, '-executeMethod', 'YLFramework.Testing.Editor.YLTestEntry.Execute',
                     '-ylTestRequest', $requestPath, '-logFile', $unityLog)
-                $fact = Invoke-TestingProcess -Exe $Unity -Arguments $arguments
+                $fact = Invoke-TestingProcess -Exe $Unity -Arguments $arguments -CleanupOwnedUnityHub:$desktop
                 $response = [IO.File]::ReadAllText((Join-Path $output 'response.json')) | ConvertFrom-Json -DateKind String
                 Assert-YLUnityResponseIdentity -Response $response -Request $request -UnityVersion $EditorProfile.version
                 if ($hybridClr) { $null = Get-YLIntegrationHybridSdk -Repository $hostRecord.path }
@@ -649,7 +649,8 @@ function Invoke-YLUnitySuite {
                         toolchain = @(Compare-Object -ReferenceObject @($effective.toolchain | ForEach-Object { [pscustomobject]$_ }) -DifferenceObject @($current.toolchain | ForEach-Object { [pscustomobject]$_ }) -Property path, sha256 -CaseSensitive | Select-Object path, sha256, SideIndicator)
                     }
                 }
-                $result = Read-YLTestXml -Path (Join-Path $execution.output "results-$mode.xml") -Selection $actualSelection -InputIdentity $current -Mode $mode -ProcessResult $execution.process
+                $result = Read-YLTestXml -Path (Join-Path $execution.output "results-$mode.xml") -Selection $actualSelection `
+                    -InputIdentity $current -Mode $mode -ProcessResult $execution.process -AllowOwnedUnityHubCleanup:$desktop
                 if ($packed) { $Summary.packedCatalog.evidence = Read-YLPackedCatalogEncoding -Log $execution.log -Packed $packed -AddressablesVersion $addressablesVersion }
                 $result
             })

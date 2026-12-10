@@ -83,6 +83,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Clean -Suite Daily
 
 ### UI 窗口与原生输入
 
+通过 `Invoke-YLTests.ps1` 运行的 Windows 图形 Editor 测试可在 Editor 正常退出后清理本轮唯一残留的 Unity Hub。运行器核对 Windows Job 成员、父进程、创建时间和已登记的 Microsoft Store 安装路径，再通过进程句柄结束该实例。回执用 `ExitedWithOwnedHubCleanup` 记录这一结果。宽限期到点时发现其他残留，或收尾仍需整组清理时，结果为 `DescendantsAlive`。已有 Hub 位于本轮 Job 之外。
+
 `Daily/Core` 执行开窗、资源、排序和作者工具的 EditMode / PlayMode 用例。`Special/Core` 在禁用 Domain Reload 的独立宿主中进入和退出 Play 两次。新宿主先保存 Both 输入设置，下一次 Editor 启动按实际编译的输入后端发现用例。两类入口的 `summary.json` 均给出本轮 `host.path`。
 
 在该测试宿主关闭 Editor 后，可用同版本 Unity 加 `-batchmode -quit -buildTarget Win64 -projectPath <host> -executeMethod YLFramework.Editor.UIPanelAcceptanceBuild.BuildWindows64IL2CPP` 构建图形验收。向该进程传入 `YL_TEST_OUTPUT_ROOT`，将 Player 写入指定结果目录下的 `UI.Panel.IL2CPP/UIAcceptance.exe`。构建器设置 Development、IL2CPP、Medium stripping 和场景探针符号。已安装 TMP 时，验收使用官方 TMP Essential Resources。`Special/Core` 在工具自己的宿主中等待官方资源导入完成。单独构建时，先在构建宿主导入已安装包的 `TMP Essential Resources.unitypackage`。普通运行使用图形窗口，核对 `ROOT_HUD_MODAL_PASS`、`NESTED_PANEL_OWNERSHIP_PASS`、`OPEN_CLOSE_ORDER_PASS`、实际下拉框点击、文本焦点与输入系统交接记录、`UI34 PLAYER_PASS`、`UI34 QUIT_PENDING_PASS` 和自然退出码 0。 [构建入口](../../Assets/Tests/YLFramework/EditMode/Editor/Core/UIPanelAcceptanceBuild.cs)

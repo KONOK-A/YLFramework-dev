@@ -8,7 +8,9 @@ function Initialize-YLTestProcessJob {
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace YLTesting
@@ -50,6 +52,103 @@ namespace YLTesting
             }
         }
 
+        public int? GetOnlyMemberId()
+        {
+            const int ProcessIdList = 3;
+            const int MoreData = 234;
+            const int HeaderSize = 2 * sizeof(uint);
+            int size = HeaderSize + IntPtr.Size;
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (!QueryJobProcessIds(_handle, ProcessIdList, buffer, (uint)size, out _))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == MoreData)
+                    {
+                        return null;
+                    }
+
+                    throw new Win32Exception(error);
+                }
+
+                if (Marshal.ReadInt32(buffer) != 1 || Marshal.ReadInt32(buffer, sizeof(uint)) != 1)
+                {
+                    return null;
+                }
+
+                return checked((int)Marshal.ReadIntPtr(buffer, HeaderSize).ToInt64());
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
+        public bool ContainsProcess(SafeProcessHandle process)
+        {
+            if (!IsProcessInJob(process, _handle, out bool isMember))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            return isMember;
+        }
+
+        public static string GetImagePath(SafeProcessHandle process)
+        {
+            var path = new StringBuilder(32768);
+            uint length = (uint)path.Capacity;
+            if (!QueryFullProcessImageName(process, 0, path, ref length))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            return path.ToString();
+        }
+
+        public static bool IsSameFile(string firstPath, string secondPath)
+        {
+            if (string.Equals(firstPath, secondPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // Microsoft Store 登记的路径可能与包所在卷中的实际路径不同。
+            var first = ReadFileIdentity(firstPath);
+            var second = ReadFileIdentity(secondPath);
+            return first.VolumeSerialNumber == second.VolumeSerialNumber &&
+                first.FileIdLow == second.FileIdLow && first.FileIdHigh == second.FileIdHigh;
+        }
+
+        private static FileIdentity ReadFileIdentity(string path)
+        {
+            const int FileIdInfo = 18;
+            using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (!GetFileInformationByHandleEx(file, FileIdInfo, out FileIdentity identity, (uint)Marshal.SizeOf<FileIdentity>()))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            return identity;
+        }
+
+        public bool TryTerminateOnlyMember(Process process)
+        {
+            var handle = process.SafeHandle;
+            if (!ContainsProcess(handle) || GetOnlyMemberId() != process.Id)
+            {
+                return false;
+            }
+
+            if (!TerminateProcess(handle, 1))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            return true;
+        }
+
         public void Terminate()
         {
             if (!TerminateJobObject(_handle, 1)) { throw new Win32Exception(Marshal.GetLastWin32Error()); }
@@ -89,6 +188,14 @@ namespace YLTesting
             public uint PageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileIdentity
+        {
+            public ulong VolumeSerialNumber;
+            public ulong FileIdLow;
+            public ulong FileIdHigh;
+        }
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern SafeFileHandle CreateJobObject(IntPtr attributes, string name);
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -97,11 +204,81 @@ namespace YLTesting
         private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeProcessHandle process);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, out Accounting data, uint length, out uint returned);
+        [DllImport("kernel32.dll", EntryPoint = "QueryInformationJobObject", SetLastError = true)]
+        private static extern bool QueryJobProcessIds(SafeFileHandle job, int kind, IntPtr data, uint length, out uint returned);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool IsProcessInJob(SafeProcessHandle process, SafeFileHandle job, out bool result);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, StringBuilder path, ref uint length);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int informationClass, out FileIdentity identity, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
     }
 }
 '@
+}
+
+function Stop-YLOwnedUnityHub {
+    param([YLTesting.ProcessJob] $Job, [Diagnostics.Process] $Editor)
+
+    $hub = $null
+    $cleanup = [ordered]@{ terminationRequested = $false; exited = $false; jobEmpty = $false; error = $null }
+    try {
+        $memberId = $Job.GetOnlyMemberId()
+        if ($null -eq $memberId) { return $null }
+        $hub = [Diagnostics.Process]::GetProcessById($memberId)
+        $handle = $hub.SafeHandle
+        if (-not $Job.ContainsProcess($handle)) { return $null }
+        $imagePath = [YLTesting.ProcessJob]::GetImagePath($handle)
+        if ([IO.Path]::GetFileName($imagePath) -ine 'Unity Hub.exe') { return $null }
+
+        $startedUtc = $hub.StartTime.ToUniversalTime()
+        $editorExitUtc = $Editor.ExitTime.ToUniversalTime()
+        if ($startedUtc -lt $Editor.StartTime.ToUniversalTime() -or $startedUtc -gt $editorExitUtc) { return $null }
+        $identity = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $memberId" `
+            -Property ParentProcessId, CreationDate -ErrorAction Stop
+        if ($null -eq $identity -or $identity.ParentProcessId -ne $Editor.Id -or $null -eq $identity.CreationDate -or
+            [Math]::Abs(($identity.CreationDate.ToUniversalTime() - $startedUtc).Ticks) -ge [TimeSpan]::TicksPerMillisecond) { return $null }
+
+        $package = Get-AppxPackage -Name 'UnityTechnologies.UnityHub' -ErrorAction Stop | Where-Object {
+            $_.PackageFamilyName -ceq 'UnityTechnologies.UnityHub_2vrhnee42bhxm' -and $_.InstallLocation -and
+            [YLTesting.ProcessJob]::IsSameFile([IO.Path]::Combine($_.InstallLocation, 'app', 'Unity Hub.exe'), $imagePath)
+        } | Select-Object -First 1
+        if ($null -eq $package) { return $null }
+
+        $cleanup['pid'] = $hub.Id
+        $cleanup['parentPid'] = $Editor.Id
+        $cleanup['startUtc'] = $startedUtc.ToString('o')
+        $cleanup['editorExitUtc'] = $editorExitUtc.ToString('o')
+        $cleanup['executablePath'] = $imagePath
+        $cleanup['registeredExecutablePath'] = [IO.Path]::Combine($package.InstallLocation, 'app', 'Unity Hub.exe')
+        $cleanup['packageFamilyName'] = $package.PackageFamilyName
+        if (-not $Job.TryTerminateOnlyMember($hub)) { return $cleanup }
+        $cleanup['terminationRequested'] = $true
+        $cleanup['exited'] = $hub.WaitForExit(2000)
+        if (-not $cleanup['exited']) { return $cleanup }
+
+        # Allow the terminated Hub to leave the job only while it is still the sole member.
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($Job.ActiveProcesses -ne 0 -and $clock.ElapsedMilliseconds -lt 2000) {
+            $currentId = $Job.GetOnlyMemberId()
+            if ($currentId -ne $memberId) {
+                if ($null -ne $currentId -or $Job.ActiveProcesses -ne 0) { return $cleanup }
+                break
+            }
+            [Threading.Thread]::Sleep(25)
+        }
+        $cleanup['jobEmpty'] = $Job.ActiveProcesses -eq 0
+        return $cleanup
+    } catch {
+        $cleanup['error'] = $_.Exception.Message
+        return $cleanup
+    } finally {
+        if ($null -ne $hub) { $hub.Dispose() }
+    }
 }
 
 function Invoke-YLTestProcess {
@@ -120,13 +297,17 @@ function Invoke-YLTestProcess {
         [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int] $TimeoutMilliseconds,
         [ValidateRange(0, 60000)][int] $DescendantGraceMilliseconds = 2000,
         [Threading.CancellationToken] $CancellationToken = [Threading.CancellationToken]::None,
-        [scriptblock] $KillWhen
+        [scriptblock] $KillWhen,
+        [switch] $CleanupOwnedUnityHub
     )
     Set-StrictMode -Version 3.0
     $ErrorActionPreference = 'Stop'
     if (-not $IsWindows) { throw 'Owned test processes require Windows.' }
     $Log = Get-YLTestPath $Log
     $exe = Get-YLTestPath -Path $StartInfo.FileName -ReadOnly
+    if ($CleanupOwnedUnityHub -and ([IO.Path]::GetFileName($exe) -ine 'Unity.exe' -or '-batchmode' -iin $StartInfo.ArgumentList)) {
+        throw 'Owned Unity Hub cleanup requires a graphical Unity Editor invocation.'
+    }
     $null = Get-YLTestPath $StartInfo.WorkingDirectory
     if ($StartInfo.UseShellExecute -or $StartInfo.Arguments.Length -ne 0 -or $StartInfo.RedirectStandardInput) {
         throw 'Use ArgumentList, an explicit working directory and no shell or redirected stdin.'
@@ -152,6 +333,10 @@ function Invoke-YLTestProcess {
     }
     foreach ($entry in $initial.GetEnumerator()) { $record.Add($entry.Key, $entry.Value) }
     if ($null -ne $KillWhen) { $record['killObservation'] = $null }
+    if ($CleanupOwnedUnityHub) {
+        $record['activeProcessesAtGrace'] = $null
+        $record['ownedUnityHubCleanup'] = $null
+    }
     $job = $null
     $stdout = $null
     $stderr = $null
@@ -183,7 +368,8 @@ function Invoke-YLTestProcess {
         $tasks.Add($process.StandardOutput.BaseStream.CopyToAsync($stdout))
         $tasks.Add($process.StandardError.BaseStream.CopyToAsync($stderr))
         Write-YLTestJson -Path ($Log + '.started.json') -Value $record
-        while (-not $process.HasExited) {
+        # Windows 可能先返回退出码，进程句柄发出退出信号后才能读取可靠的退出时间。
+        while (-not $process.WaitForExit(0)) {
             $CancellationToken.ThrowIfCancellationRequested()
             if ($null -ne $KillWhen) {
                 # The callback observes a fixture signal. Only this controller owns the original process handle.
@@ -220,7 +406,9 @@ function Invoke-YLTestProcess {
         if ($record['status'] -ceq 'Running') {
             $record['exitCode'] = $process.ExitCode
             $record['observedExit'] = $true
-            if (($process.ExitTime.ToUniversalTime() - $process.StartTime.ToUniversalTime()).TotalMilliseconds -gt $TimeoutMilliseconds) {
+            $duration = $process.ExitTime.ToUniversalTime() - $process.StartTime.ToUniversalTime()
+            if ($duration -lt [TimeSpan]::Zero) { throw 'The process exit timestamp precedes startup.' }
+            if ($duration.TotalMilliseconds -gt $TimeoutMilliseconds) {
                 $record['status'] = 'TimedOut'
                 $record['timedOut'] = $true
             } else { $record['status'] = if ($process.ExitCode -eq 0) { 'Exited' } else { 'NonZeroExit' } }
@@ -242,20 +430,37 @@ function Invoke-YLTestProcess {
         }
         if ($started) {
             try {
+                $hubCleanupCompleted = $false
                 if ($process.HasExited -and $record['jobAssigned'] -and $record['status'] -cin @('Exited', 'NonZeroExit', 'ObservationKill')) {
                     $grace = [Diagnostics.Stopwatch]::StartNew()
                     while ($job.ActiveProcesses -ne 0 -and $grace.ElapsedMilliseconds -lt $DescendantGraceMilliseconds) {
                         [Threading.Thread]::Sleep(25)
                     }
-                    if ($job.ActiveProcesses -ne 0) { $record['status'] = 'DescendantsAlive' }
+                    $remainingAtGrace = $job.ActiveProcesses
+                    if ($CleanupOwnedUnityHub) { $record['activeProcessesAtGrace'] = $remainingAtGrace }
+                    if ($remainingAtGrace -ne 0) {
+                        $editorExitedNormally = $record['status'] -ceq 'Exited'
+                        $record['status'] = 'DescendantsAlive'
+                        if ($CleanupOwnedUnityHub -and $editorExitedNormally -and $remainingAtGrace -eq 1 -and
+                            -not $CancellationToken.IsCancellationRequested) {
+                            $hubCleanup = Stop-YLOwnedUnityHub -Job $job -Editor $process
+                            $record['ownedUnityHubCleanup'] = $hubCleanup
+                            if ($null -ne $hubCleanup -and $hubCleanup.terminationRequested) {
+                                $record['forcedCleanup'] = $true
+                                $hubCleanupCompleted = $hubCleanup.exited -and $hubCleanup.jobEmpty
+                            }
+                        }
+                    }
                 }
                 if (-not $process.HasExited -or ($record['jobAssigned'] -and $job.ActiveProcesses -ne 0)) {
+                    $hubCleanupCompleted = $false
                     $record['forcedCleanup'] = $true
                     if ($record['jobAssigned']) { $job.Terminate() }
                     else { $process.Kill($true) }
                     $null = $process.WaitForExit(5000)
                 }
                 if ($record['jobAssigned']) {
+                    if ($hubCleanupCompleted -and $job.ActiveProcesses -ne 0) { $hubCleanupCompleted = $false }
                     $cleanup = [Diagnostics.Stopwatch]::StartNew()
                     while ($job.ActiveProcesses -ne 0 -and $cleanup.ElapsedMilliseconds -lt 5000) { [Threading.Thread]::Sleep(25) }
                     $record['activeProcesses'] = $job.ActiveProcesses
@@ -264,6 +469,7 @@ function Invoke-YLTestProcess {
                 if ($process.HasExited) {
                     $record['observedExit'] = $true
                     $record['exitCode'] = $process.ExitCode
+                    if ($hubCleanupCompleted) { $record['status'] = 'ExitedWithOwnedHubCleanup' }
                 } else { throw 'The direct child has no observed terminal state.' }
             } catch { $record['cleanupError'] = $_.Exception.Message }
         }
@@ -323,7 +529,7 @@ function Read-YLTestProcessResult {
     $after = [IO.File]::ReadAllText($terminal) | ConvertFrom-Json -AsHashtable -DateKind String
     if ($before['purpose'] -cne 'YLTesting.Process' -or $after['purpose'] -cne 'YLTesting.Process' -or
         $after['schemaVersion'] -ne 1 -or $before['invocationId'] -cne $after['invocationId'] -or
-        $after['log'] -ine $Log -or $after['status'] -cnotin @('Exited', 'NonZeroExit', 'TimedOut', 'Cancelled', 'StartFailed', 'ObserverError', 'DescendantsAlive', 'ObservationKill')) {
+        $after['log'] -ine $Log -or $after['status'] -cnotin @('Exited', 'ExitedWithOwnedHubCleanup', 'NonZeroExit', 'TimedOut', 'Cancelled', 'StartFailed', 'ObserverError', 'DescendantsAlive', 'ObservationKill')) {
         throw 'Process evidence identity or terminal state is invalid.'
     }
     return [pscustomobject]$after
