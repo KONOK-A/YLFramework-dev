@@ -749,6 +749,7 @@ namespace YLFramework.Integrations.Excel.Editor
         private (string Text, bool IsLimited) _before;
         private (string Text, bool IsLimited) _after;
         private bool _isPreviewInvalidated;
+        private bool _isConfirmingExport;
         private bool _showPreviewPage;
         private bool _showExportOptions;
         private bool _showWorkbookGuide;
@@ -757,12 +758,14 @@ namespace YLFramework.Integrations.Excel.Editor
         private bool _isDarkSkin;
         private Vector2 _settingsScroll;
         private Vector2 _previewScroll;
+        private Vector2 _confirmationScroll;
         private GUIStyle _toolbarStyle;
         private GUIStyle _pathStyle;
         private GUIStyle _jsonStyle;
 
         private bool CanGenerate => _workbookIssue == null && _destinationIssue == null;
         private bool CanExport => _preview?.CanCommit == true;
+        private bool IsNewExport => _change?.Kind == ExcelChangeKind.Add;
         private string SheetLabel => _sheet.Length == 0 ? "默认首张" : _sheet;
 
         [MenuItem("YLFramework/数据/Excel 转 JSON", false, 32)]
@@ -799,7 +802,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 }
 
                 body.xMin = split + PaneInset;
-                DrawPane(body, ref _previewScroll, () => DrawPreview(body.width), DrawPreviewActions);
+                DrawPreviewPane(body);
             }
             else
             {
@@ -815,7 +818,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 body.yMin = tabs.yMax + 2;
                 if (_showPreviewPage)
                 {
-                    DrawPane(body, ref _previewScroll, () => DrawPreview(body.width), DrawPreviewActions);
+                    DrawPreviewPane(body);
                 }
                 else
                 {
@@ -1041,6 +1044,17 @@ namespace YLFramework.Integrations.Excel.Editor
             }
         }
 
+        private void DrawPreviewPane(Rect pane)
+        {
+            if (_isConfirmingExport)
+            {
+                DrawPane(pane, ref _confirmationScroll, () => DrawExportConfirmation(pane.width), DrawPreviewActions);
+                return;
+            }
+
+            DrawPane(pane, ref _previewScroll, () => DrawPreview(pane.width), DrawPreviewActions);
+        }
+
         private void DrawPreview(float paneWidth)
         {
             if (position.width >= WideWindowWidth)
@@ -1170,13 +1184,28 @@ namespace YLFramework.Integrations.Excel.Editor
                 EditorGUILayout.LabelField("预览已截取，可复制查看全文。", EditorStyles.wordWrappedMiniLabel);
             }
 
-            var content = new GUIContent(excerpt.Text);
+            DrawSelectableText(excerpt.Text, paneWidth);
+        }
+
+        private void DrawExportConfirmation(float paneWidth)
+        {
+            EditorGUILayout.LabelField("确认导出 JSON", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox(IsNewExport ? "将新建 JSON 文件。" : "将覆盖已有 JSON 文件。",
+                IsNewExport ? MessageType.Info : MessageType.Warning);
+            EditorGUILayout.Space(6);
+            EditorGUILayout.LabelField("JSON 输出路径", EditorStyles.miniLabel);
+            DrawSelectableText(_previewDestination, paneWidth);
+        }
+
+        private void DrawSelectableText(string text, float paneWidth)
+        {
+            var content = new GUIContent(text);
             // 按可用宽度计算高度，避免一段不换行的字符串撑宽整个滚动区。
             float scrollbarWidth = Mathf.Max(16, GUI.skin.verticalScrollbar.fixedWidth);
             float textWidth = Mathf.Max(48, paneWidth - PaneInset * 2 - scrollbarWidth - _jsonStyle.margin.horizontal);
             float height = _jsonStyle.CalcHeight(content, textWidth);
             var area = GUILayoutUtility.GetRect(0, height, GUILayout.ExpandWidth(true));
-            EditorGUI.SelectableLabel(area, excerpt.Text, _jsonStyle);
+            EditorGUI.SelectableLabel(area, text, _jsonStyle);
         }
 
         private void DrawPreviewActions(Rect area)
@@ -1188,6 +1217,36 @@ namespace YLFramework.Integrations.Excel.Editor
 
             var left = new Rect(area.x, area.y, Mathf.Max(0, (area.width - 6) / 2), area.height);
             var right = new Rect(left.xMax + 6, area.y, left.width, area.height);
+            var input = Event.current;
+            // 右侧在确认入口和取消之间切换，忽略同一次连点中的后续按下。
+            if (input.type == EventType.MouseDown && input.button == 0 && input.clickCount > 1 &&
+                right.Contains(input.mousePosition) && (_isConfirmingExport || CanExport))
+            {
+                input.Use();
+            }
+
+            if (_isConfirmingExport)
+            {
+                // 写入按钮与进入确认的按钮错开，避免双击直接写入。
+                using (new EditorGUI.DisabledScope(!CanExport))
+                {
+                    if (GUI.Button(left, IsNewExport ? "导出" : "覆盖并导出"))
+                    {
+                        ExportPreview();
+                        GUI.FocusControl(null);
+                        RefreshLayout();
+                    }
+                }
+
+                if (GUI.Button(right, "取消"))
+                {
+                    CancelExportConfirmation();
+                    GUI.FocusControl(null);
+                    RefreshLayout();
+                }
+                return;
+            }
+
             if (_preview.Result == ExcelCommitResult.Applied)
             {
                 if (GUI.Button(left, "复制路径"))
@@ -1213,23 +1272,23 @@ namespace YLFramework.Integrations.Excel.Editor
             using var disabled = new EditorGUI.DisabledScope(!CanExport);
             if (GUI.Button(right, "确认导出"))
             {
-                ConfirmExport();
-            }
-        }
-
-        private void ConfirmExport()
-        {
-            var pending = _preview;
-            bool isOverwrite = _change == null || _change.Kind == ExcelChangeKind.Update;
-            string effect = isOverwrite ? "将覆盖已有 JSON 文件。" : "将新建 JSON 文件。";
-            if (EditorUtility.DisplayDialog("确认导出 JSON", effect + "\n\n" + _previewDestination,
-                isOverwrite ? "覆盖并导出" : "导出", "取消") && ReferenceEquals(pending, _preview))
-            {
-                ExportPreview();
+                BeginExportConfirmation();
                 GUI.FocusControl(null);
                 RefreshLayout();
             }
         }
+
+        private void BeginExportConfirmation()
+        {
+            if (CanExport)
+            {
+                _isConfirmingExport = true;
+                _confirmationScroll = Vector2.zero;
+                _showPreviewPage = true;
+            }
+        }
+
+        private void CancelExportConfirmation() => _isConfirmingExport = false;
 
         private void DrawFooter()
         {
@@ -1243,6 +1302,11 @@ namespace YLFramework.Integrations.Excel.Editor
 
         private string GetStatus()
         {
+            if (_isConfirmingExport)
+            {
+                return "待确认导出";
+            }
+
             if (_preview != null)
             {
                 return _preview.Result switch
@@ -1251,7 +1315,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     ExcelCommitResult.Failed => "导出失败",
                     _ when _preview.Errors.Count > 0 => $"有 {_preview.Errors.Count} 个错误",
                     _ when _change == null => "内容相同",
-                    _ when _change.Kind == ExcelChangeKind.Add => "新建文件",
+                    _ when IsNewExport => "新建文件",
                     _ => "覆盖已有文件"
                 };
             }
@@ -1424,8 +1488,9 @@ namespace YLFramework.Integrations.Excel.Editor
 
         private void ExportPreview()
         {
-            if (CanExport)
+            if (_isConfirmingExport && CanExport)
             {
+                _isConfirmingExport = false;
                 _preview.Commit(true);
                 _previewScroll = Vector2.zero;
             }
@@ -1451,6 +1516,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
         private void ReleasePreview()
         {
+            _isConfirmingExport = false;
             _preview?.Dispose();
             _preview = null;
             _previewWorkbook = null;

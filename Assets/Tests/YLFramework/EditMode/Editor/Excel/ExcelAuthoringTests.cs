@@ -437,20 +437,25 @@ namespace YLFramework.Tests.Extensions.Data
                 foreach (var (setter, value) in new[] { ("SetDestination", nextDestination), ("SetExcludedPrefix", "_") })
                 {
                     var pending = GetJsonWindowPreview(window);
+                    InvokeJsonWindow(window, "BeginExportConfirmation");
                     InvokeJsonWindow(window, setter, value);
                     Assert.That(GetJsonWindowPreview(window), Is.Null);
                     Assert.That(Get(pending, "Result").ToString(), Is.EqualTo("Cancelled"));
                     InvokeJsonWindow(window, "ExportPreview");
-                    GenerateJsonWindowPreview(window);
+                    var renewed = GenerateJsonWindowPreview(window);
+                    InvokeJsonWindow(window, "ExportPreview");
+                    Assert.That(Get(renewed, "Result").ToString(), Is.EqualTo("Pending"));
                 }
 
                 var discarded = GetJsonWindowPreview(window);
+                InvokeJsonWindow(window, "BeginExportConfirmation");
                 InvokeJsonWindow(window, "DiscardPreview");
                 Assert.That(GetJsonWindowPreview(window), Is.Null);
                 Assert.That(Get(discarded, "Result").ToString(), Is.EqualTo("Cancelled"));
                 InvokeJsonWindow(window, "ExportPreview");
 
                 var closed = GenerateJsonWindowPreview(window);
+                InvokeJsonWindow(window, "BeginExportConfirmation");
                 UnityEngine.Object.DestroyImmediate(window);
                 Assert.That(Get(closed, "Result").ToString(), Is.EqualTo("Cancelled"));
                 Assert.That(File.Exists(destination), Is.False);
@@ -465,8 +470,67 @@ namespace YLFramework.Tests.Extensions.Data
             }
         }
 
-        [Test]
-        public void JsonWindowPreservesChangedTargetAndExportsTheRegeneratedPreviewBytes()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void JsonWindowRequiresConfirmationAndKeepsThePreviewOnCancel(bool isOverwrite)
+        {
+            const string OriginalJson = "[0]";
+            string workbook = FilePath("window-confirm.xlsx");
+            string destination = FilePath("window-confirm.json");
+            WriteWorkbook(workbook, new[] { "Id" }, new[] { "int" }, new object[] { 7 });
+            if (isOverwrite)
+            {
+                File.WriteAllText(destination, OriginalJson);
+            }
+
+            var window = CreateJsonWindow(workbook, destination);
+            try
+            {
+                var plan = GenerateJsonWindowPreview(window);
+                string previewStatus = isOverwrite ? "覆盖已有文件" : "新建文件";
+                Assert.That(InvokeJsonWindow(window, "GetStatus"), Is.EqualTo(previewStatus));
+                var expected = Encoding.UTF8.GetBytes((string)Get(SinglePreviewChange(plan), "After"));
+
+                InvokeJsonWindow(window, "ExportPreview");
+                Assert.That(Get(plan, "Result").ToString(), Is.EqualTo("Pending"));
+                AssertDestinationUnchanged();
+
+                InvokeJsonWindow(window, "BeginExportConfirmation");
+                Assert.That(InvokeJsonWindow(window, "GetStatus"), Is.EqualTo("待确认导出"));
+                AssertDestinationUnchanged();
+                InvokeJsonWindow(window, "CancelExportConfirmation");
+                Assert.That(GetJsonWindowPreview(window), Is.SameAs(plan));
+                Assert.That(InvokeJsonWindow(window, "GetStatus"), Is.EqualTo(previewStatus));
+                InvokeJsonWindow(window, "ExportPreview");
+                Assert.That(Get(plan, "Result").ToString(), Is.EqualTo("Pending"));
+                AssertDestinationUnchanged();
+
+                InvokeJsonWindow(window, "BeginExportConfirmation");
+                InvokeJsonWindow(window, "ExportPreview");
+                Assert.That(Get(plan, "Result").ToString(), Is.EqualTo("Applied"));
+                Assert.That(File.ReadAllBytes(destination), Is.EqualTo(expected));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+            }
+
+            void AssertDestinationUnchanged()
+            {
+                if (isOverwrite)
+                {
+                    Assert.That(File.ReadAllText(destination), Is.EqualTo(OriginalJson));
+                }
+                else
+                {
+                    Assert.That(File.Exists(destination), Is.False);
+                }
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void JsonWindowRevalidatesBothFilesAtConfirmationAndExportsTheRegeneratedPreviewBytes(bool changeWorkbook)
         {
             const string OriginalJson = "[0]";
             const string ChangedJson = "[42]";
@@ -484,19 +548,33 @@ namespace YLFramework.Tests.Extensions.Data
                 Assert.That(Get(overwrite, "Before"), Is.EqualTo(OriginalJson));
                 Assert.That(File.ReadAllText(destination), Is.EqualTo(OriginalJson));
 
-                File.WriteAllText(destination, ChangedJson);
+                InvokeJsonWindow(window, "BeginExportConfirmation");
+                if (changeWorkbook)
+                {
+                    string replacement = FilePath("window-replacement.xlsx");
+                    WriteWorkbook(replacement, new[] { "Id" }, new[] { "int" }, new object[] { 8 });
+                    File.Copy(replacement, workbook, true);
+                }
+                else
+                {
+                    File.WriteAllText(destination, ChangedJson);
+                }
+
                 InvokeJsonWindow(window, "ExportPreview");
                 Assert.That(GetJsonWindowPreview(window), Is.SameAs(stale));
                 Assert.That(Get(stale, "Result").ToString(), Is.EqualTo("Failed"));
                 Assert.That(InvokeJsonWindow(window, "GetStatus"), Is.EqualTo("导出失败"));
-                Assert.That(Errors(stale), Has.Some.Contains("JSON 目标在预览后已变更"));
-                Assert.That(File.ReadAllText(destination), Is.EqualTo(ChangedJson));
+                string issue = changeWorkbook ? "工作簿在预览后已变更" : "JSON 目标在预览后已变更";
+                Assert.That(Errors(stale), Has.Some.Contains(issue));
+                string preservedJson = changeWorkbook ? OriginalJson : ChangedJson;
+                Assert.That(File.ReadAllText(destination), Is.EqualTo(preservedJson));
 
                 var fresh = GenerateJsonWindowPreview(window);
                 var change = SinglePreviewChange(fresh);
-                Assert.That(Get(change, "Before"), Is.EqualTo(ChangedJson));
+                Assert.That(Get(change, "Before"), Is.EqualTo(preservedJson));
                 var output = (string)Get(change, "After");
-                Assert.That((int)JArray.Parse(output).Single()["Id"], Is.EqualTo(7));
+                Assert.That((int)JArray.Parse(output).Single()["Id"], Is.EqualTo(changeWorkbook ? 8 : 7));
+                InvokeJsonWindow(window, "BeginExportConfirmation");
                 InvokeJsonWindow(window, "ExportPreview");
                 Assert.That(Get(fresh, "Result").ToString(), Is.EqualTo("Applied"));
                 Assert.That(InvokeJsonWindow(window, "GetStatus"), Is.EqualTo("已导出"));
