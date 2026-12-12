@@ -55,6 +55,7 @@ namespace YLFramework.StateMachine
         private readonly Stack<List<FsmStateNode>> _stateSnapshots = new();
         private readonly Stack<List<int>> _triggerSnapshots = new();
         private int _transitionVersion;
+        private int _exitDepth;
 
         /// <summary>最近一次切换流程记录的过渡；默认进入或关闭后可为空，不表示持续中的混合过程。</summary>
         public FsmTransition CurrentTransition { get; private set; } = null;
@@ -176,10 +177,13 @@ namespace YLFramework.StateMachine
         }
 
 
+        // 嵌套 Close 已恢复默认值时，外层仍有子节点在退出。保留正常启动前的参数设置。
+        private bool CanChangeParameters => !IsDisposed && !_isClosing && (HasStarted || _exitDepth == 0);
+
         /// <summary>启动未释放且未运行的实例，从基础层默认节点进入并检查连锁过渡。</summary>
         public void StartUp()
         {
-            if (IsDisposed || HasStarted || _isClosing)
+            if (IsDisposed || HasStarted || _isClosing || _exitDepth != 0)
             {
                 return;
             }
@@ -337,54 +341,62 @@ namespace YLFramework.StateMachine
             }
         }
 
-        /// <summary>先摘除父层当前节点再执行退出，容器先于活动子节点退出；保留首个异常直到递归退出完成。</summary>
+        /// <summary>回调前摘下完整活动子树，按父到子顺序退出，最后传播首个错误。</summary>
         private void ExitState(string parent, FsmStateNode nextState)
         {
-            if (!_currentStates.TryGetValue(parent, out var currentState))
+            if (!_currentStates.ContainsKey(parent))
             {
                 return;
             }
 
-            if (nextState != null)
-            {
-                currentState.NextState = nextState.Data.name;
-            }
-
-            if (nextState != null && nextState.Data.CompareParent(currentState.Data))
-            {
-                nextState.LastState = currentState.Data.name;
-            }
-
-            if (nextState != null)
-            {
-                nextState.NextState = string.Empty;
-            }
-            // 在用户退出回调前摘除记录，避免回调重入时仍将旧节点视为该层当前状态。
-            _currentStates.Remove(parent);
-            System.Exception firstError = null;
+            // Close 和 Dispose 可在任意退出回调中清空活动表。本轮退出责任不再依赖该表。
+            var exitingStates = _stateSnapshots.Count > 0 ? _stateSnapshots.Pop() : new List<FsmStateNode>();
+            _exitDepth++;
             try
             {
-                currentState.OnExit();
-            }
-            catch (System.Exception error)
-            {
-                firstError = error;
-            }
+                while (_currentStates.TryGetValue(parent, out var current))
+                {
+                    _currentStates.Remove(parent);
+                    exitingStates.Add(current);
+                    if (!current.Data.isSubStateMachine)
+                    {
+                        break;
+                    }
+                    parent = current.Data.name;
+                }
 
-            if (currentState.Data.isSubStateMachine)
-            {
-                try
+                System.Exception firstError = null;
+                foreach (var current in exitingStates)
                 {
-                    ExitState(currentState.Data.name, nextState);
+                    if (nextState != null)
+                    {
+                        current.NextState = nextState.Data.name;
+                        if (nextState.Data.CompareParent(current.Data))
+                        {
+                            nextState.LastState = current.Data.name;
+                        }
+                        nextState.NextState = string.Empty;
+                    }
+
+                    try
+                    {
+                        current.OnExit();
+                    }
+                    catch (System.Exception error)
+                    {
+                        firstError ??= error;
+                    }
                 }
-                catch (System.Exception error)
+                if (firstError != null)
                 {
-                    firstError ??= error;
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstError).Throw();
                 }
             }
-            if (firstError != null)
+            finally
             {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstError).Throw();
+                _exitDepth--;
+                exitingStates.Clear();
+                _stateSnapshots.Push(exitingStates);
             }
         }
 
@@ -454,6 +466,10 @@ namespace YLFramework.StateMachine
         /// <param name="name">Trigger 参数名称哈希。</param>
         public void SetTrigger(int name)
         {
+            if (!CanChangeParameters)
+            {
+                return;
+            }
             FsmParameterData parameter;
             if (Parameters.TryGetValue(name, out parameter))
             {
@@ -494,7 +510,7 @@ namespace YLFramework.StateMachine
         /// <summary>仅向存活实例中类型匹配的参数提交新值，由参数同步发出变化通知。</summary>
         private void SetParamter(int name, float v, ParameterType type)
         {
-            if (IsDisposed || _isClosing)
+            if (!CanChangeParameters)
             {
                 return;
             }

@@ -101,6 +101,10 @@ namespace YLFramework.Tests.SavePackage
                     }
                     report.backupRecovered = true;
                 }
+                if (report.run == 2)
+                {
+                    VerifyTypedRecovery(root);
+                }
                 report.status = "Passed";
             }
             catch (Exception error) { report.status = "Failed"; report.error = error.ToString(); }
@@ -115,6 +119,33 @@ namespace YLFramework.Tests.SavePackage
                 }
                 finally { Application.Quit(report.status == "Passed" ? 0 : 1); }
             }
+        }
+
+        private static void VerifyTypedRecovery(string root)
+        {
+            const string Invalid = "{\"Value\":\"invalid\"}";
+            string primary = Path.Combine(root, "SaveData/7/state.json");
+            byte[] backup = File.ReadAllBytes(primary + ".bak");
+            File.WriteAllText(primary, Invalid);
+            using var store = new SaveStore(root);
+            var result = store.ReadObject<Payload>("state", 7);
+            Require(result.Status == SaveReadStatus.RecoveredFromBackup && result.Value.Value == 17,
+                "The typed read did not fall back to the original backup.");
+            store.ClearCache();
+            try
+            {
+                store.SaveObject(new Payload { Value = 99 }, "state", 7);
+                throw new InvalidOperationException("A normal write replaced an unrepaired typed payload.");
+            }
+            catch (SaveRecoveryRequiredException)
+            {
+                Require(File.ReadAllText(primary) == Invalid && File.ReadAllBytes(primary + ".bak").SequenceEqual(backup),
+                    "A rejected save changed the primary or its backup.");
+            }
+
+            string preserved = store.RestoreObjectBackup<Payload>("state", 7);
+            Require(File.ReadAllText(preserved) == Invalid && store.LoadObject<Payload>("state", 7).Value == 17,
+                "Typed recovery lost the original file or failed to restore the DTO.");
         }
 
         private static void Require(bool value, string message)

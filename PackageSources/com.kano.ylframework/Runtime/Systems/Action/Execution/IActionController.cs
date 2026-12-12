@@ -110,6 +110,7 @@ namespace YLFramework.Actions
         {
             if (HasCurrentAction)
             {
+                MonoUpdateActionExecutor.NotifyControllerDeinit(this);
                 Action.Deinit();
             }
         }

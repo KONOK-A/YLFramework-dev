@@ -261,6 +261,66 @@ namespace YLFramework.Tests.Actions
             Assert.That(reentrant.IsActive || replacement.Cancel(), Is.False);
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void CompletingActionCanCancelASiblingFromCleanup(bool siblingAddedLast, bool useController)
+        {
+            var sibling = Own(CleanupProbe.Allocate());
+            var completing = Own(CleanupProbe.Allocate());
+            int siblingCleanups = 0;
+            int completingCleanups = 0;
+            ActionHandle handle = default;
+            IActionController controller = null;
+            void StartSibling()
+            {
+                if (useController)
+                {
+                    controller = Track(sibling.Start(_executor));
+                }
+                else
+                {
+                    handle = sibling.StartHandle(_executor);
+                }
+            }
+
+            sibling.Cleanup = () => siblingCleanups++;
+            completing.Cleanup = () =>
+            {
+                completingCleanups++;
+                if (useController)
+                {
+                    controller.Deinit();
+                    Assert.That(controller.Action, Is.SameAs(sibling));
+                }
+                else
+                {
+                    Assert.That(handle.Cancel(), Is.True);
+                }
+            };
+            if (!siblingAddedLast)
+            {
+                StartSibling();
+            }
+            var finished = completing.StartHandle(_executor);
+            if (siblingAddedLast)
+            {
+                StartSibling();
+            }
+
+            completing.Finish();
+            _executor.Tick(0, 0);
+            Assert.That(siblingCleanups, Is.EqualTo(1));
+            Assert.That(completingCleanups, Is.EqualTo(1));
+            Assert.That(handle.IsActive || finished.IsActive, Is.False);
+            Assert.That(_executor.ScheduledCount, Is.Zero);
+            if (useController)
+            {
+                Assert.That(controller.Action, Is.Null);
+            }
+        }
+
         public sealed class CleanupProbe : AbstractAction<CleanupProbe>
         {
             internal Action Cleanup;

@@ -385,9 +385,20 @@ namespace YLFramework.Tests.Actions
             {
                 try
                 {
+#if UNITY_6000_0_OR_NEWER
                     if (File.Exists(_manualOutput + ".xml"))
+                    {
                         throw new IOException("Refusing to overwrite a manual result.");
+                    }
                     TestRunnerApi.SaveResultToFile(result, _manualOutput + ".xml");
+#else
+                    // Unity 2022.3 宿主的测试框架没有 SaveResultToFile，沿用仓库运行器的 XML 输出。
+                    using (var stream = new FileStream(_manualOutput + ".xml", FileMode.CreateNew, FileAccess.Write))
+                    using (var writer = new StreamWriter(stream))
+                    {
+                        writer.Write(result.ToXml().OuterXml);
+                    }
+#endif
                     Debug.Log("Manual visual acceptance " + result.TestStatus + "; result: " + _manualOutput + ".xml. Editor remains open.");
                 }
                 finally

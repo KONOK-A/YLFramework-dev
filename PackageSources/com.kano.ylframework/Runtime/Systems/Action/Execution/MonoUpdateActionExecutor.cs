@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using UnityEngine;
+using YLFramework.Events;
+using YLFramework.Update;
 
 namespace YLFramework.Actions
 {
@@ -15,6 +17,7 @@ namespace YLFramework.Actions
         {
             /// <summary>本次调度接管的根动作。</summary>
             public IAction Action;
+            internal MonoUpdateActionExecutor Executor;
             /// <summary>绑定本次动作执行的控制器，任务结束后由执行器归还池。</summary>
             public IActionController Controller;
             /// <summary>根动作正常完成且释放前调用的通知，取消不触发。</summary>
@@ -35,6 +38,11 @@ namespace YLFramework.Actions
         // 当前执行嵌套深度；大于 0 时说明有任务正在回调栈中执行，宿主释放要等栈退出。
         private int _executionDepth;
         private bool _isStopping;
+        private bool _isReleasing;
+        private bool _isReleaseRequested;
+        private bool _hasAwoken;
+        private static readonly HashSet<MonoUpdateActionExecutor> _inactiveExecutors = new();
+        private static IUnregister _activationWatch;
         // 匿名执行不创建名字索引，也不分配额外包装对象。
         private Dictionary<string, ActionTask> _namedTasks;
         private ulong _nextNameToken;
@@ -71,6 +79,7 @@ namespace YLFramework.Actions
             () => new ActionTask(), task =>
             {
                 task.Action = null;
+                task.Executor = null;
                 task.Controller = null;
                 task.OnFinish = null;
                 task.ActionId = 0;
@@ -246,6 +255,23 @@ namespace YLFramework.Actions
             return false;
         }
 
+        // 控制器直接取消仍由执行器延迟回收。清理回调可能取消本轮已越过的任务。
+        internal static void NotifyControllerDeinit(ActionController controller)
+        {
+            if (!_owners.TryGetValue(controller.Action, out var task) || task.IsDone ||
+                !ReferenceEquals(task.Controller, controller) || !HasController(task))
+            {
+                return;
+            }
+
+            task.IsDone = true;
+            task.Executor.RemoveName(task);
+            if (task.Executor._isReleasing)
+            {
+                task.Executor._isReleaseRequested = true;
+            }
+        }
+
         // 取消任务：先移出可选名字索引并标记 Done，再在受控执行作用域内清理动作，
         // 栈退出时统一回收任务、控制器与动作对象。
         internal void Cancel(ActionTask task)
@@ -333,8 +359,16 @@ namespace YLFramework.Actions
                 }
             }
 
+            if (!_hasAwoken && _tasks.Count == 0 && Application.isPlaying && !gameObject.activeInHierarchy)
+            {
+                // 首次激活前销毁不会调用 OnDestroy，只在这段时间补充宿主存活检查。
+                _activationWatch ??= UpdateManager.AddUpdateEvent(ReleaseDestroyedHosts);
+                _inactiveExecutors.Add(this);
+            }
+
             var task = _actionTaskPool.Allocate();
             task.Action = controller.Action;
+            task.Executor = this;
             task.Controller = controller;
             task.OnFinish = onFinish;
             task.ActionId = controller.ActionId;
@@ -403,6 +437,56 @@ namespace YLFramework.Actions
                 }
             }
             return handle;
+        }
+
+        private void Awake()
+        {
+            _hasAwoken = true;
+            StopWatchingActivation();
+        }
+
+        private void StopWatchingActivation()
+        {
+            if (_inactiveExecutors.Remove(this) && _inactiveExecutors.Count == 0)
+            {
+                _activationWatch?.Unregister();
+                _activationWatch = null;
+            }
+        }
+
+        internal static void ReleaseDestroyedHosts()
+        {
+            List<MonoUpdateActionExecutor> destroyedExecutors = null;
+            foreach (var executor in _inactiveExecutors)
+            {
+                if (!executor)
+                {
+                    (destroyedExecutors ??= new List<MonoUpdateActionExecutor>()).Add(executor);
+                }
+            }
+
+            if (destroyedExecutors == null)
+            {
+                return;
+            }
+
+            // StopAll 会移除登记，用户清理回调还可能启用其他等待中的宿主。
+            List<Exception> errors = null;
+            foreach (var executor in destroyedExecutors)
+            {
+                try
+                {
+                    executor.StopAll();
+                }
+                catch (Exception error)
+                {
+                    (errors ??= new List<Exception>()).Add(error);
+                }
+            }
+            if (errors != null)
+            {
+                throw new AggregateException("ActionKit inactive host cleanup failed.", errors);
+            }
         }
 
         /// <summary>响应宿主 Update；ExecuteAlways 仅用于生命周期清理，编辑状态不自动推进动作。</summary>
@@ -523,6 +607,7 @@ namespace YLFramework.Actions
         internal void StopAll()
         {
             _isStopping = true;
+            StopWatchingActivation();
             _namedTasks?.Clear();
             if (_executionDepth == 0)
             {
@@ -576,8 +661,40 @@ namespace YLFramework.Actions
         /// <summary>移除已终止任务，按租约释放动作和控制器；停止期间一并释放尚未完成的任务。</summary>
         private void ReleaseFinished()
         {
-            // 逆序移除，避免原地删除改变尚未访问项的索引。
+            // Deinit 中取消兄弟任务、启动新任务或停止宿主时，只请求再扫一轮。
+            if (_isReleasing)
+            {
+                _isReleaseRequested = true;
+                return;
+            }
+
+            _isReleasing = true;
             List<Exception> errors = null;
+            try
+            {
+                do
+                {
+                    _isReleaseRequested = false;
+                    ReleaseFinishedPass(ref errors);
+                }
+                while (_isReleaseRequested);
+            }
+            finally
+            {
+                _isReleasing = false;
+                if (!_hasAwoken && _tasks.Count == 0)
+                {
+                    StopWatchingActivation();
+                }
+            }
+            if (errors != null)
+            {
+                throw new AggregateException("ActionKit action cleanup failed.", errors);
+            }
+        }
+
+        private void ReleaseFinishedPass(ref List<Exception> errors)
+        {
             for (var index = _tasks.Count - 1; index >= 0; index--)
             {
                 var task = _tasks[index];
@@ -633,10 +750,6 @@ namespace YLFramework.Actions
                         _actionTaskPool.Recycle(task);
                     }
                 }
-            }
-            if (errors != null)
-            {
-                throw new AggregateException("ActionKit action cleanup failed.", errors);
             }
         }
 

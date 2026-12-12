@@ -25,6 +25,154 @@ namespace YLFramework.Tests.Extensions.Domain
         }
         private static void Advance(SkillBase skill, float delta) => typeof(SkillBase).GetMethod("Advance", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(skill, new object[] { delta });
 
+        private sealed class ReentrantSkill : SkillBase
+        {
+            internal Action OnStartRelease;
+            internal Action DuringUpdate;
+            internal Action DuringCheck;
+            internal Action DuringCooling;
+            internal int CooldownCompletions;
+            internal int Completions;
+            internal int Updates;
+
+            protected override void OnRelease() => OnStartRelease?.Invoke();
+
+            protected override void OnUpdate()
+            {
+                Updates++;
+                DuringUpdate?.Invoke();
+            }
+
+            protected override bool IsComplete()
+            {
+                DuringCheck?.Invoke();
+                return true;
+            }
+
+            protected override void OnCooling() => DuringCooling?.Invoke();
+            protected override void OnCooldownComplete() => CooldownCompletions++;
+            protected override void OnReleaseComplete() => Completions++;
+        }
+
+        [TestCase("Releasing")]
+        [TestCase("OnUpdate")]
+        [TestCase("IsComplete")]
+        public void InterruptDuringAdvanceCannotAlsoFinishNaturally(string phase)
+        {
+            var skill = new ReentrantSkill { Releaser = new Host(), Duration = 0 };
+            int interrupted = 0;
+            int completed = 0;
+            skill.Interrupted += _ => interrupted++;
+            skill.ReleaseCompleted += _ => completed++;
+            if (phase == "Releasing")
+            {
+                skill.Releasing += (_, __) => skill.Interrupt();
+            }
+            else if (phase == "OnUpdate")
+            {
+                skill.DuringUpdate = skill.Interrupt;
+            }
+            else if (phase == "IsComplete")
+            {
+                skill.DuringCheck = skill.Interrupt;
+            }
+            else
+            {
+                Assert.Fail("Unknown release phase " + phase);
+            }
+
+            skill.Release();
+            Advance(skill, 1);
+            Assert.That(interrupted, Is.EqualTo(1));
+            Assert.That(completed, Is.Zero);
+            Assert.That(skill.Completions, Is.EqualTo(1));
+            Assert.That(skill.Updates, Is.EqualTo(phase == "Releasing" ? 0 : 1));
+            Assert.That(skill.IsReleasing, Is.False);
+        }
+
+        [Test]
+        public void ReleasingCallbackCannotAdvanceTheReplacementCast()
+        {
+            var skill = new ReentrantSkill { Releaser = new Host(), Duration = 0 };
+            skill.Releasing = (_, __) =>
+            {
+                skill.Releasing = null;
+                skill.Interrupt();
+                skill.IsCooldown = true;
+                Assert.That(skill.Release(), Is.EqualTo(ReleaseSkillStatus.Success));
+            };
+            skill.Release();
+            Advance(skill, 1);
+            Assert.That(skill.IsReleasing, Is.True);
+            Assert.That(skill.Updates, Is.Zero);
+            Assert.That(skill.Completions, Is.EqualTo(1));
+            Advance(skill, 1);
+            Assert.That(skill.IsReleasing, Is.False);
+            Assert.That(skill.Completions, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void InterruptDuringOnReleaseDoesNotAnnounceAStaleStart()
+        {
+            var skill = new ReentrantSkill { Releaser = new Host() };
+            int started = 0;
+            skill.OnStartRelease = skill.Interrupt;
+            skill.ReleaseStarted += _ => started++;
+            skill.Release();
+            Assert.That(started, Is.Zero);
+            Assert.That(skill.Completions, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DetachDuringIsCompleteRejectsStaleCompletion()
+        {
+            var skill = new ReentrantSkill { Releaser = new Host(), Duration = 0 };
+            int completed = 0;
+            skill.ReleaseCompleted += _ => completed++;
+            skill.DuringCheck = () => skill.Releaser = null;
+            skill.Release();
+            Advance(skill, 1);
+            Assert.That(completed, Is.Zero);
+            Assert.That(skill.Completions, Is.Zero);
+        }
+
+        [TestCase("CooldownStarted")]
+        [TestCase("Cooling")]
+        [TestCase("OnCooling")]
+        [TestCase("CooldownCompleted")]
+        public void RecastingDuringCooldownCannotAdvanceTheReplacementCast(string phase)
+        {
+            var skill = new ReentrantSkill { Releaser = new Host(), CoolingTime = 0 };
+            int cooling = 0;
+            void Recast(string current)
+            {
+                if (current == phase)
+                {
+                    skill.IsCooldown = true;
+                    Assert.That(skill.Release(), Is.EqualTo(ReleaseSkillStatus.Success));
+                }
+            }
+
+            skill.CooldownStarted = _ => Recast("CooldownStarted");
+            skill.Cooling = (_, __) => Recast("Cooling");
+            skill.DuringCooling = () =>
+            {
+                cooling++;
+                Recast("OnCooling");
+            };
+            skill.CooldownCompleted = _ => Recast("CooldownCompleted");
+
+            Assert.That(skill.Release(), Is.EqualTo(ReleaseSkillStatus.Success));
+            skill.Interrupt();
+            Advance(skill, 1);
+
+            Assert.That(skill.IsReleasing, Is.True);
+            Assert.That(skill.IsCooldown, Is.False);
+            Assert.That(skill.CooldownTimer, Is.Zero);
+            Assert.That(cooling, Is.EqualTo(phase is "CooldownStarted" or "Cooling" ? 0 : 1));
+            Assert.That(skill.CooldownCompletions, Is.EqualTo(phase == "CooldownCompleted" ? 0 : 1));
+        }
+
         [Test]
         public void ReleaseCompletionThenCooldownStaysAtOneAndCompletesOnce()
         {

@@ -255,6 +255,70 @@ namespace YLFramework.Tests.Extensions.Behavior
         }
 
         [UnityTest]
+        public IEnumerator DisablingDuringParentExitStillExitsTheWholeSubtree() => CloseDuringParentExit(false);
+
+        [UnityTest]
+        public IEnumerator RemovingLayerDuringParentExitStillExitsTheWholeSubtree() => CloseDuringParentExit(true);
+
+        private IEnumerator CloseDuringParentExit(bool removeLayer)
+        {
+            var source = Asset("ClosingParent");
+            source.states.Clear();
+            source.transitions.Clear();
+            source.states.Add(Node("Parent", true, true));
+            source.states.Add(Node("Outside"));
+            source.states.Add(Node("Child", true, true, "Parent"));
+            source.states.Add(Node("First", true, false, "Parent", "Child"));
+            source.transitions.Add(Transition("Parent", "Outside", "Go", 1));
+            var trace = new Trace();
+            var controller = Host(source, "A", trace);
+            yield return null;
+
+            var instance = controller.GetCurrentStateInfo(0).Instance;
+            Assert.That(instance.GetCurrentState("Child").Data.name, Is.EqualTo("First"));
+            trace.Events.Clear();
+            trace.Exit = state =>
+            {
+                if (!removeLayer && state.CurrentStateInfo.Data.name == "Child")
+                {
+                    state.Controller.SetBool("Go", true);
+                    state.Controller.SetTrigger("Fire");
+                    state.Controller.SetTrigger("Fire");
+                }
+                if (state.CurrentStateInfo.Data.name != "Parent")
+                {
+                    return;
+                }
+                if (removeLayer)
+                {
+                    state.Controller.RemoveRuntimeFsmController("A");
+                }
+                else
+                {
+                    state.Controller.enabled = false;
+                }
+            };
+
+            controller.SetBool("Go", true);
+            CollectionAssert.AreEqual(new[] { "Parent.exit", "Child.exit", "First.exit" }, trace.Events);
+            Assert.That(instance.HasStarted, Is.False);
+            Assert.That(instance.IsDisposed, Is.EqualTo(removeLayer));
+            Assert.That(instance.GetCurrentState(""), Is.Null);
+            Assert.That(instance.GetCurrentState("Parent"), Is.Null);
+            Assert.That(instance.GetCurrentState("Child"), Is.Null);
+            if (!removeLayer)
+            {
+                Assert.That(controller.GetBool("Go"), Is.False);
+                Assert.That(controller.GetTrigger("Fire"), Is.False);
+                trace.Exit = null;
+                controller.enabled = true;
+                yield return null;
+                Assert.That(instance.GetCurrentState("").Data.name, Is.EqualTo("Parent"));
+                Assert.That(controller.GetTrigger("Fire"), Is.False);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator NestedPhaseUsesItsOwnStateSnapshot()
         {
             var trace = new Trace();

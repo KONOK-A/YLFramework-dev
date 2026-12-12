@@ -743,6 +743,275 @@ namespace YLFramework.Tests.Extensions.Data.Save
             });
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TypedBackupFallbackBlocksSavingEvenAfterClearingCache(bool setting)
+        {
+            Run(root =>
+            {
+                using var store = Open(root);
+                store.CreateSaveItem();
+                void Save(int number)
+                {
+                    var value = new Payload { Number = number };
+                    if (setting)
+                    {
+                        store.SaveGlobalSetting(value, "player");
+                    }
+                    else
+                    {
+                        store.SaveObject(value, "player");
+                    }
+                }
+
+                Save(5);
+                Save(6);
+                store.ClearCache();
+                var path = Path.Combine(root, setting ? "Setting/player.json" : "SaveData/0/player.json");
+                File.WriteAllText(path, "{\"Number\":\"bad\"}");
+                var primary = File.ReadAllBytes(path);
+                var backup = File.ReadAllBytes(path + ".bak");
+                var result = setting ? store.ReadGlobalSetting<Payload>("player") : store.ReadObject<Payload>("player");
+                Assert.That(result.Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+                Assert.That(result.Value.Number, Is.EqualTo(5));
+
+                store.ClearCache();
+                Assert.Throws<SaveRecoveryRequiredException>(() => Save(7));
+                CollectionAssert.AreEqual(primary, File.ReadAllBytes(path));
+                CollectionAssert.AreEqual(backup, File.ReadAllBytes(path + ".bak"));
+                string preserved = setting ? store.RestoreSettingBackup("player") : store.RestoreObjectBackup("player");
+                CollectionAssert.AreEqual(primary, File.ReadAllBytes(preserved));
+                CollectionAssert.AreEqual(backup, File.ReadAllBytes(path));
+                Save(8);
+                Assert.That((setting ? store.LoadGlobalSetting<Payload>("player") :
+                    store.LoadObject<Payload>("player")).Number, Is.EqualTo(8));
+            });
+        }
+
+        private sealed class PositivePayloadConverter : JsonConverter
+        {
+            public override bool CanConvert(Type type) => type == typeof(Payload);
+            public override bool CanWrite => false;
+
+            public override object ReadJson(JsonReader reader, Type type, object existing, JsonSerializer serializer)
+            {
+                int number = (int)JObject.Load(reader)["Number"];
+                if (number < 0)
+                {
+                    throw new JsonSerializationException("Negative number in payload.");
+                }
+                return new Payload { Number = number };
+            }
+
+            public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer) =>
+                throw new NotSupportedException();
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ConverterFallbackRequiresAValidTypedBackupBeforeWritesResume(bool setting)
+        {
+            Run(root =>
+            {
+                var settings = new JsonSerializerSettings();
+                settings.Converters.Add(new PositivePayloadConverter());
+                using var store = Open(root, settings);
+                store.CreateSaveItem();
+                store.SaveGlobalSetting(new Payload { Number = 1 }, "one");
+                store.SaveObject(new Payload { Number = 1 }, "one");
+                var path = Path.Combine(root, setting ? "Setting/one.json" : "SaveData/0/one.json");
+                var backup = path + ".bak";
+                File.Copy(path, backup);
+                File.WriteAllText(path, "{\"Number\":-1}");
+                store.ClearCache();
+                var result = setting ? store.ReadGlobalSetting<Payload>("one") :
+                    store.ReadObjectAsync<Payload>("one").GetAwaiter().GetResult();
+                Assert.That(result.Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+
+                void Write()
+                {
+                    var value = new Payload { Number = 7 };
+                    if (setting)
+                    {
+                        store.SaveGlobalSettingAsync(value, "one").GetAwaiter().GetResult();
+                    }
+                    else
+                    {
+                        store.SaveObjectAsync(value, "one").GetAwaiter().GetResult();
+                    }
+                }
+
+                string Restore() => setting ? store.RestoreSettingBackup<Payload>("one") :
+                    store.RestoreObjectBackup<Payload>("one");
+
+                Assert.Throws<SaveRecoveryRequiredException>(Write);
+                if (setting)
+                {
+                    store.SaveObject(new Payload { Number = 8 }, "one");
+                    Assert.Throws<InvalidOperationException>(() => store.RestoreSettingBackup<object>("one"));
+                }
+                else
+                {
+                    store.SaveGlobalSetting(new Payload { Number = 8 }, "one");
+                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>("one"));
+                }
+
+                File.WriteAllText(backup, "{\"Number\":-2}");
+                Assert.Throws<InvalidDataException>(() => Restore());
+                Assert.Throws<SaveRecoveryRequiredException>(Write);
+                Assert.That(File.ReadAllText(path), Is.EqualTo("{\"Number\":-1}"));
+                Assert.That(File.ReadAllText(backup), Is.EqualTo("{\"Number\":-2}"));
+
+                File.WriteAllText(backup, "{\"Number\":3}");
+                Assert.That(File.ReadAllText(Restore()), Is.EqualTo("{\"Number\":-1}"));
+                Write();
+                Assert.That(File.ReadAllText(backup), Is.EqualTo("{\"Number\":3}"));
+            });
+        }
+
+        private sealed class UntypedPayloadConverter : JsonConverter
+        {
+            public override bool CanConvert(Type type) => type == typeof(Payload);
+            public override bool CanWrite => false;
+            public override object ReadJson(JsonReader reader, Type type, object existing, JsonSerializer serializer)
+                => JObject.Load(reader);
+            public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)
+                => throw new NotSupportedException();
+        }
+
+        [Test]
+        public void IncompatibleConverterResultCannotValidateAReplacementOrRecovery()
+        {
+            Run(root =>
+            {
+                var settings = new JsonSerializerSettings();
+                settings.Converters.Add(new UntypedPayloadConverter());
+                using var store = Open(root, settings);
+                store.CreateSaveItem();
+                store.SaveObject(new Payload { Number = 1 }, "player");
+                store.SaveObject(new Payload { Number = 2 }, "player");
+                var path = Path.Combine(root, "SaveData/0/player.json");
+                byte[] primary = File.ReadAllBytes(path);
+                byte[] backup = File.ReadAllBytes(path + ".bak");
+
+                Assert.Throws<InvalidDataException>(() => store.RestoreObjectBackup<Payload>("player"));
+                Assert.Throws<SaveRecoveryRequiredException>(() => store.SaveObject(new Payload(), "player"));
+                store.ClearCache();
+                Assert.Throws<InvalidDataException>(() => store.ReadObject<Payload>("player"));
+                CollectionAssert.AreEqual(primary, File.ReadAllBytes(path));
+                CollectionAssert.AreEqual(backup, File.ReadAllBytes(path + ".bak"));
+            });
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReopenedStoreValidatesTypedPrimaryBeforeRotatingTheOnlyBackup(bool setting)
+        {
+            Run(root =>
+            {
+                var settings = new JsonSerializerSettings();
+                settings.Converters.Add(new PositivePayloadConverter());
+                var path = Path.Combine(root, setting ? "Setting/player.json" : "SaveData/0/player.json");
+                using (var store = Open(root, settings))
+                {
+                    store.CreateSaveItem();
+                    var value = new Payload { Number = 3 };
+                    if (setting)
+                    {
+                        store.SaveGlobalSetting(value, "player");
+                    }
+                    else
+                    {
+                        store.SaveObject(value, "player");
+                    }
+                    File.Copy(path, path + ".bak");
+                    File.WriteAllText(path, "{\"Number\":-1}");
+                }
+
+                var primary = File.ReadAllBytes(path);
+                var backup = File.ReadAllBytes(path + ".bak");
+                using var reopened = Open(root, settings);
+                var replacement = new Payload { Number = 9 };
+                if (setting)
+                {
+                    Assert.Throws<SaveRecoveryRequiredException>(() => reopened.SaveGlobalSetting(replacement, "player"));
+                }
+                else
+                {
+                    Assert.Throws<SaveRecoveryRequiredException>(() => reopened.SaveObject(replacement, "player"));
+                }
+                CollectionAssert.AreEqual(primary, File.ReadAllBytes(path));
+                CollectionAssert.AreEqual(backup, File.ReadAllBytes(path + ".bak"));
+                string preserved = setting ? reopened.RestoreSettingBackup<Payload>("player") :
+                    reopened.RestoreObjectBackup<Payload>("player");
+                CollectionAssert.AreEqual(primary, File.ReadAllBytes(preserved));
+                CollectionAssert.AreEqual(backup, File.ReadAllBytes(path));
+            });
+        }
+
+        [TestCase("Player", "player")]
+        [TestCase("Save\U00010400", "Save\U00010428")]
+        public void RecoveryProtectionFollowsTheFileSystemForCaseVariants(string original, string alternate)
+        {
+            Run(root =>
+            {
+                using var store = Open(root);
+                store.CreateSaveItem();
+                var value = new Payload { Number = 5 };
+                store.SaveObject(value, original);
+                store.SaveObject(value, original);
+                bool distinct = !store.HasObject(alternate);
+                string path = Path.Combine(root, "SaveData/0", original + ".json");
+                File.WriteAllText(path, "{\"Number\":\"bad\"}");
+                store.ClearCache();
+                Assert.That(store.ReadObject<Payload>(original).Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+
+                if (distinct)
+                {
+                    Assert.That(store.DeleteObject(alternate), Is.False);
+                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>(original));
+                    store.SaveObject(value, alternate);
+                    store.SaveObject(value, alternate);
+                    Assert.That(store.DeleteObject(alternate), Is.True);
+                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>(original));
+                }
+                else
+                {
+                    Assert.Throws<SaveRecoveryRequiredException>(() => store.SaveObject(new object(), alternate));
+                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>(alternate));
+                    store.RestoreObjectBackup<Payload>(alternate);
+                    store.SaveObject(value, original);
+                }
+            });
+        }
+
+        [Test]
+        public void RemovingAnObjectOrSettingAllowsANewFileAtTheSamePath()
+        {
+            Run(root =>
+            {
+                using var store = Open(root);
+                store.CreateSaveItem();
+                var value = new Payload { Number = 1 };
+                store.SaveObject(value, "one");
+                store.SaveGlobalSetting(value, "one");
+                foreach (string folder in new[] { "SaveData/0", "Setting" })
+                {
+                    string path = Path.Combine(root, folder, "one.json");
+                    File.Copy(path, path + ".bak");
+                    File.WriteAllText(path, "{\"Number\":\"bad\"}");
+                }
+                store.ClearCache();
+                Assert.That(store.ReadObject<Payload>("one").Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+                Assert.That(store.ReadGlobalSetting<Payload>("one").Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+
+                Assert.That(store.DeleteObject("one"), Is.True);
+                store.DeleteAllSetting();
+                store.SaveObject(value, "one");
+                store.SaveGlobalSetting(value, "one");
+            });
+        }
+
         [Test]
         public void ExplicitObjectRepairPreservesDamagedPrimaryAndTheValidBackup()
         {

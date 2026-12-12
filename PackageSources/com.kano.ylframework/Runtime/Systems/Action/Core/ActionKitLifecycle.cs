@@ -181,6 +181,8 @@ namespace YLFramework.Actions
                     executor.enabled = false;
                     DestroyModuleObject(executor);
                 }
+                // 已被销毁且从未激活的执行器不会出现在场景查找结果中。
+                Cleanup(MonoUpdateActionExecutor.ReleaseDestroyedHosts);
                 Cleanup(ActionGlobalHost.ReleaseAll);
                 ActionKitCurrentScene.ReleaseOwnedInstances();
                 ScreenTransitionCanvas.ReleaseOwnedInstance();

@@ -93,8 +93,10 @@ public sealed class ProgressModel : YLFramework.Save.ISaveModel
 
 1. 读取时记录状态或异常，保全实际文件；不要把坏档当成空档，也不要自动清目录重试。
 2. 索引从备份打开时 `IndexNeedsRecovery == true`。显式调用 `RestoreIndexBackup()`，成功后才进行受保护的索引 / 槽位写入。健康索引不能用该入口任意回滚。
-3. 对对象或设置调用 `RestoreObjectBackup(name, id)` / `RestoreSettingBackup(name)`，用有效备份恢复主件。对象恢复会清掉对应缓存，索引恢复清空对象缓存。
+3. 对对象或设置优先调用 `RestoreObjectBackup<T>(name, id)` / `RestoreSettingBackup<T>(name)`，使用当前 Store 的序列化配置和目标类型复核备份。发生回退后必须使用原读取类型。原有非泛型入口会沿用已记录的类型，未记录类型时只检查 JSON 结构。对象恢复会清掉对应缓存，索引恢复清空对象缓存。
 4. 恢复保留 `.bak`，已有主件另存为 `.corrupt-*`，返回原件保留路径；原主件不存在时返回 null。核对恢复后的实际读取结果，再按业务继续写入。
+
+读到备份后，当前 Store 会保护对应文件，`ClearCache()` 不解除保护。不同拼写是否指向同一份备份由文件系统决定。成功恢复或显式删除该对象、槽位或设置目录后，才允许再次写入。重开 Store 时不会持久化 CLR 类型。已有 `.bak` 时，保存会在替换前按待写对象的实际类型和当前 Converter 重新读取主件，读取失败则拒绝覆盖。相同文件应始终使用相同的业务类型。保存过程中的这次校验运行在 IO 线程，Converter 不得依赖 Unity 主线程。读取、写前校验和恢复都会拒绝 Converter 返回的空值或与目标类型不兼容的对象。
 
 主件损坏且没有有效备份、索引版本不符，或根内已有存档却没有索引时会拒绝打开 / 操作，不自动修造空索引。版本不支持抛 `SaveVersionException`，需要先恢复的写入抛 `SaveRecoveryRequiredException`。根锁冲突时先结束原 owner，而非绕过锁并发打开。
 
