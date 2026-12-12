@@ -1,9 +1,11 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Attributes;
 using YLFramework.Buff;
 using YLFramework.Mission;
 using YLFramework.Skill;
@@ -125,6 +127,61 @@ namespace YLFramework.Tests.Extensions.Domain
             }
         }
 
+        [Test]
+        public void ConfigurationAndRuntimeCandidatesDifferOnPublicConstructors()
+        {
+            var parent = typeof(MissionBase);
+            var candidate = typeof(PrivateConstructorMission);
+            Assert.That(DomainTypeRules.IsConcrete(parent, candidate), Is.True);
+            Assert.That(DomainTypeRules.CanBind(parent, candidate), Is.False);
+            Assert.That(DomainTypeRules.IsConcrete(parent, typeof(GenericMission<>)), Is.False);
+            Assert.That(DomainTypeRules.CanBind(parent, typeof(GenericMission<int>)), Is.True);
+            Assert.That(DomainTypeRules.IsConcrete(parent, typeof(FixtureSkill)), Is.False);
+            Assert.That(DomainTypeRules.IsConcrete(parent, null), Is.False);
+        }
+
+        private sealed class SkillWithCustomField : SkillConfigData
+        {
+            [CustomSkillConfigDataIdGui] public int extraId = 1;
+        }
+
+        [Test]
+        public void FieldAttributeOverridesBuiltInDrawerAndKeepsStateOnlyForItsSelection()
+        {
+            var skill = ScriptableObject.CreateInstance<SkillWithCustomField>();
+            try
+            {
+                using var serialized = new SerializedObject(skill);
+                using var extra = serialized.FindProperty(nameof(skill.extraId));
+                using var id = serialized.FindProperty(nameof(skill.id));
+                var fallback = new CustomSkillConfigDataIdGui();
+                var builtIns = new Dictionary<string, CustomPropertyGui>
+                {
+                    [extra.name] = fallback,
+                    [id.name] = fallback
+                };
+                var cache = new Dictionary<SerializedProperty, CustomPropertyGui>();
+                var custom = DomainInspectorFields.GetDrawer(extra, cache, builtIns);
+                Assert.That(custom, Is.TypeOf<CustomSkillConfigDataIdGui>().And.Not.SameAs(fallback));
+                Assert.That(DomainInspectorFields.GetDrawer(extra, cache, builtIns), Is.SameAs(custom));
+                Assert.That(DomainInspectorFields.GetDrawer(id, cache, builtIns), Is.SameAs(fallback));
+                cache.Clear();
+                Assert.That(DomainInspectorFields.GetDrawer(extra, cache, builtIns), Is.Not.SameAs(custom));
+            }
+            finally
+            {
+                Object.DestroyImmediate(skill);
+            }
+        }
+
+        [Test]
+        public void NewTableAdvancesFromTheHighestNonNegativeStartId()
+        {
+            Assert.That(GameplayWindowGUI.NextTableStartId(Array.Empty<int>()), Is.EqualTo(1000));
+            Assert.That(GameplayWindowGUI.NextTableStartId(new[] { -5, -10 }), Is.EqualTo(1000));
+            Assert.That(GameplayWindowGUI.NextTableStartId(new[] { 25, 3456, 123 }), Is.EqualTo(4456));
+        }
+
         [TestCase(typeof(MissionBase), "Mission/MissionBase.cs")]
         [TestCase(typeof(BuffBase), "Buff/BuffBase.cs")]
         public void ConcreteBaseScriptsCanBeResolvedByGuidAndName(Type type, string relativePath)
@@ -164,6 +221,30 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(index.Resolve("stale", type.FullName).Guid, Is.Null);
             Assert.That(index.Resolve("other", typeof(FixtureBuff).FullName).Guid, Is.Null);
             Assert.That(index.Resolve("first", null), Is.EqualTo(("first", type.FullName)));
+        }
+
+        [Test]
+        public void SearchFiltersSelectionInSelectionOrderWithoutLosingHiddenRows()
+        {
+            var root = ScriptableObject.CreateInstance<SkillsConfig>();
+            AssetDatabase.CreateAsset(root, _folder + "/skills.asset");
+            AddSkill(root, 101, "火球术");
+            AddSkill(root, 202, "治疗术");
+            AddSkill(root, 303, "火焰盾");
+            using var tree = new SkillListTree(new DomainTreeState(), root);
+            tree.Reload();
+            var selection = new[] { 303, 202, 101 };
+            tree.SetSelection(selection);
+            tree.searchString = "火";
+            Assert.That(tree.VisibleSelection(), Is.EqualTo(new[] { 303, 101 }));
+            Assert.That(tree.GetSelection(), Is.EqualTo(selection));
+            tree.searchString = string.Empty;
+            Assert.That(tree.VisibleSelection(), Is.EqualTo(selection));
+            tree.SetSelection(new[] { 202 });
+            tree.searchString = "火";
+            Assert.That(tree.VisibleSelection(), Is.Empty);
+            tree.searchString = string.Empty;
+            Assert.That(tree.VisibleSelection(), Is.EqualTo(new[] { 202 }));
         }
 
         [Test]

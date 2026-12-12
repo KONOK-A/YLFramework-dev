@@ -1253,6 +1253,29 @@ namespace YLFramework.Tests.Extensions.Behavior
         }
 
         [Test]
+        public void GroupedQueryBreaksTiesWithinBodyAfterFilteringAndSortsOnlyRepresentatives()
+        {
+            var root = NewObject(Vector3.zero);
+            root.AddComponent<Rigidbody2D>().bodyType = RigidbodyType2D.Kinematic;
+            var ignored = Target(Vector3.zero, root.transform);
+            var left = Target(Vector3.left * 2, root.transform);
+            var right = Target(Vector3.right * 2, root.transform);
+            var far = Target(Vector3.up * 3);
+            var near = Target(Vector3.down);
+            Physics2D.SyncTransforms();
+
+            var results = new Collider2D[7];
+            results[6] = ignored;
+            var filter = Filter(ignoredCollider: ignored, groupByRigidbody: true, sortByDistance: true);
+            var result = OverlapQuery2D.Query(_physics, OverlapShape2D.Circle(Vector2.zero, 4), filter, results);
+
+            var representative = left.GetInstanceID() < right.GetInstanceID() ? left : right;
+            Assert.That(result.RawCount, Is.EqualTo(5));
+            Assert.That(result.Count, Is.EqualTo(3));
+            Assert.That(results, Is.EqualTo(new Collider2D[] { near, representative, far, null, null, null, null }));
+        }
+
+        [Test]
         public void BodyGroupingUsesActualBodyAndKeepsBodylessCollidersIndependent()
         {
             var root = NewObject(Vector3.zero);

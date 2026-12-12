@@ -123,7 +123,7 @@ namespace YLFramework.Editor.Domain
             var script = AssetDatabase.LoadAssetAtPath<MonoScript>(path);
             bool hasBinding = !string.IsNullOrEmpty(binding.stringValue);
             var type = hasBinding ? script ? script.GetClass() : null : baseType;
-            bool isValid = IsConcreteType(baseType, type);
+            bool isValid = DomainTypeRules.IsConcrete(baseType, type);
             string name = !isValid ? "绑定失效" : hasBinding ? type.Name : $"默认 · {baseType.Name}";
             string hint = $"默认允许 {baseType.Name} 及其可用派生类型。"
                 + "选择脚本后，新建条目限于所绑定的类型及其可用派生类型。已有条目保留原类型。";
@@ -153,7 +153,7 @@ namespace YLFramework.Editor.Domain
                     var selected = (MonoScript)EditorGUILayout.ObjectField(label, script, typeof(MonoScript), false);
                     if (EditorGUI.EndChangeCheck())
                     {
-                        if (!selected || IsConcreteType(baseType, selected.GetClass()))
+                        if (!selected || DomainTypeRules.IsConcrete(baseType, selected.GetClass()))
                         {
                             binding.stringValue = selected ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(selected)) : "";
                         }
@@ -208,16 +208,13 @@ namespace YLFramework.Editor.Domain
             }
         }
 
-        internal static bool IsConcreteType(Type baseType, Type type) =>
-            type != null && baseType.IsAssignableFrom(type) && !type.IsAbstract && !type.ContainsGenericParameters;
-
         private static void ShowBindings(Rect button, Object root, Type baseType, string currentGuid)
         {
             var menu = new GenericMenu();
             menu.AddItem(new GUIContent($"默认 · {baseType.Name}"), string.IsNullOrEmpty(currentGuid),
                 () => SetBinding(root, baseType, ""));
             var scripts = DomainScriptIndex.Scripts
-                .Where(entry => entry.Type != baseType && IsConcreteType(baseType, entry.Type))
+                .Where(entry => entry.Type != baseType && DomainTypeRules.IsConcrete(baseType, entry.Type))
                 .OrderBy(entry => entry.Type.FullName, StringComparer.Ordinal);
             foreach (var (guid, type) in scripts)
             {
@@ -237,7 +234,7 @@ namespace YLFramework.Editor.Domain
             if (!string.IsNullOrEmpty(guid))
             {
                 var script = AssetDatabase.LoadAssetAtPath<MonoScript>(PathForGuid(guid));
-                if (!script || !IsConcreteType(baseType, script.GetClass()))
+                if (!script || !DomainTypeRules.IsConcrete(baseType, script.GetClass()))
                 {
                     EditorUtility.DisplayDialog("数据脚本无效", "脚本类型已变化，请重新选择。", "确定");
                     return;

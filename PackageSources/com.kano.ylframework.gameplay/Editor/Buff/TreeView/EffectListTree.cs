@@ -7,6 +7,7 @@ using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 using YLFramework.Buff;
+using YLFramework.Editor.Domain;
 
 #if UNITY_6000_2_OR_NEWER
 using EffectTree = UnityEditor.IMGUI.Controls.TreeView<int>;
@@ -444,7 +445,7 @@ namespace YLFramework.Editor.Buff
         {
             var names = new HashSet<string> { "基础效果" };
             menu.AddItem(new GUIContent(prefix + "基础效果"), false, () => CreateAndSelect(typeof(EffectData)));
-            foreach (var type in GetAllBuffTypes().Where(type => !type.IsAbstract && !type.ContainsGenericParameters))
+            foreach (var type in GetAllBuffTypes().Where(DomainTypeRules.IsConcrete))
             {
                 string name = type.GetCustomAttribute<EffectName>()?.Name;
                 if (string.IsNullOrEmpty(name) || !names.Add(name))
@@ -577,7 +578,7 @@ namespace YLFramework.Editor.Buff
 
         /// <summary>扫描 EffectData 的派生脚本类型。</summary>
         public static List<Type> GetAllBuffTypes() =>
-            YLFramework.Editor.Domain.DomainScriptIndex.DerivedTypes(typeof(EffectData));
+            DomainScriptIndex.DerivedTypes(typeof(EffectData));
 
         private void SortChanged(MultiColumnHeader header)
         {

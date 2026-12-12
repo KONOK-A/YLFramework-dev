@@ -11,8 +11,7 @@ namespace YLFramework.Tests.Extensions.Domain
         [Test]
         public void ManagerResetContractReusesIdentityWithoutPreviousCallbacksOrState()
         {
-            var reset = typeof(MissionBase).GetMethod("Reset", BindingFlags.Instance | BindingFlags.NonPublic);
-            using var pool = new ObjectPool<MissionBase>(() => new MissionBase(), reset: value => reset.Invoke(value, null));
+            using var pool = new ObjectPool<MissionBase>(() => new MissionBase(), reset: value => value.Reset());
             var mission = pool.Allocate();
             int previousCallbacks = 0;
             mission.UserData = new object();

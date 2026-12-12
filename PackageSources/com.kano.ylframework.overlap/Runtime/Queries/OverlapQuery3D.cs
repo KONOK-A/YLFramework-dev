@@ -68,7 +68,7 @@ namespace YLFramework.Overlap
                 // One native shape returns distinct colliders; only actual rigidbody grouping needs deduplication.
                 if (filter.GroupByRigidbody)
                 {
-                    Sort(results, count, new ColliderComparer(shape.Center, true));
+                    OverlapQuerySorter.Sort(results, count, new ColliderComparer(shape.Center, true));
                     int unique = 0;
                     int previous = 0;
                     for (int i = 0; i < count; i++)
@@ -84,7 +84,7 @@ namespace YLFramework.Overlap
                 }
                 if (filter.SortByDistance)
                 {
-                    Sort(results, count, new ColliderComparer(shape.Center, false));
+                    OverlapQuerySorter.Sort(results, count, new ColliderComparer(shape.Center, false));
                 }
                 Array.Clear(results, count, results.Length - count);
                 return new OverlapQueryResult3D(count, rawCount, status);
@@ -151,7 +151,7 @@ namespace YLFramework.Overlap
             }
             if (filter.GroupByRigidbody)
             {
-                Sort(results, count, new HitComparer(true));
+                OverlapQuerySorter.Sort(results, count, new HitComparer(true));
                 int unique = 0;
                 int previous = 0;
                 for (int i = 0; i < count; i++)
@@ -167,7 +167,7 @@ namespace YLFramework.Overlap
             }
             if (filter.SortByDistance)
             {
-                Sort(results, count, new HitComparer(false));
+                OverlapQuerySorter.Sort(results, count, new HitComparer(false));
             }
             Array.Clear(results, count, results.Length - count);
             return new OverlapQueryResult3D(count, rawCount, status);
@@ -318,43 +318,6 @@ namespace YLFramework.Overlap
                 }
                 int distance = left.distance.CompareTo(right.distance);
                 return distance != 0 ? distance : (a ? a.GetInstanceID() : 0).CompareTo(b ? b.GetInstanceID() : 0);
-            }
-        }
-
-        private static void Sort<T, TComparer>(T[] results, int count, TComparer comparer)
-            where TComparer : struct, IComparer<T>
-        {
-            for (int start = count / 2 - 1; start >= 0; start--)
-            {
-                Sift(results, start, count, comparer);
-            }
-            for (int end = count - 1; end > 0; end--)
-            {
-                T value = results[0];
-                results[0] = results[end];
-                results[end] = value;
-                Sift(results, 0, end, comparer);
-            }
-        }
-
-        private static void Sift<T, TComparer>(T[] results, int root, int count, TComparer comparer)
-            where TComparer : struct, IComparer<T>
-        {
-            while (root < count / 2)
-            {
-                int child = root * 2 + 1;
-                if (child + 1 < count && comparer.Compare(results[child], results[child + 1]) < 0)
-                {
-                    child++;
-                }
-                if (comparer.Compare(results[root], results[child]) >= 0)
-                {
-                    break;
-                }
-                T value = results[root];
-                results[root] = results[child];
-                results[child] = value;
-                root = child;
             }
         }
     }

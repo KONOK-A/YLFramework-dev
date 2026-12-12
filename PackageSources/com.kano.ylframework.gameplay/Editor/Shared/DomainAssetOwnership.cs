@@ -117,6 +117,19 @@ namespace YLFramework.Editor.Domain
         }
     }
 
+    /// <summary>共用类型判定，配置由 Unity 创建，运行脚本还需要公开无参构造器。</summary>
+    internal static class DomainTypeRules
+    {
+        internal static bool IsConcrete(Type type) => !type.IsAbstract && !type.ContainsGenericParameters;
+
+        internal static bool IsConcrete(Type baseType, Type type) =>
+            type != null && baseType.IsAssignableFrom(type) && IsConcrete(type);
+
+        // 运行脚本允许可实例化的基类。公开的派生类型枚举仍只列出子类。
+        internal static bool CanBind(Type baseType, Type type) =>
+            IsConcrete(baseType, type) && type.GetConstructor(Type.EmptyTypes) != null;
+    }
+
     /// <summary>项目脚本候选共用一次扫描，绑定修复按运行基类隔离索引。</summary>
     internal sealed class DomainScriptIndex
     {
@@ -152,16 +165,11 @@ namespace YLFramework.Editor.Domain
             return new DomainScriptIndex(baseType, Scripts);
         }
 
-        // 运行脚本允许可实例化的基类。公开的派生类型枚举仍只列出子类。
-        internal static bool CanBind(Type baseType, Type type) =>
-            type != null && baseType.IsAssignableFrom(type) && !type.IsAbstract && !type.ContainsGenericParameters &&
-            type.GetConstructor(Type.EmptyTypes) != null;
-
         internal DomainScriptIndex(Type baseType, IEnumerable<(string Guid, Type Type)> scripts)
         {
             foreach (var (guid, type) in scripts)
             {
-                if (!CanBind(baseType, type))
+                if (!DomainTypeRules.CanBind(baseType, type))
                 {
                     continue;
                 }

@@ -89,18 +89,7 @@ namespace YLFramework.Editor.Buff
             ? BuffsConfig.GetBuffData(id)
             : GetRows().Any(row => row.id == id);
 
-        internal IEnumerable<int> VisibleSelection()
-        {
-            var selected = GetSelection();
-            if (selected.Count <= 1 || string.IsNullOrEmpty(searchString))
-            {
-                return selected.Where(IsVisible);
-            }
-
-            // 筛选后全选时，只扫描一次结果列表。
-            var visible = new HashSet<int>(GetRows().Select(row => row.id));
-            return selected.Where(visible.Contains);
-        }
+        internal IEnumerable<int> VisibleSelection() => GameplayWindowGUI.VisibleSelection(this, IsVisible);
 
         internal void RefreshName(int id)
         {
@@ -184,7 +173,7 @@ namespace YLFramework.Editor.Buff
             bool added = false;
             foreach (var type in GetAllBuffTypes(parent))
             {
-                if (type.IsAbstract || type.ContainsGenericParameters)
+                if (!DomainTypeRules.IsConcrete(type))
                 {
                     continue;
                 }

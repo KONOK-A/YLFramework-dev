@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
@@ -33,6 +34,29 @@ namespace YLFramework.Editor.Domain
         private GUIStyle _tablePopup;
 
         internal bool SearchHasFocus => _search != null && _search.HasFocus();
+
+        internal static bool TrySelectTableFolder(EditorWindow window, string title, out string path)
+        {
+            string folder = EditorUtility.OpenFolderPanel(title, Application.dataPath, string.Empty);
+            if (string.IsNullOrEmpty(folder))
+            {
+                path = null;
+                return false;
+            }
+
+            path = FileUtil.GetProjectRelativePath(folder);
+            if (!string.IsNullOrEmpty(path) &&
+                (path == "Assets" || path.StartsWith("Assets/", StringComparison.Ordinal)) &&
+                AssetDatabase.IsValidFolder(path))
+            {
+                return true;
+            }
+            window.ShowNotification(new GUIContent("请选择 Assets 内的目录。"));
+            return false;
+        }
+
+        internal static int NextTableStartId(IEnumerable<int> startIds) =>
+            Mathf.Max(0, startIds.DefaultIfEmpty().Max()) + 1000;
 
         /// <summary>原生工具栏有固定高度。只在本窗口按实际矩形绘制，确保底线与控件之间留白。</summary>
         internal Rect DrawToolbarBackground(float width)
@@ -230,6 +254,28 @@ namespace YLFramework.Editor.Domain
                     tree.Repaint();
                 });
             }
+        }
+
+        // 保留树的原始选择及其顺序。未搜索时可由领域索引判断，参数树始终以实际行作为依据。
+        internal static IEnumerable<int> VisibleSelection(EntryTree tree, Func<int, bool> contains = null)
+        {
+            var selected = tree.GetSelection();
+            if (selected.Count == 0)
+            {
+                return selected;
+            }
+            if (contains != null && string.IsNullOrEmpty(tree.searchString))
+            {
+                return selected.Where(contains);
+            }
+            if (selected.Count == 1)
+            {
+                return tree.GetRows().Any(row => row.id == selected[0]) ? selected : Array.Empty<int>();
+            }
+
+            // 筛选后全选时，只扫描一次结果列表。
+            var visible = new HashSet<int>(tree.GetRows().Select(row => row.id));
+            return selected.Where(visible.Contains);
         }
 
         private static void FrameSelection(EntryTree tree)

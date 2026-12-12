@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Reflection;
 using NUnit.Framework;
 using YLFramework.Buff;
 
@@ -19,7 +18,6 @@ namespace YLFramework.Tests.Extensions.Domain
             {
             }
         }
-        private static void Advance(BuffBase buff, float delta) => typeof(BuffBase).GetMethod("Advance", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(buff, new object[] { delta });
 
         [TestCase(0, -1)]
         [TestCase(-1, -1)]
@@ -27,20 +25,21 @@ namespace YLFramework.Tests.Extensions.Domain
         public void DurationKeepsPermanentAndTimedProgress(float duration, float expected)
         {
             var buff = new BuffBase { Duration = duration };
-            Advance(buff, 2);
+            buff.Advance(2);
             Assert.That(buff.Progress, Is.EqualTo(expected));
         }
 
         [Test]
         public void PoolResetReleasesHostUserDataAndElapsedState()
         {
-            var buff = new BuffBase { Duration = 5, UserData = new object() };
-            typeof(BuffBase).GetProperty("Owner").SetValue(buff, new Host());
-            Advance(buff, 3);
-            typeof(BuffBase).GetMethod("ClearRuntime", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(buff, null);
+            var buff = new BuffBase { Duration = 5, UserData = new object(), Owner = new Host() };
+            buff.Advance(3);
+            Assert.That(buff.ExistedTime, Is.EqualTo(3));
+            buff.ClearRuntime();
             Assert.That(buff.Owner, Is.Null);
             Assert.That(buff.UserData, Is.Null);
             Assert.That(buff.ExistedTime, Is.Zero);
+            Assert.That(buff.Duration, Is.Zero);
             Assert.That(buff.BuffData, Is.Null);
         }
         [Test]

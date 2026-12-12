@@ -122,21 +122,8 @@ namespace YLFramework.Editor.Equipment
         internal string DisplayName(EquipmentConfigData data) =>
             string.IsNullOrWhiteSpace(data.equipmentName) ? "（未命名装备）" : data.equipmentName;
 
-        internal IEnumerable<int> GetVisibleSelection()
-        {
-            var selected = GetSelection();
-            if (selected.Count == 0)
-            {
-                return selected;
-            }
-            if (string.IsNullOrEmpty(searchString))
-            {
-                return selected.Where(_indices.ContainsKey);
-            }
-
-            var visible = new HashSet<int>(GetRows().Select(row => row.id));
-            return selected.Where(visible.Contains);
-        }
+        internal IEnumerable<int> GetVisibleSelection() =>
+            GameplayWindowGUI.VisibleSelection(this, _indices.ContainsKey);
 
         internal EquipmentConfigData GetDefinition(int rowId) =>
             _targets.TryGetValue(rowId, out var data) ? data : null;
@@ -312,7 +299,7 @@ namespace YLFramework.Editor.Equipment
         }
         /// <summary>取得符合指定配置基类的非抽象、非开放泛型类型，去重后按类型全名排序。</summary>
         public static List<Type> GetAllEquipmentConfigTypes(Type parent) => TypeCache.GetTypesDerivedFrom<EquipmentConfigData>().Append(parent)
-            .Where(t => parent.IsAssignableFrom(t) && !t.IsAbstract && !t.ContainsGenericParameters).Distinct().OrderBy(t => t.FullName).ToList();
+            .Where(t => DomainTypeRules.IsConcrete(parent, t)).Distinct().OrderBy(t => t.FullName).ToList();
         /// <summary>按业务 ID 选择首个匹配槽位，未找到时清空选择。</summary>
         public void SelectEquipment(int id)
         {

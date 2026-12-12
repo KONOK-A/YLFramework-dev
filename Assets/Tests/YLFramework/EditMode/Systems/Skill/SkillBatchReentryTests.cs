@@ -33,7 +33,7 @@ namespace YLFramework.Tests.Extensions.Domain
         private static readonly BindingFlags _privateStatic = BindingFlags.NonPublic | BindingFlags.Static;
         private static void Reset(SkillBase skill)
         {
-            typeof(SkillBase).GetMethod("ClearRuntime", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(skill, null);
+            skill.ClearRuntime();
             ((Probe)skill).Late = null;
         }
 
@@ -222,16 +222,21 @@ namespace YLFramework.Tests.Extensions.Domain
             hosts.RecycleToPool();
             skills.RecycleToPool();
             var error = new InvalidOperationException("dispatch-marker");
-            first.Late = _ => throw error;
+            first.Late = _ =>
+            {
+                SkillManager.RemoveSkills(host, 1);
+                Assert.That(_pool.CurStoreCount, Is.Zero);
+                throw error;
+            };
             Assert.That(Assert.Throws<InvalidOperationException>(Dispatch), Is.SameAs(error));
-            Assert.That(typeof(SkillManager).GetField("_depth", _privateStatic).GetValue(null), Is.EqualTo(0));
+            Assert.That(_pool.CurStoreCount, Is.EqualTo(1));
+            Assert.That(first.Releaser, Is.Null);
             var returnedHosts = ListPool<IEquippableSkill>.Allocate();
             var returnedSkills = ListPool<(SkillBase skill, int version)>.Allocate();
             Assert.That(returnedHosts, Is.SameAs(hosts));
             Assert.That(returnedSkills, Is.SameAs(skills));
             returnedHosts.RecycleToPool();
             returnedSkills.RecycleToPool();
-            first.Late = null;
             int calls = 0;
             second.Late = _ => calls++;
             Dispatch();

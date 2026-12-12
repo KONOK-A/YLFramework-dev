@@ -229,6 +229,34 @@ namespace YLFramework.Tests.Extensions.Behavior
         }
 
         [Test]
+        public void GroupedRaycastSortsRemainingHitsByDistanceThenColliderIdAfterFiltering()
+        {
+            var root = NewObject(Vector3.zero);
+            root.AddComponent<Rigidbody>().isKinematic = true;
+            var ignored = Target(Vector3.right, root.transform);
+            Target(Vector3.right * 4, root.transform);
+            var representative = Target(Vector3.right * 2, root.transform);
+            var first = Target(Vector3.right * 3);
+            var second = Target(Vector3.right * 3);
+            Physics.SyncTransforms();
+
+            var hits = new RaycastHit[7];
+            var filter = Filter(ignoredCollider: ignored, groupByRigidbody: true, sortByDistance: true);
+            var result = OverlapQuery3D.Raycast(_physics, Vector3.zero, Vector3.right, 5, filter, hits);
+
+            Assert.That(result.RawCount, Is.EqualTo(5));
+            Assert.That(result.Count, Is.EqualTo(3));
+            Assert.That(hits[0].collider, Is.SameAs(representative));
+            bool isFirstLower = first.GetInstanceID() < second.GetInstanceID();
+            Assert.That(hits[1].collider, Is.SameAs(isFirstLower ? first : second));
+            Assert.That(hits[2].collider, Is.SameAs(isFirstLower ? second : first));
+            for (int i = result.Count; i < hits.Length; i++)
+            {
+                Assert.That(hits[i], Is.EqualTo(default(RaycastHit)));
+            }
+        }
+
+        [Test]
         public void BodyGroupingUsesActualBodyAndKeepsBodylessCollidersIndependent()
         {
             var root = NewObject(Vector3.zero);

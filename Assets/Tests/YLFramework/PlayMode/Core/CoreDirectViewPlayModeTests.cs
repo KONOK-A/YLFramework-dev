@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using NUnit.Framework;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -119,6 +120,17 @@ namespace YLFramework.Core.Tests
     }
 
 #if ENABLE_LEGACY_INPUT_MANAGER
+    public sealed class YLCoreCaptureButton : UnityEngine.UI.Button
+    {
+        public Action Released;
+
+        public override void OnPointerUp(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            base.OnPointerUp(eventData);
+            Released?.Invoke();
+        }
+    }
+
     public sealed class YLCoreLegacyPointerInput : UnityEngine.EventSystems.BaseInput
     {
         private Vector2 _position;
@@ -3980,6 +3992,87 @@ namespace YLFramework.Core.Tests
         }
 
 #if ENABLE_LEGACY_INPUT_MANAGER
+        [UnityTest]
+        public IEnumerator HeldPointerUpdatesReuseSnapshotsAndSurviveReentrantDisable()
+        {
+            yield return StartModule();
+            using var pointer = CreateNativePointer(true);
+            var root = PolicyRoot("YLInput.CaptureSnapshot");
+            var source = Template<YLCoreSmokePanel>("CaptureSnapshot", true);
+            var control = new GameObject("Button", typeof(RectTransform), typeof(YLCoreCaptureButton));
+            control.transform.SetParent(source.transform, false);
+            var panel = Track(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root));
+            panel.gameObject.SetActive(true);
+            yield return null;
+            yield return null;
+            pointer.Bind();
+
+            var button = panel.GetComponentInChildren<YLCoreCaptureButton>();
+            var target = button.gameObject;
+            var system = UnityEngine.EventSystems.EventSystem.current;
+            const int Iterations = 128;
+            // 同一帧中只驱动控件的 Unity 更新消息，排除输入排队、断言和其他帧工作。
+            long calibration = Measure(true);
+            Assert.That(calibration, Is.Positive, "先确认记录器能观测当前线程的已知分配。");
+            Measure();
+            long idle = Measure();
+            var left = Press(UnityEngine.EventSystems.PointerEventData.InputButton.Left);
+            Measure();
+            long allocated = Measure();
+            Debug.Log($"PanelInputCapture: calibration={calibration}, idle={idle}, GC.Alloc samples={allocated}, updates={Iterations}.");
+            Assert.That(left.pointerDrag, Is.SameAs(target));
+
+            var right = Press(UnityEngine.EventSystems.PointerEventData.InputButton.Right);
+            int releases = 0;
+            button.Released = () =>
+            {
+                releases++;
+                target.SetActive(false);
+            };
+            // 输入模块复用左键数据，清理旧手势时控件同步停用，必须独立撤销剩余捕获。
+            left.pointerId++;
+            target.SendMessage("Update");
+            Assert.That(releases, Is.EqualTo(2));
+            Assert.That(left.pointerDrag, Is.SameAs(target), "不得清空已被复用的指针数据。");
+            Assert.That(right.pointerDrag, Is.Null);
+            Assert.That(right.dragging, Is.False);
+            Assert.That(allocated, Is.Zero, "持续按压的热路径不应逐次分配。");
+
+            UnityEngine.EventSystems.PointerEventData Press(UnityEngine.EventSystems.PointerEventData.InputButton buttonId)
+            {
+                var data = new UnityEngine.EventSystems.PointerEventData(system)
+                {
+                    pointerId = -1,
+                    button = buttonId,
+                    pointerDrag = target,
+                    dragging = true
+                };
+                UnityEngine.EventSystems.ExecuteEvents.Execute(target, data, UnityEngine.EventSystems.ExecuteEvents.pointerDownHandler);
+                return data;
+            }
+
+            long Measure(bool calibrate = false)
+            {
+                const ProfilerRecorderOptions Options = ProfilerRecorderOptions.SumAllSamplesInFrame |
+                    ProfilerRecorderOptions.CollectOnlyOnCurrentThread;
+                using var recorder = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "GC.Alloc", 1, Options);
+                if (calibrate)
+                {
+                    GC.KeepAlive(new byte[4096]);
+                }
+                else
+                {
+                    for (int i = 0; i < Iterations; i++)
+                    {
+                        target.SendMessage("Update");
+                    }
+                }
+                recorder.Stop();
+                Assert.That(recorder.Valid, Is.True);
+                return recorder.Count == 0 ? 0 : recorder.GetSample(0).Count;
+            }
+        }
+
         [UnityTest]
         public IEnumerator CachedTypedChildNeedsNewDataBeforeReceivingLegacyClicks() => VerifyCachedTypedChildInput(true);
 #endif

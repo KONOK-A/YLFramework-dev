@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Attributes;
 using YLFramework.Buff;
 using YLFramework.Editor.Buff;
+using YLFramework.Editor.Common;
 using YLFramework.Equipment;
 using YLFramework.Foundation;
 using YLFramework.Mission;
@@ -15,6 +18,110 @@ namespace YLFramework.Editor.Domain
     internal static class DomainInspectorFields
     {
         private static GUIStyle _descriptionStyle;
+
+        internal static bool DrawSection(ref bool expanded, string title)
+        {
+            EditorGUILayout.Space(6);
+            expanded = EditorGUILayout.BeginFoldoutHeaderGroup(expanded, title);
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            return expanded;
+        }
+
+        // 绘制委托由 Inspector 缓存，当前窗口单独传入，避免每次布局或重绘都捕获窗口。
+        internal static void DrawSection<TWindow>(ref bool expanded, string title, string[] names,
+            Dictionary<string, SerializedProperty> fields, TWindow window, Action<SerializedProperty, TWindow> draw)
+        {
+            if (!DrawSection(ref expanded, title))
+            {
+                return;
+            }
+            foreach (var name in names)
+            {
+                if (fields.TryGetValue(name, out var field))
+                {
+                    draw(field, window);
+                }
+            }
+        }
+
+        internal static bool DrawIconHeader(ref bool expanded, string label, string projectName, string iconName)
+        {
+            string address = string.IsNullOrEmpty(iconName) ? "未设置" : $"{projectName}/{iconName}";
+            using var indent = new EditorGUI.IndentLevelScope();
+            expanded = EditorGUILayout.Foldout(expanded, new GUIContent($"{label}    {address}", address), true);
+            return expanded;
+        }
+
+        /// <summary>字段特性优先于内置绘制器。缓存由各 Inspector 持有，切换条目时连同字段一起释放。</summary>
+        internal static CustomPropertyGui GetDrawer(SerializedProperty field,
+            Dictionary<SerializedProperty, CustomPropertyGui> cache, Dictionary<string, CustomPropertyGui> drawers)
+        {
+            if (!cache.TryGetValue(field, out var drawer))
+            {
+                drawer = field.GetAttribute<CustomPropertyGui>();
+                if (drawer == null)
+                {
+                    drawers.TryGetValue(field.name, out drawer);
+                }
+                cache.Add(field, drawer);
+            }
+            return drawer;
+        }
+
+        // 专用窗口已有分区标题。基础字段用原生控件，派生字段仍尊重业务特性和 Unity 的默认绘制。
+        internal static void DrawEntryField(SerializedProperty property, string label, string scriptTooltip)
+        {
+            if (label == null)
+            {
+                if (property.IsScript())
+                {
+                    using var disabled = new EditorGUI.DisabledScope(true);
+                    EditorGUILayout.PropertyField(property, new GUIContent("配置脚本", scriptTooltip));
+                }
+                else
+                {
+                    Draw(property, true);
+                }
+                return;
+            }
+
+            var rect = EditorGUILayout.GetControlRect();
+            using var scope = new EditorGUI.PropertyScope(rect, new GUIContent(label, property.tooltip), property);
+            EditorGUI.BeginChangeCheck();
+            if (property.propertyType == SerializedPropertyType.String)
+            {
+                string value = EditorGUI.TextField(rect, scope.content, property.stringValue);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    property.stringValue = value;
+                }
+            }
+            else if (property.propertyType == SerializedPropertyType.Float)
+            {
+                float value = EditorGUI.FloatField(rect, scope.content, property.floatValue);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    property.floatValue = value;
+                }
+            }
+            else if (property.propertyType == SerializedPropertyType.Boolean)
+            {
+                bool value = EditorGUI.Toggle(rect, scope.content, property.boolValue);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    property.boolValue = value;
+                }
+            }
+            else
+            {
+                var field = EditorGUI.PrefixLabel(rect, scope.content);
+                int index = EditorGUI.Popup(field, property.enumValueIndex, property.enumDisplayNames);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    property.enumValueIndex = index;
+                }
+            }
+        }
 
         /// <summary>配置详情使用同一块可换行的描述输入区，只有实际编辑才写回序列化属性。</summary>
         internal static bool DrawDescription(SerializedProperty field)
@@ -114,7 +221,7 @@ namespace YLFramework.Editor.Domain
             }
 
             string text = _currentType?.Name ?? (string.IsNullOrEmpty(fullName) ? $"选择{label}脚本" : "脚本未找到");
-            bool canBind = DomainScriptIndex.CanBind(baseType, _currentType);
+            bool canBind = DomainTypeRules.CanBind(baseType, _currentType);
             var content = new GUIContent(text, string.IsNullOrEmpty(fullName) ? $"选择可实例化的 {baseType.Name} 脚本。" : fullName);
             var rect = EditorGUI.PrefixLabel(EditorGUILayout.GetControlRect(), new GUIContent("运行脚本"));
             if (EditorGUI.DropdownButton(rect, content, FocusType.Keyboard, EditorStyles.popup))
@@ -161,7 +268,7 @@ namespace YLFramework.Editor.Domain
             }
 
             int initialItems = menu.GetItemCount();
-            var entries = DomainScriptIndex.Scripts.Where(item => DomainScriptIndex.CanBind(baseType, item.Type))
+            var entries = DomainScriptIndex.Scripts.Where(item => DomainTypeRules.CanBind(baseType, item.Type))
                 .GroupBy(item => item.Type.FullName).OrderBy(group => group.Key, StringComparer.Ordinal);
             foreach (var group in entries)
             {
@@ -190,7 +297,7 @@ namespace YLFramework.Editor.Domain
                 {
                     var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(guid));
                     var selected = script ? script.GetClass() : null;
-                    if (!DomainScriptIndex.CanBind(baseType, selected) || selected.FullName != fullName)
+                    if (!DomainTypeRules.CanBind(baseType, selected) || selected.FullName != fullName)
                     {
                         return;
                     }

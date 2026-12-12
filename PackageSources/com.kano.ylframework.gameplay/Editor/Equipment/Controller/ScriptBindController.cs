@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using YLFramework.Editor.Domain;
 using YLFramework.Equipment;
 
 namespace YLFramework.Editor.Equipment
@@ -14,8 +15,9 @@ namespace YLFramework.Editor.Equipment
         private static void Initialize() => EditorApplication.delayCall += RefreshBindings;
 
         /// <summary>判断类型是否为可用 public 无参构造创建的普通 IEquipment 类，排除 Unity 对象与开放泛型。</summary>
-        public static bool IsEquipmentType(Type type) => type != null && type.IsClass && !type.IsAbstract && !type.ContainsGenericParameters &&
-            typeof(IEquipment).IsAssignableFrom(type) && !typeof(UnityEngine.Object).IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) != null;
+        public static bool IsEquipmentType(Type type) =>
+            type != null && type.IsClass && !typeof(UnityEngine.Object).IsAssignableFrom(type) &&
+            DomainTypeRules.CanBind(typeof(IEquipment), type);
 
         /// <summary>查找与给定非空类型完全匹配的脚本 GUID，未找到时返回空字符串。</summary>
         public static string GetScriptGuid(Type type) => AssetDatabase.FindAssets(type.Name + " t:MonoScript")

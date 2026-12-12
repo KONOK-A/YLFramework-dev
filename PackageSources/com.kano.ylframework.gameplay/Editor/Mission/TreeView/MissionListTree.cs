@@ -88,25 +88,8 @@ namespace YLFramework.Editor.Mission
             }
         }
 
-        internal int[] VisibleSelection()
-        {
-            var selected = GetSelection();
-            if (selected.Count == 0)
-            {
-                return Array.Empty<int>();
-            }
-            if (string.IsNullOrEmpty(searchString))
-            {
-                return selected.Where(id => _missionsConfig.GetMissionConfigData(id)).ToArray();
-            }
-            if (selected.Count == 1)
-            {
-                return GetRows().Any(row => row.id == selected[0]) ? new[] { selected[0] } : Array.Empty<int>();
-            }
-
-            var visible = new HashSet<int>(GetRows().Select(row => row.id));
-            return selected.Where(visible.Contains).ToArray();
-        }
+        internal int[] VisibleSelection() =>
+            GameplayWindowGUI.VisibleSelection(this, id => _missionsConfig.GetMissionConfigData(id)).ToArray();
 
         internal void SelectAndReveal(IList<int> ids)
         {
@@ -218,7 +201,7 @@ namespace YLFramework.Editor.Mission
 
             foreach (var type in GetAllMissionTypes(parent))
             {
-                if (type.IsAbstract || type.ContainsGenericParameters)
+                if (!DomainTypeRules.IsConcrete(type))
                 {
                     continue;
                 }

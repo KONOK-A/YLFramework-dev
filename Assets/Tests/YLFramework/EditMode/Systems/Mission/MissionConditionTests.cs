@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using Newtonsoft.Json;
 using NUnit.Framework;
 using YLFramework.Mission;
 
@@ -8,42 +9,34 @@ namespace YLFramework.Tests.Extensions.Domain
     [Category("YL.Module.Domain")]
     public class MissionConditionTests
     {
-        private Type Find(string name)
+        [TestCase(CompareType.Equals, 3, 3, true)]
+        [TestCase(CompareType.NotEquals, 2, 3, true)]
+        [TestCase(CompareType.NotEquals, 3, 3, false)]
+        [TestCase(CompareType.Greater, 4, 3, true)]
+        [TestCase(CompareType.Greater, 3, 3, false)]
+        [TestCase(CompareType.GreaterEqual, 3, 3, true)]
+        [TestCase(CompareType.Less, 2, 3, true)]
+        [TestCase(CompareType.Less, 3, 3, false)]
+        [TestCase(CompareType.LessEqual, 3, 3, true)]
+        public void FloatComparisonUsesEveryDeclaredOperator(CompareType comparison, float value, float target, bool expected)
         {
-            var type = typeof(MissionCondition).Assembly.GetType("YLFramework.Mission." + name);
-            Assert.That(type, Is.Not.Null, "任务领域类型缺失: " + name);
-            return type;
-        }
-
-        [TestCase("Equals", 3, 3, true)]
-        [TestCase("NotEquals", 2, 3, true)]
-        [TestCase("NotEquals", 3, 3, false)]
-        [TestCase("Greater", 4, 3, true)]
-        [TestCase("LessEqual", 3, 3, true)]
-        public void FloatComparisonUsesEveryDeclaredOperator(string comparison, float value, float target, bool expected)
-        {
-            var parameterType = Find("MissionParameter");
-            var parameter = Activator.CreateInstance(parameterType);
-            parameterType.GetProperty("Value").SetValue(parameter, value);
-            var type = Find("MissionCondition");
-            var condition = Activator.CreateInstance(type);
-            type.GetField("target").SetValue(condition, target);
-            type.GetField("compareType").SetValue(condition, Enum.Parse(Find("CompareType"), comparison));
-            type.GetMethod("UpdateState", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(condition, new[] { parameter });
-            Assert.That(type.GetProperty("IsMet").GetValue(condition), Is.EqualTo(expected));
+            var parameter = new MissionParameter { type = MissionParamType.Float, Value = value };
+            var condition = new MissionCondition { target = target, compareType = comparison };
+            condition.UpdateState(parameter);
+            Assert.That(condition.IsMet, Is.EqualTo(expected));
         }
 
         [Test]
         public void ResetDoesNotNotifyOldParameterSubscribers()
         {
-            var type = Find("MissionParameter");
-            var parameter = Activator.CreateInstance(type);
-            type.GetProperty("Value").SetValue(parameter, 2f);
+            var parameter = new MissionParameter { Value = 2f };
             var calls = 0;
-            type.GetField("ValueChanged").SetValue(parameter, (Action<object>)(_ => calls++));
-            type.GetMethod("Reset", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(parameter, null);
+            parameter.ValueChanged += _ => calls++;
+            parameter.Reset();
             Assert.That(calls, Is.Zero);
-            Assert.That(type.GetProperty("Value").GetValue(parameter), Is.EqualTo(0f));
+            Assert.That(parameter.Value, Is.EqualTo(0f));
+            parameter.Value = 3f;
+            Assert.That(calls, Is.Zero);
         }
 
         [TestCase(nameof(MissionCondition.Met))]
@@ -66,7 +59,7 @@ namespace YLFramework.Tests.Extensions.Domain
             var condition = new MissionCondition { target = 2, compareType = CompareType.GreaterEqual };
             var seen = false;
             condition.ProgressValueChanged += value => seen = value.IsMet;
-            typeof(MissionCondition).GetMethod("UpdateState", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(condition, new object[] { parameter });
+            condition.UpdateState(parameter);
             Assert.That(seen, Is.True);
         }
 
@@ -75,19 +68,21 @@ namespace YLFramework.Tests.Extensions.Domain
         {
             var parameter = new MissionParameter { name = "amount", type = MissionParamType.Float };
             var condition = new MissionCondition { paramName = "amount", target = 2, compareType = CompareType.Equals };
-            var bind = typeof(MissionCondition).GetMethod("Bind", BindingFlags.Instance | BindingFlags.NonPublic);
-            var dispose = typeof(MissionCondition).GetMethod("Dispose", BindingFlags.Instance | BindingFlags.NonPublic);
-            bind.Invoke(condition, new object[] { parameter });
-            bind.Invoke(condition, new object[] { parameter });
+            condition.Bind(parameter);
+            condition.Bind(parameter);
             var meet = 0;
+            var updates = 0;
             condition.Met += () => meet++;
+            condition.ProgressValueChanged += _ => updates++;
             parameter.Value = 2;
             Assert.That(meet, Is.EqualTo(1));
-            dispose.Invoke(condition, null);
+            Assert.That(updates, Is.EqualTo(1));
+            condition.Dispose();
             parameter.Value = 3;
             parameter.Value = 2;
             Assert.That(meet, Is.EqualTo(1));
             Assert.That(condition.Param, Is.Null);
+            Assert.That(condition.IsMet, Is.False);
         }
 
         [Test]
@@ -95,10 +90,10 @@ namespace YLFramework.Tests.Extensions.Domain
         {
             var parameter = new MissionParameter { name = "amount" };
             var condition = new MissionCondition { paramName = "amount", target = 2, compareType = CompareType.Equals };
-            typeof(MissionCondition).GetMethod("Bind", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(condition, new object[] { parameter });
+            condition.Bind(parameter);
             var calls = 0;
             condition.Met += () => calls++;
-            condition.ProgressValueChanged += _ => typeof(MissionCondition).GetMethod("Dispose", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(condition, null);
+            condition.ProgressValueChanged += current => current.Dispose();
             parameter.Value = 2;
             Assert.That(calls, Is.Zero);
             Assert.That(condition.Param, Is.Null);
@@ -112,8 +107,10 @@ namespace YLFramework.Tests.Extensions.Domain
             var clone = source.CloneConfiguration();
             clone.Value = 2;
             Assert.That(source.Value, Is.EqualTo(9));
-            var custom = typeof(MissionParameter).GetField("customData", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.That(custom.GetValue(clone), Is.Not.SameAs(custom.GetValue(source)));
+            JsonConvert.PopulateObject("{\"custom_data\":[\"clone-only\"]}", clone,
+                new JsonSerializerSettings { ObjectCreationHandling = ObjectCreationHandling.Reuse });
+            Assert.That(clone.ContainsCustomData("clone-only"), Is.True);
+            Assert.That(source.ContainsCustomData("clone-only"), Is.False);
         }
 
         [Test]

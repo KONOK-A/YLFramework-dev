@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using NUnit.Framework;
 using YLFramework.Skill;
 
@@ -24,7 +23,6 @@ namespace YLFramework.Tests.Extensions.Domain
             protected override void OnReleaseComplete() => Completes++;
             protected override void OnInterrupt() => Interrupts++;
         }
-        private static void Advance(SkillBase skill, float delta) => typeof(SkillBase).GetMethod("Advance", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(skill, new object[] { delta });
 
         private sealed class ReentrantSkill : SkillBase
         {
@@ -103,7 +101,7 @@ namespace YLFramework.Tests.Extensions.Domain
             }
 
             skill.Release();
-            Advance(skill, 1);
+            skill.Advance(1);
             Assert.That(interrupted, Is.EqualTo(1));
             Assert.That(completed, Is.Zero);
             Assert.That(skill.Completions, Is.EqualTo(1));
@@ -123,11 +121,11 @@ namespace YLFramework.Tests.Extensions.Domain
                 Assert.That(skill.Release(), Is.EqualTo(ReleaseSkillStatus.Success));
             };
             skill.Release();
-            Advance(skill, 1);
+            skill.Advance(1);
             Assert.That(skill.IsReleasing, Is.True);
             Assert.That(skill.Updates, Is.Zero);
             Assert.That(skill.Completions, Is.EqualTo(1));
-            Advance(skill, 1);
+            skill.Advance(1);
             Assert.That(skill.IsReleasing, Is.False);
             Assert.That(skill.Completions, Is.EqualTo(2));
         }
@@ -152,7 +150,7 @@ namespace YLFramework.Tests.Extensions.Domain
             skill.ReleaseCompleted += _ => completed++;
             skill.DuringCheck = () => skill.Releaser = null;
             skill.Release();
-            Advance(skill, 1);
+            skill.Advance(1);
             Assert.That(completed, Is.Zero);
             Assert.That(skill.Completions, Is.Zero);
         }
@@ -185,7 +183,7 @@ namespace YLFramework.Tests.Extensions.Domain
 
             Assert.That(skill.Release(), Is.EqualTo(ReleaseSkillStatus.Success));
             skill.Interrupt();
-            Advance(skill, 1);
+            skill.Advance(1);
 
             Assert.That(skill.IsReleasing, Is.True);
             Assert.That(skill.IsCooldown, Is.False);
@@ -234,12 +232,12 @@ namespace YLFramework.Tests.Extensions.Domain
                 callbacks.Add("ready");
             };
             Assert.That(skill.Release(), Is.EqualTo(ReleaseSkillStatus.Success));
-            Advance(skill, 1);
+            skill.Advance(1);
             Assert.That(skill.Completes, Is.EqualTo(1));
-            Advance(skill, 1);
+            skill.Advance(1);
             Assert.That(skill.CooldownProgress, Is.EqualTo(0.5f));
-            Advance(skill, 1);
-            Advance(skill, 10);
+            skill.Advance(1);
+            skill.Advance(10);
             Assert.That(skill.CooldownProgress, Is.EqualTo(1));
             Assert.That(completed, Is.EqualTo(1));
             Assert.That(callbacks, Is.EqualTo(new[] { "release", "releasing", "released", "cooldown", "cooling", "cooling", "ready" }));
@@ -269,9 +267,9 @@ namespace YLFramework.Tests.Extensions.Domain
         public void RemovingDuringProgressDoesNotContinueOldLeaseCallbacks()
         {
             var skill = new Probe { Releaser = new Host(), Duration = 1 };
-            skill.Releasing = (_, __) => typeof(SkillBase).GetMethod("ClearRuntime", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(skill, null);
+            skill.Releasing = (_, __) => skill.ClearRuntime();
             skill.Release();
-            Advance(skill, 2);
+            skill.Advance(2);
             Assert.That(skill.Updates, Is.Zero);
             Assert.That(skill.Completes, Is.Zero);
             Assert.That(skill.Releaser, Is.Null);
