@@ -1,21 +1,20 @@
 # 测试工具说明
 
-[测试入口](Invoke-YLTests.ps1) · [模块清单](TestSuites.json) · [专项](#专项运行) · [结果](#结果解释) · [清理](#保留与清理)
+[测试入口](Invoke-YLTests.ps1) · [模块清单](TestSuites.json) · [分级验证](#分级验证) · [结果复用](#结果复用) · [专项](#专项运行) · [结果](#结果解释) · [清理](#保留与清理)
 
 ## 快速开始
 
-在仓库根目录使用 Windows PowerShell Core `7.6+`。先列出入口，再选一个层级和模块运行。将 `$unity` 设为实际的 `Unity.exe`。示例读取当前进程的 `YL_TEST_UNITY`。
+在仓库根目录使用 Windows PowerShell Core `7.6+`。已知层级和模块时直接用 `Run`。将 `$unity` 设为实际的 `Unity.exe`。示例读取当前进程的 `YL_TEST_UNITY`。
 
 ```powershell
 $runner = 'Tools/Testing/Invoke-YLTests.ps1'
 $workspace = 'G:/Unity/Tests'
 $unity = $env:YL_TEST_UNITY
 
-pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action List
 pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -Module Save -Unity $unity -WorkspaceRoot $workspace
 ```
 
-`Run` 自动发现当前用例。只有事先要核对选集时才单独跑 `Discover`。`Run -Selection` 会重新核对当前输入和用例。单次操作的默认超时为 `600` 秒，可用 `-TimeoutSeconds` 调整。
+查找入口用 `-Action List`。`Run` 自动发现用例，只有事先核对选集时才单独跑 `Discover`。单次操作的默认超时为 `600` 秒，可用 `-TimeoutSeconds` 调整。
 
 常规 Unity 批处理的 `Run` 会在同一个 Editor 里完成发现和首个模式。CLI 先核对程序集、输入、模式和选集，再发出首个运行请求。第二个模式仍使用独立 Editor。交互桌面、外部 SDK 和样例导入保留独立发现，Core 首次配置输入系统时仍会单独启动准备进程。
 
@@ -36,7 +35,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -
 | Player、正式内容构建和组合验收 | `Special/SavePlayer`、`Special/ActionTimingIL2CPP`、`Special/ResourcePackedCatalog`、`Special/ExcelGameplay` 等 |
 | 安装、卸载、组合包与发行 | [打包与发行准备](../Packaging/README.md) |
 
-按改动选择单个入口，完整列表以 `-Action List` 为准。Core、Audio、DataAssets 和 Gameplay 各跑自身的资源回归。DataAssets 与 Gameplay 的同宿主交互用 `Daily/ResourceAddressablesConsumers`。
+每次运行指定一个层级和模块。Core、Audio、DataAssets 和 Gameplay 各跑自身的资源回归。DataAssets 与 Gameplay 的同宿主交互用 `Daily/ResourceAddressablesConsumers`。
 
 - Addressables 内容由 [ResourceAddressablesTestContent.cs](../../Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs) 构建。消费方只在 `nativeSources` 中引入该夹具。按程序集发现用例时，夹具文件中的测试也会被选中，因此通用所有权和 Fast Mode 用例由 `Daily/ResourceAddressables` 单独收录。
 - Core 和 Excel 各自检查所属包的许可文件。`Daily/Excel` 检查独立工作簿功能，`Special/ExcelGameplay` 检查玩法适配，`Daily/LocalizationExcel` 负责本地化与工作簿的集成。
@@ -62,7 +61,23 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLTestInv
 - Core、Gameplay、Movement2D、Localization、Excel 和 ExcelGameplay 在 `executionInputs` 中声明范围。宿主安装完整 UPM 包。选集核对当前模块、层级和 Editor 的配置，保留代码、资产、元数据、包声明、许可证、执行工具和真实编译输入。未使用的 `Documentation~/` 与 `Samples~/` 内容不参与这些选集的哈希，测试会读取的文件须列入 `includePackageFiles`。未声明范围的模块继续核对完整输入。
 - `dailyOnly` 和 `specialOnly` 只列明确由一个层级使用的测试源码，连同 `.meta` 一起从另一层级的宿主移出。新增和共享源码默认保留。调整清单时，按模式、程序集和完整用例名比对两层的实际发现结果。
 
+## 分级验证
+
+按受影响的行为、调用方和目标平台选择能覆盖它们的最小入口组合。日常使用[项目当前 Unity 版本](../../ProjectSettings/ProjectVersion.txt)，同时满足任务和模块的明确要求。
+
+| 场景 | 如何选择验证 |
+| --- | --- |
+| 小修复、单批重构 | 修复先复现再回归，重构核对原有行为。纯托管逻辑可先跑对应 `Quick`。Unity 代码核对实际编译，按影响用 `Daily` 或专项覆盖生命周期和失败路径。 |
+| 测试或工具改动 | 验证触发与未触发路径。改选集时按[测试入口完整性](#测试入口完整性)核对实际清单，改 Player 构建或运行流程时实跑相关专项。 |
+| 兼容性、跨模块或平台风险 | 当批覆盖受影响的消费者。版本条件、依赖差异或兼容性承诺涉及两个标准 Editor 时跑双版本。涉及裁剪、反射或 AOT 时及时跑实际目标 Player。 |
+| 多批次阶段结束 | 按最终输入补齐各批待验项和适用的跨模块、双版本及 Player 验证。影响遍及全框架或明确要求全量时跑全模块。 |
+| 正式发行前 | 对[固定提交候选](../Packaging/README.md#构建固定提交候选)完成发行验收，核对制品、干净工程接入、目标平台及对应专项。 |
+
+独立复审以当前 diff 为准。未改动且证据充分时可[沿用结果](#结果复用)，复审后有修复则补跑相关回归。仅提交已验改动时核对实际暂存差异，提交动作本身不触发整套重跑。
+
 ### 模块结项必需项
+
+中间批次列明已验范围和待验项。单独交付的框架功能和多批开发的最终交付都按结项处理。
 
 框架模块开发或功能改动结项，须用受支持的 Unity 在实际目标平台**构建并运行 IL2CPP Player**，确认正常退出。分列 Editor、Player 构建和运行结果，并记录版本、后端、裁剪、输入与退出状态。前置不足记为未完成，交付前核对[本轮测试缓存清理](#本轮测试缓存清理)。
 
@@ -78,6 +93,14 @@ Unity 发现回执在 `Discover/response.json`。合并启动时，`Discover/rea
 | 加密交付 | `Results/FrozenEncryption/<run-id>/frozen.json` |
 | 固定提交安装／移除 | `Results/NativeDeliveryFinal/<run-id>/p0-c.json` |
 | ResourceUpdates Player | `Results/ResourceUpdates/<run-id>/summary.json`，大包和空间等专项有各自的结果组 |
+
+### 结果复用
+
+1. **确认终态和覆盖范围**。常规入口只沿用 `Run` 且 `summary.json` 为 `Passed` 的结果。即使用例全部通过，输入漂移导致整轮失败也不可复用。按模块、层级、模式、程序集和完整用例名核对选集与 XML。离线逻辑、Unity 编译、EditMode、PlayMode、Player 构建和运行分别取证。只有构建报告时，Player 运行仍待验证。
+2. **核对输入**。对照上次验证后的变更，确认相关源码、资产、测试、配置、依赖和工具链未变。已有两份选集时比较 `inputIdentity.sha256` 和实际用例清单，另核对 Editor、平台、后端、裁剪及外部输入。仅靠提交号、用例总数或缓存命中无法确认等价。
+3. **按缺口补验**。条件相同且覆盖充分时注明复用范围和回执路径。输入变化、覆盖不足或无法确认时补跑受影响的入口。偶发失败先查原因，指定复测和冷热对照须实际运行。
+
+无需为复用额外跑 `Discover`。`Run -Selection` 仍会发现、校验并执行用例。分析耗时先看[已有记录](#耗时统计)，CLI 之外的研究和工具调用单独计时。
 
 ### 耗时统计
 
