@@ -12,7 +12,8 @@ namespace YLFramework.Tests.Extensions.Domain
         private sealed class Host : IEquippableSkill
         {
             public Dictionary<int, SkillBase> Skills { get; } = new();
-            public bool CanRelease() => true;
+            internal Func<bool> AllowRelease;
+            public bool CanRelease() => AllowRelease?.Invoke() ?? true;
         }
         public sealed class Probe : SkillBase
         {
@@ -52,6 +53,26 @@ namespace YLFramework.Tests.Extensions.Domain
             protected override void OnCooling() => DuringCooling?.Invoke();
             protected override void OnCooldownComplete() => CooldownCompletions++;
             protected override void OnReleaseComplete() => Completions++;
+        }
+
+        [Test]
+        public void RejectedReleaseUsesTheFirstDecisionWithoutCheckingTheHostTwice()
+        {
+            int checks = 0;
+            int starts = 0;
+            var skill = new Probe { Releaser = new Host { AllowRelease = () => ++checks > 1 } };
+            skill.ReleaseStarted = _ => starts++;
+
+            Assert.That(skill.Release(), Is.EqualTo(ReleaseSkillStatus.ReleaserCannotRelease));
+            Assert.That(checks, Is.EqualTo(1));
+            Assert.That(starts, Is.Zero);
+            Assert.That(skill.IsReleasing, Is.False);
+            Assert.That(skill.IsCooldown, Is.True);
+
+            Assert.That(skill.Release(), Is.EqualTo(ReleaseSkillStatus.Success));
+            Assert.That(checks, Is.EqualTo(2));
+            Assert.That(starts, Is.EqualTo(1));
+            Assert.That(skill.IsReleasing, Is.True);
         }
 
         [TestCase("Releasing")]

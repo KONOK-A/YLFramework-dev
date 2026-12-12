@@ -72,7 +72,7 @@ protected override void OnOpen()
 - State 为 Inactive/Loading/Ready/Failed；Error 暴露失败，Retry 仅重试本轮。
 - 首次和切语言等待本组必要文本、图片、字体；先应用资产，再文本、合并布局，最后揭示内容。
 - 普通 Ready 状态的数值变化只改相关文本/布局，不反复整组 loading。
-- `BeginSession` 每次建立新轮次。若 `Loading` 监听器同步关闭或重开，外层调用返回自己已经释放的会话。布局回调更换轮次后，旧轮次不会再发出 `Ready`。成员恢复显示或释放绑定时重开，旧轮次只清理自己登记的成员和句柄。
+- `BeginSession` 每次建立新轮次。若 `Loading` 监听器同步关闭或重开，外层调用返回自己已经释放的会话。布局回调更换轮次后，旧轮次不会再发出 `Ready`。成员恢复显示或释放绑定时重开，旧轮次只清理自己登记的成员和句柄。UGUI 与 TMP 的文本组件在恢复文本时若触发同步重绑，会保留新一轮的 `StringBinding`，最终关闭时恢复原文本与字体。替换引用触发恢复时，若回调停用组件，外层不会再创建绑定，也不会释放借用的会话。
 - Single 重开不依赖 internal View.Session。`ViewRemoved` 只结束登记它的那一轮。移除回调中重新绑定同一 View 或换到另一个 View 时，旧通知不会关闭新会话。Hide/Show 不结束。临时停用会释放原会话，恢复时建立新会话并读取当前数据。
 - 关闭、销毁、移出或被替换的成员不能让旧组继续等候或回写；嵌套组按最近归属独立协调。
 - 不在 OnOpen 调用 Hide/Show，不重启业务 GameObject，不接管 Panel 根 CanvasGroup、焦点或全局输入。

@@ -90,6 +90,8 @@ namespace YLFramework.Tests.Extensions.Data
         private static object Get(object target, string name) => target.GetType().GetProperty(name).GetValue(target);
         internal static string Commit(object plan, bool confirmed) => plan.GetType().GetMethod("Commit").Invoke(plan, new object[] { confirmed }).ToString();
         internal static string[] Errors(object plan) => ((IEnumerable)Get(plan, "Errors")).Cast<object>().Select(x => x.ToString()).ToArray();
+        internal static string[] Changes(object plan) => ((IEnumerable)Get(plan, "Changes")).Cast<object>()
+            .Select(change => Get(change, "Kind") + ":" + Get(change, "Key")).ToArray();
         private static List<Row> Original() => new List<Row> { new Row { Id = 1, Name = "old", Numbers = new List<int> { 8 }, State = Mode.Off, Count = 3, Rate = 0.5f, Scaled = 20 }, new Row { Id = 9, Name = "remove", Numbers = new List<int>() } };
         private void Export(IEnumerable<Row> rows, string path) => Call("ListToExcel", typeof(Row), rows, path, "Sheet1");
         private object Preview(string path, List<Row> target) => Call("PreviewList", typeof(Row), path, target, null);
@@ -220,6 +222,86 @@ namespace YLFramework.Tests.Extensions.Data
             Assert.That(target[0].Scaled, Is.EqualTo(70));
             Assert.That(target[0].Ignored, Is.Null);
         }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MissingIdHeaderCannotRemoveListEntries(bool includeRow)
+        {
+            string path = FilePath("missing-id.xlsx");
+            WriteWorkbook(path, new[] { "Name" }, new[] { "string" },
+                includeRow ? new[] { new object[] { "new" } } : Array.Empty<object[]>());
+            var target = Original();
+            var before = target.ToArray();
+            using var plan = (IDisposable)Preview(path, target);
+            Assert.That(Errors(plan).Any(error => error.Contains("缺少 ID 列") && error.Contains("Id")), Is.True);
+            Assert.That(Changes(plan), Is.Empty);
+            Assert.That(Commit(plan, true), Is.EqualTo("Failed"));
+            Assert.That(target, Is.EqualTo(before));
+        }
+
+        public sealed class RowWithNamedId
+        {
+            [ExcelScriptableObjectId, ExcelColumnName("entry_id")] public int Key;
+        }
+
+        public sealed class RowWithoutId
+        {
+            public string Name;
+        }
+
+        [Test]
+        public void EmptyWorkbookUsesTheProtocolNameOfTheDeclaredId()
+        {
+            string path = FilePath("named-id.xlsx");
+            WriteWorkbook(path, new[] { "Key" }, new[] { "int" });
+            var rows = new List<RowWithNamedId> { new RowWithNamedId { Key = 1 } };
+            using var plan = (IDisposable)Call("PreviewList", typeof(RowWithNamedId), path, rows, null);
+            Assert.That(Errors(plan), Has.Some.Contains("entry_id"));
+            Assert.That(Changes(plan), Is.Empty);
+            Assert.That(Commit(plan, true), Is.EqualTo("Failed"));
+            Assert.That(rows.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void AListWithoutAnIdStillMatchesByRow()
+        {
+            string path = FilePath("no-id.xlsx");
+            WriteWorkbook(path, new[] { "Name" }, new[] { "string" }, new object[] { "new" });
+            var rows = new List<RowWithoutId> { new RowWithoutId { Name = "old" } };
+            using var plan = (IDisposable)Call("PreviewList", typeof(RowWithoutId), path, rows, null);
+            Assert.That(Errors(plan), Is.Empty);
+            Assert.That(Changes(plan), Is.EqualTo(new[] { "Update:row:0" }));
+            Assert.That(Commit(plan, true), Is.EqualTo("Applied"));
+            Assert.That(rows.Single().Name, Is.EqualTo("new"));
+        }
+
+        [Test]
+        public void WrongIdTypeInAnEmptySheetCannotDeleteListEntries()
+        {
+            string path = FilePath("wrong-id-type.xlsx");
+            WriteWorkbook(path, new[] { "Name", "Id" }, new[] { "string", "string" });
+            var target = Original();
+            var before = target.ToArray();
+            using var plan = (IDisposable)Preview(path, target);
+            Assert.That(Changes(plan), Is.Empty);
+            Assert.That(Errors(plan), Has.Some.Contains("B2").And.Contains("Id"));
+            Assert.That(Commit(plan, true), Is.EqualTo("Failed"));
+            Assert.That(target, Is.EqualTo(before));
+        }
+
+        [Test]
+        public void ValidHeaderOnlyListStillPreviewsDeletionAndRequiresConfirmation()
+        {
+            string path = FilePath("empty.xlsx");
+            WriteWorkbook(path, new[] { "Id" }, new[] { "int" });
+            var target = Original();
+            using var plan = (IDisposable)Preview(path, target);
+            Assert.That(Errors(plan), Is.Empty);
+            Assert.That(Changes(plan), Is.EquivalentTo(new[] { "Delete:1", "Delete:9" }));
+            Assert.That(target.Count, Is.EqualTo(2));
+            Assert.That(Commit(plan, true), Is.EqualTo("Applied"));
+            Assert.That(target, Is.Empty);
+        }
+
         [Test]
         public void PreviewReportsAddsUpdatesDeletesAndCancelPreservesReferences()
         {
@@ -229,8 +311,7 @@ namespace YLFramework.Tests.Extensions.Data
             Export(new[] { new Row { Id = 1, Name = "new", Numbers = new List<int>() }, new Row { Id = 2, Name = "add", Numbers = new List<int>() } }, path);
             using (var plan = (IDisposable)Preview(path, target))
             {
-                var changes = ((IEnumerable)Get(plan, "Changes")).Cast<object>().Select(c => Get(c, "Kind").ToString() + ":" + Get(c, "Key")).ToArray();
-                Assert.That(changes, Is.EquivalentTo(new[] { "Update:1", "Add:2", "Delete:9" }));
+                Assert.That(Changes(plan), Is.EquivalentTo(new[] { "Update:1", "Add:2", "Delete:9" }));
                 Assert.That(Commit(plan, false), Is.EqualTo("Cancelled"));
                 Assert.That(Commit(plan, true), Is.EqualTo("Cancelled"), "Cancelled plans cannot later write.");
             }

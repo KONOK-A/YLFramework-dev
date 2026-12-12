@@ -97,6 +97,73 @@ namespace YLFramework.Tests.Extensions.Data
             return path;
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MissingIdHeaderCannotRemoveOwnedAssets(bool includeRow)
+        {
+            string path = Path.Combine(_diskFolder, "missing-id.xlsx");
+            ExcelAuthoringTests.WriteWorkbook(path, new[] { "Text" }, new[] { "string" },
+                includeRow ? new[] { new object[] { "new" } } : Array.Empty<object[]>());
+            var before = OwnerBytes();
+            var rows = _owner.rows.ToArray();
+            using var plan = (IDisposable)Preview(path);
+            Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("缺少 ID 列") && e.Contains("Id")), Is.True);
+            Assert.That(ExcelAuthoringTests.Changes(plan), Is.Empty);
+            Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Failed"));
+            Assert.That(OwnerBytes(), Is.EqualTo(before));
+            Assert.That(_owner.rows, Is.EqualTo(rows));
+        }
+
+        [Test]
+        public void WrongIdTypeInAnEmptySheetCannotDeleteOwnedAssets()
+        {
+            string path = Path.Combine(_diskFolder, "wrong-id-type.xlsx");
+            ExcelAuthoringTests.WriteWorkbook(path, new[] { "Id", "Text" }, new[] { "string", "string" });
+            var before = OwnerBytes();
+            var rows = _owner.rows.ToArray();
+            using var plan = (IDisposable)Preview(path);
+            Assert.That(ExcelAuthoringTests.Changes(plan), Is.Empty);
+            Assert.That(ExcelAuthoringTests.Errors(plan), Has.Some.Contains("A2").And.Contains("Id"));
+            Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Failed"));
+            Assert.That(OwnerBytes(), Is.EqualTo(before));
+            Assert.That(_owner.rows, Is.EqualTo(rows));
+        }
+
+        private sealed class RowWithExplicitKey : YLFramework.DataAssets.ScriptableObjectData
+        {
+            [ExcelScriptableObjectId, ExcelColumnName("entry_key")] public int EntryKey;
+        }
+
+        [Test]
+        public void ConcreteRowCanOverrideTheBaseTypesImplicitId()
+        {
+            var root = ScriptableObject.CreateInstance<YLFramework.DataAssets.ScriptableObjectConfigs>();
+            AssetDatabase.CreateAsset(root, _assetFolder + "/Polymorphic.asset");
+            string path = Path.Combine(_diskFolder, "concrete-key.xlsx");
+            ExcelAuthoringTests.WriteWorkbook(path, new[] { "DATA_TYPE_FULL_CLASS_NAME", "entry_key" },
+                new[] { "string", "int" }, new object[] { typeof(RowWithExplicitKey).FullName, 7 });
+            using var plan = (IDisposable)ExcelAuthoringTests.Call("PreviewScriptableObjects",
+                typeof(YLFramework.DataAssets.ScriptableObjectData), path, root.configs, root, null, null, null);
+
+            Assert.That(ExcelAuthoringTests.Errors(plan), Is.Empty);
+            Assert.That(ExcelAuthoringTests.Changes(plan), Is.EqualTo(new[] { "Add:7" }));
+            Assert.That(ExcelAuthoringTests.Commit(plan, false), Is.EqualTo("Cancelled"));
+            Assert.That(root.configs, Is.Empty);
+        }
+
+        [Test]
+        public void ValidHeaderOnlyAssetWorkbookCanPreviewAndCancelDeletion()
+        {
+            string path = Path.Combine(_diskFolder, "empty.xlsx");
+            Export(new List<AssetRow>(), path);
+            var before = OwnerBytes();
+            using var plan = (IDisposable)Preview(path);
+            Assert.That(ExcelAuthoringTests.Errors(plan), Is.Empty);
+            Assert.That(ExcelAuthoringTests.Changes(plan), Is.EquivalentTo(new[] { "Delete:1", "Delete:9" }));
+            Assert.That(ExcelAuthoringTests.Commit(plan, false), Is.EqualTo("Cancelled"));
+            Assert.That(OwnerBytes(), Is.EqualTo(before));
+        }
+
         [Test]
         public void PreviewAndCancelPreserveAssetBytesAndReferences()
         {

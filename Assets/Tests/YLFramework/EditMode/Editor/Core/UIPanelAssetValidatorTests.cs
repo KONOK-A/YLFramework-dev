@@ -86,6 +86,45 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(ValidateWithoutChangingAssets(template), Has.Some.Contains("[middleTipRoot]"));
         }
 
+        [TestCase(0, 1, true)]
+        [TestCase(4, 5, true)]
+        [TestCase(4, 1, false)]
+        [TestCase(-1, 5, false)]
+        public void ExternalTipsLayerMustFitThePresentersRoot(int layer, int layerCount, bool isValid)
+        {
+            string template = CopyPrefab(UIPanelAssetValidator.TemplatePath);
+            string tips = CopyPrefab(UIPanelAssetValidator.TipsVariantPath);
+            EditPrefab(tips, contents =>
+            {
+                var data = new SerializedObject(contents.GetComponent<UITipsItem>());
+                data.FindProperty("settings.layer").intValue = layer;
+                data.ApplyModifiedPropertiesWithoutUndo();
+            });
+            EditPrefab(template, contents =>
+            {
+                var presenter = contents.GetComponentInChildren<UITipsPresenter>(true);
+                var root = new SerializedObject(presenter.GetComponentInParent<UIRootContext>(true));
+                root.FindProperty("uiLayers").arraySize = layerCount;
+                root.ApplyModifiedPropertiesWithoutUndo();
+                var data = new SerializedObject(presenter);
+                data.FindProperty("uiTipItemPrefab").objectReferenceValue = AssetDatabase.LoadAssetAtPath<GameObject>(tips);
+                data.ApplyModifiedPropertiesWithoutUndo();
+            });
+
+            byte[] before = File.ReadAllBytes(tips);
+            var errors = ValidateWithoutChangingAssets(template);
+            Assert.That(File.ReadAllBytes(tips), Is.EqualTo(before));
+            if (isValid)
+            {
+                Assert.That(errors, Is.Empty);
+            }
+            else
+            {
+                Assert.That(errors, Has.Exactly(1).Contains("[uiTipItemPrefab.settings.layer]"));
+                Assert.That(errors, Has.Some.Contains(tips));
+            }
+        }
+
         [Test]
         public void MissingScriptOnAPrefabChildIsReportedWithItsHierarchyPath()
         {

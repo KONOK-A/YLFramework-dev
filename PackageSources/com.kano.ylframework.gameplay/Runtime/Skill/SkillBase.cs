@@ -435,9 +435,10 @@ namespace YLFramework.Skill
         /// <remarks>先重置计时并标记未冷却与释放中，调用 OnRelease 后仅对仍在进行的本轮施放通知开始。</remarks>
         public ReleaseSkillStatus Release()
         {
-            if (ReleaseSkillStatus != ReleaseSkillStatus.Success)
+            var status = ReleaseSkillStatus;
+            if (status != ReleaseSkillStatus.Success)
             {
-                return ReleaseSkillStatus;
+                return status;
             }
 
             CooldownTimer = 0;

@@ -90,10 +90,12 @@ namespace YLFramework.Movement2D.Acceptance
                 pid = System.Diagnostics.Process.GetCurrentProcess().Id,
                 isEditor = Application.isEditor,
                 platform = Application.platform.ToString(),
-#if ENABLE_MONO
+#if ENABLE_IL2CPP
+                backend = "IL2CPP",
+#elif ENABLE_MONO
                 backend = "Mono",
 #else
-                backend = "NotMono",
+                backend = "Unknown",
 #endif
                 token = runToken,
                 characterAssembly = typeof(CharacterController2D).Assembly.GetName().Name,
@@ -123,7 +125,9 @@ namespace YLFramework.Movement2D.Acceptance
                         string.Equals(Path.GetFullPath(owner.player), directory, StringComparison.OrdinalIgnoreCase), "Player ownership does not match the serialized run token.");
                     result = candidate;
                     _report.round = Path.GetFileName(candidate) == "result-1.json" ? 1 : 2;
-                    Require(!_report.isEditor && _report.platform == "WindowsPlayer" && _report.backend == "Mono", "Only a real Windows Mono Player satisfies this fixture.");
+                    Require(!_report.isEditor && _report.platform == "WindowsPlayer" &&
+                        (_report.backend == "Mono" || _report.backend == "IL2CPP"),
+                        "Only a real Windows Mono or IL2CPP Player satisfies this fixture.");
                     Time.timeScale = 1;
                     Time.fixedDeltaTime = 0.02f;
                     Physics2D.simulationMode = SimulationMode2D.FixedUpdate;
@@ -415,6 +419,22 @@ namespace YLFramework.Movement2D.Acceptance
                 Vector2.Distance(replacementBody.position - replacementStart, (Vector2)(reusable.transform.position - platformStart)) < 0.03f &&
                 Vector3.Distance(reusable.transform.position, platformStart) > 0.1f;
             Require(_report.pooledPlatform, "Reused platform did not exclusively carry its new physical passenger.");
+
+            // 旧的物理步不得覆盖池化重启时设置的新位置。
+            reusable.Stop();
+            var expectedPosition = reusable.transform.position + Vector3.up * 3;
+            void Reactivate(Vector3 target)
+            {
+                reusable.onMove.RemoveListener(Reactivate);
+                reusable.gameObject.SetActive(false);
+                reusable.transform.position = expectedPosition;
+                reusable.gameObject.SetActive(true);
+            }
+            reusable.onMove.AddListener(Reactivate);
+            reusable.Run();
+            yield return new WaitForFixedUpdate();
+            Require(reusable.IsRunning && reusable.transform.position == expectedPosition,
+                "A pending move overwrote the position assigned during reactivation.");
             Destroy(_instance);
             yield return null;
             yield return null;

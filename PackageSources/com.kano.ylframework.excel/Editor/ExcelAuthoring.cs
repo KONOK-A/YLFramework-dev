@@ -58,6 +58,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     return plan;
                 }
 
+                ImportIdentity(table, typeof(T), false);
                 var previous = values.ToArray();
                 var previousStates = previous.Select(item => ExcelValues.State(item)).ToArray();
                 var before = Snapshots(previous.Cast<object>());
@@ -193,7 +194,45 @@ namespace YLFramework.Integrations.Excel.Editor
             }
         }
 
-        // 将已识别的列写入暂存行，并收集单元格转换、非空未知列和缺少 ID 列的错误。
+        // 空表同样可能产生删除差异。普通列表未定义 ID 时仍按行号匹配。
+        private static (FieldInfo Field, ExcelColumn Column) ImportIdentity(ExcelTable table, Type type, bool requireId)
+        {
+            var id = ExcelValues.Id(type);
+            if (id == null)
+            {
+                if (requireId)
+                {
+                    throw new InvalidOperationException("缺少 ExcelScriptableObjectId 或 id 字段，类型：" + type.FullName);
+                }
+                return default;
+            }
+
+            string name = ExcelValues.ColumnName(id);
+            var column = table.Columns.FirstOrDefault(candidate => candidate.Name == name);
+            if (column == null)
+            {
+                throw new InvalidOperationException("缺少 ID 列：" + name);
+            }
+            // 自定义转换仅允许普通列表使用，其输入列型由转换器自行解释。
+            bool hasConverter = id.IsDefined(typeof(CustomExcelFieldImportAndExport), true);
+            var expected = ExcelValues.FieldType(id.FieldType);
+            if (requireId && hasConverter)
+            {
+                throw new InvalidOperationException("ID 字段须使用稳定的标量值，不能配置自定义转换。");
+            }
+            if (requireId && expected is not (ExcelFieldsType.String or ExcelFieldsType.Enum or
+                ExcelFieldsType.Int or ExcelFieldsType.Long))
+            {
+                throw new FormatException("ID 必须为字符串、枚举或整数，字段：" + id.Name);
+            }
+            if (!hasConverter && column.Type != expected)
+            {
+                throw new FormatException($"{column.Cell}2 ({name})：ID 列类型应为 {expected}，实际为 {column.Type}。");
+            }
+            return (id, column);
+        }
+
+        // 将已识别的列写入暂存行，并收集单元格转换和非空未知列的错误。
         private static void ImportRow(ExcelTable table, KeyValuePair<int, IDictionary<string, object>> row, object target, ExcelImportPlan plan)
         {
             var fields = ExcelValues.Fields(target.GetType()).ToDictionary(ExcelValues.ColumnName);
@@ -221,11 +260,6 @@ namespace YLFramework.Integrations.Excel.Editor
                 {
                     plan.Error(table.Location(row.Key, column) + ": " + e.Message);
                 }
-            }
-            var id = ExcelValues.Id(target.GetType());
-            if (id != null && !table.Columns.Any(c => c.Name == ExcelValues.ColumnName(id)))
-            {
-                plan.Error(table.Source + " 缺少 ID 列：" + ExcelValues.ColumnName(id));
             }
         }
 

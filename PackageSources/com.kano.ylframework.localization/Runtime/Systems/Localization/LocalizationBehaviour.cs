@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Localization;
 
 namespace YLFramework.Localization
 {
@@ -29,10 +30,14 @@ namespace YLFramework.Localization
         public void Bind(LocalizationSession session)
         {
             if (session == null)
+            {
                 throw new ArgumentNullException(nameof(session));
+            }
             session.CheckActive();
+            bool wasActive = isActiveAndEnabled;
             Unbind();
-            if (session.IsDisposed || _session != null)
+            // 允许在启用前显式绑定，但恢复旧值期间发生的停用必须终止当前换绑。
+            if (!this || (wasActive && !isActiveAndEnabled) || session.IsDisposed || _session != null)
             {
                 return;
             }
@@ -143,18 +148,31 @@ namespace YLFramework.Localization
         private void StartStandalone()
         {
             Unbind();
+            // 恢复属性的同步回调可能已接管绑定、停用组件或将其移入组内。
+            if (!this || !isActiveAndEnabled || _session != null || _groupOwner)
+            {
+                return;
+            }
+
             var session = new LocalizationSession { DeferDelivery = true };
             try
             {
                 Bind(session);
-                _standalone = session;
-                _standalone.Changed += CommitStandalone;
+                if (IsBoundTo(session))
+                {
+                    _standalone = session;
+                    _standalone.Changed += CommitStandalone;
+                    return;
+                }
             }
             catch
             {
                 session.Dispose();
                 throw;
             }
+
+            // 派生组件创建绑定时也可能重入，失去所有权的会话不再订阅。
+            session.Dispose();
         }
 
         private void CommitStandalone()
@@ -207,8 +225,10 @@ namespace YLFramework.Localization
             if (previous && previous is ILocalizationGroupOwner oldGroup)
                 oldGroup.RequestRebind();
             if (current is ILocalizationGroupOwner group)
+            {
                 group.RequestRebind();
-            else
+            }
+            else if (_session == null)
             {
                 try
                 {
@@ -218,6 +238,106 @@ namespace YLFramework.Localization
                 {
                     _error = error;
                     Debug.LogException(error, this);
+                }
+            }
+        }
+
+        /// <summary>管理同一标签的文本、可选字体和恢复顺序，具体 UI 适配器只提供属性访问。</summary>
+        protected sealed class TextBinding<TLabel, TFont>
+            where TLabel : Component
+            where TFont : UnityEngine.Object
+        {
+            private readonly Func<TLabel, string> _readText;
+            private readonly Action<TLabel, string> _writeText;
+            private readonly Func<TLabel, TFont> _readFont;
+            private readonly Action<TLabel, TFont> _writeFont;
+            private TLabel _target;
+            private string _originalText;
+            private string _lastText;
+            private TFont _originalFont;
+            private TFont _lastFont;
+            private bool _hasWrittenText;
+            private bool _hasWrittenFont;
+
+            public TextBinding(Func<TLabel, string> readText, Action<TLabel, string> writeText,
+                Func<TLabel, TFont> readFont, Action<TLabel, TFont> writeFont)
+            {
+                _readText = readText;
+                _writeText = writeText;
+                _readFont = readFont;
+                _writeFont = writeFont;
+            }
+
+            public LocalizedStringBinding StringBinding
+            {
+                get; private set;
+            }
+
+            private bool CanApply(LocalizationBehaviour owner, LocalizationSession session) =>
+                owner && owner.isActiveAndEnabled && _target && owner.IsBoundTo(session);
+
+            public void Bind(LocalizationBehaviour owner, LocalizationSession session, LocalizedString textReference,
+                LocalizedAsset<TFont> fontReference)
+            {
+                // 恢复旧文本可能同步重绑。先完成旧字体的恢复，再记录新一轮初值。
+                RestoreFont();
+                if (!owner.IsBoundTo(session))
+                {
+                    return;
+                }
+
+                _target = owner.GetComponent<TLabel>();
+                _originalText = _readText(_target);
+                _originalFont = _readFont(_target);
+                if (fontReference != null && !fontReference.IsEmpty)
+                {
+                    owner.Own(session.BindAsset(fontReference, font =>
+                    {
+                        if (!CanApply(owner, session))
+                        {
+                            return;
+                        }
+                        _hasWrittenFont = true;
+                        _lastFont = font;
+                        _writeFont(_target, font);
+                    }));
+                }
+                StringBinding = session.BindString(textReference, text =>
+                {
+                    if (!CanApply(owner, session))
+                    {
+                        return;
+                    }
+                    _hasWrittenText = true;
+                    _lastText = text;
+                    _writeText(_target, text);
+                });
+                owner.Own(StringBinding);
+            }
+
+            public void Restore()
+            {
+                // 两种标签的 setter 都会触发同步通知。写回后不能再清空回调建立的新绑定。
+                StringBinding = null;
+                bool restoreText = _hasWrittenText && _target && _readText(_target) == _lastText;
+                _hasWrittenText = false;
+                if (restoreText)
+                {
+                    _writeText(_target, _originalText);
+                }
+                if (StringBinding == null)
+                {
+                    RestoreFont();
+                }
+            }
+
+            private void RestoreFont()
+            {
+                bool restoreFont = _hasWrittenFont && _target && _readFont(_target) == _lastFont;
+                _hasWrittenFont = false;
+                if (restoreFont)
+                {
+                    _writeFont(_target, _originalFont);
                 }
             }
         }

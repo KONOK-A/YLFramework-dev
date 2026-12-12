@@ -61,9 +61,24 @@ namespace YLFramework.Tests.Movement2D
         }
 
         [Test]
-        public void MonoPlayersRunSerializedPhysicsEventsPathsAndPooledReuseWithOnlyMainAndMovement2D()
+        public void MonoPlayersRunSerializedPhysicsEventsPathsAndPooledReuseWithOnlyMainAndMovement2D() =>
+            RunPlayers(ScriptingImplementation.Mono2x);
+
+        [Test]
+        public void IL2CPPPlayersRunSerializedPhysicsEventsPathsAndPooledReuseWithOnlyMainAndMovement2D() =>
+            RunPlayers(ScriptingImplementation.IL2CPP);
+
+        private static void RunPlayers(ScriptingImplementation backend)
         {
             string output = RequireContext();
+            bool isIl2Cpp = backend == ScriptingImplementation.IL2CPP;
+            if (isIl2Cpp)
+            {
+                output = Path.Combine(output, "IL2CPP");
+                NoLinks(output);
+                Assert.That(Directory.Exists(output) || File.Exists(output), Is.False);
+                Directory.CreateDirectory(output);
+            }
             RequireEmptyScenes();
             Assert.That(Application.platform, Is.EqualTo(RuntimePlatform.WindowsEditor));
             Assert.That(BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64), Is.True);
@@ -79,7 +94,10 @@ namespace YLFramework.Tests.Movement2D
             RequireEmptyScenes();
             var originalActive = SceneManager.GetActiveScene();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-            var backend = PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone);
+            var target = UnityEditor.Build.NamedBuildTarget.Standalone;
+            var previousBackend = PlayerSettings.GetScriptingBackend(target);
+            var previousStrippingLevel = PlayerSettings.GetManagedStrippingLevel(target);
+            var previousCompilerConfiguration = PlayerSettings.GetIl2CppCompilerConfiguration(target);
             OwnedRun run = null;
             try
             {
@@ -110,13 +128,20 @@ namespace YLFramework.Tests.Movement2D
                 Assert.That(EditorSceneManager.SaveScene(scene, scenePath), Is.True);
                 CaptureNewAsset(run, scenePath);
                 WriteNew(Path.Combine(output, "Movement2D-owned-prepared.json"), JsonUtility.ToJson(run, true));
-                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.Mono2x);
+                PlayerSettings.SetScriptingBackend(target, backend);
+                if (isIl2Cpp)
+                {
+                    PlayerSettings.SetManagedStrippingLevel(target, ManagedStrippingLevel.Medium);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(target, Il2CppCompilerConfiguration.Release);
+                    Assert.That(PlayerSettings.GetManagedStrippingLevel(target), Is.EqualTo(ManagedStrippingLevel.Medium));
+                    Assert.That(PlayerSettings.GetIl2CppCompilerConfiguration(target), Is.EqualTo(Il2CppCompilerConfiguration.Release));
+                }
                 var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
                     scenes = new[] { scenePath },
                     locationPathName = Path.Combine(run.player, "P.exe"),
                     target = BuildTarget.StandaloneWindows64,
-                    options = BuildOptions.Development,
+                    options = isIl2Cpp ? BuildOptions.None : BuildOptions.Development,
                     extraScriptingDefines = new[] { "YL_MOVEMENT2D_ACCEPTANCE" }
                 });
                 // BuildPipeline can restore the open scene using new native object handles.
@@ -132,7 +157,12 @@ namespace YLFramework.Tests.Movement2D
             }
             finally
             {
-                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, backend);
+                if (isIl2Cpp)
+                {
+                    PlayerSettings.SetManagedStrippingLevel(target, previousStrippingLevel);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(target, previousCompilerConfiguration);
+                }
+                PlayerSettings.SetScriptingBackend(target, previousBackend);
                 if (originalActive.IsValid() && originalActive.isLoaded)
                 {
                     SceneManager.SetActiveScene(originalActive);
@@ -144,10 +174,19 @@ namespace YLFramework.Tests.Movement2D
                 }
             }
             Assert.That(run, Is.Not.Null);
-            string managed = Path.Combine(run.player, "P_Data/Managed");
-            NoLinks(managed);
-            CollectionAssert.AreEquivalent(_frameworkAssemblies.Select(name => name + ".dll"),
-                Directory.GetFiles(managed, "YLFramework*.dll").Select(Path.GetFileName), "The real Player must contain only main, both new Runtimes and this probe.");
+            if (isIl2Cpp)
+            {
+                Assert.That(File.Exists(Path.Combine(run.player, "GameAssembly.dll")), Is.True);
+                Assert.That(File.Exists(Path.Combine(run.player, "P_Data/il2cpp_data/Metadata/global-metadata.dat")), Is.True);
+            }
+            else
+            {
+                string managed = Path.Combine(run.player, "P_Data/Managed");
+                NoLinks(managed);
+                CollectionAssert.AreEquivalent(_frameworkAssemblies.Select(name => name + ".dll"),
+                    Directory.GetFiles(managed, "YLFramework*.dll").Select(Path.GetFileName),
+                    "The real Player must contain only main, both new Runtimes and this probe.");
+            }
             int previousPid = 0;
             for (int round = 1; round <= 2; round++)
             {
@@ -183,7 +222,8 @@ namespace YLFramework.Tests.Movement2D
                     }
                 }
                 Assert.That(process.ExitCode, Is.Zero, "See the preserved raw JSON and Player log, not only the NUnit failure.");
-                AssertPlayerReport(ReadStrictReport(result), process.Id, previousPid, round, run.token);
+                AssertPlayerReport(ReadStrictReport(result), process.Id, previousPid, round, run.token,
+                    isIl2Cpp ? "IL2CPP" : "Mono");
                 previousPid = process.Id;
             }
             DeleteOwnedAssets(run);
@@ -395,7 +435,8 @@ namespace YLFramework.Tests.Movement2D
             }
         }
 
-        private static void AssertPlayerReport(JObject report, int pid, int previousPid, int round, string token)
+        private static void AssertPlayerReport(JObject report, int pid, int previousPid, int round, string token,
+            string expectedBackend)
         {
             AssertShape(report,
                 new[] { "status", "error", "unityVersion", "platform", "backend", "token", "characterAssembly", "platformAssembly", "probeAssembly" },
@@ -410,7 +451,7 @@ namespace YLFramework.Tests.Movement2D
             Assert.That(report.Value<string>("token"), Is.EqualTo(token));
             Assert.That(report.Value<bool>("isEditor"), Is.False);
             Assert.That(report.Value<string>("platform"), Is.EqualTo("WindowsPlayer"));
-            Assert.That(report.Value<string>("backend"), Is.EqualTo("Mono"));
+            Assert.That(report.Value<string>("backend"), Is.EqualTo(expectedBackend));
             Assert.That(report.Value<string>("unityVersion"), Is.EqualTo(Application.unityVersion));
             Assert.That(report.Value<string>("characterAssembly"), Is.EqualTo("YLFramework.Character2D"));
             Assert.That(report.Value<string>("platformAssembly"), Is.EqualTo("YLFramework.Platform2D"));

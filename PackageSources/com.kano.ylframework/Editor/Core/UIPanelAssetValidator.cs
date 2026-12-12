@@ -130,7 +130,7 @@ namespace YLFramework.Editor.Core
             {
                 var defaults = panel.Defaults;
                 var root = panel.GetComponentInParent<UIRootContext>(true);
-                if (defaults.layer < 0 || (root && defaults.layer >= new SerializedObject(root).FindProperty("uiLayers").arraySize))
+                if (!IsLayerInRange(root, defaults.layer))
                 {
                     AddIssue(issues, panel.gameObject, "settings.layer", "层索引无效或超出所属 UI 根的映射。");
                 }
@@ -215,16 +215,32 @@ namespace YLFramework.Editor.Core
             RequireLocalComponent<Text>(data, "text", issues);
         }
 
+        private static bool IsLayerInRange(UIRootContext root, int layer)
+        {
+            if (!root)
+            {
+                return layer >= 0;
+            }
+
+            using var data = new SerializedObject(root);
+            return layer >= 0 && layer < data.FindProperty("uiLayers").arraySize;
+        }
+
         private static void CheckTipsPresenter(UITipsPresenter presenter, List<string> issues)
         {
-            var data = new SerializedObject(presenter);
+            using var data = new SerializedObject(presenter);
+            var root = presenter.GetComponentInParent<UIRootContext>(true);
             var prefab = data.FindProperty("uiTipItemPrefab").objectReferenceValue as GameObject;
-            if (!prefab || !PrefabUtility.IsPartOfPrefabAsset(prefab) || !prefab.GetComponent<UITipsItem>())
+            if (!prefab || !PrefabUtility.IsPartOfPrefabAsset(prefab) || !prefab.TryGetComponent<UITipsItem>(out var item))
             {
                 AddIssue(issues, presenter.gameObject, "uiTipItemPrefab", "需要根对象带有 UITipsItem 的 Prefab 资产。");
             }
+            else if (!IsLayerInRange(root, item.Defaults.layer))
+            {
+                AddIssue(issues, presenter.gameObject, "uiTipItemPrefab.settings.layer",
+                    $"提示 Prefab {AssetDatabase.GetAssetPath(prefab)} 的 Layer {item.Defaults.layer} 超出此 Presenter 所属 UI 根的映射。");
+            }
 
-            var root = presenter.GetComponentInParent<UIRootContext>(true);
             foreach (string field in new[] { "leftTopTipRoot", "leftDownTipRoot", "rightTopTipRoot", "rightDownTipRoot", "middleTipRoot", "uiTipItemPool" })
             {
                 var container = data.FindProperty(field).objectReferenceValue as Transform;

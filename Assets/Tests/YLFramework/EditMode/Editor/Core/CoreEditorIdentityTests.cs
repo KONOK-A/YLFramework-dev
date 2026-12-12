@@ -271,8 +271,10 @@ namespace YLFramework.Core.Editor.Tests
             var help = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("YLFramework.Editor.Help.HelpWindow"))
                 .Single(type => type != null);
             Assert.That(typeof(CreateModuleCommand).Assembly, Is.SameAs(help.Assembly));
-            Assert.That(Directory.GetDirectories(global::YLFramework.Testing.PackageTestPaths.Physical("Packages/com.kano.ylframework/Editor")).Select(Path.GetFileName),
-                Is.EquivalentTo(new[] { "Foundation", "Core", "Systems", "Common", "Tools", "Help", "Distribution" }));
+            string editor = global::YLFramework.Testing.PackageTestPaths.Physical("Packages/com.kano.ylframework/Editor");
+            Assert.That(Directory.GetDirectories(editor).Select(Path.GetFileName),
+                Is.EquivalentTo(new[] { "Foundation", "Core", "Systems", "Common", "Tools", "Help" }));
+            Assert.That(File.Exists(Path.Combine(editor, "Distribution.meta")), Is.False);
         }
 
         [Test]

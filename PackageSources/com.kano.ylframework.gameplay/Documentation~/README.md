@@ -111,7 +111,7 @@ Manager 不返回 DataAssets 式的每消费者登记 token。配置登记和移
 宿主实现 `IEquippableSkill`，稳定持有已初始化的 `Dictionary<int, SkillBase> Skills`，并实现 `CanRelease()`。配置条目 `skillClassFullName` 绑定有 public 无参构造的具体 `SkillBase` 派生类。
 
 1. `SkillManager.AddSkills(host, id)` 分配池化运行技能和独立配置副本，挂接宿主并接入更新后调用 `OnAdd`；回调中移除或关闭可使返回值为 null。
-2. 调用实例 `Release()`，检查 `ReleaseSkillStatus`，而非只看对象存在。它检查挂接、宿主许可、正在释放、冷却、自身条件和并行限制。
+2. 调用实例 `Release()` 并检查返回的 `ReleaseSkillStatus`。每次调用只做一轮释放检查，被拒绝时直接返回本轮的限制原因。它检查挂接、宿主许可、正在释放、冷却、自身条件和并行限制。
 3. `RemoveSkills` 移除指定技能，宿主结束用 `CloseHost(host)`；源配置由登记方 `RemoveConfig(root)`，全域退出用 `Shutdown()`。
 
 释放状态在回调前更新。持续时间达到后仍须 `IsComplete()` 允许才自然结束，冷却只在非释放状态推进。`IsCooldown == true` 表示冷却已完成，可释放；`ReleasingProgress` 在结束时清零，不能据它判断技能是否已经结束。

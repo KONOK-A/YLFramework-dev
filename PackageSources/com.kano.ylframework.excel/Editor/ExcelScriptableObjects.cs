@@ -130,6 +130,10 @@ namespace YLFramework.Integrations.Excel.Editor
                 var existing = previous.ToDictionary(item => ExcelValues.Key(item, 0, true));
                 var importedKeys = new HashSet<string>(StringComparer.Ordinal);
                 var typeColumn = table.Columns.FirstOrDefault(c => c.Name == DataTypeColumn);
+                // 空表或单一类型表按绑定类型校验。多态行可显式指定不同于基类约定的 ID。
+                var boundIdentity = typeColumn == null || table.Rows.Count == 0
+                    ? ImportIdentity(table, dataType, true)
+                    : default;
                 var allowedTypes = TypeCache.GetTypesDerivedFrom<T>().Concat(new[] { typeof(T) }).Where(t => dataType.IsAssignableFrom(t) && !t.IsAbstract && !t.ContainsGenericParameters).ToArray();
                 foreach (var row in table.Rows)
                 {
@@ -143,19 +147,8 @@ namespace YLFramework.Integrations.Excel.Editor
                         }
 
                         var type = candidates[0];
-                        var id = ExcelValues.Id(type);
-                        if (id == null)
-                        {
-                            throw new InvalidOperationException("缺少 ExcelScriptableObjectId 或 id 字段，类型：" + type.FullName);
-                        }
-
-                        var idColumn = table.Columns.FirstOrDefault(c => c.Name == ExcelValues.ColumnName(id));
-                        if (idColumn == null)
-                        {
-                            throw new InvalidOperationException("缺少 ID 列：" + ExcelValues.ColumnName(id));
-                        }
-
-                        string key = RawIdentity(table.Value(row.Value, idColumn), id);
+                        var identity = typeColumn == null ? boundIdentity : ImportIdentity(table, type, true);
+                        string key = RawIdentity(table.Value(row.Value, identity.Column), identity.Field);
                         if (!importedKeys.Add(key))
                         {
                             throw new InvalidOperationException("ID 重复：" + key);
@@ -258,14 +251,9 @@ namespace YLFramework.Integrations.Excel.Editor
             return type;
         }
 
-        // 从原单元格归一化稳定标量 ID，拒绝空值及 ID 字段上的自定义转换。
+        // 表头和字段类型已经校验，此处仅归一化当前行的非空 ID。
         private static string RawIdentity(object value, FieldInfo field)
         {
-            if (field.GetCustomAttribute<CustomExcelFieldImportAndExport>() != null)
-            {
-                throw new InvalidOperationException("ID 字段须使用稳定的标量值，不能配置自定义转换。");
-            }
-
             string raw = ExcelTable.Text(value);
             if (string.IsNullOrWhiteSpace(raw))
             {
@@ -280,11 +268,6 @@ namespace YLFramework.Integrations.Excel.Editor
             if (field.FieldType.IsEnum)
             {
                 return Enum.Parse(field.FieldType, raw, true).ToString();
-            }
-
-            if (!field.FieldType.IsPrimitive || field.FieldType == typeof(bool) || field.FieldType == typeof(float) || field.FieldType == typeof(double))
-            {
-                throw new FormatException("ID 必须为字符串、枚举或整数，字段：" + field.Name);
             }
 
             return ExcelTable.Text(Convert.ChangeType(raw, field.FieldType, CultureInfo.InvariantCulture));
