@@ -156,14 +156,43 @@ function Assert-YLUnityResponseIdentity {
     }
 }
 
-function Assert-YLUnitySelectionModes {
-    param([object] $Selection, [object] $Definition, [string] $Suite)
+# 执行器和离线入口检查共用同一套分类与程序集选择规则，不改变清单中的原始定义。
+function Resolve-YLUnityDefinition([object] $Definition, [ValidateSet('Daily', 'Special')][string] $Suite) {
+    $resolved = $Definition.PSObject.Copy()
+    if ($Suite -ceq 'Daily' -and 'nativeAssemblies' -cin $Definition.PSObject.Properties.Name) {
+        $resolved.category = ''
+        $resolved.assemblies = @($Definition.nativeAssemblies)
+    }
+    if ($Suite -ceq 'Special') {
+        if ('specialCategory' -cin $Definition.PSObject.Properties.Name -and -not [string]::IsNullOrWhiteSpace($Definition.specialCategory)) {
+            $resolved.category = $Definition.specialCategory
+            $resolved.assemblies = @()
+            $resolved.excludedCategories = @()
+        } else {
+            $assemblies = @($Definition.assemblies)
+            $emptyCategory = [string]::IsNullOrWhiteSpace($Definition.category)
+            if (@($Definition.suites).Count -ne 1 -or $emptyCategory -eq ($assemblies.Count -eq 0) -or
+                @($assemblies | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count) {
+                throw 'A native Special module requires exactly one selector: a category or a dedicated assembly list.'
+            }
+        }
+    }
+    return $resolved
+}
+
+function Get-YLUnityExpectedModes {
+    param([object] $Definition, [string] $Suite)
     $expected = if ($Suite -ceq 'Special') {
         if ('specialModes' -cin $Definition.PSObject.Properties.Name) { @($Definition.specialModes) } else { @('EditMode') }
     } else {
         if ('modes' -cin $Definition.PSObject.Properties.Name) { @($Definition.modes) } else { @('EditMode', 'PlayMode') }
     }
-    $expected = @($expected)
+    return $expected
+}
+
+function Assert-YLUnitySelectionModes {
+    param([object] $Selection, [object] $Definition, [string] $Suite)
+    $expected = @(Get-YLUnityExpectedModes $Definition $Suite)
     $actual = @($Selection.tests.mode | Sort-Object -Unique)
     if ($actual.Count -ne $expected.Count -or
         -not [Collections.Generic.HashSet[string]]::new([string[]]$expected, [StringComparer]::Ordinal).SetEquals([string[]]$actual)) {
@@ -256,6 +285,32 @@ function Complete-YLPlayerRun {
     }
 }
 
+# 2022.3 首次导入仅含 GUID 的脚本元数据时会补全默认 MonoImporter。
+# 只对宿主副本产生与该导入结果一致的字节，源文件仍按原始内容参与输入身份。
+function Get-YLUnity2022ScriptMeta([byte[]] $Bytes) {
+    $text = [Text.Encoding]::UTF8.GetString($Bytes)
+    if ($text -cnotmatch '\AfileFormatVersion: 2\r?\nguid: ([0-9a-f]{32})(?:\r?\n)?\z') { return ,$Bytes }
+    $normalized = "fileFormatVersion: 2`nguid: $($Matches[1])`nMonoImporter:`n  externalObjects: {}`n  serializedVersion: 2`n  defaultReferences: []`n  executionOrder: 0`n  icon: {instanceID: 0}`n  userData: `n  assetBundleName: `n  assetBundleVariant: `n"
+    return ,([Text.Encoding]::UTF8.GetBytes($normalized))
+}
+
+# 旧回执记录两行源文件的哈希，磁盘上可能已是 Unity 2022 补全的默认导入设置。
+function Test-YLUnityLegacyScriptMeta([string] $Path, [string] $EditorVersion, [string] $RecordedHash, [string] $ActualHash) {
+    if (-not $EditorVersion.StartsWith('2022.3.', [StringComparison]::Ordinal) -or
+        -not $Path.EndsWith('.cs.meta', [StringComparison]::Ordinal) -or
+        [IO.File]::ReadAllText($Path) -cnotmatch '\AfileFormatVersion: 2\nguid: ([0-9a-f]{32})\n') { return $false }
+    $guid = $Matches[1]
+    $expanded = Get-YLUnity2022ScriptMeta ([Text.Encoding]::UTF8.GetBytes("fileFormatVersion: 2`nguid: $guid"))
+    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($expanded)) -cne $ActualHash) { return $false }
+    foreach ($newline in "`n", "`r`n") {
+        foreach ($ending in '', "`n", "`r`n") {
+            $source = [Text.Encoding]::UTF8.GetBytes("fileFormatVersion: 2${newline}guid: $guid$ending")
+            if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($source)) -ceq $RecordedHash) { return $true }
+        }
+    }
+    return $false
+}
+
 function Sync-YLUnityHost([object] $HostRecord, [Collections.IDictionary] $Files, [object] $Identity, [string] $EditorVersion) {
     $statePath = Get-YLHostManagedPath $HostRecord '.yl-inputs.json'
     $previous = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -305,25 +360,43 @@ function Sync-YLUnityHost([object] $HostRecord, [Collections.IDictionary] $Files
     $manifest = [Collections.Generic.List[object]]::new()
     foreach ($entry in $Files.GetEnumerator()) {
         $path = Get-YLHostManagedPath $HostRecord $entry.Key
-        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$entry.Value))
+        $bytes = [byte[]]$entry.Value
+        if ($EditorVersion.StartsWith('2022.3.', [StringComparison]::Ordinal) -and $entry.Key.EndsWith('.cs.meta', [StringComparison]::Ordinal)) {
+            $bytes = Get-YLUnity2022ScriptMeta $bytes
+        }
+        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
         $existing = if ([IO.File]::Exists($path)) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { $null }
-        if ($existing -and $existing -cne $hash -and (-not $previous.ContainsKey($entry.Key) -or $existing -cne $previous[$entry.Key])) {
+        if ($existing -and $existing -cne $hash -and (-not $previous.ContainsKey($entry.Key) -or
+            ($existing -cne $previous[$entry.Key] -and -not (Test-YLUnityLegacyScriptMeta $path $EditorVersion $previous[$entry.Key] $existing)))) {
             throw "Host input was changed outside the producer; preserving it: $($entry.Key)"
         }
         if ($existing -cne $hash) {
             $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
             $temporary = $path + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
-            [IO.File]::WriteAllBytes($temporary, [byte[]]$entry.Value)
+            [IO.File]::WriteAllBytes($temporary, $bytes)
             [IO.File]::Move($temporary, $path, $true)
         }
         $manifest.Add([ordered]@{ path = $entry.Key; sha256 = $hash })
     }
-    foreach ($relative in $previous.Keys) {
-        if ($Files.Contains($relative)) { continue }
+    # 先处理旧文件，再由内到外处理目录元数据；始终使用非递归删除。
+    $removed = $previous.Keys | Where-Object { -not $Files.Contains($_) } | Sort-Object { ($_ -split '[/\\]').Length } -Descending
+    foreach ($relative in $removed) {
         $path = Get-YLHostManagedPath $HostRecord $relative
         if (-not [IO.File]::Exists($path)) { continue }
-        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $previous[$relative]) { throw "Removed host input was changed externally; preserving it: $relative" }
-        if ($path.EndsWith('.meta', [StringComparison]::OrdinalIgnoreCase) -and [IO.Directory]::Exists($path.Substring(0, $path.Length - 5))) { continue }
+        $existing = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        if ($existing -cne $previous[$relative] -and -not (Test-YLUnityLegacyScriptMeta $path $EditorVersion $previous[$relative] $existing)) {
+            throw "Removed host input was changed externally; preserving it: $relative"
+        }
+        if ($path.EndsWith('.meta', [StringComparison]::OrdinalIgnoreCase) -and [IO.Directory]::Exists($path.Substring(0, $path.Length - 5))) {
+            $directory = Get-YLHostManagedPath $HostRecord $relative.Substring(0, $relative.Length - 5)
+            if ($relative -cnotmatch '^(Assets|PackageSources)/' -or
+                [IO.File]::ReadAllText($path) -cnotmatch '(?m)^folderAsset: yes\r?$' -or
+                [IO.Directory]::GetFileSystemEntries($directory).Length -ne 0) {
+                $manifest.Add([ordered]@{ path = $relative; sha256 = $previous[$relative] })
+                continue
+            }
+            [IO.Directory]::Delete($directory, $false)
+        }
         [IO.File]::Delete($path)
     }
     $versionPath = Get-YLHostManagedPath $HostRecord 'ProjectSettings/ProjectVersion.txt'
@@ -337,14 +410,93 @@ function Sync-YLUnityHost([object] $HostRecord, [Collections.IDictionary] $Files
     [IO.File]::Move($temporary, $statePath, $true)
 }
 
+# 运行身份只覆盖此模块实际使用的包内容。宿主仍安装完整 UPM 包，源码与 .meta 成对选入。
+function Select-YLUnityInputs {
+    param([string] $Repository, [object] $Definition, [object] $EditorProfile, [string] $Suite,
+        [Collections.Generic.HashSet[string]] $Inputs, [Collections.Generic.List[string]] $Tests)
+    $scope = $Definition.executionInputs
+    if ($Suite -cnotin @('Daily', 'Special') -or $scope.packageContent -cne 'CodeAndAssets' -or
+        ('sampleInputs' -cin $Definition.PSObject.Properties.Name -and @($Definition.sampleInputs).Count -gt 0)) {
+        throw 'Sample imports and unknown profiles require the full package input.'
+    }
+
+    $declared = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $omitted = @(Get-YLOmittedTestSources $Definition $Suite)
+    foreach ($group in 'dailyOnly', 'specialOnly') {
+        if ($group -cnotin $scope.PSObject.Properties.Name) { continue }
+        foreach ($relative in $scope.$group) {
+            if ($relative -isnot [string] -or $relative -cnotmatch '^Assets/Tests/YLFramework/.+\.cs$' -or
+                -not $declared.Add($relative) -or -not $Inputs.Contains($relative) -or -not $Inputs.Contains($relative + '.meta')) {
+                throw "Unknown, duplicated or incomplete suite-only test input: $relative"
+            }
+            if ($relative -cin $omitted) {
+                $null = $Inputs.Remove($relative)
+                $null = $Inputs.Remove($relative + '.meta')
+                $null = $Tests.Remove($relative)
+            }
+        }
+    }
+
+    $hostInputs = @($Inputs)
+    $keep = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ('includePackageFiles' -cin $scope.PSObject.Properties.Name) {
+        foreach ($relative in $scope.includePackageFiles) {
+            if ($relative -isnot [string] -or $relative -cnotmatch '^PackageSources/' -or $relative -cnotin $hostInputs) { throw "Missing required package input: $relative" }
+            $null = $keep.Add($relative)
+        }
+    }
+    foreach ($relative in $hostInputs) {
+        if ($relative -cmatch '^PackageSources/[^/]+/(Documentation~|Samples~)/' -and
+            $relative -notmatch '/[^/]*(licen[cs]e|third-?party-?notice)[^/]*$' -and -not $keep.Contains($relative)) {
+            $null = $Inputs.Remove($relative)
+        }
+    }
+
+    # 重新读取当前配置，防止运行中更改本模块、目标 Editor 或执行器时沿用旧选集。
+    $configPath = 'Tools/Testing/TestSuites.json'
+    $config = Get-Content -LiteralPath (Join-Path $Repository $configPath) -Raw | ConvertFrom-Json -DateKind String
+    $modules = @($config.modules | Where-Object name -CEQ $Definition.name)
+    $editors = @($config.editors | Where-Object productVersion -CEQ $EditorProfile.productVersion)
+    $suites = @($config.suites | Where-Object name -CEQ $Suite)
+    if ($modules.Count -ne 1 -or $editors.Count -ne 1 -or $suites.Count -ne 1) { throw 'Current test input configuration is missing or ambiguous.' }
+    $selected = [ordered]@{ schemaVersion = $config.schemaVersion; editor = $editors[0]; suite = $suites[0]; module = $modules[0] }
+    $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $selected -Depth 40 -Compress))
+    $null = $Inputs.Remove($configPath)
+    return [pscustomobject]@{
+        hostInputs = $hostInputs
+        configurationHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    }
+}
+
+function Add-YLPlayerTimings([object] $Clock, [string] $Output) {
+    $path = Join-Path $Output 'player-timings.jsonl'
+    if (-not [IO.File]::Exists($path)) { return }
+    try {
+        foreach ($line in [IO.File]::ReadLines((Get-YLTestPath $path))) {
+            $row = $line | ConvertFrom-Json -DateKind String
+            if ($row.phase -cnotin @('Build', 'Run') -or $row.backend -cnotin @('Mono2x', 'IL2CPP') -or
+                $row.elapsedMs -isnot [long] -or $row.elapsedMs -lt 0 -or $row.round -isnot [long] -or
+                ($row.phase -ceq 'Build' -and $row.round -ne 0) -or ($row.phase -ceq 'Run' -and $row.round -lt 1)) {
+                throw 'Invalid Player timing.'
+            }
+            $Clock.players.Add([ordered]@{ phase = $row.phase; backend = $row.backend; round = $row.round; elapsedMs = $row.elapsedMs })
+        }
+    } catch {
+        # 中途退出可能留下半行，保留已完成的统计并显式标记缺口，避免覆盖原始测试失败原因。
+        $Clock.playerTimingsIncomplete = $true
+    }
+}
+
 function Invoke-YLUnitySuite {
     param(
         [string] $Repository, [object] $Definition, [object] $EditorProfile,
         [string] $Unity, [string] $WorkspaceRoot, [string] $Action, [string] $Suite, [string] $Module,
-        [int] $TimeoutSeconds, [string] $Selection, [string] $DOTweenArchive, [bool] $KeepArtifacts, [Collections.IDictionary] $Summary
+        [int] $TimeoutSeconds, [string] $Selection, [string] $DOTweenArchive, [bool] $KeepArtifacts, [Collections.IDictionary] $Summary,
+        [object] $SuiteClock = (New-YLTestClock)
     )
+    Set-YLTestPhase $SuiteClock 'Inputs'
     $packed = Get-YLPackedCatalogProfile -Module $Module -EditorProfile $EditorProfile
-    $sources = Get-SelectedSources -Native -EditorProfile $EditorProfile
+    $sources = Get-SelectedSources -Native -EditorProfile $EditorProfile -NativeSuite $Suite
     $sessionScene = 'prepareSessionScene' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareSessionScene
     $desktop = $Suite -ceq 'Special' -and 'interactiveDesktop' -cin $Definition.PSObject.Properties.Name -and $Definition.interactiveDesktop
     $nativeSdk = if ('nativeSdk' -cin $Definition.PSObject.Properties.Name) { $Definition.nativeSdk } else { '' }
@@ -372,7 +524,8 @@ function Invoke-YLUnitySuite {
     if ($desktop) { $profile += '-Desktop' }
     if ($dotween) { $profile += '-ApprovedDOTween-InitializeOnce' }
     if ($hybridClr) { $profile += '-ApprovedHybridCLR-Git' }
-    $identity = Get-YLTestInputIdentity -Repository $Repository -Paths $sources.inputs -Toolchain $nativeTools -Profile $profile
+    $identity = Get-YLTestInputIdentity -Repository $Repository -Paths $sources.inputs -ConfigurationHash $sources.configurationHash -Toolchain $nativeTools -Profile $profile
+    Set-YLTestPhase $SuiteClock 'StageHost'
     $workspace = Initialize-YLTestWorkspace -WorkspaceRoot $WorkspaceRoot -Repository $Repository
     $repositoryKey = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Repository.ToLowerInvariant()))).Substring(0, 12)
     $hostKey = "Unity-$($EditorProfile.version)-$Suite-$Module-$repositoryKey"
@@ -428,7 +581,18 @@ function Invoke-YLUnitySuite {
         $productPackages = @(Get-YLUpmPackages -Repository $Repository -Ids $ids)
         $catalog = Read-YLPackageCatalog
         $files = [ordered]@{}
-        foreach ($relative in $sources.inputs) {
+        foreach ($relative in $sources.hostInputs) {
+            if ($Module -ceq 'AnalyzerSource') {
+                # Unity 会清理 Temp。只在独立作者宿主的 Tools 目录保存源码副本和构建回执。
+                if ($relative -ceq 'Temp/YLFramework.Analyzers/build-info.json') {
+                    $files['Tools/YLFramework.Analyzers/build-info.json'] = [IO.File]::ReadAllBytes((Join-Path $Repository $relative))
+                    continue
+                }
+                if ($relative.StartsWith('Tools/YLFramework.Analyzers/', [StringComparison]::Ordinal)) {
+                    $files[$relative] = [IO.File]::ReadAllBytes((Join-Path $Repository $relative))
+                    continue
+                }
+            }
             if ((-not $relative.StartsWith('Assets/', [StringComparison]::Ordinal) -and
                 -not $relative.StartsWith('PackageSources/', [StringComparison]::Ordinal)) -or
                 ($Definition.nativeLayout -ceq 'Slice' -and $relative -cin $Definition.assemblyMetadata)) { continue }
@@ -521,14 +685,66 @@ function Invoke-YLUnitySuite {
             $Summary['sdkInitialization'] = @{ settings = $settings; created = $created; lifecycle = 'InitializeOnceThenUnityManaged' }
         }
 
-        function Invoke-NativeOperation([string] $Operation, [object[]] $Tests = @(), [string] $Mode = '') {
+        function Confirm-NativeDiscovery([object] $DiscoveryResponse) {
+            Set-YLTestPhase $SuiteClock 'VerifySelection'
+            $fresh = Get-SelectedSources -Native -EditorProfile $EditorProfile -NativeSuite $Suite
+            $sourceRecheck = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -ConfigurationHash $fresh.configurationHash -Toolchain $nativeTools -Profile $profile
+            if ($sourceRecheck.sha256 -cne $identity.sha256) { throw 'Source inputs drifted during Unity discovery.' }
+            $toolFiles = @($nativeTools) + @((Join-Path $hostRecord.path 'Packages/manifest.json'), (Join-Path $hostRecord.path 'Packages/packages-lock.json')) + @($DiscoveryResponse.compiledInputs)
+            $effective = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -ConfigurationHash $fresh.configurationHash -Toolchain $toolFiles -Profile $profile
+            $actualSelection = New-YLTestSelection -InputIdentity $effective -Tests $DiscoveryResponse.tests
+            Assert-YLUnitySelectionModes -Selection $actualSelection -Definition $Definition -Suite $Suite
+            if ('requiredDailyCategories' -cin $Definition.PSObject.Properties.Name -and $Suite -ceq 'Daily') {
+                Assert-YLRequiredCategories $Definition $Suite $DiscoveryResponse.selectedCategories
+            }
+            $Summary['inputIdentity'] = $effective
+            if ($Selection) {
+                $saved = [IO.File]::ReadAllText((Get-YLTestPath $Selection)) | ConvertFrom-Json -DateKind String
+                Assert-YLTestSelection -Selection $saved -InputIdentity $effective
+                $savedKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                foreach ($test in $saved.tests) { $null = $savedKeys.Add($test.mode + '|' + $test.assembly + '|' + $test.fullName) }
+                $currentKeys = [string[]]@($actualSelection.tests | ForEach-Object { $_.mode + '|' + $_.assembly + '|' + $_.fullName })
+                if (-not $savedKeys.SetEquals($currentKeys)) { throw 'Saved selection does not match current category discovery.' }
+            }
+            $Summary['selection'] = Join-Path $run.path 'selection.json'
+            Write-YLTestJson -Path $Summary.selection -Value $actualSelection
+            return $actualSelection
+        }
+
+        function Read-NativeResponse([object] $Request) {
+            $response = [IO.File]::ReadAllText((Join-Path $Request.output 'response.json')) | ConvertFrom-Json -DateKind String
+            Assert-YLUnityResponseIdentity -Response $response -Request $request -UnityVersion $EditorProfile.version
+            if ('playerTimingsIncomplete' -cin $response.PSObject.Properties.Name -and $response.playerTimingsIncomplete) {
+                $SuiteClock.playerTimingsIncomplete = $true
+            }
+            if ($hybridClr) { $null = Get-YLIntegrationHybridSdk -Repository $hostRecord.path }
+            $Summary.unity.actualVersion = $response.unityVersion
+            if ($addressablesVersion) {
+                $actualLock = [IO.File]::ReadAllText((Join-Path $hostRecord.path 'Packages/packages-lock.json')) | ConvertFrom-Json -AsHashtable -DateKind String
+                $Summary['addressables'] = Assert-YLUnityAddressablesVersion -ExpectedVersion $addressablesVersion -Lock $actualLock -Response $response
+                $Summary['scriptableBuildPipeline'] = Assert-YLUnityScriptableBuildPipelineVersion -ExpectedVersion (Get-YLUnityScriptableBuildPipelineVersion $EditorProfile) -Lock $actualLock -Response $response
+            }
+            if ($response.isBatchMode -isnot [bool] -or $response.isBatchMode -eq $desktop) { throw 'The actual Editor desktop/batch mode differs from the explicit host profile.' }
+            $Summary.unity['isBatchMode'] = $response.isBatchMode
+            $Summary.unity['testFrameworkVersion'] = $response.testFrameworkVersion
+            $Summary['runtimeReferences'] = @($response.runtimeReferences)
+            if ($Request.action -ceq 'Discover') {
+                $Summary['excludedCategories'] = @($Definition.excludedCategories)
+                $Summary['excludedTests'] = @($response.excludedTests)
+                $Summary['graphics'] = [bool]$Definition.graphics
+            }
+            return $response
+        }
+
+        function New-NativeRequest([string] $Operation, [object[]] $Tests = @(), [string] $Mode = '', [string] $FirstMode = '',
+            [scriptblock] $MayPublish) {
             $output = Join-Path $run.path $(if ($Mode) { "$Operation-$Mode" } else { $Operation })
             $null = [IO.Directory]::CreateDirectory($output)
             $prepareContent = $Operation -ceq 'Run'
             $request = [ordered]@{
                 schemaVersion = 1; hostId = $hostRecord.id; workspaceId = $workspace.id; resultId = $run.id
                 expectedUnityVersion = $EditorProfile.version; inputHash = $identity.sha256
-                action = $Operation; category = $Definition.category; assemblies = @($Definition.assemblies)
+                action = $Operation; firstMode = $FirstMode; category = $Definition.category; assemblies = @($Definition.assemblies)
                 samples = @(if ('sampleInputs' -cin $Definition.PSObject.Properties.Name) { $Definition.sampleInputs })
                 excludedCategories = @($Definition.excludedCategories); sortingLayer = $Definition.sortingLayer; output = $output; tests = $Tests
                 disableDomainReload = ($Suite -ceq 'Special' -and 'disableDomainReload' -cin $Definition.PSObject.Properties.Name -and $Definition.disableDomainReload)
@@ -541,7 +757,43 @@ function Invoke-YLUnitySuite {
                 interactiveDesktop = $desktop
             }
             $requestPath = Join-Path $output 'request.json'
-            Write-YLTestJson -Path $requestPath -Value $request
+            # 运行中的 Editor 只读取发布完毕的首模式请求。
+            Write-YLTestJson -Path ($requestPath + '.tmp') -Value $request
+            # 校验和序列化可能跨过截止时间。只在原进程仍有预算时发布，超时或取消由进程观察器判定。
+            if ($null -ne $MayPublish -and -not (& $MayPublish)) {
+                [IO.File]::Delete($requestPath + '.tmp')
+                return
+            }
+            [IO.File]::Move($requestPath + '.tmp', $requestPath)
+            return $request
+        }
+
+        function Invoke-NativeOperation([string] $Operation, [object[]] $Tests = @(), [string] $Mode = '', [string] $FirstMode = '') {
+            Set-YLTestPhase $SuiteClock ($Operation + $Mode)
+            $request = New-NativeRequest $Operation $Tests $Mode $FirstMode
+            $requestPath = Join-Path $request.output 'request.json'
+            $output = $request.output
+            $onPoll = $null
+            if ($FirstMode) {
+                $output = Join-Path $run.path "Run-$FirstMode"
+                $null = [IO.Directory]::CreateDirectory($output)
+                $handoff = @{ discovery = $request; mode = $FirstMode; next = $null; error = $null }
+                $onPoll = {
+                    param([scriptblock] $MayPublish)
+                    if ($handoff.next -or $handoff.error -or -not [IO.File]::Exists((Join-Path $handoff.discovery.output 'ready'))) { return }
+                    try {
+                        $discovery = Read-NativeResponse $handoff.discovery
+                        $handoff.selection = Confirm-NativeDiscovery $discovery
+                        $leaves = @($handoff.selection.tests | Where-Object mode -CEQ $handoff.mode)
+                        if ($null -eq $MayPublish) { throw 'Missing first-mode publication guard.' }
+                        $handoff.next = New-NativeRequest -Operation Run -Mode $handoff.mode -Tests $leaves -MayPublish $MayPublish
+                        if ($handoff.next) { Set-YLTestPhase $SuiteClock ('Run' + $handoff.mode) }
+                    } catch {
+                        $handoff.error = $_
+                        Write-YLTestJson -Path (Join-Path $handoff.discovery.output 'rejected') -Value @{ rejected = $true }
+                    }
+                }
+            }
             $unityLog = Join-Path $output 'unity.log'
             try {
                 $arguments = @(if ($desktop) { '-ylTestInteractive' } else { '-batchmode' })
@@ -552,28 +804,22 @@ function Invoke-YLUnitySuite {
                 }
                 $arguments += @('-projectPath', $hostRecord.path, '-executeMethod', 'YLFramework.Testing.Editor.YLTestEntry.Execute',
                     '-ylTestRequest', $requestPath, '-logFile', $unityLog)
-                $fact = Invoke-TestingProcess -Exe $Unity -Arguments $arguments -CleanupOwnedUnityHub:$desktop
-                $response = [IO.File]::ReadAllText((Join-Path $output 'response.json')) | ConvertFrom-Json -DateKind String
-                Assert-YLUnityResponseIdentity -Response $response -Request $request -UnityVersion $EditorProfile.version
-                if ($hybridClr) { $null = Get-YLIntegrationHybridSdk -Repository $hostRecord.path }
-                $Summary.unity.actualVersion = $response.unityVersion
-                if ($addressablesVersion) {
-                    $actualLock = [IO.File]::ReadAllText((Join-Path $hostRecord.path 'Packages/packages-lock.json')) | ConvertFrom-Json -AsHashtable -DateKind String
-                    $Summary['addressables'] = Assert-YLUnityAddressablesVersion -ExpectedVersion $addressablesVersion -Lock $actualLock -Response $response
-                    $Summary['scriptableBuildPipeline'] = Assert-YLUnityScriptableBuildPipelineVersion -ExpectedVersion (Get-YLUnityScriptableBuildPipelineVersion $EditorProfile) -Lock $actualLock -Response $response
+                try {
+                    $fact = Invoke-TestingProcess -Exe $Unity -Arguments $arguments -CleanupOwnedUnityHub:$desktop -OnPoll $onPoll
+                } finally {
+                    if ($FirstMode -and $handoff.error) { throw $handoff.error }
                 }
-                if ($response.isBatchMode -isnot [bool] -or $response.isBatchMode -eq $desktop) { throw 'The actual Editor desktop/batch mode differs from the explicit host profile.' }
-                $Summary.unity['isBatchMode'] = $response.isBatchMode
-                $Summary.unity['testFrameworkVersion'] = $response.testFrameworkVersion
-                $Summary['runtimeReferences'] = @($response.runtimeReferences)
-                if ($Operation -ceq 'Discover') {
-                    $Summary['excludedCategories'] = @($Definition.excludedCategories)
-                    $Summary['excludedTests'] = @($response.excludedTests)
-                    $Summary['graphics'] = [bool]$Definition.graphics
+                $verified = $null
+                if ($FirstMode) {
+                    if (-not $handoff.next) { throw 'The native host exited before the first mode was approved.' }
+                    $request = $handoff.next
+                    $verified = $handoff.selection
                 }
-                return [pscustomobject]@{ response = $response; process = $fact; output = $output; log = $unityLog }
+                $response = Read-NativeResponse $request
+                return [pscustomobject]@{ response = $response; process = $fact; output = $output; log = $unityLog; selection = $verified }
             } finally {
-                if ($Operation -ceq 'Run') {
+                if ($Operation -ceq 'Run' -or $FirstMode) {
+                    Add-YLPlayerTimings $SuiteClock $output
                     $Summary['xml'] = @($Summary.xml + @(@('EditMode', 'PlayMode') | ForEach-Object { Join-Path $output "results-$_.xml" } | Where-Object { [IO.File]::Exists($_) }) | Select-Object -Unique)
                 }
             }
@@ -612,33 +858,27 @@ function Invoke-YLUnitySuite {
                 }
             }
         }
-        $discovered = Invoke-NativeOperation -Operation Discover
-        $fresh = Get-SelectedSources -Native -EditorProfile $EditorProfile
-        $sourceRecheck = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -Toolchain $nativeTools -Profile $profile
-        if ($sourceRecheck.sha256 -cne $identity.sha256) { throw 'Source inputs drifted during Unity discovery.' }
-        $toolFiles = @($nativeTools) + @((Join-Path $hostRecord.path 'Packages/manifest.json'), (Join-Path $hostRecord.path 'Packages/packages-lock.json')) + @($discovered.response.compiledInputs)
-        $effective = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -Toolchain $toolFiles -Profile $profile
-        $actualSelection = New-YLTestSelection -InputIdentity $effective -Tests $discovered.response.tests
-        Assert-YLUnitySelectionModes -Selection $actualSelection -Definition $Definition -Suite $Suite
-        $Summary['inputIdentity'] = $effective
-        if ($Selection) {
-            $saved = [IO.File]::ReadAllText((Get-YLTestPath $Selection)) | ConvertFrom-Json -DateKind String
-            Assert-YLTestSelection -Selection $saved -InputIdentity $effective
-            $savedKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-            foreach ($test in $saved.tests) { $null = $savedKeys.Add($test.mode + '|' + $test.assembly + '|' + $test.fullName) }
-            $currentKeys = [string[]]@($actualSelection.tests | ForEach-Object { $_.mode + '|' + $_.assembly + '|' + $_.fullName })
-            if (-not $savedKeys.SetEquals($currentKeys)) { throw 'Saved selection does not match current category discovery.' }
+        # 交互桌面、外部 SDK 与样例导入保留各自的独立发现周期。
+        $firstMode = ''
+        if ($Action -ceq 'Run' -and -not ($desktop -or $nativeSdk -or $hasSamples)) {
+            $firstMode = @(Get-YLUnityExpectedModes $Definition $Suite | Sort-Object -Unique)[0]
         }
-        $Summary['selection'] = Join-Path $run.path 'selection.json'
-        Write-YLTestJson -Path $Summary.selection -Value $actualSelection
+        $discovered = Invoke-NativeOperation -Operation Discover -FirstMode $firstMode
+        $actualSelection = if ($firstMode) { $discovered.selection } else { Confirm-NativeDiscovery $discovered.response }
+        $effective = $actualSelection.inputIdentity
         if ($Action -ceq 'Run') {
             $modes = @(foreach ($mode in @($actualSelection.tests.mode | Sort-Object -Unique)) {
-                $modeTests = @($actualSelection.tests | Where-Object { $_.mode -ceq $mode })
-                $execution = Invoke-NativeOperation -Operation Run -Tests $modeTests -Mode $mode
+                $execution = if ($mode -ceq $firstMode) {
+                    $discovered
+                } else {
+                    $modeTests = @($actualSelection.tests | Where-Object { $_.mode -ceq $mode })
+                    Invoke-NativeOperation -Operation Run -Tests $modeTests -Mode $mode
+                }
+                Set-YLTestPhase $SuiteClock ('Verify' + $mode)
                 if ($execution.response.status -cne 'Passed') { throw 'Native execution was not an ordinary test pass.' }
-                $fresh = Get-SelectedSources -Native -EditorProfile $EditorProfile
+                $fresh = Get-SelectedSources -Native -EditorProfile $EditorProfile -NativeSuite $Suite
                 $currentTools = @($nativeTools) + @((Join-Path $hostRecord.path 'Packages/manifest.json'), (Join-Path $hostRecord.path 'Packages/packages-lock.json')) + @($execution.response.compiledInputs)
-                $current = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -Toolchain $currentTools -Profile $profile
+                $current = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -ConfigurationHash $fresh.configurationHash -Toolchain $currentTools -Profile $profile
                 if ($current.sha256 -cne $effective.sha256) {
                     $Summary['inputDrift'] = @{
                         mode = $mode
@@ -668,6 +908,7 @@ function Invoke-YLUnitySuite {
     } finally {
         try {
             if ($null -ne $run) {
+                $Summary['timings'] = Complete-YLTestClock $SuiteClock
                 $Summary['endUtc'] = [DateTime]::UtcNow.ToString('o')
                 Write-YLTestJson -Path $Summary.summary -Value $Summary
             }

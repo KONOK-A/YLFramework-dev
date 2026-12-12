@@ -216,7 +216,7 @@ namespace YLFramework.Tests.DataAssets
             Assert.That(_root.GetScriptableObjectData(1), Is.SameAs(second));
         }
 
-        [TestCase(0, "", "")]
+        [TestCase(0, "", "", Category = "YL.Contract.DataAssets.ZeroAndEmpty")]
         [TestCase(17, "current-data-name", "current-data-description")]
         public void CurrentDataRootAndRowColdReadKeepsExplicitValuesListsParentAndScriptBindings(int id, string name, string description)
         {

@@ -33,11 +33,17 @@ namespace YLFramework.Tests.Extensions
             Assert.That(g, Is.GreaterThan(0));
             Assert.That(Physics.gravity.x, Is.Zero);
             Assert.That(Physics.gravity.z, Is.Zero);
+#if UNITY_6000_0_OR_NEWER
             body.linearDamping = 0;
+            Vector3 ReadVelocity() => body.linearVelocity;
+#else
+            body.drag = 0;
+            Vector3 ReadVelocity() => body.velocity;
+#endif
             body.ParabolicMotion(g, new Vector3(10, 0, 6));
-            Assert.That(Vector3.Distance(body.linearVelocity, new Vector3(5, g, 3)), Is.LessThan(1e-4));
+            Assert.That(Vector3.Distance(ReadVelocity(), new Vector3(5, g, 3)), Is.LessThan(1e-4));
             Assert.Throws<InvalidOperationException>(() => body.ParabolicMotion(0, Vector3.up));
-            Assert.That(Vector3.Distance(body.linearVelocity, new Vector3(5, g, 3)), Is.LessThan(1e-4));
+            Assert.That(Vector3.Distance(ReadVelocity(), new Vector3(5, g, 3)), Is.LessThan(1e-4));
             var physics = _scene.GetPhysicsScene();
             for (int i = 0; i < 100; i++)
             {
@@ -68,11 +74,17 @@ namespace YLFramework.Tests.Extensions
             SceneManager.MoveGameObjectToScene(go, _scene);
             var body = go.AddComponent<Rigidbody2D>();
             body.gravityScale = 0;
+#if UNITY_6000_0_OR_NEWER
             body.linearDamping = 0;
+            Vector2 ReadVelocity() => body.linearVelocity;
+#else
+            body.drag = 0;
+            Vector2 ReadVelocity() => body.velocity;
+#endif
             body.ParabolicMotion(2, new Vector3(6, 4, 999));
-            Assert.That(body.linearVelocity, Is.EqualTo(new Vector2(3, 2)));
+            Assert.That(ReadVelocity(), Is.EqualTo(new Vector2(3, 2)));
             Assert.Throws<InvalidOperationException>(() => body.ParabolicMotion(0, Vector3.right));
-            Assert.That(body.linearVelocity, Is.EqualTo(new Vector2(3, 2)));
+            Assert.That(ReadVelocity(), Is.EqualTo(new Vector2(3, 2)));
             var physics = _scene.GetPhysicsScene2D();
             for (int i = 0; i < 100; i++)
             {

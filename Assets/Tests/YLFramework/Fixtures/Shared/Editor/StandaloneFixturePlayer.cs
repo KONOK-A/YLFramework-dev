@@ -13,21 +13,12 @@ using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.SceneManagement;
 using YLFramework.Editor.Resource;
+using YLFramework.Testing.Editor;
 
 namespace YLFramework.Testing.EditorFixtures
 {
     public static class StandaloneFixturePlayer
     {
-        [Serializable]
-        private sealed class Owner
-        {
-            public int schemaVersion;
-            public string purpose;
-            public string kind;
-            public string path;
-            public string workspaceId;
-        }
-
         [Serializable]
         public sealed class Report
         {
@@ -56,42 +47,8 @@ namespace YLFramework.Testing.EditorFixtures
             ScriptingImplementation scriptingBackend = ScriptingImplementation.Mono2x, bool developmentBuild = true)
         {
             Assert.That(Application.isBatchMode && !EditorApplication.isPlaying, Is.True);
-            string project = Path.GetFullPath(Directory.GetParent(Application.dataPath).FullName);
-            var host = JsonUtility.FromJson<Owner>(File.ReadAllText(Path.Combine(project, ".yl-owner.json")));
-            Assert.That(host.schemaVersion, Is.EqualTo(1));
-            Assert.That(host.purpose, Is.EqualTo("YLTesting.Directory"));
-            Assert.That(host.kind, Is.EqualTo("Host"));
-            Assert.That(Path.GetFullPath(host.path), Is.EqualTo(project).IgnoreCase);
-            var ancestor = new DirectoryInfo(Path.GetFullPath(output));
-            while (ancestor != null && !File.Exists(Path.Combine(ancestor.FullName, ".yl-owner.json")))
-            {
-                ancestor = ancestor.Parent;
-            }
-            Assert.That(ancestor, Is.Not.Null, "The caller must supply an existing owned result directory.");
-            var resultOwner = JsonUtility.FromJson<Owner>(File.ReadAllText(Path.Combine(ancestor.FullName, ".yl-owner.json")));
-            Assert.That(resultOwner.schemaVersion, Is.EqualTo(1));
-            Assert.That(resultOwner.purpose, Is.EqualTo("YLTesting.Directory"));
-            Assert.That(resultOwner.kind, Is.EqualTo("Result"));
-            Assert.That(resultOwner.workspaceId, Is.EqualTo(host.workspaceId));
-            Assert.That(Path.GetFullPath(resultOwner.path), Is.EqualTo(ancestor.FullName).IgnoreCase);
             Assert.That(assetRoot.StartsWith("Assets/__YL", StringComparison.Ordinal), Is.True);
-            Assert.That(Directory.Exists(output), Is.True);
-            string player = Path.Combine(project, "P", Guid.NewGuid().ToString("N").Substring(0, 8));
-            Assert.That(Directory.Exists(player), Is.False);
-            foreach (string path in new[] { player, output })
-            {
-                for (var parent = new DirectoryInfo(path); parent != null; parent = parent.Parent)
-                {
-                    if (parent.Exists)
-                    {
-                        Assert.That((parent.Attributes & FileAttributes.ReparsePoint) == 0, Is.True);
-                    }
-                }
-            }
-            Directory.CreateDirectory(player);
-            string locator = Path.Combine(output, "standalone-player-location.txt");
-            Assert.That(File.Exists(locator), Is.False);
-            File.WriteAllText(locator, player);
+            string player = PlayerAcceptance.CreatePlayerDirectory(output, "standalone-player-location.txt");
             if (content != null)
             {
                 ResourceEditorOperations.ValidateBuild(AddressableAssetSettingsDefaultObject.GetSettings(false));
@@ -116,7 +73,7 @@ namespace YLFramework.Testing.EditorFixtures
                 string scene = assetRoot + "/Player.unity";
                 Assert.That(EditorSceneManager.SaveScene(target, scene), Is.True);
                 PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, scriptingBackend);
-                var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                var build = PlayerAcceptance.Build(new BuildPlayerOptions
                 {
                     scenes = new[] { scene },
                     locationPathName = executable,
@@ -152,42 +109,11 @@ namespace YLFramework.Testing.EditorFixtures
             int previousPid = 0;
             for (int run = 1; run <= 2; run++)
             {
-                string path = Path.Combine(player, "result-" + run + ".json");
-                Assert.That(File.Exists(path), Is.False);
-                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable)
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = player,
-                    Arguments = "-batchmode " + (graphics ? "" : "-nographics ") + "-ylFeatureResult \"" + path + "\" -logFile \"" + Path.Combine(player, "player-" + run + ".log") + "\""
-                });
-                bool exited = process.WaitForExit(90000);
-                if (!exited)
-                {
-                    process.Kill();
-                    Assert.That(process.WaitForExit(10000), Is.True, "The timed out Player did not terminate after cleanup.");
-                }
-                foreach (string extension in new[] { ".json", ".log" })
-                {
-                    string artifact = extension == ".json" ? path : Path.Combine(player, "player-" + run + extension);
-                    if (!File.Exists(artifact))
-                    {
-                        continue;
-                    }
-                    foreach (string check in new[] { artifact, output })
-                    {
-                        for (string cursor = Path.GetFullPath(check); cursor != null; cursor = Path.GetDirectoryName(cursor))
-                        {
-                            Assert.That((File.GetAttributes(cursor) & FileAttributes.ReparsePoint) == 0, Is.True,
-                                "Player evidence cannot be archived through linked paths.");
-                        }
-                    }
-                    File.Copy(artifact, Path.Combine(output, "StandalonePlayer-" + run + extension));
-                }
-                Assert.That(exited, Is.True, "The actual standalone Player timed out; it is not a successful exit.");
-                Assert.That(process.ExitCode, Is.Zero);
-                var report = JsonUtility.FromJson<Report>(File.ReadAllText(path));
+                var execution = PlayerAcceptance.Run(executable, output, "-ylFeatureResult",
+                    "StandalonePlayer", run, scriptingBackend, graphics);
+                var report = JsonUtility.FromJson<Report>(File.ReadAllText(execution.ReportPath));
                 Assert.That(report.status, Is.EqualTo("Passed"), report.error);
-                Assert.That(report.pid, Is.EqualTo(process.Id).And.Not.EqualTo(previousPid));
+                Assert.That(report.pid, Is.EqualTo(execution.ProcessId).And.Not.EqualTo(previousPid));
                 Assert.That(report.isEditor, Is.False);
                 Assert.That(report.platform, Is.EqualTo("WindowsPlayer"));
                 Assert.That(report.unityVersion, Is.EqualTo(Application.unityVersion));
@@ -209,7 +135,7 @@ namespace YLFramework.Testing.EditorFixtures
                     Assert.That(report.drainingHandleCount, Is.Zero);
                 }
                 Assert.That(report.leaseCount, Is.Zero);
-                previousPid = process.Id;
+                previousPid = execution.ProcessId;
             }
         }
 

@@ -6,8 +6,12 @@ using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
-using YLFramework.StateMachine;
+using UnityEditor;
+using UnityEngine;
 using YLFramework.Editor.StateMachine;
+using YLFramework.StateMachine;
+using YLFramework.Tests.Extensions.Shared;
+using Object = UnityEngine.Object;
 
 namespace YLFramework.Tests.Extensions.Behavior
 {
@@ -89,17 +93,93 @@ namespace YLFramework.Tests.Extensions.Behavior
         [Test]
         public void LayerDrawerDoesNotConsumeAnotherCallersDisabledScope()
         {
-            var source = File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(StateMachineSource, "Editor/Systems/StateMachine/GUI/CustomPropertyDrawer/CustomRuntimeFsmControllerLayer.cs")));
-            Assert.That(Regex.Matches(source, "BeginDisabledGroup\\(").Count, Is.EqualTo(Regex.Matches(source, "EndDisabledGroup\\(").Count));
+            var host = new GameObject("Layer drawer fixture");
+            host.SetActive(false);
+            var window = ScriptableObject.CreateInstance<E0ReorderableTestWindow>();
+            try
+            {
+                var controller = host.AddComponent<FsmController>();
+                using var serialized = new SerializedObject(controller);
+                var layers = serialized.FindProperty("runtimeFsmControllerLayers");
+                layers.arraySize = 1;
+                var layer = layers.GetArrayElementAtIndex(0);
+                var drawer = new CustomRuntimeFsmControllerLayer();
+                window.ShowUtility();
+                foreach (int width in new[] { 300, 560 })
+                {
+                    window.position = new Rect(100, 100, width, 180);
+                    window.Dispatch(EventType.MouseDown, () =>
+                    {
+                        bool initial = GUI.enabled;
+                        float labelWidth = EditorGUIUtility.labelWidth;
+                        foreach (bool disabled in new[] { false, true })
+                        {
+                            using (new EditorGUI.DisabledScope(disabled))
+                            {
+                                bool before = GUI.enabled;
+                                drawer.OnGUI(new Rect(0, 50, width, 48), layer, GUIContent.none);
+                                Assert.That(GUI.enabled, Is.EqualTo(before));
+                                Assert.That(EditorGUIUtility.labelWidth, Is.EqualTo(labelWidth));
+                            }
+                            Assert.That(GUI.enabled, Is.EqualTo(initial));
+                        }
+                    });
+                }
+            }
+            finally
+            {
+                window.Close();
+                Object.DestroyImmediate(host);
+            }
         }
 
         [Test]
         public void ReorderUsesSerializedOwnershipAndConditionErrorsDoNotEraseEdges()
         {
-            var source = File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(StateMachineSource, "Editor/Systems/StateMachine/GUI/Inspectors/FsmTransitionInspector.cs")));
-            Assert.That(source.Contains("new ReorderableList(_controllerObject,"), Is.True);
-            source = File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(StateMachineSource, "Runtime/Systems/StateMachine/Scriptable/RuntimeFsmController.cs")));
-            Assert.That(source.Contains("if (FsmConfigurationValidator.Validate(states, parameters, transitions) != null) return null"), Is.False);
+            var controller = ScriptableObject.CreateInstance<RuntimeFsmController>();
+            var helper = ScriptableObject.CreateInstance<FsmTransitionInspectorHelper>();
+            UnityEditor.Editor editor = null;
+            try
+            {
+                controller.states.Add(new FsmStateNodeData { name = "Idle", isDefaultState = true });
+                controller.states.Add(new FsmStateNodeData { name = "Run" });
+                controller.parameters.Add(new FsmParameterData { name = "Speed", parameterType = ParameterType.Float });
+                var edge = new FsmTransitionData { fromStateName = "Idle", toStateName = "Run" };
+                var group = new GroupCondition();
+                group.conditions.Add(new FsmConditionData { parameterName = "Speed", targetValue = 1 });
+                group.conditions.Add(new FsmConditionData { parameterName = "Speed", targetValue = 2 });
+                edge.groupConditions.Add(group);
+                controller.transitions.Add(edge);
+                Assert.That(controller.ValidateConfiguration(out var error), Is.True, error);
+
+                helper.controller = controller;
+                helper.transition = edge;
+                editor = UnityEditor.Editor.CreateEditor(helper);
+                Assert.That(editor, Is.InstanceOf<FsmTransitionInspector>());
+                var list = ((FsmTransitionInspector)editor).GetReorderableList(group);
+                Assert.That(list, Is.Not.Null);
+                var property = list.serializedProperty;
+                Assert.That(property.serializedObject.targetObject, Is.SameAs(controller));
+                Assert.That(property.MoveArrayElement(1, 0), Is.True);
+                Assert.That(property.serializedObject.ApplyModifiedPropertiesWithoutUndo(), Is.True);
+                var conditions = controller.transitions.Single().groupConditions.Single().conditions;
+                CollectionAssert.AreEqual(new[] { 2f, 1f }, conditions.Select(condition => condition.targetValue));
+
+                // 条件引用无效会阻止运行，作者仍须看见并能修复这条边。
+                conditions[0].parameterName = "Missing";
+                controller.ClearCache();
+                Assert.That(controller.ValidateConfiguration(out error), Is.False);
+                Assert.That(controller.GetCurrentShowTransitionData(string.Empty).Single(), Is.SameAs(controller.transitions.Single()));
+            }
+            finally
+            {
+                if (editor)
+                {
+                    Object.DestroyImmediate(editor);
+                }
+                Object.DestroyImmediate(helper);
+                Object.DestroyImmediate(controller);
+            }
         }
 
         [Test]

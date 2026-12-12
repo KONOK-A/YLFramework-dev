@@ -41,6 +41,21 @@ function Invoke-UnityEntry([string] $Action, [string] $Selection) {
     return [IO.File]::ReadAllText($log) | ConvertFrom-Json -DateKind String
 }
 
+function Assert-UnityProcessCount([object] $Result) {
+    $separateDiscovery = ('sampleInputs' -cin $definition.PSObject.Properties.Name -and @($definition.sampleInputs).Count -gt 0) -or
+        ('nativeSdk' -cin $definition.PSObject.Properties.Name -and $definition.nativeSdk) -or
+        ($Suite -ceq 'Special' -and 'interactiveDesktop' -cin $definition.PSObject.Properties.Name -and $definition.interactiveDesktop)
+    $directory = [IO.Path]::GetDirectoryName($Result.summary)
+    $preparations = @('PrepareInput', 'PrepareSamples' | Where-Object { [IO.File]::Exists((Join-Path $directory "$_/response.json")) })
+    $combined = $Result.action -ceq 'Run' -and -not $separateDiscovery
+    $count = $preparations.Count + [int](-not $combined) + $Result.xml.Count
+    if ($Result.processes.Count -ne $count -or [IO.File]::Exists((Join-Path $directory 'Discover/ready')) -ne $combined) {
+        throw "Unexpected discovery or execution process count for $($Result.action)."
+    }
+    if (-not [IO.File]::Exists((Join-Path $directory 'Discover/response.json'))) { throw 'Discovery evidence is missing.' }
+    if ($combined -and -not [IO.File]::Exists((Join-Path $directory "Run-$($modes[0])/unity.log"))) { throw 'The shared Editor log is missing.' }
+}
+
 try {
     $discovery = Invoke-UnityEntry -Action Discover
     if ($discovery.status -cne 'Completed' -or $discovery.testResult.status -cne 'NotRun') { throw 'Unity discovery must not claim a test pass.' }
@@ -56,6 +71,7 @@ try {
     $summary.checks++
     'PASS: official UTF discovery returns real leaves for the declared execution profile'
 
+    Assert-UnityProcessCount $discovery
     $execution = Invoke-UnityEntry -Action Run -Selection $discovery.selection
     if ($execution.status -cne 'Passed' -or $execution.testResult.total -ne $selection.tests.Count -or $execution.xml.Count -ne $modes.Count) {
         throw 'Unity selected leaves, all selected mode XML files and actual exits did not close.'
@@ -75,12 +91,17 @@ try {
     $summary.checks++
     'PASS: real selected-mode results and normal exits close without runtime test references'
 
+    # 同一组的下一次成功运行会轮换上次结果，先核对现场。
+    Assert-UnityProcessCount $execution
     $repeat = Invoke-UnityEntry -Action Run
     if ($repeat.status -cne 'Passed' -or $repeat.host.id -cne $execution.host.id -or $repeat.testResult.total -ne $execution.testResult.total) {
         throw 'The reusable host did not repeat the real module lifecycle successfully.'
     }
     $summary.checks++
     'PASS: repeated real execution reuses the host and preserves the discovered module contract'
+    Assert-UnityProcessCount $repeat
+    $summary.checks++
+    'PASS: each execution mode retains its own process and discovery only adds a launch for isolated profiles'
     $summary.status = 'Passed'
 }
 catch { $summary.reason = $_.Exception.Message; throw }

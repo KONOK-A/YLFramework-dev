@@ -17,6 +17,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -
 
 `Run` 自动发现当前用例。只有事先要核对选集时才单独跑 `Discover`。`Run -Selection` 会重新核对当前输入和用例。单次操作的默认超时为 `600` 秒，可用 `-TimeoutSeconds` 调整。
 
+常规 Unity 批处理的 `Run` 会在同一个 Editor 里完成发现和首个模式。CLI 先核对程序集、输入、模式和选集，再发出首个运行请求。第二个模式仍使用独立 Editor。交互桌面、外部 SDK 和样例导入保留独立发现，Core 首次配置输入系统时仍会单独启动准备进程。
+
 本机用仓库外的测试工作根，由工具管理 `Hosts`、`Cache`、`Results` 和所有权标记。标准 Editor 为 `2022.3.62f3` 与 `6000.3.27f1`，完整 ProductVersion 以 [TestSuites.json](TestSuites.json) 为准。
 
 离线测试使用 .NET SDK `10.0.404` 和 NUnit `3.14.0`。Quick 由 Unity Mono 执行，`Special/Save` 的 BCL 用例使用 .NET Runtime `10.0.15`。离线引用来自来源工程在对应 Editor 下的真实包解析结果。
@@ -28,12 +30,37 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -
 | 离线逻辑 | `Quick/Reddot`、`Quick/Domain`、`Quick/Behavior` |
 | 框架基础、UI、HTTP、资源生命周期 | `Daily/Foundation`、`Daily/Core`、`Daily/Action`、`Daily/Audio` |
 | 游戏逻辑、物理与创作 | `Daily/Gameplay`、`Daily/Movement2D`、`Daily/StateMachine`、`Daily/Overlap` |
+| 扩展方法、抛物线、颜色选择器、编辑器树形控件 | `Daily/Utilities` |
 | 存档、数据、本地化、工作簿 | `Daily/Save`、`Daily/DataAssets`、`Daily/Localization`、`Daily/Excel` |
 | Addressables、生成器与帮助工具 | `Daily/ResourceAddressables`、`Daily/ResourceAddressablesRuntime`、`Daily/Generators`、`Daily/Help` |
 | Player、正式内容构建和组合验收 | `Special/SavePlayer`、`Special/ActionTimingIL2CPP`、`Special/ResourcePackedCatalog`、`Special/ExcelGameplay` 等 |
 | 安装、卸载、组合包与发行 | [打包与发行准备](../Packaging/README.md) |
 
 按改动选择单个入口，完整列表以 `-Action List` 为准。Core、Audio、DataAssets 和 Gameplay 各跑自身的资源回归。DataAssets 与 Gameplay 的同宿主交互用 `Daily/ResourceAddressablesConsumers`。
+
+- Addressables 内容由 [ResourceAddressablesTestContent.cs](../../Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs) 构建。消费方只在 `nativeSources` 中引入该夹具。按程序集发现用例时，夹具文件中的测试也会被选中，因此通用所有权和 Fast Mode 用例由 `Daily/ResourceAddressables` 单独收录。
+- Core 和 Excel 各自检查所属包的许可文件。`Daily/Excel` 检查独立工作簿功能，`Special/ExcelGameplay` 检查玩法适配，`Daily/LocalizationExcel` 负责本地化与工作簿的集成。
+
+- `Daily/StateMachine` 包含状态机编辑器实现类型的可见性验证。图形与原生物理用例需要在具备图形设备的独立宿主运行。
+- `Daily/Help` 保留完整的引用路径过滤检查。`Special/DOTween` 排除 `YL.Help.ReferencePaths`，继续验证安装真实 SDK 后的程序集发现、帮助内容和 XML。
+
+### 测试入口完整性
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLTestInventory.ps1
+```
+
+[离线入口检查](Tests/Test-YLTestInventory.ps1) 也包含在 `Test-YLTesting.ps1 -Group Workspace` 和 `-Group All` 中。它用 PowerShell 自带的 Roslyn 读取 `Assets/Tests/YLFramework` 下的 NUnit 与 UnityTest 声明，核对源码范围、程序集、模式、分类、分层排除项和开发宿主的测试类。清单检查与执行器共用源码范围。开发宿主复制的辅助脚本仍须有自己的测试入口。新增测试若无匹配入口，会报告文件和方法。带 `Explicit` 的 `YL.Manual.*` 用例单独手验。
+
+`Daily/DataAssets` 的零值与空字符串冷读、`Daily/Data` 的跨模块冷读写入 Save 通过 `requiredDailyCategories` 保护。标识应放在对应方法或具体的 `TestCase` 上。离线检查核对声明，CLI 还会在运行前核对 UTF 实际选中的叶用例分类。缺少必需场景时即使同一文件还有其他用例也会失败。
+
+这一步不启动 Unity。宏组合、动态生成的参数、实际编译和最终可运行清单仍以目标环境的发现和执行结果为准。调整选择条件后，按模式、程序集和完整用例名对照 `selection.json`，再看 XML、`summary.json` 和耗时。
+
+### 宿主与选集输入
+
+- Unity 2022.3 会为只有版本和 GUID 的脚本元数据补全默认 `MonoImporter`。同步时只在独立宿主中生成这份默认内容，选集仍记录仓库原件的哈希。旧宿主仅接受与原 GUID 和默认设置逐字节一致的补全。移出范围的目录只在原有目录元数据可核对且目录为空时回收。
+- Core、Gameplay、Movement2D、Localization、Excel 和 ExcelGameplay 在 `executionInputs` 中声明范围。宿主安装完整 UPM 包。选集核对当前模块、层级和 Editor 的配置，保留代码、资产、元数据、包声明、许可证、执行工具和真实编译输入。未使用的 `Documentation~/` 与 `Samples~/` 内容不参与这些选集的哈希，测试会读取的文件须列入 `includePackageFiles`。未声明范围的模块继续核对完整输入。
+- `dailyOnly` 和 `specialOnly` 只列明确由一个层级使用的测试源码，连同 `.meta` 一起从另一层级的宿主移出。新增和共享源码默认保留。调整清单时，按模式、程序集和完整用例名比对两层的实际发现结果。
 
 ### 模块结项必需项
 
@@ -43,12 +70,40 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -
 
 常规入口用终端 JSON 的 `summary` 找到 `Results` 下的本轮目录。先看 `status` 和 `reason`，再核对 `selection.json`、NUnit XML 和进程日志。`Completed` 表示发现完成，`Passed` 需实际用例、程序集、模式与结果匹配，且进程和清理正常收尾。缺前置、超时和取消按实际状态报告。
 
+Unity 发现回执在 `Discover/response.json`。合并启动时，`Discover/ready` 表示发现已完成，首个模式的 `Run-<模式>/unity.log` 包含发现和执行两段日志。CLI 拒绝选集时会写入 `Discover/rejected`，拒绝原因见 `summary.json`。合并启动的发现、校验和首模式共用进程超时预算。发布首模式请求前会再次检查超时与取消，预算耗尽时不启动测试。单独执行 `Discover` 仍只发现用例。
+
 | 专项 | 终态回执 |
 | --- | --- |
 | Addressables Player | `Results/ResourceAAIL2CPP/<run-id>/execution.json` |
 | 加密交付 | `Results/FrozenEncryption/<run-id>/frozen.json` |
 | 固定提交安装／移除 | `Results/NativeDeliveryFinal/<run-id>/p0-c.json` |
 | ResourceUpdates Player | `Results/ResourceUpdates/<run-id>/summary.json`，大包和空间等专项有各自的结果组 |
+
+### 耗时统计
+
+`Run` 和 `Discover` 在终端 JSON 和本轮 `summary.json` 中返回 `timings`，单位为毫秒。计时从入口加载公共脚本后开始，截止到准备写入汇总，不包含随后执行的结果轮换。失败时保留已经进入的阶段。
+
+| 字段 | 统计范围 |
+| --- | --- |
+| `timings.totalMs`、`timings.phases` | 同一单调时钟的总时间和各个连续阶段。每段记录 `name`、`startMs`、`elapsedMs`，阶段耗时之和等于总时间 |
+| `testResult.modes[]`（离线使用 `testResult`） | 通过校验的 NUnit XML 中，`durationMs` 为根节点耗时，`caseMs` 为有有效时长的 `timedCases` 个叶用例之和，`slowest` 列出最慢的 10 个用例及其程序集。无可用时长时对应耗时为 `null` |
+| `timings.players` | 公共 Player 夹具记录的各次构建和进程运行。按 `backend` 和 `round` 区分，构建为 0，运行从 1 开始。原始记录在对应模式的 `player-timings.jsonl`。Editor 写入计时失败或 CLI 读到残缺记录时，`playerTimingsIncomplete` 为真 |
+
+Unity 的 `StageHost` 包括准备宿主、复制输入与同步，`Discover` 包括启动 Editor 和发现测试，`VerifySelection` 包括输入复核。合并启动时按 CLI 收到发现结果和下发运行请求的时间切分。第二个模式的启动时间计在该模式内。离线命中编译缓存时 `cacheHit` 为真，省略 `Compile`。用例、Player 和进程耗时都包含在阶段内，不能重复相加。计时只用于诊断，通过与否仍以实际退出、报告和断言为准。
+
+从已有回执找耗时最长的阶段和用例，无需重跑。将 `$summaryPath` 设为命令返回的 `summary` 路径。
+
+```powershell
+$result = Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json
+$result.timings.phases | Sort-Object elapsedMs -Descending
+$result.timings.players
+$modes = if ('modes' -in $result.testResult.PSObject.Properties.Name) { $result.testResult.modes } else { $result.testResult }
+$modes | ForEach-Object { $_.slowest } | Sort-Object durationMs -Descending | Select-Object -First 10
+```
+
+### 独立 Player 夹具
+
+[PlayerAcceptance.cs](../../Assets/Tests/YLFramework/Infrastructure/Editor/PlayerAcceptance.cs) 统一检查宿主与回执归属，管理短构建目录并计时。[PlayerProcess.cs](../../Assets/Tests/YLFramework/Infrastructure/Editor/PlayerProcess.cs) 每轮启动独立进程，限时 90 秒，超时终止后最多等待 10 秒。每轮独立归档已写出的 JSON 与日志，拒绝链接路径和覆盖已有文件。任一归档失败仍会尝试另一份，执行异常和归档异常同时发生时一起报告，原始执行异常排在首位。SavePlayer、UnityJson、StateMachine、Movement2D 和 [StandaloneFixturePlayer.cs](../../Assets/Tests/YLFramework/Fixtures/Shared/Editor/StandaloneFixturePlayer.cs) 继续各自设置构建参数并验证报告语义。
 
 ## 保留与清理
 
@@ -73,6 +128,17 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Clean -Suite Daily
 - 用 `retention.json` 核对回收。`Pruned` 表示保留冻结源码，`Removed` 表示宿主已移除，`Pinned` 表示现场已固定。出现 `CleanupFailed` 或只有 `retirement-intent.json` 时，按宿主身份复核。历史 `Archive` 按原归属管理。
 
 ## 专项运行
+
+### Analyzer 源码校验
+
+只在完整源码仓库运行。先按[Analyzer 重建说明](../../PackageSources/com.kano.ylframework/Documentation~/Modules/Attributes.md#重建与验证)准备对应 SDK 和仓库 `Temp` 父目录，再从仓库根依次执行。
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File Tools/YLFramework.Analyzers/build.ps1 -VerifyDeployment
+pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Special -Module AnalyzerSource -Unity $unity -WorkspaceRoot $workspace
+```
+
+第一步验证部署并生成 `Temp/YLFramework.Analyzers/build-info.json`，不会覆盖包内 DLL。第二步校验部署 DLL、构建输入集合及文件哈希。新增文件的反向检查只操作独立宿主中的源码副本。普通模块无需这份回执。
 
 ### 专项条件
 

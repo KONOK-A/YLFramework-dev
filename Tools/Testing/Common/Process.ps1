@@ -298,7 +298,8 @@ function Invoke-YLTestProcess {
         [ValidateRange(0, 60000)][int] $DescendantGraceMilliseconds = 2000,
         [Threading.CancellationToken] $CancellationToken = [Threading.CancellationToken]::None,
         [scriptblock] $KillWhen,
-        [switch] $CleanupOwnedUnityHub
+        [switch] $CleanupOwnedUnityHub,
+        [scriptblock] $OnPoll
     )
     Set-StrictMode -Version 3.0
     $ErrorActionPreference = 'Stop'
@@ -369,8 +370,19 @@ function Invoke-YLTestProcess {
         $tasks.Add($process.StandardError.BaseStream.CopyToAsync($stderr))
         Write-YLTestJson -Path ($Log + '.started.json') -Value $record
         # Windows 可能先返回退出码，进程句柄发出退出信号后才能读取可靠的退出时间。
+        if ($null -ne $OnPoll) {
+            $observer = $PSCmdlet
+            $mayPublish = {
+                -not $CancellationToken.IsCancellationRequested -and -not $observer.Stopping -and
+                    $clock.ElapsedMilliseconds -lt $TimeoutMilliseconds
+            }.GetNewClosure()
+        }
         while (-not $process.WaitForExit(0)) {
             $CancellationToken.ThrowIfCancellationRequested()
+            if ($null -ne $OnPoll -and (& $mayPublish)) {
+                $null = & $OnPoll $mayPublish
+                $CancellationToken.ThrowIfCancellationRequested()
+            }
             if ($null -ne $KillWhen) {
                 # The callback observes a fixture signal. Only this controller owns the original process handle.
                 $observation = & $KillWhen $process.Id

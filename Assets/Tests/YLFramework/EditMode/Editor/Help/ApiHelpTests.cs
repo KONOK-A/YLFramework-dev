@@ -976,6 +976,7 @@ namespace YLFramework.Tests.Actions
             }
         }
 
+        [Category("YL.Help.ReferencePaths")]
         [TestCase("System.Game.dll")]
         [TestCase("UnityEngine.Game.dll")]
         [TestCase("UnityEngine.TestRunner.dll")]
@@ -993,6 +994,7 @@ namespace YLFramework.Tests.Actions
                 typeof(UnityEngine.UI.Image).Assembly.Location), Is.False);
         }
 
+        [Category("YL.Help.ReferencePaths")]
         [Test]
         public void ReferenceFilterRejectsTestAndModuleAssembliesButAcceptsEngineAndExactUiAndYl()
         {
@@ -1008,6 +1010,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(IsEngineOrFrameworkReference(typeof(ApiHelpTests).Assembly.Location, contents, ui), Is.False);
         }
 
+        [Category("YL.Help.ReferencePaths")]
         [Test]
         public void ReferenceFilterSupportsTheInstalledStandardAndFrameworkProfilesWithoutPrefixEscape()
         {
@@ -1018,6 +1021,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(IsEngineOrFrameworkReference(Path.Combine(contents, "UnityReferenceAssemblies-Fake/System.Game.dll"), contents, ui), Is.False);
         }
 
+        [Category("YL.Help.ReferencePaths")]
         [TestCase("Managed/UnityEngine.dll", true)]
         [TestCase("PlaybackEngines/windowsstandalonesupport/Variations/mono/Managed/UnityEngine.CoreModule.dll", true)]
         [TestCase("PlaybackEngines/windowsstandalonesupport/Variations/il2cpp/Managed/UnityEngine.AudioModule.dll", true)]

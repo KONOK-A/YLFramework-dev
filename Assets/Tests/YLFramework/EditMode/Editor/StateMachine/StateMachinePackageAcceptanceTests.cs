@@ -15,6 +15,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using YLFramework.Editor.StateMachine;
+using YLFramework.Testing.Editor;
 
 namespace YLFramework.StateMachine.Acceptance
 {
@@ -29,16 +30,6 @@ namespace YLFramework.StateMachine.Acceptance
         private static readonly string _domainToken = Guid.NewGuid().ToString("N");
         private static string Project => Path.GetFullPath(Directory.GetParent(Application.dataPath).FullName);
         private static string PendingKey => "YLFramework.StateMachine.Acceptance/CreateAndAdd/" + Application.dataPath;
-
-        [Serializable]
-        private sealed class Owner
-        {
-            public int schemaVersion;
-            public string purpose;
-            public string kind;
-            public string path;
-            public string workspaceId;
-        }
 
         [Serializable]
         private sealed class OwnedAsset
@@ -493,12 +484,8 @@ namespace YLFramework.StateMachine.Acceptance
             Assert.That(Application.platform, Is.EqualTo(RuntimePlatform.WindowsEditor));
             Assert.That(BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64), Is.True);
             var run = NewOwnedAssets(output);
-            string player = Path.Combine(Project, "P", run.token.Substring(0, 8));
-            Assert.That(Directory.Exists(player) || File.Exists(player), Is.False);
-            NoLinks(player);
-            Directory.CreateDirectory(player);
+            string player = PlayerAcceptance.CreatePlayerDirectory(output, "fsm-player-location.txt", run.token);
             WriteNew(Path.Combine(player, ".fsm-owner.json"), JsonUtility.ToJson(run, true));
-            WriteNew(Path.Combine(output, "fsm-player-location.txt"), player);
             NoLinks(Physical(RunnerScene));
             Assert.That(File.Exists(Physical(RunnerScene)), Is.True, "The owned session must provide its prepared empty scene.");
             EditorSceneManager.OpenScene(RunnerScene, OpenSceneMode.Single);
@@ -551,7 +538,7 @@ namespace YLFramework.StateMachine.Acceptance
                     Assert.That(PlayerSettings.GetManagedStrippingLevel(target), Is.EqualTo(ManagedStrippingLevel.Medium));
                     Assert.That(PlayerSettings.GetIl2CppCompilerConfiguration(target), Is.EqualTo(Il2CppCompilerConfiguration.Release));
                 }
-                var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                var build = PlayerAcceptance.Build(new BuildPlayerOptions
                 {
                     scenes = new[] { scenePath },
                     locationPathName = executable,
@@ -592,29 +579,10 @@ namespace YLFramework.StateMachine.Acceptance
             int previousPid = 0;
             for (int round = 1; round <= 2; round++)
             {
-                string result = Path.Combine(player, "result-" + round + ".json");
-                Assert.That(File.Exists(result), Is.False);
-                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable)
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = player,
-                    Arguments = "-batchmode -nographics -ylFsmResult \"" + result + "\" -logFile \"" + Path.Combine(player, "player-" + round + ".log") + "\""
-                });
-                Assert.That(process, Is.Not.Null);
-                if (!process.WaitForExit(90000))
-                {
-                    process.Kill();
-                    process.WaitForExit(10000);
-                    Assert.Fail("The actual FSM Player timed out. A killed process is not a successful lifecycle run.");
-                }
-                Assert.That(process.ExitCode, Is.Zero);
-                NoLinks(result);
-                var report = JsonUtility.FromJson<PlayerReport>(File.ReadAllText(result));
-                string copy = Path.Combine(output, "FsmPlayer-" + round + ".json");
-                Assert.That(File.Exists(copy), Is.False);
-                File.Copy(result, copy, false);
-                AssertPlayerReport(report, process.Id, previousPid, round, run.token, il2Cpp ? "IL2CPP" : "Mono");
-                previousPid = process.Id;
+                var execution = PlayerAcceptance.Run(executable, output, "-ylFsmResult", "FsmPlayer", round, backend);
+                var report = JsonUtility.FromJson<PlayerReport>(File.ReadAllText(execution.ReportPath));
+                AssertPlayerReport(report, execution.ProcessId, previousPid, round, run.token, il2Cpp ? "IL2CPP" : "Mono");
+                previousPid = execution.ProcessId;
             }
             configuration = AssetDatabase.LoadAssetAtPath<RuntimeFsmController>(run.folder + "/StateMachinePackageAcceptance.asset");
             Assert.That((bool)configuration, Is.True);
@@ -699,30 +667,6 @@ namespace YLFramework.StateMachine.Acceptance
         {
             Assert.That(Application.isBatchMode && !EditorApplication.isPlaying, Is.True, "Only the tool-owned batch host may run this fixture.");
             string output = global::YLFramework.Testing.Editor.YLTestEntry.RequireOwnedRunOutput();
-            NoLinks(Project);
-            string hostPath = Path.Combine(Project, ".yl-owner.json");
-            NoLinks(hostPath);
-            var host = JsonUtility.FromJson<Owner>(File.ReadAllText(hostPath));
-            Assert.That(host.schemaVersion, Is.EqualTo(1));
-            Assert.That(host.purpose, Is.EqualTo("YLTesting.Directory"));
-            Assert.That(host.kind, Is.EqualTo("Host"));
-            Assert.That(Path.GetFullPath(host.path), Is.EqualTo(Project).IgnoreCase);
-            Assert.That(host.workspaceId, Is.Not.Null.And.Not.Empty);
-            NoLinks(output);
-            var ancestor = new DirectoryInfo(output);
-            while (ancestor != null && !File.Exists(Path.Combine(ancestor.FullName, ".yl-owner.json")))
-            {
-                ancestor = ancestor.Parent;
-            }
-            Assert.That(ancestor, Is.Not.Null, "A current result owner is required.");
-            string ownerPath = Path.Combine(ancestor.FullName, ".yl-owner.json");
-            NoLinks(ownerPath);
-            var result = JsonUtility.FromJson<Owner>(File.ReadAllText(ownerPath));
-            Assert.That(result.schemaVersion, Is.EqualTo(1));
-            Assert.That(result.purpose, Is.EqualTo("YLTesting.Directory"));
-            Assert.That(result.kind, Is.EqualTo("Result"));
-            Assert.That(result.workspaceId, Is.EqualTo(host.workspaceId));
-            Assert.That(Path.GetFullPath(result.path), Is.EqualTo(ancestor.FullName).IgnoreCase);
             var packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()
                 .Where(package => package.name == "com.kano.ylframework" || package.name.StartsWith("com.kano.ylframework.", StringComparison.Ordinal))
                 .Select(package => package.name);

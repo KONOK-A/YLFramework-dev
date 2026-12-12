@@ -14,6 +14,17 @@ namespace YLFramework.Tests
     public class ExcelPackageBoundaryTests
     {
         [Test]
+        public void ExcelPackageIncludesItsOwnAndMiniExcelLicenseNotices()
+        {
+            const string MiniExcelLicense = "Editor/Licenses/MiniExcel-LICENSE.txt";
+            string path = global::YLFramework.Testing.PackageTestPaths.Physical(
+                "Packages/com.kano.ylframework.excel/" + MiniExcelLicense);
+            Assert.That(File.Exists(path), Is.True);
+            Assert.That(global::YLFramework.Testing.PackageTestPaths.LicenseNotices("com.kano.ylframework.excel"),
+                Is.EquivalentTo(new[] { "LICENSE.md", "Editor/Gameplay/LICENSE.md", MiniExcelLicense }));
+        }
+
+        [Test]
         public void WorkbookPreferencesBelongToExcelRatherThanTheOrdinaryDataAssetsInspector()
         {
             Assert.That(typeof(DataAssetsWorkbookMemory).Assembly.GetName().Name, Is.EqualTo("YLFramework.Excel.Editor"));

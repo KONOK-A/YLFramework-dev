@@ -512,27 +512,8 @@ namespace YLFramework.Core.Editor.Tests
             string license = File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(LicensePath));
             Assert.That(license, Is.Not.Empty);
             Assert.That(license, Does.Contain("MIT License").And.Contain("Copyright (c) 2026 KONOK-A").And.Contain("BouncyCastle.Cryptography"));
-            Assert.That(File.Exists(global::YLFramework.Testing.PackageTestPaths.Physical("Packages/com.kano.ylframework.excel/Editor/Licenses/MiniExcel-LICENSE.txt")), Is.True);
-            foreach (var package in new[]
-            {
-                (name: "com.kano.ylframework", notices: new[] { "LICENSE.md", "Runtime/Systems/Action/Integration/DOTween/LICENSE.md" }),
-                (name: "com.kano.ylframework.excel", notices: new[] { "LICENSE.md", "Editor/Gameplay/LICENSE.md", "Editor/Licenses/MiniExcel-LICENSE.txt" })
-            })
-            {
-                string root = global::YLFramework.Testing.PackageTestPaths.Physical("Packages/" + package.name).Replace('\\', '/');
-                var remaining = Directory.GetFiles(root, "*", SearchOption.AllDirectories)
-                    .Where(file => !file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
-                    .Where(file =>
-                    {
-                        string name = Path.GetFileName(file).ToLowerInvariant();
-                        return name.Contains("license", StringComparison.Ordinal) ||
-                               name.Contains("licence", StringComparison.Ordinal) ||
-                               name.Contains("thirdpartynotice", StringComparison.Ordinal) ||
-                               name.Contains("third-party-notice", StringComparison.Ordinal);
-                    })
-                    .Select(file => file.Replace('\\', '/').Substring(root.Length + 1)).ToArray();
-                Assert.That(remaining, Is.EquivalentTo(package.notices), package.name);
-            }
+            Assert.That(global::YLFramework.Testing.PackageTestPaths.LicenseNotices("com.kano.ylframework"),
+                Is.EquivalentTo(new[] { "LICENSE.md", "Runtime/Systems/Action/Integration/DOTween/LICENSE.md" }));
         }
 
         internal static CoreEditorAssemblyDefinition ReadDefinition(string path)

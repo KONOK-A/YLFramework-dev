@@ -14,6 +14,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using YLFramework.Character2D;
 using YLFramework.Platform2D;
+using YLFramework.Testing.Editor;
 
 namespace YLFramework.Tests.Movement2D
 {
@@ -26,16 +27,6 @@ namespace YLFramework.Tests.Movement2D
         private const string RunnerScene = "Assets/YLTestingProfile/Empty.unity";
         private static string Project => Path.GetFullPath(Directory.GetParent(Application.dataPath).FullName);
         private static readonly string[] _frameworkAssemblies = { "YLFramework.Runtime", "YLFramework.Character2D", "YLFramework.Platform2D", ProbeAssembly };
-
-        [Serializable]
-        private sealed class Owner
-        {
-            public int schemaVersion;
-            public string purpose;
-            public string kind;
-            public string path;
-            public string workspaceId;
-        }
 
         [Serializable]
         private sealed class OwnedAsset
@@ -108,7 +99,6 @@ namespace YLFramework.Tests.Movement2D
                 Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(scene));
                 // Unity 6 can unload locally held assets during a scene switch. Create all assets after the last switch.
                 run = NewOwnedRun(output);
-                WriteNew(Path.Combine(output, "movement2d-player-location.txt"), run.player);
                 WriteNew(Path.Combine(output, "Movement2D-owned-created.json"), JsonUtility.ToJson(run, true));
                 var prefab = CreateScenarioPrefab(run, scene);
                 var host = new GameObject("OwnedMovement2DPlayerProbe");
@@ -136,7 +126,7 @@ namespace YLFramework.Tests.Movement2D
                     Assert.That(PlayerSettings.GetManagedStrippingLevel(target), Is.EqualTo(ManagedStrippingLevel.Medium));
                     Assert.That(PlayerSettings.GetIl2CppCompilerConfiguration(target), Is.EqualTo(Il2CppCompilerConfiguration.Release));
                 }
-                var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                var build = PlayerAcceptance.Build(new BuildPlayerOptions
                 {
                     scenes = new[] { scenePath },
                     locationPathName = Path.Combine(run.player, "P.exe"),
@@ -190,41 +180,11 @@ namespace YLFramework.Tests.Movement2D
             int previousPid = 0;
             for (int round = 1; round <= 2; round++)
             {
-                string result = Path.Combine(run.player, "result-" + round + ".json");
-                string log = Path.Combine(run.player, "player-" + round + ".log");
-                Assert.That(File.Exists(result) || Directory.Exists(result) || File.Exists(log) || Directory.Exists(log), Is.False);
-                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(run.player, "P.exe"))
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = run.player,
-                    Arguments = "-batchmode -nographics -ylMovement2DResult \"" + result + "\" -logFile \"" + log + "\""
-                });
-                Assert.That(process, Is.Not.Null);
-                try
-                {
-                    if (!process.WaitForExit(90000))
-                    {
-                        process.Kill();
-                        process.WaitForExit(10000);
-                        Assert.Fail("The actual Movement2D Player timed out. A killed process is not a successful run.");
-                    }
-                }
-                finally
-                {
-                    // Preserve raw failures before any exit-code, parse or metric assertion can fail.
-                    foreach (string source in new[] { result, log })
-                    {
-                        if (File.Exists(source))
-                        {
-                            NoLinks(source);
-                            File.Copy(source, Path.Combine(output, "Movement2DPlayer-" + round + Path.GetExtension(source)), false);
-                        }
-                    }
-                }
-                Assert.That(process.ExitCode, Is.Zero, "See the preserved raw JSON and Player log, not only the NUnit failure.");
-                AssertPlayerReport(ReadStrictReport(result), process.Id, previousPid, round, run.token,
+                var execution = PlayerAcceptance.Run(Path.Combine(run.player, "P.exe"), output,
+                    "-ylMovement2DResult", "Movement2DPlayer", round, backend);
+                AssertPlayerReport(ReadStrictReport(execution.ReportPath), execution.ProcessId, previousPid, round, run.token,
                     isIl2Cpp ? "IL2CPP" : "Mono");
-                previousPid = process.Id;
+                previousPid = execution.ProcessId;
             }
             DeleteOwnedAssets(run);
             WriteNew(Path.Combine(output, "Movement2D-owned-complete.json"), JsonUtility.ToJson(run, true));
@@ -504,31 +464,6 @@ namespace YLFramework.Tests.Movement2D
         {
             Assert.That(Application.isBatchMode && !EditorApplication.isPlaying && !EditorApplication.isCompiling, Is.True, "Only a tool-owned idle batch host may run this fixture.");
             string output = Path.GetFullPath(global::YLFramework.Testing.Editor.YLTestEntry.RequireOwnedRunOutput());
-            NoLinks(Project);
-            string hostPath = Path.Combine(Project, ".yl-owner.json");
-            NoLinks(hostPath);
-            var host = JsonUtility.FromJson<Owner>(File.ReadAllText(hostPath));
-            Assert.That(host.schemaVersion, Is.EqualTo(1));
-            Assert.That(host.purpose, Is.EqualTo("YLTesting.Directory"));
-            Assert.That(host.kind, Is.EqualTo("Host"));
-            Assert.That(Path.GetFullPath(host.path), Is.EqualTo(Project).IgnoreCase);
-            Assert.That(host.workspaceId, Is.Not.Null.And.Not.Empty);
-            Assert.That(Directory.Exists(output), Is.True);
-            NoLinks(output);
-            var ancestor = new DirectoryInfo(output);
-            while (ancestor != null && !File.Exists(Path.Combine(ancestor.FullName, ".yl-owner.json")))
-            {
-                ancestor = ancestor.Parent;
-            }
-            Assert.That(ancestor, Is.Not.Null);
-            string ownerPath = Path.Combine(ancestor.FullName, ".yl-owner.json");
-            NoLinks(ownerPath);
-            var result = JsonUtility.FromJson<Owner>(File.ReadAllText(ownerPath));
-            Assert.That(result.schemaVersion, Is.EqualTo(1));
-            Assert.That(result.purpose, Is.EqualTo("YLTesting.Directory"));
-            Assert.That(result.kind, Is.EqualTo("Result"));
-            Assert.That(result.workspaceId, Is.EqualTo(host.workspaceId));
-            Assert.That(Path.GetFullPath(result.path), Is.EqualTo(ancestor.FullName).IgnoreCase);
             CollectionAssert.AreEquivalent(new[] { "com.kano.ylframework", "com.kano.ylframework.movement2d" },
                 UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages().Where(package => package.name == "com.kano.ylframework" ||
                     package.name.StartsWith("com.kano.ylframework.", StringComparison.Ordinal)).Select(package => package.name));
@@ -560,17 +495,13 @@ namespace YLFramework.Tests.Movement2D
         {
             string token = Guid.NewGuid().ToString("N");
             string folder = "Assets/__YLMovement2D_" + token;
-            string player = Path.Combine(Project, "P", token.Substring(0, 8));
             NoLinks(Physical(folder));
-            NoLinks(player);
             Assert.That(Directory.Exists(Physical(folder)) || File.Exists(Physical(folder)) || File.Exists(Physical(folder + ".meta")), Is.False);
-            Assert.That(Directory.Exists(player) || File.Exists(player), Is.False);
             string guid = AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
             Assert.That(Guid.TryParseExact(guid, "N", out _), Is.True);
             Assert.That(AssetDatabase.GUIDToAssetPath(guid), Is.EqualTo(folder));
             Assert.That(Directory.GetFileSystemEntries(Physical(folder)), Is.Empty);
-            Directory.CreateDirectory(player);
-            Assert.That(Directory.GetFileSystemEntries(player), Is.Empty);
+            string player = PlayerAcceptance.CreatePlayerDirectory(output, "movement2d-player-location.txt", token);
             var run = new OwnedRun { token = token, output = output, player = player, folder = folder, folderGuid = guid, folderMetaSha256 = Hash(Physical(folder + ".meta")) };
             WriteNew(Path.Combine(player, ".movement2d-owner.json"), JsonUtility.ToJson(run, true));
             return run;

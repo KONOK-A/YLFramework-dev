@@ -20,6 +20,7 @@ namespace YLFramework.Testing.Editor
         private static Callbacks _callbacks;
         private static readonly List<TestRow> _tests = new();
         private static readonly List<TestRow> _excludedTests = new();
+        private static readonly HashSet<string> _selectedCategories = new(StringComparer.Ordinal);
         private static bool _finishing;
         private static bool _phaseFinished;
         private static int _exitCode;
@@ -168,6 +169,10 @@ namespace YLFramework.Testing.Editor
                 EnsureApi();
                 if (_request.action == "Discover")
                 {
+                    if (HasPendingRun())
+                    {
+                        throw new InvalidOperationException("The Editor reloaded between discovery and run approval.");
+                    }
                     Discover();
                 }
             }
@@ -184,11 +189,20 @@ namespace YLFramework.Testing.Editor
                 throw new InvalidOperationException("This entry cannot run or exit an interactive Editor.");
             }
             var project = Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical(Path.GetDirectoryName(Application.dataPath)));
-            var owner = JsonUtility.FromJson<Owner>(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(project, ".yl-owner.json"))));
-            if (owner.purpose != "YLTesting.Directory" || owner.kind != "Host" ||
-                !string.Equals(Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical(owner.path)), project, StringComparison.OrdinalIgnoreCase))
+            return ReadOwner(project, "Host");
+        }
+
+        private static Owner ReadOwner(string directory, string kind)
+        {
+            string marker = Path.Combine(directory, ".yl-owner.json");
+            PlayerProcess.RequireUnlinkedPath(marker);
+            var owner = JsonUtility.FromJson<Owner>(File.ReadAllText(marker));
+            if (owner == null || owner.schemaVersion != 1 || owner.purpose != "YLTesting.Directory" ||
+                owner.kind != kind || string.IsNullOrWhiteSpace(owner.id) || string.IsNullOrWhiteSpace(owner.workspaceId) ||
+                string.IsNullOrWhiteSpace(owner.path) ||
+                !string.Equals(Path.GetFullPath(owner.path), directory, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException("The batch project is not an owned YL testing host.");
+                throw new InvalidOperationException("Invalid testing directory ownership: " + directory);
             }
             return owner;
         }
@@ -370,6 +384,11 @@ namespace YLFramework.Testing.Editor
             {
                 throw new InvalidOperationException("Request identity, action or actual Unity version does not match.");
             }
+            if (!string.IsNullOrEmpty(request.firstMode) && (request.action != "Discover" ||
+                (request.firstMode != "EditMode" && request.firstMode != "PlayMode")))
+            {
+                throw new InvalidOperationException("Only discovery may request a supported first mode.");
+            }
             if (request.action == "Run" && (request.tests == null || request.tests.Length == 0 ||
                 request.tests.Select(test => test.mode).Distinct(StringComparer.Ordinal).Count() != 1 ||
                 request.tests.Any(test => test.mode != "EditMode" && test.mode != "PlayMode")))
@@ -382,13 +401,18 @@ namespace YLFramework.Testing.Editor
             {
                 throw new InvalidOperationException("Output must already exist under the owned workspace results.");
             }
+            PlayerProcess.RequireUnlinkedPath(output);
             var resultDirectory = new DirectoryInfo(output);
             while (resultDirectory != null && !File.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(resultDirectory.FullName, ".yl-owner.json"))))
             {
                 resultDirectory = resultDirectory.Parent;
             }
-            var resultOwner = resultDirectory == null ? null : JsonUtility.FromJson<Owner>(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(resultDirectory.FullName, ".yl-owner.json"))));
-            if (resultOwner == null || resultOwner.kind != "Result" || resultOwner.id != request.resultId || resultOwner.workspaceId != owner.workspaceId)
+            if (resultDirectory == null || !resultDirectory.FullName.StartsWith(resultsRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Missing result ownership marker.");
+            }
+            var resultOwner = ReadOwner(resultDirectory.FullName, "Result");
+            if (resultOwner.id != request.resultId || resultOwner.workspaceId != owner.workspaceId)
             {
                 throw new InvalidOperationException("Output result identity does not match the caller.");
             }
@@ -396,13 +420,6 @@ namespace YLFramework.Testing.Editor
             if (inputs.inputHash != request.inputHash)
             {
                 throw new InvalidOperationException("Host inputs do not match the current request.");
-            }
-            for (var current = output; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
-            {
-                if ((File.GetAttributes(global::YLFramework.Testing.PackageTestPaths.Physical(current)) & FileAttributes.ReparsePoint) != 0)
-                {
-                    throw new InvalidOperationException("Linked output paths are refused.");
-                }
             }
             return request;
         }
@@ -423,6 +440,7 @@ namespace YLFramework.Testing.Editor
         {
             _tests.Clear();
             _excludedTests.Clear();
+            _selectedCategories.Clear();
             _api.RetrieveTestList(TestMode.EditMode, edit =>
             {
                 try
@@ -437,7 +455,16 @@ namespace YLFramework.Testing.Editor
                             {
                                 throw new InvalidOperationException("Zero categorized UTF leaves were discovered.");
                             }
-                            Complete("Completed", null, 0);
+                            if (string.IsNullOrEmpty(_request.firstMode))
+                            {
+                                Complete("Completed", null, 0);
+                                return;
+                            }
+
+                            // 仍由 CLI 验证输入、编译产物、选集和模式。核验完成前不准备测试内容，也不启动用例。
+                            WriteResponse("Completed", null);
+                            WriteNew(Path.Combine(_request.output, "ready"), string.Empty);
+                            EditorApplication.update += ContinueAfterDiscovery;
                         }
                         catch (Exception error) { Fail(error); }
                     });
@@ -473,11 +500,64 @@ namespace YLFramework.Testing.Editor
                 else
                 {
                     _tests.Add(row);
+                    // 必需场景只能由实际入选的叶用例证明，不能由同类的其他测试代替。
+                    if (node.Categories != null)
+                    {
+                        _selectedCategories.UnionWith(node.Categories);
+                    }
                 }
             }
             foreach (var child in node.Children)
             {
                 Collect(child, mode, assembly, runState, categorized, excluded);
+            }
+        }
+
+        private static bool HasPendingRun() =>
+            _request.action == "Discover" && !string.IsNullOrEmpty(_request.firstMode) &&
+            File.Exists(Path.Combine(_request.output, "ready"));
+
+        private static void ContinueAfterDiscovery()
+        {
+            try
+            {
+                if (File.Exists(Path.Combine(_request.output, "rejected")))
+                {
+                    throw new InvalidOperationException("The CLI rejected this discovery.");
+                }
+
+                string mode = _request.firstMode;
+                string output = Path.Combine(Path.GetDirectoryName(_request.output), "Run-" + mode);
+                string path = Path.Combine(output, "request.json");
+                if (!File.Exists(path))
+                {
+                    return;
+                }
+
+                EditorApplication.update -= ContinueAfterDiscovery;
+                var run = ReadRequest(path);
+                var expected = _tests.Where(test => test.mode == mode)
+                    .Select(test => (test.assembly, test.fullName)).ToHashSet();
+                if (run.action != "Run" || run.resultId != _request.resultId || run.inputHash != _request.inputHash ||
+                    !string.Equals(run.output, output, StringComparison.OrdinalIgnoreCase) ||
+                    run.tests.Length != expected.Count || run.tests.Any(test => test.mode != mode ||
+                        test.runState != "Runnable" || !expected.Remove((test.assembly, test.fullName))))
+                {
+                    throw new InvalidOperationException("First-mode request differs from the verified discovery.");
+                }
+
+                _request = run;
+                _tests.Clear();
+                _excludedTests.Clear();
+                _selectedCategories.Clear();
+                SessionState.SetString(PendingKey, path);
+                PrepareHostProfile();
+                BeginRun(mode);
+            }
+            catch (Exception error)
+            {
+                EditorApplication.update -= ContinueAfterDiscovery;
+                Fail(error);
             }
         }
 
@@ -564,6 +644,51 @@ namespace YLFramework.Testing.Editor
             writer.Write(content);
         }
 
+        private static void WriteResponse(string status, string error)
+        {
+            var graph = CompilationPipeline.GetAssemblies(AssembliesType.Editor);
+            var runtime = graph.FirstOrDefault(assembly => assembly.name == "YLFramework.Runtime");
+            var registeredPackages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
+            var addressables = registeredPackages.SingleOrDefault(package => package.name == "com.unity.addressables");
+            var scriptableBuildPipeline = registeredPackages.SingleOrDefault(package => package.name == "com.unity.scriptablebuildpipeline");
+            var project = Path.GetDirectoryName(Application.dataPath);
+            var sourcePrefixes = registeredPackages
+                .Where(package => package.name.StartsWith("com.kano.ylframework", StringComparison.Ordinal))
+                .Select(package => Path.GetFullPath(package.resolvedPath) + Path.DirectorySeparatorChar)
+                .Append(Path.Combine(project, "Assets", "Tests", "YLFramework") + Path.DirectorySeparatorChar)
+                .Append(Path.Combine(project, "Assets", "Samples") + Path.DirectorySeparatorChar).ToArray();
+            Func<string, string> fullPath = path => Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical(path));
+            var compiledInputs = graph.Where(assembly => assembly.sourceFiles.Any(source => sourcePrefixes.Any(prefix => fullPath(source).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))))
+                .SelectMany(assembly => assembly.compiledAssemblyReferences.Concat(assembly.assemblyReferences.Select(reference => reference.outputPath)).Append(assembly.outputPath))
+                .Concat(string.IsNullOrEmpty(_request.sortingLayer) ? Array.Empty<string>() : new[] { Path.Combine(project, "ProjectSettings", "TagManager.asset") })
+                .Concat(_request.disableDomainReload ? new[] { Path.Combine(project, "ProjectSettings", "EditorSettings.asset") } : Array.Empty<string>())
+                .Concat(_request.prepareSceneTemplates ? new[] { Path.Combine(project, "ProjectSettings", "SceneTemplateSettings.json"),
+                    Path.Combine(project, "Assets", "YLTestingProfile", "Empty.unity"), Path.Combine(project, "Assets", "YLTestingProfile", "Empty.unity.meta") } : Array.Empty<string>())
+                .Select(fullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(path => path, StringComparer.Ordinal).ToArray();
+            WriteNew(Path.Combine(_request.output, "response.json"), JsonUtility.ToJson(new Response
+            {
+                schemaVersion = 1,
+                status = status,
+                error = error,
+                hostId = _request.hostId,
+                inputHash = _request.inputHash,
+                unityVersion = Application.unityVersion,
+                testFrameworkVersion = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(TestRunnerApi).Assembly).version,
+                addressablesVersion = addressables?.version ?? string.Empty,
+                addressablesSource = addressables?.source.ToString() ?? string.Empty,
+                scriptableBuildPipelineVersion = scriptableBuildPipeline?.version ?? string.Empty,
+                scriptableBuildPipelineSource = scriptableBuildPipeline?.source.ToString() ?? string.Empty,
+                isBatchMode = Application.isBatchMode,
+                playerTimingsIncomplete = PlayerAcceptance.HasIncompleteTimings,
+                tests = _tests.ToArray(),
+                excludedTests = _excludedTests.ToArray(),
+                selectedCategories = _selectedCategories.OrderBy(name => name, StringComparer.Ordinal).ToArray(),
+                compiledInputs = compiledInputs,
+                runtimeReferences = runtime?.assemblyReferences.Select(assembly => assembly.name).OrderBy(name => name, StringComparer.Ordinal).ToArray() ?? Array.Empty<string>()
+            }, true));
+        }
+
         private static void Complete(string status, string error, int exitCode)
         {
             if (_finishing)
@@ -575,47 +700,9 @@ namespace YLFramework.Testing.Editor
             SessionState.EraseString(PhaseKey);
             try
             {
-                if (_request != null)
+                if (_request != null && !HasPendingRun())
                 {
-                    var graph = CompilationPipeline.GetAssemblies(AssembliesType.Editor);
-                    var runtime = graph.FirstOrDefault(assembly => assembly.name == "YLFramework.Runtime");
-                    var registeredPackages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
-                    var addressables = registeredPackages.SingleOrDefault(package => package.name == "com.unity.addressables");
-                    var scriptableBuildPipeline = registeredPackages.SingleOrDefault(package => package.name == "com.unity.scriptablebuildpipeline");
-                    var project = Path.GetDirectoryName(Application.dataPath);
-                    var sourcePrefixes = registeredPackages
-                        .Where(package => package.name.StartsWith("com.kano.ylframework", StringComparison.Ordinal))
-                        .Select(package => Path.GetFullPath(package.resolvedPath) + Path.DirectorySeparatorChar)
-                        .Append(Path.Combine(project, "Assets", "Tests", "YLFramework") + Path.DirectorySeparatorChar)
-                        .Append(Path.Combine(project, "Assets", "Samples") + Path.DirectorySeparatorChar).ToArray();
-                    Func<string, string> fullPath = path => Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical(path));
-                    var compiledInputs = graph.Where(assembly => assembly.sourceFiles.Any(source => sourcePrefixes.Any(prefix => fullPath(source).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))))
-                        .SelectMany(assembly => assembly.compiledAssemblyReferences.Concat(assembly.assemblyReferences.Select(reference => reference.outputPath)).Append(assembly.outputPath))
-                        .Concat(string.IsNullOrEmpty(_request.sortingLayer) ? Array.Empty<string>() : new[] { Path.Combine(project, "ProjectSettings", "TagManager.asset") })
-                        .Concat(_request.disableDomainReload ? new[] { Path.Combine(project, "ProjectSettings", "EditorSettings.asset") } : Array.Empty<string>())
-                        .Concat(_request.prepareSceneTemplates ? new[] { Path.Combine(project, "ProjectSettings", "SceneTemplateSettings.json"),
-                            Path.Combine(project, "Assets", "YLTestingProfile", "Empty.unity"), Path.Combine(project, "Assets", "YLTestingProfile", "Empty.unity.meta") } : Array.Empty<string>())
-                        .Select(fullPath)
-                        .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(path => path, StringComparer.Ordinal).ToArray();
-                    WriteNew(Path.Combine(_request.output, "response.json"), JsonUtility.ToJson(new Response
-                    {
-                        schemaVersion = 1,
-                        status = status,
-                        error = error,
-                        hostId = _request.hostId,
-                        inputHash = _request.inputHash,
-                        unityVersion = Application.unityVersion,
-                        testFrameworkVersion = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(TestRunnerApi).Assembly).version,
-                        addressablesVersion = addressables?.version ?? string.Empty,
-                        addressablesSource = addressables?.source.ToString() ?? string.Empty,
-                        scriptableBuildPipelineVersion = scriptableBuildPipeline?.version ?? string.Empty,
-                        scriptableBuildPipelineSource = scriptableBuildPipeline?.source.ToString() ?? string.Empty,
-                        isBatchMode = Application.isBatchMode,
-                        tests = _tests.ToArray(),
-                        excludedTests = _excludedTests.ToArray(),
-                        compiledInputs = compiledInputs,
-                        runtimeReferences = runtime?.assemblyReferences.Select(assembly => assembly.name).OrderBy(name => name, StringComparer.Ordinal).ToArray() ?? Array.Empty<string>()
-                    }, true));
+                    WriteResponse(status, error);
                 }
             }
             catch (Exception persistenceError)
@@ -727,6 +814,7 @@ namespace YLFramework.Testing.Editor
         [Serializable]
         private sealed class Owner
         {
+            public int schemaVersion;
             public string purpose = string.Empty;
             public string kind = string.Empty;
             public string path = string.Empty;
@@ -757,6 +845,7 @@ namespace YLFramework.Testing.Editor
             public string expectedUnityVersion = string.Empty;
             public string inputHash = string.Empty;
             public string action = string.Empty;
+            public string firstMode = string.Empty;
             public string category = string.Empty;
             public string[] assemblies = Array.Empty<string>();
             public SampleInput[] samples = Array.Empty<SampleInput>();
@@ -798,8 +887,10 @@ namespace YLFramework.Testing.Editor
             public string scriptableBuildPipelineVersion;
             public string scriptableBuildPipelineSource;
             public bool isBatchMode;
+            public bool playerTimingsIncomplete;
             public TestRow[] tests;
             public TestRow[] excludedTests;
+            public string[] selectedCategories;
             public string[] runtimeReferences;
             public string[] compiledInputs;
         }
