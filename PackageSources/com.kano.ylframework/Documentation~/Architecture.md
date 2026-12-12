@@ -26,7 +26,7 @@
 PackageSources/
   com.kano.ylframework/
     Runtime/  Foundation/  Core/  Systems/  Utilities/
-    Editor/   Foundation/  Core/  Systems/  Common/  Tools/  Help/  Distribution/
+    Editor/   Foundation/  Core/  Systems/  Common/  Tools/  Help/
     Plugins/  Prefabs/  Documentation~/  Samples~/ResourceStartup/  Samples~/BasicPanels/
     package.json  README.md  LICENSE.md
   <选装包 ID>/
