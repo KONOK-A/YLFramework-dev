@@ -227,7 +227,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     ValidateOwnedAssets(owner, ownerPath, previous, folder);
                     AssertAssetFilesUnchanged(files);
                     ValidateDestinations(staged, existing, destinations, folder);
-                    ApplyAssets(values, owner, listField, ownerPath, previous, staged, existing, destinations, files, folder);
+                    ApplyAssets(values, owner, listField, previous, staged, existing, destinations, files, folder);
                 }, () =>
                 {
                     foreach (var item in staged)
@@ -428,7 +428,7 @@ namespace YLFramework.Integrations.Excel.Editor
         }
 
         // 提交已校验的自有条目与根列表，失败时尝试恢复捕获状态并保留未完整回滚的证据。
-        private static void ApplyAssets<T>(List<T> values, ScriptableObject owner, FieldInfo listField, string ownerPath,
+        private static void ApplyAssets<T>(List<T> values, ScriptableObject owner, FieldInfo listField,
             T[] previous, List<T> staged, IDictionary<string, T> existing, IDictionary<string, string> destinations,
             IDictionary<string, byte[]> files, string folder) where T : ScriptableObject
         {
@@ -540,20 +540,18 @@ namespace YLFramework.Integrations.Excel.Editor
                         rollbackErrors.Add(e);
                     }
                 }
+                int remainingWaitMs = 150;
+                var unrestored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var file in files)
                 {
                     try
                     {
-                        if (File.Exists(file.Key) && File.ReadAllBytes(file.Key).SequenceEqual(file.Value))
-                        {
-                            continue;
-                        }
-
-                        ExcelFiles.WriteAtomic(file.Key, temporary => File.WriteAllBytes(temporary, file.Value));
+                        RestoreAssetFile(file.Key, file.Value, ref remainingWaitMs);
                     }
                     catch (Exception e)
                     {
-                        rollbackErrors.Add(e);
+                        unrestored.Add(file.Key);
+                        rollbackErrors.Add(new IOException("无法恢复资产文件：" + file.Key, e));
                     }
                 }
                 // 文件可能尚未写过；仅重导入不会覆盖Unity仍缓存的dirty实例，必须先恢复原始内存状态。
@@ -576,6 +574,11 @@ namespace YLFramework.Integrations.Excel.Editor
                 }
                 foreach (var path in files.Keys.Where(p => !p.EndsWith(".meta", StringComparison.Ordinal)))
                 {
+                    // 不将冲突文件或未恢复的 GUID 再导入刚恢复的内存对象。
+                    if (unrestored.Contains(path) || unrestored.Contains(path + ".meta"))
+                    {
+                        continue;
+                    }
                     try
                     {
                         AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
@@ -648,6 +651,41 @@ namespace YLFramework.Integrations.Excel.Editor
                 if (item != null)
                 {
                     Object.DestroyImmediate(item);
+                }
+            }
+        }
+
+        // 刚保存的条目可能仍被读者占用。仅共享冲突可重试，整批共用等待预算。
+        private static void RestoreAssetFile(string path, byte[] original, ref int remainingWaitMs)
+        {
+            byte[] observed = null;
+            for (int delayMs = 10; ; delayMs *= 2)
+            {
+                try
+                {
+                    var current = File.Exists(path) ? File.ReadAllBytes(path) : null;
+                    if (current != null && current.SequenceEqual(original))
+                    {
+                        return;
+                    }
+
+                    if (observed != null && (current == null || !current.SequenceEqual(observed)))
+                    {
+                        throw new IOException("等待回滚时文件被改写，已停止覆盖：" + path);
+                    }
+
+                    observed = current;
+                    // 已删除的资产只允许新建，拒绝覆盖检查后才出现的同名文件。
+                    ExcelFiles.WriteStaged(path, temporary => File.WriteAllBytes(temporary, original),
+                        replaceExisting: current != null);
+                    return;
+                }
+                // 首次读取即被拒绝时没有比较基准，不能把解锁后读到的外部写入当作本次产物。
+                catch (IOException error) when (observed != null && delayMs <= remainingWaitMs &&
+                    (error.HResult & 0xffff) is 32 or 33)
+                {
+                    remainingWaitMs -= delayMs;
+                    System.Threading.Thread.Sleep(delayMs);
                 }
             }
         }

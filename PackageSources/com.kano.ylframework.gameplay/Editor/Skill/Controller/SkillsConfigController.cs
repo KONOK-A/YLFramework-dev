@@ -10,6 +10,7 @@ using YLFramework.Foundation;
 using YLFramework.Attributes;
 using YLFramework.Editor.Common;
 using YLFramework.Skill;
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Skill
 {
@@ -20,44 +21,12 @@ namespace YLFramework.Editor.Skill
 
         private const string SkillConfigDataPath = "Assets/YLFrameworkData/Skill/Skills/{0}";
 
-        private static List<SkillsConfig> _allConfigs;
+        private static readonly List<SkillsConfig> _allConfigs = new();
 
 
         /// <summary>重新扫描技能配表资产，返回会在下次调用时被清空并重填的共享列表。</summary>
-        public static List<SkillsConfig> GetAllConfigs()
-        {
-            if (_allConfigs == null)
-            {
-                _allConfigs = new List<SkillsConfig>();
-            }
-
-            _allConfigs.Clear();
-
-            string[] guids = AssetDatabase.FindAssets(string.Format("t:{0}", typeof(SkillsConfig).FullName));
-            if (guids == null || guids.Length == 0)
-            {
-                return _allConfigs;
-            }
-
-            foreach (var item in guids)
-            {
-                string assetpath = AssetDatabase.GUIDToAssetPath(item);
-                if (string.IsNullOrEmpty(assetpath))
-                {
-                    continue;
-                }
-
-                SkillsConfig config = AssetDatabase.LoadAssetAtPath<SkillsConfig>(assetpath);
-                if (config == null)
-                {
-                    continue;
-                }
-
-                _allConfigs.Add(config);
-            }
-
-            return _allConfigs;
-        }
+        public static List<SkillsConfig> GetAllConfigs() =>
+            DomainAssetOwnership.FindConfigs(_allConfigs);
 
         /// <summary>以指定数据类型创建技能条目；未提供配表时返回 -1。</summary>
         public static int CreateSkillConfigData(Type type, SkillsConfig skillsConfig)

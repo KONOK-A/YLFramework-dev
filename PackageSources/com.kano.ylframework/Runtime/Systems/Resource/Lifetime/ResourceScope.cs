@@ -48,7 +48,16 @@ namespace YLFramework.Resource
         }
 
         /// <summary>加载并借读，Scope 自动持有结果；相同 Scope 内的重复取得不累积租约。</summary>
-        public ResourceRequest<T> LoadAsync<T>(string key, CancellationToken cancellation = default) where T : UnityEngine.Object
+        public ResourceRequest<T> LoadAsync<T>(string key, CancellationToken cancellation = default)
+            where T : UnityEngine.Object => LoadAssetAsync<T>(key, cancellation);
+
+        /// <summary>按项目地址借读，和同一精确键共享 Scope 持有的资产，等待者独立取消。</summary>
+        public ResourceRequest<T> LoadAssetAsync<T>(ResourceAddress address, CancellationToken cancellation = default)
+            where T : UnityEngine.Object => LoadAssetAsync<T>(address.ToKey(), cancellation);
+
+        /// <summary>按精确键借读。业务程序集无需引用 AssetReference 所属程序集。</summary>
+        public ResourceRequest<T> LoadAssetAsync<T>(string key, CancellationToken cancellation = default)
+            where T : UnityEngine.Object
         {
             CheckAvailable();
             var trace = _system.BeginEvent(ResourceEventSource.ScopeLoad, key, OwnerLabel);
@@ -77,6 +86,10 @@ namespace YLFramework.Resource
         /// <summary>以冻结的官方 RuntimeKey 借读，不占用 AssetReference 的操作槽。</summary>
         public ResourceRequest<T> LoadAsync<T>(AssetReferenceT<T> reference, CancellationToken cancellation = default) where T : UnityEngine.Object =>
             LoadAsync<T>(ResourceSystem.ReferenceKey(reference), cancellation);
+
+        /// <summary>按项目地址借读当前 Scope 已持有的就绪内容，不加载、不增持。</summary>
+        public bool TryGetLoaded<T>(ResourceAddress address, out T value) where T : UnityEngine.Object =>
+            TryGetLoaded(address.ToKey(), out value);
 
         /// <summary>只借读本 Scope 已经持有的就绪内容，不加载、不增持。</summary>
         public bool TryGetLoaded<T>(string key, out T value) where T : UnityEngine.Object

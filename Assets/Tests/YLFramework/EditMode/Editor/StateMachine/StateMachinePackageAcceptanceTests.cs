@@ -470,9 +470,24 @@ namespace YLFramework.StateMachine.Acceptance
         }
 
         [Test]
-        public void MonoPlayerLoadsTheNewRuntimeAssetAndRunsUserStateLifecyclesInTwoProcesses()
+        public void MonoPlayerLoadsTheNewRuntimeAssetAndRunsUserStateLifecyclesInTwoProcesses() =>
+            VerifyPlayer(ScriptingImplementation.Mono2x);
+
+        [Test]
+        public void IL2CPPPlayerLoadsTheNewRuntimeAssetAndRunsUserStateLifecyclesInTwoProcesses() =>
+            VerifyPlayer(ScriptingImplementation.IL2CPP);
+
+        private static void VerifyPlayer(ScriptingImplementation backend)
         {
             string output = RequireContext();
+            bool il2Cpp = backend == ScriptingImplementation.IL2CPP;
+            if (il2Cpp)
+            {
+                output = Path.Combine(output, "IL2CPP");
+                NoLinks(output);
+                Assert.That(Directory.Exists(output) || File.Exists(output), Is.False);
+                Directory.CreateDirectory(output);
+            }
             RequireEmptyScenes();
             Assert.That(SessionState.GetString(PendingKey, string.Empty), Is.Empty, "Do not build a Player after an incomplete generated-assembly run.");
             Assert.That(Application.platform, Is.EqualTo(RuntimePlatform.WindowsEditor));
@@ -490,7 +505,10 @@ namespace YLFramework.StateMachine.Acceptance
             RequireEmptyScenes();
             var originalActive = SceneManager.GetActiveScene();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-            var backend = PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone);
+            var target = UnityEditor.Build.NamedBuildTarget.Standalone;
+            var previousBackend = PlayerSettings.GetScriptingBackend(target);
+            var stripping = PlayerSettings.GetManagedStrippingLevel(target);
+            var compiler = PlayerSettings.GetIl2CppCompilerConfiguration(target);
             string executable = Path.Combine(player, "P.exe");
             RuntimeFsmController configuration;
             try
@@ -525,20 +543,32 @@ namespace YLFramework.StateMachine.Acceptance
                 }
                 run.status = "PlayerInputSaved";
                 WriteNew(Path.Combine(output, "FsmPlayer-current-input.json"), JsonUtility.ToJson(run, true));
-                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.Mono2x);
+                PlayerSettings.SetScriptingBackend(target, backend);
+                if (il2Cpp)
+                {
+                    PlayerSettings.SetManagedStrippingLevel(target, ManagedStrippingLevel.Medium);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(target, Il2CppCompilerConfiguration.Release);
+                    Assert.That(PlayerSettings.GetManagedStrippingLevel(target), Is.EqualTo(ManagedStrippingLevel.Medium));
+                    Assert.That(PlayerSettings.GetIl2CppCompilerConfiguration(target), Is.EqualTo(Il2CppCompilerConfiguration.Release));
+                }
                 var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
                     scenes = new[] { scenePath },
                     locationPathName = executable,
                     target = BuildTarget.StandaloneWindows64,
-                    options = BuildOptions.Development,
+                    options = il2Cpp ? BuildOptions.None : BuildOptions.Development,
                     extraScriptingDefines = new[] { "YL_STATE_MACHINE_ACCEPTANCE" }
                 });
                 Assert.That(build.summary.result, Is.EqualTo(UnityEditor.Build.Reporting.BuildResult.Succeeded));
             }
             finally
             {
-                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, backend);
+                if (il2Cpp)
+                {
+                    PlayerSettings.SetManagedStrippingLevel(target, stripping);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(target, compiler);
+                }
+                PlayerSettings.SetScriptingBackend(target, previousBackend);
                 if (originalActive.IsValid() && originalActive.isLoaded)
                 {
                     SceneManager.SetActiveScene(originalActive);
@@ -548,9 +578,17 @@ namespace YLFramework.StateMachine.Acceptance
                     Assert.That(EditorSceneManager.CloseScene(scene, true), Is.True);
                 }
             }
-            string managed = Path.Combine(player, "P_Data/Managed");
-            CollectionAssert.AreEquivalent(new[] { "YLFramework.Runtime.dll", "YLFramework.StateMachine.dll", ProbeAssembly + ".dll" },
-                Directory.GetFiles(managed, "YLFramework*.dll").Select(Path.GetFileName));
+            if (il2Cpp)
+            {
+                Assert.That(File.Exists(Path.Combine(player, "GameAssembly.dll")), Is.True);
+            }
+            else
+            {
+                string managed = Path.Combine(player, "P_Data/Managed");
+                CollectionAssert.AreEquivalent(
+                    new[] { "YLFramework.Runtime.dll", "YLFramework.StateMachine.dll", ProbeAssembly + ".dll" },
+                    Directory.GetFiles(managed, "YLFramework*.dll").Select(Path.GetFileName));
+            }
             int previousPid = 0;
             for (int round = 1; round <= 2; round++)
             {
@@ -575,7 +613,7 @@ namespace YLFramework.StateMachine.Acceptance
                 string copy = Path.Combine(output, "FsmPlayer-" + round + ".json");
                 Assert.That(File.Exists(copy), Is.False);
                 File.Copy(result, copy, false);
-                AssertPlayerReport(report, process.Id, previousPid, round, run.token);
+                AssertPlayerReport(report, process.Id, previousPid, round, run.token, il2Cpp ? "IL2CPP" : "Mono");
                 previousPid = process.Id;
             }
             configuration = AssetDatabase.LoadAssetAtPath<RuntimeFsmController>(run.folder + "/StateMachinePackageAcceptance.asset");
@@ -623,7 +661,8 @@ namespace YLFramework.StateMachine.Acceptance
             return asset;
         }
 
-        private static void AssertPlayerReport(PlayerReport report, int pid, int previousPid, int round, string token)
+        private static void AssertPlayerReport(PlayerReport report, int pid, int previousPid, int round,
+            string token, string backend)
         {
             Assert.That(report, Is.Not.Null);
             Assert.That(report.schemaVersion, Is.EqualTo(1));
@@ -634,7 +673,7 @@ namespace YLFramework.StateMachine.Acceptance
             Assert.That(report.token, Is.EqualTo(token));
             Assert.That(report.isEditor, Is.False);
             Assert.That(report.platform, Is.EqualTo("WindowsPlayer"));
-            Assert.That(report.backend, Is.EqualTo("Mono"));
+            Assert.That(report.backend, Is.EqualTo(backend));
             Assert.That(report.unityVersion, Is.EqualTo(Application.unityVersion));
             Assert.That(report.runtimeAssembly, Is.EqualTo("YLFramework.StateMachine"));
             Assert.That(report.configurationAssembly, Is.EqualTo("YLFramework.StateMachine"));

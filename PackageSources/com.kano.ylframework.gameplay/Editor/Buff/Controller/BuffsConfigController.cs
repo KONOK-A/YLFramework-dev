@@ -5,6 +5,7 @@ using UnityEngine;
 using YLFramework.Foundation;
 using YLFramework.Attributes;
 using YLFramework.Buff;
+using YLFramework.Editor.Domain;
 using YLFramework.Editor.Common;
 
 
@@ -15,7 +16,7 @@ namespace YLFramework.Editor.Buff
     {
         private const string BuffConfigDataPath = "Assets/YLFrameworkData/Buff/Buffs/{0}";
 
-        private static List<BuffsConfig> _allConfigs = new List<BuffsConfig>();
+        private static readonly List<BuffsConfig> _allConfigs = new();
 
         /// <summary>返回本表最大 ID 与起始基数较大者再加一，不检查其他配表的占用。</summary>
         public static int GenerateId(BuffsConfig config)
@@ -115,37 +116,8 @@ namespace YLFramework.Editor.Buff
 
 
         /// <summary>扫描项目内 Buff 配表并返回共用结果列表；下次调用会清空并重填该列表。</summary>
-        public static List<BuffsConfig> GetAllConfigs()
-        {
-            _allConfigs.Clear();
-
-            string filter = string.Format("t:{0}", typeof(BuffsConfig).FullName);
-
-            string[] guids = AssetDatabase.FindAssets(filter);
-            if (guids == null || guids.Length == 0)
-            {
-                return _allConfigs;
-            }
-
-            foreach (var item in guids)
-            {
-                string assetpath = AssetDatabase.GUIDToAssetPath(item);
-                if (string.IsNullOrEmpty(assetpath))
-                {
-                    continue;
-                }
-
-                BuffsConfig config = AssetDatabase.LoadAssetAtPath<BuffsConfig>(assetpath);
-                if (config == null)
-                {
-                    continue;
-                }
-
-                _allConfigs.Add(config);
-            }
-
-            return _allConfigs;
-        }
+        public static List<BuffsConfig> GetAllConfigs() =>
+            DomainAssetOwnership.FindConfigs(_allConfigs);
 
     }
 

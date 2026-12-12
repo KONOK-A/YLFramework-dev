@@ -36,9 +36,9 @@ namespace YLFramework.DependencyInjection
 
         private bool _isInjectingAll;
 
-        private TypeInstanceCollection _instances;
-        private TypeMappingCollection _mappings;
-        private TypeRelationCollection _relationshipMappings = new TypeRelationCollection();
+        private readonly TypeInstanceCollection _instances = new();
+        private readonly TypeMappingCollection _mappings = new();
+        private readonly TypeRelationCollection _relationshipMappings = new();
 
         /// <summary>
         /// 创建容器。
@@ -49,32 +49,9 @@ namespace YLFramework.DependencyInjection
             _memberSearchMode = memberSearchMode;
         }
 
-        /// <summary>
-        /// 类型映射集合（服务类型 + 名称 → 实现类型）。直接操作集合不会经过注册校验。
-        /// </summary>
-        public TypeMappingCollection Mappings
-        {
-            get => _mappings ?? (_mappings = new TypeMappingCollection());
-            set => _mappings = value;
-        }
-
-        /// <summary>
-        /// 已注册实例集合。直接操作集合不会经过注册校验；值允许为 null（显式注册的空实例）。
-        /// </summary>
-        public TypeInstanceCollection Instances
-        {
-            get => _instances ?? (_instances = new TypeInstanceCollection());
-            set => _instances = value;
-        }
-
-        /// <summary>
-        /// 关系映射集合（(TFor, TBase) → TConcrete）。直接操作集合不会经过注册校验。
-        /// </summary>
-        public TypeRelationCollection RelationshipMappings
-        {
-            get => _relationshipMappings;
-            set => _relationshipMappings = value;
-        }
+        /// <inheritdoc />
+        public IOCRegistrationSnapshot GetRegistrationSnapshot() =>
+            new IOCRegistrationSnapshot(_mappings, _instances, _relationshipMappings);
 
         /// <summary>
         /// 注册 TSource 到自身的类型映射。
@@ -114,7 +91,7 @@ namespace YLFramework.DependencyInjection
                     $"Cannot register mapping {source.FullName} -> {target.FullName}: {target.FullName} is not assignable to {source.FullName}.");
             }
 
-            Mappings[source, name] = target;
+            _mappings[source, name] = target;
         }
 
         /// <summary>
@@ -150,7 +127,7 @@ namespace YLFramework.DependencyInjection
                     $"Cannot register instance of {instance.GetType().FullName} for {baseType.FullName}: instance is not assignable to the registered type.");
             }
 
-            Instances[baseType, name] = instance;
+            _instances[baseType, name] = instance;
             if (injectNow)
             {
                 Inject(instance);
@@ -238,7 +215,7 @@ namespace YLFramework.DependencyInjection
                 return null;
             }
 
-            var mapping = Mappings[baseType, normalizedName];
+            var mapping = _mappings[baseType, normalizedName];
             if (mapping != null)
             {
                 return CreateInstance(mapping, constructorArgs);
@@ -320,7 +297,7 @@ namespace YLFramework.DependencyInjection
                     continue;
                 }
 
-                var mapping = Mappings[key.Item1, key.Item2];
+                var mapping = _mappings[key.Item1, key.Item2];
                 if (mapping != null)
                 {
                     yield return CreateInstance(mapping);
@@ -375,7 +352,7 @@ namespace YLFramework.DependencyInjection
             _isInjectingAll = true;
             try
             {
-                var snapshot = Instances.Values.ToArray();
+                var snapshot = _instances.Values.ToArray();
                 var injected = new HashSet<object>(ObjectReferenceComparer.Instance);
 
                 foreach (var instance in snapshot)
@@ -410,9 +387,9 @@ namespace YLFramework.DependencyInjection
         /// </summary>
         public void Clear()
         {
-            Instances.Clear();
-            Mappings.Clear();
-            RelationshipMappings.Clear();
+            _instances.Clear();
+            _mappings.Clear();
+            _relationshipMappings.Clear();
         }
 
         /// <summary>
@@ -455,7 +432,7 @@ namespace YLFramework.DependencyInjection
                     $"Cannot register relation ({tfor.FullName}, {tbase.FullName}) -> {tconcrete.FullName}: {tconcrete.FullName} is not assignable to {tbase.FullName}.");
             }
 
-            RelationshipMappings[tfor, tbase] = tconcrete;
+            _relationshipMappings[tfor, tbase] = tconcrete;
         }
 
         /// <summary>
@@ -479,7 +456,7 @@ namespace YLFramework.DependencyInjection
                 throw new ArgumentNullException(nameof(tbase));
             }
 
-            var concreteType = RelationshipMappings[tfor, tbase];
+            var concreteType = _relationshipMappings[tfor, tbase];
             if (concreteType == null)
             {
                 return null;
@@ -796,7 +773,7 @@ namespace YLFramework.DependencyInjection
         /// </summary>
         private bool HasMatchingRegistrations(Type type)
         {
-            foreach (var key in Instances.Keys)
+            foreach (var key in _instances.Keys)
             {
                 if (type.IsAssignableFrom(key.Item1))
                 {
@@ -804,7 +781,7 @@ namespace YLFramework.DependencyInjection
                 }
             }
 
-            foreach (var key in Mappings.Keys)
+            foreach (var key in _mappings.Keys)
             {
                 if (type.IsAssignableFrom(key.Item1))
                 {
@@ -886,14 +863,14 @@ namespace YLFramework.DependencyInjection
         private bool IsRegisteredCore(Type type, string name)
         {
             var key = new Tuple<Type, string>(type, NameKey.Normalize(name));
-            return Instances.ContainsKey(key) || Mappings.ContainsKey(key);
+            return _instances.ContainsKey(key) || _mappings.ContainsKey(key);
         }
 
         /// <summary>按归一化名称查找实例键，返回值区分未注册与已显式注册 null。</summary>
         private bool TryGetRegisteredInstance(Type type, string name, out object instance)
         {
             var key = new Tuple<Type, string>(type, NameKey.Normalize(name));
-            return Instances.TryGetValue(key, out instance);
+            return _instances.TryGetValue(key, out instance);
         }
 
         /// <summary>从两个注册集合快照中收集可赋值的唯一键并排序，不保存实例值或提前创建对象。</summary>
@@ -901,7 +878,7 @@ namespace YLFramework.DependencyInjection
         {
             var keys = new List<Tuple<Type, string>>();
             var seen = new HashSet<Tuple<Type, string>>();
-            foreach (var entry in Instances.ToArray())
+            foreach (var entry in _instances.ToArray())
             {
                 if (type.IsAssignableFrom(entry.Key.Item1) && seen.Add(entry.Key))
                 {
@@ -909,7 +886,7 @@ namespace YLFramework.DependencyInjection
                 }
             }
 
-            foreach (var entry in Mappings.ToArray())
+            foreach (var entry in _mappings.ToArray())
             {
                 if (type.IsAssignableFrom(entry.Key.Item1) && seen.Add(entry.Key))
                 {

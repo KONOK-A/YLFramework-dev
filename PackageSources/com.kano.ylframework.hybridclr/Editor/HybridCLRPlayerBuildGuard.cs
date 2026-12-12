@@ -24,7 +24,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 throw new InvalidOperationException("HybridCLR Player 构建不支持嵌套。");
             }
 
-            _fingerprint = HybridCLRBuildPipeline.SettingsFingerprint(selected);
+            _fingerprint = HybridCLRBuildFingerprint.SettingsFingerprint(selected);
             _profile = selected;
             _scriptsOnly = strip;
             _addressablesLink = addressablesLink;
@@ -45,22 +45,22 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 throw new BuildFailedException("当前 HybridCLR 构建配置已卸载，显式构建已停止。");
             }
 
-            HybridCLRBuildPipeline.ValidateEnvironment(_profile);
+            HybridCLRBuildEnvironment.ValidateEnvironment(_profile);
             if (!_scriptsOnly)
             {
-                HybridCLRBuildPipeline.RequireAddressablesLink(_addressablesLink);
+                HybridCLRBuildFingerprint.RequireAddressablesLink(_addressablesLink);
             }
 #if UNITY_EDITOR_WIN
             if (!_scriptsOnly)
             {
-                HybridCLRBuildPipeline.ValidateExecutableBuildMode(UnityEditor.EditorUserBuildSettings.buildScriptsOnly,
+                HybridCLRBuildEnvironment.ValidateExecutableBuildMode(UnityEditor.EditorUserBuildSettings.buildScriptsOnly,
                 UnityEditor.WindowsStandalone.UserBuildSettings.createSolution);
             }
 #endif
             if (report.summary.platform != _profile.target ||
                 ((report.summary.options & UnityEditor.BuildOptions.Development) != 0) != _profile.development ||
                 UnityEditor.EditorUserBuildSettings.buildScriptsOnly != _scriptsOnly ||
-                _fingerprint != HybridCLRBuildPipeline.SettingsFingerprint(_profile))
+                _fingerprint != HybridCLRBuildFingerprint.SettingsFingerprint(_profile))
             {
                 throw new BuildFailedException("显式 HybridCLR Player 构建上下文或原生设置发生变化。");
             }

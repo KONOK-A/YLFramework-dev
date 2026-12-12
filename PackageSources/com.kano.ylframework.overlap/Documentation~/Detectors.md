@@ -88,6 +88,8 @@ Point 不是法线、穿透深度或连续接触解算。Enter/Stay 更新 Point
 
 Unity 通常在 owner 销毁或移动到另一 local physics scene 前先禁用组件，不额外编造第二次 owner-destroyed Exit。
 
+没有经过禁用的迁场会先发出 `SceneChanged`。若退出回调内嵌套采样、重配置或停止后立即重启，外层 `Sample()` 返回 false，旧接触仍会释放。下一次有效采样才提交新场景的接触。
+
 ### 回调内重入与异常
 
 序列化 UnityEvent 适配先于 C# 观察者执行。一个已经开始的 UnityEvent Invoke 是原子监听批次：其中的持久与 Runtime 监听者针对同一已提交快照完成，不用私有 Unity 反射或第二套事件表模拟逐监听者取消。

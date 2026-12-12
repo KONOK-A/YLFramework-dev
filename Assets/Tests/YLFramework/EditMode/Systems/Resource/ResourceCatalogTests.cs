@@ -44,8 +44,12 @@ namespace YLFramework.Tests.Resource
             Assert.That(first, Is.Not.EqualTo(differentCase));
             Assert.That(first, Is.Not.EqualTo(differentProjectCase));
             Assert.That(first.GetHashCode(), Is.EqualTo(same.GetHashCode()));
+            Assert.That(first.ToKey(), Is.EqualTo("fixture/Text/Message"));
+            Assert.That(first.ToString(), Is.EqualTo("fixture:Text/Message"));
             Assert.That(type.IsValueType, Is.True);
             Assert.That(default(ResourceAddress).IsValid, Is.False);
+            var invalid = Assert.Throws<ResourceException>(() => default(ResourceAddress).ToKey());
+            Assert.That(invalid.Kind, Is.EqualTo(ResourceError.InvalidAddress));
             foreach (var property in type.GetProperties())
             {
                 Assert.That(property.SetMethod, Is.Null);

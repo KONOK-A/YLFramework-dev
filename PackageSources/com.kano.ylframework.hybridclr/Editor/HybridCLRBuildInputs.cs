@@ -19,7 +19,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         private HybridCLRBuildInputs(HybridCLRBuildProfile profile)
         {
             _profile = new AssetInput(profile);
-            _settings = HybridCLRBuildPipeline.SettingsFingerprint(profile);
+            _settings = HybridCLRBuildFingerprint.SettingsFingerprint(profile);
             CaptureAuthoring(profile);
         }
 
@@ -29,8 +29,8 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             // Native builds can unload SOs; a retained managed wrapper is not an input authority.
             var profile = _profile.Reload<HybridCLRBuildProfile>();
-            HybridCLRBuildPipeline.ValidateResourceInputs(profile);
-            if (HybridCLRBuildPipeline.SettingsFingerprint(profile) != _settings)
+            HybridCLRResourcePublisher.ValidateResourceInputs(profile);
+            if (HybridCLRBuildFingerprint.SettingsFingerprint(profile) != _settings)
             {
                 throw new InvalidDataException("构建期间已保存的 HybridCLR 执行输入或原生设置发生变化。");
             }

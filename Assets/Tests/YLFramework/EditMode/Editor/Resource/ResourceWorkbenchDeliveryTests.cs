@@ -319,28 +319,19 @@ namespace YLFramework.Tests.Resource
                 Assert.That(action.worldBound.xMax, Is.LessThanOrEqualTo(bar.worldBound.xMax + layoutTolerance));
             }
 
-            var previousClipboard = EditorGUIUtility.systemCopyBuffer;
-            try
-            {
-                var copyBounds = copy.worldBound;
-                Submit(copy);
-                var copyFeedback = root.Q<Label>("workbench-copy-feedback");
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(generatedCode));
-                Assert.That(copyFeedback.text, Is.EqualTo("已复制代码到剪贴板"));
-                Assert.That(copyFeedback.style.display.value, Is.EqualTo(DisplayStyle.Flex));
-                Assert.That(copyFeedback.pickingMode, Is.EqualTo(PickingMode.Ignore));
-                Assert.That(bar.Contains(copyFeedback), Is.False);
-                yield return null;
-                Assert.That(Vector2.Distance(copy.worldBound.position, copyBounds.position), Is.LessThanOrEqualTo(layoutTolerance));
-                Assert.That(Vector2.Distance(copy.worldBound.size, copyBounds.size), Is.LessThanOrEqualTo(layoutTolerance));
-                Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.None));
-                Submit(copy);
-                Assert.That(root.Q<Label>("workbench-copy-feedback"), Is.SameAs(copyFeedback));
-            }
-            finally
-            {
-                EditorGUIUtility.systemCopyBuffer = previousClipboard;
-            }
+            var copyBounds = copy.worldBound;
+            yield return AssertClipboardCopy(generatedCode, () => Submit(copy));
+            var copyFeedback = root.Q<Label>("workbench-copy-feedback");
+            Assert.That(copyFeedback.text, Is.EqualTo("已复制代码到剪贴板"));
+            Assert.That(copyFeedback.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(copyFeedback.pickingMode, Is.EqualTo(PickingMode.Ignore));
+            Assert.That(bar.Contains(copyFeedback), Is.False);
+            yield return null;
+            Assert.That(Vector2.Distance(copy.worldBound.position, copyBounds.position), Is.LessThanOrEqualTo(layoutTolerance));
+            Assert.That(Vector2.Distance(copy.worldBound.size, copyBounds.size), Is.LessThanOrEqualTo(layoutTolerance));
+            Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.None));
+            yield return AssertClipboardCopy(generatedCode, () => Submit(copy));
+            Assert.That(root.Q<Label>("workbench-copy-feedback"), Is.SameAs(copyFeedback));
 
             Submit(toggle);
             Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
@@ -348,9 +339,8 @@ namespace YLFramework.Tests.Resource
             yield return WaitFor(() => code.contentRect.width > 0 && highlight.contentRect.width > 0);
             Assert.That(highlight.contentRect.width, Is.EqualTo(code.contentRect.width).Within(layoutTolerance));
             Assert.That(highlight.worldBound.position, Is.EqualTo(code.worldBound.position));
-            code.Focus();
-            yield return null;
-            AssertEscapedCodeCopy(code, generatedCode, EscapedAddressSuffix);
+            yield return FocusForInput(code);
+            yield return AssertEscapedCodeCopy(code, generatedCode, EscapedAddressSuffix);
             foreach (var width in new[] { 140f, 320f })
             {
                 var originalSize = code.MeasureTextSize(code.text, width, VisualElement.MeasureMode.Exactly,
@@ -399,16 +389,8 @@ namespace YLFramework.Tests.Resource
             Assert.That(conflictCode.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             var conflictSource = conflictCode.Q<Label>(className: "yl-delivery-code-text").text;
             Assert.That(conflictSource, Does.Contain("delivery/changed"));
-            try
-            {
-                Submit(conflictCopy);
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(conflictSource));
-                Assert.That(root.Q<Label>("workbench-copy-feedback").style.display.value, Is.EqualTo(DisplayStyle.Flex));
-            }
-            finally
-            {
-                EditorGUIUtility.systemCopyBuffer = previousClipboard;
-            }
+            yield return AssertClipboardCopy(conflictSource, () => Submit(conflictCopy));
+            Assert.That(root.Q<Label>("workbench-copy-feedback").style.display.value, Is.EqualTo(DisplayStyle.Flex));
 
             var write = root.Q<Button>("workbench-reference-write");
             Assert.That(write.enabledSelf, Is.True);
@@ -471,16 +453,7 @@ namespace YLFramework.Tests.Resource
             yield return null;
             Assert.That(code.scrollOffset.y, Is.EqualTo(75f).Within(1f));
 
-            var previousClipboard = EditorGUIUtility.systemCopyBuffer;
-            try
-            {
-                Submit(root.Q<Button>("workbench-reference-copy"));
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(source.text));
-            }
-            finally
-            {
-                EditorGUIUtility.systemCopyBuffer = previousClipboard;
-            }
+            yield return AssertClipboardCopy(source.text, () => Submit(root.Q<Button>("workbench-reference-copy")));
 
             directory.value = _root + "/OtherReferences";
             Assert.That(root.Q<ScrollView>("workbench-reference-code"), Is.Null);
@@ -925,8 +898,7 @@ namespace YLFramework.Tests.Resource
                 dialog = root.Q("workbench-build-confirmation");
                 Assert.That(dialog, Is.Not.Null, Rows(root));
                 var confirm = dialog.Q<Button>("workbench-build-confirm");
-                confirm.Focus();
-                yield return WaitFor(() => root.focusController.focusedElement == confirm);
+                yield return FocusForInput(confirm);
                 Submit(confirm);
                 var buildStatus = root.Q<Label>("workbench-full-message");
                 var heading = root.Q<Label>("workbench-full-build-heading");
@@ -986,8 +958,7 @@ namespace YLFramework.Tests.Resource
                 var replacement = new byte[] { 1, 2, 3, 5 };
                 root.AddToClassList("yl-focus-keyboard");
                 var confirm = dialog.Q<Button>("workbench-build-confirm");
-                confirm.Focus();
-                yield return WaitFor(() => root.focusController.focusedElement == confirm);
+                yield return FocusForInput(confirm);
                 Submit(confirm);
 
                 var buildStatus = root.Q<Label>("workbench-update-message");
@@ -1358,8 +1329,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(schemaBefore));
 
                 var settingsSave = root.Q<Button>(SettingsSave);
-                settingsSave.Focus();
-                yield return WaitFor(() => settingsSave == root.focusController.focusedElement);
+                yield return FocusForInput(settingsSave);
                 Submit(settingsSave);
                 Assert.That(root.focusController.focusedElement, Is.SameAs(root.Q<Button>("workbench-delivery-recheck")));
                 Assert.That(CheckDetail(root, "SettingsSaved"), Does.Contain("已保存"));
@@ -1420,30 +1390,72 @@ namespace YLFramework.Tests.Resource
             ContentStatePath = archive
         };
 
-        private static void AssertEscapedCodeCopy(Label code, string generatedCode, string suffix)
+        private IEnumerator FocusForInput(VisualElement control)
         {
-            var previousClipboard = EditorGUIUtility.systemCopyBuffer;
+            _window.Focus();
+            yield return WaitFor(() => EditorWindow.focusedWindow == _window && control.panel != null &&
+                control.enabledInHierarchy && control.layout.width > 0 && control.layout.height > 0,
+                () => $"控件尚未就绪 {control.name}，工作台焦点 {EditorWindow.focusedWindow == _window}，" +
+                    $"已挂载 {control.panel != null}，启用 {control.enabledInHierarchy}，布局 {control.layout}。");
+            control.Focus();
+            yield return WaitFor(() => control.focusController?.focusedElement == control,
+                () => $"控件未取得焦点 {control.name}，当前焦点 {control.focusController?.focusedElement?.GetType().Name}。");
+        }
+
+        private static IEnumerator AssertClipboardCopy(string expected, Action copy)
+        {
+            var previous = EditorGUIUtility.systemCopyBuffer;
             try
             {
-                var start = generatedCode.IndexOf(suffix, StringComparison.Ordinal);
-                code.selection.SelectRange(start, start + suffix.Length);
-                ExecuteCopy(code);
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(suffix));
+                copy();
+                // 系统剪贴板由桌面共享。空读时只复核读取，不再次复制或覆盖其他输入。
+                var deadline = EditorApplication.timeSinceStartup + 0.25d;
+                string actual = EditorGUIUtility.systemCopyBuffer;
+                while (string.IsNullOrEmpty(actual) && EditorApplication.timeSinceStartup < deadline)
+                {
+                    yield return null;
+                    actual = EditorGUIUtility.systemCopyBuffer;
+                }
 
-                code.selection.SelectAll();
-                ExecuteCopy(code);
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(generatedCode));
+                // 失败时不能把用户在测试期间复制的内容写入 NUnit 回执。
+                Assert.That(string.Equals(actual, expected, StringComparison.Ordinal), Is.True,
+                    string.IsNullOrEmpty(actual) ? "未读到工作台复制的内容。" : "剪贴板内容与预期不符。");
             }
             finally
             {
-                EditorGUIUtility.systemCopyBuffer = previousClipboard;
+                if (EditorGUIUtility.systemCopyBuffer == expected)
+                {
+                    EditorGUIUtility.systemCopyBuffer = previous;
+                }
             }
+        }
 
-            static void ExecuteCopy(Label label)
+        private static IEnumerator AssertEscapedCodeCopy(Label code, string generatedCode, string suffix)
+        {
+            var start = generatedCode.IndexOf(suffix, StringComparison.Ordinal);
+            yield return AssertClipboardCopy(suffix, () => SelectAndCopy(false));
+            // 复现两次命令之间焦点离开预览的情形。
+            code.Blur();
+            yield return AssertClipboardCopy(generatedCode, () => SelectAndCopy(true));
+
+            void SelectAndCopy(bool selectAll)
             {
+                // 两次复制之间可能丢失焦点，在发送原生命令的同一帧建立选区。
+                code.Focus();
+                Assert.That(code.focusController.focusedElement, Is.SameAs(code));
+                if (selectAll)
+                {
+                    code.selection.SelectAll();
+                }
+                else
+                {
+                    code.selection.SelectRange(start, start + suffix.Length);
+                }
+                Assert.That(code.selection.cursorIndex, Is.Not.EqualTo(code.selection.selectIndex));
+
                 using var copy = ExecuteCommandEvent.GetPooled("Copy");
-                copy.target = label;
-                label.SendEvent(copy);
+                copy.target = code;
+                code.SendEvent(copy);
             }
         }
 
@@ -1516,9 +1528,9 @@ namespace YLFramework.Tests.Resource
             ResourceWorkbenchWindow.OpenWorkbench();
             _window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
             var root = _window.rootVisualElement;
-            yield return WaitFor(() => root.Q("workbench-tab-delivery") != null);
+            yield return WaitFor(() => root.Q("workbench-tab-delivery") != null, () => "交付页签未挂载。");
             SelectPage(root, "delivery");
-            yield return WaitFor(() => root.Q("workbench-delivery-preflight") != null);
+            yield return WaitFor(() => root.Q("workbench-delivery-preflight") != null, () => "交付预检未挂载。");
             if (openConstants && root.Q("workbench-reference-settings").style.display.value == DisplayStyle.None)
             {
                 Submit(root.Q<Button>("workbench-reference-section-toggle"));

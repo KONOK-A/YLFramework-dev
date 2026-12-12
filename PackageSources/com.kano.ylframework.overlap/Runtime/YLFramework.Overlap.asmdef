@@ -1,7 +1,7 @@
 {
     "name": "YLFramework.Overlap",
     "rootNamespace": "YLFramework.Overlap",
-    "references": ["YLFramework.Runtime"],
+    "references": [],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

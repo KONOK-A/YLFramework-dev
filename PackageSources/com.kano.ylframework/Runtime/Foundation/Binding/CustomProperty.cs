@@ -2,6 +2,15 @@ using System;
 
 namespace YLFramework.Binding
 {
+    // 只读源可以协变，映射时仍需复用通知已经采集的最新值。
+    internal interface ISampledProperty<out T>
+    {
+        T SampledValue
+        {
+            get;
+        }
+    }
+
     /// <summary>
     /// 外部来源只读属性：值始终由构造时传入的 getter 决定。
     /// 读取 Value 时会调用 getter 并把结果缓存到内部字段；通过 Value 赋值写入的值会在下一次读取时被 getter 覆盖，
@@ -10,7 +19,7 @@ namespace YLFramework.Binding
     /// </summary>
     /// <typeparam name="T">属性值类型。</typeparam>
     [Serializable]
-    public class CustomProperty<T> : BindableProperty<T>
+    public class CustomProperty<T> : BindableProperty<T>, ISampledProperty<T>
     {
         /// <summary>
         /// 创建由 getter 提供值的属性。
@@ -21,7 +30,9 @@ namespace YLFramework.Binding
             _valueGetter = valueGetter;
         }
 
-        private Func<T> _valueGetter;
+        private readonly Func<T> _valueGetter;
+
+        T ISampledProperty<T>.SampledValue => StoredValue;
 
         /// <summary>
         /// 调用 getter 取值并更新内部缓存；getter 抛出异常时异常向上传播。

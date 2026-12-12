@@ -61,6 +61,91 @@ namespace YLFramework.Tests.Localization
             Assert.That(surface.Root.activeSelf, Is.True);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CapturedOwnerRemovalCannotCloseAReplacementSession(bool sameOwner)
+        {
+            using var fixture = new LocalizationFixture();
+            var surface = new Surface(fixture);
+            var first = surface.Root.AddComponent<PresentationOwner>();
+            var next = sameOwner ? first : fixture.Own(new GameObject("new-owner")).AddComponent<PresentationOwner>();
+            LocalizationSession replacement = null;
+            void Reopen()
+            {
+                first.ViewRemoved -= Reopen;
+                replacement = surface.Open(next);
+            }
+
+            first.ViewRemoved += Reopen;
+            var original = surface.Open(first);
+            first.ViewRemoved.Invoke();
+            Assert.That(original.IsDisposed, Is.True);
+            Assert.That(replacement, Is.Not.Null);
+            Assert.That(replacement.IsDisposed, Is.False);
+            next.ViewRemoved?.Invoke();
+            Assert.That(replacement.IsDisposed, Is.True);
+        }
+
+        [Test]
+        public void RemovingOwnerWhileGroupIsDisabledPreventsRestart()
+        {
+            using var fixture = new LocalizationFixture();
+            var surface = new Surface(fixture);
+            var group = (LocalizationGroup)surface.Group;
+            var owner = surface.Root.AddComponent<PresentationOwner>();
+            var original = surface.Open(owner);
+            group.enabled = false;
+            Assert.That(original.IsDisposed, Is.True);
+            owner.ViewRemoved?.Invoke();
+            group.enabled = true;
+            Assert.That(surface.State, Is.EqualTo("Inactive"));
+            Assert.Throws<InvalidOperationException>(() => group.Retry());
+        }
+
+        [UnityTest]
+        public IEnumerator RestoringTextCannotEraseTheBindingCreatedByADirtyCallback()
+        {
+            using var fixture = new LocalizationFixture();
+            var surface = new Surface(fixture);
+            var originalFont = surface.Label.font;
+            var translatedFont = fixture.Own(Font.CreateDynamicFontFromOSFont("Arial", 12));
+            fixture.SetAsset(fixture.English, "font", translatedFont);
+            surface.Text.FontReference = new LocalizedFont { TableReference = fixture.Assets, TableEntryReference = "font" };
+            var original = surface.Open();
+            for (int i = 0; i < 5; i++)
+            {
+                yield return null;
+            }
+            Assert.That(surface.Label.text, Is.EqualTo("Sword"));
+            Assert.That(surface.Label.font, Is.SameAs(translatedFont));
+
+            LocalizationSession replacement = null;
+            LocalizedStringBinding binding = null;
+            void Reopen()
+            {
+                surface.Label.UnregisterDirtyVerticesCallback(Reopen);
+                replacement = surface.Open();
+                binding = surface.Text.StringBinding;
+            }
+
+            surface.Label.RegisterDirtyVerticesCallback(Reopen);
+            ((LocalizationGroup)surface.Group).EndSession();
+            Assert.That(original.IsDisposed, Is.True);
+            Assert.That(replacement, Is.Not.Null);
+            Assert.That(binding, Is.Not.Null);
+            Assert.That(surface.Text.StringBinding, Is.SameAs(binding));
+            Assert.That(binding.IsDisposed, Is.False);
+            for (int i = 0; i < 5; i++)
+            {
+                yield return null;
+            }
+            Assert.That(surface.Label.text, Is.EqualTo("Sword"));
+            ((LocalizationGroup)surface.Group).EndSession();
+            Assert.That(surface.Label.text, Is.EqualTo("original"));
+            Assert.That(surface.Label.font, Is.SameAs(originalFont));
+            Assert.That(binding.IsDisposed, Is.True);
+        }
+
         [UnityTest]
         public IEnumerator ReadyBusinessUpdatesDoNotReenterTheGroupLoadingState()
         {
@@ -250,6 +335,146 @@ namespace YLFramework.Tests.Localization
                 yield return null;
             Assert.That(surface.Label.text, Is.EqualTo("Sword"));
             Assert.That(surface.Label.font, Is.SameAs(font));
+        }
+
+        [Test]
+        public void ReentrantLoadingObserverCannotHandTheNewSessionToThePreviousCaller()
+        {
+            using var fixture = new LocalizationFixture();
+            var surface = new Surface(fixture);
+            var group = (LocalizationGroup)surface.Group;
+            LocalizationSession replacement = null;
+            group.StateChanged += state =>
+            {
+                if (state == LocalizationGroupState.Loading)
+                {
+                    replacement = group.BeginSession();
+                }
+            };
+
+            var previous = group.BeginSession();
+            Assert.That(replacement, Is.Not.Null);
+            Assert.That(previous, Is.Not.SameAs(replacement));
+            Assert.That(previous.IsDisposed, Is.True);
+            previous.Dispose();
+            Assert.That(replacement.IsDisposed, Is.False);
+            group.EndSession();
+            Assert.That(replacement.IsDisposed, Is.True);
+        }
+
+        public sealed class CleanupProbe : LocalizationBehaviour
+        {
+            public Action Restore;
+            public Action Release;
+            public int ReleasedCount;
+
+            protected override void CreateBindings(LocalizationSession session)
+            {
+                Own(new CleanupBinding(this));
+            }
+
+            protected override void RestoreValues() => Restore?.Invoke();
+
+            private sealed class CleanupBinding : IDisposable
+            {
+                private readonly CleanupProbe _owner;
+
+                public CleanupBinding(CleanupProbe owner) => _owner = owner;
+
+                public void Dispose()
+                {
+                    _owner.ReleasedCount++;
+                    _owner.Release?.Invoke();
+                }
+            }
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void CleanupMayOpenANewRoundWithoutThePreviousStackUnbindingIt(bool reopen, bool duringDispose)
+        {
+            using var fixture = new LocalizationFixture();
+            var surface = new Surface(fixture);
+            var group = (LocalizationGroup)surface.Group;
+            var owner = surface.Root.AddComponent<PresentationOwner>();
+            var probe = surface.Content.gameObject.AddComponent<CleanupProbe>();
+            var initial = group.BeginSession();
+            LocalizationSession replacement = null;
+            void Restart()
+            {
+                probe.Restore = null;
+                probe.Release = null;
+                replacement = group.BeginSession(owner);
+            }
+
+            if (duringDispose)
+            {
+                probe.Release = Restart;
+            }
+            else
+            {
+                probe.Restore = Restart;
+            }
+            if (reopen)
+            {
+                Assert.That(group.BeginSession().IsDisposed, Is.True);
+            }
+            else
+            {
+                group.EndSession();
+            }
+
+            Assert.That(initial.IsDisposed, Is.True);
+            Assert.That(replacement, Is.Not.Null);
+            Assert.That(replacement.IsDisposed, Is.False);
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Loading));
+            Assert.That(surface.Text.StringBinding, Is.Not.Null);
+            Assert.That(surface.Text.StringBinding.IsDisposed, Is.False);
+            Assert.That(probe.ReleasedCount, Is.EqualTo(1));
+            owner.ViewRemoved?.Invoke();
+            Assert.That(replacement.IsDisposed, Is.True);
+            Assert.That(probe.ReleasedCount, Is.EqualTo(2));
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Inactive));
+        }
+
+        public sealed class LayoutProbe : MonoBehaviour, ILayoutController
+        {
+            public Action Rebuild;
+
+            public void SetLayoutHorizontal() => Rebuild?.Invoke();
+
+            public void SetLayoutVertical()
+            {
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EndingSessionDuringLayoutDoesNotPublishReady()
+        {
+            using var fixture = new LocalizationFixture();
+            var surface = new Surface(fixture);
+            var group = (LocalizationGroup)surface.Group;
+            var probe = surface.Content.gameObject.AddComponent<LayoutProbe>();
+            var ready = false;
+            group.StateChanged += state => ready |= state == LocalizationGroupState.Ready;
+            probe.Rebuild = () =>
+            {
+                if (surface.Label.text == "Sword")
+                {
+                    probe.Rebuild = null;
+                    group.EndSession();
+                }
+            };
+            var session = group.BeginSession();
+            for (var frame = 0; frame < 5; frame++)
+            {
+                yield return null;
+            }
+            Assert.That(session.IsDisposed, Is.True);
+            Assert.That(ready, Is.False);
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Inactive));
         }
 
         [UnityTest]

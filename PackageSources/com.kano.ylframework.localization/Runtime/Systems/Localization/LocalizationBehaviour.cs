@@ -32,6 +32,10 @@ namespace YLFramework.Localization
                 throw new ArgumentNullException(nameof(session));
             session.CheckActive();
             Unbind();
+            if (session.IsDisposed || _session != null)
+            {
+                return;
+            }
             _session = session;
             _error = null;
             try
@@ -40,35 +44,68 @@ namespace YLFramework.Localization
             }
             catch (Exception error)
             {
-                Unbind();
-                _error = error;
+                if (IsBoundTo(session))
+                {
+                    Unbind();
+                    _error = error;
+                }
                 throw;
             }
         }
 
+        internal bool IsBoundTo(LocalizationSession session) => session != null && ReferenceEquals(_session, session);
+
         /// <summary>归还本组件的绑定并恢复仍由本组件持有的显示值。</summary>
         public void Unbind()
         {
-            RestoreValues();
+            if (_session == null && _standalone == null && _bindings.Count == 0)
+            {
+                return;
+            }
+
+            // 恢复显示值和释放句柄都可能重入 Bind。清理只处理进入本方法时持有的绑定。
+            var bindings = _bindings.ToArray();
+            _bindings.Clear();
+            _session = null;
+            var standalone = _standalone;
+            _standalone = null;
+            if (standalone != null)
+            {
+                standalone.Changed -= CommitStandalone;
+            }
+
             List<Exception> errors = null;
-            foreach (var binding in _bindings)
+            try
+            {
+                RestoreValues();
+            }
+            catch (Exception error)
+            {
+                (errors ??= new List<Exception>()).Add(error);
+            }
+            foreach (var binding in bindings)
             {
                 try
                 {
                     binding.Dispose();
                 }
-                catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
+                catch (Exception error)
+                {
+                    (errors ??= new List<Exception>()).Add(error);
+                }
             }
-            _bindings.Clear();
-            _session = null;
-            if (_standalone != null)
+            try
             {
-                _standalone.Changed -= CommitStandalone;
-                _standalone.Dispose();
-                _standalone = null;
+                standalone?.Dispose();
+            }
+            catch (Exception error)
+            {
+                (errors ??= new List<Exception>()).Add(error);
             }
             if (errors != null)
+            {
                 throw new AggregateException(errors);
+            }
         }
 
         /// <summary>创建具体目标的绑定；通过 Own 登记返回的释放句柄。</summary>

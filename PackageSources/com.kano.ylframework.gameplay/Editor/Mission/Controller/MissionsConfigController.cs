@@ -8,6 +8,7 @@ using YLFramework.Foundation;
 using YLFramework.Attributes;
 using YLFramework.Editor.Common;
 using YLFramework.Mission;
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Mission
 {
@@ -15,38 +16,11 @@ namespace YLFramework.Editor.Mission
     public class MissionsConfigController
     {
 
-        private static List<MissionsConfig> _allConfigs = new List<MissionsConfig>();
+        private static readonly List<MissionsConfig> _allConfigs = new();
 
         /// <summary>重新扫描任务配表资产并返回共享结果列表；下次调用会清空并重填该列表。</summary>
-        public static List<MissionsConfig> GetAllConfigs()
-        {
-            _allConfigs.Clear();
-
-            string[] guids = AssetDatabase.FindAssets(string.Format("t:{0}", typeof(MissionsConfig).FullName));
-            if (guids == null || guids.Length == 0)
-            {
-                return _allConfigs;
-            }
-
-            foreach (var item in guids)
-            {
-                string assetpath = AssetDatabase.GUIDToAssetPath(item);
-                if (string.IsNullOrEmpty(assetpath))
-                {
-                    continue;
-                }
-
-                MissionsConfig config = AssetDatabase.LoadAssetAtPath<MissionsConfig>(assetpath);
-                if (config == null)
-                {
-                    continue;
-                }
-
-                _allConfigs.Add(config);
-            }
-
-            return _allConfigs;
-        }
+        public static List<MissionsConfig> GetAllConfigs() =>
+            DomainAssetOwnership.FindConfigs(_allConfigs);
 
         /// <summary>按给定数据类型创建任务对象，再交给条目创建入口登记为资产。</summary>
         public static int CreateMissionConfigData(Type type, MissionsConfig config)

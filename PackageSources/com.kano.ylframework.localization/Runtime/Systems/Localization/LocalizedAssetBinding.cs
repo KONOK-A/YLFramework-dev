@@ -128,24 +128,23 @@ namespace YLFramework.Localization
             _completed = null;
         }
 
-        public void Suspend()
-        {
-            ++_generation;
-            ClearLoading();
-            if (_displayed.IsValid())
-                Addressables.Release(_displayed);
-            _displayed = default;
-            _isPending = false;
-            IsReady = false;
-        }
-
         public void Dispose()
         {
             if (_cleanupComplete)
+            {
                 return;
+            }
             _session.CheckThread();
             IsDisposed = true;
-            Suspend();
+            ++_generation;
+            ClearLoading();
+            if (_displayed.IsValid())
+            {
+                Addressables.Release(_displayed);
+            }
+            _displayed = default;
+            _isPending = false;
+            IsReady = false;
             _cleanupComplete = true;
             _session.Remove(this);
         }

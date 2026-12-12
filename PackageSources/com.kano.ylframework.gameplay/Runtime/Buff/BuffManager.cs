@@ -16,8 +16,8 @@ namespace YLFramework.Buff
     {
         private static readonly List<BuffsConfig> _configs = new();
         private static readonly Dictionary<BuffsConfig, AssetLease<BuffsConfig>> _leases = new();
-        private static readonly HashSet<ResourceRequest<AssetLease<BuffsConfig>>> _configLoads = new();
-        private static int _configGeneration;
+        private static readonly AssetLoadGroup<BuffsConfig> _configLoads = new(TryRegisterConfig,
+            "Buff config loading was cancelled by manager closure.");
         private static readonly List<IAddableBuff> _hosts = new();
         private static readonly Dictionary<IAddableBuff, HashSet<int>> _effects = new();
         private static readonly HashSet<IAddableBuff> _closing = new();
@@ -65,6 +65,7 @@ namespace YLFramework.Buff
                 return;
             }
 
+            int generation = _configLoads.Generation;
             var ids = new HashSet<int>();
             foreach (var data in config.buffs)
             {
@@ -87,6 +88,7 @@ namespace YLFramework.Buff
                     }
                 }
             }
+            _configLoads.RequireCurrent(generation);
             _configs.Add(config);
         }
 
@@ -95,67 +97,30 @@ namespace YLFramework.Buff
         /// <param name="address">Buff 配表的正式资源地址。</param>
         public static void LoadConfig(ResourceSystem resources, ResourceAddress address)
         {
-            if (resources == null)
-                throw new ArgumentNullException(nameof(resources));
-            if (!address.IsValid)
-            {
-                throw new ResourceException(ResourceError.InvalidAddress, "A Buff config requires an exact project/path address.");
-            }
-            string key = address.ProjectId + "/" + address.Path;
-            if (!resources.TryAcquireLoaded<BuffsConfig>(key, out var lease))
-            {
-                throw new ResourceException(ResourceError.InProgress, "The Buff config is not loaded. Use LoadConfigAsync: " + key);
-            }
-            RegisterConfig(lease);
+            _configLoads.Load(resources, address,
+                "The Buff config is not loaded. Use LoadConfigAsync: ");
         }
 
         /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
         public static async Task LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             if (resources == null)
+            {
                 throw new ArgumentNullException(nameof(resources));
+            }
             if (_isStopping)
+            {
                 throw new InvalidOperationException("Buff配表正在关闭。");
-            int generation = _configGeneration;
-            using var request = resources.AcquireAsync<BuffsConfig>(address);
-            _configLoads.Add(request);
-            try
-            {
-                var lease = await request;
-                if (_isStopping || generation != _configGeneration)
-                {
-                    lease.Dispose();
-                    throw new OperationCanceledException("Buff config loading was cancelled by manager closure.");
-                }
-                RegisterConfig(lease);
             }
-            finally
-            {
-                _configLoads.Remove(request);
-            }
+            await _configLoads.LoadAsync(resources, address);
         }
 
-        /// <summary>接管本次根租约；重复登记或校验失败只归还本次取得的责任。</summary>
-        private static void RegisterConfig(AssetLease<BuffsConfig> lease)
+        private static bool TryRegisterConfig(AssetLease<BuffsConfig> lease)
         {
-            try
-            {
-                AddConfig(lease.Asset);
-                if (_leases.ContainsKey(lease.Asset))
-                {
-                    lease.Dispose();
-                }
-                else
-                {
-                    _leases.Add(lease.Asset, lease);
-                }
-            }
-            catch
-            {
-                lease.Dispose();
-                throw;
-            }
+            AddConfig(lease.Asset);
+            return _leases.TryAdd(lease.Asset, lease);
         }
+
         /// <summary>按资产名称查找已登记配表，未找到时返回 null。</summary>
         public static BuffsConfig GetConfig(string name) => _configs.Find(config => config && config.name == name);
         /// <summary>撤销配表并移除依赖它的运行实例，最后释放本管理器持有的租约。</summary>
@@ -804,15 +769,11 @@ namespace YLFramework.Buff
             }
 
             _isStopping = true;
-            _configGeneration++;
             _depth++;
             var errors = new List<Exception>();
             try
             {
-                foreach (var request in new List<ResourceRequest<AssetLease<BuffsConfig>>>(_configLoads))
-                {
-                    request.Cancel();
-                }
+                _configLoads.CancelAll(errors);
                 foreach (var host in _hosts.ToArray())
                 {
                     try

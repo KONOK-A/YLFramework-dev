@@ -70,7 +70,7 @@ namespace YLFramework.DataAssets
             DataAssetLifetime.Track(this);
             try
             {
-                var pending = resource.AcquireAsync<T>(address);
+                var pending = resource.AcquireAssetAsync<T>(address);
                 // 资源加载触发SO.OnEnable时，owner可能已重入关闭；不能再订阅并遗留未领取结果。
                 if (IsDisposed)
                 {

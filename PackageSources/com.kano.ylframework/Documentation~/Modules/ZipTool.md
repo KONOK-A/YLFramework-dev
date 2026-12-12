@@ -40,6 +40,8 @@ if (reader.TryReadEntryBytes("config.json", out var bytes))
 - `GZipUtility`：字节数组 / 流的 GZip 压缩与解压（永不关闭调用方流，支持 0 字节数据）。
 - 内置 `ICSharpCode.SharpZipLib`：使用 `YLFramework.Utilities.ZipTool.*` namespace，保留 SharpZipLib Contributors 来源声明与完整 MIT。
 
+主包保留 Zip、GZip 和 `Checksum` 等支撑代码，已移除 `YLFramework.Utilities.ZipTool` 下的 `Tar`、`BZip2`、`Lzw` 三个命名空间。保留的 `Checksum.BZip2Crc` 只计算校验值，不提供 BZip2 压缩或解压。直接使用已移除类型的工程需自行接入相应格式的库并重新编译。
+
 ## 主要类型
 
 - `ZipUtility`：zip 打包 / 解压入口。

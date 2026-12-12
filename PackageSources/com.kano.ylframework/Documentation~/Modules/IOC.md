@@ -17,7 +17,7 @@
 - 运行时：[`Runtime/Foundation/IOC/`](../../Runtime/Foundation/IOC/)。
 - `Abstractions/`：`IIOCContainer`。
 - `Attributes/`：`InjectAttribute`。
-- `Collections/`：`TypeMappingCollection` / `TypeInstanceCollection` / `TypeRelationCollection`（public，容器公开状态）。
+- `Collections/`：容器内部注册表。
 - `Core/`：`IOCContainer`（含 `MemberSearchModes`）。
 - `Exceptions/`：`IOCException` 体系。
 - `Internal/`：解析路径、注入元数据与静态反射缓存。
@@ -150,11 +150,17 @@ class MemberInjectedPresenter
 - 未注册 concrete class 自动构造不适用于 string / delegate / 值类型 / 数组；命名解析不会自动构造。
 - 非公开成员搜索包含基类私有字段，但不扫描 static / const 成员（标记了也会被忽略）。
 
+## 注册诊断与迁移
+
+使用 `Register`、`RegisterInstance` 和 `RegisterRelation` 写入。容器不再公开可替换的 `Mappings`、`Instances` 和 `RelationshipMappings`。仅需检查单个服务时使用 `IsRegistered`。遍历注册信息时，调用 `container.GetRegistrationSnapshot()`，从快照的同名属性读取。
+
+映射和实例以 `Tuple<Type, string>` 为键，空名称统一存为 `null`。关系以 `Tuple<Type, Type>` 为键。使用 `Instances.TryGetValue` 的布尔结果区分缺失与已注册空值。快照只复制表结构，容器后续覆盖和清空不会改变已有快照。保存快照会持有服务对象的引用，实例自身的修改仍可见。
+
 ## 主要类型
 
 - `IIOCContainer` / `IOCContainer`：容器接口与实现（含 `MemberSearchModes`）。
 - `InjectAttribute`：标记需要注入的实例字段 / 属性，可指定注册名称。
-- `TypeMappingCollection` / `TypeInstanceCollection` / `TypeRelationCollection`：容器公开的多键集合，直接操作不经过注册校验。
+- `IOCRegistrationSnapshot` 保存某一时刻的三张只读注册表。
 - `IOCException` / `IOCRegistrationException` / `IOCResolutionException` / `IOCCircularDependencyException` / `IOCInjectionException`：异常体系。
 
 ## 依赖

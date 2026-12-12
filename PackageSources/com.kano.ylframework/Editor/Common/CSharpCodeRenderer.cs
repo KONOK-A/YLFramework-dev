@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 
@@ -295,6 +296,50 @@ namespace YLFramework.Editor.Common
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>按实际样式测量单行标签，原地缩短文本并保留提示和图标。</summary>
+    internal static class ImGuiText
+    {
+        internal static void FitLabel(GUIContent content, GUIStyle style, float width, bool hideIfTooNarrow = false)
+        {
+            const string Ellipsis = "…";
+            string text = content.text;
+            if (string.IsNullOrEmpty(text) || style.CalcSize(content).x <= width)
+            {
+                return;
+            }
+
+            // 图节点不显示半个省略号，列表和折叠栏则始终保留截断提示。
+            content.text = Ellipsis;
+            if (hideIfTooNarrow && style.CalcSize(content).x > width)
+            {
+                content.text = string.Empty;
+                return;
+            }
+
+            // 二分查找可保留的最长前缀，避免截断代理对或组合标记。
+            var starts = StringInfo.ParseCombiningCharacters(text);
+            int first = 1;
+            int last = starts.Length - 1;
+            string fitted = Ellipsis;
+            while (first <= last)
+            {
+                int middle = first + (last - first) / 2;
+                content.text = text.Substring(0, starts[middle]) + Ellipsis;
+                if (style.CalcSize(content).x <= width)
+                {
+                    fitted = content.text;
+                    first = middle + 1;
+                }
+                else
+                {
+                    last = middle - 1;
+                }
+            }
+
+            content.text = fitted;
         }
     }
 

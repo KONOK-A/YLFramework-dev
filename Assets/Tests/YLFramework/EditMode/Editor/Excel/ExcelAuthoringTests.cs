@@ -813,6 +813,27 @@ namespace YLFramework.Tests.Extensions.Data
             }
         }
         [Test]
+        public void RestoringAMissingAssetDoesNotOverwriteAFileCreatedDuringStaging()
+        {
+            var destination = FilePath("recreated.asset");
+            var files = Api.Assembly.GetType("YLFramework.Integrations.Excel.Editor.ExcelFiles", true);
+            var stage = files.GetMethod("WriteStaged", BindingFlags.Static | BindingFlags.NonPublic);
+            string staged = null;
+            Action<string> write = temporary =>
+            {
+                staged = temporary;
+                File.WriteAllText(temporary, "backup");
+                File.WriteAllText(destination, "external");
+            };
+
+            var error = Assert.Throws<TargetInvocationException>(() =>
+                stage.Invoke(null, new object[] { destination, write, false }));
+            Assert.That(error.InnerException, Is.InstanceOf<IOException>());
+            Assert.That(File.ReadAllText(destination), Is.EqualTo("external"));
+            Assert.That(File.Exists(staged), Is.False);
+        }
+
+        [Test]
         public void WriterExceptionAfterPartialTemporaryOutputKeepsDestinationAndRemovesTemporary()
         {
             string path = FilePath("fault.json");

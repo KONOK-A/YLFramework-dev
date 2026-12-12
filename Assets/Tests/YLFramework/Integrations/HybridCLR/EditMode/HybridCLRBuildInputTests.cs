@@ -69,7 +69,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 AssetDatabase.SaveAssetIfDirty(asset);
             }
             AssetDatabase.SaveAssetIfDirty(_profile);
-            HybridCLRBuildPipeline.ValidateResourceInputs(_profile);
+            HybridCLRResourcePublisher.ValidateResourceInputs(_profile);
             Assert.That(AddressableAssetSettingsDefaultObject.GetSettings(false), Is.SameAs(previousDefault), "The fixture must not replace application/default Settings.");
         }
 

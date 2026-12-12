@@ -576,20 +576,8 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>扫描 EffectData 的派生脚本类型。</summary>
-        public static List<Type> GetAllBuffTypes()
-        {
-            var types = new List<Type>();
-            foreach (var guid in AssetDatabase.FindAssets("t:Script"))
-            {
-                var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(guid));
-                var type = script ? script.GetClass() : null;
-                if (type != null && type.IsSubclassOf(typeof(EffectData)))
-                {
-                    types.Add(type);
-                }
-            }
-            return types;
-        }
+        public static List<Type> GetAllBuffTypes() =>
+            YLFramework.Editor.Domain.DomainScriptIndex.DerivedTypes(typeof(EffectData));
 
         private void SortChanged(MultiColumnHeader header)
         {

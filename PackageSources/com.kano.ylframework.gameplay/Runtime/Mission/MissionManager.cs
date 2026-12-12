@@ -32,8 +32,8 @@ namespace YLFramework.Mission
         private static readonly Dictionary<int, RuntimeConfig> _configs = new();
         private static readonly Dictionary<int, string> _keys = new();
         private static readonly Dictionary<Type, ObjectPool<MissionBase>> _pools = new();
-        private static readonly HashSet<ResourceRequest<AssetLease<MissionsConfig>>> _configLoads = new();
-        private static int _configGeneration;
+        private static readonly AssetLoadGroup<MissionsConfig> _configLoads = new(TryRegisterConfig,
+            "Mission config loading was cancelled by manager closure.");
         private static bool _isStopping;
         /// <summary>当前已登记的任务配表数量。</summary>
         public static int ConfigCount => _configs.Count;
@@ -95,7 +95,9 @@ namespace YLFramework.Mission
 
         /// <summary>校验并登记源配表，为参数和任务配置创建独立运行副本，并从类型池取得任务实例。</summary>
         /// <remarks>不接管调用方的资源租约；失败会尝试释放已创建的运行内容，不保证撤销构造器等业务副作用。</remarks>
-        public static void AddConfig(MissionsConfig source)
+        public static void AddConfig(MissionsConfig source) => AddConfigCore(source);
+
+        private static RuntimeConfig AddConfigCore(MissionsConfig source)
         {
             if (!source)
             {
@@ -115,7 +117,7 @@ namespace YLFramework.Mission
 
             var state = new RuntimeConfig { Name = source.name, Source = source };
             _configs.Add(key, state);
-            int generation = _configGeneration;
+            int generation = _configLoads.Generation;
             try
             {
                 foreach (var parameter in source.parameters)
@@ -208,6 +210,7 @@ namespace YLFramework.Mission
                     }
                 }
                 RequireRegistration(key, state, generation);
+                return state;
             }
             catch
             {
@@ -230,7 +233,7 @@ namespace YLFramework.Mission
         /// <summary>构造器和配置副本回调可关闭或替换登记；旧加载不能继续写入新同名配表。</summary>
         private static void RequireRegistration(int key, RuntimeConfig state, int generation)
         {
-            if (_isStopping || generation != _configGeneration || !_configs.TryGetValue(key, out var current) || !ReferenceEquals(current, state))
+            if (_isStopping || generation != _configLoads.Generation || !_configs.TryGetValue(key, out var current) || !ReferenceEquals(current, state))
             {
                 throw new OperationCanceledException("Mission config registration was cancelled or replaced.");
             }
@@ -239,60 +242,31 @@ namespace YLFramework.Mission
         /// <summary>只同步登记已加载配表，冷资源明确抛 InProgress；失败只释放本次租约。</summary>
         public static void LoadConfig(ResourceSystem resources, ResourceAddress address)
         {
-            if (resources == null)
-                throw new ArgumentNullException(nameof(resources));
-            if (!address.IsValid)
-            {
-                throw new ResourceException(ResourceError.InvalidAddress, "A Mission config requires an exact project/path address.");
-            }
-            string key = address.ProjectId + "/" + address.Path;
-            if (!resources.TryAcquireLoaded<MissionsConfig>(key, out var lease))
-            {
-                throw new ResourceException(ResourceError.InProgress, "The Mission config is not loaded. Use LoadConfigAsync: " + key);
-            }
-            RegisterConfig(lease);
+            _configLoads.Load(resources, address,
+                "The Mission config is not loaded. Use LoadConfigAsync: ");
         }
 
         /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
         public static async Task LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             if (resources == null)
+            {
                 throw new ArgumentNullException(nameof(resources));
+            }
             if (_isStopping)
+            {
                 throw new InvalidOperationException("任务会话正在退出。");
-            int generation = _configGeneration;
-            using var request = resources.AcquireAsync<MissionsConfig>(address);
-            _configLoads.Add(request);
-            try
-            {
-                var lease = await request;
-                if (_isStopping || generation != _configGeneration)
-                {
-                    lease.Dispose();
-                    throw new OperationCanceledException("Mission config loading was cancelled by manager closure.");
-                }
-                RegisterConfig(lease);
             }
-            finally
-            {
-                _configLoads.Remove(request);
-            }
+            await _configLoads.LoadAsync(resources, address);
         }
 
-        /// <summary>登记成功后接管本次根租约；登记失败只归还本次取得的责任。</summary>
-        private static void RegisterConfig(AssetLease<MissionsConfig> lease)
+        private static bool TryRegisterConfig(AssetLease<MissionsConfig> lease)
         {
-            try
-            {
-                AddConfig(lease.Asset);
-                GetRuntime(lease.Asset.name).Lease = lease;
-            }
-            catch
-            {
-                lease.Dispose();
-                throw;
-            }
+            // 构造器可能改动源资产名称，始终交给本次通过身份校验的登记。
+            AddConfigCore(lease.Asset).Lease = lease;
+            return true;
         }
+
         /// <summary>按登记名称取得源配表资产；未登记时为 null，不返回运行副本。</summary>
         public static MissionsConfig GetConfig(string name) => GetRuntime(name)?.Source;
         /// <summary>按名称哈希取得源配表资产；未登记时为 null。</summary>
@@ -545,13 +519,10 @@ namespace YLFramework.Mission
             }
 
             _isStopping = true;
-            _configGeneration++;
+            var errors = new List<Exception>();
             try
             {
-                foreach (var request in new List<ResourceRequest<AssetLease<MissionsConfig>>>(_configLoads))
-                {
-                    request.Cancel();
-                }
+                _configLoads.CancelAll(errors);
                 foreach (var key in new List<int>(_configs.Keys))
                 {
                     RemoveConfig(key);
@@ -564,6 +535,10 @@ namespace YLFramework.Mission
 
                 _pools.Clear();
                 _keys.Clear();
+                if (errors.Count != 0)
+                {
+                    throw new AggregateException(errors);
+                }
             }
             finally
             {

@@ -229,21 +229,6 @@ namespace YLFramework.Editor.StateMachine
             return this.WorldToLocal(node.worldBound.center);
         }
 
-        /// <summary>取得叠加层局部箭头中心，可用 LocalToWorld 映射为面板输入位置。</summary>
-        internal bool TryGetTransitionArrowPosition(FsmTransitionData transition, out Vector2 position)
-        {
-            GetVisibleTransitions();
-            Vector3[] points = GetTransitionPoints(transition);
-            if (points == null)
-            {
-                position = default;
-                return false;
-            }
-
-            position = GetArrowCenter(points);
-            return true;
-        }
-
         private static Vector3 GetArrowCenter(Vector3[] edgePoints)
         {
             int index = (edgePoints.Length - 1) / 2;

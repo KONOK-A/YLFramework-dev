@@ -12,7 +12,7 @@
 | --- | --- |
 | `Get(url, param, headers)` | 追加 query，保留原 query / fragment；键值分别编码，数值使用 InvariantCulture |
 | `PostForm(url, param, headers)` | UTF-8 URL 编码表单，null 字段值为空字符串 |
-| `PostBody(url, dictionary, headers)` | Json.NET 序列化字典；null 字典为 JSON null |
+| `PostJson(url, dictionary, headers)` | Json.NET 序列化字典；null 字典为 JSON null |
 | `PostBody(url, json, headers)` | 原样提交非 null JSON 字符串，不验证 JSON 内容 |
 | `Put(url, param, headers)`、`Delete(url, param, headers)` | UTF-8 JSON 字典请求体 |
 
@@ -83,6 +83,6 @@ await 不会把发送移到后台，也不表示业务成功或自动取消；�
 - `IsDone` 不代表成功，以本请求的 `Status` 与响应快照为准。HTTP 自行保证稳定终态与独占传输取消，不把基类 Abort 当作统一取消协议。
 - HTTP 自管终态与独占传输；View/Panel、Audio、Resource 的取消、租约和共享生产者遵循各自合同，不由这个基类统一接管。
 
-`PostBody` 有字典和字符串两个重载；直接传 null 时须显式指定类型，例如 `(string)null` 或 `(Dictionary<string, object>)null`。字符串 null 是参数错误，字典 null 则发送 JSON null。
+旧的字典重载改为 `PostJson`，传入 null 字典时发送 JSON null。字符串继续使用 `PostBody`，传入 null 字符串会产生参数错误。两种调用均不再需要为 null 加类型转换。
 
 HTTP 不接管文件日志；应用需要时显式启用 [Logging](Logging.md)。

@@ -129,7 +129,7 @@ namespace YLFramework.Core
         /// <returns>独立请求，交付结果及取消状态通过该请求观察。</returns>
         public LoadViewRequest<View> LoadViewAsync(string assetName, Transform parent = null, LoadViewArgs loadViewArgs = null)
         {
-            return ViewManager.LoadViewAsync<View>(this, assetName, parent, true, loadViewArgs);
+            return ViewManager.LoadViewAsync<View>(this, assetName, parent, loadViewArgs);
         }
 
         /// <summary>
@@ -142,7 +142,7 @@ namespace YLFramework.Core
         /// <returns>独立请求，交付结果及取消状态通过该请求观察。</returns>
         public LoadViewRequest<T> LoadViewAsync<T>(string assetName, Transform parent = null, LoadViewArgs loadViewArgs = null) where T : View
         {
-            return ViewManager.LoadViewAsync<T>(this, assetName, parent, true, loadViewArgs);
+            return ViewManager.LoadViewAsync<T>(this, assetName, parent, loadViewArgs);
         }
 
         /// <summary>
@@ -155,7 +155,7 @@ namespace YLFramework.Core
         /// <returns>使用类型短名作为资源地址的独立请求。</returns>
         public LoadViewRequest<T> LoadViewAsync<T>(Transform parent = null, LoadViewArgs loadViewArgs = null) where T : View
         {
-            return ViewManager.LoadViewAsync<T>(this, typeof(T).Name, parent, true, loadViewArgs);
+            return ViewManager.LoadViewAsync<T>(this, typeof(T).Name, parent, loadViewArgs);
         }
 
         #endregion

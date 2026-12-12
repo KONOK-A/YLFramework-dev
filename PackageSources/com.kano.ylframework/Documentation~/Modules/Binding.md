@@ -16,10 +16,14 @@
 - `BindableProperty<T>`：`Value` 赋值使用 `TrySetValue`，相同值不通知；`WithComparer` 设置实例比较器，否则使用同类型静态 `Comparer`。`ForceNotify` 强制通知当前值，`SetValueWithoutCallback` 只写值，`RegisterOnce` 只监听一次。
 - `BindableList<T>`：按操作提供 `OnAdd` / `OnRemove` / `OnReplace` / `OnMove` / `OnClear` / `OnCountChanged`，另有统一事件 `OnChanged`（`BindableListChange<T>`）；提供 `AddRange`、`RemoveAll`、`TryGet`。`Move` 先校验两个索引，越界抛异常且不修改列表。
 - `BindableDictionary<TKey,TValue>`：按操作提供事件及统一的 `OnChanged`（`BindableDictionaryChange<TKey,TValue>`），支持 `TryAdd`、`AddOrUpdate`、`Remove(key, out value)`、`GetValueOrDefault`，实现 `IReadOnlyDictionary<TKey,TValue>`。
-- `source.Map(selector)`：返回单源派生只读属性 `MappedProperty<TSource,TTarget>`，立即计算初值并订阅源；源变化后按相同值规则通知。调用方负责 `Dispose()`，也可经 `IUnregister` / `IPoolType` 接口释放或绑定 GameObject 销毁；释放只断开源订阅，保留最后值与已有目标监听，不回收到属性池。
+- `source.Map(selector)`：返回单源派生只读属性 `MappedProperty<TSource,TTarget>`，立即计算初值并订阅源；源变化后按相同值规则通知。调用方负责 `Dispose()`，也可经 `IUnregister` 释放或绑定 GameObject 销毁；释放只断开源订阅，保留最后值与已有目标监听，不回收到属性池。
 - 批量通知：`BindableList` 与 `BindableDictionary` 均提供 `BeginBatch()` / `EndBatch()`。批量期间所有事件被抑制，结束时最多触发一次 `OnCountChanged`（数量确实变化时）和一次 `OnChanged(Reset)`。
 - `BindPropertyWithUnityEvent<T>`：先执行代码通知，再调用 `UnityEvent<T>`，前者抛异常会阻断后者；`OnRecycle` 调用 `RemoveAllListeners()` 清理 UnityEvent 的运行时监听，不是修改资产持久绑定的入口。
 - 持久化属性：`PlayerPrefsBoolProperty` / `PlayerPrefsFloatProperty` / `PlayerPrefsIntProperty` / `PlayerPrefsStringProperty`；编辑器侧 `EditorPrefsBoolProperty` / `EditorPrefsIntProperty` / `EditorPrefsFloatProperty` / `EditorPrefsStringProperty`（仅在 `UNITY_EDITOR` 下编译）。统一基类提供 `Key`、`DefaultValue`、`HasKey`、`Delete()`、`Reload()`；`Value` 变化立即写回；`Delete()` / `Reload()` 只在实际值变化时通知（与 `BindableProperty` 一致），回调里再次改值会正常写回。
+
+## 只读订阅与迁移
+
+`IReadOnlyBindableProperty<T>` 只提供读取、强类型注册及 `IEventSource` 观察入口。持有 `Register` 或 `RegisterWithInitValue` 返回的句柄并调用 `Unregister()` 取消自己的订阅。通过 `IBindableProperty<T>` 写入。统一清除监听和池化归还由具体属性的拥有者执行。映射属性已移除池接口，使用 `Dispose()` 或 `IUnregister` 解除源订阅。
 
 ## 快速使用
 
@@ -75,6 +79,7 @@ using (items.BeginBatchScope())
 - `Allocate` 得到的基础属性通过 `Recycle` / `RecycleToCache` 归还；外部 `new` 出的对象、派生实例或旧池借用不被当前基础属性池接纳。不要归还或永久关闭其他属性拥有的通知事件。
 - 派生属性仅支持单源 `Map`，不支持 Where/Merge/CombineLatest/Throttle 等响应式操作符；多源组合需自行用 `Register` 组装并管理注销。
 - 同一个属性在自身回调里再次赋值会导致嵌套分发，后置 listener 可能“先收到新值、再收到外层旧值”；需要严格顺序时应避免在回调里修改同一属性。
+- `Map` 收到通知时读取源的当前值。对 `CustomProperty` 会复用最新采样，不会为每个映射再次调用外部 getter。嵌套写入可能使 selector 对同一值重复求值，建议保持 selector 无副作用。若 selector 或目标值比较器执行期间再次收到通知或映射被释放，旧计算不再提交。初值始终绕过相等比较，初次计算失败会解除订阅。
 - `Map` 的 selector 在后续源变化时抛异常会向上传播，订阅保留，派生值保持上一次成功结果；恢复后继续更新。
 - `RegisterWithInitValue` 的初始回调期间触发的变化不会交付给尚未注册的本次 listener；需要避免丢失这段变化时，应调整初始化与订阅顺序，而不是将它视作原子读取加注册。
 - 非线程安全；涉及 UnityEvent / Prefs 的操作应在 Unity 主线程调用。

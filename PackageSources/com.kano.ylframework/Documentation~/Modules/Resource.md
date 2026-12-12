@@ -45,10 +45,11 @@ public static class ScreenResources
         var scope = resources.CreateScope("inventory-screen");
         try
         {
-            var text = await scope.LoadAsync<TextAsset>("game/text/welcome", cancellation);
+            var address = new ResourceAddress("game", "text/welcome");
+            var text = await scope.LoadAssetAsync<TextAsset>(address, cancellation);
             Debug.Log(text.text);
             // 同 Scope、同精确 key 和类型复用一份持有，不因刷新次数累积引用。
-            var same = await scope.LoadAsync<TextAsset>("game/text/welcome", cancellation);
+            var same = await scope.LoadAssetAsync<TextAsset>("game/text/welcome", cancellation);
             Debug.Assert(ReferenceEquals(text, same));
         }
         finally
@@ -59,11 +60,12 @@ public static class ScreenResources
 }
 ```
 
-- `LoadAsync<T>` 支持字符串和 `AssetReferenceT<T>`；后者冻结官方 RuntimeKey，不占用 AssetReference 实例上的单一 operation 槽。
+- `scope.LoadAssetAsync<T>` 和 `resources.AcquireAssetAsync<T>` 都接受 `ResourceAddress` 或字符串键，可传入 `CancellationToken`。这两个入口的业务 asmdef 只需引用 `YLFramework.Runtime`，主包仍依赖官方 Addressables。
+- 旧的 `LoadAsync<T>`、`AcquireAsync<T>` 入口继续可用。它们包含 `AssetReferenceT<T>` 重载，业务 asmdef 需引用 `Unity.Addressables`。传入官方引用时会冻结 RuntimeKey，不占用 AssetReference 实例上的单一 operation 槽。
 - 不同 Scope 各持自己的引用，底层共享工作交给 Addressables。同 Scope 的等待者独立取消；`CloseAsync` 等待本 Scope 迟到的官方引用归还，不等待无关所有者的请求或独立 Lease。
 - `address` 是作者在 Addressables Entry 中配置的地址；`key` 是运行时解析输入，可来自地址或 `AssetReference.RuntimeKey`。单资产或场景 key 必须解析到恰好一个符合类型的 location；缺失和歧义不取第一项。Labels 用于多资产组织或预下载，不把官方 Group 当 Runtime 集合。
 - 失败项允许重试。关闭后拒绝新投递；成功完成到领取之间 Scope 已关闭，也不能交付失效对象。
-- `TryGetLoaded<T>` 只借读当前 Scope 的就绪内容，不加载或增持。借用不能越过 Scope 生命周期。
+- `TryGetLoaded<T>` 接受 `ResourceAddress` 或字符串键，只借读当前 Scope 的就绪内容，不加载或增持。借用不能越过 Scope 生命周期。
 
 可选 `scope.BindToDestroy(gameObject)` 会在真实场景对象销毁后关闭 Scope，覆盖从未激活的对象；不随 `OnDisable`、隐藏或暂停自动关闭。View/Panel 关闭和池归还要在业务接点显式关闭本轮 Scope，下一轮重新创建，不能复用已关闭 Scope。
 
@@ -72,18 +74,18 @@ public static class ScreenResources
 跨 Scope 保活或需要精确归还时，使用高级入口：
 
 ```csharp
-using var asset = await resources.AcquireAsync<TextAsset>("game/text/welcome", cancellation);
+using var asset = await resources.AcquireAssetAsync<TextAsset>(new ResourceAddress("game", "text/welcome"), cancellation);
 using var anotherOwner = asset.Retain("background-reader");
 Debug.Log(anotherOwner.Asset.text);
 ```
 
-`AcquireAsync` 每次取得独立责任；`Retain` 明确增持。复制裸对象或官方 Handle struct 不是增持。`Scope.Own(lease)` 转交现有责任，不增加引用；重复或跨 Scope 归属拒绝。资产、实例、场景是各自明确的 Lease，不接管任意外部 `IDisposable`。
+`AcquireAssetAsync` 每次取得独立责任；`Retain` 明确增持。复制裸对象或官方 Handle struct 不是增持。`Scope.Own(lease)` 转交现有责任，不增加引用；重复或跨 Scope 归属拒绝。资产、实例、场景是各自明确的 Lease，不接管任意外部 `IDisposable`。
 
-`AssetLease.Asset` 只借读；归还后不得继续使用。`TryAcquireLoaded<T>` 仅从 YL 已有的就绪责任增持，不反射官方缓存，也不阻塞加载。冷资源全部走异步，不调用 `WaitForCompletion`。
+`AssetLease.Asset` 只借读；归还后不得继续使用。`TryAcquireLoaded<T>` 接受 `ResourceAddress` 或字符串键，仅从 YL 已有的就绪责任增持，不反射官方缓存，也不阻塞加载。冷资源全部走异步，不调用 `WaitForCompletion`。
 
-若同一 PNG 的地址在打包目录中同时匹配 `Sprite` 和 `Texture2D`，`AcquireAsync<UnityEngine.Object>` 会返回 `InvalidAddress` 并列出候选类型。按用途改用 `AcquireAsync<Sprite>` 或 `AcquireAsync<Texture2D>`；若同一类型仍有多个位置，改用唯一地址、修正 Label，或在确实需要多项时使用 `AcquireBatchAsync<T>`。
+若同一 PNG 的地址在打包目录中同时匹配 `Sprite` 和 `Texture2D`，`AcquireAssetAsync<UnityEngine.Object>` 会返回 `InvalidAddress` 并列出候选类型。按用途改用 `AcquireAssetAsync<Sprite>` 或 `AcquireAssetAsync<Texture2D>`；若同一类型仍有多个位置，改用唯一地址、修正 Label，或在确实需要多项时使用 `AcquireBatchAsync<T>`。
 
-`ResourceAddress(projectId, path)` 将模块的业务命名空间和资源路径组合为官方地址 `projectId/path`。通过官方 `AssetReference` 选择具体子对象。
+`ResourceAddress(projectId, path).ToKey()` 生成官方地址 `projectId/path`，`ToString()` 仅用于诊断，格式为 `projectId:path`。默认值 `default(ResourceAddress)` 无效，转换或传给上述强类型入口时同步抛出 `ResourceException`，`Kind` 为 `InvalidAddress`。通过官方 `AssetReference` 选择具体子对象。
 
 ## 必需资源批量
 
@@ -102,7 +104,7 @@ foreach (var text in batch.Assets)
 |---|---|---|
 | 只预下载依赖 | `await resources.DownloadDependenciesAsync(new[] { label }, cancellation)` | 官方依赖字节，不持有业务资产，也不承诺离线激活新版 |
 | 按 Label 取得一批资产 | `using var batch = await resources.AcquireBatchAsync<AudioClip>(new[] { label }, cancellation)` | 整批资产，使用 `batch.Assets`；不会自动登记每个地址的单键就绪状态 |
-| 让 Audio/Core 按键同步读取 | `await scope.LoadAsync<AudioClip>(projectId + "/cue", cancellation)` | Scope 持有指定键和类型；Audio 的 `Load("cue")` 随后取得独立租约 |
+| 让 Audio/Core 按键同步读取 | `await scope.LoadAssetAsync<AudioClip>(new ResourceAddress(projectId, "cue"), cancellation)` | Scope 持有指定键和类型；Audio 的 `Load("cue")` 随后取得独立租约 |
 
 按键预热后，关闭预热 Scope 不会归还 Audio 或 Core 已取得的独立租约；最后一个同键租约归还后，再同步获取会得到 `InProgress`，即使 Bundle 已下载或某个批量租约仍持有该对象。需要搜索模块和基础模块的候选地址时，使用 `LoadViewAsync`；同步冷未命中不能证明首候选不存在，不应据此跳到基础模块。
 
@@ -124,7 +126,7 @@ foreach (var text in batch.Assets)
 - 已经在等待的业务 `await` 遇到会话失效时收到 `ResourceException(SessionUnavailable)`。如果更早的 `Completed` 回调在续体领取前停止服务，请求可保留 `Succeeded`，但未领取的结果会归还，新发起的 `await` 仍抛出 `ObjectDisposedException`。
 
 ```csharp
-using var request = resources.AcquireAsync<TextAsset>("game/text/welcome");
+using var request = resources.AcquireAssetAsync<TextAsset>("game/text/welcome");
 yield return request;
 using var lease = request.TakeResult();
 Debug.Log(lease.Asset.text);

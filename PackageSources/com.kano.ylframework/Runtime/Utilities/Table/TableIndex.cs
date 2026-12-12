@@ -44,19 +44,36 @@ namespace YLFramework.Tables
             _index = DictionaryPool<TKey, List<TDataItem>>.Allocate();
         }
 
-        /// <summary>
-        /// 获取内部字典视图（键 → 数据项列表）。
-        /// 返回内部字典本身（无拷贝），仅供遍历查询；修改结构或列表内容会绕过 Pool 回收并破坏索引不变量。
-        /// 旧引用生命周期：Clear 后同一字典仍有效但内容已清空；Dispose 后字典已归还 <see cref="DictionaryPool{TKey,TValue}"/>，旧引用失效。
-        /// </summary>
-        /// <exception cref="ObjectDisposedException">索引已释放。</exception>
-        public IDictionary<TKey, List<TDataItem>> Dictionary
+        /// <summary>当前拥有数据项的不同键数。</summary>
+        public int KeyCount
         {
             get
             {
                 ThrowIfDisposed();
-                return _index;
+                return _index.Count;
             }
+        }
+
+        /// <summary>查询键是否存在，不取出其数据项。</summary>
+        public bool ContainsKey(TKey key)
+        {
+            ThrowIfDisposed();
+            ThrowIfKeyNull(key);
+            return _index.ContainsKey(key);
+        }
+
+        /// <summary>复制当前的键，不保证不同键之间的顺序。</summary>
+        public TKey[] GetKeys()
+        {
+            ThrowIfDisposed();
+            if (_index.Count == 0)
+            {
+                return Array.Empty<TKey>();
+            }
+
+            var keys = new TKey[_index.Count];
+            _index.Keys.CopyTo(keys, 0);
+            return keys;
         }
 
         /// <summary>
@@ -134,21 +151,32 @@ namespace YLFramework.Tables
             return true;
         }
 
-        /// <summary>
-        /// 按键查询数据项；键不存在时返回空集合（不会返回 null）。
-        /// 命中时返回内部实时列表（借用引用，不做拷贝）：其生命周期不超过索引的下一次结构修改、Clear 或 Dispose；
-        /// 请勿修改该集合或长期缓存，否则会绕过 Pool ownership 并破坏索引不变量。
-        /// </summary>
-        /// <param name="key">查询键；不能为 null。</param>
-        /// <returns>该键下的数据项集合；键不存在时为空集合。</returns>
-        /// <exception cref="ObjectDisposedException">索引已释放。</exception>
-        /// <exception cref="ArgumentNullException"><paramref name="key"/> 为 null。</exception>
+        /// <summary>按添加顺序返回独立的浅拷贝。键不存在时返回空数组。</summary>
         public IEnumerable<TDataItem> Get(TKey key)
         {
             ThrowIfDisposed();
             ThrowIfKeyNull(key);
+            return _index.TryGetValue(key, out var items) ? items.ToArray() : Array.Empty<TDataItem>();
+        }
 
-            return _index.TryGetValue(key, out var retList) ? retList : Array.Empty<TDataItem>();
+        /// <summary>用查询结果替换调用方列表的内容，返回复制数量。未命中时清空列表。</summary>
+        /// <remarks>参数不合法或查找抛出异常时不改变列表。可复用已预留容量的列表。</remarks>
+        public int CopyTo(TKey key, List<TDataItem> destination)
+        {
+            ThrowIfDisposed();
+            ThrowIfKeyNull(key);
+            if (destination == null)
+            {
+                throw new ArgumentNullException(nameof(destination));
+            }
+
+            _index.TryGetValue(key, out var items);
+            destination.Clear();
+            if (items != null)
+            {
+                destination.AddRange(items);
+            }
+            return destination.Count;
         }
 
         /// <summary>
@@ -170,7 +198,7 @@ namespace YLFramework.Tables
 
         /// <summary>
         /// 释放索引：归还全部内部列表与字典，并置为不可用状态。
-        /// 幂等，可重复调用；释放后 Add/Remove/Get/Clear/Dictionary 都会抛 <see cref="ObjectDisposedException"/>。
+        /// 幂等，可重复调用；释放后所有查询和修改操作都会抛 <see cref="ObjectDisposedException"/>。
         /// </summary>
         public void Dispose()
         {

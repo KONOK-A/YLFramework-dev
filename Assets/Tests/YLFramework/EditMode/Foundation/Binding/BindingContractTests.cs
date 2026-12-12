@@ -11,6 +11,40 @@ namespace YLFramework.Tests
 {
     public class BindingContractTests
     {
+        [Test]
+        public void BorrowedPropertiesExposeOnlyObservationAndReturnIndependentSubscriptions()
+        {
+            var contract = typeof(IReadOnlyBindableProperty<int>);
+            Assert.That(typeof(IEventSource).IsAssignableFrom(contract), Is.True);
+            Assert.That(typeof(IEasyEvent).IsAssignableFrom(contract), Is.False);
+            Assert.That(typeof(IOfPool).IsAssignableFrom(contract), Is.False);
+            Assert.That(typeof(IPoolType).IsAssignableFrom(typeof(IBindableProperty<int>)), Is.False);
+            Assert.That(contract.GetMethod("Unregister"), Is.Null);
+            Assert.That(contract.GetProperty("Value").CanWrite, Is.False);
+
+            var owner = new BindableProperty<int>(1);
+            IReadOnlyBindableProperty<int> source = owner;
+            using var mapped = source.Map(value => value * 2);
+            Assert.That(mapped, Is.Not.InstanceOf<IOfPool>());
+            Assert.That(mapped, Is.Not.InstanceOf<IPoolType>());
+            var calls = 0;
+            Action<int> handler = _ => calls++;
+            var first = source.Register(handler);
+            var second = source.Register(handler);
+            first.Unregister();
+            var changes = 0;
+            var observer = ((IEventSource)mapped).Register(() => changes++);
+            owner.Value = 2;
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(changes, Is.EqualTo(1));
+            second.Unregister();
+            observer.Unregister();
+            owner.Value = 3;
+            Assert.That(mapped.Value, Is.EqualTo(6));
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(changes, Is.EqualTo(1));
+        }
+
         private sealed class PooledValue
         {
         }
@@ -167,6 +201,192 @@ namespace YLFramework.Tests
                 "clear", "count:0", "changed:Clear",
                 "clear", "changed:Clear"
             }, observed);
+        }
+
+        [Test]
+        public void MappingSamplesAnExternalGetterOnlyOncePerNotification()
+        {
+            var reads = 0;
+            var source = new CustomProperty<int>(() => ++reads);
+            using var mapped = source.Map(value => value * 10);
+            var observed = 0;
+            source.Register(value => observed = value);
+
+            Assert.That(mapped.Value, Is.EqualTo(10));
+            source.ForceNotify();
+            Assert.That(observed, Is.EqualTo(2));
+            Assert.That(mapped.Value, Is.EqualTo(20));
+            Assert.That(reads, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void CovariantMappingKeepsTheLatestSampleAcrossNestedNotifications()
+        {
+            var reads = 0;
+            var source = new CustomProperty<string>(() => (++reads).ToString());
+            source.Register(value =>
+            {
+                if (value == "2")
+                {
+                    source.ForceNotify();
+                }
+            });
+            IReadOnlyBindableProperty<object> borrowed = source;
+            using var mapped = borrowed.Map(value => value.ToString());
+            var observed = new List<string>();
+            mapped.Register(observed.Add);
+
+            source.ForceNotify();
+            Assert.That(reads, Is.EqualTo(3));
+            Assert.That(mapped.Value, Is.EqualTo("3"));
+            CollectionAssert.AreEqual(new[] { "3" }, observed);
+        }
+
+        [Test]
+        public void NestedInitialMappingBypassesTheTargetComparer()
+        {
+            var previous = BindableProperty<float>.Comparer;
+            try
+            {
+                BindableProperty<float>.Comparer = (left, right) => true;
+                var source = new BindableProperty<int>(1);
+                using var mapped = source.Map(value =>
+                {
+                    if (value == 1)
+                    {
+                        source.Value = 2;
+                    }
+                    return value * 10f;
+                });
+
+                Assert.That(mapped.Value, Is.EqualTo(20f));
+                source.Value = 3;
+                Assert.That(mapped.Value, Is.EqualTo(20f));
+            }
+            finally
+            {
+                BindableProperty<float>.Comparer = previous;
+            }
+        }
+
+        [Test]
+        public void MappingRetainsLatestValueWhenAnEarlierListenerWritesToTheSource()
+        {
+            var source = new BindableProperty<int>();
+            source.Register(value =>
+            {
+                if (value == 1)
+                {
+                    source.Value = 2;
+                }
+            });
+            using var mapped = source.Map(value => value * 10);
+            var observed = new List<int>();
+            mapped.Register(observed.Add);
+
+            source.Value = 1;
+            Assert.That(source.Value, Is.EqualTo(2));
+            Assert.That(mapped.Value, Is.EqualTo(20));
+            CollectionAssert.AreEqual(new[] { 20 }, observed);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void MappingDoesNotOverwriteNestedSelectorResult(bool duringConstruction)
+        {
+            var source = new BindableProperty<int>(duringConstruction ? 1 : 0);
+            using var mapped = source.Map(value =>
+            {
+                if (value == 1)
+                {
+                    source.Value = 2;
+                }
+                return value * 10;
+            });
+            if (!duringConstruction)
+            {
+                source.Value = 1;
+            }
+
+            Assert.That(source.Value, Is.EqualTo(2));
+            Assert.That(mapped.Value, Is.EqualTo(20));
+            source.Value = 3;
+            Assert.That(mapped.Value, Is.EqualTo(30));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TargetComparerCannotCommitAnObsoleteMapping(bool dispose)
+        {
+            var previous = BindableProperty<float>.Comparer;
+            var source = new BindableProperty<int>(1);
+            using var mapped = source.Map(value => value * 10f);
+            var observed = new List<float>();
+            mapped.Register(observed.Add);
+            try
+            {
+                BindableProperty<float>.Comparer = (candidate, current) =>
+                {
+                    if (candidate == 20f)
+                    {
+                        if (dispose)
+                        {
+                            mapped.Dispose();
+                        }
+                        else
+                        {
+                            source.Value = 3;
+                        }
+                    }
+                    return candidate == current;
+                };
+
+                source.Value = 2;
+                Assert.That(mapped.IsDisposed, Is.EqualTo(dispose));
+                Assert.That(mapped.Value, Is.EqualTo(dispose ? 10f : 30f));
+                CollectionAssert.AreEqual(dispose ? Array.Empty<float>() : new[] { 30f }, observed);
+
+                source.Value = 4;
+                Assert.That(mapped.Value, Is.EqualTo(dispose ? 10f : 40f));
+            }
+            finally
+            {
+                BindableProperty<float>.Comparer = previous;
+            }
+        }
+
+        [Test]
+        public void InitialMappingFailureLeavesNoSourceListener()
+        {
+            var source = new BindableProperty<int>();
+            var calls = 0;
+            Assert.Throws<InvalidOperationException>(() => source.Map<int, int>(_ =>
+            {
+                calls++;
+                throw new InvalidOperationException();
+            }));
+
+            source.Value = 1;
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DisposingInsideSelectorKeepsThePreviousMappedValue()
+        {
+            var source = new BindableProperty<int>(1);
+            MappedProperty<int, int> mapped = null;
+            mapped = source.Map(value =>
+            {
+                if (value == 2)
+                {
+                    mapped.Dispose();
+                }
+                return value * 10;
+            });
+
+            source.Value = 2;
+            Assert.That(mapped.IsDisposed, Is.True);
+            Assert.That(mapped.Value, Is.EqualTo(10));
         }
 
         [Test]

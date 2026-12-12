@@ -42,7 +42,7 @@ Runtime / Editor 主体的 `autoReferenced` 为 true；具体程序集依赖见[
 
 1. [`HelpRegistry.cs`](../../Editor/Help/HelpRegistry.cs)：模块接入协议。
 2. [`HelpModel.cs`](../../Editor/Help/HelpModel.cs)：内容模型。
-3. [`HelpWindow.cs`](../../Editor/Help/HelpWindow.cs)：窗口与 `Open(moduleId)` 入口。
+3. [`HelpWindow.cs`](../../Editor/Help/HelpWindow.cs)：窗口与 `Open(moduleId)` 入口。导航历史、阅读区、成员列表、代码展示与样式由同一窗口的分部文件组织。`HelpResultFilter` 处理筛选和排序，`HelpMemberPresentation` 从编译元数据生成成员说明。
 4. [`Api/HelpApiIndex.cs`](../../Editor/Help/Api/HelpApiIndex.cs)：索引、声明 / 签名与合并。
 5. [`Api/HelpXmlDocumentation.cs`](../../Editor/Help/Api/HelpXmlDocumentation.cs)：XML 成员 ID 与 `inheritdoc`。
 

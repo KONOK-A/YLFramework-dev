@@ -23,7 +23,6 @@ namespace YLFramework.Localization
         private readonly List<LocalizedString> _retiredReferences = new List<LocalizedString>();
         private AsyncOperationHandle<LocalizationSettings> _initialization;
         private bool _isInitialized;
-        private bool _isSuspended;
         private bool _isPosted;
         private int _configurationDepth;
         private bool _localeRefreshPending;
@@ -37,7 +36,7 @@ namespace YLFramework.Localization
         }
         internal event Action Changed;
 
-        /// <summary>本会话已释放后不能再次绑定或恢复。</summary>
+        /// <summary>本会话已释放后不能再次绑定。</summary>
         public bool IsDisposed
         {
             get; private set;
@@ -62,8 +61,10 @@ namespace YLFramework.Localization
         {
             get
             {
-                if (IsDisposed || _isSuspended || _localeRefreshPending || !_isInitialized || Error != null)
+                if (IsDisposed || _localeRefreshPending || !_isInitialized || Error != null)
+                {
                     return false;
+                }
                 foreach (var binding in _bindings)
                     if (!binding.IsDisposed && !binding.IsReady)
                         return false;
@@ -122,8 +123,10 @@ namespace YLFramework.Localization
             {
                 configure?.Invoke(binding);
                 CheckActive();
-                if (_isInitialized && !_isSuspended && !_localeRefreshPending && _configurationDepth == 0)
+                if (_isInitialized && !_localeRefreshPending && _configurationDepth == 0)
+                {
                     binding.Refresh(_locale);
+                }
                 return binding;
             }
             catch
@@ -139,8 +142,10 @@ namespace YLFramework.Localization
             CheckActive();
             var binding = new LocalizedAssetBinding<T>(this, reference, apply);
             _bindings.Add(binding);
-            if (_isInitialized && !_isSuspended && !_localeRefreshPending && _configurationDepth == 0)
+            if (_isInitialized && !_localeRefreshPending && _configurationDepth == 0)
+            {
                 binding.Refresh(_locale);
+            }
             return binding;
         }
 
@@ -148,8 +153,10 @@ namespace YLFramework.Localization
         public void Refresh()
         {
             CheckActive();
-            if (!_isInitialized || _isSuspended || _configurationDepth != 0)
+            if (!_isInitialized || _configurationDepth != 0)
+            {
                 return;
+            }
             _error = null;
             foreach (var binding in _bindings.ToArray())
                 if (!binding.IsDisposed)
@@ -182,8 +189,10 @@ namespace YLFramework.Localization
             _context.Post(_ =>
             {
                 _isPosted = false;
-                if (IsDisposed || _isSuspended)
+                if (IsDisposed)
+                {
                     return;
+                }
                 Changed?.Invoke();
                 if (!DeferDelivery)
                     Commit();
@@ -192,42 +201,21 @@ namespace YLFramework.Localization
 
         internal void Commit()
         {
-            if (IsDisposed || _isSuspended || _localeRefreshPending)
+            if (IsDisposed || _localeRefreshPending)
+            {
                 return;
+            }
             var bindings = _bindings.ToArray();
             Array.Sort(bindings, (first, second) => first.CommitOrder.CompareTo(second.CommitOrder));
             foreach (var binding in bindings)
             {
-                if (IsDisposed || _isSuspended)
+                if (IsDisposed)
+                {
                     break;
+                }
                 if (!binding.IsDisposed && binding.IsReady)
                     binding.Commit();
             }
-        }
-
-        internal void Suspend()
-        {
-            CheckActive();
-            if (_isSuspended)
-                return;
-            _isSuspended = true;
-            LocalizationSettings.SelectedLocaleChanged -= HandleLocaleChanged;
-            foreach (var binding in _bindings.ToArray())
-                binding.Suspend();
-        }
-
-        internal void Resume()
-        {
-            CheckActive();
-            if (!_isSuspended)
-                return;
-            _isSuspended = false;
-            LocalizationSettings.SelectedLocaleChanged += HandleLocaleChanged;
-            var selected = LocalizationSettings.SelectedLocaleAsync;
-            if (selected.IsDone)
-                HandleLocaleChanged(selected.Result);
-            else
-                HandleInitialized(_initialization);
         }
 
         internal void Remove(ILocalizationBinding binding)
@@ -333,7 +321,7 @@ namespace YLFramework.Localization
                 NotifyChanged();
                 return;
             }
-            if (_isInitialized && !_isSuspended)
+            if (_isInitialized)
             {
                 if (_localeRefreshPending)
                     return;
@@ -342,8 +330,10 @@ namespace YLFramework.Localization
                 _context.Post(_ =>
                 {
                     _localeRefreshPending = false;
-                    if (!IsDisposed && !_isSuspended)
+                    if (!IsDisposed)
+                    {
                         Refresh();
+                    }
                 }, null);
             }
         }

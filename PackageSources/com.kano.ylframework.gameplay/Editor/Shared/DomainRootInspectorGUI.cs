@@ -216,12 +216,9 @@ namespace YLFramework.Editor.Domain
             var menu = new GenericMenu();
             menu.AddItem(new GUIContent($"默认 · {baseType.Name}"), string.IsNullOrEmpty(currentGuid),
                 () => SetBinding(root, baseType, ""));
-            var scripts = AssetDatabase.FindAssets("t:Script")
-                .Select(guid => (guid, script: AssetDatabase.LoadAssetAtPath<MonoScript>(PathForGuid(guid))))
-                .Where(entry => entry.script)
-                .Select(entry => (entry.guid, type: entry.script.GetClass()))
-                .Where(entry => entry.type != baseType && IsConcreteType(baseType, entry.type))
-                .OrderBy(entry => entry.type.FullName, StringComparer.Ordinal);
+            var scripts = DomainScriptIndex.Scripts
+                .Where(entry => entry.Type != baseType && IsConcreteType(baseType, entry.Type))
+                .OrderBy(entry => entry.Type.FullName, StringComparer.Ordinal);
             foreach (var (guid, type) in scripts)
             {
                 menu.AddItem(new GUIContent(type.FullName ?? type.Name), string.Equals(currentGuid, guid, StringComparison.Ordinal),
@@ -312,7 +309,7 @@ namespace YLFramework.Editor.Domain
         private static bool ActionButton(string title, string tooltip) =>
             GUILayout.Button(new GUIContent(title, tooltip), GUILayout.Height(ButtonHeight));
 
-        private static bool CanEdit(Object root) => root && (root.hideFlags & HideFlags.NotEditable) == 0 &&
+        internal static bool CanEdit(Object root) => root && (root.hideFlags & HideFlags.NotEditable) == 0 &&
             (!EditorUtility.IsPersistent(root) || AssetDatabase.IsOpenForEdit(root));
 
         private static string PathForGuid(string guid) => string.IsNullOrEmpty(guid) ? "" : AssetDatabase.GUIDToAssetPath(guid);

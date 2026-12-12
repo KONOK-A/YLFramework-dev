@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using YLFramework.Pooling;
 
 namespace YLFramework.Core
 {
@@ -47,6 +47,7 @@ namespace YLFramework.Core
 
             module.Controllers.Add(type, controller);
             controller.Module = module;
+            controller.RegistrationVersion++;
             module.BeginObjectTransaction();
             controller.IsInitializing = true;
             try
@@ -165,17 +166,30 @@ namespace YLFramework.Core
             return LoadController(module, typeof(T)) as T;
         }
 
-
+        /// <summary>只退出快照中的那次注册，重入时同一实例可以重新登记。</summary>
         internal static void ClearController(Module module)
         {
-            List<Controller> removes = new List<Controller>(module.Controllers.Values);
-
-            foreach (var item in removes)
+            var snapshot = ListPool<(Controller Controller, ulong Version)>.Allocate();
+            try
             {
-                module.RemoveController(item);
+                foreach (var controller in module.Controllers.Values)
+                {
+                    snapshot.Add((controller, controller.RegistrationVersion));
+                }
+
+                foreach (var item in snapshot)
+                {
+                    if (item.Controller.RegistrationVersion == item.Version)
+                    {
+                        RemoveController(module, item.Controller);
+                    }
+                }
+            }
+            finally
+            {
+                ListPool<(Controller, ulong)>.Recycle(snapshot);
             }
         }
-
 
         internal static Controller CreateController(Module module, Type controllerType)
         {

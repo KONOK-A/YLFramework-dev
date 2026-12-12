@@ -18,7 +18,6 @@ namespace YLFramework.Editor.Domain
     {
         private const float MinListWidth = 224;
         private const float MinDetailWidth = 350;
-        private const float DividerWidth = 8;
         private const float ToolbarPadding = 6;
         private const float ToolbarControlHeight = 20;
         private const float ToolbarHeight = ToolbarControlHeight + ToolbarPadding * 2;
@@ -28,7 +27,7 @@ namespace YLFramework.Editor.Domain
         private const float IdWidth = 68;
 
         private SearchField _search;
-        private float _dragOffset;
+        private WindowDivider _divider;
         private GUIStyle _titleStyle;
         private GUIStyle _toolbarBackground;
         private GUIStyle _tablePopup;
@@ -134,7 +133,7 @@ namespace YLFramework.Editor.Domain
             float width = window.position.width;
             float height = window.position.height;
             var body = new Rect(0, ToolbarHeight, width, Mathf.Max(0, height - ToolbarHeight - FooterHeight));
-            if (width < MinListWidth + DividerWidth + MinDetailWidth)
+            if (width < MinListWidth + WindowDivider.Width + MinDetailWidth)
             {
                 int page = GUI.Toolbar(new Rect(6, body.y + 4, width - 12, 22), showDetails ? 1 : 0,
                     new[] { noun + "列表", noun + "详情" });
@@ -156,49 +155,15 @@ namespace YLFramework.Editor.Domain
             }
             else
             {
-                float x = Mathf.Clamp(Mathf.Round(width * split), MinListWidth, width - MinDetailWidth - DividerWidth);
-                DrawDivider(window, ref split, new Rect(x, body.y, DividerWidth, body.height));
-                left(new Rect(0, body.y, x, body.height));
-                right(new Rect(x + DividerWidth, body.y, width - x - DividerWidth, body.height));
+                var panes = _divider.Draw(window, body, ref split, MinListWidth, MinDetailWidth);
+                left(panes.Left);
+                right(panes.Right);
             }
 
             var bar = new Rect(0, height - FooterHeight, width, FooterHeight);
             GUI.Box(bar, GUIContent.none, EditorStyles.toolbar);
             GUI.Label(new Rect(8, bar.y, width - 16, bar.height), new GUIContent(status, status), EditorStyles.miniLabel);
         }
-
-        private void DrawDivider(EditorWindow window, ref float split, Rect rect)
-        {
-            int control = GUIUtility.GetControlID(FocusType.Passive, rect);
-            var evt = Event.current;
-            EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeHorizontal);
-            switch (evt.GetTypeForControl(control))
-            {
-                case EventType.MouseDown when evt.button == 0 && rect.Contains(evt.mousePosition):
-                    GUIUtility.hotControl = control;
-                    _dragOffset = evt.mousePosition.x - rect.x;
-                    evt.Use();
-                    break;
-                case EventType.MouseDrag when GUIUtility.hotControl == control:
-                    float width = window.position.width;
-                    split = Mathf.Clamp(evt.mousePosition.x - _dragOffset,
-                        MinListWidth, width - MinDetailWidth - DividerWidth) / width;
-                    evt.Use();
-                    window.Repaint();
-                    break;
-                case EventType.MouseUp when GUIUtility.hotControl == control:
-                    GUIUtility.hotControl = 0;
-                    evt.Use();
-                    break;
-                case EventType.Repaint:
-                    var color = GUIUtility.hotControl == control ? GUI.skin.settings.selectionColor : SeparatorColor;
-                    EditorGUI.DrawRect(new Rect(rect.center.x, rect.y, 1, rect.height), color);
-                    break;
-            }
-        }
-
-        private static Color SeparatorColor => EditorGUIUtility.isProSkin
-            ? new Color(0, 0, 0, 0.45f) : new Color(0, 0, 0, 0.2f);
 
         internal string DrawSearch(Rect rect, string value, string placeholder)
         {
@@ -341,7 +306,7 @@ namespace YLFramework.Editor.Domain
             {
                 EditorGUIUtility.PingObject(target);
             }
-            EditorGUI.DrawRect(new Rect(rect.x, header.yMax + 6, rect.width, 1), SeparatorColor);
+            EditorGUI.DrawRect(new Rect(rect.x, header.yMax + 6, rect.width, 1), WindowDivider.SeparatorColor);
 
             rect.yMin = header.yMax + 12;
             rect.xMin += 8;

@@ -134,7 +134,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             string path = _root + "/CurrentProfile.asset";
             AssetDatabase.CreateAsset(child, path);
             AssetDatabase.SaveAssetIfDirty(child);
-            var fingerprintMethod = typeof(HybridCLRBuildPipeline).GetMethod("SettingsFingerprint",
+            var fingerprintMethod = typeof(HybridCLRBuildFingerprint).GetMethod("SettingsFingerprint",
                 BindingFlags.NonPublic | BindingFlags.Static);
             string Fingerprint(HybridCLRBuildProfile value)
             {
@@ -253,7 +253,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                     _profile.baselineDirectory = _profile.generatedAssetDirectory;
                     break;
             }
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateInputPaths(_profile));
+            Assert.Throws<InvalidDataException>(() => HybridCLRPayloadStore.ValidateInputPaths(_profile));
         }
 
         [Test]
@@ -262,7 +262,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             Directory.CreateDirectory(global::YLFramework.Testing.PackageTestPaths.Physical(_profile.generatedAssetDirectory));
             var file = _profile.generatedAssetDirectory + "/user-file.bytes";
             File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(file), "user-content");
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateInputPaths(_profile));
+            Assert.Throws<InvalidDataException>(() => HybridCLRPayloadStore.ValidateInputPaths(_profile));
             Assert.That(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(file)), Is.EqualTo("user-content"));
         }
 
@@ -275,7 +275,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var before = AssetDatabase.AssetPathToGUID(_profile.generatedAssetDirectory + "/hybridclr/assemblies");
             var baseline = CreateFormatFixture();
             var inputs = FixtureInputs();
-            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.CommitPayloads(_profile, baseline.InitialManifest, inputs));
+            Assert.DoesNotThrow(() => HybridCLRPayloadStore.CommitPayloads(_profile, baseline.InitialManifest, inputs));
             Assert.That(AssetDatabase.AssetPathToGUID(_profile.generatedAssetDirectory + "/hybridclr/assemblies"), Is.EqualTo(before));
         }
 
@@ -285,7 +285,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var bytes = new byte[] { 1, 2, 3 };
             var path = _temporary + "/owned.bytes";
             File.WriteAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path), bytes);
-            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.WriteOwned(_temporary, "owned.bytes", bytes,
+            Assert.DoesNotThrow(() => HybridCLRPayloadStore.WriteOwned(_temporary, "owned.bytes", bytes,
                 (_, _) => throw new InvalidOperationException("An unchanged payload should not be replaced."), _ => { }));
             CollectionAssert.AreEqual(bytes, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path)));
         }
@@ -297,7 +297,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var replacement = new byte[] { 4, 5, 6 };
             File.WriteAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_temporary + "/owned.bytes"), original);
             var calls = 0;
-            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.WriteOwned(_temporary, "owned.bytes", replacement, (from, to) =>
+            Assert.DoesNotThrow(() => HybridCLRPayloadStore.WriteOwned(_temporary, "owned.bytes", replacement, (from, to) =>
             {
                 calls++;
                 if (calls <= 2)
@@ -316,21 +316,21 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         {
             const string Url = "https://gitee.com/focus-creative-games/hybridclr_unity.git#v9.0.3";
             const string Hash = "6cadd24d101f4cbd00cd80190106f6621132d24d";
-            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.ValidateGitProvenance("9.0.3", "Git", Url, "git", Url, Hash, "", ""));
-            Assert.Throws<InvalidOperationException>(() => HybridCLRBuildPipeline.ValidateGitProvenance("9.0.3", "Git", Url, "git", Url, new string('a', 40), "", ""));
-            Assert.Throws<InvalidOperationException>(() => HybridCLRBuildPipeline.ValidateGitProvenance("9.0.3", "Git", Url, "git", Url, Hash, "v7.3.0", Hash));
-            Assert.Throws<InvalidOperationException>(() => HybridCLRBuildPipeline.ValidateGitProvenance("9.0.3", "Embedded", Url, "git", Url, Hash, "", ""));
+            Assert.DoesNotThrow(() => HybridCLRBuildEnvironment.ValidateGitProvenance("9.0.3", "Git", Url, "git", Url, Hash, "", ""));
+            Assert.Throws<InvalidOperationException>(() => HybridCLRBuildEnvironment.ValidateGitProvenance("9.0.3", "Git", Url, "git", Url, new string('a', 40), "", ""));
+            Assert.Throws<InvalidOperationException>(() => HybridCLRBuildEnvironment.ValidateGitProvenance("9.0.3", "Git", Url, "git", Url, Hash, "v7.3.0", Hash));
+            Assert.Throws<InvalidOperationException>(() => HybridCLRBuildEnvironment.ValidateGitProvenance("9.0.3", "Embedded", Url, "git", Url, Hash, "", ""));
         }
 
         [Test]
         public void SuccessfulBuildReportWithoutAnExecutableAndNativeAssemblyIsNotPlayerSuccess()
         {
             var exe = _temporary + "/NotARealPlayer.exe";
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidatePlayerOutputs(exe, exe));
+            Assert.Throws<InvalidDataException>(() => HybridCLRBuildEnvironment.ValidatePlayerOutputs(exe, exe));
             File.WriteAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(exe), new byte[] { 1, 2, 3 });
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidatePlayerOutputs(exe, exe));
+            Assert.Throws<InvalidDataException>(() => HybridCLRBuildEnvironment.ValidatePlayerOutputs(exe, exe));
             File.WriteAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_temporary + "/GameAssembly.dll"), new byte[] { 4, 5, 6 });
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidatePlayerOutputs(exe, _temporary + "/Other.exe"));
+            Assert.Throws<InvalidDataException>(() => HybridCLRBuildEnvironment.ValidatePlayerOutputs(exe, _temporary + "/Other.exe"));
         }
 
         [Test]
@@ -355,14 +355,14 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var right = new global::HybridCLR.Meta.GenericClass(box, new System.Collections.Generic.List<TypeSig>
                 { new GenericInstSig(new ClassSig(nested), new ValueTypeSig(b)) });
             Assert.That(left.ToTypeSig().FullName, Is.EqualTo(right.ToTypeSig().FullName), "This must cover a real scope collision, not different type names.");
-            Assert.That(HybridCLRBuildPipeline.NativeTypeRequirement(left), Is.Not.EqualTo(HybridCLRBuildPipeline.NativeTypeRequirement(right)));
+            Assert.That(HybridCLRAotVerification.NativeTypeRequirement(left), Is.Not.EqualTo(HybridCLRAotVerification.NativeTypeRequirement(right)));
         }
 
         [TestCase(true, false)]
         [TestCase(false, true)]
         [TestCase(true, true)]
         public void ScriptOnlyOrVisualStudioExportIsNotACompletedNativeExecutableBuild(bool scripts, bool solution) =>
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateExecutableBuildMode(scripts, solution));
+            Assert.Throws<InvalidDataException>(() => HybridCLRBuildEnvironment.ValidateExecutableBuildMode(scripts, solution));
 
         [Test]
         public void NativeGenericTypeRequirementsDistinguishDifferentValueTypeInstantiations()
@@ -373,20 +373,20 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             module.Types.Add(type);
             var first = new global::HybridCLR.Meta.GenericClass(type, new System.Collections.Generic.List<TypeSig> { module.CorLibTypes.Int32 });
             var second = new global::HybridCLR.Meta.GenericClass(type, new System.Collections.Generic.List<TypeSig> { module.CorLibTypes.Int64 });
-            Assert.That(HybridCLRBuildPipeline.NativeTypeRequirement(first), Is.Not.EqualTo(HybridCLRBuildPipeline.NativeTypeRequirement(second)));
+            Assert.That(HybridCLRAotVerification.NativeTypeRequirement(first), Is.Not.EqualTo(HybridCLRAotVerification.NativeTypeRequirement(second)));
         }
 
         [Test]
         public void MissingNativeToolsFailBeforeAnInstallerOrPlayerBuildIsStarted()
         {
-            Assert.Throws<InvalidOperationException>(() => HybridCLRBuildPipeline.ValidateNativeToolchain(_temporary + "/missing.exe", _temporary));
+            Assert.Throws<InvalidOperationException>(() => HybridCLRBuildEnvironment.ValidateNativeToolchain(_temporary + "/missing.exe", _temporary));
         }
 
         [Test]
         public void PlayerOptionsCannotBuildAnotherTargetOrOverwriteAnotherPlayer()
         {
             var options = new BuildPlayerOptions { target = BuildTarget.Android, targetGroup = BuildTargetGroup.Android };
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidatePlayerOptions(_profile, options));
+            Assert.Throws<InvalidDataException>(() => HybridCLRBuildEnvironment.ValidatePlayerOptions(_profile, options));
             Assert.That(Directory.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(_profile.baselineDirectory)), Is.False);
         }
 
@@ -402,7 +402,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         public void UnrelatedEmptyGeneratedDirectoryIsNotClaimed()
         {
             Directory.CreateDirectory(global::YLFramework.Testing.PackageTestPaths.Physical(_profile.generatedAssetDirectory + "/UserData"));
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateInputPaths(_profile));
+            Assert.Throws<InvalidDataException>(() => HybridCLRPayloadStore.ValidateInputPaths(_profile));
             Assert.That(Directory.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(_profile.generatedAssetDirectory + "/UserData")), Is.True);
         }
 
@@ -412,7 +412,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         [TestCase("9.0.3", "9.0.3", "9.0.3\n")]
         public void PackageAndInstalledVersionsMustMatchExactly(string resolved, string declared, string installed)
         {
-            Assert.Throws<InvalidOperationException>(() => HybridCLRBuildPipeline.ValidateSupportedVersions(resolved, declared, installed));
+            Assert.Throws<InvalidOperationException>(() => HybridCLRBuildEnvironment.ValidateSupportedVersions(resolved, declared, installed));
         }
 
         [Test]
@@ -420,16 +420,16 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         {
             var baseline = CreateFormatFixture();
             var inputs = FixtureInputs();
-            HybridCLRBuildPipeline.CommitPayloads(_profile, baseline.InitialManifest, inputs);
+            HybridCLRPayloadStore.CommitPayloads(_profile, baseline.InitialManifest, inputs);
             var address = baseline.InitialManifest.HotUpdateAssemblies[0].Address;
             var path = _profile.generatedAssetDirectory + "/" + address;
             var guid = AssetDatabase.AssetPathToGUID(path);
             var manifestPath = _profile.generatedAssetDirectory + "/" + HybridCLRManifest.ManifestPath;
             var original = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(manifestPath));
-            HybridCLRBuildPipeline.CommitPayloads(_profile, baseline.InitialManifest, inputs);
+            HybridCLRPayloadStore.CommitPayloads(_profile, baseline.InitialManifest, inputs);
             Assert.That(AssetDatabase.AssetPathToGUID(path), Is.EqualTo(guid));
             File.WriteAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(inputs.HotUpdate.Single().Path), new byte[] { 1, 2, 3 });
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.CommitPayloads(_profile, baseline.InitialManifest, inputs));
+            Assert.Throws<InvalidDataException>(() => HybridCLRPayloadStore.CommitPayloads(_profile, baseline.InitialManifest, inputs));
             CollectionAssert.AreEqual(original, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(manifestPath)));
             Assert.That(AssetImporter.GetAtPath(path).assetBundleName, Is.Empty);
         }
@@ -468,12 +468,12 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         {
             var baseline = CreateFormatFixture();
             var inputs = FixtureInputs();
-            HybridCLRBuildPipeline.CommitPayloads(_profile, baseline.InitialManifest, inputs);
+            HybridCLRPayloadStore.CommitPayloads(_profile, baseline.InitialManifest, inputs);
             _workspaceRoot = _temporary + "/OfficialBuild";
             Assert.That(Directory.Exists(_workspaceRoot), Is.False);
             Directory.CreateDirectory(_workspaceRoot);
             var report = new HybridCLRBuildReport { Manifest = baseline.InitialManifest };
-            HybridCLRBuildPipeline.PublishResources(report, _profile, default, null, _workspaceRoot);
+            HybridCLRResourcePublisher.PublishResources(report, _profile, default, null, _workspaceRoot);
             Assert.That(report.ResourceBuild, Is.TypeOf<ResourceEditorBuildReport>());
             Assert.That(report.ResourceBuild.Result.Error, Is.Null.Or.Empty, report.ResourceBuild.Summary);
             Assert.That(report.ResourceBuild.IsContentUpdate, Is.False);
@@ -488,7 +488,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var canceledWorkspace = _temporary + "/CanceledBuild";
             Assert.That(Directory.Exists(canceledWorkspace), Is.False);
             Directory.CreateDirectory(canceledWorkspace);
-            Assert.Throws<OperationCanceledException>(() => HybridCLRBuildPipeline.PublishResources(canceled, _profile, new CancellationToken(true), null, canceledWorkspace));
+            Assert.Throws<OperationCanceledException>(() => HybridCLRResourcePublisher.PublishResources(canceled, _profile, new CancellationToken(true), null, canceledWorkspace));
             Assert.That(canceled.ResourceBuild, Is.Null);
             Assert.That(File.Exists(canceledWorkspace + "/addressables_content_state.bin"), Is.False);
             CollectionAssert.AreEqual(state, File.ReadAllBytes(report.ResourceBuild.ContentStatePath));
@@ -503,9 +503,9 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var baseline = CreateFormatFixture();
             var changed = WriteAssembly("Hot.Entry", "Base");
             var inputs = HybridCLRAssemblyAnalysis.Analyze(new[] { changed }, new[] { _temporary + "/Aot/Base.dll" });
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidatePatchSet(baseline, inputs));
+            Assert.Throws<InvalidDataException>(() => HybridCLRAotVerification.ValidatePatchSet(baseline, inputs));
             var renamed = HybridCLRAssemblyAnalysis.Analyze(new[] { WriteAssembly("Hot.Other") }, new[] { _temporary + "/Aot/Base.dll" });
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidatePatchSet(baseline, renamed));
+            Assert.Throws<InvalidDataException>(() => HybridCLRAotVerification.ValidatePatchSet(baseline, renamed));
         }
 
         [Test]
@@ -546,7 +546,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var inputs = ProjectInputs();
             SelectProjectAssemblies(_profile, "Project.A");
             var first = ProjectManifest(_profile, inputs);
-            HybridCLRBuildPipeline.CommitPayloads(_profile, first, inputs);
+            HybridCLRPayloadStore.CommitPayloads(_profile, first, inputs);
             var sharedPath = _profile.generatedAssetDirectory + "/" + HybridCLRManifest.PayloadAddress("Shared", false);
             var sharedBytes = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(sharedPath));
             var sharedGuid = AssetDatabase.AssetPathToGUID(sharedPath);
@@ -563,7 +563,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             AssetDatabase.CreateAsset(other, _root + "/OtherProfile.asset");
             SelectProjectAssemblies(other, "Project.B");
             AssetDatabase.SaveAssetIfDirty(other);
-            HybridCLRBuildPipeline.CommitPayloads(other, ProjectManifest(other, inputs), inputs);
+            HybridCLRPayloadStore.CommitPayloads(other, ProjectManifest(other, inputs), inputs);
 
             Assert.That(File.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(_profile.generatedAssetDirectory + "/" + HybridCLRManifest.PayloadAddress("Project.B", false))), Is.False);
             Assert.That(File.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(other.generatedAssetDirectory + "/" + HybridCLRManifest.PayloadAddress("Project.A", false))), Is.False);
@@ -689,11 +689,11 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var patch = HybridCLRAssemblyAnalysis.Analyze(new[] { otherPath }, new[] { aot.Path });
             if (registered)
             {
-                Assert.DoesNotThrow(() => HybridCLRBuildPipeline.ValidatePatchSet(frozen, patch));
+                Assert.DoesNotThrow(() => HybridCLRAotVerification.ValidatePatchSet(frozen, patch));
             }
             else
             {
-                Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidatePatchSet(frozen, patch));
+                Assert.Throws<InvalidDataException>(() => HybridCLRAotVerification.ValidatePatchSet(frozen, patch));
             }
         }
 
@@ -723,7 +723,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
 
         private static void ValidateBinding(HybridCLRBuildProfile selected, HybridCLRBuildBaseline baseline)
         {
-            var method = typeof(HybridCLRBuildPipeline).GetMethod("ValidateBaselineBinding", BindingFlags.NonPublic | BindingFlags.Static);
+            var method = typeof(HybridCLRBuildFingerprint).GetMethod("ValidateBaselineBinding", BindingFlags.NonPublic | BindingFlags.Static);
             Assert.That(method, Is.Not.Null);
             try
             {
@@ -750,7 +750,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         {
             try
             {
-                return (HybridCLRManifest)typeof(HybridCLRBuildPipeline).GetMethod("CreateManifest", BindingFlags.Static | BindingFlags.NonPublic)
+                return (HybridCLRManifest)typeof(HybridCLRAssemblyCompiler).GetMethod("CreateManifest", BindingFlags.Static | BindingFlags.NonPublic)
                     .Invoke(null, new object[] { selected, inputs });
             }
             catch (TargetInvocationException error) when (error.InnerException != null)
@@ -780,9 +780,9 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         {
             var stale = WriteAssembly("Hot.Entry");
             Assert.That(File.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(stale)), Is.True);
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.VerifyCompiledOutputs(Array.Empty<string>(), new[] { "Hot.Entry" }));
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.VerifyCompiledOutputs(new[] { stale }, new[] { "Another" }));
-            Assert.That(HybridCLRBuildPipeline.VerifyCompiledOutputs(new[] { stale }, new[] { "Hot.Entry" }).Single().Name, Is.EqualTo("Hot.Entry"));
+            Assert.Throws<InvalidDataException>(() => HybridCLRAssemblyCompiler.VerifyCompiledOutputs(Array.Empty<string>(), new[] { "Hot.Entry" }));
+            Assert.Throws<InvalidDataException>(() => HybridCLRAssemblyCompiler.VerifyCompiledOutputs(new[] { stale }, new[] { "Another" }));
+            Assert.That(HybridCLRAssemblyCompiler.VerifyCompiledOutputs(new[] { stale }, new[] { "Hot.Entry" }).Single().Name, Is.EqualTo("Hot.Entry"));
         }
 
         [TestCase("missing-marker")]

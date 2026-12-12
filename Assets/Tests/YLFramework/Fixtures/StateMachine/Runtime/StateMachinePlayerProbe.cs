@@ -69,10 +69,12 @@ namespace YLFramework.StateMachine.Acceptance
                 isEditor = Application.isEditor,
                 platform = Application.platform.ToString(),
                 unityVersion = Application.unityVersion,
-#if ENABLE_MONO
+#if ENABLE_IL2CPP
+                backend = "IL2CPP",
+#elif ENABLE_MONO
                 backend = "Mono",
 #else
-                backend = "NotMono",
+                backend = "Unknown",
 #endif
                 pid = System.Diagnostics.Process.GetCurrentProcess().Id,
                 token = runToken,
@@ -106,8 +108,9 @@ namespace YLFramework.StateMachine.Acceptance
                     Require((File.GetAttributes(ownerPath) & FileAttributes.ReparsePoint) == 0, "Linked Player owner markers are not accepted.");
                     var owner = JsonUtility.FromJson<PlayerOwner>(File.ReadAllText(ownerPath));
                     Require(owner != null && owner.schemaVersion == 1 && owner.token == runToken, "The Player owner marker does not match this build's serialized token.");
-                    Require(!_report.isEditor && _report.platform == "WindowsPlayer" && _report.backend == "Mono",
-                        "Only an actual Windows Mono Player can satisfy this acceptance.");
+                    Require(!_report.isEditor && _report.platform == "WindowsPlayer" &&
+                        (_report.backend == "Mono" || _report.backend == "IL2CPP"),
+                        "Only an actual Windows Mono or IL2CPP Player can satisfy this acceptance.");
                 }
                 catch (Exception error)
                 {

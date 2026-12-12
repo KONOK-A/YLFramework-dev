@@ -1,7 +1,7 @@
 {
     "name": "YLFramework.Equipment",
     "rootNamespace": "YLFramework.Equipment",
-    "references": ["YLFramework.Runtime", "Unity.Addressables"],
+    "references": ["YLFramework.Runtime"],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using YLFramework.Attributes;
 using YLFramework.Skill;
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Skill
 {
@@ -72,35 +73,8 @@ namespace YLFramework.Editor.Skill
 
 
         /// <summary>扫描并返回新的可加载技能源配表列表，用于全局 ID 占用检查。</summary>
-        internal static List<SkillsConfig> GetAllConfigs()
-        {
-            List<SkillsConfig> allConfigs = new List<SkillsConfig>();
-
-            string[] guids = AssetDatabase.FindAssets(string.Format("t:{0}", typeof(SkillsConfig).FullName));
-            if (guids == null || guids.Length == 0)
-            {
-                return allConfigs;
-            }
-
-            foreach (var item in guids)
-            {
-                string assetpath = AssetDatabase.GUIDToAssetPath(item);
-                if (string.IsNullOrEmpty(assetpath))
-                {
-                    continue;
-                }
-
-                SkillsConfig config = AssetDatabase.LoadAssetAtPath<SkillsConfig>(assetpath);
-                if (config == null)
-                {
-                    continue;
-                }
-
-                allConfigs.Add(config);
-            }
-
-            return allConfigs;
-        }
+        internal static List<SkillsConfig> GetAllConfigs() =>
+            DomainAssetOwnership.FindConfigs(new List<SkillsConfig>());
     }
 
 

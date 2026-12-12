@@ -13,7 +13,7 @@ Overlap 提供同步、调用方缓冲的二维/三维 Query 与 Cast，以及�
 | Query、几何、Detector | `YLFramework.Overlap` | `YLFramework.Overlap` |
 | 自定义 Inspector / Gizmos | `YLFramework.Editor.Overlap` | `YLFramework.Overlap.Editor` |
 
-Runtime 依赖主包 `YLFramework.Runtime`，Editor 依赖本包 Runtime 与主包 `YLFramework.Editor`。本地 UPM 与 Git 自有依赖来源见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
+Runtime 只依赖 Unity 和基础类库，Editor 依赖本包 Runtime 与主包 `YLFramework.Editor`。本地 UPM 与 Git 自有依赖来源见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
 
 ## 选择入口
 

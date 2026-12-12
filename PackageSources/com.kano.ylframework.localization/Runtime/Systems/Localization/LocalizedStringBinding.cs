@@ -124,8 +124,6 @@ namespace YLFramework.Localization
             _session.NotifyChanged();
             try
             {
-                foreach (var variable in _variables.Values)
-                    variable.Resume();
                 _reference = Copy(_template);
                 _changed = value =>
                 {
@@ -181,18 +179,6 @@ namespace YLFramework.Localization
                 _apply(_value);
             }
             catch (Exception error) { Fail(error); }
-        }
-
-        void ILocalizationBinding.Suspend()
-        {
-            if (IsDisposed)
-                return;
-            ++_generation;
-            ClearReference();
-            foreach (var variable in _variables.Values)
-                variable.Suspend();
-            IsReady = false;
-            _isPending = false;
         }
 
         private void ClearReference()

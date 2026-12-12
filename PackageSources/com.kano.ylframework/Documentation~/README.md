@@ -16,6 +16,21 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 | 查找编辑器窗口、右键命令和项目设置 | [编辑器入口](Modules/Editor.md#编辑器入口) |
 | 理解或扩展框架 | [架构](Architecture.md) · [代码规范](CodingStyle.md) · [Editor 扩展](Modules/Editor.md) |
 
+## 旧代码迁移
+
+升级时同步更新主包与选装包，重新编译业务程序集、生成绑定和按签名查找方法的工具。下表列出的旧签名已移除。现有 Unity 序列化字段、资源地址、存档和工作簿键保持原样。
+
+| 原用法 | 当前用法 |
+|---|---|
+| 通过只读属性注销委托、清空监听或回收对象 | [Binding](Modules/Binding.md) 的订阅者保存注册句柄，调用 `Unregister()` 退订。无参观察依赖 `IEventSource`。把清理责任留给具体属性拥有者 |
+| 把映射属性当作池对象归还 | 对 `MappedProperty` 调用 `Dispose()` 或通过 `IUnregister` 解除源订阅 |
+| 直接修改或替换 IOC 的 `Mappings`、`Instances`、`RelationshipMappings` | 使用 [IOC](Modules/IOC.md) 注册方法。查询使用 `IsRegistered` 或 `GetRegistrationSnapshot()`。自定义 `IIOCContainer` 实现也需提供此方法 |
+| 保留 `TableIndex.Dictionary` 或使用 `Get` 跟踪实时变化 | 用 [TableIndex](Modules/Table.md) 的 `KeyCount`、`ContainsKey`、`GetKeys` 和 `Get` 查询快照，频繁查询使用 `CopyTo`。移除空操作 `Table.Update()` |
+| `HttpManager.PostBody(url, dictionary, headers)` | 使用 [PostJson](Modules/Http.md) 序列化字典。原始字符串仍使用 `PostBody` |
+| `component.RemoveAllEvent(eventType)` | 旧方法忽略类型。保留原来清空全部代码监听的行为用 `RemoveAllEvent()`，只清某一类用 [UnregisterEvent](Modules/Events.md) |
+| `InOutBounce(start, end, pos, bounciness)` | 删除第四个实参。[弹跳曲线](Modules/Action.md) 输出不变 |
+| 直接使用内置 Tar、BZip2 或 Lzw 类型 | 使用方自行接入对应格式的库。框架保留 [Zip 和 GZip](Modules/ZipTool.md) 接口 |
+
 ## 主包能力
 
 ### 基础机制

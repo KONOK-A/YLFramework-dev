@@ -18,7 +18,7 @@
 | Module 派生类型 | `YLFramework.Core` | 主包 `YLFramework.Runtime` |
 | 资源作者/发布 API | `YLFramework.Editor.Resource` | 主包 `YLFramework.Editor` |
 
-本包 Runtime 还引用 `HybridCLR.Runtime`，Editor 引用官方 Runtime / Editor 和主包 Runtime / Editor。功能目录与 namespace 不等于额外 DLL，不按目录名猜程序集。
+本包 Runtime 还引用 `HybridCLR.Runtime`，Editor 引用本包 Runtime、官方 Editor 和主包 Runtime / Editor。功能目录与 namespace 不等于额外 DLL，不按目录名猜程序集。
 
 ### SDK 与 Native 门禁
 

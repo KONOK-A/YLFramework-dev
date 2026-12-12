@@ -250,6 +250,11 @@ namespace YLFramework.Tests.Resource
 
                 var scope = scroll.Q<Foldout>("workbench-snapshot-scopes");
                 var scopeRows = scope.Q(scope.name + "-rows");
+                // 键盘导航从已激活窗口的按钮出发，避免窗口首次激活打断行焦点。
+                window.Focus();
+                yield return WaitFor(() => EditorWindow.focusedWindow == window);
+                locate.Focus();
+                yield return WaitFor(() => scroll.focusController.focusedElement == locate);
                 scroll.AddToClassList("yl-focus-keyboard");
                 Submit(locate);
                 yield return WaitFor(() => scopeRows.childCount == 1 &&

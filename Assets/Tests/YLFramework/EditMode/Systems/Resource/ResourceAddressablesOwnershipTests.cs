@@ -4,6 +4,7 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
@@ -71,6 +72,58 @@ namespace YLFramework.Tests.Resource
             lease.Dispose();
             retained.Dispose();
             var stop = startup.StopAsync();
+            yield return Wait(stop);
+            Assert.That(stop.TakeResult(), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator ProjectAddressesShareKeysButKeepCancellationAndLeaseOwnershipIndependent()
+        {
+            var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);
+            using var start = startup.StartAsync();
+            yield return Wait(start);
+            start.TakeResult();
+
+            var system = startup.Resources;
+            var address = new ResourceAddress("ownership", "message");
+            using var scope = system.CreateScope("address-test");
+            Assert.That(system.TryAcquireLoaded<TextAsset>(address, out _), Is.False);
+            Assert.That(scope.TryGetLoaded<TextAsset>(address, out _), Is.False);
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            using var canceled = system.AcquireAssetAsync<TextAsset>(address, cancellation.Token);
+            using var canceledBorrow = scope.LoadAssetAsync<TextAsset>(address, cancellation.Token);
+            var acquireError = Assert.Throws<OperationCanceledException>(() => canceled.GetAwaiter().GetResult());
+            var borrowError = Assert.Throws<OperationCanceledException>(() => canceledBorrow.GetAwaiter().GetResult());
+            Assert.That(acquireError.CancellationToken, Is.EqualTo(cancellation.Token));
+            Assert.That(borrowError.CancellationToken, Is.EqualTo(cancellation.Token));
+            Assert.That(Count(system), Is.Zero);
+
+            using var typed = scope.LoadAssetAsync<TextAsset>(address);
+            using var keyed = scope.LoadAssetAsync<TextAsset>("ownership/message");
+            yield return Wait(typed);
+            yield return Wait(keyed);
+            var asset = typed.TakeResult();
+            Assert.That(keyed.TakeResult(), Is.SameAs(asset));
+            Assert.That(scope.TryGetLoaded<TextAsset>(address, out var borrowed), Is.True);
+            Assert.That(borrowed, Is.SameAs(asset));
+            Assert.That(Count(system), Is.EqualTo(1));
+
+            Assert.That(system.TryAcquireLoaded<TextAsset>(address, out var retained), Is.True);
+            using (retained)
+            using (var independent = system.AcquireAssetAsync<TextAsset>("ownership/message"))
+            {
+                yield return Wait(independent);
+                using var lease = independent.TakeResult();
+                Assert.That(Count(system), Is.EqualTo(3));
+                using var close = scope.CloseAsync();
+                yield return Wait(close);
+                Assert.That(close.TakeResult(), Is.True);
+                Assert.That(retained.Asset, Is.SameAs(asset));
+                Assert.That(lease.Asset, Is.SameAs(asset));
+            }
+            Assert.That(Count(system), Is.Zero);
+            using var stop = startup.StopAsync();
             yield return Wait(stop);
             Assert.That(stop.TakeResult(), Is.True);
         }

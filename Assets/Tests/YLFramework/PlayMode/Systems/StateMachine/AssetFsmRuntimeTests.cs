@@ -20,6 +20,8 @@ namespace YLFramework.Tests.Extensions.Behavior
             public readonly List<string> Events = new List<string>();
             public Action<ProbeState> Enter;
             public Action<ProbeState> Exit;
+            public Action<ProbeState> Update;
+            public Action<ProbeState> LateUpdate;
             public RuntimeFsmControllerInstance FailedInstance;
         }
 
@@ -38,6 +40,10 @@ namespace YLFramework.Tests.Extensions.Behavior
                 Context?.Events.Add(CurrentStateInfo.Data.name + ".exit");
                 Context?.Exit?.Invoke(this);
             }
+
+            public override void OnUpdate() => Context?.Update?.Invoke(this);
+
+            public override void OnLateUpdate() => Context?.LateUpdate?.Invoke(this);
         }
 
         [Preserve]
@@ -158,6 +164,111 @@ namespace YLFramework.Tests.Extensions.Behavior
             yield return null;
             Assert.That(!clone, Is.True);
             Assert.That(source && second.RuntimeFsmController[0], Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator NestedEntryKeepsTheTransitionThatReachedTheCurrentState()
+        {
+            var trace = new Trace();
+            var controller = Host(Asset("NestedTransition"), "A", trace);
+            yield return null;
+            trace.Enter = state =>
+            {
+                if (state.CurrentStateInfo.Data.name == "Run")
+                {
+                    state.Controller.SetBool("Go", false);
+                }
+            };
+            controller.SetBool("Go", true);
+            var current = controller.GetCurrentStateInfo(0);
+            Assert.That(current.Data.name, Is.EqualTo("Idle"));
+            Assert.That(controller.GetCurrentTransition(0).ToState, Is.SameAs(current));
+            Assert.That(controller.GetCurrentTransition(0).Data.fromStateName, Is.EqualTo("Run"));
+        }
+
+        [UnityTest]
+        public IEnumerator LeavingParentDuringChildExitCannotEnterAnOrphanedChild()
+        {
+            var source = Asset("ParentExit");
+            source.states.Clear();
+            source.transitions.Clear();
+            source.states.Add(Node("Parent", true, true));
+            source.states.Add(Node("Outside"));
+            source.states.Add(Node("First", true, false, "Parent"));
+            source.states.Add(Node("Next", false, false, "Parent"));
+            source.transitions.Add(Transition("First", "Next", "Go", 1));
+            source.transitions.Add(Transition("Parent", "Outside", "Fire", 1));
+            var trace = new Trace();
+            var controller = Host(source, "A", trace);
+            yield return null;
+            trace.Exit = state =>
+            {
+                if (state.CurrentStateInfo.Data.name == "First")
+                {
+                    state.Controller.SetTrigger("Fire");
+                }
+            };
+            controller.SetBool("Go", true);
+            var current = controller.GetCurrentStateInfo(0);
+            Assert.That(current.Data.name, Is.EqualTo("Outside"));
+            Assert.That(current.Instance.GetCurrentState("Parent"), Is.Null);
+            Assert.That(trace.Events, Does.Not.Contain("Next.enter"));
+            Assert.That(controller.GetCurrentTransition(0).ToState, Is.SameAs(current));
+        }
+
+        [UnityTest]
+        public IEnumerator ExitingAncestorRejectsGrandchildTransitionWithoutConsumingItsTrigger()
+        {
+            var source = Asset("AncestorExit");
+            source.states.Clear();
+            source.transitions.Clear();
+            source.states.Add(Node("Parent", true, true));
+            source.states.Add(Node("Outside"));
+            source.states.Add(Node("Child", true, true, "Parent"));
+            source.states.Add(Node("First", true, false, "Parent", "Child"));
+            source.states.Add(Node("Next", false, false, "Parent", "Child"));
+            source.transitions.Add(Transition("Parent", "Outside", "Go", 1));
+            source.transitions.Add(Transition("First", "Next", "Fire", 1));
+            var trace = new Trace();
+            var controller = Host(source, "A", trace);
+            yield return null;
+
+            var instance = controller.GetCurrentStateInfo(0).Instance;
+            Assert.That(instance.GetCurrentState("Child").Data.name, Is.EqualTo("First"));
+            trace.Exit = state =>
+            {
+                if (state.CurrentStateInfo.Data.name == "Parent")
+                {
+                    state.Controller.SetTrigger("Fire");
+                }
+            };
+            controller.SetBool("Go", true);
+
+            var outside = controller.GetCurrentStateInfo(0);
+            Assert.That(outside, Is.Not.Null);
+            Assert.That(outside.Data.name, Is.EqualTo("Outside"));
+            Assert.That(controller.GetCurrentTransition(0).ToState, Is.SameAs(outside));
+            Assert.That(instance.GetCurrentState("Parent"), Is.Null);
+            Assert.That(instance.GetCurrentState("Child"), Is.Null);
+            Assert.That(trace.Events, Does.Not.Contain("Next.enter"));
+            Assert.That(controller.GetTrigger("Fire"), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator NestedPhaseUsesItsOwnStateSnapshot()
+        {
+            var trace = new Trace();
+            var controller = Host(Asset("NestedPhase"), "A", trace);
+            yield return null;
+            trace.Events.Clear();
+            trace.Update = state =>
+            {
+                trace.Events.Add("update");
+                state.CurrentStateInfo.Instance.LateUpdate();
+            };
+            trace.LateUpdate = _ => trace.Events.Add("late");
+            controller.GetCurrentStateInfo(0).Instance.Update();
+            CollectionAssert.AreEqual(new[] { "update", "late" }, trace.Events);
         }
 
         [UnityTest]

@@ -124,7 +124,7 @@ try {
             $manifest.dependencies['com.unity.addressables'] -ceq '1.29.0' -and $manifest.dependencies['com.unity.nuget.newtonsoft-json'] -ceq '3.2.1') 'Gameplay must declare its main, Addressables and Newtonsoft dependencies only.'
         foreach ($domain in @('Skill', 'Buff', 'Mission', 'Equipment')) {
             $runtime = Read-YLPackageEvidenceJson (Join-Path $root "Runtime/$domain/YLFramework.$domain.asmdef")
-            Check ($runtime.name -ceq "YLFramework.$domain" -and ($runtime.references -join ',') -ceq 'YLFramework.Runtime,Unity.Addressables' -and $runtime.overrideReferences) "$domain must use only the main runtime and Addressables, not another gameplay runtime or an implicit vendor assembly."
+            Check ($runtime.name -ceq "YLFramework.$domain" -and ($runtime.references -join ',') -ceq 'YLFramework.Runtime' -and $runtime.overrideReferences) "$domain must reference only the main runtime and explicitly declare any precompiled dependencies."
             $expected = if ($domain -cin @('Buff', 'Mission')) { 'Newtonsoft.Json.dll' } else { '' }
             Check (($runtime.precompiledReferences -join ',') -ceq $expected) "$domain must declare only its actual JSON binary consumption."
         }

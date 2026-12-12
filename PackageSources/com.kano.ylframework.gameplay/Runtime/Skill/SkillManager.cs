@@ -17,8 +17,8 @@ namespace YLFramework.Skill
     {
         private static readonly Dictionary<string, SkillsConfig> _configs = new(StringComparer.Ordinal);
         private static readonly Dictionary<SkillsConfig, AssetLease<SkillsConfig>> _leases = new();
-        private static readonly HashSet<ResourceRequest<AssetLease<SkillsConfig>>> _configLoads = new();
-        private static int _configGeneration;
+        private static readonly AssetLoadGroup<SkillsConfig> _configLoads = new(TryRegisterConfig,
+            "Skill config loading was cancelled by manager closure.");
         private static readonly List<IEquippableSkill> _hosts = new();
         private static readonly HashSet<IEquippableSkill> _closing = new();
         private static readonly HashSet<SkillsConfig> _removingConfigs = new();
@@ -67,6 +67,7 @@ namespace YLFramework.Skill
 
                 throw new InvalidOperationException($"技能配表名称重复: {config.name}");
             }
+            int generation = _configLoads.Generation;
             var ids = new HashSet<int>();
             foreach (var data in config.skills)
             {
@@ -82,6 +83,7 @@ namespace YLFramework.Skill
 
                 ResolveType(data.skillClassFullName, data.id, config.name);
             }
+            _configLoads.RequireCurrent(generation);
             _configs.Add(config.name, config);
         }
 
@@ -89,66 +91,28 @@ namespace YLFramework.Skill
         /// <remarks>同一资产已有管理器租约时释放本次取得的租约；登记失败也释放本次租约。</remarks>
         public static void LoadConfig(ResourceSystem resources, ResourceAddress address)
         {
-            if (resources == null)
-                throw new ArgumentNullException(nameof(resources));
-            if (!address.IsValid)
-            {
-                throw new ResourceException(ResourceError.InvalidAddress, "A Skill config requires an exact project/path address.");
-            }
-            string key = address.ProjectId + "/" + address.Path;
-            if (!resources.TryAcquireLoaded<SkillsConfig>(key, out var lease))
-            {
-                throw new ResourceException(ResourceError.InProgress, "The Skill config is not loaded. Use LoadConfigAsync: " + key);
-            }
-            RegisterConfig(lease);
+            _configLoads.Load(resources, address,
+                "The Skill config is not loaded. Use LoadConfigAsync: ");
         }
 
         /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
         public static async Task LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             if (resources == null)
+            {
                 throw new ArgumentNullException(nameof(resources));
+            }
             if (_isStopping)
+            {
                 throw new InvalidOperationException("技能配表正在关闭。");
-            int generation = _configGeneration;
-            using var request = resources.AcquireAsync<SkillsConfig>(address);
-            _configLoads.Add(request);
-            try
-            {
-                var lease = await request;
-                if (_isStopping || generation != _configGeneration)
-                {
-                    lease.Dispose();
-                    throw new OperationCanceledException("Skill config loading was cancelled by manager closure.");
-                }
-                RegisterConfig(lease);
             }
-            finally
-            {
-                _configLoads.Remove(request);
-            }
+            await _configLoads.LoadAsync(resources, address);
         }
 
-        /// <summary>接管本次根租约；重复登记或校验失败只归还本次取得的责任。</summary>
-        private static void RegisterConfig(AssetLease<SkillsConfig> lease)
+        private static bool TryRegisterConfig(AssetLease<SkillsConfig> lease)
         {
-            try
-            {
-                AddConfig(lease.Asset);
-                if (_leases.ContainsKey(lease.Asset))
-                {
-                    lease.Dispose();
-                }
-                else
-                {
-                    _leases.Add(lease.Asset, lease);
-                }
-            }
-            catch
-            {
-                lease.Dispose();
-                throw;
-            }
+            AddConfig(lease.Asset);
+            return _leases.TryAdd(lease.Asset, lease);
         }
 
         /// <summary>按登记时的资产名称取得源配表；未登记或名称为 null 时返回 null。</summary>
@@ -698,15 +662,11 @@ namespace YLFramework.Skill
             }
 
             _isStopping = true;
-            _configGeneration++;
             _depth++;
             var errors = new List<Exception>();
             try
             {
-                foreach (var request in new List<ResourceRequest<AssetLease<SkillsConfig>>>(_configLoads))
-                {
-                    request.Cancel();
-                }
+                _configLoads.CancelAll(errors);
                 foreach (var host in _hosts.ToArray())
                 {
                     try

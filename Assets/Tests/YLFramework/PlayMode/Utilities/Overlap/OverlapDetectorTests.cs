@@ -1175,6 +1175,78 @@ namespace YLFramework.Tests.Extensions.Behavior
         }
 
         [UnityTest]
+        public IEnumerator NestedSampleDuringSceneExitCancelsTheOldCycle() => InterruptSceneExit(false);
+
+        [UnityTest]
+        public IEnumerator RestartDuringSceneExitCancelsTheOldCycle() => InterruptSceneExit(true);
+
+        private IEnumerator InterruptSceneExit(bool restart)
+        {
+            // 共享默认物理场景的两个场景之间迁移，不会先触发组件的 OnDisable。
+            var first = SceneManager.CreateScene("YL.Detector.ExitA." + Guid.NewGuid().ToString("N"));
+            var second = SceneManager.CreateScene("YL.Detector.ExitB." + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var position = Vector3.up * 180;
+                var owner = NewObject(position);
+                SceneManager.MoveGameObjectToScene(owner, first);
+                var rig = new Rig(owner, _threeD);
+                var target = Target(position);
+                SceneManager.MoveGameObjectToScene(target.gameObject, first);
+                Sync();
+                Assert.That(rig.Sample(), Is.True);
+                Assert.That(rig.TargetAt(0), Is.SameAs(target));
+
+                int exits = 0;
+                int enters = 0;
+                rig.Entered += (_, __) => enters++;
+                rig.Exited += (_, __, reason) =>
+                {
+                    if (reason != OverlapExitReason.SceneChanged)
+                    {
+                        return;
+                    }
+                    exits++;
+                    if (restart)
+                    {
+                        rig.Stop();
+                        rig.Start();
+                    }
+                    else
+                    {
+                        Assert.That(rig.Sample(), Is.False);
+                    }
+                };
+
+                SceneManager.MoveGameObjectToScene(owner, second);
+                Assert.That(rig.Sample(), Is.False, "The retired cycle must not enter contacts in the new scene.");
+                Assert.That(exits, Is.EqualTo(1));
+                Assert.That(enters, Is.Zero);
+                Assert.That(rig.Count, Is.Zero);
+                Assert.That(rig.Status, Is.EqualTo(OverlapQueryStatus.Invalidated));
+                Assert.That(rig.IsRunning, Is.True);
+                Assert.That(rig.IsSampling, Is.False);
+                Assert.That(rig.Sample(), Is.True);
+                Assert.That(rig.TargetAt(0), Is.SameAs(target));
+                Assert.That(enters, Is.EqualTo(1));
+                Assert.That(exits, Is.EqualTo(1));
+                yield return SceneManager.UnloadSceneAsync(second);
+                yield return SceneManager.UnloadSceneAsync(first);
+            }
+            finally
+            {
+                if (second.IsValid() && second.isLoaded)
+                {
+                    SceneManager.UnloadSceneAsync(second);
+                }
+                if (first.IsValid() && first.isLoaded)
+                {
+                    SceneManager.UnloadSceneAsync(first);
+                }
+            }
+        }
+
+        [UnityTest]
         public IEnumerator NativeSceneChangedThenEnterStopKeepsBaselineEmptyAndRestartSafe() => SceneChangedThenEnterRelease(0);
 
         [UnityTest]

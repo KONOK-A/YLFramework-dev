@@ -103,6 +103,7 @@ var owner = (MenuModule)request.Module;
 默认空配表和空启动场景无需资源 Provider；设置 `PreloadConfigTables` 或 `DefaultStartUpScene` 后，须先按 [Resource](Resource.md#最小接入)装配 `ICoreResourceProvider`。`ProjectName` 是资源地址的业务命名空间，不是 Module 的完整类型注册名；它应在启动前确定。
 
 - Model 管理业务状态，Controller 组织行为，View 负责表现。通过所属 Module 创建和查询，不把一个 Module 的对象交给另一 Module 结束。
+- `ClearModel` 和 `ClearController` 只清理调用时快照中的那次登记。若 `OnExit` 移除并重新登记了另一个对象，即使沿用原实例和 ID，新登记也会保留。某项退出抛错会中断后续清理。
 - `StartUpModule` 对运行中的同一实例不重复启动，启动请求不支持 `Abort`；Starting 期间不允许 Close 或 Shutdown。
 - 启动请求捕获原 manager 和执行会话。退出 Play/应用、会话重置或实际协程宿主 GameObject 失活/销毁时，以 `InvalidOperationException` 登记失效，不覆盖已经发生的原始失败；沿原启动失败管线执行 `OnClose`、退出所属 MVC 对象、注销并进入 Closed，普通完成通知和 `AsTask()` 完成前已释放当前资源请求消费者。业务回调仍在栈内时先登记失效，返回后才回滚，不在 `OnStart` 内重入关闭。
 - 旧请求首次异常与终态保持稳定，清理错误附在 `Exception.Data["YLFramework.Core.CleanupException"]`；旧 provider 迟到结果不能重启旧工作或写入新 manager。构造异常仍同步抛出，启动过程异常通过请求交付；失败不承诺撤销场景切换或外部业务副作用。

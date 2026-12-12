@@ -18,6 +18,18 @@ namespace YLFramework.Resource
         /// <summary>是否由构造器建立了项目和路径；不检查目录登记、资源存在或会话状态。</summary>
         public bool IsValid => ProjectId != null && Path != null;
 
+        /// <summary>生成精确的 Addressables 键 projectId/path，保留原始大小写。</summary>
+        /// <exception cref="ResourceException">默认地址不包含项目标识和路径。</exception>
+        public string ToKey()
+        {
+            if (!IsValid)
+            {
+                throw new ResourceException(ResourceError.InvalidAddress,
+                    "A project identifier and resource path are required.");
+            }
+            return ProjectId + "/" + Path;
+        }
+
         /// <summary>校验并原样保存项目标识和逻辑路径。</summary>
         /// <param name="projectId">仅含允许 ASCII 字符的稳定项目标识。</param>
         /// <param name="path">使用正斜杠且不含空段、当前目录段或父目录段的逻辑路径。</param>

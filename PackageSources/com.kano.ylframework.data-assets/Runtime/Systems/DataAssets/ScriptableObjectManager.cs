@@ -70,14 +70,10 @@ namespace YLFramework.DataAssets
             }
 
             var generation = DataAssetLifetime.Generation;
-            if (!address.IsValid)
+            if (!resource.TryAcquireLoaded<ScriptableObjectConfigs>(address, out var lease))
             {
-                throw new ResourceException(ResourceError.InvalidAddress, "A configuration root requires an exact project/path address.");
-            }
-            string key = address.ProjectId + "/" + address.Path;
-            if (!resource.TryAcquireLoaded<ScriptableObjectConfigs>(key, out var lease))
-            {
-                throw new ResourceException(ResourceError.InProgress, "The DataAssets root is not loaded. Use LoadAsync: " + key);
+                throw new ResourceException(ResourceError.InProgress,
+                    "The DataAssets root is not loaded. Use LoadAsync: " + address.ToKey());
             }
             try
             {

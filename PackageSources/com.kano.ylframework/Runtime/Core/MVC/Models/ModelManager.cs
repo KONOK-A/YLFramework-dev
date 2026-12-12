@@ -192,84 +192,58 @@ namespace YLFramework.Core
             return null;
         }
 
-
-
-        /// <summary>用临时列表保存本模块数据快照并逐个移除；退出异常会中断后续处理，但仍归还列表。</summary>
-        public static void ClearModel(Module module)
-        {
-
-            List<Model> tempModels = ListPool<Model>.Allocate();
-            try
-            {
-                foreach (var item in module.Models.Values)
-                {
-                    foreach (var model in item.Values)
-                    {
-                        tempModels.Add(model);
-                    }
-                }
-
-                foreach (var item in tempModels)
-                {
-                    RemoveModel(module, item);
-                }
-            }
-            finally
-            {
-                ListPool<Model>.Recycle(tempModels);
-            }
-
-        }
+        /// <summary>按调用时的注册身份清理本模块数据，保留退出回调中的新登记。</summary>
+        public static void ClearModel(Module module) => ClearRegistrations(module, module.Models.Keys);
 
         /// <summary>快照筛选指定类型及派生类型的数据后逐个移除，所有临时列表均在 finally 归还。</summary>
         public static void ClearModel(Module module, Type modelType)
         {
             ValidateModelType(modelType);
-            List<Type> tempModelKeys = ListPool<Type>.Allocate();
+            var keys = ListPool<Type>.Allocate();
             try
             {
                 foreach (var key in module.Models.Keys)
                 {
                     if (key == modelType || key.IsSubclassOf(modelType))
                     {
-                        tempModelKeys.Add(key);
+                        keys.Add(key);
                     }
                 }
 
-                List<Model> tempModels = ListPool<Model>.Allocate();
-                try
+                ClearRegistrations(module, keys);
+            }
+            finally
+            {
+                ListPool<Type>.Recycle(keys);
+            }
+        }
+
+        private static void ClearRegistrations(Module module, IEnumerable<Type> keys)
+        {
+            var snapshot = ListPool<(Model Model, object Registration)>.Allocate();
+            try
+            {
+                foreach (var key in keys)
                 {
-                    foreach (var key in tempModelKeys)
+                    foreach (var model in module.Models[key].Values)
                     {
-                        if (!module.Models.ContainsKey(key))
-                        {
-                            continue;
-                        }
-
-                        Dictionary<long, Model> models = module.Models[key];
-                        foreach (Model item in models.Values)
-                        {
-                            tempModels.Add(item);
-                        }
-
-                    }
-
-                    foreach (var item in tempModels)
-                    {
-                        RemoveModel(module, item);
+                        snapshot.Add((model, model.Registration));
                     }
                 }
-                finally
+
+                // 退出钩子可能移除并重新登记尚未处理的同一对象，业务 ID 和引用均可能不变。
+                foreach (var item in snapshot)
                 {
-                    ListPool<Model>.Recycle(tempModels);
+                    if (ReferenceEquals(item.Model.Registration, item.Registration))
+                    {
+                        RemoveModel(module, item.Model);
+                    }
                 }
             }
             finally
             {
-                ListPool<Type>.Recycle(tempModelKeys);
+                ListPool<(Model, object)>.Recycle(snapshot);
             }
-
-
         }
 
         /// <summary>复制本模块中指定类型及派生类型的注册实例，不改变任何实例的归属。</summary>

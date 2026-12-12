@@ -36,6 +36,7 @@ namespace YLFramework.Save
         /// <summary>保存对象原实例及其读取来源，使备份来源在缓存命中后仍可观察。</summary>
         private sealed class CachedObject
         {
+            internal string FileName;
             internal object Value;
             internal SaveReadStatus Status;
         }
@@ -378,7 +379,9 @@ namespace YLFramework.Save
             token.ThrowIfCancellationRequested();
             lock (_cacheLock)
             {
-                if (_cache.TryGetValue(id, out var objects) && objects.TryGetValue(name, out var cached))
+                // 写入、删除和恢复仍在同一个忽略大小写的缓存槽中失效。拼写不同时让文件系统决定是否为同一文件。
+                if (_cache.TryGetValue(id, out var objects) && objects.TryGetValue(name, out var cached) &&
+                    string.Equals(cached.FileName, name, StringComparison.Ordinal))
                 {
                     if (cached.Value is T typed)
                     {
@@ -731,7 +734,7 @@ namespace YLFramework.Save
                     _cache.Add(id, objects = new Dictionary<string, CachedObject>(StringComparer.OrdinalIgnoreCase));
                 }
 
-                objects[name] = new CachedObject { Value = value, Status = status };
+                objects[name] = new CachedObject { FileName = name, Value = value, Status = status };
             }
         }
 

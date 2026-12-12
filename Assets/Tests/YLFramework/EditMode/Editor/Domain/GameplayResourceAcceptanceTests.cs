@@ -8,6 +8,7 @@ using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
+using UnityEditor.Build;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using YLFramework.Buff;
@@ -56,7 +57,14 @@ namespace YLFramework.Tests.DomainAcceptance
         }
 
         [Test]
-        public void NewFourDomainPublicationRejectsOldAssemblyTuplesAndRunsInTwoOwnedMonoPlayers()
+        public void NewFourDomainPublicationRejectsOldAssemblyTuplesAndRunsInTwoOwnedMonoPlayers() =>
+            VerifyPublication(ScriptingImplementation.Mono2x);
+
+        [Test]
+        public void NewFourDomainPublicationRunsInTwoOwnedIL2CPPPlayers() =>
+            VerifyPublication(ScriptingImplementation.IL2CPP);
+
+        private void VerifyPublication(ScriptingImplementation backend)
         {
             Assert.That(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode, Is.True);
             Assert.That(EditorApplication.isCompiling || EditorApplication.isUpdating, Is.False);
@@ -92,6 +100,13 @@ namespace YLFramework.Tests.DomainAcceptance
                 Assert.That(scene.isDirty, Is.False, "Never save or replace an unknown dirty scene.");
                 Assert.That(scene.rootCount, Is.Zero);
                 Assert.That(string.IsNullOrEmpty(scene.path) || scene.path == "Assets/YLTestingProfile/Empty.unity", Is.True);
+            }
+            bool il2Cpp = backend == ScriptingImplementation.IL2CPP;
+            if (il2Cpp)
+            {
+                output = Path.Combine(output, "IL2CPP");
+                Assert.That(Directory.Exists(output) || File.Exists(output), Is.False);
+                Directory.CreateDirectory(output);
             }
             foreach (string name in new[] { "standalone-player-location.txt", "StandalonePlayer-1.json", "StandalonePlayer-2.json" })
             {
@@ -142,7 +157,7 @@ namespace YLFramework.Tests.DomainAcceptance
                 .SelectMany(path => new[] { path, path + ".meta" }).ToDictionary(path => path, File.ReadAllBytes);
 
             // Keep only addresses and value tokens across BuildAndRun's scene switches, never native asset handles.
-            StandaloneFixturePlayer.BuildAndRun(output, folder, "YLFramework.Skill", built, scene =>
+            void Populate(Scene scene)
             {
                 var type = Type.GetType(ReceiverNamespace + "GameplayResourcePlayerProbe, " + ProbeAssembly, true);
                 var host = new GameObject("GameplayResourceStandaloneProbe");
@@ -156,10 +171,38 @@ namespace YLFramework.Tests.DomainAcceptance
                     serialized.ApplyModifiedPropertiesWithoutUndo();
                 }
                 host.SetActive(true);
-            }, new[] { "YL_DOMAIN_ACCEPTANCE" });
+            }
+
+            var target = NamedBuildTarget.Standalone;
+            var stripping = PlayerSettings.GetManagedStrippingLevel(target);
+            var configuration = PlayerSettings.GetIl2CppCompilerConfiguration(target);
+            try
+            {
+                if (il2Cpp)
+                {
+                    PlayerSettings.SetManagedStrippingLevel(target, ManagedStrippingLevel.Medium);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(target, Il2CppCompilerConfiguration.Release);
+                    Assert.That(PlayerSettings.GetManagedStrippingLevel(target), Is.EqualTo(ManagedStrippingLevel.Medium));
+                    Assert.That(PlayerSettings.GetIl2CppCompilerConfiguration(target), Is.EqualTo(Il2CppCompilerConfiguration.Release));
+                }
+                StandaloneFixturePlayer.BuildAndRun(output, folder, "YLFramework.Skill", built, Populate,
+                    new[] { "YL_DOMAIN_ACCEPTANCE" }, scriptingBackend: backend, developmentBuild: !il2Cpp);
+            }
+            finally
+            {
+                if (il2Cpp)
+                {
+                    PlayerSettings.SetManagedStrippingLevel(target, stripping);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(target, configuration);
+                }
+            }
             string player = File.ReadAllText(Path.Combine(output, "standalone-player-location.txt"));
-            CollectionAssert.AreEquivalent(_frameworkAssemblies.Select(name => name + ".dll"),
-                Directory.GetFiles(Path.Combine(player, "P_Data/Managed"), "YLFramework*.dll").Select(Path.GetFileName), "No other feature or Editor assembly may enter the real Player.");
+            if (!il2Cpp)
+            {
+                CollectionAssert.AreEquivalent(_frameworkAssemblies.Select(name => name + ".dll"),
+                    Directory.GetFiles(Path.Combine(player, "P_Data/Managed"), "YLFramework*.dll").Select(Path.GetFileName),
+                    "No other feature or Editor assembly may enter the real Player.");
+            }
             for (int run = 1; run <= 2; run++)
             {
                 var report = JObject.Parse(File.ReadAllText(Path.Combine(output, "StandalonePlayer-" + run + ".json")));
@@ -168,6 +211,7 @@ namespace YLFramework.Tests.DomainAcceptance
                 {
                     Assert.That((string)report[expected.Item1], Is.EqualTo(expected.Item2));
                 }
+                Assert.That((string)report["scriptingBackend"], Is.EqualTo(backend.ToString()));
                 CollectionAssert.AreEquivalent(_frameworkAssemblies, report["frameworkAssemblies"].ToObject<string[]>());
                 Assert.That((string)report["contentToken"], Is.EqualTo(token));
                 Assert.That((int)report["schemaVersion"], Is.EqualTo(2));

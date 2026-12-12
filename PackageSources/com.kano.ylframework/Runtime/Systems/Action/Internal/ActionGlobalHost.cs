@@ -163,14 +163,6 @@ namespace YLFramework.Actions
             }
         }
 
-        /// <summary>在本宿主启动包装协程，正常结束时同步调用完成回调。</summary>
-        /// <param name="coroutine">交给 Unity 推进的枚举器。</param>
-        /// <param name="onFinish">包装协程结束时调用的可选通知，不提供回调异常隔离。</param>
-        public void ExecuteCoroutine(IEnumerator coroutine, Action onFinish)
-        {
-            StartActionCoroutine(coroutine, onFinish);
-        }
-
         internal Coroutine StartActionCoroutine(IEnumerator coroutine, Action onFinish)
         {
             if (IsHostReleased || ActionKit.IsShuttingDown)

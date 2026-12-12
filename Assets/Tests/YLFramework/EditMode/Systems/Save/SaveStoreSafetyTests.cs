@@ -549,6 +549,31 @@ namespace YLFramework.Tests.Extensions.Data.Save
         }
 
         [Test]
+        public void ObjectCacheUsesTheRequestedFileSpellingAndNeverReturnsAnAliasAfterDeletion()
+        {
+            Run(root =>
+            {
+                using var store = Open(root);
+                store.CreateSaveItem();
+                var original = new Payload { Number = 1 };
+                store.SaveObject(original, "Player");
+                Assert.That(store.ReadObject<Payload>("Player").Value, Is.SameAs(original));
+                bool distinct = !store.HasObject("player");
+                var alternate = store.ReadObject<Payload>("player");
+                Assert.That(alternate.IsCached, Is.False);
+                Assert.That(alternate.Value?.Number, Is.EqualTo(distinct ? (int?)null : 1));
+
+                store.SaveObject(new Payload { Number = 2 }, "player");
+                Assert.That(store.LoadObject<Payload>("Player").Number, Is.EqualTo(distinct ? 1 : 2));
+                Assert.That(store.LoadObject<Payload>("player").Number, Is.EqualTo(2));
+                store.ClearCache();
+                Assert.That(store.LoadObject<Payload>("Player").Number, Is.EqualTo(distinct ? 1 : 2));
+                Assert.That(store.DeleteObject("player"), Is.True);
+                Assert.That(store.LoadObject<Payload>("Player")?.Number, Is.EqualTo(distinct ? 1 : (int?)null));
+            });
+        }
+
+        [Test]
         public void RootOwnershipRejectsCaseAliasesAndReleasesAfterDispose()
         {
             Run(root =>

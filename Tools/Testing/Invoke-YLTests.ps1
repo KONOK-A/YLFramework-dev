@@ -292,6 +292,13 @@ try {
             $summary.unity = [ordered]@{ executable = $Unity; requestedVersion = $editor.version; reportedFileVersion = $version.FileVersion; execution = $(if ($dotnetProfile) { '.NET BCL only, not Unity native acceptance' } else { 'Mono only, not Unity native acceptance' }) }
             $compileDefines = @('UNITY_5_3_OR_NEWER', 'UNITY_2020_1_OR_NEWER')
             if ($version.FileMajorPart -ge 6000) { $compileDefines += 'UNITY_6000_0_OR_NEWER' }
+            # 离线 csc 不解析 asmdef 的 versionDefines，按实际引用的 Addressables 包版本选用同一套 API。
+            if ('offlineReferences' -cin $definition.PSObject.Properties.Name -and
+                $definition.offlineReferences -ccontains 'Library/ScriptAssemblies/Unity.Addressables.dll') {
+                $packageLock = Read-YLPackageEvidenceJson (Join-Path $repository 'Packages/packages-lock.json')
+                $addressables = $packageLock.dependencies['com.unity.addressables']
+                if ($addressables.version -cmatch '^5\.') { $compileDefines += 'YL_ADDRESSABLES_5' }
+            }
             $summary.toolchain = [ordered]@{ sdk = $sdk; compiler = $compiler; executor = $offlineRunner; nunit = $NUnitAssembly; defines = $compileDefines; runtimeConfig = $runtimeConfig }
             $sources = Get-SelectedSources
             $baseIdentity = Get-YLTestInputIdentity -Repository $repository -Paths $sources.inputs -Toolchain $toolFiles -Profile $profile

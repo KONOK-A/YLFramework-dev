@@ -121,7 +121,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             }
             Assert.That(HybridCLRAssemblyAnalysis.Read(path).References.Single(), Is.EqualTo(referenceIdentity));
             Assert.Throws<InvalidDataException>(() => HybridCLRAssemblyAnalysis.Analyze(new[] { path }, new[] { implementation }));
-            var aliases = HybridCLRBuildPipeline.UnityAotAliases();
+            var aliases = HybridCLRAotVerification.UnityAotAliases();
             Assert.That(aliases.TryGetValue(referenceIdentity, out var bound), Is.True);
             Assert.That(bound, Is.EqualTo(implementationIdentity));
             Assert.DoesNotThrow(() => HybridCLRAssemblyAnalysis.Analyze(new[] { path }, new[] { implementation }, aliases));

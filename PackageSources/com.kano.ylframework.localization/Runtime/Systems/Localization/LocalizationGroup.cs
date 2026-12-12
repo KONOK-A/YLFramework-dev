@@ -23,6 +23,7 @@ namespace YLFramework.Localization
         private readonly List<LocalizationBehaviour> _members = new List<LocalizationBehaviour>();
         private LocalizationSession _session;
         private View _owner;
+        private Action _ownerRemoved;
         private Action<LocalizationSession> _configure;
         private long _epoch;
         private bool _wantsSession;
@@ -95,15 +96,13 @@ namespace YLFramework.Localization
         }
 
         /// <summary>每次打开创建新的绑定轮次；同步配置变量后才激活加载，不保存 LoadViewArgs。</summary>
+        /// <returns>本次调用创建的会话。同步回调已关闭或替换本轮时，返回的会话已释放。</returns>
         public LocalizationSession BeginSession(View owner = null, Action<LocalizationSession> configure = null)
         {
             if (!ReferenceEquals(owner, null) && !owner)
                 throw new ArgumentException("The View owner was destroyed.", nameof(owner));
             var epoch = ++_epoch;
-            StopCurrent();
-            if (_owner)
-                _owner.ViewRemoved -= HandleOwnerRemoved;
-            _owner = owner;
+            SetOwner(owner);
             _configure = configure;
             _wantsSession = true;
             _rebindRequested = false;
@@ -113,27 +112,47 @@ namespace YLFramework.Localization
                 CaptureGate();
                 ValidateStatusRoot(_loadingRoot);
                 ValidateStatusRoot(_failureRoot);
-                if (_owner)
-                    _owner.ViewRemoved += HandleOwnerRemoved;
-                SetState(LocalizationGroupState.Loading);
-                if (epoch != _epoch)
-                    return _session;
+                // 先登记本轮，再通知观察者。回调重开时仅归还本次调用自己的旧会话。
                 var session = new LocalizationSession { DeferDelivery = true };
-                _session = session;
+                if (epoch != _epoch)
+                {
+                    session.Dispose();
+                    return session;
+                }
+                // 旧成员恢复显示或释放绑定时可以重开。新轮次先接管会话，重入方才可准确退出它。
+                StopCurrent(session);
+                if (epoch != _epoch || session.IsDisposed)
+                {
+                    return session;
+                }
                 session.Changed += HandleChanged;
                 session.BeginConfiguration();
+                SetState(LocalizationGroupState.Loading);
+                if (epoch != _epoch || session.IsDisposed)
+                {
+                    return session;
+                }
                 foreach (var member in GetComponentsInChildren<LocalizationBehaviour>(false))
                 {
                     if (!member.isActiveAndEnabled || member.FindGroup() != this)
                         continue;
                     _members.Add(member);
                     member.Bind(session);
+                    if (epoch != _epoch || session.IsDisposed)
+                    {
+                        return session;
+                    }
                 }
                 configure?.Invoke(session);
                 if (epoch != _epoch || session.IsDisposed)
+                {
                     return session;
+                }
                 session.EndConfiguration();
-                _isDirty = true;
+                if (epoch == _epoch && !session.IsDisposed)
+                {
+                    _isDirty = true;
+                }
                 return session;
             }
             catch (Exception error)
@@ -145,7 +164,10 @@ namespace YLFramework.Localization
                         StopCurrent();
                     }
                     catch (Exception cleanup) { error = new AggregateException(error, cleanup); }
-                    SetState(LocalizationGroupState.Failed, error);
+                    if (epoch == _epoch)
+                    {
+                        SetState(LocalizationGroupState.Failed, error);
+                    }
                 }
                 throw;
             }
@@ -162,18 +184,27 @@ namespace YLFramework.Localization
         /// <summary>结束本轮并忘记业务配置，不改变业务 GameObject 的活动状态。</summary>
         public void EndSession()
         {
-            ++_epoch;
             _wantsSession = false;
             _rebindRequested = false;
-            if (_owner)
-                _owner.ViewRemoved -= HandleOwnerRemoved;
-            _owner = null;
+            SetOwner(null);
             _configure = null;
+            Deactivate();
+        }
+
+        private void Deactivate()
+        {
+            var epoch = ++_epoch;
             try
             {
                 StopCurrent();
             }
-            finally { SetState(LocalizationGroupState.Inactive); }
+            finally
+            {
+                if (epoch == _epoch)
+                {
+                    SetState(LocalizationGroupState.Inactive);
+                }
+            }
         }
 
         void ILocalizationGroupOwner.RequestRebind()
@@ -210,37 +241,51 @@ namespace YLFramework.Localization
             _isDirty = false;
             var session = _session;
             var epoch = _epoch;
-            if (session.Error != null)
+            if (!CanDeliver(session, epoch))
             {
-                SetState(LocalizationGroupState.Failed, session.Error);
-                return;
-            }
-            if (!session.IsReady)
-            {
-                SetState(LocalizationGroupState.Loading);
                 return;
             }
             session.Commit();
-            if (epoch != _epoch || session.IsDisposed)
+            if (!CanDeliver(session, epoch))
+            {
                 return;
+            }
+
+            if (_content.transform is RectTransform layout)
+            {
+                LayoutRebuilder.ForceRebuildLayoutImmediate(layout);
+                // 布局期间会同步执行用户组件，可能已经关闭本轮或换成另一轮。
+                if (!CanDeliver(session, epoch))
+                {
+                    return;
+                }
+            }
+            SetState(LocalizationGroupState.Ready);
+        }
+
+        private bool CanDeliver(LocalizationSession session, long epoch)
+        {
+            if (epoch != _epoch || session.IsDisposed || _rebindRequested)
+            {
+                return false;
+            }
             if (session.Error != null)
             {
                 SetState(LocalizationGroupState.Failed, session.Error);
-                return;
+                return false;
             }
             if (!session.IsReady)
             {
                 SetState(LocalizationGroupState.Loading);
-                return;
+                return false;
             }
             if (!HasOwnedGate)
             {
-                SetState(LocalizationGroupState.Failed, new InvalidOperationException("The content gate was destroyed or moved outside this group."));
-                return;
+                SetState(LocalizationGroupState.Failed,
+                    new InvalidOperationException("The content gate was destroyed or moved outside this group."));
+                return false;
             }
-            if (_content.transform is RectTransform layout)
-                LayoutRebuilder.ForceRebuildLayoutImmediate(layout);
-            SetState(LocalizationGroupState.Ready);
+            return true;
         }
 
         private void TryBegin(View owner, Action<LocalizationSession> configure)
@@ -301,8 +346,10 @@ namespace YLFramework.Localization
             }
             if (IsOwnedStatusRoot(_loadingRoot))
                 _loadingRoot.SetActive(state == LocalizationGroupState.Loading);
-            if (IsOwnedStatusRoot(_failureRoot))
+            if (epoch == _epoch && IsOwnedStatusRoot(_failureRoot))
+            {
                 _failureRoot.SetActive(state == LocalizationGroupState.Failed);
+            }
             if (!changed || StateChanged == null)
                 return;
             foreach (Action<LocalizationGroupState> callback in StateChanged.GetInvocationList())
@@ -317,31 +364,62 @@ namespace YLFramework.Localization
             }
         }
 
-        private void StopCurrent()
+        private void StopCurrent(LocalizationSession replacement = null)
         {
             var session = _session;
-            _session = null;
+            _session = replacement;
+            _isDirty = false;
             if (session != null)
+            {
                 session.Changed -= HandleChanged;
+            }
+            var members = _members.ToArray();
+            _members.Clear();
             List<Exception> errors = null;
-            foreach (var member in _members.ToArray())
+            foreach (var member in members)
             {
                 try
                 {
-                    if (member)
+                    if (member && member.IsBoundTo(session))
+                    {
                         member.Unbind();
+                    }
                 }
                 catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
             }
-            _members.Clear();
             try
             {
                 session?.Dispose();
             }
             catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
-            _isDirty = false;
             if (errors != null)
                 throw new AggregateException(errors);
+        }
+
+        private void SetOwner(View owner)
+        {
+            if (_owner)
+            {
+                _owner.ViewRemoved -= _ownerRemoved;
+            }
+            _owner = owner;
+            _ownerRemoved = null;
+            if (!owner)
+            {
+                return;
+            }
+
+            // ViewRemoved 按快照分发。同一 View 重开也要换订阅，停用组则保留当前订阅。
+            Action removal = null;
+            removal = () =>
+            {
+                if (ReferenceEquals(_ownerRemoved, removal))
+                {
+                    HandleOwnerRemoved();
+                }
+            };
+            _ownerRemoved = removal;
+            owner.ViewRemoved += removal;
         }
 
         private void HandleOwnerRemoved()
@@ -353,15 +431,7 @@ namespace YLFramework.Localization
             catch (Exception error) { Debug.LogException(error, this); }
         }
 
-        private void OnDisable()
-        {
-            ++_epoch;
-            try
-            {
-                StopCurrent();
-            }
-            finally { SetState(LocalizationGroupState.Inactive); }
-        }
+        private void OnDisable() => Deactivate();
 
         private void OnDestroy() => HandleOwnerRemoved();
     }

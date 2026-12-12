@@ -87,9 +87,9 @@ Debug.Log(entry ? entry.configName : "未找到配置");
 确需同步登记时，先在主线程 async 方法中预加载，并在调用 `Load` 时保留预加载租约：
 
 ```csharp
-using var warm = await resources.AcquireAsync<ScriptableObjectConfigs>("game/config/items");
-using var registration = ScriptableObjectManager.Load(resources,
-    new YLFramework.Resource.ResourceAddress("game", "config/items"));
+var address = new YLFramework.Resource.ResourceAddress("game", "config/items");
+using var warm = await resources.AcquireAssetAsync<ScriptableObjectConfigs>(address);
+using var registration = ScriptableObjectManager.Load(resources, address);
 var root = registration.Config; // registration 独立保活，不借用 warm 的释放责任。
 ```
 

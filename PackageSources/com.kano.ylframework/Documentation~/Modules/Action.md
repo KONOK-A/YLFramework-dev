@@ -20,6 +20,8 @@ ActionKit 是 Unity 动作编排模块：把回调、等待、条件、插值等
 
 两者不共用句柄或范围，不把 Action.Delay 改成 Timer 包装，不用一方的 Shutdown 清理另一方。
 
+`EaseUtility.InOutBounce(start, end, pos)` 使用固定的子曲线默认值。四参调用请移除原本被忽略的第四个参数，曲线输出保持不变。
+
 ## 最小用法
 
 完成[主包安装](../Installation.md)后，业务 asmdef 引用 `YLFramework.Runtime`。将以下组件挂到场景 GameObject，进入 Play 后等待并输出日志；无需 Root、Module 或额外的 Action 包。

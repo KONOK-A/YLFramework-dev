@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using NUnit.Framework;
 using UnityEngine.TestTools;
@@ -13,6 +14,13 @@ namespace YLFramework.Tests.Extensions.Domain
     {
         private AddressablesDomainResourceFixture _fixture;
         private bool _ownsManagers;
+
+        [UnityEngine.Scripting.Preserve]
+        public sealed class RegistrationMission : MissionBase
+        {
+            internal static Action Construct;
+            public RegistrationMission() => Construct?.Invoke();
+        }
 
         [UnitySetUp]
         public IEnumerator SetUp()
@@ -32,11 +40,73 @@ namespace YLFramework.Tests.Extensions.Domain
             if (!_ownsManagers)
                 yield break;
             _ownsManagers = false;
+            RegistrationMission.Construct = null;
             SkillManager.Shutdown();
             BuffManager.Shutdown();
             MissionManager.Shutdown();
             if (_fixture != null)
                 yield return _fixture.Close();
+        }
+
+        [UnityTest]
+        public IEnumerator ClosingDuringProvideCancelsOnlyOldRequestsAndAllowsANewSharedWaiter()
+        {
+            var root = _fixture.New<SkillsConfig>("shared");
+            var resources = _fixture.Resources;
+            var address = _fixture.Address("shared");
+            _fixture.Provider.Delay = true;
+            _fixture.Provider.Providing = () =>
+            {
+                _fixture.Provider.Providing = null;
+                SkillManager.Shutdown();
+            };
+
+            var first = _fixture.Track(SkillManager.LoadConfigAsync(resources, address));
+            var second = _fixture.Track(SkillManager.LoadConfigAsync(resources, address));
+            using var independent = resources.AcquireAssetAsync<SkillsConfig>(address);
+            yield return AddressablesDomainResourceFixture.Wait(() => first.IsCompleted && second.IsCompleted,
+                "cancel both old waits before the provider completes");
+            Assert.That(first.IsCanceled && second.IsCanceled, Is.True);
+            Assert.That(independent.IsDone, Is.False);
+            Assert.That(SkillManager.ConfigCount, Is.Zero);
+            var next = _fixture.Track(SkillManager.LoadConfigAsync(resources, address));
+            _fixture.Provider.Delay = false;
+            _fixture.Provider.FinishPending();
+            yield return AddressablesDomainResourceFixture.Wait(() => next.IsCompleted && independent.IsDone,
+                "new manager generation and independent root");
+            Assert.That(next.IsCompletedSuccessfully, Is.True, next.Exception?.ToString());
+            Assert.That(SkillManager.GetConfig(root.name), Is.SameAs(root));
+            using var lease = independent.TakeResult();
+            Assert.That(resources.GetDiagnostics().LeaseCount, Is.EqualTo(2));
+            SkillManager.Shutdown();
+            Assert.That(lease.Asset, Is.SameAs(root));
+            Assert.That(resources.GetDiagnostics().LeaseCount, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator MissionLeaseFollowsItsRegistrationWhenAConstructorRenamesTheSource()
+        {
+            var original = _fixture.New<MissionsConfig>("original");
+            var other = _fixture.New<MissionsConfig>("other");
+            var registeredName = original.name;
+            MissionManager.AddConfig(other);
+            var row = _fixture.New<MissionConfigData>();
+            row.parent = original;
+            row.id = 1;
+            row.missionTypeClassFullName = typeof(RegistrationMission).FullName;
+            original.missions.Add(row);
+            RegistrationMission.Construct = () => original.name = other.name;
+
+            var load = _fixture.Track(MissionManager.LoadConfigAsync(_fixture.Resources, _fixture.Address("original")));
+            yield return AddressablesDomainResourceFixture.Wait(() => load.IsCompleted, "mission registration");
+            Assert.That(load.IsCompletedSuccessfully, Is.True, load.Exception?.ToString());
+            Assert.That(original.name, Is.EqualTo(other.name));
+            MissionManager.RemoveConfig(other.name);
+            Assert.That(MissionManager.GetConfig(registeredName), Is.SameAs(original));
+            Assert.That(_fixture.Resources.GetDiagnostics().LeaseCount, Is.EqualTo(1));
+            MissionManager.RemoveConfig(registeredName);
+            yield return AddressablesDomainResourceFixture.Wait(() => _fixture.Provider.Releases == 1, "mission release");
+            AddressablesDomainResourceFixture.AssertQuiescent(_fixture.Resources);
         }
 
         [UnityTest]

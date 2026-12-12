@@ -80,6 +80,7 @@ namespace YLFramework.Domain.Excel.Tests
         [TearDown]
         public void Cleanup()
         {
+            EquipmentExcelSaveFailure.BeforeSave = null;
             EquipmentExcelSaveFailure.Blocked = null;
             if (root)
                 EditorPrefs.DeleteKey("YLFramework.Equipment.Excel." + AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(root)));
@@ -320,18 +321,51 @@ namespace YLFramework.Domain.Excel.Tests
         }
 
         [Test]
-        public void RealSaveFailureRollsBackAlreadyWrittenSiblingAndRuntimeMemory()
+        public void RealSaveFailureRollsBackAlreadyWrittenSiblingAndRuntimeMemory() => VerifySaveFailure(0);
+
+#if UNITY_EDITOR_WIN
+        [Test]
+        public void RollbackRestoresAnAlreadySavedSiblingAfterAShortReadLock() => VerifySaveFailure(60);
+
+        [Test]
+        public void RollbackReportsAPersistentReadLockAndPreservesTheBackup() => VerifySaveFailure(-1);
+#endif
+
+        private void VerifySaveFailure(int readLockMilliseconds)
         {
             var a = Row(1001, EquipmentType.Asset);
             var b = Row(1002, EquipmentType.Asset);
             ExcelAuthoring.ScriptableObjectToExcel(new[] { a, b }, path, "equipments");
             using (var seed = Preview())
+            {
                 Assert.That(seed.Commit(true), Is.EqualTo(ExcelCommitResult.Applied));
-            var files = root.Equipments.Select(AssetDatabase.GetAssetPath).Append(AssetDatabase.GetAssetPath(root)).ToDictionary(p => p, File.ReadAllBytes);
+            }
+
+            var files = root.Equipments.Select(AssetDatabase.GetAssetPath).Append(AssetDatabase.GetAssetPath(root))
+                .SelectMany(asset => new[] { asset, asset + ".meta" }).ToDictionary(p => p, File.ReadAllBytes);
             a.equipmentName = b.equipmentName = "replacement";
             ExcelAuthoring.ScriptableObjectToExcel(new[] { a, b }, path, "equipments");
             using var plan = Preview();
             Assert.That(plan.Errors, Is.Empty);
+            var siblingPath = AssetDatabase.GetAssetPath(root.Equipments[1]);
+            var rootPath = AssetDatabase.GetAssetPath(root);
+            FileStream reader = null;
+            System.Threading.Timer release = null;
+            EquipmentExcelSaveFailure.BeforeSave = paths =>
+            {
+                // 保存根时，第二个条目已写入新值。此时短暂占用它，模拟导入器或其他读者。
+                if (readLockMilliseconds == 0 || !paths.Contains(rootPath) || reader != null)
+                {
+                    return;
+                }
+
+                reader = File.Open(siblingPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (readLockMilliseconds > 0)
+                {
+                    release = new System.Threading.Timer(_ => reader.Dispose(), null, readLockMilliseconds,
+                        System.Threading.Timeout.Infinite);
+                }
+            };
             EquipmentExcelSaveFailure.Blocked = AssetDatabase.GetAssetPath(root.Equipments[0]);
             try
             {
@@ -340,10 +374,35 @@ namespace YLFramework.Domain.Excel.Tests
             }
             finally
             {
+                EquipmentExcelSaveFailure.BeforeSave = null;
                 EquipmentExcelSaveFailure.Blocked = null;
+                release?.Dispose();
+                reader?.Dispose();
             }
+
+            var errors = string.Join("\n", plan.Errors);
+            if (readLockMilliseconds != 0)
+            {
+                Assert.That(reader, Is.Not.Null, "未在已保存的条目上建立读锁。");
+            }
+            if (readLockMilliseconds < 0)
+            {
+                Assert.That(errors, Does.Contain("回滚未完整结束").And.Contain(siblingPath));
+                var recoveryRoot = Path.GetFullPath("Temp/Extensions.Data.Excel/Recovery");
+                var recovery = Directory.GetDirectories(recoveryRoot)
+                    .Single(directory => errors.Contains(Path.GetFileName(directory)));
+                Assert.That(File.ReadAllText(Path.Combine(recovery, "manifest.json")), Does.Contain(siblingPath));
+                Assert.That(Directory.GetFiles(recovery, "*.bin").Any(file =>
+                    File.ReadAllBytes(file).SequenceEqual(files[siblingPath])), Is.True);
+                return;
+            }
+
+            Assert.That(errors, Does.Not.Contain("回滚未完整结束"), errors);
             foreach (var file in files)
-                CollectionAssert.AreEqual(file.Value, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(file.Key)));
+            {
+                var filePath = global::YLFramework.Testing.PackageTestPaths.Physical(file.Key);
+                CollectionAssert.AreEqual(file.Value, File.ReadAllBytes(filePath), file.Key + "\n" + errors);
+            }
             Assert.That(root.Equipments[0].equipmentName, Is.EqualTo("Equipment 1001"));
             Assert.That(root.Equipments[1].equipmentName, Is.EqualTo("Equipment 1002"));
             Assert.That(root.GetEquipmentConfigData(1001), Is.SameAs(root.Equipments[0]));
@@ -405,7 +464,12 @@ namespace YLFramework.Domain.Excel.Tests
     internal sealed class EquipmentExcelSaveFailure : AssetModificationProcessor
     {
         internal static string Blocked;
-        private static string[] OnWillSaveAssets(string[] paths) => Blocked == null ? paths : paths.Where(p => p != Blocked).ToArray();
+        internal static Action<string[]> BeforeSave;
+        private static string[] OnWillSaveAssets(string[] paths)
+        {
+            BeforeSave?.Invoke(paths);
+            return Blocked == null ? paths : paths.Where(p => p != Blocked).ToArray();
+        }
     }
 }
 #endif

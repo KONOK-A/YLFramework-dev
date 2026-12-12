@@ -1,7 +1,7 @@
 {
     "name": "YLFramework.Buff",
     "rootNamespace": "YLFramework.Buff",
-    "references": ["YLFramework.Runtime", "Unity.Addressables"],
+    "references": ["YLFramework.Runtime"],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

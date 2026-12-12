@@ -49,13 +49,6 @@ namespace YLFramework.Tables
         }
 
         /// <summary>
-        /// 预留的更新入口，当前为空实现，不会遍历数据项或刷新索引。
-        /// </summary>
-        public void Update()
-        {
-        }
-
-        /// <summary>
         /// 数据项数量。默认通过枚举统计，复杂度 O(n)；子类可用自有存储覆写为 O(1)。
         /// </summary>
         public virtual int Count

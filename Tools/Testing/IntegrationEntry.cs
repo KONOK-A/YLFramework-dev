@@ -167,7 +167,8 @@ namespace YLFramework.Testing
                     foreach (string name in new[] { "YLFramework.HybridCLR", "YLFramework.HybridCLR.Editor" })
                     {
                         var assembly = editor.Single(item => item.name == name);
-                        if (!assembly.defines.Contains("YL_HYBRIDCLR_9_0_3") || !References(assembly).Contains("HybridCLR.Runtime"))
+                        string dependency = name == "YLFramework.HybridCLR" ? "HybridCLR.Runtime" : "YLFramework.HybridCLR";
+                        if (!assembly.defines.Contains("YL_HYBRIDCLR_9_0_3") || !References(assembly).Contains(dependency))
                         {
                             throw new InvalidOperationException("The real SDK version gate did not enable the HybridCLR adapter: " + name);
                         }

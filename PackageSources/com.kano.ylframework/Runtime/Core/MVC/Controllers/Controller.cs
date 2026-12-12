@@ -6,6 +6,7 @@ namespace YLFramework.Core
     {
         internal bool IsInitializing;
         internal bool IsExiting;
+        internal ulong RegistrationVersion;
 
         #region 属性
 

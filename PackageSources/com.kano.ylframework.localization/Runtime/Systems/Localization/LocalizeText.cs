@@ -53,23 +53,36 @@ namespace YLFramework.Localization
         /// <inheritdoc/>
         protected override void CreateBindings(LocalizationSession session)
         {
+            // 恢复旧文本期间可能同步重绑。先完成尚未处理的字体恢复，再记录本轮初值。
+            RestoreFont();
+            if (!IsBoundTo(session))
+            {
+                return;
+            }
+
             _target = GetComponent<Text>();
             _originalText = _target.text;
             _originalFont = _target.font;
             if (_fontReference != null && !_fontReference.IsEmpty)
+            {
                 Own(session.BindAsset(_fontReference, font =>
                 {
-                    if (!this || !isActiveAndEnabled || !_target)
+                    if (!this || !isActiveAndEnabled || !_target || !IsBoundTo(session))
+                    {
                         return;
-                    _target.font = _lastFont = font;
+                    }
                     _wroteFont = true;
+                    _target.font = _lastFont = font;
                 }));
+            }
             StringBinding = session.BindString(_stringReference, value =>
             {
-                if (!this || !isActiveAndEnabled || !_target)
+                if (!this || !isActiveAndEnabled || !_target || !IsBoundTo(session))
+                {
                     return;
-                _target.text = _lastText = value;
+                }
                 _wroteText = true;
+                _target.text = _lastText = value;
             });
             Own(StringBinding);
         }
@@ -77,15 +90,28 @@ namespace YLFramework.Localization
         /// <inheritdoc/>
         protected override void RestoreValues()
         {
-            if (_target)
-            {
-                if (_wroteText && _target.text == _lastText)
-                    _target.text = _originalText;
-                if (_wroteFont && _target.font == _lastFont)
-                    _target.font = _originalFont;
-            }
-            _wroteText = _wroteFont = false;
+            // UGUI 的属性赋值会同步通知监听者，不能在回调之后再清空新绑定。
             StringBinding = null;
+            bool restoreText = _wroteText && _target && _target.text == _lastText;
+            _wroteText = false;
+            if (restoreText)
+            {
+                _target.text = _originalText;
+            }
+            if (StringBinding == null)
+            {
+                RestoreFont();
+            }
+        }
+
+        private void RestoreFont()
+        {
+            bool restoreFont = _wroteFont && _target && _target.font == _lastFont;
+            _wroteFont = false;
+            if (restoreFont)
+            {
+                _target.font = _originalFont;
+            }
         }
     }
 }

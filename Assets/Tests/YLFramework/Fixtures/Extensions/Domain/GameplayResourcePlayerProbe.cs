@@ -66,6 +66,11 @@ namespace YLFramework.Tests.DomainAcceptance
             public string status;
             public string error;
             public string unityVersion;
+#if ENABLE_IL2CPP
+            public string scriptingBackend = "IL2CPP";
+#elif ENABLE_MONO
+            public string scriptingBackend = "Mono2x";
+#endif
             public string platform;
             public bool isEditor;
             public string runtimeAssembly;

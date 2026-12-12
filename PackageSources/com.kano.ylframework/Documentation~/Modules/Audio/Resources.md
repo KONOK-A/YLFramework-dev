@@ -97,7 +97,7 @@ Exclusive 的最新有效命名请求撤销同拓扑旧 pending，旧播放保�
 AudioKit.ClipCacheCapacity = 4;
 AudioKit.ClipCacheIdleSeconds = 15;
 // 在主线程 async 方法中先取得冷 Clip；music 来自前面的 Provider/key。
-using (var warm = await resources.AcquireAsync<UnityEngine.AudioClip>("game-audio/music/theme"))
+using (var warm = await resources.AcquireAssetAsync<UnityEngine.AudioClip>("game-audio/music/theme"))
 {
     using (var preload = AudioKit.AcquireClip(music)) // 已热，只增加显式 Audio 保活责任。
     {

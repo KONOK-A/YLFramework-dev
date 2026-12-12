@@ -288,8 +288,17 @@ namespace YLFramework.Resource
         public ResourceRequest<AssetLease<T>> AcquireAsync<T>(string key, CancellationToken cancellation = default)
             where T : UnityEngine.Object => AcquireAssetAsync<T>(key, cancellation);
 
+        /// <summary>按精确键取得独立租约。业务程序集无需引用 AssetReference 所属程序集。</summary>
+        public ResourceRequest<AssetLease<T>> AcquireAssetAsync<T>(string key, CancellationToken cancellation = default)
+            where T : UnityEngine.Object => AcquireAssetAsync<T>(key, cancellation, null, default);
+
+        /// <summary>按项目地址取得独立租约，取消只影响本次消费者。</summary>
+        public ResourceRequest<AssetLease<T>> AcquireAssetAsync<T>(ResourceAddress address,
+            CancellationToken cancellation = default) where T : UnityEngine.Object =>
+            AcquireAssetAsync<T>(address.ToKey(), cancellation);
+
         internal ResourceRequest<AssetLease<T>> AcquireAssetAsync<T>(string key, CancellationToken cancellation,
-            ResourceScope scope = null, ResourceEventTrace trace = default) where T : UnityEngine.Object
+            ResourceScope scope, ResourceEventTrace trace) where T : UnityEngine.Object
         {
             CheckThread();
             if (scope == null)
@@ -318,7 +327,8 @@ namespace YLFramework.Resource
             AcquireAsync<T>(ReferenceKey(reference), cancellation);
 
         /// <summary>业务命名空间的一次投影；不挂载私有 Catalog。</summary>
-        public ResourceRequest<AssetLease<T>> AcquireAsync<T>(ResourceAddress address) where T : UnityEngine.Object => AcquireAsync<T>(ProjectKey(address));
+        public ResourceRequest<AssetLease<T>> AcquireAsync<T>(ResourceAddress address)
+            where T : UnityEngine.Object => AcquireAssetAsync<T>(address);
 
         private IEnumerator AcquireRoutine<T>(string key, ResourceRequest<AssetLease<T>> request,
             ResourceScope scope) where T : UnityEngine.Object
@@ -515,6 +525,10 @@ namespace YLFramework.Resource
             internal ScopedAssetContentFailure(ResourceException error) : base(error.Message, error) => Error = error;
         }
 
+        /// <summary>只增持项目地址对应的就绪资产，成功后调用方负责归还独立租约。</summary>
+        public bool TryAcquireLoaded<T>(ResourceAddress address, out AssetLease<T> lease)
+            where T : UnityEngine.Object => TryAcquireLoaded(address.ToKey(), out lease);
+
         /// <summary>只从 YL 已持有的就绪引用增持；不会阻塞、加载或查询官方私有缓存。</summary>
         public bool TryAcquireLoaded<T>(string key, out AssetLease<T> lease) where T : UnityEngine.Object
         {
@@ -540,13 +554,6 @@ namespace YLFramework.Resource
             if (reference == null || !reference.RuntimeKeyIsValid())
                 throw new ArgumentException("A valid AssetReference is required.");
             return reference.RuntimeKey as string ?? throw new ArgumentException("The AssetReference runtime key is not supported.");
-        }
-
-        internal static string ProjectKey(ResourceAddress address)
-        {
-            if (!address.IsValid)
-                throw new ResourceException(ResourceError.InvalidAddress, "A project identifier and resource path are required.");
-            return address.ProjectId + "/" + address.Path;
         }
 
         internal void BindCancellation<T>(ResourceRequest<T> request, CancellationToken token)

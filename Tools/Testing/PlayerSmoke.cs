@@ -5,7 +5,12 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using UnityEngine;
+using YLFramework.Actions;
+using YLFramework.Binding;
+using YLFramework.Compression;
+using YLFramework.DependencyInjection;
 using YLFramework.Events;
+using YLFramework.Tables;
 using YLFramework.Resource;
 
 namespace YLFramework.Testing
@@ -80,6 +85,7 @@ namespace YLFramework.Testing
                 !string.IsNullOrEmpty(resultId) && !string.IsNullOrEmpty(hostId), "Smoke must run in a fresh actual Windows Player.");
             Require(ContentFingerprint() == contentHash, "Actual StreamingAssets/aa content differs from its build receipt.");
             _stages.Add("Started");
+            VerifyRuntimeContracts();
             _startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);
             using var starting = _startup.StartAsync();
             while (!starting.IsDone) yield return null;
@@ -131,6 +137,60 @@ namespace YLFramework.Testing
                 "The five schema2 ledgers or runtime errors did not drain.");
             Require(ContentFingerprint() == contentHash, "Player content changed during its execution.");
             _stages.Add("Shutdown");
+        }
+
+        private static void VerifyRuntimeContracts()
+        {
+            var source = new BindableProperty<int>(1);
+            IReadOnlyBindableProperty<int> readOnly = source;
+            using var mapped = readOnly.Map(value => value * 2);
+            source.Value = 3;
+            Require(mapped.Value == 6, "Binding failed.");
+
+            var reads = 0;
+            var external = new CustomProperty<string>(() => (++reads).ToString());
+            IReadOnlyBindableProperty<object> borrowed = external;
+            using var sampled = borrowed.Map(value => value.ToString());
+            external.ForceNotify();
+            Require(reads == 2 && sampled.Value == "2", "Mapping sampled a custom property twice.");
+
+            var container = new IOCContainer();
+            container.RegisterInstance<IEventSource>(readOnly, false);
+            var snapshot = container.GetRegistrationSnapshot();
+            container.Clear();
+            Require(ReferenceEquals(snapshot.Instances[Tuple.Create(typeof(IEventSource), (string)null)], source),
+                "Registration snapshot lost its instance.");
+
+            using var index = new TableIndex<int, int>(item => item);
+            index.Add(7);
+            var values = index.Get(7);
+            var buffer = new System.Collections.Generic.List<int>(1);
+            Require(index.CopyTo(7, buffer) == 1 && buffer[0] == 7, "Index copy failed.");
+            index.Clear();
+            index.Add(9);
+            Require(values.Single() == 7, "A recycled bucket changed the snapshot.");
+            Require(EaseUtility.InOutBounce(0f, 1f, 0.25f) == -0.3828125f, "Bounce output changed.");
+
+            byte[] bytes = Encoding.UTF8.GetBytes("压缩测试");
+            Require(GZipUtility.Decompress(GZipUtility.Compress(bytes)).SequenceEqual(bytes), "GZip failed.");
+            var folder = Path.Combine(Application.temporaryCachePath, "YLZip-" + Guid.NewGuid().ToString("N"));
+            var sourcePath = Path.Combine(folder, "source");
+            var input = Path.Combine(sourcePath, "数据.txt");
+            var archive = Path.Combine(folder, "roundtrip.zip");
+            Directory.CreateDirectory(sourcePath);
+            try
+            {
+                File.WriteAllBytes(input, bytes);
+                ZipUtility.ZipFolder(sourcePath, archive);
+                Require(ZipUtility.ReadEntryBytes(archive, "数据.txt").SequenceEqual(bytes), "Zip failed.");
+            }
+            finally
+            {
+                File.Delete(input);
+                File.Delete(archive);
+                Directory.Delete(sourcePath);
+                Directory.Delete(folder);
+            }
         }
 
         private static string ContentFingerprint()

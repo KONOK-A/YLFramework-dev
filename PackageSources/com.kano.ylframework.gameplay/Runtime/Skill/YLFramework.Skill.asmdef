@@ -1,7 +1,7 @@
 {
     "name": "YLFramework.Skill",
     "rootNamespace": "YLFramework.Skill",
-    "references": ["YLFramework.Runtime", "Unity.Addressables"],
+    "references": ["YLFramework.Runtime"],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

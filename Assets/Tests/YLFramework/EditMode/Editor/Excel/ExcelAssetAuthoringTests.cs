@@ -434,6 +434,35 @@ namespace YLFramework.Tests.Extensions.Data
             Assert.That(values[0].Reference, Is.Null);
         }
 
+#if UNITY_EDITOR_WIN
+        private delegate void RestoreFile(string path, byte[] original, ref int remainingWaitMs);
+
+        [Test]
+        public void RollbackNeverRetriesAnUnreadableFileWithoutAContentSnapshot()
+        {
+            var api = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("YLFramework.Integrations.Excel.Editor.ExcelAuthoring"))
+                .Single(type => type != null);
+            var method = api.GetMethod("RestoreAssetFile", BindingFlags.Static | BindingFlags.NonPublic);
+            var restore = (RestoreFile)method.CreateDelegate(typeof(RestoreFile));
+            string path = Path.Combine(_diskFolder, "exclusive.asset");
+            var original = new byte[] { 1 };
+            var external = new byte[] { 3 };
+            int remainingWaitMs = 150;
+            using (var writer = File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                writer.WriteByte(2);
+                writer.Flush();
+                Assert.Throws<IOException>(() => restore(path, original, ref remainingWaitMs));
+                // 首次读取就失败，等待解锁后无法区分导入产物和另一个写者的新内容。
+                writer.Position = 0;
+                writer.Write(external, 0, external.Length);
+            }
+            CollectionAssert.AreEqual(external, File.ReadAllBytes(path));
+            Assert.That(remainingWaitMs, Is.EqualTo(150));
+        }
+#endif
+
         [Test]
         public void InjectedFailureAfterCreatingAnAssetRestoresOriginalsAndRemovesOwnedNewAsset()
         {
@@ -463,7 +492,8 @@ namespace YLFramework.Tests.Extensions.Data
                 var apply = api.GetMethod("ApplyAssets", BindingFlags.Static | BindingFlags.NonPublic).MakeGenericMethod(typeof(AssetRow));
                 var failure = Assert.Throws<TargetInvocationException>(() => apply.Invoke(null, new object[]
                 {
-                    _owner.rows, _owner, typeof(Owner).GetField(nameof(Owner.rows)), AssetDatabase.GetAssetPath(_owner), previous, staged, existing, destinations, originalFiles, folder
+                    _owner.rows, _owner, typeof(Owner).GetField(nameof(Owner.rows)), previous, staged,
+                    existing, destinations, originalFiles, folder
                 }));
                 Assert.That(failure.InnerException, Is.TypeOf<KeyNotFoundException>(), "A rollback failure must not be hidden by weakening this assertion.");
                 foreach (var file in originalFiles)

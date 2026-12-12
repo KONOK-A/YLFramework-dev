@@ -204,14 +204,6 @@ namespace YLFramework.Overlap
             CapsuleDirection2D direction, float angle, ContactFilter2D filter, Collider2D[] results) =>
             scene.OverlapCapsule(point, size, direction, angle, filter, results);
 
-        internal static int RawArea(PhysicsScene2D scene, Vector2 start, Vector2 end,
-            ContactFilter2D filter, Collider2D[] results)
-        {
-            Vector2 min = Vector2.Min(start, end);
-            Vector2 max = Vector2.Max(start, end);
-            return RawBox(scene, (min + max) * 0.5f, max - min, 0, filter, results);
-        }
-
         internal static int CastRaw(PhysicsScene2D scene, in OverlapShape2D shape, Vector2 direction,
             float distance, ContactFilter2D contactFilter, RaycastHit2D[] results)
         {

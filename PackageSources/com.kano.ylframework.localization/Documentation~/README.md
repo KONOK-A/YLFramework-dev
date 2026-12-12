@@ -72,7 +72,8 @@ protected override void OnOpen()
 - State 为 Inactive/Loading/Ready/Failed；Error 暴露失败，Retry 仅重试本轮。
 - 首次和切语言等待本组必要文本、图片、字体；先应用资产，再文本、合并布局，最后揭示内容。
 - 普通 Ready 状态的数值变化只改相关文本/布局，不反复整组 loading。
-- BeginSession 每次建立新轮次；Single 重开不依赖 internal View.Session。ViewRemoved 自动结束，Hide/Show 不结束，临时停用退订并在恢复时读取当前数据。
+- `BeginSession` 每次建立新轮次。若 `Loading` 监听器同步关闭或重开，外层调用返回自己已经释放的会话。布局回调更换轮次后，旧轮次不会再发出 `Ready`。成员恢复显示或释放绑定时重开，旧轮次只清理自己登记的成员和句柄。
+- Single 重开不依赖 internal View.Session。`ViewRemoved` 只结束登记它的那一轮。移除回调中重新绑定同一 View 或换到另一个 View 时，旧通知不会关闭新会话。Hide/Show 不结束。临时停用会释放原会话，恢复时建立新会话并读取当前数据。
 - 关闭、销毁、移出或被替换的成员不能让旧组继续等候或回写；嵌套组按最近归属独立协调。
 - 不在 OnOpen 调用 Hide/Show，不重启业务 GameObject，不接管 Panel 根 CanvasGroup、焦点或全局输入。
 - 独立官方 localizer 可以继续直接使用，但不自动成为 YL 屏障参与者。同一 text/font/sprite 属性不能同时由两套 localizer 写入。

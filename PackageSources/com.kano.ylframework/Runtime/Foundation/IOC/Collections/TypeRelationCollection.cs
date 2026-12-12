@@ -6,9 +6,8 @@ namespace YLFramework.DependencyInjection
     /// <summary>
     /// 多键字典：(TFor, TBase) → 具体实现类型。
     /// 同一键重复写入会覆盖旧值。
-    /// 属于容器的公开状态，直接操作时不会经过注册校验。
     /// </summary>
-    public class TypeRelationCollection : Dictionary<Tuple<Type, Type>, Type>
+    internal sealed class TypeRelationCollection : Dictionary<Tuple<Type, Type>, Type>
     {
         /// <summary>
         /// 按 (TFor, TBase) 读写关系映射；键不存在时返回 null。

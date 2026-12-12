@@ -36,9 +36,7 @@ namespace YLFramework.Character2D
             this._contactsCount = count;
             int version = characher.PhysicsVersion;
 
-            int wallIndex = 0;
-
-            bool isWallByContacts = IsWallByContacts(count, out wallIndex);
+            bool isWallByContacts = IsWallByContacts(count);
 
             if (isWallByContacts != characher.IsTouchingWall)
             {
@@ -52,18 +50,15 @@ namespace YLFramework.Character2D
 
             if (isWallByContacts)
             {
-                UpdateWallInfo(wallIndex);
+                UpdateWallInfo();
             }
         }
 
         /// <summary>按近水平法线筛选墙面，箱体和胶囊还要求法线近似垂直于对方局部向上轴。</summary>
         /// <param name="count">接触缓冲区中有效元素的数量。</param>
-        /// <param name="index">最接近水平轴的候选接触索引；返回 false 时不代表有效墙面。</param>
-        private bool IsWallByContacts(int count, out int index)
+        private bool IsWallByContacts(int count)
         {
-            bool isWall = false;
             float minAngle = 90;
-            int minIndex = 0;
 
             for (int i = 0; i < count; i++)
             {
@@ -91,23 +86,14 @@ namespace YLFramework.Character2D
                 if (angle < minAngle)
                 {
                     minAngle = angle;
-                    minIndex = i;
                 }
             }
 
-
-            if (minAngle < _wallAngle)
-            {
-                isWall = true;
-            }
-
-            index = minIndex;
-            return isWall;
+            return minAngle < _wallAngle;
         }
 
         /// <summary>触墙接触点或法线已明显变化时，按刷新间隔请求重新投射。</summary>
-        /// <param name="index">接触筛选得到的候选索引，当前实现不使用此参数。</param>
-        private void UpdateWallInfo(int index)
+        private void UpdateWallInfo()
         {
             if (!_character.IsTouchingWall)
             {

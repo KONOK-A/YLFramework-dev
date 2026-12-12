@@ -8,10 +8,10 @@ namespace YLFramework.Binding
 {
     /// <summary>
     /// 只读可绑定属性契约：读取当前值并订阅值变化。
-    /// 泛型协变（out），只读引用可赋给更宽泛的 T 使用；同时继承 <see cref="IEasyEvent"/> 以便与事件系统互操作。
+    /// 泛型协变（out），只读引用可赋给更宽泛的 T 使用；监听者只通过自己的注册句柄退订。
     /// </summary>
     /// <typeparam name="T">属性值类型。</typeparam>
-    public interface IReadOnlyBindableProperty<out T> : IEasyEvent
+    public interface IReadOnlyBindableProperty<out T> : IEventSource
     {
         /// <summary>
         /// 当前值；读取本身不会触发任何回调。
@@ -35,12 +35,6 @@ namespace YLFramework.Binding
         /// <param name="onValueChanged">值变化回调。</param>
         /// <returns>用于注销本次注册的句柄。</returns>
         IUnregister Register(Action<T> onValueChanged);
-
-        /// <summary>
-        /// 按委托注销普通值变化监听；未注册时为空操作，单次监听应使用其返回句柄取消。
-        /// </summary>
-        /// <param name="onValueChanged">要注销的回调。</param>
-        void Unregister(Action<T> onValueChanged);
     }
 
     /// <summary>
@@ -83,7 +77,7 @@ namespace YLFramework.Binding
     /// 非线程安全。
     /// </summary>
     /// <typeparam name="T">属性值类型。</typeparam>
-    public class BindableProperty<T> : IBindableProperty<T>
+    public class BindableProperty<T> : IBindableProperty<T>, IEasyEvent
     {
         /// <summary>
         /// 创建值为 default 的属性（无参构造优先于带默认值的构造）。
@@ -159,7 +153,7 @@ namespace YLFramework.Binding
         /// <remarks>先写入再同步通知；监听异常会中断后续通知并向上传播，不回滚已写入的值。</remarks>
         public virtual bool TrySetValue(T value)
         {
-            if (IsSameValue(value))
+            if (!WouldChange(value))
             {
                 return false;
             }
@@ -173,6 +167,9 @@ namespace YLFramework.Binding
         /// 不改变值，强制按当前值触发一次回调（适用于值对象被原地修改后）
         /// </summary>
         public virtual void ForceNotify() => OnValueChange();
+
+        // 映射属性需要在用户比较器返回后复核绑定，再决定是否写入。
+        internal bool WouldChange(T value) => !IsSameValue(value);
 
         /// <summary>
         /// 比较候选值与当前存储值；派生属性可适配首次赋值或外部值的通知策略。

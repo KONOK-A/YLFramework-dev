@@ -114,8 +114,8 @@ namespace YLFramework.Actions
             return distance * (pos * pos * ((bounciness + 1) * pos + bounciness) + 1) + start;
         }
 
-        /// <summary>组合前后半程的弹跳插值；此方法保留 bounciness 参数，但当前实现使用子曲线默认值。</summary>
-        public static float InOutBounce(float start, float end, float pos, float bounciness = 7.5625f)
+        /// <summary>组合前后半程的弹跳插值，使用两条子曲线的默认参数。</summary>
+        public static float InOutBounce(float start, float end, float pos)
         {
             return pos < 0.5f
                 ? InBounce(start, (start + end) / 2, pos * 2)

@@ -288,6 +288,37 @@ namespace YLFramework.Tests.Help
         }
 
         [Test]
+        public void SearchRanksEachPageIndependentlyAndKeepsTheOriginalOrderForTies()
+        {
+            var pages = new[]
+            {
+                new Editor.HelpPage("summary", "调用", "示例", "等待"),
+                new Editor.HelpPage("z", "等待乙", "示例", ""),
+                new Editor.HelpPage("excluded", "播放", "示例", ""),
+                new Editor.HelpPage("a", "等待甲", "示例", "")
+            };
+            Editor.HelpRegistry.Register(First, "搜索顺序", () => new Editor.HelpModule
+            {
+                Guides = pages,
+                About = pages.Reverse().ToArray()
+            });
+            var window = ScriptableObject.CreateInstance<Editor.HelpWindow>();
+            try
+            {
+                window.SelectModule(First);
+                Set(window, "search", "等待");
+                UpdateResults(window);
+                Assert.That(Visible(window).Select(page => page.Id), Is.EqualTo(new[] { "z", "a", "summary" }));
+                var about = Get<Editor.HelpPage[]>(window, "_visibleAbout");
+                Assert.That(about.Select(page => page.Id), Is.EqualTo(new[] { "a", "z", "summary" }));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+            }
+        }
+
+        [Test]
         public void RemovingAllProvidersLeavesACompleteEmptyWindow()
         {
             var saved = Editor.HelpRegistry.GetModules();
@@ -847,6 +878,50 @@ namespace YLFramework.Tests.Help
                     previous.Focus();
                 }
             }
+        }
+
+        [UnityTest]
+        public IEnumerator DividerClampsBothPanesWithoutRewritingTheSavedRatioDuringRepaint()
+        {
+            yield return RunGuiAction(() =>
+            {
+                var divider = new Common.WindowDivider();
+                var body = new Rect(4, 32, 840, 400);
+                foreach (float saved in new[] { 0f, 0.5f, 1f })
+                {
+                    float split = saved;
+                    var (left, right) = divider.Draw(EditorWindow.focusedWindow, body, ref split, 224, 350);
+                    Assert.That(split, Is.EqualTo(saved));
+                    Assert.That(left.xMin, Is.EqualTo(body.xMin));
+                    Assert.That(right.xMax, Is.EqualTo(body.xMax));
+                    Assert.That(left.width, Is.EqualTo(saved == 0 ? 224 : saved == 1 ? 482 : 420));
+                    Assert.That(right.xMin - left.xMax, Is.EqualTo(Common.WindowDivider.Width));
+                }
+            });
+        }
+
+        [UnityTest]
+        public IEnumerator LabelFittingKeepsTextElementsAndPreservesTheOriginalTooltip()
+        {
+            yield return RunGuiAction(() =>
+            {
+                const string Prefix = "A\u0301\U0001F600";
+                const string Title = Prefix + "WWWWWW";
+                var style = EditorStyles.label;
+                var label = new GUIContent(Title, "详情");
+                Common.ImGuiText.FitLabel(label, style, style.CalcSize(label).x);
+                Assert.That(label.text, Is.EqualTo(Title));
+
+                float width = style.CalcSize(new GUIContent(Prefix + "…")).x;
+                Common.ImGuiText.FitLabel(label, style, width);
+                Assert.That(label.text, Is.EqualTo(Prefix + "…"));
+                Assert.That(label.tooltip, Is.EqualTo("详情"));
+
+                Common.ImGuiText.FitLabel(label, style, 0);
+                Assert.That(label.text, Is.EqualTo("…"));
+                Common.ImGuiText.FitLabel(label, style, 0, hideIfTooNarrow: true);
+                Assert.That(label.text, Is.Empty);
+            });
         }
 
         [UnityTest]

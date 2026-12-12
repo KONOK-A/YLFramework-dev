@@ -59,7 +59,7 @@ public sealed class SaveExample : MonoBehaviour
 
 对象使用 `SaveObject(value, name, id)`、`ReadObject<T>(name, id)` 或 `LoadObject<T>(name, id)`；文件名由调用方明确指定，不从类型名推断。`HasObject` 只查已登记槽的主文件是否存在，不验证备份或内容；`GetObjectNames` 按 Ordinal 排序列出主 JSON 文件基名。未知槽的这些查询返回 false / 空列表，`DeleteObject` 返回 false，不隐式创建槽。
 
-缓存按槽和文件名保存对象原实例，保存后立即读取可能命中同一对象，不是磁盘往返验证。同名缓存类型与请求类型不符时抛错。`ClearCache()` 不改盘，也不取消其他在途读取；隔离验证应先结束在途操作，再清缓存或释放并重开 owner。调用方负责缓存对象本身的并发修改。
+缓存按槽和文件名保存对象原实例。仅文件名拼写完全一致时才会命中，命中时类型与请求类型不符会抛错。仅大小写不同的名称共用一个缓存位置，切换拼写时重新读盘，由文件系统决定能否找到对应文件。建议同一对象始终使用相同拼写。`ClearCache()` 不改盘，也不取消其他在途读取；隔离验证应先结束在途操作，再清缓存或释放并重开 owner。调用方负责缓存对象本身的并发修改。
 
 全局设置使用 `SaveGlobalSetting`、`ReadGlobalSetting<T>`、`TryLoadGlobalSetting<T>`、`LoadGlobalSetting<T>`。只有 `LoadGlobalSetting<T>` 在主备均缺失时创建并保存 `new T()`；其他读取不创建默认值。`TryLoadGlobalSetting` 不吞损坏、权限或 IO 错误。设置不使用对象槽或对象缓存。
 

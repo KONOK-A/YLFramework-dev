@@ -219,6 +219,25 @@ namespace YLFramework.Editor.Resource
         internal int CountMissingAssets(AddressableAssetGroup group) =>
             _explicit.Count(row => row.IsMissingAsset && (!group || row.Group.Asset == group));
 
+        /// <summary>按当前列排序，列值相等时以 GUID 排序，确保刷新前后次序一致。</summary>
+        internal static void Sort(List<Row> rows, string column, bool descending)
+        {
+            rows.Sort((left, right) => descending ? Compare(right, left, column) : Compare(left, right, column));
+        }
+
+        private static int Compare(Row left, Row right, string column)
+        {
+            string Field(Row row) => column switch
+            {
+                "type" => row.Type,
+                "group" => row.Group.Name,
+                "labels" => row.LabelText,
+                _ => row.Address
+            };
+            var byColumn = StringComparer.OrdinalIgnoreCase.Compare(Field(left), Field(right));
+            return byColumn != 0 ? byColumn : StringComparer.Ordinal.Compare(left.AssetGuid, right.AssetGuid);
+        }
+
         internal List<Row> FindRows(AddressableAssetGroup group, string query, LabelFilter? label,
             IReadOnlyCollection<(AddressableAssetGroup Group, string Guid)> expandedFolders, bool showMissingOnly = false)
         {

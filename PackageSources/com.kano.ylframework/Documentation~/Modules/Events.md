@@ -63,6 +63,8 @@ changed.ResetOwner(); // 截断旧 owner 的在途快照；实例仍可重新注
 - Binding 的 owned event 不随属性回收归池：属性回收只旋转事件代次，保留同实例；Once 使用共享机制。集合顺序、比较器与持久化边界见 [Binding](Binding.md)。
 - Action 的 owned 消息事件在宿主结束时终结代次；Audio 的设置通知沿自身 session 守卫管理。事件机制不替代这些消费者的调度、播放或资源所有权。
 - 注销机制：`IUnregister` / `IUnregisterList` / `CustomUnregister`，以及随生命周期自动注销的触发器 `OnDestroyUnregisterTrigger`、`OnDisableUnregisterTrigger`、`SceneUnregisterTrigger`。
+- 旧 `RemoveAllEvent(eventType)` 会忽略类型并清空所有代码监听，现已移除。按类型注销用 `UnregisterEvent(eventType)`，明确清空所有代码监听用 `RemoveAllEvent()`。
+
 - 扩展方法：`EventListenerExtension`、`UnregisterExtension`、`RegisterListExtension`。
 
 ## 注册 / 注销 API

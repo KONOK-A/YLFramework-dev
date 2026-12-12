@@ -7,10 +7,11 @@ using UnityEngine;
 using YLFramework.Buff;
 using YLFramework.Mission;
 using YLFramework.Skill;
-using Object = UnityEngine.Object;
 using YLFramework.Editor.Buff;
+using YLFramework.Editor.Domain;
 using YLFramework.Editor.Mission;
 using YLFramework.Editor.Skill;
+using Object = UnityEngine.Object;
 
 #if UNITY_6000_2_OR_NEWER
 using DomainTreeState = UnityEditor.IMGUI.Controls.TreeViewState<int>;
@@ -32,6 +33,138 @@ namespace YLFramework.Tests.Extensions.Domain
             AssetDatabase.CreateFolder("Assets", System.IO.Path.GetFileName(_folder));
         }
         [TearDown] public void Cleanup() => DomainTestAssets.DeleteFolder(_folder, _absentParents);
+
+        private sealed class FixtureSkill : SkillBase
+        {
+        }
+
+        private sealed class FixtureBuff : BuffBase
+        {
+        }
+
+        private sealed class FixtureMission : MissionBase
+        {
+        }
+
+        [TestCase(typeof(SkillsConfig), typeof(SkillConfigData), typeof(SkillBase), typeof(FixtureSkill),
+            "skills", "skillClassGuid", "skillClassFullName")]
+        [TestCase(typeof(BuffsConfig), typeof(BuffConfigData), typeof(BuffBase), typeof(FixtureBuff),
+            "buffs", "buffClassGuid", "buffClassFullName")]
+        [TestCase(typeof(MissionsConfig), typeof(MissionConfigData), typeof(MissionBase), typeof(FixtureMission),
+            "missions", "missionTypeGuid", "missionTypeClassFullName")]
+        public void RefreshRepairsOnlyOwnedBindingsAndSavesOnlyTheirFile(Type rootType,
+            Type dataType, Type baseType, Type scriptType, string entries, string guidField, string nameField)
+        {
+            var root = ScriptableObject.CreateInstance(rootType);
+            AssetDatabase.CreateAsset(root, _folder + "/root.asset");
+            var list = (IList)rootType.GetField(entries).GetValue(root);
+            var guid = dataType.GetField(guidField);
+            var name = dataType.GetField(nameField);
+            ScriptableObject Add(string key, string fullName, bool borrowed = false)
+            {
+                var data = ScriptableObject.CreateInstance(dataType);
+                dataType.GetField("parent").SetValue(data, root);
+                guid.SetValue(data, key);
+                name.SetValue(data, fullName);
+                list.Add(data);
+                if (borrowed)
+                {
+                    AssetDatabase.CreateAsset(data, _folder + "/borrowed.asset");
+                }
+                else
+                {
+                    AssetDatabase.AddObjectToAsset(data, root);
+                }
+                return data;
+            }
+
+            var stale = Add("stale", scriptType.FullName);
+            var missing = Add("", scriptType.FullName);
+            var renamed = Add("valid", "Game.OldName");
+            var unresolved = Add("stale", "Game.Unavailable");
+            var borrowed = Add("stale", scriptType.FullName, true);
+            EditorUtility.SetDirty(root);
+            AssetDatabase.SaveAssetIfDirty(root);
+            EditorUtility.SetDirty(borrowed);
+            var index = new DomainScriptIndex(baseType, new[] { ("valid", scriptType) });
+            switch (root)
+            {
+                case SkillsConfig skills:
+                    YLFramework.Editor.Skill.ScriptBindController.RefreshBindings(skills, index);
+                    break;
+                case BuffsConfig buffs:
+                    YLFramework.Editor.Buff.ScriptBindController.RefreshBindings(buffs, index);
+                    break;
+                case MissionsConfig missions:
+                    YLFramework.Editor.Mission.ScriptBindController.RefreshBindings(missions, index);
+                    break;
+            }
+
+            Assert.That(guid.GetValue(stale), Is.EqualTo("valid"));
+            Assert.That(guid.GetValue(missing), Is.EqualTo("valid"));
+            Assert.That(name.GetValue(renamed), Is.EqualTo(scriptType.FullName));
+            Assert.That(guid.GetValue(unresolved), Is.EqualTo("stale"));
+            Assert.That(guid.GetValue(borrowed), Is.EqualTo("stale"));
+            Assert.That(EditorUtility.IsDirty(borrowed), Is.True);
+            Assert.That(EditorUtility.IsDirty(stale), Is.False);
+            Assert.That(EditorUtility.IsDirty(renamed), Is.False);
+        }
+
+        private abstract class AbstractMission : MissionBase
+        {
+        }
+
+        private sealed class GenericMission<T> : MissionBase
+        {
+        }
+
+        private sealed class PrivateConstructorMission : MissionBase
+        {
+            private PrivateConstructorMission()
+            {
+            }
+        }
+
+        [TestCase(typeof(MissionBase), "Mission/MissionBase.cs")]
+        [TestCase(typeof(BuffBase), "Buff/BuffBase.cs")]
+        public void ConcreteBaseScriptsCanBeResolvedByGuidAndName(Type type, string relativePath)
+        {
+            var path = "Packages/com.kano.ylframework.gameplay/Runtime/" + relativePath;
+            var guid = AssetDatabase.AssetPathToGUID(path);
+            Assert.That(guid, Is.Not.Empty);
+            var index = DomainScriptIndex.Rescan(type);
+            Assert.That(index.Resolve(guid, null), Is.EqualTo((guid, type.FullName)));
+            Assert.That(index.Resolve(null, type.FullName).Guid, Is.EqualTo(guid));
+            Assert.That(DomainScriptIndex.DerivedTypes(type), Has.No.Member(type));
+        }
+
+        [TestCase(typeof(AbstractMission))]
+        [TestCase(typeof(GenericMission<>))]
+        [TestCase(typeof(PrivateConstructorMission))]
+        public void ScriptIndexRejectsNonInstantiableMissionTypes(Type candidate)
+        {
+            var index = new DomainScriptIndex(typeof(MissionBase), new[]
+            {
+                ("bad", candidate), ("valid", typeof(FixtureMission))
+            });
+            Assert.That(index.Resolve("bad", null).Guid, Is.Null);
+            Assert.That(index.Resolve(null, candidate.FullName).Guid, Is.Null);
+            Assert.That(index.Resolve("valid", null).FullName, Is.EqualTo(typeof(FixtureMission).FullName));
+        }
+
+        [Test]
+        public void ScriptIndexRejectsAmbiguousNamesAndUnrelatedTypesWhileRespectingKnownGuids()
+        {
+            var type = typeof(FixtureSkill);
+            var index = new DomainScriptIndex(typeof(SkillBase), new[]
+            {
+                ("first", type), ("second", type), ("other", typeof(FixtureBuff))
+            });
+
+            Assert.That(index.Resolve("stale", type.FullName).Guid, Is.Null);
+            Assert.That(index.Resolve("other", typeof(FixtureBuff).FullName).Guid, Is.Null);
+            Assert.That(index.Resolve("first", null), Is.EqualTo(("first", type.FullName)));
+        }
 
         [Test]
         public void SkillSearchKeepsOnlyMatchingRowsActionableAndRevealsTheSavedCopy()

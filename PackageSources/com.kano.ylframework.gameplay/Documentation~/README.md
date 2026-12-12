@@ -15,6 +15,12 @@ Gameplay 包含 Skill、Buff、Mission、Equipment 四个独立领域。Scriptab
 
 所有作者工具属于 Editor-only 的 `YLFramework.Gameplay.Editor`，namespace 分别为 `YLFramework.Editor.Skill/Buff/Mission/Equipment`。普通作者流程不需要 Excel；四域配置也不继承 DataAssets 的根或条目。
 
+### 编辑器脚本迁移
+
+Buff 和 Mission 中误用技能名称的无参 `ScriptBindController.GetAllSkillConfigDataTypes()` 已移除。自定义编辑器可使用 `TypeCache.GetTypesDerivedFrom<BuffConfigData>()` 或 `TypeCache.GetTypesDerivedFrom<MissionConfigData>()` 枚举派生类，需要基类时显式加入。仅可实例化的候选还须排除抽象类和开放泛型。Skill 的带参方法仍然保留。
+
+技能、Buff 和任务的运行脚本必须是可实例化的类型，具有公开无参构造函数。选择菜单和刷新绑定会排除抽象类、开放泛型和缺少此构造函数的脚本。可直接使用具体基类 `MissionBase` 和 `BuffBase`。`SkillBase` 是抽象类，需绑定具体派生类。
+
 ## 最小用法
 
 以 Mission 为例，在 `Assets/Create/YLFramework/玩法/任务配置` 创建根。打开 `YLFramework/玩法/任务配置` 创建 ID 1 的条目，绑定 `YLFramework.Mission.MissionBase` 或其具体派生类。参数与条件按任务需要配置并保存，然后把根赋给以下脚本。示例独占该根的登记责任。
@@ -81,11 +87,14 @@ await EquipmentManager.LoadConfigAsync(resources, new ResourceAddress("game", "c
 
 这些操作各自登记，不是四域事务；后一步失败不回滚前面的成功根。应用按自身登记记录收尾，不在异常处理中无条件关闭他人共用的领域。配置根租约不是 Task 的返回值，不对 Task 使用 `using`；由登记方 `RemoveConfig` 或对应 Manager `Shutdown()` 归还。条目借读根，运行时副本与实例责任仍按各域规则管理。
 
+每个 Manager 独立跟踪本域的在途请求。即使底层共享同一份加载，`Shutdown()` 也只取消本域等待。关闭后可以重新加载，旧请求不会把结果登记到新会话。重复登记或校验失败时，未接管的租约由本次加载归还。Mission 按本次登记记录接管租约，构造器中替换同名配表会使旧登记取消。
+
 同步入口不会查找或阻塞加载冷资产，也不因外部 Addressables 已加载就自动命中。确需同步登记时先异步预加载，调用时保持租约有效：
 
 ```csharp
-using var warm = await resources.AcquireAsync<SkillsConfig>("game/config/skills");
-SkillManager.LoadConfig(resources, new ResourceAddress("game", "config/skills"));
+var address = new ResourceAddress("game", "config/skills");
+using var warm = await resources.AcquireAssetAsync<SkillsConfig>(address);
+SkillManager.LoadConfig(resources, address);
 // Manager 已增持自己的根租约；warm 释放不移除登记。
 ```
 

@@ -358,36 +358,9 @@ namespace YLFramework.Editor.Buff
         /// <summary>返回给定配置基类及扫描到的派生脚本类型，不过滤抽象类型。</summary>
         public static List<Type> GetAllBuffTypes(Type parent)
         {
-            List<Type> states = new List<Type>();
-
-            states.Add(parent);
-
-            string[] scripts = AssetDatabase.FindAssets("t:Script");
-
-            foreach (var item in scripts)
-            {
-                string path = AssetDatabase.GUIDToAssetPath(item);
-                MonoScript script = AssetDatabase.LoadAssetAtPath<MonoScript>(path);
-
-                if (script == null)
-                {
-                    continue;
-                }
-
-                Type type = script.GetClass();
-
-                if (type == null)
-                {
-                    continue;
-                }
-
-                if (type.IsSubclassOf(parent))
-                {
-                    states.Add(type);
-                }
-            }
-
-            return states;
+            var types = YLFramework.Editor.Domain.DomainScriptIndex.DerivedTypes(parent);
+            types.Insert(0, parent);
+            return types;
         }
 
         protected override int GetItemIndex(int id) => BuffsConfig.buffs.FindIndex(data => data && data.id == id);
