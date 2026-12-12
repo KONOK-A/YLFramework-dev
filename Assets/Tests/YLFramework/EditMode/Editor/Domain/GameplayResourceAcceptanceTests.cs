@@ -10,6 +10,7 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.Build;
 using UnityEngine;
+using UnityEngine.AddressableAssets;
 using UnityEngine.SceneManagement;
 using YLFramework.Buff;
 using YLFramework.Editor.Resource;
@@ -18,6 +19,7 @@ using YLFramework.Mission;
 using YLFramework.Resource;
 using YLFramework.Skill;
 using YLFramework.Testing.EditorFixtures;
+using YLFramework.Tests.Resource;
 
 namespace YLFramework.Tests.DomainAcceptance
 {
@@ -27,6 +29,7 @@ namespace YLFramework.Tests.DomainAcceptance
     [Category("YL.Package.GameplayStandalone")]
     public sealed class GameplayResourceAcceptanceTests
     {
+        private const string ProjectId = "gp-gameplay";
         private const string ProbeAssembly = "YLFramework.Tests.Domain.Probes";
         private const string ReceiverNamespace = "YLFramework.Tests.DomainAcceptance.";
         private static readonly string[] _frameworkAssemblies =
@@ -83,6 +86,12 @@ namespace YLFramework.Tests.DomainAcceptance
             Assert.That(settings, Is.Not.Null, "Prepare existing official default settings; never replace unknown authoring settings here.");
             Assert.That(settings.BuildAddressablesWithPlayerBuild, Is.EqualTo(AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer));
             ResourceEditorOperations.ValidateBuild(settings);
+            CollectionAssert.AreEquivalent(new[]
+            {
+                "ownership/message", "ownership/batch-second", "ownership/prefab", "ownership/scene", "ownership/audio"
+            }, settings.DefaultGroup.entries.Select(entry => entry.address), "The prepared consumer group must be complete.");
+            Assert.That(settings.DefaultGroup.GetSchema<BundledAssetGroupSchema>().BundleNaming,
+                Is.EqualTo(BundledAssetGroupSchema.BundleNamingStyle.NoHash), "The local consumer bundle paths must be stable.");
             _settingsGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(settings));
             Assert.That(_settingsGuid, Is.Not.Empty);
             Assert.That(ResourceSystem.Current, Is.Null, "Do not take over another Resource authority.");
@@ -122,10 +131,19 @@ namespace YLFramework.Tests.DomainAcceptance
             _folderGuid = folderGuid;
             Assert.That(AssetDatabase.CreateFolder(folder, "Content"), Is.Not.Empty);
             CreateContent(token);
-            string projectId = "gp-" + token.Substring(0, 8);
-            RegisterEntries(projectId);
+            // 资源地址和包名跨轮次稳定，临时资产目录和四域数据继续使用本次发布的唯一标识。
+            RegisterEntries(ProjectId);
             var built = ResourceEditorOperations.BuildContent(Settings(), Path.Combine(output, "gameplay-content-state.bin"));
             string contentHash = StandaloneFixturePlayer.ContentHash(built);
+            // 核对实际部署输入，防止分组重建或内容更新改变文件名，或漏打默认组的场景。
+            var localBundles = Directory.EnumerateFiles(Addressables.BuildPath, "*.bundle", SearchOption.AllDirectories)
+                .Select(Path.GetFileName)
+                .Where(name => name.StartsWith("gp-", StringComparison.Ordinal) ||
+                    name.StartsWith("defaultlocalgroup_", StringComparison.Ordinal));
+            CollectionAssert.AreEquivalent(new[]
+            {
+                "defaultlocalgroup_assets_all.bundle", "defaultlocalgroup_scenes_all.bundle", "gp-gameplay_assets_all.bundle"
+            }, localBundles);
             var roots = new[] { ("Skills", typeof(SkillsConfig)), ("Buffs", typeof(BuffsConfig)), ("Missions", typeof(MissionsConfig)), ("Equipment", typeof(EquipmentsConfig)) };
             foreach (var root in roots)
             {
@@ -165,7 +183,7 @@ namespace YLFramework.Tests.DomainAcceptance
                 SceneManager.MoveGameObjectToScene(host, scene);
                 using (var serialized = new SerializedObject(host.AddComponent(type)))
                 {
-                    serialized.FindProperty("projectId").stringValue = projectId;
+                    serialized.FindProperty("projectId").stringValue = ProjectId;
                     serialized.FindProperty("contentHash").stringValue = contentHash;
                     serialized.FindProperty("contentToken").stringValue = token;
                     serialized.ApplyModifiedPropertiesWithoutUndo();
@@ -340,6 +358,7 @@ namespace YLFramework.Tests.DomainAcceptance
             var bundled = group.GetSchema<BundledAssetGroupSchema>();
             bundled.BuildPath.SetVariableByName(settings, AddressableAssetSettings.kLocalBuildPath);
             bundled.LoadPath.SetVariableByName(settings, AddressableAssetSettings.kLocalLoadPath);
+            ResourceAddressablesTestContent.UseStableLocalBundleNames(bundled);
             bundled.BundleMode = BundledAssetGroupSchema.BundlePackingMode.PackTogether;
             bundled.IncludeInBuild = bundled.IncludeAddressInCatalog = bundled.IncludeGUIDInCatalog = true;
             group.GetSchema<ContentUpdateGroupSchema>().StaticContent = false;

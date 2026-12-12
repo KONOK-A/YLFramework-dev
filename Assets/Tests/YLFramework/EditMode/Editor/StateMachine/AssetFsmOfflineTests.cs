@@ -4,12 +4,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using YLFramework.Editor.StateMachine;
 using YLFramework.StateMachine;
+using YLFramework.StateMachine.Acceptance;
 using YLFramework.Tests.Extensions.Shared;
 using Object = UnityEngine.Object;
 
@@ -24,6 +26,29 @@ namespace YLFramework.Tests.Extensions.Behavior
             var type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("YLFramework.StateMachine." + name)).FirstOrDefault(t => t != null);
             Assert.That(type, Is.Not.Null, name + " has not been integrated.");
             return type;
+        }
+
+        [Test]
+        public void PlayerBuildRequiresTheExactDiscoveredAssemblySetAndContent()
+        {
+            string runtime = typeof(FsmController).Assembly.Location;
+            string editor = typeof(FsmStateCreator).Assembly.Location;
+            using var sha = SHA256.Create();
+            string digest = BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(runtime))).Replace("-", string.Empty).ToLowerInvariant();
+            var expected = new Dictionary<string, string>(StringComparer.Ordinal);
+            Assert.That(() => StateMachinePackageAcceptanceTests.VerifyAssemblyInputs(expected, Array.Empty<string>()),
+                Throws.InvalidOperationException.With.Message.Contains("discovery"));
+
+            expected.Add(runtime, digest);
+            StateMachinePackageAcceptanceTests.VerifyAssemblyInputs(expected, new[] { runtime });
+            Assert.That(() => StateMachinePackageAcceptanceTests.VerifyAssemblyInputs(expected, Array.Empty<string>()),
+                Throws.InvalidOperationException.With.Message.Contains(runtime));
+            Assert.That(() => StateMachinePackageAcceptanceTests.VerifyAssemblyInputs(expected, new[] { runtime, editor }),
+                Throws.InvalidOperationException.With.Message.Contains(editor));
+
+            expected[runtime] = new string('0', 64);
+            Assert.That(() => StateMachinePackageAcceptanceTests.VerifyAssemblyInputs(expected, new[] { runtime }),
+                Throws.InvalidOperationException.With.Message.Contains(digest));
         }
 
         [Test]

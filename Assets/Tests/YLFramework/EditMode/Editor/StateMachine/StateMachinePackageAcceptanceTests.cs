@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Compilation;
@@ -103,6 +104,7 @@ namespace YLFramework.StateMachine.Acceptance
         }
 
         [UnityTest]
+        [Order(0)]
         public IEnumerator CreateAndAddCompilesANewUserAssemblyAndPersistsTheBindingAcrossReload()
         {
             BeginCreateAndAdd();
@@ -138,7 +140,8 @@ namespace YLFramework.StateMachine.Acceptance
             WriteNew(Path.Combine(run.output, "FsmBinding-verified.json"), JsonUtility.ToJson(run, true));
             SessionState.SetString(PendingKey, JsonUtility.ToJson(run));
             DeleteOwnedAssets(run);
-            CompilationPipeline.RequestScriptCompilation(RequestScriptCompilationOptions.CleanBuildCache);
+            // 删除生成程序集后仍要求真实重编译和域重载，保留宿主已有的增量构建缓存。
+            CompilationPipeline.RequestScriptCompilation();
         }
 
         private static void VerifyCleanupReload()
@@ -468,9 +471,48 @@ namespace YLFramework.StateMachine.Acceptance
         public void IL2CPPPlayerLoadsTheNewRuntimeAssetAndRunsUserStateLifecyclesInTwoProcesses() =>
             VerifyPlayer(ScriptingImplementation.IL2CPP);
 
+        internal static void VerifyAssemblyInputs(IReadOnlyDictionary<string, string> expected, IEnumerable<string> actualPaths)
+        {
+            if (expected.Count == 0)
+            {
+                throw new InvalidOperationException("No assembly inputs were recorded at discovery.");
+            }
+
+            var missing = new HashSet<string>(expected.Keys, StringComparer.Ordinal);
+            foreach (string path in actualPaths)
+            {
+                if (!missing.Remove(path))
+                {
+                    throw new InvalidOperationException($"Unexpected assembly input before Player build: {path}");
+                }
+
+                string actual = Hash(path);
+                if (actual != expected[path])
+                {
+                    throw new InvalidOperationException($"Assembly input drift before Player build: {path}, expected {expected[path]}, actual {actual}");
+                }
+            }
+
+            if (missing.Count > 0)
+            {
+                throw new InvalidOperationException($"Missing assembly input before Player build: {missing.First()}");
+            }
+        }
+
         private static void VerifyPlayer(ScriptingImplementation backend)
         {
             string output = RequireContext();
+            Assert.That(SessionState.GetString(PendingKey, string.Empty), Is.Empty, "Do not build a Player after an incomplete generated-assembly run.");
+            Assert.That(File.Exists(Path.Combine(output, "FsmBinding-result.json")), Is.True, "The cleanup reload must pass before building a Player.");
+            Assert.That(EditorApplication.isCompiling || EditorApplication.isUpdating || EditorUtility.scriptCompilationFailed, Is.False);
+            // 只读取本轮 CLI 核准的选集。不能用重载后的文件重建基线，否则会把漂移当成正常输入。
+            string selection = Path.Combine(Path.GetDirectoryName(output), "selection.json");
+            NoLinks(selection);
+            var toolchain = (JArray)JObject.Parse(File.ReadAllText(selection))["inputIdentity"]["toolchain"];
+            var expected = toolchain.Where(item => ((string)item["path"]).EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(item => (string)item["path"], item => (string)item["sha256"], StringComparer.Ordinal);
+            VerifyAssemblyInputs(expected, YLTestEntry.GetCompiledAssemblyPaths());
+            Debug.Log($"[YLTesting] StateMachine {backend} verified {expected.Count} assembly inputs before build.");
             bool il2Cpp = backend == ScriptingImplementation.IL2CPP;
             if (il2Cpp)
             {
@@ -480,7 +522,6 @@ namespace YLFramework.StateMachine.Acceptance
                 Directory.CreateDirectory(output);
             }
             RequireEmptyScenes();
-            Assert.That(SessionState.GetString(PendingKey, string.Empty), Is.Empty, "Do not build a Player after an incomplete generated-assembly run.");
             Assert.That(Application.platform, Is.EqualTo(RuntimePlatform.WindowsEditor));
             Assert.That(BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64), Is.True);
             var run = NewOwnedAssets(output);
@@ -771,7 +812,8 @@ namespace YLFramework.StateMachine.Acceptance
         private static string Hash(string path)
         {
             using var sha = SHA256.Create();
-            return BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(path))).Replace("-", string.Empty).ToLowerInvariant();
+            using var stream = File.OpenRead(path);
+            return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", string.Empty).ToLowerInvariant();
         }
 
         private static void WriteNew(string path, string value)

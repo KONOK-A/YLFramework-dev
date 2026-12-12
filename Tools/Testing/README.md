@@ -144,6 +144,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Special
 
 - `Special/DOTween` 用 `-DOTweenArchive` 提供批准的完整 Standard SDK。`Special/HybridCLR` 和 `Special/ResourceAddressablesHybridCLR` 用批准的 Git SDK。原生安装和热更见[打包说明](../Packaging/README.md)。
 - `Special/CoreClipboard` 与 `Special/Behavior` 的原生窗口用例需要真实桌面并串行执行（原生窗口事件不代替完整拖拽、缩放与主题等人工交互；Behavior 另有离线 `Quick/Behavior` 与物理/作者资产 `Daily/Behavior` 入口）。`Special/AudioNative` 需要实际音频输出和 DSP。
+- `Special/Gameplay` 的默认消费组和四域组 `gp-gameplay` 使用固定的本地 Bundle 文件名。每次发布仍生成独立资产和内容标识，核对默认组条目、实际打包文件、部署字节及 Player 读取的四域数据。Mono 与 IL2CPP 各自全量发布并在新目录中运行两次。该命名策略仅用于本专项，不改变日常测试或正式内容更新的命名规则。
+- `Special/StateMachine` 先生成并绑定用户程序集，重开验证后删除本轮资产。生成和清理各须一次真实域重载，清理使用增量编译并检查程序集已卸载。IL2CPP 与 Mono 每次构建前都按本轮 `selection.json` 比对当前编译图的 DLL 路径和 SHA-256，输入新增、缺失或内容变化会在创建构建目录前报错。通过预检仍须完成每个后端的两次独立 Player 运行与 CLI 最终完整输入校验。
 - `Special/PoolingPlayer` 和 `Special/PoolingIL2CPP` 分别用 Mono 与 IL2CPP 测同一负载。Release 记录耗时，Development 记录校准后的 `GC.Alloc` 事件数。详见[Pooling 验收夹具](../../Assets/Tests/YLFramework/Fixtures/Pooling/Editor/PoolingPlayerTests.cs)。
 - 实建 Catalog 合同（`ResourcePackedCatalog`）覆盖 Unity 2022 Packed 的 JSON 和 Unity 6 Schema Driven 的二进制编码。Unity 2022 的显式二进制用 `Special/ResourcePackedCatalogBinary`。
 

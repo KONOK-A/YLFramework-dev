@@ -307,12 +307,22 @@ namespace YLFramework.Testing.Editor
                     throw new InvalidOperationException("The declared official Addressables content builder was not compiled.");
                 try
                 {
-                    if (_request.prepareCoreContent || _request.prepareAddressablesConsumerContent)
+                    if (_request.prepareAddressablesConsumerContent && _request.category == "YL.Special.GameplaySession")
+                    {
+                        builder.GetMethod("BuildForGameplaySession").Invoke(null, null);
+                    }
+                    else if (_request.prepareCoreContent || _request.prepareAddressablesConsumerContent)
+                    {
                         builder.GetMethod("BuildForConsumers").Invoke(null, null);
+                    }
                     else if (_request.prepareSessionScene)
+                    {
                         builder.GetMethod("BuildForSessions").Invoke(null, null);
+                    }
                     else
+                    {
                         builder.GetMethod("Build").Invoke(null, new object[] { true });
+                    }
                 }
                 catch (System.Reflection.TargetInvocationException error) when (error.InnerException != null)
                 {
@@ -644,13 +654,15 @@ namespace YLFramework.Testing.Editor
             writer.Write(content);
         }
 
-        private static void WriteResponse(string status, string error)
+        /// <summary>按发现阶段的规则重新枚举脚本重载后参与编译的程序集。</summary>
+        public static string[] GetCompiledAssemblyPaths() =>
+            EnumerateAssemblyPaths(CompilationPipeline.GetAssemblies(AssembliesType.Editor),
+                UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages())
+                .Where(path => path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+        private static IEnumerable<string> EnumerateAssemblyPaths(UnityEditor.Compilation.Assembly[] graph,
+            UnityEditor.PackageManager.PackageInfo[] registeredPackages)
         {
-            var graph = CompilationPipeline.GetAssemblies(AssembliesType.Editor);
-            var runtime = graph.FirstOrDefault(assembly => assembly.name == "YLFramework.Runtime");
-            var registeredPackages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
-            var addressables = registeredPackages.SingleOrDefault(package => package.name == "com.unity.addressables");
-            var scriptableBuildPipeline = registeredPackages.SingleOrDefault(package => package.name == "com.unity.scriptablebuildpipeline");
             var project = Path.GetDirectoryName(Application.dataPath);
             var sourcePrefixes = registeredPackages
                 .Where(package => package.name.StartsWith("com.kano.ylframework", StringComparison.Ordinal))
@@ -658,14 +670,26 @@ namespace YLFramework.Testing.Editor
                 .Append(Path.Combine(project, "Assets", "Tests", "YLFramework") + Path.DirectorySeparatorChar)
                 .Append(Path.Combine(project, "Assets", "Samples") + Path.DirectorySeparatorChar).ToArray();
             Func<string, string> fullPath = path => Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical(path));
-            var compiledInputs = graph.Where(assembly => assembly.sourceFiles.Any(source => sourcePrefixes.Any(prefix => fullPath(source).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))))
+            return graph.Where(assembly => assembly.sourceFiles.Any(source => sourcePrefixes.Any(prefix => fullPath(source).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))))
                 .SelectMany(assembly => assembly.compiledAssemblyReferences.Concat(assembly.assemblyReferences.Select(reference => reference.outputPath)).Append(assembly.outputPath))
+                .Select(fullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static void WriteResponse(string status, string error)
+        {
+            var graph = CompilationPipeline.GetAssemblies(AssembliesType.Editor);
+            var runtime = graph.FirstOrDefault(assembly => assembly.name == "YLFramework.Runtime");
+            var registeredPackages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
+            var addressables = registeredPackages.SingleOrDefault(package => package.name == "com.unity.addressables");
+            var scriptableBuildPipeline = registeredPackages.SingleOrDefault(package => package.name == "com.unity.scriptablebuildpipeline");
+            var project = Path.GetFullPath(Path.GetDirectoryName(Application.dataPath));
+            var compiledInputs = EnumerateAssemblyPaths(graph, registeredPackages)
                 .Concat(string.IsNullOrEmpty(_request.sortingLayer) ? Array.Empty<string>() : new[] { Path.Combine(project, "ProjectSettings", "TagManager.asset") })
                 .Concat(_request.disableDomainReload ? new[] { Path.Combine(project, "ProjectSettings", "EditorSettings.asset") } : Array.Empty<string>())
                 .Concat(_request.prepareSceneTemplates ? new[] { Path.Combine(project, "ProjectSettings", "SceneTemplateSettings.json"),
                     Path.Combine(project, "Assets", "YLTestingProfile", "Empty.unity"), Path.Combine(project, "Assets", "YLTestingProfile", "Empty.unity.meta") } : Array.Empty<string>())
-                .Select(fullPath)
-                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(path => path, StringComparer.Ordinal).ToArray();
+                .OrderBy(path => path, StringComparer.Ordinal).ToArray();
             WriteNew(Path.Combine(_request.output, "response.json"), JsonUtility.ToJson(new Response
             {
                 schemaVersion = 1,

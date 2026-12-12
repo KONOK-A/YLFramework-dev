@@ -8,6 +8,7 @@ using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Build;
 using UnityEditor.AddressableAssets.Build.DataBuilders;
 using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.SceneManagement;
 using UnityEditor.U2D;
 using UnityEngine;
@@ -35,13 +36,27 @@ namespace YLFramework.Tests.Resource
             BuildContent(false, false);
         }
 
+        public static void BuildForGameplaySession()
+        {
+            BuildContent(false, false, stableLocalBundles: true);
+        }
+
+        internal static void UseStableLocalBundleNames(BundledAssetGroupSchema schema)
+        {
+            // 仅用于隔离宿主的本地全量发布。Player 每次写入新目录，内容仍按实际字节核验。
+#if YL_ADDRESSABLES_5
+            schema.UseDefaultSchemaSettings = false;
+#endif
+            schema.BundleNaming = BundledAssetGroupSchema.BundleNamingStyle.NoHash;
+        }
+
         public static void BuildForSessions()
         {
             BuildContent(true, true, restoreSessionAnchor: true);
         }
 
         private static void BuildContent(bool includeImages, bool includeAmbiguous,
-            bool restoreSessionAnchor = false, bool fastMode = false)
+            bool restoreSessionAnchor = false, bool fastMode = false, bool stableLocalBundles = false)
         {
             const string PreparationScene = "Assets/YLTestingProfile/Empty.unity";
             string project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
@@ -164,6 +179,17 @@ namespace YLFramework.Tests.Resource
                 throw new InvalidOperationException("The generated bootstrap was unexpectedly modified.");
             }
             EditorSceneManager.SaveScene(bootstrap, bootstrapPath);
+            if (stableLocalBundles)
+            {
+                var group = settings.DefaultGroup;
+                var schema = group.GetSchema<BundledAssetGroupSchema>();
+                UseStableLocalBundleNames(schema);
+                // 后续切换 Player 构建后端会重载资产，先把完整的默认组条目和命名策略写入宿主。
+                EditorUtility.SetDirty(schema);
+                AssetDatabase.SaveAssetIfDirty(schema);
+                EditorUtility.SetDirty(group);
+                AssetDatabase.SaveAssetIfDirty(group);
+            }
             if (fastMode)
             {
                 settings.ActivePlayModeDataBuilderIndex =
