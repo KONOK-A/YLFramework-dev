@@ -207,20 +207,38 @@ namespace YLFramework.Tests.Extensions.Behavior
             }
         }
 
+        [TestCase(typeof(FsmController), nameof(FsmController.Initialized), typeof(Action))]
+        [TestCase(typeof(FsmController), nameof(FsmController.StateChanged), typeof(Action<string, string>))]
+        [TestCase(typeof(FsmParameterData), nameof(FsmParameterData.ValueChanged), typeof(Action))]
+        [TestCase(typeof(FsmCondition), nameof(FsmCondition.ConditionMet), typeof(Action))]
+        [TestCase(typeof(FsmConditionGroup), nameof(FsmConditionGroup.ConditionMet), typeof(Action))]
+        public void RuntimeNotificationsOnlyExposeSubscription(Type owner, string name, Type handlerType)
+        {
+            var notification = owner.GetEvent(name);
+            Assert.That(notification, Is.Not.Null);
+            Assert.That(notification.EventHandlerType, Is.EqualTo(handlerType));
+            Assert.That(notification.GetAddMethod(), Is.Not.Null);
+            Assert.That(notification.GetRemoveMethod(), Is.Not.Null);
+            Assert.That(notification.GetRaiseMethod(), Is.Null);
+            Assert.That(owner.GetField(name), Is.Null);
+        }
+
         [Test]
         public void ParameterChangeCommitsBeforeNotificationAndDoesNotNotifyEqualValue()
         {
-            var type = Model(nameof(FsmParameterData));
-            var data = Activator.CreateInstance(type);
-            var value = type.GetProperty("Value");
+            var data = new FsmParameterData();
             int notifications = 0;
-            type.GetField("ValueChanged").SetValue(data, (Action)(() =>
+            void Observe()
             {
-                Assert.That(value.GetValue(data), Is.EqualTo(3f));
+                Assert.That(data.Value, Is.EqualTo(3f));
                 notifications++;
-            }));
-            value.SetValue(data, 3f);
-            value.SetValue(data, 3f);
+            }
+
+            data.ValueChanged += Observe;
+            data.Value = 3f;
+            data.Value = 3f;
+            data.ValueChanged -= Observe;
+            data.Value = 4f;
             Assert.That(notifications, Is.EqualTo(1));
         }
 

@@ -54,7 +54,7 @@ await startup.StartAsync();
 
 应用按精确 `keyId` 在 `OpenReadKey` 提供 `EncryptedBundleKeyLease`（复制一份 32 字节密钥），缺失时返回 `null`。要让第一章离线，应用须能不联网提供该章及其保护依赖的密钥。取钥和归还均可能在工作线程发生，不在其中请求网络、调用 Unity API 或记录密钥。
 
-加载仍用 `scope.LoadAsync<T>(key)`、`AcquireAsync<T>` 或官方异步 API；受保护资源使用异步等待。会话从安装内的固定 Catalog 启动。不要在会话中添加 Locator、更换 Provider 或覆盖 Web 请求 / 内部地址转换。Provider 会拒绝检测到漂移的新操作，但官方可能复用既有操作。会话进入验证后若启动失败，修正输入后重启 Player。
+加载仍用 `scope.LoadAssetAsync<T>(key)`、`resources.AcquireAssetAsync<T>(key)` 或官方异步 API；受保护资源使用异步等待。会话从安装内的固定 Catalog 启动。不要在会话中添加 Locator、更换 Provider 或覆盖 Web 请求 / 内部地址转换。Provider 会拒绝检测到漂移的新操作，但官方可能复用既有操作。会话进入验证后若启动失败，修正输入后重启 Player。
 
 应用停止新请求并归还消费者持有的 Scope、Lease 和直接 Addressables 句柄（含预下载），再等待 `startup.StopAsync()`，最后在主线程等待 `delivery.CloseAsync()`。已启动加密会话但后续初始化失败时同样需要有序收尾。`CloseAsync()` 在仍有受保护句柄或加密 Provider 工作在途时拒绝关闭，归还并等其结束后再调用；接受后等待原生卸载和密钥归还。原生卸载失败或未完成时不强行释放仍可能被 Unity 读取的流，不能把它当作关闭成功。
 

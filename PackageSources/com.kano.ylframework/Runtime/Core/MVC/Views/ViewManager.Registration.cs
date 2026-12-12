@@ -251,19 +251,9 @@ namespace YLFramework.Core
                 errors.Add(error);
                 damaged = true;
             }
-            if (notify && view.ViewRemoved != null)
+            if (notify)
             {
-                foreach (Action observer in view.ViewRemoved.GetInvocationList())
-                {
-                    try
-                    {
-                        observer();
-                    }
-                    catch (Exception error)
-                    {
-                        errors.Add(error);
-                    }
-                }
+                view.NotifyRemoved(errors);
             }
 
             try
@@ -601,7 +591,7 @@ namespace YLFramework.Core
                     module.TypeViews.Remove(type);
                 }
             }
-            view.ViewRemoved = null;
+            view.ClearViewRemovedHandlers();
             view.AssetName = null;
             view.UsesBackend = false;
             view.BackendInstance = null;

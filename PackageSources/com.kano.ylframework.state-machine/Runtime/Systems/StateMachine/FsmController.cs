@@ -56,11 +56,14 @@ namespace YLFramework.StateMachine
         /// <summary>
         /// 初始化各层的流程结束后同步通知；不表示每个源配置都成功启动，订阅不会在通知后自动清空。
         /// </summary>
-        public Action Initialized;
+        public event Action Initialized;
         /// <summary>
         /// 节点进入回调后同步通知，参数依次为配置名称、节点名称；子层默认节点进入前也会通知容器。
         /// </summary>
-        public Action<string, string> StateChanged;
+        public event Action<string, string> StateChanged;
+
+        internal void NotifyStateChanged(RuntimeFsmController controller, FsmStateNode state)
+            => StateChanged?.Invoke(controller.name, state.Data.name);
 
         #endregion
 

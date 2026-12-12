@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Scripting;
@@ -143,6 +144,35 @@ namespace YLFramework.Tests.Extensions.Behavior
         }
 
         [UnityTest]
+        public IEnumerator ObserversCoexistWithDeferredParametersAndConditionSubscriptions()
+        {
+            var source = Asset("Notifications");
+            var controller = Host(source, "A");
+            var calls = new List<string>();
+            void ObserveState(string asset, string state) => calls.Add(asset + "." + state);
+            void Unsubscribed() => Assert.Fail("Removed listener was called.");
+
+            controller.StateChanged += ObserveState;
+            controller.SetBool("Go", true);
+            controller.Initialized += Unsubscribed;
+            controller.Initialized += () => calls.Add("initialized");
+            controller.Initialized -= Unsubscribed;
+            Assert.That(calls, Is.Empty);
+            yield return null;
+
+            Assert.That(calls, Is.EqualTo(new[] { source.name + ".Idle", source.name + ".Run", "initialized" }));
+            var parameter = controller.RuntimeFsmController[0].parameters[0];
+            parameter.ValueChanged += () => calls.Add("changed");
+            controller.StateChanged -= ObserveState;
+            controller.SetBool("Go", false);
+            Assert.That(controller.GetCurrentStateInfo(0).Data.name, Is.EqualTo("Idle"));
+            Assert.That(calls, Is.EqualTo(new[] { source.name + ".Idle", source.name + ".Run", "initialized", "changed" }));
+            controller.RemoveRuntimeFsmController("A");
+            parameter.Value = 1f;
+            Assert.That(calls, Has.Count.EqualTo(4), "Disposed layers must release parameter observers.");
+        }
+
+        [UnityTest]
         public IEnumerator TwoClonesAreIsolatedAndLayerRemovalDisposesOnlyOwnedClone()
         {
             var source = Asset("Shared");
@@ -157,7 +187,9 @@ namespace YLFramework.Tests.Extensions.Behavior
             Assert.That(first.GetCurrentStateInfo(0)?.Data.name, Is.EqualTo("Run"));
             Assert.That(second.GetCurrentStateInfo(0)?.Data.name, Is.EqualTo("Idle"));
             Assert.That(source.parameters[0].Value, Is.Zero);
-            Assert.That(source.parameters[0].ValueChanged, Is.Null);
+            var handlers = typeof(FsmParameterData).GetField(nameof(FsmParameterData.ValueChanged),
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(handlers.GetValue(source.parameters[0]), Is.Null);
             first.RemoveRuntimeFsmController("A");
             Assert.That(instance.IsDisposed, Is.True);
             instance.Dispose();

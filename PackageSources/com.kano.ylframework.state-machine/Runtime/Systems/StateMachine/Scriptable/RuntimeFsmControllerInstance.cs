@@ -135,7 +135,7 @@ namespace YLFramework.StateMachine
 
                     data.nameHash = nameHash;
 
-                    data.ValueChanged = null;
+                    data.ClearValueChangedHandlers();
                     Parameters.Add(nameHash, data);
                     ParameterDefaults.Add(nameHash, data.Value);
                 }
@@ -236,7 +236,7 @@ namespace YLFramework.StateMachine
             {
                 foreach (var parameter in Parameters.Values)
                 {
-                    parameter.ValueChanged = null;
+                    parameter.ClearValueChangedHandlers();
                 }
 
                 Parameters.Clear();
@@ -419,7 +419,7 @@ namespace YLFramework.StateMachine
                 return;
             }
 
-            FsmController.StateChanged?.Invoke(RuntimeFsmController.name, state.Data.name);
+            FsmController.NotifyStateChanged(RuntimeFsmController, state);
             if (version != _transitionVersion || !HasStarted || IsDisposed || GetCurrentState(parent) != state)
             {
                 return;

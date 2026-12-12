@@ -383,7 +383,7 @@ namespace YLFramework.Tests.ResourceBuild
             yield return Wait(() => starting.IsDone);
             var system = starting.TakeResult().Resources;
             Assert.That(ResourceEventHistory.IsRecording, Is.False);
-            using var rejected = system.CreateScope("off").LoadAsync<TextAsset>("");
+            using var rejected = system.CreateScope("off").LoadAssetAsync<TextAsset>("");
             Assert.That(rejected.IsDone, Is.True);
             Assert.That(ResourceEventHistory.Read(), Is.Empty);
             using var stop = startup.StopAsync();
@@ -401,7 +401,7 @@ namespace YLFramework.Tests.ResourceBuild
             Assert.That(ResourceEventHistory.Read(), Is.Empty, "Starting another service clears the previous service's events.");
             if (_previousService != null)
             {
-                using var stale = _previousService.AcquireAsync<TextAsset>(SecretKey);
+                using var stale = _previousService.AcquireAssetAsync<TextAsset>(SecretKey);
                 Assert.That(stale.Status, Is.EqualTo(ResourceRequestStatus.Failed));
                 Assert.That(ResourceEventHistory.Count, Is.Zero, "A stopped service must not insert rows into its successor.");
             }
@@ -409,12 +409,12 @@ namespace YLFramework.Tests.ResourceBuild
             using var provider = new EventProvider();
             int snapshotId = 0;
             int expectedSnapshots = stopFirst ? 0 : 1;
-            using (var request = scope.LoadAsync<TextAsset>(SecretKey))
+            using (var request = scope.LoadAssetAsync<TextAsset>(SecretKey))
             {
                 if (!stopFirst)
                 {
                     var snapshot = system.GetDiagnostics();
-                    snapshotId = snapshot.Requests.Single(item => item.Key == SecretKey && item.Operation == nameof(ResourceScope.LoadAsync)).Id;
+                    snapshotId = snapshot.Requests.Single(item => item.Key == SecretKey && item.Operation == nameof(ResourceScope.LoadAssetAsync)).Id;
                     Assert.That(snapshotId, Is.Positive);
                 }
                 yield return Wait(() => request.IsDone);
@@ -606,21 +606,21 @@ namespace YLFramework.Tests.ResourceBuild
 
         private IEnumerator VerifyCapacityAndOwnership(ResourceSystem system, ResourceScope scope, EventProvider provider)
         {
-            using var load = system.AcquireAsync<TextAsset>(provider.GoodKey);
+            using var load = system.AcquireAssetAsync<TextAsset>(provider.GoodKey);
             yield return Wait(() => load.IsDone);
             using var lease = load.TakeResult();
             Assert.That(lease.Asset, Is.SameAs(provider.Asset));
             ResourceEventHistory.Clear();
             for (int i = 0; i < 257; i++)
             {
-                using var rejected = scope.LoadAsync<TextAsset>("");
+                using var rejected = scope.LoadAssetAsync<TextAsset>("");
                 Assert.That(rejected.IsDone, Is.True);
             }
             var rows = ResourceEventHistory.Read();
             Assert.That(rows.Select(row => row.Sequence), Is.EqualTo(Enumerable.Range(2, 256).Select(i => (long)i)));
             Assert.That(rows.All(row => row.KeyFingerprint == 0 && row.DiagnosticId == 0 && row.Kind == ResourceEventKind.Terminal), Is.True);
             Assert.That(ResourceEventHistory.Dropped, Is.EqualTo(1));
-            using var pending = system.AcquireAsync<TextAsset>(provider.PendingKey);
+            using var pending = system.AcquireAssetAsync<TextAsset>(provider.PendingKey);
             yield return Wait(() => provider.Pending);
             yield return OpenAndRepaintWorkbench();
             var root = _window.rootVisualElement;
@@ -652,10 +652,10 @@ namespace YLFramework.Tests.ResourceBuild
                 Assert.That(completed.Asset, Is.SameAs(provider.Asset));
             Assert.That(ResourceEventHistory.Read(), Is.Empty);
             Assert.That(ResourceEventHistory.Dropped, Is.Zero);
-            using (var rejected = scope.LoadAsync<TextAsset>(""))
+            using (var rejected = scope.LoadAssetAsync<TextAsset>(""))
                 Assert.That(rejected.IsDone, Is.True);
             ResourceEventHistory.SetRecording(false);
-            using (var rejected = scope.LoadAsync<TextAsset>(""))
+            using (var rejected = scope.LoadAssetAsync<TextAsset>(""))
                 Assert.That(rejected.IsDone, Is.True);
             Assert.That(ResourceEventHistory.Read().Length, Is.EqualTo(1));
             Assert.That(lease.Asset, Is.SameAs(provider.Asset));

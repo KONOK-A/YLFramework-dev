@@ -74,6 +74,12 @@ Trigger 已置位时再次触发会排队；需要撤销时使用 `ResetTrigger`
 
 `Initialized` 表示初始层处理流程结束，不保证每一层都成功启动；无效配置与脚本构造问题会记录诊断。`RuntimeFsmController` 属性复用同一个列表，运行时返回活动克隆，否则返回源配置，不是可以长期保存的快照。
 
+### 通知订阅迁移
+
+`FsmController.Initialized`、`FsmController.StateChanged`、`FsmParameterData.ValueChanged`、`FsmCondition.ConditionMet` 和 `FsmConditionGroup.ConditionMet` 已从委托字段改为 C# 事件。使用 `+=` 订阅、`-=` 退订自己的处理器。外部代码不能覆盖、清空或直接调用事件。反射订阅改用 `GetEvent`，预编译调用方需重新编译。
+
+初始化前的参数请求仍按 `Initialized` 订阅顺序执行。运行时通过控制器的 `SetBool`、`SetFloat`、`SetInt` 或 `SetTrigger` 更新参数，由参数变化驱动条件检查。需要观察具体参数时请订阅活动层克隆上的 `ValueChanged`，该层释放时会清空订阅。
+
 ## 作者工具与资产所有权
 
 `FsmController` 的 Inspector 将「配置层」和「生命周期」分别显示。配置层编辑源定义，窄栏分两行显示层名与配置资产。点击添加会创建带唯一 `Layer N` 名称的新层。手动改名时须填写当前宿主内唯一的名称，已有空层名、重复层名与缺失引用在「配置诊断」中提示。多选时分别添加到各对象的列表末尾，移除前需选中共同的一行。单选可排序。

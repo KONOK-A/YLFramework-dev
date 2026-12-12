@@ -149,7 +149,7 @@ namespace YLFramework.Testing
             var system = start.TakeResult().Resources;
             using (var scope = system.CreateScope("packaged main control"))
             {
-                using var request = scope.LoadAsync<TextAsset>(Key);
+                using var request = scope.LoadAssetAsync<TextAsset>(Key);
                 yield return Until(() => request.IsDone);
                 var asset = request.TakeResult();
                 _report.mainLoaded = asset && asset.text == "main:" + _job.token;

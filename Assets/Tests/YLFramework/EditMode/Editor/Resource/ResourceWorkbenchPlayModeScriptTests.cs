@@ -687,7 +687,7 @@ namespace YLFramework.Tests.Resource
                 Addressables.Release(locations);
             }
 
-            using (var load = resources.AcquireAsync<TextAsset>(address))
+            using (var load = resources.AcquireAssetAsync<TextAsset>(address))
             {
                 yield return WaitFor(() => load.IsDone);
                 using var lease = load.TakeResult();

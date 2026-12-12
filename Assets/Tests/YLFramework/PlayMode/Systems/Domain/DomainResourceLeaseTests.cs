@@ -116,7 +116,7 @@ namespace YLFramework.Tests.Extensions.Domain
             var buff = _fixture.New<BuffsConfig>("buff");
             var mission = _fixture.New<MissionsConfig>("mission");
             var system = _fixture.Resources;
-            using var request = system.AcquireAsync<SkillsConfig>(_fixture.Key("skill"));
+            using var request = system.AcquireAssetAsync<SkillsConfig>(_fixture.Key("skill"));
             yield return AddressablesDomainResourceFixture.Wait(() => request.IsDone, "independent skill root");
             Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), request.Error?.ToString());
             var independent = _fixture.Hold(request.TakeResult());

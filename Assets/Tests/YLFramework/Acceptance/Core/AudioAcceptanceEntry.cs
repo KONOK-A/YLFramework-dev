@@ -231,7 +231,7 @@ namespace YLFramework.Core.Tests
                     _resources = resources;
                 }
                 _preload = resources.CreateScope("AudioAcceptance/hot-input");
-                using (var loaded = _preload.LoadAsync<AudioClip>(resourceKey))
+                using (var loaded = _preload.LoadAssetAsync<AudioClip>(resourceKey))
                 {
                     yield return Wait(() => loaded.IsDone, "official Audio preload completed");
                     Check(loaded.TakeResult(), "formally built AudioClip preloaded before synchronous named playback");

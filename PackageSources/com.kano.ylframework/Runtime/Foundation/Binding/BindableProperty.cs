@@ -26,7 +26,7 @@ namespace YLFramework.Binding
         /// </summary>
         /// <param name="onValueChanged">值变化回调，为 null 时不产生实际监听。</param>
         /// <returns>用于注销本次注册的句柄。</returns>
-        /// <remarks>初始回调抛出异常时不留下本次注册；初始回调期间引发的变化不会通知尚未注册的本次监听。</remarks>
+        /// <remarks>读取初值或初始回调抛出异常时不留下本次注册；初始回调期间的变化不会通知本次监听。</remarks>
         IUnregister RegisterWithInitValue(Action<T> onValueChanged);
 
         /// <summary>
@@ -224,18 +224,14 @@ namespace YLFramework.Binding
         }
 
         /// <summary>
-        /// 先同步回调当前存储值一次，成功返回后再注册后续值变化监听。
+        /// 先读取 <see cref="Value"/> 并同步回调一次，成功返回后再注册后续值变化监听。
         /// </summary>
         /// <param name="onValueChanged">值变化回调，为 null 时不产生实际监听。</param>
         /// <returns>用于注销本次注册的句柄。</returns>
-        /// <remarks>
-        /// 初始回调直接使用内部存储值，不经过 <see cref="GetValue"/> 派生逻辑；
-        /// 重写了 GetValue 的派生类（如 CustomProperty）建议先读取一次 Value 让缓存刷新，再调用本方法。
-        /// </remarks>
+        /// <remarks>回调为 null 时不读取初值。读取初值或初始回调抛出异常时不留下本次注册。</remarks>
         public IUnregister RegisterWithInitValue(Action<T> onValueChanged)
         {
-            //先传一下初始值
-            onValueChanged?.Invoke(StoredValue);
+            onValueChanged?.Invoke(Value);
             return Register(onValueChanged);
         }
 

@@ -269,7 +269,7 @@ namespace YLFramework.Tests.DomainAcceptance
                 Require(initialized.Status == ResourceRequestStatus.Succeeded, initialized.Error?.ToString() ?? "Resource startup timed out.");
                 _resources = initialized.TakeResult().Resources;
             }
-            using var independentRequest = _resources.AcquireAsync<SkillsConfig>(projectId + "/skills");
+            using var independentRequest = _resources.AcquireAssetAsync<SkillsConfig>(projectId + "/skills");
             double loadDeadline = Time.realtimeSinceStartupAsDouble + 15;
             while (!independentRequest.IsDone && Time.realtimeSinceStartupAsDouble < loadDeadline)
                 yield return null;

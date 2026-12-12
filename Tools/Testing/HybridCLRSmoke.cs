@@ -200,7 +200,7 @@ namespace YLFramework.Testing
                 code.CodePackageId == receipt.codePackageId,
                 $"Native code identity mismatch: stage={_sample.ModuleRequest.Stage}, expected={receipt.codePackageId}, observed={code?.CodePackageId}.");
             HybridCLRManifest manifest;
-            using (var request = _sample.Startup.Resources.AcquireAsync<TextAsset>(receipt.manifestAddress))
+            using (var request = _sample.Startup.Resources.AcquireAssetAsync<TextAsset>(receipt.manifestAddress))
             {
                 yield return request;
                 using var lease = request.TakeResult();
@@ -231,7 +231,7 @@ namespace YLFramework.Testing
             {
                 foreach (var payload in manifest.AotMetadata.Concat(manifest.HotUpdateAssemblies))
                 {
-                    using var reading = observed.LoadAsync<TextAsset>(HybridCLRManifest.ResourceKey(receipt.projectId, payload.Address));
+                    using var reading = observed.LoadAssetAsync<TextAsset>(HybridCLRManifest.ResourceKey(receipt.projectId, payload.Address));
                     yield return reading;
                     var bytes = reading.TakeResult().bytes;
                     HybridCLRManifest.ValidatePayload(payload, bytes);

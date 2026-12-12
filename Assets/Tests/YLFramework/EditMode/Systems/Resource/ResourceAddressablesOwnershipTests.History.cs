@@ -23,7 +23,7 @@ namespace YLFramework.Tests.Resource
             using var scope = system.CreateScope("rejected-owner");
             ResourceEventHistory.SetRecording(true);
             var before = system.GetDiagnostics();
-            using var empty = scope.LoadAsync<TextAsset>(string.Empty);
+            using var empty = scope.LoadAssetAsync<TextAsset>(string.Empty);
             using var image = system.AcquireImageAsync("invalid-relative-image");
             Assert.That(empty.Error.Kind, Is.EqualTo(ResourceError.LoadFailed));
             Assert.That(image.Error.Kind, Is.EqualTo(ResourceError.InvalidAddress));
@@ -70,7 +70,7 @@ namespace YLFramework.Tests.Resource
             using var scope = system.CreateScope("owner-of-two");
             using var provider = new DeferredBatchProvider();
             ResourceEventHistory.SetRecording(true);
-            using (var canceled = scope.LoadAsync<TextAsset>(provider.Key, new System.Threading.CancellationToken(true)))
+            using (var canceled = scope.LoadAssetAsync<TextAsset>(provider.Key, new System.Threading.CancellationToken(true)))
             {
                 Assert.That(canceled.Status, Is.EqualTo(ResourceRequestStatus.Canceled));
                 var only = ResourceEventHistory.Read().Single();
@@ -79,14 +79,14 @@ namespace YLFramework.Tests.Resource
                 Assert.That(provider.Provides, Is.Zero);
             }
             ResourceEventHistory.Clear();
-            using var first = scope.LoadAsync<TextAsset>(provider.Key);
-            using var second = scope.LoadAsync<TextAsset>(provider.Key);
+            using var first = scope.LoadAssetAsync<TextAsset>(provider.Key);
+            using var second = scope.LoadAssetAsync<TextAsset>(provider.Key);
             yield return Wait(() => provider.Provides == 1);
             first.Cancel();
             provider.Complete();
             yield return Wait(second);
             Assert.That(second.TakeResult(), Is.SameAs(provider.Asset));
-            using var reused = scope.LoadAsync<TextAsset>(provider.Key);
+            using var reused = scope.LoadAssetAsync<TextAsset>(provider.Key);
             Assert.That(reused.TakeResult(), Is.SameAs(provider.Asset));
             using var close = scope.CloseAsync();
             yield return Wait(close);
@@ -133,7 +133,7 @@ namespace YLFramework.Tests.Resource
             ResourceEventHistory.Clear();
             using var provider = new DeferredBatchProvider();
             var scope = system.CreateScope("last scope waiter");
-            using var waiting = scope.LoadAsync<TextAsset>(provider.Key);
+            using var waiting = scope.LoadAssetAsync<TextAsset>(provider.Key);
             yield return Wait(() => provider.Provides == 1);
             waiting.Cancel();
             if (drainFirst)

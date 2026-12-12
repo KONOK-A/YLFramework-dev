@@ -148,14 +148,14 @@ namespace YLFramework.Samples.Resource
             }
             token.ThrowIfCancellationRequested();
             session.Scope = resources.CreateScope(session.Label).BindToDestroy(session.Owner);
-            var text = await session.Scope.LoadAsync<TextAsset>(messageKey, token);
-            var sameText = await session.Scope.LoadAsync<TextAsset>(messageKey, token);
+            var text = await session.Scope.LoadAssetAsync<TextAsset>(messageKey, token);
+            var sameText = await session.Scope.LoadAssetAsync<TextAsset>(messageKey, token);
             if (!ReferenceEquals(text, sameText))
             {
                 throw new InvalidOperationException("The example scope did not reuse its borrowed text.");
             }
             token.ThrowIfCancellationRequested();
-            var configuration = await session.Scope.LoadAsync<ResourceStartupExampleData>(dataKey, token);
+            var configuration = await session.Scope.LoadAssetAsync<ResourceStartupExampleData>(dataKey, token);
             token.ThrowIfCancellationRequested();
             var destination = default(Scene);
             if (sceneKey != null)
@@ -174,7 +174,7 @@ namespace YLFramework.Samples.Resource
             Exception failure = null;
             try
             {
-                var independent = await resources.AcquireAsync<TextAsset>(messageKey, token);
+                var independent = await resources.AcquireAssetAsync<TextAsset>(messageKey, token);
                 locals.Add(independent);
                 var retained = independent.Retain(session.Label + "/independent-read");
                 locals.Add(retained);
@@ -234,7 +234,7 @@ namespace YLFramework.Samples.Resource
             Exception failure = null;
             try
             {
-                var prefabLease = await resources.AcquireAsync<GameObject>(key, token);
+                var prefabLease = await resources.AcquireAssetAsync<GameObject>(key, token);
                 locals.Add(prefabLease);
                 token.ThrowIfCancellationRequested();
                 var pool = resources.GetOrCreateInstanceCache(prefabLease, scene: destination);
@@ -302,7 +302,7 @@ namespace YLFramework.Samples.Resource
                 session.Previous = target.texture;
                 SetImage(session, Texture2D.whiteTexture);
                 session.PreviewScope = session.Startup.Resources.CreateScope(session.Label + "/preview");
-                var request = session.PreviewScope.LoadAsync<UnityEngine.Object>(previewKey, token);
+                var request = session.PreviewScope.LoadAssetAsync<UnityEngine.Object>(previewKey, token);
                 ResourceException contentError = null;
                 UnityEngine.Object asset = null;
                 try
@@ -363,7 +363,7 @@ namespace YLFramework.Samples.Resource
                         locals.Add(batch);
                     }
                     var cueKey = projectId + "/cue";
-                    var clip = await session.Scope.LoadAsync<AudioClip>(cueKey, token);
+                    var clip = await session.Scope.LoadAssetAsync<AudioClip>(cueKey, token);
                     token.ThrowIfCancellationRequested();
                     if (batch != null && !batch.Assets.Contains(clip))
                     {

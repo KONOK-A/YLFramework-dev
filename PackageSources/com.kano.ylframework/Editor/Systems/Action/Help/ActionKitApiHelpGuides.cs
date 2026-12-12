@@ -319,7 +319,7 @@ namespace YLFramework.Editor.Actions
                 "    if (ActionKit.TryGetNamed(owner, \"named\", out var current)) current.Cancel();\n" +
                 "    ActionKit.Delay(1f, null).ReplaceNamed(owner, \"named\");\n}",
                 "IActionController", "ActionController", "ActionHandle", "ActionKit", "ActionUpdateModes", "IActionControllerExtensions", "IActionExtensions",
-                "IActionExecutor", "IActionExecutorExtensions", "MonoUpdateActionExecutorExtension", "ActionKitCurrentScene")
+                "IActionExecutor", "IActionExecutorExtensions", "ActionKitCurrentScene")
             {
                 FeaturedTypeNames = new[] { "IActionExtensions", "IActionController", "IActionControllerExtensions", "ActionHandle", "ActionKit" }
             },

@@ -121,7 +121,7 @@ namespace YLFramework.Tests.DataAssets
                 _resources = initialized.TakeResult().Resources;
             }
             using (var root = ScriptableObjectManager.LoadAsync(_resources, new ResourceAddress(projectId, "root")))
-            using (var childRequest = _resources.AcquireAsync<ScriptableObjectData>(projectId + "/row"))
+            using (var childRequest = _resources.AcquireAssetAsync<ScriptableObjectData>(projectId + "/row"))
             {
                 double deadline = Time.realtimeSinceStartupAsDouble + 15;
                 while ((!root.IsDone || !childRequest.IsDone) && Time.realtimeSinceStartupAsDouble < deadline)

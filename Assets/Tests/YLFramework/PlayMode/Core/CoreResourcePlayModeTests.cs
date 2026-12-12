@@ -102,7 +102,7 @@ namespace YLFramework.Core.Tests
             foreach (string name in new[] { nameof(YLCoreSmokeView), nameof(YLCoreSmokePanel) })
             {
                 // Synchronous business cases explicitly start hot; the cold-path test closes this owned Scope first.
-                using var loading = _fixtureAssets.LoadAsync<GameObject>(Key(name));
+                using var loading = _fixtureAssets.LoadAssetAsync<GameObject>(Key(name));
                 yield return Await(() => loading.IsDone, "preload Core fixture " + name);
                 Assert.That(loading.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), loading.Error?.ToString());
                 var prefab = loading.TakeResult();
@@ -842,7 +842,7 @@ namespace YLFramework.Core.Tests
         {
             foreach (string name in new[] { YLCoreSmokeModule.Table, YLCoreSmokeModule.EmptyTable, YLCoreSmokeModule.BlankTable, YLCoreSmokeModule.InvalidTable })
             {
-                using var loading = _resources.AcquireAsync<TextAsset>(Key(name));
+                using var loading = _resources.AcquireAssetAsync<TextAsset>(Key(name));
                 yield return Await(() => loading.IsDone, "independent table owner " + name);
                 Assert.That(loading.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), loading.Error?.ToString());
                 using var independent = loading.TakeResult();
@@ -918,7 +918,7 @@ namespace YLFramework.Core.Tests
         {
             var prefab = LoadFixture<GameObject>(nameof(YLCoreSmokeView));
             Assert.That(prefab.GetComponent<YLCoreSmokeView>(), Is.Not.Null);
-            using var loading = _resources.AcquireAsync<TextAsset>(Key(YLCoreSmokeModule.Table));
+            using var loading = _resources.AcquireAssetAsync<TextAsset>(Key(YLCoreSmokeModule.Table));
             yield return Await(() => loading.IsDone, "load real fixture TextAsset");
             Assert.That(loading.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), loading.Error?.ToString());
             using var textLease = loading.TakeResult();
@@ -930,7 +930,7 @@ namespace YLFramework.Core.Tests
             Assert.That(hotText.Asset, Is.SameAs(text));
             foreach (string name in new[] { nameof(YLCoreSmokeView), YLCoreSmokeModule.Table })
             {
-                using var request = _resources.AcquireAsync<Object>(new ResourceAddress(YLCoreSmokeModule.Project, name));
+                using var request = _resources.AcquireAssetAsync<Object>(new ResourceAddress(YLCoreSmokeModule.Project, name));
                 int callbacks = 0;
                 bool callbackComplete = false;
                 request.Completed += done =>
@@ -938,7 +938,7 @@ namespace YLFramework.Core.Tests
                     callbacks++;
                     callbackComplete = done.IsDone && !done.keepWaiting && done.Progress == 1f && done.Error == null;
                 };
-                yield return Await(() => request.IsDone, "Resource AcquireAsync " + name);
+                yield return Await(() => request.IsDone, "Resource AcquireAssetAsync " + name);
                 Assert.That(request.Error, Is.Null);
                 using var lease = request.TakeResult();
                 Assert.That(lease.Asset, Is.SameAs(name == YLCoreSmokeModule.Table ? (Object)text : prefab));
@@ -1497,7 +1497,7 @@ namespace YLFramework.Core.Tests
             var model = _module.LoadModel<YLCoreProbeModel>();
             view.BoundModel = model;
             var removed = 0;
-            view.ViewRemoved = () => removed++;
+            view.ViewRemoved += () => removed++;
             view.Close();
             var reusedArgs = NewArgs();
             reusedArgs.SetObject("parameter", "new session");
@@ -1505,7 +1505,7 @@ namespace YLFramework.Core.Tests
             Assert.That(reused, Is.SameAs(view));
             AssertView(reused, parent, 0, 2);
             Assert.That(reused.Model, Is.Null);
-            Assert.That(reused.ViewRemoved, Is.Null);
+            Assert.That(removed, Is.EqualTo(1));
             Assert.That(reused.Parameter, Is.EqualTo("new session"));
             reused.Close();
             Assert.That(removed, Is.EqualTo(1));
@@ -3193,7 +3193,7 @@ namespace YLFramework.Core.Tests
         private IEnumerator DrainFixtureAssetProducer()
         {
             // 等待同一真实后端的新请求结束，再留一帧让之前的Core producer退出；不使用假后端或改写注册。
-            using var backend = _resources.AcquireAsync<GameObject>(new ResourceAddress(YLCoreSmokeModule.Project, nameof(YLCoreSmokeView)));
+            using var backend = _resources.AcquireAssetAsync<GameObject>(new ResourceAddress(YLCoreSmokeModule.Project, nameof(YLCoreSmokeView)));
             yield return Await(() => backend.IsDone, "drain real fixture asset producer");
             Assert.That(backend.Error, Is.Null);
             using var lease = backend.TakeResult();

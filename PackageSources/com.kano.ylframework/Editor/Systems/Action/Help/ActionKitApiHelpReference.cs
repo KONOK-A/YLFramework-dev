@@ -34,7 +34,6 @@ namespace YLFramework.Editor.Actions
                 case "IActionExecutor":
                 case "IActionExecutorExtensions":
                 case "ActionUpdateModes":
-                case "MonoUpdateActionExecutorExtension":
                 case "ActionKitCurrentScene":
                     return Execution;
                 case "Lerp":

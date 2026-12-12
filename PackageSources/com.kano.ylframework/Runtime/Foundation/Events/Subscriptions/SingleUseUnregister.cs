@@ -8,7 +8,7 @@ namespace YLFramework.Events
     /// </summary>
     public class SingleUseUnregister : IUnregister, IDisposable
     {
-        private CallbackUnregister _callback;
+        private CallbackState _state;
 
         /// <summary>
         /// 创建一次性注销句柄。
@@ -16,11 +16,11 @@ namespace YLFramework.Events
         /// <param name="callback">注销时执行的回调，可为 null。</param>
         public SingleUseUnregister(Action callback)
         {
-            _callback = new CallbackUnregister(callback, CallbackReleaseMode.BeforeInvoke);
+            _state = new CallbackState(callback, CallbackReleaseMode.BeforeInvoke);
         }
 
         /// <inheritdoc />
-        public void Unregister() => _callback.Unregister();
+        public void Unregister() => _state.Unregister();
 
         /// <inheritdoc />
         public void Dispose() => Unregister();

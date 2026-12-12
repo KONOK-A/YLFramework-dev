@@ -156,7 +156,7 @@ namespace YLFramework.Tests.Audio
             unexpected?.Dispose();
             Assert.That(wasHot, Is.False,
                 "An independent official pin does not create an implicit YL synchronous owner.");
-            using var acquired = system.AcquireAsync<AudioClip>(Project + "/first.wav");
+            using var acquired = system.AcquireAssetAsync<AudioClip>(Project + "/first.wav");
             yield return AudioNativeFixture.Wait(() => acquired.IsDone, "explicit YL preload");
             using var independent = acquired.TakeResult();
             var clip = independent.Asset;
@@ -235,7 +235,7 @@ namespace YLFramework.Tests.Audio
             AudioKit.ClipCacheCapacity = 1;
             AudioKit.ClipCacheIdleSeconds = 60;
             using var cacheScope = system.CreateScope("AudioNative/cache-prewarm");
-            using (var load = cacheScope.LoadAsync<AudioClip>(Project + "/first.wav"))
+            using (var load = cacheScope.LoadAssetAsync<AudioClip>(Project + "/first.wav"))
             {
                 yield return AudioNativeFixture.Wait(() => load.IsDone, "cache prewarm");
                 Assert.That(load.TakeResult(), Is.Not.Null);
@@ -267,7 +267,7 @@ namespace YLFramework.Tests.Audio
             first = new AudioClipAddress(system.GetAudioClipProvider(Project), "first.wav");
 
             using var explicitScope = system.CreateScope("AudioNative/explicit-prewarm");
-            using (var load = explicitScope.LoadAsync<AudioClip>(Project + "/first.wav"))
+            using (var load = explicitScope.LoadAssetAsync<AudioClip>(Project + "/first.wav"))
             {
                 yield return AudioNativeFixture.Wait(() => load.IsDone, "explicit caller prewarm");
                 Assert.That(load.TakeResult(), Is.Not.Null);
@@ -361,7 +361,7 @@ namespace YLFramework.Tests.Audio
             var replacementSystem = replacement.Resources;
             using var scope = replacementSystem.CreateScope("AudioNative/replacement");
             AudioClip fresh = null;
-            using (var loaded = scope.LoadAsync<AudioClip>(Project + "/second.wav"))
+            using (var loaded = scope.LoadAssetAsync<AudioClip>(Project + "/second.wav"))
             {
                 yield return AudioNativeFixture.Wait(() => loaded.IsDone, "replacement session joins real official production");
                 fresh = loaded.TakeResult();

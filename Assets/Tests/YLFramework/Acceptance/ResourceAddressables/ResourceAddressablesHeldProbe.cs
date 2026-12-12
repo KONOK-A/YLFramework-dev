@@ -108,7 +108,7 @@ namespace YLFramework.Acceptance
                 if (round != 1)
                 {
                     official = Addressables.LoadAssetAsync<TextAsset>(SizeProtectedA);
-                    using var yn = scope.LoadAsync<TextAsset>(SizeProtectedB);
+                    using var yn = scope.LoadAssetAsync<TextAsset>(SizeProtectedB);
                     if (row.sawGate)
                     {
                         row.realStartedBeforeRelease = transfer.IsValid() && !transfer.IsDone;

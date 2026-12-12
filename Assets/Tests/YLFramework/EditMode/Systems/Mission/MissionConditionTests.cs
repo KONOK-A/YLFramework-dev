@@ -46,6 +46,18 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(type.GetProperty("Value").GetValue(parameter), Is.EqualTo(0f));
         }
 
+        [TestCase(nameof(MissionCondition.Met))]
+        [TestCase(nameof(MissionCondition.ProgressValueChanged))]
+        public void ConditionListenersCanSubscribeButCannotReplaceMissionBindings(string notification)
+        {
+            var type = typeof(MissionCondition);
+            Assert.That(type.GetField(notification), Is.Null);
+            var change = type.GetEvent(notification);
+            Assert.That(change, Is.Not.Null);
+            Assert.That(change.GetAddMethod(), Is.Not.Null);
+            Assert.That(change.GetRemoveMethod(), Is.Not.Null);
+        }
+
         [Test]
         public void ProgressSubscriberSeesNewMeetStateNotPreviousState()
         {
@@ -53,7 +65,7 @@ namespace YLFramework.Tests.Extensions.Domain
             parameter.Value = 2;
             var condition = new MissionCondition { target = 2, compareType = CompareType.GreaterEqual };
             var seen = false;
-            condition.ProgressValueChanged = value => seen = value.IsMet;
+            condition.ProgressValueChanged += value => seen = value.IsMet;
             typeof(MissionCondition).GetMethod("UpdateState", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(condition, new object[] { parameter });
             Assert.That(seen, Is.True);
         }
@@ -68,7 +80,7 @@ namespace YLFramework.Tests.Extensions.Domain
             bind.Invoke(condition, new object[] { parameter });
             bind.Invoke(condition, new object[] { parameter });
             var meet = 0;
-            condition.Met = () => meet++;
+            condition.Met += () => meet++;
             parameter.Value = 2;
             Assert.That(meet, Is.EqualTo(1));
             dispose.Invoke(condition, null);
@@ -85,8 +97,8 @@ namespace YLFramework.Tests.Extensions.Domain
             var condition = new MissionCondition { paramName = "amount", target = 2, compareType = CompareType.Equals };
             typeof(MissionCondition).GetMethod("Bind", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(condition, new object[] { parameter });
             var calls = 0;
-            condition.Met = () => calls++;
-            condition.ProgressValueChanged = _ => typeof(MissionCondition).GetMethod("Dispose", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(condition, null);
+            condition.Met += () => calls++;
+            condition.ProgressValueChanged += _ => typeof(MissionCondition).GetMethod("Dispose", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(condition, null);
             parameter.Value = 2;
             Assert.That(calls, Is.Zero);
             Assert.That(condition.Param, Is.Null);

@@ -143,6 +143,8 @@ Skill/Buff的三阶段派发使用独立的作用域集合快照，嵌套派发�
 
 通过 `SetBool/SetInt/SetFloat`、`AddInt/AddFloat` 更新运行参数，用对应 getter 读取。Manager 执行 `onlySetInProgress` 和 `onlySetLarger` 约束；直接写 `MissionParameter.Value` 不检查这些策略，`SetValueWithoutNotify` 更不会重算条件或通知。
 
+`MissionCondition.Met` 与 `ProgressValueChanged` 是 C# 事件。业务监听用 `+=` 和 `-=` 配对，原先直接赋值的代码应保存自己的回调并在替换前退订，避免覆盖任务内部的进度和完成监听。
+
 条件驱动完成时，`resetParamOnCompleted` 控制完成后对未被其他执行中任务引用的参数归零；直接将 `State` 设为 `Completed` 不执行这段条件完成重置。状态、进度和参数通知同步执行，业务必须避免让副作用重复触发。
 
 Mission 没有宿主 `CloseHost`。`Reset(rootName)` 保留登记和租约，但重置任务状态、参数值、业务订阅和任务自定义数据，然后重绑条件；需要业务通知时重新订阅。`RemoveConfig(name/hash)` 释放根运行态和租约，`Shutdown()` 关闭全域。
@@ -157,7 +159,7 @@ Mission 没有宿主 `CloseHost`。`Reset(rootName)` 保留登记和租约，但
 2. `Equip(host, equipment)` 返回 `EquipState`；同一实例已有挂载时返回 `AlreadyEquipped`，同 ID 的不同实例可以同时装备。`CreateAndEquip` 合并创建与尝试挂接。
 3. `Unequip(equipment, false)` 卸下但保留可重装的自有实例；默认 `destroy == true` 会安排归还。最终用 `DestroyEquipment`、移除所属根或 `Shutdown` 归还保留实例。
 
-Asset 冷路径使用返回 `Task<IEquipment>` 的 `CreateEquipmentAsync(id)` 或 `CreateAndEquipAsync(host, id)`。它们先 `AcquireAsync`，再用已持有 Prefab 进入同一套 `Rent` 与生命周期路径，不改成每次强制新建：
+Asset 冷路径使用返回 `Task<IEquipment>` 的 `CreateEquipmentAsync(id)` 或 `CreateAndEquipAsync(host, id)`。它们先 `AcquireAssetAsync`，再用已持有 Prefab 进入同一套 `Rent` 与生命周期路径，不改成每次强制新建：
 
 ```csharp
 // 先 await EquipmentManager.LoadConfigAsync(...)；host 由业务提供并初始化 Equipments。

@@ -214,7 +214,7 @@ namespace YLFramework.Tests.Audio
         private IEnumerator Warm(AudioClipAddress address)
         {
             Assert.That(_warm, Is.Null);
-            using var request = _resources.AcquireAsync<AudioClip>(OfficialKey(address));
+            using var request = _resources.AcquireAssetAsync<AudioClip>(OfficialKey(address));
             yield return WaitFor(() => request.IsDone, "explicit async warmup");
             Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), request.Error?.ToString());
             _warm = request.TakeResult();

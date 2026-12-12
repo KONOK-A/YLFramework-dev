@@ -109,7 +109,7 @@ namespace YLFramework.Resource
                 try
                 {
                     RequireAvailable();
-                    loading = AcquireAsync<GameObject>(key, cancellation);
+                    loading = AcquireAssetAsync<GameObject>(key, cancellation);
                     request.Attach(() => loading.Dispose(), () => loading.Progress);
                 }
                 catch (Exception error)

@@ -199,7 +199,7 @@ namespace YLFramework.Tests.DataAssets
             Assert.That(_owner.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), _owner.Error?.ToString());
             Assert.That(_owner.Asset.GetName(rowId), Is.EqualTo(rowName));
             Assert.That(_owner.Asset.GetScriptableObjectData(rowId).parent, Is.SameAs(_owner.Asset));
-            using (var request = _resource.AcquireAsync<ScriptableObjectData>(projectId + "/row"))
+            using (var request = _resource.AcquireAssetAsync<ScriptableObjectData>(projectId + "/row"))
             {
                 yield return Wait(() => request.IsDone, "independent published row loading");
                 Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), request.Error?.ToString());

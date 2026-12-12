@@ -47,10 +47,6 @@ namespace YLFramework.Resource
             OwnerLabel = ownerLabel;
         }
 
-        /// <summary>加载并借读，Scope 自动持有结果；相同 Scope 内的重复取得不累积租约。</summary>
-        public ResourceRequest<T> LoadAsync<T>(string key, CancellationToken cancellation = default)
-            where T : UnityEngine.Object => LoadAssetAsync<T>(key, cancellation);
-
         /// <summary>按项目地址借读，和同一精确键共享 Scope 持有的资产，等待者独立取消。</summary>
         public ResourceRequest<T> LoadAssetAsync<T>(ResourceAddress address, CancellationToken cancellation = default)
             where T : UnityEngine.Object => LoadAssetAsync<T>(address.ToKey(), cancellation);
@@ -84,8 +80,9 @@ namespace YLFramework.Resource
         }
 
         /// <summary>以冻结的官方 RuntimeKey 借读，不占用 AssetReference 的操作槽。</summary>
-        public ResourceRequest<T> LoadAsync<T>(AssetReferenceT<T> reference, CancellationToken cancellation = default) where T : UnityEngine.Object =>
-            LoadAsync<T>(ResourceSystem.ReferenceKey(reference), cancellation);
+        public ResourceRequest<T> LoadAssetByReferenceAsync<T>(AssetReferenceT<T> reference,
+            CancellationToken cancellation = default) where T : UnityEngine.Object =>
+            LoadAssetAsync<T>(ResourceSystem.ReferenceKey(reference), cancellation);
 
         /// <summary>按项目地址借读当前 Scope 已持有的就绪内容，不加载、不增持。</summary>
         public bool TryGetLoaded<T>(ResourceAddress address, out T value) where T : UnityEngine.Object =>
@@ -524,7 +521,7 @@ namespace YLFramework.Resource
 
             internal ResourceRequest<T> Wait(CancellationToken token, ResourceEventTrace trace)
             {
-                var request = _scope.Track(new ResourceRequest<T> { EventTrace = trace.WithLoad(_input?.EventTrace.Id ?? 0) }, _key, nameof(LoadAsync));
+                var request = _scope.Track(new ResourceRequest<T> { EventTrace = trace.WithLoad(_input?.EventTrace.Id ?? 0) }, _key, nameof(LoadAssetAsync));
                 request.ValidateBeforeTake = CheckBorrow;
                 if (Ready)
                 {

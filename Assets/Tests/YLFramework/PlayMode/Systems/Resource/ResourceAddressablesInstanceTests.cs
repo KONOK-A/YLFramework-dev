@@ -38,7 +38,7 @@ namespace YLFramework.Tests.Resource
             yield return Wait(starting);
             Assert.That(starting.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), starting.Error?.ToString());
             _system = starting.TakeResult().Resources;
-            using var acquiring = _system.AcquireAsync<GameObject>(PrefabKey);
+            using var acquiring = _system.AcquireAssetAsync<GameObject>(PrefabKey);
             yield return Wait(acquiring);
             using var prefab = acquiring.TakeResult();
             Assert.That(prefab.Asset.GetComponent<InstanceLifecycleProbe>(), Is.Not.Null,
@@ -91,7 +91,7 @@ namespace YLFramework.Tests.Resource
         [UnityTest]
         public IEnumerator OfficialAnimatorControllerAndPrefabDependencyResolveToTheSameRuntimeAsset()
         {
-            using var acquiring = _system.AcquireAsync<RuntimeAnimatorController>("ownership/animator");
+            using var acquiring = _system.AcquireAssetAsync<RuntimeAnimatorController>("ownership/animator");
             yield return Wait(acquiring);
             var controller = Keep(acquiring.TakeResult());
             var creating = Keep(_system.InstantiateAsync("ownership/animated-prefab"));
@@ -112,7 +112,7 @@ namespace YLFramework.Tests.Resource
         [UnityTest]
         public IEnumerator InstantiateAlwaysFresh_LeaseReleaseDestroys()
         {
-            using var acquiring = _system.AcquireAsync<GameObject>(PrefabKey);
+            using var acquiring = _system.AcquireAssetAsync<GameObject>(PrefabKey);
             yield return Wait(acquiring);
             using var prefab = acquiring.TakeResult();
             var pooled = Keep(_system.Rent(prefab));
@@ -293,7 +293,7 @@ namespace YLFramework.Tests.Resource
         [UnityTest]
         public IEnumerator Discard_NeverEntersIdle()
         {
-            using var acquiring = _system.AcquireAsync<GameObject>(key: PrefabKey);
+            using var acquiring = _system.AcquireAssetAsync<GameObject>(key: PrefabKey);
             yield return Wait(acquiring);
             using var prefab = acquiring.TakeResult();
             using var cache = _system.GetOrCreateInstanceCache(prefab);
@@ -526,7 +526,7 @@ namespace YLFramework.Tests.Resource
         [UnityTest]
         public IEnumerator OnDisableRetiresOldPoolAndRentsReplacementWithoutRevokingNewCheckout()
         {
-            using var acquiring = _system.AcquireAsync<GameObject>(PrefabKey);
+            using var acquiring = _system.AcquireAssetAsync<GameObject>(PrefabKey);
             yield return Wait(acquiring);
             using var prefab = acquiring.TakeResult();
             using var oldCache = _system.GetOrCreateInstanceCache(prefab);
@@ -750,7 +750,7 @@ namespace YLFramework.Tests.Resource
         [UnityTest]
         public IEnumerator Prewarm_IsBoundedInactiveAndUsesCapturedScene()
         {
-            using var acquiring = _system.AcquireAsync<GameObject>(PrefabKey);
+            using var acquiring = _system.AcquireAssetAsync<GameObject>(PrefabKey);
             yield return Wait(acquiring);
             using var prefab = acquiring.TakeResult();
             var scene = SceneManager.CreateScene("instance scene " + Guid.NewGuid().ToString("N"));
@@ -772,7 +772,7 @@ namespace YLFramework.Tests.Resource
         [UnityTest]
         public IEnumerator SceneCacheRetirement_PreservesMovedCheckoutAndPersistentIdle()
         {
-            using var acquiring = _system.AcquireAsync<GameObject>(PrefabKey);
+            using var acquiring = _system.AcquireAssetAsync<GameObject>(PrefabKey);
             yield return Wait(acquiring);
             using var prefab = acquiring.TakeResult();
             var scene = SceneManager.CreateScene("retiring instance scene " + Guid.NewGuid().ToString("N"));

@@ -634,9 +634,9 @@ namespace YLFramework.Testing
             Require(Addressables.ResourceLocators.Count() == 2, "The Player did not register exactly one business Catalog.");
 
             using var scope = startup.Resources.CreateScope("signed content acceptance");
-            result.old = Measure(await scope.LoadAsync<ContentUpdateMaterial>(request.oldAddress));
+            result.old = Measure(await scope.LoadAssetAsync<ContentUpdateMaterial>(request.oldAddress));
             bool found = await HasLocationAsync(request.newAddress);
-            result.@new = found ? Measure(await scope.LoadAsync<ContentUpdateMaterial>(request.newAddress)) : new Material { found = false };
+            result.@new = found ? Measure(await scope.LoadAssetAsync<ContentUpdateMaterial>(request.newAddress)) : new Material { found = false };
             Scene scene = await ReadSceneAsync(scope, request, result);
             if (!string.IsNullOrEmpty(request.atlasAddress))
                 result.atlas = await ReadAtlasAsync(scope, request.atlasAddress, request.atlasSpriteName);
@@ -645,7 +645,7 @@ namespace YLFramework.Testing
             {
                 case "prepare":
                     {
-                        using var lease = await startup.Resources.AcquireAsync<ContentUpdateMaterial>(request.oldAddress);
+                        using var lease = await startup.Resources.AcquireAssetAsync<ContentUpdateMaterial>(request.oldAddress);
                         result.held = new Held { before = Measure(lease.Asset) };
 #if YL_CONTENT_UPDATE_ENCRYPTION
                     long keyRents = encrypted.KeyRents;
@@ -715,7 +715,7 @@ namespace YLFramework.Testing
                 case "optional-prepare":
                     {
                         result.optional = DescribeOptional(updates.LastStartup.Manifest, request);
-                        using var lease = await startup.Resources.AcquireAsync<ContentUpdateMaterial>(found ? request.newAddress : request.oldAddress);
+                        using var lease = await startup.Resources.AcquireAssetAsync<ContentUpdateMaterial>(found ? request.newAddress : request.oldAddress);
                         result.held = new Held { before = Measure(lease.Asset) };
                         await ReadColdOptionalAsync(startup.Resources, scope, request, result.optional);
 #if YL_CONTENT_UPDATE_ENCRYPTION
@@ -902,10 +902,10 @@ namespace YLFramework.Testing
         {
             if (!string.IsNullOrEmpty(request.optionalAddress))
             {
-                observed.material = Measure(await scope.LoadAsync<ContentUpdateMaterial>(request.optionalAddress));
+                observed.material = Measure(await scope.LoadAssetAsync<ContentUpdateMaterial>(request.optionalAddress));
                 return;
             }
-            var asset = await scope.LoadAsync<TextAsset>(request.retainedAddress);
+            var asset = await scope.LoadAssetAsync<TextAsset>(request.retainedAddress);
             Require(asset != null, "The retained TextAsset could not be read.");
             observed.assetSha256 = Hash(asset.bytes);
         }
@@ -914,7 +914,7 @@ namespace YLFramework.Testing
         {
             using var scope = resources.CreateScope("signed content scope routing guard");
             int precedingWork = resources.GetDiagnostics().PendingWorkCount;
-            using var queued = scope.LoadAsync<ContentUpdateMaterial>(address);
+            using var queued = scope.LoadAssetAsync<ContentUpdateMaterial>(address);
             observed.pendingWorkBefore = resources.GetDiagnostics().PendingWorkCount - precedingWork;
             Require(!queued.IsDone && observed.pendingWorkBefore == 1, "Expected a queued scoped asset load before changing the Locator.");
 
@@ -934,7 +934,7 @@ namespace YLFramework.Testing
                 Addressables.RemoveResourceLocator(foreign);
             }
 
-            observed.control = Measure(await scope.LoadAsync<ContentUpdateMaterial>(address));
+            observed.control = Measure(await scope.LoadAssetAsync<ContentUpdateMaterial>(address));
             using var close = scope.CloseAsync();
             double deadline = Time.realtimeSinceStartupAsDouble + 15;
             while (!close.IsDone && Time.realtimeSinceStartupAsDouble < deadline)
@@ -970,7 +970,7 @@ namespace YLFramework.Testing
 
         private static async Task<AtlasRead> ReadAtlasAsync(ResourceScope scope, string address, string spriteName)
         {
-            var atlas = await scope.LoadAsync<SpriteAtlas>(address);
+            var atlas = await scope.LoadAssetAsync<SpriteAtlas>(address);
             var sprite = atlas.GetSprite(spriteName);
             Require(sprite != null, "The signed Atlas did not contain the requested packed Sprite.");
             try
@@ -978,7 +978,7 @@ namespace YLFramework.Testing
                 Require(sprite.texture != null, "The packed Sprite has no texture.");
                 Require(sprite.name == spriteName || sprite.name == spriteName + "(Clone)", "The packed Sprite had an unexpected identity.");
                 string spriteAddress = address + "[" + spriteName + "]";
-                var addressed = await scope.LoadAsync<Sprite>(spriteAddress);
+                var addressed = await scope.LoadAssetAsync<Sprite>(spriteAddress);
                 Require(addressed != null && addressed.name == sprite.name && addressed.texture == sprite.texture && addressed.rect == sprite.rect,
                     "The signed Sprite sub-address did not match the packed Atlas Sprite.");
                 return new AtlasRead

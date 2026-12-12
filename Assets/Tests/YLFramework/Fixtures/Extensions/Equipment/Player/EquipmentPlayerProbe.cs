@@ -241,7 +241,7 @@ namespace YLFramework.Equipment.Acceptance
                 Check(init.Status == ResourceRequestStatus.Succeeded, "official-resource-startup");
                 _resources = init.TakeResult().Resources;
             }
-            using (var loading = _resources.AcquireAsync<EquipmentsConfig>(configAddress))
+            using (var loading = _resources.AcquireAssetAsync<EquipmentsConfig>(configAddress))
             {
                 yield return Wait(() => loading.IsDone, "independent root");
                 Check(loading.Status == ResourceRequestStatus.Succeeded, "independent-root-loaded");
@@ -280,7 +280,7 @@ namespace YLFramework.Equipment.Acceptance
             var prefab = _creation.Result;
             _prefabScope = _resources.CreateScope("Equipment.Player.Prefab");
             AssetLease<GameObject> prefabLease;
-            using (var loading = _resources.AcquireAsync<GameObject>(prefabKey))
+            using (var loading = _resources.AcquireAssetAsync<GameObject>(prefabKey))
             {
                 yield return Wait(() => loading.IsDone, "retained Prefab");
                 Check(loading.Status == ResourceRequestStatus.Succeeded, "scoped-prefab-loaded");

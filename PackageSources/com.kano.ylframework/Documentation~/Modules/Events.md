@@ -50,7 +50,8 @@ changed.ResetOwner(); // 截断旧 owner 的在途快照；实例仍可重新注
 
 - `SubscriptionCleanup.ReleaseAll` / `SubscriptionSet.ReleaseAll` 先摘本轮责任，全部尝试后报告，保留失败项和重入新加入项；不在同一轮自动重试失败项。`UnregisterAllRetainingFailures` 为 `IUnregisterList` 提供相同必要清理入口。
 - `SubscriptionScope` 只管理明确加入的订阅；Dispose 先永久关闭再清理，关闭后 Add 立即取消。失败责任保留供明确处理；句柄自身若是调用前消费的 `SingleUseUnregister`，失败并不因此变得可恢复。
-- `CustomUnregister` 同实例执行中重入为空操作，成功后释放回调，失败可重试；`SingleUseUnregister` 在调用前消费回调，抛错也不会再次执行。`CallbackUnregister` 是值类型，副本各有释放状态；默认构造值使用 StrictAfterSuccess，空回调或重复调用会抛 `NullReferenceException`，不要将任意 IUnregister 都视为可重复执行。
+- `CallbackUnregister` 已从结构体改为引用类型，赋值和接口转换都共享释放状态。需要独立注销两次时，分别 `new CallbackUnregister(callback)`。升级时重新编译调用方，检查原先依赖结构体复制、`where T : struct` 或默认值的代码。`default(CallbackUnregister)` 现在为 null，`new CallbackUnregister()` 仍表示严格模式的空回调。
+- 同一句柄执行中重入为空操作。`CallbackUnregister(callback)` 默认使用 `AfterSuccess`，与 `CustomUnregister` 一样成功后清空，失败可重试。`StrictAfterSuccess` 在回调为空或成功后再次注销时抛 `NullReferenceException`。`BeforeInvoke` 和 `SingleUseUnregister` 在调用前消费回调，抛错也不会再次执行。
 - `OrEvent` 首 listener 才连接 source，末 listener 断开并可再注册重连；重复/追加 source 保留。连接失败回滚本次责任，旧 source 快照和迟到 token 不影响重连后的新轮；Dispose 永久终结并截断自身在途通知。source 描述保留到 Dispose，不是弱订阅。
 - `OrEvent` 首次连接尚未完成时，同步重入产生的 listener 属于该轮临时责任，失败时一并回滚；明确断连后重建的新轮不受旧轮回滚影响。取消失败的 source token 保留，可再次 `Dispose` 显式重试。
 
@@ -82,12 +83,13 @@ changed.ResetOwner(); // 截断旧 owner 的在途快照；实例仍可重新注
 
 ## 生命周期注销
 
+- 每个触发器的同一绑定范围按句柄引用去重，重复登记、移除都只认该实例，两个句柄即使回调或 `Equals` 相同也彼此独立。自定义结构体句柄每次转为接口都会装箱，需要复用时先保存同一个 `IUnregister` 引用。普通 `SubscriptionSet<T>` 使用类型的默认相等规则，`SubscriptionScope` 和 `IUnregisterList` 允许重复登记。
 - 触发器先摘本轮责任，逐项尝试；失败项与新加入项保留，不在同轮隐式重试。显式 `trigger.Unregister()` 结束后抛出原异常或 `AggregateException`；Unity 的 OnDisable / OnDestroy / sceneUnloaded 边界全部尝试后集中 `Debug.LogException`。
 - `UnregisterWhenGameObjectDestroyed`：随 GameObject 销毁；null / fake-null 宿主立即取消。Unity 2022.3 仅保证曾 active 的对象收到 OnDestroy，从未 active 的宿主需显式清理或使用 `SubscriptionScope`，适配器不会强制激活或扫描对象。
 - `UnregisterWhenDisabled`：绑定后下一次实际 OnDisable 才注销，绑定 inactive 对象不立即取消，Enable 不自动重订。触发组件自身销毁时也收尾 pending 责任；销毁后新增责任立即取消。
 - `UnregisterWhenSceneUnloaded(Scene)`：捕获显式传入的已加载 `Scene.handle`，只有该场景卸载才取消；active scene 切换、Additive 的其他场景卸载和业务 GameObject 迁移不改变所有权。无效或已卸载 Scene 立即取消，不创建宿主。
 - `UnregisterWhenAnySceneUnloaded()`：任意场景卸载时取消本轮 AnyScene 订阅，不清理绑定到其他指定 Scene 的订阅。
-- 两种场景绑定共用 `SceneUnregisterTrigger` 常驻宿主。显式 `Unregister()` 或宿主销毁清理其所有场景及 AnyScene 责任；销毁时先解除 sceneUnloaded 监听，不为清理创建新单例。
+- 两种场景绑定共用 `SceneUnregisterTrigger` 常驻宿主。AnyScene 与各指定 Scene 分别去重，需要跨范围绑定时使用幂等句柄。显式 `Unregister()` 或宿主销毁清理其所有场景及 AnyScene 责任，销毁时先解除 sceneUnloaded 监听，不为清理创建新单例。
 - 失败项保留只表示责任未被丢弃，是否可重试取决于 token 契约；已消费的 SingleUse 失败不能据此恢复。销毁边界报告失败，不声称全部取消成功。
 
 ### 通用 Unity 监听组件

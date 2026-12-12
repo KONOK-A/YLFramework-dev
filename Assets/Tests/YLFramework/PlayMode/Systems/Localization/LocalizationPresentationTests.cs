@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Localization;
@@ -51,7 +52,7 @@ namespace YLFramework.Tests.Localization
             var second = surface.Open(owner);
             Assert.That(first.IsDisposed, Is.True);
             Assert.That(second.IsDisposed, Is.False);
-            owner.ViewRemoved?.Invoke();
+            owner.SimulateRemoval();
             fixture.CompletePending();
             for (var i = 0; i < 4; i++)
                 yield return null;
@@ -78,11 +79,11 @@ namespace YLFramework.Tests.Localization
 
             first.ViewRemoved += Reopen;
             var original = surface.Open(first);
-            first.ViewRemoved.Invoke();
+            first.SimulateRemoval();
             Assert.That(original.IsDisposed, Is.True);
             Assert.That(replacement, Is.Not.Null);
             Assert.That(replacement.IsDisposed, Is.False);
-            next.ViewRemoved?.Invoke();
+            next.SimulateRemoval();
             Assert.That(replacement.IsDisposed, Is.True);
         }
 
@@ -96,7 +97,7 @@ namespace YLFramework.Tests.Localization
             var original = surface.Open(owner);
             group.enabled = false;
             Assert.That(original.IsDisposed, Is.True);
-            owner.ViewRemoved?.Invoke();
+            owner.SimulateRemoval();
             group.enabled = true;
             Assert.That(surface.State, Is.EqualTo("Inactive"));
             Assert.Throws<InvalidOperationException>(() => group.Retry());
@@ -433,7 +434,7 @@ namespace YLFramework.Tests.Localization
             Assert.That(surface.Text.StringBinding, Is.Not.Null);
             Assert.That(surface.Text.StringBinding.IsDisposed, Is.False);
             Assert.That(probe.ReleasedCount, Is.EqualTo(1));
-            owner.ViewRemoved?.Invoke();
+            owner.SimulateRemoval();
             Assert.That(replacement.IsDisposed, Is.True);
             Assert.That(probe.ReleasedCount, Is.EqualTo(2));
             Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Inactive));
@@ -629,6 +630,13 @@ namespace YLFramework.Tests.Localization
 
         public sealed class PresentationOwner : View
         {
+            // 单独模拟通知快照，不关闭同一 View 上刚重开的本地化会话。
+            public void SimulateRemoval()
+            {
+                var errors = new List<Exception>();
+                NotifyRemoved(errors);
+                ViewManager.ThrowCleanupErrors(errors);
+            }
         }
         public sealed class PresentationModule : YLFramework.Core.Module
         {

@@ -777,17 +777,30 @@ namespace YLFramework.Tests.Actions
         }
 
         [Test]
-        public void ExecuteByUpdateReturnsTheActionAndUsesTheExistingComponent()
+        public void AnonymousStartsShareTheExecutorAndOnlyScheduleTheSuppliedAction()
         {
+            Assert.That(typeof(Kit).Assembly.GetType("YLFramework.Actions.MonoUpdateActionExecutorExtension"), Is.Null);
+            var sibling = Own(Kit.Condition(() => false)).StartHandle(_executor);
             var action = Own(Kit.Condition(() => true));
-            var controller = Track(ActionController.Allocate());
-            controller.Action = action;
-            controller.ActionId = action.ActionId;
             var calls = 0;
-            Assert.That(_executor.ExecuteByUpdate(action, controller, _ => calls++), Is.SameAs(action));
+            IActionController notified = null;
+            var controller = Track(action.Start(_executor, current =>
+            {
+                calls++;
+                notified = current;
+                Assert.That(current.Action, Is.SameAs(action));
+                Assert.That(current.ActionId, Is.EqualTo(action.ActionId));
+                Assert.That(action.IsDeinitialized, Is.False);
+            }));
+            Assert.That(controller.Action, Is.SameAs(action));
             Assert.That(_root.GetComponents<MonoUpdateActionExecutor>().Length, Is.EqualTo(1));
+            Assert.That(_executor.ScheduledCount, Is.EqualTo(2));
             _executor.Tick(0, 0);
             Assert.That(calls, Is.EqualTo(1));
+            Assert.That(notified, Is.SameAs(controller));
+            Assert.That(controller.Action, Is.Null);
+            Assert.That(_executor.ScheduledCount, Is.EqualTo(1));
+            Assert.That(sibling.IsActive, Is.True);
         }
 
         [Test]

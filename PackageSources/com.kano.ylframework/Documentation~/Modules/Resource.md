@@ -61,7 +61,8 @@ public static class ScreenResources
 ```
 
 - `scope.LoadAssetAsync<T>` 和 `resources.AcquireAssetAsync<T>` 都接受 `ResourceAddress` 或字符串键，可传入 `CancellationToken`。这两个入口的业务 asmdef 只需引用 `YLFramework.Runtime`，主包仍依赖官方 Addressables。
-- 旧的 `LoadAsync<T>`、`AcquireAsync<T>` 入口继续可用。它们包含 `AssetReferenceT<T>` 重载，业务 asmdef 需引用 `Unity.Addressables`。传入官方引用时会冻结 RuntimeKey，不占用 AssetReference 实例上的单一 operation 槽。
+- 旧的 `scope.LoadAsync<T>`、`resources.AcquireAsync<T>` 已移除。字符串键和项目地址分别迁移到 `scope.LoadAssetAsync<T>`、`resources.AcquireAssetAsync<T>`。请求诊断中的操作名同步更新，预编译调用方需重新编译。
+- 传入官方 `AssetReferenceT<T>` 时使用 `scope.LoadAssetByReferenceAsync(reference, cancellation)` 或 `resources.AcquireAssetByReferenceAsync(reference, cancellation)`，业务 asmdef 需引用 `Unity.Addressables`。两者均冻结 RuntimeKey，不占用引用实例的操作槽。前者与同一 Scope 内相同键和类型的借读共享租约，后者返回须独立释放的租约。
 - 不同 Scope 各持自己的引用，底层共享工作交给 Addressables。同 Scope 的等待者独立取消；`CloseAsync` 等待本 Scope 迟到的官方引用归还，不等待无关所有者的请求或独立 Lease。
 - `address` 是作者在 Addressables Entry 中配置的地址；`key` 是运行时解析输入，可来自地址或 `AssetReference.RuntimeKey`。单资产或场景 key 必须解析到恰好一个符合类型的 location；缺失和歧义不取第一项。Labels 用于多资产组织或预下载，不把官方 Group 当 Runtime 集合。
 - 失败项允许重试。关闭后拒绝新投递；成功完成到领取之间 Scope 已关闭，也不能交付失效对象。

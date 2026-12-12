@@ -1,8 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Runtime.Serialization;
-using YLFramework.Events;
 
 namespace YLFramework.Binding
 {
@@ -10,7 +8,7 @@ namespace YLFramework.Binding
     /// 可监听变化的字典，包装内部 <see cref="Dictionary{TKey,TValue}"/>：
     /// 索引器赋值、Add、Remove、Clear 等操作会触发对应事件，并支持批量合并通知（语义与 <see cref="BindableList{T}"/> 一致）。
     /// 通过构造传入的字典会被直接使用（不复制），绕过本类修改它不会触发任何事件。
-    /// 同时实现泛型与非泛型 IDictionary 接口，非泛型入口会做类型转换。
+    /// 非泛型 IDictionary 遵循 Dictionary 的缺失键和类型校验规则，写入与泛型操作共享通知逻辑。
     /// 非线程安全；通知同步执行，回调异常中断后续通知，但不回滚已完成的数据修改。
     /// 批量作用域只合并通知，不提供集合快照、事务回滚或重入隔离。
     /// </summary>
@@ -18,7 +16,7 @@ namespace YLFramework.Binding
     /// <typeparam name="TValue">值类型。</typeparam>
     [Serializable]
     public class BindableDictionary<TKey, TValue> : IDictionary<TKey, TValue>,
-        IReadOnlyDictionary<TKey, TValue>, IDictionary, ISerializable, IDeserializationCallback
+        IReadOnlyDictionary<TKey, TValue>, IDictionary
     {
         private readonly Dictionary<TKey, TValue> _inner;
 
@@ -42,42 +40,42 @@ namespace YLFramework.Binding
 
         #region 监听事件
 
-        [NonSerialized] private EasyEvent<int> _onCountChanged;
+        [NonSerialized] private CollectionEvent<int>.Publisher _onCountChanged;
         /// <summary>
         /// 数量变化事件，参数为变化后的数量
         /// </summary>
-        public EasyEvent<int> OnCountChanged => _onCountChanged ??= new EasyEvent<int>();
+        public CollectionEvent<int> OnCountChanged => (_onCountChanged ??= new()).View;
 
-        [NonSerialized] private EasyEvent _onClear;
+        [NonSerialized] private CollectionEvent.Publisher _onClear;
         /// <summary>
         /// 非批量模式下清空完成后的无参通知；空字典再次清空也会发送。
         /// </summary>
-        public EasyEvent OnClear => _onClear ??= new EasyEvent();
+        public CollectionEvent OnClear => (_onClear ??= new()).View;
 
-        [NonSerialized] private EasyEvent<TKey, TValue> _onAdd;
+        [NonSerialized] private CollectionEvent<TKey, TValue>.Publisher _onAdd;
         /// <summary>
         /// 添加事件，参数依次为 Key、Value。
         /// </summary>
-        public EasyEvent<TKey, TValue> OnAdd => _onAdd ??= new EasyEvent<TKey, TValue>();
+        public CollectionEvent<TKey, TValue> OnAdd => (_onAdd ??= new()).View;
 
-        [NonSerialized] private EasyEvent<TKey, TValue> _onRemove;
+        [NonSerialized] private CollectionEvent<TKey, TValue>.Publisher _onRemove;
         /// <summary>
         /// 移除事件，参数依次为 Key、被移除的 Value。
         /// </summary>
-        public EasyEvent<TKey, TValue> OnRemove => _onRemove ??= new EasyEvent<TKey, TValue>();
+        public CollectionEvent<TKey, TValue> OnRemove => (_onRemove ??= new()).View;
 
-        [NonSerialized] private EasyEvent<TKey, TValue, TValue> _onReplace;
+        [NonSerialized] private CollectionEvent<TKey, TValue, TValue>.Publisher _onReplace;
         /// <summary>
         /// 三个参数依次为 Key、OldValue、NewValue
         /// </summary>
-        public EasyEvent<TKey, TValue, TValue> OnReplace => _onReplace ??= new EasyEvent<TKey, TValue, TValue>();
+        public CollectionEvent<TKey, TValue, TValue> OnReplace => (_onReplace ??= new()).View;
 
-        [NonSerialized] private EasyEvent<BindableDictionaryChange<TKey, TValue>> _onChanged;
+        [NonSerialized] private CollectionEvent<BindableDictionaryChange<TKey, TValue>>.Publisher _onChanged;
         /// <summary>
         /// 统一变化事件：Add/Remove/Replace/Clear 都会触发；批量通知结束时以 Reset 触发一次
         /// </summary>
-        public EasyEvent<BindableDictionaryChange<TKey, TValue>> OnChanged =>
-            _onChanged ??= new EasyEvent<BindableDictionaryChange<TKey, TValue>>();
+        public CollectionEvent<BindableDictionaryChange<TKey, TValue>> OnChanged =>
+            (_onChanged ??= new()).View;
 
         #endregion
 
@@ -353,12 +351,15 @@ namespace YLFramework.Binding
 
         #region 显式接口实现
 
-        /// <summary>将非泛型键值强制转换后沿用带通知的索引器；读取缺失键同样抛出 KeyNotFoundException。</summary>
-        /// <remarks>键值类型不匹配时不会静默忽略，转换异常直接向上传播。</remarks>
+        /// <summary>读取缺失键或不兼容的键返回 null；写入校验通过后沿用带通知的泛型索引器。</summary>
         object IDictionary.this[object key]
         {
-            get => this[(TKey)key];
-            set => this[(TKey)key] = (TValue)value;
+            get => ((IDictionary)_inner)[key];
+            set
+            {
+                var entry = ValidateEntry(key, value);
+                this[entry.Key] = entry.Value;
+            }
         }
 
         /// <summary>沿用内部字典的非固定大小标记。</summary>
@@ -396,7 +397,38 @@ namespace YLFramework.Binding
         IEnumerable<TValue> IReadOnlyDictionary<TKey, TValue>.Values => _inner.Values;
 
         /// <summary>转换非泛型键值后走新增入口，保留重复键异常与变化通知。</summary>
-        void IDictionary.Add(object key, object value) => Add((TKey)key, (TValue)value);
+        void IDictionary.Add(object key, object value)
+        {
+            var entry = ValidateEntry(key, value);
+            Add(entry.Key, entry.Value);
+        }
+
+        // 先完成非泛型入口校验，避免把比较器或监听器的转换异常误报为参数错误。
+        private static (TKey Key, TValue Value) ValidateEntry(object key, object value)
+        {
+            if (key == null)
+            {
+                throw new ArgumentNullException(nameof(key));
+            }
+            if (value == null && default(TValue) != null)
+            {
+                throw new ArgumentNullException(nameof(value));
+            }
+
+            return (CastArgument<TKey>(key, nameof(key)), CastArgument<TValue>(value, nameof(value)));
+        }
+
+        private static T CastArgument<T>(object argument, string parameterName)
+        {
+            try
+            {
+                return (T)argument;
+            }
+            catch (InvalidCastException exception)
+            {
+                throw new ArgumentException($"参数类型与 {typeof(T)} 不兼容。", parameterName, exception);
+            }
+        }
 
         /// <summary>按内部非泛型字典规则查询键，不触发变化通知。</summary>
         bool IDictionary.Contains(object key) => ((IDictionary)_inner).Contains(key);
@@ -404,22 +436,18 @@ namespace YLFramework.Binding
         /// <inheritdoc />
         void ICollection.CopyTo(Array array, int index) => ((IDictionary)_inner).CopyTo(array, index);
 
-        /// <summary>
-        /// 委托内部字典向序列化信息写入其数据，不包含本包装器的监听和批量通知状态。
-        /// </summary>
-        /// <param name="info">接收内部字典序列化信息的目标。</param>
-        /// <param name="context">原样转交内部字典的序列化上下文。</param>
-        public void GetObjectData(SerializationInfo info, StreamingContext context) =>
-            ((ISerializable)_inner).GetObjectData(info, context);
-
-        /// <summary>
-        /// 反序列化完成后委托内部字典重建查找结构。
-        /// </summary>
-        /// <param name="sender">原样转交内部字典的回调来源。</param>
-        public void OnDeserialization(object sender) => ((IDeserializationCallback)_inner).OnDeserialization(sender);
-
-        /// <summary>转换非泛型键后按键移除，成功时沿用变化通知。</summary>
-        void IDictionary.Remove(object key) => Remove((TKey)key);
+        /// <summary>忽略类型不兼容的键；键为 null 时抛出异常，实际移除后才通知。</summary>
+        void IDictionary.Remove(object key)
+        {
+            if (key == null)
+            {
+                throw new ArgumentNullException(nameof(key));
+            }
+            if (key is TKey typedKey)
+            {
+                Remove(typedKey);
+            }
+        }
 
         /// <summary>将键值对交给新增入口，保留键校验、重复键异常和通知。</summary>
         void ICollection<KeyValuePair<TKey, TValue>>.Add(KeyValuePair<TKey, TValue> item) => Add(item.Key, item.Value);

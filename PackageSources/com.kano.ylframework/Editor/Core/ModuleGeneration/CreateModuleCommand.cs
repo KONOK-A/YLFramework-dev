@@ -48,8 +48,8 @@ namespace YLFramework.Core.Examples
         // 加载命名资源、预载配置或指定启动场景时，应用先创建 new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: true)，
         // await startup.StartAsync() 成功后再启动本 Module；本模块不重复初始化或覆盖全局 Provider。
         // Settings/Groups/Labels/Profiles/AssetReference 是唯一作者事实，完整例见 Samples~/ResourceStartup。
-        // 业务默认以 startup.Resources.CreateScope(label).LoadAsync<T>(key) 借用；冷同步加载明确拒绝。
-        // InstantiateAsync 每次新建，RentAsync 才允许复用；跨借用生命周期须显式 AcquireAsync/Retain。
+        // 业务默认以 startup.Resources.CreateScope(label).LoadAssetAsync<T>(key) 借用；冷同步加载明确拒绝。
+        // InstantiateAsync 每次新建，RentAsync 才允许复用；跨借用生命周期须显式 AcquireAssetAsync/Retain。
         // 保留中立 Bootstrap 场景；Scope 场景默认 Additive 并自动激活，不靠临时空场景停机。
         // 当前 Core 默认入口场景按 Single 加载；需要保留 Bootstrap 时将下方默认场景留空，由业务 Scope 加载。
         // 退出先关闭业务 Module/播放，再 await 自己的 scope.CloseAsync()，最后 await startup.StopAsync()。

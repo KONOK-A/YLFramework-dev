@@ -440,7 +440,7 @@ namespace YLFramework.Testing
             yield return Until(() => starting.IsDone);
             var system = starting.TakeResult().Resources;
             using var scope = system.CreateScope("installed but disabled");
-            using var load = scope.LoadAsync<TextAsset>(LocalKey);
+            using var load = scope.LoadAssetAsync<TextAsset>(LocalKey);
             yield return Until(() => load.IsDone);
             _row.sentinel = load.TakeResult().text == "local:" + _token;
             Require(_row.sentinel && Addressables.InternalIdTransformFunc == null && !Addressables.ResourceManager.ResourceProviders.Any(provider => provider is EncryptedAssetBundleProvider),

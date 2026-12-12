@@ -137,6 +137,11 @@ DOTween 适配使用 `YLFramework.Integrations.DOTween`，消费方 asmdef 显�
 
 三个入口返回现有 `ActionHandle`，不创建伪名字或名字索引，只接受可选无参正常完成通知。同步完成时返回已失效句柄，不提供永久保存的完成结果；取消不通知成功。原 Start 系列与控制器回调重载仍保留，无需批量迁移已有有效用法。
 
+旧版 `MonoUpdateActionExecutorExtension.ExecuteByUpdate` 已移除。旧调用 `owner.ExecuteByUpdate(action, controller, onFinish)` 实际调度 `controller.Action`，却返回传入的 `action`。迁移时先确认要执行的动作，去掉手工分配和绑定控制器的代码，再按回调选择入口。
+
+- 需要后续暂停、取消动作或只用无参通知时，使用 `var handle = action.StartHandle(owner, onFinish)`，其中 `onFinish` 为可选的 `Action`。如需非缩放时间，调用 `handle.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime)`。
+- 完成通知需要接收控制器时，使用 `action.Start(owner, onFinish)`，其中 `onFinish` 为 `Action<IActionController>`。内置执行器自行创建和回收控制器，不再接收调用方预先绑定的控制器。
+
 句柄的 `IsActive` / `Pause` / `Resume` / `Cancel` / `SetUpdateMode` 每次复核原租约。完成、取消、异常、宿主销毁或 Shutdown 后失效，池复用不使其重新有效；失效操作返回 false，不建立宿主。活跃执行只接受 ScaledDeltaTime / UnscaledDeltaTime，非法模式抛 `ArgumentOutOfRangeException` 且不改原模式；失效句柄先返回 false。无效动作或 null/已销毁 owner 在接管前拒绝；场景/全局宿主不可用时抛 `InvalidOperationException`，不返回假运行任务。
 
 需要按名字查找、替换或由其他拥有者定位根执行时，再使用命名入口；安全控制本身不要求起名字。

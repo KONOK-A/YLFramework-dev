@@ -42,14 +42,14 @@ namespace YLFramework.Tests.Resource
             start.Dispose();
             var system = startup.Resources;
             using var scope = system.CreateScope("ownership-test");
-            using var first = scope.LoadAsync<TextAsset>("ownership/message");
-            using var second = scope.LoadAsync<TextAsset>("ownership/message");
+            using var first = scope.LoadAssetAsync<TextAsset>("ownership/message");
+            using var second = scope.LoadAssetAsync<TextAsset>("ownership/message");
             yield return Wait(first);
             yield return Wait(second);
             Assert.That(first.TakeResult(), Is.SameAs(second.TakeResult()));
             Assert.That(Count(system), Is.EqualTo(1));
 
-            using var independent = system.AcquireAsync<TextAsset>("ownership/message");
+            using var independent = system.AcquireAssetAsync<TextAsset>("ownership/message");
             yield return Wait(independent);
             using var lease = independent.TakeResult();
             Assert.That(Count(system), Is.EqualTo(2));
@@ -119,6 +119,45 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator OfficialReferencesShareTheRuntimeKeyWithoutUsingTheReferenceHandle()
+        {
+            var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);
+            using var start = startup.StartAsync();
+            yield return Wait(start);
+            start.TakeResult();
+
+            var system = startup.Resources;
+            using var scope = system.CreateScope("reference-owner");
+            string guid = UnityEditor.AssetDatabase.AssetPathToGUID(ResourceAddressablesTestContent.Root + "/Message.txt");
+            Assert.That(guid, Is.Not.Empty);
+            var reference = new AssetReferenceT<TextAsset>(guid);
+            Assert.Throws<ArgumentException>(() => system.AcquireAssetByReferenceAsync<TextAsset>(null));
+            Assert.Throws<ArgumentException>(() => scope.LoadAssetByReferenceAsync<TextAsset>(null));
+            using var byReference = scope.LoadAssetByReferenceAsync(reference);
+            using var byKey = scope.LoadAssetAsync<TextAsset>(guid);
+            using var acquired = system.AcquireAssetByReferenceAsync(reference);
+            yield return Wait(byReference);
+            yield return Wait(byKey);
+            yield return Wait(acquired);
+            using (var lease = acquired.TakeResult())
+            {
+                Assert.That(byReference.TakeResult(), Is.SameAs(lease.Asset));
+                Assert.That(byKey.TakeResult(), Is.SameAs(lease.Asset));
+                Assert.That(Count(system), Is.EqualTo(2));
+                Assert.That(reference.OperationHandle.IsValid(), Is.False);
+                using var close = scope.CloseAsync();
+                yield return Wait(close);
+                Assert.That(close.TakeResult(), Is.True);
+                Assert.That(lease.Asset.text, Is.EqualTo("official addressables content"));
+                Assert.That(Count(system), Is.EqualTo(1));
+            }
+            Assert.That(Count(system), Is.Zero);
+            using var stop = startup.StopAsync();
+            yield return Wait(stop);
+            Assert.That(stop.TakeResult(), Is.True);
+        }
+
+        [UnityTest]
         public IEnumerator ScopeCloseBetweenCompletionAndClaimRejectsBorrowedDelivery()
         {
             var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);
@@ -126,7 +165,7 @@ namespace YLFramework.Tests.Resource
             yield return Wait(start);
             start.TakeResult();
             var scope = startup.Resources.CreateScope("close-before-claim");
-            var request = scope.LoadAsync<TextAsset>("ownership/message");
+            var request = scope.LoadAssetAsync<TextAsset>("ownership/message");
             request.Completed += _ => scope.Dispose();
             yield return request;
 
@@ -147,8 +186,8 @@ namespace YLFramework.Tests.Resource
             using var producer = new DeferredBatchProvider();
             using var unrelated = new DeferredBatchProvider();
             using var scope = system.CreateScope("closing consumer");
-            using var pending = scope.LoadAsync<TextAsset>(producer.Key);
-            using var other = system.AcquireAsync<TextAsset>(unrelated.Key);
+            using var pending = scope.LoadAssetAsync<TextAsset>(producer.Key);
+            using var other = system.AcquireAssetAsync<TextAsset>(unrelated.Key);
             var external = Addressables.LoadAssetAsync<TextAsset>(producer.Key);
             try
             {
@@ -183,8 +222,8 @@ namespace YLFramework.Tests.Resource
             var start = startup.StartAsync();
             yield return Wait(start);
             start.TakeResult();
-            var canceled = startup.Resources.AcquireAsync<TextAsset>("ownership/message");
-            var live = startup.Resources.AcquireAsync<TextAsset>("ownership/message");
+            var canceled = startup.Resources.AcquireAssetAsync<TextAsset>("ownership/message");
+            var live = startup.Resources.AcquireAssetAsync<TextAsset>("ownership/message");
             canceled.Cancel();
             yield return Wait(live);
             using var lease = live.TakeResult();
@@ -208,7 +247,7 @@ namespace YLFramework.Tests.Resource
             var owner = new GameObject("never active owner");
             owner.SetActive(false);
             var scope = startup.Resources.CreateScope("destroy binding").BindToDestroy(owner);
-            var load = scope.LoadAsync<TextAsset>("ownership/message");
+            var load = scope.LoadAssetAsync<TextAsset>("ownership/message");
             yield return Wait(load); load.TakeResult();
             UnityEngine.Object.Destroy(owner);
             float deadline = Time.realtimeSinceStartup + 30;
@@ -231,7 +270,7 @@ namespace YLFramework.Tests.Resource
             using var scope = resources.CreateScope("cached borrow before automatic close").BindToDestroy(owner);
             try
             {
-                using var load = scope.LoadAsync<TextAsset>(Key);
+                using var load = scope.LoadAssetAsync<TextAsset>(Key);
                 yield return Wait(load);
                 var asset = load.TakeResult();
                 owner.SetActive(false);
@@ -242,7 +281,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(scope.IsDisposed, Is.False, "The test must borrow before the automatic close tick.");
                 var syncError = Assert.Throws<ResourceException>(() => scope.TryGetLoaded<TextAsset>(Key, out _));
                 Assert.That(syncError.Kind, Is.EqualTo(ResourceError.SessionUnavailable));
-                using var asynchronous = scope.LoadAsync<TextAsset>(Key);
+                using var asynchronous = scope.LoadAssetAsync<TextAsset>(Key);
                 var asyncError = Assert.Throws<ResourceException>(() => asynchronous.TakeResult());
                 Assert.That(asyncError.Kind, Is.EqualTo(syncError.Kind));
             }
@@ -270,13 +309,13 @@ namespace YLFramework.Tests.Resource
             var start = startup.StartAsync(); yield return Wait(start); start.TakeResult();
             var owner = new GameObject("disabled owner");
             var scope = startup.Resources.CreateScope("disable binding").BindToDestroy(owner);
-            var loaded = scope.LoadAsync<TextAsset>("ownership/message"); yield return Wait(loaded); loaded.TakeResult();
+            var loaded = scope.LoadAssetAsync<TextAsset>("ownership/message"); yield return Wait(loaded); loaded.TakeResult();
             owner.SetActive(false);
             yield return null;
             Assert.That(scope.IsDisposed, Is.False);
             using var cancellation = new System.Threading.CancellationTokenSource();
             cancellation.Cancel();
-            var canceled = scope.LoadAsync<TextAsset>("ownership/message", cancellation.Token);
+            var canceled = scope.LoadAssetAsync<TextAsset>("ownership/message", cancellation.Token);
             Assert.That(canceled.Status, Is.EqualTo(ResourceRequestStatus.Canceled));
             var error = Assert.Throws<OperationCanceledException>(() => canceled.GetAwaiter().GetResult());
             Assert.That(error.CancellationToken, Is.EqualTo(cancellation.Token));
@@ -308,8 +347,8 @@ namespace YLFramework.Tests.Resource
             var start = startup.StartAsync(); yield return Wait(start); start.TakeResult();
             var first = startup.Resources.CreateScope("first business");
             var second = startup.Resources.CreateScope("second business");
-            var a = first.LoadAsync<TextAsset>(key: "ownership/message");
-            var b = second.LoadAsync<TextAsset>("ownership/message");
+            var a = first.LoadAssetAsync<TextAsset>(key: "ownership/message");
+            var b = second.LoadAssetAsync<TextAsset>("ownership/message");
             yield return Wait(a); yield return Wait(b);
             Assert.That(a.TakeResult(), Is.SameAs(b.TakeResult()));
             Assert.That(Count(startup.Resources), Is.EqualTo(2));
@@ -342,7 +381,7 @@ namespace YLFramework.Tests.Resource
             yield return Wait(start);
             start.TakeResult();
             var scope = startup.Resources.CreateScope("stop observer");
-            var loaded = scope.LoadAsync<TextAsset>("ownership/message");
+            var loaded = scope.LoadAssetAsync<TextAsset>("ownership/message");
             yield return Wait(loaded);
             loaded.TakeResult();
             var system = startup.Resources;
@@ -362,9 +401,9 @@ namespace YLFramework.Tests.Resource
             var start = startup.StartAsync();
             yield return Wait(start);
             start.TakeResult();
-            var missing = startup.Resources.AcquireAsync<TextAsset>("ownership/missing");
-            var ambiguous = startup.Resources.AcquireAsync<TextAsset>("ownership/ambiguous");
-            using var exact = startup.Resources.AcquireAsync<TextAsset>("ownership/aliased");
+            var missing = startup.Resources.AcquireAssetAsync<TextAsset>("ownership/missing");
+            var ambiguous = startup.Resources.AcquireAssetAsync<TextAsset>("ownership/ambiguous");
+            using var exact = startup.Resources.AcquireAssetAsync<TextAsset>("ownership/aliased");
             yield return Wait(missing);
             yield return Wait(ambiguous);
             yield return Wait(exact);
@@ -646,8 +685,8 @@ namespace YLFramework.Tests.Resource
             using var start = startup.StartAsync();
             yield return Wait(start);
             var resources = start.TakeResult().Resources;
-            using var first = resources.AcquireAsync<TextAsset>("ownership/message");
-            using var independent = resources.AcquireAsync<TextAsset>("ownership/message");
+            using var first = resources.AcquireAssetAsync<TextAsset>("ownership/message");
+            using var independent = resources.AcquireAssetAsync<TextAsset>("ownership/message");
             var observed = false;
             LogAssert.Expect(LogType.Exception, "InvalidOperationException: resource-owner-observer");
             first.Completed += request =>

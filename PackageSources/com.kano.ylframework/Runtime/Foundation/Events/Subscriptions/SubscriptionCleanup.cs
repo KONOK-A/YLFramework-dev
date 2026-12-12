@@ -101,7 +101,17 @@ namespace YLFramework.Events
     /// </summary>
     public sealed class SubscriptionSet<T>
     {
-        private readonly HashSet<T> _items = new();
+        private readonly HashSet<T> _items;
+
+        /// <summary>按元素类型的默认相等规则去重。</summary>
+        public SubscriptionSet() : this(null)
+        {
+        }
+
+        internal SubscriptionSet(IEqualityComparer<T> comparer)
+        {
+            _items = new HashSet<T>(comparer);
+        }
 
         /// <summary>
         /// 当前托管的元素数量。

@@ -25,6 +25,10 @@
 
 `IReadOnlyBindableProperty<T>` 只提供读取、强类型注册及 `IEventSource` 观察入口。持有 `Register` 或 `RegisterWithInitValue` 返回的句柄并调用 `Unregister()` 取消自己的订阅。通过 `IBindableProperty<T>` 写入。统一清除监听和池化归还由具体属性的拥有者执行。映射属性已移除池接口，使用 `Dispose()` 或 `IUnregister` 解除源订阅。
 
+集合的全部事件属性现在返回只提供订阅的 `CollectionEvent` 视图。原有的 `.Register(...)` 和 `.RegisterOnce(...)` 用法不变，也可通过 `IEventSource` 注册无参回调。显式保存 `EasyEvent` 的调用方请改用 `var` 或对应的 `CollectionEvent` 类型，重新编译使用这些属性的程序集。请用返回的句柄取消本次监听，集合独占发布权，外部无法清空、关闭或回收通道。
+
+`BindableDictionary` 移除了缺少配套反序列化构造器的 `ISerializable`、`IDeserializationCallback` 及其方法。需要存档时请保存键值数据，读取后用业务所需的比较器重建字典，再包装为绑定集合。监听和批量状态不参与存档。
+
 ## 快速使用
 
 ```csharp
@@ -38,13 +42,19 @@ score.Value = 10; // 输出 "10"；再次写 10 不通知。
 listener.Unregister();
 
 var items = new BindableList<int>();
+var changes = items.OnChanged.Register(change => Debug.Log(change.ChangeType));
 using (items.BeginBatchScope())
 {
     items.AddRange(new[] { 1, 2, 3 });
 } // 只补发数量变化与一次 Reset，而不是逐项 Add。
+changes.Unregister();
 ```
 
-`RegisterWithInitValue` 先直接回调内部 `StoredValue`，成功后才注册；初始回调抛异常不会留下订阅。重写 `GetValue` 的派生属性需注意，它不通过 `Value` 取初值。
+`RegisterWithInitValue` 先读取一次 `Value` 并同步回调，成功后才注册。对 `CustomProperty` 会调用外部 getter，无需预读。读取或初始回调抛异常都不会留下本次订阅。传入 null 回调时跳过读取并返回空句柄。
+
+## 字典接口
+
+泛型索引器读取缺失键会抛出 `KeyNotFoundException`。通过非泛型 `System.Collections.IDictionary` 读取缺失键或类型不兼容的键返回 null，移除这两类键不会通知。null 键以及向不可空值类型写入 null 会抛出 `ArgumentNullException`，写入不兼容的键或值会抛出 `ArgumentException`。成功写入和移除沿用泛型接口的通知与批量规则。
 
 ## 主要类型
 
@@ -68,7 +78,7 @@ using (items.BeginBatchScope())
 
 ## 依赖
 
-- [Events](Events.md)：变更回调基于 `EasyEvent` / `IUnregister`；可用 `UnregisterWhenGameObjectDestroyed` 等扩展绑定生命周期。
+- [Events](Events.md) 提供属性使用的 `EasyEvent`、集合使用的 `EventChannel` 和共用的 `IUnregister`。可用 `UnregisterWhenGameObjectDestroyed` 等扩展绑定生命周期。
 - [Pool](Pool.md)：`BindableProperty<T>.Allocate/Recycle` 与事件复用。
 
 ## 已知限制

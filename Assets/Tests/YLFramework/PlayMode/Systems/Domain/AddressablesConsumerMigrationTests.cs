@@ -188,7 +188,7 @@ namespace YLFramework.Tests.Extensions.Domain
             var root = AddRoot<ScriptableObjectConfigs>("items");
             _provider.Delay = true;
             var owner = Hold(ScriptableObjectManager.LoadAsync(_resources, Address("items")));
-            using var independent = _resources.AcquireAsync<ScriptableObjectConfigs>(Address("items"));
+            using var independent = _resources.AcquireAssetAsync<ScriptableObjectConfigs>(Address("items"));
             yield return Wait(() => _provider.Provides == 1, "shared DataAssets producer");
             owner.Dispose();
             _provider.FinishPending();

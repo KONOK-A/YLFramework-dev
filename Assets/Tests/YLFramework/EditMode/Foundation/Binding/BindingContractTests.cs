@@ -1,6 +1,8 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.Serialization;
 using NUnit.Framework;
 using UnityEngine;
 using YLFramework.Binding;
@@ -149,6 +151,127 @@ namespace YLFramework.Tests
 
             Assert.That(property.Value, Is.Zero);
             CollectionAssert.AreEqual(new[] { "old:1", "new:0" }, observed);
+        }
+
+        [Test]
+        public void CollectionEventsExposeSubscriptionsWithoutPublisherOwnership()
+        {
+            var list = new BindableList<int>();
+            var dictionary = new BindableDictionary<string, int>();
+            IEventSource[] sources =
+            {
+                list.OnAdd, list.OnRemove, list.OnMove, list.OnReplace, list.OnClear,
+                list.OnCountChanged, list.OnChanged,
+                dictionary.OnAdd, dictionary.OnRemove, dictionary.OnReplace, dictionary.OnClear,
+                dictionary.OnCountChanged, dictionary.OnChanged
+            };
+            foreach (var source in sources)
+            {
+                Assert.That(source, Is.Not.InstanceOf<EventChannelBase>());
+                Assert.That(source, Is.Not.InstanceOf<IEasyEvent>());
+                Assert.That(source, Is.Not.InstanceOf<IDisposable>());
+                Assert.That(source, Is.Not.InstanceOf<IOfPool>());
+                Assert.That(source, Is.Not.InstanceOf<IPoolType>());
+                foreach (var method in source.GetType().GetMethods(
+                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                {
+                    Assert.That(method.Name, Is.EqualTo("Register").Or.EqualTo("RegisterOnce"));
+                }
+            }
+
+            Assert.That(list.OnAdd, Is.SameAs(list.OnAdd));
+            Assert.That(dictionary.OnChanged, Is.SameAs(dictionary.OnChanged));
+
+            var calls = 0;
+            Action<int, int> handler = (_, _) => calls++;
+            var first = list.OnAdd.Register(handler);
+            var second = list.OnAdd.Register(handler);
+            var once = list.OnAdd.RegisterOnce(handler);
+            var observed = 0;
+            var observer = ((IEventSource)list.OnAdd).Register(() => observed++);
+            first.Unregister();
+            first.Unregister();
+            list.Add(1);
+            list.Add(2);
+            second.Unregister();
+            once.Unregister();
+            observer.Unregister();
+            list.Add(3);
+            Assert.That(calls, Is.EqualTo(3));
+            Assert.That(observed, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void DictionaryDoesNotAdvertiseIncompleteSerializationCallbacks()
+        {
+            var type = typeof(BindableDictionary<string, int>);
+            Assert.That(typeof(ISerializable).IsAssignableFrom(type), Is.False);
+            Assert.That(typeof(IDeserializationCallback).IsAssignableFrom(type), Is.False);
+            Assert.That(type.GetMethod("GetObjectData"), Is.Null);
+            Assert.That(type.GetMethod("OnDeserialization"), Is.Null);
+        }
+
+        [Test]
+        public void NonGenericDictionaryMatchesDictionaryForMissingAndInvalidKeysAndValues()
+        {
+            var owner = new BindableDictionary<string, int> { { "a", 1 } };
+            IDictionary dictionary = owner;
+            var notifications = 0;
+            owner.OnChanged.Register(_ => notifications++);
+
+            Assert.Throws<KeyNotFoundException>(() => _ = owner["missing"]);
+            Assert.That(dictionary["missing"], Is.Null);
+            Assert.That(dictionary[42], Is.Null);
+            Assert.That(dictionary.Contains(42), Is.False);
+            dictionary.Remove(42);
+            dictionary.Remove("missing");
+            Assert.Throws<ArgumentNullException>(() => _ = dictionary[null]);
+            Assert.Throws<ArgumentNullException>(() => dictionary.Contains(null));
+            Assert.Throws<ArgumentNullException>(() => dictionary.Remove(null));
+            Assert.Throws<ArgumentNullException>(() => dictionary.Add(null, 2));
+            Assert.Throws<ArgumentNullException>(() => dictionary[null] = 2);
+            Assert.Throws<ArgumentNullException>(() => dictionary.Add("b", null));
+            Assert.Throws<ArgumentNullException>(() => dictionary["a"] = null);
+            Assert.Throws<ArgumentException>(() => dictionary.Add(42, 2));
+            Assert.Throws<ArgumentException>(() => dictionary[42] = 2);
+            Assert.Throws<ArgumentException>(() => dictionary.Add("b", "wrong"));
+            Assert.Throws<ArgumentException>(() => dictionary["a"] = "wrong");
+            Assert.Throws<ArgumentException>(() => dictionary.Add("a", 2));
+            Assert.That(dictionary.Count, Is.EqualTo(1));
+            Assert.That(dictionary["a"], Is.EqualTo(1));
+            Assert.That(notifications, Is.Zero);
+        }
+
+        [Test]
+        public void NonGenericDictionaryPreservesNullableValuesComparerAndNotificationOrder()
+        {
+            var owner = new BindableDictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
+            IDictionary dictionary = owner;
+            var observed = new List<string>();
+            owner.OnAdd.Register((key, value) => observed.Add($"add:{key}:{value}"));
+            owner.OnReplace.Register((key, before, after) => observed.Add($"replace:{key}:{before}:{after}"));
+            owner.OnRemove.Register((key, value) => observed.Add($"remove:{key}:{value}"));
+            owner.OnCountChanged.Register(count => observed.Add("count:" + count));
+            owner.OnChanged.Register(change => observed.Add("changed:" + change.ChangeType));
+
+            dictionary.Add("a", null);
+            Assert.That(owner.ContainsKey("A"), Is.True);
+            dictionary["A"] = 1;
+            dictionary.Remove("a");
+            using (owner.BeginBatchScope())
+            {
+                dictionary["b"] = 2;
+                dictionary["b"] = null;
+            }
+
+            Assert.That(owner["B"], Is.Null);
+            CollectionAssert.AreEqual(new[]
+            {
+                "add:a:", "count:1", "changed:Add",
+                "replace:A::1", "changed:Replace",
+                "remove:a:1", "count:0", "changed:Remove",
+                "count:1", "changed:Reset"
+            }, observed);
         }
 
         [Test]
@@ -409,6 +532,38 @@ namespace YLFramework.Tests
             mapped.ForceNotify();
 
             CollectionAssert.AreEqual(new[] { 2, 2 }, observed);
+        }
+
+        [Test]
+        public void InitialCallbackReadsCurrentExternalValueOnceAndSkipsNullCallback()
+        {
+            var reads = 0;
+            var source = new CustomProperty<int>(() => ++reads);
+            var observed = new List<int>();
+            source.RegisterWithInitValue(null).Unregister();
+            Assert.That(reads, Is.Zero);
+            var listener = source.RegisterWithInitValue(observed.Add);
+            Assert.That(reads, Is.EqualTo(1));
+            source.ForceNotify();
+            listener.Unregister();
+            source.ForceNotify();
+            CollectionAssert.AreEqual(new[] { 1, 2 }, observed);
+        }
+
+        [Test]
+        public void FailedInitialReadOrCallbackDoesNotRegisterListener()
+        {
+            var failure = new InvalidOperationException();
+            var shouldThrow = true;
+            var source = new CustomProperty<int>(() => shouldThrow ? throw failure : 42);
+            var calls = 0;
+            Assert.That(Assert.Throws<InvalidOperationException>(
+                () => source.RegisterWithInitValue(_ => calls++)), Is.SameAs(failure));
+            shouldThrow = false;
+            Assert.That(Assert.Throws<InvalidOperationException>(
+                () => source.RegisterWithInitValue(_ => throw failure)), Is.SameAs(failure));
+            source.ForceNotify();
+            Assert.That(calls, Is.Zero);
         }
 
         [Test]

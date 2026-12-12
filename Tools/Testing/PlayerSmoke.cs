@@ -92,10 +92,10 @@ namespace YLFramework.Testing
             _ = starting.TakeResult();
             _system = _startup.Resources;
             using var scope = _system.CreateScope("distribution smoke scope");
-            using var loading = scope.LoadAsync<TextAsset>(MessageKey);
+            using var loading = scope.LoadAssetAsync<TextAsset>(MessageKey);
             while (!loading.IsDone) yield return null;
             Require(loading.TakeResult().text == "YLFramework distribution AA smoke", "Official AA TextAsset payload differs.");
-            using var acquiring = _system.AcquireAsync<TextAsset>(MessageKey);
+            using var acquiring = _system.AcquireAssetAsync<TextAsset>(MessageKey);
             while (!acquiring.IsDone) yield return null;
             using var independent = acquiring.TakeResult();
             _stages.Add("ResourceLoaded");

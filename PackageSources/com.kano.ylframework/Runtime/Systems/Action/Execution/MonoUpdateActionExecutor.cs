@@ -179,18 +179,20 @@ namespace YLFramework.Actions
             }
 
             ValidateAction(action);
-            return StartStandard(action, flag, onFinish);
+            return StartStandard(action, flag, onFinish, out _);
         }
 
-        internal ActionHandle StartAnonymous(IAction action, Action<IActionController> onFinish)
+        internal ActionHandle StartAnonymous(IAction action, Action<IActionController> onFinish,
+            out ActionController controller)
         {
             ValidateAction(action);
-            return StartStandard(action, null, onFinish);
+            return StartStandard(action, null, onFinish, out controller);
         }
 
-        private ActionHandle StartStandard(IAction action, string flag, Action<IActionController> onFinish)
+        private ActionHandle StartStandard(IAction action, string flag, Action<IActionController> onFinish,
+            out ActionController controller)
         {
-            var controller = (ActionController)ActionController.Allocate();
+            controller = (ActionController)ActionController.Allocate();
             var generation = controller.Generation;
             controller.Action = action;
             controller.ActionId = action.ActionId;
@@ -755,37 +757,5 @@ namespace YLFramework.Actions
 
         /// <summary>执行器销毁时取消其全部任务，不发出正常完成通知。</summary>
         private void OnDestroy() => StopAll();
-    }
-
-    /// <summary>将动作交给组件所属 GameObject 的 Update 执行器。</summary>
-    public static class MonoUpdateActionExecutorExtension
-    {
-        /// <summary>复用或添加模块执行器，立即接管控制器并首次推进动作。</summary>
-        /// <typeparam name="T">宿主组件的类型。</typeparam>
-        /// <param name="self">执行器所在 GameObject 的组件。</param>
-        /// <param name="action">返回给调用方的动作，应与 controller.Action 相同。</param>
-        /// <param name="controller">已绑定动作和匹配标识的控制器。</param>
-        /// <param name="onFinish">正常完成且清理前调用的回调。</param>
-        /// <returns>传入的动作；实际调度以 controller.Action 为准。</returns>
-        public static IAction ExecuteByUpdate<T>(this T self, IAction action, IActionController controller,
-            Action<IActionController> onFinish = null) where T : MonoBehaviour
-        {
-            MonoUpdateActionExecutor executor = null;
-            foreach (var candidate in self.gameObject.GetComponents<MonoUpdateActionExecutor>())
-            {
-                if (!candidate.IsStopping)
-                {
-                    executor = candidate;
-                    break;
-                }
-            }
-            if (!executor)
-            {
-                executor = self.gameObject.AddComponent<MonoUpdateActionExecutor>();
-            }
-
-            executor.Execute(controller, onFinish);
-            return action;
-        }
     }
 }

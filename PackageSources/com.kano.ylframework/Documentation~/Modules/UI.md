@@ -111,6 +111,7 @@ var owner = (MenuModule)request.Module;
 - 宿主失活后不会自动替换，也不恢复旧协程；手动重新激活后需重新发起启动。宿主销毁后，后续显式启动会创建新宿主；已 Closed 的干净模块实例可以复用。仅禁用 CoroutineStarter 组件不算停产，即使先禁用该组件，后续 GameObject 失活仍会被独立内部监听收束。这只处理在途启动，不代替应用显式关闭已 Running 模块，也不把 Close/Shutdown 扩展成启动取消接口。
 - 普通模块由 `Close()` / `CloseModule<T>()` 结束；基础模块由应用的 `ModuleManager.Shutdown()` 统一关闭。关闭先把当时在途的 View、Panel 请求全部标记为失效，再释放消费者并退出所属 MVC 对象。注销并进入 Closed 后才交付失效通知。正在执行的 Provider 调用先返回并交还本次取得的输入，清理错误保留在原始异常上。
 - View 子类使用 `OnViewEnabled`、`OnViewDisabled`、`OnClosed` 接入生命周期，不声明竞争框架消息的 `OnEnable/OnDisable/OnDestroy`；使用诊断见 [Attributes](Attributes.md#core-使用诊断)。
+- `View.ViewRemoved` 已从委托字段改为 C# 事件。旧代码将赋值改为 `view.ViewRemoved += handler`，提前退订用 `view.ViewRemoved -= handler`。要结束会话请调用 `view.Close()`。框架在解绑前按订阅快照逐个通知，清理时移除本会话的全部订阅，复用实例需重新订阅。反射订阅改用 `GetEvent`，预编译调用方需重新编译。
 
 ## 打开与配置
 

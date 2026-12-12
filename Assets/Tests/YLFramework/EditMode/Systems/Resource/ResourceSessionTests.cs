@@ -307,17 +307,17 @@ namespace YLFramework.Tests.Resource
             using var healthy = new GatedTextProvider();
             using var faulting = new GatedTextProvider();
             var scope = system.CreateScope("healthy asset during stop");
-            using var scoped = scope.LoadAsync<TextAsset>(healthy.Address);
+            using var scoped = scope.LoadAssetAsync<TextAsset>(healthy.Address);
             yield return Wait(() => healthy.IsBlocked, "healthy provider entered Provide");
             healthy.Complete();
             yield return Wait(() => scoped.IsDone, "healthy scope holds the asset");
             Assert.That(scoped.TakeResult(), Is.SameAs(healthy.Value));
 
-            using var load = system.AcquireAsync<TextAsset>(faulting.Address);
+            using var load = system.AcquireAssetAsync<TextAsset>(faulting.Address);
             int loadNotifications = 0;
             load.Completed += _ => loadNotifications++;
             yield return Wait(() => faulting.IsBlocked, "faulting provider entered Provide");
-            using var other = system.AcquireAsync<TextAsset>(MessageKey);
+            using var other = system.AcquireAssetAsync<TextAsset>(MessageKey);
             int otherNotifications = 0;
             other.Completed += _ => otherNotifications++;
             var fault = new InvalidOperationException("last provider release failed before YL delivery");
@@ -368,7 +368,7 @@ namespace YLFramework.Tests.Resource
             var system = startup.Resources;
             ResourceEventHistory.SetRecording(true);
             using var provider = new GatedTextProvider();
-            using var load = system.AcquireAsync<TextAsset>(provider.Address);
+            using var load = system.AcquireAssetAsync<TextAsset>(provider.Address);
             ResourceRequest<bool> stop = null;
             int notifications = 0;
             int resumes = 0;
@@ -608,7 +608,7 @@ namespace YLFramework.Tests.Resource
             var audio = _startup.AudioProviders["ownership"];
             Assert.That(core, Is.Not.Null);
             Assert.That(CoreResourceAccess.Provider, Is.SameAs(core));
-            using var request = next.AcquireAsync<TextAsset>(MessageKey);
+            using var request = next.AcquireAssetAsync<TextAsset>(MessageKey);
             Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Pending));
             if (_initializationGate.IsBlocked)
             {
@@ -871,7 +871,7 @@ namespace YLFramework.Tests.Resource
             _startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider);
             yield return Start(_startup);
             _system = _startup.Resources;
-            using var acquired = _system.AcquireAsync<TextAsset>(MessageKey);
+            using var acquired = _system.AcquireAssetAsync<TextAsset>(MessageKey);
             yield return acquired;
             _lease = acquired.TakeResult();
 
@@ -882,8 +882,8 @@ namespace YLFramework.Tests.Resource
             Addressables.ResourceManager.ResourceProviders.Add(_exitProvider);
             Addressables.AddResourceLocator(_exitLocator);
             var scope = _system.CreateScope("exit-drain");
-            var scoped = scope.LoadAsync<TextAsset>(Address);
-            var independent = _system.AcquireAsync<TextAsset>(Address);
+            var scoped = scope.LoadAssetAsync<TextAsset>(Address);
+            var independent = _system.AcquireAssetAsync<TextAsset>(Address);
             _assetAwaitAtExit = ObserveAwaitError(independent);
             _exitNotifications = new ResourceRequestStatus[4];
             scoped.Completed += value =>
@@ -933,7 +933,7 @@ namespace YLFramework.Tests.Resource
             var next = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);
             yield return Start(next);
             Assert.That(next.Resources, Is.Not.SameAs(_system));
-            using var request = next.Resources.AcquireAsync<TextAsset>(MessageKey);
+            using var request = next.Resources.AcquireAssetAsync<TextAsset>(MessageKey);
             yield return request;
             using var lease = request.TakeResult();
             Assert.That(lease.Asset.text, Is.EqualTo(MessageText));
@@ -1011,13 +1011,13 @@ namespace YLFramework.Tests.Resource
             Assert.That(_externalHandle.Status, Is.EqualTo(AsyncOperationStatus.Succeeded), _externalHandle.OperationException?.ToString());
             _external = _externalHandle.Result;
             Assert.That(_external.text, Is.EqualTo(MessageText));
-            using (var acquired = _system.AcquireAsync<TextAsset>(MessageKey))
+            using (var acquired = _system.AcquireAssetAsync<TextAsset>(MessageKey))
             {
                 yield return Wait(() => acquired.IsDone, "leased asset before exit");
                 Assert.That(acquired.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), acquired.Error?.ToString());
                 _lease = acquired.TakeResult();
             }
-            _unclaimed = _system.AcquireAsync<TextAsset>(MessageKey);
+            _unclaimed = _system.AcquireAssetAsync<TextAsset>(MessageKey);
             yield return Wait(() => _unclaimed.IsDone, "successful unclaimed result before exit");
             Assert.That(_unclaimed.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), _unclaimed.Error?.ToString());
             Assert.That(_system.GetDiagnostics().LeaseCount, Is.EqualTo(2));
@@ -1045,7 +1045,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(ResourceSystem.Current, Is.SameAs(fresh), "A stale owner may only finish its original service.");
                 Assert.That(fresh.IsAvailable, Is.True);
             }
-            using (var next = fresh.AcquireAsync<TextAsset>(MessageKey))
+            using (var next = fresh.AcquireAssetAsync<TextAsset>(MessageKey))
             {
                 yield return Wait(() => next.IsDone, "new Play session asset");
                 Assert.That(next.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), next.Error?.ToString());

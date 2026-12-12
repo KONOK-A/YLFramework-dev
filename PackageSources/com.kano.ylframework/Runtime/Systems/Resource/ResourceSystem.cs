@@ -284,10 +284,6 @@ namespace YLFramework.Resource
             return scope;
         }
 
-        /// <summary>以解析到唯一位置的 Addressables 键取得独立租约；取消只影响本次消费者。</summary>
-        public ResourceRequest<AssetLease<T>> AcquireAsync<T>(string key, CancellationToken cancellation = default)
-            where T : UnityEngine.Object => AcquireAssetAsync<T>(key, cancellation);
-
         /// <summary>按精确键取得独立租约。业务程序集无需引用 AssetReference 所属程序集。</summary>
         public ResourceRequest<AssetLease<T>> AcquireAssetAsync<T>(string key, CancellationToken cancellation = default)
             where T : UnityEngine.Object => AcquireAssetAsync<T>(key, cancellation, null, default);
@@ -311,7 +307,7 @@ namespace YLFramework.Resource
                 return Fail(request, AdmissionError());
             if (string.IsNullOrWhiteSpace(key))
                 return Fail(request, new ResourceException(ResourceError.InvalidAddress, "An exact Addressables key is required."));
-            Track(request, key, operation: nameof(AcquireAsync));
+            Track(request, key, operation: nameof(AcquireAssetAsync));
             _businessStarted = true;
             BindCancellation(request, cancellation);
             if (!request.IsDone)
@@ -323,12 +319,9 @@ namespace YLFramework.Resource
         }
 
         /// <summary>冻结官方 AssetReference 的 RuntimeKey，不占用其单一操作槽。</summary>
-        public ResourceRequest<AssetLease<T>> AcquireAsync<T>(AssetReferenceT<T> reference, CancellationToken cancellation = default) where T : UnityEngine.Object =>
-            AcquireAsync<T>(ReferenceKey(reference), cancellation);
-
-        /// <summary>业务命名空间的一次投影；不挂载私有 Catalog。</summary>
-        public ResourceRequest<AssetLease<T>> AcquireAsync<T>(ResourceAddress address)
-            where T : UnityEngine.Object => AcquireAssetAsync<T>(address);
+        public ResourceRequest<AssetLease<T>> AcquireAssetByReferenceAsync<T>(AssetReferenceT<T> reference,
+            CancellationToken cancellation = default) where T : UnityEngine.Object =>
+            AcquireAssetAsync<T>(ReferenceKey(reference), cancellation);
 
         private IEnumerator AcquireRoutine<T>(string key, ResourceRequest<AssetLease<T>> request,
             ResourceScope scope) where T : UnityEngine.Object
