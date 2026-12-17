@@ -245,24 +245,26 @@ namespace YLFramework.Skill
         /// <summary>
         /// 获取当前技能释放状态, Success表示该技能可以释放
         /// </summary>
-        /// <remarks>依次检查挂接与宿主、已在释放、冷却、自身条件和并行限制；读取本属性也会调用业务检查。</remarks>
+        /// <remarks>
+        /// 依次检查挂接与宿主、已在释放、冷却、自身条件和并行限制。读取本属性也会调用业务检查。
+        /// 检查期间换绑、移除或发生另一轮施放时，旧请求不能启动新一轮。
+        /// </remarks>
         public ReleaseSkillStatus ReleaseSkillStatus
         {
             get
             {
-                if (!IsAttached || !Releaser.CanRelease())
+                var releaser = Releaser;
+                int version = _version;
+                int releaseVersion = _releaseVersion;
+                if (!IsAttached || !releaser.CanRelease())
                 {
                     return ReleaseSkillStatus.ReleaserCannotRelease;
                 }
 
-                if (IsReleasing)
+                var status = CheckCurrentState();
+                if (status != ReleaseSkillStatus.Success)
                 {
-                    return ReleaseSkillStatus.Releasing;
-                }
-
-                if (!IsCooldown)
-                {
-                    return ReleaseSkillStatus.InCooling;
+                    return status;
                 }
 
                 if (!CanRelease())
@@ -270,12 +272,37 @@ namespace YLFramework.Skill
                     return ReleaseSkillStatus.DonotMeetTheCondition;
                 }
 
-                if (!IsCanbeReleaseAtSameTime())
+                status = CheckCurrentState();
+                if (status != ReleaseSkillStatus.Success)
                 {
-                    return ReleaseSkillStatus.OtherReleasing;
+                    return status;
                 }
 
-                return ReleaseSkillStatus.Success;
+                var skills = releaser.Skills;
+                status = CheckCurrentState();
+                return status == ReleaseSkillStatus.Success && !CanReleaseAlongside(skills)
+                    ? ReleaseSkillStatus.OtherReleasing
+                    : status;
+
+                // 外部判断可以同步移除、复用或再次释放技能，不能重调业务方法来确认状态。
+                ReleaseSkillStatus CheckCurrentState()
+                {
+                    if (!IsAttached || version != _version || !ReferenceEquals(releaser, Releaser))
+                    {
+                        return ReleaseSkillStatus.ReleaserCannotRelease;
+                    }
+                    if (IsReleasing)
+                    {
+                        return ReleaseSkillStatus.Releasing;
+                    }
+                    if (!IsCooldown)
+                    {
+                        return ReleaseSkillStatus.InCooling;
+                    }
+                    return releaseVersion == _releaseVersion
+                        ? ReleaseSkillStatus.Success
+                        : ReleaseSkillStatus.ReleaserCannotRelease;
+                }
             }
         }
 
@@ -526,9 +553,9 @@ namespace YLFramework.Skill
         /// <summary>
         /// 检查宿主正在释放的技能，双方任一列表允许对方 ID 即可并行，同 ID 不允许重复释放。
         /// </summary>
-        private bool IsCanbeReleaseAtSameTime()
+        private bool CanReleaseAlongside(Dictionary<int, SkillBase> skills)
         {
-            foreach (var item in Releaser.Skills.Values)
+            foreach (var item in skills.Values)
             {
                 // 如果技能没在释放中 直接判断下一个
                 if (!item.IsReleasing)

@@ -16,6 +16,8 @@ namespace YLFramework.Localization
     {
         private readonly List<IDisposable> _bindings = new List<IDisposable>();
         private LocalizationSession _session;
+        private int _bindingVersion;
+        private int? _creatingVersion;
         private LocalizationSession _standalone;
         private MonoBehaviour _groupOwner;
         private Exception _error;
@@ -34,31 +36,46 @@ namespace YLFramework.Localization
                 throw new ArgumentNullException(nameof(session));
             }
             session.CheckActive();
-            bool wasActive = isActiveAndEnabled;
+            bool isActiveBeforeUnbind = isActiveAndEnabled;
+            int version = ++_bindingVersion;
             Unbind();
             // 允许在启用前显式绑定，但恢复旧值期间发生的停用必须终止当前换绑。
-            if (!this || (wasActive && !isActiveAndEnabled) || session.IsDisposed || _session != null)
+            if (!this || (isActiveBeforeUnbind && !isActiveAndEnabled) || session.IsDisposed ||
+                version != _bindingVersion || _session != null)
             {
                 return;
             }
             _session = session;
             _error = null;
+            var previousVersion = _creatingVersion;
+            _creatingVersion = version;
             try
             {
                 CreateBindings(session);
             }
             catch (Exception error)
             {
-                if (IsBoundTo(session))
+                if (IsCurrentBinding(session, version))
                 {
                     Unbind();
-                    _error = error;
+                    if (version == _bindingVersion)
+                    {
+                        _error = error;
+                    }
                 }
                 throw;
+            }
+            finally
+            {
+                _creatingVersion = previousVersion;
             }
         }
 
         internal bool IsBoundTo(LocalizationSession session) => session != null && ReferenceEquals(_session, session);
+
+        // 同一借用会话可以被反复绑定，只有最新一轮能接管句柄或写回显示值。
+        private bool IsCurrentBinding(LocalizationSession session, int version) =>
+            version == _bindingVersion && IsBoundTo(session);
 
         /// <summary>归还本组件的绑定并恢复仍由本组件持有的显示值。</summary>
         public void Unbind()
@@ -117,8 +134,19 @@ namespace YLFramework.Localization
         protected abstract void CreateBindings(LocalizationSession session);
         /// <summary>仅恢复仍等于最后一次本方写入的值，不能覆盖业务后续修改。</summary>
         protected abstract void RestoreValues();
-        /// <summary>登记本组件拥有的单个绑定。</summary>
-        protected void Own(IDisposable binding) => _bindings.Add(binding);
+        /// <summary>登记本轮绑定。创建期间发生重绑时，立即释放旧轮次迟到的句柄。</summary>
+        protected void Own(IDisposable binding) => TryOwn(binding, _creatingVersion);
+
+        private bool TryOwn(IDisposable binding, int? version)
+        {
+            if (version.HasValue && (!this || _session == null || version != _bindingVersion))
+            {
+                binding.Dispose();
+                return false;
+            }
+            _bindings.Add(binding);
+            return true;
+        }
 
         /// <summary>引用通过属性被替换后，重新建立当前有效绑定。</summary>
         protected void Rebind()
@@ -158,21 +186,20 @@ namespace YLFramework.Localization
             try
             {
                 Bind(session);
+            }
+            finally
+            {
+                // 外层创建失败时，重入成功的新一轮仍可能在使用这个自管会话。
                 if (IsBoundTo(session))
                 {
                     _standalone = session;
                     _standalone.Changed += CommitStandalone;
-                    return;
+                }
+                else
+                {
+                    session.Dispose();
                 }
             }
-            catch
-            {
-                session.Dispose();
-                throw;
-            }
-
-            // 派生组件创建绑定时也可能重入，失去所有权的会话不再订阅。
-            session.Dispose();
         }
 
         private void CommitStandalone()
@@ -195,7 +222,10 @@ namespace YLFramework.Localization
                 }
                 catch (Exception error)
                 {
-                    _error = error;
+                    if (_session == null)
+                    {
+                        _error = error;
+                    }
                     Debug.LogException(error, this);
                 }
             }
@@ -236,7 +266,10 @@ namespace YLFramework.Localization
                 }
                 catch (Exception error)
                 {
-                    _error = error;
+                    if (_session == null)
+                    {
+                        _error = error;
+                    }
                     Debug.LogException(error, this);
                 }
             }
@@ -273,15 +306,17 @@ namespace YLFramework.Localization
                 get; private set;
             }
 
-            private bool CanApply(LocalizationBehaviour owner, LocalizationSession session) =>
-                owner && owner.isActiveAndEnabled && _target && owner.IsBoundTo(session);
-
             public void Bind(LocalizationBehaviour owner, LocalizationSession session, LocalizedString textReference,
                 LocalizedAsset<TFont> fontReference)
             {
                 // 恢复旧文本可能同步重绑。先完成旧字体的恢复，再记录新一轮初值。
+                int version = owner._creatingVersion ?? owner._bindingVersion;
+                if (!owner.IsCurrentBinding(session, version))
+                {
+                    return;
+                }
                 RestoreFont();
-                if (!owner.IsBoundTo(session))
+                if (!owner || !owner.IsCurrentBinding(session, version))
                 {
                     return;
                 }
@@ -291,20 +326,24 @@ namespace YLFramework.Localization
                 _originalFont = _readFont(_target);
                 if (fontReference != null && !fontReference.IsEmpty)
                 {
-                    owner.Own(session.BindAsset(fontReference, font =>
+                    var fontBinding = session.BindAsset(fontReference, font =>
                     {
-                        if (!CanApply(owner, session))
+                        if (!CanApply())
                         {
                             return;
                         }
                         _hasWrittenFont = true;
                         _lastFont = font;
                         _writeFont(_target, font);
-                    }));
+                    });
+                    if (!owner.TryOwn(fontBinding, version))
+                    {
+                        return;
+                    }
                 }
-                StringBinding = session.BindString(textReference, text =>
+                var stringBinding = session.BindString(textReference, text =>
                 {
-                    if (!CanApply(owner, session))
+                    if (!CanApply())
                     {
                         return;
                     }
@@ -312,7 +351,13 @@ namespace YLFramework.Localization
                     _lastText = text;
                     _writeText(_target, text);
                 });
-                owner.Own(StringBinding);
+                if (owner.TryOwn(stringBinding, version))
+                {
+                    StringBinding = stringBinding;
+                }
+
+                bool CanApply() =>
+                    owner && owner.isActiveAndEnabled && _target && owner.IsCurrentBinding(session, version);
             }
 
             public void Restore()

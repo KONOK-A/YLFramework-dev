@@ -28,6 +28,9 @@ namespace YLFramework.Actions
             internal uint ControllerGeneration;
             // 已结束（完成、被取消或被判定失效）；ReleaseFinished 会回收 Done 的任务。
             internal bool IsDone;
+            // 外部动作可能在清理结束时才设置 IsDeinitialized，重入期间由任务保证只调用一次。
+            internal bool HasStartedDeinit;
+            internal bool IsControllerDeinitializing;
             // 命名任务的名字；匿名任务为 null，不进入名字索引。
             internal string Flag;
             // 名字登记代次；句柄用它确认自己引用的仍是登记时的那个任务。
@@ -85,6 +88,8 @@ namespace YLFramework.Actions
                 task.ActionId = 0;
                 task.ControllerGeneration = 0;
                 task.IsDone = false;
+                task.HasStartedDeinit = false;
+                task.IsControllerDeinitializing = false;
                 task.Flag = null;
                 task.NameToken = 0;
             }, 50);
@@ -257,35 +262,42 @@ namespace YLFramework.Actions
             return false;
         }
 
-        // 控制器直接取消仍由执行器延迟回收。清理回调可能取消本轮已越过的任务。
-        internal static void NotifyControllerDeinit(ActionController controller)
+        // 直接取消也要保护业务清理栈，但控制器仍留到下一次调度时回收。
+        internal static bool TryDeinitController(ActionController controller)
         {
-            if (!_owners.TryGetValue(controller.Action, out var task) || task.IsDone ||
+            if (!_owners.TryGetValue(controller.Action, out var task) ||
                 !ReferenceEquals(task.Controller, controller) || !HasController(task))
+            {
+                return false;
+            }
+
+            task.Executor.Cancel(task, deferRecycle: true);
+            return true;
+        }
+
+        internal void Cancel(ActionTask task, bool deferRecycle = false)
+        {
+            if (task.HasStartedDeinit)
             {
                 return;
             }
 
             task.IsDone = true;
-            task.Executor.RemoveName(task);
-            if (task.Executor._isReleasing)
-            {
-                task.Executor._isReleaseRequested = true;
-            }
-        }
-
-        // 取消任务：先移出可选名字索引并标记 Done，再在受控执行作用域内清理动作，
-        // 栈退出时统一回收任务、控制器与动作对象。
-        internal void Cancel(ActionTask task)
-        {
-            task.IsDone = true;
             RemoveName(task);
-            _executionDepth++;
+            // 直接取消只保护自己的控制器。回调中新启动的即时动作仍须在 Start 返回前清理。
+            if (deferRecycle)
+            {
+                task.IsControllerDeinitializing = true;
+            }
+            else
+            {
+                _executionDepth++;
+            }
             EnterExecutionScope();
             Exception executionError = null;
             try
             {
-                task.Controller.Deinit();
+                DeinitAction(task);
             }
             catch (Exception exception)
             {
@@ -296,7 +308,7 @@ namespace YLFramework.Actions
             {
                 try
                 {
-                    ExitExecution();
+                    ExitExecution(deferRecycle ? task : null);
                 }
                 catch (Exception cleanupError)
                 {
@@ -618,14 +630,21 @@ namespace YLFramework.Actions
         }
 
         /// <summary>结束一次执行，按嵌套深度衔接任务释放与延后请求的模块关停。</summary>
-        private void ExitExecution()
+        private void ExitExecution(ActionTask deferredTask = null)
         {
-            _executionDepth--;
+            if (deferredTask != null)
+            {
+                deferredTask.IsControllerDeinitializing = false;
+            }
+            else
+            {
+                _executionDepth--;
+            }
             Exception releaseError = null;
             try
             {
                 // 只有最外层执行退出时才统一释放：更内层的回调仍可能在访问任务与控制器。
-                if (_executionDepth == 0)
+                if (_executionDepth == 0 && (deferredTask == null || _isStopping || _isReleasing))
                 {
                     ReleaseFinished();
                 }
@@ -695,30 +714,31 @@ namespace YLFramework.Actions
             }
         }
 
+        private static void DeinitAction(ActionTask task)
+        {
+            if (!task.HasStartedDeinit && task.Action.ActionId == task.ActionId && !task.Action.IsDeinitialized)
+            {
+                task.HasStartedDeinit = true;
+                task.Action.Deinit();
+            }
+        }
+
         private void ReleaseFinishedPass(ref List<Exception> errors)
         {
             for (var index = _tasks.Count - 1; index >= 0; index--)
             {
                 var task = _tasks[index];
-                if (!_isStopping && !task.IsDone)
+                if (task.IsControllerDeinitializing || (!_isStopping && !task.IsDone))
                 {
                     continue;
                 }
 
                 _tasks.RemoveAt(index);
                 RemoveName(task);
-                if (_owners.TryGetValue(task.Action, out var owner) && ReferenceEquals(owner, task))
-                {
-                    _owners.Remove(task.Action);
-                }
-
                 try
                 {
-                    // 依次释放动作、归还控制器、回收任务对象；每步独立收集异常，保证释放流程完整。
-                    if (task.Action.ActionId == task.ActionId && !task.Action.IsDeinitialized)
-                    {
-                        task.Action.Deinit();
-                    }
+                    // 清理返回前保留所有权，让重入的控制器仍能找到当前任务。
+                    DeinitAction(task);
                 }
                 catch (Exception exception)
                 {
@@ -731,6 +751,11 @@ namespace YLFramework.Actions
                 }
                 finally
                 {
+                    if (_owners.TryGetValue(task.Action, out var owner) && ReferenceEquals(owner, task))
+                    {
+                        _owners.Remove(task.Action);
+                    }
+
                     try
                     {
                         if (HasController(task))

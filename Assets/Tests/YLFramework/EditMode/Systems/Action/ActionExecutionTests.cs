@@ -755,6 +755,64 @@ namespace YLFramework.Tests.Actions
         }
 
         [Test]
+        public void DirectCancellationKeepsTheControllerBoundThroughNestedStarts()
+        {
+            var action = Own(CleanupProbe.Allocate());
+            var controller = Track(action.Start(_executor));
+            ActionHandle sibling = default;
+            action.Cleanup = () =>
+            {
+                sibling = Own(Kit.Condition(() => false)).StartHandle(_executor);
+                Assert.That(controller.Action, Is.SameAs(action));
+            };
+
+            controller.Deinit();
+            Assert.That(controller.Action, Is.SameAs(action));
+            _executor.Tick(0, 0);
+            Assert.That(controller.Action, Is.Null);
+            Assert.That(sibling.IsActive, Is.True);
+            Assert.That(_executor.ScheduledCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DirectCancellationOnlyDefersItsOwnController()
+        {
+            var action = Own(CleanupProbe.Allocate());
+            var controller = Track(action.Start(_executor));
+            action.Cleanup = () =>
+            {
+                var immediate = Own(Kit.Callback(null));
+                var completed = Track(immediate.Start(_executor));
+                Assert.That(immediate.IsDeinitialized, Is.True);
+                Assert.That(completed.Action, Is.Null);
+                Assert.That(controller.Action, Is.SameAs(action));
+            };
+
+            controller.Deinit();
+            Assert.That(_executor.ScheduledCount, Is.EqualTo(1));
+            _executor.Tick(0, 0);
+            Assert.That(controller.Action, Is.Null);
+        }
+
+        [Test]
+        public void DirectCancellationPreservesNestedStartCleanupDiagnostics()
+        {
+            var action = Own(CleanupProbe.Allocate());
+            var controller = Track(action.Start(_executor));
+            var failing = Own(FaultProbe.Allocate());
+            failing.StartError = new InvalidOperationException("execution");
+            failing.CleanupError = new InvalidOperationException("cleanup");
+            action.Cleanup = () => failing.Start(_executor);
+
+            var error = Assert.Throws<InvalidOperationException>(() => controller.Deinit());
+            Assert.That(error, Is.SameAs(failing.StartError));
+            Assert.That(error.Data["ActionKit.CleanupException"], Is.InstanceOf<AggregateException>());
+            Assert.That(failing.IsDeinitialized, Is.True);
+            Assert.DoesNotThrow(() => _executor.Tick(0, 0));
+            Assert.That(_executor.ScheduledCount, Is.Zero);
+        }
+
+        [Test]
         public void CancellationSkipsFinishNotificationAndIsRemovedOnTheNextTick()
         {
             var action = Own(Kit.Condition(() => false));

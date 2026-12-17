@@ -277,6 +277,137 @@ namespace YLFramework.Tests.Localization
             }
         }
 
+        public sealed class RebindingProbe : LocalizationBehaviour
+        {
+            internal LocalizedString Reference;
+            internal LocalizedStringBinding Previous;
+            internal LocalizedStringBinding Latest;
+            internal LocalizationSession CurrentSession;
+
+            internal void Restart() => Rebind();
+
+            protected override void CreateBindings(LocalizationSession session)
+            {
+                if (Reference == null)
+                {
+                    return;
+                }
+                if (CurrentSession != null)
+                {
+                    Latest = session.BindString(Reference, _ => { });
+                    Own(Latest);
+                    return;
+                }
+
+                CurrentSession = session;
+                Previous = session.BindString(Reference, _ => { }, _ => Bind(session));
+                Own(Previous);
+                throw new InvalidOperationException("outer binding failed");
+            }
+
+            protected override void RestoreValues()
+            {
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FailedOuterBindingReleasesOnlyItsOwnLateHandle(bool borrowSession)
+        {
+            using var fixture = new LocalizationFixture();
+            using var borrowed = borrowSession ? new LocalizationSession() : null;
+            var go = fixture.Own(new GameObject("nested-binding"));
+            var probe = go.AddComponent<RebindingProbe>();
+            probe.Reference = new LocalizedString(fixture.Strings, "name");
+
+            var error = Assert.Throws<InvalidOperationException>(() =>
+            {
+                if (borrowSession)
+                {
+                    probe.Bind(borrowed);
+                }
+                else
+                {
+                    probe.Restart();
+                }
+            });
+            Assert.That(error.Message, Is.EqualTo("outer binding failed"));
+            Assert.That(probe.Previous.IsDisposed, Is.True);
+            Assert.That(probe.Latest.IsDisposed, Is.False);
+            Assert.That(probe.CurrentSession.IsDisposed, Is.False);
+            Assert.That(probe.Error, Is.Null);
+            probe.Unbind();
+            Assert.That(probe.Latest.IsDisposed, Is.True);
+            Assert.That(probe.CurrentSession.IsDisposed, Is.EqualTo(!borrowSession));
+        }
+
+        [UnityTest]
+        public IEnumerator FontRestoreKeepsTheNewestTextBindingOnTheSameBorrowedSession()
+        {
+            using var fixture = new LocalizationFixture();
+            using var borrowed = new LocalizationSession();
+            fixture.StringTable(fixture.English).AddEntry("replacement", "Shield");
+            var font = fixture.Own(Font.CreateDynamicFontFromOSFont("Arial", 12));
+            fixture.SetAsset(fixture.English, "font", font);
+            var go = fixture.Own(new GameObject("rebind-font", typeof(RectTransform), typeof(Text)));
+            go.SetActive(false);
+            var label = go.GetComponent<Text>();
+            label.text = "original";
+            var originalFont = label.font;
+            var component = go.AddComponent<LocalizeText>();
+            component.StringReference = new LocalizedString(fixture.Strings, "name");
+            component.FontReference = new LocalizedFont { TableReference = fixture.Assets, TableEntryReference = "font" };
+            go.SetActive(true);
+            for (int i = 0; i < 12 && (label.text != "Sword" || label.font != font); i++)
+            {
+                yield return null;
+            }
+            Assert.That(label.text, Is.EqualTo("Sword"));
+            Assert.That(label.font, Is.SameAs(font));
+            var first = component.StringBinding;
+            LocalizedStringBinding latest = null;
+            bool hasRestoredText = false;
+            void HandleRestore()
+            {
+                if (!hasRestoredText && label.text == "original")
+                {
+                    hasRestoredText = true;
+                    component.Bind(borrowed);
+                }
+                else if (hasRestoredText && label.font == originalFont)
+                {
+                    label.UnregisterDirtyVerticesCallback(HandleRestore);
+                    component.StringReference = new LocalizedString(fixture.Strings, "replacement");
+                    latest = component.StringBinding;
+                }
+            }
+
+            label.RegisterDirtyVerticesCallback(HandleRestore);
+            try
+            {
+                component.Unbind();
+                Assert.That(first.IsDisposed, Is.True);
+                Assert.That(latest, Is.Not.Null);
+                Assert.That(component.StringBinding, Is.SameAs(latest));
+                Assert.That(latest.IsDisposed, Is.False);
+                for (int i = 0; i < 5; i++)
+                {
+                    yield return null;
+                }
+                Assert.That(label.text, Is.EqualTo("Shield"));
+                Assert.That(label.font, Is.SameAs(font));
+            }
+            finally
+            {
+                label.UnregisterDirtyVerticesCallback(HandleRestore);
+                component.Unbind();
+            }
+            Assert.That(latest.IsDisposed, Is.True);
+            Assert.That(borrowed.IsDisposed, Is.False);
+            Assert.That(label.text, Is.EqualTo("original"));
+            Assert.That(label.font, Is.SameAs(originalFont));
+        }
+
         [UnityTest]
         public IEnumerator UguiSpriteUsesTheOfficialAssetTableAndRestoresOnDisable()
         {
