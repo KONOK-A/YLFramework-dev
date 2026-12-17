@@ -4,21 +4,21 @@
 
 本适配将官方 HybridCLR 代码产物作为 Addressables Entries 交付，验证实际字节后用 Core 启动精确的热更 Module。不提供第二套下载器、SDK 安装器、全局密钥系统或可卸载程序集运行时。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 选装包 `com.kano.ylframework.hybridclr` 依赖 `com.kano.ylframework`、`com.code-philosophy.hybridclr` `9.0.3` 和 `com.unity.nuget.newtonsoft-json`。代码交付使用主包依赖的 `com.unity.addressables`。 |
+| 程序集 | 宿主显式引用 `YLFramework.HybridCLR` 和 `YLFramework.Runtime`，Editor 构建脚本引用 `YLFramework.HybridCLR.Editor`。适配程序集关闭自动引用，受 SDK 版本定义约束。 |
+| 命名空间 | 加载器用 `YLFramework.Integrations.HybridCLR`，构建用 `YLFramework.Integrations.HybridCLR.Editor`，资源和 Module 分别用 `YLFramework.Resource`、`YLFramework.Core`。 |
+| 初始化 | 应用先启动资源服务，按需完成 Catalog 更新，再在主线程创建 `HybridCLRLoader`。启动 Module 前绑定 Core 资源 Provider。 |
+| 生命周期与释放 | 应用等待请求结束，关闭入口 Module，释放实例和租约，再 `Dispose()` 加载器，最后等待自有 `ResourceStartup.StopAsync()`。已加载的 DLL 留在进程中。 |
+
 ## 前置与当前支持域
 
-当前自有包为主包和 `com.kano.ylframework.hybridclr`。包声明依赖官方 `com.code-philosophy.hybridclr` `9.0.3` 与 `com.unity.nuget.newtonsoft-json`；从源码使用时为主包、本适配和 SDK 明确提供来源，不指望尚未发布的 Registry 补齐自有兄弟包。
+从源码使用时，为主包、本适配和 SDK 明确提供来源。
 
 公共本地 UPM / Git 配置见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。本手册所有跨包链接均指向源码仓库当前文档。
 
-| 用途 | namespace | 消费方 asmdef 引用 |
-| --- | --- | --- |
-| 代码加载、请求、manifest | `YLFramework.Integrations.HybridCLR` | `YLFramework.HybridCLR` |
-| Profile、窗口、构建编排 | `YLFramework.Integrations.HybridCLR.Editor` | `YLFramework.HybridCLR.Editor` |
-| 资源服务与运行时地址 | `YLFramework.Resource` | 主包 `YLFramework.Runtime` |
-| Module 派生类型 | `YLFramework.Core` | 主包 `YLFramework.Runtime` |
-| 资源作者/发布 API | `YLFramework.Editor.Resource` | 主包 `YLFramework.Editor` |
-
-本包 Runtime 还引用 `HybridCLR.Runtime`，Editor 引用本包 Runtime、官方 Editor 和主包 Runtime / Editor。功能目录与 namespace 不等于额外 DLL，不按目录名猜程序集。
+若构建脚本直接调用主包资源发布 API，还需引用 `YLFramework.Editor` 并导入 `YLFramework.Editor.Resource`。适配包运行时引用 `HybridCLR.Runtime`，Editor 引用本包运行时、`HybridCLR.Editor` 和主包 Runtime / Editor。
 
 ### SDK 与 Native 门禁
 
@@ -66,7 +66,16 @@ Runtime 的 Native 入口也仅供 Windows IL2CPP 使用，Mono Player 或其他
 
 构建前保存 Profile、官方 Settings、Groups、Schemas 与被绑定的基座配置。Unity 2022.3 使用官方 Packed，Unity 6 使用官方 Schema Driven；Player 使用已构建的内容，不在构建 Player 时再次隐式 Build。Validate 不替用户保存或修正设置。
 
-在 Unity 6 中，代码 Group 须纳入构建，并启用 Bundled 和 Content Update Schema。代码加载依赖每条 Entry 的规范地址。跨组移动后仍关联原文件夹的成员，继续遵从原文件夹的单项地址发布策略。
+### 代码分组设置
+
+在登记生成资产或检查构建输入前，选中 Profile 的 `codeGroup`。按 Addressables 版本核对以下设置，确保代码条目的规范地址写入 Catalog，且允许内容更新。
+
+| 设置 | Addressables 1.29.0（Unity 2022.3） | Addressables 5.0.0（Unity 6） |
+| --- | --- | --- |
+| 参与构建 | 在 `Content Packing & Loading` 中开启 `Include in Build` | 在分组上开启 `Include in Build`，启用 `Content Packing & Loading (AssetBundle)` 和 `Content Update Restriction` 两个 Schema |
+| 发布地址 | 开启 `Include Addresses in Catalog` | 在 `Included in Catalog` 下勾选 `Addresses` |
+
+两版都要在代码分组的 `Content Update Restriction` 中关闭 `Prevent Updates`，在 `Build & Load Paths` 中选择非本地 Load Path，并在 Addressables Settings 中开启 `Build Remote Catalog`。保存分组、Schema 和 Settings。跨组移动后仍关联原文件夹的成员，继续遵从原文件夹的单项地址发布策略。
 
 ### 生成资源映射与归属
 
@@ -85,7 +94,7 @@ owner 记录、原生生成目录及原始 `.dll` 不进入 Entries。其他 Gro
 ## 构建新基座
 
 1. 在专用构建工程准备上述 SDK/native、目标与工具链，保存所有输入。
-2. 为代码分组配置非本地 Load Path，在 Addressables Settings 中开启 `Build Remote Catalog`，并将 `Build Addressables on Player Build` 设为 `Do not Build Addressables content on Player build`。如果应用自行检查更新，开启 `Only update catalogs manually`。
+2. 完成[代码分组设置](#代码分组设置)。在 Addressables Settings 中将 `Build Addressables on Player Build` 设为 `Do not Build Addressables content on Player build`。若要由应用控制更新，或验证安装包自带的基线 Catalog，在构建前开启 `Only update catalogs manually`（`DisableCatalogUpdateOnStartup = true`）。保存设置。
 3. 在「构建」页点击「检查构建输入（只读）」，查看入口、当前 Player 脚本图/外部 DLL、目录与映射。这个检查可在 Mono Editor 执行，不代表正式编译或原生可用。
 4. 点击「检查原生构建环境」，即 `HybridCLRBuildPipeline.Validate(profile)`，处理严格 Preflight 的首因。
 5. 点击「构建新基座」，选择新建或空目录中的 Player 输出路径并确认。脚本使用 `HybridCLRBuildPipeline.BuildBasePlayer`，提交相同的输出要求及与 enabled scenes 完全一致的场景列表。使用基座所属配置执行此操作。
@@ -188,7 +197,9 @@ EditorFast 不在正式加载失败后自动启用，不能证明发布产物可
 
 Host 只保存入口字符串，不静态引用热更类型。Entry 引用 Support，通过 Core 配表路径创建 Model、执行支持程序集的泛型/async；作者工具还生成附加真实 `ExampleBehaviour` 的 Prefab。Host 加载 DLL 后才通过 Resource 实例化并检查该 Prefab，不在初始化 Catalog 时推断尚未加载的热更 ScriptableObject 类型。
 
-样例默认只使用已安装内容，不扫描全场景或接管现有游戏。失败后仍由应用关闭已经创建的入口。
+省略 `startupCatalogId` 时，样例跳过主动检查和应用更新。Addressables 初始化仍遵循 Player 的启动设置，可能自动检查远端 Catalog，也可能使用已有缓存。要验证安装包自带的基线 Catalog，按[构建新基座](#构建新基座)关闭启动自动检查，使用没有旧 Catalog 缓存的独立测试环境，并确保其他入口没有提前初始化或更新目录。
+
+样例不扫描全场景或接管现有游戏。失败后仍由应用关闭已经创建的入口。
 
 验证补丁时使用同一基座的全新 Player 进程，向 `Run` 传入 `enableStartupCatalogUpdates: true` 的配置和明确的 `startupCatalogId`。样例先检查，只对所选且确有更新的 Catalog 执行 Apply，再加载代码。不能靠关闭 `CloseCode()` 或重启 Resource 会话在同一进程换版。
 

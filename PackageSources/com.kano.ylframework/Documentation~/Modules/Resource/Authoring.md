@@ -4,6 +4,14 @@
 
 资源工作台中的分组、条目和标签直接使用官方 Addressables Settings。场景和脚本通过地址或 `AssetReference` 引用。工作台也提供配置校验、常量生成和正式构建入口。这里是普通内容流程；加密另见[可选的 Bundle 加密](Delivery.md#可选的-bundle-加密)。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` 依赖 `com.unity.addressables`。Windows x64 加密构建另装 `com.kano.ylframework.resource-encryption`。 |
+| 程序集 | 下文的 Editor 脚本引用 `YLFramework.Editor` 和 `Unity.Addressables.Editor`。签名版本示例还引用 `YLFramework.Runtime` 和 `Unity.Addressables`。 |
+| 命名空间 | 工作台 API 用 `YLFramework.Editor.Resource`，官方设置用 `UnityEditor.AddressableAssets` 和 `UnityEditor.AddressableAssets.Settings`。 |
+| 初始化 | 先创建默认 Settings，保存目标平台、Profile 和分组配置，再检查配置并构建。 |
+| 生命周期与释放 | 工作台不启动资源服务。发布方保留状态归档与回执，释放自建的签名对象。运行样例时由样例组件关闭其资源服务。 |
+
 ## 第一次配置
 
 1. 在 `Window > Asset Management > Addressables > Groups` 建立本工程的默认 Settings。在官方工具中确定目标平台，已配置的 Profile 可从工作台顶栏切换。
@@ -72,7 +80,9 @@ Addressables 1.29.0 工程若使用旧 Profile 格式，请先在官方 Profiles
 
 **构建与交付** 中的状态来自当前 Settings，显示启动 Catalog 检查方式和远端 Catalog 开关。已安装资源加密选装包时，存在保护组或 Provider 配对问题才显示加密概览与定位入口，普通全量和更新构建的卡片与确认页会同时提示应使用正式加密导出入口。概览检查只读取配置，普通构建继续使用既有预检门禁。签名前置、验签边界与加密手册入口见[内容交付](Delivery.md#启动更新窗口)及[可选的 Bundle 加密](Delivery.md#可选的-bundle-加密)。
 
-进入 **构建与交付**，在构建前预检卡核对当前目标平台、Profile、Player Builder、配置与打开场景的保存状态。处理阻断项后点 **重新检查**。选择 **全量构建并归档状态**，或在 Editor-only 的自有 asmdef 中引用 `YLFramework.Editor` 与 `Unity.Addressables.Editor`，调用 `ResourceEditorOperations.BuildContent(settings, contentStateArchivePath, cancellation)`。它使用官方 `AddressableAssetSettings.BuildPlayerContent`。传入当前默认 Settings 和新的归档 `.bin` 路径；父目录须已存在，输出不能覆盖旧文件。下面是 Editor 方法体片段，引用 `UnityEditor.AddressableAssets` 与 `YLFramework.Editor.Resource`；先在工程根准备此例的 `Build/ContentStates` 目录。
+进入 **构建与交付**，在构建前预检卡核对当前目标平台、Profile、Player Builder、配置与打开场景的保存状态。处理阻断项后点 **重新检查**。选择 **全量构建并归档状态**，或调用 `ResourceEditorOperations.BuildContent(settings, contentStateArchivePath, cancellation)`。它使用官方 `AddressableAssetSettings.BuildPlayerContent`。传入当前默认 Settings 和新的归档 `.bin` 路径，父目录须已存在，输出不能覆盖旧文件。
+
+**方法片段** 在 Editor 方法内调用，文件导入 `UnityEditor.AddressableAssets` 和 `YLFramework.Editor.Resource`。先在工程根准备 `Build/ContentStates` 目录。若抛出异常，终止本次发布。
 
 ```csharp
 var settings = AddressableAssetSettingsDefaultObject.GetSettings(false);
@@ -95,7 +105,7 @@ UnityEngine.Debug.Log(report.Summary);
 
 签名基线及配套的内容更新以 `StandaloneWindows64` 为构建目标。更换随 Player 安装的签名基线时，还需在构建中固定新的兼容标识和存储目录，见[签名内容更新与重启回滚](Delivery.md#签名内容更新与重启回滚)。
 
-使用事务启动的普通交付分两步构建。先构建安装基线 A 和一次 Player，后续版本 B 只构建官方内容更新。发布端的 Editor 脚本引用 `YLFramework.Editor`、`YLFramework.Runtime` 和 Addressables 程序集。加密交付由选装包构建器封装制品并沿用同一份清单协议。
+使用事务启动的普通交付分两步构建。先构建安装基线 A 和一次 Player，后续版本 B 只构建官方内容更新。加密交付由选装包构建器封装制品并沿用同一份清单协议。
 
 1. 在 A 的官方 Settings 开启 **Build Remote Catalog**，填好远端 Catalog 的构建及加载路径。保留 **Only update catalogs manually**，把 **Build Addressables on Player Build** 设为 **Do not Build Addressables content on Player Build**。以已保存的目标平台和 Profile 构建 A。为官方内容状态和封存文件准备独立的归档目录。
 2. 调用 `BuildBaseline`。它保留官方内容状态的原样字节和随包 Catalog，原位改写 Player 将复制的构建输出 `settings.json`。结果只有一个本地 Catalog 入口，且该入口没有远端、持久缓存或本地 hash 依赖。归档记录包含启动配置摘要、Catalog 摘要、官方状态摘要及构建身份。使用默认 Catalog 格式，Unity 2022.3 / Addressables 1.29.0 为 JSON，Unity 6.3 / Addressables 5.0.0 为二进制。
@@ -104,26 +114,54 @@ UnityEngine.Debug.Log(report.Summary);
 
 若分两步调用 `BuildContent` 和 `PrepareBaseline(settings, report)`，须在下一次内容构建前封存。封存会核对报告记录的启动设置、Catalog 和内容状态摘要。输出已经变化时，请使用新构建的配套报告和独立归档目录。
 
-以下为发布端 Editor 方法体中的基线和更新调用。示例的目录由发布任务预先创建，B 在更新后的内容与 Profile 已保存后执行。
+**完整示例** 将 `SignedContentBuild.cs` 放入上述 Editor 程序集。基线任务调用 `BuildBaseline`，按第 3 步制作随包清单和 Player，保存返回值的 `ReceiptPath`。更新任务在保存 B 的内容和 Profile 后，传入该路径、A 的清单与签名、信任配置和 B 的发布参数，调用 `BuildUpdate`。目录由发布任务预先创建。任务负责释放传入的 `RSA`，任一步失败都应停止发布。
 
 ```csharp
-// 基线 A。随后把签名清单放随包，使用本次已审计的启动设置构建 Player。
-var baseline = ResourceContentUpdateAuthoring.BuildBaseline(settings, archivedStatePath);
-var archiveReceipt = baseline.ReceiptPath;
+using System;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEngine.AddressableAssets;
+using YLFramework.Editor.Resource;
+using YLFramework.Resource;
 
-// 内容 B。在另一个 Editor 进程也可以重新读取封存的 A。
-var archivedBaseline = ResourceContentUpdateAuthoring.ReadBaseline(archiveReceipt);
-var originalManifest = ResourceContentManifest.Verify(aPayload, aSignature, installedTrust);
-var update = ResourceContentUpdateAuthoring.BuildContentUpdate(settings, archivedBaseline, privateRemoteBuildRoot);
-var artifacts = ResourceContentUpdateAuthoring.StageUpdateArtifacts(update, originalManifest,
-    Addressables.RuntimePath, releaseId, privateStagingRoot, immutableDownloadRoot);
-var payload = ResourceContentManifestWriter.Serialize(application, channel, update.Baseline.Target.ToString(),
-    compatibility, releaseId, sequence, expiresAtUtc, update.Baseline.StartupSettingsSha256,
-    update.Baseline.CatalogRoute, descriptionRoute: null, artifacts: artifacts, startupRoutes: startupBundleRoutes);
-var signature = ResourceContentManifestWriter.Sign(payload, keyId, signingKey);
+public static class SignedContentBuild
+{
+    public static ResourceContentBaseline BuildBaseline(
+        AddressableAssetSettings settings, string archivedStatePath)
+    {
+        return ResourceContentUpdateAuthoring.BuildBaseline(settings, archivedStatePath);
+    }
+
+    public static (byte[] payload, byte[] signature) BuildUpdate(
+        AddressableAssetSettings settings, string archiveReceipt,
+        byte[] aPayload, byte[] aSignature, ResourceContentManifestTrust installedTrust,
+        string privateRemoteBuildRoot, string privateStagingRoot, Uri immutableDownloadRoot,
+        string releaseId, long sequence, DateTimeOffset expiresAtUtc,
+        IEnumerable<string> startupBundleRoutes, string keyId, RSA signingKey,
+        IEnumerable<Type> additionalAssetTypes = null)
+    {
+        var baseline = ResourceContentUpdateAuthoring.ReadBaseline(archiveReceipt);
+        var original = ResourceContentManifest.Verify(aPayload, aSignature, installedTrust);
+        var update = ResourceContentUpdateAuthoring.BuildContentUpdate(
+            settings, baseline, privateRemoteBuildRoot);
+        var artifacts = ResourceContentUpdateAuthoring.StageUpdateArtifacts(
+            update, original, Addressables.RuntimePath, releaseId, privateStagingRoot,
+            immutableDownloadRoot, additionalAssetTypes);
+        var payload = ResourceContentManifestWriter.Serialize(
+            original.Application, original.Channel, update.Baseline.Target.ToString(),
+            original.Compatibility, releaseId, sequence, expiresAtUtc, update.Baseline.StartupSettingsSha256,
+            update.Baseline.CatalogRoute, descriptionRoute: null, artifacts: artifacts, startupRoutes: startupBundleRoutes);
+        var signature = ResourceContentManifestWriter.Sign(payload, keyId, signingKey);
+        ResourceContentManifest.Verify(payload, signature, installedTrust, DateTimeOffset.UtcNow);
+        return (payload, signature);
+    }
+}
 ```
 
-`StageUpdateArtifacts` 核对 B 的 Catalog 依赖、Provider 与资产类型，并按 `objects/<releaseId>/<sha256>.<ext>` 暂存新对象。继续引用未变化的 A Bundle 时，制品项保留原发布身份、来源和摘要。对启用了 **Strip Bundle Download Options** 的普通本地 Bundle，构建工具按实际 SBP 制品的长度和 SHA-256 判断同名文件能否复用。已随 Player 安装的内建场景仍须存在于该 Player 的 Build Settings。若已安装的 Player 显式支持 A 的 Catalog 中没有出现过的资产类型，在应用启动策略及发布端的兼容列表中登记相同类型。B 清单的启动配置摘要仍引用 A。
+`StageUpdateArtifacts` 核对 B 的 Catalog 依赖、Provider 与资产类型，并按 `objects/<releaseId>/<sha256>.<ext>` 暂存新对象。继续引用未变化的 A Bundle 时，制品项保留原发布身份、来源和摘要。对启用了 **Strip Bundle Download Options** 的普通本地 Bundle，构建工具按实际 SBP 制品的长度和 SHA-256 判断同名文件能否复用。已随 Player 安装的内建场景仍须存在于该 Player 的 Build Settings。若 B 引入 A 的 Catalog 中未出现的资产类型，须确认已安装的 Player 在启动策略中显式支持这些类型，并将相同列表传给 `BuildUpdate` 的 `additionalAssetTypes`。
+
+B 清单的启动配置摘要仍引用 A。示例用已安装 Player 的信任配置验证 B 的签名和清单并检查公告有效期，`startupBundleRoutes` 中的路由必须存在于 B 的制品表中。验签通过后仍须核对实际发布对象。
 
 安装源相对路径、Catalog 制品路由和下载对象 URL 使用 `/` 分隔。路径段使用 ASCII 字母、数字、点、下划线和连字符。带空格的 `Chapter One/` 等目录在创建制品表或序列化清单时会被拒绝。下载根使用带结尾 `/` 的规范 HTTPS URI。
 

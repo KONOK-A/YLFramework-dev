@@ -2,27 +2,32 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
-## 作用
+按完整类型名在已加载的程序集中查找类型。
 
-提供“按类型完整名称在当前 AppDomain 已加载的程序集中查找 `Type`”的小工具，并缓存成功结果。
-
-只负责类型名查找，不负责加载程序集、注册类型、插件发现或创建对象。
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.Foundation` |
+| 初始化 | 调用 `AssemblyTool.GetType(fullName)`，无需创建实例。 |
+| 生命周期与释放 | 只缓存命中的类型。调用方负责加载所需程序集并保留反射访问的类型。 |
 
 ## 位置
 
-- 运行时：[`Runtime/Foundation/Utilities/AssemblyTool.cs`](../../Runtime/Foundation/Utilities/AssemblyTool.cs)，程序集 `YLFramework.Runtime`。
-- namespace：`YLFramework.Foundation`，入口为 `AssemblyTool.GetType(string)`。
+[`AssemblyTool.cs`](../../Runtime/Foundation/Utilities/AssemblyTool.cs) 在当前 AppDomain 中查找类型，不负责加载程序集、注册插件或创建对象。
 
 ## 用法
 
-```csharp
-using YLFramework.Foundation;
+**方法片段** 在文件顶部引入 `YLFramework.Foundation`。下面在返回 `void` 的方法中查找已加载的 `AssemblyTool` 类型，确认完整名称后再换成自己的类型名。
 
-var type = AssemblyTool.GetType("Game.Controllers.InventoryController");
+```csharp
+var type = AssemblyTool.GetType("YLFramework.Foundation.AssemblyTool");
 if (type == null)
 {
-    // 类型未加载或名称不匹配，由调用方决定如何报告或处理。
+    UnityEngine.Debug.LogWarning("未找到指定类型，请核对完整名称及程序集加载状态。");
+    return;
 }
+UnityEngine.Debug.Log(type.FullName);
 ```
 
 调用方应传入包含 namespace 的类型完整名（已有类型可用 `typeof(T).FullName`）。Core 的字符串 Controller 查询/创建及 ModuleManager 的字符串启动使用此入口。

@@ -7,8 +7,9 @@ using UnityEngine;
 namespace YLFramework.Async
 {
     /// <summary>可供 Unity 协程等待的请求基类，集中保存进度、结束状态和完成订阅。</summary>
-    /// <typeparam name="T">具体请求类型，派生类通常传入自身类型，使回调直接收到该请求。</typeparam>
+    /// <typeparam name="T">能接收实际请求实例的类型。通常由派生类传入自身类型。</typeparam>
     /// <remarks>
+    /// 完成回调和 AsTask 使用 <c>this as T</c> 交付结果。泛型约束不保证转换成功，类型不匹配时两者都会收到 null。
     /// 本类不启动任务，也不切换线程；派生类负责推进实际工作，再调用完成入口。
     /// IsDone 只表示等待已结束，不代表成功，调用方还需检查 Error 或具体请求的结果。
     /// 所有通知均同步执行，订阅者抛出的异常会向外传播并中断后续通知，不提供逐个回调的异常隔离。
@@ -63,8 +64,8 @@ namespace YLFramework.Async
 
         /// <summary>按需取得并缓存同一请求的 Task；不启动工作，不根据业务结果制造 Faulted/Canceled。</summary>
         /// <remarks>
-        /// 由 owner 串行取得；可供多个消费者 await。完成通知及必要钩子收束后返回请求自身，
-        /// 不受普通订阅移除、静默完成或通知异常影响，不自动取消生产者或切换线程。
+        /// 由拥有者串行取得，可供多个消费者 await。完成通知和必要钩子结束后，结果为 <c>this as T</c>。
+        /// 普通订阅移除、静默完成或通知异常不影响 Task 完成。此方法不会自动取消生产者或切换线程。
         /// </remarks>
         public Task<T> AsTask()
         {
@@ -162,7 +163,7 @@ namespace YLFramework.Async
         }
 
         /// <summary>注册完成回调；若请求已经结束，在本次注册调用中立即同步执行该回调。</summary>
-        /// <param name="action">接收当前请求的回调，允许为 null；重复注册会分别保留并通知。</param>
+        /// <param name="action">接收 <c>this as T</c> 的回调，允许为 null。重复注册会分别保留并通知。</param>
         /// <remarks>完成时自动断开保存的订阅；迟到回调不再保存，异常直接传给注册者。</remarks>
         public void AddCompleteEvent(Action<T> action)
         {

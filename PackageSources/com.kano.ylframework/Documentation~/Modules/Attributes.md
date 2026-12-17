@@ -2,6 +2,14 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`。随主包提供 Analyzer，无需另装 IDE 插件。 |
+| 程序集 | `YLFramework.Runtime` 提供特性，Editor 扩展按需引用 `YLFramework.Editor`。 |
+| 命名空间 | `YLFramework.Attributes`、`YLFramework.Core.RoslynAnalyzers`。剪贴板扩展使用 `YLFramework.Editor.Common`。 |
+| 初始化 | 将特性标在类型、字段或成员上。Unity 编译脚本时运行随包分析器。 |
+| 生命周期与释放 | 元数据随声明生效，无需运行时释放。自定义 Editor 负责自己的订阅和编辑缓冲。 |
+
 ## 作用
 
 提供两类互不替代的能力：Foundation 的类型显示名、自定义字段绘制/刷新配置与只读 Inspector 元数据；Core 的编译器使用诊断。前者由 Editor 消费，后者由 Roslyn Analyzer 检查，都不是运行时权限边界。
@@ -50,7 +58,11 @@
 
 ## 编辑器剪贴板
 
-[`Editor/Common/Inspector/SerializedPropertyExtensions.cs`](../../Editor/Common/Inspector/SerializedPropertyExtensions.cs) 使用 `YLFramework.Editor.Common`，提供 `CopyToClipboard`、`IsCanPaste`、`PasteFromClipboard` 与 Unity 原生 Clipboard 格式。粘贴先在独立 SerializedObject 缓冲中解析并完整核对，再以 `ApplyModifiedProperties` 应用；支持同类型、非混值的可编辑单对象和多对象，沿用 Undo/Redo 与 Prefab override。拒绝操作不会应用调用者的待修改数据。
+[`Editor/Common/Inspector/SerializedPropertyExtensions.cs`](../../Editor/Common/Inspector/SerializedPropertyExtensions.cs) 使用 `YLFramework.Editor.Common`，提供 `CopyToClipboard`、`IsCanPaste`、`PasteFromClipboard` 与 Unity 原生 Clipboard 格式。支持同类型、非混值的可编辑单对象和多对象，沿用 Undo/Redo 与 Prefab override。
+
+`PasteFromClipboard` 先在独立的 `SerializedObject` 缓冲中解析和校验。拒绝粘贴时不会应用调用者的待修改数据。成功时会把目标属性复制回调用者的 `SerializedObject` 并调用 `ApplyModifiedProperties()`，**同一缓冲中其他字段的待修改值也会一起提交**。这一步不会保存场景或资产文件。
+
+如需单独提交粘贴结果，请先处理原缓冲中尚未提交的编辑，再为同一组目标创建独立的 `SerializedObject`，从中重新取得目标属性后粘贴。避免直接刷新带有未提交修改的原缓冲，以免丢失编辑。
 
 混值、不同类型的多对象、不可编辑目标、不兼容或损坏的数据明确拒绝；原生解析器不能可靠处理的 ManagedReference、ExposedReference、FixedBufferSize 和 double 也拒绝。`IsCanPaste` 对这些输入返回 `false`，实际复制/粘贴抛出 `InvalidOperationException` 说明原因；Unity 私有 API 缺失或签名变化时抛出包含 Unity 版本与成员信息的 `NotSupportedException`，不静默回退。空 ObjectReference/ExposedReference 的 `GetValueText` 显示 `None`。
 
@@ -79,6 +91,8 @@
 | <a id="yl0011"></a>YL0011 | 真实框架四种池的 `Rent` 返回租约被表达式语句或 `_ =` 直接丢弃；用 `using var rental = ...`，或显式保存/转移并管理 Dispose/Discard。实际名为 `_` 的变量不是 discard，不推断跨方法释放。 |
 
 ### 错误与正确示例
+
+**API 示意** 以下是 YL0001～YL0007 的独立诊断对照。标为 Warning 或带规则编号的错误写法只用于阅读，不要将同名声明和方法体语句合并成一个脚本。
 
 ```csharp
 // YL0001：直接 base 调用必须在本方法，不用 Lambda 或方法组代替。
@@ -116,6 +130,8 @@ protected override void OnViewEnabled() { Refresh(); } // 正确
 
 ### 注入、Panel 与音频示例
 
+**API 示意** YL0008 检查成员声明。这里故意保留两个不能注入的字段，供对照可写属性。
+
 ```csharp
 using YLFramework.DependencyInjection;
 
@@ -129,6 +145,8 @@ class Presenter
 
 不可变依赖应考虑构造函数注入，不要为了消警删除 readonly。非公开实例成员能否被扫描取决于 `MemberSearchModes`；只看到 private 不报告。值类型 owner、依赖注册与名称解析仍由 IOC 运行时契约处理，详见 [IOC](IOC.md#成员注入)。
 
+**API 示意** `owner` 是已启动的 Module，`settingsPrefab` 是直接引用的 `SettingsPanel`。`LoadView` 是反例，请从后两种打开方式中选用一种。
+
 ```csharp
 // SettingsPanel 继承 Panel。对同一个窗口选择下面一种调用方式。
 owner.LoadView<SettingsPanel>("ui/settings"); // 触发 YL0009
@@ -139,6 +157,8 @@ var request = owner.OpenPanelAsync<SettingsPanel>("ui/settings");
 ```
 
 `where T : PanelBase` 或沿类型参数约束可证明为窗口的调用同样报告；仅有 `where T : View` 不报告。非泛型 `LoadView(string/prefab)` 无法仅靠类型判断根组件，普通 View 的挂载仍使用 `AttachView`。
+
+**API 示意** 以下是三个协程成员。文件顶部引入 `System.Collections`、`UnityEngine` 和 `YLFramework.Audio`。`Wrong` 是反例，另两个方法分别等待开始和结束。
 
 ```csharp
 // 三个独立协程示例；没有 AudioPlayRequest.Wait() 这样的框架 API。
@@ -159,6 +179,8 @@ IEnumerator WaitForEnd(AudioPlayRequest request)
 ```
 
 等待开始也检查 IsDone，避免请求失败时一直等不到 HasStarted。循环播放可能永不自然结束；结束后还应区分 `EndReason.Completed` 与失败、取消等终态。不要把等待终结自动替代为等待启播，详见 [Audio 请求状态](Audio/Resources.md#请求状态与取消)。
+
+**API 示意** 在引用 `YLFramework.Pooling` 的方法中对照三种写法。前两行会丢失租约，实际代码只使用第三种。
 
 ```csharp
 ListPool<int>.Rent(out var items);             // YL0011：丢失唯一租约凭证
@@ -219,7 +241,9 @@ dotnet_diagnostic.YL0002.severity = none
 
 该最小手工例子假定没有需要继承的 Default。Unity 不会自动逐条合并根文件与局部文件；若项目已有 `Assets/Default.ruleset`，应添加正确的相对 Include，例如局部文件位于 `Assets/Game/UI` 时为 `<Include Path="../../Default.ruleset" Action="Default" />`。根文件不存在时不要加入指向不存在文件的 Include。
 
-`Error` 会阻止该消费者编译，`None` 抑制该 ID；其余 ID 按实际继承和编译器配置处理，未被其他策略覆盖时才是默认 Warning。根 `Default.ruleset` 可影响全工程，勿为局部需求覆盖根策略。故意测试可精确关闭一个声明/语句的 ID，并紧接恢复：
+`Error` 会阻止该消费者编译，`None` 抑制该 ID。根 `Default.ruleset` 可影响整个工程，局部诊断请限制到具体声明或语句。
+
+**API 示意** 仅在专门验证诊断的类中局部抑制 YL0005，并立即恢复。`HashSet` 来自 `System.Collections.Generic`，`LoadViewArgs` 来自 `YLFramework.Core`。
 
 ```csharp
 #pragma warning disable YL0005 // 仅用于验证 lease 的归还终态，不是业务保存入口。
@@ -246,10 +270,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File "Tools/YLFramework.Analyzers/build
 pwsh -NoLogo -NoProfile -NonInteractive -File "Tools/YLFramework.Analyzers/build.ps1" -Deploy
 ```
 
-默认依次执行 locked restore、Release build 和诊断测试，失败即停止、不顶替旧 DLL；显式 `-Deploy` 才将产物替换到源码仓库的 `PackageSources/com.kano.ylframework/Runtime/Core/Analyzers/YLFramework.Analyzers.dll`，保留 `.meta`，不部署进消费方只读包缓存。部署在 SDK 前及写入前检查原 GUID、精确标签、明确引用和全禁用平台；缺失/错误 meta 直接拒绝，不自动生成新身份。Fixture 编译正式 Core marker 和 IOC Inject 源码，Module/Panel/Audio 的最小签名还必须用真实 Unity 见证复核。入口以 `Temp` 合作锁串行化构建、测试与部署；暂存在工程 Temp，替换前和暂存后核对目标指纹。它不是针对任意外部写者的 compare-and-swap，部署期间不要用其他工具写此 DLL。
+默认执行锁定依赖还原、Release 构建和诊断测试，任一步失败即停止。显式传入 `-Deploy` 才会替换源码仓库的 `PackageSources/com.kano.ylframework/Runtime/Core/Analyzers/YLFramework.Analyzers.dll`，保留原 `.meta`。脚本会核对 GUID、标签、显式引用与平台设置，元数据缺失或不匹配时拒绝部署。部署期间请勿用其他工具写入该 DLL。
 
-Analyzer 构建收据记录编译源、Analyzer csproj/lock、固定 SDK 配置、构建脚本及共享只读规则目录的指纹，不是 Unity 生成的工程文件。共享目录源由 Analyzer 项目 Link 编译，Editor 与 Analyzer 不互相引用。SDK 测试仍通过既有 Tests csproj/lock 构建。bin / obj / TRX / 构建指纹记录均输出到 `Temp/YLFramework.Analyzers/`。不要向 Assets 复制 Roslyn / Immutable / 测试宿主 DLL；部署后还需实际 Unity 诊断、包内 payload/hash 与 Player 隔离门禁。
+构建产物、测试结果与输入指纹放在 `Temp/YLFramework.Analyzers/`。不要向 `Assets` 复制 Roslyn、Immutable 或测试宿主 DLL，也不要直接修改包缓存。部署后还要核对包内 DLL 和哈希、Unity 实际编译诊断及 Player 引用隔离。SDK 测试不能验证 PlayMode 生命周期或目标平台裁剪结果。
 
-SDK 编译/测试、Unity csc、PlayMode 生命周期、确定性重建和 Player 输出引用是不同证据，不能相互替代。不要将某次 Windows64 / Mono 验收扩展为 IL2CPP、其他平台或任意独立载体的保证。
-
-分析器随主包接入，不要求另装 IDE 插件、CI 或 CodeFix。源码测试与相关平台/IDE 验证见源码当前的[测试工具说明](https://github.com/KONOK-A/YLFramework-dev/blob/main/Tools/Testing/README.md)，不以一次 SDK 测试外推任意 Editor 或 Player。
+分析器随主包接入，无需另装 IDE 插件。仓库验证入口见[测试工具说明](https://github.com/KONOK-A/YLFramework-dev/blob/main/Tools/Testing/README.md)。

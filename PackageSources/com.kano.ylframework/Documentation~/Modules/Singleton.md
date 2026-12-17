@@ -2,6 +2,14 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.Singletons` |
+| 初始化 | 首次访问 `Instance` 时查找或创建实例。Unity 对象的加载和销毁在主线程执行。 |
+| 生命周期与释放 | 由拥有者清理业务资源并按单例类型释放。Prefab 单例的 `Dispose()` 会销毁整个宿主对象。 |
+
 ## 作用
 
 提供多种单例形态：普通 C# 单例、MonoBehaviour 单例（跨场景保留 / 可替换）、以及从 Prefab 或 ScriptableObject 资产创建的单例访问属性，覆盖纯逻辑对象与 Unity 对象两类场景。
@@ -14,7 +22,7 @@
 - `Asset/`：Prefab / ScriptableObject 单例访问属性（`PrefabSingletonProperty<T>`、`ScriptableSingletonProperty<T>`）。
 - `Internal/`：`SingletonCreator` 内部创建逻辑与 `SingletonSessionState` 会话状态重置。
 
-公开 namespace 为 `YLFramework.Singletons`，程序集为 `YLFramework.Runtime`。业务 asmdef 引用 Runtime 即可，无需 Root 或 Module；Unity 对象的访问、创建、加载和销毁在主线程执行。
+Unity 对象的访问、创建、加载和销毁在主线程执行。
 
 ## 主要功能
 
@@ -22,10 +30,12 @@
 - MonoBehaviour 单例 `MonoSingleton<T>`：支持 DontDestroyOnLoad 与运行时层级路径（`MonoSingletonPathAttribute`）。
 - `PersistentMonoSingleton<T>`：场景中重复时保留先创建者；`ReplaceableMonoSingleton<T>`：保留后创建者。
 - 懒加载访问属性：`SingletonProperty<T>`、`MonoSingletonProperty<T>`；`Singleton<T>` / `MonoSingleton<T>` 的 `Instance` 分别委托给对应访问属性，共享同一个 T 的缓存。
-- 资产单例：`PrefabSingletonProperty<T>`（默认按类型名从 Resources 加载预制体）、`ScriptableSingletonProperty<T>`（默认按类型名从 Resources 加载资产），均可通过 `InstanceWithLoader` 替换加载方式。
-- 生命周期回调：`ISingleton.OnSingletonInit()`；访问属性提供 `Dispose()` / `Dispose(bool isDestroy)` 释放实例，下次访问重新创建。
+- `PrefabSingletonProperty<T>` 优先采用场景组件，找不到时才加载并克隆预制体。`ScriptableSingletonProperty<T>` 加载 ScriptableObject 资产。两者默认按类型名从 Resources 加载，可通过 `InstanceWithLoader` 替换加载方式。
+- 生命周期回调为 `ISingleton.OnSingletonInit()`。各类单例的释放范围见[生命周期与重复实例](#生命周期与重复实例)。
 
 ## 用法
+
+**完整示例** 保存为 `SessionCache.cs`。在没有其他使用者的环境中调用 `SessionCache.Check()`。它确认初始化和缓存身份后返回 true，退出时清除该类型的单例缓存。
 
 ```csharp
 using YLFramework.Singletons;
@@ -33,13 +43,24 @@ using YLFramework.Singletons;
 public sealed class SessionCache : Singleton<SessionCache>
 {
     private SessionCache() { }
-    public override void OnSingletonInit() { }
-}
+    public bool Ready { get; private set; }
 
-// 以下调用放在业务方法中。
-var cache = SessionCache.Instance;
-bool exists = SessionCache.TryGetInstance(out var sameCache);
-cache.Dispose(); // 解除静态缓存，不自动清理 cache 所持资源。
+    public override void OnSingletonInit() => Ready = true;
+
+    public static bool Check()
+    {
+        var cache = Instance;
+        try
+        {
+            return cache.Ready && TryGetInstance(out var sameCache) &&
+                ReferenceEquals(cache, sameCache);
+        }
+        finally
+        {
+            cache.Dispose();
+        }
+    }
+}
 ```
 
 普通单例需要无参构造，public / private / protected 均可；示例用 private 防止业务直接构造。资源清理、事件注销等责任应由业务显式完成，`SingletonProperty<T>.Dispose()` 不会调用实例的清理回调。
@@ -53,7 +74,9 @@ cache.Dispose(); // 解除静态缓存，不自动清理 cache 所持资源。
 ## 生命周期与重复实例
 
 - `MonoSingleton<T>`：重复实例不会被自动销毁。`Instance` 在查找时警告并稳定采用其中一个实例；需要保留先创建者用 `PersistentMonoSingleton`，需要后创建者替换用 `ReplaceableMonoSingleton`。`OnDestroy` 只清理自己持有的缓存，不会误清新实例；`Dispose()` 会立即清缓存并排除待销毁宿主，同帧再次访问可重建。外部直接调用 `Destroy` 则需等 Unity 实际销毁，同帧仍可能取得待销毁对象。
-- `MonoSingletonProperty<T>.Dispose(false)`：只释放缓存，不销毁实例；下次访问会重新认领同一对象并再次执行 `OnSingletonInit`。
+- `MonoSingletonProperty<T>.Dispose(false)` 只清缓存，保留场景对象。下次访问若再次采用该组件，会重新执行 `OnSingletonInit`。
+- **Prefab 单例会销毁整个宿主对象。** `PrefabSingletonProperty<T>.Instance` 缓存未命中时，按 Instance ID 顺序查找活动场景对象上的 `T`，跳过已处置且待销毁的实例。找到后直接采用，连 `InstanceWithLoader` 传入的加载器也不会执行。只有加载并克隆预制体的分支会主动调用 `DontDestroyOnLoad`。
+- 对 `PrefabSingletonProperty<T>` 调用 `Dispose()` 会清空缓存并销毁 `instance.gameObject`，包括同一对象上的其他组件及子物体。场景中预先放置的实例也遵循此规则，请使用可独立销毁的宿主。
 - 退出保护：`OnApplicationQuit` 与 `Application.quitting` 会标记退出状态，退出过程中 `Instance` 不再创建新的 MonoBehaviour / Prefab 单例；标记在下一次进入 Play 时自动重置。
 - `PersistentMonoSingleton<T>`：保留先创建者，后创建者在 `Awake` 中自杀；被 `Instance` 提前认领的实例在 `Awake` 时仍会 DontDestroyOnLoad。
 - `ReplaceableMonoSingleton<T>`：保留后创建者；替换在 `Awake` 中同步完成，`Instance` 立即切换到新实例；同一帧内多个实例通过内部序号决胜。
@@ -71,8 +94,20 @@ cache.Dispose(); // 解除静态缓存，不自动清理 cache 所持资源。
 
 ## 备注
 
-- `MonoSingletonPathAttribute` 决定宿主层级，例如 `YLFramework/Pool/GameObjectPool`；修改路径会影响已有场景中的对象查找。它不是 Resources 资源地址，也不会自动接入 ResourceSystem。
-- 路径层级已存在时按原样复用（不会把已存在的父节点改为 DontDestroyOnLoad）；路径为空时回退为按类型名创建独立对象并 DontDestroyOnLoad。
+### 普通 Mono 单例的宿主与常驻
+
+`MonoSingleton<T>.Instance` 默认调用 `MonoSingletonProperty<T>.GetInstance(persistent: false)`。缓存未命中时先查找场景中的可用组件，找不到时才按下表创建宿主。`MonoSingletonPathAttribute` 指定场景层级路径，例如 `YLFramework/Pool/GameObjectPool`，与 Resources 地址和 ResourceSystem 无关。
+
+| 路径特性 | 默认访问时的行为 |
+| --- | --- |
+| 未声明 | 新建以类型名命名的顶层对象，默认随场景卸载。 |
+| 声明了特性，路径为 null 或空字符串 | 新建名为 `<类型名> Singleton` 的顶层对象，`IsDontDestroy` 为 true 时常驻。 |
+| 指定了层级路径 | 复用已有节点，按需补建缺失节点。`IsDontDestroy` 只作用于新建的路径根，不改变已有父节点。 |
+
+特性的 `isDontDestroy` 参数默认为 `true`。若希望在 Play 时将采用或创建的顶层实例设为常驻，可在首次访问时调用 `MonoSingletonProperty<T>.GetInstance(persistent: true)`。此参数不会提升子节点，也不会改变已缓存实例的归属。
+
+### 加载与类型限制
+
 - `InstanceWithLoader` 替换静态 loader，只作用于后续创建；已有实例不会被替换。
 - Prefab / Scriptable 加载失败（loader 返回 null 或找不到资源）返回 null 并输出一次警告；loader 抛出的异常不会被吞掉，替换 loader 后可重试；loader 内重入 `Instance` 不会递归创建。
 - Prefab 缺少目标组件时会销毁已实例化的克隆，不留下半初始化对象。

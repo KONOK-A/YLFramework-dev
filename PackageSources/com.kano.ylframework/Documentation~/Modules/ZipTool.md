@@ -2,6 +2,14 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`。随包包含 SharpZipLib 源码，无需另装同名库。 |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.Compression` |
+| 初始化 | 直接调用 `ZipUtility`、`GZipUtility`，多次访问同一归档时创建 `ZipArchiveReader`。 |
+| 生命周期与释放 | 先释放条目流，再释放 reader。传入的流按 `leaveOpen` 和具体接口约定处理。 |
+
 ## 作用
 
 提供目录打包、zip 解压、单条目读取与 GZip 压缩 / 解压，包装层源码与 Unity 解耦，底层采用随附 SharpZipLib 源码。
@@ -10,23 +18,20 @@
 
 - 运行时：[`Runtime/Utilities/ZipTool/`](../../Runtime/Utilities/ZipTool/)
 - 对外封装：[`Utilities/`](../../Runtime/Utilities/ZipTool/Utilities/)；内置库：[`ICSharpCode.SharpZipLib/`](../../Runtime/Utilities/ZipTool/ICSharpCode.SharpZipLib/)
-- 自有包装 namespace 为 `YLFramework.Compression`，消费者使用 `using YLFramework.Compression;`；内置库 namespace 为 `YLFramework.Utilities.ZipTool.*`。二者属于 `YLFramework.Runtime`，业务 asmdef 引用 Runtime；包装源码与 Unity 解耦不等于整个 DLL 无引擎依赖。
-- 常规业务直接使用 `ZipUtility` / `GZipUtility`，多次读取同一归档使用 `using` 管理 `ZipArchiveReader`；无需 Manager、组件挂载或公共 Root。
+- 内置库使用 `YLFramework.Utilities.ZipTool.*` 命名空间，业务代码可直接使用主包封装。
 
 ## 用法
 
+**方法片段** 引入 `YLFramework.Compression`。在普通方法中传入字符串 `archivePath` 和 `outputDirectory`，分别指定可信 ZIP 文件及自有输出目录。示例不覆盖已存在的目标文件，IO 与配额异常交给调用方处理。
+
 ```csharp
-using YLFramework.Compression;
-
-// 业务方法中调用；路径由调用方选择，不覆盖已有目标。
 int written = ZipUtility.UnzipToDirectory(
-    "downloads/content.zip", "cache/content",
+    archivePath, outputDirectory,
     UnzipOptions.ForNetworkDownloads(), overwrite: false);
-
-using var reader = new ZipArchiveReader("downloads/content.zip");
+using var reader = new ZipArchiveReader(archivePath);
 if (reader.TryReadEntryBytes("config.json", out var bytes))
 {
-    // 使用 bytes；内存由调用方持有。
+    // bytes 由调用方持有。单条目读取不套用上面的解压配额。
 }
 ```
 
@@ -40,7 +45,7 @@ if (reader.TryReadEntryBytes("config.json", out var bytes))
 - `GZipUtility`：字节数组 / 流的 GZip 压缩与解压（永不关闭调用方流，支持 0 字节数据）。
 - 内置 `ICSharpCode.SharpZipLib`：使用 `YLFramework.Utilities.ZipTool.*` namespace，保留 SharpZipLib Contributors 来源声明与完整 MIT。
 
-主包保留 Zip、GZip 和 `Checksum` 等支撑代码，已移除 `YLFramework.Utilities.ZipTool` 下的 `Tar`、`BZip2`、`Lzw` 三个命名空间。保留的 `Checksum.BZip2Crc` 只计算校验值，不提供 BZip2 压缩或解压。直接使用已移除类型的工程需自行接入相应格式的库并重新编译。
+框架提供 Zip 和 GZip 压缩与解压。`Checksum.BZip2Crc` 只计算校验值。处理 Tar、BZip2 或 Lzw 格式需另选相应的库。
 
 ## 主要类型
 

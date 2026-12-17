@@ -48,7 +48,7 @@ namespace YLFramework.StateMachine
         #region 方法
 
         /// <summary>
-        /// 此脚本首次被进入流程访问时调用，先于它的 OnEnter；同一节点实例中最多调用一次。
+        /// 同一运行节点中的每条脚本绑定各自最多调用一次，在首次执行该脚本的 OnEnter 前调用。
         /// </summary>
         /// <remarks>调用前即记录已创建；回调抛错或重入都不会撤销记录，尚未轮到的脚本留待下次进入。</remarks>
         public virtual void OnCreate()

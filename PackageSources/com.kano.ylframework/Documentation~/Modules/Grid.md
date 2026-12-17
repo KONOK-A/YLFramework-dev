@@ -2,21 +2,26 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
-## 作用
+固定尺寸棋盘可选 `NormalGrid<T>`，稀疏坐标数据可选 `DynamicGrid<T>`。
 
-提供轻量二维网格容器：固定矩形的 `NormalGrid<T>` 与按需存储的稀疏 `DynamicGrid<T>`，适用于棋盘、地图格子等按 (x, y) 存取的数据。
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.Grids` |
+| 初始化 | 固定网格用 `new NormalGrid<T>(width, height)`，稀疏网格用 `new DynamicGrid<T>()`。 |
+| 生命周期与释放 | 容器由调用方持有。需要清理元素资源时向 `Clear` 传入清理回调。 |
 
 ## 位置
 
 - 运行时：[`Runtime/Utilities/Grid/`](../../Runtime/Utilities/Grid/)
-- namespace：`YLFramework.Grids`；程序集：`YLFramework.Runtime`。直接 `new` 容器，无需 Module、Manager、组件挂载或公共 Root。
 - 只存储二维数据，不进行世界坐标换算、寻路、渲染或碰撞查询；需要存入 Unity 资产的键值配置可选用 [SerializedDictionary](Serialization.md)。
 
 ## 用法
 
-```csharp
-using YLFramework.Grids;
+**方法片段** 引入 `YLFramework.Grids`，在普通方法中分别读写固定网格与稀疏网格。扩容后原坐标 `(2, 3)` 仍保存 `7`。
 
+```csharp
 var board = new NormalGrid<int>(8, 8);
 board[2, 3] = 7;
 bool inBounds = board.TryGet(2, 3, out var value);
@@ -41,7 +46,7 @@ bool exists = sparse.Contains(-2, 3); // true，写入 default 也占一个格�
 - `Resize(width, height)`：保留新旧范围交集中的已有数据，新增区域填充 `default(T)`。
 - `Resize(width, height, addValueGetter)`：新增区域由 `addValueGetter(x, y)` 按 x 外层、y 内层顺序生成；缩小尺寸时超范围数据被丢弃。
 - 带 getter 的 `Resize` 重载拒绝 null，即使当前不需要新增区域也会抛 `ArgumentNullException`；无自定义初值时使用两参数重载。
-- `Resize` 操作失败（尺寸非法 / getter 抛异常）时，原网格尺寸与数据保持不变。
+- 尺寸非法或 `addValueGetter` 抛出异常时，本次 `Resize` 不会提交新尺寸和新网格。回调已经写入原网格或外部对象的内容不会回滚。建议让回调只计算并返回新增格子的初值。
 - `Clear(cleanupItem = null)`：保留 `Width` / `Height`，对每个格子调用一次回调（回调可为 null）后写回 `default(T)`；回调抛异常会中断清空，但尺寸与网格后续可用性不受影响。
 - `Fill(value)` / `Fill(valueGetter)`：填充整个网格，遍历顺序为 x 外层、y 内层；`valueGetter` 为 null 抛 `ArgumentNullException`。
 - 查询：`Width`、`Height`、`Count`、`IsEmpty`、`IsInBounds(x, y)`、`TryGet(x, y, out value)`、`TrySet(x, y, value)`。

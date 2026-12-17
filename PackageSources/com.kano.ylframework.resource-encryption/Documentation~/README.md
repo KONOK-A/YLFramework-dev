@@ -4,9 +4,17 @@
 
 本包为多个 Addressables 组交付加密 Bundle。密文可以随 Player 安装，也可以放到不可变 HTTPS 发布目录。应用可使用固定交付，也可接入主包的签名内容更新与重启回滚。Catalog 保持可读，普通组使用官方 Provider。能控制客户端的人仍可取得解密能力。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 选装包 `com.kano.ylframework.resource-encryption` 依赖 `com.kano.ylframework`、`com.unity.addressables` 和 `com.unity.nuget.newtonsoft-json`。 |
+| 程序集 | 运行示例引用 `YLFramework.Resource.Encryption` 和 `YLFramework.Runtime`。固定交付构建引用 `YLFramework.Resource.Encryption.Editor`、`YLFramework.Resource.Encryption` 和 `Unity.Addressables.Editor`。 |
+| 命名空间 | 加密 API 用 `YLFramework.Resource.Encryption`，导出器用 `YLFramework.Resource.Encryption.Editor`，主包资源用 `YLFramework.Resource`。 |
+| 初始化 | 其他 Addressables 消费者启动前，固定交付先打开 `EncryptedDeliverySession` 再启动资源。签名交付把加密扩展传入 `ResourceContentUpdates`，由 `ResourceStartup` 启动。 |
+| 生命周期与释放 | 应用先释放 Scope、Lease 和直接取得的官方句柄，再等待 `startup.StopAsync()`。固定交付还要等待 `delivery.CloseAsync()`。启动中途失败时按同一顺序关闭已创建的对象。 |
+
 ## 前置与支持范围
 
-先安装同一批次的主包和本包。调用运行时 API 的业务 asmdef 引用 `YLFramework.Resource.Encryption`（namespace 同名），使用 YL Resource 时同时引用 `YLFramework.Runtime`。构建代码放 Editor-only 程序集，引用 `YLFramework.Resource.Encryption.Editor`（namespace 同名）、`YLFramework.Resource.Encryption` 和 `Unity.Addressables.Editor`。签名内容构建还引用 `YLFramework.Editor` 与 `YLFramework.Runtime`。直接使用官方运行时类型的代码按需引用 `Unity.Addressables`。
+先安装同一批次的主包和本包。构建代码放入 Editor 专用程序集，签名内容构建还需引用 `YLFramework.Editor` 和 `YLFramework.Runtime`。直接使用官方运行时类型时按需引用 `Unity.Addressables`。
 
 加密会话在 Windows x64 Release Player 中使用。下表列出固定交付的目标组合。Unity 6 工程需显式安装 Addressables 5.0.0。选装包在 Unity 6 使用 Schema Driven，在 Unity 2022.3 使用 Packed。Editor 程序集用于内容构建。
 
@@ -23,12 +31,27 @@
 
 存在保护组或 Provider 配对问题时，普通全量／更新构建卡片和确认页会显示提醒。由项目构建脚本调用 `EncryptedBundleExporter.Build` 生成固定交付，或按[签名内容更新与重启回滚](#签名内容更新与重启回滚)调用 `BuildVersionedBaseline`／`BuildVersionedUpdate`。
 
+## 保护组设置
+
+固定交付和签名内容更新都需要在项目默认 Addressables Settings 中配置保护组。为每个保护组添加「加密资源包交付」Schema，选择 `Embedded` 或 `RemoteHttps` 并填写组的 `keyId`。
+
+| 版本 | 参与构建 | 本地加载与下载选项 |
+| --- | --- | --- |
+| Addressables 1.29.0 | 在 `Content Packing & Loading` 中开启 `Include in Build` | 在该组的 Bundle Schema 中关闭 `Use UnityWebRequest for Local Asset Bundles` |
+| Addressables 5.0.0 | 在分组上开启 `Include in Build`，启用 Bundle Schema 和「加密资源包交付」Schema | 在 Addressables Settings 中关闭 `Use UnityWebRequest for Local Asset Bundles`，再在保护组的 Bundle Schema 中关闭 `Strip Bundle Download Options` |
+
+Addressables 5 的本地加载开关影响项目中的其他分组。导出器逐组检查 `UseUnityWebRequestForLocalBundles` 是否为 `false`。若开启了 `Use Defaults`，还要核对继承的下载选项、压缩和缓存设置。
+
+每个保护组使用 LZ4、`EncryptedAssetBundleProvider`、官方资产 Provider、带 hash 的 Bundle 名和 `Requested Asset and Dependencies`。关闭 `Use Asset Bundle Cache` 和 `Force Unique Provider`。组内使用显式的非场景资产。传递依赖默认受保护，公有依赖豁免需在对应组显式登记 GUID，且不能覆盖任何显式保护资产。随包资产的整个 Bundle 依赖闭包必须在安装内，即使远端依赖是通过一个普通本地包间接到达也不允许。
+
 ## 固定交付的配置与构建
 
-1. 在项目默认 Addressables Settings 中，为每个受保护的 LZ4 组打开 `Include In Build`，添加 「加密资源包交付」Schema，选 `Embedded` 或 `RemoteHttps` 并填写组的 `keyId`。使用 `EncryptedAssetBundleProvider`，保留官方资产 Provider、带 hash 的 Bundle 名和 `Requested Asset and Dependencies`，关闭 `Use Asset Bundle Cache` 和 `Force Unique Provider`。组内使用显式的非场景资产。传递依赖默认受保护；公有依赖豁免需在对应组显式登记 GUID，且不能覆盖任何显式保护资产。随包资产的整个 Bundle 依赖闭包必须在安装内，即使远端依赖是通过一个普通本地包间接到达也不允许。
+1. 完成[保护组设置](#保护组设置)，保存分组和 Schema。
 2. 启用 **Only update catalogs manually**（`DisableCatalogUpdateOnStartup`），最终关闭 **Build Remote Catalog**。若手动更新开关置灰，可先临时开启远端 Catalog 设置开关，勾选手动更新，再关闭远端 Catalog；不要在临时状态构建。选择 **Do not Build Addressables content on Player Build**，不要配置 Initialization Objects、**Compress Local Catalog** 或 **Extract TypeTree Data**。保留官方 `Library` / `Temp` 内部路径。激活 Windows x64 目标并保存要构建的场景；Unity 2022 若保留 `Built In Data` 的场景别名，Player 场景列表必须与已启用的 Build Settings 场景及顺序一致。
 3. 选择尚不存在且不重叠的 `privateRoot`、`releaseRoot`，其父目录须已存在并位于同一 Windows 本地卷。为每个保护组指定 `privateRoot` 下不同的明文 BuildPath，官方内容状态也写在私有根内。普通远端组使用独立的新暂存目录、原有 URL 和带 hash 的 Bundle 名；普通本地组可保留官方 `NoHash`，但不允许文件名或路由冲突。`Embedded` 的 LoadPath 使用 `{UnityEngine.AddressableAssets.Addressables.RuntimePath}/yl-encrypted`；所有 `RemoteHttps` 组使用同一个不可覆盖的 HTTPS 发布子目录，末段与 `releaseRoot` 的目录名一致（即本次 `releaseId`）。实际保护包路由会加入组 GUID。
 4. 由正式构建入口调用 `EncryptedBundleExporter.Build`，不要另用普通入口重建同一 Player 或 Catalog。`protectedGroups` 是全部启用的保护组，`options` 包含真实场景且 `locationPathName` 为 `<releaseRoot>/Player/<name>.exe`。`keys` 是构建应用显式提供的 `IEncryptedBundleKeySource`，Schema 不保存密钥。
+
+**方法片段** 在 Editor 发布方法内调用，导入 `YLFramework.Resource.Encryption.Editor`。除第 3、4 步的目录字符串、保护组列表、构建选项和密钥源外，传入默认 `UnityEditor.AddressableAssets.Settings.AddressableAssetSettings settings` 与应用标识 `string applicationNamespace`。保护组列表元素类型为 `UnityEditor.AddressableAssets.Settings.AddressableAssetGroup`，构建选项类型为 `UnityEditor.BuildPlayerOptions`。构建抛错时中止发布。
 
 ```csharp
 EncryptedBundleExporter.Build(settings, protectedGroups, options,
@@ -41,7 +64,7 @@ EncryptedBundleExporter.Build(settings, protectedGroups, options,
 
 ## 固定交付的应用启动与关闭
 
-在 Unity 主线程、任何官方 Addressables 或 YL 消费者启动之前执行下面的 async 方法体片段。文件引用 `YLFramework.Resource` 和 `YLFramework.Resource.Encryption`。`keys` 是应用已准备好的本地密钥源，`dedicatedCipherCache` 是绝对的 Windows 本地缓存子目录（不要与普通缓存或另一进程共享），`delivery` / `startup` 是应用组合根持有的字段。
+**方法片段** 在组合根的主线程 `async` 方法中执行，导入 `YLFramework.Resource` 和 `YLFramework.Resource.Encryption`。类中声明 `EncryptedDeliverySession delivery` 和 `ResourceStartup startup` 两个字段。传入本地 `IEncryptedBundleKeySource keys` 和 Windows 专用缓存目录的绝对路径 `string dedicatedCipherCache`，不要与普通缓存或另一进程共享。
 
 ```csharp
 delivery = await EncryptedDeliverySession.StartAsync(dedicatedCipherCache, keys);
@@ -68,7 +91,7 @@ await startup.StartAsync();
 
 ### 构建安装基线 A 和内容版本 B
 
-沿用固定交付的保护组、构建目标和私有输出约束。事务构建启用 **Build Remote Catalog** 供官方内容更新使用，并为 A、B 保持相同的逻辑远端 Catalog 路径。A 的事务导出器在构建 Player 前封存启动设置，固定一个本地 Catalog 入口。
+沿用[保护组设置](#保护组设置)以及固定交付的构建目标和私有输出约束。事务构建启用 **Build Remote Catalog** 供官方内容更新使用，并为 A、B 保持相同的逻辑远端 Catalog 路径。A 的事务导出器在构建 Player 前封存启动设置，固定一个本地 Catalog 入口。
 
 1. 调用 `EncryptedBundleExporter.BuildVersionedBaseline(settings, protectedGroups, playerOptions, applicationNamespace, privateRootA, releaseRootA, keys, configurePlayer)`。在 `configurePlayer` 中使用 `EncryptedContentBuild.CreateArtifacts()` 取得随包制品清单，有上传制品时传入形如 `https://cdn.example.com/releases/A/` 的本版发布根。用 `ResourceContentManifestWriter.Serialize` 写入 `SettingsSha256`、`CatalogRoute`、`DescriptionRoute`、完整制品表和启动必需路由，再用 `Sign` 签署载荷并返回 `(payload, signature)`。在 A 的 Player 固定发布公钥、应用、渠道、平台、兼容标识和这份启动设置的 SHA-256。首次离线启动所需的 Bundle 及其依赖随 Player 安装。
 2. 封存 A 的完整发布根，包括安装内的签名清单和签名、`ContentState`、Build Layout、`delivery.json` 和 `Upload/` 实物。更新素材后调用 `EncryptedBundleExporter.BuildVersionedUpdate(settings, protectedGroups, trustA, releaseRootA, privateRootB, releaseRootB, keys)`，使用新的私有根和发布根。`trustA` 是 A 的 `ResourceContentManifestTrust`，用于验证 B 继续引用的 A 普通远端 Bundle。B 的保护包按 B 的发布身份重新封装。应用保留 A 回滚所需的旧密文和旧钥。
@@ -76,12 +99,12 @@ await startup.StartAsync();
 
 ### 应用组合根与换钥
 
-在 Unity 主线程、其他 Addressables 消费者启动前，将扩展交给主包的事务入口。`trust` 是应用预置的 `ResourceContentManifestTrust`，`announcementUri` 是受信发布入口，`storageDirectory` 是与安装目录独立的应用自有目录。
+**方法片段** 签名交付时用本段替换[固定交付启动](#固定交付的应用启动与关闭)，沿用其主线程 `async` 方法、导入、`keys` 参数和 `startup` 字段。另传入预置的 `ResourceContentManifestTrust trust`、受信入口 `System.Uri announcementUri` 和独立于安装目录的应用自有路径 `string storageDirectory`。启动失败时保留 `startup` 并等待其停止。
 
 ```csharp
 var encryption = new EncryptedResourceContentExtension(keys);
 var updates = new ResourceContentUpdates(trust, announcementUri, storageDirectory, encryption);
-var startup = new ResourceStartup(configuration: null, bindCoreResourceProvider: true,
+startup = new ResourceStartup(configuration: null, bindCoreResourceProvider: true,
     audioProjects: null, contentUpdates: updates);
 await startup.StartAsync();
 ```
@@ -98,6 +121,8 @@ await startup.StartAsync();
 显式传入固定交付使用的专用缓存目录。可在会话启动前查询，传入已打开且匹配的会话时，
 查询可用其受信描述和在途操作核对磁盘文件。
 
+**方法片段** 在主线程 `async` 方法中使用，文件导入 `UnityEngine` 与 `YLFramework.Resource.Encryption`。传入 `string cipherCacheRoot`、匹配的 `EncryptedDeliverySession session`（冷查询传 `null`）和 `System.Threading.CancellationToken cancellationToken`。由调用方处理取消与查询异常。
+
 ~~~csharp
 var report = await EncryptedDeliverySession.InspectCacheAsync(cipherCacheRoot, session, cancellationToken);
 Debug.Log($"Owned {report.Owned.Bytes} ({report.Owned.Certainty})");
@@ -105,13 +130,17 @@ Debug.Log($"Retained {report.Retained.Bytes} ({report.Retained.Certainty})");
 Debug.Log($"Candidates {report.CleanupCandidates.Bytes} ({report.CleanupCandidates.Certainty})");
 Debug.Log($"Undetermined {report.Undetermined.Bytes} ({report.Undetermined.Certainty})");
 foreach (var file in report.Files)
+{
     Debug.Log($"{file.RelativePath} {file.Bytes} {file.Disposition} {file.Retention}");
+}
 foreach (var issue in report.Issues)
+{
     Debug.Log(issue);
+}
 ~~~
 
 冷查询省略 `session`，无需密钥。缺少受信描述的密文和无法核对文件身份的暂存会报告为归属未确认，汇总按可核对的范围给出。
-固定交付接收正文前把本次暂存的文件身份刷入独立记录。重新打开缓存时只清理身份仍与记录吻合的遗留暂存。旧版遗留的无记录文件、损坏记录和换入的同名文件会保留原位。记录不计入密文用量。
+固定交付接收正文前把暂存文件的身份写入独立记录。重新打开缓存时只清理身份仍与记录吻合的暂存文件。缺少记录、记录损坏或被同名替换的文件会保留原位。记录不计入密文用量。
 打开会话可以核对受信描述、已打开的文件和正在写入的暂存。如果传输跨过扫描边界，报告会降低相关字节数的可信程度。
 此处的逻辑字节只来自固定交付专用根。事务通过主包仓库保存的密文由主包报告。
 

@@ -4,17 +4,19 @@
 
 本包包含独立的 Rigidbody2D 角色控制器和路径平台。它们不要求 Root、Module、输入包、Overlap 或状态机；输入读取和业务生命周期由使用工程决定。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.movement2d` 依赖 `com.kano.ylframework` 和 `com.unity.modules.physics2d`，无需其他选装包。 |
+| 程序集 | 业务 asmdef 按需直接引用 `YLFramework.Character2D`（角色）或 `YLFramework.Platform2D`（路径、平台与乘客），两者可同时引用。 |
+| 命名空间 | 角色用 `YLFramework.Character2D`，路径与平台用 `YLFramework.Platform2D`。 |
+| 初始化 | 角色启用前准备刚体和碰撞体，在 `FixedUpdate` 提交移动。平台默认在 `Awake` 启动，关闭自动运行后可配置路径再调用 `Run()`。 |
+| 生命周期与释放 | 角色停用时恢复重力并清理状态。路径停用保留进度，需要重置时由调用方执行 `Stop()`。订阅方移除自己的运行时监听。 |
+
 ## 前置与程序集
 
-安装主包、`com.kano.ylframework.movement2d` 及包声明的 Unity 内置 physics2d 模块。自有包来源配置见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
+自有包来源配置见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
 
-| 能力 | namespace / Runtime asmdef |
-| --- | --- |
-| 角色移动与接触检测 | `YLFramework.Character2D` |
-| 路径、平台、乘客检测 | `YLFramework.Platform2D` |
-| 两者的作者工具 | `YLFramework.Movement2D.Editor` 程序集 |
-
-两个 Runtime 各自引用主包 `YLFramework.Runtime`，不互相引用。消费者只引用实际使用的 Runtime；Editor 程序集依赖两个 Runtime 和主包 `YLFramework.Editor`。
+两个 Runtime 各自引用主包 `YLFramework.Runtime`，不互相引用。`YLFramework.Movement2D.Editor` 依赖两个 Runtime 和主包 `YLFramework.Editor`，仅在自定义编辑器需要访问其中的类型时引用。
 
 ## 角色最小接入
 
@@ -23,7 +25,7 @@
 3. 在调用方 `FixedUpdate` 调用 `Move(Vector2 delta)` 或 `MoveHorizontal(float speed)`。接触检查由组件的 `Update` 完成，不需要另一套更新驱动。
 4. 如需跳跃，开启 `ChecksGround`，根据业务调用 `Jump`，或配对调用 `JumpStart` 与 `JumpEnd`。
 
-下面脚本放在使用工程，Inspector 显式指定角色控制器。启用后沿水平方向提交移动，不读取任何输入设备。
+**完整示例** 将以下代码保存为 `HorizontalMotion.cs`，挂到场景对象并在 Inspector 中指定角色控制器。启用后沿水平方向提交移动，不读取任何输入设备。
 
 ```csharp
 using UnityEngine;
@@ -36,28 +38,38 @@ public sealed class HorizontalMotion : MonoBehaviour
 
     private void FixedUpdate()
     {
+        if (!motor)
+        {
+            Debug.LogError("请为 HorizontalMotion 指定角色控制器。", this);
+            enabled = false;
+            return;
+        }
+
         motor.MoveHorizontal(speed);
     }
 }
 ```
 
-这段代码展示提交位移的责任；它不承诺两个组件的 FixedUpdate 调用顺序。`Move` 是累加待提交位移，不是立即移动或设置速度。
+脚本在每次 `FixedUpdate` 排队一次水平位移。两个组件的 `FixedUpdate` 调用顺序会影响请求在哪一步提交。以固定步长 `0.02` 秒、纯水平且无阻挡的情况为例，示例速度 `2` 每步请求 `0.04` 个世界单位。若改为 `0.4`，每步只有 `0.008`，会被下述阈值过滤，连续调用也不会跨步累积。
 
 ## 移动、跳跃与接触
 
 | API / 数据 | 含义 |
 | --- | --- |
-| `Move(Vector2 delta)` | 累加世界坐标位移，不是速度；停用或 Collider 无效时忽略 |
-| `MoveHorizontal(float speed)` | 速度乘 `Time.fixedDeltaTime`；开启地面检测且落地时沿地面切线移动 |
+| `Move(Vector2 delta)` | 累加本次提交前的世界坐标位移，停用或 Collider 无效时忽略。提交前按 X、Y 分量检查阈值 |
+| `MoveHorizontal(float speed)` | 速度乘 `Time.fixedDeltaTime` 后交给 `Move` 累加，开启地面检测且落地时沿地面切线移动 |
 | `Jump(float speed)` | 设置竖直初速度，清除已排队位移和观测速度；受地面检测与 `maxJumpCount` 限制 |
 | `JumpStart(speed, jumpAbortSpeedReduction)` | 发起可提前松开的跳跃，负额外减速度按零处理 |
 | `JumpEnd()` | 标记松开，后续 FixedUpdate 在仍上升时施加额外减速，不直接清零竖直速度 |
 | `ResetSpeedVertical()` | 只归零组件维护的竖直速度，不清空排队位移 |
 | `IsGrounded` / `IsTouchingWall` / `IsTouchingCeiling` | 最近接触检测的状态 |
 | `GroundInfo` / `WallInfo` / `TopInfo` | 对应检测命中信息 |
-| `Velocity` | 此时可观察的刚体位置差除以固定步长，不把请求位移伪装为已完成速度 |
+| `Velocity` | 提交移动时取可观察的刚体位置差除以固定步长，未超过位移阈值时直接置零 |
 
-组件在 FixedUpdate 中积分竖直速度、提交排队移动，再处理松开跳跃的额外减速；移动通过 `Rigidbody2D.MovePosition` 提交。`Update` 刷新检测，自动旋转使用已经取得的地面信息。
+组件在 `FixedUpdate` 中先积分竖直速度，再检查本轮累计位移，最后处理松开跳跃的额外减速。`Update` 刷新检测，自动旋转使用已经取得的地面信息。
+
+- **X、Y 两个分量的绝对值都 ≤ 0.01** 时，跳过 `Rigidbody2D.MovePosition`，清空本轮位移，`Velocity` 置零，并用当前刚体位置更新下一次观测的起点。即使刚体受外力移动，该分支也报告零。
+- 任一分量的绝对值大于 `0.01` 时，调用 `MovePosition` 提交累计位移。`Velocity` 根据此时已观测到的位置变化计算，不能据此判定本次请求的位移已全部完成。
 
 `onGroundValueChange`、`onTouchWallValueChange`、`onTopValueChange`、`onVelocityValueChange` 和 `onJumpCountValueChange` 可配置 UnityEvent。值先提交再通知，回调可读取一致状态；回调中禁用等操作会使旧处理流程失效。
 

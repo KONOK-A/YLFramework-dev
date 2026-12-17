@@ -2,13 +2,21 @@
 
 Excel 包内置 Skill、Buff、Mission、Equipment 的 Editor 适配，将工作簿导入连接到各域的配置作者流程；它只修改定义资产，不创建或刷新运行实例。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 适配由 `com.kano.ylframework.excel` 提供，需同时安装 `com.kano.ylframework.gameplay`、`com.kano.ylframework` 和 `com.kano.ylframework.data-assets`。UPM 解析 `com.unity.addressables` 和 `com.unity.nuget.newtonsoft-json`。 |
+| 程序集 | 自定义 Editor 预览脚本直接引用 `YLFramework.Domain.Excel.Editor`、`YLFramework.Excel.Editor` 及 `YLFramework.Skill`、`YLFramework.Buff`、`YLFramework.Mission`、`YLFramework.Equipment`。 |
+| 命名空间 | 领域命令用 `YLFramework.Integrations.DomainExcel.Editor`，公共预览用 `YLFramework.Integrations.Excel.Editor`。配置根的命名空间与各域程序集同名。 |
+| 初始化 | 安装 Gameplay 后由程序集局部条件 `YL_GAMEPLAY_PACKAGE` 启用。退出 Play 并保存配表后，在 Project 菜单或 Editor 脚本中发起预览。 |
+| 生命周期与释放 | 调用方或接管计划的窗口负责确认、取消并释放 `ExcelImportPlan`。导入后由应用管理运行时配置的重新登记。 |
+
 ## 前置与启用
 
-显式安装主包、DataAssets、Excel 和 Gameplay，使用同一源码修订。本地 / Git 来源须为全部自有包提供地址，完整步骤见[公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。
+四个框架包使用同一源码修订。本地 / Git 来源须为全部自有包提供地址，完整步骤见[公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。
 
-适配位于本包 `Editor/Gameplay/`，程序集为 `YLFramework.Domain.Excel.Editor`，namespace 为 `YLFramework.Integrations.DomainExcel.Editor`。它通过 `com.kano.ylframework.gameplay` 的程序集局部 Version Define `YL_GAMEPLAY_PACKAGE` 启用，不要求或修改全局 scripting symbol。
+适配位于本包 `Editor/Gameplay/`，由 Version Define 检测 Gameplay 包，无需设置全局 scripting symbol。
 
-Excel 没有 Gameplay 产品依赖：不装 Gameplay 仍可使用通用 SO / List / JSON 与 DataAssets 工作簿；Gameplay 不装 Excel 也可正常使用运行时及普通作者工具。自定义适配代码只能放在 Editor-only 程序集中，并显式引用本适配及用到的领域程序集。
+不装 Gameplay 仍可使用通用 SO / List / JSON 与 DataAssets 工作簿。Gameplay 不装 Excel 也可正常使用运行时及普通作者工具。直接使用下方 Project 菜单无需创建业务程序集。
 
 ## 最小流程
 
@@ -30,15 +38,53 @@ Excel 没有 Gameplay 产品依赖：不装 Gameplay 仍可使用通用 SO / Lis
 
 ## API 与校验责任
 
-`DomainExcelCommands.PreviewImport(root, path)` 为四类根分别提供类型化重载，返回须确认、取消或释放的 `ExcelImportPlan`。Editor 方法体可用：
+自定义预览脚本放在仅限 Editor 的程序集中。`DomainExcelCommands.PreviewImport` 为四类根分别提供同名重载，即使只传入 `SkillsConfig`，编译器也要解析另外三种参数类型。`ExcelAuthoringCommands.ShowPreview` 由 `YLFramework.Excel.Editor` 提供。使用自定义 asmdef 时，将下列六项合并到已有的 `references`，保留其他引用。
+
+```json
+{
+  "references": [
+    "YLFramework.Domain.Excel.Editor",
+    "YLFramework.Excel.Editor",
+    "YLFramework.Skill",
+    "YLFramework.Buff",
+    "YLFramework.Mission",
+    "YLFramework.Equipment"
+  ]
+}
+```
+
+**完整示例** 将 `SkillWorkbookPreview.cs` 放入上述 Editor 程序集。调用 `Open` 时传入已保存且无待保存修改的技能根和用户选择的工作簿路径，窗口成功打开后接管计划。仅在应用变更后清除该配置根的查询缓存，让下一次按 ID 查询读取最新条目。
 
 ```csharp
 using YLFramework.Integrations.DomainExcel.Editor;
 using YLFramework.Integrations.Excel.Editor;
+using YLFramework.Skill;
 
-// root 为已保存且干净的领域根，path 由调用方明确选择。
-var plan = DomainExcelCommands.PreviewImport(root, path);
-ExcelAuthoringCommands.ShowPreview(plan);
+public static class SkillWorkbookPreview
+{
+    public static void Open(SkillsConfig root, string path)
+    {
+        var plan = DomainExcelCommands.PreviewImport(root, path);
+        ExcelPreviewWindow window;
+        try
+        {
+            window = ExcelAuthoringCommands.ShowPreview(plan);
+        }
+        catch
+        {
+            plan.Dispose();
+            throw;
+        }
+
+        window.Applied += () =>
+        {
+            if (root)
+            {
+                root.ClearCache();
+            }
+        };
+    }
+}
 ```
 
 根不合法或领域外部约束错误可能直接抛出，不能假设所有错误都只在 `plan.Errors`。全部类型化暂存行通过 `afterImport` 规范化和校验，未变化的非法行也会阻止提交；显示差异中的 JSON 不是领域对象传输格式。

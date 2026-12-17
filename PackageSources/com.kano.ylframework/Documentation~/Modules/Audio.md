@@ -2,7 +2,15 @@
 
 > [文档首页](../README.md) · [安装](../Installation.md) · [资源管理](Resource.md) · [命名资源与素材库](Audio/Resources.md) · [高级播放与诊断](Audio/Advanced.md)
 
-AudioKit 用于播放 Music、Voice 和 Sound，并用 `AudioHandle` 控制某一次请求。直接传入的 `AudioClip` 由调用方保活；需要按地址加载时，使用[命名资源与素材库](Audio/Resources.md)，不要把资源加载责任混入普通播放。
+AudioKit 播放 Music、Voice 和 Sound，调用方用 `AudioHandle` 控制单次请求。
+
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` 已声明 `com.unity.modules.audio` 等[必需依赖](../Installation.md#环境与依赖)。直接播放无需选装包，按地址播放可用内建 Resource Provider。 |
+| 程序集 | 业务 asmdef 引用 `YLFramework.Runtime`。使用下文的 Slider 时另引用 `UnityEngine.UI`（主包依赖 `com.unity.ugui`）。 |
+| 命名空间 | `UnityEngine`、`YLFramework.Audio`。订阅示例另用 `UnityEngine.UI` 和 `YLFramework.Events`，资源关闭示例涉及 `YLFramework.Resource`。 |
+| 初始化 | 播放、状态查询、句柄控制、Provider 回调及租约归还均在 Unity 主线程执行。设置与宿主按需创建。显式 `AudioKit.Initialize()` 只准备设置和去重记录。 |
+| 生命周期与释放 | 调用方保活直接传入的 Clip，退出时停止自己的句柄并退订。应用关闭音频会话时调用 `AudioKit.Shutdown()`。 |
 
 内建 Resource Provider 借用应用已启动的全局 YL `ResourceSystem`，不替 Audio 启停服务。冷 Clip 使用 `PlayMusicAsync/PlayVoiceAsync/PlaySoundAsync`；同步命名入口只使用 Audio 缓存或 YL 已持有的热资源，未命中明确失败，不阻塞等待。Provider 的项目是地址命名空间，`project/key` 对应官方 Addressables 地址，不要求额外挂载项目 Catalog。
 
@@ -14,18 +22,38 @@ AudioKit 用于播放 Music、Voice 和 Sound，并用 `AudioHandle` 控制某�
 | 配置 Provider、AudioClipLibrary、预加载与 Clip 缓存 | [命名资源与素材库](Audio/Resources.md) |
 | 独立通道、借用 AudioSource、Fade/Crossfade、空间/随机、并发、Mixer、组件、Action | [高级播放与诊断](Audio/Advanced.md) |
 
-namespace 为 `YLFramework.Audio`，代码属于主包 `YLFramework.Runtime`。播放、控制、Provider 回调和租约归还均在 Unity 主线程执行。未给出完整类定义的示例是业务方法内的调用片段，Clip、Transform、UI 和 Mixer 引用由调用方提供。
-
 ## 最小播放
 
-准备外部 `AudioClip`，并由相机或玩家提供一个有效、启用的 `AudioListener`。不需要显式 `Initialize`、Mixer、配置资产、预热或并发设置。
+**完整示例** 将 `SceneAudio.cs` 挂到场景对象，绑定三个 `AudioClip`，由相机或玩家提供一个启用的 `AudioListener`。启用时播放，停用时只停止本组件发起的请求。
 
 ```csharp
+using UnityEngine;
 using YLFramework.Audio;
 
-AudioKit.PlayMusic(musicClip); // 默认循环，替换缺省 Music。
-AudioKit.PlayVoice(voiceClip); // 默认单次，替换缺省 Voice。
-AudioKit.PlaySound(soundClip); // 默认单次，允许重叠。
+public sealed class SceneAudio : MonoBehaviour
+{
+    [SerializeField] private AudioClip musicClip;
+    [SerializeField] private AudioClip voiceClip;
+    [SerializeField] private AudioClip soundClip;
+
+    private AudioHandle _music;
+    private AudioHandle _voice;
+    private AudioHandle _sound;
+
+    private void OnEnable()
+    {
+        _music = AudioKit.PlayMusic(musicClip); // 默认循环，替换缺省 Music。
+        _voice = AudioKit.PlayVoice(voiceClip); // 默认单次，替换缺省 Voice。
+        _sound = AudioKit.PlaySound(soundClip); // 默认单次，允许重叠。
+    }
+
+    private void OnDisable()
+    {
+        _sound.Stop();
+        _voice.Stop();
+        _music.Stop();
+    }
+}
 ```
 
 缺省 Music 最多使用两条 Source 做 Crossfade，Voice 是一个独占槽，Sound 每次使用可独立控制的 Source。再次显式播放同一个 Clip 也是新请求，不复用原播放位置。命名通道具有独立拓扑，见[命名通道与借源](Audio/Advanced.md#命名通道与借源)。
@@ -34,18 +62,18 @@ AudioKit.PlaySound(soundClip); // 默认单次，允许重叠。
 
 ## Options 与默认值
 
-`AudioSoundOptions` 是可序列化的 `sealed class`，无参构造提供有效默认值。只覆盖需要的字段：
+`AudioSoundOptions` 是可序列化的 `sealed class`，无参构造提供有效默认值。
+
+**方法片段** 在上例 `OnEnable` 中替换 Sound 与 Music 播放语句，沿用原字段和导入。若只改音乐音量，可将最后一行换成注释中的调用。
 
 ```csharp
 var soundOptions = new AudioSoundOptions { Volume = 0.5f };
-AudioKit.PlaySound(soundClip, soundOptions);
+_sound = AudioKit.PlaySound(soundClip, soundOptions);
 
 var musicOptions = AudioSoundOptions.MusicDefaults;
 musicOptions.Pitch = 1.1f;
-AudioKit.PlayMusicWithOptions(musicClip, musicOptions);
-
-// 仅调整音乐音量不必创建 Options。
-AudioKit.PlayMusic(musicClip, volume: 0.5f);
+// 仅改音量时可用 _music = AudioKit.PlayMusic(musicClip, volume: 0.5f);
+_music = AudioKit.PlayMusicWithOptions(musicClip, musicOptions);
 ```
 
 ### 默认值与输入校验
@@ -71,23 +99,25 @@ AudioKit.PlayMusic(musicClip, volume: 0.5f);
 
 提交时捕获内部值快照，之后修改 Options 不影响已提交请求，句柄修改也不反写配置。`var copy = options` 只是类引用赋值；嵌套配置按值捕获，但 Clip/MixerGroup 等 Unity 资源引用仍借用，不克隆资源。高频调用可复用业务持有的配置，每次提交仍独立捕获。`PlaySoundAction.AllocateWithOptions` 在 Allocate 时捕获模板，而不是 Start 时。
 
-此设计不承诺整个 Audio 零 GC：配置实例、初始化、Source 创建、集合增长和闭包仍可能分配。冷路径、预热后稳态和目标 Player 性能须分别测量。
-
-等待命名请求的更新使用帧内独立集合租约快照：回调取消旧请求、新增请求、递归更新或Shutdown不覆盖外层缓冲，退出时清引用归还。正常容量内预热后不会为每次pending更新创建数组，但第一次借用、增长或超过集合保留阈值仍可能分配。这是消除持续等待分配的取舍，不保证比数组遍历更快，也不改变Provider/请求资源责任；批量接纳/清理和公开`GetPlayingSounds()`的数组是其他路径。
+等待命名请求时，每轮更新使用独立快照。回调可以取消或新增请求、触发嵌套更新或关闭 Audio，不会改写外层遍历范围。复用配置可以减少重复创建，但初始化、创建 AudioSource、集合扩容、闭包和 `GetPlayingSounds()` 返回的数组仍可能分配内存。
 
 ### JSON 配置
 
-Unity 2022.3 的 `JsonUtility.FromJson<AudioSoundOptions>` 对缺字段使用 `default(T)`，不执行构造函数或字段初始化器。例如缺失 Pitch 会得到非法 0。部分 JSON 应覆盖已创建的有效默认实例：
+Unity 2022.3 的 `JsonUtility.FromJson<AudioSoundOptions>` 对缺字段使用 `default(T)`，不执行构造函数或字段初始化器。例如缺失 Pitch 会得到非法 0。
+
+**方法片段** 在 `SceneAudio.OnEnable` 中替换 Sound 播放语句，将部分 JSON 覆盖到有效的默认实例上。
 
 ```csharp
 var options = AudioSoundOptions.Defaults; // 循环音乐选 MusicDefaults。
 UnityEngine.JsonUtility.FromJsonOverwrite("{\"Volume\":0.5}", options);
-AudioKit.PlaySound(soundClip, options);
+_sound = AudioKit.PlaySound(soundClip, options);
 ```
 
 `AudioSoundOptions` 与嵌套 `AudioAutoFade/AudioOutputRoute` 的 PascalCase 字段名也是 `JsonUtility` 的 JSON 键合同，不随一般字段命名规则改写。`FormerlySerializedAs` 不保护 JSON 键。显式 Pitch=0 仍非法，Volume=0 仍合法，不能按值为零推断字段缺失。
 
 ## 句柄与回调
+
+**API 示意** 沿用 `SceneAudio` 的导入和 `soundClip`，展示回调注册与句柄成员。实际播放时保存返回值，按用户操作分别暂停、调速、恢复或停止。主动停止不会触发自然完成回调。
 
 ```csharp
 AudioHandle sound = AudioKit.PlaySound(soundClip,
@@ -146,6 +176,8 @@ sound.Stop();
 
 ## 设置与音量
 
+**方法片段** 在导入 `YLFramework.Audio` 的设置页方法中更新全局偏好，并临时静音音乐。
+
 ```csharp
 AudioKit.Settings.IsOn = true; // 直接读写三个分类开关。
 AudioKit.Settings.IsMusicOn.Value = true;
@@ -172,13 +204,39 @@ Music off 取消 Crossfade、结束尾轨，仅保留最新目标并恢复 trans
 
 开关/音量使用 `PlayerPrefsBoolProperty/PlayerPrefsFloatProperty`。Audio 局部校验音量：Load/Reload 遇负数、NaN、Infinity 时内存回退 1，不自动重写存档；合法 0 和大于 1 的倍率保留。Delete 恢复缺省且不写回。通过 Value/TrySetValue/SetValueWithoutCallback 赋非法音量均抛错，不改变内存、存档、通知或播放。合法 Value 变化先持久化再通知；SetValueWithoutCallback 仅改内存，不通知或持久化。
 
-Slider 通常使用 `[0,1]`。用 `RegisterWithInitValue` 同步其他入口修改，所有者退出时注销订阅和 UI 事件：
+**完整示例** 将 `MusicVolumeSlider.cs` 挂到范围为 `[0,1]` 的 Slider 上。启用时同步当前值和后续变化，停用时解除双向监听。
 
 ```csharp
-// 在 UI owner 中保存该令牌，退出时调用 subscription.Unregister()。
-var subscription = AudioKit.Settings.MusicVolume.RegisterWithInitValue(
-    value => musicSlider.SetValueWithoutNotify(value));
-// Slider 的 onValueChanged 将值写入 AudioKit.Settings.MusicVolume.Value。
+using UnityEngine;
+using UnityEngine.UI;
+using YLFramework.Audio;
+using YLFramework.Events;
+
+[RequireComponent(typeof(Slider))]
+public sealed class MusicVolumeSlider : MonoBehaviour
+{
+    private Slider _slider;
+    private IUnregister _subscription;
+
+    private void OnEnable()
+    {
+        _slider = GetComponent<Slider>();
+        _subscription = AudioKit.Settings.MusicVolume.RegisterWithInitValue(_slider.SetValueWithoutNotify);
+        _slider.onValueChanged.AddListener(HandleVolumeChanged);
+    }
+
+    private void HandleVolumeChanged(float value) => AudioKit.Settings.MusicVolume.Value = value;
+
+    private void OnDisable()
+    {
+        _subscription?.Unregister();
+        _subscription = null;
+        if (_slider)
+        {
+            _slider.onValueChanged.RemoveListener(HandleVolumeChanged);
+        }
+    }
+}
 ```
 
 三个 `Is*Muted` 是 `BindableProperty<bool>`，默认 false，支持同样的订阅模式。Shutdown 注销旧 Settings 的所有订阅；重新创建 Settings 后 Mute=false，旧 Settings 不控制新宿主。没有全局 Mute 或单句柄 Mute；通道可另有局部 IsMuted。
@@ -191,7 +249,9 @@ var subscription = AudioKit.Settings.MusicVolume.RegisterWithInitValue(
 
 `AudioKit.Shutdown()` 属于应用级关闭：阻止新请求、结束播放与 pending、清自有池、闲置 Clip、设置订阅和静态会话状态，再释放自有宿主。自建宿主位于 `YLFramework/Audio` 并跨场景；借用 GameObject 保持层级，不因 Shutdown 销毁它或 Listener。旧句柄/迟到结果不能进入新会话，也不会因此关闭借用的全局 Resource 服务。
 
-播放、缓存、显式预加载和 Crossfade 尾轨各自持有租约责任，不能只停最新 Music 就认定旧轨已归还。应用级退出先 `AudioKit.Shutdown()` 收尾 Audio 自有责任，再 Dispose 应用还持有的显式 Clip 租约，最后等待所属 `ResourceStartup.StopAsync()`。例如在组合根的 Unity 协程中：
+播放、缓存、显式预加载和 Crossfade 尾轨各自持有租约责任，不能只停最新 Music 就认定旧轨已归还。
+
+**方法片段** 在应用组合根的 `System.Collections.IEnumerator` 退出协程中依次关闭 Audio、归还显式租约并等待 Resource 停止。导入 `YLFramework.Audio`，传入已启动的 `YLFramework.Resource.ResourceStartup startup` 和可为 null 的 `AudioClipLease explicitClipLease`。
 
 ```csharp
 AudioKit.Shutdown();
@@ -204,7 +264,7 @@ if (stop.Status != YLFramework.Resource.ResourceRequestStatus.Succeeded)
 }
 ```
 
-仍有播放、尾轨、idle、显式 Clip 或其他业务独立租约时，提前停 Resource 可返回可恢复的 `ResourceError.Busy`；归还实际责任后重试，不强制卸载。`ClearClipCache()` 只清闲置，不能代替停止活跃播放；Audio 也不负责替其他业务清 registry 或关闭 Resource Scope。后端在途工作可能仍需排空，Audio 取消不是 IO 已结束的保证。
+若播放、尾轨、闲置缓存、显式 Clip 或其他业务仍持有独立租约，`await startup.StopAsync()` 会抛出 `Kind == ResourceError.Busy` 的 `ResourceException`。先归还阻塞租约，再用原 `ResourceStartup` [重试停止](Resource.md#停止与诊断)。`ClearClipCache()` 只清闲置，不能代替停止活跃播放。Audio 不负责替其他业务清除登记或关闭 Resource Scope，取消播放后仍需等待在途 IO 收尾。
 
 ## 实现入口
 

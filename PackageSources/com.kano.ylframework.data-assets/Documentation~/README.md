@@ -2,9 +2,15 @@
 
 DataAssets 用于组织共享 ScriptableObject 定义：根保存有序条目引用，条目以业务 ID 标识，管理器只登记明确提供的根，不扫描资产或自动加载。运行实例应把可变状态保存在自己的对象中。
 
-## 前置与配置
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.data-assets` 依赖 `com.kano.ylframework`。工作簿导入另装 `com.kano.ylframework.excel`。 |
+| 程序集 | 业务 asmdef 引用 `YLFramework.DataAssets`。[通过 Resource 加载](#通过-resource-加载)时再引用 `YLFramework.Runtime`。作者 API 只供 Editor 引用 `YLFramework.DataAssets.Editor`。 |
+| 命名空间 | 根和条目用 `YLFramework.DataAssets`，资源用 `YLFramework.Resource`，作者工具用 `YLFramework.Editor.DataAssets`。 |
+| 初始化 | 查询前在主线程用 `AddConfig` 登记已有根，或在应用启动 `ResourceStartup` 后按地址加载。 |
+| 生命周期与释放 | 借读结束后，登记者释放 `ScriptableObjectRegistration` 或异步加载句柄。外部根由提供方保活，应用最后停止资源系统。 |
 
-安装主包与 `com.kano.ylframework.data-assets`，业务 asmdef 引用 `YLFramework.DataAssets`；运行时 namespace 为 `YLFramework.DataAssets`。Editor 作者 API 位于 `YLFramework.DataAssets.Editor` 程序集、`YLFramework.Editor.DataAssets` namespace，只能由 Editor 代码引用。
+## 前置与配置
 
 1. 通过 Project 的 `Create/YLFramework/通用数据配置` 创建 `ScriptableObjectConfigs`，保存在使用工程的 `Assets/` 下。
 2. 打开 `YLFramework/数据/通用数据配置`，在顶栏选择或新建配表。在「配表设置」中，通过「基类脚本」可绑定 `ScriptableObjectData` 或其派生类。
@@ -14,7 +20,7 @@ DataAssets 用于组织共享 ScriptableObject 定义：根保存有序条目引
 
 ## 最小用法
 
-把以下脚本放入使用工程，将已保存的配置根赋给 `root`。`AddConfig` 借用外部已经加载的资产，不负责销毁它。
+**完整示例** 将 `DataAssetsExample.cs` 挂到场景对象，把已保存的配置根赋给 `root`，并填写要查询的条目 ID。
 
 ```csharp
 using UnityEngine;
@@ -55,7 +61,7 @@ public sealed class DataAssetsExample : MonoBehaviour
 
 ### 通过 Resource 加载
 
-先由应用启动并持有 `ResourceStartup`，业务借用其 `Resources`。配置根配置为官方 Addressables 条目，例如 `game/config/items`；`new ResourceAddress("game", "config/items")` 只是将项目命名空间与路径投影为同一个官方地址，不挂载私有 Catalog，也不登记另一套资产类型清单。
+先由应用启动并持有 `ResourceStartup`。以下两段均从 `ResourceStartup.Resources` 借用 `ResourceSystem resources`，文件顶部引入 `UnityEngine`、`YLFramework.DataAssets` 和 `YLFramework.Resource`。将配置根登记为官方 Addressables 条目，例如 `game/config/items`。`new ResourceAddress("game", "config/items")` 对应该地址，不挂载私有 Catalog，也不登记另一套资产类型清单。
 
 | 入口 | 返回值与责任 |
 | --- | --- |
@@ -65,13 +71,12 @@ public sealed class DataAssetsExample : MonoBehaviour
 
 冷资源使用 `LoadAsync`。同步 `Load` 未命中已加载租约时抛 `ResourceException`，`Kind == ResourceError.InProgress`；不会发起加载、阻塞等待或返回 null。只让外部 Addressables 持有资产，不等于它已经进入 YL 的热资源集合。
 
-下面是 Unity 协程内的一次读取，文件引用 `YLFramework.DataAssets` 与 `UnityEngine`，假定根内已创建 ID 1。等待成功且 owner 仍有效后才借读；方法退出时归还本次 owner：
+**方法片段** 放入返回 `System.Collections.IEnumerator` 的协程，使用上文的 `resources` 查询 ID 1。让协程运行到结束，以便退出时归还句柄。
 
 ```csharp
-using var owner = ScriptableObjectManager.LoadAsync(resources,
-    new YLFramework.Resource.ResourceAddress("game", "config/items"));
+using var owner = ScriptableObjectManager.LoadAsync(resources, new ResourceAddress("game", "config/items"));
 yield return owner;
-if (owner.Status != YLFramework.Resource.ResourceRequestStatus.Succeeded || !owner.IsValid)
+if (owner.Status != ResourceRequestStatus.Succeeded || !owner.IsValid)
 {
     Debug.LogException(owner.Error ?? new System.OperationCanceledException());
     yield break;
@@ -82,15 +87,15 @@ Debug.Log(entry ? entry.configName : "未找到配置");
 // 此处借读已结束；using 退出后不能继续保留 entry 使用。
 ```
 
-片段中的 `resources` 由应用提供，`Debug` 来自 `UnityEngine`。等待完成本身不会释放句柄；若 UI 或业务要长期借读，不使用上述局部 `using`，而把 owner 存入业务所有者，在停用、销毁或取消时显式 `Dispose()`。`IsDone` 只表示请求已终结，`IsValid` 才表示当前仍持有有效租约；失败原因见 `Error`。
+等待完成本身不会释放句柄。若协程可能被中断，或 UI 需要长期借读，把 owner 存入业务所有者，在停用、销毁或取消时显式 `Dispose()`。`IsDone` 只表示请求已终结，`IsValid` 才表示当前仍持有有效租约。失败原因见 `Error`。
 
-确需同步登记时，先在主线程 async 方法中预加载，并在调用 `Load` 时保留预加载租约：
+**方法片段** 放入主线程的 `async Task` 方法，沿用上文的引入和 `resources`。调用 `Load` 时保留预加载租约，方法退出时依次释放登记和租约，获取或登记异常由等待方处理。
 
 ```csharp
-var address = new YLFramework.Resource.ResourceAddress("game", "config/items");
+var address = new ResourceAddress("game", "config/items");
 using var warm = await resources.AcquireAssetAsync<ScriptableObjectConfigs>(address);
 using var registration = ScriptableObjectManager.Load(resources, address);
-var root = registration.Config; // registration 独立保活，不借用 warm 的释放责任。
+Debug.Log(registration.Config.name);
 ```
 
 ### 单例配置与作者操作
@@ -109,18 +114,20 @@ var root = registration.Config; // registration 独立保活，不借用 warm �
 
 | 数据 | 当前字段与含义 |
 | --- | --- |
-| 配置根 | `displayName/configs/typeScriptGuid`；显示名、条目列表、作者类型脚本 GUID |
+| 配置根 | `displayName` 是显示名，`configs` 保存条目列表，`typeScriptGuid` 保存「配表设置 → 基类脚本」绑定的脚本 GUID |
 | 配置条目 | `parent/id/configName/icon/description`；所属根、根内 ID、名称、图标定位和说明 |
 | 图标定位 | 序列化字段 `projectName/iconName` 分别对应 Project ID 和项目内路径，共同组成 Addressables 地址 `projectId/path`。`TryGetAddress` 构造地址。 |
-| 工作簿表头 | `configName` 显式对应 `config_name`，`description` 对应 `des`，`typeScriptGuid` 对应 `type_script_guid` |
+| 条目工作簿表头 | `configName` 对应 `config_name`，`description` 对应 `des`。自定义条目的列按实际字段及 `ExcelColumnName` 声明确定 |
 
-工作簿列名是独立格式协议，按 `ExcelColumnName` 声明解释，不从 namespace 或程序集名推断。配置资产和生成数据属于使用工程，包的更新或移除不会替应用删除它们。
+DataAssets 工作簿读写 `root.configs` 中的条目，按配置根已绑定的条目类型解释各列。`type_script_guid` 是根字段 `typeScriptGuid` 的列名声明，不属于常规条目工作簿。要更换条目类型，请在「配表设置」中修改绑定。
+
+配置资产和生成数据属于使用工程。更新或移除包不会删除这些数据。
 
 ## 所有权、错误与限制
 
 - 同一根可由多个 owner 登记，每份返回值只释放自己的登记和租约。普通消费者用自身句柄 `Dispose()`；`RemoveConfig` 会撤销匹配根的全部登记，只用于明确的域级管理。
 - `Clear()` 关闭 DataAssets 的所有登记与加载，包括单例配置，不关闭应用共享的 `ResourceSystem`。普通 owner 退出只释放自己；只有应用明确结束整个 DataAssets 域时才调用 `Clear()`。
-- 关闭顺序是先停止配置的 UI / 业务借读，再释放登记或加载 owner、调用所持单例的 `Release()`，最后才由应用等待 `ResourceStartup.StopAsync()`。仍有独立租约时 Resource 可返回 `Busy`，应找到并归还责任后重试，不强制卸载。
+- 先让 UI 和业务停止借读配置，再释放登记或加载句柄、调用所持单例的 `Release()`，最后由应用执行 `await startup.StopAsync()`。若抛出 `Kind == ResourceError.Busy` 的 `ResourceException`，应由实际持有人归还阻塞租约，再用原 `ResourceStartup` 重试。
 - Resource Scope 只管理其接纳的资源租约，不是业务 registry。关闭 Scope 不等于 `ScriptableObjectManager.Clear()`，也不能把 `ScriptableObjectRegistration` 或 `ScriptableObjectAsset<T>` 当成可交给 `Scope.Own` 的资源租约；业务 owner 仍负责注销。
 - 在 Unity 主线程使用这些 API。根和条目都是 Unity 对象，不提供后台访问或复制隔离。
 - 注册失败、重复 ID、名称歧义或失效登记会明确报错。异步加载成功取得资源后仍可能因登记校验失败而 `Failed`，并归还本次根租约；这不撤销其他 owner 的成功登记。加载未完成时 Dispose 只撤销本消费者等待，不取消其他消费者，也不让迟到结果重新登记。

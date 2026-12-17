@@ -2,21 +2,25 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
-## 作用
+按需使用 Unity、系统类型和数学扩展。
 
-集中存放常用 Unity 与 System 类型的扩展方法与小型静态工具，减少样板代码；Resource 等上层消费者按需使用。Foundation 的事件/单例适配直接使用 Unity 原生 API，不为复用这些便利方法增加底层封装。
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` |
+| 程序集 | `YLFramework.Runtime`。直接使用 uGUI 控件时另引 `UnityEngine.UI`。 |
+| 命名空间 | `YLFramework.Extensions`。字符串显示工具和层掩码工具分别在 `YLFramework.Utilities`、`YLFramework.Foundation`。 |
+| 初始化 | 引入所需命名空间后直接调用。Unity 对象操作在主线程执行。 |
+| 生命周期与释放 | 扩展不会代管返回的对象、截图纹理或文件，调用方按用途释放。 |
 
 ## 位置
 
-- 运行时：[`Runtime/Utilities/Extensions/`](../../Runtime/Utilities/Extensions/)，统一使用 `YLFramework.Extensions`，属于 `YLFramework.Runtime`。
+- [扩展源码](../../Runtime/Utilities/Extensions/)
 - `Unity/`：GameObject、Component、Transform、Camera、Animator、物理、场景、颜色与 UI 等扩展。
 - `System/`：字符串、IO、集合、托管对象、反射与 Type 等扩展。
 - `Math/`：`MathExtension`、`VectorExtension`。
 - `Utilities/`：`RandomUtility`。
 - 字节与进度显示：[`Runtime/Utilities/StringTools.cs`](../../Runtime/Utilities/StringTools.cs)，namespace `YLFramework.Utilities`，归 Runtime。
 - 共用成员判断：[`Runtime/Foundation/Utilities/LayerMaskUtility.cs`](../../Runtime/Foundation/Utilities/LayerMaskUtility.cs)，namespace `YLFramework.Foundation`，供物理 Listener 与 Runtime 包装扩展使用。
-
-业务 asmdef 引用 `YLFramework.Runtime`，按需添加对应 using；无需 Root、Module 或 Manager。
 
 ## 主要功能
 
@@ -26,10 +30,9 @@
 
 ## 用法
 
-```csharp
-using UnityEngine;
-using YLFramework.Extensions;
+**方法片段** 引入 `UnityEngine` 和 `YLFramework.Extensions`，在普通方法中设置第 0 层并解析整数。
 
+```csharp
 LayerMask mask = 0;
 mask.Set(0, true); // 使用层号，不要求额外的层名配置。
 int count = "12".ToInt(defaultValue: 0);

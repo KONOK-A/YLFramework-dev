@@ -2,18 +2,24 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
-## 作用
+属性、列表和字典在发生变化时同步通知监听者，适合 UI 刷新和业务联动。
 
-提供可监听变化的属性、列表和字典，用于 UI 刷新、逻辑联动等场景；另提供对接 PlayerPrefs / EditorPrefs 的持久化属性。通知同步执行，不是调度器或完整响应式框架。
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.Binding` |
+| 初始化 | 直接创建属性或集合，用 `Register` 或 `RegisterWithInitValue` 订阅。 |
+| 生命周期与释放 | 监听方用句柄退订，映射属性由创建者 `Dispose()`。只有池中取得的属性才归还池。 |
 
 ## 位置
 
 - 运行时：[`Runtime/Foundation/Binding/`](../../Runtime/Foundation/Binding/)
-- namespace 为 `YLFramework.Binding`，程序集为 `YLFramework.Runtime`。带 asmdef 的业务程序集引用 Runtime 即可，无需 Root 或 Module；通知与复用分别使用 [Events](Events.md) 与 [Pool](Pool.md)。
+- 通知与复用分别使用 [Events](Events.md) 与 [Pool](Pool.md)。
 
 ## 主要功能
 
-- `BindableProperty<T>`：`Value` 赋值使用 `TrySetValue`，相同值不通知；`WithComparer` 设置实例比较器，否则使用同类型静态 `Comparer`。`ForceNotify` 强制通知当前值，`SetValueWithoutCallback` 只写值，`RegisterOnce` 只监听一次。
+- `BindableProperty<T>` 的 `Value` 赋值调用 `TrySetValue`。比较结果相等时跳过写入和通知。`ForceNotify()` 强制通知当前值，`SetValueWithoutCallback` 只写值，`RegisterOnce` 只监听一次。
 - `BindableList<T>`：按操作提供 `OnAdd` / `OnRemove` / `OnReplace` / `OnMove` / `OnClear` / `OnCountChanged`，另有统一事件 `OnChanged`（`BindableListChange<T>`）；提供 `AddRange`、`RemoveAll`、`TryGet`。`Move` 先校验两个索引，越界抛异常且不修改列表。
 - `BindableDictionary<TKey,TValue>`：按操作提供事件及统一的 `OnChanged`（`BindableDictionaryChange<TKey,TValue>`），支持 `TryAdd`、`AddOrUpdate`、`Remove(key, out value)`、`GetValueOrDefault`，实现 `IReadOnlyDictionary<TKey,TValue>`。
 - `source.Map(selector)`：返回单源派生只读属性 `MappedProperty<TSource,TTarget>`，立即计算初值并订阅源；源变化后按相同值规则通知。调用方负责 `Dispose()`，也可经 `IUnregister` 释放或绑定 GameObject 销毁；释放只断开源订阅，保留最后值与已有目标监听，不回收到属性池。
@@ -21,33 +27,33 @@
 - `BindPropertyWithUnityEvent<T>`：先执行代码通知，再调用 `UnityEvent<T>`，前者抛异常会阻断后者；`OnRecycle` 调用 `RemoveAllListeners()` 清理 UnityEvent 的运行时监听，不是修改资产持久绑定的入口。
 - 持久化属性：`PlayerPrefsBoolProperty` / `PlayerPrefsFloatProperty` / `PlayerPrefsIntProperty` / `PlayerPrefsStringProperty`；编辑器侧 `EditorPrefsBoolProperty` / `EditorPrefsIntProperty` / `EditorPrefsFloatProperty` / `EditorPrefsStringProperty`（仅在 `UNITY_EDITOR` 下编译）。统一基类提供 `Key`、`DefaultValue`、`HasKey`、`Delete()`、`Reload()`；`Value` 变化立即写回；`Delete()` / `Reload()` 只在实际值变化时通知（与 `BindableProperty` 一致），回调里再次改值会正常写回。
 
-## 只读订阅与迁移
+## 值比较与订阅权限
 
-`IReadOnlyBindableProperty<T>` 只提供读取、强类型注册及 `IEventSource` 观察入口。持有 `Register` 或 `RegisterWithInitValue` 返回的句柄并调用 `Unregister()` 取消自己的订阅。通过 `IBindableProperty<T>` 写入。统一清除监听和池化归还由具体属性的拥有者执行。映射属性已移除池接口，使用 `Dispose()` 或 `IUnregister` 解除源订阅。
+基础属性写入 null 时直接判断原值是否为 null。其他值优先使用 `WithComparer` 设置的实例比较器，否则使用该类型的静态 `Comparer`。进入 Play 时框架为 `float` 注册 `Mathf.Approximately`，为 `double` 注册 `Math.Abs(a - b) < double.Epsilon`。因此重复写入 `double.NaN` 或同号无穷大仍会通知。希望这些值按 `double.Equals` 判等时，可对该属性调用 `WithComparer((a, b) => a.Equals(b))`。
 
-集合的全部事件属性现在返回只提供订阅的 `CollectionEvent` 视图。原有的 `.Register(...)` 和 `.RegisterOnce(...)` 用法不变，也可通过 `IEventSource` 注册无参回调。显式保存 `EasyEvent` 的调用方请改用 `var` 或对应的 `CollectionEvent` 类型，重新编译使用这些属性的程序集。请用返回的句柄取消本次监听，集合独占发布权，外部无法清空、关闭或回收通道。
+`IReadOnlyBindableProperty<T>` 提供读取、强类型订阅和 `IEventSource` 观察入口。保存 `Register` 或 `RegisterWithInitValue` 返回的句柄，用 `Unregister()` 取消自己的订阅。通过 `IBindableProperty<T>` 写入。清空监听和归还池对象由具体属性的拥有者负责。
 
-`BindableDictionary` 移除了缺少配套反序列化构造器的 `ISerializable`、`IDeserializationCallback` 及其方法。需要存档时请保存键值数据，读取后用业务所需的比较器重建字典，再包装为绑定集合。监听和批量状态不参与存档。
+集合通过 `CollectionEvent` 视图提供 `Register`、`RegisterOnce` 和 `IEventSource` 无参观察。订阅者用返回的句柄退订，只有集合可以发布、清空、关闭或回收事件通道。
+
+保存 `BindableDictionary` 时只保存键值数据。读取后按业务所需的比较器重建字典，再包装为绑定集合。监听和批量通知状态不参与存档。
 
 ## 快速使用
 
-```csharp
-using UnityEngine;
-using YLFramework.Binding;
+**方法片段** 在文件顶部引入 `UnityEngine`、`YLFramework.Binding` 和 `YLFramework.Events`。普通方法中依次输出 `0`、`10` 和一次 `Reset`。退出方法时先退订，再解除映射。
 
+```csharp
 var score = new BindableProperty<int>(0);
 using var text = score.Map(value => value.ToString());
-var listener = text.RegisterWithInitValue(value => Debug.Log(value)); // 立即输出 "0"。
-score.Value = 10; // 输出 "10"；再次写 10 不通知。
-listener.Unregister();
-
 var items = new BindableList<int>();
-var changes = items.OnChanged.Register(change => Debug.Log(change.ChangeType));
+using var listeners = new SubscriptionScope();
+listeners.Add(text.RegisterWithInitValue(value => Debug.Log(value)));
+listeners.Add(items.OnChanged.Register(change => Debug.Log(change.ChangeType)));
+
+score.Value = 10;
 using (items.BeginBatchScope())
 {
     items.AddRange(new[] { 1, 2, 3 });
-} // 只补发数量变化与一次 Reset，而不是逐项 Add。
-changes.Unregister();
+}
 ```
 
 `RegisterWithInitValue` 先读取一次 `Value` 并同步回调，成功后才注册。对 `CustomProperty` 会调用外部 getter，无需预读。读取或初始回调抛异常都不会留下本次订阅。传入 null 回调时跳过读取并返回空句柄。

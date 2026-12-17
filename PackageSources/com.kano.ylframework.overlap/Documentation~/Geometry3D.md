@@ -4,6 +4,14 @@
 
 三维 Sector / Cone 的窄相使用有限预算、保守生成的凸近似，不是解析曲面相交、native 逐位等价或闭合接触/相切保证。需要理想曲面与精度带之内外严格区分的业务，必须理解以下边界。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.overlap` 依赖 `com.kano.ylframework`、`com.unity.modules.physics` 和 `com.unity.modules.physics2d`，无需其他选装包。 |
+| 程序集 | 业务 asmdef 直接引用 `YLFramework.Overlap`。 |
+| 命名空间 | `YLFramework.Overlap` |
+| 初始化 | 进入 Play Mode 后在主线程创建 `OverlapQueryWorkspace3D`，作为 Sector / Cone 查询的最后一个参数传入。 |
+| 生命周期与释放 | 创建者在查询结束后调用 `Dispose()` 发起私有场景卸载，通过 `ReleaseOperation` 观察完成状态。Detector 管理自己的 Workspace。 |
+
 ## 世界形状
 
 `OverlapShape3D.Sector(center, rotation, outerRadius, angleDegrees, height, innerRadius = 0)` 表示局部 XZ 填充扇区，+Z 是中间方向，+Y 是以中心对称的厚度方向。
@@ -18,19 +26,31 @@
 
 ## Workspace 与 Play Mode
 
-Query 最后一个参数显式传入 `OverlapQueryWorkspace3D`。以下是主线程、Play Mode 方法体内的单次形式，center、rotation、physicsScene、filter、callerResults 均由调用方提供：
+**完整示例** 将以下代码保存为 `SectorQuery3D.cs`。在 Play Mode 主线程传入物理场景、世界中心和朝向、过滤器与非空数组，单次查询结束时自动发起释放。
 
 ```csharp
-using var workspace = new OverlapQueryWorkspace3D(
-    requestedBoundaryError: 0.01f,
-    maxSegments: 128,
-    maxParts: 128,
-    maxHierarchyDepth: 64);
-var region = OverlapShape3D.Sector(
-    center, rotation, 5f, 120f, 2f, innerRadius: 1f);
-var result = OverlapQuery3D.Query(
-    physicsScene, region, filter, callerResults, workspace);
+using UnityEngine;
+using YLFramework.Overlap;
+
+public static class SectorQuery3D
+{
+    public static OverlapQueryResult3D QueryOnce(
+        PhysicsScene scene, Vector3 center, Quaternion rotation,
+        OverlapFilter3D filter, Collider[] results)
+    {
+        using var workspace = new OverlapQueryWorkspace3D(
+            requestedBoundaryError: 0.01f,
+            maxSegments: 128,
+            maxParts: 128,
+            maxHierarchyDepth: 64);
+        var region = OverlapShape3D.Sector(
+            center, rotation, 5f, 120f, 2f, innerRadius: 1f);
+        return OverlapQuery3D.Query(scene, region, filter, results, workspace);
+    }
+}
 ```
+
+调用方先检查返回的 [Status 与失效原因](Queries.md#完整性与失败)，仅在 `Complete` 时将 `[0, Count)` 视为完整结果。需要排查 `CookingFailed` 时，在方法返回前读取 `workspace.CookingError`。
 
 重复查询应由单一 owner 在循环外创建并复用。Play Mode 内不传 Workspace 返回 `WorkspaceRequired`；曲面查询在 Play Mode 外返回 `RequiresPlayMode`。Workspace 构造在 Play Mode 外直接抛出，不为 Editor 静默创建场景。原生 Sphere/Box/Capsule Query/Cast 不受此曲面目标范围替代。
 
@@ -101,7 +121,7 @@ native 错误日志不被抑制。Part budget 约束当前区域，不约束 Des
 
 Detector 的 Sector/Cone 局部子项要求 owner 的均匀、无 shear XYZ 映射。均匀镜像利用区域 X 反射对称性，以等价 proper rotation 保留变换后的 forward/up；非均匀 owner 不解释为椭圆锥/扇区。这是查询配置限制，不是目标层级复制限制。Box 的非均匀正交转换与 Capsule 球帽中心协议另按各自规则处理。
 
-`ConfigureGeometryWorkspace(0.01f, 128, 128, 64)` 设置误差/分段/部件/层级预算。Detector 惰性拥有 Workspace；Stop、禁用、销毁、场景退役和预算替换都会 Dispose，池重启创建新私有场景。当前几何计数描述最后缓存子项，不是全部 Union 的历史总和。
+`ConfigureGeometryWorkspace(0.01f, 128, 128, 64)` 设置误差/分段/部件/层级预算。Detector 按需创建 Workspace。Stop、禁用、销毁、预算替换或采样时发现所属场景变化都会释放它，池重启后按需创建新的私有场景。未经过禁用的迁场见[迁场与采样](Detectors.md#迁场与采样)。当前几何计数描述最后缓存子项，不是全部 Union 的历史总和。
 
 Inspector 保存真实内外半径、aperture、厚度、apex/长度/底半径与 orientation。尺寸 Slider 分别报告变化，未编辑维度保留精确 float 与 override，包括薄环、低于 .001 度开口和 360 度圆环；非法内外半径冲突被拒绝，不夹紧无关字段。
 

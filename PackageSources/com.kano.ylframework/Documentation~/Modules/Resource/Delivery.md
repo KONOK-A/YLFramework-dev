@@ -4,6 +4,14 @@
 
 内容交付建立在官方 Addressables 的 Catalog、内容状态、Bundle 缓存和 Provider 上。框架包安装、内容构建、上传、Player 构建与运行分别验证；安装包不会自动部署内容或初始化服务。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` 依赖 `com.unity.addressables`。普通和签名交付均可选装 `com.kano.ylframework.resource-encryption` 保护 Windows x64 Bundle。 |
+| 程序集 | 运行示例引用 `YLFramework.Runtime`。直接使用官方 `Addressables` 时加 `Unity.Addressables`。构建脚本引用见[作者构建](Authoring.md)。 |
+| 命名空间 | 运行时用 `YLFramework.Resource`，发布端用 `YLFramework.Editor.Resource`。 |
+| 初始化 | 由应用在 Unity 主线程先启动 `ResourceStartup`。普通受控更新在首次业务加载前完成，签名更新在初始化 Addressables 前选版。 |
+| 生命周期与释放 | 消费者先关闭 Scope 并归还 Lease 和自己取得的官方句柄。应用在启动失败或退出时等待原 `startup.StopAsync()`，关闭失败时保留它以便处理。 |
+
 ## 内置与远端内容
 
 1. **配路径。** 随 Player 分发的组优先用默认 Local BuildPath / LoadPath，由官方构建集成放入 `StreamingAssets/aa`。远端组在官方 Groups / Profiles 中指定构建输出目录和 Player 可访问的 URL。如果需要在不重建 Player 的情况下更新目录，还须启用 **Build Remote Catalog**，配置其 BuildPath / LoadPath。
@@ -14,14 +22,20 @@
 
 ## API 边界
 
-| 入口 | 结果 | 不承诺的能力 |
-|---|---|---|
-| `GetDownloadSizeAsync(keys)` | 当前目录下的下载量。签名会话按签名依赖和已验证文件估算 | 不提供内存峰值或未来目录的下载量 |
-| `DownloadDependenciesAsync(keys)` | 官方 Union 依赖下载完成 | 不等于加载业务资产或准备尚未生效的新版本 |
-| `CheckForCatalogUpdatesAsync()` | 只读 ID 快照；官方尝试读取的远端 hash 缺失或读取失败时返回错误 | 不自动激活、清缓存或回滚 |
-| `ApplyCatalogUpdatesAsync(catalogIds)` | 已登记版本变更返回 `true`，无变化返回 `false`；自定义 Locator 只判断是否替换 | 不校验内容字节，不是完整应用版本事务 |
+下表中的 `resources` 指已启动的 `startup.Resources`。启用[签名内容更新](#签名内容更新与重启回滚)后，使用 `updates = startup.ContentUpdates` 管理制品和版本。
 
-keys/IDs 在调用时冻结，空输入不能表示“全部”。取消只结束调用者等待，已经开始的官方工作继续排空。控制操作串行，待真实完成、独立 pin 归还及完成回调栈结束后才启动下一轮；不会按句柄 struct 副本猜所有权。
+| 目标 | 普通交付 | 签名会话 |
+| --- | --- | --- |
+| 查询当前版本下载量 | `resources.GetDownloadSizeAsync(keys)` 按当前 Catalog 估算 | 同一入口按签名依赖与已验证文件估算 |
+| 准备当前版本的依赖 | `resources.DownloadDependenciesAsync(keys)` 按官方 Union 下载依赖，不持有业务资产 | `updates.PrepareActiveAsync(routes)` 按制品路由下载并验证当前清单中的制品及依赖 |
+| 检查更新 | `resources.CheckForCatalogUpdatesAsync()` 交付只读 Catalog ID 快照，读取远端 hash 失败时报告错误 | `updates.CheckAsync()` 返回版本检查结果。调用普通 Catalog 检查会以 `ResourceError.Unsupported` 失败 |
+| 使用新版本 | 在[启动更新窗口](#启动更新窗口)调用 `resources.ApplyCatalogUpdatesAsync(catalogIds)` | 将 `Available` 的检查结果交给 `updates.PrepareAsync(candidate)`，下次冷启动选版。当前会话继续使用原 Catalog |
+
+签名会话中的 `DownloadDependenciesAsync(keys)` 会先检查对应制品是否已经验证并落盘。缺少已验证文件时会以 `ResourceError.SourceUnavailable` 失败。应先调用 `PrepareActiveAsync(routes)`，不能把业务键或 Label 当作制品路由传入。
+
+普通交付中，下载量不代表内存峰值或未来版本的下载量。检查更新不会激活新目录、清缓存或回滚。Apply 在已登记版本变化时返回 `true`，无变化时返回 `false`，对自定义 Locator 只判断是否替换。它不校验内容字节，也不保证应用版本整体切换成功。
+
+`ResourceSystem` 在调用时固定传入的键或 Catalog ID，空输入不能表示“全部”。取消只结束调用者等待，已经开始的官方工作继续排空。Catalog 控制操作串行，待操作完成、独立引用归还及完成回调栈退出后才启动下一轮。
 
 ## 启动更新窗口
 
@@ -29,7 +43,7 @@ keys/IDs 在调用时冻结，空输入不能表示“全部”。取消只结�
 
 YL 仅在应用启动时允许切换 Catalog：先更新，再开放业务资源、Core/Audio 与 Localization 绑定。官方 Apply 尚在途时，业务入口拒绝加载，即使调用者已取消等待。第一次业务加载会封闭窗口；同进程重启 YL 服务不能重新获得更新权限。运行中可检查版本并下载当前 Catalog 已知内容，新目录安排到下次应用启动。
 
-受控更新须显式开启。下面是 Unity 主线程 async 方法体片段，业务 asmdef 引用 `YLFramework.Runtime` 并导入 `YLFramework.Resource`。`startup` 是应用字段；即使更新失败也不要丢弃它，应用按[停止与诊断](../Resource.md#停止与诊断)收尾后再决定退出或离线策略。
+**方法片段** 在应用组合根的主线程 `async` 方法里开启受控更新。文件导入 `YLFramework.Resource`，类中声明 `private ResourceStartup startup;`。若启动或更新抛错，先按[停止与诊断](../Resource.md#停止与诊断)收尾，再决定退出或离线策略。
 
 ```csharp
 var configuration = new ResourceConfiguration(enableStartupCatalogUpdates: true);
@@ -46,7 +60,7 @@ if (ids.Count != 0)
 
 组合根须保证本方最先组织初始化，并协调外部 Init/Check/Update。启用时，在官方 Initialize 前通过官方 JsonAssetProvider/ResourceManager 读取同一路径的真实 `settings.json`，确认 `DisableCatalogUpdateOnStartup=true`。已有 locators、自定义 Internal ID 变换、Web 请求覆盖或替代 runtime JSON Provider 时，无法证明官方初始化会读到同一来源，因此拒绝受控更新；默认仅加载模式不接管这些配置。
 
-公开 API 不能可靠检测另一个入口尚在途的初始化，因此不能宣称 YL 自动证明了全进程顺序。该选项不是额外配置数据库，也不能代替应用自己的初始化协调。外部已经初始化时仍支持加载共存，但不能接管该次启动更新。默认不启用时 Check/下载仍可用，Apply 明确拒绝。
+公开 API 不能可靠检测另一个入口尚在途的初始化，应用须自行协调全进程的初始化顺序。外部已经初始化时仍支持加载共存，但不能接管该次启动更新。普通交付未启用启动更新时仍可检查 Catalog 和下载依赖，不能执行 Apply。签名会话须保持 `enableStartupCatalogUpdates` 关闭。
 
 Addressables 可能回退到缓存或内置目录。远端 hash 缺失、读取失败或与官方登记版本不一致时，YL 不把这次回退算作更新成功，也不撤销 Unity 已完成的 Locator 变更。应用决定重试、退出或明确的离线策略。YL 和 Localization 各归还自己的操作；YL 停止不清全局 locators、providers、缓存或外部 Handle。
 
@@ -64,7 +78,9 @@ Addressables 可能回退到缓存或内置目录。远端 hash 缺失、读取�
 
 发布首个支持该协议的 A 时，在 Player 中预置受信 RSA-3072 公钥、应用、渠道、平台、兼容标识、启动配置摘要和发布来源。发布端签名覆盖清单的原始 UTF-8 字节，私钥留在发布端。安装目录的 `StreamingAssets/aa` 包含固定的 `settings.json`、A 的 Catalog 和本地制品，以及 `yl-content-manifest.json` 和分离签名 `yl-content-manifest.sig`。先按[签名版本发布](Authoring.md#签名版本发布)构建和核对这些文件，再构建 A。
 
-Player 的 `ResourceContentManifestTrust` 接收内置公钥的 `RSAParameters`（模数、指数）和允许下载的 HTTPS 目录。公告 URL 也须位于受信目录。组合根可使用下面的主线程方法体。`trust`、`announcementUri` 和 `startup` 由应用持有。
+Player 的 `ResourceContentManifestTrust` 接收内置公钥的 `RSAParameters`（模数、指数）和允许下载的 HTTPS 目录。公告 URL 也须位于受信目录。
+
+**方法片段** 签名交付时用以下主线程 `async` 方法体替换[普通启动更新](#启动更新窗口)，沿用其导入、`startup` 字段和失败收尾。应用传入 `ResourceContentManifestTrust trust` 与 `System.Uri announcementUri`。
 
 ```csharp
 const uint playerBaselineGeneration = 0;
@@ -111,8 +127,10 @@ var content = updates.ReadState();
 
 ### 查询本应用的补丁缓存
 
-用当前安装的信任配置和存储目录构造 ResourceContentUpdates 后，可以在启动内容会话前查询。
+用当前安装的信任配置和存储目录构造 `ResourceContentUpdates` 后，可以在启动内容会话前查询。
 每个文件按逻辑长度计数，已下载的可选章节及依赖和启动内容使用相同的保留规则。签名引用的磁盘制品须核对长度与 SHA-256，身份无法确认时将该制品标为归属未确认。
+
+**方法片段** 在主线程 `async` 方法中传入上文的 `ResourceContentUpdates updates` 和 `System.Threading.CancellationToken cancellationToken`，文件导入 `UnityEngine` 和 `YLFramework.Resource`。查询取消或失败时由调用方处理异常。
 
 ~~~csharp
 var report = await updates.InspectCacheAsync(cancellationToken);
@@ -121,9 +139,13 @@ Debug.Log($"Retained {report.Retained.Bytes} ({report.Retained.Certainty})");
 Debug.Log($"Candidates {report.CleanupCandidates.Bytes} ({report.CleanupCandidates.Certainty})");
 Debug.Log($"Undetermined {report.Undetermined.Bytes} ({report.Undetermined.Certainty})");
 foreach (var file in report.Files)
+{
     Debug.Log($"{file.RelativePath} {file.Kind} {file.Bytes} {file.Disposition} {file.Retention}");
+}
 foreach (var issue in report.Issues)
+{
     Debug.Log(issue);
+}
 ~~~
 
 `Exact` 表示确数，`ObservedLowerBound` 表示仅观测下界，`Unknown` 时 `Bytes` 为空。

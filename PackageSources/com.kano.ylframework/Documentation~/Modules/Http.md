@@ -2,51 +2,89 @@
 
 > [文档首页](../README.md) · [架构](../Architecture.md) · [资源](Resource.md)
 
-`YLFramework.Http` 提供 Unity 主线程上的轻量 HTTP 请求。它独占每笔传输，由 UnityWebRequest 的原生 completed 单独驱动完成，不创建或依赖协程宿主；不管理认证、重试、下载缓存或全局任务队列，资源发布与更新使用 Resource 自己的流程。
+轻量 HTTP 请求使用 UnityWebRequest 的原生完成通知，无需协程宿主。认证、重试与缓存策略由应用负责。
+
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`。使用主包声明的 UnityWebRequest 和 Json.NET。 |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.Http` |
+| 初始化 | 在有效 Play 会话的 Unity 主线程调用 `HttpManager`，请求立即尝试启动。 |
+| 生命周期与释放 | 请求自动释放原生传输。提前退出时由发起方在原线程 `Abort()`，静态事件须配对退订。 |
 
 ## 入口与用法
 
-源码为 [`HttpManager`](../../Runtime/Systems/Http/HttpManager.cs) 和 [`SendWebRequest`](../../Runtime/Systems/Http/SendWebRequest.cs)，均属于 `YLFramework.Runtime`，无需挂载组件。
+源码见 [HttpManager](../../Runtime/Systems/Http/HttpManager.cs) 和 [SendWebRequest](../../Runtime/Systems/Http/SendWebRequest.cs)。
 
 | 入口 | 请求内容 |
 | --- | --- |
 | `Get(url, param, headers)` | 追加 query，保留原 query / fragment；键值分别编码，数值使用 InvariantCulture |
 | `PostForm(url, param, headers)` | UTF-8 URL 编码表单，null 字段值为空字符串 |
 | `PostJson(url, dictionary, headers)` | Json.NET 序列化字典；null 字典为 JSON null |
-| `PostBody(url, json, headers)` | 原样提交非 null JSON 字符串，不验证 JSON 内容 |
+| `PostBody(url, json, headers)` | 原样提交 JSON 字符串，不验证 JSON 内容。传入 null 时请求因参数错误而失败 |
 | `Put(url, param, headers)`、`Delete(url, param, headers)` | UTF-8 JSON 字典请求体 |
 
 地址必须是绝对 HTTP / HTTPS URI；参数字典和 headers 可以传 null。默认原生 timeout 为 5 秒，headers 可覆盖初始 Content-Type。入口立即尝试启动，构造、参数或配置失败通过返回请求表达。
 
-下面是有效 Play 会话的主线程协程片段，`url` 由应用提供：
+**完整示例** 将 `HttpGetExample.cs` 挂到场景对象上，把 `url` 设置为允许访问的测试地址。进入 Play 时发送一次 GET，停用时取消本组件未完成的请求。
 
 ```csharp
+using System.Collections;
+using UnityEngine;
 using YLFramework.Http;
 
-var request = HttpManager.Get(url, null, null);
-yield return request;
+public sealed class HttpGetExample : MonoBehaviour
+{
+    [SerializeField] private string url;
+    private SendWebRequest _pending;
 
-if (request.Status == HttpRequestStatus.Succeeded)
-{
-    UnityEngine.Debug.Log(request.Text);
-}
-else
-{
-    UnityEngine.Debug.LogWarning($"{request.Status}: {request.Error}");
+    private IEnumerator Start()
+    {
+        var request = HttpManager.Get(url, null, null);
+        if (!this || !isActiveAndEnabled)
+        {
+            request.Abort();
+            yield break;
+        }
+
+        _pending = request;
+        yield return request;
+        if (!ReferenceEquals(_pending, request))
+        {
+            yield break;
+        }
+
+        _pending = null;
+        if (request.Status == HttpRequestStatus.Succeeded)
+        {
+            Debug.Log($"请求成功，HTTP 状态码 {request.ResponseCode}");
+        }
+        else
+        {
+            Debug.LogWarning($"请求结束，状态为 {request.Status}");
+        }
+    }
+
+    private void OnDisable()
+    {
+        var request = _pending;
+        _pending = null;
+        request?.Abort();
+    }
 }
 ```
 
-在 `async Task` 方法中可等待同一请求，不需要另一套 GetAsync/PostAsync：
+**方法片段** 文件顶部引入 `System.Threading.Tasks` 和 `YLFramework.Http`。在 `async Task` 方法中接收发起方传入的 `SendWebRequest pending`。下例只等待已有请求，提前取消仍由发起方负责。
 
 ```csharp
-var request = await HttpManager.Get(url, null, null).AsTask();
+var request = await pending.AsTask();
 if (request.Status == HttpRequestStatus.Succeeded)
 {
-    UnityEngine.Debug.Log(request.Text);
+    UnityEngine.Debug.Log($"请求成功，HTTP 状态码 {request.ResponseCode}");
 }
 else
 {
-    UnityEngine.Debug.LogWarning($"{request.Status}: {request.Error}");
+    UnityEngine.Debug.LogWarning($"请求结束，状态为 {request.Status}");
 }
 ```
 
@@ -58,14 +96,14 @@ await 不会把发送移到后台，也不表示业务成功或自动取消；�
 - 完成后读取 `ResponseCode`、`ResponseHeaders`、`Text`、`Data`、`NativeResult` 和 `Error`；这些是脱离原生传输的快照，协议失败也保留可读取的响应正文。`Exception` 保存构造、配置、发送或快照处理的异常。
 - `ResponseHeaders` 为独立、只读且按 OrdinalIgnoreCase 查询的快照；`Data` 已脱离 Handler，但返回数组本身允许调用者修改。轻量请求同时物化 Text/Data，不用于有界内存的大文件或资源续传。
 - `NativeResult` 在尚未取得原生快照时保持默认值，不能代替 Status；`ElapsedSeconds` 为创建到提交终态的未缩放耗时，进行中不实时更新。
-- `Progress` 本轮只表达等待中 0、结束后 1，不是实时上传/下载进度。
+- `Progress` 等待中为 0，结束后为 1，不表示实时上传或下载进度。
 - `Abort()` 必须在创建请求的接受线程调用，跨线程调用会抛异常；它幂等，只停止本请求拥有的传输，不撤销服务器已执行的副作用。终态后在接受线程调用不改变结果。
 - 执行会话退出或启动门禁关闭时，未完成请求进入 Invalidated 并释放自有传输和 Handler；构造、配置或发送异常进入 Failed。协程宿主失活/销毁不影响 HTTP，`Module.Close` 也不等于关闭全局 HTTP。
 - 普通完成通知和 Task 完成前先释放原生资源；观察或通知异常不反写 HTTP 终态，也不阻止资源收尾。Task 返回已结束请求，失败、取消或失效仍须检查 Status。
 
 ## 发送前与完成观察
 
-`HttpManager.PreWebRequest` / `PostWebRequest` 是静态事件，使用 `+=` / `-=` 管理订阅；HTTP 会话重置会清空订阅，新 Play 需要重新注册。它们不是按请求隔离的配置链，并发请求的不同配置需由应用明确区分；本轮不引入新的配置体系。
+`HttpManager.PreWebRequest` 和 `PostWebRequest` 是静态事件。使用 `+=` 和 `-=` 配对订阅，HTTP 会话重置后需重新注册。回调会收到不同请求，并发时请先确认目标请求再修改配置。
 
 | 事件 | 可做的事与所有权 |
 | --- | --- |
@@ -80,9 +118,6 @@ await 不会把发送移到后台，也不表示业务成功或自动取消；�
 
 - `AddCompleteEvent` 在请求已结束时立即同步调用新增订阅；异常会传给注册者。常规通知按注册顺序执行，不逐个隔离回调异常。需要解绑时保存同一委托并配对调用 `RemoveCompleteEvent`。
 - 完成时自动断开保存的订阅，迟到订阅仅即时执行而不再保存；尚未完成时局部 owner 退出只清自己的委托，不调用 `RemoveAllCompleteEvent` 清其他消费者。移除普通订阅不会移除 Task 等待。
-- `IsDone` 不代表成功，以本请求的 `Status` 与响应快照为准。HTTP 自行保证稳定终态与独占传输取消，不把基类 Abort 当作统一取消协议。
-- HTTP 自管终态与独占传输；View/Panel、Audio、Resource 的取消、租约和共享生产者遵循各自合同，不由这个基类统一接管。
-
-旧的字典重载改为 `PostJson`，传入 null 字典时发送 JSON null。字符串继续使用 `PostBody`，传入 null 字符串会产生参数错误。两种调用均不再需要为 null 加类型转换。
+- HTTP 的 `Abort()` 只取消本请求拥有的传输。View、Panel、Audio 和 Resource 按各自的取消与资源归还规则处理。
 
 HTTP 不接管文件日志；应用需要时显式启用 [Logging](Logging.md)。

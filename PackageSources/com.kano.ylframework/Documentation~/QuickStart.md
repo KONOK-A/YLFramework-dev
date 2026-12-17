@@ -2,7 +2,15 @@
 
 > [安装指南](Installation.md) · [文档首页](README.md)
 
-本例用一个实例事件完成“注册、发送、退订”，不需要 Root、Module、Resource 或任何选装包。
+本例用实例事件演示注册、发送和退订。
+
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`。本例不需要选装包、Root 或 Module。 |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.Events` |
+| 初始化 | 等待主包编译完成，将脚本挂到已激活的 GameObject。 |
+| 生命周期与释放 | 脚本自行退订，方法结束时释放事件通道。 |
 
 ## 准备
 
@@ -10,7 +18,7 @@
 
 ## 第一个脚本
 
-在使用工程的 `Assets` 自有目录中新建 `EventQuickStart.cs`，内容如下，将组件挂到一个活动 GameObject：
+**完整示例** 在 `Assets` 下新建 `EventQuickStart.cs`，将组件挂到一个已激活的 GameObject，进入 Play 后查看 Console。
 
 ```csharp
 using UnityEngine;

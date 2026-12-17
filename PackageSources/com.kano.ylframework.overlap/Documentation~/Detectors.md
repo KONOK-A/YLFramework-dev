@@ -4,25 +4,47 @@
 
 `OverlapDetector2D` / `OverlapDetector3D` 在自身所属的真实物理场景中持续观测，并只对完整快照提交接触差分。它们不是 Cast 控制器，也不会驱动物体移动。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.overlap` 依赖 `com.kano.ylframework`、`com.unity.modules.physics` 和 `com.unity.modules.physics2d`，无需其他选装包。 |
+| 程序集 | 业务 asmdef 直接引用 `YLFramework.Overlap`。Unity 自动加载 `YLFramework.Overlap.Editor` 中的内置 Inspector。 |
+| 命名空间 | `YLFramework.Overlap` |
+| 初始化 | 配置局部形状和过滤器后启用组件。默认随启用启动，手动模式须调用 `Sample()`。 |
+| 生命周期与释放 | 业务方调用 `Stop()` 或禁用组件，Detector 释放接触和自有 Workspace。订阅方解除自己的事件监听。 |
+
 ## 配置局部 Union
 
 添加对应 Detector，在 Inspector 的「几何」中展开「局部形状并集」，再到「过滤」设置接触过滤条件。也可用对应 shape 工厂构造局部数值，再赋值 `new OverlapComposite2D(localShapes)` / `new OverlapComposite3D(localShapes)` 给 `Composite`。
 
-例如在已经取得 `OverlapDetector2D detector` 的主线程方法内：
+**完整示例** 将以下代码保存为 `CircleDetection.cs`。在主线程传入已启用的二维 Detector 和目标层，配置一次并立即手动采样。
 
 ```csharp
-detector.Composite = new OverlapComposite2D(
-    OverlapShape2D.Circle(Vector2.zero, 1f));
-var nativeFilter = new ContactFilter2D { useTriggers = false };
-nativeFilter.SetLayerMask(targetLayers);
-detector.Filter = new OverlapFilter2D(nativeFilter);
-detector.ConfigureCapacity(32, 256, growBuffer: true);
-detector.SamplingMode = OverlapSamplingMode.Manual;
-detector.StartDetection();
-detector.Sample();
+using UnityEngine;
+using YLFramework.Overlap;
+
+public static class CircleDetection
+{
+    public static bool StartAndSample(OverlapDetector2D detector, LayerMask targetLayers)
+    {
+        if (!detector || !detector.isActiveAndEnabled)
+        {
+            return false;
+        }
+
+        detector.Composite = new OverlapComposite2D(
+            OverlapShape2D.Circle(Vector2.zero, 1f));
+        var nativeFilter = new ContactFilter2D { useTriggers = false };
+        nativeFilter.SetLayerMask(targetLayers);
+        detector.Filter = new OverlapFilter2D(nativeFilter);
+        detector.ConfigureCapacity(32, 256, growBuffer: true);
+        detector.SamplingMode = OverlapSamplingMode.Manual;
+        detector.StartDetection();
+        return detector.Sample();
+    }
+}
 ```
 
-此处 `targetLayers` 是调用方明确提供的 LayerMask，Detector 必须已启用。与一次性 Query 不同，Composite 中的 shape 使用 owner 的局部坐标，不能直接填世界中心。
+返回 false 时先检查组件是否存在且启用，再按[采样与停止](#采样与停止)核对本轮状态。后续只需调用 `detector.Sample()`，结束时由调用方执行 `detector.Stop()`。Composite 中的形状使用组件所在物体的局部坐标，不能直接填世界中心。
 
 配置复制形状值，不包含 Unity 对象引用或运行状态。共享一个配置不共享缓冲、接触或观察者；单子项也走相同 Union/diff 路径，空 Union 合法。忽略 Collider/root 属于组件及场景或 Prefab instance，不属于共享几何值。
 
@@ -47,7 +69,7 @@ detector.Sample();
 | `FixedUpdate` | 使用 scaled 固定步长，在 FixedUpdate 回调采样 |
 | `UnscaledUpdate` | Update 中用 `Time.unscaledDeltaTime`，timeScale 为零仍可采样 |
 
-Frequency 必须有限且大于零，每个引擎回调至多采样一次，不为漏掉的历史间隔补跑多次。FixedUpdate 不承诺暂停时引擎仍发送回调。Stop、禁用、销毁及场景退役会释放检测器自有曲面 Workspace，池重启后按需重新创建。
+Frequency 必须有限且大于零，每个引擎回调至多采样一次，不为漏掉的历史间隔补跑多次。FixedUpdate 不承诺暂停时引擎仍发送回调。Stop、禁用和销毁会释放检测器自有曲面 Workspace，池重启后按需重新创建。迁场时的释放取决于是否经过禁用，见[迁场与采样](#迁场与采样)。
 
 `Sample()` 也可能在提交后，因通知回调中的 Stop、重配置或嵌套 Sample 使周期失效而返回 false。不要只凭 false 推断没有提交或通知，应结合 `LastQuery` 和当前运行状态处理。
 
@@ -84,11 +106,16 @@ Point 不是法线、穿透深度或连续接触解算。Enter/Stay 更新 Point
 | `FilterChanged` / `Reconfigured` / `Separated` | 完整观测中的其他离开，依相应变更原因区分 |
 | `Stopped` | 显式 Stop |
 | `Disabled` | Detector 禁用或池归还 |
-| `SceneChanged` | 没有经过禁用的物理场景切换 |
+| `SceneChanged` | Detector 未经过禁用，采样时发现所属 Unity Scene 的 `handle` 已改变 |
 
-Unity 通常在 owner 销毁或移动到另一 local physics scene 前先禁用组件，不额外编造第二次 owner-destroyed Exit。
+### 迁场与采样
 
-没有经过禁用的迁场会先发出 `SceneChanged`。若退出回调内嵌套采样、重配置或停止后立即重启，外层 `Sample()` 返回 false，旧接触仍会释放。下一次有效采样才提交新场景的接触。
+二维和三维 Detector 都比较 `gameObject.scene.handle`。即使两个 Unity Scene 共用同一个物理场景，迁移 Detector 后也可能对同一目标先发出原因为 `SceneChanged` 的 `Exited`，再发出 `Entered`。只切换活动场景而未迁移 Detector 不会触发这一判断。
+
+- 迁场经过 `OnDisable` 时，按 `Disabled` 释放旧接触及 Workspace，不会为同一批接触再发一次 `SceneChanged`。宿主销毁时同样不会追加第二次离开通知。
+- 迁场未经过禁用时，运行中的 Detector 在下一次 `Sample()` 比较场景标识。默认 Manual 模式下，迁场本身不会刷新 `LastComplete` 或释放旧 Workspace。需要立即更新时，在迁移完成后主动采样。
+
+检测到变化后先释放旧 Workspace 和接触，按 `SceneChanged` 通知离开。若本轮未被打断，可在同一次采样中提交新场景的接触。若退出回调内嵌套采样、重配置或停止后立即重启，外层 `Sample()` 返回 false，旧接触仍会释放，下一次有效采样才提交新场景的接触。
 
 ### 回调内重入与异常
 
@@ -112,8 +139,8 @@ Stop/禁用立即改变运行意图，但当前 UnityEvent 批次结束后才清
 
 两个 Detector Inspector 都通过 SerializedObject 编辑配置，支持 Undo 和 Prefab instance override。默认展开「几何」「采样」「过滤」，按需展开「容量与几何预算」和「事件」。
 
-- 二维持久保存原生 ContactFilter2D 的层、Trigger、深度与法线策略。三维触发器选项为 `Ignore` 和 `Collide`。旧配置中的 `UseGlobal` 等非法值会显示诊断，直到明确选择合法值。
-- 程序化赋值 Filter 立即更新同一 backing state，下一次 Sample 不会恢复旧 Inspector 副本。
+- 二维保存原生 ContactFilter2D 的层、Trigger、深度与法线策略。三维触发器只接受 `Ignore` 和 `Collide`。若配置为 `UseGlobal` 等无效值，请按 Inspector 诊断明确选择合法值。
+- 通过脚本设置 `Filter` 后，下一次 `Sample()` 使用更新后的值。
 - 二维「几何输入」可选择「局部形状并集」「区域局部坐标」或「区域 Transform 节点」。Area 校验、选中 Gizmos 和相邻节点对预览复用 Runtime 世界 AABB 转换，节点从 Inspector 编辑。
 - 非法序列化值保持可见并在查询前拒绝。共享 Prefab asset Inspector 只读，需要编辑时进入 Prefab Mode 或选择 instance，保存由用户明确执行，不自动保存场景。
 - 多选时，先统一几何输入或子形状类型，再编辑对应尺寸和节点。二维子形状的中心以及共享同一局部位置字段的三维子形状仍可多选编辑。运行诊断、Handle 和物理预览需要单选实例。

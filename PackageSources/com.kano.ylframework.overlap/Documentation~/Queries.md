@@ -4,9 +4,17 @@
 
 Query 观测某个世界区域的重叠对象，Cast 沿明确世界方向扫掠单一形状。所有调用均为主线程同步操作，不创建持续监听，也不替调用方同步或模拟物理世界。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.overlap` 依赖 `com.kano.ylframework`、`com.unity.modules.physics` 和 `com.unity.modules.physics2d`，无需其他选装包。 |
+| 程序集 | 业务 asmdef 直接引用 `YLFramework.Overlap`。 |
+| 命名空间 | `YLFramework.Overlap` |
+| 初始化 | 无需挂组件。物理位姿就绪后，在主线程传入世界形状、过滤器和非空结果数组。 |
+| 生命周期与释放 | 调用方复用数组，曲面 Query 结束使用后由创建者 `Dispose()` Workspace。物理场景和命中对象均为借用。 |
+
 ## 最小查询
 
-以下完整方法接受可复用数组，只查询默认二维物理场景的非 Trigger 对象。数组由外部 owner 分配和复用，不应在每帧调用前重新分配。
+**完整示例** 将以下代码保存为 `NearbyQuery.cs`。在主线程传入中心、目标层和可复用的非空数组，只查询默认二维物理场景中的非 Trigger 对象。
 
 ```csharp
 using UnityEngine;
@@ -26,7 +34,7 @@ public static class NearbyQuery
 }
 ```
 
-调用后先检查返回的 Status，再消费 `[0, Count)`。`MayBeTruncated` 的结果可以用于明确允许部分结果的业务，但不能提交“未见对象已经离开”的判断。
+调用后先检查返回的 `Status`。`Complete` 时读取 `[0, Count)`。`MayBeTruncated` 只适用于允许部分结果的业务，不能据此判断未见对象已离开。`Invalidated` 时读取 `InvalidationReason`，处理原因后重新查询。
 
 ## 世界形状与缓冲
 

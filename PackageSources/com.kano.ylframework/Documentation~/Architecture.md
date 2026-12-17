@@ -14,7 +14,7 @@
 | Prefabs / Resources | 随包的默认模板与运行资产 |
 | `Documentation~` / `Samples~` | 随包手册与可导入样例 |
 | 选装包 | 见[选装能力与包 ID](README.md#选装能力)；程序集依赖见下表 |
-| `Plugins/BouncyCastle/SOURCE.txt` | 旧加密实现的来源记录；不包含运行 DLL |
+| `Plugins/BouncyCastle/SOURCE.txt` | 仅保留第三方来源记录，不包含运行时 DLL |
 | `Assets/Tests/YLFramework` / `Tools` | 源码仓库的测试和工具，不进入产品包 |
 | `Assets/YLFrameworkData` | 使用工程自己的配置与生成内容，不属于框架包输入 |
 

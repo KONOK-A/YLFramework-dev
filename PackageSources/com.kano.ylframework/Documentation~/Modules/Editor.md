@@ -2,6 +2,14 @@
 
 > [文档首页](../README.md) · [架构](../Architecture.md) · [Attributes](Attributes.md) · [Help](Help.md)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`。选装包提供各自的菜单和作者工具。 |
+| 程序集 | 扩展工具引用 `YLFramework.Editor`。直接使用框架运行时类型时另引 `YLFramework.Runtime`。 |
+| 命名空间 | 公共工具使用 `YLFramework.Editor.Common`，其他工具按模块引入。 |
+| 初始化 | 从 Unity 顶栏 `YLFramework` 打开工具。自定义扩展放在仅限 Editor 的程序集。 |
+| 生命周期与释放 | 由工具管理窗口、订阅和临时资源。使用工程持有生成的资产和配置。 |
+
 ## 编辑器入口
 
 从 Unity 顶栏的 `YLFramework` 打开工具。选装包按安装组合提供对应命令。导入带有编辑器工具的样例后，可在 `样例` 中找到创建命令。
@@ -23,9 +31,7 @@
 - **Inspector** 中的本地化组和引用字段通过上下文菜单 `YLFramework/本地化` 提供校验、复制或定位操作。添加组件时可在 `Add Component/YLFramework` 下按分类查找，也可搜索英文组件名。
 - **Project Settings → YLFramework** 提供「分析器规则」和选装的 Buff 设置页。脚本定位分析器时使用 `Project/YLFramework/Analyzers`。
 
-升级时，请同步使用 `EditorApplication.ExecuteMenuItem` 的外部脚本。原 `Window/YLFramework` 下的配置窗口已移至「数据」或「玩法」，原 `Tools/YLFramework` 下的脚本绑定命令已移至「维护」。脚本绑定刷新会扫描对应配表并保存资产。原 `YLFramework/Resource/工作台` 现为 `YLFramework/资源工作台`。
-
-编辑器脚本升级时，请移除对 `YLFramework.Editor.Tools.ClearLog.MenuClicked()` 和 `OpenFolder.OpenPackageFolder()` 的调用。清空日志可使用 Unity Console 的 **Clear**。原目录命令打开的是工程根目录，脚本可通过 `Directory.GetParent(Application.dataPath).FullName` 获取路径。定位持久化数据仍可调用 `OpenFolder.OpenPersistentFolder()`。使用 Asset FSM 的项目也请移除对已退役的 `FsmAboutWindow` 的引用。
+通过 `EditorApplication.ExecuteMenuItem` 调用命令时，传入完整菜单路径，例如 `"YLFramework/资源工作台"`。刷新脚本绑定会扫描对应配表并保存资产。定位持久化数据目录可调用 `YLFramework.Editor.Tools.OpenFolder.OpenPersistentFolder()`。
 
 ## 扩展开发
 

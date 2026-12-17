@@ -6,9 +6,19 @@
 
 运行时源码为 [`SerializedDictionary.cs`](../../Runtime/Foundation/Serialization/SerializedDictionary.cs)，属于 `YLFramework.Runtime`；原生 Inspector 为 [`SerializedDictionaryDrawer.cs`](../../Editor/Foundation/Serialization/SerializedDictionaryDrawer.cs)，属于 `YLFramework.Editor`。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`。JSON 示例使用主包声明的 Json.NET。 |
+| 程序集 | `YLFramework.Runtime`。JSON 示例在启用 `overrideReferences` 时需显式引用 `Newtonsoft.Json.dll`。 |
+| 命名空间 | `YLFramework.Serialization` |
+| 初始化 | 在组件中声明可序列化字段。编辑器自动提供 Inspector 绘制。 |
+| 生命周期与释放 | 字典随持有对象保存和加载。移除条目不会销毁其引用的外部资源。 |
+
 ## 最小用法
 
-业务 asmdef 引用 `YLFramework.Runtime`，组件字段使用 `[SerializeField]`。可直接声明泛型字段，也可定义带 `[Serializable]` 的具体非泛型子类。
+可直接声明泛型字段，也可定义带 `[Serializable]` 的具体非泛型子类。
+
+**完整示例** 保存为 `ScoreConfig.cs` 并挂到场景对象上。在 Inspector 添加一条记录，用 `TryReadScore` 读取或用 `SetScore` 写入。
 
 ```csharp
 using UnityEngine;
@@ -68,12 +78,11 @@ Unity 保存 `datas` 列表，每行使用 `Key` / `Value` 字段；列表是事
 
 ## JSON 边界
 
-Json.NET 按标准字典合同输出裸对象，只保存有效投影，不输出 Unity 的 `datas/Key/Value` 原始行或无效条目：
+Json.NET 按标准字典合同输出裸对象，只保存有效投影，不输出 Unity 的 `datas/Key/Value` 原始行或无效条目。
+
+**方法片段** 引入 `Newtonsoft.Json` 和 `YLFramework.Serialization`，在普通方法中验证两条记录的序列化和读取。
 
 ```csharp
-using Newtonsoft.Json;
-using YLFramework.Serialization;
-
 var scores = new SerializedDictionary<string, int>();
 scores.Add("a", 2);
 scores["b"] = 4;

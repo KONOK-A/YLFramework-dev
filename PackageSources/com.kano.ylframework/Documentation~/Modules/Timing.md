@@ -4,9 +4,17 @@
 
 本页导航：[投递与时钟](#投递入口) · [状态与控制](#任务状态与控制) · [命名与范围](#命名与-timerscope) · [复用与收集](#显式复用与收集) · [生命周期](#宿主与生命周期) · [终态等待](#终态等待)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`，无需选装包、UI 或资源服务。 |
+| 程序集 | 业务 asmdef 引用 `YLFramework.Runtime`。 |
+| 命名空间 | `YLFramework.Timing`。 |
+| 初始化 | Play 期间首次在主线程向 `Timer` 投递时自动创建驱动，无需 Root 或 Module。也可自行创建 `TimerScheduler` 并调用 `Advance`。 |
+| 生命周期与释放 | 所有者提前结束时取消句柄，释放自建的 Scope、复用槽或手动调度器。应用关闭默认服务时调用 `Timer.Shutdown()`。 |
+
 ## 定位
 
-提供 Scaled / Unscaled 秒、rendered frame、有限 / 无限周期、暂停、精确句柄、Scope、显式复用与 GameObject 生命周期绑定。默认服务和手动实例共享 Foundation 到期调度内核；不需要 Root、Module 或手动挂载驱动。
+提供 Scaled / Unscaled 秒、rendered frame、有限 / 无限周期、暂停、精确句柄、Scope、显式复用与 GameObject 生命周期绑定。默认服务和手动实例共享 Foundation 到期调度内核。
 
 逐帧进度、插值、条件和动作树仍交给 ActionKit。Timer 不改写 Action 的首步、Delay、Sequence、Repeat 或执行所有权，也不接管 Audio 播放链。
 
@@ -20,23 +28,20 @@
 
 ## 位置与接入
 
-- 运行时：[`Runtime/Foundation/Timing/`](../../Runtime/Foundation/Timing/)，归属 `YLFramework.Runtime`，namespace 为 `YLFramework.Timing`。
-- 业务 asmdef 显式引用 Runtime；计时的中立源码不消费 Core/Systems/Utilities、Root/UI 或外部资源后端。Runtime 主体保留必要 UGUI/Json.NET 依赖。
-- `Internal/` 的 run、堆、生命周期监听和默认驱动均为实现细节，不公开可写堆字段。
-- Inspector 组件 [`TimerObject`](../../Runtime/Foundation/Timing/Components/TimerObject.cs) 位于 `Timing/Components/`，使用 `delay`、`ignoreTimeScale`、`onCompleted` 与 `onAborted` 配置每次启用的计时。默认 TimerDriver 自动建立，不手动挂载。
+- 运行时位于 [`Runtime/Foundation/Timing/`](../../Runtime/Foundation/Timing/)。Inspector 组件 [`TimerObject`](../../Runtime/Foundation/Timing/Components/TimerObject.cs) 使用 `delay`、`ignoreTimeScale`、`onCompleted` 与 `onAborted` 配置每次启用的计时。
 - 源码入口：[`Timer.cs`](../../Runtime/Foundation/Timing/Timer.cs)、[`TimerScheduler.cs`](../../Runtime/Foundation/Timing/TimerScheduler.cs)、[`TimerHandle.cs`](../../Runtime/Foundation/Timing/TimerHandle.cs)、[`TimerScope.cs`](../../Runtime/Foundation/Timing/TimerScope.cs)。
 
 ## 投递入口
 
-```csharp
-using UnityEngine;
-using YLFramework.Timing;
+**方法片段** 在 `MonoBehaviour.Start` 中投递，文件顶部引入 `UnityEngine` 和 `YLFramework.Timing`。第一项立即取消，GameObject 停用时取消其余尚未完成的任务。
 
+```csharp
 var once = Timer.Delay(1, () => Debug.Log("completed")); // 默认 Unscaled。
-var scaled = Timer.Delay(1, clock: TimerClock.Scaled); // null callback 可用于纯等待。
-var repeat = Timer.Repeat(0, 1, tick => Debug.Log(tick), count: 5);
-var frames = Timer.DelayFrames(2);
 once.Cancel(); // 仅取消捕获的 run，不关闭宿主。
+
+Timer.Delay(1, clock: TimerClock.Scaled).BindTo(gameObject); // 省略回调，供纯等待使用。
+Timer.Repeat(0, 1, tick => Debug.Log(tick), count: 5).BindTo(gameObject);
+Timer.DelayFrames(2).BindTo(gameObject);
 ```
 
 - `Timer.Delay` / `Repeat` 默认 Unscaled，显式 `TimerClock.Scaled` 受 timeScale 影响；`DelayFrames` / `RepeatFrames` 按渲染 Update 帧，不按 FixedUpdate 或 Action.Execute 次数。
@@ -71,19 +76,15 @@ once.Cancel(); // 仅取消捕获的 run，不关闭宿主。
 
 ## 命名与 TimerScope
 
+**方法片段** 在下文 `ScopedTimerExample.OnEnable` 中保留 `_scope = new TimerScope();`，用以下代码替换原来的 `_scope.Delay(...)`。组件停用时仍由 `OnDisable` 释放范围。
+
 ```csharp
-using UnityEngine;
-using YLFramework.Timing;
+var run = _scope.PostNamed("refresh", 1, 1, tick => Debug.Log(tick), count: null);
 
-var scope = new TimerScope();
-var run = scope.PostNamed("refresh", 1, 1, tick => Debug.Log(tick), count: null);
-
-scope.Pause("refresh");
+_scope.Pause("refresh");
 Debug.Log(run.RemainingSeconds);
-scope.Resume("refresh");
-scope.ReplaceNamed("refresh", 2, () => Debug.Log("replacement"));
-// 所有者结束时关闭范围，取消命名与匿名任务；不关闭 Timer。
-scope.Dispose();
+_scope.Resume("refresh");
+_scope.ReplaceNamed("refresh", 2, () => Debug.Log("replacement"));
 ```
 
 - 名称须非空白，使用 Ordinal；活跃同名投递拒绝，不同 Scope 和 Action 可同名。提供 Contains、TryGet(out TimerHandle)、按名 Cancel/Pause/Resume，以及秒/帧匿名和命名入口。
@@ -93,8 +94,10 @@ scope.Dispose();
 
 ## 显式复用与收集
 
+**方法片段** 在 Play 期间的主线程方法中演示两次启动和取消，文件顶部引入 `YLFramework.Timing`。方法退出时释放复用槽。
+
 ```csharp
-var slot = new ReusableTimer(); // 或 new ReusableTimer(manualScheduler)。
+using var slot = new ReusableTimer();
 var oldRun = slot.Start(1);
 oldRun.Cancel();
 var newRun = slot.StartFrames(1); // oldRun 现在为 Invalidated，不能控制 newRun。
@@ -102,21 +105,24 @@ var newRun = slot.StartFrames(1); // oldRun 现在为 Invalidated，不能控制
 var group = new TimerHandleGroup();
 group.Add(newRun);
 group.Clear(); // 取消并释放已交付的旧句柄，不改变 Scope 归属。
-slot.Dispose(); // 永久关闭复用槽。
 ```
 
-活跃 run 须先显式 Cancel 才能重启；末轮 callback 内可直接 Start，新代次不受旧 finally 影响。普通句柄保留终态，复用槽不永久保存全部历史结果，需要时在下次 Start 前复制。预热复用槽与缓存委托可避免任务状态分配，不保证绑定适配对象、闭包、扩容、异常或等待器全链路零 GC；GO 绑定每次接受新 run 会创建适配记录。
+若由业务推进时钟，可将已有的 `TimerScheduler` 实例传给 `ReusableTimer` 构造器。活跃 run 须先显式 Cancel 才能重启；末轮 callback 内可直接 Start，新代次不受旧 finally 影响。普通句柄保留终态，复用槽不永久保存全部历史结果，需要时在下次 Start 前复制。预热复用槽与缓存委托可避免任务状态分配，不保证绑定适配对象、闭包、扩容、异常或等待器全链路零 GC；GO 绑定每次接受新 run 会创建适配记录。
 
 ## 宿主与生命周期
 
-首次有效 Play 投递惰性建立名为 `YLFramework.Timing.TimerDriver` 的独立 DDOL GameObject，由 internal TimerDriver 驱动，不创建 Root/UI、不借用场景组件。查询、控制、清理不创建宿主；disabled/released host 拒绝新投递，Shutdown 或销毁后可显式新建 owner，旧任务不恢复。
+首次在有效 Play 会话投递时，框架创建跨场景宿主 `YLFramework.Timing.TimerDriver`。查询、控制和清理不会创建宿主。非 Play 会话、应用退出或默认宿主不可运行时，投递抛出 `InvalidOperationException`。
 
-非有效 Play 会话、应用退出或默认宿主不可运行时，投递抛 `InvalidOperationException`，不返回一个假装等待中的任务。宿主停用即永久结束本轮内核，重新启用不会恢复旧任务；由应用明确 Shutdown 后再建立新 owner。
+停用宿主会终止本轮任务，重新启用不会恢复。需要重新投递时，先由应用调用 `Timer.Shutdown()`，再建立新的计时会话。
+
+**方法片段** 在 `MonoBehaviour` 实例方法中绑定 GameObject，沿用投递示例的两个 using。若要在对象停用时继续计时，给 `BindTo` 传入第二个参数 `TimerGameObjectLifetime.CancelOnDestroy`。
 
 ```csharp
-TimerHandle run = Timer.Delay(1, callback);
-bool bound = run.BindTo(gameObject); // GO 停用即取消。
-// 或 run.BindTo(gameObject, TimerGameObjectLifetime.CancelOnDestroy)：停用继续，销毁取消。
+TimerHandle run = Timer.Delay(1, () => Debug.Log("计时完成"));
+if (!run.BindTo(gameObject))
+{
+    Debug.LogWarning($"计时未绑定，当前状态为 {run.Status}");
+}
 ```
 
 - BindTo 只接受活跃的精确 run，可重绑，先清旧对象。已销毁或停用策略下已 inactive 的 owner 立即取消并返回 false，不执行成功 callback；终态/旧代次返回 false。
@@ -128,7 +134,7 @@ bool bound = run.BindTo(gameObject); // GO 停用即取消。
 - View 的临时停用不等于 Close。若选择表现会话所有权，可在 OnLoaded 创建自有 TimerScope、在 OnRemove Dispose，下一次加载新建 Scope；只有明确选择 GO 停用取消时才 BindTo。不要让旧会话 Scope 或复用槽控制新 Play 会话。
 - Timer.Shutdown、driver 失效、session reset 只结束 Timer owner 的旧责任，不清公共 Update/Events/Action/CoroutineStarter，不自动续跑旧任务。
 
-普通组件可显式选择“停用即结束本轮”的所有权，不需要全局 Shutdown：
+**完整示例** 将 `ScopedTimerExample.cs` 挂到场景对象。组件每次启用时新建范围，停用时结束本轮计时。
 
 ```csharp
 using UnityEngine;
@@ -156,11 +162,17 @@ public sealed class ScopedTimerExample : MonoBehaviour
 
 ## 终态等待
 
+**方法片段** 在返回 `System.Collections.IEnumerator` 的协程中观察参数 `TimerHandle run`，文件顶部引入 `UnityEngine` 和 `YLFramework.Timing`。调用方保留取消任务的责任。
+
 ```csharp
 TimerWait wait = run.WaitForTermination();
 yield return wait; // 仅观察，不拥有 Timer。
-if (wait.IsCompleted) { /* 正常计时完成 */ }
-else { /* 用 wait.Status 区分 Cancelled / Faulted / Invalidated */ }
+if (!wait.IsCompleted)
+{
+    Debug.Log($"计时未正常完成，终态为 {wait.Status}");
+    yield break;
+}
+Debug.Log("计时正常完成");
 ```
 
 停止等待协程不取消 Timer。TimerWait 捕获精确 run，首次看到终态后保存快照；复用槽在观察前重启时旧结果只能为 Invalidated，不跟随新任务。
@@ -177,8 +189,6 @@ else { /* 用 wait.Status 区分 Cancelled / Faulted / Invalidated */ }
 | `YLFramework.Async` / `Foundation/Async` | CoroutineObservation（不调度计时任务） |
 
 ## 使用边界
-
-功能改动结项须执行 `Special/ActionTimingIL2CPP` 的实际 IL2CPP 构建与双进程运行，不能用本页的 Editor/逻辑回归替代。它与 Action 共用维护夹具，但不合并两个运行时内核；前置与 CLI 合同见仓库 `Tools/Testing/README.md`。
 
 不提供线程安全、跨线程调度、持久化任务、后台运行或高精度时钟保证。全部 Unity 对象访问与任务操作应在 Unity 主线程进行。
 

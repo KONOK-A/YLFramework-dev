@@ -72,7 +72,7 @@ namespace YLFramework.Samples.HybridCLR
         /// <param name="configuration">应用提供的资源配置，须包含所需代码和样例资源。</param>
         /// <param name="projectId">本次代码及样例资源所在的项目身份。</param>
         /// <param name="compatibilityId">当前原生基座的内容兼容身份。</param>
-        /// <param name="startupCatalogId">调用方明确选择的官方 Catalog ID；不传时只使用已安装内容。</param>
+        /// <param name="startupCatalogId">主动检查更新的官方 Catalog ID。省略时跳过样例的主动检查，初始化仍受 Addressables 设置和缓存影响。</param>
         /// <returns>由应用启动并等待的协程枚举器，不自动在 Awake 或 Start 执行。</returns>
         /// <remarks>拒绝与本实例尚未关闭的职责重叠；发生异常后调用方仍负责关闭已创建的入口。</remarks>
         public IEnumerator Run(ResourceConfiguration configuration, string projectId, string compatibilityId, string startupCatalogId = null)

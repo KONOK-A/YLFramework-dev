@@ -2,15 +2,19 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.DependencyInjection` |
+| 初始化 | 创建 `IOCContainer`，注册映射或实例，再调用 `Resolve<T>()`。 |
+| 生命周期与释放 | `Clear()` 只清注册。实例及依赖由拥有者释放，容器按单线程使用。 |
+
 ## 作用
 
 轻量、纯 C#、代码优先的依赖注入容器：注册类型映射与实例，按类型 / 名称解析对象，支持构造函数注入与 `[Inject]` 成员注入，用于解耦业务模块的创建与依赖关系。
 
-定位边界：
-
-- 普通 C# 容器，由使用方自行创建与持有，**不提供全局容器 / ServiceLocator**；
-- 不做程序集扫描、Unity 场景注入、GameObject 层级注入、Source Generator；
-- 不提供 Scope / Lifetime / Async / 线程安全等大型 DI 能力。
+注册和解析都由业务显式发起。容器不会扫描场景或自动注入全部组件，也不会替调用方管理实例的生命周期。
 
 ## 位置
 
@@ -22,9 +26,9 @@
 - `Exceptions/`：`IOCException` 体系。
 - `Internal/`：解析路径、注入元数据与静态反射缓存。
 
-公开 namespace 为 `YLFramework.DependencyInjection`，程序集为 `YLFramework.Runtime`；业务 asmdef 引用 Runtime，并使用 `using YLFramework.DependencyInjection;`。无需 Root 或 Module。
-
 ## 快速使用
+
+**完整示例** 保存为 `InjectionExample.cs`。调用 `InjectionExample.Create()`，返回的 `Presenter.Sink` 是 `MessageSink` 实例。清除注册后，返回的对象仍可使用。
 
 ```csharp
 using YLFramework.DependencyInjection;
@@ -37,12 +41,22 @@ public sealed class Presenter
     public IMessageSink Sink { get; }
     public Presenter(IMessageSink sink) => Sink = sink;
 }
-
-// 以下调用放在业务方法中。
-var container = new IOCContainer();
-container.Register<IMessageSink, MessageSink>();
-var presenter = container.Resolve<Presenter>(); // 自动构造，并解析构造参数。
-container.Clear(); // 只清注册；不会销毁 presenter 或 Sink。
+public static class InjectionExample
+{
+    public static Presenter Create()
+    {
+        var container = new IOCContainer();
+        try
+        {
+            container.Register<IMessageSink, MessageSink>();
+            return container.Resolve<Presenter>();
+        }
+        finally
+        {
+            container.Clear();
+        }
+    }
+}
 ```
 
 类型映射每次解析创建新对象；需要共享实例时使用 `RegisterInstance<IMessageSink>(instance)`，并由调用方负责其资源释放。
@@ -76,7 +90,8 @@ container.Clear(); // 只清注册；不会销毁 presenter 或 Sink。
 - 选择“参数最多的公开实例构造函数”；**最大参数数量并列时 fail-fast**（异常列出并列签名），不依赖反射返回顺序，也不做“可解析性回退”。
 - 没有公开构造函数时尝试非公开无参构造。
 - 参数解析顺序：无名显式注册 → 参数名命名注册 → 完整 `Resolve`（未显式注册的 concrete class 自动构造）→ optional 默认值；仍失败抛出带依赖链的异常。显式注册先于自动构造，避免 concrete 参数遮蔽命名注册。
-- 数组参数优先使用显式注册的数组实例 / 映射（无名或参数名命名）；`params` 参数在无显式注册时传空数组；可选数组参数在无匹配元素注册时使用默认值；其余数组按元素类型的注册生成强类型数组（`ResolveAll`）。
+- 数组参数优先解析已注册的数组实例或映射，先查无名注册，再查与参数同名的注册。没有显式数组注册时，`params` 参数得到空数组，可选数组参数在没有匹配元素注册时使用默认值。
+- 自动聚合仅适用于一维数组 `T[]`，元素顺序与 `ResolveAll<T>()` 一致。构造函数需要 `T[,]` 等多维数组时，显式注册对应的数组实例或直接传入构造实参。
 - 提供至少一个显式参数（`CreateInstance(type, args)` / `Resolve(type, name, false, args)`）时直接匹配公开构造函数，不自动解析参数；null 或空数组仍使用自动构造注入。
 - 构造函数自身抛出的异常作为 `InnerException` 保留；`TargetInvocationException` 会被解包；构造函数体内触发的 IOC 异常（如循环依赖、依赖缺失）保留原异常类型与依赖链，不降级为普通解析失败。
 
@@ -96,7 +111,11 @@ container.Clear(); // 只清注册；不会销毁 presenter 或 Sink。
 
 成员声明还有默认 Warning 的 [YL0008](Attributes.md#yl0008) 提前检查：static/const/readonly 字段、static 属性、无 setter 属性及 indexer 不属于受支持的成员注入形态；真实 Inject 的派生特性同样识别。private setter 合法，不会仅因 private 报警。规则不推测 `MemberSearchModes`、注册是否存在或名称能否解析，也不替代值类型 owner 与运行时异常检查。
 
+**API 示意** 下面保留两个触发 YL0008 的字段，与可写属性对照。请勿将反例作为实际注入声明。
+
 ```csharp
+using YLFramework.DependencyInjection;
+
 class MemberInjectedPresenter
 {
     [Inject] public static object Shared; // YL0008：不会被实例扫描注入
@@ -111,8 +130,9 @@ class MemberInjectedPresenter
 
 - 包含无名与命名注册，匹配规则为“注册键类型可赋值给请求类型”。
 - 每个 `(类型, 名称)` 键下 instance 优先于 mapping，不重复创建。
-- 顺序为稳定契约：无名在前，命名按名称 Ordinal 排序；不要把它当作数据一致性保证，集合内容变化会改变结果。
-- 结果为空返回空序列；创建失败抛出带上下文的异常；枚举期间注册不会破坏遍历（快照）。
+- 无名注册在前，命名注册按名称以 `Ordinal` 排序。
+- `ResolveAll` 延迟解析。第一次调用 `MoveNext()` 时只固定注册键，遍历到每个键时才读取当前实例或映射。此后新增的键不会进入本次遍历，覆盖尚未访问的键会改变其结果，已清除的键可能被跳过。
+- 无匹配项时得到空序列。某项创建失败会抛出带上下文的异常，已交付的项不会回滚。若要重复使用同一批解析结果，请在注册稳定时用 `ToArray()` 或 `ToList()` 保存。
 
 ## 关系映射
 
@@ -138,8 +158,7 @@ class MemberInjectedPresenter
 
 ## 反射缓存
 
-- internal 静态缓存：类型 → 注入成员清单 / 构造计划；仅缓存纯静态元数据，不缓存容器与解析对象。
-- `Clear()` 不清缓存；不做线程同步（与容器一致按单线程使用）。
+跨容器共享的反射缓存只保存类型的注入成员和构造信息，不持有容器或解析结果。按单线程使用容器。
 
 ## 已知限制
 
@@ -150,9 +169,9 @@ class MemberInjectedPresenter
 - 未注册 concrete class 自动构造不适用于 string / delegate / 值类型 / 数组；命名解析不会自动构造。
 - 非公开成员搜索包含基类私有字段，但不扫描 static / const 成员（标记了也会被忽略）。
 
-## 注册诊断与迁移
+## 注册诊断
 
-使用 `Register`、`RegisterInstance` 和 `RegisterRelation` 写入。容器不再公开可替换的 `Mappings`、`Instances` 和 `RelationshipMappings`。仅需检查单个服务时使用 `IsRegistered`。遍历注册信息时，调用 `container.GetRegistrationSnapshot()`，从快照的同名属性读取。
+检查单个服务用 `IsRegistered`。需要一次查看完整注册状态时，调用 `container.GetRegistrationSnapshot()`，从 `Mappings`、`Instances`、`RelationshipMappings` 读取类型映射、实例和关系。通过 `Register`、`RegisterInstance`、`RegisterRelation` 修改注册。
 
 映射和实例以 `Tuple<Type, string>` 为键，空名称统一存为 `null`。关系以 `Tuple<Type, Type>` 为键。使用 `Instances.TryGetValue` 的布尔结果区分缺失与已注册空值。快照只复制表结构，容器后续覆盖和清空不会改变已有快照。保存快照会持有服务对象的引用，实例自身的修改仍可见。
 

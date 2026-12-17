@@ -2,20 +2,23 @@
 
 > [包入口](../README.md)
 
-本包用 `RuntimeFsmController` 保存节点、参数和过渡，由场景中的 `FsmController` 为每个运行层创建独立实例并驱动状态脚本。它不要求 Root、Module 或输入包，也不自动转换其他状态机的资产。
+本包用 `RuntimeFsmController` 保存节点、参数和过渡，由场景中的 `FsmController` 为每个运行层创建独立实例并驱动状态脚本。
+
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.state-machine` 依赖主包 `com.kano.ylframework`，无需输入包或其他选装包。 |
+| 程序集 | 状态脚本和运行时代码引用 `YLFramework.StateMachine`。直接调用图编辑器或脚本生成 API 的 Editor 程序集另引用 `YLFramework.StateMachine.Editor`。 |
+| 命名空间 | 运行时使用 `YLFramework.StateMachine`，作者工具使用 `YLFramework.Editor.StateMachine`。 |
+| 初始化 | 给 `FsmController` 配置运行层，按需在其 `Start` 前设置 `UserData`。控制器在 `Start` 初始化，无需 Root 或 Module。 |
+| 生命周期与释放 | 控制器驱动更新，默认在禁用时重置，移除层或销毁时释放对应克隆。源资产由使用工程持有，外部订阅由订阅者解除。 |
 
 ## 前置与程序集
 
-安装主包与 `com.kano.ylframework.state-machine`。本地 UPM 与 Git 自有依赖来源见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
-
-| 用途 | namespace | asmdef 引用 |
-| --- | --- | --- |
-| 配置、宿主、状态脚本 | `YLFramework.StateMachine` | `YLFramework.StateMachine` |
-| 图与脚本作者工具 | `YLFramework.Editor.StateMachine` | `YLFramework.StateMachine.Editor` |
+本地 UPM 与 Git 接入都要为主包和本包指定来源，见源码仓库当前的[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。
 
 Runtime 依赖主包 `YLFramework.Runtime`；Editor 依赖本包 Runtime 与主包 `YLFramework.Editor`。在自有 asmdef 下生成的状态脚本也必须引用本包 Runtime，生成器不会替使用工程修改 asmdef。使用 `Assembly-CSharp` 时采用 Runtime 的正常自动引用。
 
-需要纯代码、由调用方自行推进的状态机时，使用主包的[轻量 FSM](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/FSM.md)，两者不共享运行状态和结束责任。
+需要纯代码、由调用方自行推进的状态机时，使用主包的[轻量 FSM](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/FSM.md)。两者不共享运行状态和结束责任，本包也不自动转换其他状态机的资产。
 
 ## 创建第一套配置
 
@@ -25,7 +28,7 @@ Runtime 依赖主包 `YLFramework.Runtime`；Editor 依赖本包 Runtime 与主�
 4. 在自己的 GameObject 上添加 `FsmController`，在运行层中填入名称与配置；需要共享数据时，在它的 `Start` 前设置 `UserData`。
 5. 进入 Play Mode，控制器在 `Start` 初始化，之后转发 `Update`、`LateUpdate`、`FixedUpdate`。先观察状态进入，再接入实际业务。
 
-以下状态脚本可放在使用工程的源码目录，并绑定到默认状态。它是普通 C# 类，不挂到 GameObject，也不能在构造器中依赖尚未注入的 Controller。
+**完整示例** 将 `IdleState.cs` 放入使用工程的源码目录，绑定到默认状态。它是普通 C# 类，不挂到 GameObject，也不能在构造器中依赖尚未注入的 `Controller`。
 
 ```csharp
 using UnityEngine;
@@ -65,8 +68,9 @@ Trigger 已置位时再次触发会排队；需要撤销时使用 `ResetTrigger`
 `AddRuntimeFsmController(source, layerName)` 可以在 `Start` 前登记源配置，也可以在运行时添加命名层；移除使用 `RemoveRuntimeFsmController` 的名称或索引重载。不要直接增删 `RuntimeFsmControllerLayers` 返回的内部列表来替代这些方法。
 
 - 每个运行层克隆配置、状态与过渡引用，运行数据不写回源资产。`UserData` 在状态节点创建时注入，之后修改控制器属性不会自动重绑已经创建的状态脚本。
-- `OnCreate` 在脚本首次进入流程中调用，早于该脚本的 `OnEnter`；同一节点实例至多一次。每次进入调用 `OnEnter`，退出对已经创建的脚本调用 `OnExit`。
-- 活动节点收到 `OnUpdate`、`OnFixedUpdate`、`OnLateUpdate`。这些方法由控制器转发。每次推进独立遍历本次调用开始时的活动节点快照，回调嵌套推进其他阶段不会改写外层快照。
+- 同一运行节点中，**每条状态脚本绑定**各自最多执行一次 `OnCreate()`，在该脚本首次执行 `OnEnter()` 前调用。若前一个脚本在回调中切走状态，尚未轮到的脚本可在下次进入时首次执行 `OnCreate()`。
+- 节点每次进入时按绑定顺序调用 `OnEnter()`。退出时对已调用过 `OnCreate()` 的脚本调用 `OnExit()`。若 `OnCreate()` 中同步切换状态，`OnExit()` 可能在 `OnEnter()` 开始前就执行。退出清理须能处理尚未开始或尚未完成的初始化。
+- 控制器向活动节点转发 `OnUpdate`、`OnFixedUpdate` 和 `OnLateUpdate`。每次推进以调用开始时的活动节点为准，嵌套推进不会改写外层遍历范围。
 - `OnEnter` 或 `StateChanged` 中同步切到其他状态时，`GetCurrentTransition(index)` 保留最后一次完成的过渡，旧调用返回时不会覆盖新过渡。子节点退出回调切走父层时，原来排定的子节点不会再进入。退出回调触发禁用或移除当前层时，已摘下的子树仍按父到子顺序逐项退出一次，清理结束前不能重启同一实例。祖先层已开始退出时，后代节点的过渡不会消耗 Trigger，也不会中断祖先层正在进行的切换。
 - 默认 `resetOnDisable=true`，禁用时关闭活动状态、清空 Trigger 和过渡记录、恢复参数默认值，保留可重启克隆且不重置脚本创建标记；重新启用后在逻辑更新阶段重启，不重复已执行的 OnCreate。关闭此选项则不能依赖禁用自动重置状态。
 - 移除层或销毁控制器时 Dispose 其自有克隆，不销毁借用的源资产。退出异常会先尝试其余层清理，再传播首个错误。
@@ -74,9 +78,9 @@ Trigger 已置位时再次触发会排队；需要撤销时使用 `ResetTrigger`
 
 `Initialized` 表示初始层处理流程结束，不保证每一层都成功启动；无效配置与脚本构造问题会记录诊断。`RuntimeFsmController` 属性复用同一个列表，运行时返回活动克隆，否则返回源配置，不是可以长期保存的快照。
 
-### 通知订阅迁移
+### 通知订阅
 
-`FsmController.Initialized`、`FsmController.StateChanged`、`FsmParameterData.ValueChanged`、`FsmCondition.ConditionMet` 和 `FsmConditionGroup.ConditionMet` 已从委托字段改为 C# 事件。使用 `+=` 订阅、`-=` 退订自己的处理器。外部代码不能覆盖、清空或直接调用事件。反射订阅改用 `GetEvent`，预编译调用方需重新编译。
+`FsmController.Initialized`、`FsmController.StateChanged`、`FsmParameterData.ValueChanged`、`FsmCondition.ConditionMet` 和 `FsmConditionGroup.ConditionMet` 都是 C# 事件。使用 `+=` 订阅、`-=` 退订自己的处理器。外部代码不能覆盖、清空或直接调用事件。
 
 初始化前的参数请求仍按 `Initialized` 订阅顺序执行。运行时通过控制器的 `SetBool`、`SetFloat`、`SetInt` 或 `SetTrigger` 更新参数，由参数变化驱动条件检查。需要观察具体参数时请订阅活动层克隆上的 `ValueChanged`，该层释放时会清空订阅。
 

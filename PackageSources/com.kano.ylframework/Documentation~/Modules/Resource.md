@@ -4,18 +4,27 @@
 
 YL Resource 以官方 Addressables 为资源内核。官方负责定位、依赖、加载、Bundle、Catalog、缓存和内容构建。YL 负责业务 Scope、独立 Lease、实例复用、框架接入与责任诊断。显式启用 Win64 签名更新时，YL 另行保存本应用和渠道的版本记录及已验证制品，每次进程启动选用一份官方 Catalog。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` 依赖 `com.unity.addressables`。Windows x64 加密交付另装 `com.kano.ylframework.resource-encryption`。 |
+| 程序集 | 业务引用 `YLFramework.Runtime`。直接使用 `AssetReferenceT<T>` 时加 `Unity.Addressables`，调用工作台 API 的 Editor 程序集引用 `YLFramework.Editor`。 |
+| 命名空间 | 运行时用 `YLFramework.Resource`，编辑器用 `YLFramework.Editor.Resource`。 |
+| 初始化 | 配置官方 Settings 与 Entries 后，由应用在主线程等待 `ResourceStartup.StartAsync()` 成功，再开放资源服务。 |
+| 生命周期与释放 | 业务关闭自己的 Scope 并归还独立 Lease。应用最后等待原 `ResourceStartup.StopAsync()` 完成。 |
+
 构建前按[安装说明](../Installation.md)核对 Addressables 版本和 Player 构建器。Unity 6 使用 Schema Driven，Unity 2022.3 使用 Packed。两版均可在编辑器选择直接读取资产或使用已构建内容。
 
-Runtime namespace 为 `YLFramework.Resource`，Editor 为 `YLFramework.Editor.Resource`，属于主包。主包正式依赖 Addressables；安装包、构造配置、读取 `ResourceSystem.Current` 或打开工作台都不会初始化资源。操作及 Unity 对象访问在主线程，不把 `Task.Run` 当加载入口。
+安装包、构造配置、读取 `ResourceSystem.Current` 或打开工作台都不会初始化资源。操作及 Unity 对象访问在主线程，不把 `Task.Run` 当加载入口。
 
 先按[作者指南](Resource/Authoring.md#第一次配置)配置官方 Settings 与 Entries。可从[资源工作台](Resource/Authoring.md#打开资源工作台)进入总览、资源编排、构建与交付、运行诊断。需要 Windows x64 加密 Bundle 时，[另选加密交付](Resource/Delivery.md#可选的-bundle-加密)，不改变普通资源的安装要求。
 
 ## 最小接入
 
-应用组合根长期持有一个 `ResourceStartup`，等待 `StartAsync()` 成功后才使用 `Resources`。同一执行会话同时只允许一个启动所有者；其他模块借用服务并创建自己的 Scope，而不是再创建 Startup 加入会话。下面是引用 `YLFramework.Runtime`、导入 `YLFramework.Resource` 的主线程 async 方法体片段；退出时按[停止与诊断](#停止与诊断)等待 `StopAsync()`。
+同一执行会话同时只允许一个启动所有者。其他模块借用服务并创建自己的 Scope。启动失败和应用退出时都按[停止与诊断](#停止与诊断)收尾，关闭失败时保留原对象以便重试。
+
+**方法片段** 在应用组合根的主线程 `async` 方法中执行。文件导入 `YLFramework.Resource`，类中声明 `private ResourceStartup startup;`，仅在首次启动时赋值。
 
 ```csharp
-// startup 是应用 owner 的字段，关闭失败时继续保留，不能在方法退出后丢弃。
 startup = new ResourceStartup(new ResourceConfiguration(),
     bindCoreResourceProvider: true, audioProjects: new[] { "game-audio" });
 await startup.StartAsync();
@@ -24,13 +33,13 @@ var resources = startup.Resources;
 
 Core 默认绑定；可传 `false` 只使用资源能力。音频命名空间登记不启动 Audio、不修改偏好或接管 Audio 生命周期。已有外部 Core Provider 冲突会明确失败，不强制替换。
 
-完整组件、取消、失败、`OnDestroy` 收尾及重试见随包的 [Resource Startup](../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)；按[样例步骤](Resource/Authoring.md#运行资源样例)导入、建场景并显式运行。样例展示 Scope 重用与销毁绑定、预热与归还前复位、Core 文本和音频 Clip 租约。配置预览后，独立的预览 Scope 持有图片，`RawImage` 显示占位图或已加载的纹理。可选的 `startupCatalogId` 只在受控首次启动检查后应用指定 Catalog，再开放业务；本地样例默认不更新。
+完整组件、取消、失败、`OnDestroy` 收尾及重试见随包的 [Resource Startup](../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)；按[样例步骤](Resource/Authoring.md#运行资源样例)导入、建场景并显式运行。样例展示 Scope 重用与销毁绑定、预热与归还前复位、Core 文本和音频 Clip 租约。配置预览后，独立的预览 Scope 持有图片，`RawImage` 显示占位图或已加载的纹理。指定 `startupCatalogId` 时，样例在受控首次启动中检查并按需应用指定 Catalog，再开放业务。留空时跳过样例的主动检查和应用，Addressables 初始化仍受启动设置和已有缓存影响。
 
 ## 默认用 Scope 借读
 
 Scope 是业务生命周期，不是地址分组或新的全局缓存。普通调用直接取得借用对象，不需要为每次读取手动编写 Request/TakeResult/Lease 三层管理。
 
-把一个 `TextAsset` 登记为官方地址 `game/text/welcome` 且在 Catalog 发布地址键。在资源启动成功后，从主线程向下面的 `ReadAsync` 传入 `startup.Resources` 和调用方的取消令牌；成功应打印文本，并在方法退出时关闭 Scope。
+**完整示例** 将类保存为 `ScreenResources.cs`，把一个 `TextAsset` 登记为官方地址 `game/text/welcome` 且在 Catalog 发布地址键。在资源启动成功后，从主线程向下面的 `ReadAsync` 传入 `startup.Resources` 和调用方的取消令牌；成功应打印文本，并在方法退出时关闭 Scope。
 
 ```csharp
 using System.Threading;
@@ -61,7 +70,6 @@ public static class ScreenResources
 ```
 
 - `scope.LoadAssetAsync<T>` 和 `resources.AcquireAssetAsync<T>` 都接受 `ResourceAddress` 或字符串键，可传入 `CancellationToken`。这两个入口的业务 asmdef 只需引用 `YLFramework.Runtime`，主包仍依赖官方 Addressables。
-- 旧的 `scope.LoadAsync<T>`、`resources.AcquireAsync<T>` 已移除。字符串键和项目地址分别迁移到 `scope.LoadAssetAsync<T>`、`resources.AcquireAssetAsync<T>`。请求诊断中的操作名同步更新，预编译调用方需重新编译。
 - 传入官方 `AssetReferenceT<T>` 时使用 `scope.LoadAssetByReferenceAsync(reference, cancellation)` 或 `resources.AcquireAssetByReferenceAsync(reference, cancellation)`，业务 asmdef 需引用 `Unity.Addressables`。两者均冻结 RuntimeKey，不占用引用实例的操作槽。前者与同一 Scope 内相同键和类型的借读共享租约，后者返回须独立释放的租约。
 - 不同 Scope 各持自己的引用，底层共享工作交给 Addressables。同 Scope 的等待者独立取消；`CloseAsync` 等待本 Scope 迟到的官方引用归还，不等待无关所有者的请求或独立 Lease。
 - `address` 是作者在 Addressables Entry 中配置的地址；`key` 是运行时解析输入，可来自地址或 `AssetReference.RuntimeKey`。单资产或场景 key 必须解析到恰好一个符合类型的 location；缺失和歧义不取第一项。Labels 用于多资产组织或预下载，不把官方 Group 当 Runtime 集合。
@@ -72,7 +80,7 @@ public static class ScreenResources
 
 ## 显式独立 Lease
 
-跨 Scope 保活或需要精确归还时，使用高级入口：
+**方法片段** 跨 Scope 保活时可在上例 `ReadAsync` 中用以下代码替换整个方法体，沿用其导入和参数。退出方法时分别归还两个租约。
 
 ```csharp
 using var asset = await resources.AcquireAssetAsync<TextAsset>(new ResourceAddress("game", "text/welcome"), cancellation);
@@ -90,11 +98,15 @@ Debug.Log(anotherOwner.Asset.text);
 
 ## 必需资源批量
 
+**方法片段** 沿用 `ReadAsync` 的导入和参数，替换整个方法体。先给至少一个 `TextAsset` 发布 `ui/common-texts` 标签，加载失败或取消时由调用方处理异常。
+
 ```csharp
 using var batch = await resources.AcquireBatchAsync<TextAsset>(
     new[] { "ui/common-texts", "game/text/welcome" }, cancellation);
 foreach (var text in batch.Assets)
+{
     Debug.Log(text.text);
+}
 ```
 
 显式地址和官方 Labels 按结果并集加载，同一个官方 location 不重复交付，不承诺 Label 内部顺序。Editor Fast Mode 为同一条目创建的等价 location 也会合并；无法证明等价的共享身份视为歧义，不用依赖哈希判断相等。每个 key 必须有符合类型的结果；任一加载失败就不交付部分结果。`AssetBatchLease<T>` 归还一个官方批量引用，也可用 `Scope.Own(batch)` 转交已有责任。取消是本方退出等待；在途官方工作继续排空，不影响其他调用者。
@@ -103,7 +115,8 @@ foreach (var text in batch.Assets)
 
 | 目标 | 调用 | 成功后持有什么 |
 |---|---|---|
-| 只预下载依赖 | `await resources.DownloadDependenciesAsync(new[] { label }, cancellation)` | 官方依赖字节，不持有业务资产，也不承诺离线激活新版 |
+| 普通交付预下载依赖 | `await resources.DownloadDependenciesAsync(new[] { label }, cancellation)` | 官方依赖字节，不持有业务资产，也不承诺离线激活新版 |
+| 签名会话补齐当前版本制品 | `await startup.ContentUpdates.PrepareActiveAsync(routes, cancellation)` | 已下载并验证的制品。`routes` 取自当前签名清单，不能直接传业务 Label。见[交付 API 边界](Resource/Delivery.md#api-边界) |
 | 按 Label 取得一批资产 | `using var batch = await resources.AcquireBatchAsync<AudioClip>(new[] { label }, cancellation)` | 整批资产，使用 `batch.Assets`；不会自动登记每个地址的单键就绪状态 |
 | 让 Audio/Core 按键同步读取 | `await scope.LoadAssetAsync<AudioClip>(new ResourceAddress(projectId, "cue"), cancellation)` | Scope 持有指定键和类型；Audio 的 `Load("cue")` 随后取得独立租约 |
 
@@ -113,7 +126,7 @@ foreach (var text in batch.Assets)
 
 必需的 message、data、音频或预热批次失败时，样例结算本轮责任，并将原因交给 `StartExampleAsync()` 的调用者。未配置预览时结果为 `image=off`。配置预览后，活跃的 `RawImage` 先显示借用的 `Texture2D.whiteTexture`。样例用独立的预览 Scope 加载一次，取得 `Texture` 后才替换占位图。缺失、内容类型不符或官方 Provider 的普通内容失败时，会等预览 Scope 关闭成功，复核原会话、业务 Scope 和占位图仍有效，再以 `image=skipped` 继续。返回文本保留该预览的原因。
 
-缺少匹配的 Provider、提交阶段抛错、Provider 或其依赖取消、调用者取消、主动停止、owner 销毁、会话失效、显示或恢复出错、归还失败均终止本轮启动。业务和清理同时失败时，调用者可以检查两次异常。成功的预览由预览 Scope 持有到停止，只在目标仍显示本轮设置的图时恢复。全部局部租约结算完毕后才发布 `Running`。若停止返回 `Busy`，应由外部持有人归还其独立 Lease，再通过原 owner 重试。
+缺少匹配的 Provider、提交阶段抛错、Provider 或其依赖取消、调用者取消、主动停止、owner 销毁、会话失效、显示或恢复出错、归还失败均终止本轮启动。业务和清理同时失败时，调用者可以检查两次异常。成功的预览由预览 Scope 持有到停止，只在目标仍显示本轮设置的图时恢复。全部局部租约结算完毕后才发布 `Running`。若 `StopExampleAsync()` 的清理异常包含 `ResourceError.Busy`，先由外部持有人归还独立 Lease，再通过原样例组件重试。见[停止与诊断](#停止与诊断)。
 
 ## await 与协程
 
@@ -126,9 +139,22 @@ foreach (var text in batch.Assets)
 - await 取消抛 `OperationCanceledException`，保留调用 token；失败保留原始资源异常。进度不是完成或交割凭证。
 - 已经在等待的业务 `await` 遇到会话失效时收到 `ResourceException(SessionUnavailable)`。如果更早的 `Completed` 回调在续体领取前停止服务，请求可保留 `Succeeded`，但未领取的结果会归还，新发起的 `await` 仍抛出 `ObjectDisposedException`。
 
+**方法片段** 在主线程协程 `System.Collections.IEnumerator Read(ResourceSystem resources)` 中使用，导入 `UnityEngine` 和 `YLFramework.Resource`。传入已启动的 `startup.Resources`。等待结束后，先检查终态，再确认请求仍能领取。服务可能在请求成功后、协程恢复前停止并释放未领取的结果。
+
 ```csharp
 using var request = resources.AcquireAssetAsync<TextAsset>("game/text/welcome");
 yield return request;
+if (request.Status != ResourceRequestStatus.Succeeded)
+{
+    Debug.LogError(request.Error);
+    yield break;
+}
+
+if (request.IsDisposed)
+{
+    yield break;
+}
+
 using var lease = request.TakeResult();
 Debug.Log(lease.Asset.text);
 ```
@@ -148,14 +174,24 @@ Debug.Log(lease.Asset.text);
 
 ## 场景与关闭
 
-Scope 简单场景入口自动激活，默认 Additive：
+Scope 的 `LoadSceneAsync` 默认以 Additive 模式加载并自动激活场景。创建 Scope 后把加载和业务使用都放进 `try`，这样即使加载失败也会执行关闭。
+
+**方法片段** 先把目标场景登记为 Addressables 条目并在 Catalog 中发布地址 `game/scenes/room`，或将示例中的地址换成已发布的场景地址。在主线程 `async` 方法中使用，沿用 `ReadAsync` 的导入和 `ResourceSystem resources` 参数。另引入 `System` 与 `UnityEngine.SceneManagement`，传入本关业务结束时完成的 `Func<Scene, Task> playRoomAsync`。
 
 ```csharp
 var world = resources.CreateScope("level-one");
-var scene = await world.LoadSceneAsync("game/scenes/room");
-// 结束本关时等待实例、场景及资产依次收尾。
-await world.CloseAsync();
+try
+{
+    var scene = await world.LoadSceneAsync("game/scenes/room");
+    await playRoomAsync(scene);
+}
+finally
+{
+    await world.CloseAsync();
+}
 ```
+
+关闭会等待实例、场景和资产收尾。若业务和关闭都可能失败，应用需要分别记录两次异常，避免 `finally` 中的异常遮蔽最初的失败。
 
 分阶段加载使用独立 `SceneLease` 的 `ActivateAsync/UnloadAsync`，也可显式交给 Scope。`SceneLease.Dispose` 发起收尾但不代表已卸载；完成依真实 Scene identity、原生操作和卸载事件确认，不按名称猜测。
 
@@ -177,7 +213,23 @@ Core 通过 `ICoreResourceProvider` 消费资源；应用用 `ResourceStartup` �
 
 ## 停止与诊断
 
-先结束业务模块、Audio 尾轨/缓存、界面与独立 Lease，再等待 `startup.StopAsync()`。停止冻结新工作，先检查外部独立责任；存在则及时返回 `Busy`，错误消息记录本轮阻塞租约的 ID、键和持有者，不先卸场景或销毁 parent 破坏仍借出的对象。归还后重试原启动 owner；无外部阻塞才关闭自有 Scopes、退休缓存、等待真实排空。
+先结束业务模块、Audio 尾轨与缓存、界面，归还独立 Lease，再调用 `startup.StopAsync()`。停止时服务冻结新工作，先检查外部持有的独立租约。有阻塞时，服务不会先卸载场景或销毁父对象。错误消息列出阻塞租约的 ID、键和持有者。
+
+`StopAsync()` 返回 `ResourceRequest<bool>`。若仍有独立租约，`await` 会抛出 `ResourceException`，其 `Kind` 为 `ResourceError.Busy`。使用协程时，`yield return request` 后检查 `request.Status` 和 `request.Error?.Kind`。归还阻塞租约后，用原 `ResourceStartup` 重试，服务才会关闭自有 Scope、清理缓存并等待排空。
+
+**方法片段** 在组合根的主线程 `async` 方法中使用[最小接入](#最小接入)的 `startup` 字段，导入 `System`、`System.Threading.Tasks` 和 `YLFramework.Resource`。应用传入 `Func<ResourceException, Task> releaseBlockersAsync`，通知实际持有人并等待租约归还。只重试一次，其他错误和再次停止失败都会向调用方传播。
+
+```csharp
+try
+{
+    await startup.StopAsync();
+}
+catch (ResourceException error) when (error.Kind == ResourceError.Busy)
+{
+    await releaseBlockersAsync(error);
+    await startup.StopAsync();
+}
+```
 
 `Scope.Dispose`、`Startup.Dispose` 是无法等待接点的发起操作，不是关闭成功证明。异步失败要保留原 owner、原因和可重试责任。Unity 退出可能不再有下一帧，不能将尚未完成的清理写成通过。
 

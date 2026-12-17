@@ -2,6 +2,14 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.Tables` |
+| 初始化 | 创建自定义 `Table<TDataItem>` 子类或直接创建 `TableIndex<TKey, TDataItem>`。 |
+| 生命周期与释放 | 索引用 `using` 或 `Dispose()` 归还内部容器。表的清理由子类负责，数据项由业务持有。 |
+
 ## 作用
 
 轻量通用数据表与多值索引基础设施：
@@ -9,21 +17,16 @@
 - `Table<TDataItem>`：数据表抽象基类，统一 `Add` / `Remove` / `Clear` / `Dispose` / 枚举入口，具体存储与索引由子类钩子维护；
 - `TableIndex<TKey, TDataItem>`：按键查询的索引，同一键支持多个数据项。
 
-定位边界：不做 ORM / Database / DataFrame / SQL / LINQ Provider / 响应式表 / ECS 存储。集合过滤、投影、排序等交给 LINQ。
-
 ## 位置
 
 - 运行时：[`Runtime/Utilities/Table/`](../../Runtime/Utilities/Table/)
 - `Table.cs`：数据表基类；`TableIndex.cs`：键索引。
-- namespace：`YLFramework.Tables`；程序集：`YLFramework.Runtime`。
-- 按需 `new` 子类或 `TableIndex`，由调用方负责 `Clear` / `Dispose`；无需 Module、Manager、组件挂载或公共 Root。
 
 ## 用法
 
-```csharp
-using System.Collections.Generic;
-using YLFramework.Tables;
+**方法片段** 引入 `System.Collections.Generic` 和 `YLFramework.Tables`。在普通方法中按字符串长度建立索引。`copied` 为 2，清空索引后 `snapshot` 仍包含两项。
 
+```csharp
 using var index = new TableIndex<int, string>(text => text.Length);
 index.Add("cat");
 index.Add("dog");
@@ -60,21 +63,19 @@ index.Clear(); // 清空并归还列表，index 本身仍可继续使用。
 
 - 同 key 多值（multi-set）：同一键可关联多个数据项，**允许重复项**（同一个 item 重复 Add 会出现两次，不去重、不抛异常），保持添加顺序。
 - 键由构造函数传入的选择器在 `Add`/`Remove` 时实时计算，索引不缓存键。
-- **mutable key 契约**：索引期间用于生成键的值必须保持稳定；若 item 的键属性发生变化，必须先按原状态 `Remove`，再修改并重新 `Add`。否则 `Remove` 按新键查找而旧索引项残留。
+- 索引期间用于生成键的值必须保持稳定。变更键时先按原状态 `Remove`，再修改数据并重新 `Add`。若先改键，`Remove` 将按新键查找，无法移除旧索引项。
 - `Add(item)`：按键追加；键不存在时从 `ListPool` 租用列表。
 - `Remove(item)`：返回 `bool`；键或项不存在返回 false、不抛异常；移除后列表为空会立即删除该键并把列表归还 `ListPool`。
-- `Get(key)` 返回独立的浅拷贝，缺失键返回空数组。命中时按原顺序复制，保留重复项。
 - `Clear()`：归还全部列表后清空字典；可重复调用、不重复回收；清空后可继续使用。
 - `Dispose()`：幂等；归还全部列表与字典；释放后所有查询与修改均抛 `ObjectDisposedException`。
 - null 键（引用类型 null / `Nullable` 无值）不受支持：在字典操作前抛出带明确消息的 `ArgumentNullException`；空字符串、值类型 default 键合法。
 - keySelector 重入：选择器是用户委托。选择器内 `Add`/`Remove`/`Clear` 会先按调用顺序完成（外层操作随后继续）；选择器内 `Dispose` 索引会在返回后 fail-fast 抛 `ObjectDisposedException`，不会出现 NRE。
 
-### 查询与迁移
+### 查询索引
 
-- `TableIndex.Dictionary` 已移除。键数量使用 `KeyCount`，存在性检查使用 `ContainsKey(key)`，枚举键使用 `GetKeys()` 返回的独立数组。不同键的顺序不作保证。
-- `Get(key)` 取得的集合可以跨帧保留，清空或释放索引后依然有效。集合中的引用类型元素仍是原实例。
+- `KeyCount` 返回不同键的数量。`ContainsKey(key)` 判断键是否存在。`GetKeys()` 返回独立的键数组，顺序不作保证。
+- `Get(key)` 按添加顺序返回独立的浅拷贝，保留重复项，缺失键返回空数组。结果可跨帧保留，清空或释放索引后仍有效。引用类型元素仍是原实例。
 - 高频查询用 `CopyTo(key, destination)` 覆盖调用方提供的 `List<TDataItem>`，返回复制数量。未命中时清空列表，参数校验或查找失败则保留原内容。提前预留足够容量可避免扩容。
-- `Table<TDataItem>.Update()` 原本没有实现，旧调用直接移除。更新索引仍须按旧键移除再按新键添加。
 
 ## 依赖
 
@@ -85,5 +86,4 @@ index.Clear(); // 清空并归还列表，index 本身仍可继续使用。
 
 - `Table` 不自动维护索引，新增子类必须在 4 个钩子中同步维护，遗漏会导致索引不一致。
 - 基类不提供全局重入保护/回滚：Hook 内再次操作、枚举期间修改按底层存储语义表现；异常前副作用保留，由子类负责写入顺序。
-- `TableIndex` 不缓存键：数据项键属性变更后，`Remove` 无法定位旧索引项，会留下陈旧数据（契约见上）。
 - 非线程安全，不支持多线程 / Job 访问。
