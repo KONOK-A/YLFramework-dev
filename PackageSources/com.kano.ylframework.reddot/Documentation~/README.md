@@ -22,7 +22,7 @@
 
 **完整示例** 将 `ReddotExample.cs` 挂到活动物体。使用默认求和规则且 `Mail` 下没有其他来源时，进入 Play Mode 后订阅先打印 3，Batch 结束后只打印最终值 4。`Start` 返回时先退订，再释放来源。
 
-```csharp
+```csharp refs=YLFramework.RedDots
 using UnityEngine;
 using YLFramework.RedDots;
 

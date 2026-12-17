@@ -24,7 +24,7 @@ Save 通过 `SaveStore` 管理本地多槽存档、按显式文件名保存的�
 
 **完整示例** 将 `SaveExample.cs` 挂到一个活动物体。首次运行创建槽 0，命名为「进度一」并写入分数 100，后续运行读取同一文件。
 
-```csharp
+```csharp refs=YLFramework.Save,Newtonsoft.Json.dll
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
@@ -104,7 +104,7 @@ public sealed class SaveExample : MonoBehaviour
 
 **完整示例** 将模型保存为 `ProgressModel.cs`，用可读写的 `int Id` 实现 `ISaveModel` 的槽号契约。
 
-```csharp
+```csharp refs=YLFramework.Save
 public sealed class ProgressModel : YLFramework.Save.ISaveModel
 {
     public int Id { get; set; }

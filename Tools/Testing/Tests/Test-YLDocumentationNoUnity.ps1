@@ -1,13 +1,18 @@
 #requires -Version 7.6
 #requires -PSEdition Core
-[CmdletBinding()]
-param([switch] $SelfTest)
+[CmdletBinding(DefaultParameterSetName = 'Repository')]
+param(
+    [Parameter(ParameterSetName = 'Fixtures')] [switch] $SelfTest,
+    [Parameter(ParameterSetName = 'Repository')] [ValidateNotNullOrEmpty()] [string] $Unity
+)
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../Common/DocumentationExamples.ps1')
+. (Join-Path $PSScriptRoot '../Common/DocumentationCompiler.ps1')
+. (Join-Path $PSScriptRoot 'DocumentationExamples.Fixtures.ps1')
 
-# This is an entry-point check, not a general Markdown linter. Sources are the root/tool
-# guides, package READMEs, handbooks, sample guides and the maintained Excel Gameplay entry.
+# Check root/tool guides, package READMEs, handbooks, samples and the Excel Gameplay entry.
 # Licenses, history, local-only and vendor docs are not scanned. Fragments are checked only
 # in the selected Markdown pages; raw HTML links, non-Markdown fragments and external URLs
 # (other than this repo's main blob/tree) are out of scope.
@@ -25,10 +30,41 @@ function Read-YLDocumentationPage([string] $Text) {
         code = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         links = [Collections.Generic.List[object]]::new()
         rows = [Collections.Generic.List[object]]::new()
+        access = [Collections.Generic.List[object]]::new()
+        declarations = [Collections.Generic.List[object]]::new()
+        examples = [Collections.Generic.List[object]]::new()
+        missingFences = [Collections.Generic.List[int]]::new()
+        asmdefSamples = [Collections.Generic.List[object]]::new()
     }
+    $languages = 'csharp', 'cs', 'c#'
+    $labels = @{}
     $doc = [Markdig.Markdown]::Parse($Text, $markdownPipeline)
     foreach ($node in [Markdig.Syntax.MarkdownObjectExtensions]::Descendants($doc)) {
-        if ($node -is [Markdig.Syntax.Inlines.LinkInline]) {
+        if ($node -is [Markdig.Syntax.ParagraphBlock] -and $node.Parent -isnot [Markdig.Extensions.Tables.TableCell]) {
+            $label = Get-YLDocExampleLabel $node
+            if (!$label) { continue }
+            $next = $node.Parent.IndexOf($node) + 1
+            if ($next -lt $node.Parent.Count -and $node.Parent[$next] -is [Markdig.Syntax.FencedCodeBlock] -and
+                $node.Parent[$next].Info -in $languages) {
+                $labels[$node.Parent[$next]] = $label
+            } else {
+                $result.missingFences.Add($node.Line + 1)
+            }
+        } elseif ($node -is [Markdig.Syntax.FencedCodeBlock] -and $node.Info -in $languages) {
+            $result.examples.Add(@{
+                kind = $labels[$node]; line = $node.Line + 1; source = $node.Lines.ToString()
+                options = [string]$node.Arguments; closed = $node.ClosingFencedCharCount -ge $node.OpeningFencedCharCount
+            })
+        } elseif ($node -is [Markdig.Syntax.FencedCodeBlock] -and $node.Info -eq 'json' -and $node.Arguments -ceq 'asmdef') {
+            $result.asmdefSamples.Add(@{
+                line = $node.Line + 1; source = $node.Lines.ToString()
+                closed = $node.ClosingFencedCharCount -ge $node.OpeningFencedCharCount
+            })
+        } elseif ($node -is [Markdig.Extensions.Tables.Table]) {
+            $access = Read-YLDocAccessTable $node
+            if ($access) { $result.access.Add($access) }
+            else { Read-YLDocAssemblyColumns $node $result.declarations }
+        } elseif ($node -is [Markdig.Syntax.Inlines.LinkInline]) {
             $result.links.Add(@{ url = [string]$node.Url; line = $node.Line + 1; navigation = -not $node.IsImage -and $null -ne $node.FirstChild; target = $null })
         } elseif ($node -is [Markdig.Syntax.Inlines.AutolinkInline] -and -not $node.IsEmail) {
             $result.links.Add(@{ url = $node.Url; line = $node.Line + 1; navigation = $true; target = $null })
@@ -110,7 +146,7 @@ function Get-YLDocumentationReport([string[]] $PackageIds, [string[]] $Paths, [s
         if ([string]::IsNullOrWhiteSpace($text)) { $problems.Add("${path}: empty documentation page.") }
         $pages[$path] = Read-YLDocumentationPage $text
     }
-    foreach ($path in $top + @($nav)) {
+    foreach ($path in $top + @($nav, "$mainDocs/QuickStart.md")) {
         if (-not $pages.ContainsKey($path)) { $problems.Add("${path}: required documentation page missing.") }
     }
 
@@ -183,7 +219,7 @@ function Get-YLDocumentationReport([string[]] $PackageIds, [string[]] $Paths, [s
             else { $problems.Add("${nav}: missing optional package navigation row for '$id'.") }
         }
     }
-    return @{ problems = $problems; pages = $pages.Count; links = $links; fragments = $fragments; modules = $modules.Count; packages = $PackageIds.Count }
+    return @{ problems = $problems; pages = $pages.Count; links = $links; fragments = $fragments; modules = $modules.Count; packages = $PackageIds.Count; documents = $pages }
 }
 
 function Test-YLDocumentationFixtures {
@@ -198,6 +234,7 @@ function Test-YLDocumentationFixtures {
         'README.md' = "[Guide]($nav)"
         'Tools/Testing/README.md' = '# Testing'
         'Tools/Packaging/README.md' = '# Packaging'
+        "$main/Documentation~/QuickStart.md" = '# Quick start'
         "$main/package.json" = '{"name":"com.kano.ylframework"}'
         "$main/README.md" = '`com.kano.ylframework` [guide](Documentation~/README.md)'
         "$main/Runtime/Source.cs" = ''
@@ -274,12 +311,13 @@ function Test-YLDocumentationFixtures {
     "PASS: documentation fixtures (1 valid, $($variants.Count) invalid)."
 }
 
-$fixtureResult = Test-YLDocumentationFixtures
+$fixtureResult = @(Test-YLDocumentationFixtures; Test-YLDocExamples)
 if ($SelfTest) { $fixtureResult; return }
 
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $PSScriptRoot '../Common/Packages.ps1')
-$packageIds = @((Read-YLPackageCatalog)['packages'] | ForEach-Object { $_['id'] })
+$catalog = Read-YLPackageCatalog
+$packageIds = @($catalog['packages'] | ForEach-Object { $_['id'] })
 
 function Read-YLDocumentationPaths([string[]] $Options) {
     $output = & git --no-optional-locks -C $repository ls-files --full-name -z @Options
@@ -292,10 +330,26 @@ $visible = [Collections.Generic.HashSet[string]]::new([string[]]@(Read-YLDocumen
 $visible.ExceptWith([string[]]@(Read-YLDocumentationPaths @('--deleted')))
 $visible.ExceptWith([string[]]@(Read-YLDocumentationPaths @('--cached', '--ignored', '--exclude-standard')))
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
-$report = Get-YLDocumentationReport $packageIds @($visible) { param($p) [IO.File]::ReadAllText((Join-Path $repository $p), $utf8) }
+$readText = { param($p) [IO.File]::ReadAllText((Join-Path $repository $p), $utf8) }
+$report = Get-YLDocumentationReport $packageIds @($visible) $readText
+$assemblies = Get-YLDocAssemblies $catalog $visible $readText
+$examples = Get-YLDocExampleReport $report.documents $assemblies $packageIds
+$report.problems.AddRange($examples.problems)
 if ($report.problems.Count) {
     [Console]::Error.WriteLine($report.problems -join "`n")
     exit 1
 }
 $fixtureResult
 "PASS: $($report.pages) maintained Markdown pages; $($report.links) repository links, $($report.fragments) Markdown fragments; $($report.packages) package entries and $($report.modules) main-package module links. Offline; no Unity."
+$counts = $examples.counts
+"PASS: $($counts.cards) access tables; $($counts.declarations) assembly column entries; $($assemblies.definitions.Count) asmdef names; C# syntax: $($counts.complete) complete, $($counts.fragments) fragments, $($counts.illustrations - $counts.diagnostic) API illustrations; $($counts.diagnostic) explicit diagnostic examples excluded."
+if ($Unity) {
+    try {
+        Test-YLDocCompilation -Repository $repository -Unity $Unity -Programs $examples.programs -Assemblies $assemblies -Files $visible
+    } catch {
+        [Console]::Error.WriteLine($_.Exception.Message)
+        exit 1
+    }
+} else {
+    'INFO: semantic compilation not requested. Pass -Unity <Unity.exe> to check complete examples against local references.'
+}

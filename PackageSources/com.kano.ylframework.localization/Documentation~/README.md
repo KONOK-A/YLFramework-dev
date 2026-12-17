@@ -25,7 +25,7 @@
 
 **完整示例** 将 `LocalizedCountExample.cs` 挂到活动对象，指定一个不受其他本地化组件控制的 UGUI `Text`，并选择包含 `{count:N0}` 的官方 Smart String 表项。配置成功后初次显示数值 5，可用按钮调用 `AddOne()` 并观察文本更新。
 
-```csharp
+```csharp refs=YLFramework.Localization,YLFramework.Runtime,Unity.Localization,UnityEngine.UI
 using UnityEngine;
 using UnityEngine.Localization;
 using UnityEngine.UI;
@@ -82,7 +82,7 @@ public sealed class LocalizedCountExample : MonoBehaviour
 
 **方法片段** 放入 `Panel` 派生类，引入 `YLFramework.Core`、`YLFramework.Localization` 和 `YLFramework.Binding`。面板提供 `LocalizationGroup group`、已配置表项的 `LocalizeText counter` 和业务模型 `model`，其 `Count` 为 `BindableProperty<int>`。将 `counter` 放在该组内容 CanvasGroup 的子树中，确保 `group` 是它最近的本地化组，且 `OnOpen` 时两者均已激活并启用。否则本轮可能跳过该成员，无法使用它的 `StringBinding`。
 
-```csharp
+```csharp member
 protected override void OnOpen()
 {
     group.BeginSession(this, _ =>
@@ -107,7 +107,7 @@ protected override void OnOpen()
 
 **API 示意** 在 `YLFramework.DataAssets.ScriptableObjectData` 派生类中声明必填文本和可选图片字段。引用 `YLFramework.Runtime`、`YLFramework.Localization`、`YLFramework.DataAssets` 和 `Unity.Localization`，引入 `UnityEngine.Localization` 与 `YLFramework.Localization`。
 
-```csharp
+```csharp member
 [LocalizedExcelReference] public LocalizedString title;
 [LocalizedExcelReference(AllowEmpty = true)] public LocalizedSprite picture;
 ```

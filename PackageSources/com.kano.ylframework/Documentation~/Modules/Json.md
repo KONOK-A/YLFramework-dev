@@ -121,7 +121,7 @@ string grid = JsonConvert.SerializeObject(
 
 **完整示例** 保存为 `PlayerSnapshot.cs`。这是下一段存档代码使用的普通数据类，无需挂载。
 
-```csharp
+```csharp refs=YLFramework.Runtime
 using UnityEngine;
 
 public sealed class PlayerSnapshot

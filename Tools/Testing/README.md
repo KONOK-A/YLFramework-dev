@@ -232,9 +232,37 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/ResourceUpdates/Invo
 
 ### 离线文档检查
 
+从仓库根目录运行 [Test-YLDocumentationNoUnity.ps1](Tests/Test-YLDocumentationNoUnity.ps1)。两种检查都不启动 Unity、不执行示例、不写出程序集。
+
 ```powershell
-pwsh -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLDocumentationNoUnity.ps1
+$check = 'Tools/Testing/Tests/Test-YLDocumentationNoUnity.ps1'
+pwsh -NoLogo -NoProfile -NonInteractive -File $check
 ```
+
+默认命令也由现有 CI 调用，只需要 Git 和 PowerShell Core 7.6+。除仓库链接、锚点和包导航外，它还检查模块手册与快速开始的五行接入表、所属包、清单与实际 asmdef 名称、程序集行和列中的声明、[示例分类](../../PackageSources/com.kano.ylframework/Documentation~/README.md#如何使用示例)及 C# 语法。Roslyn 按 C# 9 解析，含条件编译的代码另查 `UNITY_EDITOR` 分支，涉及 `DOTWEEN` 时也检查启用该宏的分支。没有 Unity 引用时不判断类型和成员是否存在。只跑内存自检用 `-SelfTest`。
+
+**完整示例编译**　在已完成 UPM 解析与脚本编译的 Windows 开发宿主上，额外传入与 `ProjectSettings/ProjectVersion.txt` 一致的 Unity.exe 绝对路径。以下示例沿用本页的 `$unity` 变量。
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File $check -Unity $unity
+```
+
+该模式核对 Editor 版本和依赖解析，按实际 asmdef 从当前产品源码建立引用，区分运行时和 Editor 编译条件。使用本机 Unity 引用集、`Library/ScriptAssemblies` 中的外部包 DLL、UPM 的 Json.NET、随包 MiniExcel 及开发宿主的 DOTween SDK。DOTween 适配还要求宿主在 Standalone 下定义 `DOTWEEN`。依赖变更后须先让宿主完成编译。缺少引用、版本不匹配或源码编译失败会返回非零退出码。此检查不覆盖所有平台、脚本宏、Analyzer 诊断、场景运行或 Player 裁剪。
+
+**维护 C# 示例**　在代码围栏前紧邻的说明段落开头写 `**完整示例**`、`**方法片段**` 或 `**API 示意**`。支持反引号和波浪号围栏，语言标记支持 `csharp`、`cs` 和 `c#`。在语言标记后用空格添加以下选项。
+
+| 围栏开头 | 作用 |
+| --- | --- |
+| `csharp` | 完整示例默认单独编译，直接引用取自接入表「程序集」行的行内代码。方法片段和 API 示意按方法体检查语法，不编译业务上下文。 |
+| `csharp refs=YLFramework.Runtime,UnityEngine.UI` | 指定接入表中引用的子集，逗号间不加空格。完整示例仅用这些直接引用编译，片段和 API 示意只核对所列引用是否已声明。 |
+| `csharp group=ItemMenu` | 同一页同组的完整脚本一起编译，引用须一致。可与 `refs=` 合用。 |
+| `csharp member` | 方法片段或 API 示意包含方法或字段声明时，按类成员解析。 |
+| `csharp diagnostic` | 仅限有意展示诊断的 API 示意。单独统计，排除语法和编译检查。 |
+| `json asmdef` | 可复制的程序集引用配置。`references` 必须与该页「程序集」行的引用集合一致。 |
+
+表头以「程序集」结尾时，检查该列行内代码中的程序集名称。同一单元格内的 `.Editor`、`.TMP` 等简写接在前一个完整名称之后。
+
+检查失败时按输出的 Markdown 路径和行号定位问题。完整示例应声明类型，避免顶层语句。需要 Unity 生命周期、外部资源或特定 SDK 的运行行为，按[分级验证](#分级验证)补相应检查。
 
 ## CI 边界
 

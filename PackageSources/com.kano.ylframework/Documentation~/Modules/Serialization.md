@@ -20,7 +20,7 @@
 
 **完整示例** 保存为 `ScoreConfig.cs` 并挂到场景对象上。在 Inspector 添加一条记录，用 `TryReadScore` 读取或用 `SetScore` 写入。
 
-```csharp
+```csharp refs=YLFramework.Runtime
 using UnityEngine;
 using YLFramework.Serialization;
 

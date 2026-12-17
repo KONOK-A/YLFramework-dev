@@ -22,7 +22,7 @@ DataAssets 用于组织共享 ScriptableObject 定义：根保存有序条目引
 
 **完整示例** 将 `DataAssetsExample.cs` 挂到场景对象，把已保存的配置根赋给 `root`，并填写要查询的条目 ID。
 
-```csharp
+```csharp refs=YLFramework.DataAssets
 using UnityEngine;
 using YLFramework.DataAssets;
 
@@ -73,7 +73,7 @@ public sealed class DataAssetsExample : MonoBehaviour
 
 **方法片段** 放入返回 `System.Collections.IEnumerator` 的协程，使用上文的 `resources` 查询 ID 1。让协程运行到结束，以便退出时归还句柄。
 
-```csharp
+```csharp refs=YLFramework.DataAssets,YLFramework.Runtime
 using var owner = ScriptableObjectManager.LoadAsync(resources, new ResourceAddress("game", "config/items"));
 yield return owner;
 if (owner.Status != ResourceRequestStatus.Succeeded || !owner.IsValid)
@@ -91,7 +91,7 @@ Debug.Log(entry ? entry.configName : "未找到配置");
 
 **方法片段** 放入主线程的 `async Task` 方法，沿用上文的引入和 `resources`。调用 `Load` 时保留预加载租约，方法退出时依次释放登记和租约，获取或登记异常由等待方处理。
 
-```csharp
+```csharp refs=YLFramework.DataAssets,YLFramework.Runtime
 var address = new ResourceAddress("game", "config/items");
 using var warm = await resources.AcquireAssetAsync<ScriptableObjectConfigs>(address);
 using var registration = ScriptableObjectManager.Load(resources, address);

@@ -33,7 +33,7 @@ ActionKit 是 Unity 动作编排模块：把回调、等待、条件、插值等
 
 **完整示例** 将 `ActionExample.cs` 挂到场景 GameObject。进入 Play 后，序列等待一秒再输出日志。
 
-```csharp
+```csharp refs=YLFramework.Runtime
 using UnityEngine;
 using YLFramework.Actions;
 
@@ -183,7 +183,7 @@ ActionKit.Delay(2f, null).ReplaceNamed(this, "opening");
 
 **完整示例** 全局任务独立于调用方对象运行。`GlobalActionExample.cs` 保存句柄，在组件停用时取消自己启动的任务。
 
-```csharp
+```csharp refs=YLFramework.Runtime
 using UnityEngine;
 using YLFramework.Actions;
 

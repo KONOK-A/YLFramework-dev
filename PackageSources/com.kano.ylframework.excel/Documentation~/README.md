@@ -37,7 +37,7 @@ Excel 包把 `.xlsx` 作为作者输入：先解析和校验为一次性预览�
 
 **完整示例** 在引用 `YLFramework.Runtime` 的程序集中定义普通列表行 `ItemRow`。默认列名为 `field.Name`，用 `ExcelColumnName` 将 `displayName` 映射到 `display_name`。
 
-```csharp
+```csharp refs=YLFramework.Runtime
 using YLFramework.Excel;
 
 public sealed class ItemRow

@@ -18,7 +18,7 @@
 
 **完整示例** 将 `MenuAudio.cs` 挂到菜单对象。应用打开菜单时调用一次 `Play(startup.Resources)`，音乐起播后音量缩放为 0.8。关闭菜单时停用该对象。
 
-```csharp
+```csharp refs=YLFramework.Runtime
 using System.Collections;
 using UnityEngine;
 using YLFramework.Audio;

@@ -94,7 +94,7 @@
 
 **API 示意** 以下是 YL0001～YL0007 的独立诊断对照。标为 Warning 或带规则编号的错误写法只用于阅读，不要将同名声明和方法体语句合并成一个脚本。
 
-```csharp
+```csharp diagnostic
 // YL0001：直接 base 调用必须在本方法，不用 Lambda 或方法组代替。
 protected override void Start() { /* 缺少 base */ } // Warning
 protected override void Start() { base.Start(); } // 正确
@@ -132,7 +132,7 @@ protected override void OnViewEnabled() { Refresh(); } // 正确
 
 **API 示意** YL0008 检查成员声明。这里故意保留两个不能注入的字段，供对照可写属性。
 
-```csharp
+```csharp diagnostic
 using YLFramework.DependencyInjection;
 
 class Presenter
@@ -147,7 +147,7 @@ class Presenter
 
 **API 示意** `owner` 是已启动的 Module，`settingsPrefab` 是直接引用的 `SettingsPanel`。`LoadView` 是反例，请从后两种打开方式中选用一种。
 
-```csharp
+```csharp diagnostic
 // SettingsPanel 继承 Panel。对同一个窗口选择下面一种调用方式。
 owner.LoadView<SettingsPanel>("ui/settings"); // 触发 YL0009
 // 直接使用 Inspector 绑定的 SettingsPanel Prefab。
@@ -160,7 +160,7 @@ var request = owner.OpenPanelAsync<SettingsPanel>("ui/settings");
 
 **API 示意** 以下是三个协程成员。文件顶部引入 `System.Collections`、`UnityEngine` 和 `YLFramework.Audio`。`Wrong` 是反例，另两个方法分别等待开始和结束。
 
-```csharp
+```csharp diagnostic
 // 三个独立协程示例；没有 AudioPlayRequest.Wait() 这样的框架 API。
 IEnumerator Wrong(AudioPlayRequest request)
 {
@@ -182,7 +182,7 @@ IEnumerator WaitForEnd(AudioPlayRequest request)
 
 **API 示意** 在引用 `YLFramework.Pooling` 的方法中对照三种写法。前两行会丢失租约，实际代码只使用第三种。
 
-```csharp
+```csharp diagnostic
 ListPool<int>.Rent(out var items);             // YL0011：丢失唯一租约凭证
 _ = ListPool<int>.Rent(out var other);         // YL0011：显式 discard 同样丢失
 using var rental = ListPool<int>.Rent(out var owned); // 正常作用域归还
@@ -245,7 +245,7 @@ dotnet_diagnostic.YL0002.severity = none
 
 **API 示意** 仅在专门验证诊断的类中局部抑制 YL0005，并立即恢复。`HashSet` 来自 `System.Collections.Generic`，`LoadViewArgs` 来自 `YLFramework.Core`。
 
-```csharp
+```csharp diagnostic
 #pragma warning disable YL0005 // 仅用于验证 lease 的归还终态，不是业务保存入口。
 private readonly HashSet<LoadViewArgs> borrowed = new();
 #pragma warning restore YL0005

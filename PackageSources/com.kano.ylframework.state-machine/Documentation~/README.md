@@ -30,7 +30,7 @@ Runtime 依赖主包 `YLFramework.Runtime`；Editor 依赖本包 Runtime 与主�
 
 **完整示例** 将 `IdleState.cs` 放入使用工程的源码目录，绑定到默认状态。它是普通 C# 类，不挂到 GameObject，也不能在构造器中依赖尚未注入的 `Controller`。
 
-```csharp
+```csharp refs=YLFramework.StateMachine
 using UnityEngine;
 using YLFramework.StateMachine;
 

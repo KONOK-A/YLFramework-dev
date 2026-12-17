@@ -40,7 +40,7 @@ Excel 包内置 Skill、Buff、Mission、Equipment 的 Editor 适配，将工作
 
 自定义预览脚本放在仅限 Editor 的程序集中。`DomainExcelCommands.PreviewImport` 为四类根分别提供同名重载，即使只传入 `SkillsConfig`，编译器也要解析另外三种参数类型。`ExcelAuthoringCommands.ShowPreview` 由 `YLFramework.Excel.Editor` 提供。使用自定义 asmdef 时，将下列六项合并到已有的 `references`，保留其他引用。
 
-```json
+```json asmdef
 {
   "references": [
     "YLFramework.Domain.Excel.Editor",

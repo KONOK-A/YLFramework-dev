@@ -27,7 +27,7 @@
 
 **完整示例** 将以下代码保存为 `HorizontalMotion.cs`，挂到场景对象并在 Inspector 中指定角色控制器。启用后沿水平方向提交移动，不读取任何输入设备。
 
-```csharp
+```csharp refs=YLFramework.Character2D
 using UnityEngine;
 using YLFramework.Character2D;
 

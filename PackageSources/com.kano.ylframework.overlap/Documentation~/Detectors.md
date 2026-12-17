@@ -18,7 +18,7 @@
 
 **完整示例** 将以下代码保存为 `CircleDetection.cs`。在主线程传入已启用的二维 Detector 和目标层，配置一次并立即手动采样。
 
-```csharp
+```csharp refs=YLFramework.Overlap
 using UnityEngine;
 using YLFramework.Overlap;
 

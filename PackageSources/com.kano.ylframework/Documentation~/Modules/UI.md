@@ -25,7 +25,7 @@
 
 **完整示例** 开窗示例的第一个脚本 `ItemDetailsPanel.cs` 在每次打开时刷新标题。
 
-```csharp
+```csharp group=ItemMenu
 using UnityEngine;
 using UnityEngine.UI;
 using YLFramework.Core;
@@ -45,7 +45,7 @@ public sealed class ItemDetailsPanel : Panel<int>
 
 **完整示例** 开窗示例的第二个脚本 `ItemMenuStartup.cs` 依赖上面的 `ItemDetailsPanel.cs`，启动器销毁时关闭自己启动的模块。
 
-```csharp
+```csharp group=ItemMenu
 using System.Collections;
 using UnityEngine;
 using YLFramework.Core;

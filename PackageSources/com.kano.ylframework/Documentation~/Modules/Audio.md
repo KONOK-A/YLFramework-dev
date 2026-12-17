@@ -26,7 +26,7 @@ AudioKit 播放 Music、Voice 和 Sound，调用方用 `AudioHandle` 控制单�
 
 **完整示例** 将 `SceneAudio.cs` 挂到场景对象，绑定三个 `AudioClip`，由相机或玩家提供一个启用的 `AudioListener`。启用时播放，停用时只停止本组件发起的请求。
 
-```csharp
+```csharp refs=YLFramework.Runtime
 using UnityEngine;
 using YLFramework.Audio;
 

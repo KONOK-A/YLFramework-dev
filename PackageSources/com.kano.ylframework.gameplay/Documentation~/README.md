@@ -33,7 +33,7 @@ Gameplay 包含 Skill、Buff、Mission、Equipment 四个独立领域。Scriptab
 
 **完整示例** 将 `MissionExample.cs` 挂到场景对象，把根赋给 `root`。本组件独占该根的登记责任，停用时按登记时的名称移除。
 
-```csharp
+```csharp refs=YLFramework.Mission
 using UnityEngine;
 using YLFramework.Mission;
 
@@ -84,7 +84,7 @@ public sealed class MissionExample : MonoBehaviour
 
 **完整示例** 引用四个领域程序集和 `YLFramework.Runtime`。由管理四域登记的应用在 Unity 主线程执行 `await GameplayConfigLoader.LoadAsync(startup.Resources)`，其中 `startup` 是已启动的 `ResourceStartup`。
 
-```csharp
+```csharp refs=YLFramework.Runtime,YLFramework.Skill,YLFramework.Buff,YLFramework.Mission,YLFramework.Equipment
 using System.Threading.Tasks;
 using YLFramework.Buff;
 using YLFramework.Equipment;

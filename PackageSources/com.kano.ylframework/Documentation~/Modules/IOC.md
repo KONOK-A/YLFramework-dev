@@ -113,7 +113,7 @@ public static class InjectionExample
 
 **API 示意** 下面保留两个触发 YL0008 的字段，与可写属性对照。请勿将反例作为实际注入声明。
 
-```csharp
+```csharp diagnostic
 using YLFramework.DependencyInjection;
 
 class MemberInjectedPresenter

@@ -41,7 +41,7 @@ Scope 是业务生命周期，不是地址分组或新的全局缓存。普通�
 
 **完整示例** 将类保存为 `ScreenResources.cs`，把一个 `TextAsset` 登记为官方地址 `game/text/welcome` 且在 Catalog 发布地址键。在资源启动成功后，从主线程向下面的 `ReadAsync` 传入 `startup.Resources` 和调用方的取消令牌；成功应打印文本，并在方法退出时关闭 Scope。
 
-```csharp
+```csharp refs=YLFramework.Runtime
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
