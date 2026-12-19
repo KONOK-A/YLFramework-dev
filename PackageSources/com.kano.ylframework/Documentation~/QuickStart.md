@@ -49,7 +49,7 @@ public sealed class EventQuickStart : MonoBehaviour
 | 管理多个订阅、使用 EventBus | [Events](Modules/Events.md) |
 | 复用对象或安排延时工作 | [Pool](Modules/Pool.md) · [Timing](Modules/Timing.md) |
 | 注册逐帧工作或启动协程 | [Update](Modules/Update.md) · [Async](Modules/Async.md) |
-| 创建业务与 UI | [UI / Module](Modules/UI.md) |
+| 组织业务、打开窗口 | [Module 与 MVC](Modules/UI.md#module-与-mvc) · [打开第一个窗口](Modules/UI.md#打开第一个窗口) |
 | 加载资源、实例与场景 | [Resource](Modules/Resource.md) |
 | 保存进度或编辑玩法配置 | [选装能力](README.md#选装能力) |
 

@@ -10,6 +10,7 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 | --- | --- |
 | 将框架接入自己的工程 | [安装指南](Installation.md) → [快速开始](QuickStart.md) |
 | 使用事件、池、计时等轻量工具 | 下方“基础机制”，无需先启动整个框架 |
+| 组织业务，注册 Model 和 Controller | [Module 与 MVC](Modules/UI.md#module-与-mvc) · [Core 职责分工](Architecture.md#core-职责归口) |
 | 打开第一个窗口 | [UI 快速入门](Modules/UI.md#打开第一个窗口) · [Basic Panels 可运行样例](../Samples~/BasicPanels/README.md) |
 | 加载资源、场景及命名音频 | [Resource](Modules/Resource.md) → [Audio 资源](Modules/Audio/Resources.md) |
 | 选择独立能力包 | 下方“选装能力”，完整手册随所属包提供 |
@@ -50,7 +51,7 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 
 | 能力 | 文档 |
 | --- | --- |
-| Module / MVC、View / Panel、UI 根与输入 | [UI](Modules/UI.md) |
+| 业务模块、视图与窗口 | [Module 与 MVC](Modules/UI.md#module-与-mvc) · [View 与 Panel](Modules/UI.md#打开与配置) · [输入边界](Modules/UI.md#输入边界) |
 | 资产、实例、场景与图片加载 | [Resource 接入](Modules/Resource.md) |
 | 配置、图集、工作台与代码生成 | [Resource 作者工具](Modules/Resource/Authoring.md) |
 | 官方内容交付、启动更新与可选的远端 Bundle 加密 | [Resource 交付](Modules/Resource/Delivery.md) |
