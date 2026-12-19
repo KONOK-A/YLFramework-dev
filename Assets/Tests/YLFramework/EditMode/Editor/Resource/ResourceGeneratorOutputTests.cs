@@ -8,6 +8,8 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 using YLFramework.Audio;
+using YLFramework.Core;
+using YLFramework.Core.Tests;
 using YLFramework.Editor.Core;
 using YLFramework.Editor.Resource;
 
@@ -47,6 +49,10 @@ namespace YLFramework.Tests.ResourceEditor
             {
                 yield break;
             }
+            if (Application.isPlaying)
+            {
+                yield return new ExitPlayMode();
+            }
             Selection.objects = SessionState.GetIntArray(StateKey + ".Selection", Array.Empty<int>())
                 .Select(EditorUtility.InstanceIDToObject).Where(value => value).ToArray();
 
@@ -69,6 +75,55 @@ namespace YLFramework.Tests.ResourceEditor
             SessionState.EraseIntArray(StateKey + ".Selection");
             SessionState.EraseString(StateKey + ".Inputs");
             SessionState.EraseString(StateKey + ".InputsHash");
+        }
+
+        [UnityTest]
+        public IEnumerator MinimalMainModuleCompiles()
+        {
+            const string Business = LegacyRoot + "/Business";
+            const string Definition = Business + "/Business.asmdef";
+            const string Configuration = "{\"name\":\"Game.Business\",\"rootNamespace\":\"Game.Business\",\"references\":[\"YLFramework.Runtime\"]}";
+            Directory.CreateDirectory(Business);
+            File.WriteAllText(Definition, Configuration);
+            CreateModuleCommand.CreateModule("MainModule", LegacyRoot, "Game.Default");
+            CreateModuleCommand.CreateModule("MainModule", Business, "Game.Business");
+            Assert.That(Directory.GetFiles(LegacyRoot, "*.asmdef", SearchOption.AllDirectories)
+                .Select(path => path.Replace('\\', '/')), Is.EqualTo(new[] { Definition }));
+            Assert.That(File.ReadAllText(Definition), Is.EqualTo(Configuration));
+            yield return new RecompileScripts();
+            yield return ResourceGeneratorTestWait.Clear("Import both minimal modules");
+            yield return new EnterPlayMode();
+            AssertDirectPanel("Game.Default.MainModule", "Assembly-CSharp");
+            AssertDirectPanel("Game.Business.MainModule", "Game.Business");
+            yield return new ExitPlayMode();
+        }
+
+        private static void AssertDirectPanel(string typeName, string assemblyName)
+        {
+            var type = Type.GetType(typeName + ", " + assemblyName, true);
+            var module = (global::YLFramework.Core.Module)typeof(ModuleManager).GetMethod(nameof(ModuleManager.Start))
+                .MakeGenericMethod(type).Invoke(null, null);
+            var host = new GameObject("Generated UI", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.GraphicRaycaster));
+            var prefab = new GameObject("Direct Panel", typeof(RectTransform));
+            try
+            {
+                Assert.That(module.State, Is.EqualTo(ModuleState.Running));
+                host.SetActive(false);
+                prefab.SetActive(false);
+                module.PanelRoot = CorePanelTestRoots.Create(host);
+                var panel = prefab.AddComponent<YLCoreSmokePanel>();
+                var opened = module.OpenPanel(panel, 17);
+                Assert.That(opened, Is.Not.SameAs(panel));
+                Assert.That(opened.OpenCount, Is.EqualTo(1));
+                Assert.That(opened.Token, Is.EqualTo(17));
+                Assert.That(opened.CaptureHandle().TryClose(), Is.True);
+            }
+            finally
+            {
+                module.Close();
+                UnityEngine.Object.Destroy(prefab);
+                UnityEngine.Object.Destroy(host);
+            }
         }
 
         [UnityTest]
@@ -124,7 +179,8 @@ namespace YLFramework.Tests.ResourceEditor
                     Assert.That(GenerateReferences("coexist.key"), Is.True);
                     break;
                 case 'M':
-                    CreateModuleCommand.CreateModule(SessionState.GetString(StateKey + ".Module", ""), "Project", false, "");
+                    CreateModuleCommand.CreateModule(SessionState.GetString(StateKey + ".Module", ""),
+                        LegacyRoot + "/Generated", "Game.Generated");
                     break;
                 case 'S':
                     var asset = ScriptableObject.CreateInstance<AudioMixerConfig>();
@@ -155,7 +211,8 @@ namespace YLFramework.Tests.ResourceEditor
             string source = DefaultDirectory + "/YLResourceReferences.cs";
             string assembly = DefaultDirectory + "/" + AssemblyName + ".asmdef";
             string module = SessionState.GetString(StateKey + ".Module", "");
-            string moduleSource = CreateModuleCommand.OutputRoot + "/" + module + "/" + module + ".cs";
+            string moduleSource = LegacyRoot + "/Generated/" + module + ".cs";
+            Assert.That(Directory.GetFiles(LegacyRoot + "/Generated", "*.asmdef"), Is.Empty);
             string assetPath = SessionState.GetString(StateKey + ".Asset", "");
             Assert.That(assetPath, Does.StartWith("Assets/YLFrameworkData/ScriptableObjects/"));
             Assert.That(File.Exists(source) && File.Exists(assembly) && File.Exists(moduleSource), Is.True);

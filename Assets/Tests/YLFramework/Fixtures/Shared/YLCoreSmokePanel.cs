@@ -67,7 +67,7 @@ namespace YLFramework.Core.Tests
         private static void SharedHandler() => SharedEventCount++;
         private void HandleEvent() => EventCount++;
 
-        protected override void OnPanelLoaded()
+        protected override void OnLoaded()
         {
             LoadedCount++;
             LoadingProbe?.Invoke(this);
@@ -89,7 +89,7 @@ namespace YLFramework.Core.Tests
             UpdateProbe?.Invoke(this, token);
         }
 
-        public override void OnRemove()
+        protected override void OnRemove()
         {
             RemovedCount++;
             RemoveAction?.Invoke();

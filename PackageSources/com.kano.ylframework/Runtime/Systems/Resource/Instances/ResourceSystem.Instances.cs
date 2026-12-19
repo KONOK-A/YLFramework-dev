@@ -39,12 +39,13 @@ namespace YLFramework.Resource
         public InstanceLease Rent(AssetLease<GameObject> prefab, Transform parent = null, Scene scene = default)
             => CreateInstance(prefab, parent, scene, true);
 
-        private InstanceLease CreateInstance(AssetLease<GameObject> prefab, Transform parent, Scene scene, bool reusable)
+        internal InstanceLease CreateInstance(AssetLease<GameObject> prefab, Transform parent, Scene scene, bool reusable,
+            Action<GameObject> beforeActivation = null)
         {
             RequireAvailable();
             scene = InstanceCache.TargetScene(parent, scene);
             var cache = GetOrCreateInstanceCacheCore(prefab, InstanceCachePolicy.SceneScoped, scene);
-            using var reservation = cache.Reserve(reusable, parent, scene, null);
+            using var reservation = cache.Reserve(reusable, parent, scene, null, beforeActivation: beforeActivation);
             return reservation.Deliver();
         }
 

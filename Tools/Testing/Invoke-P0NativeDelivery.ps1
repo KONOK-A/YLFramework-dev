@@ -78,12 +78,9 @@ $Unity = Get-YLTestPath $Unity -ReadOnly
 $module = @(Get-YLFrozenWin64Module -Unity $Unity -Backend $Backend)
 $config = Read-YLPackageEvidenceJson (Join-Path $PSScriptRoot 'TestSuites.json')
 $editor = [pscustomobject](Get-YLTestEditorProfile -Editors $config.editors -VersionInfo ([Diagnostics.FileVersionInfo]::GetVersionInfo($Unity)))
-$aa = Get-YLUnityAddressablesVersion $editor
-$sbp = Get-YLUnityScriptableBuildPipelineVersion $editor
-if (($Profile -ceq 'Unity6' -and ($editor.version -cne '6000.3.27f1' -or $aa -cne '5.0.0')) -or
-    ($Profile -ceq 'Unity2022' -and ($editor.version -cne '2022.3.62f3' -or $aa -cne '1.29.0'))) {
-    throw 'P0-C requires a pinned Unity/Addressables profile.'
-}
+$resources = Get-YLUnityResourcePackageProfile $editor -StandardProfile $Profile
+$aa = $resources.addressables
+$sbp = $resources.scriptableBuildPipeline
 $builderName = if ($Profile -ceq 'Unity6') { 'BuildScriptSchemaDriven' } else { 'BuildScriptPackedMode' }
 $catalog = if ($Profile -ceq 'Unity6') { 'catalog.bin' } else { 'catalog.json' }
 $mainId = 'com.kano.ylframework'; $extId = 'com.kano.ylframework.resource-encryption'

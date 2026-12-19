@@ -109,10 +109,10 @@ namespace YLFramework.Tests
                     JToken.Parse("{\"a\":2,\"b\":4}")), Is.True);
                 Assert.That(JToken.DeepEquals(JToken.Parse(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(recordPath))),
                     JToken.Parse("{\"Direct\":{\"a\":2,\"b\":4},\"Nested\":{\"7\":{\"Number\":6},\"-2\":{\"Number\":8}}}")), Is.True);
-                Assert.That(store.LoadObject<SerializedDictionary<string, int>>(RootFileName, slot.SaveId), Is.SameAs(source));
-                Assert.That(store.LoadObject<Record>(RecordFileName, slot.SaveId), Is.SameAs(record));
+                Assert.That(store.ReadObject<SerializedDictionary<string, int>>(RootFileName, slot.SaveId).Value, Is.SameAs(source));
+                Assert.That(store.ReadObject<Record>(RecordFileName, slot.SaveId).Value, Is.SameAs(record));
 
-                // 不再保存这些修改；若 LoadObject 错误复用原实例，下面的磁盘值断言会失败。
+                // 不再保存这些修改；若 ReadObject 错误复用原实例，下面的磁盘值断言会失败。
                 source["a"] = -1;
                 source.Add("memory-only", 9);
                 record.Nested[7].Number = -1;
@@ -121,8 +121,8 @@ namespace YLFramework.Tests
                 Assert.That(storeField.GetValue(null), Is.Null);
 
                 store = SaveManager.Store;
-                var restored = store.LoadObject<SerializedDictionary<string, int>>(RootFileName, slot.SaveId);
-                var restoredRecord = store.LoadObject<Record>(RecordFileName, slot.SaveId);
+                var restored = store.ReadObject<SerializedDictionary<string, int>>(RootFileName, slot.SaveId).Value;
+                var restoredRecord = store.ReadObject<Record>(RecordFileName, slot.SaveId).Value;
                 Assert.That(restored, Is.Not.Null);
                 Assert.That(restored, Is.Not.SameAs(source));
                 Assert.That(restored.Count, Is.EqualTo(2));
@@ -143,8 +143,8 @@ namespace YLFramework.Tests
                 Assert.That(restoredRecord.Nested[-2].Number, Is.EqualTo(8));
                 Assert.That(store.GetAllSaveItems().Count, Is.EqualTo(1));
                 Assert.That(store.GetSaveItem(slot.SaveId), Is.Not.SameAs(slot));
-                Assert.That(store.LoadObject<SerializedDictionary<string, int>>(RootFileName, slot.SaveId), Is.SameAs(restored));
-                Assert.That(store.LoadObject<Record>(RecordFileName, slot.SaveId), Is.SameAs(restoredRecord));
+                Assert.That(store.ReadObject<SerializedDictionary<string, int>>(RootFileName, slot.SaveId).Value, Is.SameAs(restored));
+                Assert.That(store.ReadObject<Record>(RecordFileName, slot.SaveId).Value, Is.SameAs(restoredRecord));
 
                 var unitySource = new Record { Direct = restored, Nested = restoredRecord.Nested };
                 var unityJson = JsonUtility.ToJson(unitySource);

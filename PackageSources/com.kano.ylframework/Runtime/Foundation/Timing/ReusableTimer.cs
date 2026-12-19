@@ -26,44 +26,26 @@ namespace YLFramework.Timing
 
         /// <summary>新建一次秒等待，默认 Unscaled；拒绝活跃 run、已关闭槽或旧会话槽。</summary>
         public TimerHandle Start(double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
-            Action<TimerCancellationReason> onCancelled = null)
-        {
-            TimerScheduler.ValidateSeconds(delay, nameof(delay));
-            TimerScheduler.ValidateSecondClock(clock);
-            return StartRun(clock, delay, 0, 0, 0, 1, callback, null, onCancelled);
-        }
+            Action<TimerCancellationReason> onCancelled = null) =>
+            StartRun(TimerRequest.Delay(delay, callback, clock, onCancelled));
 
         /// <summary>新建秒周期，count 为含首轮总次数，null 为无限。</summary>
         public TimerHandle StartRepeat(double firstDelay, double interval, Action<long> callback = null, int? count = null,
-            TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null)
-        {
-            Timer.ValidateRepeat(firstDelay, interval, count, clock);
-            return StartRun(clock, firstDelay, 0, interval, 0, count, null, callback, onCancelled);
-        }
+            TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null) =>
+            StartRun(TimerRequest.Repeat(firstDelay, interval, callback, count, clock, onCancelled));
 
         /// <summary>新建一次 rendered frame 等待；零最早下一合法帧。</summary>
         public TimerHandle StartFrames(long frameDelay, Action callback = null,
-            Action<TimerCancellationReason> onCancelled = null)
-        {
-            if (frameDelay < 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(frameDelay));
-            }
-
-            return StartRun(TimerClock.RenderedFrame, 0, Math.Max(1, frameDelay), 0, 0, 1, callback, null, onCancelled);
-        }
+            Action<TimerCancellationReason> onCancelled = null) =>
+            StartRun(TimerRequest.DelayFrames(frameDelay, callback, onCancelled));
 
         /// <summary>新建帧周期；首次 max(1, firstDelay)，interval 须大于零。</summary>
         public TimerHandle StartRepeatFrames(long firstDelay, long interval, Action<long> callback = null, int? count = null,
-            Action<TimerCancellationReason> onCancelled = null)
-        {
-            Timer.ValidateFrameRepeat(firstDelay, interval, count);
-            return StartRun(TimerClock.RenderedFrame, 0, Math.Max(1, firstDelay), 0, interval, count, null, callback, onCancelled);
-        }
+            Action<TimerCancellationReason> onCancelled = null) =>
+            StartRun(TimerRequest.RepeatFrames(firstDelay, interval, callback, count, onCancelled));
 
         /// <summary>核对槽生命周期、执行会话及旧任务责任后，在原手动内核或当前默认内核上复用存储。</summary>
-        private TimerHandle StartRun(TimerClock clock, double delay, long frames, double intervalSeconds,
-            long intervalFrames, int? count, Action callback, Action<long> tickCallback, Action<TimerCancellationReason> onCancelled)
+        private TimerHandle StartRun(in TimerRequest request)
         {
             if (_isDisposed)
             {
@@ -80,8 +62,7 @@ namespace YLFramework.Timing
                 throw new InvalidOperationException("Cancel the active timer before starting a new run.");
             }
 
-            return (_manual ?? Timer.GetScheduler()).Schedule(clock, delay, frames, intervalSeconds, intervalFrames,
-                count, callback, tickCallback, onCancelled, _storage);
+            return (_manual ?? Timer.GetScheduler()).Schedule(request, _storage);
         }
 
         /// <summary>永久关闭槽并取消当前责任；先关闭再通知，取消回调不能重启此槽。</summary>

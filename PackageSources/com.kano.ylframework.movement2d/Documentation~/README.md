@@ -22,7 +22,7 @@
 
 1. 在自己的角色上准备 Rigidbody2D，同一刚体下至少有一个已启用的非 Trigger `BoxCollider2D`、`CircleCollider2D` 或 `CapsuleCollider2D`。允许多个附属 Collider，四向检测可复用同一个 Collider。
 2. 添加 `YLFramework.Character2D.CharacterController2D`，先配置重力、地面/墙面/顶部检测和跳跃次数，再启用。
-3. 在调用方 `FixedUpdate` 调用 `Move(Vector2 delta)` 或 `MoveHorizontal(float speed)`。接触检查由组件的 `Update` 完成，不需要另一套更新驱动。
+3. 在调用方 `FixedUpdate` 调用 `Move(Vector2 delta)` 或 `MoveHorizontal(float speed)`。接触检查与位移提交都由组件的 `FixedUpdate` 完成，不需要另一套更新驱动。
 4. 如需跳跃，开启 `ChecksGround`，根据业务调用 `Jump`，或配对调用 `JumpStart` 与 `JumpEnd`。
 
 **完整示例** 将以下代码保存为 `HorizontalMotion.cs`，挂到场景对象并在 Inspector 中指定角色控制器。启用后沿水平方向提交移动，不读取任何输入设备。
@@ -50,26 +50,26 @@ public sealed class HorizontalMotion : MonoBehaviour
 }
 ```
 
-脚本在每次 `FixedUpdate` 排队一次水平位移。两个组件的 `FixedUpdate` 调用顺序会影响请求在哪一步提交。以固定步长 `0.02` 秒、纯水平且无阻挡的情况为例，示例速度 `2` 每步请求 `0.04` 个世界单位。若改为 `0.4`，每步只有 `0.008`，会被下述阈值过滤，连续调用也不会跨步累积。
+脚本在每次 `FixedUpdate` 排队一次水平位移。两个组件的 `FixedUpdate` 调用顺序会影响请求在哪一步提交。以固定步长 `0.02` 秒、纯水平且无阻挡的情况为例，示例速度 `2` 每步请求 `0.04` 个世界单位。若改为 `0.4`，固定步长 `0.02` 秒和 `0.01` 秒分别请求 `0.008` 和 `0.004` 个世界单位。两种步长连续运行 `0.2` 秒的目标位移都是 `0.08`。
 
 ## 移动、跳跃与接触
 
 | API / 数据 | 含义 |
 | --- | --- |
-| `Move(Vector2 delta)` | 累加本次提交前的世界坐标位移，停用或 Collider 无效时忽略。提交前按 X、Y 分量检查阈值 |
-| `MoveHorizontal(float speed)` | 速度乘 `Time.fixedDeltaTime` 后交给 `Move` 累加，开启地面检测且落地时沿地面切线移动 |
-| `Jump(float speed)` | 设置竖直初速度，清除已排队位移和观测速度；受地面检测与 `maxJumpCount` 限制 |
+| `Move(Vector2 delta)` | 累加本次提交前的世界坐标位移，停用或 Collider 无效时忽略。提交前按地面和墙面规则处理实际位移，两个分量都为零时才跳过 |
+| `MoveHorizontal(float speed)` | 累加本步速度请求，刷新接触后乘 `Time.fixedDeltaTime`，开启地面检测且落地时沿地面切线移动 |
+| `Jump(float speed)` | 设置竖直初速度并重置观测速度，保留同一步水平输入；受地面检测与 `maxJumpCount` 限制 |
 | `JumpStart(speed, jumpAbortSpeedReduction)` | 发起可提前松开的跳跃，负额外减速度按零处理 |
 | `JumpEnd()` | 标记松开，后续 FixedUpdate 在仍上升时施加额外减速，不直接清零竖直速度 |
 | `ResetSpeedVertical()` | 只归零组件维护的竖直速度，不清空排队位移 |
 | `IsGrounded` / `IsTouchingWall` / `IsTouchingCeiling` | 最近接触检测的状态 |
 | `GroundInfo` / `WallInfo` / `TopInfo` | 对应检测命中信息 |
-| `Velocity` | 提交移动时取可观察的刚体位置差除以固定步长，未超过位移阈值时直接置零 |
+| `Velocity` | 提交移动时取可观察的刚体位置差除以固定步长，实际请求位移为零时将观测速度置零 |
 
-组件在 `FixedUpdate` 中先积分竖直速度，再检查本轮累计位移，最后处理松开跳跃的额外减速。`Update` 刷新检测，自动旋转使用已经取得的地面信息。
+组件在同一 `FixedUpdate` 中刷新接触，按地面法线自动旋转（若启用），积分竖直速度，合并水平意图与显式位移，再处理松开跳跃的额外减速。先走后跳和先跳后走都保留同一步的水平移动。
 
-- **X、Y 两个分量的绝对值都 ≤ 0.01** 时，跳过 `Rigidbody2D.MovePosition`，清空本轮位移，`Velocity` 置零，并用当前刚体位置更新下一次观测的起点。即使刚体受外力移动，该分支也报告零。
-- 任一分量的绝对值大于 `0.01` 时，调用 `MovePosition` 提交累计位移。`Velocity` 根据此时已观测到的位置变化计算，不能据此判定本次请求的位移已全部完成。
+- 只有两个分量都为零才跳过 `Rigidbody2D.MovePosition` 并把观测速度置零。这样更改物理步长不会让低速移动落入固定的位移阈值。
+- 非零位移按本轮累计值提交。`Velocity` 根据当前可观测的位置变化计算，碰撞或物理引擎限制仍可能改变实际位移。
 
 `onGroundValueChange`、`onTouchWallValueChange`、`onTopValueChange`、`onVelocityValueChange` 和 `onJumpCountValueChange` 可配置 UnityEvent。值先提交再通知，回调可读取一致状态；回调中禁用等操作会使旧处理流程失效。
 
@@ -77,7 +77,7 @@ public sealed class HorizontalMotion : MonoBehaviour
 
 运行时增加、移除或替换 Collider 后显式调用 `RefreshColliders()`。组件按世界包围盒极值选择四向检测 Collider；缺失、禁用或变成 Trigger 的结构会停止驱动、归还接管前的刚体重力，并清空旧输入、跳跃与接触。恢复合法结构后仍须显式刷新。
 
-地面检测开启时，空中由组件积分重力并暂时将刚体 `gravityScale` 置零；已有合格下方接触且下降时不再追加下落位移。禁用归还启用时记录的重力并清理状态，重新启用重新获取 Collider 和位置起点。不要由另一套控制器同时接管这些值。
+地面检测开启时，空中由组件积分重力并暂时将刚体 `gravityScale` 置零；已有合格下方接触且下降时不再追加下落位移。组件仅在接管时记录当时的刚体重力。落地、关闭地面检测或停用时归还这份重力，未接管时不会覆盖调用方设置。重新启用时重新获取 Collider 和位置起点。不要由另一套控制器同时接管这些值。
 
 Box / Capsule 查询使用本地 size、绝对缩放和独立角度，不重复旋转世界 AABB。斜坡、层碰撞矩阵、负缩放、固定步长及多个物体组合仍须在实际使用场景中验证。
 
@@ -90,7 +90,8 @@ Box / Capsule 查询使用本地 size、绝对缩放和独立角度，不重复�
 - `UpdateMode.Normal` 使用 `Time.fixedDeltaTime`，`UnscaledTime` 使用 `Time.fixedUnscaledDeltaTime`，但两者都由 FixedUpdate 驱动。UnscaledTime 不意味着 `timeScale=0` 时引擎仍发送 FixedUpdate。
 - 空路径、失效 Transform、NaN/Infinity 或总长度溢出会给出诊断；单点或全重合路径在延迟后定位并停止。
 - `Positions` / `Transforms` 是可写路径源，不是运行快照。直接修改列表、节点 Transform 或 `PositionType` 不自动重建当前快照。使用 `AddPosition`、`RemovePosition`、`ClearPosition` 重建，或先 `Stop()` 再 `Run()`。
-- `Distance` / `Time` 按当前路径源估算，不一定等于已经建立的运行快照；Time 不含启动延迟。
+- 运行中整条换路使用 `SetPath(IReadOnlyList<Vector3> points)` 或 `SetPath(IReadOnlyList<Transform> points)`。例如 `platform.SetPath(new[] { start.position, end.position })`。先校验整条候选路径、速度和延迟，再替换当前来源并从零开始计时。空引用抛出 `ArgumentNullException`，缺失节点、非有限坐标、空列表或不合法的速度与延迟抛出 `ArgumentException`，不会中断原路径。
+- `Distance` 和 `Time` 在运行与暂停时使用实际移动的快照。停止后按当前路径源估算。`Time` 不含启动延迟。
 
 ## 运行、暂停与事件
 

@@ -57,7 +57,9 @@ public sealed class IdleState : FsmState
 | 名称哈希 | `FsmController.StringToHash` |
 | 当前状态 | `GetCurrentStateInfo(layerName, subStateName)` 或索引重载 |
 
-参数入口提供名称与哈希重载，写入按名称和参数类型向各层广播。同名但不同类型的参数不应当作一个值；整数参数底层仍以浮点数存储，不应作为任意精度整数容器。
+`SetBool`、`SetInt`、`SetFloat` 和 `SetTrigger` 提供名称与哈希重载，写入按名称和参数类型向各层广播。只读一层时使用 `TryGetBool`、`TryGetInt`、`TryGetFloat` 或 `TryGetTrigger`。例如 `controller.TryGetInt("Gameplay", "Level", out var level)` 返回 true 表示命中，`level` 可以为零。布尔值为 false 同样是有效结果。层名、参数名或类型不匹配时返回 false。读取 Trigger 不消费触发次数。
+
+同名但不同类型的参数不应当作一个值；整数参数底层仍以浮点数存储，不应作为任意精度整数容器。
 
 条件组内是 AND，组间是 OR。过渡按配置顺序求值，主动扫描采用首个满足项；参数变化也可能同步触发切换，因此 Set 后不能假设仍处于原状态。空条件链只有在 `autoSwitch=true` 时才自动切换。AnyState、Trigger 与层级进入/退出也应通过图中的显式连接配置。
 
@@ -65,7 +67,9 @@ Trigger 已置位时再次触发会排队；需要撤销时使用 `ResetTrigger`
 
 ## 运行层与状态回调
 
-`AddRuntimeFsmController(source, layerName)` 可以在 `Start` 前登记源配置，也可以在运行时添加命名层；移除使用 `RemoveRuntimeFsmController` 的名称或索引重载。不要直接增删 `RuntimeFsmControllerLayers` 返回的内部列表来替代这些方法。
+`AddRuntimeFsmController(source, layerName)` 可以在 `Start` 前登记源配置，也可以在运行时添加命名层。层名须非空白且在同一宿主内唯一，大小写敏感。空白或重复时记录警告并拒绝添加。
+
+`RemoveRuntimeFsmController` 按索引只移除当前列表中的一层。按名称移除时优先匹配活动实例的启动名称，未命中时可取消同名的待启动配置。播放中在 Inspector 修改源层名后，已经启动的实例仍按原名查询和移除。不要直接增删 `RuntimeFsmControllerLayers` 返回的内部列表来替代这些方法。
 
 - 每个运行层克隆配置、状态与过渡引用，运行数据不写回源资产。`UserData` 在状态节点创建时注入，之后修改控制器属性不会自动重绑已经创建的状态脚本。
 - 同一运行节点中，**每条状态脚本绑定**各自最多执行一次 `OnCreate()`，在该脚本首次执行 `OnEnter()` 前调用。若前一个脚本在回调中切走状态，尚未轮到的脚本可在下次进入时首次执行 `OnCreate()`。
@@ -73,7 +77,7 @@ Trigger 已置位时再次触发会排队；需要撤销时使用 `ResetTrigger`
 - 控制器向活动节点转发 `OnUpdate`、`OnFixedUpdate` 和 `OnLateUpdate`。每次推进以调用开始时的活动节点为准，嵌套推进不会改写外层遍历范围。
 - `OnEnter` 或 `StateChanged` 中同步切到其他状态时，`GetCurrentTransition(index)` 保留最后一次完成的过渡，旧调用返回时不会覆盖新过渡。子节点退出回调切走父层时，原来排定的子节点不会再进入。退出回调触发禁用或移除当前层时，已摘下的子树仍按父到子顺序逐项退出一次，清理结束前不能重启同一实例。祖先层已开始退出时，后代节点的过渡不会消耗 Trigger，也不会中断祖先层正在进行的切换。
 - 默认 `resetOnDisable=true`，禁用时关闭活动状态、清空 Trigger 和过渡记录、恢复参数默认值，保留可重启克隆且不重置脚本创建标记；重新启用后在逻辑更新阶段重启，不重复已执行的 OnCreate。关闭此选项则不能依赖禁用自动重置状态。
-- 移除层或销毁控制器时 Dispose 其自有克隆，不销毁借用的源资产。退出异常会先尝试其余层清理，再传播首个错误。
+- 移除层或销毁控制器时只释放本层创建的克隆。`RuntimeFsmControllerInstance.RuntimeFsmController` 和 `LayerName` 由实例管理，调用方只读。退出异常会先尝试其余层清理，再传播首个错误。
 - 回调中增删层、禁用、销毁或重入会使旧流程失效，不能让旧调用栈继续推进已移除实例。循环切换有每帧状态与链路预算，诊断不依赖 scaled Time。
 
 `Initialized` 表示初始层处理流程结束，不保证每一层都成功启动；无效配置与脚本构造问题会记录诊断。`RuntimeFsmController` 属性复用同一个列表，运行时返回活动克隆，否则返回源配置，不是可以长期保存的快照。
@@ -91,6 +95,8 @@ Trigger 已置位时再次触发会排队；需要撤销时使用 `ResetTrigger`
 `RuntimeFsmController` 的 Inspector 提供「打开状态机编辑器」，并列出节点、过渡与参数数量。校验失败时可复制首条配置错误。
 
 宽窗的画布和侧栏并排显示。侧栏可拖动调宽，通过「参数」「详情」切换。缩到窄窗时会保留最近操作的区域，再通过「画布」「参数」「详情」页签切换。选中单个状态或过渡后可在窗口内编辑，也可点击「Inspector」查看。打开另一项时，锁定的 Inspector 会保留先前检查的目标。多选时详情显示所选状态数量。
+
+首次打开时按节点范围定位。平移、缩放及子层浏览路径按资产 GUID 保存在窗口会话内，切换配置后返回可以继续浏览。关闭窗口或重载域后重新取景。旧图的 `viewPosition`、`viewScale`、`layers` 和克隆定位字段不再序列化，节点坐标、连接、脚本和参数仍保存在资产中。
 
 画布工具栏的面包屑可跳到任一级祖先层。「适应画布」会把当前层的节点放进视口。双击子状态机可进入其画布，双击返回节点可返回上层。
 

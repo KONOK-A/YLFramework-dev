@@ -22,6 +22,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -
 
 离线测试使用 .NET SDK `10.0.404` 和 NUnit `3.14.0`。Quick 由 Unity Mono 执行，`Special/Save` 的 BCL 用例使用 .NET Runtime `10.0.15`。离线引用来自来源工程在对应 Editor 下的真实包解析结果。
 
+Unity 2022 不生成 Unity 6 的 `projectResolution.json`。对 `Quick/Behavior`、`Quick/Domain` 和 `Special/Save`，先在同一工作根运行 2022 的 `Daily/UPM`，再把通过的 `summary.json` 路径作为 `-UpmReport` 传给离线入口。工具复核宿主归属、Editor、清单、锁文件和实际参与编译的 DLL。换版、宿主被清理或文件变化时需重新取得对应证据。
+
 ## 模块范围
 
 | 要验证的内容 | 常用入口 |
@@ -51,7 +53,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLTestInv
 
 [离线入口检查](Tests/Test-YLTestInventory.ps1) 也包含在 `Test-YLTesting.ps1 -Group Workspace` 和 `-Group All` 中。它用 PowerShell 自带的 Roslyn 读取 `Assets/Tests/YLFramework` 下的 NUnit 与 UnityTest 声明，核对源码范围、程序集、模式、分类、分层排除项和开发宿主的测试类。清单检查与执行器共用源码范围。开发宿主复制的辅助脚本仍须有自己的测试入口。新增测试若无匹配入口，会报告文件和方法。带 `Explicit` 的 `YL.Manual.*` 用例单独手验。
 
-`Daily/DataAssets` 的零值与空字符串冷读、`Daily/Data` 的跨模块冷读写入 Save 通过 `requiredDailyCategories` 保护。标识应放在对应方法或具体的 `TestCase` 上。离线检查核对声明，CLI 还会在运行前核对 UTF 实际选中的叶用例分类。缺少必需场景时即使同一文件还有其他用例也会失败。
+`Daily/DataAssets` 的零值与空字符串冷读、`Daily/Data` 的跨模块冷读写入 Save 通过 `requiredDailyCategories` 保护。`Special/Core` 保留 `YL.Special.CoreSession` 作为选集分类，通过 `requiredSpecialCategories` 分别要求禁用 Domain Reload 时跨两轮 Play 的 UI 所有权和启动任务用例，以及协程宿主停用、销毁用例。标识应放在对应方法或具体的 `TestCase` 上。离线检查核对声明，CLI 还会在运行前核对 UTF 实际选中的叶用例分类。缺少必需场景时即使同一文件还有其他用例也会失败。
 
 这一步不启动 Unity。宏组合、动态生成的参数、实际编译和最终可运行清单仍以目标环境的发现和执行结果为准。调整选择条件后，按模式、程序集和完整用例名对照 `selection.json`，再看 XML、`summary.json` 和耗时。
 
@@ -95,6 +97,8 @@ Unity 发现回执在 `Discover/response.json`。合并启动时，`Discover/rea
 | ResourceUpdates Player | `Results/ResourceUpdates/<run-id>/summary.json`，大包和空间等专项有各自的结果组 |
 
 ### 结果复用
+
+选集保留本轮编译或缓存命中时核实的源码、配置及基础工具链摘要，再加入实际宿主包清单、锁文件与编译产物（按入口适用）。每个执行模式结束时独立重算完整输入，发现漂移即拒绝通过。
 
 1. **确认终态和覆盖范围**。常规入口只沿用 `Run` 且 `summary.json` 为 `Passed` 的结果。即使用例全部通过，输入漂移导致整轮失败也不可复用。按模块、层级、模式、程序集和完整用例名核对选集与 XML。离线逻辑、Unity 编译、EditMode、PlayMode、Player 构建和运行分别取证。只有构建报告时，Player 运行仍待验证。
 2. **核对输入**。对照上次验证后的变更，确认相关源码、资产、测试、配置、依赖和工具链未变。已有两份选集时比较 `inputIdentity.sha256` 和实际用例清单，另核对 Editor、平台、后端、裁剪及外部输入。仅靠提交号、用例总数或缓存命中无法确认等价。
@@ -178,7 +182,19 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Special
 
 `Daily/Core` 执行开窗、资源、排序和作者工具的 EditMode / PlayMode 用例。`Special/Core` 在禁用 Domain Reload 的独立宿主中进入和退出 Play 两次。新宿主先保存 Both 输入设置，下一次 Editor 启动按实际编译的输入后端发现用例。两类入口的 `summary.json` 均给出本轮 `host.path`。
 
-在该测试宿主关闭 Editor 后，可用同版本 Unity 加 `-batchmode -quit -buildTarget Win64 -projectPath <host> -executeMethod YLFramework.Editor.UIPanelAcceptanceBuild.BuildWindows64IL2CPP` 构建图形验收。向该进程传入 `YL_TEST_OUTPUT_ROOT`，将 Player 写入指定结果目录下的 `UI.Panel.IL2CPP/UIAcceptance.exe`。构建器设置 Development、IL2CPP、Medium stripping 和场景探针符号。已安装 TMP 时，验收使用官方 TMP Essential Resources。`Special/Core` 在工具自己的宿主中等待官方资源导入完成。单独构建时，先在构建宿主导入已安装包的 `TMP Essential Resources.unitypackage`。普通运行使用图形窗口，核对 `ROOT_HUD_MODAL_PASS`、`NESTED_PANEL_OWNERSHIP_PASS`、`OPEN_CLOSE_ORDER_PASS`、实际下拉框点击、文本焦点与输入系统交接记录、`UI34 PLAYER_PASS`、`UI34 QUIT_PENDING_PASS` 和自然退出码 0。 [构建入口](../../Assets/Tests/YLFramework/EditMode/Editor/Core/UIPanelAcceptanceBuild.cs)
+验证仅使用新版输入的项目时，在 `Daily/Core` 的 `Discover` 或 `Run` 命令后追加 `-InputSystemOnly`。它使用独立宿主，确认编译时已关闭旧输入后端，再执行包含 F1 快捷键的用例。该结果和默认 Both 配置各自记录，不能互用选集。
+
+需要验证构建和真实窗口时，单独运行 `Special/CoreUIPlayer`。请在可用于测试的 Windows 桌面串行执行。
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Invoke-YLTests.ps1 -Action Run -Suite Special -Module CoreUIPlayer -Unity $unity -WorkspaceRoot $workspace -TimeoutSeconds 1800 -KeepArtifacts
+```
+
+[构建入口](../../Assets/Tests/YLFramework/EditMode/Editor/Core/UIPanelAcceptanceBuild.cs) 在工具宿主准备 Both 输入和已安装的官方 TMP 资源，构建 Win64 IL2CPP Development Player，采用 Medium 裁剪。测试会打开独立的 1280 × 720 图形窗口。常规 `Daily/Core` 和 `Special/Core` 都不会构建此 Player。
+
+核对 `summary.json` 中的 `uiPlayer`、`timings.players` 以及 `Run-EditMode` 下的原始回执。构建端记录在 `UIPlayer-process.json`，退出回调写入 `UIPlayer-1.json`，日志为 `UIPlayer-1.log`，可执行文件目录见 `ui-player-path.txt`。CLI 核对本轮身份、PID、图形后端、输入路由、下拉框、焦点交接、`UI34 PLAYER_PASS`、`UI34 QUIT_PENDING_PASS` 和自然退出码 0。手动菜单只构建。真实剪贴板仍由 `Special/CoreClipboard` 独立验证。
+
+如仅需手动构建，先在该版本的独立宿主准备好 UI 场景和 TMP 资源，退出 Editor 后以 `-batchmode -quit -buildTarget Win64 -projectPath <host> -executeMethod YLFramework.Editor.UIPanelAcceptanceBuild.BuildWindows64IL2CPP` 调用。通过 `YL_TEST_OUTPUT_ROOT` 为该进程指定新的输出目录，生成文件位于 `UI.Panel.IL2CPP/UIAcceptance.exe`。
 
 另外启动同一 Player，传入 `-ylUiBenchmark <新的绝对 JSON 路径>`。基准分别记录 8、32、128 个窗口处于稳定显示、每窗一个控件且无手势捕获时的 `YL.UI.Display`、`YL.UI.Reconcile` 和每帧 GC 分配字节数，输出原始帧、P50 与 P95。比较时固定场景、分辨率和设备，轮流运行两个版本。 [性能夹具](../../Assets/Tests/YLFramework/Acceptance/Core/UIPanelReconcileBenchmark.cs)
 

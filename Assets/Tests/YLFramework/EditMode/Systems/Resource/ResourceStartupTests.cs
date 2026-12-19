@@ -82,6 +82,81 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator FailedInitializationKeepsStopOwner()
+        {
+            yield return new EnterPlayMode();
+            yield return FailedInitializationCase();
+            yield return new ExitPlayMode();
+        }
+
+        private IEnumerator FailedInitializationCase()
+        {
+            var external = new ResourceLocationMap("external-before-startup");
+            Addressables.AddResourceLocator(external);
+            try
+            {
+                _owner = new ResourceStartup(new ResourceConfiguration(enableStartupCatalogUpdates: true));
+                using var failed = _owner.StartAsync();
+                yield return ResourceSessionTests.Wait(() => failed.IsDone, "controlled startup with an external locator");
+                Assert.That(failed.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+                Assert.That(failed.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
+                var service = ResourceSystem.GetOwnedSystem(_owner);
+                Assert.That(service.State, Is.EqualTo(ResourceSystemState.Failed));
+                Assert.That(_owner.OwnsResourceSystem, Is.True);
+                Assert.That(_owner.Resources, Is.Null);
+                Assert.That(_owner.CoreProvider, Is.Null);
+                Assert.That(ResourceSystem.Current, Is.Null);
+
+                using var other = new ResourceStartup();
+                using var rejected = other.StartAsync();
+                Assert.That(rejected.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
+                Assert.That(other.OwnsResourceSystem, Is.False);
+                yield return ResourceSessionTests.Stop(other);
+                Assert.That(ResourceSystem.GetOwnedSystem(_owner), Is.SameAs(service));
+                yield return ResourceSessionTests.Stop(_owner);
+                Assert.That(service.State, Is.EqualTo(ResourceSystemState.Closed));
+                Assert.That(_owner.OwnsResourceSystem, Is.False);
+                Assert.That(Addressables.ResourceLocators, Does.Contain(external));
+            }
+            finally
+            {
+                Addressables.RemoveResourceLocator(external);
+            }
+
+            yield return ResourceSessionTests.Start(_owner);
+            yield return ResourceSessionTests.Stop(_owner);
+        }
+
+        [UnityTest]
+        public IEnumerator CancelingOnlyWaiterKeepsStopOwnerUntilShutdown()
+        {
+            yield return new EnterPlayMode();
+            yield return CancelOnlyWaiterCase();
+            yield return new ExitPlayMode();
+        }
+
+        private IEnumerator CancelOnlyWaiterCase()
+        {
+            _owner = new ResourceStartup();
+            using var start = _owner.StartAsync();
+            Assert.That(start.Status, Is.EqualTo(ResourceRequestStatus.Pending));
+            Assert.That(_owner.OwnsResourceSystem, Is.True);
+            Assert.That(_owner.Resources, Is.Null);
+            start.Cancel();
+            Assert.That(start.Status, Is.EqualTo(ResourceRequestStatus.Canceled));
+            Assert.That(_owner.OwnsResourceSystem, Is.True);
+            Assert.That(_owner.Resources, Is.Null);
+            using var stop = _owner.StopAsync();
+            Assert.That(_owner.Resources, Is.Null);
+            yield return ResourceSessionTests.Wait(() => stop.IsDone, "stop after canceling the only waiter");
+            Assert.That(stop.TakeResult(), Is.True);
+            Assert.That(_owner.OwnsResourceSystem, Is.False);
+            Assert.That(CoreResourceAccess.Provider, Is.Null);
+            yield return ResourceSessionTests.Start(_owner);
+            yield return ResourceSessionTests.Stop(_owner);
+        }
+
+        [UnityTest]
         public IEnumerator BusyStopFreezesAdmissionButKeepsIndependentOwnershipUntilReleaseAndRetry()
         {
             yield return new EnterPlayMode();
@@ -115,6 +190,7 @@ namespace YLFramework.Tests.Resource
                     .And.Contain(ResourceSessionTests.MessageKey).And.Contain(retainedOwner));
             }
             Assert.That(resources.IsAvailable, Is.False, "Busy does not reopen admission.");
+            Assert.That(_owner.OwnsResourceSystem, Is.True);
             Assert.That(resources.IsSessionActive, Is.True);
             Assert.That(resources.State, Is.EqualTo(ResourceSystemState.ShuttingDown));
             Assert.That(ResourceSystem.Current, Is.SameAs(resources));
@@ -264,6 +340,8 @@ namespace YLFramework.Tests.Resource
             yield return ResourceSessionTests.Wait(() => first.IsDone, "startup with an existing Core binding");
             Assert.That(first.Status, Is.EqualTo(ResourceRequestStatus.Failed));
             Assert.That(first.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
+            Assert.That(_owner.OwnsResourceSystem, Is.True);
+            Assert.That(_owner.Resources, Is.Null);
             Assert.That(_owner.CoreProvider, Is.Null);
             Assert.That(CoreResourceAccess.Provider, Is.SameAs(_foreign));
 
@@ -299,32 +377,33 @@ namespace YLFramework.Tests.Resource
             yield return ResourceSessionTests.Stop(_owner); // Prove official runtime data exists before testing invalid input.
             _foreign = new ForeignCore();
             CoreResourceAccess.Bind(_foreign);
-            _owner = new ResourceStartup(new ResourceConfiguration(), audioProjects: new[] { "invalid/project" });
+            _owner = new ResourceStartup();
             using var failed = _owner.StartAsync();
-            yield return ResourceSessionTests.Wait(() => failed.IsDone, "invalid optional namespace");
+            yield return ResourceSessionTests.Wait(() => failed.IsDone, "optional Core binding conflict");
             Assert.That(failed.Status, Is.EqualTo(ResourceRequestStatus.Failed));
-            Assert.That(failed.Error, Is.Not.Null);
-            Assert.That(failed.Error.Kind == ResourceError.InvalidAddress || failed.Error.Kind == ResourceError.InvalidConfiguration ||
-                failed.Error.InnerException is ArgumentException, Is.True, failed.Error.ToString());
-            Assert.That(_owner.AudioProviders, Is.Empty, "The invalid optional consumer has not been assembled.");
+            Assert.That(failed.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
             Assert.That(CoreResourceAccess.Provider, Is.SameAs(_foreign), "Failed optional assembly cannot publish a replacement binding.");
-            var created = _owner.Resources;
-            bool owns = _owner.OwnsResourceSystem;
-            Assert.That(owns, Is.EqualTo(created != null));
+            var created = ResourceSystem.GetOwnedSystem(_owner);
+            Assert.That(created.State, Is.EqualTo(ResourceSystemState.Ready));
+            Assert.That(_owner.OwnsResourceSystem, Is.True);
+            Assert.That(_owner.Resources, Is.Null);
             Assert.That(ResourceSystem.Current, Is.SameAs(created));
             using var retried = _owner.StartAsync();
-            yield return ResourceSessionTests.Wait(() => retried.IsDone, "invalid optional namespace retry");
+            yield return ResourceSessionTests.Wait(() => retried.IsDone, "optional Core binding retry");
             Assert.That(retried.Status, Is.EqualTo(ResourceRequestStatus.Failed), "A ready service is not proof that consumer assembly succeeded.");
             Assert.That(retried.Error.Kind, Is.EqualTo(failed.Error.Kind));
-            Assert.That(_owner.AudioProviders, Is.Empty);
+            Assert.That(created.AudioProviderCount, Is.Zero);
             Assert.That(CoreResourceAccess.Provider, Is.SameAs(_foreign));
-            Assert.That(_owner.Resources, Is.SameAs(created));
-            Assert.That(_owner.OwnsResourceSystem, Is.EqualTo(owns));
-            yield return ResourceSessionTests.Stop(_owner);
-            Assert.That(CoreResourceAccess.Provider, Is.SameAs(_foreign));
-            Assert.That(ResourceSystem.Current, Is.Null);
-            CoreResourceAccess.Unbind(_foreign);
+            Assert.That(ResourceSystem.GetOwnedSystem(_owner), Is.SameAs(created));
+            Assert.That(_owner.Resources, Is.Null);
+            Assert.That(_owner.OwnsResourceSystem, Is.True);
+            Assert.That(CoreResourceAccess.Unbind(_foreign), Is.True);
             _foreign = null;
+            yield return ResourceSessionTests.Start(_owner);
+            Assert.That(_owner.Resources, Is.SameAs(created));
+            Assert.That(CoreResourceAccess.Provider, Is.SameAs(_owner.CoreProvider));
+            yield return ResourceSessionTests.Stop(_owner);
+            Assert.That(ResourceSystem.Current, Is.Null);
         }
 
         [UnityTest]
@@ -342,8 +421,17 @@ namespace YLFramework.Tests.Resource
             yield return ResourceSessionTests.Start(_owner);
             var oldStartup = _owner;
             var oldProvider = _owner.CoreProvider;
+            using var unclaimed = _owner.StartAsync();
+            Assert.That(unclaimed.Status, Is.EqualTo(ResourceRequestStatus.Succeeded));
             _foreign = new ForeignCore();
             CoreResourceAccess.Bind(_foreign);
+            using var retry = _owner.StartAsync();
+            Assert.That(retry.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(retry.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
+            Assert.That(Assert.Throws<ResourceException>(() => unclaimed.TakeResult()).Kind,
+                Is.EqualTo(ResourceError.ConfigurationConflict));
+            Assert.That(_owner.OwnsResourceSystem, Is.True);
+            Assert.That(CoreResourceAccess.Provider, Is.SameAs(_foreign));
             yield return ResourceSessionTests.Stop(oldStartup);
             Assert.That(CoreResourceAccess.Provider, Is.SameAs(_foreign));
             _owner = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);
@@ -380,7 +468,7 @@ namespace YLFramework.Tests.Resource
         private IEnumerator StopBeforeFirstTickCase()
         {
             Assert.That(Application.isPlaying, Is.True);
-            _owner = new ResourceStartup(new ResourceConfiguration(), audioProjects: new[] { "startup-c05" });
+            _owner = new ResourceStartup();
             using var starting = _owner.StartAsync();
             Assert.That(starting.Status, Is.EqualTo(ResourceRequestStatus.Pending));
             using var stopping = _owner.StopAsync();
@@ -391,7 +479,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(stopping.TakeResult(), Is.True);
             Assert.That(_owner.Resources, Is.Null);
             Assert.That(_owner.CoreProvider, Is.Null);
-            Assert.That(_owner.AudioProviders, Is.Empty);
+            Assert.That(_owner.OwnsResourceSystem, Is.False);
             Assert.That(ResourceSystem.Current, Is.Null);
             Assert.That(CoreResourceAccess.Provider, Is.Null);
             yield return ResourceSessionTests.Start(_owner);
@@ -400,7 +488,35 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
-        public IEnumerator AudioNamespacesCopyTheirOptionsWithoutCatalogsAndOwnIndependentClipLeases()
+        public IEnumerator DefaultStartupSupportsOnDemandAudioWithinOneSession()
+        {
+            yield return new EnterPlayMode();
+            yield return OnDemandAudioCase();
+            yield return new ExitPlayMode();
+        }
+
+        private IEnumerator OnDemandAudioCase()
+        {
+            _owner = new ResourceStartup();
+            yield return ResourceSessionTests.Start(_owner);
+            var resources = _owner.Resources;
+            Assert.That(resources.AudioProviderCount, Is.Zero);
+            Assert.Throws<ArgumentException>(() => resources.GetAudioClipProvider("invalid/project"));
+            Assert.That(resources.AudioProviderCount, Is.Zero);
+            var audio = resources.GetAudioClipProvider("startup-c05");
+            Assert.That(resources.AudioProviderCount, Is.EqualTo(1));
+            Assert.That(resources.GetAudioClipProvider("startup-c05"), Is.SameAs(audio));
+            Assert.That(resources.GetDiagnostics().LeaseCount, Is.Zero);
+            yield return ResourceSessionTests.Stop(_owner);
+            Assert.That(Assert.Throws<ResourceException>(() => resources.GetAudioClipProvider("startup-c05")).Kind,
+                Is.EqualTo(ResourceError.SessionUnavailable));
+            yield return ResourceSessionTests.Start(_owner);
+            Assert.That(_owner.Resources.GetAudioClipProvider("startup-c05"), Is.Not.SameAs(audio));
+            yield return ResourceSessionTests.Stop(_owner);
+        }
+
+        [UnityTest]
+        public IEnumerator AudioNamespacesNeedNoCatalogAndOwnIndependentClipLeases()
         {
             yield return new EnterPlayMode();
             yield return AudioNamespacesCase();
@@ -410,13 +526,10 @@ namespace YLFramework.Tests.Resource
         private IEnumerator AudioNamespacesCase()
         {
             Assert.That(Application.isPlaying, Is.True);
-            var projects = new[] { "startup-c05", "startup-c05" };
-            _owner = new ResourceStartup(new ResourceConfiguration(), audioProjects: projects);
-            projects[0] = projects[1] = "invalid/project";
+            _owner = new ResourceStartup();
             yield return ResourceSessionTests.Start(_owner);
-            Assert.That(_owner.AudioProviders.Keys, Is.EquivalentTo(new[] { "startup-c05" }));
             var resources = _owner.Resources;
-            var audio = _owner.AudioProviders["startup-c05"];
+            var audio = resources.GetAudioClipProvider("startup-c05");
             Assert.That(resources.GetAudioClipProvider("startup-c05"), Is.SameAs(audio));
             RegisterTone();
             Assert.That(Assert.Throws<ResourceException>(() => audio.Load("tone")).Kind, Is.EqualTo(ResourceError.InProgress));
@@ -532,7 +645,7 @@ namespace YLFramework.Tests.Resource
             {
                 _held?.Dispose();
                 _held = null;
-                if (_owner?.Resources != null && Application.isPlaying)
+                if (_owner != null && Application.isPlaying)
                     yield return ResourceSessionTests.Stop(_owner);
             }
             finally

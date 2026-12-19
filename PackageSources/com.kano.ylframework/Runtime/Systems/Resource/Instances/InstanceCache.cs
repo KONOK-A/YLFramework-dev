@@ -234,7 +234,7 @@ namespace YLFramework.Resource
             ? ScopeScene : SceneManager.GetActiveScene();
 
         internal Reservation Reserve(bool reusable, Transform parent, Scene scene, Func<bool> canDeliver,
-            ResourceRequest<InstanceLease> input = null)
+            ResourceRequest<InstanceLease> input = null, Action<GameObject> beforeActivation = null)
         {
             CheckAdmission(canDeliver);
             scene = TargetScene(parent, scene);
@@ -247,7 +247,7 @@ namespace YLFramework.Resource
                 GameObject reused;
                 try
                 {
-                    reused = reusable ? _data.Allocate(parent, scene) : null;
+                    reused = reusable ? _data.Allocate(parent, scene, beforeActivation) : null;
                 }
                 finally
                 {
@@ -279,6 +279,7 @@ namespace YLFramework.Resource
                     entry = CreateInactive(reusable, input);
                     CheckAdmission(canDeliver);
                     var obj = entry.Object;
+                    beforeActivation?.Invoke(obj);
                     obj.transform.SetParent(parent, false);
                     CheckAdmission(canDeliver);
                     if (!obj)

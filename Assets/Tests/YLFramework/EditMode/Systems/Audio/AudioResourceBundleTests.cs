@@ -28,7 +28,9 @@ using Object = UnityEngine.Object;
 
 namespace YLFramework.Tests.Audio
 {
+    // 先完成依赖 Editor 程序集的 Play 往返，再用额外宏构建 Player，避免后续 Play 触发脚本重编译。
     [Category("YL.Special.AudioNative")]
+    [NUnit.Framework.Property(NUnit.Framework.Internal.PropertyNames.Order, -1)]
     public class AudioResourceBundleTests
     {
         private const string Key = "YL.AudioAA.Native.";
@@ -51,7 +53,8 @@ namespace YLFramework.Tests.Audio
             var shared = new Material(Shader.Find("Unlit/Color")) { name = "SharedAudioDependency" };
             var sharedPath = content + "/Shared.mat";
             AssetDatabase.CreateAsset(shared, sharedPath);
-            AudioNativeFixture.InOwnAuthoringScene(() =>
+            var preview = EditorSceneManager.NewPreviewScene();
+            try
             {
                 foreach (var name in new[] { "first", "second" })
                 {
@@ -61,6 +64,7 @@ namespace YLFramework.Tests.Audio
                     var holder = new GameObject("AudioDependency-" + name, typeof(AudioSource), typeof(MeshRenderer));
                     try
                     {
+                        SceneManager.MoveGameObjectToScene(holder, preview);
                         holder.GetComponent<AudioSource>().clip = AssetDatabase.LoadAssetAtPath<AudioClip>(wave);
                         holder.GetComponent<MeshRenderer>().sharedMaterial = shared;
                         Assert.That(PrefabUtility.SaveAsPrefabAsset(holder, content + "/" + name + ".prefab"), Is.Not.Null);
@@ -70,7 +74,11 @@ namespace YLFramework.Tests.Audio
                         Object.DestroyImmediate(holder);
                     }
                 }
-            });
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(preview);
+            }
             var groups = new List<string>
             {
                 AudioNativeFixture.AddGroup(project + "-shared", new Dictionary<string, string> { [sharedPath] = project + "/shared.mat" })
@@ -126,7 +134,7 @@ namespace YLFramework.Tests.Audio
             using var preferences = new AudioTestSettings();
             using var audio = new AudioState();
             ResourceStartup startup = null;
-            yield return AudioNativeFixture.Start(Project, value => startup = value);
+            yield return AudioNativeFixture.Start(value => startup = value);
             var system = startup.Resources;
             var provider = system.GetAudioClipProvider(Project);
             var first = new AudioClipAddress(provider, "first.wav");
@@ -198,7 +206,7 @@ namespace YLFramework.Tests.Audio
             Assert.That(clip && sound.IsPlaying && voice.IsPlaying && named.IsPlaying, Is.True);
             AudioKit.Settings.IsMusicOn.SetValueWithoutCallback(true);
             music.Resume();
-            var next = AudioKit.CrossFadeMusicAsync(second, .25f, onStarted: (_, _) => music.Pause());
+            var next = AudioKit.CrossFadeMusicAsync(second, new MusicTransition(.25f), onStarted: (_, _) => music.Pause());
             using var nextOperation = AudioNativeFixture.Pin<AudioClip>(secondLocation);
             yield return AudioNativeFixture.Accepted(next);
             yield return AudioNativeFixture.Completed(nextOperation);
@@ -228,7 +236,7 @@ namespace YLFramework.Tests.Audio
                 Assert.That(stop.TakeResult(), Is.True);
             }
             AudioNativeFixture.AssertEmpty(system);
-            yield return AudioNativeFixture.Start(Project, value => startup = value);
+            yield return AudioNativeFixture.Start(value => startup = value);
             system = startup.Resources;
             first = new AudioClipAddress(system.GetAudioClipProvider(Project), "first.wav");
 
@@ -262,7 +270,7 @@ namespace YLFramework.Tests.Audio
                 Assert.That(stop.TakeResult(), Is.True);
             }
             AudioNativeFixture.AssertEmpty(system);
-            yield return AudioNativeFixture.Start(Project, value => startup = value);
+            yield return AudioNativeFixture.Start(value => startup = value);
             system = startup.Resources;
             first = new AudioClipAddress(system.GetAudioClipProvider(Project), "first.wav");
 
@@ -320,7 +328,7 @@ namespace YLFramework.Tests.Audio
             PlayerPrefs.SetInt("KEY_AUDIO_MANAGER_VOICE_ON", 0);
             using var audio = new AudioState();
             ResourceStartup startup = null;
-            yield return AudioNativeFixture.Start(Project, value => startup = value);
+            yield return AudioNativeFixture.Start(value => startup = value);
             var system = startup.Resources;
             var provider = system.GetAudioClipProvider(Project);
             var address = new AudioClipAddress(provider, "first.wav");
@@ -357,7 +365,7 @@ namespace YLFramework.Tests.Audio
             Assert.That(((ResourceException)pending.Error).Kind, Is.EqualTo(ResourceError.SessionUnavailable));
             AudioKit.Shutdown();
             ResourceStartup replacement = null;
-            yield return AudioNativeFixture.Start(Project, value => replacement = value);
+            yield return AudioNativeFixture.Start(value => replacement = value);
             var replacementSystem = replacement.Resources;
             using var scope = replacementSystem.CreateScope("AudioNative/replacement");
             AudioClip fresh = null;
@@ -399,7 +407,7 @@ namespace YLFramework.Tests.Audio
         private static IEnumerator ProgressExitBody()
         {
             ResourceStartup startup = null;
-            yield return AudioNativeFixture.Start(Project, value => startup = value);
+            yield return AudioNativeFixture.Start(value => startup = value);
             var system = startup.Resources;
             var provider = system.GetAudioClipProvider(Project);
             using var operation = AudioNativeFixture.Pin<AudioClip>(AudioNativeFixture.Location<AudioClip>(Project + "/first.wav"));
@@ -696,25 +704,6 @@ namespace YLFramework.Tests.Audio
                 string.Join(",", entry.labels.OrderBy(label => label, StringComparer.Ordinal))).OrderBy(value => value, StringComparer.Ordinal))
         });
 
-        internal static void InOwnAuthoringScene(Action action)
-        {
-            var previous = SceneManager.GetActiveScene();
-            var own = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-            try
-            {
-                SceneManager.SetActiveScene(own);
-                action();
-            }
-            finally
-            {
-                EditorSceneManager.CloseScene(own, true);
-                if (previous.IsValid() && previous.isLoaded)
-                {
-                    SceneManager.SetActiveScene(previous);
-                }
-            }
-        }
-
         internal static void PreparePlay()
         {
             RequireBuildEnvironment();
@@ -882,9 +871,9 @@ namespace YLFramework.Tests.Audio
             }
         }
 
-        internal static IEnumerator Start(string project, Action<ResourceStartup> initialized)
+        internal static IEnumerator Start(Action<ResourceStartup> initialized)
         {
-            var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false, audioProjects: new[] { project });
+            var startup = new ResourceStartup(bindCoreResourceProvider: false);
             _startups.Add(startup);
             using var request = startup.StartAsync();
             yield return Wait(() => request.IsDone, "actual official Resource startup");

@@ -80,6 +80,69 @@ namespace YLFramework.Actions
         }
     }
 
+    // Reset 保留租约，但旧推进不能再提交结果。手动 Execute 也可能在回调内经历完整的 Shutdown。
+    internal readonly struct ActionExecution
+    {
+        private readonly ActionLease _lease;
+        private readonly IActionExecutionVersion _versioned;
+        private readonly ulong _version;
+        private readonly ulong _shutdownVersion;
+
+        internal ActionExecution(IAction action)
+        {
+            _lease = new ActionLease(action);
+            _versioned = action as IActionExecutionVersion;
+            _version = _versioned?.ExecutionVersion ?? 0;
+            _shutdownVersion = ActionKit.ShutdownVersion;
+        }
+
+        internal bool Matches => !ActionKit.IsShuttingDown && ActionKit.ShutdownVersion == _shutdownVersion &&
+                                 _lease.Matches && (_versioned == null || _versioned.ExecutionVersion == _version);
+
+        internal bool IsCurrent => Matches && !_lease.Action.IsDeinitialized;
+
+        // 只推进到完成标记。执行器在根动作进入 OnFinish 前提交终态并释放名字。
+        internal bool Advance(float dt)
+        {
+            var self = _lease.Action;
+            if (!IsCurrent)
+            {
+                return false;
+            }
+
+            if (self.Status == ActionStatus.NotStart)
+            {
+                self.OnStart();
+                if (IsCurrent && self.Status != ActionStatus.Finished)
+                {
+                    self.Status = ActionStatus.Started;
+                    return false;
+                }
+            }
+            else if (self.Status == ActionStatus.Started)
+            {
+                if (self.IsPaused)
+                {
+                    return false;
+                }
+
+                self.OnExecute(dt);
+            }
+
+            // 同一使用周期先完成再取消仍返回终止结果，由执行器抑制正常完成通知。
+            return Matches && self.Status == ActionStatus.Finished;
+        }
+
+        internal bool NotifyFinish()
+        {
+            if (IsCurrent)
+            {
+                _lease.Action.OnFinish();
+            }
+            return Matches;
+        }
+    }
+
     // 记录子动作加入组合时的使用周期；池对象被重新分配后 Matches 为 false，组合据此取消而不是误操作新动作。
     internal readonly struct ActionLease
     {
@@ -94,7 +157,8 @@ namespace YLFramework.Actions
             _actionId = action.ActionId;
         }
 
-        internal bool Matches => Action.ActionId == _actionId;
+        internal bool Matches => Action != null && Action.ActionId == _actionId;
+        internal bool IsActive => Matches && !Action.IsDeinitialized;
 
         // 构建扩展在成功转移前仍拥有新子项；直接 Append 调用方的子项不走这条失败收尾。
         internal static ISequence AppendOwned(ISequence parent, IAction child)
@@ -132,8 +196,11 @@ namespace YLFramework.Actions
     /// </summary>
     /// <typeparam name="T">派生动作自身的类型，必须提供公开无参构造函数。</typeparam>
     /// <remarks>完成或取消后的对象会被复用，不应将其作为长期有效的句柄保存。</remarks>
-    public abstract class AbstractAction<T> : IAction where T : AbstractAction<T>, new()
+    public abstract class AbstractAction<T> : IAction, IActionExecutionVersion where T : AbstractAction<T>, new()
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         private static readonly ActionPool<T> _pool = new ActionPool<T>(() => new T(), null, 10,
             action =>
             {
@@ -226,6 +293,7 @@ namespace YLFramework.Actions
         /// <inheritdoc />
         public void Reset()
         {
+            _executionVersion++;
             Status = ActionStatus.NotStart;
             IsPaused = false;
             OnReset();
@@ -277,62 +345,8 @@ namespace YLFramework.Actions
         /// <remarks>已清理的同代动作不调用结束钩子；手动调用不负责回收，未清理的 Finished 动作再次调用会再次执行 OnFinish。ActionKit 关停期间调用一律返回 false，且不再触发任何钩子。</remarks>
         public static bool Execute(this IAction self, float dt)
         {
-            var actionId = self.ActionId;
-            var versioned = self as IActionExecutionVersion;
-            var version = versioned?.ExecutionVersion ?? 0;
-            // Shutdown 的清理等待执行栈退出，但后续业务回调必须立即停止。
-            bool SameLease() => !ActionKit.IsShuttingDown && self.ActionId == actionId &&
-                                (versioned == null || versioned.ExecutionVersion == version);
-            bool Current() => !self.IsDeinitialized && SameLease();
-            // 同一使用周期先完成再取消仍返回终止结果，由执行器抑制正常完成通知。
-            bool FinishedLease() => SameLease() && self.Status == ActionStatus.Finished;
-            if (!Current())
-            {
-                return false;
-            }
-
-            if (self.Status == ActionStatus.NotStart)
-            {
-                self.OnStart();
-                if (!Current())
-                {
-                    return FinishedLease();
-                }
-
-                if (self.Status == ActionStatus.Finished)
-                {
-                    self.OnFinish();
-                    return SameLease();
-                }
-
-                self.Status = ActionStatus.Started;
-            }
-            else if (self.Status == ActionStatus.Started)
-            {
-                if (self.IsPaused)
-                {
-                    return false;
-                }
-
-                self.OnExecute(dt);
-                if (!Current())
-                {
-                    return FinishedLease();
-                }
-
-                if (self.Status == ActionStatus.Finished)
-                {
-                    self.OnFinish();
-                    return SameLease();
-                }
-            }
-            else if (self.Status == ActionStatus.Finished)
-            {
-                self.OnFinish();
-                return SameLease();
-            }
-
-            return false;
+            var execution = new ActionExecution(self);
+            return execution.Advance(dt) && execution.NotifyFinish();
         }
     }
 }

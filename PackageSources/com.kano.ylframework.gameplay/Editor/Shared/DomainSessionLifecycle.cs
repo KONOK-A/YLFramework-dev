@@ -1,6 +1,5 @@
 using UnityEditor;
 using YLFramework.Buff;
-using YLFramework.Logging;
 using YLFramework.Mission;
 using YLFramework.Skill;
 
@@ -17,7 +16,7 @@ namespace YLFramework.Editor.Domain
             EditorApplication.playModeStateChanged += OnStateChanged;
         }
 
-        /// <summary>仅响应退出运行模式，依次关闭技能、Buff、任务，最后关闭日志会话。</summary>
+        /// <summary>仅响应退出运行模式，依次关闭技能、Buff、任务。</summary>
         private static void OnStateChanged(PlayModeStateChange state)
         {
             if (state != PlayModeStateChange.ExitingPlayMode)
@@ -25,28 +24,21 @@ namespace YLFramework.Editor.Domain
                 return;
             }
 
-            // 逐层 finally 让前序关停抛错时后续系统仍能释放，日志保持到其他领域清理结束。
+            // 逐层 finally 让前序关停抛错时后续系统仍能释放。日志由应用或自身宿主收尾。
             try
             {
-                try
-                {
-                    SkillManager.Shutdown();
-                }
-                finally
-                {
-                    try
-                    {
-                        BuffManager.Shutdown();
-                    }
-                    finally
-                    {
-                        MissionManager.Shutdown();
-                    }
-                }
+                SkillManager.Shutdown();
             }
             finally
             {
-                LoggerManager.Disable();
+                try
+                {
+                    BuffManager.Shutdown();
+                }
+                finally
+                {
+                    MissionManager.Shutdown();
+                }
             }
         }
     }

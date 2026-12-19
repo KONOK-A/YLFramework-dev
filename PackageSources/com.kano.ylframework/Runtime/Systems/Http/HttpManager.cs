@@ -1,8 +1,8 @@
-using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using Newtonsoft.Json;
 using UnityEngine;
 using UnityEngine.Networking;
 using YLFramework.Singletons;
@@ -14,11 +14,12 @@ namespace YLFramework.Http
 {
     /// <summary>主线程轻量 HTTP 入口；每笔请求独占传输，不管理认证、重试或共享资源生产者。</summary>
     /// <remarks>
-    /// 入口立即创建并尝试启动请求，原生超时初始为 5 秒，发送前钩子可调整。
+    /// 入口立即创建并尝试启动请求，逐请求设置原生超时，默认 5 秒。发送前钩子可覆盖超时和请求头。
     /// 参数、构造和配置错误记入返回请求；无有效执行会话时返回失效请求，不遗留待完成的传输。
     /// </remarks>
     public class HttpManager
     {
+        private const int DefaultTimeoutSeconds = 5;
         private static readonly HashSet<SendWebRequest> _pendingRequests = new();
         private static bool _isEnding;
 
@@ -39,6 +40,7 @@ namespace YLFramework.Http
 
         /// <summary>发送前同步配置。不得持有或释放借用的原生请求/Handler；异常使本请求失败。</summary>
         /// <remarks>
+        /// 调用前已设置本次请求的超时和请求头，订阅者可按注册顺序覆盖配置。
         /// 订阅者应在自己的生命周期结束时解除订阅；HTTP 会话重置时清空订阅。
         /// 初始及回调返回时附着的 Handler 归 HTTP；同一回调内创建并再次替换的中间 Handler 由配置者释放。
         /// </remarks>
@@ -98,14 +100,19 @@ namespace YLFramework.Http
         /// <param name="url">绝对 HTTP 或 HTTPS 地址。</param>
         /// <param name="param">追加的查询参数；null 或空字典不追加。</param>
         /// <param name="headers">发送前设置的请求头；允许为 null。</param>
-        public static SendWebRequest Get(string url, Dictionary<string, object> param, Dictionary<string, string> headers)
-            => Create(operation => Build(operation, QueryUrl(url, param), UnityWebRequest.kHttpVerbGET, null, null), headers);
+        /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        public static SendWebRequest Get(string url, Dictionary<string, object> param = null,
+            Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
+            => Create(operation => Build(operation, QueryUrl(url, param), UnityWebRequest.kHttpVerbGET,
+                null, null), headers, timeoutSeconds);
 
         /// <summary>以 UTF-8 application/x-www-form-urlencoded 提交表单；null 字段值按空字符串。</summary>
         /// <param name="url">绝对 HTTP 或 HTTPS 地址。</param>
         /// <param name="param">表单字段；null 表示空表单。</param>
         /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
-        public static SendWebRequest PostForm(string url, Dictionary<string, string> param, Dictionary<string, string> headers)
+        /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        public static SendWebRequest PostForm(string url, Dictionary<string, string> param,
+            Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
             => Create(operation =>
             {
                 var body = new StringBuilder();
@@ -124,36 +131,48 @@ namespace YLFramework.Http
                 }
 
                 return Build(operation, url, UnityWebRequest.kHttpVerbPOST, body.ToString(), "application/x-www-form-urlencoded; charset=utf-8");
-            }, headers);
+            }, headers, timeoutSeconds);
 
         /// <summary>将字典序列化为 JSON（null 字典为 JSON null），以 UTF-8 提交。</summary>
         /// <param name="url">绝对 HTTP 或 HTTPS 地址。</param>
         /// <param name="param">待序列化的请求体字典。</param>
         /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
-        public static SendWebRequest PostJson(string url, Dictionary<string, object> param, Dictionary<string, string> headers)
-            => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbPOST, JsonConvert.SerializeObject(param), "application/json; charset=utf-8"), headers);
+        /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        public static SendWebRequest PostJson(string url, Dictionary<string, object> param,
+            Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
+            => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbPOST,
+                JsonConvert.SerializeObject(param), "application/json; charset=utf-8"), headers, timeoutSeconds);
 
         /// <summary>原样提交 JSON 字符串；null 字符串为参数错误，不进行 JSON 内容校验。</summary>
         /// <param name="url">绝对 HTTP 或 HTTPS 地址。</param>
         /// <param name="jsonParam">待按 UTF-8 编码的原始请求体，不能为 null。</param>
         /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
-        public static SendWebRequest PostBody(string url, string jsonParam, Dictionary<string, string> headers)
+        /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        public static SendWebRequest PostBody(string url, string jsonParam,
+            Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
             => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbPOST,
-                jsonParam ?? throw new ArgumentNullException(nameof(jsonParam)), "application/json; charset=utf-8"), headers);
+                jsonParam ?? throw new ArgumentNullException(nameof(jsonParam)), "application/json; charset=utf-8"),
+                headers, timeoutSeconds);
 
         /// <summary>以 PUT 提交字典的 UTF-8 JSON。</summary>
         /// <param name="url">绝对 HTTP 或 HTTPS 地址。</param>
         /// <param name="param">待序列化的请求体字典；null 序列化为 JSON null。</param>
         /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
-        public static SendWebRequest Put(string url, Dictionary<string, object> param, Dictionary<string, string> headers)
-            => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbPUT, JsonConvert.SerializeObject(param), "application/json; charset=utf-8"), headers);
+        /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        public static SendWebRequest Put(string url, Dictionary<string, object> param,
+            Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
+            => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbPUT,
+                JsonConvert.SerializeObject(param), "application/json; charset=utf-8"), headers, timeoutSeconds);
 
         /// <summary>以 DELETE 提交字典的 UTF-8 JSON。</summary>
         /// <param name="url">绝对 HTTP 或 HTTPS 地址。</param>
         /// <param name="param">待序列化的请求体字典；null 序列化为 JSON null。</param>
         /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
-        public static SendWebRequest Delete(string url, Dictionary<string, object> param, Dictionary<string, string> headers)
-            => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbDELETE, JsonConvert.SerializeObject(param), "application/json; charset=utf-8"), headers);
+        /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        public static SendWebRequest Delete(string url, Dictionary<string, object> param,
+            Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
+            => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbDELETE,
+                JsonConvert.SerializeObject(param), "application/json; charset=utf-8"), headers, timeoutSeconds);
 
         /// <summary>在片段标识之前追加编码后的查询项，保留地址原有查询和片段。</summary>
         private static string QueryUrl(string url, Dictionary<string, object> parameters)
@@ -212,13 +231,20 @@ namespace YLFramework.Http
         }
 
         /// <summary>统一设置初始超时与请求头后启动，将构造和配置异常转为已结束的失败请求。</summary>
-        private static SendWebRequest Create(Func<SendWebRequest, UnityWebRequest> factory, Dictionary<string, string> headers)
+        private static SendWebRequest Create(Func<SendWebRequest, UnityWebRequest> factory,
+            Dictionary<string, string> headers, int timeoutSeconds)
         {
             var operation = new SendWebRequest();
             try
             {
+                // UnityWebRequest 在内部将秒乘 1000 后传给原生 Int32 超时，避免溢出或负值悄悄取消超时。
+                if (timeoutSeconds < 0 || timeoutSeconds > int.MaxValue / 1000)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(timeoutSeconds));
+                }
+
                 var request = factory(operation);
-                request.timeout = 5;
+                request.timeout = timeoutSeconds;
                 if (headers != null)
                 {
                     foreach (var header in headers)
@@ -242,6 +268,6 @@ namespace YLFramework.Http
             {
                 operation.TakeOwnership(request);
                 return request;
-            }, null);
+            }, null, DefaultTimeoutSeconds);
     }
 }

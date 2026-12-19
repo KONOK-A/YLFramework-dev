@@ -88,6 +88,7 @@ namespace YLFramework.Tests.Extensions.Domain
         private ResourceLocationMap _locator;
         private SessionProvider _provider;
         private Task[] _loads;
+        private LoggerSession _ownedLogger;
 
         [UnitySetUp]
         public IEnumerator RequireOwnedSession()
@@ -119,7 +120,11 @@ namespace YLFramework.Tests.Extensions.Domain
                 yield return new ExitPlayMode();
             }
             var errors = new List<Exception>();
-            foreach (Action close in new Action[] { SkillManager.Shutdown, BuffManager.Shutdown, MissionManager.Shutdown, EquipmentManager.Shutdown, LoggerManager.Disable })
+            foreach (Action close in new Action[]
+            {
+                SkillManager.Shutdown, BuffManager.Shutdown, MissionManager.Shutdown, EquipmentManager.Shutdown,
+                () => LoggerManager.Disable(_ownedLogger)
+            })
             {
                 try
                 {
@@ -127,6 +132,7 @@ namespace YLFramework.Tests.Extensions.Domain
                 }
                 catch (Exception error) { errors.Add(error); }
             }
+            _ownedLogger = null;
             _oldPath?.Dispose();
             _oldPath = null;
             if (_loads != null)
@@ -190,7 +196,9 @@ namespace YLFramework.Tests.Extensions.Domain
             var oldPath = ReddotManager.RegisterPath("Domain/FirstPlay");
             _oldPath = oldPath;
 #endif
-            var session = LoggerManager.Enable(new LoggerOptions { WriteToFile = true, Directory = directory });
+            Assert.That(LoggerManager.TryEnable(out _ownedLogger,
+                new LoggerOptions { WriteToFile = true, Directory = directory }), Is.True);
+            var session = _ownedLogger;
             session.LogFormat(LogType.Log, null, "domain-first-play");
             var file = session.LogFilePath;
             yield return new ExitPlayMode();
@@ -212,10 +220,13 @@ namespace YLFramework.Tests.Extensions.Domain
             }
 #endif
             var secondOriginal = Debug.unityLogger.logHandler;
-            var second = LoggerManager.Enable(new LoggerOptions { WriteToFile = true, Directory = directory });
+            Assert.That(LoggerManager.TryEnable(out _ownedLogger,
+                new LoggerOptions { WriteToFile = true, Directory = directory }), Is.True);
+            var second = _ownedLogger;
             second.LogFormat(LogType.Log, null, "domain-second-play");
             Assert.That(second.LogFilePath, Is.Not.EqualTo(file));
-            LoggerManager.Disable();
+            Assert.That(LoggerManager.Disable(session), Is.False);
+            Assert.That(LoggerManager.Disable(second), Is.True);
             Assert.That(Debug.unityLogger.logHandler, Is.SameAs(secondOriginal));
             yield return new ExitPlayMode();
             Assert.That(session, Is.Not.SameAs(second));
@@ -320,7 +331,9 @@ namespace YLFramework.Tests.Extensions.Domain
                 var instances = new UnityEngine.Object[] { skill.SkillData, buff.BuffData, mission.MissionConfig };
                 Assert.That(instances, Is.All.Not.Null);
                 _directory = Path.Combine(Application.temporaryCachePath, "YL.Domain.Shutdown." + System.Guid.NewGuid().ToString("N"));
-                var logger = LoggerManager.Enable(new LoggerOptions { WriteToFile = true, Directory = _directory });
+                Assert.That(LoggerManager.TryEnable(out _ownedLogger,
+                    new LoggerOptions { WriteToFile = true, Directory = _directory }), Is.True);
+                var logger = _ownedLogger;
                 logger.LogFormat(LogType.Log, null, "domain-shutdown-start");
                 string logPath = logger.LogFilePath;
                 if (round == 2)

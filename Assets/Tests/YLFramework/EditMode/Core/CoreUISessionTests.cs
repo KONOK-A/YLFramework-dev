@@ -54,6 +54,7 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
+        [Category("YL.Contract.Core.TwoPlaysUI")]
         public IEnumerator OriginalUIInputAndPendingOwnershipSurviveTwoActualPlaysWithoutDomainReload()
         {
             yield return (IEnumerator)Type.GetType("YLFramework.Editor.UIPanelAcceptanceBuild, YLFramework.Core.Editor.Tests", true)
@@ -96,6 +97,7 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
+        [Category("YL.Contract.Core.TwoPlaysStartup")]
         public IEnumerator TwoActualPlaysInvalidatePendingStartupTaskAndAllowExplicitRestartWithoutDomainReload()
         {
             var oldProvider = new PendingStartupProvider();
@@ -130,7 +132,7 @@ namespace YLFramework.Core.Tests
             Assert.That(oldProvider.TextCalls, Is.EqualTo(1));
             Assert.That(oldProvider.Project, Is.EqualTo(module.ProjectName));
             Assert.That(oldProvider.Address, Is.EqualTo(PendingStartupModule.TableAddress));
-            Assert.That(old.Step, Is.EqualTo(StartingModuleSteps.PreloadConfigTables));
+            Assert.That(old.Step, Is.EqualTo(ModuleStartupStep.PreloadConfigTables));
             Assert.That(old.Module, Is.SameAs(module));
             Assert.That(module.State, Is.EqualTo(ModuleState.Starting));
             Assert.That(oldModules[module.ModuleName], Is.SameAs(module));
@@ -139,11 +141,10 @@ namespace YLFramework.Core.Tests
             Assert.That(old.AsTask(), Is.SameAs(oldTask));
             Assert.Throws<InvalidOperationException>(() => module.Close());
             Assert.Throws<InvalidOperationException>(() => ModuleManager.Shutdown());
-            YLFramework.Async.CustomAsyncOperation<StartUpModuleRequest> operation = old;
-            Assert.Throws<NotSupportedException>(() => operation.Abort());
+            Assert.That(typeof(StartUpModuleRequest).GetMethod("Abort"), Is.Null);
             yield return null;
             Assert.That(old.IsDone, Is.False);
-            Assert.That(oldTask.IsCompleted, Is.False, "Rejected Close, Shutdown and Abort must not cancel startup.");
+            Assert.That(oldTask.IsCompleted, Is.False, "Rejected Close and Shutdown must not cancel startup.");
             Assert.That(module.State, Is.EqualTo(ModuleState.Starting));
             Assert.That(oldCallbacks, Is.Zero);
             Assert.That(oldProvider.Text.Status, Is.EqualTo(CoreResourceStatus.Pending));
@@ -260,10 +261,12 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
+        [Category("YL.Contract.Core.HostDeactivated")]
         public IEnumerator DeactivatedOwnedCoroutineHostInvalidatesStartupAndRequiresExplicitReactivation()
             => AssertOwnedCoroutineHostLoss(false);
 
         [UnityTest]
+        [Category("YL.Contract.Core.HostDestroyed")]
         public IEnumerator DestroyedOwnedCoroutineHostInvalidatesStartupAndAllowsExplicitRestart()
             => AssertOwnedCoroutineHostLoss(true);
 
@@ -530,6 +533,165 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
+        public IEnumerator EmptyModuleDoesNotCreateACoroutineHost()
+        {
+            PrepareOwnedStartupSession();
+            yield return new EnterPlayMode(false);
+            AssertFreshOwnedStartupPlay();
+            var request = ModuleManager.StartUpModule<ImmediateModule>();
+            Assert.That(request.IsDone, Is.True);
+            Assert.That(request.Exception, Is.Null);
+            Assert.That(request.Module.State, Is.EqualTo(ModuleState.Running));
+            Assert.That(ModuleManager.Start<ImmediateModule>(), Is.SameAs(request.Module));
+            var asyncStartup = ModuleManager.StartAsync<ImmediateModule>();
+            Assert.That(asyncStartup.IsCompleted, Is.True);
+            Assert.That(asyncStartup.GetAwaiter().GetResult(), Is.SameAs(request.Module));
+            Assert.That(FindCoroutineHosts(), Is.Empty);
+            request.Module.Close();
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator ImmediateStartRejectsBeforeIoAndAsyncStartChecksTheDeliveredRegistration()
+        {
+            var provider = new PendingStartupProvider();
+            PrepareOwnedStartupSession(provider);
+            yield return new EnterPlayMode(false);
+            AssertFreshOwnedStartupPlay();
+            CoreResourceAccess.Bind(provider);
+            var rejected = Assert.Throws<InvalidOperationException>(() => ModuleManager.Start<PendingStartupModule>());
+            StringAssert.Contains("StartAsync", rejected.Message);
+            Assert.That(provider.TextCalls, Is.Zero);
+            Assert.That(ModuleManager.GetModule<PendingStartupModule>(), Is.Null);
+            Assert.That(FindCoroutineHosts(), Is.Empty);
+
+            var start = ModuleManager.StartAsync<PendingStartupModule>();
+            var request = ModuleManager.StartUpModule<PendingStartupModule>();
+            Assert.That(request.IsDone || start.IsCompleted, Is.False);
+            Assert.Throws<InvalidOperationException>(() => ModuleManager.Start<PendingStartupModule>());
+            Assert.That(provider.TextCalls, Is.EqualTo(1));
+            request.AddCompleteEvent(done => done.Module.Close());
+            provider.Text.Succeed("[]");
+            yield return AwaitOwnedStartup(request);
+            var deadline = Time.realtimeSinceStartup + 5f;
+            while (!start.IsCompleted && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+
+            Assert.That(request.Exception, Is.Null);
+            Assert.That(request.IsCurrent, Is.False);
+            Assert.That(start.IsFaulted, Is.True);
+            Assert.That(start.Exception.InnerException, Is.TypeOf<InvalidOperationException>());
+            AssertStartupDetached(request);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator FactoryCannotReturnRetiredModelRegistration() =>
+            AssertFactoryInvalidation(module => module.GetOrCreateModel<RetiringModel>());
+
+        [UnityTest]
+        public IEnumerator FactoryCannotReturnRetiredControllerRegistration() =>
+            AssertFactoryInvalidation(module => module.CreateController<RetiringController>());
+
+        private IEnumerator AssertFactoryInvalidation(Func<Module, object> create)
+        {
+            var provider = new PendingStartupProvider();
+            PrepareOwnedStartupSession(provider);
+            yield return new EnterPlayMode(false);
+            AssertFreshOwnedStartupPlay();
+            CoreResourceAccess.Bind(provider);
+            var module = new PendingStartupModule();
+            var request = ModuleManager.StartUpModule(module);
+            Assert.That(request.IsDone, Is.False);
+            var failure = Assert.Throws<InvalidOperationException>(() => create(module));
+
+            Assert.That(failure, Is.Not.Null);
+            Assert.That(module.State, Is.EqualTo(ModuleState.Closed));
+            Assert.That(module.CloseCount, Is.EqualTo(1));
+            Assert.That(request.Exception, Is.TypeOf<InvalidOperationException>());
+            Assert.That(provider.Text.DisposeCalls, Is.EqualTo(1));
+            Assert.That(module.GetModels<Model>(), Is.Empty);
+            Assert.That(module.GetController<RetiringController>(), Is.Null);
+            AssertStartupDetached(request);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator EmptyTableFailureRetainsTheInputDisposalError()
+        {
+            var provider = new PendingStartupProvider();
+            PrepareOwnedStartupSession(provider);
+            yield return new EnterPlayMode(false);
+            AssertFreshOwnedStartupPlay();
+            CoreResourceAccess.Bind(provider);
+            var module = new PendingStartupModule();
+            var request = ModuleManager.StartUpModule(module);
+            var task = request.AsTask();
+            var cleanup = new InvalidOperationException("test table disposal");
+            provider.Text.DisposeAction = () => throw cleanup;
+            provider.Text.Succeed("  ");
+            yield return AwaitOwnedStartup(request);
+
+            AssertTerminalStartup(request, task);
+            Assert.That(request.Exception.Message, Does.Contain(PendingStartupModule.TableAddress));
+            Assert.That(request.Exception.Data["YLFramework.Core.CleanupException"], Is.SameAs(cleanup));
+            Assert.That(provider.Text.DisposeCalls, Is.EqualTo(1));
+            Assert.That(module.StartCount, Is.Zero);
+            Assert.That(module.CloseCount, Is.EqualTo(1));
+            AssertStartupDetached(request);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator FailedTableWaitsForDisposalThatDeactivatesHostAndThrows()
+        {
+            var provider = new PendingStartupProvider();
+            PrepareOwnedStartupSession(provider);
+            yield return new EnterPlayMode(false);
+            AssertFreshOwnedStartupPlay();
+            CoreResourceAccess.Bind(provider);
+            var module = new PendingStartupModule();
+            var request = ModuleManager.StartUpModule(module);
+            var task = request.AsTask();
+            var host = OnlyOwnedCoroutineHost();
+            var cleanup = new InvalidOperationException("test disposal after host loss");
+            Exception tableError = null;
+            bool isPendingDuringDisposal = false;
+            int callbacks = 0;
+            AggregateException observedCleanup = null;
+            request.AddCompleteEvent(done =>
+            {
+                callbacks++;
+                observedCleanup = done.Exception.Data["YLFramework.Core.CleanupException"] as AggregateException;
+            });
+            provider.Text.DisposeAction = () =>
+            {
+                tableError = request.Exception;
+                host.gameObject.SetActive(false);
+                isPendingDuringDisposal = !request.IsDone && !task.IsCompleted && callbacks == 0 &&
+                    module.State == ModuleState.Starting && module.CloseCount == 0;
+                throw cleanup;
+            };
+            provider.Text.Succeed("  ");
+            yield return AwaitOwnedStartup(request);
+
+            Assert.That(isPendingDuringDisposal, Is.True, "Host loss must not finish startup inside input disposal.");
+            AssertTerminalStartup(request, task);
+            Assert.That(request.Exception, Is.SameAs(tableError));
+            Assert.That(tableError.Message, Does.Contain(PendingStartupModule.TableAddress));
+            Assert.That(callbacks, Is.EqualTo(1));
+            Assert.That(observedCleanup, Is.Not.Null);
+            Assert.That(observedCleanup.Flatten().InnerExceptions, Does.Contain(cleanup));
+            Assert.That(request.Error, Does.Contain(cleanup.Message));
+            Assert.That(provider.Text.DisposeCalls, Is.EqualTo(1));
+            Assert.That(module.CloseCount, Is.EqualTo(1));
+            AssertStartupDetached(request);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator SceneInputDisposalInvalidationPreventsStartingANewBusinessHook()
         {
             var provider = new PendingStartupProvider();
@@ -552,7 +714,7 @@ namespace YLFramework.Core.Tests
                 deferredInsideDisposal = !request.IsDone && module.State == ModuleState.Starting && module.CloseCount == 0;
                 disposalReachedEnd = true;
             };
-            Assert.That(request.Step, Is.EqualTo(StartingModuleSteps.LoadScene));
+            Assert.That(request.Step, Is.EqualTo(ModuleStartupStep.LoadScene));
             Assert.That(provider.TextCalls, Is.Zero);
             Assert.That(provider.SceneCalls, Is.EqualTo(1));
             Assert.That(provider.Address, Is.EqualTo(PendingStartupModule.SceneAddress));
@@ -560,6 +722,7 @@ namespace YLFramework.Core.Tests
             provider.Scene.Succeed(new CoreSceneResult(scene, false));
             yield return AwaitOwnedStartup(request);
             Assert.That(disposalReachedEnd && deferredInsideDisposal, Is.True);
+            Assert.That(request.Step, Is.EqualTo(ModuleStartupStep.AttachViews));
             AssertTerminalStartup(request, task);
             Assert.That(request.Exception, Is.TypeOf<InvalidOperationException>());
             Assert.That(module.StartCount, Is.Zero, "An interrupted startup cannot enter an OnStart hook that has not begun.");
@@ -819,13 +982,21 @@ namespace YLFramework.Core.Tests
                 StartUpModuleRequest notification = null;
                 Exception notificationException = null;
                 bool insideLoadedAction = false;
+                int completedLoads = 0;
+                YLCoreSmokeView.ArgsProbe = (loaded, args) =>
+                {
+                    if (ReferenceEquals(loaded, view) && args == null)
+                    {
+                        completedLoads++;
+                    }
+                };
                 bool cleanupBeforeNotification = false;
                 request.AddCompleteEvent(done =>
                 {
                     callbacks++;
                     notification = done;
                     notificationException = done.Exception;
-                    cleanupBeforeNotification = !insideLoadedAction && view.ArgsCount == 1 && view.RemovedCount == 1 &&
+                    cleanupBeforeNotification = !insideLoadedAction && completedLoads == 1 && view.RemovedCount == 1 &&
                         view.Module == null && !view.IsLoaded && module.State == ModuleState.Closed &&
                         module.CloseCount == 1 && provider.Text.IsDisposed && provider.Text.DisposeCalls == 1 &&
                         ModuleManager.GetModule(module.ModuleName) == null;
@@ -856,14 +1027,14 @@ namespace YLFramework.Core.Tests
                 Module ownerAtRemove = null;
                 view.RemoveAction = () =>
                 {
-                    removedInsideLoaded |= insideLoadedAction || view.ArgsCount != 1;
+                    removedInsideLoaded |= insideLoadedAction || completedLoads != 1;
                     ownerAtRemove = view.Module;
                 };
                 Assert.That(request.IsDone, Is.False);
                 Assert.That(task.IsCompleted, Is.False);
                 Assert.That(provider.TextCalls, Is.EqualTo(1));
                 Assert.That(provider.Text.Status, Is.EqualTo(CoreResourceStatus.Pending));
-                // Attach borrows this inactive scene object; its internally created args stay owned by the call.
+                // 无参数挂接不借用容器，以 OnLoaded 末尾的探针检查回滚时点。
                 var attached = module.AttachView(view);
                 Assert.That(attached, Is.SameAs(view));
                 Assert.That(waitingInsideLoaded, Is.True, "Host loss cannot finish startup inside an external View.OnLoaded stack.");
@@ -880,7 +1051,8 @@ namespace YLFramework.Core.Tests
                 Assert.That(module.StartCount, Is.Zero);
                 Assert.That(module.CloseCount, Is.EqualTo(1));
                 Assert.That(view.LoadedCount, Is.EqualTo(1));
-                Assert.That(view.ArgsCount, Is.EqualTo(1), "The complete OnLoaded body must return before removal.");
+                Assert.That(completedLoads, Is.EqualTo(1), "The complete OnLoaded body must return before removal.");
+                Assert.That(view.ArgsCount, Is.Zero);
                 Assert.That(view.RemovedCount, Is.EqualTo(1));
                 Assert.That(removedInsideLoaded, Is.False);
                 Assert.That(ownerAtRemove, Is.SameAs(module));
@@ -914,6 +1086,7 @@ namespace YLFramework.Core.Tests
             }
             finally
             {
+                YLCoreSmokeView.ArgsProbe = null;
                 if (view)
                 {
                     view.LoadedAction = null;
@@ -1400,6 +1573,20 @@ namespace YLFramework.Core.Tests
             Assert.That(starting.Values, Has.No.Member(request));
         }
 
+        private sealed class ImmediateModule : Module
+        {
+        }
+
+        private sealed class RetiringModel : Model
+        {
+            protected override void OnInit() => OnlyOwnedCoroutineHost().gameObject.SetActive(false);
+        }
+
+        private sealed class RetiringController : Controller
+        {
+            protected override void OnInit() => OnlyOwnedCoroutineHost().gameObject.SetActive(false);
+        }
+
         private sealed class PendingStartupModule : Module
         {
             internal const string TableAddress = "YL.CoreSession.PendingStartupTable";
@@ -1413,7 +1600,7 @@ namespace YLFramework.Core.Tests
                 { TableAddress, typeof(Model[]) }
             };
             public override string DefaultStartUpScene => UseScene ? SceneAddress : string.Empty;
-            public override void OnStart()
+            protected override void OnStart()
             {
                 StartCount++;
                 StartAction?.Invoke();
@@ -1431,7 +1618,7 @@ namespace YLFramework.Core.Tests
             internal bool InitReturned;
             internal bool ExitedInsideInit;
             internal Module OwnerAtExit;
-            public override void OnInit()
+            protected override void OnInit()
             {
                 InitCount++;
                 IsInsideInit = true;
@@ -1445,7 +1632,7 @@ namespace YLFramework.Core.Tests
                     IsInsideInit = false;
                 }
             }
-            public override void OnExit()
+            protected override void OnExit()
             {
                 ExitCount++;
                 ExitedInsideInit |= IsInsideInit;
@@ -1463,7 +1650,7 @@ namespace YLFramework.Core.Tests
             internal bool InitReturned;
             internal bool ExitedInsideInit;
             internal Module OwnerAtExit;
-            public override void OnInit()
+            protected override void OnInit()
             {
                 InitCount++;
                 IsInsideInit = true;
@@ -1477,7 +1664,7 @@ namespace YLFramework.Core.Tests
                     IsInsideInit = false;
                 }
             }
-            public override void OnExit()
+            protected override void OnExit()
             {
                 ExitCount++;
                 ExitedInsideInit |= IsInsideInit;

@@ -52,7 +52,7 @@ namespace YLFramework.Core
             operation.Completed = Complete;
         }
         /// <summary>在接受请求的线程取消本消费者；提交、失败收尾或终态后不再接受主动取消。</summary>
-        public override void Abort() => _operation?.Abort();
+        public void Abort() => _operation?.Abort();
         /// <summary>先固定独立终态并断开操作引用，再通知异步观察者；观察者异常只记录到日志。</summary>
         private void Complete(PanelBase result, PanelHandle handle, Exception error, PanelOpenStatus status)
         {
@@ -61,16 +61,8 @@ namespace YLFramework.Core
             Status = status;
             Exception = error;
             _operation = null;
-            string message;
-            try
-            {
-                message = error?.ToString();
-            }
-            catch (Exception formattingError)
-            {
-                StartUpModuleRequest.AttachCleanupError(error, formattingError);
-                message = error.GetType().FullName;
-            }
+            string message = FormatFailure(error, out var formattingError);
+            RequestErrors.AttachCleanupError(error, formattingError);
             try
             {
                 base.Complete(message);

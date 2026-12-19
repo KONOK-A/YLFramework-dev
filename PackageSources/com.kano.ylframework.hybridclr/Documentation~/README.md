@@ -154,7 +154,7 @@ B 首发也走 PublishPatch，不再次构建 Player；其热更集合、metadat
 
 请求可以 yield，提供 IsDone / Progress / Error、原始 Exception、Stage、AssemblyName、NativeErrorCode 和 RequiresRestart。Module 启动进度单调映射代码加载 0 到 0.8、Core 启动 0.8 到 1，终态为 1；Stage 区分读取、metadata/native 与 Core 阶段，不为同步 native 调用伪造时间平滑。
 
-`Abort()` 始终在改变状态前抛出 NotSupportedException，不能撤销 native 加载。关闭流程必须先等请求终态，不能把取消资源请求等同于取消代码加载。
+代码加载和模块启动请求只提供等待与结果通知，不提供取消入口。实际 native 加载无法撤销。关闭流程必须先等请求终态。loader 按每次启动的登记识别归属，直到该轮 Module 清理完成才允许释放。外部随后重启同一实例时，新登记由外部负责，原 loader 不能认领。`HybridCLRModuleRequest.Module` 保留本轮的历史引用，`IsCurrent` 表示本轮登记是否仍有效。样例的 `CloseCode()` 和 `CloseAsync()` 仅在 `IsCurrent` 为真且模块处于 `Running` 时关闭该模块。启动失败时，`Stage` 会指出实际的 `Module/OnRegister`、`Module/LoadScene`、`Module/AttachViews` 或 `Module/OnStart` 等阶段。
 
 ### Manifest 与进程身份
 

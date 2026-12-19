@@ -15,7 +15,7 @@ namespace YLFramework.Tests.Actions
     public class AsyncActionPlayModeTests
     {
         private readonly List<IAction> _actions = new List<IAction>();
-        private readonly List<IActionController> _controllers = new List<IActionController>();
+        private readonly List<ActionHandle> _handles = new List<ActionHandle>();
         private readonly List<TaskCompletionSource<bool>> _tasks = new List<TaskCompletionSource<bool>>();
         private readonly List<Action> _releaseGates = new List<Action>();
         private readonly List<GameObject> _roots = new List<GameObject>();
@@ -46,10 +46,10 @@ namespace YLFramework.Tests.Actions
             return action;
         }
 
-        private IActionController Track(IActionController controller)
+        private ActionHandle Track(ActionHandle handle)
         {
-            _controllers.Add(controller);
-            return controller;
+            _handles.Add(handle);
+            return handle;
         }
 
         private TaskCompletionSource<bool> PendingTask()
@@ -108,12 +108,9 @@ namespace YLFramework.Tests.Actions
                 }
             }
             yield return null;
-            foreach (var controller in _controllers)
+            foreach (var handle in _handles)
             {
-                if (controller.Action != null)
-                {
-                    controller.Recycle();
-                }
+                handle.Cancel();
             }
             ActionQueue.Drain();
             var recycle = Object.FindObjectOfType<ActionRecycleDriver>(true);
@@ -130,7 +127,7 @@ namespace YLFramework.Tests.Actions
                 }
             }
             _actions.Clear();
-            _controllers.Clear();
+            _handles.Clear();
             _tasks.Clear();
             _releaseGates.Clear();
             _roots.Clear();
@@ -181,6 +178,34 @@ namespace YLFramework.Tests.Actions
             }
 
             onFinish();
+        }
+
+        [UnityTest]
+        public IEnumerator ResetInsideCoroutineFactoryRestartsWithoutRunningTheOldRoutine()
+        {
+            var calls = 0;
+            var completed = 0;
+            IAction action = null;
+            action = Own(Kit.Coroutine(() =>
+            {
+                if (++calls == 1)
+                {
+                    action.Reset();
+                    return OneFrame(() => Assert.Fail("The reset routine must not start."));
+                }
+                return OneFrame(() => completed++);
+            }));
+            Assert.That(action.Execute(0), Is.False);
+            Assert.That(action.Status, Is.EqualTo(ActionStatus.NotStart));
+            Assert.That(action.Execute(0), Is.False);
+            for (var frame = 0; frame < 12 && action.Status != ActionStatus.Finished; frame++)
+            {
+                yield return null;
+            }
+
+            Assert.That(action.Execute(0), Is.True);
+            Assert.That(calls, Is.EqualTo(2));
+            Assert.That(completed, Is.EqualTo(1));
         }
 
         [UnityTest]
@@ -250,7 +275,7 @@ namespace YLFramework.Tests.Actions
                     return task.Task;
                 })
                 .Callback(() => trace.Add("callback")));
-            var controller = Track(sequence.StartGlobal(() => trace.Add("finish")));
+            var handle = Track(sequence.StartGlobal(() => trace.Add("finish")));
             for (var frame = 0; frame < 12 && !taskStarted; frame++)
             {
                 yield return null;
@@ -266,7 +291,7 @@ namespace YLFramework.Tests.Actions
             }
 
             CollectionAssert.AreEqual(new[] { "coroutine", "callback", "finish" }, trace);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         [UnityTest]
@@ -315,12 +340,12 @@ namespace YLFramework.Tests.Actions
         }
 
         [UnityTest]
-        public IEnumerator PendingTaskCompletesAndRemovesItsGlobalController()
+        public IEnumerator PendingTaskCompletesAndRemovesItsGlobalHandle()
         {
             var task = PendingTask();
             var calls = 0;
             var action = Own(Kit.Task(() => task.Task));
-            var controller = Track(action.StartGlobal(() => calls++));
+            var handle = Track(action.StartGlobal(() => calls++));
             yield return null;
             Assert.That(calls, Is.Zero);
             task.SetResult(true);
@@ -331,25 +356,25 @@ namespace YLFramework.Tests.Actions
 
             Assert.That(calls, Is.EqualTo(1));
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         [UnityTest]
-        public IEnumerator PausingTheTaskControllerDoesNotPreventUnderlyingTaskCompletion()
+        public IEnumerator PausingTheTaskHandleDoesNotPreventUnderlyingTaskCompletion()
         {
             var task = PendingTask();
             var calls = 0;
             var action = Own(Kit.Task(() => task.Task));
-            var controller = Track(action.StartGlobal(() => calls++));
-            controller.Pause();
+            var handle = Track(action.StartGlobal(() => calls++));
+            handle.Pause();
             task.SetResult(true);
             for (var frame = 0; frame < 12 && calls == 0; frame++)
             {
                 yield return null;
             }
 
-            Assert.That(calls, Is.EqualTo(1), "AK-908: awaiting a Task is not paused by the controller.");
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(calls, Is.EqualTo(1), "AK-908: awaiting a Task is not paused by the handle.");
+            Assert.That(handle.IsActive, Is.False);
         }
 
         [UnityTest]
@@ -520,15 +545,15 @@ namespace YLFramework.Tests.Actions
         }
 
         [UnityTest]
-        public IEnumerator FaultedTaskReportsAndRemovesItsControllerWithoutSuccessfulFinish()
+        public IEnumerator FaultedTaskReportsAndRemovesItsHandleWithoutSuccessfulFinish()
         {
             var task = PendingTask();
             var calls = 0;
             var action = Own(Kit.Task(() => task.Task));
-            var controller = Track(action.StartGlobal(() => calls++));
-            LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: task-controller-fault"));
-            task.SetException(new InvalidOperationException("task-controller-fault"));
-            for (var frame = 0; frame < 12 && controller.Action != null; frame++)
+            var handle = Track(action.StartGlobal(() => calls++));
+            LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: task-handle-fault"));
+            task.SetException(new InvalidOperationException("task-handle-fault"));
+            for (var frame = 0; frame < 12 && handle.IsActive; frame++)
             {
                 yield return null;
             }
@@ -536,18 +561,18 @@ namespace YLFramework.Tests.Actions
             Assert.That(calls, Is.Zero);
             Assert.That(action.IsDeinitialized, Is.True);
             Assert.That(action.Status, Is.Not.EqualTo(ActionStatus.Finished));
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         [UnityTest]
-        public IEnumerator CancelledTaskRemovesItsControllerWithoutSuccessfulFinish()
+        public IEnumerator CancelledTaskRemovesItsHandleWithoutSuccessfulFinish()
         {
             var task = PendingTask();
             var calls = 0;
             var action = Own(Kit.Task(() => task.Task));
-            var controller = Track(action.StartGlobal(() => calls++));
+            var handle = Track(action.StartGlobal(() => calls++));
             task.SetCanceled();
-            for (var frame = 0; frame < 12 && controller.Action != null; frame++)
+            for (var frame = 0; frame < 12 && handle.IsActive; frame++)
             {
                 yield return null;
             }
@@ -556,7 +581,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(calls, Is.Zero);
             Assert.That(action.IsDeinitialized, Is.True);
             Assert.That(action.Status, Is.Not.EqualTo(ActionStatus.Finished));
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         private AudioSource Source()

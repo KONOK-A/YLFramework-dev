@@ -102,7 +102,7 @@ namespace YLFramework.Tests.DataBatch
                     var slot = store.CreateSaveItem(0);
                     store.SaveObject(dictionary, "authored", slot.SaveId);
                     store.ClearCache();
-                    var restored = store.LoadObject<SerializedDictionary<string, string>>("authored", slot.SaveId);
+                    var restored = store.ReadObject<SerializedDictionary<string, string>>("authored", slot.SaveId).Value;
                     Assert.That(restored, Is.Not.SameAs(dictionary));
                     Assert.That(restored["daily-item"], Is.EqualTo("daily translated item"));
                 }

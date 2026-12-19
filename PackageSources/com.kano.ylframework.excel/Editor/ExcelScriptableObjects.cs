@@ -273,6 +273,75 @@ namespace YLFramework.Integrations.Excel.Editor
             return ExcelTable.Text(Convert.ChangeType(raw, field.FieldType, CultureInfo.InvariantCulture));
         }
 
+        // 内嵌列表和根共用一个资产文件。只在通用工作簿、目标列表及领域校验全部通过后进入写入阶段。
+        internal static ExcelImportPlan PreviewOwnedList<T>(ScriptableObject owner, List<T> values, string path,
+            string sheetName, Action invalidate) where T : class, new()
+        {
+            var ownerPath = AssetDatabase.GetAssetPath(owner);
+            var field = OwnerListField(owner, values);
+            var state = EditorJsonUtility.ToJson(owner);
+            var previous = values.ToArray();
+            RequireTarget();
+            var files = CaptureAssetFiles(new[] { ownerPath });
+            return PreviewList(path, values, sheetName, Apply);
+
+            void RequireTarget()
+            {
+                if (!owner || !AssetDatabase.IsMainAsset(owner) || !IsAssetPath(ownerPath) ||
+                    AssetDatabase.GetAssetPath(owner) != ownerPath || !AssetDatabase.IsOpenForEdit(owner) ||
+                    (owner.hideFlags & HideFlags.NotEditable) != 0 || !ReferenceEquals(field.GetValue(owner), values) ||
+                    EditorApplication.isPlayingOrWillChangePlaymode || EditorUtility.IsDirty(owner) ||
+                    EditorJsonUtility.ToJson(owner) != state || AssetDatabase.LoadAllAssetsAtPath(ownerPath).Any(EditorUtility.IsDirty))
+                {
+                    throw new InvalidOperationException("配表或列表已更改、未保存或不可写，请重新预览。");
+                }
+            }
+
+            void Apply(List<T> staged)
+            {
+                RequireTarget();
+                AssertAssetFilesUnchanged(files);
+                Undo.IncrementCurrentGroup();
+                int group = Undo.GetCurrentGroup();
+                Undo.RegisterCompleteObjectUndo(owner, "导入配表参数");
+                try
+                {
+                    values.Clear();
+                    values.AddRange(staged);
+                    invalidate();
+                    EditorUtility.SetDirty(owner);
+                    AssetDatabase.SaveAssetIfDirty(owner);
+                    if (EditorUtility.IsDirty(owner) || !ReferenceEquals(field.GetValue(owner), values))
+                    {
+                        throw new IOException("未能保存配表参数: " + ownerPath);
+                    }
+                }
+                catch (Exception failure)
+                {
+                    try
+                    {
+                        Undo.RevertAllDownToGroup(group);
+                        values.Clear();
+                        values.AddRange(previous);
+                        field.SetValue(owner, values);
+                        invalidate();
+                        int remainingWaitMs = 150;
+                        RestoreAssetFile(ownerPath, files[ownerPath], ref remainingWaitMs);
+                        EditorUtility.ClearDirty(owner);
+                    }
+                    catch (Exception rollback)
+                    {
+                        throw new AggregateException("配表参数导入失败且回滚未完成: " + ownerPath, failure, rollback);
+                    }
+                    throw;
+                }
+                finally
+                {
+                    Undo.IncrementCurrentGroup();
+                }
+            }
+        }
+
         // 找出直接持有目标列表引用的可写序列化字段，防止提交到列表副本。
         private static FieldInfo OwnerListField<T>(ScriptableObject owner, List<T> values)
         {
@@ -355,6 +424,12 @@ namespace YLFramework.Integrations.Excel.Editor
                 {
                     throw new InvalidOperationException("预览或导入前请先保存条目：" + path);
                 }
+            }
+
+            // Unity 按文件保存。根内不在目标列表中的子资产也不能带着未保存的改动一起写入。
+            if (AssetDatabase.LoadAllAssetsAtPath(ownerPath).Any(asset => asset && EditorUtility.IsDirty(asset)))
+            {
+                throw new InvalidOperationException("预览或导入前请先保存根文件中的其他子资产：" + ownerPath);
             }
         }
         // 检查独立资产新增或换型路径，拒绝忽略大小写的重名及已有文件或 meta 冲突。

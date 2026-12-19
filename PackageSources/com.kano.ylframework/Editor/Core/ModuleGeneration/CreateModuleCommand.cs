@@ -1,24 +1,23 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEngine;
+using YLFramework.Editor.Common;
 using YLFramework.Resource;
 
 namespace YLFramework.Editor.Core
 {
-    /// <summary>生成独立 YL Module 源码和程序集定义的编辑器窗口，不修改资源项目或场景。</summary>
-    /// <remarks>仅向新的模块目录写入文件；生成脚本不等于启动模块，运行前仍需由应用完成资源接入。</remarks>
+    /// <summary>在业务目录中生成一个 Module，可显式选择独立程序集。</summary>
     public class CreateModuleCommand : EditorWindow
     {
         /// <summary>在 Project 视图的 Assets/Create 下打开生成窗口的菜单路径。</summary>
         public const string MenuPath = "Assets/Create/YLFramework/Core/Module";
-        /// <summary>新模块目录的父路径；每个模块在其下生成源码和独立 asmdef。</summary>
-        public const string OutputRoot = "Assets/YLFrameworkData/Generated/Modules";
-        /// <summary>生成源码及其程序集定义使用的命名空间。</summary>
-        public const string ExampleNamespace = "YLFramework.Core.Examples";
 
         private const string WindowTitle = "YL Module 生成器";
         private const float InsetPoints = 8f;
@@ -28,51 +27,36 @@ namespace YLFramework.Editor.Core
         private const float ActionWidthPoints = 110f;
 
         private static readonly GUIContent _nameLabel = new GUIContent("Module 类名",
-            "用于 C# 类名、文件名和输出目录名，例如 InventoryModule。");
+            "用于 C# 类名和文件名，例如 MainModule。");
         private static readonly GUIContent _projectLabel = new GUIContent("ProjectName",
-            "业务资源项目标识。官方 Provider 使用 ProjectName/地址 匹配 Addressables 资源。");
+            "可选。业务资源项目标识。官方 Provider 使用 ProjectName/地址 匹配 Addressables 资源。");
         private static readonly GUIContent _baseLabel = new GUIContent("基础模块",
             "写入 IsBaseModule，勾选后由 ModuleManager.Shutdown 统一关闭。");
         private static readonly GUIContent _sceneLabel = new GUIContent("启动场景地址",
             "写入 DefaultStartUpScene。填写传给资源 Provider 的项目内地址，留空时跳过自动加载。");
 
-        private const string ModuleTemplate = @"
-using YLFramework.Core;
-
-namespace YLFramework.Core.Examples
+        private const string ModuleTemplate = @"namespace {Namespace}
 {
-    /// <summary>业务模块入口。应用按需装配资源服务，直接打开 Prefab 可使用默认的空启动配置。</summary>
     public class {ModuleName} : global::YLFramework.Core.SingletonModule<{ModuleName}>
     {
-        // ProjectName 是官方 Addressables address 的业务命名空间；Core 将项目/路径投影为 project/path。
-        // 加载命名资源、预载配置或指定启动场景时，应用先创建 new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: true)，
-        // await startup.StartAsync() 成功后再启动本 Module；本模块不重复初始化或覆盖全局 Provider。
-        // Settings/Groups/Labels/Profiles/AssetReference 是唯一作者事实，完整例见 Samples~/ResourceStartup。
-        // 业务默认以 startup.Resources.CreateScope(label).LoadAssetAsync<T>(key) 借用；冷同步加载明确拒绝。
-        // InstantiateAsync 每次新建，RentAsync 才允许复用；跨借用生命周期须显式 AcquireAssetAsync/Retain。
-        // 保留中立 Bootstrap 场景；Scope 场景默认 Additive 并自动激活，不靠临时空场景停机。
-        // 当前 Core 默认入口场景按 Single 加载；需要保留 Bootstrap 时将下方默认场景留空，由业务 Scope 加载。
-        // 退出先关闭业务 Module/播放，再 await 自己的 scope.CloseAsync()，最后 await startup.StopAsync()。
-        // Dispose 仅发起；Busy 时读取 GetDiagnostics 的责任并由真实 owner 归还后重试，不能声称完成。
-        /// <summary>官方地址的业务命名空间；ProjectName/path 必须在官方配置中唯一解析。</summary>
-        public override string ProjectName => {ProjectName};
-        /// <summary>是否作为基础模块；基础模块由 ModuleManager.Shutdown 统一结束。</summary>
-        public override bool IsBaseModule => {BaseModule};
-        /// <summary>模块自动入口场景；空值不加载。需要中立 Bootstrap 与 Additive 时保持空值，由业务 Scope 加载。</summary>
-        public override string DefaultStartUpScene => {DefaultStartUpScene};
-
-        /// <summary>模块资源和默认场景准备就绪后调用，在此开始本模块的业务。</summary>
-        public override void OnStart()
+{Options}        protected override void OnRegister()
         {
-            base.OnStart();
-            global::UnityEngine.Debug.Log(""OnStart:"" + this.ModuleName);
+            // 登记本模块的业务依赖。
+        }
+
+        protected override void OnStart()
+        {
+            // 启动业务，例如打开直引 Panel。
         }
     }
 }
 ";
 
-        private string _moduleName = "YLExampleModule";
-        private string _projectName = "YLExampleModule";
+        private string _moduleName = "MainModule";
+        private string _outputDirectory = "Assets";
+        private string _namespaceName = "Game";
+        private bool _createAssembly;
+        private string _projectName = string.Empty;
         private bool _isBaseModule;
         private string _defaultStartUpScene = string.Empty;
         private string _nameIssue;
@@ -87,31 +71,20 @@ namespace YLFramework.Core.Examples
 
         private bool CanGenerate => _nameIssue == null && _projectIssue == null && !_isOutputOccupied;
 
-        private readonly struct ModuleOutput
+        internal readonly struct ModuleOutput
         {
-            public ModuleOutput(string moduleName)
-            {
-                Directory = OutputRoot + "/" + moduleName;
-                SourceFile = moduleName + ".cs";
-                AssemblyFile = moduleName + ".asmdef";
-                AssemblyName = ExampleNamespace + "." + moduleName;
-            }
+            internal readonly string Directory;
+            internal readonly string SourceFile;
+            internal readonly string AssemblyFile;
+            internal readonly string TypeName;
+            internal bool Independent => AssemblyFile != null;
 
-            public string Directory
+            internal ModuleOutput(string name, string directory, string namespaceName, bool createAssembly)
             {
-                get;
-            }
-            public string SourceFile
-            {
-                get;
-            }
-            public string AssemblyFile
-            {
-                get;
-            }
-            public string AssemblyName
-            {
-                get;
+                Directory = createAssembly ? directory + "/" + name : directory;
+                SourceFile = name + ".cs";
+                AssemblyFile = createAssembly ? name + ".asmdef" : null;
+                TypeName = namespaceName + "." + name;
             }
         }
 
@@ -128,9 +101,15 @@ namespace YLFramework.Core.Examples
         {
             bool alreadyOpen = HasOpenInstances<CreateModuleCommand>();
             var window = GetWindow<CreateModuleCommand>(true, WindowTitle);
+            var path = AssetDatabase.GetAssetPath(Selection.activeObject);
+            if (!string.IsNullOrEmpty(path) && !AssetDatabase.IsValidFolder(path))
+            {
+                path = Path.GetDirectoryName(path)?.Replace('\\', '/');
+            }
+            window.SelectDirectory(string.IsNullOrEmpty(path) ? "Assets" : path);
             if (!alreadyOpen && !window.docked)
             {
-                window.position = new Rect(window.position.position, new Vector2(560, 400));
+                window.position = new Rect(window.position.position, new Vector2(560, 460));
             }
         }
 
@@ -164,10 +143,19 @@ namespace YLFramework.Core.Examples
         private void DrawForm()
         {
             using var changes = new EditorGUI.ChangeCheckScope();
-            string moduleName = EditorGUI.TextField(DrawFieldLabel(_nameLabel), _moduleName);
-            if (moduleName != _moduleName)
+            var folder = AssetDatabase.LoadAssetAtPath<DefaultAsset>(_outputDirectory);
+            var selected = (DefaultAsset)EditorGUI.ObjectField(DrawFieldLabel(new GUIContent("业务目录")),
+                folder, typeof(DefaultAsset), false);
+            if (selected != folder)
             {
-                _moduleName = moduleName;
+                SelectDirectory(AssetDatabase.GetAssetPath(selected));
+            }
+            _namespaceName = EditorGUI.TextField(DrawFieldLabel(new GUIContent("命名空间")), _namespaceName);
+            _createAssembly = EditorGUI.Toggle(DrawFieldLabel(new GUIContent("独立程序集",
+                "在新子目录中创建 .cs 和 .asmdef。默认只添加脚本，沿用业务目录所在程序集。")), _createAssembly);
+            _moduleName = EditorGUI.TextField(DrawFieldLabel(_nameLabel), _moduleName);
+            if (changes.changed)
+            {
                 ValidateModuleOutput();
             }
             DrawFieldIssue(_nameIssue, MessageType.Error);
@@ -222,7 +210,7 @@ namespace YLFramework.Core.Examples
             EditorGUI.LabelField(heading, "输出预览", EditorStyles.boldLabel);
             if (_nameIssue != null)
             {
-                EditorGUILayout.LabelField("填写有效的 Module 类名后显示输出。", EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField("校验通过后显示输出。", EditorStyles.wordWrappedMiniLabel);
                 return;
             }
 
@@ -233,8 +221,8 @@ namespace YLFramework.Core.Examples
 
             float valueWidth = width - LabelWidthPoints - InsetPoints - GUI.skin.verticalScrollbar.fixedWidth;
             DrawPreviewValue("输出目录", _output.Directory, valueWidth);
-            DrawPreviewValue("文件", _output.SourceFile + "\n" + _output.AssemblyFile, valueWidth);
-            DrawPreviewValue("程序集名", _output.AssemblyName, valueWidth);
+            DrawPreviewValue("文件", _output.Independent ? _output.SourceFile + "\n" + _output.AssemblyFile : _output.SourceFile, valueWidth);
+            DrawPreviewValue("程序集", _output.Independent ? _output.TypeName : "沿用业务目录所在程序集", valueWidth);
             if (_isOutputOccupied)
             {
                 EditorGUILayout.HelpBox("模块输出路径已被占用。请更换 Module 类名。", MessageType.Error);
@@ -267,7 +255,7 @@ namespace YLFramework.Core.Examples
             var generate = new Rect(footer.xMax - InsetPoints - ActionWidthPoints, y, ActionWidthPoints,
                 RowHeightPoints);
             var status = new Rect(InsetPoints, y, Mathf.Max(0f, generate.x - InsetPoints * 2), RowHeightPoints);
-            string statusText = _generationIssue != null ? "生成失败" : CanGenerate ? "将生成 2 个文件" : "请先处理上方问题";
+            string statusText = _generationIssue != null ? "生成失败" : CanGenerate ? (_createAssembly ? "将生成 2 个文件" : "将生成 1 个文件") : "请先处理上方问题";
             GUI.Label(status, new GUIContent(statusText, statusText), EditorStyles.miniLabel);
             using var disabled = new EditorGUI.DisabledScope(!CanGenerate);
             if (GUI.Button(generate, "生成 Module"))
@@ -287,21 +275,22 @@ namespace YLFramework.Core.Examples
 
             try
             {
-                CreateModule(_moduleName, _projectName, _isBaseModule, _defaultStartUpScene);
+                CreateModule(_moduleName, _outputDirectory, _namespaceName, _createAssembly, _projectName,
+                    _isBaseModule, _defaultStartUpScene);
             }
             catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException or
-                JsonException or NotSupportedException)
+                JsonException or NotSupportedException or InvalidOperationException)
             {
                 ValidateModuleOutput();
                 _generationIssue = error switch
                 {
                     JsonException => "无法解析已有的 asmdef。请查看错误详情。",
-                    _ when _isOutputOccupied => "输出目录已有内容。请检查是否残留部分文件，再决定如何重试。",
+                    _ when _isOutputOccupied => "输出路径已被占用，请检查目标或更换类名。",
                     UnauthorizedAccessException => "无法访问输出目录。请查看错误详情。",
                     ArgumentException => "生成参数无效。请查看错误详情。",
                     _ => "无法生成 Module。请检查错误详情和输出目录后再重试。"
                 };
-                _generationDetails = _output.Directory + "\n\n" + error;
+                _generationDetails = _outputDirectory + "\n\n" + error;
                 _showGenerationDetails = false;
                 _scroll = Vector2.zero;
                 Repaint();
@@ -336,18 +325,48 @@ namespace YLFramework.Core.Examples
             Repaint();
         }
 
-        private void ValidateModuleOutput()
+        private void SelectDirectory(string directory)
         {
-            _nameIssue = GetModuleNameIssue(_moduleName);
-            _output = _nameIssue == null ? new ModuleOutput(_moduleName) : default;
-            _isOutputOccupied = _nameIssue == null && IsOutputOccupied(_output.Directory);
+            _outputDirectory = directory;
+            ValidateModuleOutput(true);
+            Repaint();
+        }
+
+        private void ValidateModuleOutput(bool suggestNamespace = false)
+        {
+            _isOutputOccupied = false;
+            try
+            {
+                ValidateDirectory(_outputDirectory);
+                var definition = !_createAssembly || suggestNamespace ? FindDefinition(_outputDirectory) : null;
+                if (suggestNamespace)
+                {
+                    var suggested = (string)definition?["rootNamespace"];
+                    _namespaceName = string.IsNullOrWhiteSpace(suggested) ? "Game" : suggested;
+                }
+                _nameIssue = GetModuleNameIssue(_moduleName) ?? GetNamespaceIssue(_namespaceName);
+                if (_nameIssue != null)
+                {
+                    return;
+                }
+                _output = new ModuleOutput(_moduleName, _outputDirectory, _namespaceName, _createAssembly);
+                _isOutputOccupied = IsOutputOccupied(_output);
+                if (!_createAssembly)
+                {
+                    ValidateReferences(definition);
+                }
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
+            {
+                _nameIssue = error.Message;
+            }
         }
 
         private void ValidateProjectName()
         {
             _projectIssue = GetProjectNameIssue(_projectName);
             _projectWarning = null;
-            if (_projectIssue != null)
+            if (_projectIssue != null || string.IsNullOrEmpty(_projectName))
             {
                 return;
             }
@@ -363,9 +382,9 @@ namespace YLFramework.Core.Examples
         }
 
         private static string GetProjectNameIssue(string projectName) =>
-            string.IsNullOrWhiteSpace(projectName) ? "请填写 ProjectName。" : null;
+            !string.IsNullOrEmpty(projectName) && string.IsNullOrWhiteSpace(projectName) ? "ProjectName 不能只包含空白。" : null;
 
-        private static string GetModuleNameIssue(string moduleName)
+        private static string GetModuleNameIssue(string moduleName, bool isClass = true)
         {
             if (string.IsNullOrEmpty(moduleName))
             {
@@ -384,7 +403,7 @@ namespace YLFramework.Core.Examples
                 return $"{moduleName} 是 C# 保留的关键字。请选择其他类名。";
             }
 
-            if (Application.platform == RuntimePlatform.WindowsEditor)
+            if (isClass && Application.platform == RuntimePlatform.WindowsEditor)
             {
                 const string WindowsDeviceNames = @"\A(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\z";
                 if (Regex.IsMatch(moduleName, WindowsDeviceNames, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
@@ -400,112 +419,251 @@ namespace YLFramework.Core.Examples
             }
 
             // C# 不允许类名与该类声明的普通成员同名。
-            return moduleName is "ProjectName" or "IsBaseModule" or "DefaultStartUpScene" or "OnStart"
+            return isClass && moduleName is ("ProjectName" or "IsBaseModule" or "DefaultStartUpScene" or "OnRegister" or "OnStart")
                 ? $"{moduleName} 与模板成员重名。请选择其他类名。"
                 : null;
         }
 
-        // 孤立 .meta 也视为占用，避免沿用既有的 Unity 资产身份。
-        private static bool IsOutputOccupied(string directory) =>
-            Directory.Exists(directory) || File.Exists(directory) ||
-            File.Exists(directory + ".meta") || Directory.Exists(directory + ".meta");
+        private static string GetNamespaceIssue(string namespaceName) =>
+            string.IsNullOrEmpty(namespaceName) || namespaceName.Split('.').Any(part => GetModuleNameIssue(part, false) != null)
+                ? "命名空间须由点号分隔的有效 C# 标识符组成。"
+                : null;
 
-        /// <summary>在新的模块目录中生成脚本和仅引用 YLFramework.Runtime 的独立程序集定义。</summary>
-        /// <param name="moduleName">模块类名，须为非关键字 ASCII 标识符，且不能与生成成员重名。</param>
-        /// <param name="projectName">官方资源地址的业务命名空间，不能为 null、空字符串或全空白。</param>
-        /// <param name="baseModule">是否生成基础模块；该配置影响运行时的关闭方式。</param>
-        /// <param name="defaultStartUpScene">默认场景标识；为 null 或空字符串时生成 string.Empty。</param>
-        /// <remarks>
-        /// 此方法只写文件，不刷新 AssetDatabase 或启动模块；菜单窗口在生成成功后负责刷新。
-        /// 已有类型/程序集身份、输出或孤立 .meta 不会被接管；迁出旧路径也不能重复生成同名模块。
-        /// 写入途中失败可能留下部分文件，应先检查残留内容再重试。
-        /// </remarks>
-        /// <exception cref="ArgumentException">类名不合法、与生成成员重名，或资源项目标识为空白。</exception>
-        /// <exception cref="IOException">目标路径已被占用，或创建目录、写入文件时发生 I/O 错误。</exception>
-        public static void CreateModule(string moduleName, string projectName, bool baseModule, string defaultStartUpScene)
+        private static bool IsOccupied(string path) =>
+            Directory.Exists(path) || File.Exists(path) || File.Exists(path + ".meta") || Directory.Exists(path + ".meta");
+
+        private static bool IsOutputOccupied(ModuleOutput output) =>
+            IsOccupied(output.Independent ? output.Directory : output.Directory + "/" + output.SourceFile);
+
+        private static void ValidateDirectory(string directory)
         {
-            // 先在内存准备源码和程序集定义，全部就绪后再写磁盘，避免输入错误时留下输出。
-            string projectIssue = GetProjectNameIssue(projectName);
-            if (projectIssue != null)
+            if (string.IsNullOrEmpty(directory) || (directory != "Assets" && !directory.StartsWith("Assets/", StringComparison.Ordinal)) ||
+                directory.Split('/').Any(part => part.Length == 0 || part.StartsWith(".", StringComparison.Ordinal) ||
+                    part.EndsWith("~", StringComparison.Ordinal) || part.Contains('\\') ||
+                    part.Equals("Editor", StringComparison.OrdinalIgnoreCase) ||
+                    part.Equals("StreamingAssets", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException("请选择 Assets 内的运行时业务目录：" + directory);
+            }
+
+            AssetNameTools.ValidateOutputDirectory(directory);
+            if (!Directory.Exists(directory) || (AssetDatabase.IsValidFolder(directory) && !AssetDatabase.IsOpenForEdit(directory)))
+            {
+                throw new IOException("请选择已存在且可写的业务目录：" + directory);
+            }
+        }
+
+        // 文件可能刚由调用方写入，还没有经过 AssetDatabase 导入。
+        private static JObject FindDefinition(string directory)
+        {
+            for (string parent = directory; !string.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
+            {
+                var files = Directory.EnumerateFiles(parent).Where(path =>
+                    path.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase) ||
+                    path.EndsWith(".asmref", StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (files.Length == 0)
+                {
+                    continue;
+                }
+                if (files.Length != 1 || (File.GetAttributes(files[0]) & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new IOException("无法确认程序集归属：" + parent);
+                }
+                var definition = JObject.Parse(File.ReadAllText(files[0]));
+                if (files[0].EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase))
+                {
+                    return definition;
+                }
+
+                var reference = (string)definition["reference"];
+                var path = string.IsNullOrEmpty(reference) ? null : ResolveDefinitionPath(reference);
+                var asset = string.IsNullOrEmpty(path) ? null :
+                    AssetDatabase.LoadAssetAtPath<UnityEditorInternal.AssemblyDefinitionAsset>(path);
+                if (!asset)
+                {
+                    throw new IOException("无法解析程序集引用：" + files[0]);
+                }
+                return JObject.Parse(asset.text);
+            }
+            return null;
+        }
+
+        private static string ResolveDefinitionPath(string reference) =>
+            reference?.StartsWith("GUID:", StringComparison.Ordinal) == true
+                ? AssetDatabase.GUIDToAssetPath(reference.Substring(5))
+                : CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(reference);
+
+        private static void ValidateReferences(JObject definition)
+        {
+            if (definition == null)
+            {
+                // YLFramework.Runtime 启用了 autoReferenced，预定义程序集可直接引用。
+                return;
+            }
+            const string Runtime = "YLFramework.Runtime";
+            var runtimePath = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(Runtime);
+            if (definition["references"] is JArray references &&
+                references.Values<string>().Any(name => name == Runtime || (!string.IsNullOrEmpty(runtimePath) &&
+                    name?.StartsWith("GUID:", StringComparison.Ordinal) == true && ResolveDefinitionPath(name) == runtimePath)))
+            {
+                return;
+            }
+            throw new IOException($"程序集 {definition["name"]} 缺少对 {Runtime} 的直接引用。请在业务 asmdef 中添加引用后重试。");
+        }
+
+        /// <summary>在选定业务目录中生成源码。独立模式在新建同名子目录中同时生成程序集定义。</summary>
+        /// <remarks>只创建新文件，不刷新 AssetDatabase、不修改现有程序集、资源或场景。菜单成功后刷新。</remarks>
+        public static void CreateModule(string moduleName, string outputDirectory, string namespaceName,
+            bool createAssembly = false, string projectName = "", bool baseModule = false, string defaultStartUpScene = "")
+        {
+            if (GetModuleNameIssue(moduleName) is string nameIssue)
+            {
+                throw new ArgumentException(nameIssue, nameof(moduleName));
+            }
+            if (GetNamespaceIssue(namespaceName) is string namespaceIssue)
+            {
+                throw new ArgumentException(namespaceIssue, nameof(namespaceName));
+            }
+            if (GetProjectNameIssue(projectName) is string projectIssue)
             {
                 throw new ArgumentException(projectIssue, nameof(projectName));
             }
 
-            string nameIssue = GetModuleNameIssue(moduleName);
-            if (nameIssue != null)
+            ValidateDirectory(outputDirectory);
+            if (!createAssembly)
             {
-                throw new ArgumentException(nameIssue, nameof(moduleName));
+                ValidateReferences(FindDefinition(outputDirectory));
+            }
+            var output = new ModuleOutput(moduleName, outputDirectory, namespaceName, createAssembly);
+            CheckIdentity(output);
+            if (IsOutputOccupied(output))
+            {
+                throw new IOException("模块输出路径已被占用，请更换类名：" + output.Directory);
             }
 
-            // 程序集和类型身份不随输出路径迁移，生成前须检查已有身份。
-            var output = new ModuleOutput(moduleName);
-            string assemblyName = output.AssemblyName;
-            foreach (var guid in AssetDatabase.FindAssets("t:AssemblyDefinitionAsset"))
+            var options = new StringBuilder();
+            if (!string.IsNullOrEmpty(projectName))
             {
-                var existingPath = AssetDatabase.GUIDToAssetPath(guid);
-                var existing = AssetDatabase.LoadAssetAtPath<UnityEditorInternal.AssemblyDefinitionAsset>(existingPath);
-                if (!existing)
+                options.Append("        public override string ProjectName => ").Append(JsonConvert.SerializeObject(projectName)).Append(";\n");
+            }
+            if (baseModule)
+            {
+                options.Append("        public override bool IsBaseModule => true;\n");
+            }
+            if (!string.IsNullOrEmpty(defaultStartUpScene))
+            {
+                options.Append("        public override string DefaultStartUpScene => ")
+                    .Append(JsonConvert.SerializeObject(defaultStartUpScene)).Append(";\n");
+            }
+            if (options.Length != 0)
+            {
+                options.Append('\n');
+            }
+            // 用户字符串最后填入，不再解释其中的占位符。
+            string content = ModuleTemplate.Replace("{Namespace}", namespaceName).Replace("{ModuleName}", moduleName)
+                .Replace("{Options}", options.ToString());
+            string assembly = !createAssembly ? null : JsonConvert.SerializeObject(new
+            {
+                name = output.TypeName,
+                rootNamespace = namespaceName,
+                references = new[] { "YLFramework.Runtime" },
+                autoReferenced = false
+            }, Formatting.Indented) + "\n";
+
+            Publish(output, content, assembly, WriteNew);
+        }
+
+        private static void CheckIdentity(ModuleOutput output)
+        {
+            // 默认模式只添加类型，同名业务程序集正是可复用的生成目标。
+            if (output.Independent)
+            {
+                foreach (var guid in AssetDatabase.FindAssets("t:AssemblyDefinitionAsset"))
                 {
-                    throw new IOException("无法读取已有的程序集定义，路径为 " + existingPath);
-                }
-                if ((string)Newtonsoft.Json.Linq.JObject.Parse(existing.text)["name"] == assemblyName)
-                {
-                    throw new IOException("模块程序集已存在，请迁移已有模块。文件位于 " + existingPath);
+                    var existingPath = AssetDatabase.GUIDToAssetPath(guid);
+                    var existing = AssetDatabase.LoadAssetAtPath<UnityEditorInternal.AssemblyDefinitionAsset>(existingPath);
+                    if (!existing)
+                    {
+                        throw new IOException("无法读取已有的程序集定义，路径为 " + existingPath);
+                    }
+                    if ((string)JObject.Parse(existing.text)["name"] == output.TypeName)
+                    {
+                        throw new IOException("模块程序集已存在，文件位于 " + existingPath);
+                    }
                 }
             }
+
             foreach (var loaded in AppDomain.CurrentDomain.GetAssemblies())
             {
-                if (loaded.GetName().Name == assemblyName || loaded.GetType(assemblyName, false) != null)
+                if ((output.Independent && loaded.GetName().Name == output.TypeName) ||
+                    loaded.GetType(output.TypeName, false) != null)
                 {
                     var origin = loaded.IsDynamic ? loaded.FullName : loaded.Location;
-                    throw new IOException("模块程序集 " + assemblyName + " 已存在于 " + origin +
-                        "。请复用或迁移已有模块。");
+                    throw new IOException($"模块类型或目标程序集 {output.TypeName} 已存在于 {origin}。");
                 }
             }
-            if (IsOutputOccupied(output.Directory))
-            {
-                throw new IOException("模块输出路径已被占用，请更换类名。路径为 " + output.Directory);
-            }
+        }
 
-            // 类名填作标识符，项目/场景名则转义为字符串字面量，例如 A"B 生成 "A\"B"。
-            // 只扫描原模板一次，回调返回的用户数据不再参与占位符展开。
-            string content = Regex.Replace(ModuleTemplate, @"\{(ModuleName|ProjectName|BaseModule|DefaultStartUpScene)\}", match =>
+        private static void WriteNew(string path, string text)
+        {
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            using var writer = new StreamWriter(stream, new UTF8Encoding(false));
+            writer.Write(text);
+        }
+
+        // 同一文件系统中先备齐内容，再一次性发布文件或整个新目录。失败只清理本次自有暂存。
+        internal static void Publish(ModuleOutput output, string source, string assembly, Action<string, string> write)
+        {
+            string parent = output.Independent ? Path.GetDirectoryName(output.Directory) : output.Directory;
+            string staging = Path.Combine(parent, ".yl-module-" + Guid.NewGuid().ToString("N"));
+            string stagedSource = Path.Combine(staging, output.SourceFile);
+            Directory.CreateDirectory(staging);
+            try
             {
-                switch (match.Groups[1].Value)
+                write(stagedSource, source);
+                if (output.Independent)
                 {
-                    case "ModuleName":
-                        return moduleName;
-                    case "ProjectName":
-                        return JsonConvert.SerializeObject(projectName);
-                    case "BaseModule":
-                        return baseModule ? "true" : "false";
-                    default:
-                        return string.IsNullOrEmpty(defaultStartUpScene) ? "string.Empty" : JsonConvert.SerializeObject(defaultStartUpScene);
+                    write(Path.Combine(staging, output.AssemblyFile), assembly);
                 }
-            });
-            // namespace 组织类型名，asmdef 划分编译单元；这里显式引用 Runtime 以使用模块基类。
-            string assembly = JsonConvert.SerializeObject(new
-            {
-                name = assemblyName,
-                rootNamespace = ExampleNamespace,
-                references = new[] { "YLFramework.Runtime" },
-                // Assembly-CSharp 等预定义程序集不自动引用它；按需在业务 asmdef 中显式引用。
-                autoReferenced = false
-            }, Formatting.Indented);
 
-            // 早期检查后路径仍可能被占用，CreateNew 在实际写入时拒绝覆盖。
-            Directory.CreateDirectory(output.Directory);
-            using (var stream = new FileStream(output.Directory + "/" + output.SourceFile, FileMode.CreateNew))
-            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
-            {
-                writer.Write(content);
+                for (int delayMs = 10; ; delayMs *= 2)
+                {
+                    AssetNameTools.ValidateOutputDirectory(parent);
+                    if (IsOutputOccupied(output))
+                    {
+                        throw new IOException("发布前模块输出路径已被占用：" + output.Directory);
+                    }
+                    try
+                    {
+                        if (output.Independent)
+                        {
+                            Directory.Move(staging, output.Directory);
+                        }
+                        else
+                        {
+                            File.Move(stagedSource, Path.Combine(output.Directory, output.SourceFile));
+                        }
+                        break;
+                    }
+                    // Windows 读取暂存文件时，移动目录会报拒绝访问。只重试移动，每次重新核对目标及 .meta。
+                    catch (IOException error) when (Application.platform == RuntimePlatform.WindowsEditor &&
+                        delayMs <= 40 && (error.HResult & 0xffff) is 5 or 32 or 33)
+                    {
+                        System.Threading.Thread.Sleep(delayMs);
+                    }
+                }
             }
-
-            // .asmdef 写入失败不会撤销已写的 .cs，异常向调用方传播。
-            using (var stream = new FileStream(output.Directory + "/" + output.AssemblyFile, FileMode.CreateNew))
-            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+            finally
             {
-                writer.Write(assembly);
+                if (Directory.Exists(staging))
+                {
+                    File.Delete(stagedSource);
+                    if (output.Independent)
+                    {
+                        File.Delete(Path.Combine(staging, output.AssemblyFile));
+                    }
+                    Directory.Delete(staging);
+                }
             }
         }
     }

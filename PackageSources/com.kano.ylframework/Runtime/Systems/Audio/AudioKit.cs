@@ -614,35 +614,22 @@ namespace YLFramework.Audio
         }
         /// <summary>用独立过渡包络重叠至多两个缺省音乐请求；连续发起过渡时以最新请求为准。</summary>
         /// <param name="clip">由调用方保活的目标 Clip；缺失时不替换当前音乐。</param>
-        /// <param name="duration">有限非负过渡秒数；零表示立即替换全部旧音乐。</param>
+        /// <param name="transition">时长、时钟和增益曲线的快照。零时长立即替换全部旧音乐。</param>
         /// <param name="options">完整 2D 选项；省略时循环，显式 Defaults 不循环；忽略 Sound 去重、Priority 及空间字段。</param>
         /// <param name="onStarted">目标首次启动后的实际 Clip 和原句柄，可能在返回前通知；过渡增益已预先初始化。</param>
         /// <param name="onFinished">仅通知目标自然完成；尾轨按替换结束，不视为自然完成。</param>
-        /// <param name="ignoreTimeScale">默认使用不受 timeScale 影响的时间；任一有效参与请求暂停时冻结公共时钟。</param>
-        /// <param name="curve">默认 EqualPower，使不相关背景曲更接近恒功率但不保证等响度；需要旧增益映射时显式用 Linear。</param>
-        public static AudioHandle CrossFadeMusic(AudioClip clip, float duration, AudioSoundOptions options = null,
-            Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null,
-            bool ignoreTimeScale = true, AudioCrossfadeCurve curve = AudioCrossfadeCurve.EqualPower) =>
-            CrossFadeMusicWithSnapshot(clip, duration, AudioPlaybackOptions.Capture(options, true),
-                onStarted, onFinished, ignoreTimeScale, curve);
+        public static AudioHandle CrossFadeMusic(AudioClip clip, MusicTransition transition, AudioSoundOptions options = null,
+            Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
+            CrossFadeMusicWithSnapshot(clip, transition, AudioPlaybackOptions.Capture(options, true),
+                onStarted: onStarted, onFinished: onFinished);
         /// <summary>校验过渡与音乐选项后提交双声部内核，未绑定的命名资源由入口负责归还。</summary>
-        internal static AudioHandle CrossFadeMusicWithSnapshot(AudioClip clip, float duration, AudioPlaybackOptions options,
+        internal static AudioHandle CrossFadeMusicWithSnapshot(AudioClip clip, MusicTransition transition, AudioPlaybackOptions options,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null,
-            bool ignoreTimeScale = true, AudioCrossfadeCurve curve = AudioCrossfadeCurve.EqualPower, AudioResourceLease resource = null, bool namedCommit = false)
+            AudioResourceLease resource = null, bool namedCommit = false)
         {
             try
             {
                 resource?.Validate();
-                if (!AudioSoundOptions.IsFinite(duration) || duration < 0f)
-                {
-                    throw new ArgumentOutOfRangeException(nameof(duration));
-                }
-
-                if ((uint)curve > (uint)AudioCrossfadeCurve.EqualPower)
-                {
-                    throw new ArgumentOutOfRangeException(nameof(curve));
-                }
-
                 if (!clip)
                 {
                     return default;
@@ -657,7 +644,8 @@ namespace YLFramework.Audio
                     return default;
                 }
 
-                return AudioManager.Instance.MusicPlayback.CrossFade(clip, duration, in options, onStarted, onFinished, ignoreTimeScale, curve, resource);
+                return AudioManager.Instance.MusicPlayback.CrossFade(clip, transition.Duration, in options,
+                    onStarted, onFinished, transition.IgnoreTimeScale, transition.Curve, resource);
             }
             finally
             {
@@ -730,23 +718,23 @@ namespace YLFramework.Audio
         /// <summary>播放 2D 音效并返回带代次保护的控制句柄。</summary>
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="options">请求参数，省略时使用 Defaults。</param>
-        /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；停止和拒播不通知。</param>
         /// <param name="onStarted">播放启动后、入口返回前的实际 Clip 和原句柄；容量与去重已经提交。</param>
-        public static AudioHandle PlaySound(AudioClip clip, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onFinished = null,
-            Action<AudioClip, AudioHandle> onStarted = null) =>
-            PlaySoundInternal(clip, options, onFinished, onStarted, false, Vector3.zero, null);
+        /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；停止和拒播不通知。</param>
+        public static AudioHandle PlaySound(AudioClip clip, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
+            Action<AudioClip, AudioHandle> onFinished = null) =>
+            PlaySoundInternal(clip, options, started: onStarted, finished: onFinished, false, Vector3.zero, null);
         /// <summary>在固定世界坐标播放 3D 音效。</summary>
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="position">固定的世界坐标。</param>
         /// <param name="options">请求参数，省略时使用 Defaults。</param>
-        /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄。</param>
         /// <param name="onStarted">完成配置并启动后、入口返回前的实际 Clip 和原句柄。</param>
+        /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄。</param>
         /// <exception cref="ArgumentOutOfRangeException">position 包含非有限分量。</exception>
-        public static AudioHandle PlaySoundAt(AudioClip clip, Vector3 position, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onFinished = null,
-            Action<AudioClip, AudioHandle> onStarted = null)
+        public static AudioHandle PlaySoundAt(AudioClip clip, Vector3 position, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
+            Action<AudioClip, AudioHandle> onFinished = null)
         {
             ValidatePosition(position);
-            return PlaySoundInternal(clip, options, onFinished, onStarted, true, position, null);
+            return PlaySoundInternal(clip, options, started: onStarted, finished: onFinished, true, position, null);
         }
         /// <summary>拒绝包含 NaN 或无穷大分量的空间播放位置。</summary>
         private static void ValidatePosition(Vector3 position)
@@ -760,11 +748,11 @@ namespace YLFramework.Audio
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="target">要跟随的有效且激活的 Transform。</param>
         /// <param name="options">请求参数，省略时使用 Defaults。</param>
-        /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；目标丢失不通知。</param>
         /// <param name="onStarted">完成配置并启动后、入口返回前的实际 Clip 和原句柄。</param>
+        /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；目标丢失不通知。</param>
         /// <exception cref="ArgumentOutOfRangeException">target.position 包含非有限分量。</exception>
-        public static AudioHandle PlaySoundFollowing(AudioClip clip, Transform target, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onFinished = null,
-            Action<AudioClip, AudioHandle> onStarted = null)
+        public static AudioHandle PlaySoundFollowing(AudioClip clip, Transform target, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
+            Action<AudioClip, AudioHandle> onFinished = null)
         {
             if (!target || !target.gameObject.activeInHierarchy)
             {
@@ -773,15 +761,15 @@ namespace YLFramework.Audio
 
             var position = target.position;
             ValidatePosition(position);
-            return PlaySoundInternal(clip, options, onFinished, onStarted, true, position, target);
+            return PlaySoundInternal(clip, options, started: onStarted, finished: onFinished, true, position, target);
         }
         /// <summary>捕获单次 Sound 选项快照，将 2D、固定位置和跟随入口汇入同一接纳路径。</summary>
         private static AudioHandle PlaySoundInternal(AudioClip clip, AudioSoundOptions options,
-            Action<AudioClip, AudioHandle> finished, Action<AudioClip, AudioHandle> started, bool spatial, Vector3 position, Transform target) =>
-            PlaySoundWithSnapshot(clip, AudioPlaybackOptions.Capture(options), finished, started, spatial, position, target);
+            Action<AudioClip, AudioHandle> started, Action<AudioClip, AudioHandle> finished, bool spatial, Vector3 position, Transform target) =>
+            PlaySoundWithSnapshot(clip, AudioPlaybackOptions.Capture(options), onStarted: started, onFinished: finished, spatial, position, target);
         /// <summary>校验目标、Clip 和请求配置，经分类开关及帧去重筛选后交宿主做容量接纳。</summary>
         internal static AudioHandle PlaySoundWithSnapshot(AudioClip clip, AudioPlaybackOptions options,
-            Action<AudioClip, AudioHandle> onFinished = null, Action<AudioClip, AudioHandle> onStarted = null,
+            Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null,
             bool spatial = false, Vector3 position = default, Transform target = null, AudioResourceLease resource = null)
         {
             try
@@ -818,7 +806,7 @@ namespace YLFramework.Audio
                     _soundCounters.DedupRejectedCount++;
                     return default;
                 }
-                return AudioManager.Instance.PlaySound(clip, in options, mode, onFinished, onStarted, spatial, position, target, resource);
+                return AudioManager.Instance.PlaySound(clip, in options, mode, started: onStarted, finished: onFinished, spatial, position, target, resource);
             }
             finally
             {
@@ -831,19 +819,19 @@ namespace YLFramework.Audio
         /// <summary>从有效 Clip 中均匀抽选一次并播放，不分配筛选集合。</summary>
         /// <param name="clips">由调用方保活的候选，忽略空项和已销毁对象。</param>
         /// <param name="options">请求参数，省略时使用 Defaults。</param>
-        /// <param name="onFinished">自然结束且清理前实际选中的 Clip 和原句柄。</param>
         /// <param name="onStarted">接纳并启动后实际选中的 Clip 和原句柄；拒播不通知，也不重选。</param>
-        public static AudioHandle PlayRandomSound(IReadOnlyList<AudioClip> clips, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onFinished = null,
-            Action<AudioClip, AudioHandle> onStarted = null) =>
-            TrySelectRandomClip(clips, out var clip) ? PlaySound(clip, options, onFinished, onStarted) : default;
+        /// <param name="onFinished">自然结束且清理前实际选中的 Clip 和原句柄。</param>
+        public static AudioHandle PlayRandomSound(IReadOnlyList<AudioClip> clips, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
+            Action<AudioClip, AudioHandle> onFinished = null) =>
+            TrySelectRandomClip(clips, out var clip) ? PlaySound(clip, options, onStarted: onStarted, onFinished: onFinished) : default;
         /// <summary>加权抽选一个 Clip 作为 2D 音效播放；拒播后不再换曲尝试。</summary>
         /// <param name="clips">由调用方保活的候选，每项权重都须有限且非负。</param>
         /// <param name="options">请求参数及输出路由，省略时使用 Defaults。</param>
-        /// <param name="onFinished">自然结束且清理前实际选中的 Clip 和原句柄。</param>
         /// <param name="onStarted">接纳并启动后实际选中的 Clip 和原句柄；拒播不通知，也不重选。</param>
-        public static AudioHandle PlayWeightedRandomSound(IReadOnlyList<AudioWeightedClip> clips, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onFinished = null,
-            Action<AudioClip, AudioHandle> onStarted = null) =>
-            TrySelectWeightedRandomClip(clips, out var clip) ? PlaySound(clip, options, onFinished, onStarted) : default;
+        /// <param name="onFinished">自然结束且清理前实际选中的 Clip 和原句柄。</param>
+        public static AudioHandle PlayWeightedRandomSound(IReadOnlyList<AudioWeightedClip> clips, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
+            Action<AudioClip, AudioHandle> onFinished = null) =>
+            TrySelectWeightedRandomClip(clips, out var clip) ? PlaySound(clip, options, onStarted: onStarted, onFinished: onFinished) : default;
 
         /// <summary>按相对权重抽选，不初始化设置或创建播放宿主。</summary>
         /// <param name="clips">调用方的候选集合，抽选不修改它；所有权重均校验，包括没有有效 Clip 的条目。</param>

@@ -21,6 +21,10 @@ Gameplay 包含 Skill、Buff、Mission、Equipment 四个独立领域。Scriptab
 
 四域各有自己的 Manager，Buff 和 Mission 程序集另显式引用 Json.NET。普通作者流程不需要 Excel，四域配置也不继承 DataAssets 的根或条目。
 
+### 根内查询
+
+持有配置根时可直接调用 `skills.GetSkillConfigData(id)`、`buffs.GetBuffData(id)`、`missions.GetMissionConfigData(id)`、`missions.GetMissionParam(name)` 和 `equipments.GetEquipmentConfigData(id)`。这些查询借读共享定义，无需登记。列表出现重复 ID 或重复参数名称时，对应索引拒绝查询。修正条目后可直接重试。修改 ID 或替换同一位置的条目时，即使数量未变也会重新核对。
+
 ### 编辑器脚本筛选
 
 自定义编辑器可用 `TypeCache.GetTypesDerivedFrom<BuffConfigData>()` 或 `TypeCache.GetTypesDerivedFrom<MissionConfigData>()` 枚举条目派生类。需要基类时显式加入。若要创建实例，须排除抽象类和开放泛型。
@@ -44,9 +48,12 @@ public sealed class MissionExample : MonoBehaviour
 
     private void OnEnable()
     {
-        MissionManager.AddConfig(root);
-        registeredName = root.name;
-        var mission = MissionManager.GetMission(registeredName, 1);
+        var nameAtRegistration = root.name;
+        if (MissionManager.AddConfig(root))
+        {
+            registeredName = nameAtRegistration;
+        }
+        var mission = MissionManager.GetMission(nameAtRegistration, 1);
         if (mission == null)
         {
             Debug.LogError("未找到任务 1");
@@ -76,9 +83,11 @@ public sealed class MissionExample : MonoBehaviour
 
 | 入口 | 行为 |
 | --- | --- |
-| `Manager.AddConfig(root)` | 同步登记外部已加载根；外部 owner 保活 |
-| `Manager.LoadConfig(resources, address)` | 同步只增持 YL 已持有的根；冷资源抛 `ResourceException`，`Kind == ResourceError.InProgress` |
-| `await Manager.LoadConfigAsync(resources, address)` | 四个 Manager 均提供，返回 `Task`；异步取得并登记根，成功后由对应 Manager 持有独立 `AssetLease` |
+| `Manager.AddConfig(root)` | 外部负责保活。首次登记返回 `true`，同一根已登记时返回 `false`，重复调用方不负责移除 |
+| `Manager.LoadConfig(resources, address)` | 同步取得已加载的 `TConfig`，首次登记增持根租约。冷资源抛 `ResourceException`，`Kind == ResourceError.InProgress` |
+| `Manager.LoadConfigAsync(resources, address)` | 返回 `Task<TConfig>`。结果为实际登记的配表根，首次登记由对应 Manager 持有独立 `AssetLease` |
+
+同步和异步加载分别返回 `TConfig` 和 `Task<TConfig>`，其中 `TConfig` 依次为 `SkillsConfig`、`BuffsConfig`、`MissionsConfig` 或 `EquipmentsConfig`。同一根再次加载时只返回借读引用，原登记方继续负责保活与移除。对通过 `AddConfig` 借入的根调用加载入口，不会将外部持有责任转给管理器。
 
 只加载技能时，删除 Buff、Mission 和 Equipment 的调用及相应的 `using`。业务 asmdef 引用 `YLFramework.Skill` 与 `YLFramework.Runtime` 即可。
 
@@ -96,7 +105,8 @@ public static class GameplayConfigLoader
 {
     public static async Task LoadAsync(ResourceSystem resources)
     {
-        await SkillManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/skills"));
+        var skills = await SkillManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/skills"));
+        var definition = skills.GetSkillConfigData(1);
         await BuffManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/buffs"));
         await MissionManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/missions"));
         await EquipmentManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/equipment"));
@@ -115,11 +125,13 @@ public static class GameplayConfigLoader
 ```csharp
 var address = new ResourceAddress("game", "config/skills");
 using var warm = await resources.AcquireAssetAsync<SkillsConfig>(address);
-SkillManager.LoadConfig(resources, address);
-// Manager 已增持自己的根租约；warm 释放不移除登记。
+var skills = SkillManager.LoadConfig(resources, address);
+// 首次登记时 Manager 独立持有根租约。已有登记仍由原登记方保活。
 ```
 
 反射创建的技能、Buff、任务、装备 CLR 类型须为具体类型、满足各域构造要求，并由应用在 IL2CPP 中保留。采用官方资源内容流程不替代业务反射 / AOT 保留。
+
+Skill、Buff 和 Equipment 在登记时核对并记录每个 ID 的归属、槽位及运行类型。登记期间保持定义不变。要切换条目、修改 ID 或运行类型，先结束使用、移除原登记，再修改并重新登记。添加过程中撤销并替换同 ID 的根时，原请求终止，后续调用使用新登记。
 
 Manager 不返回 DataAssets 式的每消费者登记 token。配置登记和移除应由一个明确的应用所有者管理；宿主组件不能在自己退出时随意移除其他宿主共用的根。不同域的 ID 互不混合，Skill / Buff / Equipment 各自在全部已登记根之间要求 ID 唯一；Mission 的任务 ID 属于各根，参数按根内名称查询。
 
@@ -127,7 +139,7 @@ Manager 不返回 DataAssets 式的每消费者登记 token。配置登记和移
 
 从 `YLFramework/玩法/技能配置` 打开窗口。顶部可切换、定位或新建配表，当前选择按工程记住。用名称或 ID 搜索技能，点击「新建技能」选择配表允许的数据类型。宽窗口左侧是列表，右侧编辑详情。窄窗口可切换「技能列表」和「技能详情」，也可双击列表中的技能进入详情。
 
-右键「创建副本」会生成独立条目并选中。删除前请核对确认框中的名称和 ID。受管目录内的独占资产文件删除后无法通过 Undo 恢复，外部借用资产只解除引用。
+新建条目时，只有一种可用数据类型的配表可直接选择运行脚本，也可以选择「空白配置」。有多种数据类型时先选择数据类型，再在详情中绑定脚本。右键「创建副本」会为副本分配新 ID、显示名和目标配表，保留源脚本绑定，保存为独立资产后选中。删除前请核对确认框中的名称和 ID。受管目录内的独占资产文件删除后无法通过 Undo 恢复，外部借用资产只解除引用。
 
 宿主实现 `IEquippableSkill`，稳定持有已初始化的 `Dictionary<int, SkillBase> Skills`，并实现 `CanRelease()`。配置条目 `skillClassFullName` 绑定有 public 无参构造的具体 `SkillBase` 派生类。
 
@@ -160,7 +172,7 @@ Skill 和 Buff 在每次更新开始时确定本次遍历的实例。嵌套更�
 
 ## Mission 任务与参数
 
-`MissionManager.AddConfig` 复制任务定义、条件与参数配置，运行值和订阅独立于源根。根名 / 名称哈希、任务 ID、参数名称和条件引用都在登记阶段校验；失败清理本次运行态。`GetConfig` 返回源根，`GetMission` 返回运行实例。
+`MissionManager.AddConfig` 复制任务定义、条件与参数配置，运行值和订阅独立于源根。根名 / 名称哈希、任务 ID、参数名称和条件引用都在登记阶段校验，失败时清理本次运行态。任务构造期间再次登记或加载同一根会抛出 `InvalidOperationException`。只有整表完成登记后，计数、查询和参数读写才会看见它，此时重复加载可借读该根。`GetConfig` 返回源根，`GetMission` 返回运行实例。
 
 `MissionBase.State` 为 `NotStarted/InProgress/Completed`。进入 `InProgress` 绑定条件监听并立即校验；非空条件全部满足才自动完成，多条件 `Progress` 是各条件进度的乘积，不是平均值。`rewards` 仅保存奖励定义，不执行发奖。
 
@@ -221,6 +233,10 @@ Manager 创建的 Asset / Script 实例分别持有 `InstanceLease` 或 CLR 池�
 | 效果配置 | 效果按脚本类型分组，可同时搜索和筛选业务分类。窄栏在详情中查看完整描述。手动调整组内顺序前先清除筛选。删除独立效果资产可能使已有 Buff 引用失效。 |
 | 装备配置 | `Asset` 编辑 Prefab 的 Project ID 和项目内路径，`Script` 编辑运行脚本。运行期间只读。「刷新」会重新扫描当前配表目录，并刷新项目内装备脚本绑定。 |
 | 任务配置 | 「任务」和「参数」分别保留搜索及选择。可从完成条件定位参数，再返回原任务。运行值来自已登记的任务配表。 |
+
+在配置窗口移除条目时，只有 `parent` 指向当前根，且位于根文件内或根专属目录直属独占文件中的条目才会被删除。归属不符时只解除当前列表中的引用，保留原资产。
+
+从 Project 窗口删除技能、Buff、任务或装备配表时，Unity 确认删除后才会清理该表专属目录中直接拥有的独占条目。其他配表或项目资产仍在引用的条目、混有子资产的文件、未登记文件和子目录会保留下来。请按 Console 提示检查保留目录。删除整个目录或从文件系统移除配表时，不保证触发逐表清理。
 
 装备条目位于 `Assets/YLFrameworkData/Equipment/<根GUID>/`，显式刷新才补入本根条目，getter 不扫描或写盘。在 `Edit > Project Settings > YLFramework > Buff` 管理效果分类。效果配置窗口的分类下拉中选择「编辑效果分类」也可打开此页。设置文件路径为
 

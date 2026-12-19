@@ -425,7 +425,7 @@ namespace YLFramework.Tests.Audio
                 Assert.That(Application.isPlaying, Is.True, "Construct live ownership only after the top-level EnterPlayMode instruction.");
                 Assert.That(ResourceSystem.Current, Is.Null);
                 Project = project;
-                Startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false, audioProjects: new[] { project });
+                Startup = new ResourceStartup(bindCoreResourceProvider: false);
                 Clip = AudioClip.Create("AudioProvider-" + project, 44100, 1, 44100, false);
                 Text = new TextAsset("A real typed non-Audio asset");
                 Provider = new ControlledProvider("Audio.Provider." + Guid.NewGuid().ToString("N"), Clip, Text);

@@ -7,7 +7,7 @@ using YLFramework.Editor.Help;
 
 namespace YLFramework.Editor.Actions
 {
-    /// <summary>连接 ActionKit 主题、反射索引与示例源码，供帮助界面及只读验收入口使用。</summary>
+    /// <summary>连接 ActionKit 主题、已加载的程序集和 API 关联。</summary>
     internal static class ActionKitApiHelpContent
     {
         /// <summary>帮助导航中的指南分组顺序。</summary>
@@ -30,7 +30,7 @@ namespace YLFramework.Editor.Actions
             internal readonly string Notes;
             /// <summary>示例的放置位置、前置条件和调用方式。</summary>
             internal readonly string ExampleContext;
-            /// <summary>只供展示或由测试另行编译的示例源码文本。</summary>
+            /// <summary>供阅读和复制的示例源码。</summary>
             internal readonly string Example;
             /// <summary>关联类型及搜索使用的类型名，不带泛型元数后缀。</summary>
             internal readonly string[] TypeNames;
@@ -38,8 +38,6 @@ namespace YLFramework.Editor.Actions
             internal string[] FeaturedTypeNames;
             /// <summary>示例要求已加载的可选程序集简单名称；null 表示无此要求。</summary>
             internal string RequiredAssembly;
-            /// <summary>此主题是否提供完整入门脚本，而非宿主类内的方法片段。</summary>
-            internal bool IsCompleteExample => Id == "overview";
             /// <summary>当前已加载程序集是否满足本主题的可选依赖要求。</summary>
             internal bool IsAvailable => RequiredAssembly == null || ApiAssemblies().Any(assembly => assembly.GetName().Name == RequiredAssembly);
 
@@ -67,13 +65,6 @@ namespace YLFramework.Editor.Actions
                 TypeNames = typeNames;
                 FeaturedTypeNames = typeNames;
             }
-
-            /// <summary>在本主题的聚合文本中匹配帮助搜索条件。</summary>
-            /// <param name="search">帮助搜索条件。</param>
-            internal bool Matches(string search) => Contains(SearchText, search);
-            /// <summary>用于全文搜索的标题、说明、示例和关联类型文本。</summary>
-            internal string SearchText => Title + "\n" + Summary + "\n" + Behavior + "\n" + Notes + "\n" + ExampleContext + "\n" +
-                Example + "\n" + string.Join(" ", TypeNames);
         }
 
         /// <summary>取得共享的静态指南配置。</summary>
@@ -83,31 +74,6 @@ namespace YLFramework.Editor.Actions
         internal static IEnumerable<Assembly> ApiAssemblies() => new[] { typeof(ActionKit).Assembly }
             .Concat(AppDomain.CurrentDomain.GetAssemblies().Where(assembly =>
                 assembly.GetName().Name == "YLFramework.Actions.DOTween")).Distinct();
-
-        /// <summary>取得示例编译所需的模块程序集路径，并在包装已加载时核对其实际 DOTween 依赖身份。</summary>
-        /// <remarks>供应商程序集仅作为编译引用，不因此进入 ActionKit 的公开 API 索引。</remarks>
-        internal static string[] GetReferenceAssemblies()
-        {
-            var assemblies = ApiAssemblies().ToList();
-            var wrapper = assemblies.SingleOrDefault(assembly => assembly.GetName().Name == "YLFramework.Actions.DOTween");
-            if (wrapper != null)
-            {
-                var dependency = wrapper.GetReferencedAssemblies().Single(reference => reference.Name == "DOTween");
-                var dotween = AppDomain.CurrentDomain.GetAssemblies().Single(assembly =>
-                    assembly.GetName().Name == "DOTween" && assembly.GetName().FullName == dependency.FullName);
-                var tween = dotween.GetType("DG.Tweening.Tween", true);
-                if (tween.Assembly != dotween)
-                {
-                    throw new InvalidOperationException("DG.Tweening.Tween 必须由 wrapper 引用的 DOTween 程序集定义。");
-                }
-
-                assemblies.Add(tween.Assembly);
-            }
-            return assemblies.Select(assembly => assembly.Location).Distinct().ToArray();
-        }
-
-        /// <summary>由当前模块定义建立帮助 API 索引，不启动动作。</summary>
-        internal static HelpApiType[] BuildIndex() => HelpApiIndex.Build(ActionKitHelpProvider.CreateModule());
 
         /// <summary>按根类型名查找关联主题，并为屏幕过渡嵌套类型保留专属主题。</summary>
         /// <param name="type">要查找指南关联的 API 类型。</param>
@@ -123,42 +89,8 @@ namespace YLFramework.Editor.Actions
             return Topics.Where(topic => topic.TypeNames.Contains(name));
         }
 
-        /// <summary>从既有索引中筛选主题指定的优先展示类型。</summary>
-        /// <param name="topic">提供优先类型配置的主题。</param>
-        /// <param name="index">已建立的 API 索引。</param>
-        internal static IEnumerable<HelpApiType> FeaturedTypes(Topic topic, HelpApiType[] index) => index.Where(entry =>
-            (!entry.Type.IsNested && topic.FeaturedTypeNames.Contains(entry.Type.Name.Split('`')[0])) ||
-            topic.FeaturedTypeNames.Contains(entry.Name));
-
-        /// <summary>沿用共享帮助搜索规则匹配文本。</summary>
-        /// <param name="text">待匹配的文本。</param>
-        /// <param name="search">搜索条件。</param>
-        internal static bool Contains(string text, string search) => HelpSearch.Contains(text, search);
-        /// <summary>取得类型自身声明、可供帮助展示的 API 成员。</summary>
-        /// <param name="type">待索引类型。</param>
-        internal static IEnumerable<MemberInfo> GetDeclaredApi(Type type) => HelpApiFormatter.GetDeclaredApi(type);
         /// <summary>按 Action 命名空间的展示规则格式化类型名。</summary>
         /// <param name="type">待格式化类型。</param>
         internal static string FormatType(Type type) => HelpApiFormatter.FormatType(type, "YLFramework.Actions");
-        /// <summary>按 Action 命名空间的展示规则格式化类型声明。</summary>
-        /// <param name="type">待格式化类型。</param>
-        internal static string FormatDeclaration(Type type) => HelpApiFormatter.FormatDeclaration(type, "YLFramework.Actions");
-        /// <summary>按 Action 命名空间的展示规则格式化成员签名。</summary>
-        /// <param name="member">待格式化成员。</param>
-        internal static string FormatSignature(MemberInfo member) => HelpApiFormatter.FormatSignature(member, "YLFramework.Actions");
-
-        /// <summary>将当前可用的方法片段拼为验收用源码文本，不写文件、不编译或执行。</summary>
-        internal static string ExampleCompilationSource() =>
-            "using System;\nusing System.Collections;\nusing System.Threading.Tasks;\nusing UnityEngine;\n" +
-            "using YLFramework.Actions;\n" +
-            "using YLFramework.Events;\n" +
-            (ApiAssemblies().Any(assembly => assembly.GetName().Name == "YLFramework.Actions.DOTween")
-                ? "using YLFramework.Integrations.DOTween;\nusing DG.Tweening;\n" : "") +
-            "namespace ActionKitHelpExamples\n{\npublic static class Usage\n{\n" +
-            string.Join("\n\n", Topics.Where(topic => topic.IsAvailable && !topic.IsCompleteExample && topic.Example.Length != 0).Select(topic => topic.Example)) +
-            "\n}\n}\n";
-
-        /// <summary>取得唯一完整入门脚本的源码文本，供展示和独立验收使用。</summary>
-        internal static string GettingStartedSource => Topics.Single(topic => topic.IsCompleteExample).Example;
     }
 }

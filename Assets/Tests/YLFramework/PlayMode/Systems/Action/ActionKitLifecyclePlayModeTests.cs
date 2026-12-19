@@ -212,10 +212,10 @@ namespace YLFramework.Tests.Actions
             _pending = new TaskCompletionSource<bool>();
             var completed = 0;
             var action = Kit.Task(() => _pending.Task);
-            var controller = action.StartGlobal(() => completed++);
+            var handle = action.StartGlobal(() => completed++);
             Kit.Shutdown();
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(_pending.Task.IsCompleted, Is.False);
             _pending.SetResult(true);
             yield return null;
@@ -230,7 +230,7 @@ namespace YLFramework.Tests.Actions
             var steps = 0;
             var finishes = 0;
             var parent = Kit.Sequence().Task(() => _pending.Task).Callback(() => steps++);
-            var controller = parent.StartGlobal(() => finishes++);
+            var handle = parent.StartGlobal(() => finishes++);
             _pending.SetCanceled();
             for (var frame = 0; frame < 8 && !parent.IsDeinitialized; frame++)
             {
@@ -238,7 +238,7 @@ namespace YLFramework.Tests.Actions
             }
 
             Assert.That(parent.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(steps, Is.Zero);
             Assert.That(finishes, Is.Zero);
         }
@@ -251,7 +251,7 @@ namespace YLFramework.Tests.Actions
             var finishes = 0;
             var parent = Kit.Sequence().ConditionSequence(() => true,
                 inner => inner.Task(() => _pending.Task).Callback(() => steps++)).Callback(() => steps++);
-            var controller = parent.StartGlobal(() => finishes++);
+            var handle = parent.StartGlobal(() => finishes++);
             yield return null;
             _pending.SetCanceled();
             for (var frame = 0; frame < 8 && !parent.IsDeinitialized; frame++)
@@ -260,7 +260,7 @@ namespace YLFramework.Tests.Actions
             }
 
             Assert.That(parent.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(steps, Is.Zero);
             Assert.That(finishes, Is.Zero);
         }
@@ -283,7 +283,7 @@ namespace YLFramework.Tests.Actions
             var moduleSteps = 0;
             caller.StartCoroutine(Endless(() => userSteps++));
             var action = Kit.Coroutine(() => Endless(() => moduleSteps++));
-            var controller = action.Start(caller);
+            var handle = action.Start(caller);
             yield return null;
             Assert.That(moduleSteps, Is.GreaterThan(0));
             Kit.Shutdown();
@@ -295,7 +295,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(moduleSteps, Is.EqualTo(moduleBefore));
             Assert.That(_userRoot != null, Is.True);
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         [UnityTest]
@@ -320,12 +320,12 @@ namespace YLFramework.Tests.Actions
             var caller = _userRoot.AddComponent<ActionStartTestCaller>();
             var action = Kit.Coroutine(() => Endless(() => { }));
             var completed = 0;
-            var controller = action.Start(caller, () => completed++);
+            var handle = action.Start(caller, () => completed++);
             Object.Destroy(ActionGlobalHost.Instance.gameObject);
             yield return null;
             yield return null;
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(completed, Is.Zero);
         }
 
@@ -339,7 +339,7 @@ namespace YLFramework.Tests.Actions
             Kit.Shutdown();
             var completed = 0;
             var current = Kit.Condition(() => true);
-            var controller = current.Start(caller, () => completed++);
+            var handle = current.Start(caller, () => completed++);
             for (var frame = 0; frame < 5 && completed == 0; frame++)
             {
                 yield return null;
@@ -347,7 +347,7 @@ namespace YLFramework.Tests.Actions
 
             Assert.That(completed, Is.EqualTo(1));
             Assert.That(previous.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(_userRoot.GetComponents<MonoUpdateActionExecutor>().Length, Is.EqualTo(1));
         }
 

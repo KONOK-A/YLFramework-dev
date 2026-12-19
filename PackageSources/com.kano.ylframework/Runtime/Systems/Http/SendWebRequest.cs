@@ -261,15 +261,7 @@ namespace YLFramework.Http
                 return;
             }
 
-            string message;
-            try
-            {
-                message = exception.ToString();
-            }
-            catch
-            {
-                message = exception.GetType().FullName + " (exception formatting failed).";
-            }
+            string message = FormatFailure(exception, out _);
             Finish(HttpRequestStatus.Failed, message, exception, false);
         }
         /// <summary>结束不再属于有效执行会话的请求，跳过原生完成后的观察钩子。</summary>
@@ -278,7 +270,7 @@ namespace YLFramework.Http
         /// <summary>只取消自己拥有的 HTTP 传输；不保证撤销服务器已执行的副作用。</summary>
         /// <remarks>必须在创建请求的接受线程调用，包括请求已结束时；同线程重复取消不改写既有终态。</remarks>
         /// <exception cref="InvalidOperationException">调用线程不是请求的接受线程。</exception>
-        public override void Abort()
+        public void Abort()
         {
             if (Thread.CurrentThread.ManagedThreadId != _threadId)
             {
@@ -367,7 +359,14 @@ namespace YLFramework.Http
                     // 基类按注册顺序同步通知；清理/通知异常只报告，不反写 HTTP 终态。
                     try
                     {
-                        Complete(error);
+                        if (status == HttpRequestStatus.Canceled)
+                        {
+                            CompleteAborted(error);
+                        }
+                        else
+                        {
+                            Complete(error);
+                        }
                     }
                     catch (Exception notificationError)
                     {

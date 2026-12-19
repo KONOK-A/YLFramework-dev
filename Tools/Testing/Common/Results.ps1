@@ -31,10 +31,161 @@ function Get-YLOmittedTestSources([object] $Definition, [string] $Suite) {
     if ($other -cin $Definition.executionInputs.PSObject.Properties.Name) { $Definition.executionInputs.$other }
 }
 
+function Test-YLOfflineSuite([object] $Definition, [string] $Suite) {
+    return $Suite -ceq 'Quick' -or ($Suite -ceq 'Special' -and 'offlineRuntime' -cin $Definition.PSObject.Properties.Name -and
+        $Definition.offlineRuntime.kind -ceq 'DotNet')
+}
+
+function Get-SelectedSources {
+    param(
+        [Parameter(Mandatory)][string] $Repository,
+        [Parameter(Mandatory)][object] $Definition,
+        [Parameter(Mandatory)][ValidateSet('Quick', 'Daily', 'Special', IgnoreCase = $false)][string] $Suite,
+        [Parameter(Mandatory)][object] $EditorProfile
+    )
+    $Native = -not (Test-YLOfflineSuite $Definition $Suite)
+    $tests = [Collections.Generic.List[string]]::new()
+    $roots = Get-YLTestSourceRoots $Definition -Native:$Native
+    $runtimeSources = @($Definition.runtimeSources)
+    $runtime = [Collections.Generic.List[string]]::new()
+    foreach ($relative in $runtimeSources) {
+        $path = Get-YLTestPath (Join-Path $Repository $relative)
+        $paths = if ([IO.Directory]::Exists($path)) { @(Get-YLTestTreeFiles $path) } else { @($path) }
+        foreach ($file in $paths) {
+            if ($file.EndsWith('.cs', [StringComparison]::OrdinalIgnoreCase)) {
+                $source = [IO.Path]::GetRelativePath($Repository, $file).Replace('\', '/')
+                if (-not $Native -and ($source.StartsWith('PackageSources/com.kano.ylframework/Runtime/Systems/Action/Integration/DOTween/', [StringComparison]::Ordinal) -or
+                    $source.StartsWith('PackageSources/com.kano.ylframework.reddot/Runtime/Integration/Save/', [StringComparison]::Ordinal))) { continue }
+                $runtime.Add($source)
+            }
+        }
+    }
+    foreach ($folder in $roots.tests) {
+        $path = Get-YLTestPath (Join-Path $Repository $folder)
+        foreach ($file in @(Get-YLTestTreeFiles $path)) {
+            if ($file.EndsWith('.cs', [StringComparison]::OrdinalIgnoreCase)) { $tests.Add([IO.Path]::GetRelativePath($Repository, $file).Replace('\', '/')) }
+        }
+    }
+    $inputs = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $assetSources = $roots.assets + $roots.tests + $roots.support
+    foreach ($relative in $roots.support) { $tests.Add($relative) }
+    if ($Native) {
+        $ids = if ('packageInputs' -cin $Definition.PSObject.Properties.Name) { @($Definition.packageInputs) } else { @('com.kano.ylframework') }
+        $assetSources += @(Get-YLUpmPackages -Repository $Repository -Ids $ids | ForEach-Object relative)
+    }
+    foreach ($relative in $assetSources) {
+        $path = Get-YLTestPath (Join-Path $Repository $relative)
+        if ([IO.Directory]::Exists($path)) {
+            foreach ($file in @(Get-YLTestTreeFiles $path)) {
+                $name = [IO.Path]::GetRelativePath($Repository, $file).Replace('\', '/')
+                $null = $inputs.Add($name)
+                if ([IO.Path]::GetExtension($file) -cin @('.cs', '.asmdef', '.asmref', '.dll') -and -not [IO.File]::Exists($file + '.meta')) {
+                    throw "Missing participating asset metadata: $name.meta"
+                }
+            }
+        } else { $null = $inputs.Add($relative) }
+        $meta = $relative + '.meta'
+        if ([IO.File]::Exists((Join-Path $Repository $meta))) { $null = $inputs.Add($meta) }
+        elseif (-not $relative.StartsWith('PackageSources/', [StringComparison]::Ordinal)) { throw "Missing participating asset metadata: $meta" }
+    }
+    foreach ($relative in @('Tools/Testing/TestSuites.json', 'Tools/Testing/Invoke-YLTests.ps1',
+        'Tools/Testing/Common/Workspace.ps1', 'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Results.ps1', 'Tools/Testing/Common/Packages.ps1', 'Tools/Packaging/PackageCatalog.json')) { $null = $inputs.Add($relative) }
+    if ($Native -and 'nativeSdk' -cin $Definition.PSObject.Properties.Name -and $Definition.nativeSdk -ceq 'HybridCLR') {
+        foreach ($relative in (Get-YLIntegrationHybridSdk -Repository $Repository).inputs) { $null = $inputs.Add($relative) }
+    }
+    if ($Native) {
+        $null = $inputs.Add('Tools/Testing/UnityHost.ps1')
+        if ('sourceInputs' -cin $Definition.PSObject.Properties.Name) {
+            foreach ($relative in $Definition.sourceInputs) {
+                $path = Get-YLTestPath (Join-Path $Repository $relative)
+                if (-not [IO.Path]::Exists($path)) {
+                    throw "PrerequisiteNotMet: missing author input $relative. Run Tools/YLFramework.Analyzers/build.ps1 -VerifyDeployment."
+                }
+                foreach ($file in Get-YLTestTreeFiles $path) {
+                    $null = $inputs.Add([IO.Path]::GetRelativePath($Repository, $file).Replace('\', '/'))
+                }
+            }
+        }
+        if ($Definition.nativeLayout -ceq 'Framework') {
+            foreach ($relative in @(Get-YLUnityPackageInputs -EditorProfile $EditorProfile)) { $null = $inputs.Add($relative) }
+        }
+    }
+    else { $null = $inputs.Add('Tools/Testing/NUnitHost.cs'); $null = $inputs.Add('Tools/YLFramework.Analyzers/global.json') }
+    $projection = if ($Native -and 'executionInputs' -cin $Definition.PSObject.Properties.Name) {
+        Select-YLUnityInputs -Repository $Repository -Definition $Definition -EditorProfile $EditorProfile `
+            -Suite $Suite -Inputs $inputs -Tests $tests
+    }
+    $selected = @($inputs)
+    return [pscustomobject]@{
+        tests = $tests.ToArray(); runtime = $runtime.ToArray(); inputs = $selected
+        hostInputs = $(if ($projection) { $projection.hostInputs } else { $selected })
+        configurationHash = $(if ($projection) { $projection.configurationHash } else { '' })
+    }
+}
+
+# 运行身份只覆盖此模块实际使用的包内容。宿主仍安装完整 UPM 包，源码与 .meta 成对选入。
+function Select-YLUnityInputs {
+    param([string] $Repository, [object] $Definition, [object] $EditorProfile, [string] $Suite,
+        [Collections.Generic.HashSet[string]] $Inputs, [Collections.Generic.List[string]] $Tests)
+    $scope = $Definition.executionInputs
+    if ($Suite -cnotin @('Daily', 'Special') -or $scope.packageContent -cne 'CodeAndAssets' -or
+        ('sampleInputs' -cin $Definition.PSObject.Properties.Name -and @($Definition.sampleInputs).Count -gt 0)) {
+        throw 'Sample imports and unknown profiles require the full package input.'
+    }
+
+    $declared = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $omitted = @(Get-YLOmittedTestSources $Definition $Suite)
+    foreach ($group in 'dailyOnly', 'specialOnly') {
+        if ($group -cnotin $scope.PSObject.Properties.Name) { continue }
+        foreach ($relative in $scope.$group) {
+            if ($relative -isnot [string] -or $relative -cnotmatch '^Assets/Tests/YLFramework/.+\.cs$' -or
+                -not $declared.Add($relative) -or -not $Inputs.Contains($relative) -or -not $Inputs.Contains($relative + '.meta')) {
+                throw "Unknown, duplicated or incomplete suite-only test input: $relative"
+            }
+            if ($relative -cin $omitted) {
+                $null = $Inputs.Remove($relative)
+                $null = $Inputs.Remove($relative + '.meta')
+                $null = $Tests.Remove($relative)
+            }
+        }
+    }
+
+    $hostInputs = @($Inputs)
+    $keep = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ('includePackageFiles' -cin $scope.PSObject.Properties.Name) {
+        foreach ($relative in $scope.includePackageFiles) {
+            if ($relative -isnot [string] -or $relative -cnotmatch '^PackageSources/' -or $relative -cnotin $hostInputs) { throw "Missing required package input: $relative" }
+            $null = $keep.Add($relative)
+        }
+    }
+    foreach ($relative in $hostInputs) {
+        if ($relative -cmatch '^PackageSources/[^/]+/(Documentation~|Samples~)/' -and
+            $relative -notmatch '/[^/]*(licen[cs]e|third-?party-?notice)[^/]*$' -and -not $keep.Contains($relative)) {
+            $null = $Inputs.Remove($relative)
+        }
+    }
+
+    # 重新读取当前配置，防止运行中更改本模块、目标 Editor 或执行器时沿用旧选集。
+    $configPath = 'Tools/Testing/TestSuites.json'
+    $config = Get-Content -LiteralPath (Join-Path $Repository $configPath) -Raw | ConvertFrom-Json -DateKind String
+    $modules = @($config.modules | Where-Object name -CEQ $Definition.name)
+    $editors = @($config.editors | Where-Object productVersion -CEQ $EditorProfile.productVersion)
+    $suites = @($config.suites | Where-Object name -CEQ $Suite)
+    if ($modules.Count -ne 1 -or $editors.Count -ne 1 -or $suites.Count -ne 1) { throw 'Current test input configuration is missing or ambiguous.' }
+    $selected = [ordered]@{ schemaVersion = $config.schemaVersion; editor = $editors[0]; suite = $suites[0]; module = $modules[0] }
+    $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $selected -Depth 40 -Compress))
+    $null = $Inputs.Remove($configPath)
+    return [pscustomobject]@{
+        hostInputs = $hostInputs
+        configurationHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    }
+}
+
 function Assert-YLRequiredCategories([object] $Definition, [string] $Suite, [string[]] $Categories) {
-    if ($Suite -cne 'Daily' -or 'requiredDailyCategories' -cnotin $Definition.PSObject.Properties.Name) { return }
-    foreach ($required in $Definition.requiredDailyCategories) {
-        if ($required -cnotin $Categories) { throw "Missing required Daily/$($Definition.name) test category: $required" }
+    $field = "required${Suite}Categories"
+    if ($field -cnotin $Definition.PSObject.Properties.Name) { return }
+    foreach ($required in $Definition.$field) {
+        if ($required -cnotin $Categories) { throw "Missing required $Suite/$($Definition.name) test category: $required" }
     }
 }
 
@@ -60,8 +211,23 @@ function Get-YLTestInputIdentity {
         if ($sources.ContainsKey($name)) { throw "Duplicate source input: $name" }
         $sources.Add($name, $hash)
     }
+    $baseline = [ordered]@{
+        schemaVersion = 1; repository = $Repository; profile = $Profile
+        files = @($sources.GetEnumerator() | ForEach-Object { [ordered]@{ path = $_.Key; sha256 = $_.Value } })
+        toolchain = @()
+    }
+    if ($ConfigurationHash) {
+        if ($ConfigurationHash -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid scoped configuration digest.' }
+        $baseline['configuration'] = [ordered]@{ path = 'Tools/Testing/TestSuites.json'; sha256 = $ConfigurationHash }
+    }
+    return Complete-YLTestInputIdentity -Baseline ([pscustomobject]$baseline) -Artifacts $Toolchain
+}
+
+# 编译或发现后只能补充产物。重读源码或基础工具会把旧 DLL 误记到新输入下。
+function Complete-YLTestInputIdentity([object] $Baseline, [string[]] $Artifacts) {
     $tools = [Collections.Generic.SortedDictionary[string, string]]::new([StringComparer]::Ordinal)
-    foreach ($tool in $Toolchain) {
+    foreach ($item in $Baseline.toolchain) { $tools.Add($item.path, $item.sha256) }
+    foreach ($tool in $Artifacts) {
         $path = Get-YLTestPath -Path $tool -ReadOnly
         $stream = [IO.File]::OpenRead($path)
         try { $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant() }
@@ -70,14 +236,11 @@ function Get-YLTestInputIdentity {
         $tools.Add($path, $hash)
     }
     $identity = [ordered]@{
-        schemaVersion = 1; repository = $Repository; profile = $Profile
-        files = @($sources.GetEnumerator() | ForEach-Object { [ordered]@{ path = $_.Key; sha256 = $_.Value } })
+        schemaVersion = $Baseline.schemaVersion; repository = $Baseline.repository; profile = $Baseline.profile
+        files = $Baseline.files
         toolchain = @($tools.GetEnumerator() | ForEach-Object { [ordered]@{ path = $_.Key; sha256 = $_.Value } })
     }
-    if ($ConfigurationHash) {
-        if ($ConfigurationHash -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid scoped configuration digest.' }
-        $identity['configuration'] = [ordered]@{ path = 'Tools/Testing/TestSuites.json'; sha256 = $ConfigurationHash }
-    }
+    if ('configuration' -cin $Baseline.PSObject.Properties.Name) { $identity['configuration'] = $Baseline.configuration }
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes((ConvertTo-Json -InputObject $identity -Depth 10 -Compress))
     $identity['sha256'] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
     return [pscustomobject]$identity
@@ -292,6 +455,54 @@ function Read-YLTestXml {
         timedCases = $durations.Count
         caseMs = if ($durations.Count) { [Math]::Round(($durations | Measure-Object durationMs -Sum).Sum, 4) }
         slowest = @($durations | Sort-Object durationMs -Descending -Top 10)
+    }
+}
+
+function Assert-YLUIPlayerEvidence {
+    param([Collections.IDictionary] $Process, [Collections.IDictionary] $Report, [string[]] $Log,
+        [string] $ResultId, [string] $UnityVersion)
+    if ($ResultId -cnotmatch '^[0-9a-f]{32}$' -or [string]::IsNullOrWhiteSpace($UnityVersion)) { throw 'Invalid UI Player identity.' }
+    foreach ($item in @($Process, $Report)) {
+        if ($item.schemaVersion -isnot [long] -or $item.schemaVersion -ne 1 -or
+            $item.pid -isnot [long] -or $item.pid -le 0 -or $item.pid -ne $Process.pid -or
+            $item.resultId -isnot [string] -or $item.resultId -cne $ResultId -or
+            $item.unityVersion -isnot [string] -or $item.unityVersion -cne $UnityVersion -or
+            $item.backend -isnot [string] -or $item.backend -cne 'IL2CPP') {
+            throw 'UI Player build and process identity mismatch.'
+        }
+    }
+    if ($Process.exitCode -isnot [long] -or $Process.exitCode -ne 0 -or $Process.stripping -isnot [string] -or
+        $Process.stripping -cne 'Medium' -or $Process.target -isnot [string] -or $Process.target -cne 'StandaloneWindows64') {
+        throw 'UI Player build or process exit did not match the required profile.'
+    }
+    if ($Report.platform -isnot [string] -or $Report.platform -cne 'WindowsPlayer' -or $Report.development -isnot [bool] -or
+        -not $Report.development -or $Report.batchMode -isnot [bool] -or $Report.batchMode -or
+        $Report.graphicsDevice -isnot [string] -or [string]::IsNullOrWhiteSpace($Report.graphicsDevice) -or
+        $Report.graphicsDevice -ieq 'Null' -or $Report.status -isnot [string] -or $Report.status -cne 'PLAYER_PASS') {
+        throw 'UI Player did not report a successful graphical Development Player.'
+    }
+    if ($Log -cmatch '^(UI34 FAILED|Unhandled Exception|[\w.]*Exception:|Assertion failed)') {
+        throw 'UI Player reported a failure.'
+    }
+    $required = @('ROOT_HUD_MODAL_PASS', 'NESTED_PANEL_OWNERSHIP_PASS', 'OPEN_CLOSE_ORDER_PASS',
+        'INPUT_TEXT_FIELD_PASS InputField', 'INPUT_DROPDOWN_PASS InputSystemUIInputModule Dropdown',
+        'INPUT_HANDOFF_PASS', 'INPUT_HANDOFF_FOCUS_PASS', 'INPUT_ROUTING_PASS', 'INPUT_TEXT_PASS',
+        'BUTTON_REPARENT_PASS', 'INPUT_REBOUND_PASS', 'INPUT_REENTRANT_GATE_PASS',
+        'INPUT_DROPDOWN_PASS StandaloneInputModule Dropdown',
+        'INPUT_LEGACY_PASS StandaloneInputModule', 'INPUT_LEGACY_PASS TouchInputModule')
+    if ($UnityVersion.StartsWith('6000.', [StringComparison]::Ordinal)) {
+        $required += 'INPUT_TEXT_FIELD_PASS TMP_InputField', 'INPUT_DROPDOWN_PASS InputSystemUIInputModule TMP_Dropdown', 'TMP_HANDOFF_END_EDIT_PASS',
+            'INPUT_DROPDOWN_PASS StandaloneInputModule TMP_Dropdown'
+    }
+    $ready = [Array]::IndexOf($Log, 'UI34 PLAYER_READY_FOR_QUIT')
+    $passed = [Array]::IndexOf($Log, 'UI34 PLAYER_PASS')
+    $quit = [Array]::IndexOf($Log, 'UI34 QUIT_PENDING_PASS')
+    if ($ready -lt 0 -or $passed -le $ready -or $quit -le $passed) {
+        throw 'UI Player quit evidence is missing or out of order.'
+    }
+    foreach ($marker in $required) {
+        $index = [Array]::IndexOf($Log, "UI34 $marker")
+        if ($index -lt 0 -or $index -ge $ready) { throw "Missing UI Player marker: $marker" }
     }
 }
 

@@ -14,6 +14,7 @@ function New-YLDocCompiler($Repository, $Unity, $Assemblies, $Files) {
     $exe = Get-YLTestPath -Path $Unity -ReadOnly
     $profiles = (Get-Content -Raw -LiteralPath (Join-Path $Repository 'Tools/Testing/TestSuites.json') | ConvertFrom-Json).editors
     $editor = Get-YLTestEditorProfile -Editors $profiles -VersionInfo ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe))
+    $resources = Get-YLUnityResourcePackageProfile $editor
     $versionText = [IO.File]::ReadAllText((Join-Path $Repository 'ProjectSettings/ProjectVersion.txt'))
     if ($versionText -cnotmatch '(?m)^m_EditorVersion: (\S+)' -or $Matches[1] -cne $editor.version) {
         throw 'Use the Editor version of this development project for documentation compilation.'
@@ -33,8 +34,8 @@ function New-YLDocCompiler($Repository, $Unity, $Assemblies, $Files) {
         }
         $upm[$id] = $resolved.version
     }
-    if ($upm['com.unity.addressables'] -cne $editor.addressables -or
-        $upm['com.unity.scriptablebuildpipeline'] -cne $editor.scriptableBuildPipeline -or $upm['com.unity.ugui'] -cne $editor.ugui) {
+    if ($upm['com.unity.addressables'] -cne $resources.addressables -or
+        $upm['com.unity.scriptablebuildpipeline'] -cne $resources.scriptableBuildPipeline -or $upm['com.unity.ugui'] -cne $editor.ugui) {
         throw 'Installed package versions do not match the test profile for this Editor.'
     }
     $data = Join-Path ([IO.Path]::GetDirectoryName($exe)) 'Data'

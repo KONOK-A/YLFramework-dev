@@ -20,6 +20,7 @@ namespace YLFramework.Pooling
         private readonly object _identity = new();
         private static readonly List<WeakReference<GameObjectPool>> _sessionHosts = new();
         private SafeObjectPool<GameObjectPoolData> _dataPool;
+        private GameObjectPoolData _creationRoot;
         private bool _isDestroyed;
         private bool _isResetting;
 
@@ -277,6 +278,28 @@ namespace YLFramework.Pooling
             return _pools.TryGetValue(keyName, out var data) ? data.Allocate(parent) : null;
         }
 
+        // 从非激活层级创建，调用方可以在首次 Awake 和 OnEnable 之前接管原始层级。
+        internal GameObject InstantiateInactive(GameObject prefab)
+        {
+            ThrowIfDestroyed();
+            if (!prefab.activeSelf)
+            {
+                return Instantiate(prefab);
+            }
+
+            // 只有活动模板需要暂存。所有模板共享一个非激活根，实际归还时才为来源创建缓存桶。
+            _creationRoot ??= new GameObjectPoolData();
+            if (!_creationRoot.RootTransform)
+            {
+                _creationRoot.OnRecycle();
+                _creationRoot.Init("Inactive Prefabs", transform, 0);
+            }
+
+            var instance = Instantiate(prefab, _creationRoot.RootTransform, false);
+            instance.SetActive(false);
+            return instance;
+        }
+
         /// <summary>按稳定归属归还；首次接纳未登记实例时才使用对象名称作为 key。</summary>
         public void Recycle(GameObject go)
         {
@@ -346,6 +369,7 @@ namespace YLFramework.Pooling
                 _creating[key] = true;
             }
 
+            _creationRoot?.OnRecycle();
             if (_pools.Count == 0)
             {
                 return;

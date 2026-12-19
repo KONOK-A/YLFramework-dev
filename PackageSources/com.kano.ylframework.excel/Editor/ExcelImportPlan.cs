@@ -98,6 +98,15 @@ namespace YLFramework.Integrations.Excel.Editor
             _apply = commit;
             _release = cleanup;
         }
+        // 领域索引由计划在写入成功时失效，不依赖窗口通知。
+        internal void InvalidateAfterApply(Action invalidate)
+        {
+            if (CanCommit)
+            {
+                _apply += invalidate;
+            }
+        }
+
         /// <summary>只读检查领域外部约束，在预览及真正写入前各执行一次；失败不提交。</summary>
         /// <param name="check">非空只读校验；添加时立即执行，成功后登记到提交前再次执行。</param>
         /// <remarks>添加时的异常直接抛出；提交时的异常由计划记录并标记失败。</remarks>

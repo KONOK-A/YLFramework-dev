@@ -303,6 +303,7 @@ namespace YLFramework.Resource
         /// <summary>将一份独立 Prefab 资产租约适配为 Core 合同，实例取得另有自己的归还责任。</summary>
         private sealed class PrefabLease : CorePrefabLease
         {
+            private static readonly Action<GameObject> _beforeActivation = RecordTemplate;
             private readonly ResourceSystem _owner;
             private readonly AssetLease<GameObject> _lease;
             /// <summary>接管已取得的 Prefab 租约并借用所属资源权威。</summary>
@@ -333,7 +334,7 @@ namespace YLFramework.Resource
             {
                 try
                 {
-                    return new InstanceHandle(_owner.Rent(_lease, parent, scene));
+                    return new InstanceHandle(_owner.CreateInstance(_lease, parent, scene, true, _beforeActivation));
                 }
                 catch (Exception error)
                 {

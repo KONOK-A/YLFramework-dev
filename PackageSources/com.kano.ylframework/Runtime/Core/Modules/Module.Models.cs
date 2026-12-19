@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using UnityEngine;
-using YLFramework.Foundation;
 
 namespace YLFramework.Core
 {
@@ -56,7 +54,7 @@ namespace YLFramework.Core
         /// <returns>包含匹配实例的独立列表。</returns>
         public List<Model> GetModels(Type modelType)
         {
-            return ModelManager.GetModels(this, modelType);
+            return ModelManager.GetModels<Model>(this, modelType);
         }
 
         /// <summary>
@@ -111,43 +109,13 @@ namespace YLFramework.Core
         /// </summary>
         /// <typeparam name="T">筛选数据的基类或具体类型。</typeparam>
         /// <returns>包含匹配实例的独立列表。</returns>
-        public List<T> GetModels<T>() where T : Model
-        {
+        public List<T> GetModels<T>() where T : Model => ModelManager.GetModels<T>(this, typeof(T));
 
-            List<Model> models = GetModels(typeof(T));
+        /// <summary>取得精确类型的唯一对象，缺失时构造并登记。已有多份时须按 ID 查询。</summary>
+        public Model GetOrCreateModel(Type type) => ModelManager.GetOrCreateModel(this, type);
 
-            List<T> list = new List<T>(models.Count);
-
-            foreach (var item in models)
-            {
-                list.Add(item as T);
-            }
-            return list;
-        }
-
-        /// <summary>
-        /// 加载数据(适用于只有一个数据实例的情况)
-        /// 只查询本模块数据，缺失时才创建并注册到本模块；多实例抛出异常。
-        /// 不使用对象池；初始化期间重入Load返回临时注册的自身，退出期间拒绝Load。
-        /// </summary>
-        /// <param name="type">数据类型</param>
-        /// <returns>已有实例或完成初始化的新实例。</returns>
-        public Model LoadModel(Type type)
-        {
-            return ModelManager.LoadModel(this, type);
-        }
-
-        /// <summary>
-        /// 加载数据(适用于只有一个数据实例的情况)
-        /// 只查询本模块数据，缺失时才创建并注册到本模块；多实例抛出异常。
-        /// 不使用对象池；初始化期间重入Load返回临时注册的自身，退出期间拒绝Load。
-        /// </summary>
-        /// <typeparam name="T">数据类型</typeparam>
-        /// <returns>已有实例或完成初始化的新实例。</returns>
-        public T LoadModel<T>() where T : Model
-        {
-            return ModelManager.LoadModel<T>(this);
-        }
+        /// <summary>初始化期间可查询正在登记的对象，退出期间不能再次取得。</summary>
+        public T GetOrCreateModel<T>() where T : Model => (T)GetOrCreateModel(typeof(T));
 
         #endregion
     }

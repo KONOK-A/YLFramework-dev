@@ -41,7 +41,7 @@ namespace YLFramework.Editor.Help
 
             using (new EditorGUI.DisabledScope(_registrations.Length == 0))
             {
-                var selected = Array.FindIndex(_registrations, module => module.Id == moduleId);
+                var selected = Array.FindIndex(_registrations, module => module.Id == (_failedRegistration?.Id ?? moduleId));
                 var next = EditorGUI.Popup(layout.Module, selected,
                     _registrations.Select(module => module.DisplayName).ToArray(), _popup);
                 if (next >= 0 && next != selected)

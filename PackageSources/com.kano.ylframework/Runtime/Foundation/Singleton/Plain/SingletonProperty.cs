@@ -1,67 +1,93 @@
+using System;
+using UnityEngine;
+
 namespace YLFramework.Singletons
 {
     /// <summary>
-    /// 普通类单例入口：为每个封闭类型 T 维护一个实例，首次访问 <see cref="Instance"/> 时经
-    /// <see cref="SingletonCreator.CreateSingleTon{T}"/> 创建并调用 OnSingletonInit。
-    /// <see cref="Dispose"/> 只释放引用（不销毁实例、不调用清理回调），下次访问会重建；
-    /// 进入新的 Play 会话时会自动清空引用，与 Domain Reload 行为保持一致。
-    /// 创建过程加锁，但实例使用本身不保证线程安全。
+    /// 普通类单例入口。每个封闭类型独立缓存，首次访问时创建并初始化。
+    /// 释放和会话重置只清除引用，不调用业务清理。实例的使用由调用方同步。
     /// </summary>
-    /// <typeparam name="T">单例类型。</typeparam>
     public class SingletonProperty<T> where T : class, ISingleton
     {
-        private static T _instance;
         private static readonly object _lock = new();
+        private static volatile T _instance;
+        private static bool _isCreating;
+        private static T _initializing;
 
-        /// <summary>为当前封闭类型登记新 Play 会话的缓存重置。</summary>
         static SingletonProperty()
         {
-            SingletonSessionState.RegisterSessionReset(ResetSessionState);
+            SingletonSessionState.RegisterSessionReset(Dispose);
         }
 
         /// <summary>
-        /// 单例实例；首次访问时创建，已释放或会话重置后会重新创建。
+        /// 构造期间禁止递归创建。初始化期间同一线程可以取得本次实例，成功返回后才对外发布。
         /// </summary>
-        /// <remarks>初始化回调返回后才写入缓存；回调中重入本入口可能递归创建。</remarks>
         public static T Instance
         {
             get
             {
                 lock (_lock)
                 {
-                    _instance ??= SingletonCreator.CreateSingleTon<T>();
-                }
+                    if (_instance != null)
+                    {
+                        return _instance;
+                    }
+                    if (_isCreating)
+                    {
+                        return _initializing ?? throw new InvalidOperationException(
+                            $"[Singleton] 构造 {typeof(T).FullName} 时不能递归获取同一单例。");
+                    }
 
-                return _instance;
+                    _isCreating = true;
+                    try
+                    {
+                        if (typeof(MonoBehaviour).IsAssignableFrom(typeof(T)))
+                        {
+                            return _instance = SingletonCreator.CreateMonoSingleton<T>();
+                        }
+
+                        var instance = SingletonCreator.CreateNonPublicConstructorObject<T>();
+                        _initializing = instance;
+                        instance.OnSingletonInit();
+                        if (_initializing == null)
+                        {
+                            throw new InvalidOperationException($"[Singleton] {typeof(T).FullName} 在初始化期间已释放。");
+                        }
+                        _instance = instance;
+                        return instance;
+                    }
+                    finally
+                    {
+                        _initializing = null;
+                        _isCreating = false;
+                    }
+                }
             }
         }
 
-        /// <summary>
-        /// 当前是否已经创建过单例实例（不会触发创建）
-        /// </summary>
+        /// <summary>当前是否已完成初始化，不触发创建。</summary>
         public static bool HasInstance => _instance != null;
 
-        /// <summary>
-        /// 尝试获取已创建的单例实例（不会触发创建）
-        /// </summary>
+        /// <summary>尝试获取已完成初始化的单例，不触发创建。</summary>
         public static bool TryGetInstance(out T instance)
         {
             instance = _instance;
             return instance != null;
         }
 
-        /// <summary>
-        /// 释放当前T类型的单例实例，下次访问 Instance 会重新创建
-        /// </summary>
-        public static void Dispose()
-        {
-            _instance = null;
-        }
+        /// <summary>清空当前类型的缓存，下次访问 Instance 时重新创建。</summary>
+        public static void Dispose() => Release(null);
 
-        /// <summary>进入新 Play 会话时清空缓存引用，不调用旧实例的清理逻辑。</summary>
-        private static void ResetSessionState()
+        internal static void Release(ISingleton expected)
         {
-            _instance = null;
+            lock (_lock)
+            {
+                if (expected == null || ReferenceEquals(expected, _instance ?? _initializing))
+                {
+                    _instance = null;
+                    _initializing = null;
+                }
+            }
         }
     }
 }

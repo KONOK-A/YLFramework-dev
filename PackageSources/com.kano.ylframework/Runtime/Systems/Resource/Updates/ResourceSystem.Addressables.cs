@@ -230,23 +230,99 @@ namespace YLFramework.Resource
                 {
                     // 入队之后仍可能发生业务首载或 Stop，不能只在公开入口检查一次。
                     RequireStartupCatalogUpdateWindow();
-                    for (var i = 0; i < frozen.Length; i++)
-                    {
-                        var info = Addressables.GetLocatorInfo(frozen[i]);
-                        if (info?.CatalogLocation == null)
-                            throw new ResourceException(ResourceError.AddressNotFound, "An explicit catalog ID has no official catalog location: " + frozen[i]);
-                        targets[i] = (info, info.Locator, info.LocalHash,
-                            info.CatalogLocation.Dependencies?.Count == (int)ContentCatalogProvider.DependencyHashIndex.Count);
-                    }
-                    _catalogApplyInFlight = true;
-                    return Addressables.UpdateCatalogs(frozen, true);
-                }, handle => SnapshotCatalogApply(handle, frozen, targets), appliesCatalog: true);
+                    return StartCatalogApply(frozen, targets);
+                }, handle => SnapshotCatalogApply(handle, frozen, targets), () => VerifyAppliedCatalogs(frozen, targets));
             }
             catch (Exception error)
             {
                 Fail(request, error);
             }
             return request;
+        }
+
+        internal bool? StartupCatalogUpdated
+        {
+            get; private set;
+        }
+
+        private IEnumerator PrepareSelectedCatalog(string id)
+        {
+            var selected = Addressables.GetLocatorInfo(id);
+            if (selected?.CatalogLocation == null)
+            {
+                throw new ResourceException(ResourceError.AddressNotFound,
+                    "An explicit catalog ID has no official catalog location: " + id);
+            }
+            if (!selected.CanUpdateContent)
+            {
+                // 官方检查会跳过无法更新的目录，不能将跳过解释为已是最新。
+                throw new ResourceException(ResourceError.InvalidConfiguration,
+                    "The selected catalog has no checkable local hash or remote location: " + id);
+            }
+
+            var locator = selected.Locator;
+            var catalogLocation = selected.CatalogLocation;
+            const int RemoteHashIndex = (int)ContentCatalogProvider.DependencyHashIndex.Remote;
+            var hashLocation = catalogLocation.Dependencies[RemoteHashIndex];
+            string localHash = selected.LocalHash;
+            void RequireCheckedCatalog()
+            {
+                var current = Addressables.GetLocatorInfo(id);
+                if (!ReferenceEquals(current, selected) || !current.CanUpdateContent ||
+                    !ReferenceEquals(current.Locator, locator) || current.LocalHash != localHash ||
+                    !ReferenceEquals(current.CatalogLocation, catalogLocation) ||
+                    !ReferenceEquals(current.CatalogLocation.Dependencies[RemoteHashIndex], hashLocation))
+                {
+                    throw new ResourceException(ResourceError.ConfigurationConflict,
+                        "The selected catalog changed while its update was being checked: " + id);
+                }
+            }
+
+            using var check = new ResourceRequest<IReadOnlyList<string>>
+            {
+                EventTrace = BeginEvent(ResourceEventSource.CatalogCheck)
+            };
+            yield return ObserveDelivery(check, () => Addressables.CheckForCatalogUpdates(true), SnapshotCatalogCheck,
+                ownsReturnedHandle: false, requiredState: ResourceSystemState.Initializing);
+            var available = check.TakeResult();
+            RequireCheckedCatalog();
+            if (!available.Contains(id, StringComparer.Ordinal))
+            {
+                StartupCatalogUpdated = false;
+                yield break;
+            }
+
+            var ids = new[] { id };
+            var targets = new (ResourceLocatorInfo Info, IResourceLocator Before, string LocalHash, bool HasRemoteHash)[1];
+            using var apply = new ResourceRequest<bool>
+            {
+                EventTrace = BeginEvent(ResourceEventSource.CatalogApply).WithKeys(ids)
+            };
+            yield return ObserveDelivery(apply, () =>
+            {
+                RequireCheckedCatalog();
+                return StartCatalogApply(ids, targets);
+            }, handle => SnapshotCatalogApply(handle, ids, targets), ownsReturnedHandle: false,
+                verifyAppliedCatalogs: () => VerifyAppliedCatalogs(ids, targets), requiredState: ResourceSystemState.Initializing);
+            StartupCatalogUpdated = apply.TakeResult();
+        }
+
+        private AsyncOperationHandle<List<IResourceLocator>> StartCatalogApply(string[] ids,
+            (ResourceLocatorInfo Info, IResourceLocator Before, string LocalHash, bool HasRemoteHash)[] targets)
+        {
+            for (var i = 0; i < ids.Length; i++)
+            {
+                var info = Addressables.GetLocatorInfo(ids[i]);
+                if (info?.CatalogLocation == null)
+                {
+                    throw new ResourceException(ResourceError.AddressNotFound,
+                        "An explicit catalog ID has no official catalog location: " + ids[i]);
+                }
+                targets[i] = (info, info.Locator, info.LocalHash,
+                    info.CatalogLocation.Dependencies?.Count == (int)ContentCatalogProvider.DependencyHashIndex.Count);
+            }
+            _catalogApplyInFlight = true;
+            return Addressables.UpdateCatalogs(ids, true);
         }
 
         private static IReadOnlyList<string> SnapshotCatalogCheck(AsyncOperationHandle<List<string>> handle)
@@ -289,6 +365,22 @@ namespace YLFramework.Resource
                 changed |= !string.Equals(target.LocalHash, remoteHash, StringComparison.Ordinal);
             }
             return changed;
+        }
+
+        private static void VerifyAppliedCatalogs(string[] ids,
+            (ResourceLocatorInfo Info, IResourceLocator Before, string LocalHash, bool HasRemoteHash)[] targets)
+        {
+            // SDK 会更新操作开始时捕获的登记，即使它已被替换。归还句柄后再核对业务实际可见的登记。
+            for (int i = 0; i < ids.Length; i++)
+            {
+                // Provider 可为更新后的 Locator 指定新 ID，原登记对象应仍是对外可见的那一个。
+                var installed = targets[i].Info;
+                if (!ReferenceEquals(Addressables.GetLocatorInfo(installed.Locator), installed))
+                {
+                    throw new ResourceException(ResourceError.ConfigurationConflict,
+                        "The selected catalog was removed or replaced during its update: " + ids[i]);
+                }
+            }
         }
 
         private static IList<AsyncOperationHandle> ReadCatalogOperationGroup(AsyncOperationHandle operation)
@@ -356,13 +448,15 @@ namespace YLFramework.Resource
         }
 
         private void QueueCatalogControl<TValue, TResult>(ResourceRequest<TResult> request,
-            Func<AsyncOperationHandle<TValue>> start, Func<AsyncOperationHandle<TValue>, TResult> snapshot, bool appliesCatalog = false)
+            Func<AsyncOperationHandle<TValue>> start, Func<AsyncOperationHandle<TValue>, TResult> snapshot,
+            Action verifyAppliedCatalogs = null)
         {
             _catalogControls.Enqueue(() =>
             {
                 if (request.IsDone)
                     return false;
-                Run(ObserveDelivery(request, start, snapshot, false, ReleaseCatalogControlAfterTurn, appliesCatalog), error => Fail(request, error));
+                Run(ObserveDelivery(request, start, snapshot, false, ReleaseCatalogControlAfterTurn, verifyAppliedCatalogs),
+                    error => Fail(request, error));
                 return true;
             });
             StartNextCatalogControl();
@@ -381,14 +475,22 @@ namespace YLFramework.Resource
 
         private IEnumerator ObserveDelivery<TValue, TResult>(ResourceRequest<TResult> request,
             Func<AsyncOperationHandle<TValue>> start, Func<AsyncOperationHandle<TValue>, TResult> snapshot, bool ownsReturnedHandle,
-            Action settled = null, bool appliesCatalog = false)
+            Action settled = null, Action verifyAppliedCatalogs = null,
+            ResourceSystemState requiredState = ResourceSystemState.Ready)
         {
             AddressablesHandleOwner<TValue> pin = null;
             try
             {
                 if (request.IsDone)
                     yield break;
-                RequireAvailable();
+                if (requiredState == ResourceSystemState.Ready)
+                {
+                    RequireAvailable();
+                }
+                else if (State != requiredState || !IsSessionActive)
+                {
+                    throw AdmissionError();
+                }
                 var manager = Addressables.ResourceManager;
                 var work = request.EventTrace.StartWork(ResourceEventPhase.Delivery);
                 var handle = start();
@@ -420,8 +522,10 @@ namespace YLFramework.Resource
                 TResult result;
                 try
                 {
-                    if (!IsSessionActive || State != ResourceSystemState.Ready)
+                    if (!IsSessionActive || State != requiredState)
+                    {
                         throw AdmissionError();
+                    }
                     if (handle.Status != AsyncOperationStatus.Succeeded)
                         throw new ResourceException(ResourceError.LoadFailed, "The official Addressables delivery operation failed.", handle.OperationException);
                     result = snapshot(handle);
@@ -432,8 +536,14 @@ namespace YLFramework.Resource
                     throw;
                 }
                 ReleaseDeliveryPin(ref pin, request);
-                if (appliesCatalog)
+                if (verifyAppliedCatalogs != null)
+                {
+                    if (!request.IsDone)
+                    {
+                        verifyAppliedCatalogs();
+                    }
                     _catalogApplyInFlight = false;
+                }
                 request.SetSuccess(result);
                 request.NotifyCompletion();
             }
@@ -445,8 +555,10 @@ namespace YLFramework.Resource
                 }
                 finally
                 {
-                    if (appliesCatalog)
+                    if (verifyAppliedCatalogs != null)
+                    {
                         _catalogApplyInFlight = false;
+                    }
                     settled?.Invoke();
                 }
             }

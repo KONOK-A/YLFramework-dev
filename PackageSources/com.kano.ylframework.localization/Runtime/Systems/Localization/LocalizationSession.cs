@@ -34,6 +34,7 @@ namespace YLFramework.Localization
         {
             get; set;
         }
+        internal bool IsConfiguring => _configurationDepth != 0;
         internal event Action Changed;
 
         /// <summary>本会话已释放后不能再次绑定。</summary>

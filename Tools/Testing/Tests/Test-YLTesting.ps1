@@ -191,6 +191,30 @@ class Sample {
             $probe = "$root/EditMode/Editor/Movement2D/Movement2DPlayerAcceptanceTests.cs"
             Assert-That (-not (Test-YLInventoryPath $daily $probe) -and (Test-YLInventoryPath $special $probe)) 'Daily and Special disagree about an exclusive Player input.'
         }
+        Test-Case 'SpecialCoreRequiresSessionLeaves' {
+            $config = Get-Content (Join-Path $PSScriptRoot '../TestSuites.json') -Raw | ConvertFrom-Json -DateKind String
+            $core = Resolve-YLUnityDefinition ($config.modules | Where-Object name -CEQ Core) Special
+            $root = Join-Path $PSScriptRoot '../../../Assets/Tests/YLFramework/EditMode'
+            $siblings = @(foreach ($file in 'Systems/Http/HttpSessionTests.cs', 'Editor/Core/CoreSerializedPropertyTests.cs') {
+                $cases = Get-YLTestDeclarations ([IO.File]::ReadAllText((Join-Path $root $file)))
+                $cases | Where-Object { $core.category -cin $_.categories }
+            })
+            Assert-That ('TwoRealPlaysInvalidateOldHttpTasksAndResetHooksWithoutDomainReload' -cin $siblings.method -and
+                'CurrentUIAcceptancePrefabKeepsBothObjectReferencesAndIdentity' -cin $siblings.method) 'Core sibling control cases are missing.'
+            $selection = @{ tests = @($siblings | ForEach-Object { @{ mode = 'EditMode'; fullName = $_.method } }) }
+            Assert-YLUnitySelectionModes $selection $core Special
+            Assert-Rejected { Assert-YLRequiredCategories $core Special $siblings.categories } 'Missing required Special/Core'
+            $cases = @(Get-YLTestDeclarations ([IO.File]::ReadAllText((Join-Path $root 'Core/CoreUISessionTests.cs'))) |
+                Where-Object { $core.category -cin $_.categories })
+            Assert-YLRequiredCategories $core Special ($siblings.categories + $cases.categories)
+            Assert-YLRequiredCategories $core Daily @()
+            foreach ($scenario in 'TwoPlaysUI', 'TwoPlaysStartup', 'HostDeactivated', 'HostDestroyed') {
+                $marker = "YL.Contract.Core.$scenario"
+                $remaining = @($cases | Where-Object { $marker -cnotin $_.categories })
+                Assert-That ($cases.Count -eq $remaining.Count + 1) "Expected an individual session leaf for $marker."
+                Assert-Rejected { Assert-YLRequiredCategories $core Special ($siblings.categories + $remaining.categories) } ([regex]::Escape($marker))
+            }
+        }
         Test-Case 'Critical data scenarios require their individual leaves even when sibling cases still exist' {
             $config = Get-Content (Join-Path $PSScriptRoot '../TestSuites.json') -Raw | ConvertFrom-Json -DateKind String
             $assets = $config.modules | Where-Object name -CEQ DataAssets
@@ -279,17 +303,97 @@ class DataRows {
             Sync-YLUnityHost $record @{} $identity '6000.3.27f1'
             Assert-That (-not [IO.Directory]::Exists($path) -and -not [IO.File]::Exists($path + '.meta')) 'The last tracked file left an empty folder in the host.'
         }
+        Test-Case 'Cold hosts persist required Play and input settings before binding the discovery fingerprint' {
+            $record = @{ path = Join-Path $sandbox 'ProfileInputs' }
+            $settings = [IO.Directory]::CreateDirectory((Join-Path $record.path 'ProjectSettings')).FullName
+            $editor = Join-Path $settings 'EditorSettings.asset'
+            $project = Join-Path $settings 'ProjectSettings.asset'
+            Assert-That (Test-YLUnityHostProfile $record 0 $false) 'An ordinary host needs no extra launch.'
+            Assert-That (-not (Test-YLUnityHostProfile $record 0 $true)) 'A missing profile cannot pass as persisted.'
+            foreach ($pair in @('0 1', '1 0', '1 3')) {
+                [IO.File]::WriteAllText($editor, "  m_EnterPlayModeOptionsEnabled: $($pair[0])`n  m_EnterPlayModeOptions: $($pair[2])`n")
+                Assert-That (-not (Test-YLUnityHostProfile $record 0 $true)) 'The enabled bit and exact reload policy must both match.'
+            }
+            [IO.File]::WriteAllText($editor, "  m_EnterPlayModeOptionsEnabled: 1`r`n  m_EnterPlayModeOptions: 1`r`n")
+            Assert-That (Test-YLUnityHostProfile $record 0 $true) 'A warm session host must be ready.'
+            Assert-That (-not (Test-YLUnityHostProfile $record 2 $true)) 'A session profile does not imply Both input.'
+            [IO.File]::WriteAllText($project, "  activeInputHandler: 2`n")
+            Assert-That (Test-YLUnityHostProfile $record 2 $true) 'The combined Core profile was not recognized.'
+            Assert-That (-not (Test-YLUnityHostProfile $record 1 $true)) 'Both cannot satisfy an Input System only run.'
+            [IO.File]::WriteAllText($project, "  activeInputHandler: 1`n")
+            Assert-That (Test-YLUnityHostProfile $record 1 $false) 'The Input System only profile was not recognized.'
+            Assert-That (-not (Test-YLUnityHostProfile $record 2 $false)) 'A single backend cannot satisfy the Both profile.'
+        }
+        Test-Case 'Selection and delivery entry points parse before taking any action' {
+            foreach ($relative in 'Invoke-YLTests.ps1', 'Invoke-P0NativeDelivery.ps1',
+                'ResourceEncryption/Invoke-FrozenDelivery.ps1', 'ResourceUpdates/Invoke-ContentUpdates.ps1') {
+                $errors = $null
+                $null = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot "../$relative"), [ref]$null, [ref]$errors)
+                Assert-That ($errors.Count -eq 0) "The maintained entry does not parse: $relative"
+            }
+        }
+        Test-Case 'Dedicated graphical UI Player never enters the default Core runs' {
+            $config = Get-Content (Join-Path $PSScriptRoot '../TestSuites.json') -Raw | ConvertFrom-Json -DateKind String
+            $player = @($config.modules | Where-Object name -CEQ CoreUIPlayer)
+            Assert-That ($player.Count -eq 1) 'Missing dedicated CoreUIPlayer suite.'
+            $core = $config.modules | Where-Object name -CEQ Core
+            $profile = Resolve-YLUnityDefinition $player[0] Special
+            Assert-That (($profile.suites -join ',') -ceq 'Special' -and $profile.graphics -and
+                $profile.specialBackend -ceq 'PlayerNative' -and ($profile.specialModes -join ',') -ceq 'EditMode' -and
+                $profile.category -ceq 'YL.Special.CoreUIPlayer' -and $profile.category -cin $core.excludedCategories -and
+                $profile.category -cne $core.specialCategory -and 'com.unity.inputsystem' -cin $profile.nativeUnityPackages) 'CoreUIPlayer leaked into ordinary Core or lost the graphical Input System.'
+            $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+            $sources = Get-SelectedSources -Repository $root -Definition $profile -Suite Special -EditorProfile $config.editors[-1]
+            foreach ($file in 'UIAcceptanceEntry.cs', 'UIInputAcceptance.cs', 'UIPanelReconcileBenchmark.cs', 'UIAcceptance.unity', 'YLFramework.UI.Acceptance.asmdef') {
+                Assert-That ("Assets/Tests/YLFramework/Acceptance/Core/$file" -cin $sources.inputs) "UI Player lost $file."
+            }
+        }
+        Test-Case 'SelectionParityAcrossProfiles' {
+            $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+            $config = Get-Content (Join-Path $root 'Tools/Testing/TestSuites.json') -Raw | ConvertFrom-Json -DateKind String
+            $core = $config.modules | Where-Object name -CEQ 'Core'
+            $definition = $config.modules | Where-Object name -CEQ 'Reddot'
+            $repository = $sandbox
+            $previous = $null
+            foreach ($editor in $config.editors) {
+                $native = Get-SelectedSources -Repository $root -Definition $core -EditorProfile $editor -Suite Special
+                $packages = @(Get-YLUnityPackageInputs $editor)
+                $session = 'Assets/Tests/YLFramework/EditMode/Core/CoreUISessionTests.cs'
+                Assert-That ($session -cin $native.tests -and $session -cin $native.inputs -and
+                    $packages[0] -cin $native.inputs -and $packages[1] -cin $native.inputs -and
+                    $native.configurationHash -cmatch '^[0-9a-f]{64}$') 'Core selection lost a session source, scoped configuration or target package input.'
+                if ($previous) {
+                    Assert-That ($previous.configurationHash -cne $native.configurationHash -and
+                        -not (Compare-Object $previous.tests $native.tests -CaseSensitive)) 'Editor identity must change independently of selected test sources.'
+                }
+                $previous = $native
+                $offline = Get-SelectedSources -Repository $root -Definition $definition -Suite Quick -EditorProfile $editor
+                Assert-That ('Tools/Testing/NUnitHost.cs' -cin $offline.inputs -and $session -cnotin $offline.inputs -and
+                    $packages[1] -cnotin $offline.inputs -and $offline.configurationHash -ceq '') 'Native inputs leaked into Quick.'
+            }
+        }
+        Test-Case 'Only standard Editor builds can use the pinned delivery profiles' {
+            $config = Get-Content (Join-Path $PSScriptRoot '../TestSuites.json') -Raw | ConvertFrom-Json -DateKind String
+            foreach ($editor in $config.editors) {
+                foreach ($profile in 'Unity2022', 'Unity6') {
+                    $expected = if ($profile -ceq 'Unity6') { '6000.3.27f1' } else { '2022.3.62f3' }
+                    if ($editor.version -ceq $expected) {
+                        $pinned = Get-YLUnityResourcePackageProfile $editor -StandardProfile $profile
+                        Assert-That ($pinned.addressables -ceq $editor.addressables -and
+                            $pinned.scriptableBuildPipeline -ceq $editor.scriptableBuildPipeline) 'Standard package versions changed.'
+                    } else {
+                        Assert-Rejected { Get-YLUnityResourcePackageProfile $editor -StandardProfile $profile } 'PrerequisiteNotMet:.*standard'
+                    }
+                }
+            }
+        }
         Test-Case 'Scoped inputs keep package installation complete without coupling unrelated editor and player cases' {
             $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
             $configuration = Get-Content -LiteralPath (Join-Path $repository 'Tools/Testing/TestSuites.json') -Raw | ConvertFrom-Json -DateKind String
             $profile = $configuration.editors | Where-Object version -CEQ '6000.3.27f1'
-            $tokens = $null; $errors = $null
-            $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repository 'Tools/Testing/Invoke-YLTests.ps1'), [ref]$tokens, [ref]$errors)
-            $selector = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Get-SelectedSources' }, $true)
-            . ([scriptblock]::Create($selector.Extent.Text))
             $definition = $configuration.modules | Where-Object name -CEQ 'Movement2D'
-            $daily = Get-SelectedSources -Native -EditorProfile $profile -NativeSuite Daily
-            $special = Get-SelectedSources -Native -EditorProfile $profile -NativeSuite Special
+            $daily = Get-SelectedSources -Repository $repository -Definition $definition -Suite Daily -EditorProfile $profile
+            $special = Get-SelectedSources -Repository $repository -Definition $definition -Suite Special -EditorProfile $profile
             $player = 'Assets/Tests/YLFramework/EditMode/Editor/Movement2D/Movement2DPlayerAcceptanceTests.cs'
             $physics = 'Assets/Tests/YLFramework/PlayMode/Utilities/MoveablePlatform/MovingPlatformTests.cs'
             $guide = 'PackageSources/com.kano.ylframework/Documentation~/Modules/UI.md'
@@ -306,7 +410,7 @@ class DataRows {
             }
             foreach ($name in 'Help', 'UPM', 'ResourceSamples') {
                 $definition = $configuration.modules | Where-Object name -CEQ $name
-                $full = Get-SelectedSources -Native -EditorProfile $profile -NativeSuite Daily
+                $full = Get-SelectedSources -Repository $repository -Definition $definition -Suite Daily -EditorProfile $profile
                 Assert-That ($guide -cin $full.inputs -and @($full.inputs | Where-Object { $_ -cmatch '/Samples~/' }).Count -gt 0) "$name must keep the full installed package identity."
             }
         }
@@ -655,6 +759,47 @@ class DataRows {
                 } finally { [IO.File]::WriteAllBytes($resolution, $saved) }
             }
         }
+        Test-Case 'A 2022 offline reference is bound to the exact approved UPM execution and its package files' {
+            $ws = Initialize-YLTestWorkspace (Join-Path $sandbox 'OfflineUpm') $repository
+            $owned = New-YLTestDirectory $ws Host 'UPM-2022'
+            $run = New-YLTestDirectory $ws Result 'Run-Daily-UPM-2022.3.62f3'
+            $root = $owned.path
+            $source = Join-Path $root 'Library/PackageCache/com.unity.nuget.newtonsoft-json@3.2.1'
+            $null = [IO.Directory]::CreateDirectory((Join-Path $source 'Runtime'))
+            $null = [IO.Directory]::CreateDirectory((Join-Path $root 'Packages'))
+            $project = Join-Path $root 'Packages/manifest.json'
+            $lock = Join-Path $root 'Packages/packages-lock.json'
+            $dll = Join-Path $source 'Runtime/Newtonsoft.Json.dll'
+            [IO.File]::WriteAllText($project, '{"dependencies":{"com.unity.nuget.newtonsoft-json":"3.2.1"}}')
+            [IO.File]::WriteAllText($lock, '{"dependencies":{"com.unity.nuget.newtonsoft-json":{"version":"3.2.1","source":"registry"}}}')
+            [IO.File]::WriteAllText((Join-Path $source 'package.json'), '{"name":"com.unity.nuget.newtonsoft-json","version":"3.2.1"}')
+            [IO.File]::Copy([Newtonsoft.Json.Linq.JObject].Assembly.Location, $dll)
+            $editor = (Get-Process -Id $PID).Path
+            $report = Join-Path $run.path 'summary.json'
+            $identity = @{ repository = $repository; toolchain = @($editor, $project, $lock, $dll | ForEach-Object {
+                @{ path = $_; sha256 = (Get-FileHash -LiteralPath $_).Hash.ToLowerInvariant() }
+            }) }
+            $receipt = @{ status = 'Passed'; action = 'Run'; suite = 'Daily'; module = 'UPM'; ownerId = $run.id
+                unity = @{ actualVersion = '2022.3.62f3'; executable = $editor }; host = $owned; inputIdentity = $identity }
+            $options = @{ Repository = $repository; Workspace = $ws; UpmReport = $report; Unity = $editor; UnityVersion = '2022.3.62f3'
+                PackageId = 'com.unity.nuget.newtonsoft-json'; RelativePath = 'Runtime/Newtonsoft.Json.dll' }
+            [IO.File]::WriteAllText($report, ($receipt | ConvertTo-Json -Depth 10))
+            $resolved = Get-YLInstalledPackageReference @options
+            Assert-That ($resolved.path -ieq $dll -and $report -in $resolved.evidence) 'An offline selection must fingerprint its original report.'
+            foreach ($fault in 'not-run','wrong-editor','other-host','other-repository','removed-dll','replaced-lock') {
+                $changed = $receipt | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashtable -DateKind String
+                switch ($fault) {
+                    'not-run' { $changed.action = 'Discover' }
+                    'wrong-editor' { $changed.unity.actualVersion = '6000.3.27f1' }
+                    'other-host' { $changed.host.id = 'mismatch' }
+                    'other-repository' { $changed.inputIdentity.repository = $sandbox }
+                    'removed-dll' { $changed.inputIdentity.toolchain = @($identity.toolchain | Where-Object path -INE $dll) }
+                    'replaced-lock' { $changed.inputIdentity.toolchain[2].sha256 = '0' * 64 }
+                }
+                [IO.File]::WriteAllText($report, ($changed | ConvertTo-Json -Depth 10))
+                Assert-Rejected { Get-YLInstalledPackageReference @options } 'Prerequisite|reference|report|receipt|identity'
+            }
+        }
         Test-Case 'Core and workbook hosts install only the packages their tests exercise' {
             $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
             $configuration = Read-YLPackageEvidenceJson (Join-Path $repoRoot 'Tools/Testing/TestSuites.json')
@@ -740,12 +885,7 @@ class DataRows {
             }
             $consumers = @($configuration.modules | Where-Object { 'packageInputs' -cin $_.PSObject.Properties.Name -and @($_.packageInputs) -ccontains 'com.kano.ylframework.overlap' })
             Assert-That (($consumers.name | Sort-Object) -join ',' -ceq 'Behavior,BehaviorPlayer,Overlap,OverlapMovement,OverlapPlayer') 'Do not install Overlap merely to preserve an absent feature identity.'
-            $tokens = $null; $errors = $null
-            $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repository 'Tools/Testing/Invoke-YLTests.ps1'), [ref]$tokens, [ref]$errors)
-            Assert-That ($errors.Count -eq 0) 'The maintained entry does not parse.'
-            $function = $syntax.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-SelectedSources' }, $true)
-            . ([scriptblock]::Create($function.Extent.Text))
-            $selected = Get-SelectedSources
+            $selected = Get-SelectedSources -Repository $repository -Definition $definition -Suite Daily -EditorProfile @($configuration.editors | Where-Object version -CEQ '6000.3.27f1')[0]
             Assert-That (@($selected.runtime) -ccontains 'PackageSources/com.kano.ylframework.overlap/Runtime/Detection/OverlapDetector2D.cs') 'The native input must bind its actual current Detector.'
             Assert-That (-not (@($selected.runtime) -match '/Utilities/Overlap/')) 'Retired Overlap sources cannot remain in the selected compilation.'
             foreach ($input in @('PackageSources/com.kano.ylframework.overlap/Runtime/Detection/OverlapDetector2D.cs',
@@ -873,13 +1013,8 @@ class DataRows {
                 @($definition.playTests).Count -eq 0) 'ResourceUpdates must select exactly the four declared EditMode suites.'
             Assert-That (@($definition.sourceEnvironment).Count -eq 0 -and
                 ($definition.outputEnvironment -join ',') -ceq 'YL_TEST_OUTPUT_ROOT') 'ResourceUpdates must not need legacy release paths or credentials.'
-            $tokens = $null; $errors = $null
-            $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repository 'Tools/Testing/Invoke-YLTests.ps1'), [ref]$tokens, [ref]$errors)
-            Assert-That ($errors.Count -eq 0) 'The maintained test entry does not parse.'
-            $function = $syntax.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-SelectedSources' }, $true)
-            . ([scriptblock]::Create($function.Extent.Text))
             $profile = @($configuration.editors | Where-Object version -CEQ '6000.3.27f1')[0]
-            $selected = Get-SelectedSources -Native -EditorProfile $profile
+            $selected = Get-SelectedSources -Repository $repository -Definition $definition -Suite Special -EditorProfile $profile
             Assert-That (($selected.tests -join ',') -ceq ($expected -join ',')) 'The actual selector must execute all four ResourceUpdates suites.'
             foreach ($source in $expected + @($contentBuilder, 'Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs')) {
                 Assert-That (@($selected.inputs) -ccontains $source -and @($selected.inputs) -ccontains ($source + '.meta')) "The actual native input identity lost source or metadata: $source"
@@ -895,7 +1030,7 @@ class DataRows {
             $definition = @($configuration.modules | Where-Object name -CEQ 'ResourceCurrentPublication')[0]
             Assert-That ($definition.specialBackend -ceq 'SessionNative' -and $definition.specialCategory -ceq 'YL.Special.ResourceCurrent' -and
                 $definition.nativeLayout -ceq 'Framework' -and ($definition.packageInputs -join ',') -ceq 'com.kano.ylframework') 'Current Resource authors and actual Players require their own main-only native selection.'
-            $selected = Get-SelectedSources -Native -EditorProfile $profile
+            $selected = Get-SelectedSources -Repository $repository -Definition $definition -Suite Special -EditorProfile $profile
             $current = @(
                 'Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceCurrentPublicationTests.cs'
                 'Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchPlayModeScriptTests.cs'
@@ -939,17 +1074,11 @@ class DataRows {
             $productAssembly = "$product/YLFramework.Resource.Encryption.Editor.asmdef"
             $extension = "$product/EncryptedDeliveryWorkbenchExtension.cs"
             $shared = 'Assets/Tests/YLFramework/Fixtures/Shared'
-            $tokens = $null
-            $errors = $null
-            $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repository 'Tools/Testing/Invoke-YLTests.ps1'), [ref]$tokens, [ref]$errors)
-            Assert-That ($errors.Count -eq 0) 'The maintained test entry does not parse.'
-            $function = $syntax.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-SelectedSources' }, $true)
-            . ([scriptblock]::Create($function.Extent.Text))
             $workbenchTests = @('ResourceWorkbenchDiagnosticsViewTests.cs', 'ResourceWorkbenchSnapshotTests.cs', 'ResourceWorkbenchExtensionTests.cs')
             foreach ($version in @('6000.3.27f1', '2022.3.62f3')) {
                 $profile = @($configuration.editors | Where-Object version -CEQ $version)[0]
                 $definition = $main
-                $selected = Get-SelectedSources -Native -EditorProfile $profile
+                $selected = Get-SelectedSources -Repository $repository -Definition $definition -Suite Daily -EditorProfile $profile
                 foreach ($test in $workbenchTests) {
                     $source = "Assets/Tests/YLFramework/EditMode/Editor/Resource/$test"
                     Assert-That ($source -cin $selected.tests -and ($source + '.meta') -cin $selected.inputs) "The main-only suite omits $source in Unity $version."
@@ -957,7 +1086,7 @@ class DataRows {
                 Assert-That (@($selected.inputs | Where-Object { $_.StartsWith("PackageSources/$encryptionId/", [StringComparison]::Ordinal) }).Count -eq 0 -and
                     $integration -cnotin $selected.inputs) 'The main-only test host must exclude encryption code and its integration fixture.'
                 $definition = $installed
-                $selected = Get-SelectedSources -Native -EditorProfile $profile
+                $selected = Get-SelectedSources -Repository $repository -Definition $definition -Suite Daily -EditorProfile $profile
                 Assert-That (($selected.tests -join ',') -ceq $integration) "The encryption integration host must select its actual fixture in Unity $version."
                 foreach ($source in @($integration, $assembly, $productAssembly, $extension,
                     "$shared/PackageTestPaths.cs", "$shared/YLFramework.Tests.Fixtures.asmdef")) {
@@ -1015,13 +1144,8 @@ class DataRows {
             $current = 'Assets/Tests/YLFramework/EditMode/Systems/Audio/AudioAcceptanceResourceTests.cs'
             Assert-That (($definition.editTests -join ',') -ceq "$source,$current" -and @($definition.playTests).Count -eq 0) 'The native fixture and formal current Player must remain explicit, separately selected inputs.'
             Assert-That ((Test-YLDeclaredCategory (Join-Path $repository $source) 'YL.Special.AudioNative')) 'The native category must select real existing tests.'
-            $tokens = $null; $errors = $null
-            $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repository 'Tools/Testing/Invoke-YLTests.ps1'), [ref]$tokens, [ref]$errors)
-            Assert-That ($errors.Count -eq 0) 'The maintained entry does not parse.'
-            $function = $syntax.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-SelectedSources' }, $true)
-            . ([scriptblock]::Create($function.Extent.Text))
             $profile = @($configuration.editors | Where-Object version -CEQ '6000.3.27f1')[0]
-            $selected = Get-SelectedSources -Native -EditorProfile $profile
+            $selected = Get-SelectedSources -Repository $repository -Definition $definition -Suite Special -EditorProfile $profile
             Assert-That (@($selected.tests).Count -eq 2 -and @($selected.tests) -ccontains $source -and @($selected.tests) -ccontains $current) 'The actual native selector must execute the original fixture and the current saved input.'
             foreach ($relative in @($source, $current, 'Assets/Tests/YLFramework/Acceptance/Core/AudioAcceptanceEntry.cs', 'Assets/Tests/YLFramework/EditMode/Systems/Audio/AudioCoreTests.cs',
                 'Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs',
@@ -1046,16 +1170,11 @@ class DataRows {
         }
         Test-Case 'Quick excludes the disabled adapter from compilation but binds its complete product input' {
             $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-            $tokens = $null; $errors = $null
-            $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repository 'Tools/Testing/Invoke-YLTests.ps1'), [ref]$tokens, [ref]$errors)
-            Assert-That ($errors.Count -eq 0) 'The maintained entry does not parse.'
-            $function = $syntax.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-SelectedSources' }, $true)
-            . ([scriptblock]::Create($function.Extent.Text))
             $configuration = [IO.File]::ReadAllText((Join-Path $repository 'Tools/Testing/TestSuites.json')) | ConvertFrom-Json -DateKind String
             $adapter = 'PackageSources/com.kano.ylframework/Runtime/Systems/Action/Integration/DOTween/DOTweenAction.cs'
             foreach ($module in @('Domain', 'Behavior')) {
                 $definition = @($configuration.modules | Where-Object name -CEQ $module)[0]
-                $selected = Get-SelectedSources
+                $selected = Get-SelectedSources -Repository $repository -Definition $definition -Suite Quick -EditorProfile @($configuration.editors | Where-Object version -CEQ '6000.3.27f1')[0]
                 Assert-That ($selected.runtime -cnotcontains $adapter) "$module Quick unexpectedly compiles a disabled external-SDK adapter."
                 Assert-That ($selected.inputs -ccontains $adapter -and $selected.inputs -ccontains ($adapter + '.meta')) "$module must still hash the full product input."
                 $saveAdapter = 'PackageSources/com.kano.ylframework.reddot/Runtime/Integration/Save/ReddotSaveExtensions.cs'
@@ -1175,12 +1294,7 @@ class DataRows {
             Assert-That ($definition.category -ceq 'YL.Module.Data' -and @($definition.assemblies).Count -eq 0 -and
                 'nativeAssemblies' -cnotin $definition.PSObject.Properties.Name -and ($definition.modes -join ',') -ceq 'EditMode') 'Data Daily must keep its positive category after native request normalization, not replace it with an empty assembly selection.'
             Assert-That (($definition.editTests -join ',') -ceq 'Assets/Tests/YLFramework/EditMode/Editor/Data' -and @($definition.playTests).Count -eq 0) 'Independent Save, DataAssets and Localization directories still execute again in Data Daily.'
-            $tokens = $null; $errors = $null
-            $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repository 'Tools/Testing/Invoke-YLTests.ps1'), [ref]$tokens, [ref]$errors)
-            Assert-That ($errors.Count -eq 0) 'The maintained entry does not parse.'
-            $function = $syntax.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-SelectedSources' }, $true)
-            . ([scriptblock]::Create($function.Extent.Text))
-            $selected = Get-SelectedSources -Native -EditorProfile @($configuration.editors | Where-Object version -CEQ '6000.3.27f1')[0]
+            $selected = Get-SelectedSources -Repository $repository -Definition $definition -Suite Daily -EditorProfile @($configuration.editors | Where-Object version -CEQ '6000.3.27f1')[0]
             foreach ($file in @('DataSourceOwnershipTests.cs', 'SerializedDictionarySaveTests.cs', 'SaveManagerFacadeTests.cs')) {
                 $path = 'Assets/Tests/YLFramework/EditMode/Editor/Data/' + $file
                 Assert-That (@($selected.tests) -ccontains $path -and (Test-YLDeclaredCategory (Join-Path $repository $path) 'YL.Module.Data')) "A current composition consumer silently disappeared: $path"
@@ -1209,14 +1323,9 @@ class DataRows {
             Assert-That ('modes' -cin $definition.PSObject.Properties.Name -and ($definition.modes -join ',') -ceq 'EditMode' -and @($definition.playTests).Count -eq 0 -and ($definition.nativeAssemblies -join ',') -ceq 'YLFramework.Tests.EditMode') 'Behavior Daily must execute authored and dual-FSM combinations, not standalone physics suites.'
             $quickOnly = @('Assets/Tests/YLFramework/EditMode/Utilities/CharacterController2D/CharacterMotorOfflineTests.cs', 'Assets/Tests/YLFramework/EditMode/Utilities/MoveablePlatform/MovingPlatformOfflineTests.cs')
             foreach ($source in $quickOnly) { Assert-That (@($definition.testSupport) -ccontains $source) "Quick lost its distinct managed mathematics evidence: $source" }
-            $tokens = $null; $errors = $null
-            $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repository 'Tools/Testing/Invoke-YLTests.ps1'), [ref]$tokens, [ref]$errors)
-            Assert-That ($errors.Count -eq 0) 'The maintained entry does not parse.'
-            $function = $syntax.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-SelectedSources' }, $true)
-            . ([scriptblock]::Create($function.Extent.Text))
-            $quick = Get-SelectedSources
+            $quick = Get-SelectedSources -Repository $repository -Definition $definition -Suite Quick -EditorProfile @($configuration.editors | Where-Object version -CEQ '6000.3.27f1')[0]
             foreach ($source in $quickOnly) { Assert-That (@($quick.tests) -ccontains $source) "Actual Quick compilation lost its test support: $source" }
-            $native = Get-SelectedSources -Native -EditorProfile @($configuration.editors | Where-Object version -CEQ '6000.3.27f1')[0]
+            $native = Get-SelectedSources -Repository $repository -Definition $definition -Suite Daily -EditorProfile @($configuration.editors | Where-Object version -CEQ '6000.3.27f1')[0]
             foreach ($source in $quickOnly) { Assert-That (@($native.tests) -cnotcontains $source -and @($native.inputs) -cnotcontains $source) "Quick mathematics still repeats in native Behavior: $source" }
             Assert-That (@($native.tests) -ccontains 'Assets/Tests/YLFramework/EditMode/Systems/Behavior/DualFsmLegacyTests.cs' -and @($native.inputs) -ccontains 'Assets/Tests/YLFramework/EditMode/Editor/Behavior/BehaviorAuthoringTests.cs') 'The real dual-FSM or authored consumer was discarded.'
             $player = @($configuration.modules | Where-Object name -CEQ 'BehaviorPlayer')[0]
@@ -1695,7 +1804,9 @@ class DataRows {
             $fixture = Join-Path $player 'Probe.ps1'
             [IO.File]::WriteAllText($fixture, @'
 param($mode, [switch]$batchmode, [switch]$nographics, $ylTestResult, $logFile)
-if (-not $batchmode -or $nographics -eq ($mode -eq 'graphics')) { exit 23 }
+if ($mode -eq 'windowed') {
+    if ($batchmode -or $nographics) { exit 23 }
+} elseif (-not $batchmode -or $nographics -eq ($mode -eq 'graphics')) { exit 23 }
 [IO.File]::WriteAllText($logFile, "log-$mode")
 if ($mode -ne 'missing') { [IO.File]::WriteAllText($ylTestResult, "raw-$mode") }
 if ($mode -eq 'timeout') { [Threading.Thread]::Sleep(30000) }
@@ -1713,8 +1824,11 @@ if ($mode -eq 'failed') { exit 17 }
                 $start.WorkingDirectory = $player
                 $start.Arguments = "-NoLogo -NoProfile -NonInteractive -File `"$fixture`" $Mode"
                 $timeout = if ($Mode -cin 'timeout', 'archive-timeout') { 2500 } else { 15000 }
-                return [YLFramework.Testing.Editor.PlayerProcess]::Run($start, $output, '-ylTestResult', 'Probe', $Round, ($Mode -ceq 'graphics'), 'player', $timeout)
+                return [YLFramework.Testing.Editor.PlayerProcess]::Run($start, $output, '-ylTestResult', 'Probe', $Round,
+                    ($Mode -cin 'graphics','windowed'), 'player', $timeout, ($Mode -ceq 'windowed'))
             }
+            $window = Invoke-Probe windowed 7
+            Assert-That ($window.Item1 -gt 0 -and $window.Item3 -eq 0 -and [IO.File]::ReadAllText($window.Item2) -ceq 'raw-windowed') 'Windowed Player observation was incomplete.'
             $result = Invoke-Probe graphics 1
             Assert-That ($result.Item1 -gt 0 -and [IO.File]::ReadAllText($result.Item2) -ceq 'raw-graphics') 'Missing actual PID or raw report.'
             Assert-Rejected { Invoke-Probe failed 2 } 'exit code 17'
@@ -2031,6 +2145,12 @@ if ($mode -eq 'failed') { exit 17 }
                 packageInputs = @('com.kano.ylframework'); sampleInputs = @()
             }
             if ($NativeSdk) { $definition | Add-Member -NotePropertyName nativeSdk -NotePropertyValue $NativeSdk }
+            if ($Fault -ceq 'missing-special-leaf') {
+                $definition | Add-Member -NotePropertyMembers @{
+                    name = 'Fixture'; specialModes = @('EditMode', 'PlayMode')
+                    requiredSpecialCategories = @('YL.Contract.Fixture.Leaf')
+                }
+            }
             if ($NativeSdk -ceq 'HybridCLR') {
                 $definition | Add-Member -NotePropertyName specialModes -NotePropertyValue @('EditMode', 'PlayMode')
                 $definition.packageInputs = @('com.kano.ylframework.hybridclr')
@@ -2063,13 +2183,17 @@ if ($mode -eq 'failed') { exit 17 }
                 'boolean-profile' { $editor.productVersion = $true }
                 'missing-packages' { [IO.File]::Delete((Join-Path $repository 'Tools/Testing/Profiles/Unity2022/packages-lock.json')) }
             }
-            $tokens = $null; $errors = $null
-            $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../Invoke-YLTests.ps1'), [ref]$tokens, [ref]$errors)
-            Assert-That ($errors.Count -eq 0) 'The CLI source selection must parse.'
-            $definitionAst = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-SelectedSources' }, $true)
-            Assert-That ($null -ne $definitionAst) 'The real CLI source selector is missing.'
-            . ([scriptblock]::Create($definitionAst.Extent.Text))
             $state = @{ calls = 0 }
+            if ($Fault -ceq 'after-source-recheck') {
+                $readIdentity = ${function:Get-YLTestInputIdentity}
+                function Get-YLTestInputIdentity($Repository, $Paths, $Toolchain, $Profile, $ConfigurationHash) {
+                    $checked = & $readIdentity @PSBoundParameters
+                    if ($state.calls -eq 1 -and $Toolchain.Count -eq 1) {
+                        [IO.File]::AppendAllText((Join-Path $Repository 'PackageSources/com.kano.ylframework/Runtime/Product.cs'), ' // B')
+                    }
+                    return $checked
+                }
+            }
             function Invoke-TestingProcess([string] $Exe, [string[]] $Arguments, [scriptblock] $OnPoll) {
                 $state.calls++
                 $requestPath = $Arguments[[Array]::IndexOf($Arguments, '-ylTestRequest') + 1]
@@ -2102,6 +2226,7 @@ if ($mode -eq 'failed') { exit 17 }
                     scriptableBuildPipelineVersion = $(if ($Fault -ceq 'sbp-loaded-version') { '0.0.0' } else { Get-YLUnityScriptableBuildPipelineVersion $editor })
                     scriptableBuildPipelineSource = 'Registry'
                 }
+                if ($Fault -ceq 'missing-special-leaf') { $response.selectedCategories = @('YL.Special.Fixture') }
                 Write-YLTestJson -Path (Join-Path $request.output 'response.json') -Value $response
                 if ($request.action -ceq 'Discover') {
                     switch -CaseSensitive ($Fault) {
@@ -2147,10 +2272,17 @@ if ($mode -eq 'failed') { exit 17 }
             }
             $summary = [ordered]@{ xml = @() }
             $fixtureSuite, $fixtureModule = if ($NativeSdk -ceq 'HybridCLR') { 'Special', 'HybridCLR' } else { 'Daily', 'Fixture' }
+            if ($Fault -ceq 'missing-special-leaf') { $fixtureSuite = 'Special' }
             try {
                 Invoke-YLUnitySuite -Repository $repository -Definition $definition -EditorProfile $editor -Unity (Join-Path $repository 'Unity.exe') `
                     -WorkspaceRoot $fixtureWorkspace -Action Run -Suite $fixtureSuite -Module $fixtureModule -TimeoutSeconds 15 -Selection '' -KeepArtifacts $false -Summary $summary
             } catch {
+                if ($Fault -ceq 'after-source-recheck') {
+                    $saved = Get-Content -LiteralPath $summary.summary -Raw | ConvertFrom-Json -DateKind String
+                    Assert-That ($saved.status -ceq 'Failed' -and $saved.inputDrift.mode -ceq 'EditMode' -and
+                        $saved.inputDrift.sources.path -ccontains 'PackageSources/com.kano.ylframework/Runtime/Product.cs' -and
+                        $state.calls -eq 1) 'Source drift must fail the first mode with evidence.'
+                }
                 if ($Fault -cin @('unknown-profile', 'mismatched-profile', 'boolean-profile', 'missing-packages', 'sdk-declaration', 'sdk-source', 'sdk-approval')) {
                     Assert-That ($state.calls -eq 0 -and -not [IO.Path]::Exists($fixtureWorkspace)) 'An invalid package source was rejected only after workspace creation or engine invocation.'
                 }
@@ -2158,6 +2290,127 @@ if ($mode -eq 'failed') { exit 17 }
             }
             $hostManifest = [IO.File]::ReadAllText((Join-Path $summary.host.path 'Packages/manifest.json')) | ConvertFrom-Json -DateKind String
             return [pscustomobject]@{ summary = $summary; manifest = $hostManifest; calls = $state.calls; root = $root }
+        }
+
+        Test-Case 'Special discovery rejects a missing required leaf before running the first mode' {
+            Assert-Rejected { Invoke-NativePackageFixture -Fault 'missing-special-leaf' } 'Missing required Special/Fixture test category: YL.Contract.Fixture.Leaf'
+        }
+        Test-Case 'PlayerWithoutQuitEvidenceFails' {
+            $id = [Guid]::NewGuid().ToString('N')
+            $version = '6000.3.27f1'
+            $editor = @{ schemaVersion = 1L; resultId = $id; unityVersion = $version; pid = 321L; backend = 'IL2CPP'
+                target = 'StandaloneWindows64'; stripping = 'Medium'; exitCode = 0L }
+            $player = @{ schemaVersion = 1L; resultId = $id; unityVersion = $version; pid = 321L; backend = 'IL2CPP'
+                status = 'PLAYER_PASS'; platform = 'WindowsPlayer'; development = $true; batchMode = $false; graphicsDevice = 'Direct3D11' }
+            $log = @('UI34 ROOT_HUD_MODAL_PASS', 'UI34 NESTED_PANEL_OWNERSHIP_PASS', 'UI34 OPEN_CLOSE_ORDER_PASS',
+                'UI34 INPUT_TEXT_FIELD_PASS InputField', 'UI34 INPUT_DROPDOWN_PASS InputSystemUIInputModule Dropdown',
+                'UI34 INPUT_TEXT_FIELD_PASS TMP_InputField', 'UI34 INPUT_DROPDOWN_PASS InputSystemUIInputModule TMP_Dropdown',
+                'UI34 TMP_HANDOFF_END_EDIT_PASS', 'UI34 INPUT_ROUTING_PASS', 'UI34 INPUT_HANDOFF_FOCUS_PASS',
+                'UI34 BUTTON_REPARENT_PASS', 'UI34 INPUT_REBOUND_PASS', 'UI34 INPUT_REENTRANT_GATE_PASS', 'UI34 INPUT_TEXT_PASS',
+                'UI34 INPUT_DROPDOWN_PASS StandaloneInputModule Dropdown', 'UI34 INPUT_DROPDOWN_PASS StandaloneInputModule TMP_Dropdown',
+                'UI34 INPUT_LEGACY_PASS StandaloneInputModule', 'UI34 INPUT_LEGACY_PASS TouchInputModule', 'UI34 INPUT_HANDOFF_PASS',
+                'UI34 PLAYER_READY_FOR_QUIT', 'UI34 PLAYER_PASS', 'UI34 QUIT_PENDING_PASS')
+            Assert-YLUIPlayerEvidence $editor $player $log $id $version
+            foreach ($marker in $log) {
+                $missing = @($log | Where-Object { $_ -cne $marker })
+                Assert-Rejected { Assert-YLUIPlayerEvidence $editor $player $missing $id $version } 'marker|quit evidence'
+            }
+            foreach ($fault in @(@{ pid = 322L }, @{ status = 'FAILED' }, @{ backend = 'Mono' }, @{ batchMode = $true },
+                @{ development = 'true' }, @{ graphicsDevice = 'Null' }, @{ resultId = ('a' * 32) }, @{ unityVersion = '2022.3.62f3' })) {
+                $bad = $player.Clone()
+                foreach ($key in $fault.Keys) { $bad[$key] = $fault[$key] }
+                Assert-Rejected { Assert-YLUIPlayerEvidence $editor $bad $log $id $version } 'identity|Development Player'
+            }
+            foreach ($code in @(1L, $false, '0')) {
+                $bad = $editor.Clone()
+                $bad.exitCode = $code
+                Assert-Rejected { Assert-YLUIPlayerEvidence $bad $player $log $id $version } 'process exit'
+            }
+            $reordered = $log.Clone()
+            $reordered[-2], $reordered[-1] = $reordered[-1], $reordered[-2]
+            Assert-Rejected { Assert-YLUIPlayerEvidence $editor $player $reordered $id $version } 'out of order'
+            Assert-Rejected { Assert-YLUIPlayerEvidence $editor $player ($log + 'UI34 FAILED: after quit') $id $version } 'reported a failure'
+        }
+        Test-Case 'RejectDriftBetweenDiscoveryAndEffectiveIdentity: Unity' {
+            Assert-Rejected { Invoke-NativePackageFixture -Fault 'after-source-recheck' } 'Stale test selection'
+        }
+        Test-Case 'Effective identity retains checked tools and scoped configuration while hashing only new artifacts' {
+            $fixture = New-ResultFixture
+            $tool = Join-Path $fixture.root 'tool.dll'
+            $artifact = Join-Path $fixture.root 'compiled.dll'
+            $parameters = @{ Repository = $fixture.root; Paths = $fixture.paths; ConfigurationHash = 'a' * 64; Profile = 'Fixture' }
+            $baseline = Get-YLTestInputIdentity @parameters -Toolchain @($tool)
+            Assert-Rejected { Complete-YLTestInputIdentity $baseline @($artifact) } 'not find|does not exist|missing'
+            Assert-Rejected { Complete-YLTestInputIdentity $baseline @($tool) } 'Duplicate toolchain'
+            [IO.File]::WriteAllText($artifact, 'A')
+            $expected = Get-YLTestInputIdentity @parameters -Toolchain @($artifact, $tool)
+            [IO.File]::WriteAllText($tool, 'B')
+            $effective = Complete-YLTestInputIdentity $baseline @($artifact)
+            Assert-That ($effective.sha256 -ceq $expected.sha256 -and $effective.configuration.sha256 -ceq $parameters.ConfigurationHash -and
+                $baseline.toolchain.Count -eq 1 -and $effective.toolchain.Count -eq 2) 'Checked toolchain or configuration identity changed.'
+            $selection = New-YLTestSelection $effective $fixture.selection.tests
+            $current = Get-YLTestInputIdentity @parameters -Toolchain @($artifact, $tool)
+            Assert-Rejected { Assert-YLTestSelection $selection $current } 'Stale test selection'
+        }
+
+        # 复用 CLI 的冷编译、缓存校验、发现、XML 和最终输入检查，只替换编译器与进程边界。
+        function Invoke-OfflineIdentityFixture($Fixture, [switch] $Drift) {
+            $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../Invoke-YLTests.ps1'), [ref]$null, [ref]$null)
+            $start = $syntax.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq '$baseIdentity' }, $true)
+            $body = $start.Parent.Statements | Where-Object { $_.Extent.StartOffset -ge $start.Extent.StartOffset }
+            $repository = $Fixture.root
+            $root = $repository + '-workspace'
+            $Action, $Suite, $Module, $profile = 'Run', 'Quick', 'Fixture', 'Mono'
+            $definition = [pscustomobject]@{ name = $Module }
+            $editor = @{ version = '2022.3.62f3' }
+            $NUnitAssembly = Join-Path $repository 'nunit.dll'
+            $shared = Join-Path $repository 'tool.dll'
+            [IO.File]::WriteAllText($NUnitAssembly, 'fixture')
+            $toolFiles = @($shared, $NUnitAssembly)
+            $runtimeFrameworkReferences = $runtimeReferences = $references = @()
+            $dotnetProfile = $KeepArtifacts = $false
+            $Selection = $offlineRunner = ''
+            $suiteClock = New-YLTestClock
+            $workspace = $runLease = $cacheLease = $null
+            $summary = [ordered]@{}
+            function Get-SelectedSources { @{ inputs = $Fixture.paths; runtime = @('Product.cs'); tests = @('Product.cs') } }
+            function Compile-OfflineAssembly($Output, $Sources, $References, [switch] $Executable) {
+                [IO.File]::Copy($Sources[0], $Output)
+            }
+            function Get-FileHash($LiteralPath, $Algorithm) {
+                $hash = Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm
+                if ($Drift -and [IO.Path]::GetDirectoryName($LiteralPath) -eq $build) {
+                    [IO.File]::WriteAllText((Join-Path $repository 'Product.cs'), 'class ProductB {}')
+                }
+                return $hash
+            }
+            function Get-OfflineSelection($Executable, $InputIdentity) {
+                New-YLTestSelection $InputIdentity @([pscustomobject]@{ assembly = 'Fixture'; fullName = 'F.A'; mode = 'Offline'; runState = 'Runnable' })
+            }
+            function Invoke-TestingProcess($Exe, $Arguments) {
+                [IO.File]::WriteAllText((Join-Path $run.path 'results.xml'),
+                    '<test-run result="Passed" total="1" passed="1" failed="0" skipped="0" inconclusive="0"><test-suite type="Assembly" name="Fixture.exe" result="Passed"><test-case fullname="F.A" result="Passed"/></test-suite></test-run>')
+                return $Fixture.process
+            }
+            $sources = Get-SelectedSources -Repository $repository -Definition $definition -Suite $Suite -EditorProfile $editor
+            try {
+                . ([scriptblock]::Create(($body.Extent.Text -join "`n")))
+                return $summary
+            } finally {
+                if ($cacheLease) { $cacheLease.Dispose() }
+                if ($runLease) { $runLease.Dispose() }
+            }
+        }
+        Test-Case 'RejectDriftBetweenDiscoveryAndEffectiveIdentity: offline cold' {
+            Assert-Rejected { Invoke-OfflineIdentityFixture (New-ResultFixture) -Drift } 'Stale test selection'
+        }
+        Test-Case 'RejectDriftBetweenDiscoveryAndEffectiveIdentity: offline cache' {
+            $fixture = New-ResultFixture
+            $cold = Invoke-OfflineIdentityFixture $fixture
+            $hot = Invoke-OfflineIdentityFixture $fixture
+            Assert-That ($cold.status -ceq 'Passed' -and -not $cold.cacheHit -and $hot.status -ceq 'Passed' -and $hot.cacheHit -and
+                $cold.inputIdentity.sha256 -ceq $hot.inputIdentity.sha256) 'Cold and cached identities must agree for identical inputs.'
+            Assert-Rejected { Invoke-OfflineIdentityFixture $fixture -Drift } 'Stale test selection'
         }
 
         Test-Case 'Player timings preserve complete observations without treating a truncated line as a successful run' {

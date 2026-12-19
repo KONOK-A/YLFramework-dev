@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using YLFramework.Foundation;
 
 namespace YLFramework.Mission
 {
@@ -31,10 +30,6 @@ namespace YLFramework.Mission
         [HideInInspector]
         [global::YLFramework.Excel.ExcelColumnName("param")] public List<MissionParameter> parameters = new List<MissionParameter>();
 
-        private Dictionary<int, MissionConfigData> _missionsDic = new Dictionary<int, MissionConfigData>();
-
-        private Dictionary<string, MissionParameter> _paramDic = new Dictionary<string, MissionParameter>();
-
         /// <summary>
         /// 显示名
         /// </summary>
@@ -46,84 +41,111 @@ namespace YLFramework.Mission
         [global::YLFramework.Excel.ExcelColumnName("type_script_guid")] public string typeScriptGuid;
 
 
-        /// <summary>
-        /// 查询任务配置
-        /// </summary>
-        /// <param name="id">任务id</param>
-        /// <returns>源任务定义，未找到时为 null。</returns>
-        /// <exception cref="Exception">首次建立缓存时发现重复任务 ID。</exception>
-        /// <remarks>非空缓存不会自动跟随列表或 ID 修改，修改后需调用 ClearCache。</remarks>
+        private Dictionary<int, MissionConfigData> _index;
+        private (MissionConfigData Row, int? Id)[] _snapshot;
+        private Dictionary<string, MissionParameter> _parameterIndex;
+        private (MissionParameter Row, string Name)[] _parameterSnapshot;
+
+        /// <summary>按根内 ID 借读共享定义。编辑列表或条目后重新核对，重复 ID 会阻止整个索引发布。</summary>
+        /// <exception cref="InvalidOperationException">多个有效条目使用同一 ID。</exception>
         public MissionConfigData GetMissionConfigData(int id)
         {
-
-            if (_missionsDic.Count == 0)
+            if (!CacheMatches())
             {
-                foreach (var item in missions)
+                var index = new Dictionary<int, MissionConfigData>();
+                var snapshot = new (MissionConfigData, int?)[missions?.Count ?? 0];
+                for (var i = 0; i < snapshot.Length; i++)
                 {
-                    if (item == null)
+                    var row = missions[i];
+                    snapshot[i] = (row, row ? row.id : (int?)null);
+                    if (row && !index.TryAdd(row.id, row))
                     {
-                        continue;
+                        throw new InvalidOperationException($"Mission '{name}': duplicate ID {row.id}, row {i}.");
                     }
-
-                    if (_missionsDic.ContainsKey(item.id))
-                    {
-                        throw new Exception(string.Format("任务id:{0}重复!", id));
-                    }
-
-                    _missionsDic.Add(item.id, item);
                 }
+
+                _snapshot = snapshot;
+                _index = index;
             }
 
-            if (_missionsDic.ContainsKey(id))
-            {
-                return _missionsDic[id];
-            }
-
-            return null;
+            return _index.TryGetValue(id, out var value) ? value : null;
         }
 
-        /// <summary>
-        /// 查询参数配置
-        /// </summary>
-        /// <param name="paramName">参数名称</param>
-        /// <returns>源参数配置，名称为空或未找到时为 null。</returns>
-        /// <exception cref="Exception">首次建立缓存时发现重复参数名称。</exception>
+        private bool CacheMatches()
+        {
+            if (_index == null || _snapshot.Length != (missions?.Count ?? 0))
+            {
+                return false;
+            }
+
+            for (var i = 0; i < _snapshot.Length; i++)
+            {
+                var row = missions[i];
+                if (!ReferenceEquals(_snapshot[i].Row, row) || _snapshot[i].Id != (row ? row.id : (int?)null))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>按名称借读任务参数定义，空名称或未命中返回 null。重复名称使整次查询失败。</summary>
         public MissionParameter GetMissionParam(string paramName)
         {
-
             if (string.IsNullOrEmpty(paramName))
             {
                 return null;
             }
 
-            if (_paramDic.Count == 0)
+            if (!ParametersMatch())
             {
-                foreach (var item in parameters)
+                var index = new Dictionary<string, MissionParameter>(StringComparer.Ordinal);
+                var snapshot = new (MissionParameter, string)[parameters?.Count ?? 0];
+                for (var i = 0; i < snapshot.Length; i++)
                 {
-                    if (_paramDic.ContainsKey(item.name))
+                    var row = parameters[i];
+                    snapshot[i] = (row, row?.name);
+                    if (row == null)
                     {
-                        throw new Exception(string.Format("参数名称:{0}重复!", item.name));
+                        continue;
                     }
 
-                    _paramDic.Add(item.name, item);
+                    if (string.IsNullOrEmpty(row.name) || !index.TryAdd(row.name, row))
+                    {
+                        throw new InvalidOperationException($"任务参数名称为空或重复: {row.name}, row {i}.");
+                    }
                 }
+                _parameterSnapshot = snapshot;
+                _parameterIndex = index;
             }
 
-            if (_paramDic.ContainsKey(paramName))
-            {
-                return _paramDic[paramName];
-            }
-
-            return null;
+            return _parameterIndex.TryGetValue(paramName, out var value) ? value : null;
         }
 
-        /// <summary>
-        /// 清空源定义的查找缓存，使后续查询重新读取列表，不影响已登记的运行实例。
-        /// </summary>
+        private bool ParametersMatch()
+        {
+            if (_parameterIndex == null || _parameterSnapshot.Length != (parameters?.Count ?? 0))
+            {
+                return false;
+            }
+            for (var i = 0; i < _parameterSnapshot.Length; i++)
+            {
+                var row = parameters[i];
+                if (!ReferenceEquals(_parameterSnapshot[i].Row, row) || _parameterSnapshot[i].Name != row?.name)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>只使源定义索引失效，不修改条目或运行实例。</summary>
         public void ClearCache()
         {
-            _missionsDic.Clear();
-            _paramDic.Clear();
+            _index = null;
+            _snapshot = null;
+            _parameterIndex = null;
+            _parameterSnapshot = null;
         }
 
         /// <summary>

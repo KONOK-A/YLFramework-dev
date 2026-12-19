@@ -10,6 +10,44 @@ function Get-YLResourcePackageProfile([string] $EditorVersion) {
     }
 }
 
+# 以完整 ProductVersion 选取源工程快照。区域版可复用 2022 包布局，但不能用于标准发行专项。
+function Get-YLUnityPackageInputs([object] $EditorProfile, [string] $StandardProfile) {
+    if ($null -eq $EditorProfile -or $null -eq $EditorProfile.PSObject.Properties['productVersion'] -or
+        $null -eq $EditorProfile.PSObject.Properties['version'] -or $EditorProfile.productVersion -isnot [string] -or $EditorProfile.version -isnot [string]) {
+        throw 'An exact declared Editor profile is required to select source Packages.'
+    }
+    $root, $standard = switch -CaseSensitive ($EditorProfile.productVersion) {
+        '2022.3.62f3c1_1623fc0bbb97' { 'Tools/Testing/Profiles/Unity2022', $null }
+        '2022.3.62f3_96770f904ca7' { 'Tools/Testing/Profiles/Unity2022', 'Unity2022' }
+        '6000.3.27f1_672d562a42a7' { 'Packages', 'Unity6' }
+        default { throw "No source Packages layout is declared for Editor profile: $($EditorProfile.productVersion)" }
+    }
+    if ($EditorProfile.version -cne $EditorProfile.productVersion.Split('_')[0]) { throw 'The declared Editor profile version and ProductVersion do not match.' }
+    if ($PSBoundParameters.ContainsKey('StandardProfile') -and (-not $standard -or $StandardProfile -cne $standard)) {
+        throw "PrerequisiteNotMet: $StandardProfile requires its exact standard Editor build."
+    }
+    return @("$root/manifest.json", "$root/packages-lock.json")
+}
+
+function Get-YLUnityResourcePackageProfile([object] $EditorProfile, [string] $StandardProfile) {
+    $null = Get-YLUnityPackageInputs @PSBoundParameters
+    $expected = Get-YLResourcePackageProfile $EditorProfile.version
+    foreach ($field in $expected.Keys) {
+        if ($null -eq $EditorProfile.PSObject.Properties[$field] -or $EditorProfile.$field -cne $expected[$field]) {
+            throw "The exact Unity $($EditorProfile.version) profile requires $field $($expected[$field])."
+        }
+    }
+    return $expected
+}
+
+function Get-YLUnityAddressablesVersion([object] $EditorProfile) {
+    return (Get-YLUnityResourcePackageProfile $EditorProfile).addressables
+}
+
+function Get-YLUnityScriptableBuildPipelineVersion([object] $EditorProfile) {
+    return (Get-YLUnityResourcePackageProfile $EditorProfile).scriptableBuildPipeline
+}
+
 # Callers own JSON parsing and package-manager metadata authorization.
 function ConvertTo-YLPackageCanonicalToken([Newtonsoft.Json.Linq.JToken] $Token) {
     if ($Token -is [Newtonsoft.Json.Linq.JObject]) {
@@ -215,31 +253,55 @@ function Get-YLIntegrationHybridSdk([string] $Repository) {
 }
 
 function Get-YLInstalledPackageReference {
-    param([string] $Repository, [string] $PackageId, [string] $RelativePath, [string] $UnityVersion)
+    param([string] $Repository, [string] $PackageId, [string] $RelativePath, [string] $UnityVersion,
+        [string] $UpmReport, [object] $Workspace, [string] $Unity)
     $Repository = Get-YLTestPath -Path $Repository -ReadOnly
     $description = "Prerequisite not met: installed package $PackageId/$RelativePath"
     if ($PackageId -cnotmatch '^[a-z0-9]+(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$') { throw "$description; invalid package identity." }
     Assert-YLPackageCatalogPath $RelativePath
     if ([IO.Path]::GetExtension($RelativePath) -ine '.dll') { throw "$description; an explicit managed DLL is required." }
+    if ($UpmReport) {
+        # 2022 没有 projectResolution.json。只使用同一工作根的真实 Daily/UPM 编译输入。
+        $resolutionPath = Get-YLTestPath $UpmReport
+        $result = Get-YLTestDirectory $Workspace ([IO.Path]::GetDirectoryName($resolutionPath))
+        $receipt = Read-YLPackageEvidenceJson $resolutionPath
+        $hostRecord = Get-YLTestDirectory $Workspace $receipt.host.path
+        $Unity = Get-YLTestPath -Path $Unity -ReadOnly
+        if ($UnityVersion -cnotlike '2022.*' -or [IO.Path]::GetFileName($resolutionPath) -cne 'summary.json' -or
+            $result.kind -cne 'Result' -or $result.id -cne $receipt.ownerId -or
+            $hostRecord.kind -cne 'Host' -or $hostRecord.id -cne $receipt.host.id -or
+            $receipt.inputIdentity.repository -ine $Repository -or $Workspace.repository -ine $Repository -or
+            $receipt.action -cne 'Run' -or $receipt.status -cne 'Passed' -or $receipt.suite -cne 'Daily' -or
+            $receipt.module -cne 'UPM' -or $receipt.unity.actualVersion -cne $UnityVersion -or
+            $receipt.unity.executable -ine $Unity) { throw "$description; Daily/UPM report identity differs." }
+        $Repository = $hostRecord.path
+    } else {
+        $resolutionPath = Join-Path $Repository 'Library/PackageManager/projectResolution.json'
+    }
     $manifestPath = Join-Path $Repository 'Packages/manifest.json'
     $lockPath = Join-Path $Repository 'Packages/packages-lock.json'
-    $resolutionPath = Join-Path $Repository 'Library/PackageManager/projectResolution.json'
     foreach ($path in @($manifestPath, $lockPath, $resolutionPath)) { if (-not [IO.File]::Exists($path)) { throw "$description; missing actual UPM resolution declaration: $path" } }
     $manifest = Read-YLPackageEvidenceJson $manifestPath
     $lock = Read-YLPackageEvidenceJson $lockPath
-    $resolution = Read-YLPackageEvidenceJson $resolutionPath
-    $declared = $manifest['dependencies']; $locked = $lock['dependencies']; $context = $resolution['context']; $outputs = $resolution['outputs']
-    if ($declared -isnot [Collections.IDictionary] -or $locked -isnot [Collections.IDictionary] -or $context -isnot [Collections.IDictionary] -or
-        $outputs -isnot [Collections.IDictionary] -or $declared[$PackageId] -isnot [string] -or $locked[$PackageId] -isnot [Collections.IDictionary]) { throw "$description; package is not declared and resolved." }
+    $declared = $manifest['dependencies']; $locked = $lock['dependencies']
+    if ($declared -isnot [Collections.IDictionary] -or $locked -isnot [Collections.IDictionary] -or
+        $declared[$PackageId] -isnot [string] -or $locked[$PackageId] -isnot [Collections.IDictionary]) { throw "$description; package is not declared and resolved." }
     $version = $locked[$PackageId]['version']
     if ($version -isnot [string] -or $version -cnotmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$' -or
         $declared[$PackageId] -cne $version -or $locked[$PackageId]['source'] -cne 'registry') { throw "$description; exact registry version differs from the lock." }
-    if ($context['unityVersion'] -cne $UnityVersion -or $context['projectPath'] -isnot [string] -or
-        (Get-YLTestPath -Path $context['projectPath'] -ReadOnly) -ine (Join-Path $Repository 'Packages')) { throw "$description; Editor/project resolution context differs." }
-    $resolved = $outputs["$PackageId@$version"]
-    if ($resolved -isnot [Collections.IDictionary] -or $resolved['name'] -cne $PackageId -or $resolved['version'] -cne $version -or
-        $resolved['source'] -cne 'registry' -or $resolved['resolvedPath'] -isnot [string]) { throw "$description; the exact UPM resolution member differs." }
-    $packageRoot = Get-YLTestPath -Path $resolved['resolvedPath'] -ReadOnly
+    if ($UpmReport) {
+        $packageRoot = Get-YLTestPath -Path (Join-Path $Repository "Library/PackageCache/$PackageId@$version") -ReadOnly
+    } else {
+        $resolution = Read-YLPackageEvidenceJson $resolutionPath
+        $context = $resolution['context']; $outputs = $resolution['outputs']
+        if ($context -isnot [Collections.IDictionary] -or $outputs -isnot [Collections.IDictionary] -or
+            $context['unityVersion'] -cne $UnityVersion -or $context['projectPath'] -isnot [string] -or
+            (Get-YLTestPath -Path $context['projectPath'] -ReadOnly) -ine (Join-Path $Repository 'Packages')) { throw "$description; Editor/project resolution context differs." }
+        $resolved = $outputs["$PackageId@$version"]
+        if ($resolved -isnot [Collections.IDictionary] -or $resolved['name'] -cne $PackageId -or $resolved['version'] -cne $version -or
+            $resolved['source'] -cne 'registry' -or $resolved['resolvedPath'] -isnot [string]) { throw "$description; the exact UPM resolution member differs." }
+        $packageRoot = Get-YLTestPath -Path $resolved['resolvedPath'] -ReadOnly
+    }
     $cache = (Get-YLTestPath -Path (Join-Path $Repository 'Library/PackageCache') -ReadOnly).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     if (-not $packageRoot.StartsWith($cache, [StringComparison]::OrdinalIgnoreCase)) { throw "$description; resolved package root escapes the project cache." }
     $packagePath = Join-Path $packageRoot 'package.json'
@@ -253,6 +315,14 @@ function Get-YLInstalledPackageReference {
     $package = Read-YLPackageEvidenceJson $packagePath
     if ($package['name'] -cne $PackageId -or $package['version'] -cne $version -or
         [Reflection.AssemblyName]::GetAssemblyName($path).Name -cne [IO.Path]::GetFileNameWithoutExtension($path)) { throw "$description; actual package/DLL identity differs." }
+    if ($UpmReport) {
+        foreach ($file in $Unity, $manifestPath, $lockPath, $path) {
+            $entries = @($receipt.inputIdentity.toolchain | Where-Object path -IEQ $file)
+            if ($entries.Count -ne 1 -or $entries[0].sha256 -ine (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash) {
+                throw "$description; verified Daily/UPM input missing or changed: $file"
+            }
+        }
+    }
     return [pscustomobject]@{ path = $path; evidence = @($manifestPath, $lockPath, $resolutionPath, $packagePath) }
 }
 

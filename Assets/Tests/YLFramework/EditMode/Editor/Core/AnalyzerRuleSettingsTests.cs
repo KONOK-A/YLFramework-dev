@@ -90,6 +90,108 @@ namespace YLFramework.Core.Editor.Tests
         }
 
         [Test]
+        public void RefreshCompilerStateKeepsDraft()
+        {
+            var provider = (AnalyzerRuleSettingsProvider)AnalyzerRuleSettingsProvider.CreateProvider();
+            var refresh = ProviderType().GetMethod("Refresh", Members);
+            refresh.Invoke(provider, null);
+            var changes = (Dictionary<string, string>)ProviderType().GetField("_changes", Members).GetValue(provider);
+            provider.SetRuleAction("YL0001", "Warning", "Error");
+            var preview = ProviderType().GetField("_preview", Members);
+            preview.SetValue(provider, new RuleSetPreview { HasChanges = true });
+            refresh.Invoke(provider, null);
+            Assert.That(changes, Does.ContainKey("YL0001"));
+            Assert.That(preview.GetValue(provider), Is.Null);
+
+            // 编译失败时可能没有域重载，完成通知本身也必须刷新观察结果。
+            var type = ProviderType();
+            string activityKey = (string)type.GetField("CompileActivityKey", Members).GetRawConstantValue();
+            string previous = SessionState.GetString(activityKey, "");
+            try
+            {
+                preview.SetValue(provider, new RuleSetPreview { HasChanges = true });
+                type.GetField("_hasObservedCompilationStart", Members).SetValue(provider, true);
+                type.GetField("_compileErrors", Members).SetValue(provider, true);
+                type.GetMethod("CompilationFinished", Members).Invoke(provider, new object[] { null });
+                Assert.That(type.GetField("_activity", Members).GetValue(provider), Is.EqualTo("编译失败"));
+            }
+            finally
+            {
+                if (previous.Length == 0)
+                {
+                    SessionState.EraseString(activityKey);
+                }
+                else
+                {
+                    SessionState.SetString(activityKey, previous);
+                }
+            }
+            Assert.That(changes["YL0001"], Is.EqualTo("Error"));
+            Assert.That(preview.GetValue(provider), Is.Null);
+        }
+
+        [Test]
+        public void MovedOrMissingCompilerTargetCannotReuseAnOldPreviewOrLoseItsDraft()
+        {
+            var root = Path.GetFullPath(Path.Combine("Temp", "YLCompilerTarget-" + Guid.NewGuid().ToString("N")));
+            var provider = (AnalyzerRuleSettingsProvider)AnalyzerRuleSettingsProvider.CreateProvider();
+            var scope = ProviderType().GetField("_scopeBlock", Members);
+            var changes = (Dictionary<string, string>)ProviderType().GetField("_changes", Members).GetValue(provider);
+            var preview = ProviderType().GetField("_preview", Members);
+            var read = ProviderType().GetField("_loaded", Members);
+            var buildPreview = ProviderType().GetMethod("PreviewChanges", Members);
+            AnalyzerRuleSettingsProvider.CompilerTarget Target(string name, string directory, string block = null)
+            {
+                var file = Path.Combine(root, "Assets", directory, name + ".asmdef");
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, "{\"name\":\"" + name + "\"}");
+                return new AnalyzerRuleSettingsProvider.CompilerTarget(name, file, block,
+                    Path.ChangeExtension(file, ".ruleset"), Array.Empty<string>());
+            }
+
+            try
+            {
+                var original = Target("Game", "First");
+                provider.RefreshCompilerState(root, new[] { original });
+                provider.SetRuleAction("YL0001", null, "Error");
+                buildPreview.Invoke(provider, null);
+                Assert.That(((RuleSetPreview)preview.GetValue(provider)).CanApply, Is.True);
+
+                var moved = Target("Game", "Moved");
+                var other = Target("Another", "Other");
+                File.Delete(original.Definition);
+                provider.RefreshCompilerState(root, new[] { other, moved });
+                Assert.That(preview.GetValue(provider), Is.Null);
+                Assert.That(((RuleSetPreview)read.GetValue(provider)).TargetPath, Is.EqualTo(moved.RuleSet));
+                Assert.That(changes["YL0001"], Is.EqualTo("Error"));
+                buildPreview.Invoke(provider, null);
+                Assert.That(((RuleSetPreview)preview.GetValue(provider)).TargetPath, Is.EqualTo(moved.RuleSet));
+
+                provider.RefreshCompilerState(root, new[] { other, Target("Game", "Moved", "只读") });
+                Assert.That(scope.GetValue(provider), Is.EqualTo("只读"));
+                buildPreview.Invoke(provider, null);
+                Assert.That(preview.GetValue(provider), Is.Null);
+
+                provider.RefreshCompilerState(root, new[] { other });
+                Assert.That(scope.GetValue(provider), Does.Contain("Game"));
+                Assert.That(read.GetValue(provider), Is.Null);
+                buildPreview.Invoke(provider, null);
+                Assert.That(preview.GetValue(provider), Is.Null);
+                provider.RefreshCompilerState(root, new[] { other, moved });
+                Assert.That(((RuleSetPreview)read.GetValue(provider)).TargetPath, Is.EqualTo(moved.RuleSet));
+                Assert.That(changes["YL0001"], Is.EqualTo("Error"));
+                Assert.That(Directory.GetFiles(root, "*.ruleset", SearchOption.AllDirectories), Is.Empty);
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, true);
+                }
+            }
+        }
+
+        [Test]
         public void RuleEditAndReturnToLegacyActionDiscardAnExistingPreview()
         {
             var provider = (AnalyzerRuleSettingsProvider)AnalyzerRuleSettingsProvider.CreateProvider();

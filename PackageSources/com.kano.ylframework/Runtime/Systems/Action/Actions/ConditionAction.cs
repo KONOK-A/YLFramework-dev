@@ -6,8 +6,11 @@ namespace YLFramework.Actions
     /// 启动后轮询条件，为真时调用条件回调并标记完成。
     /// </summary>
     /// <remarks>分配后不会自动执行，需交给 Start 或组合动作；完成后由执行器清理并回收，不应长期持有实例。</remarks>
-    public class ConditionAction : IAction
+    public class ConditionAction : IAction, IActionExecutionVersion
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         private Func<bool> _condition;
         private Action _onCondition;
 
@@ -67,11 +70,11 @@ namespace YLFramework.Actions
         public void OnExecute(float dt)
         {
             // 条件与回调可能重入取消、回收或关闭模块；只允许本次租约继续完成。
-            var actionId = ActionId;
-            if (_condition.Invoke() && !IsDeinitialized && ActionId == actionId && !ActionKit.IsShuttingDown)
+            var execution = new ActionExecution(this);
+            if (_condition.Invoke() && execution.IsCurrent)
             {
                 _onCondition?.Invoke();
-                if (!IsDeinitialized && ActionId == actionId && !ActionKit.IsShuttingDown)
+                if (execution.IsCurrent)
                 {
                     this.Finish();
                 }
@@ -98,6 +101,7 @@ namespace YLFramework.Actions
         /// <summary>重置执行阶段和暂停状态，保留条件与回调；下次启动重新开始轮询。</summary>
         public void Reset()
         {
+            _executionVersion++;
             IsPaused = false;
             Status = ActionStatus.NotStart;
         }

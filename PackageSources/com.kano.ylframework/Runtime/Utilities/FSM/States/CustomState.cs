@@ -7,9 +7,9 @@ namespace YLFramework.FSM
     /// 各 OnXxx 方法链式返回自身；未设置的委托不会执行；
     /// 同一委托重复设置时以后一次为准（覆盖而非叠加）；Condition 未设置时默认允许切入。
     /// 状态对象由调用方创建并持有，FSM 回收时会清空全部委托（DeInit），之后可重新配置复用。
-    /// CustomState 不接收 FSM / 状态 ID / Owner 注入（Init 为空实现）；委托中需要这些引用时请自行捕获外部变量。
+    /// 委托状态不接收 FSM / 状态 ID / Owner 注入（Init 为空实现）；委托中需要这些引用时请自行捕获外部变量。
     /// </summary>
-    public sealed class CustomState : IState
+    public sealed class CustomState<TStateId> : IState<TStateId>
     {
         private Func<bool> _onCondition;
         private Action _onEnter;
@@ -20,49 +20,49 @@ namespace YLFramework.FSM
         private Action _onExit;
 
         /// <summary>设置切入条件；未设置时默认允许切入。重复设置以后一次为准。</summary>
-        public CustomState OnCondition(Func<bool> onCondition)
+        public CustomState<TStateId> OnCondition(Func<bool> onCondition)
         {
             _onCondition = onCondition;
             return this;
         }
 
         /// <summary>设置切入回调。重复设置以后一次为准。</summary>
-        public CustomState OnEnter(Action onEnter)
+        public CustomState<TStateId> OnEnter(Action onEnter)
         {
             _onEnter = onEnter;
             return this;
         }
 
         /// <summary>设置 Update 回调。重复设置以后一次为准。</summary>
-        public CustomState OnUpdate(Action onUpdate)
+        public CustomState<TStateId> OnUpdate(Action onUpdate)
         {
             _onUpdate = onUpdate;
             return this;
         }
 
         /// <summary>设置 LateUpdate 回调。重复设置以后一次为准。</summary>
-        public CustomState OnLateUpdate(Action onLateUpdate)
+        public CustomState<TStateId> OnLateUpdate(Action onLateUpdate)
         {
             _onLateUpdate = onLateUpdate;
             return this;
         }
 
         /// <summary>设置 FixedUpdate 回调。重复设置以后一次为准。</summary>
-        public CustomState OnFixedUpdate(Action onFixedUpdate)
+        public CustomState<TStateId> OnFixedUpdate(Action onFixedUpdate)
         {
             _onFixedUpdate = onFixedUpdate;
             return this;
         }
 
         /// <summary>设置 OnGUI 回调。重复设置以后一次为准。</summary>
-        public CustomState OnGUI(Action onGui)
+        public CustomState<TStateId> OnGUI(Action onGui)
         {
             _onGui = onGui;
             return this;
         }
 
         /// <summary>设置切出回调。重复设置以后一次为准。</summary>
-        public CustomState OnExit(Action onExit)
+        public CustomState<TStateId> OnExit(Action onExit)
         {
             _onExit = onExit;
             return this;
@@ -76,7 +76,7 @@ namespace YLFramework.FSM
         }
 
         /// <inheritdoc />
-        public void Init(params object[] args)
+        public void Init(Fsm<TStateId> machine, TStateId id, IFsmOwner owner)
         {
         }
 

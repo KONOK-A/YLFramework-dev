@@ -155,53 +155,15 @@ namespace YLFramework.Editor.Skill
 
         private void AddCreationItems(GenericMenu menu, string prefix)
         {
-            Type parent;
-            try
-            {
-                parent = SkillsConfig.GetDataType();
-            }
-            catch (InvalidOperationException error)
-            {
-                menu.AddDisabledItem(new GUIContent(prefix + error.Message));
-                return;
-            }
-
-            foreach (var type in ScriptBindController.GetAllSkillConfigDataTypes(parent))
-            {
-                if (!DomainTypeRules.IsConcrete(type))
+            DomainScriptField.AddCreationItems(menu, prefix, () => SkillsConfig.GetDataType(),
+                typeof(SkillConfigData), typeof(SkillBase), (type, script) =>
                 {
-                    continue;
-                }
-
-                string label = type == typeof(SkillConfigData) ? "基础配置" : type.FullName;
-                menu.AddItem(new GUIContent(prefix + label), false, () =>
-                {
-                    if (!SkillsConfig)
+                    if (SkillsConfig)
                     {
-                        return;
-                    }
-
-                    try
-                    {
-                        if (!SkillsConfig.GetDataType().IsAssignableFrom(type))
-                        {
-                            EditorUtility.DisplayDialog("无法新建技能", "配表的数据类型已更改，请重新选择技能类型。", "确定");
-                            return;
-                        }
-                    }
-                    catch (InvalidOperationException error)
-                    {
-                        EditorUtility.DisplayDialog("无法新建技能", error.Message, "确定");
-                        return;
-                    }
-
-                    int id = SkillsConfigController.CreateSkillConfigData(type, SkillsConfig);
-                    if (id != -1)
-                    {
+                        int id = SkillsConfigController.Create(type, SkillsConfig, script);
                         SelectAndReveal(new[] { id });
                     }
                 });
-            }
         }
 
         private bool StillInTable(SkillConfigData[] targets) => SkillsConfig && targets.Length > 0 &&
@@ -214,38 +176,7 @@ namespace YLFramework.Editor.Skill
                 return;
             }
 
-            var ids = new List<int>();
-            foreach (var data in targets)
-            {
-                int id = CopySkill(data.id);
-                if (id != -1)
-                {
-                    ids.Add(id);
-                }
-            }
-            SelectAndReveal(ids);
-        }
-
-        private int CopySkill(int id)
-        {
-            var data = SkillsConfig.GetSkillConfigData(id);
-            if (!data)
-            {
-                return -1;
-            }
-
-            var copy = UnityEngine.Object.Instantiate(data);
-            int newId = SkillsConfigController.CreateSkillConfigData(copy, SkillsConfig);
-            if (newId == -1)
-            {
-                UnityEngine.Object.DestroyImmediate(copy);
-                return -1;
-            }
-
-            copy.skillName = SkillsConfigController.GetCopyName(data.skillName ?? string.Empty, SkillsConfig);
-            EditorUtility.SetDirty(copy);
-            AssetDatabase.SaveAssetIfDirty(copy);
-            return newId;
+            SelectAndReveal(SkillsConfigController.Copy(SkillsConfig, targets));
         }
 
         internal void ConfirmDelete(SkillConfigData[] targets, Func<string, string, string, string, bool> confirm)

@@ -19,8 +19,6 @@ namespace YLFramework.Core
         private static readonly List<Module> _pruneOwners = new List<Module>();
         private static IUnregister _pruneSubscription;
         private static object _pruneRound;
-        // 同步初始化调用栈的当前事务身份，仅用于区分 UI 自身准备失败与其他窗口观察异常。
-        internal static KeyValuePair<View, object> InitializingView;
 
         /// <summary>注册执行会话重置入口，使禁用 Domain Reload 时也能撤销旧场景跟踪。</summary>
         static ViewManager() => SingletonSessionState.RegisterSessionReset(ResetSession);
@@ -31,7 +29,6 @@ namespace YLFramework.Core
             EndPruneRound();
             _sceneOwners.Clear();
             _pruneOwners.Clear();
-            InitializingView = default;
         }
 
         /// <summary>记录场景位置并按需开启共享的卸载监听与销毁扫描，不改变模块归属。</summary>

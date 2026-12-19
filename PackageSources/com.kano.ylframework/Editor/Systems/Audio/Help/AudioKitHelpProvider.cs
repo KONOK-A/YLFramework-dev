@@ -91,7 +91,7 @@ namespace YLFramework.Editor.Audio
                     "并发 | Limit=0、DefaultClipLimit=0 无限，RejectNew | 默认不拒播；显式限额后不默认抢停旧声音\n" +
                     "缓存 / 预热 | 10 / 无自动预热 | 小规模复用，不在无请求时分配音源\n" +
                     "AutoFade | 首尾 0 | 保留素材原有起止\n" +
-                    "CrossFadeMusic API | EqualPower、unscaled=true、duration 必填 | 不相关 BGM 减少中点功率下陷，游戏暂停仍可过渡\n" +
+                    "MusicTransition | EqualPower、ignoreTimeScale=true、duration 必填 | 暂停游戏时也可过渡，时长为 0 时立即替换\n" +
                     "MusicPlayer Crossfade | off、duration=1、unscaled=true、curve=EqualPower | 直接播放优先，启用过渡时已有预设\n" +
                     "MixerController | applyOnAwake=false、transitionDuration=0.5 | 全局路由显式开启，显式 Snapshot 过渡避免默认硬切"),
                 HelpBlock.Notice("统一创建默认与显式保存值", "Emitter 的 useGlobalPlaySoundMode 字段缺省 true，MusicPlayer 的 crossFadeCurve 字段初始值 EqualPower；编辑器与运行时 AddComponent 相同，不依赖 Reset。显式保存的 false/Linear 保持有效，Crossfade 仍关闭。" +
@@ -117,25 +117,23 @@ namespace YLFramework.Editor.Audio
                     "声明及源码 XML 说明由共享 Runtime 和 HelpKit 提供，不混入 Foundation 的通用类型。")),
             Guide("control", "播放与句柄", "使用代次安全的 AudioHandle，不持有或控制池内播放器。",
                 new[] { typeof(AudioKit), typeof(AudioHandle), typeof(AudioSoundOptions), typeof(AudioAutoFade),
-                    typeof(AudioSoundConcurrency), typeof(SoundOverflowPolicy), typeof(AudioCrossfadeCurve) },
+                    typeof(AudioSoundConcurrency), typeof(SoundOverflowPolicy), typeof(AudioCrossfadeCurve), typeof(MusicTransition) },
                 HelpBlock.Code("控制", "句柄只控制本次请求；Music 全局入口控制目标曲与旧尾轨，Voice 控制当前槽位。",
                     "if (sound.IsValid) sound.Pause();\nsound.SetVolumeScale(0.5f);\nsound.SetPitch(1.2f);\nsound.Resume();\nsound.Stop();\n" +
                     "AudioKit.PauseMusic();\nAudioKit.ResumeMusic();\nAudioKit.StopMusic();\n" +
                     "AudioKit.PauseVoice();\nAudioKit.ResumeVoice();\nAudioKit.StopVoice();\nAudioKit.StopAllSound();"),
                 HelpBlock.Paragraph("状态与回调", "default 或拒播返回的句柄无效；已结束、旧池租用及旧会话句柄的控制安全无效。" +
-                    "IsValid 表示请求仍有效，IsPlaying 表示 Source 正在播放，静音时也可为 true，不代表可听见；IsPaused 表示手动暂停。旧 PlayMusic/PlayVoice 默认 loop 分别为 true/false。" +
-                    "onStarted/onFinished 均为 Action<AudioClip, AudioHandle>，顺序为 (clip, handle)。五个 Sound 入口 PlaySound/PlaySoundAt/PlaySoundFollowing/PlayRandomSound/PlayWeightedRandomSound 在原 onFinished 之后追加 onStarted=null；其它参数名、顺序和默认值保持。" +
-                    "Options 从 struct 改为 class，原 Nullable<AudioSoundOptions> 参数改为 AudioSoundOptions 引用，optional null 保持；简单 Music/Voice 与句柄方法不因类改造新增重载。" +
-                    "不保留旧 Sound 包装重载或无参兼容层；固定签名反射、委托绑定、生成绑定与预编译 ABI 必须调整或重新构建，不能称所有旧签名不变。" +
+                    "IsValid 表示请求仍有效，IsPlaying 表示 Source 正在播放，静音时也可为 true，不代表可听见；IsPaused 表示手动暂停。PlayMusic/PlayVoice 默认 loop 分别为 true/false。" +
+                    "播放回调按 onStarted、onFinished 的顺序传入，均接收 (clip, handle)。直接播放、命名播放和异步加载的顺序相同。" +
                     "每请求开始/自然完成各最多一次，循环和 Pause/Resume 不重复开始通知，开关重播也不重复；Mute 不取消回调。" +
                     "Stop、替换、拒播、开关关闭、跟随目标丢失及 Shutdown 不通知自然完成。循环需明确 Stop。"),
-                HelpBlock.Code("回调迁移", "旧 () => ... 改为 (clip, handle) => ...。开始回调同步执行，可能早于播放方法返回，应使用回调中的 handle。",
-                    "AudioKit.PlaySound(soundClip, onFinished: (clip, handle) => Debug.Log(clip.name),\n    onStarted: (clip, handle) => handle.SetVolumeScale(0.8f));\n" +
+                HelpBlock.Code("播放回调", "开始回调可能早于播放方法返回，应使用回调中的 handle。",
+                    "AudioKit.PlaySound(soundClip, onStarted: (clip, handle) => handle.SetVolumeScale(0.8f),\n    onFinished: (clip, handle) => Debug.Log(clip.name));\n" +
                     "var music = AudioKit.PlayMusic(musicClip, onStarted: (clip, handle) => handle.Pause());"),
-                HelpBlock.Paragraph("Sound 开始提交", "Source.Play 之后、方法返回之前同步 onStarted；Clip、Options、Pitch、Mixer 路由与自动初始 gain 已配置，SoundCount 包含自身，去重已提交。" +
+                HelpBlock.Paragraph("Sound 开始提交", "直接 Clip 播放在 Source.Play 之后、方法返回之前同步调用 onStarted。此时 Clip、Options、Pitch、Mixer 路由与自动初始 gain 已配置，SoundCount 包含自身，去重已提交。" +
                     "无效 Clip/目标、关闭、去重拒绝与容量拒绝均无开始或自然完成回调。回调内同 Clip 嵌套请求仍受已提交去重约束。" +
                     "允许 Stop、StopAllSound、改变并发、递归播放、取消 Action 或 Shutdown；回调停止自身后返回的是可能已失效的原 lease，不是复用 Voice 的新句柄。" +
-                    "开始回调抛异常时原样抛出，仅释放本次仍拥有的代次并回滚本次仍拥有的去重记录；不清整个窗口、不误停同 Voice 复用的新请求或删除其记录。"),
+                    "直接播放时开始回调抛出的异常会传给调用方，只释放仍属本轮的播放和去重记录。异步命名请求可能在返回后才启播，请检查 AudioPlayRequest.Error 和 EndReason。"),
                 HelpBlock.Paragraph("完成回调与重入", "进入自然完成回调时原 handle 有效且 IsPlaying 为 false，回调返回后清理原代次。" +
                     "回调内 Stop、替换或 Shutdown 可立即使该句柄失效；不保证整个回调期间都有效，也不保证 Progress 为 1。旧代次清理不会误停重入创建的新请求。"),
                 HelpBlock.Code("只读进度", "Time、Duration、Progress 都是 float，只读，不提供 seek 或完成历史。适用于 Music/Voice/Sound，包括空间播放。",
@@ -148,7 +146,7 @@ namespace YLFramework.Editor.Audio
                     "倍率为 0 仅静音，允许大于 1 并保留未截断倍率。SetPitch 修改当前请求音调；两者适用于 Sound/Music/Voice，不重播、不改变暂停或代次，" +
                     "Music/Voice 开关重播使用最新参数，池复用不继承旧修改。有效句柄的倍率须非负且有限，Pitch 须有限且在 (0,3] 内，" +
                     "无效参数抛 ArgumentOutOfRangeException 且不改状态；无效句柄不校验参数、不创建宿主。"),
-                HelpBlock.Code("单请求淡入淡出", "Play 返回后同帧调用；Sound/Music 也可在同步 onStarted 回调中使用传入的 handle。句柄淡变签名与默认值不变。",
+                HelpBlock.Code("单请求淡入淡出", "Play 返回后同帧调用；Sound/Music 也可在同步 onStarted 回调中使用传入的 handle。",
                     "var sound = AudioKit.PlaySound(soundClip);\nsound.FadeIn(0.25f);\n// Later, when this request should end:\nsound.FadeOut(0.5f, stopWhenDone: true);\n" +
                     "AudioKit.PlayMusic(musicClip, onStarted: (clip, handle) => handle.FadeIn(0.5f));"),
                 HelpBlock.Paragraph("淡变契约", "FadeIn(float duration, bool ignoreTimeScale=true) 与 FadeOut(float duration, bool stopWhenDone=true, bool ignoreTimeScale=true) 返回 void。" +
@@ -160,15 +158,15 @@ namespace YLFramework.Editor.Audio
                     "手动模式音乐/语音关开保留当前包络和剩余淡变，但 Clip 按旧语义从头重播；Sound off 直接 Stop 并取消淡变。" +
                     "Stop、自然结束、替换、target 丢失、Shutdown 与池回收清淡变。淡出 Stop 不调用自然结束 callback；短 Clip 自然结束优先，正常调用 callback。" +
                     "手动淡变仅控制单请求包络，不替代 Crossfade，也不取消其独立过渡增益；无 Tween 依赖、新宿主或新增持久化，同帧设置不承诺首采样或 DSP 精度。"),
-                HelpBlock.Code("音乐交叉淡变", "CrossFadeMusic(clip, duration, options=null, onStarted=null, onFinished=null, ignoreTimeScale=true, curve=EqualPower) 返回 AudioHandle；正时长真实双轨重叠，默认 EqualPower，显式 Linear 仍可用。",
-                    "AudioKit.PlayMusic(menuMusic);\nvar target = AudioKit.CrossFadeMusic(battleMusic, 1.5f);\n" +
-                    "var battle = AudioKit.CrossFadeMusic(bossMusic, 2f, curve: AudioCrossfadeCurve.EqualPower);\n" +
+                HelpBlock.Code("音乐交叉淡变", "直接播放、CrossFadeMusicNamed 和 CrossFadeMusicAsync 共用 MusicTransition。正时长允许双轨重叠，默认等功率。",
+                    "AudioKit.PlayMusic(menuMusic);\nvar target = AudioKit.CrossFadeMusic(battleMusic, new MusicTransition(1.5f));\n" +
+                    "var battle = AudioKit.CrossFadeMusic(bossMusic, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear));\n" +
                     "AudioKit.PauseMusic();\nAudioKit.ResumeMusic();\nAudioKit.StopMusic();"),
                 HelpBlock.Paragraph("Crossfade 请求与增益", "options=null 使用与 MusicDefaults 一致的内部值默认（Loop=true）；显式 Defaults.Loop=false，尊重传入 Loop，提交捕获值快照，不修改或复制原配置类对象。支持 Volume/Pitch/OutputRoute/AutoFade，忽略空间字段与 Sound 去重，也忽略 Priority，不参与 Sound 预算。" +
                     "duration 有限且 >=0，0 立即替换；无效 Clip 返回无效句柄且不改变音乐，合法 Clip 的配置、路由、自动元数据在分配 Source 或停止旧曲前校验。" +
                     "AudioKit.Music 立即代表最新目标，不按响度选曲；旧 lease 退场前仍有效。最多两条 Music Source，第二条按需创建，不占 SoundCount/并发额度。" +
                     "u=Clamp01(elapsed/duration)；Linear 旧轨 capturedGain*(1-u)、新轨 u，EqualPower 旧轨 capturedGain*cos(u*pi/2)、新轨 sin(u*pi/2)，满增益不相关素材中点各约 0.7071；正时长新曲在 Source.Play/onStarted 前 transitionGain=0，无旧曲也从零淡入。" +
-                    "curve 追加在参数末尾且默认 EqualPower；枚举零值仍为 Linear，不改变旧序列化数值。未知枚举在 duration 校验之后、任何副作用之前抛 ArgumentOutOfRangeException。" +
+                    "MusicTransition 默认使用 EqualPower 和非缩放时间。构造时检查时长和曲线，未知枚举会抛出 ArgumentOutOfRangeException。" +
                     "C# 可选默认值由调用方编译时捕获，使用新缺省曲线需重新编译调用方；已有显式 Linear 不改。" +
                     "Source.volume=Clamp01(category * requestScale) * requestEnvelopeGain * transitionGain；手动/自动包络与过渡独立叠乘，不取消原包络。默认 unscaled，ignoreTimeScale=false 使用 scaled。" +
                     "等功率不保证等响度，相关/同相素材仍可能峰值；DSP 与节拍同步仍不提供。A->B->C 先停 A，B 从当前 transitionGain 退到 0，C 从 0 到 1；不排队、不保证三曲无损过渡，同 Clip 也重开。"),
@@ -177,19 +175,18 @@ namespace YLFramework.Editor.Audio
                     "Music off 取消过渡、停止尾轨，仅保留目标并恢复 transitionGain=1；on 从头重播，已发 onStarted 不重复。off 中换曲仅替换待播目标；Mute 不冻结时钟，分类音量/默认 Mixer 同时作用两条，各自覆盖路由仍独立。" +
                     "旧 outgoing 属于替换，不通知自然完成。新目标提前自然结束只通知自身一次，旧尾轨继续剩余退场，不复活旧曲；一侧失效不冻结另一侧。" +
                     "开始回调异常仅清仍归本次过渡拥有的请求并原样抛出，重入的新过渡/普通音乐受 epoch 与 lease 隔离。"),
-                HelpBlock.Code("自动首尾淡变", "AudioAutoFade 是 [Serializable] struct，公开可写 float 字段 FadeInSeconds/FadeOutSeconds；构造 (float fadeInSeconds, float fadeOutSeconds) 仅赋值，不校验。框架默认关闭：default/全零不改变旧行为。",
+                HelpBlock.Code("自动首尾淡变", "AudioAutoFade 是 [Serializable] struct，公开可写 float 字段 FadeInSeconds/FadeOutSeconds；构造 (float fadeInSeconds, float fadeOutSeconds) 仅赋值，不校验。默认全零，关闭自动包络。",
                     "var options = AudioSoundOptions.Defaults;\noptions.AutoFade = new AudioAutoFade(2f, 3f);\n" +
                     "AudioKit.PlaySound(soundClip, options);\nAudioKit.PlayMusicWithOptions(musicClip, options);\nAudioKit.PlayVoiceWithOptions(voiceClip, options);\n" +
                     "options.Loop = true;\noptions.AutoFade = new AudioAutoFade(1f, 0f);\n" +
                     "var music = AudioKit.PlayMusicWithOptions(musicClip, options);\nmusic.FadeOut(0.5f);"),
                 HelpBlock.Paragraph("WithOptions 契约", "PlayMusicWithOptions(clip, options, onStarted=null, onFinished=null) 与 PlayVoiceWithOptions(clip, options, onStarted=null, onFinished=null) 返回 AudioHandle。" +
-                    "options 为位置必填 AudioSoundOptions 引用参数，允许 null 按类别解析：MusicDefaults/Defaults；显式 Defaults.Loop=false，不同于旧 PlayMusic 默认 true。仅 2D Music/Voice，支持 Volume/Pitch/OutputRoute/AutoFade，空间字段不生效、Sound 去重策略不应用，Priority 也忽略。" +
-                    "新增方法不同名，无旧方法重载；公开字段名/类型不变，new/Defaults 的 Volume/Pitch=1。构造配置不初始化 Settings 或宿主，无运行中恢复自动模式的句柄方法。"),
-                HelpBlock.Paragraph("配置快照与迁移", "公开 AudioSoundOptions 仍为 [Serializable] sealed class；Defaults/MusicDefaults 每次新实例，default(AudioSoundOptions) 为 null，Nullable<AudioSoundOptions> 不再适用。本次内部值快照优化不改变公开 API。" +
-                    "Runtime/Systems/Audio/Internal/AudioPlaybackOptions.cs 定义 internal struct，集中有效 Defaults/MusicDefaults、字段捕获和校验，不新增公开配置类型。公开入口只捕获一次，校验和规范化作用于局部快照，提交与请求存储按值传递，不复制配置类。内部只读传递层使用 in 借用边界局部快照，不借用 Action 模板或调用方字段，回调重入仍保持隔离。" +
+                    "options 为必填 AudioSoundOptions 参数，允许传 null 按类别选择 MusicDefaults/Defaults。显式 Defaults.Loop=false，PlayMusic 默认 true。空间字段不生效，Sound 去重策略不应用，Priority 也忽略。" +
+                    "构造配置不初始化 Settings 或宿主。new 和 Defaults 的 Volume、Pitch 都为 1。"),
+                HelpBlock.Paragraph("配置快照", "AudioSoundOptions 是 [Serializable] sealed class。Defaults/MusicDefaults 每次新实例，default(AudioSoundOptions) 为 null。" +
+                    "公开入口只捕获一次配置，在提交前校验。多个请求可共用配置对象。" +
                     "Music/Voice 清理不适用的去重/Priority 只作用于快照；之后修改原 Options 不影响已提交请求，句柄修改不反写原对象、其他请求或 Action 模板。嵌套配置按值复制，OutputRoute.Group 等 Unity 资源引用仍为借用，不克隆资源。" +
-                    "default(AudioPlaybackOptions) 仅用于失效清理，不是有效播放默认值；请求清理时释放快照中的 Group 引用，不卸载或销毁资源。" +
-                    "普通引用赋值不是值复制，依赖值相等/反射/生成绑定的调用需迁移；预编译使用方必须一起重新构建，不承诺二进制 ABI 稳定。"),
+                    "要编辑独立配置，请从 Defaults 或 MusicDefaults 创建新实例。"),
                 HelpBlock.Code("部分 JSON", "Unity 2022.3 JsonUtility.FromJson 缺字段使用 default(T)，不执行无参构造或字段初始化器；缺 Pitch 得到非法 0，不能承诺部分 JSON 自动补默认值。推荐 FromJsonOverwrite 到 Defaults/MusicDefaults。",
                     "var options = AudioSoundOptions.Defaults;\n" +
                     "JsonUtility.FromJsonOverwrite(\"{\\\"Volume\\\":0.5}\", options);\nAudioKit.PlaySound(soundClip, options);"),
@@ -205,7 +202,7 @@ namespace YLFramework.Editor.Audio
                     "不得把 Source 已重置的位置 0 当淡入起点；重入清理仍保护新代次。合法 FadeIn/FadeOut 从 current gain 接管并取消自动控制，正在播放先采样位置，暂停/off 保持最后 gain，非法 duration 不取消自动模式。" +
                     "取消后关开不复活，Options.AutoFade 非零不代表运行中仍受自动控制；0 保持手动即时语义，stopWhenDone=false 静音继续，自动尾部不再接管。" +
                     "手动/自动共用单包络而非彼此叠乘，但与音乐 Crossfade 的 transitionGain 独立叠乘；SetVolumeScale、分类音量、Pitch、Mixer 路由不换控制者。Stop/自然结束/替换/target 丢失/Shutdown/池回收清自动状态，旧 lease 安全 no-op。" +
-                    "不新增 host、Timer、Mixer 参数、Prefs 或曲线资产。旧组件自动淡变数据无需迁移；Options 类与 JSON 迁移限制见配置快照说明，预编译使用方必须一起重新构建，不承诺二进制 ABI 稳定。"),
+                    "包络沿用当前播放请求的计时和增益。"),
                 HelpBlock.Paragraph("所有权", "Audio 不卸载或销毁 Clip。调用方必须保证播放、暂停以及等待开关重播时 Clip 有效；" +
                     "停止、替换或 Shutdown 后断开引用。普通 UI 只停止自己拥有的句柄，不关闭其他对象共享的 AudioKit。")),
             Guide("settings", "Settings、去重与并发", "保留六个存档键；Sound 总量/每 Clip 上限、优先级与闲置缓存预算独立于帧窗口去重。",
@@ -272,11 +269,11 @@ namespace YLFramework.Editor.Audio
                     "var weighted = new[] { new AudioWeightedClip(commonClip, 3f), new AudioWeightedClip(rareClip, 1f) };\n" +
                     "AudioKit.PlayWeightedRandomSound(weighted, options, onFinished: (clip, handle) => Debug.Log(clip.name));\n" +
                     "if (AudioKit.TrySelectWeightedRandomClip(weighted, out var selected))\n    AudioKit.PlayVoiceFollowing(selected, character, options);"),
-                HelpBlock.Paragraph("加权边界", "PlayWeightedRandomSound(IReadOnlyList<AudioWeightedClip> clips, AudioSoundOptions options=null, Action<AudioClip, AudioHandle> onFinished=null, Action<AudioClip, AudioHandle> onStarted=null) 返回 AudioHandle；" +
+                HelpBlock.Paragraph("加权边界", "PlayWeightedRandomSound(IReadOnlyList<AudioWeightedClip> clips, AudioSoundOptions options=null, Action<AudioClip, AudioHandle> onStarted=null, Action<AudioClip, AudioHandle> onFinished=null) 返回 AudioHandle；" +
                     "TrySelectWeightedRandomClip(IReadOnlyList<AudioWeightedClip> clips, out AudioClip clip) 返回 bool，仅选择。" +
                     "所有项 Weight 必须 finite 且 >=0，包括无效 Clip/零参与项，否则抛 ArgumentOutOfRangeException；只有有效 Clip 且 Weight>0 参与。" +
                     "null/空/all0 或无有效候选无请求，纯选择返回 false、out clip=null。double 累计、一次抽选；选中后去重拒播不重抽，不防重复。" +
-                    "旧 PlayRandomSound/clips 均匀随机模式完全不变，不增加 Settings 或 Options 默认项。"),
+                    "PlayRandomSound 从 clips 中等概率选择。"),
                 HelpBlock.Paragraph("空间参数", "At/Following 在启播前设置世界位置和 spatialBlend=1，默认距离 1/50、Linear 衰减、dopplerLevel=0。" +
                     "PlaySound/PlayVoice 默认 2D，Music 仍只公开 2D 入口。Pitch 为 (0,3]，Volume 非负且有限；空间距离有限且满足 0<=MinDistance<=MaxDistance、MaxDistance>0，" +
                     "只支持 Linear/Logarithmic，不支持 Custom。无效参数抛 ArgumentOutOfRangeException，分配和去重登记前检查。"),
@@ -297,7 +294,7 @@ namespace YLFramework.Editor.Audio
                     "AudioKit.PlayVoice(voiceClip, outputRoute: AudioOutputRoute.Direct);\n" +
                     "var options = AudioSoundOptions.Defaults;\noptions.OutputRoute = AudioOutputRoute.ToMixer(uiGroup);\n" +
                     "AudioKit.PlaySound(soundClip, options);"),
-                HelpBlock.Paragraph("路由边界", "PlayMusic/PlayVoice 的末尾追加可选 outputRoute=default；Sound、随机、固定位置/跟随 Sound 和空间 Voice 通过 options.OutputRoute 透传。" +
+                HelpBlock.Paragraph("路由边界", "PlayMusic/PlayVoice 可传 outputRoute，省略时使用默认路由；Sound、随机、固定位置/跟随 Sound 和空间 Voice 通过 options.OutputRoute 透传。" +
                     "三个分类默认组通过 BindableProperty<AudioMixerGroup>.Value 设置，默认 null，表示直接输出，不写 PlayerPrefs。" +
                     "默认组变化即刻更新对应 Inherit 项，包括暂停、Mute、等待开关重播的请求与 Crossfade 两条 Music；不重播、不改变进度、代次、音调、音量或回调。" +
                     "MixerGroup 覆盖与 Direct 不受影响；覆盖可以使用另一个 Mixer 的组。未知 Mode、空/已销毁的显式 Group、Inherit/Direct 携带非空 Group 均在替换、分配和去重登记前拒绝。池复用清空旧路由。"),
@@ -322,7 +319,7 @@ namespace YLFramework.Editor.Audio
                     "AudioMixerControl.TransitionToSnapshots(mixer, snapshots, weights, 0.5f);"),
                 HelpBlock.Paragraph("快照校验", "duration 有限且 >= 0；混合数组非空且等长，每个 Snapshot 存活并属于传入 Mixer，权重有限、非负且总和 > 0。" +
                     "校验后直接传给 Unity，不修改调用方数组，不额外归一化或承诺插值曲线。"),
-                HelpBlock.Paragraph("UnityEvent 与全局生命周期", "AudioMixerController 引用 config，编辑器新建/Reset 设置 applyOnAwake=false、transitionDuration=0.5；applyOnAwake 字段初始值 true，transitionDuration 字段初始值 0，以兼容旧资产，运行时 AddComponent 不承诺 Reset。" +
+                HelpBlock.Paragraph("UnityEvent 与全局生命周期", "AudioMixerController 引用 config，编辑器新建/Reset 设置 applyOnAwake=false、transitionDuration=0.5；applyOnAwake 字段初始值 true，transitionDuration 字段初始值 0。运行时 AddComponent 不承诺 Reset。" +
                     "新预设只绑定 Config 不自动应用或清全局路由，须显式勾选 在 Awake 时应用路由；开启且 config 有效时 Awake 仅 Apply 路由，不自动写初始参数或切 Snapshot。" +
                     "未配置 config 时 Awake 安静跳过，Inspector 提示；开启应用后已配置但非法仍报错。显式 Apply、参数/Snapshot 调用缺配置仍明确报错。" +
                     "仅做参数/Snapshot 控制时保持自动 Apply 关闭；显式完整 Apply 中 Group=null 清为 Direct，不保留先前路由。transitionDuration=0.5 只供显式 Snapshot 调用，不代表自动切换或 Mixer 参数淡变。" +
@@ -335,12 +332,12 @@ namespace YLFramework.Editor.Audio
                     typeof(AudioClipEntry), typeof(AudioClipSource), typeof(AudioClipSelectionMode), typeof(AudioGroupPlayer), typeof(AudioGroupAutoPlay) },
                 HelpBlock.Paragraph("AudioEmitter", "在 Inspector 配置 Clip 列表、2D/固定位置/跟随模式和音效参数，UnityEvent 绑定无参 Play/Stop。" +
                     "useGlobalPlaySoundMode 字段缺省 true，通过 options.PlaySoundMode=null 继承全局；编辑器与运行时 AddComponent 相同，不依赖 Reset。显式保存 false 使用组件 playSoundMode=EveryOne 或其他明确策略，不自动覆盖。" +
-                    "私有序列化 useWeightedRandom 默认 false，旧 clips 仍为均匀模式；开启后使用配对的 weightedClips 列表（每项 Clip/Weight），三种位置模式都支持加权。" +
+                    "私有序列化 useWeightedRandom 默认 false，clips 使用均匀模式；开启后使用配对的 weightedClips 列表（每项 Clip/Weight），三种位置模式都支持加权。" +
                     "加权只选择一次，去重拒播不重抽、不防重复；不开启时不改变旧序列化配置或播放参数。" +
                     "OutputRoute 默认 Inherit，可在 Inspector 指定 MixerGroup 或 Direct。EveryOne 允许 2D 点击音同帧重叠；禁用面板不截断已发起的普通 one-shot。有效循环重播替换旧循环，禁用停止循环和所有自有跟随声音。" +
                     "选曲一次，空候选/全无效/全零候选或无效跟随目标不切断旧循环；完整 Options、位置/目标及 Clip 校验在 Stop 前完成，非法配置明确抛错，拒播不重抽。" +
                     "private serialized autoFade 默认全零，等权/加权与三种位置模式全部透传，按实际选中 Clip 归一化；非法新配置或所选 Clip 元数据在 Stop 旧循环前拒绝。" +
-                    "private serialized priority 默认 0，Inspector 非负，透传 options.Priority；运行时负值在 Stop 旧循环前拒绝，旧字段/GUID 不改，无需重存旧数据。" +
+                    "private serialized priority 默认 0，Inspector 非负，透传 options.Priority；运行时负值在 Stop 旧循环前拒绝。" +
                     "private serialized UnityEvent onStarted 默认空事件，public 只读 Started 提供无参事件入口；开始包装先登记 lease 与 StopOnDisable 快照再 Invoke，事件可 Stop/禁用/递归 Play。" +
                     "返回路径不重新登记失效旧 lease，异常仅清自己的过期记录；没有回调的拒播也不登记。"),
                 HelpBlock.Paragraph("AudioMusicPlayer", "配置 Clip、loop、playOnAwake；UnityEvent 使用 Play/Stop。组件只停止自己持有的句柄，" +
@@ -354,12 +351,12 @@ namespace YLFramework.Editor.Audio
                     "完整校验、一次选曲、无效输入保护旧播放、跟随目标校验、组件所有权和 Started 回调跟踪保持不变；原字段/GUID 不改。"),
                 HelpBlock.Paragraph("Inspector 基础与高级设置", "基础区为音频片段、音量倍率、循环播放、首次 Start 时播放和 Emitter 位置模式；playOnAwake 在首次 Start 执行，不是每次 OnEnable。「高级设置」默认折叠，但显示已配置/非法高级字段提示。" +
                     "Pitch/Priority、去重、路由、自动淡变和事件按需展开，空间参数仅非 2D 显示，Group 仅 MixerGroup 显示，隐藏字段不静默清空。" +
-                    "加权模式切换不擦除另一列表，编辑器新增项 Weight=1，旧 Weight=0 继续表示排除。autoFade Tooltip 说明片段秒、短片段同比缩短、循环不可尾淡出；两个组件原字段/GUID 不改，旧数据无需迁移或重存。"),
+                    "加权模式切换不擦除另一列表，编辑器新增项 Weight=1，Weight=0 表示排除。autoFade Tooltip 说明片段秒、短片段同比缩短、循环不可尾淡出。"),
                 HelpBlock.Notice("输入保护边界", "空/非法输入先校验，不切断旧自有音频；此保护不保证容量拒播、通道关闭、原生启动失败或回调异常时回滚旧声音。"),
                 HelpBlock.Paragraph("AudioClipLibrary 素材组", "菜单 Assets/Create/YLFramework/音频/音频库 创建共享资产；Groups 的 Name 精确区分大小写，不是控制通道名。" +
                     "每组 Selection 为 Uniform/Weighted，Entries 每项 Source/Clip/ProjectId/Key/Weight；Uniform 忽略 Weight，Weighted 的 0 排除，所有加权值必须有限且非负。缺组、重名、非法枚举/权重或无候选返回失败，不停止已有播放。" +
                     "Clip 为借用；Resource 使用正式 ProjectId 与 Key 逻辑地址，物理来源由已初始化的 Resource Catalog 决定。应用先 InitializeAsync，再通过 GetAudioClipProvider 装配领域地址；Library 只读取已初始化的 Current，不隐式初始化。来源编号 Clip=0、ExternalProvider=3、Resource=4；1/2 与未知值整组拒绝，即使该项零权重也不跳过、不猜 BundleName、不自动清空或修复未知库。ExternalProvider 必须代码 SetProvider，不自动注册后端。" +
-                    "Inspector 使用 SerializedObject，多对象追加分别保留各自列表长度，新条目为 Clip/null/空 ProjectId/空 Key/Weight=1；Undo 保留旧零权重，不随机抽选、不加载、不静默修复配置。当前小写字段正式保存后冷读，不保留旧 PascalCase reader 或一次性迁移窗口。"),
+                    "Inspector 使用 SerializedObject，多对象追加分别保留各自列表长度，新条目为 Clip/null/空 ProjectId/空 Key/Weight=1；Undo 保留旧零权重，不随机抽选、不加载、不静默修复配置。"),
                 HelpBlock.Paragraph("AudioGroupPlayer 组播放所有者", "绑定 library/groupName，再显式配置唯一 channelName；素材组与控制通道是两种身份。category 选择 Music/Voice/Sound 设置，channelMode 为 Exclusive/Overlap；空 persistenceId 不持久化，稳定 ID 只允许 ASCII 字母/数字及 . _ - /，多个实例不得共用通道名或持久化 ID。" +
                     "autoPlay 默认 Manual，FirstStart 在首次 Start 播放，EveryEnable 在 Start 及后续启用时播放；UnityEvent 可绑定无参 Play/Stop 或 PlayGroup(string)。停用停止所有自有播放与 pending，销毁释放通道，不控制其他组件。" +
                     "框架自有 Source 为 2D，借源保留 caller 空间曲线/滤镜，options 不配置空间距离/衰减。options 提供 Volume/Pitch/Loop/OutputRoute/AutoFade/Priority/AutoPauseWhenTimeScaleZero；Music 不自动启用 Loop，Music/Voice 忽略 Sound Priority。nullable PlaySoundMode 不被 Unity 序列化，Inspector Sound 继承全局策略。" +
@@ -374,18 +371,18 @@ namespace YLFramework.Editor.Audio
                 new[] { typeof(PlaySoundAction), typeof(PlaySoundExtension), typeof(AudioSoundOptions), typeof(AudioAutoFade) },
                 HelpBlock.Code("组合", "使用 YLFramework.Actions 与 YLFramework.Audio。",
                     "ActionKit.Sequence()\n    .PlaySound(soundClip, outputRoute: AudioOutputRoute.ToMixer(uiGroup))\n    .Callback(() => Debug.Log(\"音效等待已结束\"))\n    .Start(host);"),
-                HelpBlock.Code("完整请求配置", "AllocateWithOptions(clip, options, onFinish=null, onStarted=null) 与 sequence.PlaySoundWithOptions(clip, options, onStarted=null)，options 必填，不新增旧方法重载或 Fluent 层。",
+                HelpBlock.Code("完整请求配置", "AllocateWithOptions(clip, options, onFinish=null, onStarted=null) 与 sequence.PlaySoundWithOptions(clip, options, onStarted=null)，options 必填。",
                     "var options = AudioSoundOptions.Defaults;\noptions.Priority = 10;\noptions.AutoFade = new AudioAutoFade(0.25f, 0.5f);\n" +
                     "var action = PlaySoundAction.AllocateWithOptions(soundClip, options);\n" +
                     "ActionKit.Sequence().PlaySoundWithOptions(soundClip, options).Start(host);"),
                 HelpBlock.Paragraph("完成与取消", "动作启动才播放，执行时检查请求有效性。自然结束、拒播和外部 Stop 结束等待并按 Action 契约通知一次；" +
-                    "PlaySoundAction.Allocate(clip, onFinish=null, outputRoute=default, onStarted=null) 与 sequence.PlaySound(clip, outputRoute=default, onStarted=null) 在已有末尾追加 typed Action<AudioClip, AudioHandle>，原路由默认 Inherit、onFinish 位置不变；" +
+                    "PlaySoundAction.Allocate(clip, onFinish=null, outputRoute=default, onStarted=null) 与 sequence.PlaySound(clip, outputRoute=default, onStarted=null) 的 onStarted 接收实际 Clip 和播放句柄。默认路由为 Inherit。" +
                     "外层无参 Action 契约不变，序列 Callback(() => ...) 也不变，不等同于 AudioKit 的自然完成回调。" +
                     "普通 Allocate 内部使用值默认并覆盖 OutputRoute，Priority 默认 0，不创建配置类；WithOptions 的 options 位置必填但 null 使用 Sound 值默认，动作在 Allocate 时捕获并校验完整 AudioPlaybackOptions 值快照（含 AutoFade/Priority），Start 将模板按值提交内部播放链，不再复制配置类。" +
                     "分配后修改原对象不影响动作，句柄修改不反写动作模板或其他请求；不新增 Priority 专用入口。取消/Deinit 只停止自己的句柄，不通知成功。Reset 停止旧请求但保留 Clip 与完整值快照模板，下次执行重新播放、建立自动包络；Deinit 将模板清为 default(AudioPlaybackOptions)，释放借用的 OutputRoute.Group 引用并清除其他资源引用，不卸载或销毁资源，池复用不泄漏，执行代次与取消契约不变。" +
                     "等待请求结束，不保证自然播放成功；拒播、外部停止、抢占或裁剪也结束等待。暂停动作或序列不自动暂停音频；音频自然结束仍可将动作标记完成，通知由 Action 执行契约处理。暂停音频则继续等待。旧动作不能等待或停止池复用后的新代次。" +
                     "Action 在用户 onStarted 之前写入实际 lease，回调中 Reset/Deinit 可停止尚未从 Play 返回的请求；返回后核对 ActionId/执行版本/IsDeinitialized，不覆盖重入新执行。" +
-                    "拒播/抢占仍按原 Action 检查完成，不把 onFinish 改为自然完成通知；固定签名反射/委托与预编译调用须按追加参数迁移，无旧重载。")),
+                    "拒播或抢占后仍按 Action 检查完成。onFinish 是动作完成回调，音频自然结束才触发 onFinished。")),
             Guide("timer", "Timing 与生命周期边界", "计时工具独立于音频，不增加第二条播放链。",
                 Array.Empty<Type>(),
                 HelpBlock.Paragraph("工具归属", "Timer位于Runtime/Foundation/Timing，namespace为YLFramework.Timing，属Runtime主体的Foundation职责；默认服务与显式手动TimerScheduler使用同一到期内核。" +
@@ -396,7 +393,7 @@ namespace YLFramework.Editor.Audio
             Guide("diagnostics", "诊断与平台入口", "被动读取 Sound 统计与实际 Clip 预算，唯一写操作为显式统计清零，不创建音频宿主。",
                 new[] { typeof(AudioKitDiagnostics), typeof(AudioKitDebugWindow), typeof(AudioKit), typeof(AudioSoundStats) },
                 HelpBlock.Paragraph("打开方式", "YLFramework/诊断/音频诊断 打开 Editor 窗口，可查看音效概览、分组统计并按需展开播放详情。运行时浮窗入口位于 Editor/Development Build。" +
-                    "快捷键为桌面/WebGL 的 F1、Android 返回键、iOS 四指触屏，支持 Input Manager 和 Input System，Both 时使用 Input Manager。"),
+                    "默认不创建诊断宿主。显式调用 AudioKitDebugWindow.SetShortcutsEnabled(true) 才轮询快捷键，Show/Toggle 可独立打开窗口。快捷键为桌面/WebGL 的 F1、Android 返回键、iOS 四指触屏，支持 Input Manager 和 Input System，Both 时使用 Input Manager。"),
                 HelpBlock.Code("查询与显示", "查询不会初始化播放宿主；List 可复用以减少快照分配。",
                     "int count = AudioKit.SoundCount;\nAudioHandle[] snapshot = AudioKit.GetPlayingSounds();\n" +
                     "AudioKit.CopyPlayingSounds(reusableList);\nAudioSoundStats stats = AudioKit.SoundStats;\nAudioKit.ResetSoundStats();\nAudioKitDebugWindow.Toggle();"),

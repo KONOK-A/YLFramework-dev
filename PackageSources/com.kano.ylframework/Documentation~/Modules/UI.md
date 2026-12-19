@@ -8,8 +8,8 @@
 | --- | --- |
 | 所属包与依赖 | 主包 `com.kano.ylframework` 依赖 uGUI（`com.unity.ugui`）。使用新版输入时需要 `com.unity.inputsystem`。直接引用 Prefab 无需资源 Provider，按路径加载需装配 `ICoreResourceProvider`。 |
 | 程序集 | 业务 asmdef 引用 `YLFramework.Runtime`，直接使用 uGUI 控件时另引 `UnityEngine.UI`。 |
-| 命名空间 | 窗口、视图和模块使用 `YLFramework.Core`，取色控件使用 `YLFramework.UI`。 |
-| 初始化 | 在主线程准备可用的 `UIRootContext`，调用 `ModuleManager.StartUpModule`，等待启动成功且模块进入 `Running` 后开窗。 |
+| 命名空间 | 窗口、视图和模块使用 `YLFramework.Core`，订阅使用 `YLFramework.Events`，取色控件使用 `YLFramework.UI`。 |
+| 初始化 | 在主线程准备好 `UIRootContext`。无预载时用 `ModuleManager.Start<T>()`，有表或默认场景时用 `await ModuleManager.StartAsync<T>()`，取得运行中的模块后开窗。 |
 | 生命周期与释放 | 业务调用 `Close()` 关闭当前窗口，延迟回调用 `PanelHandle.TryClose()`。模块所有者在退出时关闭模块，统一结束所属窗口和在途请求。 |
 
 ## 打开第一个窗口
@@ -56,27 +56,17 @@ public sealed class ItemMenuStartup : MonoBehaviour
     [SerializeField] private ItemDetailsPanel detailsPrefab;
     private ItemMenuModule _owner;
 
-    private IEnumerator Start()
+    private void Start()
     {
         if (!uiRoot || !detailsPrefab)
         {
             Debug.LogError("请绑定 UI Root 和 Details Prefab。", this);
-            yield break;
+            return;
         }
 
-        _owner = new ItemMenuModule { PanelRoot = uiRoot };
-        var request = ModuleManager.StartUpModule(_owner);
-        yield return request;
-        if (request.Exception != null)
-        {
-            Debug.LogException(request.Exception, this);
-            yield break;
-        }
-
-        if (_owner.State == ModuleState.Running)
-        {
-            _owner.OpenPanel(detailsPrefab, 42);
-        }
+        _owner = ModuleManager.Start<ItemMenuModule>();
+        _owner.PanelRoot = uiRoot;
+        _owner.OpenPanel(detailsPrefab, 42);
     }
 
     private void OnDestroy()
@@ -90,9 +80,6 @@ public sealed class ItemMenuStartup : MonoBehaviour
 
 public sealed class ItemMenuModule : Module
 {
-    public override void OnStart()
-    {
-    }
 }
 ```
 
@@ -102,11 +89,13 @@ public sealed class ItemMenuModule : Module
 
 ## 职责与依赖
 
-`Module` 拥有业务窗口和在途请求。`PanelBase : View` 复用 Core 的 Model、事件和实例归还机制；`PanelManager` 协调同源打开、排序与输入。窗口使用 UGUI，直接 Prefab 入口无需资源 Provider。普通 View 使用 `LoadView / AttachView` 和 `LoadViewArgs`；场景窗口使用 `AttachPanel`。开窗、显示和句柄操作均在 Unity 主线程执行。 [Module 窗口入口](../../Runtime/Core/Modules/Module.Panels.cs) · [窗口基类](../../Runtime/Core/UI/Windows/PanelBase.cs) · [View](../../Runtime/Core/MVC/Views/View.cs)
+`Module` 拥有业务窗口和在途请求。`PanelBase : View` 复用 Core 的 Model、事件和实例归还机制；`PanelManager` 协调同源打开、排序与输入。窗口使用 UGUI，直接 Prefab 入口无需资源 Provider。普通 View 使用 `LoadView / AttachView`，动态参数按需传入；场景窗口使用 `AttachPanel`。开窗、显示和句柄操作均在 Unity 主线程执行。 [Module 窗口入口](../../Runtime/Core/Modules/Module.Panels.cs) · [窗口基类](../../Runtime/Core/UI/Windows/PanelBase.cs) · [View](../../Runtime/Core/MVC/Views/View.cs)
 
 ## Module 与 MVC
 
-`Module` 持有自己的 Model、Controller 和 View。创建具体子类并实现 `OnStart()`，在应用启动协程中调用 `ModuleManager.StartUpModule<T>()`。返回请求可由协程等待，只有请求成功且 `State == ModuleState.Running` 后才进入正常业务；`GetModule<T>()` 可能返回仍在 Starting 的实例，查询可见不代表启动结束。
+最小项目只需一个 `Module` 派生类。使用 `ModuleManager.Start<T>()` 时，无资源模块同步完成且不创建协程宿主。已运行的同类型实例会直接返回。若模块仍在启动，或新启动需要等待预载表或场景，同步入口会在发起新加载前拒绝。使用 `await ModuleManager.StartAsync<T>()` 等待本轮结果，原始失败会抛给调用方。两者只返回本轮有效且已 Running 的实例。`GetModule<T>()` 只查登记，可能看到 Starting。
+
+启动先登记模块，再加载可选配表。用 `protected override void OnRegister()` 创建受管 Model 和 Controller。随后加载可选默认场景，挂接其中的 View，调用 `protected override void OnStart()` 开始业务。这样 View 首次加载就能查询已登记的 Controller。任一启动步骤失败都会清理该轮已经登记的业务对象，`OnClose` 应能处理尚未完成的初始化。
 
 **方法片段** 在应用启动协程中沿用 `ItemMenuStartup.cs` 的 using。此处用泛型入口取得上面的 `ItemMenuModule`，应用统一管理该实例，不同时运行前面的独占启动器。
 
@@ -119,7 +108,7 @@ if (request.Exception != null)
     yield break;
 }
 var owner = (ItemMenuModule)request.Module;
-if (owner.State != ModuleState.Running)
+if (!request.IsCurrent || owner.State != ModuleState.Running)
 {
     yield break;
 }
@@ -128,16 +117,23 @@ if (owner.State != ModuleState.Running)
 
 默认空配表和空启动场景无需资源 Provider；设置 `PreloadConfigTables` 或 `DefaultStartUpScene` 后，须先按 [Resource](Resource.md#最小接入)装配 `ICoreResourceProvider`。`ProjectName` 是资源地址的业务命名空间，不是 Module 的完整类型注册名；它应在启动前确定。
 
-- Model 管理业务状态，Controller 组织行为，View 负责表现。通过所属 Module 创建和查询，不把一个 Module 的对象交给另一 Module 结束。
+命名开窗和加载 View 默认只查所属模块的 `ProjectName`。需要共享资源时，在请求前调用 `owner.BindViewFallbackProjects(new[] { "shared-ui", "common" })`。每次请求按接纳时的顺序尝试，只有缺失或允许回退的加载错误才会换项目。`IsBaseModule` 只决定关闭方式。传 `null` 清除备用列表，直接传 Prefab 不读取任何项目配置。
+
+- Model 管理业务状态，Controller 组织行为，View 负责表现。构造阶段只准备数据。在 `OnRegister` 或运行期间通过 `AddModel`、`AddController` 登记已有对象。Model 按实际类型和业务 ID 区分，Controller 每个实际类型限一份。
+- `GetModel<T>()` 与 `GetController<T>()` 只查询。需要自动创建时用 `GetOrCreateModel<T>()` 和 `GetOrCreateController<T>()`。同型 Model 有多份时用 `GetModel<T>(id)`。若重复登记应视为错误，用 `CreateController<T>()`。动态调用传入明确的 `Type`。
+- 在 Model 或 Controller 中重写 `protected override void OnInit()` 与 `OnExit()`。钩子由所属 Module 调度，退出和失败回滚都能访问原归属。借用其他模块的对象时，释放权仍在原模块。
 - `ClearModel` 和 `ClearController` 只清理调用时快照中的那次登记。若 `OnExit` 移除并重新登记了另一个对象，即使沿用原实例和 ID，新登记也会保留。某项退出抛错会中断后续清理。
 - `StartUpModule<T>()` 会复用已登记的同类型实例。多个场景共享 Module 时，由应用统一设置 `PanelRoot` 并决定关闭时机。局部使用者不要在场景卸载时关闭共享实例。
-- 显式调用 `StartUpModule(module)` 时，若同名位置已登记其他实例，会同步抛出 `InvalidOperationException`。同一实例在 Starting 时返回原请求，在 Running 时返回已成功的请求。启动请求不支持 `Abort`，Starting 期间不允许 Close 或 Shutdown。
+- 显式调用 `StartUpModule(module)` 时，若同名位置已登记其他实例，会同步抛出 `InvalidOperationException`。同一实例在 Starting 时返回原请求，在 Running 时返回已成功的请求。启动请求只供观察。`IsCurrent` 表示本轮登记仍有效，持有历史成功结果无法控制同一实例的下一轮。构造或启动中禁止整体 Shutdown，Starting 期间不能关闭该模块。
 - 启动请求捕获原 manager 和执行会话。退出 Play/应用、会话重置或实际协程宿主 GameObject 失活/销毁时，以 `InvalidOperationException` 登记失效，不覆盖已经发生的原始失败；沿原启动失败管线执行 `OnClose`、退出所属 MVC 对象、注销并进入 Closed，普通完成通知和 `AsTask()` 完成前已释放当前资源请求消费者。业务回调仍在栈内时先登记失效，返回后才回滚，不在 `OnStart` 内重入关闭。
-- 旧请求首次异常与终态保持稳定，清理错误附在 `Exception.Data["YLFramework.Core.CleanupException"]`；旧 provider 迟到结果不能重启旧工作或写入新 manager。构造异常仍同步抛出，启动过程异常通过请求交付；失败不承诺撤销场景切换或外部业务副作用。
+- 旧请求首次异常与终态保持稳定，清理错误附在 `Exception.Data["YLFramework.Core.CleanupException"]`；旧 provider 迟到结果不能重启旧工作或写入新 manager。`Start<T>()` 和按类型调用的 `StartUpModule` 同步抛出构造异常。请求入口通过请求报告启动过程异常。使用 `StartAsync<T>()` 时通过 `await` 观察构造或启动异常。失败不会自动撤销场景切换和外部业务副作用。
 - 外部 MVC 构造、初始化或退出中发生启动失效时，同样等最外层真实事务、异常回滚及输入归还结束后，再同步关闭所属模块；完成通知不会早于对象退出、注销和消费者释放，不依赖下一帧续接。
-- 宿主失活后不会自动替换，也不恢复旧协程；手动重新激活后需重新发起启动。宿主销毁后，后续显式启动会创建新宿主；已 Closed 的干净模块实例可以复用。仅禁用 CoroutineStarter 组件不算停产，即使先禁用该组件，后续 GameObject 失活仍会被独立内部监听收束。这只处理在途启动，不代替应用显式关闭已 Running 模块，也不把 Close/Shutdown 扩展成启动取消接口。
-- 普通模块由 `Close()` / `CloseModule<T>()` 结束；基础模块由应用的 `ModuleManager.Shutdown()` 统一关闭。关闭先把当时在途的 View、Panel 请求全部标记为失效，再释放消费者并退出所属 MVC 对象。注销并进入 Closed 后才交付失效通知。正在执行的 Provider 调用先返回并交还本次取得的输入，清理错误保留在原始异常上。
+- 宿主失活后不会自动替换，也不恢复旧协程；手动重新激活后需重新发起启动。宿主销毁后，后续需要加载资源的启动会创建新宿主。同步无预载的启动不占用宿主；已 Closed 的干净模块实例可以复用。仅禁用 CoroutineStarter 组件不算停产，即使先禁用该组件，后续 GameObject 失活仍会被独立内部监听收束。这只处理在途启动，不代替应用显式关闭已 Running 模块，也不把 Close/Shutdown 扩展成启动取消接口。
+- `IsBaseModule` 在每轮登记时读取一次。普通模块由 `Close()` 或按实际类型匹配的 `CloseModule<T>()` 结束。应用调用 `ModuleManager.Shutdown()` 时先关闭普通模块，再关闭基础模块，组内按登记逆序。关闭先把当时在途的 View、Panel 请求全部标记为失效，再释放消费者并退出所属 MVC 对象。注销并进入 Closed 后才交付失效通知。正在执行的 Provider 调用先返回并交还本次取得的输入，清理错误保留在原始异常上。
 - View 子类使用 `OnViewEnabled`、`OnViewDisabled`、`OnClosed` 接入生命周期，不声明竞争框架消息的 `OnEnable/OnDisable/OnDestroy`；使用诊断见 [Attributes](Attributes.md#core-使用诊断)。
+- 模板子 View 跟随根实例复用。运行时借入的场景子树在归池前脱离，独立租用的实例各自归还。自定义 `CorePrefabLease` 在交付前主动激活实例时，应在首次激活前调用 `RecordTemplate(instance)`，以区分模板成员和激活回调新挂入的对象。
+- 异步加载普通 View 时，停用或销毁实际协程宿主的 GameObject 会让在途请求以 `Invalidated` 结束并释放输入。只禁用协程组件不会取消请求。
+- `GetView<T>()`、`GetViews<T>()` 和 `ClearView<T>()` 都包含派生类型。单查没有匹配时返回 `null`，匹配多个时应传入实例 ID。ID 存在但类型不匹配会抛出 `InvalidCastException`。
 - `View.ViewRemoved` 是 C# 事件。用 `view.ViewRemoved += handler` 订阅，提前退订用 `view.ViewRemoved -= handler`。调用 `view.Close()` 结束会话。框架在解绑前按订阅快照逐个通知，清理时移除本会话的全部订阅。复用实例时需重新订阅。
 
 ## 打开与配置
@@ -275,14 +271,63 @@ owner.OpenPanel(itemPrefab, (IItem)null); // 仅在窗口支持空参数时使�
 
 关闭 Single 时，以进入本次关闭前已接受的请求为界。早先的路径请求稍后解析为同一根、同一来源时会以 `Invalidated` 结束。在 `OnRemove` 打开的新会话和随后提交的更新可以正常完成。
 
-首次打开时，框架先确定 View 所属关系，准备根和 Canvas，调用一次 `OnPanelLoaded()`，标记已加载，再调用 `OnOpen()` 或 `OnOpen(TArgs)`。此后的订阅和交付顺序取决于 Panel 的激活状态。
+首次打开时，框架先确定 View 所属关系，准备根和 Canvas，调用一次 `OnLoaded()`，标记已加载，再调用 `OnOpen()` 或 `OnOpen(TArgs)`。此后的订阅和交付顺序取决于 Panel 的激活状态。
 
 - 组件已启用且所在层级已激活时，先恢复事件订阅并调用 `OnViewEnabled()`，再交付窗口。
 - 组件未启用或所在层级未激活时，窗口仍可成功交付。只要会话仍有效，等组件和层级都启用后才恢复订阅并调用 `OnViewEnabled()`。打开请求成功不保证启用钩子已经执行。
 
-`OnPanelLoaded` 适合首次绑定 Model，`OnOpen` 用本次数据更新表现。`OnRemove` 在正常退出和初始化回滚时清理本轮订阅或回调。普通 View 仍在 `OnLoaded(LoadViewArgs)` 借读参数，Panel 使用自行声明的强类型数据。
+`OnLoaded` 适合首次绑定 Model，`OnOpen` 用本次数据更新表现。`OnRemove` 在正常退出和初始化回滚时清理本轮订阅或回调。普通 View 只有在显式传入 `LoadViewArgs` 时才借用参数。在 `protected override void OnLoaded()` 内用 `LoadArgs` 读取，未传时为空。退出回调前框架清除借用引用。业务不能保存参数袋。
 
-在 `OnOpen` 中用受保护的 `OpeningSettings` 读取本次目标配置。首开时它包含 `OnPanelLoaded` 已提交的显示调整，Single 重开时它随本次参数一起更新。钩子外读取会抛出 `InvalidOperationException`。`EffectiveSettings` 和 `SortingOrder` 始终描述当时已应用的配置和原生 Canvas 顺序，因此重开钩子里仍可能看到上一次展示。需要最终顺序时，在成功返回或请求完成后读取，或监听 `OnSortingOrderChange`。实际 `Root` 在接受时固定。钩子内不能 Close 当前 Panel/owner、重入同 Module 的同步或异步 Panel 打开，也不能 Hide/Show/BringToFront/UpdateDisplay；这些操作立即抛错，不排队。关闭禁令同样作用于 Module.ClearView 的统一出口和会退役当前 Panel 的 backend 祖先，不允许批量出口先产生部分退出副作用；真实销毁与内部 rollback 仍可清理。其他业务操作沿既有 Core 契约。OnPanelLoaded/OnViewEnabled 中允许的显示调整会保留，初始化尾部不会重放初始 overrides 覆盖它们。自有准备/数据/启用失败回滚或丢弃，其他会话观察异常独立报告。
+按需要选择订阅的有效期。
+
+| 有效期 | 注册与清理 |
+| --- | --- |
+| View 启用期间 | 在 `Awake` 方法体用 `RegisterEvent` 声明。框架在启用时注册，停用时精确退订。字符串、整数、枚举和类型键彼此独立。 |
+| 整次会话 | 在 `OnLoaded` 保存注册返回的 `IUnregister`，在 `OnRemove` 注销。 |
+| 本次展示 | 每次 `OnOpen` 先清理上次的订阅，`OnRemove` 清理最后一次。多条订阅可放在同一个 `SubscriptionScope`。 |
+
+**完整示例** 把 `RecordDetailsPanel.cs` 挂在窗口根上，绑定标题文本。记录重命名时更新当前标题，记录删除时关闭对应的展示。已经进入派发快照的旧回调仍需检查捕获的句柄。
+
+```csharp
+using UnityEngine;
+using UnityEngine.UI;
+using YLFramework.Core;
+using YLFramework.Events;
+
+public sealed class RecordDetailsPanel : Panel<int>
+{
+    [SerializeField] private Text title;
+    private SubscriptionScope _display;
+
+    protected override void OnOpen(int recordId)
+    {
+        _display?.Dispose();
+        _display = new SubscriptionScope();
+        var handle = CaptureHandle();
+        title.text = $"Record {recordId}";
+        _display.Add(EventBus.Default.Register<int, string>("RecordRenamed", (id, name) =>
+        {
+            if (id == recordId && handle.IsValid)
+            {
+                title.text = name;
+            }
+        }));
+        _display.Add(EventBus.Default.Register<int>("RecordRemoved", id =>
+        {
+            if (id == recordId)
+            {
+                handle.TryClose();
+            }
+        }));
+    }
+
+    protected override void OnRemove() => _display?.Dispose();
+}
+```
+
+只监听一条消息时直接持有注册返回的句柄即可。关闭窗口时只注销自己建立的订阅。
+
+在 `OnOpen` 中用受保护的 `OpeningSettings` 读取本次目标配置。首开时它包含 `OnLoaded` 已提交的显示调整，Single 重开时它随本次参数一起更新。钩子外读取会抛出 `InvalidOperationException`。`EffectiveSettings` 和 `SortingOrder` 始终描述当时已应用的配置和原生 Canvas 顺序，因此重开钩子里仍可能看到上一次展示。需要最终顺序时，在成功返回或请求完成后读取，或监听 `OnSortingOrderChange`。实际 `Root` 在接受时固定。钩子内不能 Close 当前 Panel/owner、重入同 Module 的同步或异步 Panel 打开，也不能 Hide/Show/BringToFront/UpdateDisplay；这些操作立即抛错，不排队。关闭禁令同样作用于 Module.ClearView 的统一出口和会退役当前 Panel 的 backend 祖先，不允许批量出口先产生部分退出副作用；真实销毁与内部 rollback 仍可清理。其他业务操作沿既有 Core 契约。OnLoaded/OnViewEnabled 中允许的显示调整会保留，初始化尾部不会重放初始 overrides 覆盖它们。自有准备/数据/启用失败回滚或丢弃，其他会话观察异常独立报告。
 
 - `Hide/Show` 只改变显示意图，保留 Module、Model、事件和 Session，不重新初始化或调用 OnOpen。根临时停用、Canvas 临时禁用同样暂停显示/输入，而不是另开会话。
 - `UpdateDisplay` 只接收 Layer、Priority、Modal、CoversRoot、ParticipatesInTop，先完成校验再原子提交；拒绝另外两个生命周期字段，不调用 OnOpen。换层使用 `SetParent(false)` 保留局部布局，不拉伸。各层容器的尺寸、锚点或 pivot 不同时，即使保留窗口局部布局参数，屏幕位置/尺寸也可能改变；这不是跨层自动对齐承诺，需由层容器或业务布局配置解决，不要求所有层相同。

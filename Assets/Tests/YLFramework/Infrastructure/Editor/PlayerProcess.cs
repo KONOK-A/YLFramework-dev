@@ -9,9 +9,9 @@ namespace YLFramework.Testing.Editor
     /// <summary>运行一次独立 Player，先保留原始回执，再由调用方验证各模块的协议。</summary>
     public static class PlayerProcess
     {
-        public static (int ProcessId, string ReportPath) Run(ProcessStartInfo start, string output,
+        public static (int ProcessId, string ReportPath, int ExitCode) Run(ProcessStartInfo start, string output,
             string resultOption, string evidencePrefix, int round, bool graphics = false, string logPrefix = null,
-            int timeoutMilliseconds = 90000)
+            int timeoutMilliseconds = 90000, bool windowed = false)
         {
             if (timeoutMilliseconds <= 0)
             {
@@ -26,7 +26,12 @@ namespace YLFramework.Testing.Editor
             string archivedLog = NewPath(output, logPrefix ?? evidencePrefix, round, ".log");
             start.UseShellExecute = false;
             start.CreateNoWindow = true;
-            string mode = graphics ? "-batchmode" : "-batchmode -nographics";
+            if (windowed && !graphics)
+            {
+                throw new ArgumentException("A windowed Player requires graphics.", nameof(graphics));
+            }
+            string mode = windowed ? "-screen-fullscreen 0 -screen-width 1280 -screen-height 720" :
+                graphics ? "-batchmode" : "-batchmode -nographics";
             start.Arguments = $"{start.Arguments} {mode} {resultOption} \"{report}\" -logFile \"{log}\"".TrimStart();
 
             var failures = new List<Exception>();
@@ -78,7 +83,7 @@ namespace YLFramework.Testing.Editor
             {
                 throw new FileNotFoundException("Player report was not archived.", archivedReport);
             }
-            return (process.Id, archivedReport);
+            return (process.Id, archivedReport, process.ExitCode);
         }
 
         internal static void RequireUnlinkedPath(string path)

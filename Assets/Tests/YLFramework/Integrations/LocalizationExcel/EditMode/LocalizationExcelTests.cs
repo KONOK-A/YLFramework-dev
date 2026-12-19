@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
@@ -68,7 +67,10 @@ namespace YLFramework.Tests.Localization.Excel
         public void TearDown()
         {
             if (_root)
+            {
+                DataAssetsWorkbookMemory.Forget(_root);
                 Undo.ClearUndo(_root);
+            }
             if (_row)
                 Undo.ClearUndo(_row);
             if (!string.IsNullOrEmpty(_dataFolder))
@@ -77,21 +79,6 @@ namespace YLFramework.Tests.Localization.Excel
                 AssetDatabase.DeleteAsset(_folder);
             if (Directory.Exists(_output))
                 Directory.Delete(_output, true);
-        }
-
-        private static object Call(string method, params object[] arguments)
-        {
-            var type = Type.GetType("YLFramework.Editor.Localization.Excel.LocalizationExcelCommands, YLFramework.Localization.Excel.Editor");
-            Assert.That(type, Is.Not.Null, "The optional Excel integration must validate and normalize official references.");
-            try
-            {
-                return type.GetMethod(method, BindingFlags.Public | BindingFlags.Static).Invoke(null, arguments);
-            }
-            catch (TargetInvocationException error)
-            {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw();
-                throw;
-            }
         }
 
         private string Workbook(bool stable = false)
@@ -105,10 +92,27 @@ namespace YLFramework.Tests.Localization.Excel
         }
 
         [Test]
+        public void OneWorkbookEntryWithAndWithoutLocalization()
+        {
+            var rootPath = global::YLFramework.Testing.PackageTestPaths.Physical(AssetDatabase.GetAssetPath(_root));
+            var rowPath = global::YLFramework.Testing.PackageTestPaths.Physical(AssetDatabase.GetAssetPath(_row));
+            var rootBytes = File.ReadAllBytes(rootPath);
+            var rowBytes = File.ReadAllBytes(rowPath);
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, Workbook(true));
+            Assert.That(plan.CanCommit, Is.True, string.Join("\n", plan.Errors));
+            _collection.SharedData.RemoveKey(_key);
+            Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Failed));
+            Assert.That(plan.Errors, Is.Not.Empty);
+            Assert.That(_root.configs.Single(), Is.SameAs(_row));
+            Assert.That(File.ReadAllBytes(rootPath), Is.EqualTo(rootBytes));
+            Assert.That(File.ReadAllBytes(rowPath), Is.EqualTo(rowBytes));
+        }
+
+        [Test]
         public void ReadableImportResolvesOnlyStagedDataAndCancellationWritesNothing()
         {
             var before = EditorJsonUtility.ToJson(_row);
-            using var plan = (ExcelImportPlan)Call("PreviewImport", _root, Workbook());
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, Workbook());
             Assert.That(plan.Errors, Is.Empty);
             Assert.That(EditorJsonUtility.ToJson(_row), Is.EqualTo(before));
             Assert.That(plan.Commit(false), Is.EqualTo(ExcelCommitResult.Cancelled));
@@ -118,7 +122,7 @@ namespace YLFramework.Tests.Localization.Excel
         [Test]
         public void ImportCommitsStableIdentityAndExistingReferencesSurviveRenames()
         {
-            using (var plan = (ExcelImportPlan)Call("PreviewImport", _root, Workbook()))
+            using (var plan = DataAssetsExcelCommands.PreviewImport(_root, Workbook()))
             {
                 Assert.That(plan.Errors, Is.Empty);
                 Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Applied));
@@ -140,7 +144,7 @@ namespace YLFramework.Tests.Localization.Excel
         public void DeletingAKeyAfterPreviewBlocksCommitBeforeAnyTargetWrite()
         {
             var before = EditorJsonUtility.ToJson(_row);
-            using var plan = (ExcelImportPlan)Call("PreviewImport", _root, Workbook());
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, Workbook());
             Assert.That(plan.Errors, Is.Empty);
             _collection.SharedData.RemoveKey(_key);
             _collection.SharedData.AddKey("name.sword", _key + 1);
@@ -156,7 +160,10 @@ namespace YLFramework.Tests.Localization.Excel
             AssetDatabase.SaveAssetIfDirty(_row);
             var before = EditorJsonUtility.ToJson(_row);
             var path = Path.Combine(_output, "export.xlsx");
-            Call("Export", _root, path);
+            DataAssetsExcelCommands.Export(_root, path);
+            Assert.That(DataAssetsWorkbookMemory.TryGetPath(_root, out var remembered), Is.True);
+            Assert.That(remembered, Is.EqualTo(Path.GetFullPath(path)));
+            Assert.That(EditorUtility.IsDirty(_row), Is.False);
             Assert.That(EditorJsonUtility.ToJson(_row), Is.EqualTo(before));
             var jsonPath = Path.Combine(_output, "export.json");
             using var json = ExcelAuthoring.PreviewJson(path, jsonPath);
@@ -173,7 +180,7 @@ namespace YLFramework.Tests.Localization.Excel
             var reference = new JObject { ["table"] = _collection.TableCollectionName, ["entry"] = "name.sword" };
             ExcelAuthoring.ListToExcel(new[] { new WorkbookRow { id = _row.id, title = reference, image = reference } }, path);
             var before = EditorJsonUtility.ToJson(_row);
-            using var plan = (ExcelImportPlan)Call("PreviewImport", _root, path);
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, path);
             Assert.That(plan.Errors, Is.Not.Empty);
             Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Failed));
             Assert.That(EditorJsonUtility.ToJson(_row), Is.EqualTo(before));
@@ -192,7 +199,7 @@ namespace YLFramework.Tests.Localization.Excel
                 title = new JObject { ["table"] = _collection.TableCollectionName, ["entry"] = "name.sword" },
                 image = new JObject { ["table"] = assets.TableCollectionName, ["entry"] = "icon" }
             } }, path);
-            using var plan = (ExcelImportPlan)Call("PreviewImport", _root, path);
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, path);
             Assert.That(plan.Errors.Any(error => error.Contains("Sprite") && error.Contains("Texture2D")), Is.True);
             Assert.That(plan.CanCommit, Is.False);
         }
@@ -200,7 +207,7 @@ namespace YLFramework.Tests.Localization.Excel
         [Test]
         public void RawReferenceMetadataChangedAfterPreviewCannotBeHiddenByTheWorkbookProjection()
         {
-            using var plan = (ExcelImportPlan)Call("PreviewImport", _root, Workbook(true));
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, Workbook(true));
             Assert.That(plan.Errors, Is.Empty);
             _row.title.FallbackState = UnityEngine.Localization.Settings.FallbackBehavior.DontUseFallback;
             Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Failed));
@@ -218,7 +225,7 @@ namespace YLFramework.Tests.Localization.Excel
                 id = _row.id,
                 title = new JObject { ["table"] = _collection.TableCollectionName, ["entry"] = "new.name" }
             } }, path);
-            using var plan = (ExcelImportPlan)Call("PreviewImport", _root, path);
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, path);
             Assert.That(plan.Errors, Is.Empty);
             Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Applied));
             Assert.That(_row.title.TableEntryReference.KeyId, Is.EqualTo(_key + 2));
@@ -230,7 +237,7 @@ namespace YLFramework.Tests.Localization.Excel
             var second = LocalizationEditorSettings.CreateStringTableCollection("Other-" + Guid.NewGuid().ToString("N"), _folder, new[] { _locale });
             second.SharedData.AddKey("name.sword");
             second.SharedData.TableCollectionName = _collection.TableCollectionName;
-            using var plan = (ExcelImportPlan)Call("PreviewImport", _root, Workbook());
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, Workbook());
             Assert.That(plan.Errors.Any(error => error.Contains("无法唯一确定")), Is.True);
             Assert.That(plan.CanCommit, Is.False);
         }
@@ -241,7 +248,7 @@ namespace YLFramework.Tests.Localization.Excel
             var path = Path.Combine(_output, "inherited.xlsx");
             var reference = new JObject { ["table"] = _collection.TableCollectionName, ["entry"] = "name.sword" };
             ExcelAuthoring.ListToExcel(new[] { new WorkbookRow { id = _row.id, title = reference, _inheritedTitle = reference } }, path);
-            using (var plan = (ExcelImportPlan)Call("PreviewImport", _root, path))
+            using (var plan = DataAssetsExcelCommands.PreviewImport(_root, path))
             {
                 Assert.That(plan.Errors, Is.Empty);
                 Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Applied));
@@ -253,7 +260,7 @@ namespace YLFramework.Tests.Localization.Excel
             var data = new[] { new InheritedValidationWorkbook { id = _row.id, title = reference } };
             var badPath = Path.Combine(_output, "invalid-inherited.xlsx");
             ExcelAuthoring.ListToExcel(data, badPath);
-            using var invalid = (ExcelImportPlan)Call("PreviewImport", _root, badPath);
+            using var invalid = DataAssetsExcelCommands.PreviewImport(_root, badPath);
             Assert.That(invalid.Errors.Any(error => error.Contains("_inheritedTitle")), Is.True);
         }
 

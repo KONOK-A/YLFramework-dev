@@ -984,6 +984,104 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator SameNameBuilderReplacementInTheConfirmedSlotRequiresNewConfirmation() =>
+            RejectChangedConfirmation(replaceBuilder: true);
+
+        [UnityTest]
+        public IEnumerator ModificationBeforeDeferredRefreshRequiresNewConfirmation() =>
+            RejectChangedConfirmation(replaceBuilder: false);
+
+        [UnityTest]
+        public IEnumerator SavedAddressChangeBeforeDeferredBuildRequiresNewConfirmationWithoutAnEvent() =>
+            RejectChangedConfirmation(replaceBuilder: false, silentChange: true);
+
+        private IEnumerator RejectChangedConfirmation(bool replaceBuilder, bool silentChange = false)
+        {
+            var asset = _root + "/confirmed-entry.txt";
+            File.WriteAllText(asset, "confirmed build");
+            AssetDatabase.ImportAsset(asset, ImportAssetOptions.ForceSynchronousImport);
+            var entry = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(asset), _settings.DefaultGroup, postEvent: false);
+            entry.SetAddress("before-confirmation", false);
+            _settings.BuildRemoteCatalog = false;
+            SaveConfiguration();
+            var index = _settings.ActivePlayerDataBuilderIndex;
+            var original = _settings.DataBuilders[index];
+            var replacement = Object.Instantiate(original);
+            replacement.name = original.name;
+            AssetDatabase.CreateFolder(_root, "Replacement");
+            AssetDatabase.CreateAsset(replacement, _root + "/Replacement/" + original.name + ".asset");
+            Assert.That(replacement.name, Is.EqualTo(original.name));
+            Assert.That(replacement, Is.Not.SameAs(original));
+            yield return OpenDelivery();
+            yield return null;
+
+            var root = _window.rootVisualElement;
+            var archive = Path.GetFullPath(_root + "/StaleConfirmation.bin");
+            root.Q<TextField>("workbench-full-path").value = archive;
+            var completed = 0;
+            BuildScript.buildCompleted += CountBuild;
+            try
+            {
+                Submit(root.Q<Button>("workbench-full-build"));
+                if (silentChange)
+                {
+                    // 与 RunBuild 进入同一轮 delayCall，先保存合法的不同地址，来不及收到项目变更通知。
+                    EditorApplication.delayCall += QueueAddressChange;
+                }
+                Submit(root.Q<Button>("workbench-build-confirm"));
+                var status = root.Q<Label>("workbench-full-message");
+                Assert.That(status.text, Does.Contain("正在构建"), Rows(root));
+                if (replaceBuilder)
+                {
+                    _settings.DataBuilders[index] = replacement;
+                    Assert.That(_settings.ActivePlayerDataBuilderIndex, Is.EqualTo(index));
+                    Assert.That(ResourceEditorOperations.InspectBuild(_settings).Builder, Is.SameAs(replacement));
+                }
+                else if (!silentChange)
+                {
+                    // 让构建回调先排队，配置通知触发的下一轮界面刷新排在它之后。
+                    EditorApplication.delayCall += ChangeConfiguration;
+                }
+                yield return WaitForDeferredBuild();
+                if (!replaceBuilder)
+                {
+                    Assert.That(entry.address, Is.EqualTo("after-confirmation"));
+                }
+                Assert.That(completed, Is.Zero, status.text);
+                Assert.That(File.Exists(archive), Is.False);
+                Assert.That(status.text, Does.Contain("重新确认"), status.text);
+                Assert.That(root.Q("workbench-delivery-report"), Is.Null);
+            }
+            finally
+            {
+                EditorApplication.delayCall -= QueueAddressChange;
+                EditorApplication.delayCall -= ChangeConfiguration;
+                BuildScript.buildCompleted -= CountBuild;
+                _settings.DataBuilders[index] = original;
+            }
+
+            void QueueAddressChange() => EditorApplication.delayCall += ChangeConfiguration;
+
+            void ChangeConfiguration()
+            {
+                entry.SetAddress("after-confirmation", false);
+                SaveConfiguration();
+                if (!silentChange)
+                {
+                    _settings.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, null, true, false);
+                }
+            }
+
+            void CountBuild(AddressableAssetBuildResult result)
+            {
+                if (result is AddressablesPlayerBuildResult)
+                {
+                    completed++;
+                }
+            }
+        }
+
+        [UnityTest]
         public IEnumerator ConfirmedBuildRunsOnceWhenNavigatingAwayAndLeavesAReceipt()
         {
             var asset = _root + "/build-entry.txt";

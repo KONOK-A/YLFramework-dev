@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.EventSystems;
-using YLFramework.Singletons;
 using YLFramework.Foundation;
 
 namespace YLFramework.Events
@@ -77,26 +76,9 @@ namespace YLFramework.Events
     /// </remarks>
     public class EventListener : MonoBehaviour, IMouseEvent
     {
-        /// <summary>为事件字典提供 EventType 的强类型相等比较和整数哈希。</summary>
-        private class EventTypeEnumComparer : Singleton<EventTypeEnumComparer>, IEqualityComparer<EventType>
-        {
-            /// <summary>直接比较两个事件枚举值，避免转换为 Enum 后比较。</summary>
-            public bool Equals(EventType x, EventType y)
-            {
-                return x == y;
-            }
-
-            /// <summary>以事件枚举的整数值作为字典哈希。</summary>
-            public int GetHashCode(EventType obj)
-            {
-                return (int)obj;
-            }
-        }
-
         #region 数据结构
 
-        // 使用单例比较器
-        private readonly Dictionary<EventType, EventChannelBase> _eventInfoDict = new(EventTypeEnumComparer.Instance);
+        private readonly Dictionary<EventType, EventChannelBase> _eventInfoDict = new();
         private bool _isDestroyed;
 
         #endregion

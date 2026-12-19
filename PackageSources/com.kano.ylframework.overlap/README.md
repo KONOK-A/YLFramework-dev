@@ -11,7 +11,7 @@
 
 ## 开始使用
 
-一次查询用 `OverlapQuery2D/3D`，明确世界形状、Filter、物理场景和调用方数组。连续检测用 `OverlapDetector2D/3D`，配置局部 Composite，再手动采样或选择自动模式。只对 `Complete` 结果作完整集合判断，不能把缓冲截断或无效当作未命中。
+一次查询用 `OverlapQuery2D/3D`，明确世界形状、Filter、物理场景和调用方数组。连续检测用 `OverlapDetector2D/3D`，配置局部 Composite，再手动采样或选择自动模式。单次查询只在 `OverlapQueryStatus.Complete` 时得到完整集合。持续检测看 `Sample()` 返回值的 `IsCommitted` 确认本轮是否已提交，`IsCompleted` 表示通知也已完成。缓冲截断或无效不能按未命中处理。
 
 ## 手册
 

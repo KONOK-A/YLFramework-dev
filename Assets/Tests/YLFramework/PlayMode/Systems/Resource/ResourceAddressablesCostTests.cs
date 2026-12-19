@@ -142,6 +142,73 @@ namespace YLFramework.Tests.Resource
 
 #if UNITY_EDITOR
         [UnityTest]
+        public IEnumerator ImmediateReturnsRespectCloseBudget()
+        {
+            using var startup = new ResourceStartup(bindCoreResourceProvider: false);
+            using var start = startup.StartAsync();
+            yield return start;
+            var resources = start.TakeResult().Resources;
+            using var loading = resources.AcquireAssetAsync<GameObject>("ownership/prefab");
+            yield return loading;
+            using var prefab = loading.TakeResult();
+            using var cache = resources.GetOrCreateInstanceCache(prefab);
+            cache.MaxCapacity = 100;
+            var observations = new List<(int Count, List<int> Slices)>();
+            resources.SynchronousCloseTimestamp = () => 0L;
+            try
+            {
+                foreach (var count in new[] { 0, 1, 8, 32, 100 })
+                {
+                    using var scope = resources.CreateScope("immediate-returns-" + count);
+                    for (var index = 0; index < count; index++)
+                    {
+                        scope.Own(cache.Rent());
+                    }
+                    Assert.That(cache.CachedCount, Is.Zero);
+                    var slices = new List<int>();
+                    var returned = 0;
+                    using var close = scope.CloseAsync();
+                    var observedCompletion = false;
+                    using var sampling = resources.AddTick(() =>
+                    {
+                        if (observedCompletion)
+                        {
+                            return;
+                        }
+                        var current = cache.CachedCount;
+                        slices.Add(current - returned);
+                        returned = current;
+                        observedCompletion = close.IsDone;
+                    });
+                    for (var frame = 0; frame < 150 && !observedCompletion; frame++)
+                    {
+                        yield return null;
+                    }
+                    Assert.That(observedCompletion, Is.True);
+                    Assert.That(close.TakeResult(), Is.True);
+                    Assert.That(returned, Is.EqualTo(count));
+                    observations.Add((count, slices));
+                    TestContext.WriteLine($"Rent count={count}, ticks={slices.Count}, returns=[{string.Join(",", slices)}]");
+                }
+            }
+            finally
+            {
+                resources.SynchronousCloseTimestamp = null;
+            }
+
+            cache.Dispose();
+            prefab.Dispose();
+            using var stop = startup.StopAsync();
+            yield return stop;
+            Assert.That(stop.TakeResult(), Is.True);
+            foreach (var (count, slices) in observations)
+            {
+                Assert.That(slices, Is.All.InRange(0, 32), $"Rent count={count}");
+                Assert.That(slices.Count, Is.LessThanOrEqualTo((count + 31) / 32 + 1), $"Rent count={count}");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator ConcurrentAssetAndBatchScopeClosesYieldAtTheSharedElapsedBudget()
         {
             using var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);

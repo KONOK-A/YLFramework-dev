@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -43,29 +44,73 @@ namespace YLFramework.Tests.Extensions.Domain
             }
         }
 
+        [UnityTearDown]
+        public IEnumerator WaitForHostDestruction()
+        {
+            // Disable 同步释放会话，但 Unity 到帧末才销毁宿主。
+            yield return null;
+        }
+
         [Test]
         public void DefaultIsPassiveAndLaterHandlerKeepsOwnershipOnClose()
         {
             var original = Debug.unityLogger.logHandler;
+            LoggerSession owned = null;
             Assert.That(LoggerManager.IsEnabled, Is.False);
             Assert.That(Debug.unityLogger.logHandler, Is.SameAs(original));
             Assert.That(GameObject.Find("YLFramework.Logging.LoggerManager"), Is.Null);
             try
             {
-                var session = LoggerManager.Enable();
+                Assert.That(LoggerManager.TryEnable(out owned), Is.True);
+                var session = owned;
                 Assert.That(Debug.unityLogger.logHandler, Is.SameAs(session));
-                Assert.That(LoggerManager.Enable(), Is.SameAs(session));
+                Assert.That(LoggerManager.TryEnable(out var duplicate), Is.False);
+                Assert.That(duplicate, Is.Null);
+                Assert.That(LoggerManager.Disable(duplicate), Is.False);
+                Assert.Throws<InvalidOperationException>(() => LoggerManager.Current.Dispose());
+                Assert.That(session.IsDisposed, Is.False);
                 Assert.That(session.LogFilePath, Is.Null);
                 var later = new LaterHandler();
                 Debug.unityLogger.logHandler = later;
-                LoggerManager.Disable();
+                Assert.That(LoggerManager.Disable(owned), Is.True);
                 Assert.That(Debug.unityLogger.logHandler, Is.SameAs(later));
                 Assert.That(session.IsDisposed, Is.True);
                 Assert.That(LoggerManager.IsEnabled, Is.False);
             }
             finally
             {
-                LoggerManager.Disable();
+                LoggerManager.Disable(owned);
+                Debug.unityLogger.logHandler = original;
+            }
+        }
+
+        [Test]
+        public void ClosingAStaleSessionCannotDisableItsReplacement()
+        {
+            Assert.That(LoggerManager.IsEnabled, Is.False);
+            var original = Debug.unityLogger.logHandler;
+            LoggerSession owned = null;
+            try
+            {
+                Assert.That(LoggerManager.TryEnable(out var previous), Is.True);
+                Assert.That(LoggerManager.Disable(previous), Is.True);
+                Assert.That(LoggerManager.TryEnable(out owned), Is.True);
+                var current = owned;
+                Assert.That(LoggerManager.Disable(previous), Is.False);
+                using (var independent = new LoggerSession(original, new LoggerOptions()))
+                {
+                    Assert.That(LoggerManager.Disable(independent), Is.False);
+                    Assert.That(independent.IsDisposed, Is.False);
+                }
+                previous.Dispose();
+                Assert.That(previous.IsDisposed, Is.True);
+                Assert.That(current.IsDisposed, Is.False);
+                Assert.That(LoggerManager.Current, Is.SameAs(current));
+                Assert.That(Debug.unityLogger.logHandler, Is.SameAs(current));
+            }
+            finally
+            {
+                LoggerManager.Disable(owned);
                 Debug.unityLogger.logHandler = original;
             }
         }
@@ -75,12 +120,15 @@ namespace YLFramework.Tests.Extensions.Domain
         {
             Assert.That(LoggerManager.IsEnabled, Is.False);
             var original = Debug.unityLogger.logHandler;
+            LoggerSession owned = null;
             var previous = new ForwardingHandler(original);
             var directory = Path.Combine(Path.GetTempPath(), "YLDomainC-RealDebug-" + Guid.NewGuid().ToString("N"));
             try
             {
                 Debug.unityLogger.logHandler = previous;
-                var session = LoggerManager.Enable(new LoggerOptions { WriteToFile = true, Directory = directory });
+                Assert.That(LoggerManager.TryEnable(out owned,
+                    new LoggerOptions { WriteToFile = true, Directory = directory }), Is.True);
+                var session = owned;
                 var kinds = new List<LogType>();
                 session.OnLogEvent += (type, message) => kinds.Add(type);
                 LogAssert.Expect(LogType.Log, new Regex("YL_DOMAIN_REAL_LOG"));
@@ -98,7 +146,7 @@ namespace YLFramework.Tests.Extensions.Domain
                 Assert.That(previous.Kinds, Is.EqualTo(kinds), "Each real Debug call must reach the actual predecessor exactly once.");
                 Assert.That(previous.Exception, Is.SameAs(error));
                 var file = session.LogFilePath;
-                LoggerManager.Disable();
+                Assert.That(LoggerManager.Disable(owned), Is.True);
                 Assert.That(Debug.unityLogger.logHandler, Is.SameAs(previous));
                 using (var stream = new FileStream(global::YLFramework.Testing.PackageTestPaths.Physical(file), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 {
@@ -113,7 +161,7 @@ namespace YLFramework.Tests.Extensions.Domain
             }
             finally
             {
-                LoggerManager.Disable();
+                LoggerManager.Disable(owned);
                 Debug.unityLogger.logHandler = original;
                 if (Directory.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(directory)))
                 {

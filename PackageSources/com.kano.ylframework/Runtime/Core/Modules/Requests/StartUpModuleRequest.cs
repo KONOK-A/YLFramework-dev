@@ -9,28 +9,25 @@ using CoroutineStarter = YLFramework.Async.CoroutineStarter;
 namespace YLFramework.Core
 {
 
-    /// <summary>启动请求公开的资源处理阶段，不表示 Module 已进入 Running。</summary>
-    public enum StartingModuleSteps
+    /// <summary>本轮启动正在执行或最终停止的阶段。</summary>
+    public enum ModuleStartupStep
     {
-        /// <summary>
-        /// 加载配表
-        /// </summary>
+        Prepare,
         PreloadConfigTables,
-
-        /// <summary>
-        /// 加载场景
-        /// </summary>
-        LoadScene
+        OnRegister,
+        LoadScene,
+        AttachViews,
+        OnStart
     }
 
-
     /// <summary>
-    /// ModuleManager创建的非池化启动请求；会话或宿主失效时内部回滚，不支持Abort用户取消。
+    /// 启动请求记录本次登记、处理阶段和失败原因。只有实际需要等待的启动才持有协程宿主。
     /// </summary>
     public sealed class StartUpModuleRequest : YLFramework.Async.CustomAsyncOperation<StartUpModuleRequest>
     {
         private ModuleManager _owner;
         private IEnumerator _routine;
+        private IDisposable _input;
         private Coroutine _coroutine;
         private bool _isExecuting;
         private bool _isFinishing;
@@ -40,8 +37,8 @@ namespace YLFramework.Core
             get; private set;
         }
 
-        /// <summary>当前资源处理阶段；业务 OnStart 仍在场景阶段之后执行。</summary>
-        public StartingModuleSteps Step
+        /// <summary>失败时保留实际发生错误的阶段。</summary>
+        public ModuleStartupStep Step
         {
             get; private set;
         }
@@ -61,30 +58,26 @@ namespace YLFramework.Core
             get; private set;
         }
 
-        internal Module PreviousCurrentModule
+        /// <summary>只在本轮登记仍有效时为真。同一对象关闭后再启动不会使旧请求复活。</summary>
+        public bool IsCurrent => ModuleManager.IsRegistered(Module, Registration);
+
+        internal object Registration
         {
-            get; set;
+            get;
         }
+
         internal ModuleState InitialState
         {
             get;
         }
 
-        /// <summary>绑定原 manager、模块初态及旧上下文，供失败回滚；不在构造时启动或注册模块。</summary>
-        internal StartUpModuleRequest(ModuleManager owner, Module module, Module previousCurrentModule = null)
+        /// <summary>成功重取沿用当前登记身份，新一轮启动分配独立身份。</summary>
+        internal StartUpModuleRequest(ModuleManager owner, Module module)
         {
             _owner = owner;
             Module = module;
             InitialState = module.State;
-            PreviousCurrentModule = previousCurrentModule;
-        }
-
-        /// <summary>
-        /// 启动协程不支持安全取消；在任何完成状态修改前拒绝Abort。
-        /// </summary>
-        public override void Abort()
-        {
-            throw new NotSupportedException("Module startup does not support Abort.");
+            Registration = module.Registration ?? new object();
         }
 
         /// <summary>先提交模块生命周期与回滚结果，再完成请求；完成回调异常只记日志，不改写结果。</summary>
@@ -127,21 +120,23 @@ namespace YLFramework.Core
                 // 完成请求不应把整个旧 manager 或执行句柄留给后续 Task 等待者。
                 _owner = null;
                 Host = null;
-                PreviousCurrentModule = null;
-                string message = null;
+                string message = FormatFailure(Exception, out var formattingError);
                 try
                 {
-                    message = Exception?.ToString();
-                    if (Exception?.Data["YLFramework.Core.CleanupException"] is Exception cleanupError)
+                    if (formattingError != null)
                     {
-                        message += "\nStartup cleanup errors: " + cleanupError;
+                        RecordFailure(formattingError);
+                        Debug.LogException(formattingError);
+                    }
+                    else if (Exception?.Data[RequestErrors.CleanupKey] is Exception cleanupError)
+                    {
+                        message += "\nStartup cleanup errors: " + FormatFailure(cleanupError, out var cleanupFormatting);
+                        RecordFailure(cleanupFormatting);
                     }
                 }
-                catch (Exception formattingError)
+                catch (Exception diagnosticError)
                 {
-                    message = $"Module startup failed ({Exception.GetType().FullName}).";
-                    RecordFailure(formattingError);
-                    Debug.LogException(formattingError);
+                    RecordFailure(diagnosticError);
                 }
                 finally
                 {
@@ -170,13 +165,13 @@ namespace YLFramework.Core
 
         internal void TryFinishInvalidated()
         {
-            if (!IsDone && !_isFinishing && !_isExecuting && Exception != null && !Module.HasObjectTransactions)
+            if (!IsDone && !_isFinishing && !_isExecuting && Exception != null && !Module.MustDeferStartupRollback)
             {
                 Finish();
             }
         }
 
-        internal void AttachCoroutine(Coroutine coroutine)
+        private void AttachCoroutine(Coroutine coroutine)
         {
             if (IsDone || _isFinishing)
             {
@@ -200,14 +195,22 @@ namespace YLFramework.Core
             }
             else
             {
-                try
-                {
-                    AttachCleanupError(Exception, error);
-                }
-                catch (Exception attachmentError)
-                {
-                    Debug.LogException(new AggregateException("Startup cleanup errors could not be attached.", error, attachmentError));
-                }
+                RequestErrors.AttachCleanupError(Exception, error);
+            }
+        }
+
+        // 不用迭代器内的 using 覆盖 MoveNext 的原始错误；取结果失败时在记录首错之后统一释放。
+        private void ReleaseInput()
+        {
+            var input = _input;
+            _input = null;
+            try
+            {
+                input?.Dispose();
+            }
+            catch (Exception cleanupError)
+            {
+                RecordFailure(cleanupError);
             }
         }
 
@@ -223,6 +226,7 @@ namespace YLFramework.Core
             {
                 RecordFailure(cleanupError);
             }
+            ReleaseInput();
         }
 
         private void EnsureActive()
@@ -237,15 +241,62 @@ namespace YLFramework.Core
             }
         }
 
+        /// <summary>配置只读一次。有资源输入时由真实协程宿主接管，无输入时在本次调用内完成。</summary>
+        internal void Begin(bool synchronous)
+        {
+            if (IsDone || _isFinishing)
+            {
+                return;
+            }
+
+            bool needsResources;
+            _isExecuting = true;
+            try
+            {
+                EnsureActive();
+                var tables = Module.PreloadConfigTables;
+                EnsureActive();
+                string scene = Module.DefaultStartUpScene;
+                EnsureActive();
+                needsResources = tables is { Count: > 0 } || !string.IsNullOrEmpty(scene);
+                if (synchronous && needsResources)
+                {
+                    throw new InvalidOperationException($"Module requires resource loading. Use StartAsync: {Module.ModuleName}");
+                }
+
+                _routine = RunStartup(tables, scene, needsResources);
+                if (!needsResources && _owner.MoveStartup(_routine))
+                {
+                    throw new InvalidOperationException("A startup without resource inputs cannot suspend.");
+                }
+            }
+            finally
+            {
+                _isExecuting = false;
+            }
+
+            if (!needsResources)
+            {
+                Finish();
+                return;
+            }
+
+            var coroutine = CoroutineStarter.Start(DriveStartup());
+            AttachCoroutine(coroutine);
+            if (coroutine == null && !IsDone)
+            {
+                Finish(new InvalidOperationException("Module startup requires an active coroutine host."));
+            }
+        }
+
         /// <summary>逐步推进启动迭代器，收集原始失败和迭代器释放错误后统一结束请求。</summary>
-        internal IEnumerator StartUp()
+        private IEnumerator DriveStartup()
         {
             if (IsDone || _isFinishing)
             {
                 yield break;
             }
             Host = CoroutineStarter.CurrentHost;
-            _routine = RunStartup();
             try
             {
                 while (!IsDone && !_isFinishing && Exception == null)
@@ -254,7 +305,7 @@ namespace YLFramework.Core
                     _isExecuting = true;
                     try
                     {
-                        hasNext = _owner.MoveStartup(Module, _routine);
+                        hasNext = _owner.MoveStartup(_routine);
                     }
                     catch (Exception error)
                     {
@@ -274,41 +325,38 @@ namespace YLFramework.Core
             }
             finally
             {
-                ReleaseRoutine();
+                // 失败时输入仍待释放。Dispose 可能使宿主失活，须先收齐清理错误再通知调用方。
+                _isExecuting = true;
+                try
+                {
+                    ReleaseRoutine();
+                }
+                finally
+                {
+                    _isExecuting = false;
+                }
             }
             _coroutine = null; // 正常展开的驱动即将退出，不在自身调用栈再次 StopCoroutine。
             Finish();
         }
 
-        /// <summary>把后续清理错误附到原始异常的数据中，不替换最初的失败原因。</summary>
-        internal static void AttachCleanupError(Exception error, Exception cleanupError)
-        {
-            const string Key = "YLFramework.Core.CleanupException";
-            var previous = error.Data[Key] as Exception;
-            error.Data[Key] = previous == null ? cleanupError :
-                new AggregateException("Startup cleanup failed.", previous, cleanupError);
-        }
-
-        /// <summary>使用入口捕获的资源项目依次读取配表、加载默认场景并调用业务启动钩子。</summary>
-        private IEnumerator RunStartup()
+        /// <summary>依次接管配表与场景的输入，交付前复核本轮会话。</summary>
+        private IEnumerator RunStartup(Dictionary<string, Type> tables, string sceneName, bool needsResources)
         {
             EnsureActive();
             var module = Module;
             Progress = 0;
-            string projectName = module.ProjectName;
+            string projectName = needsResources ? module.ProjectName : null;
             EnsureActive();
-            var provider = CoreResourceAccess.Provider;
-            if (string.IsNullOrWhiteSpace(projectName))
+            var provider = needsResources ? CoreResourceAccess.Provider : null;
+            if (needsResources && string.IsNullOrWhiteSpace(projectName))
             {
                 throw new InvalidOperationException($"Resource project name is required: {module.ModuleName}");
             }
 
-            Step = StartingModuleSteps.PreloadConfigTables;
-
-            var tables = module.PreloadConfigTables;
-            EnsureActive();
-            if (tables != null && tables.Count != 0)
+            if (tables is { Count: > 0 })
             {
+                Step = ModuleStartupStep.PreloadConfigTables;
                 float allCount = tables.Count;
                 float currentCount = 0;
                 foreach (var table in tables)
@@ -325,30 +373,28 @@ namespace YLFramework.Core
                         throw new InvalidOperationException($"Config table must specify a Model array type: {assetName}");
                     }
 
-                    string json;
-                    using (var request = CoreResourceAccess.RequireProvider(provider).ReadTextAsync(projectName, assetName))
+                    var request = CoreResourceAccess.RequireProvider(provider).ReadTextAsync(projectName, assetName);
+                    _input = request;
+                    if (request == null)
                     {
-                        if (request == null)
-                        {
-                            throw new InvalidOperationException($"Config table request is null: {projectName}/{assetName}");
-                        }
-
-                        EnsureActive();
-                        yield return request;
-                        EnsureActive();
-                        if (request.Status != CoreResourceStatus.Succeeded)
-                        {
-                            throw new InvalidOperationException($"Config table load failed: {projectName}/{assetName}", request.Error);
-                        }
-
-                        json = request.TakeResult();
-                        EnsureActive();
-                        if (string.IsNullOrWhiteSpace(json))
-                        {
-                            throw new InvalidOperationException($"Config table asset or JSON text is empty: {projectName}/{assetName}");
-                        }
+                        throw new InvalidOperationException($"Config table request is null: {projectName}/{assetName}");
                     }
 
+                    EnsureActive();
+                    yield return request;
+                    EnsureActive();
+                    if (request.Status != CoreResourceStatus.Succeeded)
+                    {
+                        throw new InvalidOperationException($"Config table load failed: {projectName}/{assetName}", request.Error);
+                    }
+
+                    string json = request.TakeResult();
+                    EnsureActive();
+                    if (string.IsNullOrWhiteSpace(json))
+                    {
+                        throw new InvalidOperationException($"Config table asset or JSON text is empty: {projectName}/{assetName}");
+                    }
+                    ReleaseInput();
                     EnsureActive();
                     // 文本请求已释放；之后的 JSON 构造及 Model 初始化不再占用本次文本请求。
                     var models = JsonConvert.DeserializeObject(json, table.Value,
@@ -371,13 +417,14 @@ namespace YLFramework.Core
             }
 
 
-            Step = StartingModuleSteps.LoadScene;
-
-            string sceneName = module.DefaultStartUpScene;
+            Step = ModuleStartupStep.OnRegister;
+            module.InvokeRegister();
             EnsureActive();
             if (!string.IsNullOrEmpty(sceneName))
             {
-                using var operation = CoreResourceAccess.RequireProvider(provider).LoadSceneAsync(projectName, sceneName, LoadSceneMode.Single);
+                Step = ModuleStartupStep.LoadScene;
+                var operation = CoreResourceAccess.RequireProvider(provider).LoadSceneAsync(projectName, sceneName, LoadSceneMode.Single);
+                _input = operation;
                 if (operation == null)
                 {
                     throw new InvalidOperationException($"Default scene request is null: {projectName}/{sceneName}");
@@ -403,17 +450,16 @@ namespace YLFramework.Core
                 }
 
                 // 纳管真实加载结果的场景实例；模块关闭只结束这些表现会话，不负责卸载场景。
+                Step = ModuleStartupStep.AttachViews;
                 module.AttachViews(loadedScene);
                 EnsureActive();
+                ReleaseInput();
             }
 
-            EnsureActive(); // 场景 using 的 Dispose 也是外部回调边界，不能跨过已登记的失效。
-            module.OnStart();
+            EnsureActive(); // 场景输入的 Dispose 也是外部回调边界，不能跨过已登记的失效。
+            Step = ModuleStartupStep.OnStart;
+            module.InvokeStart();
             EnsureActive();
         }
-
-
-
     }
-
 }

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
@@ -159,59 +158,15 @@ namespace YLFramework.Editor.Buff
 
         private void AddCreationItems(GenericMenu menu, string prefix)
         {
-            Type parent;
-            try
-            {
-                parent = BuffsConfig.GetDataType();
-            }
-            catch (InvalidOperationException error)
-            {
-                menu.AddDisabledItem(new GUIContent(prefix + error.Message));
-                return;
-            }
-
-            bool added = false;
-            foreach (var type in GetAllBuffTypes(parent))
-            {
-                if (!DomainTypeRules.IsConcrete(type))
+            DomainScriptField.AddCreationItems(menu, prefix, () => BuffsConfig.GetDataType(),
+                typeof(BuffConfigData), typeof(BuffBase), (type, script) =>
                 {
-                    continue;
-                }
-
-                string label = type == typeof(BuffConfigData) ? "基础配置" : type.FullName;
-                added = true;
-                menu.AddItem(new GUIContent(prefix + label), false, () =>
-                {
-                    if (!BuffsConfig)
+                    if (BuffsConfig)
                     {
-                        return;
-                    }
-
-                    try
-                    {
-                        if (!BuffsConfig.GetDataType().IsAssignableFrom(type))
-                        {
-                            EditorUtility.DisplayDialog("无法新建 Buff", "配表的数据类型已更改，请重新选择 Buff 类型。", "确定");
-                            return;
-                        }
-                    }
-                    catch (InvalidOperationException error)
-                    {
-                        EditorUtility.DisplayDialog("无法新建 Buff", error.Message, "确定");
-                        return;
-                    }
-
-                    int id = BuffsConfigController.CreateBuffConfigData(type, BuffsConfig);
-                    if (id != -1)
-                    {
+                        int id = BuffsConfigController.Create(type, BuffsConfig, script);
                         SelectAndReveal(new[] { id });
                     }
                 });
-            }
-            if (!added)
-            {
-                menu.AddDisabledItem(new GUIContent(prefix + "当前配表没有可创建的 Buff 类型"));
-            }
         }
 
         private bool StillInTable(BuffConfigData[] targets) => BuffsConfig && targets.Length > 0 &&
@@ -224,37 +179,7 @@ namespace YLFramework.Editor.Buff
                 return;
             }
 
-            var ids = new List<int>();
-            foreach (var data in targets)
-            {
-                int id = CopyBuff(data);
-                if (id != -1)
-                {
-                    ids.Add(id);
-                }
-            }
-            SelectAndReveal(ids);
-        }
-
-        private int CopyBuff(BuffConfigData data)
-        {
-            if (!data)
-            {
-                return -1;
-            }
-
-            var copy = UnityEngine.Object.Instantiate(data);
-            int newId = BuffsConfigController.CreateBuffConfigData(copy, BuffsConfig);
-            if (newId == -1)
-            {
-                UnityEngine.Object.DestroyImmediate(copy);
-                return -1;
-            }
-
-            copy.buffName = GetBuffName(DisplayName(data));
-            EditorUtility.SetDirty(copy);
-            AssetDatabase.SaveAssetIfDirty(copy);
-            return newId;
+            SelectAndReveal(BuffsConfigController.Copy(BuffsConfig, targets));
         }
 
         internal void ConfirmDelete(BuffConfigData[] targets, Func<string, string, string, string, bool> confirm)
@@ -293,55 +218,6 @@ namespace YLFramework.Editor.Buff
 
             DomainAssetOwnership.DeleteEntry(BuffsConfig, BuffsConfig.buffs, data, BuffsConfigController.GetBuffConfigDataPath(BuffsConfig));
             Reload();
-        }
-
-        /// <summary>从原名称的数字后缀继续寻找本表内未占用的复制名称。</summary>
-        private string GetBuffName(string buffName)
-        {
-
-            int count = 1;
-
-            if (Regex.IsMatch(buffName, "\\([0-9]+\\)$"))
-            {
-                for (int i = buffName.Length - 1; i >= 0; i--)
-                {
-                    if (buffName[i] == '(')
-                    {
-                        string c = buffName.Substring(i + 1, buffName.Length - i - 2);
-                        count = int.Parse(c);
-
-                        buffName = buffName.Substring(0, i);
-                        break;
-                    }
-                }
-            }
-
-            buffName = buffName.TrimEnd();
-
-            string name = string.Empty;
-
-            do
-            {
-                name = string.Format("{0} ({1})", buffName, count);
-                count++;
-            } while (IsContainsBuffName(name));
-
-            return name;
-        }
-
-        /// <summary>检查当前配表中是否已有相同的 Buff 显示名。</summary>
-        private bool IsContainsBuffName(string buffName)
-        {
-
-            foreach (var item in BuffsConfig.buffs)
-            {
-                if (item && item.buffName == buffName)
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         /// <summary>返回给定配置基类及扫描到的派生脚本类型，不过滤抽象类型。</summary>

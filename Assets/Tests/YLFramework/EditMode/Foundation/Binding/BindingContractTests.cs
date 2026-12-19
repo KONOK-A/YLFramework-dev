@@ -8,6 +8,7 @@ using UnityEngine;
 using YLFramework.Binding;
 using YLFramework.Pooling;
 using YLFramework.Events;
+using YLFramework.Singletons;
 
 namespace YLFramework.Tests
 {
@@ -51,14 +52,76 @@ namespace YLFramework.Tests
         {
         }
 
+        private enum InitialValue
+        {
+            Default,
+            Changed = 37
+        }
+
+        [Test]
+        public void ReborrowWhileNotifyingInitialValue()
+        {
+            var property = BindableProperty<InitialValue>.Allocate();
+            using var pool = SafeObjectPool<BindableProperty<InitialValue>>.Instance;
+            var oldValues = new List<InitialValue>();
+            var newValues = new List<InitialValue>();
+            var registration = property.RegisterWithInitValue(value =>
+            {
+                oldValues.Add(value);
+                if (oldValues.Count == 1)
+                {
+                    property.RecycleToCache();
+                    var next = BindableProperty<InitialValue>.Allocate();
+                    Assert.That(next, Is.SameAs(property));
+                    next.Register(newValues.Add);
+                }
+            });
+
+            property.Value = InitialValue.Changed;
+            registration.Unregister();
+            property.ForceNotify();
+            property.RecycleToCache();
+            CollectionAssert.AreEqual(new[] { InitialValue.Default }, oldValues);
+            CollectionAssert.AreEqual(new[] { InitialValue.Changed, InitialValue.Changed }, newValues);
+        }
+
+        [Test]
+        public void ClearingListenersDuringInitialNotificationKeepsPendingRegistration()
+        {
+            var property = new BindableProperty<int>();
+            var calls = new List<int>();
+            property.Register(_ => Assert.Fail("Cleared listener"));
+            property.RegisterWithInitValue(value =>
+            {
+                calls.Add(value);
+                property.UnregisterAll();
+            });
+            property.Value = 37;
+            CollectionAssert.AreEqual(new[] { 0, 37 }, calls);
+        }
+
+        [Test]
+        public void PlainPropertyKeepsNotificationsPrivateWithoutCreatingAnyPool()
+        {
+            Assert.That(SingletonProperty<SafeObjectPool<EasyEvent<PooledValue>>>.HasInstance, Is.False);
+            var first = new BindableProperty<PooledValue>();
+            var second = new BindableProperty<PooledValue>();
+            var calls = 0;
+            first.Register(_ => calls++);
+            second.ForceNotify();
+            Assert.That(calls, Is.Zero);
+            first.ForceNotify();
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(SingletonProperty<SafeObjectPool<EasyEvent<PooledValue>>>.HasInstance, Is.False);
+            Assert.That(SingletonProperty<SafeObjectPool<BindableProperty<PooledValue>>>.HasInstance, Is.False);
+        }
+
         [Test]
         public void PooledPropertyClearsValueComparerAndListenersButRetainsItsOwnedEvent()
         {
             var property = BindableProperty<PooledValue>.Allocate();
             var pool = SafeObjectPool<BindableProperty<PooledValue>>.Instance;
             var events = SafeObjectPool<EasyEvent<PooledValue>>.Instance;
-            var owned = (EasyEvent<PooledValue>)typeof(BindableProperty<PooledValue>)
-                .GetField("_onValueChanged", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(property);
             try
             {
                 var oldCalls = 0;
@@ -70,8 +133,6 @@ namespace YLFramework.Tests
                 BindableProperty<PooledValue>.Recycle(property);
                 Assert.That(oldCalls, Is.Zero);
                 Assert.That(property.Value, Is.Null);
-                Assert.That(owned.IsRecycled, Is.False);
-                Assert.That(owned.HasListener, Is.False);
                 Assert.That(events.CurStoreCount, Is.EqualTo(eventCount));
                 var next = BindableProperty<PooledValue>.Allocate();
                 Assert.That(next, Is.SameAs(property));
@@ -86,7 +147,9 @@ namespace YLFramework.Tests
                 Assert.That(oldCalls, Is.EqualTo(1));
                 Assert.That(newCalls, Is.EqualTo(1));
                 var separate = events.Allocate();
-                Assert.That(separate, Is.Not.SameAs(owned));
+                separate.Trigger(new PooledValue());
+                Assert.That(oldCalls, Is.EqualTo(1));
+                Assert.That(newCalls, Is.EqualTo(1));
                 events.Recycle(separate);
                 BindableProperty<PooledValue>.Recycle(next);
                 Assert.Throws<InvalidOperationException>(() => BindableProperty<PooledValue>.Recycle(new BindableProperty<PooledValue>()));
@@ -324,6 +387,134 @@ namespace YLFramework.Tests
                 "clear", "count:0", "changed:Clear",
                 "clear", "changed:Clear"
             }, observed);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void NestedBatchDispatchesOnce(bool useDictionary)
+        {
+            var list = new BindableList<int>();
+            var map = new BindableDictionary<int, int>();
+            var observed = new List<string>();
+            IDisposable Batch() => useDictionary ? map.BeginBatchScope() : list.BeginBatchScope();
+            void Set(int value)
+            {
+                if (useDictionary)
+                {
+                    map[0] = value;
+                }
+                else if (list.Count > 0)
+                {
+                    list[0] = value;
+                }
+                else
+                {
+                    list.Add(value);
+                }
+            }
+
+            void OnCount(int count)
+            {
+                observed.Add("count:" + count);
+                Assert.That(list.IsNotificationSuspended || map.IsNotificationSuspended, Is.False);
+                if (count == 1)
+                {
+                    using var nested = Batch();
+                    Set(3);
+                }
+            }
+
+            list.OnCountChanged.Register(OnCount);
+            map.OnCountChanged.Register(OnCount);
+            list.OnChanged.Register(change => observed.Add(change.ChangeType.ToString()));
+            map.OnChanged.Register(change => observed.Add(change.ChangeType.ToString()));
+            list.OnReplace.Register((_, _, _) => Assert.Fail("批量内不发单项替换。"));
+            map.OnReplace.Register((_, _, _) => Assert.Fail("批量内不发单项替换。"));
+
+            var empty = Batch();
+            empty.Dispose();
+            empty.Dispose();
+            Assert.That(observed, Is.Empty);
+            using (Batch())
+            {
+                Set(1);
+                using (Batch())
+                {
+                    Set(2);
+                }
+                Assert.That(observed, Is.Empty);
+            }
+            Assert.That(observed, Is.EqualTo(new[] { "count:1", "Reset", "Reset" }));
+            Assert.That(useDictionary ? map[0] : list[0], Is.EqualTo(3));
+            observed.Clear();
+            using (Batch())
+            {
+                if (useDictionary)
+                {
+                    map.Remove(0);
+                }
+                else
+                {
+                    list.RemoveAt(0);
+                }
+                Set(4);
+            }
+            Assert.That(observed, Is.EqualTo(new[] { "Reset" }));
+            observed.Clear();
+            using (Batch())
+            {
+                if (useDictionary)
+                {
+                    map.Clear();
+                }
+                else
+                {
+                    list.Clear();
+                }
+            }
+            Assert.That(observed, Is.EqualTo(new[] { "count:0", "Reset" }));
+            if (useDictionary)
+            {
+                Assert.Throws<InvalidOperationException>(map.EndBatch);
+            }
+            else
+            {
+                Assert.Throws<InvalidOperationException>(list.EndBatch);
+            }
+        }
+
+        [Test]
+        public void CollectionRoundtripKeepsDataWithoutObserversOrOpenBatch()
+        {
+            static T Roundtrip<T>(T source)
+            {
+                using var stream = new System.IO.MemoryStream();
+                var serializer = new DataContractSerializer(typeof(T));
+                serializer.WriteObject(stream, source);
+                stream.Position = 0;
+                return (T)serializer.ReadObject(stream);
+            }
+
+            var list = new BindableList<int>();
+            var map = new BindableDictionary<string, int>();
+            int calls = 0;
+            list.OnChanged.Register(_ => calls++);
+            map.OnChanged.Register(_ => calls++);
+            using (list.BeginBatchScope())
+            using (map.BeginBatchScope())
+            {
+                list.Add(7);
+                map.Add("key", 9);
+                var restoredList = Roundtrip(list);
+                var restoredMap = Roundtrip(map);
+                Assert.That(restoredList, Is.EqualTo(new[] { 7 }));
+                Assert.That(restoredMap["key"], Is.EqualTo(9));
+                Assert.That(restoredList.IsNotificationSuspended || restoredMap.IsNotificationSuspended, Is.False);
+                restoredList.Clear();
+                restoredMap.Clear();
+                Assert.That(calls, Is.Zero);
+            }
+            Assert.That(calls, Is.EqualTo(2));
         }
 
         [Test]

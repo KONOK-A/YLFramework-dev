@@ -77,6 +77,32 @@ namespace YLFramework.Tests.Resource
         }
 
         [Test]
+        public void AssetContentFailureBelongsToItsRequestAndExactCause()
+        {
+            var content = new ResourceException(ResourceError.AddressNotFound, "missing");
+            using var missing = new ResourceRequest<string>();
+            missing.MarkAssetContentFailure(content, missingLocation: true);
+            var awaiter = Awaiter(missing);
+            missing.SetFailure(ResourceRequestStatus.Failed, content);
+            Assert.That(Assert.Throws<ResourceException>(() => Result<string>(awaiter)), Is.SameAs(content));
+            Assert.That(missing.IsAssetLocationMissing && missing.IsAssetContentFailure, Is.True);
+
+            using var forwarded = new ResourceRequest<string>();
+            forwarded.SetFailure(ResourceRequestStatus.Failed, content);
+            Assert.That(forwarded.IsAssetContentFailure, Is.False);
+
+            using var cleanup = new ResourceRequest<string>();
+            cleanup.MarkAssetContentFailure(content, missingLocation: true);
+            cleanup.SetFailure(ResourceRequestStatus.Failed, new ResourceException(ResourceError.LoadFailed, "cleanup"));
+            Assert.That(cleanup.IsAssetContentFailure, Is.False);
+
+            using var canceled = new ResourceRequest<string>();
+            canceled.MarkAssetContentFailure(content, missingLocation: false);
+            canceled.Cancel();
+            Assert.That(canceled.IsAssetContentFailure, Is.False);
+        }
+
+        [Test]
         public void ReadingAnIncompleteAwaiterDoesNotCancelOrDisposeItsRequest()
         {
             using var request = new ResourceRequest<string>();

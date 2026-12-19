@@ -239,6 +239,10 @@ namespace YLFramework.StateMachine
             {
                 try
                 {
+                    if (instance.IsDisposed)
+                    {
+                        continue;
+                    }
                     if (dispose)
                     {
                         instance.Dispose();
@@ -281,7 +285,7 @@ namespace YLFramework.StateMachine
                         break;
                     }
 
-                    if (!runtimeFsmControllerLayers.Contains(item) || !item.controller)
+                    if (item == null || !runtimeFsmControllerLayers.Contains(item) || !item.controller)
                     {
                         continue;
                     }
@@ -321,10 +325,15 @@ namespace YLFramework.StateMachine
         /// <summary>验证并创建一层，先登记所有权再按宿主启用状态启动；配置及反射构造错误记录为日志。</summary>
         private void StartLayer(RuntimeFsmControllerLayer source)
         {
+            if (string.IsNullOrWhiteSpace(source.name) || _instances.Exists(item => item.LayerName == source.name))
+            {
+                Debug.LogWarning($"状态机配置层名称为空或重复，已跳过「{source.name}」。", this);
+                return;
+            }
             RuntimeFsmControllerInstance instance;
             try
             {
-                instance = new RuntimeFsmControllerInstance(source.controller, this, source.name);
+                instance = new RuntimeFsmControllerInstance(source.controller, this, source.name) { SourceLayer = source };
             }
             catch (ArgumentException exception)
             {
@@ -508,6 +517,59 @@ namespace YLFramework.StateMachine
         public void ResetTrigger(int nameHash)
             => BroadcastParameter(nameHash, 0, ParameterType.Trigger, true);
 
+        /// <summary>读取指定层的 Bool 参数，返回值表示是否命中该类型的参数，不消费触发器。</summary>
+        public bool TryGetBool(string layerName, string name, out bool value)
+        {
+            var found = TryGetParameter(layerName, name, ParameterType.Bool, out var raw);
+            value = raw == 1;
+            return found;
+        }
+
+        /// <summary>读取指定层的 Int 参数，返回值表示是否命中该类型的参数，不消费触发器。</summary>
+        public bool TryGetInt(string layerName, string name, out int value)
+        {
+            var found = TryGetParameter(layerName, name, ParameterType.Int, out var raw);
+            value = (int)raw;
+            return found;
+        }
+
+        /// <summary>读取指定层的 Float 参数，返回值表示是否命中该类型的参数，不消费触发器。</summary>
+        public bool TryGetFloat(string layerName, string name, out float value)
+        {
+            var found = TryGetParameter(layerName, name, ParameterType.Float, out var raw);
+            value = raw;
+            return found;
+        }
+
+        /// <summary>读取指定层的 Trigger 参数，返回值表示是否命中该类型的参数，不消费触发器。</summary>
+        public bool TryGetTrigger(string layerName, string name, out bool value)
+        {
+            var found = TryGetParameter(layerName, name, ParameterType.Trigger, out var raw);
+            value = raw == 1;
+            return found;
+        }
+
+        private bool TryGetParameter(string layerName, string name, ParameterType type, out float value)
+        {
+            value = 0;
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return false;
+            }
+            var hash = StringToHash(name);
+            foreach (var instance in _instances)
+            {
+                if (instance.LayerName == layerName && instance.Parameters.TryGetValue(hash, out var parameter) &&
+                    parameter.parameterType == type && parameter.name == name)
+                {
+                    value = type == ParameterType.Trigger && instance.GetTriggerCount(hash) > 0
+                        ? 1 : instance.GetParamter(hash);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /// <summary>按名称查询各层布尔参数，任一匹配层值为一时返回 true。</summary>
         /// <param name="name">参数名称。</param>
         /// <returns>是否至少有一层的匹配布尔值为真。</returns>
@@ -667,7 +729,7 @@ namespace YLFramework.StateMachine
         }
 
         /// <summary>
-        /// 添加命名源层，拒绝重复源配置；初始化中或完成后会创建层，宿主启用时立即启动。
+        /// 添加命名源层，拒绝空白名称、同名层和重复源配置；初始化中或完成后会创建层，宿主启用时立即启动。
         /// </summary>
         /// <param name="controller">要添加的源配置。</param>
         /// <param name="layerName">新层名称，供查询和按名移除使用。</param>
@@ -675,6 +737,13 @@ namespace YLFramework.StateMachine
         {
             if (controller == null || _isDestroying)
             {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(layerName) ||
+                runtimeFsmControllerLayers.Exists(layer => layer != null && layer.name == layerName))
+            {
+                Debug.LogWarning($"状态机配置层名称不能为空或重复：「{layerName}」。", this);
                 return;
             }
 
@@ -698,32 +767,30 @@ namespace YLFramework.StateMachine
 
         }
 
-        /// <summary>按层名移除全部匹配的源定义及活动实例，退出回调前即摘除记录。</summary>
-        /// <param name="layerName">要移除的层名称；空名称不处理。</param>
+        /// <summary>按实例启动时的名称移除活动层，未命中时可取消同名的待启动配置。</summary>
         public void RemoveRuntimeFsmController(string layerName)
         {
-            if (string.IsNullOrEmpty(layerName))
+            if (string.IsNullOrWhiteSpace(layerName))
             {
                 return;
             }
 
-            // 同时取消尚未启动的源定义；先摘除，再运行可能重入并添加同名层的退出回调。
-            runtimeFsmControllerLayers.RemoveAll(layer => layer.name == layerName);
-            _activeLayers.RemoveAll(layer => layer.name == layerName);
-            var snapshot = _instances.FindAll(instance => instance.LayerName == layerName).ToArray();
-            foreach (var instance in snapshot)
+            int index = _instances.FindIndex(instance => instance.LayerName == layerName);
+            if (index >= 0)
             {
-                _instances.Remove(instance);
+                RemoveActiveLayer(index);
+                return;
             }
 
-            CloseInstances(snapshot, true);
+            // 播放中改名只影响源定义，不能通过新名称误删另一个运行中的实例。
+            var source = runtimeFsmControllerLayers.Find(layer => layer?.name == layerName);
+            if (source != null && !_instances.Exists(instance => ReferenceEquals(instance.SourceLayer, source)))
+            {
+                runtimeFsmControllerLayers.Remove(source);
+            }
         }
 
-
-        /// <summary>
-        /// 以当前层列表下标取得层名，再移除所有同名层及其所属克隆。
-        /// </summary>
-        /// <param name="index">配置文件下标</param>
+        /// <summary>按当前层列表的下标精确移除一层，不按名称批量删除。</summary>
         public void RemoveRuntimeFsmController(int index)
         {
             if (index < 0 || index >= RuntimeFsmControllerLayers.Count)
@@ -731,7 +798,24 @@ namespace YLFramework.StateMachine
                 return;
             }
 
-            RemoveRuntimeFsmController(RuntimeFsmControllerLayers[index].name);
+            if (ReferenceEquals(RuntimeFsmControllerLayers, _activeLayers))
+            {
+                RemoveActiveLayer(index);
+            }
+            else
+            {
+                runtimeFsmControllerLayers.RemoveAt(index);
+            }
+        }
+
+        private void RemoveActiveLayer(int index)
+        {
+            // 先摘除本层的所有登记，退出回调才能重新使用同一个层名。
+            var instance = _instances[index];
+            runtimeFsmControllerLayers.Remove(instance.SourceLayer);
+            _instances.RemoveAt(index);
+            _activeLayers.RemoveAt(index);
+            instance.Dispose();
         }
 
         /// <summary>

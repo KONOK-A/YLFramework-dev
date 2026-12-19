@@ -378,7 +378,7 @@ namespace YLFramework.Overlap.Acceptance
             union.Filter = new OverlapFilter3D(1 << 11);
             union.Composite = new OverlapComposite3D(OverlapShape3D.Box(Vector3.zero, Vector3.one * 3, Quaternion.identity),
                 OverlapShape3D.Sphere(Vector3.zero, 2));
-            Require(union.Sample() && union.LastComplete.Count == 4 && union.LastQuery.Status == OverlapQueryStatus.Complete,
+            Require(union.Sample().IsCompleted && union.LastComplete.Count == 4 && union.LastQuery.Status == OverlapQueryStatus.Complete,
                 "Current Box/Sphere union failed to deduplicate real collider identities.");
             union.Stop();
             _report.currentBoxSphere = true;
@@ -425,9 +425,9 @@ namespace YLFramework.Overlap.Acceptance
                 "Cold current prefab lost its ten persistent Contact callbacks across six channels.");
             root.gameObject.SetActive(true);
             Sync();
-            Require(two.Sample() && three.Sample() && receiver.entered2D == 1 && receiver.entered3D == 1,
+            Require(two.Sample().IsCompleted && three.Sample().IsCompleted && receiver.entered2D == 1 && receiver.entered3D == 1,
                 "Cold persistent Enter methods were not called by the actual Detector.");
-            Require(two.Sample() && three.Sample() && receiver.stayed2D == 1 && receiver.stayed3D == 1,
+            Require(two.Sample().IsCompleted && three.Sample().IsCompleted && receiver.stayed2D == 1 && receiver.stayed3D == 1,
                 "Cold persistent Stay methods were not called by the actual Detector.");
             Require(Vector3.Distance(receiver.point2D, new Vector3(0.25f, 120, 0)) < 0.00001f &&
                 Vector3.Distance(receiver.point3D, new Vector3(0.25f, 140, 7.5f)) < 0.00001f,
@@ -440,7 +440,7 @@ namespace YLFramework.Overlap.Acceptance
             Destroy(root.Find("Target3D").gameObject);
             yield return null;
             Sync();
-            Require(two.Sample() && three.Sample() && receiver.exited2D == 1 && receiver.exited3D == 1 &&
+            Require(two.Sample().IsCompleted && three.Sample().IsCompleted && receiver.exited2D == 1 && receiver.exited3D == 1 &&
                 receiver.reason2D == OverlapExitReason.TargetDestroyed && receiver.reason3D == OverlapExitReason.TargetDestroyed &&
                 receiver.exitPoint2D == point2D && receiver.exitPoint3D == point3D,
                 "Destroyed persistent Exit must carry captured identity/reason and the last submitted point.");
@@ -454,19 +454,19 @@ namespace YLFramework.Overlap.Acceptance
             target3D.transform.position = new Vector3(0.75f, 140, 8);
             target3D.AddComponent<BoxCollider>();
             Sync();
-            Require(two.Sample() && two.LastComplete.Count == 1, "Live Area Transform input lost its adjacent-pair hit.");
+            Require(two.Sample().IsCompleted && two.LastComplete.Count == 1, "Live Area Transform input lost its adjacent-pair hit.");
             var to = root.Find("To");
             to.localPosition = new Vector3(-2, 2);
-            Require(two.Sample() && two.LastQuery.Status == OverlapQueryStatus.Complete && two.LastComplete.Count == 0 &&
+            Require(two.Sample().IsCompleted && two.LastQuery.Status == OverlapQueryStatus.Complete && two.LastComplete.Count == 0 &&
                 receiver.exited2D == 2, "A finite all-degenerate Area must commit empty and release the previous contact once.");
-            Require(two.Sample() && receiver.exited2D == 2, "Empty Area must not repeat Exit.");
+            Require(two.Sample().IsCompleted && receiver.exited2D == 2, "Empty Area must not repeat Exit.");
             two.SetAreaPositions(new[] { new Vector3(-2, -2), new Vector3(2, 2) });
-            Require(two.Sample() && two.LastComplete.Count == 1, "Local Area positions did not recover before invalid-input checking.");
+            Require(two.Sample().IsCompleted && two.LastComplete.Count == 1, "Local Area positions did not recover before invalid-input checking.");
             two.SetAreaPositions(new[] { new Vector3(float.NaN, 1) });
-            Require(!two.Sample() && two.LastQuery.Status == OverlapQueryStatus.Invalidated && two.LastComplete.Count == 1 &&
+            Require(!two.Sample().IsCompleted && two.LastQuery.Status == OverlapQueryStatus.Invalidated && two.LastComplete.Count == 1 &&
                 receiver.exited2D == 2, "An unpaired nonfinite node must not commit false Exit.");
             two.SetAreaPositions(new[] { new Vector3(-2, -2), new Vector3(2, 2) });
-            Require(two.Sample() && two.LastComplete.Count == 1, "Local Area positions did not recover.");
+            Require(two.Sample().IsCompleted && two.LastComplete.Count == 1, "Local Area positions did not recover.");
             _report.areaInvalidation = true;
             float scale = Time.timeScale;
             try
@@ -490,9 +490,9 @@ namespace YLFramework.Overlap.Acceptance
                 three.SamplingMode = OverlapSamplingMode.Manual;
             }
             two.SetAreaTransforms(new[] { root.Find("From"), null, to });
-            Require(two.Sample() && two.LastComplete.Count == 0, "Missing Transform nodes must skip adjacent pairs, not bridge across them.");
+            Require(two.Sample().IsCompleted && two.LastComplete.Count == 0, "Missing Transform nodes must skip adjacent pairs, not bridge across them.");
             two.SetAreaPositions(Array.Empty<Vector3>());
-            Require(two.Sample() && two.LastQuery.Status == OverlapQueryStatus.Complete && two.LastComplete.Count == 0,
+            Require(two.Sample().IsCompleted && two.LastQuery.Status == OverlapQueryStatus.Complete && two.LastComplete.Count == 0,
                 "An empty Area chain must submit complete empty.");
             two.SetAreaPositions(new[] { new Vector3(-2, -2), new Vector3(2, 2) });
             foreach (var command in new[] { "stop", "disable", "restart" })
@@ -514,7 +514,7 @@ namespace YLFramework.Overlap.Acceptance
                 two.Stop();
                 two.StartDetection();
                 if (stay)
-                    Require(two.Sample() && two.LastComplete.Count == 1, "Persistent Stay must start with a real committed contact.");
+                    Require(two.Sample().IsCompleted && two.LastComplete.Count == 1, "Persistent Stay must start with a real committed contact.");
                 var phase = stay ? "stay" : "enter";
                 receiver.BeginLifecycle(two, phase, command);
                 var callback = stay ? two.StayedEvent : two.EnteredEvent;
@@ -526,11 +526,11 @@ namespace YLFramework.Overlap.Acceptance
                 callback.AddListener(runtime);
                 try
                 {
-                    Require(!two.Sample() && two.LastComplete.Count == 0 && two.IsRunning == (command == "restart"), "2D serialized lifecycle did not terminate its old generation.");
+                    Require(!two.Sample().IsCompleted && two.LastComplete.Count == 0 && two.IsRunning == (command == "restart"), "2D serialized lifecycle did not terminate its old generation.");
                     CheckTrace(phase, command);
                     receiver.EndLifecycle();
                     if (command == "restart")
-                        Require(two.Sample() && two.LastComplete.Count == 1, "2D restart did not observe a fresh generation.");
+                        Require(two.Sample().IsCompleted && two.LastComplete.Count == 1, "2D restart did not observe a fresh generation.");
                 }
                 finally
                 {
@@ -547,7 +547,7 @@ namespace YLFramework.Overlap.Acceptance
                 three.Stop();
                 three.StartDetection();
                 if (stay)
-                    Require(three.Sample() && three.LastComplete.Count == 1, "Persistent 3D Stay must start with a real contact.");
+                    Require(three.Sample().IsCompleted && three.LastComplete.Count == 1, "Persistent 3D Stay must start with a real contact.");
                 var phase = stay ? "stay" : "enter";
                 receiver.BeginLifecycle(three, phase, command);
                 var callback = stay ? three.StayedEvent : three.EnteredEvent;
@@ -559,11 +559,11 @@ namespace YLFramework.Overlap.Acceptance
                 callback.AddListener(runtime);
                 try
                 {
-                    Require(!three.Sample() && three.LastComplete.Count == 0 && three.IsRunning == (command == "restart"), "3D serialized lifecycle did not terminate its old generation.");
+                    Require(!three.Sample().IsCompleted && three.LastComplete.Count == 0 && three.IsRunning == (command == "restart"), "3D serialized lifecycle did not terminate its old generation.");
                     CheckTrace(phase, command);
                     receiver.EndLifecycle();
                     if (command == "restart")
-                        Require(three.Sample() && three.LastComplete.Count == 1, "3D restart did not observe a fresh generation.");
+                        Require(three.Sample().IsCompleted && three.LastComplete.Count == 1, "3D restart did not observe a fresh generation.");
                 }
                 finally
                 {
@@ -1149,7 +1149,7 @@ namespace YLFramework.Overlap.Acceptance
                     var result = OverlapQuery2D.Query(two.gameObject.scene.GetPhysicsScene2D(), shape, two.Filter, buffer2D, workspace2D);
                     Require(result.Status == OverlapQueryStatus.Complete && result.Count == 1, "New 2D sector/ring actual Player query or hole exclusion failed.");
                 }
-                Require(two.Sample() && two.LastComplete.Count == 2, "New 2D sector/ring Detector union failed.");
+                Require(two.Sample().IsCompleted && two.LastComplete.Count == 2, "New 2D sector/ring Detector union failed.");
                 _report.sectorRing2D = true;
                 var identities = new[] { sectorTarget.GetComponent<Collider>(), ringTarget.GetComponent<Collider>(), coneTarget.GetComponent<Collider>() };
                 for (int i = 0; i < three.Composite.Count; i++)
@@ -1160,7 +1160,7 @@ namespace YLFramework.Overlap.Acceptance
                     var cast = OverlapQuery3D.Cast(scene, shape, Vector3.forward, 2, three.Filter, new RaycastHit[4]);
                     Require(cast.InvalidationReason == OverlapQueryInvalidationReason.UnsupportedCast, "Curved 3D Cast was not explicitly unsupported.");
                 }
-                Require(three.Sample() && three.LastComplete.Count == 3, "New 3D curved Detector union failed.");
+                Require(three.Sample().IsCompleted && three.LastComplete.Count == 3, "New 3D curved Detector union failed.");
                 _report.sectorRingCone3D = true;
                 int exits = 0;
                 three.Exited += (_, _) => exits++;
@@ -1184,7 +1184,7 @@ namespace YLFramework.Overlap.Acceptance
                 var invalid = OverlapQuery3D.Query(scene, ring, three.Filter, buffer3D, workspace);
                 Require(invalid.Count == 0 && invalid.RawCount == 3 && invalid.InvalidationReason == OverlapQueryInvalidationReason.UnsupportedGeometry &&
                     buffer3D.All(collider => collider == null), "Unsupported mesh inside hole was silently skipped.");
-                Require(!three.Sample() && three.LastQuery.RawCount == 5 && three.LastQuery.Count == 0 &&
+                Require(!three.Sample().IsCompleted && three.LastQuery.RawCount == 5 && three.LastQuery.Count == 0 &&
                     three.LastQuery.InvalidationReason == OverlapQueryInvalidationReason.UnsupportedGeometry &&
                     three.LastComplete.Count == 3 && exits == 0, "Invalid curved child lost accumulated raw/baseline or emitted false Exit.");
                 var partial = OverlapQuery3D.Query(scene, ring, new OverlapFilter3D(1 << 11, ignoredRoot: three.transform), new Collider[1], workspace);
@@ -1252,7 +1252,7 @@ namespace YLFramework.Overlap.Acceptance
                 three.Entered += cancel;
                 three.Entered += late;
                 three.StartDetection();
-                Require(!three.Sample() && three.LastComplete.Count == 0 && !three.HasGeometryWorkspace && later == 0,
+                Require(!three.Sample().IsCompleted && three.LastComplete.Count == 0 && !three.HasGeometryWorkspace && later == 0,
                     "Curved callback Stop leaked ownership or continued stale notifications.");
                 three.Entered -= cancel;
                 three.Entered -= late;
@@ -1397,7 +1397,7 @@ namespace YLFramework.Overlap.Acceptance
                     Stop();
             }
 
-            internal bool Sample() => Two ? Two.Sample() : Three.Sample();
+            internal bool Sample() => Two ? Two.Sample().IsCompleted : Three.Sample().IsCompleted;
             internal void Start()
             {
                 LaterObservers = 0;

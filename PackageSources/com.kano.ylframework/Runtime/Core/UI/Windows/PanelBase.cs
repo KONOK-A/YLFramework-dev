@@ -6,7 +6,7 @@ using UnityEngine.UI;
 namespace YLFramework.Core
 {
     /// <summary>Module 拥有的独立 UI 表现会话。复用 View/Model/事件/释放，不承担业务所有权。</summary>
-    /// <remarks>首次打开先执行 OnPanelLoaded，再执行 OnOpen。有效 Single 重开复用原会话。</remarks>
+    /// <remarks>首次打开先执行 OnLoaded，再执行 OnOpen。有效 Single 重开复用原会话。</remarks>
     public abstract class PanelBase : View
     {
         [SerializeField] private PanelConfig settings = PanelConfig.Default;
@@ -23,7 +23,7 @@ namespace YLFramework.Core
 
         /// <summary>当前有效配置的值副本；关闭后不能通过它修改旧会话。</summary>
         public PanelConfig EffectiveSettings => _effective;
-        /// <summary>本次 OnOpen 的目标配置。首开包含 OnPanelLoaded 的合法调整，重开时实际显示在钩子返回后提交。</summary>
+        /// <summary>本次 OnOpen 的目标配置。首开包含 OnLoaded 的合法调整，重开时实际显示在钩子返回后提交。</summary>
         protected PanelConfig OpeningSettings => _openingGeneration != 0 ? _openingSettings :
             throw new InvalidOperationException("OpeningSettings 只能在 OnOpen 数据钩子内读取。");
         /// <summary>当前会话固定的真实根；不会因 Module 重新绑定而迁移。</summary>
@@ -60,13 +60,6 @@ namespace YLFramework.Core
         protected virtual void Awake()
         {
         }
-        /// <summary>当前 View 会话首次初始化时调用，适合绑定 Model 或准备会话数据。</summary>
-        protected virtual void OnPanelLoaded()
-        {
-        }
-
-        /// <summary>View 生命周期入口，Panel 通过 OnPanelLoaded 初始化。</summary>
-        public sealed override void OnLoaded(LoadViewArgs args) => OnPanelLoaded();
 
         internal abstract Type OpenArgsType
         {

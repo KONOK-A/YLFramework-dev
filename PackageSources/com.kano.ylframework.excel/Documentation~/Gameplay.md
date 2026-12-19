@@ -5,7 +5,7 @@ Excel 包内置 Skill、Buff、Mission、Equipment 的 Editor 适配，将工作
 | 接入项 | 说明 |
 | --- | --- |
 | 所属包与依赖 | 适配由 `com.kano.ylframework.excel` 提供，需同时安装 `com.kano.ylframework.gameplay`、`com.kano.ylframework` 和 `com.kano.ylframework.data-assets`。UPM 解析 `com.unity.addressables` 和 `com.unity.nuget.newtonsoft-json`。 |
-| 程序集 | 自定义 Editor 预览脚本直接引用 `YLFramework.Domain.Excel.Editor`、`YLFramework.Excel.Editor` 及 `YLFramework.Skill`、`YLFramework.Buff`、`YLFramework.Mission`、`YLFramework.Equipment`。 |
+| 程序集 | 下方技能预览窗口示例直接引用 `YLFramework.Domain.Excel.Editor`、`YLFramework.Excel.Editor` 和 `YLFramework.Skill`。其他领域按实际根类型选择对应程序集。 |
 | 命名空间 | 领域命令用 `YLFramework.Integrations.DomainExcel.Editor`，公共预览用 `YLFramework.Integrations.Excel.Editor`。配置根的命名空间与各域程序集同名。 |
 | 初始化 | 安装 Gameplay 后由程序集局部条件 `YL_GAMEPLAY_PACKAGE` 启用。退出 Play 并保存配表后，在 Project 菜单或 Editor 脚本中发起预览。 |
 | 生命周期与释放 | 调用方或接管计划的窗口负责确认、取消并释放 `ExcelImportPlan`。导入后由应用管理运行时配置的重新登记。 |
@@ -38,22 +38,20 @@ Excel 包内置 Skill、Buff、Mission、Equipment 的 Editor 适配，将工作
 
 ## API 与校验责任
 
-自定义预览脚本放在仅限 Editor 的程序集中。`DomainExcelCommands.PreviewImport` 为四类根分别提供同名重载，即使只传入 `SkillsConfig`，编译器也要解析另外三种参数类型。`ExcelAuthoringCommands.ShowPreview` 由 `YLFramework.Excel.Editor` 提供。使用自定义 asmdef 时，将下列六项合并到已有的 `references`，保留其他引用。
+只需打开预览窗口时，在 Editor 程序集调用 `DomainExcelCommands.ShowEntriesPreview(root, path)`。此入口按传入的配表根选择领域，并交由窗口管理计划。以下技能示例仅需引用 Excel 适配器、共享预览窗口及技能程序集。
 
 ```json asmdef
 {
   "references": [
     "YLFramework.Domain.Excel.Editor",
     "YLFramework.Excel.Editor",
-    "YLFramework.Skill",
-    "YLFramework.Buff",
-    "YLFramework.Mission",
-    "YLFramework.Equipment"
-  ]
+    "YLFramework.Skill"
+  ],
+  "includePlatforms": ["Editor"]
 }
 ```
 
-**完整示例** 将 `SkillWorkbookPreview.cs` 放入上述 Editor 程序集。调用 `Open` 时传入已保存且无待保存修改的技能根和用户选择的工作簿路径，窗口成功打开后接管计划。仅在应用变更后清除该配置根的查询缓存，让下一次按 ID 查询读取最新条目。
+**完整示例** 将 `SkillWorkbookPreview.cs` 放入上述程序集。传入已保存的技能根和用户选择的工作簿路径。
 
 ```csharp
 using YLFramework.Integrations.DomainExcel.Editor;
@@ -62,30 +60,12 @@ using YLFramework.Skill;
 
 public static class SkillWorkbookPreview
 {
-    public static void Open(SkillsConfig root, string path)
-    {
-        var plan = DomainExcelCommands.PreviewImport(root, path);
-        ExcelPreviewWindow window;
-        try
-        {
-            window = ExcelAuthoringCommands.ShowPreview(plan);
-        }
-        catch
-        {
-            plan.Dispose();
-            throw;
-        }
-
-        window.Applied += () =>
-        {
-            if (root)
-            {
-                root.ClearCache();
-            }
-        };
-    }
+    public static ExcelPreviewWindow Open(SkillsConfig root, string path) =>
+        DomainExcelCommands.ShowEntriesPreview(root, path);
 }
 ```
+
+自动化工具可以直接使用强类型 `PreviewImport(root, path)`，检查计划后调用 `Commit(true)` 并核对结果。解析四个同名重载时需同时引用四域程序集 `YLFramework.Skill`、`YLFramework.Buff`、`YLFramework.Mission` 和 `YLFramework.Equipment`。行计划负责保存资产和刷新索引，直接调用与窗口确认的结果一致。窗口额外负责显示结果和记住装备工作簿路径。
 
 根不合法或领域外部约束错误可能直接抛出，不能假设所有错误都只在 `plan.Errors`。全部类型化暂存行通过 `afterImport` 规范化和校验，未变化的非法行也会阻止提交；显示差异中的 JSON 不是领域对象传输格式。
 
@@ -94,6 +74,8 @@ public static class SkillWorkbookPreview
 ## Buff 与 Equipment
 
 Buff 的效果列通过领域转换器解析为真实 `EffectData` 引用。效果资产在提交前再次核对；本适配不导入或创建全局 Buff Effect 库。
+
+Skill、Buff 和 Mission 导入时以工作簿的运行类全名为准，暂存时同步更新脚本 GUID。对于可实例化但没有唯一 MonoScript 的类型，保留类名并清空旧 GUID。维护菜单刷新则优先通过已有的有效 GUID 找回改名或移动后的脚本。更新相同 ID、相同数据类型的行时原位写回，保留行资产 GUID 和 fileID。
 
 Equipment 在暂存阶段同步 Script 类型及 `equipmentClassGuid`。Script 模式要求普通、具体且有 public 无参构造的 `IEquipment` 实现；Asset 模式校验 `projectName/assetName` 可组成 `ResourceAddress`，不在导入时加载 Prefab 或检查其 `IEquipment` 组件。
 
@@ -108,12 +90,14 @@ Equipment 采用本根独占目录 `Assets/YLFrameworkData/Equipment/<根GUID>/`
 - `ExportParameters(values, path)` 输出单独的 `params` 工作表，建议使用不同的 `.params.xlsx` 文件。
 - 选中任务配表根或所属条目后，可在 Project 右键菜单 `YLFramework/玩法数据` 使用 `导出任务参数` 或 `预览任务参数导入`。参数导入使用公共 `ExcelPreviewWindow`。
 - 根感知参数计划在预览和提交前检查根为干净状态，以及变更后所有任务条件仍能找到参数；改名或删除会破坏引用时，先通过普通作者工具同步条件。
-- 只有 `Applied` 后菜单才保存根并 `ClearCache()`。计划自身承担只读约束，不依赖窗口来维持提交前检查。
-- public 的 `PreviewParameters(path, List<MissionParameter>)` 是通用列表计划，不知道所属根，不检查任务条件、不保存根、不刷新 Manager；自定义调用者承担这些额外责任，不能把该重载当成根感知事务。
+- `PreviewParameters(MissionsConfig root, string path)` 返回根级计划。直接提交也会复核列表身份、保存根资产、清除缓存并记录 Undo。预览后把参数列表换成内容相同的新列表也会使旧计划失效。
+- `PreviewParameters(path, List<MissionParameter>)` 仅用于独立列表。它不检查任务条件或保存根资产，修改配表时应使用根级计划。
 
 参数 `name` 是稳定行键。当前 JSON / Excel 协议中的 `param_name/only_can_set_in_progress/only_can_set_larger/des/custom_data` 按显式声明解释，不从 C# 字段拼写推断。
 
 ## 错误、所有权与限制
+
+条目导入会核对全部旧行的 `parent`，包括工作簿中已省略的行。父根缺失或指向其他配表时，先核实归属或移除借用引用，再重新预览。归属正确的行仍可通过导入修复失效的运行脚本。
 
 调用方或预览窗口拥有一次性计划，关闭或取消释放暂存对象；确认后检查实际 `Result/Errors`。预览过期、引用变化或验证失败时重新生成计划，不跳过约束重试提交。
 

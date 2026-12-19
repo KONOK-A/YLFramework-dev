@@ -91,6 +91,321 @@ namespace YLFramework.Tests.Audio
         }
         private AudioClipAddress Address(string key) => new AudioClipAddress(_provider, key);
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReentrantSoundSettingsKeepLatest(bool restart)
+        {
+            var original = AudioKit.Settings;
+            AudioHandle current = default;
+            AudioPlayRequest pending = null;
+            original.IsSoundOn.Register(enabled =>
+            {
+                if (enabled)
+                {
+                    return;
+                }
+                if (restart)
+                {
+                    AudioKit.Shutdown();
+                }
+                AudioKit.Settings.IsSoundOn.Value = true;
+                current = AudioKit.PlaySound(_clip, AudioSoundOptions.MusicDefaults);
+                pending = AudioKit.PlaySoundAsync(Address("reopened"), AudioSoundOptions.MusicDefaults);
+            });
+
+            var old = AudioKit.PlaySound(_clip, AudioSoundOptions.MusicDefaults);
+            original.IsSoundOn.Value = false;
+            Assert.That(AudioKit.Settings.IsSoundOn.Value, Is.True);
+            Assert.That(current.IsValid, Is.True);
+            Assert.That(old.IsValid, Is.EqualTo(!restart));
+            Assert.That(pending.State, Is.EqualTo(AudioPlayState.Loading));
+            _provider.Complete("reopened");
+            Assert.That(pending.State, Is.EqualTo(AudioPlayState.Started));
+            old.Stop();
+            Assert.That(current.IsValid, Is.True);
+            Assert.That(pending.Handle.IsValid, Is.True);
+            pending.Cancel();
+            Assert.That(_provider.Owners[0].Releases, Is.EqualTo(1));
+        }
+
+        [TestCase(AudioCategory.Sound, false)]
+        [TestCase(AudioCategory.Sound, true)]
+        [TestCase(AudioCategory.Voice, false)]
+        [TestCase(AudioCategory.Voice, true)]
+        public void ReentrantCategoryMixPreservesTheNewestValues(AudioCategory category, bool mute)
+        {
+            var settings = AudioKit.Settings;
+            bool sound = category == AudioCategory.Sound;
+            var volume = sound ? settings.SoundVolume : settings.VoiceVolume;
+            var muted = sound ? settings.IsSoundMuted : settings.IsVoiceMuted;
+            int notifications = 0;
+            if (mute)
+            {
+                muted.Register(value =>
+                {
+                    notifications++;
+                    if (value)
+                    {
+                        muted.Value = false;
+                    }
+                });
+            }
+            else
+            {
+                volume.Register(value =>
+                {
+                    notifications++;
+                    if (value == .25f)
+                    {
+                        volume.Value = .75f;
+                    }
+                });
+            }
+
+            using var channel = AudioKit.RegisterChannel("settings", category);
+            channel.Volume = .5f;
+            var local = channel.Play(_clip, AudioSoundOptions.MusicDefaults);
+            var standard = sound ? AudioKit.PlaySound(_clip, AudioSoundOptions.MusicDefaults) : AudioKit.PlayVoice(_clip, loop: true);
+            if (mute)
+            {
+                muted.Value = true;
+            }
+            else
+            {
+                volume.Value = .25f;
+            }
+
+            Assert.That(notifications, Is.EqualTo(2));
+            Assert.That(standard.Voice.Source.mute, Is.False);
+            Assert.That(local.Voice.Source.mute, Is.False);
+            Assert.That(standard.Voice.Source.volume, Is.EqualTo(mute ? 1f : .75f).Within(.0001f));
+            Assert.That(local.Voice.Source.volume, Is.EqualTo(mute ? .5f : .375f).Within(.0001f));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DeferredStartPreservesException(bool exclusive)
+        {
+            var expected = new InvalidOperationException("deferred Voice start");
+            AudioKit.Settings.IsVoiceOn.Value = false;
+            int starts = 0;
+            int finishes = 0;
+            void Start(AudioClip clip, AudioHandle handle)
+            {
+                starts++;
+                throw expected;
+            }
+
+            using var channel = exclusive ? AudioKit.RegisterChannel("deferred", AudioCategory.Voice) : null;
+            var address = Address("deferred");
+            var request = exclusive
+                ? channel.PlayAsync(address, onStarted: Start, onFinished: (_, __) => finishes++)
+                : AudioKit.PlayVoiceAsync(address, onStarted: Start, onFinished: (_, __) => finishes++);
+            _provider.Complete("deferred");
+            Assert.That(request.State, Is.EqualTo(AudioPlayState.Accepted));
+            Assert.That(request.HasStarted, Is.False);
+            Assert.That(_provider.Owners[0].Releases, Is.Zero);
+            var failure = Assert.Throws<AggregateException>(() => AudioKit.Settings.IsVoiceOn.Value = true);
+            Assert.That(failure.Flatten().InnerExceptions, Has.Member(expected));
+            Assert.That(request.EndReason, Is.EqualTo(AudioPlayEnd.Failed));
+            Assert.That(request.HasStarted, Is.True);
+            Assert.That(request.Handle.IsValid, Is.False);
+            Assert.That(starts, Is.EqualTo(1));
+            Assert.That(finishes, Is.Zero);
+            request.Cancel();
+            request.Dispose();
+            Assert.That(_provider.Owners[0].Releases, Is.EqualTo(1));
+            Assert.That(request.Error, Is.SameAs(expected));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DeferredMusicFailureAfterToggleEndsOriginalRequest(bool reopen)
+        {
+            var enabled = AudioKit.Settings.IsMusicOn;
+            enabled.Value = false;
+            var expected = new InvalidOperationException("deferred Music start");
+            int starts = 0;
+            int finishes = 0;
+            var request = AudioKit.PlayMusicAsync(Address("deferred-music"), onStarted: (_, __) =>
+            {
+                starts++;
+                enabled.Value = false;
+                if (reopen)
+                {
+                    enabled.Value = true;
+                }
+                throw expected;
+            }, onFinished: (_, __) => finishes++);
+            _provider.Complete("deferred-music");
+            Assert.That(request.State, Is.EqualTo(AudioPlayState.Accepted));
+            Assert.That(_provider.Owners[0].Releases, Is.Zero);
+
+            var failure = Assert.Throws<AggregateException>(() => enabled.Value = true);
+            Assert.That(failure.Flatten().InnerExceptions, Has.Member(expected));
+            Assert.That(request.Error, Is.SameAs(expected));
+            Assert.That(request.EndReason, Is.EqualTo(AudioPlayEnd.Failed));
+            Assert.That(request.IsDone, Is.True);
+            Assert.That(request.Handle.IsValid, Is.False);
+            Assert.That(_provider.Owners[0].Releases, Is.EqualTo(1));
+            enabled.Value = true;
+            Assert.That(AudioKit.Music.IsValid, Is.False);
+            request.Cancel();
+            request.Dispose();
+            Assert.That(starts, Is.EqualTo(1));
+            Assert.That(finishes, Is.Zero);
+            Assert.That(_provider.Owners[0].Releases, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DeferredMusicFailurePreservesTheNestedTransitionAndBothLeaseLifetimes()
+        {
+            var enabled = AudioKit.Settings.IsMusicOn;
+            enabled.Value = false;
+            var expected = new InvalidOperationException("nested Music start");
+            int oldFinishes = 0;
+            int newFinishes = 0;
+            AudioHandle next = default;
+            var request = AudioKit.PlayMusicAsync(Address("outgoing"), onStarted: (_, __) =>
+            {
+                next = AudioKit.CrossFadeMusicNamed(Address("incoming"), new MusicTransition(1f),
+                    AudioSoundOptions.Defaults, onFinished: (clip, handle) => newFinishes++);
+                throw expected;
+            }, onFinished: (_, __) => oldFinishes++);
+            _provider.Complete("outgoing");
+            Assert.That(request.State, Is.EqualTo(AudioPlayState.Accepted));
+
+            var failure = Assert.Throws<AggregateException>(() => enabled.Value = true);
+            Assert.That(failure.Flatten().InnerExceptions, Has.Member(expected));
+            Assert.That(request.Error, Is.SameAs(expected));
+            Assert.That(AudioKit.Music, Is.EqualTo(next));
+            Assert.That(next.IsValid, Is.True);
+            Assert.That(request.Handle.IsValid, Is.True);
+            Assert.That(_provider.Owners[0].Releases, Is.Zero);
+            AudioManager.Instance.MusicPlayback.Tick(1f, 1f);
+            Assert.That(request.EndReason, Is.EqualTo(AudioPlayEnd.Replaced));
+            Assert.That(oldFinishes, Is.Zero);
+            Assert.That(_provider.Owners[0].Releases, Is.EqualTo(1));
+            Assert.That(next.IsValid, Is.True);
+            Assert.That(_provider.Owners[1].Releases, Is.Zero);
+            next.Voice.Source.Stop();
+            next.Voice.CheckFinished();
+            next.Stop();
+            request.Dispose();
+            Assert.That(newFinishes, Is.EqualTo(1));
+            Assert.That(_provider.Owners[0].Releases, Is.EqualTo(1));
+            Assert.That(_provider.Owners[1].Releases, Is.EqualTo(1));
+        }
+
+        [TestCase(nameof(AudioKit.PlaySound))]
+        [TestCase(nameof(AudioKit.PlaySoundAt))]
+        [TestCase(nameof(AudioKit.PlaySoundFollowing))]
+        [TestCase(nameof(AudioKit.PlayRandomSound))]
+        [TestCase(nameof(AudioKit.PlayWeightedRandomSound))]
+        [TestCase(nameof(AudioKit.PlaySoundNamed))]
+        [TestCase(nameof(AudioKit.PlaySoundAsync))]
+        public void SoundCallbackSlotsFollowPlaybackOrder(string method)
+        {
+            var parameters = typeof(AudioKit).GetMethod(method).GetParameters();
+            Assert.That(parameters[^2].Name, Is.EqualTo("onStarted"));
+            Assert.That(parameters[^1].Name, Is.EqualTo("onFinished"));
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void SoundCallbacksReportStartThenNaturalEndExactlyOnce(int source)
+        {
+            var events = new List<string>();
+            void Started(AudioClip clip, AudioHandle handle)
+            {
+                Assert.That(clip, Is.SameAs(_clip));
+                Assert.That(handle.IsValid, Is.True);
+                events.Add("started");
+            }
+            void Finished(AudioClip clip, AudioHandle handle)
+            {
+                Assert.That(clip, Is.SameAs(_clip));
+                Assert.That(handle.IsValid, Is.True);
+                events.Add("finished");
+            }
+
+            AudioHandle handle;
+            if (source == 0)
+            {
+                handle = AudioKit.PlaySound(_clip, onStarted: Started, onFinished: Finished);
+            }
+            else if (source == 1)
+            {
+                handle = AudioKit.PlaySoundNamed(Address("sync"), onStarted: Started, onFinished: Finished);
+            }
+            else
+            {
+                var request = AudioKit.PlaySoundAsync(Address("async"), onStarted: Started, onFinished: Finished);
+                Assert.That(events, Is.Empty);
+                _provider.Complete("async");
+                handle = request.Handle;
+            }
+
+            Assert.That(events, Is.EqualTo(new[] { "started" }));
+            handle.Voice.Source.Stop();
+            handle.Voice.CheckFinished();
+            handle.Stop();
+            Assert.That(events, Is.EqualTo(new[] { "started", "finished" }));
+            Assert.That(handle.IsValid, Is.False);
+            if (source != 0)
+            {
+                Assert.That(_provider.Owners[0].Releases, Is.EqualTo(1));
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void NamedTransitionUsesCapturedClockCurveAndOptions(bool asynchronous)
+        {
+            var original = AudioKit.PlayMusic(_clip);
+            var transition = new MusicTransition(2f, ignoreTimeScale: false, curve: AudioCrossfadeCurve.Linear);
+            var options = AudioSoundOptions.MusicDefaults;
+            options.Volume = .8f;
+            int starts = 0;
+            int finishes = 0;
+            AudioHandle target;
+            if (asynchronous)
+            {
+                var request = AudioKit.CrossFadeMusicAsync(Address("music"), transition, options,
+                    onStarted: (_, __) => starts++, onFinished: (_, __) => finishes++);
+                Assert.That(AudioKit.Music, Is.EqualTo(original));
+                Assert.That(starts, Is.Zero);
+                options.Volume = .2f;
+                _provider.Complete("music");
+                target = request.Handle;
+            }
+            else
+            {
+                target = AudioKit.CrossFadeMusicNamed(Address("music"), transition, options,
+                    onStarted: (_, __) => starts++, onFinished: (_, __) => finishes++);
+            }
+
+            Assert.That(starts, Is.EqualTo(1));
+            var playback = AudioManager.Instance.MusicPlayback;
+            Assert.That(playback.ActiveCurve, Is.EqualTo(AudioCrossfadeCurve.Linear));
+            playback.Tick(0f, 1f);
+            Assert.That(target.Voice.Source.volume, Is.Zero);
+            original.Pause();
+            playback.Tick(1f, 1f);
+            Assert.That(target.Voice.Source.volume, Is.Zero);
+            original.Resume();
+            playback.Tick(1f, 1f);
+            Assert.That(target.Voice.Source.volume, Is.EqualTo(.4f).Within(.0001f));
+            Assert.That(original.Voice.Source.volume, Is.EqualTo(.5f).Within(.0001f));
+            playback.Tick(1f, 1f);
+            Assert.That(original.IsValid, Is.False);
+            Assert.That(_provider.Owners[0].Releases, Is.Zero);
+            target.Stop();
+            Assert.That(finishes, Is.Zero);
+            Assert.That(_provider.Owners[0].Releases, Is.EqualTo(1));
+        }
+
         private AudioPlayRequest Waiting(AudioCategory category, AudioChannel channel = null, Action<AudioClip, AudioHandle> started = null)
         {
             _backgroundPath = "Assets/Tests/YLFramework/Fixtures/Audio/ReentryData-" + Guid.NewGuid().ToString("N") + ".wav";

@@ -79,7 +79,7 @@ namespace YLFramework.Core
                     throw new InvalidOperationException("Cannot register a View during its lifecycle callback.");
                 }
 
-                if (HasRegistration(module, view, view.Session))
+                if (CanReuseRegistration(module, view))
                 {
                     return;
                 }
@@ -91,12 +91,6 @@ namespace YLFramework.Core
                 (!string.IsNullOrEmpty(view.AssetName) && module.Views.TryGetValue(view.AssetName, out var existing) && existing.ContainsKey(id)))
             {
                 throw new InvalidOperationException($"View ID {id} is already registered.");
-            }
-
-            Type type = view.GetType();
-            if (module.TypeViews.TryGetValue(type, out var typed) && typed.Exists(item => ReferenceEquals(item, view)))
-            {
-                throw new InvalidOperationException("View type index already contains this instance.");
             }
 
             view.RegisteredId = id;
@@ -113,12 +107,6 @@ namespace YLFramework.Core
 
                 named.Add(id, view);
             }
-            if (typed == null)
-            {
-                module.TypeViews.Add(type, typed = new List<View>());
-            }
-
-            typed.Add(view);
             TrackScene(module, view);
         }
 
@@ -135,36 +123,18 @@ namespace YLFramework.Core
             }
 
             module.EnsureCanAddObjects();
-            if (!ReferenceEquals(ModuleManager.GetModule(module.ModuleName), module) ||
-                (module.State != ModuleState.Starting && module.State != ModuleState.Running))
-            {
-                throw new InvalidOperationException("View requires a registered Starting or Running Module.");
-            }
         }
 
-        /// <summary>核对归属、会话及全部适用索引，并要求类型索引中恰有一个相同实例。</summary>
-        private static bool HasRegistration(Module module, View view, object session)
-        {
-            if (!(session != null && ReferenceEquals(view.Module, module) && ReferenceEquals(view.Session, session) &&
-                module.OwnedViews.TryGetValue(view.RegisteredId, out var registered) && ReferenceEquals(registered, view) &&
-                (string.IsNullOrEmpty(view.AssetName) || (module.Views.TryGetValue(view.AssetName, out var named) &&
-                    named.TryGetValue(view.RegisteredId, out var byName) && ReferenceEquals(byName, view))) &&
-                module.TypeViews.TryGetValue(view.GetType(), out var typed)))
-            {
-                return false;
-            }
+        // 只有重复登记和挂接需要复核名称索引，初始化回调后的热路径只查真实归属。
+        private static bool CanReuseRegistration(Module module, View view) =>
+            HasRegistration(module, view, view.Session) && (string.IsNullOrEmpty(view.AssetName) ||
+                module.Views.TryGetValue(view.AssetName, out var named) &&
+                named.TryGetValue(view.RegisteredId, out var registered) && ReferenceEquals(registered, view));
 
-            int count = 0;
-            foreach (var item in typed)
-            {
-                if (ReferenceEquals(item, view))
-                {
-                    count++;
-                }
-            }
-
-            return count == 1;
-        }
+        /// <summary>对象与登记会话决定归属。名称索引只用于查询。</summary>
+        private static bool HasRegistration(Module module, View view, object session) =>
+            session != null && ReferenceEquals(view.Module, module) && ReferenceEquals(view.Session, session) &&
+            module.OwnedViews.TryGetValue(view.RegisteredId, out var registered) && ReferenceEquals(registered, view);
 
         #endregion
 
@@ -182,14 +152,14 @@ namespace YLFramework.Core
 
         internal static void RemoveView(Module module, View view, object session, bool destroyed = false)
         {
-            module?.BeginObjectTransaction();
+            module?.BeginPresentationInput();
             try
             {
                 RemoveViewCore(module, view, session, destroyed, false, false);
             }
             finally
             {
-                module?.EndObjectTransaction();
+                module?.EndPresentationInput();
             }
         }
 
@@ -258,7 +228,7 @@ namespace YLFramework.Core
 
             try
             {
-                view.OnRemove();
+                view.InvokeRemove();
             }
             catch (Exception error)
             {
@@ -288,7 +258,7 @@ namespace YLFramework.Core
             {
                 // 用户钩子或原生回调可能把另一会话移入，归还前再按当前层级结算。
                 RetireBackendChildren(view, session, rollback, errors);
-                damaged |= MissingTemplatePanel(view);
+                damaged |= MissingTemplateView(view);
             }
 
             damaged |= view.DiscardOnExit;
@@ -300,22 +270,22 @@ namespace YLFramework.Core
             }
 
             var borrowedPanel = !backend && instance ? view as PanelBase : null;
-            bool detachBorrowed = borrowedPanel && currentBackend &&
-                currentBackend.BackendTemplatePanels?.Contains(borrowedPanel) != true;
+            bool detachBorrowed = !backend && instance && currentBackend &&
+                IsBorrowedRoot(view, currentBackend, currentBackend.transform);
             bool suspendTypedChild = borrowedPanel && currentBackend && borrowedPanel.OpenArgsType != null && !rollback;
             var panelRoot = borrowedPanel ? borrowedPanel.Root : null;
             int panelLayer = borrowedPanel ? borrowedPanel.EffectiveSettings.layer : 0;
             if (detachBorrowed && !rollback)
             {
-                // 借用子窗自己的退出钩子也可能移入其他仍受该 checkout 管理的 View。
-                RetireBackendChildren(currentBackend, currentBackend.Session, false, errors, borrowedPanel);
+                // 借用子树自己的退出钩子也可能移入其他仍登记的 View。
+                RetireBackendChildren(currentBackend, currentBackend.Session, false, errors, view);
             }
 
             // 撤销当前会话后仍保持Removing，直到实例处理结束，禁止OnDisable重入复活。
             DetachIndexes(module, view, session);
             if (detachBorrowed && !rollback)
             {
-                RetireBorrowedPanel(borrowedPanel, panelRoot, panelLayer, errors);
+                RetireBorrowedView(view, panelRoot, panelLayer, errors);
             }
             else if (!preserveInstance || suspendTypedChild)
             {
@@ -396,11 +366,27 @@ namespace YLFramework.Core
             {
                 var children = parent.GetComponentsInChildren<View>(true);
                 // 后代先退出，借用父 Panel 脱离时不会带走仍登记的普通子 View。
-                for (int i = children.Length - 1; i >= 0; i--)
+                for (int i = children.Length - 1; i >= 0 && parent; i--)
                 {
                     var child = children[i];
-                    if (!child || child == backend || child == subtree || child.IsRemoving || child.Session == null)
+                    if (!child || child == backend || child == subtree || child.IsRemoving)
                     {
+                        continue;
+                    }
+                    if (child.Session == null)
+                    {
+                        // 根绑定失败时，激活回调借来的场景子树可能还没轮到登记。
+                        if (!subtree && IsBorrowedRoot(child, backend, parent.transform))
+                        {
+                            try
+                            {
+                                child.transform.SetParent(null, true);
+                            }
+                            catch (Exception error)
+                            {
+                                errors.Add(error);
+                            }
+                        }
                         continue;
                     }
 
@@ -437,14 +423,14 @@ namespace YLFramework.Core
                 var owner = child.Module;
                 try
                 {
-                    owner?.BeginObjectTransaction();
+                    owner?.BeginPresentationInput();
                     try
                     {
                         RemoveViewCore(owner, child, childSession, !child, !child.UsesBackend, rollback);
                     }
                     finally
                     {
-                        owner?.EndObjectTransaction();
+                        owner?.EndPresentationInput();
                     }
                 }
                 catch (Exception error)
@@ -454,38 +440,65 @@ namespace YLFramework.Core
             }
         }
 
-        private static bool MissingTemplatePanel(View backend)
+        private static bool MissingTemplateView(View backend)
         {
-            foreach (var panel in backend.BackendTemplatePanels)
+            foreach (var member in backend.BackendTemplateViews)
             {
-                if (!panel || !panel.transform.IsChildOf(backend.transform))
+                if (!member || !member.transform.IsChildOf(backend.transform))
                 {
                     return true;
                 }
             }
-
             return false;
         }
 
-        /// <summary>外借子窗结束会话后仍归调用方持有，移出后端实例再让其回池。</summary>
-        private static void RetireBorrowedPanel(PanelBase panel, UIRootContext root, int layer, List<Exception> errors)
+        // 后代先退出，只有借用子树的最外层需要脱离，内部的父子关系保持不变。
+        private static bool IsBorrowedRoot(View view, View backend, Transform root)
         {
-            if (!panel)
+            var members = backend.BackendTemplateViews;
+            if (view == backend || members.Contains(view))
+            {
+                return false;
+            }
+
+            // 根组件可能已销毁，仍由租约持有的实例才是借用子树的边界。
+            for (var node = view.transform.parent; node; node = node.parent)
+            {
+                if (node == root)
+                {
+                    return true;
+                }
+                if (node.TryGetComponent<View>(out var ancestor) && !members.Contains(ancestor))
+                {
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        private static void RetireBorrowedView(View view, UIRootContext root, int layer, List<Exception> errors)
+        {
+            if (!view)
             {
                 return;
             }
 
             try
             {
-                panel.gameObject.SetActive(false);
-                if (!panel)
+                view.gameObject.SetActive(false);
+                if (!view)
                 {
                     return;
                 }
 
-                var backend = FindLiveBackendAncestor(panel.transform.parent);
-                if (!backend || backend.BackendTemplatePanels?.Contains(panel) == true || !panel.gameObject.scene.isLoaded)
+                var backend = FindLiveBackendAncestor(view.transform.parent);
+                if (!backend || backend.BackendTemplateViews.Contains(view) || !view.gameObject.scene.isLoaded)
                 {
+                    return;
+                }
+                if (view is not PanelBase panel)
+                {
+                    view.transform.SetParent(null, true);
                     return;
                 }
 
@@ -580,15 +593,6 @@ namespace YLFramework.Core
                 if (named.Count == 0)
                 {
                     module.Views.Remove(view.AssetName);
-                }
-            }
-            Type type = view.GetType();
-            if (module.TypeViews.TryGetValue(type, out var typed))
-            {
-                typed.RemoveAll(item => ReferenceEquals(item, view));
-                if (typed.Count == 0)
-                {
-                    module.TypeViews.Remove(type);
                 }
             }
             view.ClearViewRemovedHandlers();
@@ -723,6 +727,12 @@ namespace YLFramework.Core
             }
 
             var errors = new List<Exception>();
+            ExitSessions(module, sessions, errors);
+            ThrowCleanupErrors(errors);
+        }
+
+        internal static void ExitSessions(Module module, List<KeyValuePair<View, object>> sessions, List<Exception> errors)
+        {
             foreach (var session in sessions)
             {
                 try
@@ -734,7 +744,6 @@ namespace YLFramework.Core
                     errors.Add(error);
                 }
             }
-            ThrowCleanupErrors(errors);
         }
 
         /// <summary>只在发现 Unity 对象已销毁时建立死会话列表，并通过统一退出入口清除残留归属。</summary>

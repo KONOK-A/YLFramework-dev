@@ -19,6 +19,45 @@ namespace YLFramework.Tests.Extensions.Domain
                 Assert.That(field.GetCustomAttributes(typeof(UnityEngine.Serialization.FormerlySerializedAsAttribute), false), Is.Empty);
         }
 
+#if UNITY_EDITOR
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator SerializedInspectorPathChangeReplacesTheLiveSubscription()
+        {
+            var owner = new GameObject("Domain.Reddot.InspectorOwner");
+            var indicator = new GameObject("Domain.Reddot.InspectorIndicator");
+            try
+            {
+                using var first = ReddotManager.RegisterSource("First", "first", 1);
+                using var second = ReddotManager.RegisterSource("Second", "second");
+                var reddot = owner.AddComponent<Reddot>();
+                reddot.Path = "First";
+                reddot.Indicator = indicator;
+                Assert.That(indicator.activeSelf, Is.True);
+                using (var serialized = new UnityEditor.SerializedObject(reddot))
+                {
+                    serialized.FindProperty("path").stringValue = "Second";
+                    Assert.That(serialized.ApplyModifiedProperties(), Is.True);
+                }
+                yield return null;
+                Assert.That(reddot.Path, Is.EqualTo("Second"));
+                Assert.That(indicator.activeSelf, Is.False);
+                second.SetValue(1);
+                Assert.That(indicator.activeSelf, Is.True);
+                indicator.SetActive(false);
+                first.SetValue(2);
+                Assert.That(indicator.activeSelf, Is.False, "The former Inspector path must not redraw.");
+                second.SetValue(2);
+                Assert.That(indicator.activeSelf, Is.True);
+            }
+            finally
+            {
+                Object.DestroyImmediate(owner);
+                Object.DestroyImmediate(indicator);
+                ReddotManager.Reset();
+            }
+        }
+#endif
+
         [Test]
         public void NumericPathSubscriptionsRebindWithoutUnrelatedOrUnchangedRedraws()
         {

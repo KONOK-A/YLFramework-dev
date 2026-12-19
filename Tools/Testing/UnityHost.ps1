@@ -26,25 +26,6 @@ function Get-YLNativeTestAssembly {
     return ,$copy
 }
 
-function Get-YLUnityResourcePackageProfile([object] $EditorProfile) {
-    $null = Get-YLUnityPackageInputs $EditorProfile
-    $expected = Get-YLResourcePackageProfile $EditorProfile.version
-    foreach ($field in $expected.Keys) {
-        if ($null -eq $EditorProfile.PSObject.Properties[$field] -or $EditorProfile.$field -cne $expected[$field]) {
-            throw "The exact Unity $($EditorProfile.version) profile requires $field $($expected[$field])."
-        }
-    }
-    return $expected
-}
-
-function Get-YLUnityAddressablesVersion([object] $EditorProfile) {
-    return (Get-YLUnityResourcePackageProfile $EditorProfile).addressables
-}
-
-function Get-YLUnityScriptableBuildPipelineVersion([object] $EditorProfile) {
-    return (Get-YLUnityResourcePackageProfile $EditorProfile).scriptableBuildPipeline
-}
-
 function Assert-YLUnityResourcePackageVersion {
     param([string] $PackageId, [string] $Label, [string] $ExpectedVersion, [Collections.IDictionary] $Lock,
         [object] $Response, [string] $Field)
@@ -68,21 +49,6 @@ function Assert-YLUnityAddressablesVersion {
 function Assert-YLUnityScriptableBuildPipelineVersion {
     param([string] $ExpectedVersion, [Collections.IDictionary] $Lock, [object] $Response)
     return Assert-YLUnityResourcePackageVersion -PackageId 'com.unity.scriptablebuildpipeline' -Label 'Scriptable Build Pipeline' -ExpectedVersion $ExpectedVersion -Lock $Lock -Response $Response -Field 'scriptableBuildPipeline'
-}
-
-function Get-YLUnityPackageInputs([object] $EditorProfile) {
-    if ($null -eq $EditorProfile -or $null -eq $EditorProfile.PSObject.Properties['productVersion'] -or
-        $null -eq $EditorProfile.PSObject.Properties['version'] -or $EditorProfile.productVersion -isnot [string] -or $EditorProfile.version -isnot [string]) {
-        throw 'An exact declared Editor profile is required to select source Packages.'
-    }
-    $root = switch -CaseSensitive ($EditorProfile.productVersion) {
-        '2022.3.62f3c1_1623fc0bbb97' { 'Tools/Testing/Profiles/Unity2022' }
-        '2022.3.62f3_96770f904ca7' { 'Tools/Testing/Profiles/Unity2022' }
-        '6000.3.27f1_672d562a42a7' { 'Packages' }
-        default { throw "No source Packages layout is declared for Editor profile: $($EditorProfile.productVersion)" }
-    }
-    if ($EditorProfile.version -cne $EditorProfile.productVersion.Split('_')[0]) { throw 'The declared Editor profile version and ProductVersion do not match.' }
-    return @("$root/manifest.json", "$root/packages-lock.json")
 }
 
 function Get-YLHostManagedPath([object] $HostRecord, [string] $Relative) {
@@ -410,64 +376,6 @@ function Sync-YLUnityHost([object] $HostRecord, [Collections.IDictionary] $Files
     [IO.File]::Move($temporary, $statePath, $true)
 }
 
-# 运行身份只覆盖此模块实际使用的包内容。宿主仍安装完整 UPM 包，源码与 .meta 成对选入。
-function Select-YLUnityInputs {
-    param([string] $Repository, [object] $Definition, [object] $EditorProfile, [string] $Suite,
-        [Collections.Generic.HashSet[string]] $Inputs, [Collections.Generic.List[string]] $Tests)
-    $scope = $Definition.executionInputs
-    if ($Suite -cnotin @('Daily', 'Special') -or $scope.packageContent -cne 'CodeAndAssets' -or
-        ('sampleInputs' -cin $Definition.PSObject.Properties.Name -and @($Definition.sampleInputs).Count -gt 0)) {
-        throw 'Sample imports and unknown profiles require the full package input.'
-    }
-
-    $declared = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    $omitted = @(Get-YLOmittedTestSources $Definition $Suite)
-    foreach ($group in 'dailyOnly', 'specialOnly') {
-        if ($group -cnotin $scope.PSObject.Properties.Name) { continue }
-        foreach ($relative in $scope.$group) {
-            if ($relative -isnot [string] -or $relative -cnotmatch '^Assets/Tests/YLFramework/.+\.cs$' -or
-                -not $declared.Add($relative) -or -not $Inputs.Contains($relative) -or -not $Inputs.Contains($relative + '.meta')) {
-                throw "Unknown, duplicated or incomplete suite-only test input: $relative"
-            }
-            if ($relative -cin $omitted) {
-                $null = $Inputs.Remove($relative)
-                $null = $Inputs.Remove($relative + '.meta')
-                $null = $Tests.Remove($relative)
-            }
-        }
-    }
-
-    $hostInputs = @($Inputs)
-    $keep = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    if ('includePackageFiles' -cin $scope.PSObject.Properties.Name) {
-        foreach ($relative in $scope.includePackageFiles) {
-            if ($relative -isnot [string] -or $relative -cnotmatch '^PackageSources/' -or $relative -cnotin $hostInputs) { throw "Missing required package input: $relative" }
-            $null = $keep.Add($relative)
-        }
-    }
-    foreach ($relative in $hostInputs) {
-        if ($relative -cmatch '^PackageSources/[^/]+/(Documentation~|Samples~)/' -and
-            $relative -notmatch '/[^/]*(licen[cs]e|third-?party-?notice)[^/]*$' -and -not $keep.Contains($relative)) {
-            $null = $Inputs.Remove($relative)
-        }
-    }
-
-    # 重新读取当前配置，防止运行中更改本模块、目标 Editor 或执行器时沿用旧选集。
-    $configPath = 'Tools/Testing/TestSuites.json'
-    $config = Get-Content -LiteralPath (Join-Path $Repository $configPath) -Raw | ConvertFrom-Json -DateKind String
-    $modules = @($config.modules | Where-Object name -CEQ $Definition.name)
-    $editors = @($config.editors | Where-Object productVersion -CEQ $EditorProfile.productVersion)
-    $suites = @($config.suites | Where-Object name -CEQ $Suite)
-    if ($modules.Count -ne 1 -or $editors.Count -ne 1 -or $suites.Count -ne 1) { throw 'Current test input configuration is missing or ambiguous.' }
-    $selected = [ordered]@{ schemaVersion = $config.schemaVersion; editor = $editors[0]; suite = $suites[0]; module = $modules[0] }
-    $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $selected -Depth 40 -Compress))
-    $null = $Inputs.Remove($configPath)
-    return [pscustomobject]@{
-        hostInputs = $hostInputs
-        configurationHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-    }
-}
-
 function Add-YLPlayerTimings([object] $Clock, [string] $Output) {
     $path = Join-Path $Output 'player-timings.jsonl'
     if (-not [IO.File]::Exists($path)) { return }
@@ -487,17 +395,36 @@ function Add-YLPlayerTimings([object] $Clock, [string] $Output) {
     }
 }
 
+# 影响编译或验收身份的宿主选项必须在首次发现前由 Unity 持久化。
+function Test-YLUnityHostProfile([object] $HostRecord, [int] $InputHandler, [bool] $DisableDomainReload) {
+    if ($InputHandler -ne 0) {
+        $path = Get-YLHostManagedPath $HostRecord 'ProjectSettings/ProjectSettings.asset'
+        if (-not [IO.File]::Exists($path) -or [IO.File]::ReadAllText($path) -cnotmatch "(?m)^  activeInputHandler: $InputHandler\r?$") {
+            return $false
+        }
+    }
+    if ($DisableDomainReload) {
+        $path = Get-YLHostManagedPath $HostRecord 'ProjectSettings/EditorSettings.asset'
+        if (-not [IO.File]::Exists($path)) { return $false }
+        $settings = [IO.File]::ReadAllText($path)
+        return ($settings -cmatch '(?m)^  m_EnterPlayModeOptionsEnabled: 1\r?$' -and
+            $settings -cmatch '(?m)^  m_EnterPlayModeOptions: 1\r?$')
+    }
+    return $true
+}
+
 function Invoke-YLUnitySuite {
     param(
         [string] $Repository, [object] $Definition, [object] $EditorProfile,
         [string] $Unity, [string] $WorkspaceRoot, [string] $Action, [string] $Suite, [string] $Module,
         [int] $TimeoutSeconds, [string] $Selection, [string] $DOTweenArchive, [bool] $KeepArtifacts, [Collections.IDictionary] $Summary,
-        [object] $SuiteClock = (New-YLTestClock)
+        [object] $SuiteClock = (New-YLTestClock), [switch] $InputSystemOnly
     )
     Set-YLTestPhase $SuiteClock 'Inputs'
     $packed = Get-YLPackedCatalogProfile -Module $Module -EditorProfile $EditorProfile
-    $sources = Get-SelectedSources -Native -EditorProfile $EditorProfile -NativeSuite $Suite
+    $sources = Get-SelectedSources -Repository $Repository -Definition $Definition -Suite $Suite -EditorProfile $EditorProfile
     $sessionScene = 'prepareSessionScene' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareSessionScene
+    $disableDomainReload = $Suite -ceq 'Special' -and 'disableDomainReload' -cin $Definition.PSObject.Properties.Name -and $Definition.disableDomainReload
     $desktop = $Suite -ceq 'Special' -and 'interactiveDesktop' -cin $Definition.PSObject.Properties.Name -and $Definition.interactiveDesktop
     $nativeSdk = if ('nativeSdk' -cin $Definition.PSObject.Properties.Name) { $Definition.nativeSdk } else { '' }
     if ($nativeSdk -isnot [string] -or $nativeSdk -cnotin @('', 'DOTween', 'HybridCLR')) { throw 'Unsupported native SDK; only explicit DOTween and HybridCLR profiles are accepted.' }
@@ -521,6 +448,7 @@ function Invoke-YLUnitySuite {
     if ($addressablesVersion) { $profile += '-AA' + $addressablesVersion }
     if ($packed) { $profile += $packed.keySuffix }
     if ($sessionScene) { $profile += '-SessionScenes' }
+    if ($InputSystemOnly) { $profile += '-InputSystemOnly' }
     if ($desktop) { $profile += '-Desktop' }
     if ($dotween) { $profile += '-ApprovedDOTween-InitializeOnce' }
     if ($hybridClr) { $profile += '-ApprovedHybridCLR-Git' }
@@ -536,6 +464,7 @@ function Invoke-YLUnitySuite {
     $hasSamples = 'sampleInputs' -cin $Definition.PSObject.Properties.Name -and @($Definition.sampleInputs).Count -gt 0
     if ($hasSamples) { $hostKey += '-Samples-' + $identity.sha256 }
     if ($sessionScene) { $hostKey += '-SessionScenes' }
+    if ($InputSystemOnly) { $hostKey += '-InputSystemOnly' }
     if ($desktop) { $hostKey += '-Desktop' }
     $fullHostKey = $hostKey
     $shortHost = $hasSamples -or ('shortHostKey' -cin $Definition.PSObject.Properties.Name -and $Definition.shortHostKey)
@@ -687,14 +616,14 @@ function Invoke-YLUnitySuite {
 
         function Confirm-NativeDiscovery([object] $DiscoveryResponse) {
             Set-YLTestPhase $SuiteClock 'VerifySelection'
-            $fresh = Get-SelectedSources -Native -EditorProfile $EditorProfile -NativeSuite $Suite
+            $fresh = Get-SelectedSources -Repository $Repository -Definition $Definition -Suite $Suite -EditorProfile $EditorProfile
             $sourceRecheck = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -ConfigurationHash $fresh.configurationHash -Toolchain $nativeTools -Profile $profile
             if ($sourceRecheck.sha256 -cne $identity.sha256) { throw 'Source inputs drifted during Unity discovery.' }
-            $toolFiles = @($nativeTools) + @((Join-Path $hostRecord.path 'Packages/manifest.json'), (Join-Path $hostRecord.path 'Packages/packages-lock.json')) + @($DiscoveryResponse.compiledInputs)
-            $effective = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -ConfigurationHash $fresh.configurationHash -Toolchain $toolFiles -Profile $profile
+            $artifacts = @((Join-Path $hostRecord.path 'Packages/manifest.json'), (Join-Path $hostRecord.path 'Packages/packages-lock.json')) + @($DiscoveryResponse.compiledInputs)
+            $effective = Complete-YLTestInputIdentity -Baseline $identity -Artifacts $artifacts
             $actualSelection = New-YLTestSelection -InputIdentity $effective -Tests $DiscoveryResponse.tests
             Assert-YLUnitySelectionModes -Selection $actualSelection -Definition $Definition -Suite $Suite
-            if ('requiredDailyCategories' -cin $Definition.PSObject.Properties.Name -and $Suite -ceq 'Daily') {
+            if ("required${Suite}Categories" -cin $Definition.PSObject.Properties.Name) {
                 Assert-YLRequiredCategories $Definition $Suite $DiscoveryResponse.selectedCategories
             }
             $Summary['inputIdentity'] = $effective
@@ -747,7 +676,8 @@ function Invoke-YLUnitySuite {
                 action = $Operation; firstMode = $FirstMode; category = $Definition.category; assemblies = @($Definition.assemblies)
                 samples = @(if ('sampleInputs' -cin $Definition.PSObject.Properties.Name) { $Definition.sampleInputs })
                 excludedCategories = @($Definition.excludedCategories); sortingLayer = $Definition.sortingLayer; output = $output; tests = $Tests
-                disableDomainReload = ($Suite -ceq 'Special' -and 'disableDomainReload' -cin $Definition.PSObject.Properties.Name -and $Definition.disableDomainReload)
+                disableDomainReload = $disableDomainReload
+                inputSystemOnly = [bool]$InputSystemOnly
                 prepareSceneTemplates = ('prepareSceneTemplates' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareSceneTemplates)
                 prepareSessionScene = ($sessionScene -and $Mode -cne 'PlayMode')
                 prepareAddressablesContent = ($prepareContent -and 'prepareAddressablesContent' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareAddressablesContent)
@@ -848,14 +778,12 @@ function Invoke-YLUnitySuite {
                 }
             }
         }
-        if ($Module -ceq 'Core') {
-            $settings = Get-YLHostManagedPath $hostRecord 'ProjectSettings/ProjectSettings.asset'
-            # Changing input handling changes the compiled test set on the next Editor launch.
-            if (-not [IO.File]::Exists($settings) -or [IO.File]::ReadAllText($settings) -cnotmatch '(?m)^  activeInputHandler: 2\r?$') {
-                $null = Invoke-NativeOperation -Operation PrepareInput
-                if (-not [IO.File]::Exists($settings) -or [IO.File]::ReadAllText($settings) -cnotmatch '(?m)^  activeInputHandler: 2\r?$') {
-                    throw 'The owned Core host did not persist Both input handling before discovery.'
-                }
+        $inputHandler = if ($InputSystemOnly) { 1 } elseif ($Module -cin 'Core','CoreUIPlayer') { 2 } else { 0 }
+        if (-not (Test-YLUnityHostProfile $hostRecord $inputHandler $disableDomainReload)) {
+            # 两种选项用同一次准备。已符合条件的热宿主不增加 Editor 进程。
+            $null = Invoke-NativeOperation -Operation PrepareInput
+            if (-not (Test-YLUnityHostProfile $hostRecord $inputHandler $disableDomainReload)) {
+                throw 'The owned Unity host did not persist its required input and Play Mode settings before discovery.'
             }
         }
         # 交互桌面、外部 SDK 与样例导入保留各自的独立发现周期。
@@ -876,7 +804,7 @@ function Invoke-YLUnitySuite {
                 }
                 Set-YLTestPhase $SuiteClock ('Verify' + $mode)
                 if ($execution.response.status -cne 'Passed') { throw 'Native execution was not an ordinary test pass.' }
-                $fresh = Get-SelectedSources -Native -EditorProfile $EditorProfile -NativeSuite $Suite
+                $fresh = Get-SelectedSources -Repository $Repository -Definition $Definition -Suite $Suite -EditorProfile $EditorProfile
                 $currentTools = @($nativeTools) + @((Join-Path $hostRecord.path 'Packages/manifest.json'), (Join-Path $hostRecord.path 'Packages/packages-lock.json')) + @($execution.response.compiledInputs)
                 $current = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -ConfigurationHash $fresh.configurationHash -Toolchain $currentTools -Profile $profile
                 if ($current.sha256 -cne $effective.sha256) {
@@ -891,6 +819,14 @@ function Invoke-YLUnitySuite {
                 }
                 $result = Read-YLTestXml -Path (Join-Path $execution.output "results-$mode.xml") -Selection $actualSelection `
                     -InputIdentity $current -Mode $mode -ProcessResult $execution.process -AllowOwnedUnityHubCleanup:$desktop
+                if ($Module -ceq 'CoreUIPlayer') {
+                    $observation = Read-YLPackageEvidenceJson (Join-Path $execution.output 'UIPlayer-process.json')
+                    $player = Read-YLPackageEvidenceJson (Join-Path $execution.output 'UIPlayer-1.json')
+                    $log = Get-YLTestPath (Join-Path $execution.output 'UIPlayer-1.log')
+                    Assert-YLUIPlayerEvidence -Process $observation -Report $player -Log ([IO.File]::ReadAllLines($log)) `
+                        -ResultId $run.id -UnityVersion $EditorProfile.version
+                    $Summary['uiPlayer'] = [ordered]@{ process = $observation; report = $player; log = $log }
+                }
                 if ($packed) { $Summary.packedCatalog.evidence = Read-YLPackedCatalogEncoding -Log $execution.log -Packed $packed -AddressablesVersion $addressablesVersion }
                 $result
             })

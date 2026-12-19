@@ -33,7 +33,7 @@ namespace YLFramework.Samples.HybridCLR.HotUpdate
             { "sample/message.json", typeof(ExampleMessage[]) }
         };
         /// <summary>验证 Core 已创建样例 Model，并调用 Support 中的泛型及 async 能力。</summary>
-        public override void OnStart()
+        protected override void OnStart()
         {
             var message = GetModel<ExampleMessage>(1);
             if (message == null)

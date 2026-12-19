@@ -19,9 +19,11 @@ namespace YLFramework.Actions
 
     // 顺序组合：同一时间只推进一个子动作；启动和切换子动作时会连续执行即时完成的步骤，切换出的后续动作以 dt=0 起步，不继承剩余时间。
     // 子动作取消或租约失效视为整个组合取消，组合取消时释放所有仍匹配的子动作。
-    internal class Sequence : ISequence
+    internal class Sequence : ISequence, IActionExecutionVersion
     {
-        private IAction _currentAction = null;
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         private int _currentActionIndex = 0;
         private List<ActionLease> _actions = new List<ActionLease>();
 
@@ -69,98 +71,46 @@ namespace YLFramework.Actions
         /// <summary>检查子动作后从首项开始推进即时步骤；空序列直接完成。</summary>
         public void OnStart()
         {
+            _currentActionIndex = 0;
+            Advance(0, true);
+        }
+
+        /// <summary>推进当前子动作，完成后以零增量启动后续步骤，不传递本次剩余时间。</summary>
+        /// <param name="dt">仅传给当前子动作的时间增量，单位为秒。</param>
+        public void OnExecute(float dt) => Advance(dt, false);
+
+        private void Advance(float dt, bool resetChild)
+        {
+            var execution = new ActionExecution(this);
             if (TryCancelIfChildDeinited())
             {
                 return;
             }
 
-            if (_actions.Count > 0)
+            while (_currentActionIndex < _actions.Count)
             {
-                _currentActionIndex = 0;
-                _currentAction = _actions[_currentActionIndex].Action;
-                _currentAction.Reset();
-                TryExecuteUntilNextNotFinished();
-            }
-            else
-            {
-                this.Finish();
-            }
-        }
-
-        /// <summary>以 dt=0 连续推进同步完成的子动作，遇到未完成项或取消即停止。</summary>
-        void TryExecuteUntilNextNotFinished()
-        {
-            while (_currentAction != null)
-            {
-                if (TryCancelIfChildDeinited())
+                var child = _actions[_currentActionIndex].Action;
+                if (resetChild)
                 {
-                    return;
+                    child.Reset();
+                    if (!execution.IsCurrent || TryCancelIfChildDeinited())
+                    {
+                        return;
+                    }
                 }
 
-                var finished = ExecuteChild(_currentAction, 0);
-                if (TryCancelIfChildDeinited())
-                {
-                    return;
-                }
-
-                if (!finished)
+                var finished = ExecuteChild(child, dt, execution);
+                if (!execution.IsCurrent || TryCancelIfChildDeinited() || !finished)
                 {
                     return;
                 }
 
                 _currentActionIndex++;
-
-                if (_currentActionIndex < _actions.Count)
-                {
-                    _currentAction = _actions[_currentActionIndex].Action;
-                    _currentAction.Reset();
-                }
-                else
-                {
-                    _currentAction = null;
-                    this.Finish();
-                }
-            }
-        }
-
-        /// <summary>推进当前子动作，完成后以零增量启动后续步骤，不传递本次剩余时间。</summary>
-        /// <param name="dt">仅传给当前子动作的时间增量，单位为秒。</param>
-        public void OnExecute(float dt)
-        {
-            if (TryCancelIfChildDeinited())
-            {
-                return;
+                resetChild = true;
+                dt = 0;
             }
 
-            if (_currentAction != null)
-            {
-                var finished = ExecuteChild(_currentAction, dt);
-                if (TryCancelIfChildDeinited())
-                {
-                    return;
-                }
-
-                if (finished)
-                {
-                    _currentActionIndex++;
-
-                    if (_currentActionIndex < _actions.Count)
-                    {
-                        _currentAction = _actions[_currentActionIndex].Action;
-                        _currentAction.Reset();
-
-                        TryExecuteUntilNextNotFinished();
-                    }
-                    else
-                    {
-                        this.Finish();
-                    }
-                }
-            }
-            else
-            {
-                this.Finish();
-            }
+            this.Finish();
         }
 
         /// <summary>正常完成时不释放子动作，子动作保留到组合 Deinit，以便 Reset 后重复执行。</summary>
@@ -186,7 +136,7 @@ namespace YLFramework.Actions
 
             foreach (var lease in _actions)
             {
-                if (lease.Matches && !lease.Action.IsDeinitialized)
+                if (lease.IsActive)
                 {
                     continue;
                 }
@@ -198,7 +148,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>推进子动作；异常时补查组合取消状态，清理也失败则一并抛出。</summary>
-        private bool ExecuteChild(IAction action, float dt)
+        private bool ExecuteChild(IAction action, float dt, ActionExecution execution)
         {
             try
             {
@@ -208,7 +158,10 @@ namespace YLFramework.Actions
             {
                 try
                 {
-                    TryCancelIfChildDeinited();
+                    if (execution.IsCurrent)
+                    {
+                        TryCancelIfChildDeinited();
+                    }
                 }
                 catch (Exception cleanupException)
                 {
@@ -227,7 +180,6 @@ namespace YLFramework.Actions
                 // 先快照并清空容器，避免清理回调改变本次迭代；只释放仍匹配的租约。
                 var actions = _actions.ToArray();
                 _actions.Clear();
-                _currentAction = null;
                 _currentActionIndex = 0;
                 List<Exception> exceptions = null;
                 try
@@ -273,6 +225,7 @@ namespace YLFramework.Actions
         /// <summary>重置序列和全部仍有效的子动作进度；发现子动作取消或租约失效则取消组合。</summary>
         public void Reset()
         {
+            _executionVersion++;
             _currentActionIndex = 0;
             Status = ActionStatus.NotStart;
             IsPaused = false;
@@ -281,28 +234,28 @@ namespace YLFramework.Actions
                 return;
             }
 
-            var actionId = ActionId;
+            var execution = new ActionExecution(this);
             // 子动作 Reset 的清理回调可能追加或回收其他子动作，快照与租约检查保护本次迭代。
             var actions = _actions.ToArray();
             foreach (var lease in actions)
             {
-                if (IsDeinitialized || ActionId != actionId)
+                if (!execution.IsCurrent)
                 {
                     return;
                 }
 
-                if (!lease.Matches || lease.Action.IsDeinitialized)
+                if (!lease.IsActive)
                 {
                     Deinit();
                     return;
                 }
                 lease.Action.Reset();
-                if (IsDeinitialized || ActionId != actionId)
+                if (!execution.IsCurrent)
                 {
                     return;
                 }
 
-                if (!lease.Matches || lease.Action.IsDeinitialized)
+                if (!lease.IsActive)
                 {
                     Deinit();
                     return;

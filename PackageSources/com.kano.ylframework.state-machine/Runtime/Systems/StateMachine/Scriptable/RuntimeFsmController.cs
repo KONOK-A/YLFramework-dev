@@ -9,57 +9,9 @@ namespace YLFramework.StateMachine
     {
 
 #if UNITY_EDITOR
-        /// <summary>
-        /// 图编辑器视口的平移位置。
-        /// </summary>
-        [HideInInspector]
-        public Vector3 viewPosition = new Vector3(100, 100, 0);
-        /// <summary>图编辑器视口缩放。</summary>
-        [HideInInspector]
-        public Vector3 viewScale = Vector3.one * 0.8f;
-
-        /// <summary>
-        /// 图编辑器当前浏览的子状态机路径，从外到内排列。
-        /// </summary>
-        [HideInInspector]
-        public List<string> layers = new List<string>();
-
-        /// <summary>
-        /// 运行时配置克隆对应的源资产 GUID，仅供编辑器定位源配置，不代表自动回写。
-        /// </summary>
-        [HideInInspector]
-        public string originGuid;
-
-        /// <summary>向当前浏览路径追加尚未包含的层级名称并请求保存。</summary>
-        /// <param name="layer">要进入的子状态机名称。</param>
-        public void AddLayer(string layer)
-        {
-            if (layers.Contains(layer))
-            {
-                return;
-            }
-
-            layers.Add(layer);
-            Save();
-        }
-
-        /// <summary>移除浏览路径的指定区段并请求保存，索引合法性由调用方保证。</summary>
-        /// <param name="index">移除起点。</param>
-        /// <param name="count">移除的层级数量。</param>
-        public void RemoveLayer(int index, int count)
-        {
-            layers.RemoveRange(index, count);
-            Save();
-        }
-
-        /// <summary>
-        /// 清空图编辑器浏览路径并请求标脏，不退出运行时状态。
-        /// </summary>
-        public void ClearLayer()
-        {
-            layers.Clear();
-            Save();
-        }
+        /// <summary>仅运行时克隆记录源资产身份，编辑器通过该身份定位原图。</summary>
+        [System.NonSerialized]
+        public string OriginGuid;
 #endif
 
         /// <summary>
@@ -321,7 +273,7 @@ namespace YLFramework.StateMachine
         }
 
 
-        /// <summary>取得直接属于指定父层的节点列表；找不到该层时清空浏览路径。</summary>
+        /// <summary>取得直接属于指定父层的节点列表；找不到该层时返回 null。</summary>
         /// <param name="parent">直接父节点名，空字符串表示基础层。</param>
         /// <returns>缓存中的节点列表；父层为 null 或不存在时返回 null。</returns>
         public List<FsmStateNodeData> GetCurrentShowStateNodeData(string parent)
@@ -352,20 +304,7 @@ namespace YLFramework.StateMachine
                 }
             }
 
-            if (_currentShowStates.ContainsKey(parent))
-            {
-                List<FsmStateNodeData> currentShowState = _currentShowStates[parent];
-                if (currentShowState.Count == 0)
-                {
-                    ClearLayer();
-                }
-
-                return currentShowState;
-            }
-
-            ClearLayer();
-
-            return null;
+            return _currentShowStates.TryGetValue(parent, out var current) ? current : null;
         }
 
         /// <summary>按来源父层查询可显示的过渡，忽略端点缺失或跨越不兼容层级的边。</summary>

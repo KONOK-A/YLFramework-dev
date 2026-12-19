@@ -7,6 +7,55 @@ namespace YLFramework.Core
 {
     public abstract partial class Module
     {
+        private string[] _viewFallbackProjects = Array.Empty<string>();
+
+        /// <summary>设置后续命名 View 和 Panel 的备用项目。按给定顺序去重，传 null 清空。</summary>
+        public void BindViewFallbackProjects(IEnumerable<string> projects)
+        {
+            if (projects == null)
+            {
+                _viewFallbackProjects = Array.Empty<string>();
+                return;
+            }
+
+            var ordered = new List<string>();
+            foreach (string project in projects)
+            {
+                if (string.IsNullOrWhiteSpace(project))
+                {
+                    throw new ArgumentException("A fallback resource project name is required.", nameof(projects));
+                }
+                if (!ordered.Contains(project))
+                {
+                    ordered.Add(project);
+                }
+            }
+            _viewFallbackProjects = ordered.ToArray();
+        }
+
+        /// <summary>每次接受命名请求时固定查找顺序。直接 Prefab 不访问项目配置。</summary>
+        internal string[] CaptureViewProjects()
+        {
+            var fallbacks = _viewFallbackProjects;
+            string primary = ProjectName;
+            if (string.IsNullOrWhiteSpace(primary))
+            {
+                throw new InvalidOperationException($"Resource project name is required: {ModuleName}");
+            }
+            int count = Array.IndexOf(fallbacks, primary) < 0 ? fallbacks.Length + 1 : fallbacks.Length;
+            var projects = new string[count];
+            projects[0] = primary;
+            int next = 1;
+            foreach (var project in fallbacks)
+            {
+                if (project != primary)
+                {
+                    projects[next++] = project;
+                }
+            }
+            return projects;
+        }
+
         #region 移除View
 
         /// <summary>
@@ -57,7 +106,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 按资源名同步取得并初始化 View，先查本模块资源项目，再查有效基础模块项目。
+        /// 按资源名同步取得并初始化 View，先查本模块资源项目，再按显式绑定的顺序查备用项目。
         /// </summary>
         /// <param name="assetName">View预制体名称</param>
         /// <param name="parent">父节点</param>
@@ -107,8 +156,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 按脚本类型名加载 View；脚本名称必须与预制体名称一致。
-        /// 从当前模块和基础模块中加载
+        /// 以类型短名作为项目内地址同步加载 View。先查 ProjectName，仅按显式绑定尝试备用项目。
         /// </summary>
         /// <typeparam name="T">类型</typeparam>
         /// <param name="parent">父节点</param>
@@ -121,7 +169,7 @@ namespace YLFramework.Core
 
 
         /// <summary>
-        /// 创建独立的命名 View 请求，从下一帧开始按本模块、基础模块的项目顺序查找资源。
+        /// 创建独立的命名 View 请求，从下一帧按接纳时固定的本模块及备用项目顺序查找资源。
         /// </summary>
         /// <param name="assetName">资源名称</param>
         /// <param name="parent">父节点</param>
@@ -146,8 +194,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 按脚本类型名异步加载 View；脚本名称必须与预制体名称一致。
-        /// 从当前模块和基础模块中加载
+        /// 以类型短名作为项目内地址异步加载 View。接受请求时固定 ProjectName 和有序备用项目。
         /// </summary>
         /// <typeparam name="T">View类型</typeparam>
         /// <param name="parent">父节点</param>
@@ -217,10 +264,10 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 按精确组件类型查询本模块唯一View或Panel，不包含派生类型；多个实例时须指定ID。
+        /// 按组件类型及其派生类型查询本模块唯一实例，多个匹配时须指定 ID。
         /// </summary>
-        /// <typeparam name="T">要精确匹配的组件类型。</typeparam>
-        /// <returns>该具体类型的唯一实例；不存在时为 null。</returns>
+        /// <typeparam name="T">要匹配的组件类型。</typeparam>
+        /// <returns>唯一可赋给 T 的实例；不存在时为 null。</returns>
         public T GetView<T>() where T : View
         {
             return ViewManager.GetView<T>(this);

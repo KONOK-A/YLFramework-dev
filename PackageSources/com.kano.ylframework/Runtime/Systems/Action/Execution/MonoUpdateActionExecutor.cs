@@ -21,7 +21,7 @@ namespace YLFramework.Actions
             /// <summary>绑定本次动作执行的控制器，任务结束后由执行器归还池。</summary>
             public IActionController Controller;
             /// <summary>根动作正常完成且释放前调用的通知，取消不触发。</summary>
-            public Action<IActionController> OnFinish;
+            public Action OnFinish;
             // 调度时快照的动作标识；运行中与当前值不一致说明动作已被复用，任务应立即作废。
             internal ulong ActionId;
             // 调度时快照的控制器代次，用于识别控制器被池复用。
@@ -102,7 +102,7 @@ namespace YLFramework.Actions
         /// <param name="onFinish">正常完成且清理前调用的可选通知。</param>
         public void Execute(IActionController controller, Action<IActionController> onFinish = null)
         {
-            Execute(controller, onFinish, null);
+            Execute(controller, onFinish == null ? null : () => onFinish(controller), null);
         }
 
         internal static void ValidateFlag(string flag)
@@ -153,8 +153,7 @@ namespace YLFramework.Actions
 
         // 命名启动：先验证，再按 replace 语义取消旧同名任务，登记新名字并立即做首次推进；
         // 动作若同步完成，返回的句柄在返回时已失效。
-        internal ActionHandle StartNamed(IAction action, string flag, bool replace,
-            Action<IActionController> onFinish)
+        internal ActionHandle StartNamed(IAction action, string flag, bool replace, Action onFinish)
         {
             ValidateFlag(flag);
             ValidateAction(action);
@@ -184,20 +183,18 @@ namespace YLFramework.Actions
             }
 
             ValidateAction(action);
-            return StartStandard(action, flag, onFinish, out _);
+            return StartStandard(action, flag, onFinish);
         }
 
-        internal ActionHandle StartAnonymous(IAction action, Action<IActionController> onFinish,
-            out ActionController controller)
+        internal ActionHandle StartAnonymous(IAction action, Action onFinish)
         {
             ValidateAction(action);
-            return StartStandard(action, null, onFinish, out controller);
+            return StartStandard(action, null, onFinish);
         }
 
-        private ActionHandle StartStandard(IAction action, string flag, Action<IActionController> onFinish,
-            out ActionController controller)
+        private ActionHandle StartStandard(IAction action, string flag, Action onFinish)
         {
-            controller = (ActionController)ActionController.Allocate();
+            var controller = (ActionController)ActionController.Allocate();
             var generation = controller.Generation;
             controller.Action = action;
             controller.ActionId = action.ActionId;
@@ -240,7 +237,7 @@ namespace YLFramework.Actions
         }
 
         // 句柄操作共用的租约复核：任务身份、动作标识、控制器代次及可选名字代次全部匹配才有效；
-        // 只要动作已 Finished、已清理或控制器被复用，就删除名字登记并返回 false。
+        // Finished 只是动作发出的完成标记，根任务在提交完成前仍能被取消或替换。
         internal bool IsLeaseActive(ActionTask task, ulong token, IAction action, ulong actionId,
             ActionController controller, uint generation)
         {
@@ -252,7 +249,7 @@ namespace YLFramework.Actions
                 return false;
             }
 
-            if (action.ActionId == actionId && !action.IsDeinitialized && action.Status != ActionStatus.Finished &&
+            if (action.ActionId == actionId && !action.IsDeinitialized &&
                 controller.Generation == generation && HasController(task))
             {
                 return true;
@@ -341,7 +338,7 @@ namespace YLFramework.Actions
         }
 
         // 调度入口：校验动作所有权与重复调度，登记任务（可选命名），随后以 dt=0 做首次同步推进（触发 OnStart，可立即完成）。
-        private ActionHandle Execute(IActionController controller, Action<IActionController> onFinish, string flag, bool createHandle = false)
+        private ActionHandle Execute(IActionController controller, Action onFinish, string flag, bool createHandle = false)
         {
             if (_isStopping || ActionKit.IsShuttingDown)
             {
@@ -589,7 +586,8 @@ namespace YLFramework.Actions
                     task.IsDone = true;
                     return;
                 }
-                var completed = task.Action.Execute(dt);
+                var execution = new ActionExecution(task.Action);
+                var completed = execution.Advance(dt);
                 if (task.IsDone || !HasController(task) || task.Action.ActionId != task.ActionId || task.Action.IsDeinitialized)
                 {
                     task.IsDone = true;
@@ -600,12 +598,17 @@ namespace YLFramework.Actions
                     return;
                 }
 
+                // 先提交终态并摘名，根 OnFinish 和外部通知都可以重新启动同名任务。
                 task.IsDone = true;
                 RemoveName(task);
-                // 仅在未停止且租约仍有效时通知正常完成；回调抛出的异常会向上传播，并在执行栈退出时完成清理。
+                if (_isStopping || !execution.NotifyFinish())
+                {
+                    return;
+                }
+
                 if (!_isStopping && HasController(task) && !task.Action.IsDeinitialized)
                 {
-                    task.OnFinish?.Invoke(task.Controller);
+                    task.OnFinish?.Invoke();
                 }
             }
             catch

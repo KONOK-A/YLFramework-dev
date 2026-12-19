@@ -491,6 +491,8 @@ namespace YLFramework.Editor.Resource
 
         private void QueueRefresh()
         {
+            // 确认和真正构建之间有延迟回调，通知到达时立即让旧确认失效。
+            _buildRevision++;
             // 本地编辑可能已同步重建列表。之后收到外部变更时，即使已排队也必须重新读取。
             _refreshedAuthoring = null;
             if (_isRefreshQueued || _shell == null)
@@ -518,7 +520,6 @@ namespace YLFramework.Editor.Resource
                 _authoring?.Refresh();
             }
             _delivery?.MarkChanged();
-            _pendingDeliveryBuild?.MarkDetachedViewChanged(_delivery);
             if (_page == Page.Overview)
             {
                 _content.Clear();
@@ -578,6 +579,11 @@ namespace YLFramework.Editor.Resource
             if (_shell == null)
             {
                 return;
+            }
+            // 切换原生页签时可能没有对应的 OnLostFocus，沿用窗口刷新校准实际焦点。
+            if (_authoring != null && focusedWindow)
+            {
+                _authoring.SetDetailsWindowFocus(focusedWindow == this);
             }
             _authoring?.RefreshEditorAvailability();
             if (_isDarkTheme != EditorGUIUtility.isProSkin)

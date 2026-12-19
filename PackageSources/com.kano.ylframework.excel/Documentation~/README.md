@@ -22,7 +22,7 @@ Excel 包把 `.xlsx` 作为作者输入：先解析和校验为一次性预览�
 4. 浏览或输入工作簿路径，点击「预览导入」。按类型筛选并选择条目，可查看变更前后的内容。检查整批变更后，点击「应用全部变更…」并确认。筛选只影响显示。有错误时请先修正并重新预览。点击「取消」或关闭窗口可放弃预览。
 5. 确认成功后检查资产字段和引用。文件、目标或依赖引用在预览后变化时，重新生成预览，不能强行复用原计划。
 
-也可以在 Project 中右键单击 DataAssets 根，选择 `YLFramework/编辑数据工作簿` 打开绑定该根的面板。普通 DataAssets Inspector 可独立使用。成功导出或应用导入后，最近工作簿按配表 GUID 保存在本机 `EditorPrefs`，键前缀为 `YLFramework.DataAssets.LastWorkbook.`。路径旁的 `⋯` 菜单提供「定位工作簿」和「清除路径记录」。
+也可以在 Project 中右键单击 DataAssets 根，选择 `YLFramework/编辑数据工作簿` 打开绑定该根的面板。普通 DataAssets Inspector 可独立使用。安装 YLFramework Localization 后，原有窗口和 `DataAssetsExcelCommands` 自动校验官方本地化引用。导出在临时副本上转换稳定身份，导入在暂存行上解析并于提交前复核，允许修复现有的失效引用。成功导出或应用导入后，最近工作簿按配表 GUID 保存在本机 `EditorPrefs`，键前缀为 `YLFramework.DataAssets.LastWorkbook.`。路径旁的 `⋯` 菜单提供「定位工作簿」和「清除路径记录」。
 
 ## 工作簿格式
 
@@ -121,7 +121,7 @@ SO 的 `initialize` 仅初始化暂存对象，`afterImport` 在每一行字段�
 
 `ExcelImportPlan` 是一次性 `IDisposable`。`Commit(true)` 明确确认，`Commit(false)` 永久取消；已终结计划只返回原 `Result`。终态为 `Applied/Cancelled/Failed`，`Dispose()` 取消仍待处理的计划并释放暂存对象，不撤销已应用结果。
 
-SO 默认只管理 owner 同文件的子资产；`assetFolder` 显式选择独占目录中的独立主资产。owner 必须是 `Assets/` 下已保存的主 SO，操作不在 Play / 即将进入 Play 时进行。导入检查实际列表、现有条目所有权与输出路径，拒绝覆盖不属于本次操作的资产。
+SO 默认只管理 owner 同文件的子资产；`assetFolder` 显式选择独占目录中的独立主资产。owner 必须是 `Assets/` 下已保存的主 SO，操作不在 Play / 即将进入 Play 时进行。导入检查实际列表、现有条目所有权与输出路径，拒绝覆盖不属于本次操作的资产。Unity 会按文件保存，根文件中未参与导入的子资产有未保存改动时也会阻止预览和提交。
 
 同 ID 同类型条目在暂存副本导入，确认时原位复制；新增或换型创建新资产，不保证换型保留资产身份。缺少于输入的自有条目可被删除，预览必须核对删除差异。DataAssets 导入使用本根 GUID 目录，非本根所有的条目会使预检失败。
 
@@ -136,7 +136,7 @@ SO 默认只管理 owner 同文件的子资产；`assetFolder` 显式选择独�
 - SO 导入不是跨文件原子事务，也不提供通用 Undo 撤销保证；普通作者字段编辑的 Undo 不等于工作簿导入可整批 Undo。批量导入前使用版本控制或备份，不依赖预览成功替代提交验证。
 - List 只替换目标容器；JSON 使用临时文件替换目标文件。两者不与 SO 或其他工作簿组成原子事务，源文件哈希检查也不是持续文件锁。
 - 本包只用于 Editor。输出配置、工作簿与最近路径属于使用工程，更新或移除包不会自动覆盖 / 删除它们。
-- 同时安装 Gameplay 才启用[领域工作簿](Gameplay.md)。官方本地化引用工作簿的入口归 Localization 的条件适配，详见源码仓库当前的[配置表引用](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.localization/Documentation~/README.md#配置表引用)，不是通用 Excel 导入菜单。
+- 同时安装 Gameplay 才启用[领域工作簿](Gameplay.md)。本地化引用继续使用同一 DataAssets 工作簿窗口导入和导出。安装 Localization 后自动启用[配置表引用校验](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.localization/Documentation~/README.md#配置表引用)。
 
 ## 相关文档与来源
 

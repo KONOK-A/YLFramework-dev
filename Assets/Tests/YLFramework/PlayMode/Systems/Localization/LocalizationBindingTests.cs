@@ -613,6 +613,14 @@ namespace YLFramework.Tests.Localization
             }
             Assert.That(text.text, Is.EqualTo("Sword"));
             Assert.That(text.font, Is.SameAs(translated));
+            var type = component.GetType();
+            var binding = type.GetProperty("StringBinding").GetValue(component);
+            foreach (var propertyName in new[] { "StringReference", "FontReference" })
+            {
+                var property = type.GetProperty(propertyName);
+                property.SetValue(component, property.GetValue(component));
+                Assert.That(type.GetProperty("StringBinding").GetValue(component), Is.SameAs(binding));
+            }
             component.gameObject.SetActive(false);
             Assert.That(text.text, Is.EqualTo("original"));
             Assert.That(text.font, Is.SameAs(original));

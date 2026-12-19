@@ -80,21 +80,21 @@ public sealed class SaveExample : MonoBehaviour
 
 `using var` 在 `Start` 正常结束、提前返回或抛错时释放自建实例和根锁。打开或读写失败时异常直接交给 Unity 报告。示例只在 `Missing` 时写入分数，读到备份只显示结果，核对文件后按[读取与显式恢复](#读取与显式恢复)处理。
 
-默认槽参数 `0` 不代表自动创建槽。需要槽位的同步 / 异步读写对不存在槽抛错；已登记槽中主件和备份均缺失时，`LoadObject<T>` 返回 null，`ReadObject<T>` 返回 `Missing`。不能将权限、IO、JSON 或版本错误当成缺失继续覆盖。
+对象读写、对象查询、模型读取与红点快照均优先使用显式 `slotId`，省略时在调用开始时读取一次 `CurrentSaveId`，没有当前槽则抛出 `InvalidOperationException`。槽 0 与其他槽等同。异步操作排队后切换当前槽，不改变已提交操作的目标。槽不存在时读写抛出 `KeyNotFoundException`；已登记槽中主件和备份均缺失时，读取结果为 `Missing`，`Value` 为 null。不能将权限、IO、JSON 或版本错误当成缺失继续覆盖。
 
 ## 常用任务
 
 ### 槽与元数据
 
-`CreateSaveItem(id?)` 创建空槽，不创建主模型，也不自动设为当前槽。`GetAllSaveItems()` 返回新列表容器，条目仍是借用的原实例，列表不保证排序；调用方用 `SaveId`、时间或自己的比较器排序。
+`CreateSaveItem(id?)` 创建空槽，不创建主模型，也不自动设为当前槽。创建、`GetSaveItem` 和 `GetAllSaveItems()` 均返回独立的元数据快照，列表不保证排序；调用方用 `SaveId`、时间或自己的比较器排序。
 
 `HasSaveItem/GetSaveItem` 查询索引，`DeleteSaveItem/DeleteAllSaveItems` 显式删除槽；全局设置清理另用 `DeleteAllSetting()`。`CurrentSaveId` 可为 null，设置非空时必须是已登记槽。
 
-`SaveItem` 暴露 `SaveId/CreateTime/LastSaveTime/DisplayName/Note`。用 `RenameSaveItem` 和 `SetSaveItemNote` 立即持久化，失败时回滚内存。直接修改借出的条目只改内存，冷重开前若无索引写入则丢弃；后续任何索引写入会快照当前元数据，可能把直接改动一起保存。已打开 owner 不合并外部索引编辑。
+`SaveItem` 暴露 `SaveId/CreateTime/LastSaveTime/DisplayName/Note`。直接修改快照只编辑草稿，其他索引写入不会保存它。确认时对目标槽调用 `RenameSaveItem(slot.SaveId, slot.DisplayName)` 或 `SetSaveItemNote(slot.SaveId, slot.Note)`。每个方法单独提交，失败时保留原值。已取得的快照不会随提交更新。已打开 owner 不合并外部索引编辑。
 
 ### 对象、缓存与全局设置
 
-对象使用 `SaveObject(value, name, id)`、`ReadObject<T>(name, id)` 或 `LoadObject<T>(name, id)`；文件名由调用方明确指定，不从类型名推断。`HasObject` 只查已登记槽的主文件是否存在，不验证备份或内容；`GetObjectNames` 按 Ordinal 排序列出主 JSON 文件基名。未知槽的这些查询返回 false / 空列表，`DeleteObject` 返回 false，不隐式创建槽。
+对象使用 `SaveObject(value, name, slotId)` 和 `ReadObject<T>(name, slotId)`；文件名由调用方明确指定，不从类型名推断。`HasObject` 只查已登记槽的主文件是否存在，不验证备份或内容；`GetObjectNames` 按 Ordinal 排序列出主 JSON 文件基名。未知槽的这些查询返回 false / 空列表，`DeleteObject` 返回 false，不隐式创建槽。删除对象和恢复备份必须显式传入目标槽号。
 
 缓存按槽和文件名保存对象原实例。仅文件名拼写完全一致时才会命中，命中时类型与请求类型不符会抛错。仅大小写不同的名称共用一个缓存位置，切换拼写时重新读盘，由文件系统决定能否找到对应文件。建议同一对象始终使用相同拼写。`ClearCache()` 不改盘，也不取消其他在途读取；隔离验证应先结束在途操作，再清缓存或释放并重开 owner。调用方负责缓存对象本身的并发修改。
 
@@ -112,9 +112,9 @@ public sealed class ProgressModel : YLFramework.Save.ISaveModel
 }
 ```
 
-`CreateModel<ProgressModel>(id)` 创建新槽并写入固定文件 `ArchiveModel.json`，不能覆盖已有槽。`Id` 必须保留引擎赋予的非负槽号，否则抛 `ArgumentException`。`SaveModel(model)` 按 `model.Id` 保存；`LoadModel<T>()` 省略槽号时使用 `CurrentSaveId`，未选择时抛错，读取后还会验证模型身份。
+`CreateModel<ProgressModel>(id)` 创建新槽并写入固定文件 `ArchiveModel.json`，不能覆盖已有槽。`Id` 必须保留引擎赋予的非负槽号，否则抛 `ArgumentException`。`SaveModel(model)` 按 `model.Id` 保存；`ReadModel<T>()` 读取当前槽并验证模型身份，`ReadModel<T>(0)` 指定槽 0。两者均返回 `SaveReadResult<T>`，缓存命中时也校验模型身份。
 
-对应 Async 方法使用相同槽、索引和对象缓存。`LoadAllModelsAsync<T>` 按槽号排序，跳过没有主模型的普通对象槽；失败不返回部分列表。
+对应 Async 方法使用相同槽、索引和对象缓存。`ReadAllModelsAsync<T>` 按槽号排序返回 `List<SaveReadResult<T>>`，跳过没有主模型的普通对象槽；失败不返回部分列表。
 
 ## 读取与显式恢复
 

@@ -47,6 +47,8 @@ public sealed class ReddotExample : MonoBehaviour
 
 ## 路径与来源
 
+路径适合稳定的菜单层级。大量短期条目共用 `Mail/Unread/` 这样的路径，用各自的邮件 ID 作为 `sourceId`。释放来源只会撤销其贡献。路径节点保留到会话结束，父路径重新聚合时会访问直接子节点。把每封邮件的 ID 拼进路径会让树随历史条目增长。
+
 路径以 `/` 分段，忽略空段和段外空白，规范结果以 `/` 结尾。例如 ` Mail // Gift ` 规范为 `Mail/Gift/`。匹配使用 Ordinal，区分大小写且按完整段匹配，`Mail` 不会匹配 `Mailbox`。父路径能观察后代聚合，子路径不向下继承祖先值。
 
 空路径不是隐藏总根：读取为空值，`ShouldBeDisplayed` 为 false；空路径订阅最多得到一次初始零快照，不能用来观察整棵树。
@@ -87,7 +89,7 @@ public sealed class ReddotExample : MonoBehaviour
 
 在 GameObject 上添加 `YLFramework/红点/Reddot` 组件，配置「红点路径」和「显示对象」。单选时可复制规范路径，进入 Play Mode 后可展开「运行状态」查看路径聚合值和显示对象的激活状态。序列化字段为 `path` / `indicator`，运行时属性为 `Path` / `Indicator`。
 
-组件在启用时订阅自己的路径并立即刷新，停用或销毁时精确退订，不移除业务来源，也不主动重置指示器的现有显隐。`Refresh()` 可显式同步表现。
+组件在启用时订阅自己的路径并立即刷新，停用或销毁时精确退订，不移除业务来源，也不主动重置指示器的现有显隐。播放中通过属性或 Inspector 改路径时，组件先解除旧订阅，再按新路径刷新。多选编辑会分别更新每个正在播放的对象。`Refresh()` 可显式同步路径订阅和表现。
 
 只控制明确指定的 Indicator，拒绝控制宿主自身或其祖先，以免关闭监听宿主；不批量启停业务子物体。更换 Indicator 会刷新新对象，不负责复位之前的对象。按钮需要确认或删除业务来源时，调用业务 owner 的方法，再由该 owner 执行 `RemovePath` 或 Dispose 自有凭据，不把组件当作业务删除器。
 
@@ -100,6 +102,7 @@ public sealed class ReddotExample : MonoBehaviour
 | 入口 | 当前行为 |
 | --- | --- |
 | `MarkRead(key, version)` / `IsRead` | 只确认/查询这一精确版本 |
+| `MarkRead(IEnumerable<(string key, string version)> items)` | 先校验所有条目，合并重复项，同键可保留多个版本。只在有新确认时复制一次确认表，统一更新绑定并批量通知。枚举或校验失败时本批不提交；观察者异常发生在提交后。 |
 | `BindUnreadSource(path, sourceId, key, version)` | 返回自有 `ReddotUnreadSource`，精确当前版本未读贡献 1，已读贡献 0 |
 | `ReddotUnreadSource.SetVersion(version)` | 切换要观察的版本，不把该版本标为已读 |
 | `Forget(key, version)` | 只忘记这一对，不删除同 key 的其他确认版本 |
@@ -128,7 +131,7 @@ public sealed class ReddotExample : MonoBehaviour
 
 同时安装 `com.kano.ylframework.save` 后，包版本定义启用独立条件程序集 `YLFramework.RedDots.Save`，消费者 asmdef 必须明确引用它。扩展方法仍位于 `YLFramework.RedDots` namespace，不需要手工全局宏。未安装 Save 时核心照常可用。
 
-`ReadReddotSnapshotAsync` / `SaveReddotSnapshotAsync` 扩展现有的调用方自有 `SaveStore`，使用显式 `name`、`id` 与 cancellation token。使用工程先 Export，再把 DTO 交给 Save；读取成功后自己决定何时在主线程 Import。
+`ReadReddotSnapshotAsync` / `SaveReddotSnapshotAsync` 扩展现有的调用方自有 `SaveStore`，使用显式文件名 `name`，可传入 `slotId` 和取消信号。省略槽号时采用调用开始时的 `CurrentSaveId`，未选择则抛出异常。显式传入 0 只访问槽 0。使用工程先 Export，再把 DTO 交给 Save；读取成功后自己决定何时在主线程 Import。
 
 `ReadReddotSnapshotAsync` 分两步读取，文件恢复与快照校验各有自己的失败条件。
 

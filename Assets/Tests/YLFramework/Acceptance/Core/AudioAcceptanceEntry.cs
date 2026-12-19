@@ -221,8 +221,7 @@ namespace YLFramework.Core.Tests
                     AudioKit.SoundStats.OwnedSourceCount == 0, "fresh isolated audio fixture");
                 Check(ResourceSystem.Current == null, "fresh isolated Resource fixture");
                 Check(resourceKey == "yl-audio-acceptance/signal", "explicit official Audio address, not a physical source locator");
-                _startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false,
-                    audioProjects: new[] { "yl-audio-acceptance" });
+                _startup = new ResourceStartup(bindCoreResourceProvider: false);
                 using (var initialized = _startup.StartAsync())
                 {
                     yield return Wait(() => initialized.IsDone, "official Resource startup completed");
@@ -294,7 +293,7 @@ namespace YLFramework.Core.Tests
                 yield return Measure("mixer-half", value => mixerHalf = value);
                 Check(mixerHalf > mixerFull * .35 && mixerHalf < mixerFull * .65, "native Mixer changes actual output");
                 AudioMixerControl.TryClearFloat(mixerConfig.Mixer, "MusicVolume");
-                var second = AudioKit.CrossFadeMusic(secondSignal, .4f);
+                var second = AudioKit.CrossFadeMusic(secondSignal, new MusicTransition(.4f));
                 yield return new WaitForSecondsRealtime(.12f);
                 Check(first.IsValid && second.IsPlaying && resources.GetDiagnostics().LeaseCount > _preloadLeaseCount, "two real crossfade voices retain tail resource");
                 yield return Measure("crossfade", value => Check(value > .001, "crossfade has real output"), .1f);

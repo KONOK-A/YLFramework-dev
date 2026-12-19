@@ -122,6 +122,71 @@ namespace YLFramework.Tests.Extensions.Domain
         [TearDown]
         public void Clean() => ResetSession();
 
+        [TestCase(100, false)]
+        [TestCase(100, true)]
+        [TestCase(1000, false)]
+        [TestCase(1000, true)]
+        [TestCase(5000, false)]
+        [TestCase(5000, true)]
+        public void MeasureDynamicKeysAndAlternatingShapes(int count, bool useDynamicLeaves)
+        {
+            const string Root = "Inbox/";
+            const int Updates = 2048;
+            var method = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
+            var allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method);
+            var watch = Stopwatch.StartNew();
+            using var counter = ReddotManager.RegisterSource(Root, "counter");
+            int notifications = 0;
+            using var observer = ReddotManager.Subscribe(Root, _ => notifications++, false);
+            for (int index = 0; index < 32; index++)
+            {
+                using var warm = ReddotManager.RegisterSource("Warmup/Leaf/", "warm", 1);
+                counter.SetValue(1 - index % 2);
+            }
+            notifications = 0;
+
+            // 两组同时只保留一个临时来源。分别记录累计分配、托管堆采样峰值和回收后的净增量。
+            long baseline = GC.GetTotalMemory(true);
+            long peak = baseline;
+            long start = allocated();
+            watch.Restart();
+            for (int index = 0; index < count; index++)
+            {
+                string id = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                string path = useDynamicLeaves ? Root + id + "/" : Root + "Unread/";
+                using var source = ReddotManager.RegisterSource(path, id, 1);
+                if (index % 64 == 0 || index == count - 1)
+                {
+                    peak = Math.Max(peak, GC.GetTotalMemory(false));
+                }
+            }
+            watch.Stop();
+            long bytes = allocated() - start;
+            double cycleMs = watch.Elapsed.TotalMilliseconds;
+            long retained = GC.GetTotalMemory(true) - baseline;
+            Assert.That(notifications, Is.EqualTo(2 * count));
+            Assert.That(ReddotManager.GetValue(Root), Is.Zero);
+            Assert.That(ReddotManager.ReddotPath, Is.EqualTo(new[] { Root }));
+
+            watch.Restart();
+            for (int index = 0; index < Updates; index++)
+            {
+                counter.SetValue(1 - index % 2);
+            }
+            watch.Stop();
+            Assert.That(notifications, Is.EqualTo(2 * count + Updates));
+            Assert.That(ReddotManager.GetValue(Root), Is.Zero);
+
+            // 初始来源位于父节点，其他路径都只有一层子节点。每次值变化恰好扫描全部直接子节点一次。
+            var nodes = ReddotManager.CaptureDiagnostics().Nodes;
+            int leaves = nodes.Count(node => node.Path.StartsWith(Root, StringComparison.Ordinal) && node.Path != Root);
+            Assert.That(nodes.Sum(node => node.Sources.Count), Is.EqualTo(1));
+            TestContext.WriteLine("items={0} dynamic={1} historyLeaves={2} cycleMs={3:F3} allocated={4} " +
+                "sampledHeapPeakDelta={5} retainedDelta={6} updates={7} derivedChildVisits={8} updateMs={9:F3}",
+                count, useDynamicLeaves, leaves, cycleMs, bytes, peak - baseline, retained, Updates,
+                (long)leaves * Updates, watch.Elapsed.TotalMilliseconds);
+        }
+
         [Test]
         public void DiagnosticsCopySortedOwnSourcesAndNeverRegisterAnImplicitRoot()
         {
@@ -492,6 +557,123 @@ namespace YLFramework.Tests.Extensions.Domain
 
         [TearDown]
         public void Clean() => ResetSession();
+
+        [Test]
+        public void MarkReadBatchMatchesSingleOperations()
+        {
+            var items = new[] { ("mail", "v1"), ("mail", "v2"), ("other", "v1"), ("mail", "v1") };
+            using var singles = new ReddotReadState("account");
+            using var batch = new ReddotReadState("account");
+            foreach (var (key, version) in items)
+            {
+                singles.MarkRead(key, version);
+            }
+            batch.MarkRead(items);
+            batch.MarkRead(items);
+            batch.MarkRead(Array.Empty<(string, string)>());
+            var expected = singles.Export().records;
+            var actual = batch.Export().records;
+            Assert.That(actual.Select(record => record.key), Is.EqualTo(expected.Select(record => record.key)));
+            for (int index = 0; index < actual.Length; index++)
+            {
+                Assert.That(actual[index].versions, Is.EqualTo(expected[index].versions));
+            }
+        }
+
+        [Test]
+        public void InvalidOrInterruptedBatchDoesNotPublishPartialConfirmations()
+        {
+            using var state = new ReddotReadState("account");
+            state.MarkRead("known", "v1");
+            using var source = state.BindUnreadSource("Mail", "id", "new", "v1");
+            int notifications = 0;
+            using var observer = ReddotManager.Subscribe("Mail", _ => notifications++, false);
+            Assert.Throws<ArgumentNullException>(() => state.MarkRead(null));
+            Assert.Throws<ArgumentException>(() => state.MarkRead(new[] { ("new", "v1"), (" ", "v2") }));
+            Assert.Throws<ArgumentException>(() => state.MarkRead(new[] { ("new", "v1"), ("other", "") }));
+            Assert.Throws<InvalidOperationException>(() => state.MarkRead(Interrupted()));
+            Assert.That(state.IsRead("known", "v1"), Is.True);
+            Assert.That(state.IsRead("new", "v1"), Is.False);
+            Assert.That(ReddotManager.GetValue("Mail"), Is.EqualTo(1));
+            Assert.That(notifications, Is.Zero);
+
+            static IEnumerable<(string, string)> Interrupted()
+            {
+                yield return ("new", "v1");
+                throw new InvalidOperationException("Interrupted input");
+            }
+        }
+
+        [Test]
+        public void ReentrantBatchObserverSeesAllCommittedVersionsBeforeTheNextWave()
+        {
+            using var state = new ReddotReadState("account");
+            using var a = state.BindUnreadSource("Mail", "a", "a", "v1");
+            using var b = state.BindUnreadSource("Mail", "b", "b", "v1");
+            using var c = state.BindUnreadSource("Mail", "c", "c", "v1");
+            var values = new List<long>();
+            using var observer = ReddotManager.Subscribe("Mail", snapshot =>
+            {
+                values.Add(snapshot.Value);
+                if (snapshot.Value == 1)
+                {
+                    Assert.That(state.IsRead("a", "v1") && state.IsRead("b", "v1"), Is.True);
+                    state.MarkRead(new[] { ("b", "v1"), ("c", "v1") });
+                }
+            }, false);
+            state.MarkRead(new[] { ("a", "v1"), ("b", "v1") });
+            Assert.That(values, Is.EqualTo(new long[] { 1, 0 }));
+            Assert.That(state.IsRead("c", "v1"), Is.True);
+        }
+
+        [TestCase(1)]
+        [TestCase(100)]
+        [TestCase(1000)]
+        public void MarkReadBatchAllocationAndNotifications(int count)
+        {
+            var items = Enumerable.Range(0, count).Select(index => ("item-" + index, "v1")).ToArray();
+            var method = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
+            var allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method);
+            var records = typeof(ReddotReadState).GetField("_confirmed",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            foreach (bool batch in new[] { false, true })
+            {
+                using var state = new ReddotReadState("account");
+                foreach (var (key, version) in items)
+                {
+                    state.BindUnreadSource("Batch", key, key, version);
+                }
+                int notifications = 0;
+                using var observer = ReddotManager.Subscribe("Batch", _ => notifications++, false);
+                int replacements = 0;
+                long bytes = 0;
+                // 只计 MarkRead 本身及通知分配，副本按每次调用前后的确认表身份变更计数。
+                for (int index = 0; index < (batch ? 1 : count); index++)
+                {
+                    object previous = records.GetValue(state);
+                    long start = allocated();
+                    if (batch)
+                    {
+                        state.MarkRead(items);
+                    }
+                    else
+                    {
+                        state.MarkRead(items[index].Item1, items[index].Item2);
+                    }
+                    bytes += allocated() - start;
+                    if (!ReferenceEquals(previous, records.GetValue(state)))
+                    {
+                        replacements++;
+                    }
+                }
+                Assert.That(ReddotManager.GetValue("Batch"), Is.Zero);
+                Assert.That(state.Export().records.Length, Is.EqualTo(count));
+                Assert.That(replacements, Is.EqualTo(batch ? 1 : count));
+                Assert.That(notifications, Is.EqualTo(batch ? 1 : count));
+                TestContext.WriteLine("items={0} batch={1} replacements={2} bytes={3} notifications={4}",
+                    count, batch, replacements, bytes, notifications);
+            }
+        }
 
         [Test]
         public void SeenVersionOnlySuppressesThatVersion()

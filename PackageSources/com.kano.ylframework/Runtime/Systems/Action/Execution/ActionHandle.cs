@@ -1,7 +1,7 @@
 namespace YLFramework.Actions
 {
     /// <summary>一次匿名或命名根动作执行的只读值类型安全句柄；结束或池复用后不会控制新任务。</summary>
-    /// <remarks>由 StartHandle 或 StartNamed 返回。每次操作复核执行租约及可选名字代次；默认值无效。仅在 Unity 主线程使用。</remarks>
+    /// <remarks>由匿名、命名或替换启动入口返回。每次操作复核执行租约及可选名字代次；默认值无效。仅在 Unity 主线程使用。</remarks>
     public readonly struct ActionHandle
     {
         private readonly MonoUpdateActionExecutor _executor;
@@ -24,7 +24,7 @@ namespace YLFramework.Actions
             _nameToken = task.NameToken;
         }
 
-        /// <summary>是否仍持有未结束的原执行租约；暂停时仍有效，ActionId 为 0 也可有效。</summary>
+        /// <summary>是否仍持有未结束的原执行租约；仅标记 Finished、尚未进入根 OnFinish 时仍可取消；ActionId 为 0 也可有效。</summary>
         public bool IsActive => _executor && _executor.IsLeaseActive(_task, _nameToken, _action,
             _actionId, _controller, _generation);
 

@@ -505,7 +505,7 @@ namespace YLFramework.Tests.Audio
             ReleaseWarm();
             var clip = old.Voice.Clip;
             // native 回调可在长导入帧的 Update 前完成；先冻结尾轨，避免用旧帧 delta 吞掉观察窗口。
-            var next = AudioKit.CrossFadeMusicAsync(second, .2f, onStarted: (_, _) => old.Pause());
+            var next = AudioKit.CrossFadeMusicAsync(second, new MusicTransition(.2f), onStarted: (_, _) => old.Pause());
             yield return WaitAccepted(next);
             Assert.IsTrue(old.IsValid);
             Assert.IsTrue(clip);

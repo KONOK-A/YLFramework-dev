@@ -50,6 +50,54 @@ namespace YLFramework.Tests.Audio
 
         private static int SourceCount(AudioManager host) => host.GetComponentsInChildren<AudioSource>(true).Length;
 
+        [Test]
+        public void TransitionDefaultsUseTheUnscaledEqualPowerClock()
+        {
+            foreach (var transition in new[] { default(MusicTransition), new MusicTransition(0f) })
+            {
+                Assert.That(transition.Duration, Is.Zero);
+                Assert.That(transition.IgnoreTimeScale, Is.True);
+                Assert.That(transition.Curve, Is.EqualTo(AudioCrossfadeCurve.EqualPower));
+            }
+        }
+
+        [TestCase(AudioCrossfadeCurve.Linear, 0)]
+        [TestCase(AudioCrossfadeCurve.EqualPower, 1)]
+        public void SavedPlayerKeepsTheExplicitCurveAfterReimport(AudioCrossfadeCurve curve, int serializedValue)
+        {
+            var path = $"Assets/__YLTransition-{Guid.NewGuid():N}.prefab";
+            var instance = new GameObject("Transition");
+            string guid = null;
+            try
+            {
+                var player = instance.AddComponent<AudioMusicPlayer>();
+                using (var serialized = new SerializedObject(player))
+                {
+                    serialized.FindProperty("crossFadeOnPlay").boolValue = true;
+                    serialized.FindProperty("crossFadeCurve").intValue = serializedValue;
+                    serialized.ApplyModifiedPropertiesWithoutUndo();
+                }
+
+                Assert.That(PrefabUtility.SaveAsPrefabAsset(instance, path), Is.Not.Null);
+                guid = AssetDatabase.AssetPathToGUID(path);
+                Assert.That(guid, Is.Not.Empty);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                using var reopened = new SerializedObject(prefab.GetComponent<AudioMusicPlayer>());
+                Assert.That(reopened.FindProperty("crossFadeOnPlay").boolValue, Is.True);
+                Assert.That((AudioCrossfadeCurve)reopened.FindProperty("crossFadeCurve").intValue, Is.EqualTo(curve));
+            }
+            finally
+            {
+                Object.DestroyImmediate(instance);
+                if (!string.IsNullOrEmpty(guid))
+                {
+                    Assert.That(AssetDatabase.AssetPathToGUID(path), Is.EqualTo(guid));
+                    Assert.That(AssetDatabase.DeleteAsset(path), Is.True);
+                }
+            }
+        }
+
         [TestCase(-1)]
         [TestCase(2)]
         [TestCase(int.MinValue)]
@@ -58,16 +106,16 @@ namespace YLFramework.Tests.Audio
         {
             AudioKit.Shutdown();
             var curve = (AudioCrossfadeCurve)value;
-            var error = Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(null, 1f, curve: curve));
+            var error = Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(null, new MusicTransition(1f, curve: curve)));
             Assert.AreEqual("curve", error.ParamName);
             Assert.IsFalse(AudioManager.HasInstance);
             Assert.IsNull(AudioKit.CurrentSettings);
-            var durationError = Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(null, -1f, curve: curve));
+            var durationError = Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(null, new MusicTransition(-1f, curve: curve)));
             Assert.AreEqual("duration", durationError.ParamName);
             AudioKit.Settings.IsMusicOn.SetValueWithoutCallback(true);
             var outgoing = AudioKit.PlayMusic(_a);
-            var incoming = AudioKit.CrossFadeMusic(_b, 2f);
-            Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(_c, 1f, curve: curve));
+            var incoming = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f));
+            Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(_c, new MusicTransition(1f, curve: curve)));
             Assert.IsTrue(outgoing.IsValid);
             Assert.IsTrue(incoming.IsValid);
             Assert.AreEqual(incoming, AudioKit.Music);
@@ -125,18 +173,18 @@ namespace YLFramework.Tests.Audio
             foreach (var duration in new[] { -1f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
             {
                 AudioKit.Shutdown();
-                Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(_b, duration));
+                Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(_b, new MusicTransition(duration)));
                 Assert.IsFalse(AudioManager.HasInstance);
                 Assert.IsNull(AudioKit.CurrentSettings);
             }
             AudioKit.Settings.IsMusicOn.SetValueWithoutCallback(true);
             AudioKit.Settings.MusicVolume.SetValueWithoutCallback(1f);
             var old = AudioKit.PlayMusic(_a);
-            var current = AudioKit.CrossFadeMusic(_b, 2f);
+            var current = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f));
             var host = AudioManager.Instance;
             foreach (var duration in new[] { -1f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
             {
-                Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(_c, duration));
+                Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(_c, new MusicTransition(duration)));
                 Assert.IsTrue(old.IsValid);
                 Assert.AreEqual(current, AudioKit.Music);
                 AssertVolume(old, 1f);
@@ -160,10 +208,10 @@ namespace YLFramework.Tests.Audio
             invalid[4] = Options();
             invalid[4].AutoFade = new AudioAutoFade(0f, 1f);
             var old = AudioKit.PlayMusic(_a);
-            var current = AudioKit.CrossFadeMusic(_b, 2f);
+            var current = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f));
             foreach (var options in invalid)
             {
-                Assert.Catch<ArgumentException>(() => AudioKit.CrossFadeMusic(_c, 1f, options));
+                Assert.Catch<ArgumentException>(() => AudioKit.CrossFadeMusic(_c, new MusicTransition(1f), options));
                 Assert.IsTrue(old.IsValid);
                 AssertVolume(current, 0f);
                 Assert.AreEqual(current, AudioKit.Music);
@@ -172,7 +220,7 @@ namespace YLFramework.Tests.Audio
             AudioKit.Shutdown();
             foreach (var options in invalid)
             {
-                Assert.Catch<ArgumentException>(() => AudioKit.CrossFadeMusic(_c, 1f, options));
+                Assert.Catch<ArgumentException>(() => AudioKit.CrossFadeMusic(_c, new MusicTransition(1f), options));
                 Assert.IsFalse(AudioManager.HasInstance);
                 Assert.IsNull(AudioKit.CurrentSettings);
             }
@@ -184,18 +232,18 @@ namespace YLFramework.Tests.Audio
             var destroyed = AudioClip.Create("crossfade-destroyed", 441, 1, 44100, false);
             Object.DestroyImmediate(destroyed);
             var old = AudioKit.PlayMusic(_a);
-            var current = AudioKit.CrossFadeMusic(_b, 2f);
+            var current = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f));
             var invalid = Options();
             invalid.Pitch = float.NaN;
             foreach (var clip in new[] { null, destroyed })
             {
-                Assert.AreEqual(default(AudioHandle), AudioKit.CrossFadeMusic(clip, 1f, invalid));
+                Assert.AreEqual(default(AudioHandle), AudioKit.CrossFadeMusic(clip, new MusicTransition(1f), invalid));
                 Assert.IsTrue(old.IsValid);
                 AssertVolume(current, 0f);
                 Assert.AreEqual(current, AudioKit.Music);
             }
             AudioKit.Shutdown();
-            Assert.IsFalse(AudioKit.CrossFadeMusic(null, 1f).IsValid);
+            Assert.IsFalse(AudioKit.CrossFadeMusic(null, new MusicTransition(1f)).IsValid);
             AudioKit.StopMusic();
             AudioKit.PauseMusic();
             AudioKit.ResumeMusic();
@@ -207,9 +255,9 @@ namespace YLFramework.Tests.Audio
         [Test]
         public void OmittedOptionsLoopButExplicitDefaultsAndComplete2DOptionsAreRespected()
         {
-            var omitted = AudioKit.CrossFadeMusic(_a, 0f);
+            var omitted = AudioKit.CrossFadeMusic(_a, new MusicTransition(0f));
             Assert.IsTrue(omitted.Voice.Source.loop);
-            var explicitDefaults = AudioKit.CrossFadeMusic(_b, 0f, AudioSoundOptions.Defaults);
+            var explicitDefaults = AudioKit.CrossFadeMusic(_b, new MusicTransition(0f), AudioSoundOptions.Defaults);
             Assert.IsFalse(omitted.IsValid);
             Assert.IsFalse(explicitDefaults.Voice.Source.loop);
             var options = Options(.6f);
@@ -220,7 +268,7 @@ namespace YLFramework.Tests.Audio
             options.RolloffMode = (AudioRolloffMode)999;
             options.OutputRoute = AudioOutputRoute.Direct;
             var started = 0;
-            var target = AudioKit.CrossFadeMusic(_c, 1f, options, (clip, lease) =>
+            var target = AudioKit.CrossFadeMusic(_c, new MusicTransition(1f), options, onStarted: (clip, lease) =>
             {
                 started++;
                 Assert.AreSame(_c, clip);
@@ -241,9 +289,9 @@ namespace YLFramework.Tests.Audio
         {
             var finishes = 0;
             var old = AudioKit.PlayMusic(_a, onFinished: (_, __) => finishes++);
-            var target = AudioKit.CrossFadeMusic(_b, 3f, onFinished: (_, __) => finishes++);
+            var target = AudioKit.CrossFadeMusic(_b, new MusicTransition(3f), onFinished: (_, __) => finishes++);
             var starts = 0;
-            var immediate = AudioKit.CrossFadeMusic(_c, 0f, Options(.4f), (_, lease) =>
+            var immediate = AudioKit.CrossFadeMusic(_c, new MusicTransition(0f), Options(.4f), onStarted: (_, lease) =>
             {
                 starts++;
                 Assert.IsFalse(old.IsValid);
@@ -263,14 +311,14 @@ namespace YLFramework.Tests.Audio
             for (var entry = 0; entry < 2; entry++)
             {
                 var old = AudioKit.PlayMusic(_a);
-                var target = AudioKit.CrossFadeMusic(_b, 5f);
+                var target = AudioKit.CrossFadeMusic(_b, new MusicTransition(5f));
                 AudioKit.PauseMusic();
                 var replacement = entry == 0 ? AudioKit.PlayMusic(_c) : AudioKit.PlayMusicWithOptions(_c, Options());
                 Assert.IsFalse(old.IsValid);
                 Assert.IsFalse(target.IsValid);
                 Assert.IsFalse(replacement.IsPaused, "Legacy replacement does not inherit crossfade pause.");
                 AssertVolume(replacement, 1f);
-                var next = AudioKit.CrossFadeMusic(_a, 5f);
+                var next = AudioKit.CrossFadeMusic(_a, new MusicTransition(5f));
                 AudioKit.StopMusic();
                 Assert.IsFalse(replacement.IsValid);
                 Assert.IsFalse(next.IsValid);
@@ -293,7 +341,7 @@ namespace YLFramework.Tests.Audio
                 var old = AudioKit.PlayMusic(_a);
                 AudioKit.PauseMusic();
                 var starts = 0;
-                var target = AudioKit.CrossFadeMusic(_b, duration, onStarted: (_, lease) =>
+                var target = AudioKit.CrossFadeMusic(_b, new MusicTransition(duration), onStarted: (_, lease) =>
                 {
                     starts++;
                     Assert.AreEqual(lease, AudioKit.Music);
@@ -323,7 +371,7 @@ namespace YLFramework.Tests.Audio
             var outgoing = AudioKit.PlayMusic(_a);
             AudioKit.PauseMusic();
             var reentrantStarts = 0;
-            var reentrant = AudioKit.CrossFadeMusic(_b, 1f, onStarted: (_, __) =>
+            var reentrant = AudioKit.CrossFadeMusic(_b, new MusicTransition(1f), onStarted: (_, __) =>
             {
                 reentrantStarts++;
                 AudioKit.PauseMusic();
@@ -351,13 +399,13 @@ namespace YLFramework.Tests.Audio
                 AudioHandle failed = default, nested = default;
                 var exception = new InvalidOperationException("crossfade-start-failure");
                 var kind = nestedKind;
-                var thrown = Assert.Throws<InvalidOperationException>(() => AudioKit.CrossFadeMusic(_b, 2f,
+                var thrown = Assert.Throws<InvalidOperationException>(() => AudioKit.CrossFadeMusic(_b, new MusicTransition(2f),
                     onStarted: (_, lease) =>
                     {
                         failed = lease;
                         if (kind == 1)
                         {
-                            nested = AudioKit.CrossFadeMusic(_c, 2f);
+                            nested = AudioKit.CrossFadeMusic(_c, new MusicTransition(2f));
                         }
                         else if (kind == 2)
                         {
@@ -400,7 +448,7 @@ namespace YLFramework.Tests.Audio
                 AudioKit.PauseMusic();
                 var starts = 0;
                 var exception = new InvalidOperationException("crossfade-deferred-start-failure");
-                var pending = AudioKit.CrossFadeMusic(_b, 1f, onStarted: (_, __) =>
+                var pending = AudioKit.CrossFadeMusic(_b, new MusicTransition(1f), onStarted: (_, __) =>
                 {
                     starts++;
                     throw exception;
@@ -431,7 +479,7 @@ namespace YLFramework.Tests.Audio
             AudioKit.Settings.IsMusicOn.Value = true;
             Assert.AreEqual(0, outgoingStarts);
             var latestStarts = 0;
-            var latest = AudioKit.CrossFadeMusic(_b, 1f, onStarted: (_, __) => latestStarts++);
+            var latest = AudioKit.CrossFadeMusic(_b, new MusicTransition(1f), onStarted: (_, __) => latestStarts++);
             Assert.AreSame(outgoingException, Assert.Throws<InvalidOperationException>(AudioKit.ResumeMusic));
             Assert.AreEqual(1, outgoingStarts);
             Assert.AreEqual(1, latestStarts);
@@ -453,7 +501,7 @@ namespace YLFramework.Tests.Audio
                 var oldSettings = AudioKit.Settings;
                 var old = AudioKit.PlayMusic(_a);
                 var closeSession = shutdown != 0;
-                var stopped = AudioKit.CrossFadeMusic(_b, 2f, onStarted: (_, __) =>
+                var stopped = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f), onStarted: (_, __) =>
                 {
                     if (closeSession)
                     {
@@ -495,7 +543,7 @@ namespace YLFramework.Tests.Audio
         {
             var finishes = 0;
             var old = AudioKit.PlayMusic(_a, onFinished: (_, __) => finishes++);
-            var target = AudioKit.CrossFadeMusic(_b, 2f, onFinished: (_, __) => finishes++, curve: AudioCrossfadeCurve.Linear);
+            var target = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear), onFinished: (_, __) => finishes++);
             Assert.AreEqual(target, AudioKit.Music);
             AssertVolume(old, 1f);
             AssertVolume(target, 0f);
@@ -514,7 +562,7 @@ namespace YLFramework.Tests.Audio
             foreach (var duration in new[] { float.Epsilon, float.MaxValue })
             {
                 AudioKit.StopMusic();
-                target = AudioKit.CrossFadeMusic(_c, duration, curve: AudioCrossfadeCurve.Linear);
+                target = AudioKit.CrossFadeMusic(_c, new MusicTransition(duration, curve: AudioCrossfadeCurve.Linear));
                 AssertVolume(target, 0f, "Positive duration fades in even without an outgoing track.");
                 Tick(duration, duration);
                 AssertVolume(target, 1f);
@@ -528,11 +576,11 @@ namespace YLFramework.Tests.Audio
             var a = AudioKit.PlayMusic(_a);
             var host = AudioManager.Instance;
             Assert.AreEqual(1, SourceCount(host), "Second music source is lazy.");
-            var b = AudioKit.CrossFadeMusic(_b, 2f, curve: AudioCrossfadeCurve.Linear);
+            var b = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear));
             Tick(.5f, .5f);
             AssertVolume(a, .75f);
             AssertVolume(b, .25f);
-            var c = AudioKit.CrossFadeMusic(_c, 2f, curve: AudioCrossfadeCurve.Linear);
+            var c = AudioKit.CrossFadeMusic(_c, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear));
             Assert.IsFalse(a.IsValid);
             Assert.IsTrue(b.IsValid);
             Assert.AreEqual(c, AudioKit.Music);
@@ -548,7 +596,7 @@ namespace YLFramework.Tests.Audio
                 var previousTail = b;
                 b = c;
                 var capturedGain = b.Voice.Source.volume;
-                c = AudioKit.CrossFadeMusic(i % 2 == 0 ? _a : _b, 1f, curve: AudioCrossfadeCurve.Linear);
+                c = AudioKit.CrossFadeMusic(i % 2 == 0 ? _a : _b, new MusicTransition(1f, curve: AudioCrossfadeCurve.Linear));
                 Assert.IsFalse(previousTail.IsValid);
                 Assert.IsTrue(b.IsValid);
                 AssertVolume(b, capturedGain);
@@ -575,8 +623,8 @@ namespace YLFramework.Tests.Audio
             for (var scaled = 0; scaled < 2; scaled++)
             {
                 AudioKit.StopMusic();
-                var target = scaled == 0 ? AudioKit.CrossFadeMusic(_a, 2f, curve: AudioCrossfadeCurve.Linear)
-                    : AudioKit.CrossFadeMusic(_a, 2f, ignoreTimeScale: false, curve: AudioCrossfadeCurve.Linear);
+                var target = scaled == 0 ? AudioKit.CrossFadeMusic(_a, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear))
+                    : AudioKit.CrossFadeMusic(_a, new MusicTransition(2f, ignoreTimeScale: false, curve: AudioCrossfadeCurve.Linear));
                 Tick(0f, .5f);
                 AssertVolume(target, scaled == 0 ? .25f : 0f);
                 Tick(.5f, .5f);
@@ -586,7 +634,7 @@ namespace YLFramework.Tests.Audio
             {
                 AudioKit.StopMusic();
                 var old = AudioKit.PlayMusic(_a);
-                var current = AudioKit.CrossFadeMusic(_b, 2f, curve: AudioCrossfadeCurve.Linear);
+                var current = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear));
                 Tick(.5f, .5f);
                 AudioKit.PauseMusic();
                 Tick(100f, 100f);
@@ -627,7 +675,7 @@ namespace YLFramework.Tests.Audio
         {
             var old = AudioKit.PlayMusic(_a);
             var starts = 0;
-            var current = AudioKit.CrossFadeMusic(_b, 2f, onStarted: (_, __) => starts++, curve: AudioCrossfadeCurve.Linear);
+            var current = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear), onStarted: (_, __) => starts++);
             current.FadeOut(2f, stopWhenDone: false);
             current.Voice.TickFade(.5f, .5f);
             Tick(.5f, .5f);
@@ -645,7 +693,7 @@ namespace YLFramework.Tests.Audio
             AssertVolume(current, .5f);
             AudioKit.Settings.IsMusicOn.Value = false;
             var pendingStarts = 0;
-            var pending = AudioKit.CrossFadeMusic(_c, 2f, Options(.6f), (_, __) => pendingStarts++);
+            var pending = AudioKit.CrossFadeMusic(_c, new MusicTransition(2f), Options(.6f), onStarted: (_, __) => pendingStarts++);
             Assert.IsFalse(current.IsValid);
             AssertVolume(pending, .6f);
             Tick(100f, 100f);
@@ -665,7 +713,7 @@ namespace YLFramework.Tests.Audio
             old.FadeOut(4f, stopWhenDone: false);
             old.Voice.TickFade(1f, 1f);
             AssertVolume(old, .75f);
-            var current = AudioKit.CrossFadeMusic(_b, 2f, Options(3f), (_, lease) => lease.FadeIn(2f), curve: AudioCrossfadeCurve.Linear);
+            var current = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear), Options(3f), onStarted: (_, lease) => lease.FadeIn(2f));
             current.Voice.TickFade(.5f, .5f);
             Tick(.5f, .5f);
             AssertVolume(old, .5625f);
@@ -715,7 +763,7 @@ namespace YLFramework.Tests.Audio
                 var old = AudioKit.PlayMusic(_a);
                 var options = Options();
                 options.OutputRoute = routes[i];
-                var current = AudioKit.CrossFadeMusic(_b, 2f, options, curve: AudioCrossfadeCurve.Linear);
+                var current = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear), options);
                 Tick(.5f, .5f);
                 Assert.AreSame(music, old.Voice.Source.outputAudioMixerGroup);
                 Assert.AreSame(i == 0 ? music : i == 1 ? ui : null, current.Voice.Source.outputAudioMixerGroup);
@@ -750,7 +798,7 @@ namespace YLFramework.Tests.Audio
         public void EqualPowerMatchesQuarterWaveGainsAndResetsCurveAfterCompletion()
         {
             var old = AudioKit.PlayMusic(_a);
-            var target = AudioKit.CrossFadeMusic(_b, 4f, curve: AudioCrossfadeCurve.EqualPower);
+            var target = AudioKit.CrossFadeMusic(_b, new MusicTransition(4f, curve: AudioCrossfadeCurve.EqualPower));
             Assert.AreEqual(AudioCrossfadeCurve.EqualPower, CurrentCurve());
             AssertVolume(old, 1f);
             AssertVolume(target, 0f);
@@ -769,7 +817,7 @@ namespace YLFramework.Tests.Audio
             AssertVolume(target, 1f);
             Assert.AreEqual(AudioCrossfadeCurve.Linear, CurrentCurve(), "A completed transition resets the reported curve.");
             var immediateOld = AudioKit.PlayMusic(_a);
-            var immediate = AudioKit.CrossFadeMusic(_b, 0f, curve: AudioCrossfadeCurve.EqualPower);
+            var immediate = AudioKit.CrossFadeMusic(_b, new MusicTransition(0f, curve: AudioCrossfadeCurve.EqualPower));
             Assert.IsFalse(immediateOld.IsValid);
             AssertVolume(immediate, 1f, "Zero duration replaces immediately and ignores the curve.");
         }
@@ -778,11 +826,11 @@ namespace YLFramework.Tests.Audio
         public void ChainedEqualPowerOutgoingContinuesFromCapturedGainWithoutJump()
         {
             var a = AudioKit.PlayMusic(_a);
-            var b = AudioKit.CrossFadeMusic(_b, 4f, curve: AudioCrossfadeCurve.EqualPower);
+            var b = AudioKit.CrossFadeMusic(_b, new MusicTransition(4f, curve: AudioCrossfadeCurve.EqualPower));
             Tick(1f, 1f);
             AssertVolume(a, .923880f);
             AssertVolume(b, .382683f);
-            var c = AudioKit.CrossFadeMusic(_c, 2f, curve: AudioCrossfadeCurve.EqualPower);
+            var c = AudioKit.CrossFadeMusic(_c, new MusicTransition(2f, curve: AudioCrossfadeCurve.EqualPower));
             Assert.IsFalse(a.IsValid);
             AssertVolume(b, .382683f, "The captured outgoing gain must continue without a jump.");
             AssertVolume(c, 0f);
@@ -799,7 +847,7 @@ namespace YLFramework.Tests.Audio
         public void OmittedCurveUsesEqualPowerAndExplicitLinearKeepsItsMathBeforeInvalidCurveThrows()
         {
             var defaultOld = AudioKit.PlayMusic(_a);
-            var defaultTarget = AudioKit.CrossFadeMusic(_b, 2f);
+            var defaultTarget = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f));
             Assert.AreEqual(AudioCrossfadeCurve.EqualPower, CurrentCurve());
             AssertVolume(defaultOld, 1f);
             AssertVolume(defaultTarget, 0f);
@@ -811,11 +859,11 @@ namespace YLFramework.Tests.Audio
                 "Omitting curve keeps unit power at the midpoint, rather than the Linear amplitude sum.");
             AudioKit.StopMusic();
             var old = AudioKit.PlayMusic(_a);
-            var firstLinear = AudioKit.CrossFadeMusic(_b, 2f, curve: AudioCrossfadeCurve.Linear);
+            var firstLinear = AudioKit.CrossFadeMusic(_b, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear));
             Tick(1f, 1f);
             AssertVolume(old, .5f);
             AssertVolume(firstLinear, .5f);
-            var explicitLinear = AudioKit.CrossFadeMusic(_c, 2f, curve: AudioCrossfadeCurve.Linear);
+            var explicitLinear = AudioKit.CrossFadeMusic(_c, new MusicTransition(2f, curve: AudioCrossfadeCurve.Linear));
             Assert.IsFalse(old.IsValid);
             AssertVolume(firstLinear, .5f);
             AssertVolume(explicitLinear, 0f);
@@ -825,7 +873,7 @@ namespace YLFramework.Tests.Audio
             AssertVolume(explicitLinear, .5f);
 
             var currentCurve = CurrentCurve();
-            var thrown = Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(_a, 1f, curve: (AudioCrossfadeCurve)2));
+            var thrown = Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(_a, new MusicTransition(1f, curve: (AudioCrossfadeCurve)2)));
             Assert.AreEqual("curve", thrown.ParamName);
             Assert.IsTrue(firstLinear.IsValid);
             Assert.IsTrue(explicitLinear.IsValid);
@@ -833,7 +881,7 @@ namespace YLFramework.Tests.Audio
             Assert.AreEqual(currentCurve, CurrentCurve());
 
             AudioKit.Shutdown();
-            Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(null, 1f, curve: (AudioCrossfadeCurve)2));
+            Assert.Throws<ArgumentOutOfRangeException>(() => AudioKit.CrossFadeMusic(null, new MusicTransition(1f, curve: (AudioCrossfadeCurve)2)));
             Assert.IsFalse(AudioManager.HasInstance);
             Assert.IsNull(AudioKit.CurrentSettings);
         }

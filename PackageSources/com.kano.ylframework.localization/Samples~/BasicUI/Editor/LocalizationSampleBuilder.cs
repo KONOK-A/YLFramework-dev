@@ -42,13 +42,18 @@ namespace YLFramework.Localization.Samples.Editor
                 throw new ArgumentException(fontIssue);
             }
 
-            // 官方 Addressables 创建组/Schema 的内部流程可能 SaveAssets；先拒绝整个保存范围内的未知脏输入。
+            // Addressables 创建组和 Schema 时可能调用 SaveAssets，先检查可能被一并保存的资产。
             var dirty = Resources.FindObjectsOfTypeAll<UnityEngine.Object>()
                 .Where(asset => asset && EditorUtility.IsPersistent(asset) && EditorUtility.IsDirty(asset))
                 .Select(AssetDatabase.GetAssetPath)
-                .Where(path => path.StartsWith("Assets/", StringComparison.Ordinal) || path.StartsWith("Packages/", StringComparison.Ordinal)).Distinct().ToArray();
+                .Distinct()
+                .Where(IsInSaveScope)
+                .ToArray();
             if (dirty.Length != 0)
+            {
                 throw new InvalidOperationException("请先手动保存或撤销以下资产的改动，再创建示例：" + string.Join(", ", dirty));
+            }
+
             // 旧版 Settings getter 会迁移项目并调用 SaveAssets，先用只读入口检查其原对象。
             var addressables = EditorBuildSettings.TryGetConfigObject(
                     AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName, out AddressableAssetSettingsDefaultObject _)
@@ -201,6 +206,18 @@ namespace YLFramework.Localization.Samples.Editor
                 if (previous.IsValid() && previous.isLoaded)
                     SceneManager.SetActiveScene(previous);
             }
+        }
+
+        private static bool IsInSaveScope(string path)
+        {
+            if (path.StartsWith("Assets/", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            // Unity 2022 导入 uGUI 时会给内置脚本置脏。只排除已确认的引擎内置包，未知来源仍受保护。
+            return path.StartsWith("Packages/", StringComparison.Ordinal) &&
+                   UnityEditor.PackageManager.PackageInfo.FindForAssetPath(path)?.source != UnityEditor.PackageManager.PackageSource.BuiltIn;
         }
 
         private static AddressableAssetSettings GetLegacyAddressablesSettings()

@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.IO;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -22,7 +23,7 @@ namespace YLFramework.Core.Tests
         public void OnDrag(UnityEngine.EventSystems.PointerEventData data) => drags++;
     }
 
-    /// <summary>真实 Play / Mono Player 共用的定向验收入口；不参与框架分发。</summary>
+    /// <summary>真实 Play 与图形 Player 共用的定向验收入口；不参与框架分发。</summary>
     public sealed class UIAcceptanceEntry : MonoBehaviour
     {
         public GameObject rootPrefab;
@@ -252,11 +253,54 @@ namespace YLFramework.Core.Tests
                     Result = "PLAYER_PASS";
                     Debug.Log("UI34 " + Result);
                     Debug.Log("UI34 QUIT_PENDING_PASS");
+                    WritePlayerEvidence();
                 });
                 Result = "PLAYER_READY_FOR_QUIT";
                 Debug.Log("UI34 " + Result);
                 Application.Quit(0);
             }
+        }
+
+        [Serializable]
+        private sealed class PlayerEvidence
+        {
+            public int schemaVersion = 1;
+            public string resultId;
+            public int pid;
+            public string unityVersion = Application.unityVersion;
+#if ENABLE_IL2CPP
+            public string backend = "IL2CPP";
+#else
+            public string backend = "Mono";
+#endif
+            public string platform = Application.platform.ToString();
+            public bool development = Debug.isDebugBuild;
+            public bool batchMode = Application.isBatchMode;
+            public string graphicsDevice = SystemInfo.graphicsDeviceType.ToString();
+            public string status = Result;
+        }
+
+        // 手动构建仍可直接运行。自动验收仅在真实退出回调中创建本轮报告。
+        private static void WritePlayerEvidence()
+        {
+            var args = Environment.GetCommandLineArgs();
+            int option = Array.IndexOf(args, "-ylUIResult");
+            if (option < 0)
+            {
+                return;
+            }
+            string path = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "result-1.json");
+            if (option + 2 >= args.Length || !Guid.TryParseExact(args[option + 1], "N", out _) ||
+                !string.Equals(Path.GetFullPath(args[option + 2]), path, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("UI Player report must belong to the running Player.");
+            }
+
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            var report = new PlayerEvidence { resultId = args[option + 1], pid = process.Id };
+            using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            using var writer = new StreamWriter(file, new System.Text.UTF8Encoding(false));
+            writer.Write(JsonUtility.ToJson(report));
         }
 
         /// <summary>在 Editor 已暂停的真实 Play 内调用，留下真正在途请求供退出路径处理。</summary>
@@ -705,9 +749,6 @@ namespace YLFramework.Core.Tests
 
         private sealed class AcceptanceModule : Module
         {
-            public override void OnStart()
-            {
-            }
         }
     }
 
@@ -733,7 +774,7 @@ namespace YLFramework.Core.Tests
             DisplayInHook = EffectiveSettings;
         }
 
-        public override void OnRemove()
+        protected override void OnRemove()
         {
             RemovedCount++;
             var callback = Removing;

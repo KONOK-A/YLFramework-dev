@@ -13,7 +13,7 @@ namespace YLFramework.Localization
     public sealed class LocalizedStringBinding : IDisposable, ILocalizationBinding
     {
         private readonly LocalizationSession _session;
-        private readonly LocalizedString _template;
+        private LocalizedString _template;
         private readonly Action<string> _apply;
         private readonly Dictionary<string, IBoundLocalizationVariable> _variables = new Dictionary<string, IBoundLocalizationVariable>(StringComparer.Ordinal);
         private LocalizedString _reference;
@@ -47,9 +47,47 @@ namespace YLFramework.Localization
         {
             _session = session;
             _apply = apply ?? throw new ArgumentNullException(nameof(apply));
-            _template = Copy(reference ?? throw new ArgumentNullException(nameof(reference)));
-            if (_template.IsEmpty)
+            _template = CopyTemplate(reference);
+        }
+
+        private static LocalizedString CopyTemplate(LocalizedString reference)
+        {
+            if (reference == null)
+            {
+                throw new ArgumentNullException(nameof(reference));
+            }
+            if (reference.IsEmpty)
+            {
                 throw new ArgumentException("Choose a String Table entry.", nameof(reference));
+            }
+            return Copy(reference);
+        }
+
+        internal void ReplaceTemplate(LocalizedString reference)
+        {
+            if (IsDisposed || !_session.IsConfiguring || _reference != null)
+            {
+                throw new InvalidOperationException("A string template can only be replaced before activation.");
+            }
+            var replacement = CopyTemplate(reference);
+            try
+            {
+                foreach (var pair in _variables)
+                {
+                    if (replacement.ContainsKey(pair.Key))
+                    {
+                        throw new ArgumentException("The local variable already exists: " + pair.Key, nameof(reference));
+                    }
+                    replacement.Add(pair.Key, pair.Value);
+                }
+                ((IDisposable)_template).Dispose();
+                _template = replacement;
+            }
+            catch
+            {
+                ((IDisposable)replacement).Dispose();
+                throw;
+            }
         }
 
         /// <summary>

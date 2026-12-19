@@ -201,6 +201,37 @@ namespace YLFramework.Foundation.Tests
             Assert.That(inner.Status, Is.EqualTo(TimerState.Completed));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FailedNestedDeadlineCannotSuppressValidReplacement(bool frames)
+        {
+            using var scheduler = new TimerScheduler(0, double.MaxValue, 1);
+            using var scope = new TimerScope(scheduler);
+            var notifications = new List<TimerCancellationReason>();
+            var old = scope.PostNamed("name", 0, onCancelled: reason =>
+            {
+                notifications.Add(reason);
+                if (frames)
+                {
+                    Assert.Throws<OverflowException>(() => scope.ReplaceNamedFrames("name", long.MaxValue));
+                }
+                else
+                {
+                    Assert.Throws<OverflowException>(() => scope.ReplaceNamed("name", double.MaxValue));
+                }
+            });
+
+            var replacement = scope.ReplaceNamed("name", 1, 2, count: 2, clock: TimerClock.Scaled);
+            Assert.That(old.Status, Is.EqualTo(TimerState.Cancelled));
+            CollectionAssert.AreEqual(new[] { TimerCancellationReason.Cancelled }, notifications);
+            Assert.That(scope.TryGet("name", out var current), Is.True);
+            Assert.That(current, Is.EqualTo(replacement));
+            scheduler.Advance(1, double.MaxValue, 2);
+            Assert.That(current.ExecutionCount, Is.EqualTo(1));
+            scheduler.Advance(3, double.MaxValue, 3);
+            Assert.That(current.Status, Is.EqualTo(TimerState.Completed));
+        }
+
         [Test]
         public void ReplacementVersionIsNotJustPresenceOfNameAfterReentry()
         {

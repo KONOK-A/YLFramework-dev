@@ -1,16 +1,10 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.IO;
-using System.Text.RegularExpressions;
+using System.Linq;
 using UnityEditor;
-using UnityEditor.PackageManager.UI;
 using UnityEngine;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
-using YLFramework.Editor.Common;
-using YLFramework.Skill;
 using YLFramework.Editor.Domain;
+using YLFramework.Skill;
 
 namespace YLFramework.Editor.Skill
 {
@@ -23,72 +17,60 @@ namespace YLFramework.Editor.Skill
 
         private static readonly List<SkillsConfig> _allConfigs = new();
 
-
-        /// <summary>重新扫描技能配表资产，返回会在下次调用时被清空并重填的共享列表。</summary>
+        /// <summary>扫描配表并返回下次调用时会清空重填的共享列表。</summary>
         public static List<SkillsConfig> GetAllConfigs() =>
             DomainAssetOwnership.FindConfigs(_allConfigs);
 
-        /// <summary>以指定数据类型创建技能条目；未提供配表时返回 -1。</summary>
-        public static int CreateSkillConfigData(Type type, SkillsConfig skillsConfig)
+        /// <summary>在配表起始 ID 和已有最大 ID 后分配，超出整数范围时拒绝创建。</summary>
+        public static int GenerateId(SkillsConfig config) =>
+            checked(config.skills.Where(row => row).Select(row => row.id).Append(config.startId).Max() + 1);
+
+        /// <summary>以绑定允许的数据类型创建空白条目。</summary>
+        public static int CreateSkillConfigData(Type type, SkillsConfig skillsConfig) =>
+            Create(type, skillsConfig, default);
+
+        internal static int Create(Type type, SkillsConfig root, (string Guid, string FullName) script)
         {
-            if (skillsConfig == null)
+            if (!root)
             {
                 return -1;
             }
-
-            SkillConfigData skill = ScriptableObject.CreateInstance(type) as SkillConfigData;
-            return CreateSkillConfigData(skill, skillsConfig);
-        }
-
-        /// <summary>为技能对象分配 ID、名称与配表归属，创建独立资产并登记，标脏后保存和刷新资产库。</summary>
-        /// <remarks>未取得受管路径时返回 -1；各项资产操作顺序执行，不提供整批 Undo 或原子回滚。</remarks>
-        public static int CreateSkillConfigData(SkillConfigData skillConfigData, SkillsConfig skillsConfig)
-        {
-            string path = GetSkillConfigDataPath(skillsConfig);
-
-            if (string.IsNullOrEmpty(path))
+            if (!DomainTypeRules.IsConcrete(root.GetDataType(), type))
             {
-                Debug.LogErrorFormat("技能创建失败,未查询到技能配表路径:{0}", skillsConfig.name);
-                return -1;
+                throw new InvalidOperationException($"配表不允许创建该类型: {type}");
             }
 
-            int id = GenerateId(skillsConfig);
-            skillConfigData.id = id;
-            skillConfigData.skillName = string.Format("技能:{0}", id);
-            skillConfigData.parent = skillsConfig;
-
-            CreateAsset(skillConfigData, path, false);
-
-            skillsConfig.skills.Add(skillConfigData);
-            EditorUtility.SetDirty(skillsConfig);
-            skillsConfig.ClearCache();
-            skillConfigData.Rename();
-            EditorUtility.SetDirty(skillConfigData);
-            AssetDatabase.SaveAssetIfDirty(skillConfigData);
-            AssetDatabase.SaveAssetIfDirty(skillsConfig);
-            AssetDatabase.Refresh();
-            return id;
+            return Append(root, 1, _ => (SkillConfigData)ScriptableObject.CreateInstance(type), false, script)[0];
         }
 
-        /// <summary>返回超过当前配表起始 ID 和已有最大技能 ID 的下一个值，不核查其他配表。</summary>
-        public static int GenerateId(SkillsConfig config)
-        {
-            int maxId = config.startId;
+        /// <summary>接收尚未保存的独立定义，写入本根的目录并保存。禁止借用已持久化的条目。</summary>
+        public static int CreateSkillConfigData(SkillConfigData skillConfigData, SkillsConfig skillsConfig) =>
+            skillsConfig ? Append(skillsConfig, 1, _ => skillConfigData, false, default)[0] : -1;
 
-            foreach (var item in config.skills)
+        internal static int[] Copy(SkillsConfig root, IReadOnlyList<SkillConfigData> sources) =>
+            Append(root, sources.Count, i => UnityEngine.Object.Instantiate(sources[i]), true, default);
+
+        private static int[] Append(SkillsConfig root, int count, Func<int, SkillConfigData> create, bool copy,
+            (string Guid, string FullName) script)
+        {
+            var names = copy ? root.skills.Where(row => row).Select(row => row.skillName).ToHashSet() : null;
+            return DomainAssetOwnership.Append(root, root.skills, GetSkillConfigDataPath(root),
+                root.GetDataType(), GenerateId(root), count, create, Initialize, root.ClearCache);
+
+            void Initialize(SkillConfigData data, int id)
             {
-                if (item && item.id > maxId)
+                data.id = id;
+                data.parent = root;
+                data.skillName = copy ? DomainAssetOwnership.CopyName(data.skillName, names) : $"技能:{id}";
+                if (!string.IsNullOrEmpty(script.Guid))
                 {
-                    maxId = item.id;
+                    data.skillClassFullName = script.FullName;
+                    data.skillClassGuid = script.Guid;
                 }
             }
-
-            maxId++;
-
-            return maxId;
         }
 
-        /// <summary>由已保存配表的资产 GUID 推导技能条目受管目录。</summary>
+        /// <summary>按配表资产 GUID 取得独立条目目录。</summary>
         public static string GetSkillConfigDataPath(SkillsConfig skillsConfig)
         {
             string assetPath = AssetDatabase.GetAssetPath(skillsConfig);
@@ -107,72 +89,12 @@ namespace YLFramework.Editor.Skill
             return string.Format(SkillConfigDataPath, guid);
         }
 
-        /// <summary>必要时创建目录并以类型名创建不重名资产，总会选中对象，ping 仅控制高亮定位。</summary>
-        public static void CreateAsset(ScriptableObject scriptableObject, string path, bool ping = true)
-        {
-            if (!System.IO.Directory.Exists(path))
-            {
-                System.IO.Directory.CreateDirectory(path);
-                AssetDatabase.Refresh();
-            }
+        /// <summary>为技能副本生成未占用的显示名称。</summary>
+        public static string GetCopyName(string skillName, SkillsConfig skillsConfig) =>
+            DomainAssetOwnership.CopyName(skillName, skillsConfig.skills.Where(row => row).Select(row => row.skillName).ToHashSet());
 
-            string name = AssetNameTools.GetName(scriptableObject.GetType().Name, path);
-            AssetDatabase.CreateAsset(scriptableObject, string.Format("{0}/{1}.asset", path, name));
-            Selection.activeObject = scriptableObject;
-            if (ping)
-            {
-                EditorGUIUtility.PingObject(scriptableObject);
-            }
-        }
-
-        /// <summary>为副本生成带数字后缀且不与当前配表技能名称重复的名称。</summary>
-        public static string GetCopyName(string skillName, SkillsConfig skillsConfig)
-        {
-
-            int count = 1;
-
-            if (Regex.IsMatch(skillName, "\\([0-9]+\\)$"))
-            {
-                for (int i = skillName.Length - 1; i >= 0; i--)
-                {
-                    if (skillName[i] == '(')
-                    {
-                        string c = skillName.Substring(i + 1, skillName.Length - i - 2);
-                        count = int.Parse(c);
-
-                        skillName = skillName.Substring(0, i);
-                        break;
-                    }
-                }
-            }
-
-            skillName = skillName.TrimEnd();
-
-            string name = string.Empty;
-
-            do
-            {
-                name = string.Format("{0} ({1})", skillName, count);
-                count++;
-            } while (IsContainsBuffName(name, skillsConfig));
-
-            return name;
-        }
-
-        /// <summary>按名称相等比较检查配表是否已包含该技能名称。</summary>
-        private static bool IsContainsBuffName(string skillName, SkillsConfig skillsConfig)
-        {
-
-            foreach (var item in skillsConfig.skills)
-            {
-                if (item && item.skillName == skillName)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
+        /// <summary>在指定目录创建独立资产，可定位新建对象。</summary>
+        public static void CreateAsset(ScriptableObject scriptableObject, string path, bool ping = true) =>
+            DomainAssetOwnership.CreateAsset(scriptableObject, path, ping, true);
     }
 }

@@ -50,7 +50,7 @@ namespace YLFramework.Audio
         private readonly AudioPlaybackOptions _options;
         private readonly Action<AudioClip, AudioHandle> _started;
         private readonly Action<AudioClip, AudioHandle> _finished;
-        private readonly float _crossfade;
+        private readonly MusicTransition? _transition;
         private readonly bool _waitForData;
         private readonly AudioSource _borrowedSource;
         private readonly bool _isBorrowed;
@@ -109,7 +109,7 @@ namespace YLFramework.Audio
         /// <summary>记录本次命名播放的配置快照、原会话及可选借源，不在构造时加载或播放。</summary>
         internal AudioPlayRequest(AudioManager owner, AudioClipAddress address, AudioCategory category, AudioChannel channel,
             AudioPlaybackOptions options, Action<AudioClip, AudioHandle> started, Action<AudioClip, AudioHandle> finished,
-            bool waitForData, float crossfade, AudioSource source = null, bool borrowed = false)
+            bool waitForData, MusicTransition? transition, AudioSource source = null, bool borrowed = false)
         {
             _owner = owner;
             Address = address;
@@ -119,7 +119,7 @@ namespace YLFramework.Audio
             _started = started;
             _finished = finished;
             _waitForData = waitForData;
-            _crossfade = crossfade;
+            _transition = transition;
             _borrowedSource = source;
             _isBorrowed = borrowed;
             _session = AudioKit.SoundSession;
@@ -266,7 +266,16 @@ namespace YLFramework.Audio
                     State = AudioPlayState.Started;
                 }
 
-                _started?.Invoke(actual, handle);
+                try
+                {
+                    _started?.Invoke(actual, handle);
+                }
+                catch (Exception error)
+                {
+                    // 通道恢复或分类重开时不再经过加载栈，先记录首错，再让原 Voice 处理代次与归还。
+                    Error ??= error;
+                    throw;
+                }
             };
             AudioHandle result;
             if (Channel != null)
@@ -276,11 +285,12 @@ namespace YLFramework.Audio
             }
             else if (Category == AudioCategory.Sound)
             {
-                result = AudioKit.PlaySoundWithSnapshot(clip, _options, _finished, started, resource: _resource);
+                result = AudioKit.PlaySoundWithSnapshot(clip, _options, onStarted: started, onFinished: _finished, resource: _resource);
             }
-            else if (_crossfade >= 0f)
+            else if (_transition.HasValue)
             {
-                result = AudioKit.CrossFadeMusicWithSnapshot(clip, _crossfade, _options, started, _finished, resource: _resource, namedCommit: true);
+                result = AudioKit.CrossFadeMusicWithSnapshot(clip, _transition.Value, _options,
+                    onStarted: started, onFinished: _finished, resource: _resource, namedCommit: true);
             }
             else
             {
@@ -300,7 +310,7 @@ namespace YLFramework.Audio
         /// <summary>保留捕获的错误并尝试以失败原因终结本请求。</summary>
         internal void Fail(Exception exception)
         {
-            Error = exception;
+            Error ??= exception;
             End(AudioPlayEnd.Failed);
         }
         /// <summary>先确定一次性终态，再撤销等待、归还未绑定资源并按需停止原播放。</summary>

@@ -21,6 +21,7 @@ namespace YLFramework.Localization
         [Tooltip("普通 GameObject 可自动启动。Panel 通常在 OnOpen 调用 BeginSession。")]
         [SerializeField] private bool _autoStart = true;
         private readonly List<LocalizationBehaviour> _members = new List<LocalizationBehaviour>();
+        private HashSet<LocalizationBehaviour> _configurationChanges;
         private LocalizationSession _session;
         private View _owner;
         private Action _ownerRemoved;
@@ -148,6 +149,10 @@ namespace YLFramework.Localization
                 {
                     return session;
                 }
+                if (!ApplyConfigurationChanges(session))
+                {
+                    return session;
+                }
                 session.EndConfiguration();
                 if (epoch == _epoch && !session.IsDisposed)
                 {
@@ -171,6 +176,43 @@ namespace YLFramework.Localization
                 }
                 throw;
             }
+        }
+
+        private bool ApplyConfigurationChanges(LocalizationSession session)
+        {
+            if (_configurationChanges == null)
+            {
+                return true;
+            }
+
+            // 只应用本轮仍持有的最终模板。成员重绑期间若再次改动，不能继续递归或逐帧重放业务回调。
+            var changes = _configurationChanges;
+            _configurationChanges = null;
+            foreach (var member in changes)
+            {
+                if (!member || !member.isActiveAndEnabled || member.FindGroup() != this)
+                {
+                    continue;
+                }
+                if (!_members.Contains(member))
+                {
+                    _members.Add(member);
+                    member.Bind(session);
+                }
+                else if (member.IsBoundTo(session))
+                {
+                    member.RebindConfigured(session);
+                }
+                if (session != _session || session.IsDisposed)
+                {
+                    return false;
+                }
+                if (_configurationChanges != null)
+                {
+                    throw new InvalidOperationException("Localization templates changed again during configuration rebind.");
+                }
+            }
+            return true;
         }
 
         /// <summary>显式重试本轮定义；不重置官方全局设置或其他面板。</summary>
@@ -207,13 +249,19 @@ namespace YLFramework.Localization
             }
         }
 
-        void ILocalizationGroupOwner.RequestRebind()
+        void ILocalizationGroupOwner.RequestRebind(LocalizationBehaviour member)
         {
             if (!isActiveAndEnabled || !_wantsSession)
                 return;
-            if (_members.RemoveAll(member => !member || !member.isActiveAndEnabled || member.FindGroup() != this) > 0)
+            if (!member || !member.isActiveAndEnabled || member.FindGroup() != this)
             {
+                _members.Remove(member);
                 _isDirty = true;
+                return;
+            }
+            if (_session != null && _session.IsConfiguring)
+            {
+                (_configurationChanges ??= new HashSet<LocalizationBehaviour>()).Add(member);
                 return;
             }
             _rebindRequested = true;
@@ -368,6 +416,7 @@ namespace YLFramework.Localization
         {
             var session = _session;
             _session = replacement;
+            _configurationChanges = null;
             _isDirty = false;
             if (session != null)
             {

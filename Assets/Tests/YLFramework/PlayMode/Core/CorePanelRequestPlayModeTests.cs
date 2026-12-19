@@ -39,8 +39,6 @@ namespace YLFramework.Core.Tests
             var start = ModuleManager.StartUpModule(_module);
             yield return Await(() => start.IsDone);
             Assert.That(start.Error, Is.Null.Or.Empty);
-            _host = Object.FindFirstObjectByType<CoroutineStarter>();
-            Assert.That(_host, Is.Not.Null);
             var root = new GameObject("Panel Request Root", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.GraphicRaycaster));
             root.SetActive(false);
             _root = CorePanelTestRoots.Create(root);
@@ -80,6 +78,176 @@ namespace YLFramework.Core.Tests
                 }
             }
             yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator NamedPanelWithoutFallbackNeverBorrowsAnUnrelatedBaseProject()
+        {
+            var other = new YLCoreShutdownProbeModule<int> { IsBase = true, ProjectName = "unrelated" };
+            Assert.That(ModuleManager.StartUpModule(other).Error, Is.Null.Or.Empty);
+            var attempted = new System.Collections.Generic.List<string>();
+            _provider.OnProject = project =>
+            {
+                attempted.Add(project);
+                if (project == _module.ProjectName)
+                {
+                    throw new CoreResourceException(CoreResourceError.Missing, "Not in the business project.");
+                }
+            };
+
+            try
+            {
+                var request = Open(1);
+                yield return Await(() => request.IsDone);
+                Assert.That(request.Status, Is.EqualTo(PanelOpenStatus.Failed));
+                CollectionAssert.AreEqual(new[] { _module.ProjectName }, attempted);
+                Assert.That(other.ProjectReadCount, Is.Zero);
+            }
+            finally
+            {
+                CoreClassPoolScope.ShutdownOwned(_module, other);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ExplicitFallbackDoesNotDependOnBaseOrderAndIsCapturedAtAcceptance()
+        {
+            var first = new YLCoreShutdownProbeModule<int> { IsBase = true, ProjectName = "first" };
+            var second = new YLCoreShutdownProbeModule<bool> { IsBase = true, ProjectName = "second" };
+            var projects = new[] { "second", _module.ProjectName, "second", "first" };
+            var attempted = new System.Collections.Generic.List<string>();
+            _provider.OnProject = project =>
+            {
+                attempted.Add(project);
+                if (project != "first")
+                {
+                    throw new CoreResourceException(CoreResourceError.Missing, "try next project");
+                }
+            };
+
+            for (int pass = 0; pass < 2; pass++)
+            {
+                if (pass != 0)
+                {
+                    Assert.That(ModuleManager.StartUpModule(_module).Error, Is.Null.Or.Empty);
+                }
+                try
+                {
+                    Assert.That(ModuleManager.StartUpModule(pass == 0 ? (Module)first : second).Error, Is.Null.Or.Empty);
+                    Assert.That(ModuleManager.StartUpModule(pass == 0 ? (Module)second : first).Error, Is.Null.Or.Empty);
+                    var configured = (string[])projects.Clone();
+                    _module.BindViewFallbackProjects(configured);
+                    configured[0] = "mutated";
+                    Assert.Throws<ArgumentException>(() => _module.BindViewFallbackProjects(new[] { "first", " " }));
+                    attempted.Clear();
+                    var result = Open(7);
+                    _module.BindViewFallbackProjects(null);
+                    yield return Await(() => result.IsDone);
+
+                    Assert.That(result.Status, Is.EqualTo(PanelOpenStatus.Succeeded), result.Error);
+                    Assert.That(result.Panel.Module, Is.SameAs(_module));
+                    CollectionAssert.AreEqual(new[] { _module.ProjectName, "second", "first" }, attempted);
+                    Assert.That(first.ProjectReadCount + second.ProjectReadCount, Is.Zero);
+                }
+                finally
+                {
+                    CoreClassPoolScope.ShutdownOwned(_module, first, second);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DirectPanelDoesNotReadTheOwnersResourceProject()
+        {
+            var owner = new YLCoreShutdownProbeModule<int>();
+            Assert.That(ModuleManager.StartUpModule(owner).Error, Is.Null.Or.Empty);
+            owner.ProjectGetterError = new InvalidOperationException("Unexpected named lookup.");
+            try
+            {
+                var request = owner.OpenPanelAsync(_prefab, 3, _root);
+                yield return Await(() => request.IsDone);
+                Assert.That(request.Exception, Is.Null);
+                Assert.That(request.Panel.Token, Is.EqualTo(3));
+                Assert.That(owner.ProjectReadCount, Is.Zero);
+                Assert.That(_provider.Acquisitions, Is.Zero);
+            }
+            finally
+            {
+                owner.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ViewReleasesItsRequestWhenTheWaitingHostIsDeactivated() => LoseViewHost(false);
+
+        [UnityTest]
+        public IEnumerator ViewReleasesItsRequestWhenTheWaitingHostIsDestroyed() => LoseViewHost(true);
+
+        private IEnumerator LoseViewHost(bool destroy)
+        {
+            _provider.Hold = true;
+            var args = LoadViewArgs.New();
+            var request = _module.LoadViewAsync<YLCoreSmokeView>(Address, loadViewArgs: args);
+            var task = request.AsTask();
+            int notifications = 0;
+            int releasedAtNotification = 0;
+            request.AddCompleteEvent(_ =>
+            {
+                notifications++;
+                releasedAtNotification = _provider.RequestDisposals;
+            });
+            _host = Object.FindFirstObjectByType<CoroutineStarter>();
+            yield return Await(() => _provider.Acquisitions == 1);
+            _host.enabled = false;
+            yield return null;
+            Assert.That(request.IsDone, Is.False);
+            if (destroy)
+            {
+                Object.Destroy(_host.gameObject);
+            }
+            else
+            {
+                _host.gameObject.SetActive(false);
+            }
+            yield return null;
+            yield return null;
+            Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Invalidated));
+            Assert.That(task.IsCompleted, Is.True);
+            Assert.That(request.View, Is.Null);
+            Assert.That(notifications, Is.EqualTo(1));
+            Assert.That(releasedAtNotification, Is.EqualTo(1));
+            Assert.That(_provider.PrefabDisposals, Is.EqualTo(1));
+            Assert.Throws<ObjectDisposedException>(() => args.GetObject("input"));
+            Assert.That(_module.State, Is.EqualTo(ModuleState.Running));
+            if (_host)
+            {
+                _host.gameObject.SetActive(true);
+                _host.enabled = true;
+            }
+            _provider.Hold = false;
+            var next = Open(2);
+            yield return Await(() => next.IsDone);
+            Assert.That(next.Status, Is.EqualTo(PanelOpenStatus.Succeeded));
+            Assert.That(notifications, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator LosingViewHostDuringAcquireWaitsForTheReturnedRequest()
+        {
+            _provider.Hold = true;
+            var request = _module.LoadViewAsync<YLCoreSmokeView>(Address);
+            _host = Object.FindFirstObjectByType<CoroutineStarter>();
+            bool completedInsideAcquire = false;
+            _provider.OnRequestAcquire = () =>
+            {
+                _host.gameObject.SetActive(false);
+                completedInsideAcquire = request.IsDone;
+            };
+            yield return Await(() => _provider.Acquisitions == 1);
+            Assert.That(completedInsideAcquire, Is.False);
+            Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Invalidated));
+            Assert.That(_provider.RequestDisposals, Is.EqualTo(1));
+            Assert.That(_provider.PrefabDisposals, Is.EqualTo(1));
         }
 
         [UnityTest]
@@ -154,6 +322,53 @@ namespace YLFramework.Core.Tests
             Assert.That(_module.GetViews<YLPanelRequestProbe>(), Has.Count.EqualTo(1));
             Assert.That(disposalsAtNotification, Is.EqualTo(_provider.Acquisitions));
             Assert.That(_provider.Discards, Is.EqualTo(cancelLatest ? 1 : 0));
+        }
+
+        [UnityTest]
+        public IEnumerator LatestNamedSingleUsesEarlierLeaseWhileItsOwnRequestIsPending() =>
+            OpenWithEarlierLease(false);
+
+        [UnityTest]
+        public IEnumerator LatestNamedSingleKeepsEarlierLeasePinnedWhenReopeningDirectPanel() =>
+            OpenWithEarlierLease(true);
+
+        private IEnumerator OpenWithEarlierLease(bool reopenDirect)
+        {
+            var direct = reopenDirect ? _module.OpenPanel(_prefab, 0, root: _root) : null;
+            // 先后固定两笔请求的身份，再只放行第一笔，不依赖同帧协程的恢复顺序。
+            _provider.Hold = true;
+            var earlier = Open(1);
+            yield return Await(() => _provider.Acquisitions == 1);
+            var later = Open(2);
+            yield return Await(() => _provider.Acquisitions == 2);
+            _provider.HeldAcquisition = 2;
+            _provider.Hold = false;
+
+            yield return Await(() => earlier.IsDone && later.IsDone);
+            Assert.That(later.Status, Is.EqualTo(PanelOpenStatus.Succeeded));
+            Assert.That(later.Panel.Token, Is.EqualTo(2));
+            Assert.That(later.Handle.IsValid, Is.True);
+            Assert.That(earlier.Status, Is.EqualTo(PanelOpenStatus.Superseded));
+            Assert.That(earlier.Panel, Is.Null);
+            Assert.That(earlier.Exception, Is.Null);
+            Assert.That(_provider.TakeCalls, Is.EqualTo(1));
+            Assert.That(_provider.Rents, Is.EqualTo(reopenDirect ? 0 : 1));
+            Assert.That(_provider.RequestDisposals, Is.EqualTo(2));
+            Assert.That(_provider.PrefabDisposals, Is.EqualTo(reopenDirect ? 1 : 2));
+
+            _provider.HeldAcquisition = 0;
+            yield return null;
+            Assert.That(later.Panel.Opens, Is.EqualTo(reopenDirect ? 2 : 1));
+            Assert.That(_provider.TakeCalls, Is.EqualTo(1));
+            Assert.That(_module.GetViews<YLPanelRequestProbe>(), Has.Count.EqualTo(1));
+            if (reopenDirect)
+            {
+                Assert.That(later.Panel, Is.SameAs(direct));
+                direct.Close();
+                Assert.That(_provider.PrefabDisposals, Is.EqualTo(2));
+                yield return null;
+                Assert.That(direct == null, Is.True, "A pinned direct instance cannot return to the cache.");
+            }
         }
 
         [UnityTest]
@@ -313,6 +528,74 @@ namespace YLFramework.Core.Tests
             Assert.That(later.Panel.Opens, Is.EqualTo(1));
             Assert.That(later.Panel.OpenedFrame, Is.GreaterThan(acceptedFrame));
             Assert.That(_provider.Discards, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator ViewDoesNotPublishAnInstanceIfReturningTheSourceLeaseFails()
+        {
+            var template = new GameObject("Owned View Source");
+            template.SetActive(false);
+            template.AddComponent<YLCoreUnobservedView>();
+            var error = new InvalidOperationException("view source release");
+            _provider = new Provider(template) { PrefabReleaseError = error };
+            CoreResourceAccess.Bind(_provider);
+            try
+            {
+                Assert.That(Assert.Throws<InvalidOperationException>(
+                    () => _module.LoadView<YLCoreUnobservedView>(Address)), Is.SameAs(error));
+                Assert.That(_module.GetViews<View>(), Is.Empty);
+                Assert.That(_provider.Discards, Is.EqualTo(1));
+
+                var request = _module.LoadViewAsync<YLCoreUnobservedView>(Address);
+                yield return Await(() => request.IsDone);
+                Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Failed));
+                Assert.That(request.Exception, Is.SameAs(error));
+                Assert.That(request.View, Is.Null);
+                Assert.That(_module.GetViews<View>(), Is.Empty);
+                Assert.That(_provider.RequestDisposals, Is.EqualTo(1));
+                Assert.That(_provider.PrefabDisposals, Is.EqualTo(2));
+                Assert.That(_provider.Discards, Is.EqualTo(2));
+            }
+            finally
+            {
+                Object.Destroy(template);
+            }
+        }
+
+        [Test]
+        public void ViewPreservesTheOriginalPrefabTypeFailureDuringCleanup()
+        {
+            _provider.PrefabReleaseError = new InvalidOperationException("view source cleanup");
+            var error = Assert.Throws<InvalidCastException>(() => _module.LoadView<YLCoreSmokeView>(Address));
+            Assert.That(error.Data["YLFramework.Core.CleanupException"], Is.SameAs(_provider.PrefabReleaseError));
+            Assert.That(_provider.PrefabDisposals, Is.EqualTo(1));
+            Assert.That(_module.GetViews<View>(), Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator ViewFormattingFailureStillCompletesAndRetainsTheReleaseError()
+        {
+            var primary = new UnformattableException();
+            var cleanup = new InvalidOperationException("view input cleanup");
+            _provider.TakeError = primary;
+            _provider.ReleaseError = cleanup;
+            var request = _module.LoadViewAsync<YLCoreSmokeView>(Address);
+            int notifications = 0;
+            request.AddCompleteEvent(_ => notifications++);
+            var task = request.AsTask();
+            yield return Await(() => request.IsDone);
+
+            Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Failed));
+            Assert.That(ReferenceEquals(request.Exception, primary), Is.True);
+            Assert.That(request.Error, Is.EqualTo(typeof(UnformattableException).FullName));
+            Assert.That(task.IsCompleted, Is.True);
+            Assert.That(task.Result, Is.SameAs(request));
+            Assert.That(notifications, Is.EqualTo(1));
+            Assert.That(_provider.RequestDisposals, Is.EqualTo(1));
+            Assert.That(_provider.PrefabDisposals, Is.EqualTo(1));
+            var errors = (AggregateException)primary.Data["YLFramework.Core.CleanupException"];
+            Assert.That(errors.InnerExceptions[0], Is.SameAs(cleanup));
+            Assert.That(errors.InnerExceptions[1].Message, Is.EqualTo("failed to format the first error"));
         }
 
         [UnityTest]
@@ -543,7 +826,15 @@ namespace YLFramework.Core.Tests
             public override string ToString() => throw new InvalidOperationException("failed to format the first error");
         }
 
-        private OpenPanelRequest<YLPanelRequestProbe> Open(int token) => _module.OpenPanelAsync<YLPanelRequestProbe, int>(Address, token, _root);
+        private OpenPanelRequest<YLPanelRequestProbe> Open(int token)
+        {
+            var request = _module.OpenPanelAsync<YLPanelRequestProbe, int>(Address, token, _root);
+            if (!_host)
+            {
+                _host = Object.FindFirstObjectByType<CoroutineStarter>();
+            }
+            return request;
+        }
 
         private static IEnumerator Await(Func<bool> completed)
         {
@@ -559,13 +850,16 @@ namespace YLFramework.Core.Tests
         {
             private readonly GameObject _prefab;
             internal bool Hold;
+            internal int HeldAcquisition;
             internal Action OnRent;
+            internal Action<string> OnProject;
             internal Action OnRequestAcquire;
             internal Action<string> OnRequestDispose;
             internal Action AfterSyncAcquire;
             internal Action BeforeInspectInstance;
             internal Exception TakeError;
             internal Exception ReleaseError;
+            internal Exception PrefabReleaseError;
             internal int Acquisitions;
             internal int RequestDisposals;
             internal int PrefabDisposals;
@@ -579,6 +873,7 @@ namespace YLFramework.Core.Tests
             public CoreResourceRequest<CorePrefabLease> AcquirePrefabAsync(string projectId, string address)
             {
                 Acquisitions++;
+                OnProject?.Invoke(projectId);
                 var request = new Request(this, address);
                 OnRequestAcquire?.Invoke();
                 return request;
@@ -600,16 +895,19 @@ namespace YLFramework.Core.Tests
             {
                 private readonly Provider _provider;
                 private readonly string _address;
+                private readonly int _acquisition;
                 private CorePrefabLease _lease;
                 private bool _disposed;
                 internal Request(Provider provider, string address)
                 {
                     this._provider = provider;
                     this._address = address;
+                    _acquisition = provider.Acquisitions;
                     _lease = new PrefabLease(provider);
                 }
-                public override CoreResourceStatus Status => _provider.Hold ? CoreResourceStatus.Pending : CoreResourceStatus.Succeeded;
-                public override float Progress => _provider.Hold ? .25f : 1;
+                private bool IsPending => _provider.Hold || _provider.HeldAcquisition == _acquisition;
+                public override CoreResourceStatus Status => IsPending ? CoreResourceStatus.Pending : CoreResourceStatus.Succeeded;
+                public override float Progress => IsPending ? .25f : 1;
                 public override CoreResourceException Error => null;
                 public override bool IsDisposed => _disposed;
                 public override event Action<CoreResourceRequest<CorePrefabLease>> Completed
@@ -679,6 +977,10 @@ namespace YLFramework.Core.Tests
                     {
                         _disposed = true;
                         _provider.PrefabDisposals++;
+                        if (_provider.PrefabReleaseError != null)
+                        {
+                            throw _provider.PrefabReleaseError;
+                        }
                     }
                 }
             }

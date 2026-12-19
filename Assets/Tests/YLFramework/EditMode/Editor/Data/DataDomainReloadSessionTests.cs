@@ -148,7 +148,7 @@ namespace YLFramework.Tests.Extensions.Data
                 var model = _store.CreateModel<Model>(3);
                 model.Value = round;
                 _store.SaveModel(model);
-                Assert.That(_store.LoadModel<Model>(3).Value, Is.EqualTo(round));
+                Assert.That(_store.ReadModel<Model>(3).Value.Value, Is.EqualTo(round));
                 Assert.Throws<IOException>(() => { using var competingOwner = new SaveStore(storageRoot); });
                 yield return null;
                 yield return new ExitPlayMode();
@@ -171,7 +171,7 @@ namespace YLFramework.Tests.Extensions.Data
                 int savedValue;
                 using (var reopened = new SaveStore(storageRoot))
                 {
-                    var coldModel = reopened.LoadModel<Model>(3);
+                    var coldModel = reopened.ReadModel<Model>(3).Value;
                     Assert.That(coldModel, Is.Not.SameAs(model), "The persisted value must not come from the old store cache.");
                     savedValue = coldModel.Value;
                 }

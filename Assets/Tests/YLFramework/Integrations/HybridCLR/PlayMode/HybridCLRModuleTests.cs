@@ -14,13 +14,15 @@ namespace YLFramework.Tests.Integrations.HybridCLR
     public sealed class HybridCLRProbeModule : Module
     {
         public static Action Starting;
+        internal Action Closing;
         public override string ProjectName
         {
             get => "hybridclr-test"; set
             {
             }
         }
-        public override void OnStart() => Starting?.Invoke();
+        protected override void OnStart() => Starting?.Invoke();
+        protected override void OnClose() => Closing?.Invoke();
     }
 
     public sealed class HybridCLRWaitingModule : Module
@@ -32,9 +34,6 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             }
         }
         public override string DefaultStartUpScene => "owned-pending-scene";
-        public override void OnStart()
-        {
-        }
     }
 
     public class HybridCLRModuleTests
@@ -147,14 +146,114 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         public IEnumerator ExactEntryTypeUsesCoreLifecycleAndBlocksDisposalUntilModuleIsClosed()
         {
             var request = _ownedRequest = _fixture.Loader.StartModuleAsync(HybridCLRLoaderTests.Address, Entry, typeof(HybridCLRProbeModule).FullName);
-            Assert.Throws<NotSupportedException>(() => request.Abort());
+            Assert.That(typeof(HybridCLRModuleRequest).GetMethod("Abort"), Is.Null);
             yield return request;
             Assert.That(request.Exception, Is.Null, request.Error);
             Assert.That(request.Module.State, Is.EqualTo(ModuleState.Running));
             Assert.Throws<InvalidOperationException>(() => _fixture.Loader.Dispose());
+            bool sawClosing = false;
+            ((HybridCLRProbeModule)request.Module).Closing = () =>
+            {
+                sawClosing = true;
+                Assert.Throws<InvalidOperationException>(_fixture.Loader.Dispose);
+            };
             request.Module.Close();
+            Assert.That(sawClosing, Is.True);
             _fixture.Loader.Dispose();
             Assert.That(_fixture.ResourcesSystem.IsAvailable, Is.True);
+        }
+
+        // 样例由专项导入。用本夹具的真实启动结果驱动其关闭入口，不在测试程序集静态引用选装样例。
+        private object CreateStartedSample(HybridCLRModuleRequest request)
+        {
+            var type = Type.GetType("YLFramework.Samples.HybridCLR.HybridCLRExample, YLFramework.HybridCLR.Sample.Host", true);
+            var sample = Activator.CreateInstance(type);
+            type.GetProperty("Startup").SetValue(sample, _fixture.Startup);
+            type.GetProperty("Loader").SetValue(sample, _fixture.Loader);
+            type.GetProperty("ModuleRequest").SetValue(sample, request);
+            return sample;
+        }
+
+        [UnityTest]
+        public IEnumerator SampleCloseCodeCannotCloseAnExternalRestart()
+        {
+            var request = _ownedRequest = _fixture.Loader.StartModuleAsync(
+                HybridCLRLoaderTests.Address, Entry, typeof(HybridCLRProbeModule).FullName);
+            yield return request;
+            Assert.That(request.Exception, Is.Null, request.Error);
+            var sample = CreateStartedSample(request);
+            request.Module.Close();
+            var external = ModuleManager.StartUpModule(request.Module);
+            Assert.That(external.IsCurrent, Is.True);
+            sample.GetType().GetMethod("CloseCode").Invoke(sample, null);
+            Assert.That(external.IsCurrent, Is.True, "CloseCode must not close another owner's registration.");
+            Assert.That(external.Module.State, Is.EqualTo(ModuleState.Running));
+            Assert.That(_fixture.ResourcesSystem.IsAvailable, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator SampleCloseAsyncAfterCloseCodePreservesExternalRestart()
+        {
+            var request = _ownedRequest = _fixture.Loader.StartModuleAsync(
+                HybridCLRLoaderTests.Address, Entry, typeof(HybridCLRProbeModule).FullName);
+            yield return request;
+            Assert.That(request.Exception, Is.Null, request.Error);
+            var sample = CreateStartedSample(request);
+            bool closedWithBarrier = false;
+            ((HybridCLRProbeModule)request.Module).Closing = () =>
+            {
+                Assert.Throws<InvalidOperationException>(_fixture.Loader.Dispose);
+                closedWithBarrier = true;
+            };
+            sample.GetType().GetMethod("CloseCode").Invoke(sample, null);
+            Assert.That(closedWithBarrier, Is.True);
+            Assert.That(request.Module.State, Is.EqualTo(ModuleState.Closed));
+            Assert.That(_fixture.ResourcesSystem.IsAvailable, Is.True);
+            ((HybridCLRProbeModule)request.Module).Closing = null;
+            var external = ModuleManager.StartUpModule(request.Module);
+            Assert.That(external.IsCurrent, Is.True);
+            using var shutdown = (ResourceRequest<bool>)sample.GetType().GetMethod("CloseAsync").Invoke(sample, null);
+            yield return HybridCLRLoaderTests.Wait(() => shutdown.IsDone, "Sample controlled stop");
+            Assert.That(shutdown.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), shutdown.Error?.ToString());
+            Assert.That(external.IsCurrent, Is.True, "Repeated sample cleanup must preserve the new registration.");
+            Assert.That(external.Module.State, Is.EqualTo(ModuleState.Running));
+        }
+
+        [UnityTest]
+        public IEnumerator ReopenedByExternalOwnerIsNotOurs()
+        {
+            var address = HybridCLRLoaderTests.Address;
+            var type = typeof(HybridCLRProbeModule);
+            var loader = _fixture.Loader;
+            var first = _ownedRequest = loader.StartModuleAsync(address, Entry, type.FullName);
+            yield return first;
+            Assert.That(first.Exception, Is.Null, first.Error);
+            Assert.Throws<InvalidOperationException>(loader.Dispose);
+            var instance = first.Module;
+            Assert.That(first.IsCurrent, Is.True);
+            instance.Close();
+            Assert.That(first.IsCurrent, Is.False);
+
+            var external = ModuleManager.StartUpModule(instance);
+            try
+            {
+                Assert.That(external.IsCurrent, Is.True);
+                Assert.That(first.IsCurrent, Is.False);
+                Assert.That(first.Module, Is.SameAs(instance));
+                Assert.That(first.Exception, Is.Null);
+                var conflict = loader.StartModuleAsync(address, Entry, type.FullName);
+                yield return conflict;
+                Assert.That(conflict.Exception, Is.TypeOf<InvalidOperationException>());
+                Assert.That(conflict.Module, Is.Null);
+                Assert.That(conflict.IsCurrent, Is.False);
+                Assert.DoesNotThrow(loader.Dispose);
+                Assert.That(ModuleManager.GetModule(type), Is.SameAs(instance));
+                Assert.That(instance.State, Is.EqualTo(ModuleState.Running));
+            }
+            finally
+            {
+                instance.Close();
+            }
         }
 
         [UnityTest]
@@ -165,6 +264,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var failed = _ownedRequest = _fixture.Loader.StartModuleAsync(HybridCLRLoaderTests.Address, Entry, typeof(HybridCLRProbeModule).FullName);
             yield return failed;
             Assert.That(failed.Exception, Is.SameAs(failure));
+            Assert.That(failed.Stage, Is.EqualTo("Module/OnStart"));
             Assert.That(failed.RequiresRestart, Is.False);
             Assert.That(ModuleManager.GetModule(typeof(HybridCLRProbeModule)), Is.Null);
             HybridCLRProbeModule.Starting = null;
@@ -290,6 +390,21 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             _ownedRequest.Module.Close();
             _fixture.Loader.Dispose();
             Assert.That(_fixture.ResourcesSystem.IsAvailable, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator EditorFastDisposesAfterAnExternalRestartOfTheSameInstance()
+        {
+            yield return InitializeWithoutCodeResources();
+            _ownedRequest = StartEditorModule(Entry, typeof(HybridCLRProbeModule).FullName);
+            yield return _ownedRequest;
+            Assert.That(_ownedRequest.Exception, Is.Null, _ownedRequest.Error);
+            var module = _ownedRequest.Module;
+            module.Close();
+            Assert.That(ModuleManager.StartUpModule(module).Exception, Is.Null);
+            Assert.DoesNotThrow(_fixture.Loader.Dispose);
+            Assert.That(module.State, Is.EqualTo(ModuleState.Running));
+            module.Close();
         }
 
         [UnityTest]

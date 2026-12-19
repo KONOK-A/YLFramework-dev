@@ -6,7 +6,10 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Playables;
+using UnityEngine.SceneManagement;
 using YLFramework.Buff;
 using YLFramework.Mission;
 using YLFramework.Skill;
@@ -323,6 +326,332 @@ namespace YLFramework.Tests.Extensions.Domain
         [TestCase("Skill")]
         [TestCase("Buff")]
         [TestCase("Mission")]
+        public void DeleteRootKeepsForeignContent(string module)
+        {
+            var rootPath = _folder + "/Root.asset";
+            string entryPath;
+            if (module == "Skill")
+            {
+                var root = ScriptableObject.CreateInstance<SkillsConfig>();
+                AssetDatabase.CreateAsset(root, rootPath);
+                SkillsConfigController.CreateSkillConfigData(typeof(SkillConfigData), root);
+                entryPath = AssetDatabase.GetAssetPath(root.skills.Single());
+            }
+            else if (module == "Buff")
+            {
+                var root = ScriptableObject.CreateInstance<BuffsConfig>();
+                AssetDatabase.CreateAsset(root, rootPath);
+                BuffsConfigController.CreateBuffConfigData(typeof(BuffConfigData), root);
+                entryPath = AssetDatabase.GetAssetPath(root.buffs.Single());
+            }
+            else
+            {
+                var root = ScriptableObject.CreateInstance<MissionsConfig>();
+                AssetDatabase.CreateAsset(root, rootPath);
+                MissionsConfigController.CreateMissionConfigData(typeof(MissionConfigData), root);
+                entryPath = AssetDatabase.GetAssetPath(root.missions.Single());
+            }
+
+            var generated = entryPath.Substring(0, entryPath.LastIndexOf('/'));
+            var guid = AssetDatabase.AssetPathToGUID(rootPath);
+            Assert.That(guid, Is.Not.Empty);
+            Assert.That(generated, Does.EndWith("/" + guid));
+            var foreignPath = generated + "/Foreign.asset";
+            var foreign = ScriptableObject.CreateInstance<EffectData>();
+            AssetDatabase.CreateAsset(foreign, foreignPath);
+            var foreignGuid = AssetDatabase.AssetPathToGUID(foreignPath);
+            var bytes = File.ReadAllBytes(foreignPath);
+            var subfolderGuid = AssetDatabase.CreateFolder(generated, "Unrelated");
+
+            Assert.That(AssetDatabase.DeleteAsset(rootPath), Is.True);
+            Assert.That(File.Exists(entryPath), Is.False);
+            Assert.That(AssetDatabase.AssetPathToGUID(foreignPath, AssetPathToGUIDOptions.OnlyExistingAssets), Is.EqualTo(foreignGuid));
+            Assert.That(AssetDatabase.AssetPathToGUID(generated + "/Unrelated", AssetPathToGUIDOptions.OnlyExistingAssets),
+                Is.EqualTo(subfolderGuid));
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(foreignPath));
+            Assert.That(AssetDatabase.DeleteAsset(generated), Is.True);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DelayedCleanupNeverDeletesAReplacementAtTheSamePath(bool moveExistingAsset)
+        {
+            var root = ScriptableObject.CreateInstance<SkillsConfig>();
+            var rootPath = _folder + "/Root.asset";
+            AssetDatabase.CreateAsset(root, rootPath);
+            SkillsConfigController.CreateSkillConfigData(typeof(SkillConfigData), root);
+            var folder = SkillsConfigController.GetSkillConfigDataPath(root);
+            var path = AssetDatabase.GetAssetPath(root.skills.Single());
+            var guid = AssetDatabase.AssetPathToGUID(path);
+            var replacementPath = _folder + "/Replacement.asset";
+            var replacement = ScriptableObject.CreateInstance<SkillConfigData>();
+            replacement.id = 7024;
+            if (moveExistingAsset)
+            {
+                AssetDatabase.CreateAsset(replacement, replacementPath);
+            }
+            string replacementGuid = AssetDatabase.AssetPathToGUID(replacementPath);
+
+            AssetDatabase.StartAssetEditing();
+            try
+            {
+                Assert.That(AssetDatabase.DeleteAsset(rootPath), Is.True);
+                Assert.That(File.Exists(path), Is.True, "清理必须等待 Unity 确认根删除。");
+                Assert.That(AssetDatabase.DeleteAsset(path), Is.True);
+                if (moveExistingAsset)
+                {
+                    Assert.That(AssetDatabase.MoveAsset(replacementPath, path), Is.Empty);
+                }
+                else
+                {
+                    // 同一批次原地重建时 Unity 可能沿用原 GUID，必须再核对对象与内容。
+                    AssetDatabase.CreateAsset(replacement, path);
+                }
+            }
+            finally
+            {
+                AssetDatabase.StopAssetEditing();
+            }
+
+            var actualGuid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets);
+            Assert.That(actualGuid, Is.Not.Empty);
+            if (moveExistingAsset)
+            {
+                Assert.That(actualGuid, Is.EqualTo(replacementGuid).And.Not.EqualTo(guid));
+            }
+            Assert.That(AssetDatabase.LoadAssetAtPath<SkillConfigData>(path).id, Is.EqualTo(7024));
+            Assert.That(AssetDatabase.DeleteAsset(folder), Is.True);
+        }
+
+        [TestCase("Skill")]
+        [TestCase("Buff")]
+        [TestCase("Mission")]
+        public void ManualRemovalOnlyUnlinksTheRowOwnedByAnotherRoot(string module)
+        {
+#if UNITY_6000_2_OR_NEWER
+            var state = new UnityEditor.IMGUI.Controls.TreeViewState<int>();
+#else
+            var state = new UnityEditor.IMGUI.Controls.TreeViewState();
+#endif
+            switch (module)
+            {
+                case "Skill":
+                    CheckUnlink<SkillsConfig, SkillConfigData>(root => root.skills, (row, owner) => row.parent = owner,
+                        (root, row) =>
+                        {
+                            using var tree = new SkillListTree(state, root);
+                            tree.Reload();
+                            tree.ConfirmDelete(new[] { row }, (_, _, _, _) => true);
+                        });
+                    break;
+                case "Buff":
+                    CheckUnlink<BuffsConfig, BuffConfigData>(root => root.buffs, (row, owner) => row.parent = owner,
+                        (root, row) =>
+                        {
+                            using var tree = new BuffListTree(state, root);
+                            tree.Reload();
+                            tree.ConfirmDelete(new[] { row }, (_, _, _, _) => true);
+                        });
+                    break;
+                case "Mission":
+                    CheckUnlink<MissionsConfig, MissionConfigData>(root => root.missions, (row, owner) => row.parent = owner,
+                        (root, row) =>
+                        {
+                            using var tree = new MissionListTree(state, root);
+                            tree.Reload();
+                            tree.ConfirmDelete(new[] { row }, (_, _, _, _) => true);
+                        });
+                    break;
+            }
+        }
+
+        private void CheckUnlink<TRoot, TRow>(Func<TRoot, List<TRow>> rows, Action<TRow, TRoot> setOwner,
+            Action<TRoot, TRow> remove) where TRoot : ScriptableObject where TRow : ScriptableObject
+        {
+            var borrower = ScriptableObject.CreateInstance<TRoot>();
+            var owner = ScriptableObject.CreateInstance<TRoot>();
+            AssetDatabase.CreateAsset(borrower, _folder + "/Borrower.asset");
+            AssetDatabase.CreateAsset(owner, _folder + "/Owner.asset");
+            var row = ScriptableObject.CreateInstance<TRow>();
+            typeof(TRow).GetField("id").SetValue(row, 7);
+            setOwner(row, owner);
+            AssetDatabase.AddObjectToAsset(row, borrower);
+            rows(borrower).Add(row);
+            rows(owner).Add(row);
+            EditorUtility.SetDirty(borrower);
+            EditorUtility.SetDirty(owner);
+            AssetDatabase.SaveAssetIfDirty(borrower);
+            AssetDatabase.SaveAssetIfDirty(owner);
+            var before = EditorJsonUtility.ToJson(row);
+            Assert.That(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(row, out var guid, out long id), Is.True);
+            remove(borrower, row);
+            Assert.That(rows(borrower), Is.Empty);
+            Assert.That(row && rows(owner).Single() == row, Is.True);
+            Assert.That(EditorJsonUtility.ToJson(row), Is.EqualTo(before));
+            Assert.That(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(row, out var after, out long localId), Is.True);
+            Assert.That((after, localId), Is.EqualTo((guid, id)));
+        }
+
+        [Test]
+        public void DeletingRootPreservesOnlyTheRowBorrowedByAnUnsavedScene()
+        {
+            Assert.That(Application.isBatchMode && File.Exists(".yl-owner.json"), Is.True,
+                "Only use the empty scene of an isolated YL test host.");
+            var previous = SceneManager.GetActiveScene();
+            bool shouldCreateScene = !string.IsNullOrEmpty(previous.path);
+            if (!shouldCreateScene)
+            {
+                Assert.That(previous.rootCount, Is.Zero);
+            }
+
+            var root = ScriptableObject.CreateInstance<SkillsConfig>();
+            var rootPath = _folder + "/Owner.asset";
+            AssetDatabase.CreateAsset(root, rootPath);
+            SkillsConfigController.CreateSkillConfigData(typeof(SkillConfigData), root);
+            SkillsConfigController.CreateSkillConfigData(typeof(SkillConfigData), root);
+            var generated = SkillsConfigController.GetSkillConfigDataPath(root);
+            var borrowed = root.skills[0];
+            var path = AssetDatabase.GetAssetPath(borrowed);
+            var guid = AssetDatabase.AssetPathToGUID(path);
+            var unused = AssetDatabase.GetAssetPath(root.skills[1]);
+            var scene = shouldCreateScene ? EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive) : previous;
+            GameObject host = null;
+            try
+            {
+                if (shouldCreateScene)
+                {
+                    Assert.That(SceneManager.SetActiveScene(scene), Is.True);
+                }
+                host = new GameObject("Skill reference");
+                Assert.That(host.scene, Is.EqualTo(scene));
+                var director = host.AddComponent<PlayableDirector>();
+                var key = new PropertyName("skill");
+                director.SetReferenceValue(key, borrowed);
+                EditorSceneManager.MarkSceneDirty(scene);
+                Assert.That(scene.path, Is.Empty);
+                Assert.That(scene.isDirty, Is.True);
+                Assert.That(director.GetReferenceValue(key, out var isAssigned), Is.SameAs(borrowed));
+                Assert.That(isAssigned, Is.True);
+
+                Assert.That(AssetDatabase.DeleteAsset(rootPath), Is.True);
+                Assert.That(AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets), Is.EqualTo(guid));
+                Assert.That(director.GetReferenceValue(key, out var isRetained) == borrowed && borrowed && isRetained, Is.True);
+                Assert.That(File.Exists(unused), Is.False);
+                Assert.That(scene.isDirty, Is.True);
+                Assert.That(scene.path, Is.Empty);
+            }
+            finally
+            {
+                if (host)
+                {
+                    UnityEngine.Object.DestroyImmediate(host);
+                }
+                if (shouldCreateScene)
+                {
+                    SceneManager.SetActiveScene(previous);
+                    EditorSceneManager.CloseScene(scene, true);
+                }
+                if (AssetDatabase.IsValidFolder(generated))
+                {
+                    Assert.That(AssetDatabase.DeleteAsset(generated), Is.True);
+                }
+            }
+        }
+
+        [Test]
+        public void DeletingRootProtectsTheLivePrefabStageBeforeSaving()
+        {
+            Assert.That(Application.isBatchMode && File.Exists(".yl-owner.json"), Is.True);
+            Assert.That(PrefabStageUtility.GetCurrentPrefabStage(), Is.Null);
+            var path = _folder + "/Borrower.prefab";
+            var host = new GameObject("Borrower", typeof(PlayableDirector));
+            try
+            {
+                Assert.That(PrefabUtility.SaveAsPrefabAsset(host, path), Is.Not.Null);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+
+            var root = ScriptableObject.CreateInstance<SkillsConfig>();
+            string ownerPath = _folder + "/Owner.asset";
+            AssetDatabase.CreateAsset(root, ownerPath);
+            SkillsConfigController.CreateSkillConfigData(typeof(SkillConfigData), root);
+            var generated = SkillsConfigController.GetSkillConfigDataPath(root);
+            var row = root.skills[0];
+            var rowPath = AssetDatabase.GetAssetPath(row);
+            var guid = AssetDatabase.AssetPathToGUID(rowPath);
+            var bytes = File.ReadAllBytes(path);
+            var stage = PrefabStageUtility.OpenPrefab(path);
+            try
+            {
+                Assert.That(stage.assetPath, Is.EqualTo(path));
+                Assert.That(PrefabStageUtility.GetCurrentPrefabStage(), Is.SameAs(stage), "Prefab stage must be current.");
+                var director = stage.prefabContentsRoot.GetComponent<PlayableDirector>();
+                var key = new PropertyName("skill");
+                row = AssetDatabase.LoadAssetAtPath<SkillConfigData>(rowPath);
+                Assert.That(row != null, Is.True, "The row must exist after opening the prefab stage.");
+                director.SetReferenceValue(key, row);
+                Assert.That(director.GetReferenceValue(key, out var isAssigned), Is.SameAs(row), "The stage must hold the row.");
+                Assert.That(isAssigned, Is.True);
+                Assert.That(AssetDatabase.GetDependencies(path), Does.Not.Contain(rowPath));
+                Assert.That(AssetDatabase.DeleteAsset(ownerPath), Is.True);
+                Assert.That(AssetDatabase.AssetPathToGUID(rowPath, AssetPathToGUIDOptions.OnlyExistingAssets), Is.EqualTo(guid));
+                Assert.That(director.GetReferenceValue(key, out var isRetained) == row && row && isRetained, Is.True);
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
+                director.ClearReferenceValue(key);
+            }
+            finally
+            {
+                if (stage && PrefabStageUtility.GetCurrentPrefabStage() == stage)
+                {
+                    StageUtility.GoToMainStage();
+                }
+                if (AssetDatabase.IsValidFolder(generated))
+                {
+                    Assert.That(AssetDatabase.DeleteAsset(generated), Is.True);
+                }
+            }
+        }
+
+        [Test]
+        public void DeletingRootLeavesSharedAndMultiObjectFilesUntouched()
+        {
+            var root = ScriptableObject.CreateInstance<SkillsConfig>();
+            var borrower = ScriptableObject.CreateInstance<SkillsConfig>();
+            var rootPath = _folder + "/Owner.asset";
+            AssetDatabase.CreateAsset(root, rootPath);
+            AssetDatabase.CreateAsset(borrower, _folder + "/Borrower.asset");
+            SkillsConfigController.CreateSkillConfigData(typeof(SkillConfigData), root);
+            SkillsConfigController.CreateSkillConfigData(typeof(SkillConfigData), root);
+            var shared = root.skills[0];
+            var composite = root.skills[1];
+            borrower.skills.Add(shared);
+            EditorUtility.SetDirty(borrower);
+            AssetDatabase.SaveAssetIfDirty(borrower);
+            var extra = ScriptableObject.CreateInstance<EffectData>();
+            AssetDatabase.AddObjectToAsset(extra, composite);
+            EditorUtility.SetDirty(composite);
+            AssetDatabase.SaveAssetIfDirty(composite);
+            var generated = SkillsConfigController.GetSkillConfigDataPath(root);
+            var compositePath = AssetDatabase.GetAssetPath(composite);
+            var compositeGuid = AssetDatabase.AssetPathToGUID(compositePath);
+            var sharedPath = AssetDatabase.GetAssetPath(shared);
+            var sharedGuid = AssetDatabase.AssetPathToGUID(sharedPath);
+
+            Assert.That(AssetDatabase.DeleteAsset(rootPath), Is.True);
+            Assert.That(AssetDatabase.AssetPathToGUID(sharedPath, AssetPathToGUIDOptions.OnlyExistingAssets), Is.EqualTo(sharedGuid));
+            Assert.That(borrower.skills[0], Is.SameAs(AssetDatabase.LoadAssetAtPath<SkillConfigData>(sharedPath)));
+            Assert.That(AssetDatabase.AssetPathToGUID(compositePath, AssetPathToGUIDOptions.OnlyExistingAssets),
+                Is.EqualTo(compositeGuid));
+            Assert.That(AssetDatabase.LoadAllAssetsAtPath(compositePath), Does.Contain(extra));
+            Assert.That(AssetDatabase.DeleteAsset(generated), Is.True);
+        }
+
+        [TestCase("Skill")]
+        [TestCase("Buff")]
+        [TestCase("Mission")]
         public void RootDeletionUsesItsOwnGeneratedDirectoryAndPreservesExternalAssets(string module)
         {
             var external = ScriptableObject.CreateInstance<EffectData>();
@@ -400,9 +729,14 @@ namespace YLFramework.Tests.Extensions.Domain
             int copiedId;
             try
             {
-                copiedId = (int)treeType.GetMethod("Copy" + module, BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(tree, new[] { module == "Skill" ? (object)(int)id.GetValue(first) : first });
+                var targets = Array.CreateInstance(dataType, 1);
+                targets.SetValue(first, 0);
+                treeType.GetMethod("Duplicate", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(tree, new object[] { targets });
                 Assert.That(Values().Count, Is.EqualTo(2));
+                copiedId = (int)id.GetValue(Values()[1]);
+                Assert.That(copiedId, Is.GreaterThan((int)id.GetValue(first)));
+                Assert.That(tree.GetSelection(), Is.EqualTo(new[] { copiedId }));
                 tree.Reload();
                 var basis = treeType.BaseType;
                 // 调用实际TreeView准备/放置路径，不冒称物理鼠标拖拽。

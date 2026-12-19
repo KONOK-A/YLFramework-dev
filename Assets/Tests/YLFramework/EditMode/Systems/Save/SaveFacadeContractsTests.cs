@@ -81,7 +81,7 @@ namespace YLFramework.Tests.SavePackage
             store.SaveObject(new Payload { Number = 17 }, "player", item.SaveId);
             store.SaveGlobalSetting(new Payload { Number = 9 }, "settings");
             SaveManager.Close();
-            Assert.That(SaveManager.Store.LoadObject<Payload>("player", item.SaveId).Number, Is.EqualTo(17));
+            Assert.That(SaveManager.Store.ReadObject<Payload>("player", item.SaveId).Value.Number, Is.EqualTo(17));
             Assert.That(SaveManager.Store.LoadGlobalSetting<Payload>("settings").Number, Is.EqualTo(9));
             Assert.That(SaveManager.Store.GetAllSaveItems().Count, Is.EqualTo(1));
         }
@@ -92,7 +92,7 @@ namespace YLFramework.Tests.SavePackage
             var item = await SaveManager.Store.CreateSaveItemAsync(6);
             await SaveManager.Store.SaveObjectAsync(new Payload { Number = 81 }, "player", 6);
             SaveManager.Close();
-            Assert.That((await SaveManager.Store.LoadObjectAsync<Payload>("player", 6)).Number, Is.EqualTo(81));
+            Assert.That((await SaveManager.Store.ReadObjectAsync<Payload>("player", 6)).Value.Number, Is.EqualTo(81));
             await SaveManager.Store.SaveGlobalSettingAsync(new Payload { Number = 4 }, "options");
             Assert.That(SaveManager.Store.LoadGlobalSetting<Payload>("options").Number, Is.EqualTo(4));
             await SaveManager.Store.DeleteSaveItemAsync(item.SaveId);

@@ -64,7 +64,7 @@ namespace YLFramework.UI
             }
         }
         /// <summary>窗口会话退出或加载回滚时结束取色会话，解除选择器对调用方回调的持有。</summary>
-        public override void OnRemove()
+        protected override void OnRemove()
         {
             if (selector)
             {

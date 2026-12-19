@@ -88,7 +88,8 @@ _scope.ReplaceNamed("refresh", 2, () => Debug.Log("replacement"));
 ```
 
 - 名称须非空白，使用 Ordinal；活跃同名投递拒绝，不同 Scope 和 Action 可同名。提供 Contains、TryGet(out TimerHandle)、按名 Cancel/Pause/Resume，以及秒/帧匿名和命名入口。
-- ReplaceNamed 先校验，再取消旧责任；取消通知内新同名投递优先，外层返回默认句柄，不覆盖新任务。失败不回滚已取消的旧任务。
+- `ReplaceNamed` 和 `ReplaceNamedFrames` 先校验参数和截止时间，再取消旧任务。参数非法或截止时间溢出时，旧任务仍有效。
+- 取消回调中成功投递的同名任务优先，外层返回默认句柄。若回调捕获了嵌套替换的截止时间溢出，外层合法替换仍可继续。正式登记时会按最新时钟重新计算截止时间，已取消的任务不会因后续失败而恢复。
 - CancelAll 捕获并尝试本轮全部责任，重入新增留下一轮；Scope 仍可复用。Dispose 先永久关闭再清理，关闭后不接受投递。
 - Scope 不创建独立调度器，不自动绑定任意场景或对象。同会话 host 重建后可显式重投，旧 Scope/复用槽不跨新 session 收养。手动 Scope 永久绑定显式实例。
 
@@ -111,7 +112,7 @@ group.Clear(); // 取消并释放已交付的旧句柄，不改变 Scope 归属�
 
 ## 宿主与生命周期
 
-首次在有效 Play 会话投递时，框架创建跨场景宿主 `YLFramework.Timing.TimerDriver`。查询、控制和清理不会创建宿主。非 Play 会话、应用退出或默认宿主不可运行时，投递抛出 `InvalidOperationException`。
+秒和帧入口在获取默认宿主前校验延迟、间隔、次数和适用的时钟。非法请求不会创建宿主。首次在有效 Play 会话投递时，框架创建跨场景宿主 `YLFramework.Timing.TimerDriver`。查询、控制和清理不会创建宿主。非 Play 会话、应用退出或默认宿主不可运行时，投递抛出 `InvalidOperationException`。
 
 停用宿主会终止本轮任务，重新启用不会恢复。需要重新投递时，先由应用调用 `Timer.Shutdown()`，再建立新的计时会话。
 

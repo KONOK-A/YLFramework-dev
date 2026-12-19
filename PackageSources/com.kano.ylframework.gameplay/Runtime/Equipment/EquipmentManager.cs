@@ -36,6 +36,17 @@ namespace YLFramework.Equipment
             internal bool IsClosing;
         }
 
+        private sealed class Definition
+        {
+            internal Config Owner;
+            internal EquipmentConfigData Data;
+            internal Type RuntimeType;
+            internal int Slot;
+            internal string ClassName;
+            internal string ProjectName;
+            internal string AssetName;
+        }
+
         /// <summary>关联装备实例、定义来源、挂接状态与归还责任，不把这些运行状态写入共享定义。</summary>
         private sealed class Record
         {
@@ -61,6 +72,7 @@ namespace YLFramework.Equipment
             internal long Revision;
         }
 
+        private static readonly Dictionary<int, Definition> _definitions = new();
         private static readonly Dictionary<string, Config> _configs = new(StringComparer.Ordinal);
         private static readonly Dictionary<IEquipment, Record> _records = new(Identity<IEquipment>.Instance);
         private static readonly Dictionary<Type, ObjectPool<IEquipment>> _pools = new();
@@ -195,10 +207,11 @@ namespace YLFramework.Equipment
             record.Config != null && record.Config.IsClosing || _retiredConfigs.Any(config => DependsOn(record, config));
 
         /// <summary>校验后登记共享配表；直接传入的资产由调用方保活，不转移资产所有权。</summary>
-        public static void AddConfig(EquipmentsConfig config) => Run(() => AddConfigCore(config));
+        /// <returns>首次登记返回 true，由本次登记者负责移除。重复登记返回 false。</returns>
+        public static bool AddConfig(EquipmentsConfig config) => Run(() => AddConfigCore(config) != null);
 
         /// <summary>检查配表名称、全局 ID 与创建配置，全部通过后才发布登记。</summary>
-        private static void AddConfigCore(EquipmentsConfig root)
+        private static Config AddConfigCore(EquipmentsConfig root)
         {
             Admit();
             if (!root)
@@ -213,7 +226,7 @@ namespace YLFramework.Equipment
 
             if (_configs.Values.Any(config => ReferenceEquals(config.Root, root)))
             {
-                return;
+                return null;
             }
 
             if (_configs.ContainsKey(root.name))
@@ -222,7 +235,8 @@ namespace YLFramework.Equipment
             }
 
             int generation = _configLoads.Generation;
-            var ids = new HashSet<int>();
+            var registration = new Config { Root = root, Name = root.name };
+            var pending = new Dictionary<int, Definition>();
             foreach (var data in root.Equipments)
             {
                 if (!data)
@@ -230,44 +244,58 @@ namespace YLFramework.Equipment
                     throw new InvalidOperationException($"Equipment '{root.name}' contains a missing row.");
                 }
 
-                if (!ids.Add(data.id) || Find(data.id, out _) != null)
+                if (pending.ContainsKey(data.id) || _definitions.ContainsKey(data.id))
                 {
                     throw new InvalidOperationException($"Equipment '{root.name}': duplicate ID {data.id}.");
                 }
 
-                Validate(data);
+                pending.Add(data.id, new Definition
+                {
+                    Owner = registration,
+                    Data = data,
+                    RuntimeType = Validate(data),
+                    Slot = pending.Count,
+                    ClassName = data.equipmentClassFullName,
+                    ProjectName = data.projectName,
+                    AssetName = data.assetName
+                });
             }
 
             _configLoads.RequireCurrent(generation);
-            _configs.Add(root.name, new Config { Root = root, Name = root.name });
+            _configs.Add(registration.Name, registration);
+            foreach (var pair in pending)
+            {
+                _definitions.Add(pair.Key, pair.Value);
+            }
+            return registration;
         }
 
         /// <summary>只同步登记已加载装备配表，冷资源明确抛 InProgress；根租约保留到配表及相关实例收尾。</summary>
         /// <param name="resources">已初始化的资源系统。</param>
         /// <param name="address">装备配表的正式资源地址。</param>
-        public static void LoadConfig(ResourceSystem resources, ResourceAddress address) => Run(() =>
+        public static EquipmentsConfig LoadConfig(ResourceSystem resources, ResourceAddress address) => Run(() =>
         {
             Admit();
-            _configLoads.Load(resources, address,
+            return _configLoads.Load(resources, address,
                 "The Equipment config is not loaded. Use LoadConfigAsync: ");
         });
 
         /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
-        public static async Task LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
+        /// <returns>实际登记的配表根。重复取得同一根时不增加登记或移除责任。</returns>
+        public static async Task<EquipmentsConfig> LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             Admit();
             if (resources == null)
             {
                 throw new ArgumentNullException(nameof(resources));
             }
-            await _configLoads.LoadAsync(resources, address);
+            return await _configLoads.LoadAsync(resources, address);
         }
 
         private static bool TryRegisterConfig(AssetLease<EquipmentsConfig> lease) => Run(() =>
         {
-            AddConfigCore(lease.Asset);
-            var config = _configs.Values.First(candidate => ReferenceEquals(candidate.Root, lease.Asset));
-            if (config.Lease != null)
+            var config = AddConfigCore(lease.Asset);
+            if (config == null)
             {
                 return false;
             }
@@ -283,28 +311,30 @@ namespace YLFramework.Equipment
         /// <summary>查询已登记配表中的共享装备定义，不创建实例；未找到时返回 null。</summary>
         public static EquipmentConfigData GetEquipmentInfo(int id) => Find(id, out _);
 
-        /// <summary>从有效的已登记配表中查找 ID，并返回其登记记录。</summary>
+        /// <summary>运行查询只核对登记时的槽位、ID 与创建参数，改变定义后须重新登记。</summary>
         private static EquipmentConfigData Find(int id, out Config owner)
         {
-            foreach (var config in _configs.Values)
+            owner = null;
+            if (!_definitions.TryGetValue(id, out var entry) || !entry.Data || !entry.Owner.Root)
             {
-                if (!config.Root)
-                {
-                    continue;
-                }
-
-                var data = config.Root.GetEquipmentConfigData(id);
-                if (!data)
-                {
-                    continue;
-                }
-
-                owner = config;
-                return data;
+                return null;
             }
 
-            owner = null;
-            return null;
+            var data = entry.Data;
+            var rows = entry.Owner.Root.Equipments;
+            if (data.id != id || entry.Slot >= rows.Count || !ReferenceEquals(rows[entry.Slot], data))
+            {
+                return null;
+            }
+            if (entry.RuntimeType == null
+                ? data.equipmentType != EquipmentType.Asset || data.projectName != entry.ProjectName || data.assetName != entry.AssetName
+                : data.equipmentType != EquipmentType.Script || data.equipmentClassFullName != entry.ClassName)
+            {
+                return null;
+            }
+
+            owner = entry.Owner;
+            return data;
         }
 
         /// <summary>按登记名称撤销配表并收尾依赖装备，名称未命中时不处理。</summary>
@@ -323,6 +353,10 @@ namespace YLFramework.Equipment
             _aggregateReturns = true;
             config.IsClosing = true;
             _configs.Remove(config.Name);
+            foreach (var pair in _definitions.Where(pair => pair.Value.Owner == config).ToArray())
+            {
+                _definitions.Remove(pair.Key);
+            }
             _retiredConfigs.Add(config);
             var errors = new List<Exception>();
             foreach (var pending in _creating.ToArray())
@@ -391,7 +425,6 @@ namespace YLFramework.Equipment
             var data = Find(equipmentId, out var config);
             if (!data)
                 throw new InvalidOperationException($"Equipment definition not found: {equipmentId}");
-            Validate(data);
             if (data.equipmentType == EquipmentType.Script)
                 return equip ? CreateAndEquip(host, equipmentId) : CreateEquipment(equipmentId);
 
@@ -428,7 +461,7 @@ namespace YLFramework.Equipment
                 throw new InvalidOperationException($"Equipment definition not found: {equipmentId}");
             }
 
-            var type = Validate(data);
+            var type = _definitions[equipmentId].RuntimeType;
             var record = new Record
             {
                 Config = config,
@@ -482,7 +515,7 @@ namespace YLFramework.Equipment
 
                 _returnedEquipment.Remove(record.Value);
                 _records.Add(record.Value, record);
-                if (config.IsClosing || _isStopping)
+                if (config.IsClosing || _isStopping || !ReferenceEquals(Find(equipmentId, out _), data))
                 {
                     throw new InvalidOperationException("Equipment creation was cancelled by domain closure.");
                 }
@@ -492,7 +525,8 @@ namespace YLFramework.Equipment
                 // 在进入 OnLoaded 前记为已加载，使初始化回调失败时仍能尝试 OnUnloaded 清理。
                 record.IsLoaded = true;
                 record.Value.OnLoaded();
-                if (config.IsClosing || record.IsReleaseRequested || record.IsEquipCancelled || _isStopping || !IsAlive(record.Value))
+                if (config.IsClosing || record.IsReleaseRequested || record.IsEquipCancelled || _isStopping ||
+                    !IsAlive(record.Value) || !ReferenceEquals(Find(equipmentId, out _), data))
                 {
                     throw new InvalidOperationException("Equipment creation was cancelled during OnLoaded.");
                 }
@@ -856,6 +890,7 @@ namespace YLFramework.Equipment
                 _retiredConfigs.Add(config);
             }
 
+            _definitions.Clear();
             _configs.Clear();
             var errors = new List<Exception>();
             _configLoads.CancelAll(errors);

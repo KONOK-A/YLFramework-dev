@@ -1,10 +1,11 @@
 using System;
+using System.Collections.Generic;
 using YLFramework.Pooling;
 
 namespace YLFramework.Core
 {
     /// <summary>维护 Module 内按具体类型唯一的 Controller 注册，并在初始化失败时撤销本次归属。</summary>
-    internal class ControllerManager
+    internal static class ControllerManager
     {
         /// <summary>先建立可查询的归属再调用初始化，失败时退出该对象并保留原始异常。</summary>
         internal static void AddController(Module module, Controller controller)
@@ -52,7 +53,7 @@ namespace YLFramework.Core
             controller.IsInitializing = true;
             try
             {
-                controller.OnInit();
+                controller.InvokeInit();
                 controller.IsInitializing = false;
             }
             catch (Exception initializationError)
@@ -64,7 +65,7 @@ namespace YLFramework.Core
                 }
                 catch (Exception cleanupError)
                 {
-                    StartUpModuleRequest.AttachCleanupError(initializationError, cleanupError);
+                    RequestErrors.AttachCleanupError(initializationError, cleanupError);
                 }
                 throw;
             }
@@ -116,7 +117,7 @@ namespace YLFramework.Core
             controller.IsExiting = true;
             try
             {
-                controller.OnExit();
+                controller.InvokeExit();
             }
             finally
             {
@@ -135,16 +136,10 @@ namespace YLFramework.Core
         internal static Controller GetController(Module module, Type controllerType)
         {
             ValidateControllerType(controllerType);
-            Controller controller;
-            if (module.Controllers.TryGetValue(controllerType, out controller))
-            {
-                return controller;
-            }
-
-            return null;
+            return module.Controllers.TryGetValue(controllerType, out var controller) ? controller : null;
         }
 
-        internal static Controller LoadController(Module module, Type controllerType)
+        internal static Controller GetOrCreateController(Module module, Type controllerType)
         {
 
             Controller controller = GetController(module, controllerType);
@@ -152,18 +147,13 @@ namespace YLFramework.Core
             {
                 if (controller.IsExiting)
                 {
-                    throw new InvalidOperationException("Cannot load a Controller during exit.");
+                    throw new InvalidOperationException("Cannot get or create a Controller during exit.");
                 }
 
                 return controller;
             }
 
             return CreateController(module, controllerType);
-        }
-
-        internal static T LoadController<T>(Module module) where T : Controller
-        {
-            return LoadController(module, typeof(T)) as T;
         }
 
         /// <summary>只退出快照中的那次注册，重入时同一实例可以重新登记。</summary>
@@ -211,6 +201,8 @@ namespace YLFramework.Core
             }
 
             Controller controller;
+            var registration = module.Registration;
+            ulong version;
             module.BeginObjectTransaction();
             try
             {
@@ -223,19 +215,34 @@ namespace YLFramework.Core
                     module.CreatingControllers.Remove(controllerType);
                 }
                 AddController(module, controller);
-
-                return controller;
+                version = controller.RegistrationVersion;
             }
             finally
             {
                 module.EndObjectTransaction();
             }
+
+            if (!ModuleManager.IsRegistered(module, registration) || !ReferenceEquals(controller.Module, module) ||
+                controller.RegistrationVersion != version)
+            {
+                throw new InvalidOperationException("Controller registration ended during initialization.");
+            }
+            return controller;
         }
 
-
-        internal static T CreateController<T>(Module module) where T : Controller
+        internal static void ExitAll(Module module, List<Exception> errors)
         {
-            return CreateController(module, typeof(T)) as T;
+            foreach (var controller in new List<Controller>(module.Controllers.Values))
+            {
+                try
+                {
+                    RemoveController(module, controller);
+                }
+                catch (Exception error)
+                {
+                    errors.Add(error);
+                }
+            }
         }
 
         /// <summary>拒绝空类型及非 Controller 类型；具体可构造性由创建入口继续检查。</summary>

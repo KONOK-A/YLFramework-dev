@@ -119,7 +119,7 @@ namespace YLFramework.Tests.Audio
             options.Loop = true;
             var handles = new[]
             {
-                AudioKit.PlaySound(_clip, options, (_, __) => callbacks++),
+                AudioKit.PlaySound(_clip, options, onFinished: (_, __) => callbacks++),
                 AudioKit.PlayMusic(_clip, onFinished: (_, __) => callbacks++),
                 AudioKit.PlayVoice(_clip, loop: true, onFinished: (_, __) => callbacks++)
             };

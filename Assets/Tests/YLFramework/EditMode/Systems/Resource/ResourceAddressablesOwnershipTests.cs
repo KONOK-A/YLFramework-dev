@@ -657,21 +657,21 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
-        public IEnumerator FailedAudioAssemblyCannotTurnIntoSuccessfulStartupOnRetry()
+        public IEnumerator InvalidAudioProjectCannotPoisonAnAlreadyDeliveredStartup()
         {
-            var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false, audioProjects: new[] { "invalid/project" });
+            using var startup = new ResourceStartup(bindCoreResourceProvider: false);
             using var first = startup.StartAsync();
             yield return Wait(first);
-            Assert.That(first.Status, Is.EqualTo(ResourceRequestStatus.Failed));
-            var resources = startup.Resources;
-            Assert.That(resources, Is.Not.Null);
+            var resources = first.TakeResult().Resources;
+            Assert.That(resources.AudioProviderCount, Is.Zero);
+            Assert.Throws<ArgumentException>(() => resources.GetAudioClipProvider("invalid/project"));
+            Assert.That(resources.AudioProviderCount, Is.Zero);
             Assert.That(resources.IsAvailable && startup.OwnsResourceSystem, Is.True);
-            Assert.That(startup.AudioProviders, Is.Empty);
             using var retried = startup.StartAsync();
             yield return Wait(retried);
-            Assert.That(retried.Status, Is.EqualTo(ResourceRequestStatus.Failed), "A ready service is not proof that the requested startup assembly completed.");
-            Assert.That(retried.Error.Kind, Is.EqualTo(first.Error.Kind));
-            Assert.That(startup.Resources, Is.SameAs(resources));
+            Assert.That(retried.TakeResult().Resources, Is.SameAs(resources));
+            var provider = resources.GetAudioClipProvider("ownership");
+            Assert.That(resources.GetAudioClipProvider("ownership"), Is.SameAs(provider));
             using var stop = startup.StopAsync();
             yield return Wait(stop);
             Assert.That(stop.TakeResult(), Is.True);
@@ -710,20 +710,25 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
-        public IEnumerator FailedAudioAssemblyDoesNotPublishOrRemoveAnExternalCoreBinding()
+        public IEnumerator FailedCoreAssemblyDoesNotPublishOrRemoveAnExternalBinding()
         {
             var foreign = new ForeignCoreBinding();
             CoreResourceAccess.Bind(foreign);
             try
             {
-                var startup = new ResourceStartup(new ResourceConfiguration(), audioProjects: new[] { "invalid/project" });
+                using var startup = new ResourceStartup();
                 using var failed = startup.StartAsync();
                 yield return Wait(failed);
                 Assert.That(failed.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+                Assert.That(failed.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
+                Assert.That(startup.Resources, Is.Null);
+                Assert.That(startup.OwnsResourceSystem, Is.True);
                 var afterFailure = CoreResourceAccess.Provider;
                 using var retried = startup.StartAsync();
                 yield return Wait(retried);
                 Assert.That(retried.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+                Assert.That(retried.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
+                Assert.That(startup.Resources, Is.Null);
                 var afterRetry = CoreResourceAccess.Provider;
                 using var stop = startup.StopAsync();
                 yield return Wait(stop);

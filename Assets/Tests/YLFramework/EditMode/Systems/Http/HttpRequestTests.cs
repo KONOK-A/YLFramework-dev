@@ -50,7 +50,7 @@ namespace YLFramework.Tests.Http
         [Test]
         public void RefusedStartCompletesInsteadOfLeavingUnownedTransportPending()
         {
-            var request = HttpManager.PostBody("http://127.0.0.1:1/", "{}", null);
+            var request = HttpManager.PostBody("http://127.0.0.1:1/", "{}");
             Assert.That(request.IsDone, Is.True, "Non-Play execution must reject and release its request.");
             Assert.That(request.Error, Is.Not.Null.And.Not.Empty);
             Assert.That(request.Status, Is.EqualTo(HttpRequestStatus.Invalidated));
@@ -139,11 +139,23 @@ namespace YLFramework.Tests.Http
             }
         }
 
+        [TestCase(-1)]
+        [TestCase(int.MaxValue / 1000 + 1)]
+        public void InvalidTimeoutFailsBeforeConstructingTheTransport(int timeoutSeconds)
+        {
+            var request = HttpManager.Get("http://127.0.0.1:1/", timeoutSeconds: timeoutSeconds);
+            Assert.That(request.IsDone, Is.True);
+            Assert.That(request.Status, Is.EqualTo(HttpRequestStatus.Failed));
+            Assert.That(request.Exception, Is.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(((ArgumentOutOfRangeException)request.Exception).ParamName, Is.EqualTo("timeoutSeconds"));
+            Assert.That(request.ResponseCode, Is.Zero);
+        }
+
         [Test]
         public void ConstructionAndJsonArgumentErrorsReturnStableFailedRequests()
         {
-            var invalidUri = HttpManager.Get("not an absolute URI", null, null);
-            var nullJson = HttpManager.PostBody("http://127.0.0.1:1/", null, null);
+            var invalidUri = HttpManager.Get("not an absolute URI");
+            var nullJson = HttpManager.PostBody("http://127.0.0.1:1/", null);
             foreach (var request in new[] { invalidUri, nullJson })
             {
                 Assert.That(request.Status, Is.EqualTo(HttpRequestStatus.Failed));

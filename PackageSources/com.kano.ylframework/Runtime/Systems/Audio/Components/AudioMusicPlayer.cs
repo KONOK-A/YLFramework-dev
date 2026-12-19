@@ -72,7 +72,8 @@ namespace YLFramework.Audio
             }
 
             var handle = crossFadeOnPlay
-                ? AudioKit.CrossFadeMusicWithSnapshot(clip, crossFadeDuration, options, ignoreTimeScale: crossFadeIgnoreTimeScale, curve: crossFadeCurve)
+                ? AudioKit.CrossFadeMusicWithSnapshot(clip,
+                    new MusicTransition(crossFadeDuration, crossFadeIgnoreTimeScale, crossFadeCurve), options)
                 : AudioKit.PlaySlotWithSnapshot(clip, true, options, null, null);
             // 保留该 lease 供 Stop/OnDisable 使用，并移除已经结束的 lease。
             for (var i = _owned.Count - 1; i >= 0; i--)

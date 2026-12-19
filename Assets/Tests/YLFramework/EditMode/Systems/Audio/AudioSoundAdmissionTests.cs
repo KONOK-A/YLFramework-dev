@@ -147,7 +147,7 @@ namespace YLFramework.Tests.Audio
             var finished = 0;
             for (var i = 0; i < 8; i++)
             {
-                Assert.IsFalse(AudioKit.PlaySound(_other, Loop(), (_, __) => finished++, (_, __) => started++).IsValid);
+                Assert.IsFalse(AudioKit.PlaySound(_other, Loop(), onFinished: (_, __) => finished++, onStarted: (_, __) => started++).IsValid);
             }
 
             Assert.IsTrue(first.IsPaused);
@@ -157,7 +157,7 @@ namespace YLFramework.Tests.Audio
             Assert.AreEqual(0, finished);
             Assert.IsTrue(AudioKit.Channels.CanPlay(_other.GetInstanceID(), mode, Time.frameCount));
             first.Stop();
-            var admitted = AudioKit.PlaySound(_other, Loop(), (_, __) => finished++, (_, __) => started++);
+            var admitted = AudioKit.PlaySound(_other, Loop(), onFinished: (_, __) => finished++, onStarted: (_, __) => started++);
             Assert.IsTrue(admitted.IsValid, "Different clips with the same name have independent deduplication records.");
             Assert.AreEqual(1, started);
             Assert.AreEqual(0, finished);
@@ -169,11 +169,11 @@ namespace YLFramework.Tests.Audio
         {
             AudioKit.SoundConcurrency = Concurrency(2, SoundOverflowPolicy.StopOldest);
             var finished = 0;
-            var first = AudioKit.PlaySound(_clip, Loop(), (_, __) => finished++);
+            var first = AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finished++);
             first.Pause();
             AudioKit.Settings.IsSoundMuted.Value = true;
-            var second = AudioKit.PlaySound(_other, Loop(), (_, __) => finished++);
-            var third = AudioKit.PlaySound(_clip, Loop(), (_, __) => finished++);
+            var second = AudioKit.PlaySound(_other, Loop(), onFinished: (_, __) => finished++);
+            var third = AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finished++);
             Assert.IsFalse(first.IsValid, "The oldest admitted request is evicted, not a HashSet-dependent candidate.");
             Assert.IsTrue(second.IsValid);
             Assert.IsTrue(third.IsValid);
@@ -196,7 +196,7 @@ namespace YLFramework.Tests.Audio
             var finished = 0;
             for (var i = 0; i < sounds.Length; i++)
             {
-                sounds[i] = AudioKit.PlaySound(i % 2 == 0 ? _clip : _other, Loop(), (_, __) => finished++);
+                sounds[i] = AudioKit.PlaySound(i % 2 == 0 ? _clip : _other, Loop(), onFinished: (_, __) => finished++);
                 sounds[i].Pause();
             }
             AudioKit.SoundConcurrency = Concurrency(2, policy);
@@ -362,18 +362,18 @@ namespace YLFramework.Tests.Audio
         {
             AudioKit.SoundConcurrency = Concurrency(1);
             var finished = 0;
-            var first = AudioKit.PlaySound(_clip, Loop(), (_, __) => finished++);
+            var first = AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finished++);
             first.Stop();
             Assert.AreEqual(0, AudioKit.SoundCount);
-            var faded = AudioKit.PlaySound(_clip, Loop(), (_, __) => finished++);
+            var faded = AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finished++);
             faded.FadeOut(0f);
             Assert.IsFalse(faded.IsValid);
             Assert.AreEqual(0, AudioKit.SoundCount);
-            var stopped = AudioKit.PlaySound(_clip, Loop(), (_, __) => finished++);
+            var stopped = AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finished++);
             AudioKit.StopAllSound();
             Assert.IsFalse(stopped.IsValid);
             Assert.AreEqual(0, AudioKit.SoundCount);
-            var disabled = AudioKit.PlaySound(_clip, Loop(), (_, __) => finished++);
+            var disabled = AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finished++);
             AudioKit.Settings.IsSoundOn.Value = false;
             Assert.IsFalse(disabled.IsValid);
             Assert.AreEqual(0, AudioKit.SoundCount);

@@ -29,47 +29,54 @@ namespace YLFramework.Editor.StateMachine
 
         #region Layers
 
-        private readonly List<string> _emptyLayers = new List<string>();
-        private readonly List<string> _previewLayers = new List<string>();
-        private RuntimeFsmController _previewLayerOwner;
+        internal sealed class GraphViewState
+        {
+            internal readonly List<string> Layers = new();
+            internal Vector3 Position;
+            internal Vector3 Scale;
+            internal bool HasViewport;
+        }
 
-        /// <summary>当前浏览路径，运行期查看源资产时使用临时副本。</summary>
+        private readonly Dictionary<string, GraphViewState> _views = new();
+        private readonly List<string> _emptyLayers = new();
+
+        internal GraphViewState GetView(RuntimeFsmController controller)
+        {
+            var guid = EditorUtility.IsPersistent(controller)
+                ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(controller))
+                : controller.OriginGuid;
+            var key = string.IsNullOrEmpty(guid) ? $"instance:{controller.GetInstanceID()}" : guid;
+            if (!_views.TryGetValue(key, out var view))
+            {
+                view = new GraphViewState();
+                _views.Add(key, view);
+            }
+            return view;
+        }
+
+        internal void ClearViews() => _views.Clear();
+
+        /// <summary>浏览路径只属于窗口会话。已失效的子层回退到最近的有效父层。</summary>
         public List<string> Layers => BrowseLayers(RuntimeFsmController);
 
         private List<string> BrowseLayers(RuntimeFsmController controller)
         {
-            bool isPreviewingSource = controller && EditorApplication.isPlayingOrWillChangePlaymode &&
-                EditorUtility.IsPersistent(controller);
-            if (!isPreviewingSource)
+            if (!controller)
             {
-                _previewLayerOwner = null;
-                _previewLayers.Clear();
-                return controller ? controller.layers ?? _emptyLayers : _emptyLayers;
+                return _emptyLayers;
             }
 
-            if (_previewLayerOwner != controller)
+            var layers = GetView(controller).Layers;
+            while (layers.Count > 0)
             {
-                _previewLayerOwner = controller;
-                _previewLayers.Clear();
-                if (controller.layers != null)
-                {
-                    _previewLayers.AddRange(controller.layers);
-                }
-            }
-
-            // 源资产的上次浏览层可能已经消失，只回退临时路径。
-            while (_previewLayers.Count > 0)
-            {
-                string parent = GetLayerParent(_previewLayers);
-                if (!string.IsNullOrEmpty(parent) && controller.states?.Exists(state => state?.Parent == parent) == true)
+                // 撤销外层改名后，内层名称可能仍然有效。创建节点前必须核对整条祖先链。
+                if (controller.states?.Exists(state => state != null && state.CompareParent(layers)) == true)
                 {
                     break;
                 }
-
-                _previewLayers.RemoveAt(_previewLayers.Count - 1);
+                layers.RemoveAt(layers.Count - 1);
             }
-
-            return _previewLayers;
+            return layers;
         }
 
         /// <summary>当前图层的直接父节点名称，基础层为空字符串。</summary>
@@ -85,45 +92,18 @@ namespace YLFramework.Editor.StateMachine
         public void AddLayer(string layer)
         {
             var controller = RuntimeFsmController;
-            if (!controller || controller.layers == null)
+            if (controller)
             {
-                return;
-            }
-
-            var layers = BrowseLayers(controller);
-            if (ReferenceEquals(layers, _previewLayers))
-            {
+                var layers = BrowseLayers(controller);
                 if (!layers.Contains(layer))
                 {
                     layers.Add(layer);
                 }
             }
-            else
-            {
-                controller.AddLayer(layer);
-            }
         }
 
-        /// <summary>从当前配置浏览路径中移除指定范围。</summary>
-        /// <param name="index">移除起始下标。</param>
-        /// <param name="count">移除层级数量。</param>
-        public void RemoveLayer(int index, int count)
-        {
-            var controller = RuntimeFsmController;
-            if (!controller || controller.layers == null)
-            {
-                return;
-            }
-
-            if (ReferenceEquals(BrowseLayers(controller), _previewLayers))
-            {
-                _previewLayers.RemoveRange(index, count);
-            }
-            else
-            {
-                controller.RemoveLayer(index, count);
-            }
-        }
+        /// <summary>从当前窗口的浏览路径中移除指定范围。</summary>
+        public void RemoveLayer(int index, int count) => Layers.RemoveRange(index, count);
 
         /// <summary>仅在浏览路径末项与指定名称一致时返回上一层。</summary>
         /// <param name="name">预期的当前末层名称。</param>
@@ -154,10 +134,10 @@ namespace YLFramework.Editor.StateMachine
 
                     RuntimeFsmController controller = RuntimeFsmControllers[FsmControllerIndex];
 
-                    if (controller != null && !string.IsNullOrEmpty(controller.originGuid) && _runtimeFsmControllerGuid != controller.originGuid)
+                    if (controller != null && !string.IsNullOrEmpty(controller.OriginGuid) && _runtimeFsmControllerGuid != controller.OriginGuid)
                     {
-                        EditorPrefs.SetString("YL.AssetFSMRuntimeFSMControllerGUID", controller.originGuid);
-                        _runtimeFsmControllerGuid = controller.originGuid;
+                        EditorPrefs.SetString("YL.AssetFSMRuntimeFSMControllerGUID", controller.OriginGuid);
+                        _runtimeFsmControllerGuid = controller.OriginGuid;
                         //Debug.LogFormat("保存的GUID:{0}", _runtimeFSMControllerGUID);
                     }
 
@@ -355,16 +335,7 @@ namespace YLFramework.Editor.StateMachine
                 return null;
             }
 
-            var layers = BrowseLayers(controller);
-            string parent = GetLayerParent(layers);
-            if (ReferenceEquals(layers, _previewLayers))
-            {
-                // 配置的常规查询会在空层上清除并标脏资产的浏览路径。
-                var states = controller.states?.FindAll(state => state?.Parent == parent);
-                return states?.Count > 0 ? states : null;
-            }
-
-            return controller.GetCurrentShowStateNodeData(parent);
+            return controller.GetCurrentShowStateNodeData(GetLayerParent(BrowseLayers(controller)));
         }
 
         /// <summary>取得当前浏览父层中端点有效且层级一致的过渡。</summary>

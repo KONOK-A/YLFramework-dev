@@ -1,128 +1,30 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
 using UnityEditor;
-using UnityEngine;
 using YLFramework.DataAssets;
-using YLFramework.Editor.DataAssets;
-using YLFramework.Editor.Localization.DataAssets;
 using YLFramework.Integrations.Excel.Editor;
 
 namespace YLFramework.Editor.Localization.Excel
 {
-    /// <summary>业务工作簿只交换官方引用；所有写入仍走既有一次性 Excel 预览事务。</summary>
-    public static class LocalizationExcelCommands
+    /// <summary>在已有 DataAssets 工作簿流程中处理官方本地化引用，不持有配置根或导入计划。</summary>
+    [InitializeOnLoad]
+    internal sealed class LocalizationExcelCommands : IDataAssetWorkbookReferences
     {
-        /// <summary>在暂存副本规范化身份，预览及提交前均检查官方表项，不写翻译或源配置。</summary>
-        public static ExcelImportPlan PreviewImport(ScriptableObjectConfigs root, string path)
+        static LocalizationExcelCommands()
         {
-            ExcelImportPlan plan = null;
-            try
-            {
-                var type = RequireRoot(root, false);
-                var staged = new List<ScriptableObjectData>();
-                plan = ExcelAuthoring.PreviewScriptableObjects(path, root.configs, root,
-                    ScriptableObjectConfigsController.GetDataPath(root), null, row => row.parent = root, type, row =>
-                    {
-                        staged.Add(row);
-                        LocalizationReferenceAuthoring.NormalizeObject(row);
-                    });
-                if (plan.Errors.Count == 0)
-                    plan.AddValidation(() =>
-                    {
-                        foreach (var row in staged)
-                        {
-                            var errors = LocalizationReferenceAuthoring.ValidateObject(row);
-                            if (errors.Count != 0)
-                                throw new InvalidOperationException(string.Join("\n", errors));
-                        }
-                    });
-                return plan;
-            }
-            catch (Exception error)
-            {
-                plan ??= new ExcelImportPlan();
-                plan.Error(error.Message);
-                return plan;
-            }
+            DataAssetsExcelCommands.References = new LocalizationExcelCommands();
         }
 
-        /// <summary>克隆并规范化导出行；原配置仍保持原身份表达和脏状态，不隐式保存。</summary>
-        public static void Export(ScriptableObjectConfigs root, string path)
-        {
-            var type = RequireRoot(root);
-            var copies = new List<ScriptableObjectData>();
-            try
-            {
-                foreach (var row in root.configs)
-                {
-                    var copy = UnityEngine.Object.Instantiate(row);
-                    copy.hideFlags = HideFlags.HideAndDontSave;
-                    copies.Add(copy);
-                    LocalizationReferenceAuthoring.NormalizeObject(copy);
-                }
-                ExcelAuthoring.ScriptableObjectToExcel(copies, path, dataType: type);
-            }
-            finally
-            {
-                foreach (var copy in copies)
-                    if (copy)
-                        UnityEngine.Object.DestroyImmediate(copy);
-            }
-        }
+        public bool HasReferences(Type type) => LocalizationReferenceAuthoring.HasReferences(type);
 
-        private static Type RequireRoot(ScriptableObjectConfigs root, bool validateExistingReferences = true)
+        public void Normalize(ScriptableObjectData copy) => LocalizationReferenceAuthoring.NormalizeObject(copy);
+
+        public void Validate(ScriptableObjectData copy)
         {
-            if (!DataAssetsExcelCommands.IsSavedRoot(root))
-                throw new InvalidOperationException("请选择 Assets/ 下已保存的 YL Data Assets 配置根。");
-            var errors = new List<string>();
-            foreach (var diagnostic in ScriptableObjectConfigsController.Validate(root))
-                errors.Add(diagnostic.Message);
-            if (root.configs != null)
-                foreach (var row in root.configs)
-                    if (!ScriptableObjectConfigsController.IsOwned(root, row))
-                        errors.Add("此条目不归当前配置根所有。");
-            if (validateExistingReferences)
-                errors.AddRange(LocalizationDataAssetsCommands.Validate(root));
+            var errors = LocalizationReferenceAuthoring.ValidateObject(copy);
             if (errors.Count != 0)
+            {
                 throw new InvalidOperationException(string.Join("\n", errors));
-            return root.GetDataType();
-        }
-
-        private const string ImportMenu = "Assets/YLFramework/本地化/预览引用工作簿";
-        private const string ExportMenu = "Assets/YLFramework/本地化/导出引用工作簿";
-
-        [MenuItem(ImportMenu, false, 2117)]
-        private static void ImportSelected()
-        {
-            var root = Selection.activeObject as ScriptableObjectConfigs;
-            var path = EditorUtility.OpenFilePanel("选择本地化引用工作簿", "", "xlsx");
-            if (path.Length != 0)
-            {
-                var window = ExcelAuthoringCommands.ShowPreviewWithContext(PreviewImport(root, path),
-                    path, AssetDatabase.GetAssetPath(root));
-                window.Applied += () => { if (root) root.ClearCache(); };
             }
         }
-
-        [MenuItem(ExportMenu, false, 2118)]
-        private static void ExportSelected()
-        {
-            var root = Selection.activeObject as ScriptableObjectConfigs;
-            var path = EditorUtility.SaveFilePanel("导出本地化引用工作簿", "", root ? root.name : "References", "xlsx");
-            if (path.Length == 0 || (File.Exists(path) &&
-                !EditorUtility.DisplayDialog("覆盖工作簿", $"将覆盖现有工作簿。\n{path}", "覆盖", "取消")))
-                return;
-            try
-            {
-                Export(root, path);
-            }
-            catch (Exception error) { EditorUtility.DisplayDialog("本地化引用导出失败", error.Message, "关闭"); }
-        }
-
-        [MenuItem(ImportMenu, true)]
-        [MenuItem(ExportMenu, true)]
-        private static bool CanUseSelected() =>
-            DataAssetsExcelCommands.IsSavedRoot(Selection.activeObject as ScriptableObjectConfigs);
     }
 }

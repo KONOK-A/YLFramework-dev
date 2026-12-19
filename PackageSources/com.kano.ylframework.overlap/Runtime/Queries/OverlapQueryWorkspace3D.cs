@@ -42,13 +42,15 @@ namespace YLFramework.Overlap
         public bool IsDisposed => _disposed;
         public int SegmentCount
         {
-            get; private set;
+            get => _geometry.SegmentCount;
+            private set => _geometry.SegmentCount = value;
         }
         public int RequiredPartCount
         {
-            get; private set;
+            get => _geometry.RequiredPartCount;
+            private set => _geometry.RequiredPartCount = value;
         }
-        public int PartCount => _parts.Count;
+        public int PartCount => _geometry.Parts.Count;
         public int CookCount
         {
             get; private set;
@@ -63,7 +65,8 @@ namespace YLFramework.Overlap
         }
         public float GeneratedBoundaryError
         {
-            get; private set;
+            get => _geometry.GeneratedBoundaryError;
+            private set => _geometry.GeneratedBoundaryError = value;
         }
         public OverlapQueryInvalidationReason GeometryReason
         {
@@ -82,12 +85,83 @@ namespace YLFramework.Overlap
         private CapsuleCollider _capsule;
         private bool _disposed;
         private bool _inUse;
-        private readonly List<Mesh> _meshes = new List<Mesh>();
-        private readonly List<MeshCollider> _parts = new List<MeshCollider>();
         private BoxCollider _cookProbe;
-        private OverlapShapeKind3D _cachedKind;
-        private float _cachedRadius, _cachedInner, _cachedAngle, _cachedHeight, _expandedRadius;
-        private bool _hasGeometry;
+        private Geometry _geometry = new();
+        private Geometry _alternate;
+        private bool _canAlternate;
+
+        // 只有凸部件和局部几何参数随尺寸变化。场景、目标代理、烘焙探针与位姿相关的 broad phase 共用。
+        private sealed class Geometry
+        {
+            internal readonly List<Mesh> Meshes = new();
+            internal readonly List<MeshCollider> Parts = new();
+            internal int SegmentCount;
+            internal int RequiredPartCount;
+            internal float GeneratedBoundaryError;
+            internal float ExpandedRadius;
+            internal OverlapShape3D Shape;
+            internal bool IsReady;
+
+            internal bool Matches(in OverlapShape3D shape) =>
+                IsReady && Shape.Kind == shape.Kind && Shape.Radius == shape.Radius &&
+                Shape.InnerRadius == shape.InnerRadius && Shape.AngleDegrees == shape.AngleDegrees &&
+                Shape.Height == shape.Height;
+
+            internal void Clear()
+            {
+                IsReady = false;
+                foreach (var part in Parts)
+                {
+                    if (part)
+                    {
+                        part.enabled = false;
+                        UnityEngine.Object.Destroy(part.gameObject);
+                    }
+                }
+                foreach (var mesh in Meshes)
+                {
+                    if (mesh)
+                    {
+                        UnityEngine.Object.Destroy(mesh);
+                    }
+                }
+                Parts.Clear();
+                Meshes.Clear();
+            }
+        }
+
+        // 显式单形状 Query 仍只维护一份几何。Detector 每轮传入当前世界形状，及时释放退出组合的尺寸。
+        internal void RetainComposite(OverlapShape3D[] shapes, int count)
+        {
+            _canAlternate = false;
+            if (count == 1 && _alternate == null)
+            {
+                return;
+            }
+
+            bool retainCurrent = false;
+            bool retainAlternate = false;
+            bool hasCurve = false;
+            for (var i = 0; i < count; i++)
+            {
+                if (!shapes[i].NeedsWorkspace)
+                {
+                    continue;
+                }
+                _canAlternate = hasCurve;
+                hasCurve = true;
+                retainCurrent |= _geometry.Matches(shapes[i]);
+                retainAlternate |= _alternate != null && _alternate.Matches(shapes[i]);
+            }
+            if (!retainCurrent)
+            {
+                _geometry.Clear();
+            }
+            if (!retainAlternate)
+            {
+                _alternate?.Clear();
+            }
+        }
 
         public OverlapQueryWorkspace3D(float requestedBoundaryError = 0.01f, int maxSegments = 128,
             int maxParts = 128, int maxHierarchyDepth = 64)
@@ -270,14 +344,22 @@ namespace YLFramework.Overlap
             GeometryReason = OverlapQueryInvalidationReason.None;
             if (!OwnedScene.IsValid() || !OwnedScene.isLoaded)
                 return GeometryReason = OverlapQueryInvalidationReason.InvalidScene;
-            if (!_hasGeometry || _cachedKind != shape.Kind || _cachedRadius != shape.Radius ||
-                _cachedInner != shape.InnerRadius || _cachedAngle != shape.AngleDegrees || _cachedHeight != shape.Height)
+            CookingError = string.Empty;
+            if (_alternate != null && _alternate.Matches(shape))
             {
-                // A failed replacement must not pair old parts with a newly selected broad radius.
-                ClearGeometry();
+                (_geometry, _alternate) = (_alternate, _geometry);
+            }
+            if (!_geometry.Matches(shape))
+            {
+                if (_canAlternate && _geometry.IsReady)
+                {
+                    _alternate ??= new Geometry();
+                    (_geometry, _alternate) = (_alternate, _geometry);
+                }
+                // 仅在全部部件烘焙成功后发布尺寸，防止失败的半成品与上次的宽相半径混用。
+                _geometry.Clear();
                 SegmentCount = RequiredPartCount = 0;
                 GeneratedBoundaryError = 0;
-                CookingError = string.Empty;
                 double total = shape.Kind == OverlapShapeKind3D.Cone ? Math.PI * 2 : shape.AngleDegrees * (Math.PI / 180);
                 double maxHalf = Math.Min(Math.PI / 4, Math.Acos(shape.Radius / ((double)shape.Radius + RequestedBoundaryError)));
                 if (shape.InnerRadius > RequestedBoundaryError)
@@ -296,7 +378,7 @@ namespace YLFramework.Overlap
                     {
                         SegmentCount = segments;
                         GeneratedBoundaryError = RoundUp(error);
-                        _expandedRadius = radius;
+                        _geometry.ExpandedRadius = radius;
                         selected = true;
                         break;
                     }
@@ -308,10 +390,15 @@ namespace YLFramework.Overlap
                 RequiredPartCount = shape.Kind == OverlapShapeKind3D.Cone && SegmentCount <= 128 ? 1 : SegmentCount;
                 if (RequiredPartCount > MaxParts)
                     return GeometryReason = OverlapQueryInvalidationReason.GeometryBudgetExceeded;
-                if (!Positive(_expandedRadius * 2))
+                if (!Positive(_geometry.ExpandedRadius * 2))
                     return GeometryReason = OverlapQueryInvalidationReason.InvalidGeometry;
                 if (shape.Kind == OverlapShapeKind3D.Cone && !TryConeBroad(shape))
                     return GeometryReason = OverlapQueryInvalidationReason.InvalidGeometry;
+                // 预算限制两份缓存的合计部件数。单项可容纳但合计超额时淘汰旧项，不改变查询结果。
+                if (_alternate != null && _alternate.Parts.Count > MaxParts - RequiredPartCount)
+                {
+                    _alternate.Clear();
+                }
                 GeometryBuildCount++;
                 if (!_cookProbe)
                 {
@@ -325,8 +412,8 @@ namespace YLFramework.Overlap
                     {
                         double a = start + total * i / SegmentCount;
                         double b = shape.AngleDegrees == 360 && i == SegmentCount - 1 ? start : start + total * (i + 1) / SegmentCount;
-                        var corners = shape.InnerRadius == 0 ? new[] { Vector3.zero, Radial(a, _expandedRadius), Radial(b, _expandedRadius) } :
-                            new[] { Radial(a, shape.InnerRadius), Radial(a, _expandedRadius), Radial(b, _expandedRadius), Radial(b, shape.InnerRadius) };
+                        var corners = shape.InnerRadius == 0 ? new[] { Vector3.zero, Radial(a, _geometry.ExpandedRadius), Radial(b, _geometry.ExpandedRadius) } :
+                            new[] { Radial(a, shape.InnerRadius), Radial(a, _geometry.ExpandedRadius), Radial(b, _geometry.ExpandedRadius), Radial(b, shape.InnerRadius) };
                         int n = corners.Length;
                         var vertices = new Vector3[n * 2];
                         var triangles = new List<int>();
@@ -349,7 +436,7 @@ namespace YLFramework.Overlap
                     var triangles = new List<int>();
                     for (int i = 0; i < SegmentCount; i++)
                     {
-                        vertices[i + 1] = ConeBase(i, SegmentCount, _expandedRadius, shape.Height);
+                        vertices[i + 1] = ConeBase(i, SegmentCount, _geometry.ExpandedRadius, shape.Height);
                         triangles.AddRange(new[] { 0, (i + 1) % SegmentCount + 1, i + 1 });
                     }
                     for (int i = 1; i < SegmentCount - 1; i++)
@@ -362,18 +449,14 @@ namespace YLFramework.Overlap
                     for (int i = 0; i < SegmentCount; i++)
                     {
                         var vertices = new[] { Vector3.zero, Vector3.forward * shape.Height,
-                            ConeBase(i, SegmentCount, _expandedRadius, shape.Height), ConeBase((i + 1) % SegmentCount, SegmentCount, _expandedRadius, shape.Height) };
+                            ConeBase(i, SegmentCount, _geometry.ExpandedRadius, shape.Height), ConeBase((i + 1) % SegmentCount, SegmentCount, _geometry.ExpandedRadius, shape.Height) };
                         if (!Cook(vertices, new[] { 0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3 }))
                             return FailedCook();
                     }
                 }
                 _cookProbe.enabled = false;
-                _cachedKind = shape.Kind;
-                _cachedRadius = shape.Radius;
-                _cachedInner = shape.InnerRadius;
-                _cachedAngle = shape.AngleDegrees;
-                _cachedHeight = shape.Height;
-                _hasGeometry = true;
+                _geometry.Shape = shape;
+                _geometry.IsReady = true;
             }
             if (shape.Kind == OverlapShapeKind3D.Cone)
             {
@@ -382,7 +465,7 @@ namespace YLFramework.Overlap
                 return OverlapQueryInvalidationReason.None;
             }
             Vector3 center = shape.Center;
-            Vector3 size = new Vector3(_expandedRadius * 2, shape.Height, _expandedRadius * 2);
+            Vector3 size = new Vector3(_geometry.ExpandedRadius * 2, shape.Height, _geometry.ExpandedRadius * 2);
             if (!Finite(center) || !Finite(size))
                 return GeometryReason = OverlapQueryInvalidationReason.InvalidGeometry;
             BroadShape = OverlapShape3D.Box(center, size, shape.Orientation);
@@ -397,7 +480,7 @@ namespace YLFramework.Overlap
             double xx = 2 * x * x, yy = 2 * y * y, zz = 2 * z * z;
             double xy = 2 * x * y, xz = 2 * x * z, yz = 2 * y * z;
             double wx = 2 * w * x, wy = 2 * w * y, wz = 2 * w * z;
-            double radius = _expandedRadius, height = shape.Height;
+            double radius = _geometry.ExpandedRadius, height = shape.Height;
             double boundX = (Math.Abs(1 - yy - zz) + Math.Abs(xy - wz)) * radius + Math.Abs(xz + wy) * height;
             double boundY = (Math.Abs(xy + wz) + Math.Abs(1 - xx - zz)) * radius + Math.Abs(yz - wx) * height;
             double boundZ = (Math.Abs(xz - wy) + Math.Abs(yz + wx)) * radius + Math.Abs(1 - xx - yy) * height;
@@ -429,7 +512,7 @@ namespace YLFramework.Overlap
 
         private bool Cook(Vector3[] vertices, int[] triangles)
         {
-            string part = "Part " + _parts.Count + ": ";
+            string part = "Part " + _geometry.Parts.Count + ": ";
             if (triangles.Length / 3 > 255)
             {
                 CookingError = part + "TriangleBudgetExceeded";
@@ -454,10 +537,10 @@ namespace YLFramework.Overlap
                 return false;
             }
             var mesh = new Mesh { name = "YL.Overlap3D.ConvexPart", vertices = vertices, triangles = triangles };
-            _meshes.Add(mesh);
+            _geometry.Meshes.Add(mesh);
             mesh.RecalculateBounds();
             var collider = CreateObject("ConvexPart").AddComponent<MeshCollider>();
-            _parts.Add(collider);
+            _geometry.Parts.Add(collider);
             collider.convex = true;
             collider.gameObject.SetActive(true);
             // BakeMesh is void: verify the cooked part against an interior, same-world positive control.
@@ -491,7 +574,7 @@ namespace YLFramework.Overlap
         {
             if (_cookProbe)
                 _cookProbe.enabled = false;
-            ClearGeometry();
+            _geometry.Clear();
             return GeometryReason = OverlapQueryInvalidationReason.CookingFailed;
         }
 
@@ -501,9 +584,9 @@ namespace YLFramework.Overlap
             var reason = CopyTarget(source, out var proxy);
             if (reason != OverlapQueryInvalidationReason.None)
                 return reason;
-            for (int i = 0; i < _parts.Count; i++)
+            for (int i = 0; i < _geometry.Parts.Count; i++)
             {
-                if (Physics.ComputePenetration(_parts[i], shape.Center, shape.Orientation, proxy,
+                if (Physics.ComputePenetration(_geometry.Parts[i], shape.Center, shape.Orientation, proxy,
                     proxy.transform.position, proxy.transform.rotation, out _, out _))
                 {
                     hit = true;
@@ -511,23 +594,6 @@ namespace YLFramework.Overlap
                 }
             }
             return OverlapQueryInvalidationReason.None;
-        }
-
-        private void ClearGeometry()
-        {
-            _hasGeometry = false;
-            foreach (var part in _parts)
-            {
-                if (!part)
-                    continue;
-                part.enabled = false;
-                UnityEngine.Object.Destroy(part.gameObject);
-            }
-            foreach (var mesh in _meshes)
-                if (mesh)
-                    UnityEngine.Object.Destroy(mesh);
-            _parts.Clear();
-            _meshes.Clear();
         }
 
         public void Dispose()
@@ -538,7 +604,8 @@ namespace YLFramework.Overlap
                 return;
             _disposed = true;
             DisableProxies();
-            ClearGeometry();
+            _alternate?.Clear();
+            _geometry.Clear();
             if (_cookProbe)
             {
                 _cookProbe.enabled = false;

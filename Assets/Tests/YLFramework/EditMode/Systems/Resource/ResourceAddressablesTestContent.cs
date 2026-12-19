@@ -12,6 +12,8 @@ using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.SceneManagement;
 using UnityEditor.U2D;
 using UnityEngine;
+using UnityEngine.AddressableAssets;
+using UnityEngine.AddressableAssets.Initialization;
 using UnityEngine.U2D;
 
 namespace YLFramework.Tests.Resource
@@ -53,6 +55,12 @@ namespace YLFramework.Tests.Resource
         public static void BuildForSessions()
         {
             BuildContent(true, true, restoreSessionAnchor: true);
+            var path = Path.Combine(Addressables.BuildPath, "settings.json");
+            var runtime = JsonUtility.FromJson<ResourceManagerRuntimeData>(File.ReadAllText(path));
+            if (runtime == null || !runtime.DisableCatalogUpdateOnStartup)
+            {
+                throw new InvalidDataException("The session fixture requires manual Catalog updates in " + path);
+            }
         }
 
         private static void BuildContent(bool includeImages, bool includeAmbiguous,
@@ -97,6 +105,9 @@ namespace YLFramework.Tests.Resource
             var settings = AddressableAssetSettings.Create(Root, "Settings", true, true);
             settings.DisableCatalogUpdateOnStartup = true;
             settings.BuildAddressablesWithPlayerBuild = AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
+            // 这两个 SDK 属性只更新内存。后续创建、导入测试资产可能重载 Settings，先保存本夹具的设置。
+            EditorUtility.SetDirty(settings);
+            AssetDatabase.SaveAssetIfDirty(settings);
             if (!AssetDatabase.IsValidFolder("Assets/AddressableAssetsData"))
             {
                 AssetDatabase.CreateFolder("Assets", "AddressableAssetsData");

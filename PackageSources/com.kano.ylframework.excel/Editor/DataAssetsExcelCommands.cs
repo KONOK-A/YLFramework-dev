@@ -1,30 +1,68 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEngine;
 using YLFramework.DataAssets;
 using YLFramework.Editor.DataAssets;
 
 namespace YLFramework.Integrations.Excel.Editor
 {
-    /// <summary>只在可选Excel程序集依赖普通DataAssets作者工具，不建立反向依赖。</summary>
+    // 只有安装对应选装包时才需要额外的引用检查。根、文件和提交始终由工作簿入口持有。
+    internal interface IDataAssetWorkbookReferences
+    {
+        bool HasReferences(Type type);
+        void Normalize(ScriptableObjectData copy);
+        void Validate(ScriptableObjectData copy);
+    }
+
+    /// <summary>为 DataAssets 工作簿提供统一入口，选装适配只处理引用字段。</summary>
     public static class DataAssetsExcelCommands
     {
+        internal static IDataAssetWorkbookReferences References
+        {
+            get; set;
+        }
+
         /// <summary>校验 DataAssets 根及其绑定类型，为本根拥有的定义资产创建导入预览。</summary>
         /// <param name="root">已保存的 YL DataAssets 主资产根。</param>
         /// <param name="path">待读取的 .xlsx 工作簿路径。</param>
         /// <returns>包含诊断的一次性计划；根校验失败也以计划错误返回，不立即写入资产。</returns>
         public static ExcelImportPlan PreviewImport(ScriptableObjectConfigs root, string path)
         {
+            ExcelImportPlan plan = null;
             try
             {
                 var type = RequireValidRoot(root);
-                return ExcelAuthoring.PreviewScriptableObjects(path, root.configs, root,
-                    ScriptableObjectConfigsController.GetDataPath(root), initialize: item => item.parent = root, dataType: type);
+                var references = References;
+                var staged = new List<ScriptableObjectData>();
+                plan = ExcelAuthoring.PreviewScriptableObjects(path, root.configs, root,
+                    ScriptableObjectConfigsController.GetDataPath(root), null, row => row.parent = root, type, row =>
+                    {
+                        // 只检查转换后的暂存值，允许工作簿修复源条目中已失效的引用。
+                        if (references != null && references.HasReferences(row.GetType()))
+                        {
+                            references.Normalize(row);
+                            staged.Add(row);
+                        }
+                    });
+                if (plan.CanCommit && staged.Count > 0)
+                {
+                    plan.AddValidation(() =>
+                    {
+                        foreach (var row in staged)
+                        {
+                            references.Validate(row);
+                        }
+                    });
+                }
+                plan.InvalidateAfterApply(root.ClearCache);
+                return plan;
             }
-            catch (Exception e)
+            catch (Exception error)
             {
-                var plan = new ExcelImportPlan();
-                plan.Error(e.Message);
+                plan ??= new ExcelImportPlan();
+                plan.Error(error.Message);
                 return plan;
             }
         }
@@ -36,8 +74,37 @@ namespace YLFramework.Integrations.Excel.Editor
         public static void Export(ScriptableObjectConfigs root, string path)
         {
             var type = RequireValidRoot(root);
-            ExcelAuthoring.ScriptableObjectToExcel(root.configs, path, dataType: type);
-            DataAssetsWorkbookMemory.Remember(root, path);
+            var references = References;
+            var copies = new List<ScriptableObjectData>();
+            try
+            {
+                ExcelAuthoring.ScriptableObjectToExcel(root.configs.Select(Prepare), path, dataType: type);
+                DataAssetsWorkbookMemory.Remember(root, path);
+            }
+            finally
+            {
+                foreach (var copy in copies)
+                {
+                    if (copy)
+                    {
+                        UnityEngine.Object.DestroyImmediate(copy);
+                    }
+                }
+            }
+
+            ScriptableObjectData Prepare(ScriptableObjectData row)
+            {
+                if (references == null || !references.HasReferences(row.GetType()))
+                {
+                    return row;
+                }
+
+                var copy = UnityEngine.Object.Instantiate(row);
+                copies.Add(copy);
+                copy.hideFlags = HideFlags.HideAndDontSave;
+                references.Normalize(copy);
+                return copy;
+            }
         }
 
         internal static bool IsSavedRoot(ScriptableObjectConfigs root) =>

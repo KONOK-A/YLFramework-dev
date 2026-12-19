@@ -49,6 +49,74 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+        internal enum PublicationKind
+        {
+            Folder,
+            Address,
+            Guid,
+            Label
+        }
+
+        // 预览与正式检查分别读取条目，发布规则只消费读取结果，不调用会清理标签的 CreateKeyList。
+        internal static IEnumerable<(string Key, PublicationKind Kind)> GetPublishedKeys(
+            BundledAssetGroupSchema schema, AddressableAssetGroup folderGroup, string folderAddress,
+            string address, string guid, IEnumerable<string> labels, HashSet<string> registeredLabels)
+        {
+            var folderKey = GetFolderPublication(folderGroup, folderAddress, address, out bool includesChildAddress);
+            if (folderKey != null)
+            {
+                yield return (folderKey, PublicationKind.Folder);
+            }
+            if (schema.IncludeAddressInCatalog && includesChildAddress)
+            {
+                yield return (address, PublicationKind.Address);
+            }
+            if (schema.IncludeGUIDInCatalog)
+            {
+                yield return (guid, PublicationKind.Guid);
+            }
+            if (schema.IncludeLabelsInCatalog)
+            {
+                foreach (var label in labels)
+                {
+                    if (registeredLabels.Contains(label))
+                    {
+                        yield return (label, PublicationKind.Label);
+                    }
+                }
+            }
+        }
+
+        internal readonly struct KeyOwner
+        {
+            private readonly string _guid;
+            private readonly bool _isScene;
+            private readonly bool _isShared;
+            private readonly bool _isBuiltIn;
+
+            internal KeyOwner(string guid, bool isScene, bool isShared, bool isBuiltIn = false)
+            {
+                _guid = guid;
+                _isScene = isScene;
+                _isShared = isShared;
+                _isBuiltIn = isBuiltIn;
+            }
+
+            internal bool ConflictsWith(KeyOwner other)
+            {
+                if (_isShared && other._isShared)
+                {
+                    return false;
+                }
+                if (_isBuiltIn || other._isBuiltIn)
+                {
+                    return _isBuiltIn != other._isBuiltIn && _isScene == other._isScene;
+                }
+                // 两个精确键独占同一名称。共享键只在查询类型重叠时冲突。
+                return _guid != other._guid && ((!_isShared && !other._isShared) || _isScene == other._isScene);
+            }
+        }
+
         internal static PublishedKeys Inspect(AddressableAssetSettings settings, bool validateStartup = false,
             Action<AddressableAssetGroup, AddressableAssetEntry> onPublishedAddress = null)
         {
@@ -195,43 +263,38 @@ namespace YLFramework.Editor.Resource
                         continue;
                     }
                     var folder = entryReader.GetPublishingFolder(entry);
-                    var folderKey = GetFolderPublication(folder?.parentGroup, folder?.address, entry.address,
-                        out bool includesChildAddress);
-                    if (folderKey != null)
+                    foreach (var (key, kind) in GetPublishedKeys(schema, folder?.parentGroup, folder?.address,
+                        entry.address, entry.guid, entry.labels, registeredLabels))
                     {
-                        result.FolderKeys.Add(folderKey);
-                        RegisterSharedKey(folderKey, entry);
-                    }
-
-                    if (schema.IncludeAddressInCatalog && includesChildAddress)
-                    {
-                        if (string.IsNullOrWhiteSpace(entry.address))
+                        switch (kind)
                         {
-                            result.AddIssue(ResourceAuthoringIssueCode.EmptyAddress, true,
-                                $"条目「{entry.AssetPath}」需要非空地址",
-                                "An exact nonempty address is required: " + Describe(entry), DescribeForEditor(entry),
-                                Locate(entry, field: nameof(entry.address)));
+                            case PublicationKind.Folder:
+                                result.FolderKeys.Add(key);
+                                RegisterSharedKey(key, entry);
+                                break;
+                            case PublicationKind.Address:
+                                if (string.IsNullOrWhiteSpace(key))
+                                {
+                                    result.AddIssue(ResourceAuthoringIssueCode.EmptyAddress, true,
+                                        $"条目「{entry.AssetPath}」需要非空地址",
+                                        "An exact nonempty address is required: " + Describe(entry), DescribeForEditor(entry),
+                                        Locate(entry, field: nameof(entry.address)));
+                                }
+                                else
+                                {
+                                    RegisterSingleKey(key, entry);
+                                    result.Addresses.Add(key);
+                                    onPublishedAddress?.Invoke(group, entry);
+                                }
+                                break;
+                            case PublicationKind.Guid:
+                                RegisterSingleKey(key, entry);
+                                break;
+                            case PublicationKind.Label:
+                                RegisterSharedKey(key, entry);
+                                result.Labels.Add(key);
+                                break;
                         }
-                        else
-                        {
-                            RegisterSingleKey(entry.address, entry);
-                            result.Addresses.Add(entry.address);
-                            onPublishedAddress?.Invoke(group, entry);
-                        }
-                    }
-                    if (schema.IncludeGUIDInCatalog)
-                    {
-                        RegisterSingleKey(entry.guid, entry);
-                    }
-                    if (!schema.IncludeLabelsInCatalog)
-                    {
-                        continue;
-                    }
-                    // CreateKeyList removes unregistered labels; validation must not modify authoring data.
-                    foreach (var label in entry.labels.Where(registeredLabels.Contains))
-                    {
-                        RegisterSharedKey(label, entry);
-                        result.Labels.Add(label);
                     }
                 }
             }
@@ -242,10 +305,10 @@ namespace YLFramework.Editor.Resource
                 {
                     continue;
                 }
-                foreach (var member in members.Where(entry => entry.guid != single.guid).Distinct())
+                var owner = new KeyOwner(single.guid, single.IsScene, isShared: false);
+                foreach (var member in members.Distinct())
                 {
-                    // All ordinary assets can match an Object query; scenes use the separate SceneInstance query.
-                    if (member.IsScene == single.IsScene)
+                    if (owner.ConflictsWith(new KeyOwner(member.guid, member.IsScene, isShared: true)))
                     {
                         var queryType = single.IsScene ? "SceneInstance" : "UnityEngine.Object";
                         var folder = entryReader.GetPublishingFolder(member);
@@ -279,7 +342,9 @@ namespace YLFramework.Editor.Resource
 #if !YL_ADDRESSABLES_5
                 CheckPlayerDataCollision(key, entry, isLabel: false);
 #endif
-                if (singleKeys.TryGetValue(key, out var previous) && previous.guid != entry.guid)
+                if (singleKeys.TryGetValue(key, out var previous) &&
+                    new KeyOwner(previous.guid, previous.IsScene, isShared: false)
+                        .ConflictsWith(new KeyOwner(entry.guid, entry.IsScene, isShared: false)))
                 {
                     result.AddIssue(ResourceAuthoringIssueCode.AmbiguousKey, true,
                         $"资源键「{key}」指向多个条目",
@@ -303,7 +368,9 @@ namespace YLFramework.Editor.Resource
                 var queryType = bundle.IsScene ? typeof(SceneInstance) : typeof(UnityEngine.Object);
                 foreach (var (player, playerIsLabel) in matches)
                 {
-                    if ((isLabel && playerIsLabel) || !HasLocation(player, false, queryType) || !HasLocation(bundle, true, queryType))
+                    var owner = new KeyOwner(bundle.guid, bundle.IsScene, isLabel);
+                    if (!owner.ConflictsWith(new KeyOwner(player.guid, player.IsScene, playerIsLabel, isBuiltIn: true)) ||
+                        !HasLocation(player, false, queryType) || !HasLocation(bundle, true, queryType))
                     {
                         continue;
                     }

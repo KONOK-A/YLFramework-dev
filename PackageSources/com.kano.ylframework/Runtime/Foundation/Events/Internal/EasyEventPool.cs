@@ -20,18 +20,6 @@ namespace YLFramework.Events.Internal
             return SafeObjectPool<TEvent>.Instance.Allocate();
         }
 
-        /// <summary>
-        /// 归还由当前类型池取得的事件。外部 new 与旧池借用不被新池接纳，
-        /// 旧持有者应归还原 Safe 池；只实现接口不意味着实例事件自动池化。
-        /// </summary>
-        /// <param name="obj">待回收的事件实例。</param>
-        /// <param name="prewarmCount">池初始化时的预热数量。</param>
-        public static void Recycle(TEvent obj, int prewarmCount)
-        {
-            EnsureInitialized(prewarmCount);
-            SafeObjectPool<TEvent>.Instance.Recycle(obj);
-        }
-
         /// <summary>仅在当前类型的池入口不存在时配置容量和预热数量，避免覆盖存活池的状态。</summary>
         private static void EnsureInitialized(int prewarmCount)
         {

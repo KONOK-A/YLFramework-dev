@@ -20,6 +20,12 @@ namespace YLFramework.Actions
         {
             get; private set;
         }
+        // 手动 Execute 的回调可能同步完成关停，返回时仅靠 IsShuttingDown 已无法识别旧调用栈。
+        internal static ulong ShutdownVersion
+        {
+            get; private set;
+        }
+
         // 在业务回调栈内请求的关停：等待最外层执行退出后再做实际释放。
         private static bool _isShutdownPending;
         // Initialize 执行期间为 true，用于阻止在 OnRegisterPatch 内调用 Shutdown。
@@ -118,6 +124,7 @@ namespace YLFramework.Actions
                 throw new InvalidOperationException("Cannot shut down ActionKit from its initialization patch.");
             }
 
+            ShutdownVersion++;
             IsShuttingDown = true;
             if (MonoUpdateActionExecutor.ExecutionScopes > 0)
             {

@@ -364,8 +364,6 @@ namespace YLFramework.Tests.Extensions.Behavior
         public void CurrentStateMachineRetainsLayersScriptsGroupsAndExplicitAutomaticPolicy(bool automatic)
         {
             var asset = CreateAsset();
-            asset.layers.Add("Live");
-            asset.originGuid = "legacy-origin-guid";
             var idle = FsmStateNodeFactory.CreateStateNode(asset, "Idle", new Rect(0, 0, 200, 40), true);
             FsmStateNodeFactory.CreateStateNode(asset, "Run", new Rect(200, 0, 200, 40), false);
             var script = AssetDatabase.LoadAssetAtPath<MonoScript>(Root + "/Player/BehaviorAcceptanceState.cs");
@@ -392,9 +390,9 @@ namespace YLFramework.Tests.Extensions.Behavior
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             var reloaded = AssetDatabase.LoadAssetAtPath<RuntimeFsmController>(path);
             var serialized = new SerializedObject(reloaded);
-            Assert.That(serialized.FindProperty("layers"), Is.Not.Null, "Migration target field missing: layers");
-            Assert.That(serialized.FindProperty("layers").GetArrayElementAtIndex(0).stringValue, Is.EqualTo("Live"));
-            Assert.That(serialized.FindProperty("originGuid").stringValue, Is.EqualTo("legacy-origin-guid"));
+            Assert.That(serialized.FindProperty("layers"), Is.Null);
+            Assert.That(serialized.FindProperty("originGuid"), Is.Null);
+            Assert.That(serialized.FindProperty("OriginGuid"), Is.Null);
             var states = serialized.FindProperty("states");
             var node = Enumerable.Range(0, states.arraySize).Select(states.GetArrayElementAtIndex)
                 .Single(state => state.FindPropertyRelative("name").stringValue == "Idle");

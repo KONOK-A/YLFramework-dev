@@ -189,10 +189,11 @@ namespace YLFramework.Editor.Audio
                 GUIUtility.ExitGUI();
             }
 
-            using (new EditorGUI.DisabledScope(!EditorApplication.isPlaying || AudioKit.IsClosing))
+            var unavailable = AudioKitDebugWindow.TryGetInstance(out var window) && !window.isActiveAndEnabled;
+            using (new EditorGUI.DisabledScope(!EditorApplication.isPlaying || AudioKit.IsClosing || unavailable))
             {
                 string label = AudioKitDebugWindow.IsVisible ? "隐藏运行时诊断" : "显示运行时诊断";
-                if (GUI.Button(overlay, new GUIContent(label, "切换 Play Mode 中的运行时诊断浮窗。")))
+                if (GUI.Button(overlay, new GUIContent(label, "切换 Play Mode 中的运行时诊断浮窗，不改变快捷键开关。")))
                 {
                     AudioKitDebugWindow.Toggle();
                     Repaint();

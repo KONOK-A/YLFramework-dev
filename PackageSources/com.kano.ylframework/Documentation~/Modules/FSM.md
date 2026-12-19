@@ -7,8 +7,8 @@
 | 所属包与依赖 | 主包 `com.kano.ylframework`。无需配置式 StateMachine 选装包。 |
 | 程序集 | `YLFramework.Runtime` |
 | 命名空间 | `YLFramework.FSM` |
-| 初始化 | 调用 `Fsm<TStateId>.Allocate()`，注册状态并 `SetUp`，由业务驱动更新。 |
-| 生命周期与释放 | 退出回调后调用 `RecycleToCache()`。业务释放自有状态持有的资源。 |
+| 初始化 | 直接 `new Fsm<TStateId>()` 或调用 `Fsm<TStateId>.Allocate()`，注册状态并 `SetUp`，由业务驱动更新。 |
+| 生命周期与释放 | 退出回调后，普通对象调用 `Dispose()`，池借用调用 `RecycleToCache()`。业务释放自有状态持有的资源。 |
 
 ## 定位
 
@@ -19,15 +19,15 @@
 ## 位置
 
 - 运行时：[`Runtime/Utilities/FSM/`](../../Runtime/Utilities/FSM/)。
-- `Abstractions/`：`IState`、`IFsmOwner`、`MachineState`。
+- `Abstractions/`：`IState<TStateId>`、`IFsmOwner`、`MachineState`。
 - `Core/`：`Fsm<TStateId>`。
-- `States/`：`CustomState`、`AbstractState<TStateId>`。
+- `States/`：`CustomState<TStateId>`、`AbstractState<TStateId>`。
 
 ## 快速使用
 
-如需宿主，请让宿主实现 `IFsmOwner` 并在注册状态前调用 `fsm.Init(owner)`。下面演示一次完整的创建、推进、暂停、恢复和回收过程。
+如需宿主，请让宿主实现 `IFsmOwner` 并在注册状态前调用 `fsm.Init(owner)`。下面演示一次完整的创建、推进、暂停、恢复和释放过程。
 
-**完整示例** 保存为 `PatrolExample.cs`。调用 `PatrolExample.Run()`，两个状态各推进一次，返回 `2`。在游戏中通常由宿主逐帧调用 `Update()`，退出时回收。
+**完整示例** 保存为 `PatrolExample.cs`。调用 `PatrolExample.Run()`，两个状态各推进一次，返回 `2`。在游戏中通常由宿主逐帧调用 `Update()`，退出时释放。
 
 ```csharp
 using YLFramework.FSM;
@@ -39,30 +39,23 @@ public static class PatrolExample
     public static int Run()
     {
         int updates = 0;
-        var fsm = Fsm<State>.Allocate();
-        try
-        {
-            fsm.State(State.Idle).OnUpdate(() => updates++);
-            fsm.State(State.Move).OnUpdate(() => updates++);
-            fsm.SetUp(State.Idle);
-            fsm.Update();
-            fsm.ChangeState(State.Move);
-            fsm.Pause();
-            fsm.Continue();
-            fsm.Update();
-            return updates;
-        }
-        finally
-        {
-            fsm.RecycleToCache();
-        }
+        using var fsm = new Fsm<State>();
+        fsm.State(State.Idle).OnUpdate(() => updates++);
+        fsm.State(State.Move).OnUpdate(() => updates++);
+        fsm.SetUp(State.Idle);
+        fsm.Update();
+        fsm.ChangeState(State.Move);
+        fsm.Pause();
+        fsm.Continue();
+        fsm.Update();
+        return updates;
     }
 }
 ```
 
 ## 核心 API
 
-- 注册与启动：`Init(owner)`、`AddState(id, state)`、`State(id)`（不存在时自动创建 `CustomState`）、`SetUp(startStateId)`。
+- 注册与启动：`Init(owner)`、`AddState(id, state)`、`State(id)`（不存在时自动创建 `CustomState<TStateId>`）、`SetUp(startStateId)`。
 - 驱动：`Update()` / `LateUpdate()` / `FixedUpdate()` / `OnGUI()`，仅在 Running 时执行。
 - 切换：`ChangeState(id, reenterCurrentState = false)`（带重入保护）、`Pause()`、`Continue()`、`Continue(stateId)`。
 - 查询：`MachineState`、`IsRunning`、`IsPaused`、`CurrentStateId` / `CurrentState`、`PreviousStateId` / `PreviousState`、`HasState(id)`、`TryGetState(id, out state)`、`StateCount`。
@@ -71,7 +64,7 @@ public static class PatrolExample
 
 ## 生命周期
 
-`Allocate` → `Init(owner)`（可选）→ `AddState` / `State(id)` → `SetUp(startStateId)` → 每帧驱动 → `Pause` / `Continue` → `RecycleToCache`。
+`new` 或 `Allocate` → `Init(owner)`（可选）→ `AddState` / `State(id)` → `SetUp(startStateId)` → 每帧驱动 → `Pause` / `Continue` → `Dispose` 或 `RecycleToCache`。
 
 - 只有 `NotStart` 状态可 `SetUp`；起始状态必须已注册，且**不检查**起始状态的 `Condition`。
 - `SetUp` 的 `Enter` 成功后才提交 Running；`Enter` 抛异常时回滚为干净的 `NotStart` 并原样抛出，可重试。
@@ -114,7 +107,7 @@ public static class PatrolExample
 - 暂停期间 `Update` / `LateUpdate` / `FixedUpdate` / `OnGUI` 全部不执行，`ChangeState` 不生效，状态计时停止累加。
 - `Continue()`：重新 `Enter` 暂停前的当前状态，**计时延续不重置**；**`Enter` 成功后才提交 Running**，失败保持 `Stop`、计时不变，可重试，也不会触发 `OnStateChanged`。
 - `Continue(stateId)`：条件通过时切换到目标状态，**计时重置**，并触发 `OnStateChanged`；`Enter` 抛异常时切换已提交并保持 Running（与 `ChangeState` 一致）。
-- 两个 `Continue` 入口没有切换重入拒绝检查，不应在 Condition、Enter、Exit 或切换通知中重入恢复；不能将 ChangeState/Pause 的保护范围推及所有控制方法。
+- 两个 `Continue` 入口在状态初始化、条件求值、切换通知和进入、退出回调中均返回 false，避免重复进入。
 
 ## 状态计时
 
@@ -128,7 +121,7 @@ public static class PatrolExample
 | 操作 | 驱动回调（Update / LateUpdate / FixedUpdate / OnGUI） | 切换回调（Condition / Exit / OnStateChanged / Enter） |
 | --- | --- | --- |
 | `ChangeState` / `Pause` | 允许（同步生效，后续同帧驱动使用最新状态） | 拒绝，返回 false |
-| `Continue` / `Continue(stateId)` | 仅 Stop 时可恢复 | 没有重入拒绝门禁，不应调用 |
+| `Continue` / `Continue(stateId)` | 仅 Stop 时可恢复 | 拒绝，返回 false |
 | `Init` | 允许（会同步刷新全部状态的 Owner） | 允许 |
 | `AddState` | 允许（注册新 ID） | 允许 |
 | `SetUp` | 拒绝（非 NotStart） | 拒绝（非 NotStart / 重入） |
@@ -137,20 +130,25 @@ public static class PatrolExample
 - 在 `Update` 回调中回收会导致“对象已回池、旧调用栈继续运行”和计时字段被回写，因此明确拒绝；请先退出回调再回收。
 - 回收清理（`DeInit` 回调）期间不允许 `AddState`（返回 false），也不要再操作该 FSM。
 
-## 池化生命周期
+## 普通对象与池借用
+
+普通对象可用 `using`。释放时会退出当前状态，摘除状态表并逐项调用 `DeInit`。释放后不能再注册状态或绑定宿主。生命周期回调中调用 `Dispose` 或 `RecycleToCache` 会抛出 `InvalidOperationException`，包括初次注册和更换宿主时的 `Init`。在状态的 `Init` 回调中，启动、切换、暂停和恢复均返回 false。注册时 `Init` 抛错会撤销本次添加。直接向原池归还或结束租约也受回调保护，拒绝时保留本次借用，退出回调后仍可正常归还。
+
+`AddState(id, state)` 只接受相同 ID 类型的 `IState<TStateId>`。派生自 `AbstractState<TStateId>` 的类可覆写 `Init(Fsm<TStateId> machine, TStateId id, IFsmOwner owner)`，调用 `base.Init(machine, id, owner)` 后即可使用受保护的状态机、ID 和宿主字段。原先的非泛型状态接口和 `params object[]` 初始化入口已移除。
+
 
 `Allocate` → 使用 → `RecycleToCache` → `OnRecycle`（Pause 退出当前状态 → 先清空 FSM 自身状态并摘除全部状态引用 → 逐个 `DeInit` → 完成清理）→ 再次 `Allocate` 复用。
 
 - 状态对象由调用方创建并持有，FSM 只保存引用并调用 `Init` / `DeInit`，不会 Dispose 状态对象。同一个状态实例同一时间只应属于一个 FSM。
 - 若某个 `DeInit` 抛异常：其余状态的 `DeInit` 仍会继续执行，只向上抛出第一个异常；FSM 内部状态已清空，且对象池会拒绝把该实例入池，不会以脏状态被复用。
 - 若当前状态的 `Exit` 在回收时抛异常，Safe 池隔离该实例且不会重试 / 重新出借；隔离不等于已完成领域清理，状态引用可能仍保留。调用方仍负责状态所持有的外部资源，不把 Pool 会话重置当作 FSM 的成功退出。
-- FSM 通过 `SafeObjectPool` 归还自身；直接调用 `OnRecycle` 不是入池入口。
+- 通过 `Allocate` 借出的 FSM 调用 `RecycleToCache()` 归还原池，调用 `Dispose()` 会被拒绝。通过 `Rent` 借出的实例只能由本次租约归还。
 
 ## 主要类型
 
 - `Fsm<TStateId>`：状态机主体（`Core/Fsm.cs`），命名空间 `YLFramework.FSM`。
-- `IState`：状态契约；`Condition` 的语义见上。
-- `CustomState`：委托链式快速状态（未设置的委托不执行，重复设置以后一次为准）。
+- `IState<TStateId>`：状态契约；`Condition` 的语义见上。
+- `CustomState<TStateId>`：委托链式快速状态（未设置的委托不执行，重复设置以后一次为准）。
 - `AbstractState<TStateId>`：正式业务状态基类，提供 `StateMachine` / `StateId` / `Owner` 字段，以及 `ChangeState`、`SecondsInState`、`FramesInState`、`GetOwner<T>()` 等 protected 便捷入口。
 - `IFsmOwner`：宿主标记接口，允许为 null；不定义行为。
 - `MachineState`：`NotStart` / `Running` / `Stop`（Stop 表示已暂停，不是终止）。
@@ -159,10 +157,10 @@ public static class PatrolExample
 
 - 不提供运行时 `RemoveState` / `ClearStates`；状态集合在 SetUp 前注册，运行中可继续注册新 ID，但不支持动态移除。
 - `PreviousState` 只有一层，不提供历史栈 / Undo / Redo。
-- `State(id)` 有注册副作用；仅查询请用 `HasState` / `TryGetState`。若该 ID 已注册的状态不是 `CustomState`，`State(id)` 返回 null。
+- `State(id)` 有注册副作用；仅查询请用 `HasState` / `TryGetState`。若该 ID 已注册的状态不是 `CustomState<TStateId>`，`State(id)` 返回 null。
 - 同一实例回收后不可继续使用；`RecycleToCache` 期间不要依赖状态回调。
 - 不提供异步 / 线程安全 / 网络同步 / 序列化能力。
 
 ## 依赖
 
-- [Pool](Pool.md)：实例通过 `YLFramework.Pooling.SafeObjectPool` 复用，不依赖 Core Module / MVC。直接 `new Fsm<T>()` 被标记为编译错误，业务使用 `Allocate()`。
+- [Pool](Pool.md)：实例通过 `YLFramework.Pooling.SafeObjectPool` 复用，不依赖 Core Module / MVC。直接 `new Fsm<T>()` 不创建对象池。

@@ -97,7 +97,7 @@ namespace YLFramework.Editor.Equipment
             }
 
             var id = GenerateId(root);
-            EquipmentAuthoring.EnsureFolder(folder);
+            DomainAssetOwnership.EnsureFolder(folder);
             data.id = id;
             data.parent = root;
             data.name = id.ToString();
@@ -141,7 +141,8 @@ namespace YLFramework.Editor.Equipment
         {
             var folder = GetEquipmentConfigDataPath(root);
             var path = AssetDatabase.GetAssetPath(data);
-            if (data && path.StartsWith(folder.TrimEnd('/') + "/", StringComparison.Ordinal) && AssetDatabase.IsMainAsset(data) && AssetDatabase.LoadAllAssetsAtPath(path).Length == 1)
+            if (DomainAssetOwnership.HasParent(root, data) && root.Equipments.Contains(data) &&
+                DomainAssetOwnership.OwnedFile(data, path, folder))
             {
                 EquipmentAssetDeletion.Delete(data, root, path);
             }
@@ -200,7 +201,7 @@ namespace YLFramework.Editor.Equipment
         /// <param name="ping">是否在 Project 窗口高亮新资产。</param>
         public static void CreateAsset(ScriptableObject value, string path, bool ping = true)
         {
-            EquipmentAuthoring.EnsureFolder(path);
+            DomainAssetOwnership.EnsureFolder(path);
             AssetDatabase.CreateAsset(value, AssetDatabase.GenerateUniqueAssetPath(path.TrimEnd('/') + "/" + value.GetType().Name + ".asset"));
             Selection.activeObject = value;
             if (ping)

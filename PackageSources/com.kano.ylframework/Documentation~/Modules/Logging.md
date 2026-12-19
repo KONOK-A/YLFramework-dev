@@ -11,8 +11,8 @@
 | 所属包与依赖 | 主包 `com.kano.ylframework` |
 | 程序集 | `YLFramework.Runtime` |
 | 命名空间 | `YLFramework.Logging` |
-| 初始化 | 在有效 Play 会话的 Unity 主线程调用一次 `LoggerManager.Enable()`。 |
-| 生命周期与释放 | 应用负责 `LoggerManager.Disable()`，其他使用者只退订自己的处理器。 |
+| 初始化 | 在有效 Play 会话的 Unity 主线程调用一次 `LoggerManager.TryEnable(out session)`。 |
+| 生命周期与释放 | 应用负责 `LoggerManager.Disable(session)`，其他使用者只退订自己的处理器。 |
 
 ## 最小接入
 
@@ -31,12 +31,11 @@ public sealed class LoggingExample : MonoBehaviour
 
     private void Start()
     {
-        if (LoggerManager.IsEnabled)
+        if (!LoggerManager.TryEnable(out _session))
         {
             return;
         }
 
-        _session = LoggerManager.Enable();
         _session.OnLogEvent += OnLog;
         Debug.Log("日志会话已启用");
     }
@@ -54,23 +53,20 @@ public sealed class LoggingExample : MonoBehaviour
             return;
         }
         _session.OnLogEvent -= OnLog;
-        if (ReferenceEquals(LoggerManager.Current, _session))
-        {
-            LoggerManager.Disable();
-        }
+        LoggerManager.Disable(_session);
         _session = null;
     }
 }
 ```
 
-`ReceivedCount` 记录本组件收到的日志条数。此例假定组件是唯一启用者。`Enable()` 返回共享的当前会话，不是引用计数租约；局部消费者只订阅/退订，不应关闭由应用其他 owner 启用的会话。
+`ReceivedCount` 记录本组件收到的日志条数。只有成功启用者持有关闭责任。已有会话时 `TryEnable` 返回 `false`，输出为 `null`。其他消费者通过 `LoggerManager.Current` 借用会话，订阅后应自行退订。
 
 ## 文件与过滤配置
 
-**方法片段** 在上例文件顶部添加 `using System.Collections.Generic;`。用下段替换 `Start()` 中的 `_session = LoggerManager.Enable();` 一行，保留已有的启用检查、订阅与销毁清理。
+**方法片段** 在上例文件顶部添加 `using System.Collections.Generic;`。用下段替换 `Start()` 的方法体，保留原有销毁清理。
 
 ```csharp
-_session = LoggerManager.Enable(new LoggerOptions
+var options = new LoggerOptions
 {
     WriteToFile = true,
     FileFilter = new Dictionary<LogType, bool>
@@ -79,7 +75,12 @@ _session = LoggerManager.Enable(new LoggerOptions
         [LogType.Error] = true,
         [LogType.Exception] = true
     }
-});
+};
+if (!LoggerManager.TryEnable(out _session, options))
+{
+    return;
+}
+_session.OnLogEvent += OnLog;
 Debug.LogWarning("测试文件日志");
 if (_session.LastError != null)
 {
@@ -112,9 +113,9 @@ else if (_session.LogFilePath != null)
 
 ## 会话与处理器所有权
 
-- `LoggerManager.Enable` 只允许有效 Play 会话，其他时机抛 `InvalidOperationException`；在主线程创建 DDOL 宿主并安装 handler，借用启用前的处理器作为转发目标。
-- `IsEnabled` / `Current` 只查询，不创建宿主。`IsEnabled` 表示仍登记会话，不保证外部代码没有替换 Unity 当前 handler；再次 Enable 不强行夺回处理器位置。
-- `Disable()`、宿主 OnDisable/OnDestroy/OnApplicationQuit 和 Play 会话重置均释放本方会话。仅当 Unity 当前仍使用本方 handler 时恢复前一个 handler，不覆盖后来由其他代码安装的处理器。
-- 不对 Manager 管理的会话直接 `using`/Dispose，应用级 owner 用 `LoggerManager.Disable()` 完成宿主和处理器收尾；局部订阅者只退订。
+- 在有效 Play 会话主线程调用 `LoggerManager.TryEnable(out session, options)`。成功时创建 DDOL 宿主并安装 handler，借用原处理器作为转发目标。运行会话不可用时返回 `false`，配置错误仍会抛出。
+- `IsEnabled` / `Current` 只查询，不创建宿主。`IsEnabled` 表示仍登记会话，不保证外部代码没有替换 Unity 当前 handler；再次调用 TryEnable 不会夺回处理器位置。
+- `LoggerManager.Disable(session)` 只关闭匹配的当前会话，传入 null、旧会话或独立会话返回 `false`。宿主 OnDisable/OnDestroy/OnApplicationQuit 和 Play 会话重置均释放本方会话。仅当 Unity 当前仍使用本方 handler 时恢复前一个 handler，不覆盖后来由其他代码安装的处理器。
+- 对正在由 LoggerManager 管理的会话直接调用 `Dispose()` 会抛出 `InvalidOperationException`。由应用启用者使用 `LoggerManager.Disable(session)` 关闭，或让日志宿主随 Play 退出自行释放。
 - 也可直接 `new LoggerSession(destination, options)` 创建独立会话：不会自动安装到 Unity，destination 由外部 owner 保活且不会被会话 Dispose。开启文件输出时必须显式提供非空白目录。
 - 独立会话的 `Dispose()` 幂等，只关闭文件和事件，不修改 Unity 当前 handler。已关闭会话若仍被其他处理器串联，会透明转发调用，不重新开启文件或事件。

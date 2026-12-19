@@ -4,6 +4,12 @@ using System.Runtime.CompilerServices;
 
 namespace YLFramework.Pooling
 {
+    // 生命周期回调中的归还必须在转入 Returning 前拒绝，保留借用和租约供回调退出后正常结束。
+    internal interface IPoolReturnGuard
+    {
+        void ValidateReturn();
+    }
+
     /// <summary>
     /// 普通引用对象的实例池。沿用工厂、FIFO/LIFO、空闲容量与目标数预热，
     /// 以引用身份维护借用状态，Rent 额外隔离租用代次；不提供线程安全或 Unity fake-null。
@@ -278,6 +284,11 @@ namespace YLFramework.Pooling
 
         private bool Return(T item, Entry entry, bool allowCache, int cacheTarget)
         {
+            if (item is IPoolReturnGuard guard)
+            {
+                guard.ValidateReturn();
+            }
+
             var willCache = allowCache && CanCache(entry, cacheTarget);
             entry.State = State.Returning;
             entry.HasLease = false;

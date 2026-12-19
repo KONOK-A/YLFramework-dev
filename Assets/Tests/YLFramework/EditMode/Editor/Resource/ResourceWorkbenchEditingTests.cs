@@ -12,6 +12,7 @@ using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.GUI;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
+using UnityEditor.SceneManagement;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -937,6 +938,77 @@ namespace YLFramework.Tests.Resource
             Assert.That(Capture(inherited).Preview(removal).Errors.Single(),
                 Does.Contain("old-folder/inherited.txt").And.Contain("outside.txt"));
             Assert.That(_destination.GetAssetEntry(inherited), Is.Not.Null);
+        }
+
+        [TestCase("address", true)]
+        [TestCase("guid", true)]
+        [TestCase("label", true)]
+        [TestCase("scene-label", false)]
+        [TestCase("scene-address", true)]
+        [TestCase("folder-child", true)]
+#if YL_ADDRESSABLES_5
+        [TestCase("folder-key", true)]
+        [TestCase("hidden-child", false)]
+#endif
+        public void PreviewAndBuildAgree(string source, bool conflicts)
+        {
+            _settings.DisableCatalogUpdateOnStartup = true;
+            var first = Asset("first");
+            var key = "published";
+            if (source.StartsWith("scene-", StringComparison.Ordinal))
+            {
+                var path = _assetFolder + "/Sample.unity";
+                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                try
+                {
+                    Assert.That(EditorSceneManager.SaveScene(scene, path), Is.True);
+                }
+                finally
+                {
+                    EditorSceneManager.CloseScene(scene, true);
+                }
+                first = AssetDatabase.AssetPathToGUID(path);
+            }
+            if (source is "folder-child" or "folder-key" or "hidden-child")
+            {
+                first = AssetDatabase.CreateFolder(_assetFolder, "Published");
+                Asset("member", _assetFolder + "/Published");
+#if YL_ADDRESSABLES_5
+                var schema = _source.GetSchema<BundledAssetGroupSchema>();
+                schema.IncludeFolderKeysInCatalog = true;
+                schema.IncludeAddressesForFolderChildren = source != "hidden-child";
+#endif
+            }
+            var label = source is "label" or "scene-label";
+            Register(first, _source, label ? "different" : key);
+            if (label)
+            {
+                _settings.AddLabel(key, postEvent: false);
+                Assert.That(_source.GetAssetEntry(first).SetLabel(key, true, postEvent: false), Is.True);
+            }
+            if (source == "guid")
+            {
+                key = first;
+            }
+            if (source is "folder-child" or "hidden-child")
+            {
+                key += "/member.txt";
+            }
+
+            var second = Asset("second");
+            Register(second, _destination, "before");
+            Assert.That(ResourceAddressablesAuthoring.Validate(_settings), Is.Empty);
+            var preview = Capture(second).Preview(new ResourceEntryEdits.Edit { Addresses = Addresses((second, key)) });
+            Assert.That(_destination.GetAssetEntry(second).address, Is.EqualTo("before"));
+            _destination.GetAssetEntry(second).SetAddress(key, false);
+            var errors = ResourceAddressablesAuthoring.Validate(_settings);
+            Assert.That(preview.Errors.Any(), Is.EqualTo(conflicts), string.Join("\n", preview.Errors));
+            Assert.That(errors.Any(), Is.EqualTo(conflicts), string.Join("\n", errors));
+            if (conflicts)
+            {
+                Assert.That(preview.Errors.Single(), Does.Contain(key));
+                Assert.That(errors.Single(), Does.Contain(key));
+            }
         }
 
         [Test]

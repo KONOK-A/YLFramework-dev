@@ -3,8 +3,11 @@ using System;
 namespace YLFramework.Actions
 {
     // 即时回调动作：OnStart 中调用一次回调并立刻标记完成，没有逐帧执行阶段；适合插入序列中做同步通知。
-    internal class CallbackAction : IAction
+    internal class CallbackAction : IAction, IActionExecutionVersion
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         /// <summary>仅供对象池创建回调动作，具体回调由 Allocate 绑定。</summary>
         private CallbackAction()
         {
@@ -51,8 +54,12 @@ namespace YLFramework.Actions
         /// <summary>同步调用回调，正常返回后标记完成；回调异常直接向外传播。</summary>
         public void OnStart()
         {
+            var execution = new ActionExecution(this);
             _callback?.Invoke();
-            this.Finish();
+            if (execution.IsCurrent)
+            {
+                this.Finish();
+            }
         }
 
         /// <summary>不执行逐帧工作，回调已由启动钩子处理。</summary>
@@ -80,6 +87,7 @@ namespace YLFramework.Actions
         /// <summary>重置执行阶段和暂停标记，保留供下一轮启动使用的回调。</summary>
         public void Reset()
         {
+            _executionVersion++;
             IsPaused = false;
             Status = ActionStatus.NotStart;
         }

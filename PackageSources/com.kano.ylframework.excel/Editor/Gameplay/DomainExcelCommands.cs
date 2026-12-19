@@ -12,6 +12,8 @@ using YLFramework.Mission;
 using YLFramework.Skill;
 using YLFramework.Resource;
 using YLFramework.Editor.Buff;
+using YLFramework.Editor.Domain;
+using YLFramework.Editor.Mission;
 using YLFramework.Editor.Equipment;
 using YLFramework.Editor.Skill;
 using YLFramework.Integrations.Excel.Editor;
@@ -39,14 +41,17 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         {
             RequireEditableRoot(root);
             var rows = new List<SkillConfigData>();
+            var scripts = new DomainScriptIndex(typeof(SkillBase), DomainScriptIndex.Scripts);
             var plan = ExcelAuthoring.PreviewScriptableObjects(path, root.skills, root, Folder(SkillsConfigController.GetSkillConfigDataPath(root)),
-                "skills", data => data.parent = root, DataType<SkillConfigData>(root.typeScriptGuid), data =>
+                "skills", data => data.parent = root, root.GetDataType(), data =>
                 {
                     RequireType<SkillBase>(data.skillClassFullName, data.id);
+                    data.skillClassGuid = scripts.GuidForClass(data.skillClassFullName);
                     rows.Add(data);
                 });
             try
             {
+                CheckEntryOwners(plan, root, root.skills);
                 if (plan.CanCommit)
                     plan.AddValidation(() =>
                     {
@@ -54,6 +59,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                         foreach (var data in rows)
                             RequireType<SkillBase>(data.skillClassFullName, data.id);
                     });
+                plan.InvalidateAfterApply(root.ClearCache);
                 return plan;
             }
             catch
@@ -72,16 +78,19 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             RequireEditableRoot(root);
             var folder = BuffsConfigController.GetBuffConfigDataPath(root);
             var rows = new Dictionary<BuffConfigData, int[]>();
+            var scripts = new DomainScriptIndex(typeof(BuffBase), DomainScriptIndex.Scripts);
             var plan = ExcelAuthoring.PreviewScriptableObjects(path, root.buffs, root, Folder(folder), "buffs", data => data.parent = root,
-                DataType<BuffConfigData>(root.typeScriptGuid), data =>
+                root.GetDataType(), data =>
                 {
                     RequireType<BuffBase>(data.buffClassFullName, data.id);
+                    data.buffClassGuid = scripts.GuidForClass(data.buffClassFullName);
                     if (data.effects == null || data.effects.Any(effect => !effect))
                         throw new InvalidOperationException($"Buff {data.id} 的效果引用无效。");
                     rows.Add(data, data.effects.Select(effect => effect.id).ToArray());
                 });
             try
             {
+                CheckEntryOwners(plan, root, root.buffs);
                 if (plan.CanCommit)
                     plan.AddValidation(() =>
                     {
@@ -93,6 +102,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                                 throw new InvalidOperationException($"Buff {entry.Key.id} 的效果资产在预览后变化。");
                         }
                     });
+                plan.InvalidateAfterApply(root.ClearCache);
                 return plan;
             }
             catch
@@ -109,16 +119,19 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         public static ExcelImportPlan PreviewImport(MissionsConfig root, string path)
         {
             RequireEditableRoot(root);
-            var folder = "Assets/YLFrameworkData/Mission/" + AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(root));
+            var folder = MissionAuthoring.GeneratedDirectory(root);
             var rows = new List<MissionConfigData>();
+            var scripts = new DomainScriptIndex(typeof(MissionBase), DomainScriptIndex.Scripts);
             var plan = ExcelAuthoring.PreviewScriptableObjects(path, root.missions, root, Folder(folder), "missions", data => data.parent = root,
-                DataType<MissionConfigData>(root.typeScriptGuid), data =>
+                root.GetDataType(), data =>
                 {
                     ValidateMission(root, data);
+                    data.missionTypeGuid = scripts.GuidForClass(data.missionTypeClassFullName);
                     rows.Add(data);
                 });
             try
             {
+                CheckEntryOwners(plan, root, root.missions);
                 if (plan.CanCommit)
                     plan.AddValidation(() =>
                     {
@@ -126,6 +139,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                         foreach (var data in rows)
                             ValidateMission(root, data);
                     });
+                plan.InvalidateAfterApply(root.ClearCache);
                 return plan;
             }
             catch
@@ -147,7 +161,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             // 即使目录尚不存在，也明确选择本根的独占条目目录；预览/取消不创建目录。
             var plan = ExcelAuthoring.PreviewScriptableObjects(path, root.Equipments, root,
                 EquipmentsConfigController.GetEquipmentConfigDataPath(root), "equipments", data => data.parent = root,
-                DataType<EquipmentConfigData>(root.typeScriptGuid), data =>
+                root.GetDataType(), data =>
                 {
                     var type = data.equipmentType == EquipmentType.Script ? AssemblyTool.GetType(data.equipmentClassFullName) : null;
                     data.equipmentClassGuid = YLFramework.Editor.Equipment.ScriptBindController.IsEquipmentType(type) ? YLFramework.Editor.Equipment.ScriptBindController.GetScriptGuid(type) : "";
@@ -156,6 +170,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 });
             try
             {
+                CheckEntryOwners(plan, root, root.Equipments);
                 if (plan.CanCommit)
                 {
                     var ids = new HashSet<int>(rows.Select(data => data.id));
@@ -170,6 +185,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                                     throw new InvalidOperationException($"装备 ID {data.id} 与配表 '{other.name}' 冲突。");
                     });
                 }
+                plan.InvalidateAfterApply(root.ClearCache);
                 return plan;
             }
             catch
@@ -198,7 +214,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         public static void ExportEquipment(EquipmentsConfig root, string path)
         {
             RequireEditableRoot(root);
-            ExcelAuthoring.ScriptableObjectToExcel(root.Equipments, path, "equipments", DataType<EquipmentConfigData>(root.typeScriptGuid));
+            ExcelAuthoring.ScriptableObjectToExcel(root.Equipments, path, "equipments", root.GetDataType());
             RememberEquipmentWorkbook(root, path);
         }
         // 在系统文件浏览器中定位当前装备根记住的工作簿。
@@ -209,6 +225,33 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             if (File.Exists(path))
             {
                 EditorUtility.RevealInFinder(path);
+            }
+        }
+
+        // 导入会删除工作簿中省略的旧行，因此所有旧行都要复核，不能只检查暂存行。
+        private static void CheckEntryOwners(ExcelImportPlan plan, ScriptableObject root,
+            IEnumerable<ScriptableObject> existing)
+        {
+            if (!plan.CanCommit)
+            {
+                return;
+            }
+            try
+            {
+                plan.AddValidation(() =>
+                {
+                    foreach (var row in existing)
+                    {
+                        if (!DomainAssetOwnership.HasParent(root, row))
+                        {
+                            throw new InvalidOperationException($"条目归属与当前配表不符，请先核对父根：{AssetDatabase.GetAssetPath(row)}");
+                        }
+                    }
+                });
+            }
+            catch (InvalidOperationException error)
+            {
+                plan.Error(error.Message);
             }
         }
 
@@ -256,11 +299,12 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <returns>须由调用方确认、取消或释放的一次性列表计划。</returns>
         /// <remarks>此重载不知所属根，不检查任务条件引用、不保存根资产，也不刷新运行时管理器。</remarks>
         public static ExcelImportPlan PreviewParameters(string path, List<MissionParameter> values) => ExcelAuthoring.PreviewList(path, values, "params");
-        // 为根参数列表创建计划，并拒绝会让当前任务条件失去参数的变更。
-        private static ExcelImportPlan PreviewParameters(MissionsConfig root, string path)
+        /// <summary>预览任务根的参数变更。提交时复核列表身份和条件引用，保存根并使参数索引失效。</summary>
+        /// <returns>调用方须提交、取消或释放的一次性导入计划。</returns>
+        public static ExcelImportPlan PreviewParameters(MissionsConfig root, string path)
         {
             RequireEditableRoot(root);
-            var plan = PreviewParameters(path, root.parameters);
+            var plan = ExcelAuthoring.PreviewOwnedList(root, root.parameters, path, "params", root.ClearCache);
             try
             {
                 if (plan.CanCommit)
@@ -304,14 +348,30 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             var path = EditorUtility.OpenFilePanel("预览玩法配表导入", string.Empty, "xlsx");
             if (path.Length == 0)
                 return;
-            var plan = root is SkillsConfig skill ? PreviewImport(skill, path) : root is BuffsConfig buff ? PreviewImport(buff, path) : root is EquipmentsConfig equipment ? PreviewImport(equipment, path) : PreviewImport((MissionsConfig)root, path);
-            var window = ExcelAuthoringCommands.ShowPreviewWithContext(plan, path, AssetDatabase.GetAssetPath(root));
-            window.Applied += () =>
+            ShowEntriesPreview(root, path);
+        }
+
+        /// <summary>以与菜单相同的规则打开技能、Buff、任务或装备条目预览，由窗口管理计划。</summary>
+        /// <param name="root">已保存的领域主配表。</param>
+        /// <param name="path">用户选定的工作簿路径。</param>
+        /// <returns>持有本次导入计划的预览窗口。</returns>
+        public static ExcelPreviewWindow ShowEntriesPreview(ScriptableObject root, string path)
+        {
+            var ownerPath = AssetDatabase.GetAssetPath(root);
+            var plan = root switch
             {
-                Invalidate(root);
-                if (root is EquipmentsConfig applied)
-                    RememberEquipmentWorkbook(applied, path);
+                SkillsConfig skill => PreviewImport(skill, path),
+                BuffsConfig buff => PreviewImport(buff, path),
+                MissionsConfig mission => PreviewImport(mission, path),
+                EquipmentsConfig equipment => PreviewImport(equipment, path),
+                _ => throw new ArgumentException("请选择技能、Buff、任务或装备配表。", nameof(root))
             };
+            var window = ExcelAuthoringCommands.ShowPreviewWithContext(plan, path, ownerPath);
+            if (root is EquipmentsConfig applied)
+            {
+                window.Applied += () => RememberEquipmentWorkbook(applied, path);
+            }
+            return window;
         }
         // 按领域选择对应工作表导出定义条目，不把任务参数并入同次导出。
         [MenuItem(ExportEntriesMenu, false, 2112)]
@@ -324,11 +384,11 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             if (path.Length == 0)
                 return;
             if (root is SkillsConfig skill)
-                ExcelAuthoring.ScriptableObjectToExcel(skill.skills, path, "skills", DataType<SkillConfigData>(skill.typeScriptGuid));
+                ExcelAuthoring.ScriptableObjectToExcel(skill.skills, path, "skills", skill.GetDataType());
             else if (root is BuffsConfig buff)
-                ExcelAuthoring.ScriptableObjectToExcel(buff.buffs, path, "buffs", DataType<BuffConfigData>(buff.typeScriptGuid));
+                ExcelAuthoring.ScriptableObjectToExcel(buff.buffs, path, "buffs", buff.GetDataType());
             else if (root is MissionsConfig mission)
-                ExcelAuthoring.ScriptableObjectToExcel(mission.missions, path, "missions", DataType<MissionConfigData>(mission.typeScriptGuid));
+                ExcelAuthoring.ScriptableObjectToExcel(mission.missions, path, "missions", mission.GetDataType());
             else if (root is EquipmentsConfig equipment)
                 ExportEquipment(equipment, path);
         }
@@ -342,14 +402,8 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             var path = EditorUtility.OpenFilePanel("预览任务参数工作表（params）", string.Empty, "xlsx");
             if (path.Length == 0)
                 return;
-            var window = ExcelAuthoringCommands.ShowPreviewWithContext(PreviewParameters(root, path),
-                path, AssetDatabase.GetAssetPath(root));
-            window.Applied += () =>
-            {
-                EditorUtility.SetDirty(root);
-                AssetDatabase.SaveAssetIfDirty(root);
-                root.ClearCache();
-            };
+            var ownerPath = AssetDatabase.GetAssetPath(root);
+            ExcelAuthoringCommands.ShowPreviewWithContext(PreviewParameters(root, path), path, ownerPath);
         }
         // 将所选任务根的参数定义导出到单独工作簿。
         [MenuItem(ExportParametersMenu, false, 2114)]
@@ -419,23 +473,14 @@ namespace YLFramework.Integrations.DomainExcel.Editor
 
         // 已有领域目录使用独立条目模式，目录不存在则选择后端的根内子资产模式。
         private static string Folder(string path) => AssetDatabase.IsValidFolder(path) ? path : null;
-        // 将可选脚本 GUID 解析为具体数据类型，未绑定时使用领域默认类型。
-        private static Type DataType<T>(string guid) where T : ScriptableObject
-        {
-            if (string.IsNullOrEmpty(guid))
-                return typeof(T);
-            var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(guid));
-            var type = script ? script.GetClass() : null;
-            if (type == null || type.IsAbstract || !typeof(T).IsAssignableFrom(type))
-                throw new InvalidOperationException($"领域配表数据类型绑定失效: {guid}");
-            return type;
-        }
         // 要求领域脚本可解析、可赋给目标基类型且具备公开无参构造，不在此创建实例。
         private static void RequireType<T>(string name, int id)
         {
             var type = string.IsNullOrEmpty(name) ? null : AssemblyTool.GetType(name);
-            if (type == null || type.IsAbstract || !typeof(T).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null)
+            if (!DomainTypeRules.CanBind(typeof(T), type))
+            {
                 throw new InvalidOperationException($"领域脚本类型无效: ID={id}, class={name}");
+            }
         }
         // 选择整本工作簿的输出路径并确认覆盖。导出任务参数时提醒使用独立工作簿。
         private static string SavePath(string name, bool isMissionParameterWorkbook = false)
@@ -457,19 +502,6 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 ? path
                 : string.Empty;
         }
-        // 仅清除已应用领域根的作者查询缓存，不重建管理器的运行实例。
-        private static void Invalidate(ScriptableObject root)
-        {
-            if (root is SkillsConfig skill)
-                skill.ClearCache();
-            else if (root is BuffsConfig buff)
-                buff.ClearCache();
-            else if (root is MissionsConfig mission)
-                mission.ClearCache();
-            else if (root is EquipmentsConfig equipment)
-                equipment.ClearCache();
-        }
-
     }
 }
 #endif

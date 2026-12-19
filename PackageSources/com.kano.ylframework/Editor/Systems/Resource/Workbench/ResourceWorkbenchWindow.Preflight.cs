@@ -17,17 +17,19 @@ namespace YLFramework.Editor.Resource
         {
             private void CheckBuild(bool validateConfiguration)
             {
-                var state = ResourceEditorOperations.InspectBuild(_settings, validateConfiguration);
-                var builderIndex = _settings ? _settings.ActivePlayerDataBuilderIndex : -1;
-                if (_preflight != null && (!SameBuildContext(_preflight, state) || builderIndex != _builderIndex ||
+                ShowPreflight(ResourceEditorOperations.InspectBuild(_settings, validateConfiguration), validateConfiguration);
+            }
+
+            private void ShowPreflight(ResourceEditorOperations.BuildPreflight state, bool validateConfiguration)
+            {
+                if (_preflight != null && (!SameBuildContext(_preflight, state) ||
                     !SavedAuthoringChecks(_preflight).SequenceEqual(SavedAuthoringChecks(state))))
                 {
-                    _revision++;
+                    _window._buildRevision++;
                     InvalidateConfiguration();
                 }
 
                 _preflight = state;
-                _builderIndex = builderIndex;
                 if (validateConfiguration)
                 {
                     _configuredCheck = state.Checks.FirstOrDefault(check => check.Kind == BuildCheckKind.Configuration);

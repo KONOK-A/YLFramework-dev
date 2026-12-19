@@ -49,7 +49,7 @@ namespace YLFramework.Tests.Audio
             var finished = 0;
             AudioHandle observed = default;
             AudioHandle Play() => AudioKit.PlaySoundWithSnapshot(_clip, AudioPlaybackOptions.Defaults,
-                (_, __) => finished++, (_, handle) =>
+                onFinished: (_, __) => finished++, onStarted: (_, handle) =>
                 {
                     observed = handle;
                     Assert.IsTrue(lease.IsBound);
@@ -104,7 +104,7 @@ namespace YLFramework.Tests.Audio
             };
             var handle = music
                 ? AudioKit.PlaySlotWithSnapshot(_clip, true, AudioPlaybackOptions.Defaults, null, finished, lease)
-                : AudioKit.PlaySoundWithSnapshot(_clip, AudioPlaybackOptions.Defaults, finished, resource: lease);
+                : AudioKit.PlaySoundWithSnapshot(_clip, AudioPlaybackOptions.Defaults, onFinished: finished, resource: lease);
             handle.Voice.Source.Stop();
             handle.Voice.CheckFinished();
             Assert.AreEqual(1, callbacks);
@@ -120,7 +120,7 @@ namespace YLFramework.Tests.Audio
             var resource = new Resource { OnRelease = () => throw new InvalidOperationException("expected release failure") };
             var lease = new AudioResourceLease(resource);
             var handle = AudioKit.PlaySoundWithSnapshot(_clip, AudioPlaybackOptions.Defaults,
-                (_, __) => throw new InvalidOperationException("expected natural failure"), resource: lease);
+                onFinished: (_, __) => throw new InvalidOperationException("expected natural failure"), resource: lease);
             handle.Voice.Source.Stop();
             LogAssert.Expect(LogType.Exception, new Regex("expected release failure"));
             Assert.Throws<InvalidOperationException>(() => handle.Voice.CheckFinished());
@@ -167,7 +167,7 @@ namespace YLFramework.Tests.Audio
                 null, null, new AudioResourceLease(first));
             Assert.AreEqual(0, first.Releases);
             AudioKit.Settings.IsMusicOn.Value = true;
-            var next = AudioKit.CrossFadeMusicWithSnapshot(_clip, 1f, AudioPlaybackOptions.MusicDefaults,
+            var next = AudioKit.CrossFadeMusicWithSnapshot(_clip, new MusicTransition(1f), AudioPlaybackOptions.MusicDefaults,
                 resource: new AudioResourceLease(second));
             Assert.IsTrue(old.IsValid);
             Assert.AreEqual(0, first.Releases);
@@ -233,7 +233,7 @@ namespace YLFramework.Tests.Audio
             }
             };
             AudioKit.PlaySlotWithSnapshot(_clip, true, AudioPlaybackOptions.MusicDefaults, null, null, new AudioResourceLease(resource));
-            AudioKit.CrossFadeMusic(_clip, 1f);
+            AudioKit.CrossFadeMusic(_clip, new MusicTransition(1f));
             AudioKit.Settings.IsMusicOn.Value = false;
             Assert.IsTrue(AudioKit.Settings.IsMusicOn.Value);
             Assert.IsTrue(nested.IsValid);

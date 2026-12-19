@@ -54,8 +54,8 @@ namespace YLFramework
             var execution = SingletonSessionState.ExecutionSession;
             if (panelRoot && ReferenceEquals(_preparedPanelRootSession, execution))
             {
-                // 复用也要检查层容器和遮罩，避免外部修改后继续使用失效结构。
-                panelRoot.ValidateStructure();
+                // 复用时仍需检查层容器、遮罩和输入归属，由登记入口一次完成。
+                PanelManager.RegisterRoot(panelRoot);
                 return panelRoot;
             }
 
@@ -78,8 +78,6 @@ namespace YLFramework
                     panelRoot = context;
                 }
 
-                context.ValidateStructure();
-                context.GetLayer(0);
                 // 实例可能已在 OnEnable 中登记，但完整准备仍需通过下面的通知和复检。
                 PanelManager.RegisterRoot(context);
                 // 回调可能改变根结构或抛错，因此再次校验成功后才记录本轮成功身份。

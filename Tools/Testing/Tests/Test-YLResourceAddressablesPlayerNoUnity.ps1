@@ -297,7 +297,14 @@ $scopeBuild = Clone $manifest; $scopeBuild.scopeCloseBenchmark = $true; $scopeBu
 $scopeReport = Clone $report
 $scopeReport.round = 5; $scopeReport.checks = @(); $scopeReport.finalState = 'Closed'; $scopeReport.graphicsDeviceType = 'Direct3D11'
 $scopeReport.cacheBefore = $false; $scopeReport.cacheAfter = $false; $scopeReport.downloadBytesBefore = 0
+$rent = New-ScopeCloseSample 100 @(32, 32, 32, 4) @(3000, 3000, 3000, 400)
+$rent.distinctAssets = 1
+$rent.distinctInstances = 100
+$instantiate = New-ScopeCloseSample 8 (@(0, 1) * 8) (@(100, 0) * 8)
+$instantiate.distinctAssets = 1
+$instantiate.distinctInstances = 8
 $scopeReport.scopeClose = @{
+    rent = $rent; instantiate = $instantiate
     stopwatchFrequency = 10000000; vSyncCount = 0; targetFrameRate = -1
     processor = 'Fixture CPU'; graphicsDevice = 'Fixture GPU'
     cases = @(
@@ -332,6 +339,15 @@ Reject { Assert-YLResourceAddressablesPlayerReport -Report $bad -Build $scopeBui
 
 foreach ($change in @(
     { param($r) $r.cases = @($r.cases[0], $r.cases[2]) },
+    { param($r) $r.Remove('rent') },
+    { param($r) $r.Remove('instantiate') },
+    { param($r) $r.rent.distinctInstances-- },
+    { param($r) $r.rent.distinctAssets++ },
+    { param($r) $r.rent.slices[0].released = 31; $r.rent.slices[3].released++ },
+    { param($r) $r.rent.slices[0].released = 33; $r.rent.slices[3].released-- },
+    { param($r) $r.instantiate.slices[0].released = 1; $r.instantiate.slices[1].released = 0 },
+    { param($r) $r.instantiate.slices[1].released = 2; $r.instantiate.slices[3].released = 0 },
+    { param($r) $r.instantiate.slices[-1].released = 0 },
     { param($r) $r.cases[1].distinctAssets = 1 },
     { param($r) $r.cases[1].slices[0].released = '32' },
     { param($r) $r.cases[1].slices[0].released = 0 },

@@ -128,7 +128,7 @@ namespace YLFramework.Tests.Audio
         public IEnumerator SameFrameRepeatedShutdownRecreatesHostWithoutOldCallbacksOrSources()
         {
             var calls = 0;
-            var old = AudioKit.PlaySound(_longClip, Options(true), (_, __) => calls++);
+            var old = AudioKit.PlaySound(_longClip, Options(true), onFinished: (_, __) => calls++);
             var first = AudioManager.Instance;
             var oldSource = old.Voice.Source;
             var oldSettings = AudioKit.Settings;
@@ -206,7 +206,7 @@ namespace YLFramework.Tests.Audio
             var callbacks = 0;
             for (var i = 0; i < handles.Length; i++)
             {
-                handles[i] = AudioKit.PlaySound(_longClip, Options(true), (_, __) => callbacks++);
+                handles[i] = AudioKit.PlaySound(_longClip, Options(true), onFinished: (_, __) => callbacks++);
                 sources[i] = handles[i].Voice.Source;
             }
             Assert.AreEqual(12, AudioKit.SoundCount);
@@ -281,7 +281,7 @@ namespace YLFramework.Tests.Audio
         public IEnumerator LoopRequiresStopAndDoesNotNotifyFinish()
         {
             var finished = 0;
-            var handle = AudioKit.PlaySound(_shortClip, Options(true), (_, __) => finished++);
+            var handle = AudioKit.PlaySound(_shortClip, Options(true), onFinished: (_, __) => finished++);
             yield return new WaitForSecondsRealtime(.2f);
             Assert.IsTrue(handle.IsPlaying);
             Assert.IsTrue(handle.Voice.Source.loop);
@@ -356,7 +356,7 @@ namespace YLFramework.Tests.Audio
             var finishes = 0;
             var music = AudioKit.PlayMusic(_longClip, true, .5f, (_, __) => starts++, (_, __) => finishes++);
             var voice = AudioKit.PlayVoice(_longClip, true, .5f, (_, __) => starts++, (_, __) => finishes++);
-            var sound = AudioKit.PlaySound(_longClip, Options(true), (_, __) => finishes++);
+            var sound = AudioKit.PlaySound(_longClip, Options(true), onFinished: (_, __) => finishes++);
             var other = AudioKit.PlaySound(_longClip, Options(true, .2f));
             yield return new WaitForSecondsRealtime(.12f);
             var musicSample = music.Voice.Source.timeSamples;
@@ -766,7 +766,7 @@ namespace YLFramework.Tests.Audio
         public IEnumerator SoundSwitchStopsAllWithoutRestoringOldPlayback()
         {
             var finished = 0;
-            var old = AudioKit.PlaySound(_longClip, Options(true), (_, __) => finished++);
+            var old = AudioKit.PlaySound(_longClip, Options(true), onFinished: (_, __) => finished++);
             AudioKit.Settings.IsSoundOn.Value = false;
             Assert.IsFalse(old.IsValid);
             Assert.AreEqual(0, AudioKit.SoundCount);
@@ -820,7 +820,7 @@ namespace YLFramework.Tests.Audio
             var target = OwnObject("AudioKit.FollowTarget");
             target.transform.position = new Vector3(2f, 4f, 6f);
             var finished = 0;
-            var handle = AudioKit.PlaySoundFollowing(_longClip, target.transform, Options(true), (_, __) => finished++);
+            var handle = AudioKit.PlaySoundFollowing(_longClip, target.transform, Options(true), onFinished: (_, __) => finished++);
             var source = handle.Voice.Source;
             Assert.AreEqual(target.transform.position, source.transform.position);
             Assert.AreEqual(1f, source.spatialBlend);
@@ -873,7 +873,7 @@ namespace YLFramework.Tests.Audio
             var target = OwnObject("AudioKit.DestroyTarget");
             var followFinished = 0;
             var fixedFinished = 0;
-            var following = AudioKit.PlaySoundFollowing(_longClip, target.transform, Options(true), (_, __) => followFinished++);
+            var following = AudioKit.PlaySoundFollowing(_longClip, target.transform, Options(true), onFinished: (_, __) => followFinished++);
             var completed = default(AudioHandle);
             var fixedSound = AudioKit.PlaySoundAt(_shortClip, target.transform.position, onFinished: (clip, callbackHandle) =>
             {
@@ -899,7 +899,7 @@ namespace YLFramework.Tests.Audio
             var target = OwnObject("AudioKit.SceneTarget");
             SceneManager.MoveGameObjectToScene(target, scene);
             var finished = 0;
-            var handle = AudioKit.PlaySoundFollowing(_longClip, target.transform, Options(true), (_, __) => finished++);
+            var handle = AudioKit.PlaySoundFollowing(_longClip, target.transform, Options(true), onFinished: (_, __) => finished++);
             try
             {
                 yield return SceneManager.UnloadSceneAsync(scene);
@@ -1336,7 +1336,7 @@ namespace YLFramework.Tests.Audio
             {
                 AudioKit.Settings.IsSoundMuted.Value = true;
                 var finished = 0;
-                handle = AudioKit.PlaySound(clip, Options(true), (_, __) => finished++);
+                handle = AudioKit.PlaySound(clip, Options(true), onFinished: (_, __) => finished++);
                 var previous = 0f;
                 var advanced = false;
                 var wrapped = false;

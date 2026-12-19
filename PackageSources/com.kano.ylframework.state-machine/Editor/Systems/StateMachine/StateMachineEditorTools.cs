@@ -23,7 +23,7 @@ namespace YLFramework.Editor.StateMachine
             FsmEditorHooks.RefreshNode = RefreshNode;
             FsmEditorHooks.AddScript = AddScript;
             FsmEditorHooks.RemoveScript = RemoveScript;
-            FsmEditorHooks.CloneCreated = (source, clone) => clone.originGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(source));
+            FsmEditorHooks.CloneCreated = (source, clone) => clone.OriginGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(source));
         }
 
         internal static string GetStateLabel(FsmStateNodeData state)

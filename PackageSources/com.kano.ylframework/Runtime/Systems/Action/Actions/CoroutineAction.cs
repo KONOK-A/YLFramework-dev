@@ -4,8 +4,11 @@ using System.Collections;
 namespace YLFramework.Actions
 {
     // 把 Unity 协程包装为动作：在模块全局宿主上运行，协程自然结束时标记完成，取消或 Reset 时停止协程。
-    internal class CoroutineAction : IAction
+    internal class CoroutineAction : IAction, IActionExecutionVersion
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         private static ActionPool<CoroutineAction> _pool =
             new ActionPool<CoroutineAction>(() => new CoroutineAction(), null, 10, action =>
             {
@@ -103,9 +106,10 @@ namespace YLFramework.Actions
         /// <summary>停止旧协程并重置执行状态，保留工厂供下一轮启动。</summary>
         public void Reset()
         {
-            StopRunningCoroutine();
+            _executionVersion++;
             IsPaused = false;
             Status = ActionStatus.NotStart;
+            StopRunningCoroutine();
         }
 
         /// <summary>先断开旧完成回调，再停止本动作的协程，避免晚到的完成影响复用对象。</summary>

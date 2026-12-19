@@ -140,7 +140,7 @@ namespace YLFramework.Tests.Http
         {
             NativeEvidence evidence = null;
             Pre(native => evidence = new NativeEvidence(native));
-            var request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/echo")));
             Assert.That(FindHosts(), Is.EquivalentTo(_baselineHosts),
                 "HTTP must not change coroutine hosts when sending.");
             yield return WaitFor(request);
@@ -161,7 +161,7 @@ namespace YLFramework.Tests.Http
             HttpManager.PreWebRequest += callback;
             try
             {
-                var request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+                var request = Start(() => HttpManager.Get(_server.Url("/echo")));
                 Assert.That(foreign, Is.Not.Null);
                 Assert.That(_ownedHosts, Has.No.Member(foreign),
                     "A host created by another observer is not owned by the HTTP fixture.");
@@ -211,7 +211,7 @@ namespace YLFramework.Tests.Http
                 new Dictionary<string, object>(), null));
             yield return WaitFor(request);
             Assert.That(Echo(request)[1], Is.EqualTo("/echo?existing=keep"));
-            request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+            request = Start(() => HttpManager.Get(_server.Url("/echo")));
             yield return WaitFor(request);
             Assert.That(Echo(request)[1], Is.EqualTo("/echo"));
         }
@@ -249,7 +249,7 @@ namespace YLFramework.Tests.Http
                     evidence = new NativeEvidence(native);
                 };
                 Pre(configure);
-                request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+                request = Start(() => HttpManager.Get(_server.Url("/echo")));
                 string completedText = null;
                 byte[] completedData = null;
                 long completedCode = -1;
@@ -283,7 +283,7 @@ namespace YLFramework.Tests.Http
                 native.downloadHandler = handler;
                 evidence = new NativeEvidence(native);
             });
-            var request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/echo")));
             yield return WaitFor(request);
             AssertSucceeded(request);
             evidence.AssertReleased();
@@ -316,7 +316,7 @@ namespace YLFramework.Tests.Http
                     evidence = new NativeEvidence(native);
                 };
                 Pre(configure);
-                var request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+                var request = Start(() => HttpManager.Get(_server.Url("/echo")));
                 yield return WaitFor(request);
                 Assert.That(request.Status, Is.EqualTo(HttpRequestStatus.Failed));
                 Assert.That(request.Exception, Is.SameAs(failure));
@@ -346,7 +346,7 @@ namespace YLFramework.Tests.Http
                 native.downloadHandler = handler;
                 evidence = new NativeEvidence(native);
             });
-            var request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/echo")));
             var completions = 0;
             request.AddCompleteEvent(_ =>
             {
@@ -459,9 +459,9 @@ namespace YLFramework.Tests.Http
         {
             var factories = new Func<SendWebRequest>[]
             {
-                () => HttpManager.PostJson(_server.Url("/echo"), null, null),
-                () => HttpManager.Put(_server.Url("/echo"), null, null),
-                () => HttpManager.Delete(_server.Url("/echo"), null, null)
+                () => HttpManager.PostJson(_server.Url("/echo"), null),
+                () => HttpManager.Put(_server.Url("/echo"), null),
+                () => HttpManager.Delete(_server.Url("/echo"), null)
             };
             var methods = new[] { "POST", "PUT", "DELETE" };
             for (var index = 0; index < factories.Length; index++)
@@ -560,7 +560,7 @@ namespace YLFramework.Tests.Http
             var host = CreateIndependentHost();
             NativeEvidence evidence = null;
             Pre(native => evidence = new NativeEvidence(native));
-            var request = Start(() => HttpManager.PostBody(_server.Url("/echo"), "{}", null));
+            var request = Start(() => HttpManager.PostBody(_server.Url("/echo"), "{}"));
             Assert.That(request.IsDone, Is.False);
             Object.DestroyImmediate(host.gameObject);
             Assert.That(FindHosts(), Is.EquivalentTo(_baselineHosts));
@@ -575,7 +575,7 @@ namespace YLFramework.Tests.Http
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("tr-TR");
-            var request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/echo")));
             yield return WaitFor(request);
             AssertSucceeded(request);
             Assert.That(request.ResponseHeaders["x-fixture"], Is.EqualTo("loopback"));
@@ -605,7 +605,7 @@ namespace YLFramework.Tests.Http
                 evidence.AssertLive();
                 Assert.That(native.responseCode, Is.EqualTo(204));
             });
-            var request = Start(() => HttpManager.Get(_server.Url("/no-content"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/no-content")));
             yield return WaitFor(request);
             Assert.That(request.Status, Is.EqualTo(HttpRequestStatus.Succeeded), request.Error);
             Assert.That(request.NativeResult, Is.EqualTo(UnityWebRequest.Result.Success));
@@ -668,7 +668,7 @@ namespace YLFramework.Tests.Http
         {
             NativeEvidence evidence = null;
             Pre(native => evidence = new NativeEvidence(native));
-            var request = Start(() => HttpManager.Get(_server.Url("/error"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/error")));
             var completion = request.AsTask();
             yield return WaitFor(request);
             Assert.That(completion.Status, Is.EqualTo(TaskStatus.RanToCompletion));
@@ -683,18 +683,77 @@ namespace YLFramework.Tests.Http
         }
 
         [UnityTest]
+        public IEnumerator OneRequestTimeoutIsLocal()
+        {
+            using var otherServer = new LoopbackServer();
+            var shortRequest = Start(() => HttpManager.Get(_server.Url("/slow"), timeoutSeconds: 1));
+            var normalRequest = Start(() => HttpManager.Get(otherServer.Url("/slow")));
+            var transport = typeof(SendWebRequest).GetField("_transport", PrivateInstance);
+            var shortNative = (UnityWebRequest)transport.GetValue(shortRequest);
+            var normalNative = (UnityWebRequest)transport.GetValue(normalRequest);
+            Assert.That(shortNative.timeout, Is.EqualTo(1));
+            Assert.That(normalNative.timeout, Is.EqualTo(5));
+            var shortEvidence = new NativeEvidence(shortNative);
+            var normalEvidence = new NativeEvidence(normalNative);
+            yield return WaitFor(shortRequest, 8);
+            Assert.That(_server.RequestCount, Is.EqualTo(1));
+            Assert.That(shortRequest.Status, Is.EqualTo(HttpRequestStatus.Failed));
+            Assert.That(shortRequest.NativeResult, Is.EqualTo(UnityWebRequest.Result.ConnectionError));
+            shortEvidence.AssertReleased();
+
+            yield return WaitUntil(() => otherServer.RequestCount == 1, 5);
+            otherServer.AssertHealthy();
+            Assert.That(normalRequest.Status, Is.EqualTo(HttpRequestStatus.Pending));
+            normalEvidence.AssertLive();
+            normalRequest.Abort();
+            Assert.That(normalRequest.Status, Is.EqualTo(HttpRequestStatus.Canceled));
+            normalEvidence.AssertReleased();
+        }
+
+        [UnityTest]
+        public IEnumerator EveryFactoryAppliesTheLocalTimeoutBeforePreOverridesIt()
+        {
+            var url = _server.Url("/echo");
+            var configured = new List<int>();
+            var sent = new List<int>();
+            Post((native, _) => sent.Add(native.timeout));
+            Pre(native =>
+            {
+                configured.Add(native.timeout);
+                native.timeout = 4;
+            });
+            var factories = new Func<SendWebRequest>[]
+            {
+                () => HttpManager.Get(url, headers: Headers(), timeoutSeconds: 0),
+                () => HttpManager.PostForm(url, null, timeoutSeconds: 1),
+                () => HttpManager.PostJson(url, null, timeoutSeconds: 2),
+                () => HttpManager.PostBody(url, "{}", timeoutSeconds: 3),
+                () => HttpManager.Put(url, null, timeoutSeconds: 6),
+                () => HttpManager.Delete(url, null, timeoutSeconds: 7)
+            };
+            foreach (var factory in factories)
+            {
+                var request = Start(factory);
+                yield return WaitFor(request);
+                AssertSucceeded(request);
+            }
+            Assert.That(configured, Is.EqualTo(new[] { 0, 1, 2, 3, 6, 7 }));
+            Assert.That(sent, Is.EqualTo(new[] { 4, 4, 4, 4, 4, 4 }));
+        }
+
+        [UnityTest]
         public IEnumerator TimeoutUsesPreConfiguredNativeTimeoutAndActuallyStopsSlowTransport()
         {
             Time.timeScale = 0;
             NativeEvidence evidence = null;
             Pre(native =>
             {
-                Assert.That(native.timeout, Is.EqualTo(5));
+                Assert.That(native.timeout, Is.EqualTo(3));
                 native.timeout = 1;
                 evidence = new NativeEvidence(native);
             });
             var started = Time.realtimeSinceStartup;
-            var request = Start(() => HttpManager.Get(_server.Url("/slow"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/slow"), timeoutSeconds: 3));
             yield return WaitFor(request, 8);
             Assert.That(_server.RequestCount, Is.EqualTo(1), "The real loopback transport must have started.");
             Assert.That(request.Status, Is.EqualTo(HttpRequestStatus.Failed));
@@ -709,10 +768,10 @@ namespace YLFramework.Tests.Http
         {
             var evidence = new List<NativeEvidence>();
             Pre(native => evidence.Add(new NativeEvidence(native)));
-            var canceled = Start(() => HttpManager.Get(_server.Url("/slow"), null, null));
+            var canceled = Start(() => HttpManager.Get(_server.Url("/slow")));
             var completion = canceled.AsTask();
             yield return WaitUntil(() => _server.RequestCount == 1, 5);
-            var survivor = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+            var survivor = Start(() => HttpManager.Get(_server.Url("/echo")));
             var completions = 0;
             canceled.AddCompleteEvent(_ =>
             {
@@ -768,7 +827,7 @@ namespace YLFramework.Tests.Http
                 original.AssertReleased();
                 evidence.AssertReleased();
             });
-            var request = Start(() => HttpManager.PostBody(_server.Url("/echo"), "{}", null));
+            var request = Start(() => HttpManager.PostBody(_server.Url("/echo"), "{}"));
             returned = true;
             Assert.That(request, Is.SameAs(inPre));
             Assert.That(request.IsDone, Is.True);
@@ -820,7 +879,7 @@ namespace YLFramework.Tests.Http
                 rejectedEvidence = new NativeEvidence(rejectedNative);
                 rejected = Start(() => SendOwnedNative(rejectedNative));
             });
-            var request = Start(() => HttpManager.Get(_server.Url("/slow"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/slow")));
             Assert.That(request.Status, Is.EqualTo(HttpRequestStatus.Invalidated));
             Assert.That(request.IsDone, Is.True);
             Assert.That(rejected.Status, Is.EqualTo(HttpRequestStatus.Invalidated));
@@ -843,7 +902,7 @@ namespace YLFramework.Tests.Http
                 evidence.Add(new NativeEvidence(native));
                 host.gameObject.SetActive(false);
             });
-            var request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/echo")));
             yield return WaitFor(request);
             AssertSucceeded(request);
             evidence[0].AssertReleased();
@@ -907,7 +966,7 @@ namespace YLFramework.Tests.Http
                 laterPost = true;
             });
             LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: http fixture post failure"));
-            var request = Start(() => HttpManager.PostBody(_server.Url("/echo"), "{}", null));
+            var request = Start(() => HttpManager.PostBody(_server.Url("/echo"), "{}"));
             var completed = false;
             request.AddCompleteEvent(_ =>
             {
@@ -935,7 +994,7 @@ namespace YLFramework.Tests.Http
                 replacement = new NativeEvidence(native);
             });
             LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: http fixture dispose failure"));
-            var request = Start(() => HttpManager.PostBody(_server.Url("/echo"), "{}", null));
+            var request = Start(() => HttpManager.PostBody(_server.Url("/echo"), "{}"));
             var completion = request.AsTask();
             var notified = false;
             request.AddCompleteEvent(_ =>
@@ -960,7 +1019,7 @@ namespace YLFramework.Tests.Http
             NativeEvidence evidence = null;
             Pre(native => evidence = new NativeEvidence(native));
             var calls = new List<string>();
-            var request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/echo")));
             var completion = request.AsTask();
             Action<SendWebRequest> first = _ =>
             {
@@ -995,7 +1054,7 @@ namespace YLFramework.Tests.Http
         {
             NativeEvidence evidence = null;
             Pre(native => evidence = new NativeEvidence(native));
-            var request = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+            var request = Start(() => HttpManager.Get(_server.Url("/echo")));
             var registered = false;
             Action<SendWebRequest> removed = _ =>
             {
@@ -1031,10 +1090,10 @@ namespace YLFramework.Tests.Http
                 first.Abort();
                 evidence[0].AssertLive();
                 Assert.That(native.downloadHandler.text, Is.EqualTo(first.Text));
-                nested = Start(() => HttpManager.Get(_server.Url("/echo?nested=yes"), null, null));
+                nested = Start(() => HttpManager.Get(_server.Url("/echo?nested=yes")));
                 evidence[0].AssertLive();
             });
-            first = Start(() => HttpManager.Get(_server.Url("/echo"), null, null));
+            first = Start(() => HttpManager.Get(_server.Url("/echo")));
             var completed = false;
             first.AddCompleteEvent(_ =>
             {
@@ -1059,8 +1118,8 @@ namespace YLFramework.Tests.Http
             using var secondServer = new LoopbackServer();
             var evidence = new List<NativeEvidence>();
             Pre(native => evidence.Add(new NativeEvidence(native)));
-            var first = Start(() => HttpManager.Get(_server.Url("/slow"), null, null));
-            var second = Start(() => HttpManager.PostBody(secondServer.Url("/slow"), "{}", null));
+            var first = Start(() => HttpManager.Get(_server.Url("/slow")));
+            var second = Start(() => HttpManager.PostBody(secondServer.Url("/slow"), "{}"));
             var deadline = Time.realtimeSinceStartup + 5;
             while ((_server.RequestCount != 1 || secondServer.RequestCount != 1) && Time.realtimeSinceStartup < deadline)
             {

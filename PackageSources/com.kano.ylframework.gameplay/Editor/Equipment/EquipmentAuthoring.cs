@@ -17,22 +17,9 @@ namespace YLFramework.Editor.Equipment
     internal static class EquipmentAuthoring
     {
         /// <summary>解析配表绑定的具体数据类型；空绑定使用基础类型，失效绑定抛错。</summary>
-        internal static Type GetDataType(this EquipmentsConfig root)
-        {
-            if (string.IsNullOrEmpty(root.typeScriptGuid))
-            {
-                return typeof(EquipmentConfigData);
-            }
+        internal static Type GetDataType(this EquipmentsConfig root) =>
+            DomainTypeRules.DataType<EquipmentConfigData>(root.typeScriptGuid);
 
-            var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(root.typeScriptGuid));
-            var type = script ? script.GetClass() : null;
-            if (!DomainTypeRules.IsConcrete(typeof(EquipmentConfigData), type))
-            {
-                throw new InvalidOperationException($"装备配表数据类型失效: {root.name}, GUID={root.typeScriptGuid}");
-            }
-
-            return type;
-        }
         /// <summary>按 ID 重命名所属配表拥有的条目并清缓存，不改动外部借用资产的名称。</summary>
         internal static void Rename(this EquipmentConfigData data)
         {
@@ -43,31 +30,6 @@ namespace YLFramework.Editor.Equipment
 
             DomainAssetOwnership.RenameEntry(data.parent, data, data.id.ToString(), EquipmentsConfigController.GetEquipmentConfigDataPath(data.parent));
             data.parent.ClearCache();
-        }
-        /// <summary>校验 Assets 相对目录的层级写法，并通过 AssetDatabase 逐层补建目录。</summary>
-        internal static void EnsureFolder(string path)
-        {
-            if (!path.StartsWith("Assets/", StringComparison.Ordinal))
-            {
-                throw new ArgumentException("请选择 Assets 下的目录。", nameof(path));
-            }
-
-            var current = "Assets";
-            foreach (var part in path.Substring(7).Split('/'))
-            {
-                if (part.Length == 0 || part == "." || part == "..")
-                {
-                    throw new ArgumentException("资产目录无效。", nameof(path));
-                }
-
-                var next = current + "/" + part;
-                if (!AssetDatabase.IsValidFolder(next))
-                {
-                    AssetDatabase.CreateFolder(current, part);
-                }
-
-                current = next;
-            }
         }
         /// <summary>按目标对象和属性路径重新建立序列化包装，应用菜单选择的字符串值。</summary>
         internal static void SetString(SerializedProperty property, string value)

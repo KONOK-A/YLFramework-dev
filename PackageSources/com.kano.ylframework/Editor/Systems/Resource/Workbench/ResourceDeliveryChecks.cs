@@ -42,6 +42,7 @@ namespace YLFramework.Editor.Resource
         internal static bool SameBuildContext(BuildPreflight previous, BuildPreflight current) =>
             previous.Target == current.Target && previous.ProfileId == current.ProfileId &&
             previous.ProfileName == current.ProfileName && previous.BuilderName == current.BuilderName &&
+            previous.Builder == current.Builder && previous.BuilderIndex == current.BuilderIndex &&
             previous.IsRemoteCatalogEnabled == current.IsRemoteCatalogEnabled;
 
         internal static (BuildCheckKind Kind, BuildCheckState State, string Title, string Detail, UnityEngine.Object Asset)

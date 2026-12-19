@@ -51,7 +51,6 @@ $contexts = [Collections.Generic.List[object]]::new()
 $matrix = @('Unity2022-Plain-IL2CPP', 'Unity6-Plain-IL2CPP', 'Unity2022-Encrypted-Mono', 'Unity2022-Encrypted-IL2CPP',
     'Unity6-Encrypted-Mono', 'Unity6-Encrypted-IL2CPP')
 $editors = @{ Unity2022 = $Unity2022; Unity6 = $Unity6 }
-$versions = @{ Unity2022 = '2022.3.62f3'; Unity6 = '6000.3.27f1' }
 $summary = [ordered]@{ schemaVersion = 1; purpose = 'YLResource.Win64Release.ContentUpdates'; status = 'Failed'; results = $result.path
     workspace = $workspace.root; allMatrixCells = (@($matrix | Where-Object { $Cell -and $_ -cnotin $Cell }).Count -eq 0)
     startedUtc = [DateTime]::UtcNow.ToString('o'); allASealedUtc = $null; endedUtc = $null; cells = [ordered]@{} }
@@ -69,17 +68,17 @@ try {
         $summary.cells[$id] = $row
         try {
             $unity = $editors[$profile]
-            if (-not $unity) { throw "PrerequisiteNotMet: supply -$profile with the $($versions[$profile]) Unity.exe." }
+            if (-not $unity) { throw "PrerequisiteNotMet: supply -$profile with the standard $profile Unity.exe." }
             $unity = Get-YLTestPath -Path $unity -ReadOnly
             if ([IO.Path]::GetFileName($unity) -ine 'Unity.exe' -or -not [IO.File]::Exists($unity)) {
                 throw "PrerequisiteNotMet: Unity.exe does not exist at $unity."
             }
             $editor = [pscustomobject](Get-YLTestEditorProfile -Editors $configuration.editors -VersionInfo ([Diagnostics.FileVersionInfo]::GetVersionInfo($unity)))
-            if ($editor.version -cne $versions[$profile]) { throw "PrerequisiteNotMet: $id requires Unity $($versions[$profile])." }
+            $resources = Get-YLUnityResourcePackageProfile $editor -StandardProfile $profile
             $toolchain = @($unity) + @(Get-YLFrozenWin64Module -Unity $unity -Backend $backend)
             $row['unity'] = $unity
             $row['unityVersion'] = $editor.version
-            $row['addressables'] = Get-YLUnityAddressablesVersion $editor
+            $row['addressables'] = $resources.addressables
             $hostRecord = New-YLTestDirectory -Workspace $workspace -Kind Host -Key ('RU' + [Guid]::NewGuid().ToString('N').Substring(0, 8)) -NewOnly
             $cellResults = Join-Path $result.path $id
             $context = [pscustomobject]@{

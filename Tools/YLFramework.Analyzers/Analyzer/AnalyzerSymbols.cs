@@ -22,6 +22,7 @@ namespace YLFramework.Analyzers
         internal readonly INamedTypeSymbol AudioRequest;
         private readonly IFieldSymbol _poolOwner;
         private readonly IFieldSymbol _requestOwner;
+        private readonly IPropertySymbol _viewArguments;
         private readonly bool[] _inherited;
         private readonly ConcurrentDictionary<ISymbol, ImmutableArray<AttributeData>>[] _attributes;
         private readonly ConcurrentDictionary<AttributeData, ImmutableArray<string>> _strings = new ConcurrentDictionary<AttributeData, ImmutableArray<string>>();
@@ -79,6 +80,17 @@ namespace YLFramework.Analyzers
             {
                 _requestOwner = field;
             }
+
+            // 只有核心 View 在当前 OnLoaded 调用栈内暂存参数，业务覆写不能赋值或扩展其生命周期。
+            var properties = View?.GetMembers("LoadArgs").OfType<IPropertySymbol>().ToArray();
+            var property = properties?.Length == 1 ? properties[0] : null;
+            if (property != null && !property.IsStatic && !property.IsVirtual &&
+                property.GetMethod?.DeclaredAccessibility == Accessibility.Protected &&
+                property.SetMethod?.DeclaredAccessibility == Accessibility.Private &&
+                SymbolEqualityComparer.Default.Equals(property.Type, args))
+            {
+                _viewArguments = property;
+            }
         }
 
         internal static AnalyzerSymbols Create(Compilation compilation)
@@ -102,7 +114,8 @@ namespace YLFramework.Analyzers
 
         internal bool IsOwner(ISymbol member) => member is IFieldSymbol field &&
             (SymbolEqualityComparer.Default.Equals(field.OriginalDefinition, _poolOwner) ||
-             SymbolEqualityComparer.Default.Equals(field.OriginalDefinition, _requestOwner));
+             SymbolEqualityComparer.Default.Equals(field.OriginalDefinition, _requestOwner)) ||
+            member is IPropertySymbol property && SymbolEqualityComparer.Default.Equals(property.OriginalDefinition, _viewArguments);
 
         internal (INamedTypeSymbol type, AttributeData attribute) Marked(ITypeSymbol type, int rule, CancellationToken token)
         {

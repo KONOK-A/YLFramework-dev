@@ -23,22 +23,14 @@ namespace YLFramework.Localization
         public LocalizedString StringReference
         {
             get => _stringReference;
-            set
-            {
-                _stringReference = value;
-                Rebind();
-            }
+            set => SetTemplate(ref _stringReference, value);
         }
 
         /// <summary>可选官方 TMP 字体模板。</summary>
         public LocalizedTmpFont FontReference
         {
             get => _fontReference;
-            set
-            {
-                _fontReference = value;
-                Rebind();
-            }
+            set => SetTemplate(ref _fontReference, value);
         }
 
         /// <summary>本轮字符串绑定，可在组配置回调中连接业务变量。</summary>
@@ -47,6 +39,9 @@ namespace YLFramework.Localization
         /// <inheritdoc/>
         protected override void CreateBindings(LocalizationSession session) =>
             _binding.Bind(this, session, _stringReference, _fontReference);
+
+        /// <inheritdoc/>
+        protected override void RebindConfigured(LocalizationSession session) => CreateBindings(session);
 
         /// <inheritdoc/>
         protected override void RestoreValues() => _binding.Restore();

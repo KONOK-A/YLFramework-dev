@@ -63,7 +63,11 @@
 
 ## 设置与生成
 
-Module 生成器输出到 `Assets/YLFrameworkData/Generated/Modules`，生成脚本位于 `YLFramework.Core.Examples` 命名空间，程序集名为 `YLFramework.Core.Examples.<ModuleName>`。调用方可将启动脚本放入该程序集，或从自己的 asmdef 显式引用它。任意位置存在同名 asmdef、已加载同名程序集或类型时，写入前拒绝并指出来源；不能通过另选输出目录创建第二个同名身份。
+在 Project 中选定 `Assets` 下可写的运行时业务目录，执行 **Assets → Create → YLFramework → Core → Module**。窗口优先采用业务 asmdef 的 `rootNamespace`，没有建议值时使用 `Game`，可以修改。默认只创建 `MainModule.cs`，沿用业务目录所在程序集。脚本提供 `OnRegister()` 和 `OnStart()` 两个业务钩子。资源项目和启动场景均可留空，使用直引 Panel 时无需额外资源配置。
+
+菜单和脚本共用 `YLFramework.Editor.Core.CreateModuleCommand.CreateModule("MainModule", "Assets/Game", "Game")`。调用前创建业务目录。脚本调用成功后由调用方按需刷新 AssetDatabase。预定义程序集自动引用主包，业务 asmdef 须直接引用 `YLFramework.Runtime`。工具只报告缺失引用，不改写项目已有的程序集定义。
+
+仅在需要单独维护程序集时勾选“独立程序集”或传入 `createAssembly: true`。该模式在新建同名子目录内同时发布源码与 asmdef，程序集名为 `<命名空间>.<类名>`，默认不自动引用。业务启动脚本可以放在新程序集内，也可以由业务 asmdef 显式引用它。生成前会核对已导入的程序集与已加载的类型，拒绝已有目标文件、孤立的 `.meta` 和链接目录。脚本生成不注册 Undo，写入失败会清理本轮暂存，不覆盖项目内容。
 
 Resource 生成器有独立的专属目录与输出保护，见[地址常量生成](Resource/Authoring.md#常量与图集)。修改生成器时改源模板和输入，再验证正式输出与消费者，不手补生成代码。
 

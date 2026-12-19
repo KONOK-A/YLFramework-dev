@@ -139,7 +139,7 @@ namespace YLFramework.Save
         }
     }
 
-    /// <summary>槽元数据。直接修改仅作用于内存；持久化使用 RenameSaveItem / SetSaveItemNote。</summary>
+    /// <summary>槽元数据快照。修改副本不影响存储，确认编辑时使用 RenameSaveItem / SetSaveItemNote。</summary>
     [Serializable, JsonObject(MemberSerialization.OptIn)]
     public class SaveItem
     {

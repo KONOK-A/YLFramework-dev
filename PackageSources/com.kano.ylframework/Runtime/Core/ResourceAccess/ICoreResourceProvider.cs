@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using YLFramework.Singletons;
@@ -107,6 +108,19 @@ namespace YLFramework.Core
         {
             get;
         }
+        /// <summary>
+        /// 自定义后端若会在交付前激活实例，在首次激活前调用此方法。只记录模板自带的 View，
+        /// 使 OnEnable 借入的场景子树在归还前脱离。重复借出同一实例不会覆盖原记录。
+        /// </summary>
+        /// <param name="instance">刚实例化或首次交给 Core 的非激活对象。</param>
+        protected internal static void RecordTemplate(GameObject instance)
+        {
+            if (instance.TryGetComponent<View>(out var root) && root.BackendTemplateViews == null)
+            {
+                root.RecordTemplateMembers(instance.GetComponentsInChildren<View>(true));
+            }
+        }
+
         /// <summary>借出一个实例，可由后端复用空闲对象；不消费当前 Prefab 租约。</summary>
         /// <param name="parent">实例父节点；非空时以其所在场景为准。</param>
         /// <param name="scene">无父节点时使用的已加载目标场景。</param>
@@ -185,6 +199,159 @@ namespace YLFramework.Core
         /// <param name="mode">Single 或 Additive 加载方式。</param>
         /// <returns>交付场景观察结果的请求；结果不包含场景卸载所有权。</returns>
         CoreResourceRequest<CoreSceneResult> LoadSceneAsync(string projectId, string address, LoadSceneMode mode);
+    }
+
+    /// <summary>一次命名请求固定来源与项目顺序，持有当前请求和已领取但尚未转交的租约。</summary>
+    internal sealed class CorePrefabLookup : IDisposable
+    {
+        private readonly ICoreResourceProvider _provider;
+        private readonly string[] _projects;
+        private readonly string _name;
+        private CoreResourceRequest<CorePrefabLease> _pending;
+
+        internal CorePrefabLease Lease
+        {
+            get; private set;
+        }
+
+        internal CorePrefabLookup(Module owner, string name)
+        {
+            _provider = CoreResourceAccess.Provider;
+            _projects = owner.CaptureViewProjects();
+            _name = name;
+        }
+
+        internal bool Matches(CorePrefabLookup other)
+        {
+            if (other == null || !ReferenceEquals(_provider, other._provider) ||
+                _name != other._name || _projects.Length != other._projects.Length)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < _projects.Length; i++)
+            {
+                if (_projects[i] != other._projects[i])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal void Resolve(Action validate = null)
+        {
+            CoreResourceAccess.RequireProvider(_provider);
+            Exception failure = null;
+            foreach (string project in _projects)
+            {
+                try
+                {
+                    Lease = _provider.AcquirePrefab(project, _name) ??
+                        throw new InvalidOperationException("The provider returned a null Prefab lease.");
+                }
+                catch (Exception error) when (CoreResourceAccess.CanFallback(error))
+                {
+                    failure = error;
+                }
+                validate?.Invoke();
+                if (Lease != null)
+                {
+                    return;
+                }
+            }
+            throw new InvalidOperationException($"Prefab not found: {_name}.", failure);
+        }
+
+        internal IEnumerator<float> ResolveAsync(Action validate, Action<Exception> invalidated = null)
+        {
+            CoreResourceAccess.RequireProvider(_provider);
+            Exception failure = null;
+            foreach (string project in _projects)
+            {
+                validate();
+                try
+                {
+                    // 先接管返回值再复核。Acquire 内关闭 owner 时仍由该请求释放消费者。
+                    _pending = _provider.AcquirePrefabAsync(project, _name) ??
+                        throw new InvalidOperationException("The provider returned a null Prefab request.");
+                }
+                catch (Exception error) when (CoreResourceAccess.CanFallback(error))
+                {
+                    failure = error;
+                    continue;
+                }
+
+                CoreResourceStatus status;
+                do
+                {
+                    validate();
+                    status = _pending.Status;
+                    validate();
+                    if (status == CoreResourceStatus.Pending)
+                    {
+                        yield return _pending.Progress;
+                    }
+                } while (status == CoreResourceStatus.Pending);
+
+                if (status == CoreResourceStatus.Succeeded)
+                {
+                    Lease = _pending.TakeResult() ?? throw new InvalidOperationException("The Prefab lease is null.");
+                    ReleaseRequest(null);
+                    validate();
+                    yield break;
+                }
+
+                failure = _pending.Error ?? new CoreResourceException(CoreResourceError.LoadFailed,
+                    $"Prefab load failed: {project}/{_name}.");
+                if (status == CoreResourceStatus.Invalidated)
+                {
+                    invalidated?.Invoke(failure);
+                }
+                ReleaseRequest(failure);
+                if (status != CoreResourceStatus.Failed || !CoreResourceAccess.CanFallback(failure))
+                {
+                    throw failure;
+                }
+            }
+            validate();
+            throw new InvalidOperationException($"Prefab not found: {_name}.", failure);
+        }
+
+        internal CorePrefabLease TakeLease()
+        {
+            var lease = Lease;
+            Lease = null;
+            return lease;
+        }
+
+        private void ReleaseRequest(Exception primary)
+        {
+            var request = _pending;
+            _pending = null;
+            try
+            {
+                request?.Dispose();
+            }
+            catch (Exception cleanup) when (primary != null)
+            {
+                RequestErrors.AttachCleanupError(primary, cleanup);
+                throw primary;
+            }
+        }
+
+        public void Dispose()
+        {
+            var lease = TakeLease();
+            try
+            {
+                ReleaseRequest(null);
+            }
+            finally
+            {
+                lease?.Dispose();
+            }
+        }
     }
 
     /// <summary>显式主线程绑定槽，无默认后端、隐式回退或加载表。</summary>

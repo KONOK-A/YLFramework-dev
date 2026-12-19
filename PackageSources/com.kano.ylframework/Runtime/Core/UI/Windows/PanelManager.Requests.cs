@@ -319,41 +319,53 @@ namespace YLFramework.Core
                     winner.BeforeCommit = () => CheckNewerConsumers(winner, batch, existing, ref checkedSequence);
                 }
 
-                PanelHandle handle;
-                CorePrefabLease production = null;
-                if (existing == null)
+                // 同源 Single 的最新展示可能还在等资源。首开和重开都只借用已取得的租约。
+                var producer = winner.Lease != null ? winner : null;
+                if (producer == null && (existing == null || winner.Name != null))
                 {
-                    production = winner.Lease;
-                    if (production == null)
+                    foreach (var candidate in eligible)
                     {
-                        foreach (var candidate in eligible)
+                        if (candidate.IsPending && candidate.Lease != null)
                         {
-                            if (candidate.IsPending && candidate.Lease != null)
-                            {
-                                production = candidate.Lease;
-                                break;
-                            }
+                            producer = candidate;
+                            break;
                         }
                     }
+                    if (winner.Name != null && producer == null)
+                    {
+                        // 同源请求在预检中取消，等待赢家自己的解析，不把命名加载降为直引。
+                        return true;
+                    }
+                }
+
+                void ValidateSource()
+                {
+                    if (producer != null && !ReferenceEquals(producer, winner) && producer.Lease?.IsValid != true)
+                    {
+                        throw new InvalidOperationException("Panel 生产使用的来源租约已失效。");
+                    }
+                    winner.Validate();
+                }
+
+                PanelHandle handle;
+                if (existing == null)
+                {
                     void ValidateProduction()
                     {
-                        winner.Validate();
-                        if (production != null && !production.IsValid)
-                        {
-                            throw new InvalidOperationException("Panel 生产使用的来源租约已失效。");
-                        }
-                        winner.Validate();
+                        ValidateSource();
                         winner.BeforeCommit?.Invoke();
                     }
 
                     result = ViewManager.CompleteAsync<PanelBase>(winner.Owner, winner.Prefab, winner.Name ?? winner.Prefab.name,
-                        winner.Root.GetLayer(winner.Settings.layer), winner.Root.gameObject.scene, null, ValidateProduction, production, winner);
+                        winner.Root.GetLayer(winner.Settings.layer), winner.Root.gameObject.scene, null,
+                        ValidateProduction, producer?.Source, winner);
                     session = result.Session;
                     _states.TryGetValue(result, out state);
                     handle = result.CaptureHandle();
                 }
                 else
                 {
+                    ValidateSource();
                     handle = Reopen(winner, existing, ref rollbackExisting, ref generation);
                     if (winner.Status == PanelOpenStatus.Superseded)
                     {
@@ -361,7 +373,7 @@ namespace YLFramework.Core
                     }
                 }
 
-                winner.Validate();
+                ValidateSource();
                 if (state == null || !IsPreparedValid(state) || state.IntentSequence != winner.Sequence || !handle.IsValid)
                 {
                     winner.Invalidate("Panel 实际展示、原 Session 或资源责任在交付前已失效。");
@@ -374,13 +386,11 @@ namespace YLFramework.Core
                     {
                         state.SourceNames.Add(candidate.Name);
                     }
-                    if (candidate.Lease != null && (ReferenceEquals(candidate, winner) || ReferenceEquals(candidate.Lease, production)) &&
-                        ViewManager.IsDirectLease(result.BackendLease))
-                    {
-                        state.SourcePins.Add(candidate.Lease);
-                        candidate.Lease = null;
-                        result.DiscardOnExit = true;
-                    }
+                }
+                if (producer != null && ViewManager.IsDirectLease(result.BackendLease))
+                {
+                    state.SourcePins.Add(producer.TakeLease());
+                    result.DiscardOnExit = true;
                 }
                 winner.Succeed(result, handle);
                 return true;

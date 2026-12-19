@@ -42,7 +42,11 @@ namespace YLFramework.Integrations.Excel.Editor
         /// 有 ID 字段时使用其文本键，否则使用行位置键；重复键拒绝提交。
         /// 提交前复核源文件、原列表及暂存字段状态，不为自定义转换的外部副作用提供回滚。
         /// </remarks>
-        public static ExcelImportPlan PreviewList<T>(string path, List<T> values, string sheetName = null) where T : class, new()
+        public static ExcelImportPlan PreviewList<T>(string path, List<T> values, string sheetName = null) where T : class, new() =>
+            PreviewList(path, values, sheetName, null);
+
+        private static ExcelImportPlan PreviewList<T>(string path, List<T> values, string sheetName,
+            Action<List<T>> apply) where T : class, new()
         {
             var plan = new ExcelImportPlan();
             try
@@ -98,6 +102,12 @@ namespace YLFramework.Integrations.Excel.Editor
                     if (!staged.Select(item => ExcelValues.State(item)).SequenceEqual(stagedStates))
                     {
                         throw new InvalidOperationException("暂存数据或资产引用在预览后已变更。请重新生成预览。");
+                    }
+
+                    if (apply != null)
+                    {
+                        apply(staged);
+                        return;
                     }
 
                     if (values.Capacity < staged.Count)

@@ -104,7 +104,7 @@ namespace YLFramework.Tests.Http
             _post = (_, _) => oldPostCalls++;
             HttpManager.PreWebRequest += _pre;
             HttpManager.PostWebRequest += _post;
-            var old = HttpManager.Get(Url, null, null);
+            var old = HttpManager.Get(Url);
             Assert.That(FindHosts(), Is.Empty, "HTTP must send independently without creating a coroutine host.");
             var oldTask = old.AsTask();
             var oldNativeOperation = typeof(SendWebRequest).GetField("_nativeOperation", PrivateInstance).GetValue(old);
@@ -132,7 +132,7 @@ namespace YLFramework.Tests.Http
                 Capture(native);
             };
             HttpManager.PreWebRequest += _pre;
-            var current = HttpManager.Get(Url, null, null);
+            var current = HttpManager.Get(Url);
             var currentTask = current.AsTask();
             Assert.That(current.Status, Is.EqualTo(HttpRequestStatus.Pending));
             Assert.That(currentTask.IsCompleted, Is.False);

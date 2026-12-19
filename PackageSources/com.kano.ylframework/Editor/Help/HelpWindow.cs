@@ -57,6 +57,8 @@ namespace YLFramework.Editor.Help
         private readonly Dictionary<string, HelpApiMember[]> _visibleMembers = new Dictionary<string, HelpApiMember[]>();
         private HelpRegistration[] _registrations = Array.Empty<HelpRegistration>();
         private HelpRegistration _registration;
+        private HelpRegistration _failedRegistration;
+        private string _loadError;
         private HelpModule _module;
         private bool _needsReload;
         private string[] _shortNamespaces = Array.Empty<string>();
@@ -168,20 +170,16 @@ namespace YLFramework.Editor.Help
         /// <remarks>未注册的标识由加载流程回退到第一个已注册模块。</remarks>
         internal void SelectModule(string id)
         {
-            if (moduleId != id)
-            {
-                ResetReading();
-            }
-
-            moduleId = id;
-            _needsReload = true;
-            LoadModule();
+            LoadRegistration(id);
             Repaint();
         }
 
         /// <summary>清除模块相关的搜索、选中项、展开状态、滚动缓存和返回历史。</summary>
         private void ResetReading()
         {
+            _visibleTopics = _visibleAbout = Array.Empty<HelpPage>();
+            _visibleTypes = Array.Empty<HelpApiType>();
+            _memberFiltered = Array.Empty<HelpApiMember>();
             search = guideId = apiId = aboutId = "";
             tab = 0;
             _isDirectoryVisible = false;
@@ -217,26 +215,55 @@ namespace YLFramework.Editor.Help
                 return;
             }
 
+            LoadRegistration(_failedRegistration?.Id ?? moduleId);
+        }
+
+        private void LoadRegistration(string id)
+        {
             _needsReload = false;
             _registrations = HelpRegistry.GetModules();
-            // 请求的模块未注册时回退到第一个模块；注册表为空时没有可加载的内容。
-            var next = _registrations.FirstOrDefault(module => module.Id == moduleId) ?? _registrations.FirstOrDefault();
-            // 注册项未变且内容已加载时直接复用，避免重复创建模块。
-            if (next == _registration && (next != null || _module == null))
+            var next = _registrations.FirstOrDefault(item => item.Id == id) ?? _registrations.FirstOrDefault();
+            if (next == _registration && _failedRegistration == null && (next != null || (_module == null && string.IsNullOrEmpty(moduleId))))
             {
                 return;
             }
-            // 实际选中的模块与请求标识不同（首次加载或回退）时按切换模块重置阅读状态。
-            if (next?.Id != moduleId)
+
+            // 工厂和文档回调都可能失败。完成索引构建之前，不发布模块身份、标题或任何页面。
+            HelpModule module;
+            HelpApiType[] index;
+            string[] shortNamespaces;
+            try
+            {
+                module = next?.Create();
+                index = module == null ? Array.Empty<HelpApiType>() : HelpApiIndex.Build(module);
+                shortNamespaces = index.Select(entry => entry.Type.Namespace)
+                    .Where(name => !string.IsNullOrEmpty(name)).Distinct().ToArray();
+            }
+            catch (Exception error) when (error is not ExitGUIException)
+            {
+                ResetReading();
+                moduleId = "";
+                _registration = null;
+                _module = null;
+                _index = Array.Empty<HelpApiType>();
+                _shortNamespaces = Array.Empty<string>();
+                titleContent = new GUIContent(WindowTitle);
+                _failedRegistration = next;
+                _loadError = $"无法加载 {next.DisplayName} 的帮助。{error.Message}";
+                return;
+            }
+
+            if (next?.Id != moduleId || _registration != null)
             {
                 ResetReading();
             }
-
+            _failedRegistration = null;
+            _loadError = null;
             _registration = next;
             moduleId = next?.Id ?? "";
-            _module = next?.Create();
-            _index = _module == null ? Array.Empty<HelpApiType>() : HelpApiIndex.Build(_module);
-            _shortNamespaces = _index.Select(entry => entry.Type.Namespace).Where(name => !string.IsNullOrEmpty(name)).Distinct().ToArray();
+            _module = module;
+            _index = index;
+            _shortNamespaces = shortNamespaces;
             titleContent = new GUIContent(next == null ? WindowTitle : $"YL {next.DisplayName} 帮助");
             _filterKey = null;
             _history.Clear();
@@ -352,6 +379,18 @@ namespace YLFramework.Editor.Help
             }
 
             DrawHeader(header);
+            if (_failedRegistration != null)
+            {
+                float width = position.width - 24f;
+                var message = new Rect(12f, header.BodyY + 8f, width, 52f);
+                EditorGUI.HelpBox(message, _loadError, MessageType.Error);
+                if (GUI.Button(new Rect(message.x, message.yMax + 8f, 80f, 24f), "重试", _button))
+                {
+                    SelectModule(_failedRegistration.Id);
+                    GUIUtility.ExitGUI();
+                }
+                return;
+            }
             UpdateResults();
             var body = new Rect(0, header.BodyY, position.width, Mathf.Max(0, position.height - header.BodyY));
             if (header.IsCompact)

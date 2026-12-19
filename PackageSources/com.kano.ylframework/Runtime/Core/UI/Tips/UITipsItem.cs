@@ -121,7 +121,7 @@ namespace YLFramework.Core
         internal bool AwaitsReturn(UITipHandle handle) => ReferenceEquals(_handle, handle);
 
         /// <summary>核验表现绑定并保存实例默认样式。</summary>
-        protected override void OnPanelLoaded()
+        protected override void OnLoaded()
         {
             if (!bg || !text)
             {
@@ -187,7 +187,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>先标记句柄已结束，再清空文本并恢复可复用样式，此阶段不归还 Presenter 池。</summary>
-        public override void OnRemove()
+        protected override void OnRemove()
         {
             _handle?.End();
             if (_isPrepared && this && bg && text)

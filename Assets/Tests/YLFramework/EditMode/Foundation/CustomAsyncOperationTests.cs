@@ -17,6 +17,7 @@ namespace YLFramework.Foundation.Tests
             public void ReportProgress(float value) => Progress = value;
             public void Finish(string failure = null) => Complete(failure);
             public void FinishSilently(string failure = null) => CompleteWithoutNotify(failure);
+            public void Abort() => CompleteAborted("request abort!");
             protected override void OnCompleted()
             {
                 Calls.Add("hook");
@@ -33,6 +34,7 @@ namespace YLFramework.Foundation.Tests
         public void NewOperationWaitsAndHidesErrorUntilCompletion()
         {
             var operation = new Probe();
+            Assert.That(typeof(CustomAsyncOperation<Probe>).GetMethod("Abort"), Is.Null);
             Assert.That(operation.IsDone, Is.False);
             Assert.That(operation.keepWaiting, Is.True);
             Assert.That(operation.MoveNext(), Is.True);

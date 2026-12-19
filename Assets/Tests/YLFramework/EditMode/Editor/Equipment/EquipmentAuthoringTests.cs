@@ -12,6 +12,14 @@ using YLFramework.Editor.Equipment;
 
 namespace YLFramework.Tests.Extensions.Equipment
 {
+    internal sealed class EquipmentDeletionFence : AssetModificationProcessor
+    {
+        internal static string BlockedPath;
+
+        private static AssetDeleteResult OnWillDeleteAsset(string path, RemoveAssetOptions options) =>
+            path == BlockedPath ? AssetDeleteResult.FailedDelete : AssetDeleteResult.DidNotDelete;
+    }
+
     public class EquipmentAuthoringTests
     {
         private EquipmentsConfig _root;
@@ -132,6 +140,60 @@ namespace YLFramework.Tests.Extensions.Equipment
             Assert.That(_root.Equipments, Is.Empty);
             Assert.That(external && marker, Is.True);
             CollectionAssert.AreEqual(bytes, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path)));
+        }
+
+        [Test]
+        public void RemovingForeignEquipmentInGeneratedFolderPreservesItsFile()
+        {
+            var owner = ScriptableObject.CreateInstance<EquipmentsConfig>();
+            AssetDatabase.CreateAsset(owner, _folder + "/Owner.asset");
+            var id = EquipmentsConfigController.CreateEquipmentConfigData(typeof(EquipmentConfigData), _root);
+            var row = _root.GetEquipmentConfigData(id);
+            row.parent = owner;
+            owner.Equipments.Add(row);
+            EditorUtility.SetDirty(row);
+            EditorUtility.SetDirty(owner);
+            AssetDatabase.SaveAssetIfDirty(row);
+            AssetDatabase.SaveAssetIfDirty(owner);
+            var path = AssetDatabase.GetAssetPath(row);
+            var guid = AssetDatabase.AssetPathToGUID(path);
+            var bytes = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path));
+
+            EquipmentsConfigController.DeleteEquipmentConfigData(row, _root);
+            Assert.That(_root.Equipments, Is.Empty);
+            Assert.That(row && owner.Equipments.Contains(row), Is.True);
+            Assert.That(row.parent, Is.SameAs(owner));
+            Assert.That(AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets), Is.EqualTo(guid));
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path)));
+        }
+
+        [Test]
+        public void RefusedRootDeletionLeavesEntriesAndRootUntouched()
+        {
+            EquipmentsConfigController.CreateEquipmentConfigData(typeof(EquipmentConfigData), _root);
+            string rootPath = AssetDatabase.GetAssetPath(_root);
+            var row = _root.Equipments.Single();
+            string path = AssetDatabase.GetAssetPath(row);
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            var bytes = File.ReadAllBytes(path);
+            var rootBytes = File.ReadAllBytes(rootPath);
+            EquipmentDeletionFence.BlockedPath = rootPath;
+            try
+            {
+                Assert.That(AssetDatabase.DeleteAsset(rootPath), Is.False);
+                Assert.That(AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets), Is.EqualTo(guid));
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(path));
+                CollectionAssert.AreEqual(rootBytes, File.ReadAllBytes(rootPath));
+                Assert.That(_root.Equipments.Single(), Is.SameAs(row));
+            }
+            finally
+            {
+                EquipmentDeletionFence.BlockedPath = null;
+            }
+
+            Assert.That(AssetDatabase.DeleteAsset(rootPath), Is.True);
+            Assert.That(File.Exists(path), Is.False);
+            Assert.That(AssetDatabase.IsValidFolder(_entries), Is.False);
         }
 
         [Test]

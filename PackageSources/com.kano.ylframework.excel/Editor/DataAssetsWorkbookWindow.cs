@@ -273,7 +273,6 @@ namespace YLFramework.Integrations.Excel.Editor
                     return;
                 }
 
-                root.ClearCache();
                 DataAssetsWorkbookMemory.Remember(root, path);
                 if (this && _root == root && _path == path)
                 {

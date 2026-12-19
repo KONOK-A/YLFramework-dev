@@ -12,7 +12,7 @@ namespace YLFramework.Core
     {
         /// <summary>新建且尚未由启动管线推进的实例。</summary>
         Created,
-        /// <summary>已发布启动请求和注册；允许查询，拒绝Close与Abort取消。</summary>
+        /// <summary>已发布启动请求和注册，允许查询，拒绝关闭。</summary>
         Starting,
         /// <summary>OnStart成功结束；重复启动不再次执行生命周期。</summary>
         Running,
@@ -21,9 +21,7 @@ namespace YLFramework.Core
         /// <summary>已解除注册且核心对象索引无残留，允许显式重启同一实例。</summary>
         Closed,
         /// <summary>启动失败的内部过渡状态；回滚完成后进入Closed。</summary>
-        StartFailed,
-        /// <summary>保留的旧失败状态；唯一关闭管线在报告错误前已进入Closed。</summary>
-        CloseFailed
+        StartFailed
     }
 
     /// <summary>管理本模块 Model、Controller 与 View 的业务归属，并提供启动、关闭及加载入口。</summary>
@@ -45,17 +43,14 @@ namespace YLFramework.Core
         /// </summary>
         internal Dictionary<string, Dictionary<int, View>> Views = new Dictionary<string, Dictionary<int, View>>();
 
-        /// <summary>
-        /// 按实际类型分组保存视图，供类型查询使用。
-        /// </summary>
-        internal Dictionary<Type, List<View>> TypeViews = new Dictionary<Type, List<View>>();
         // 不依赖资源名的完整归属索引，包含显式挂载的场景 View。
         internal Dictionary<int, View> OwnedViews = new Dictionary<int, View>();
         internal int ViewTransactions;
         internal StartUpModuleRequest PendingStartup;
         private int _objectTransactions;
+        private int _presentationInputs;
         // 每次模块注册都换新，防止旧请求在同一模块实例重启后提交结果。
-        internal object ViewLifecycle;
+        internal object Registration;
         internal readonly HashSet<IPendingViewRequest> PendingViews = new HashSet<IPendingViewRequest>();
 
         /// <summary>
@@ -83,12 +78,13 @@ namespace YLFramework.Core
         /// </summary>
         public ModuleState State { get; internal set; } = ModuleState.Created;
 
-        // 启动回滚的外层保护可延续到输入归还，不替代公开 Close 的原有事务检查。
+        // 业务回调中不能关闭模块。等待表现输入的过程中允许关闭，但启动回滚要等归还完成。
         internal bool HasObjectTransactions => _objectTransactions != 0 || ViewTransactions != 0;
+        internal bool MustDeferStartupRollback => HasObjectTransactions || _presentationInputs != 0;
 
         /// <summary>
-        /// YL Resource ProjectId，与Module类型身份分离；默认类型短名，必须对应显式挂载的新YL项目。
-        /// 可在启动前赋值或重写，启动请求在首次加载前捕获该值，不依赖OnStart赋值。
+        /// 资源地址的项目标识，默认使用类型短名。官方 Provider 按 projectId/path 查找。
+        /// 可在启动前赋值或重写。请求在启动需要资源时读取一次，无资源启动不访问此属性。
         /// </summary>
         public virtual string ProjectName
         {
@@ -97,8 +93,8 @@ namespace YLFramework.Core
 
 
         /// <summary>
-        /// 是否是基础模块
-        /// 基础模块不能普通关闭，由ModuleManager.Shutdown或启动失败回滚结束；默认false
+        /// 决定本次登记是否属于基础模块，仅在注册时读取一次。
+        /// 基础模块由 ModuleManager.Shutdown 或启动失败回滚结束。
         /// </summary>
         public virtual bool IsBaseModule => false;
 
@@ -119,10 +115,19 @@ namespace YLFramework.Core
 
         #region 方法
 
-        /// <summary>
-        /// 配表和默认场景处理后执行的业务启动钩子；正常返回且原执行仍有效后才进入 Running。
-        /// </summary>
-        public abstract void OnStart();
+        /// <summary>可选配表加载后登记本轮业务依赖。此时尚未加载默认场景或挂接其中的 View。</summary>
+        protected virtual void OnRegister()
+        {
+        }
+
+        /// <summary>默认场景与挂接处理后开始业务。正常返回且本轮登记仍有效时进入 Running。</summary>
+        protected virtual void OnStart()
+        {
+        }
+
+        internal void InvokeRegister() => OnRegister();
+
+        internal void InvokeStart() => OnStart();
 
         /// <summary>
         /// 进入Closing后、业务对象清理前触发；无需调用base即可完成框架收尾。
@@ -134,7 +139,15 @@ namespace YLFramework.Core
         /// <summary>由统一关闭管线调用业务关闭钩子，不在此清理对象索引。</summary>
         internal void Exit() => OnClose();
 
-        /// <summary>覆盖对象构造、初始化、输入归还及嵌套回滚，不能只根据单个对象的临时标记判断栈已展开。</summary>
+        internal void BeginPresentationInput() => _presentationInputs++;
+
+        internal void EndPresentationInput()
+        {
+            _presentationInputs--;
+            PendingStartup?.TryFinishInvalidated();
+        }
+
+        /// <summary>覆盖 Model 和 Controller 的构造、初始化、退出及嵌套回滚。</summary>
         internal void BeginObjectTransaction() => _objectTransactions++;
 
         internal void EndObjectTransaction()
@@ -150,10 +163,10 @@ namespace YLFramework.Core
             PendingStartup?.TryFinishInvalidated();
         }
 
-        /// <summary>拒绝向已进入关闭流程或已关闭的模块添加业务对象。</summary>
+        /// <summary>仅本轮登记中的启动或运行阶段可以接管业务对象。</summary>
         internal void EnsureCanAddObjects()
         {
-            if (State == ModuleState.Closing || State == ModuleState.Closed || State == ModuleState.CloseFailed)
+            if ((State != ModuleState.Starting && State != ModuleState.Running) || !ModuleManager.IsRegistered(this, Registration))
             {
                 throw new InvalidOperationException($"Cannot add objects to Module in state {State}: {ModuleName}");
             }

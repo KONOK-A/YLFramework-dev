@@ -57,9 +57,10 @@ if ($HybridCLR -and ($Backend -cne 'IL2CPP' -or -not $RunPlayer -or -not $Native
 if ($artifact -and $HybridCLR) { throw 'Registry/LocalTarball distribution covers the ordinary main package. Use Integration HybridCLR for SDK compilation; native acceptance remains a separate File/Git workflow.' }
 
 function Get-DistributionPackageContent([string] $Root, [switch] $AllowManagedFingerprint,
-    [ValidateSet('Git', 'Registry', 'LocalTarball')][string] $FingerprintSource = 'Git') {
+    [ValidateSet('Git', 'Registry', 'LocalTarball')][string] $FingerprintSource = 'Git', [switch] $Unity2022FileCopy) {
     $Root = Get-YLTestPath $Root
     if (-not [IO.File]::Exists((Join-Path $Root 'LICENSE.md')) -or [IO.FileInfo]::new((Join-Path $Root 'LICENSE.md')).Length -eq 0) { throw 'Package LICENSE.md is required.' }
+    $scriptMetadata = [Collections.Generic.Dictionary[string, byte[]]]::new([StringComparer]::Ordinal)
     $files = [Collections.Generic.SortedDictionary[string, object]]::new([StringComparer]::Ordinal)
     foreach ($file in @(Get-YLTestTreeFiles $Root)) {
         $relative = [IO.Path]::GetRelativePath($Root, $file).Replace('\', '/')
@@ -74,6 +75,15 @@ function Get-DistributionPackageContent([string] $Root, [switch] $AllowManagedFi
             $stream.Position = 0
             $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
         } finally { $stream.Dispose() }
+        # 仅 File 验收的自有副本需要模拟 2022 的首次导入。原始字节仍独立计入 inputIdentity。
+        if ($Unity2022FileCopy -and $relative.EndsWith('.cs.meta', [StringComparison]::Ordinal)) {
+            $bytes = [IO.File]::ReadAllBytes($file)
+            $expanded = Get-YLUnity2022ScriptMeta $bytes
+            if (-not [object]::ReferenceEquals($bytes, $expanded)) {
+                $scriptMetadata.Add($relative, $expanded)
+                $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($expanded)).ToLowerInvariant()
+            }
+        }
         if ($relative -ceq 'package.json') {
             $reader = [Newtonsoft.Json.JsonTextReader]::new([IO.StringReader]::new([IO.File]::ReadAllText($file)))
             $reader.DateParseHandling = [Newtonsoft.Json.DateParseHandling]::None
@@ -97,7 +107,7 @@ function Get-DistributionPackageContent([string] $Root, [switch] $AllowManagedFi
     if (-not $files.ContainsKey('package.json')) { throw 'The package manifest is missing.' }
     $text = [Text.StringBuilder]::new()
     foreach ($entry in $files.GetEnumerator()) { $null = $text.Append($entry.Key).Append([char]0).Append($entry.Value.sha256).Append("`n") }
-    return [pscustomobject]@{ sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text.ToString()))).ToLowerInvariant(); files = @($files.Values) }
+    return [pscustomobject]@{ sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text.ToString()))).ToLowerInvariant(); files = @($files.Values); scriptMetadata = $scriptMetadata }
 }
 
 function Get-DistributionHostPackages([string] $Repository, [object] $EditorProfile, [bool] $HybridCLR) {
@@ -139,6 +149,19 @@ $nativeVariant = $null; $baselineRoot = $null; $runtimeCache = $null; $cacheOwne
 $packageEvidence = @{}
 $sdk = $null
 
+# 只向验收子进程提供 Windows 工具链和用户目录定位。UPM、Git 配置由各自的启动点设置。
+function Initialize-DistributionChild([Diagnostics.ProcessStartInfo] $StartInfo) {
+    $StartInfo.Environment.Clear()
+    foreach ($name in @('SystemRoot', 'windir', 'ComSpec', 'Path', 'PATHEXT', 'TEMP', 'TMP',
+            'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'CommonProgramFiles',
+            'CommonProgramFiles(x86)', 'CommonProgramW6432', 'PUBLIC', 'SystemDrive', 'OS',
+            'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'COMPUTERNAME', 'USERNAME', 'USERDOMAIN',
+            'USERPROFILE', 'ALLUSERSPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if ($null -ne $value) { $StartInfo.Environment[$name] = $value }
+    }
+}
+
 function Invoke-DistributionProcess([object] $HostRecord, [string] $Phase) {
     $owner = Get-YLTestDirectory -Workspace $workspace -Path $HostRecord.path
     if ($owner.id -cne $HostRecord.id) { throw 'Distribution host owner changed.' }
@@ -155,13 +178,12 @@ function Invoke-DistributionProcess([object] $HostRecord, [string] $Phase) {
         entryPackage = $entryPackage; inputHash = $identity.sha256; patchInputHash = $patchInputHash; catalogSha256 = $catalogSha256; releaseManifestSha256 = $(if ($artifact) { $artifactFields.releaseManifestSha256 } else { $null }) }
     $start = [Diagnostics.ProcessStartInfo]::new($Unity)
     $start.UseShellExecute = $false; $start.WorkingDirectory = $HostRecord.path
-    foreach ($key in @($start.Environment.Keys | Where-Object { $_.StartsWith('GIT_', [StringComparison]::OrdinalIgnoreCase) })) { $null = $start.Environment.Remove($key) }
+    Initialize-DistributionChild $start
     $start.Environment['UPM_CACHE_ROOT'] = Join-Path $cache.path 'Upm'
     $start.Environment['UPM_NPM_CACHE_PATH'] = Join-Path $cache.path 'Upm/npm'
     $start.Environment['UPM_CACHE_PATH'] = Join-Path $cache.path 'Upm/packages'
     $start.Environment['UPM_GIT_LFS_CACHE_PATH'] = Join-Path $cache.path 'Lfs'
     $start.Environment['UPM_ENABLE_GIT_LFS_CACHE'] = '1'
-    $start.Environment.Remove('GIT_LFS_SKIP_SMUDGE') | Out-Null
     if ($artifact -and $Phase -ceq 'Inspect') { $summary['coldCache'] = Assert-YLRegistryColdCache -StartInfo $start -CacheRoot $cache.path }
     $arguments = @('-batchmode', '-projectPath', $HostRecord.path, '-logFile', (Join-Path $output 'unity.log'))
     if (-not $Phase.StartsWith('Hybrid', [StringComparison]::Ordinal)) { $arguments += '-nographics' }
@@ -317,6 +339,7 @@ try {
     $versions = [ordered]@{}; foreach ($template in $templates) { $versions[$template.id] = $template.version }
     $summary['expectedVersions'] = @{ purpose = 'LocalManifestMetadataNotInstallSource'; versions = $versions }
     $products = @(); $inventories = @{}
+    $expandScriptMeta = $packageOrigin -ceq 'File' -and $editor.version.StartsWith('2022.3.', [StringComparison]::Ordinal)
     if ($artifact) {
         $artifactInputs = Initialize-YLRegistryExpectedInputs -Source $registrySource -Output (Join-Path $run.path 'ExpectedArtifacts')
         $summary['registryArtifacts'] = @($artifactInputs.packages | ForEach-Object { @{ id = $_.id; sha256 = $_.sha256; integrity = $_.integrity; payloadSha256 = $_.payloadSha256; registry = $_.registryEvidence } })
@@ -328,7 +351,7 @@ try {
     } elseif ($packageOrigin -cne 'GitRemote') {
         $products = $templates
         foreach ($package in $products) {
-            $inventories[$package.id] = Get-DistributionPackageContent -Root $package.root
+            $inventories[$package.id] = Get-DistributionPackageContent -Root $package.root -Unity2022FileCopy:$expandScriptMeta
         }
     }
     $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -349,7 +372,12 @@ try {
         foreach ($file in $inventories[$package.id].files) {
             $destination = Join-Path $stage ($package.relative + '/' + $file.path)
             $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
-            [IO.File]::Copy((Join-Path $package.root $file.path), $destination, $false)
+            if ($inventories[$package.id].scriptMetadata.ContainsKey($file.path)) {
+                $stream = [IO.File]::Open($destination, 'CreateNew', 'Write', 'None')
+                try { $stream.Write($inventories[$package.id].scriptMetadata[$file.path]) } finally { $stream.Dispose() }
+            } else {
+                [IO.File]::Copy((Join-Path $package.root $file.path), $destination, $false)
+            }
         }
     }
     }
@@ -360,7 +388,7 @@ try {
             @('-C', $stage, '-c', 'user.name=YL Distribution Fixture', '-c', 'user.email=yl-fixture@invalid.local', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Owned UPM fixture'), @('-C', $stage, 'rev-parse', 'HEAD'))
         for ($i = 0; $i -lt $commands.Count; $i++) {
             $start = [Diagnostics.ProcessStartInfo]::new($git); $start.UseShellExecute = $false; $start.WorkingDirectory = $cache.path
-            foreach ($key in @($start.Environment.Keys | Where-Object { $_.StartsWith('GIT_', [StringComparison]::OrdinalIgnoreCase) })) { $null = $start.Environment.Remove($key) }
+            Initialize-DistributionChild $start
             $start.Environment['GIT_CONFIG_NOSYSTEM'] = '1'
             $start.Environment['GIT_CONFIG_GLOBAL'] = 'NUL'
             foreach ($argument in $commands[$i]) { $start.ArgumentList.Add($argument) }
@@ -514,7 +542,7 @@ try {
     }
     $current = Get-YLTestInputIdentity -Repository $repository -Paths @($paths) -Toolchain $toolchain.ToArray() -Profile $profile
     if ($current.sha256 -cne $identity.sha256) { throw 'Distribution source inputs changed during verification.' }
-    foreach ($package in $products) { if ((Get-DistributionPackageContent -Root $package.root).sha256 -cne $inventories[$package.id].sha256) { throw 'Distribution source package inputs changed.' } }
+    foreach ($package in $products) { if ((Get-DistributionPackageContent -Root $package.root -Unity2022FileCopy:$expandScriptMeta).sha256 -cne $inventories[$package.id].sha256) { throw 'Distribution source package inputs changed.' } }
     foreach ($package in $summary.packages) {
         $fingerprintSource = if ($package['source'] -ceq 'LocalTarball') { 'LocalTarball' } elseif ($package['source'] -ceq 'Registry') { 'Registry' } else { 'Git' }
         if ((Get-DistributionPackageContent -Root $package['resolvedPath'] -AllowManagedFingerprint:($package['source'] -cin @('Git', 'Registry', 'LocalTarball')) -FingerprintSource $fingerprintSource).sha256 -cne $package['contentSha256']) { throw 'Distribution installed package inputs changed.' }

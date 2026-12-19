@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Runtime.ExceptionServices;
+using System.Threading.Tasks;
 #if UNITY_EDITOR
 using UnityEditor;
 #endif
 using UnityEngine;
-using YLFramework.Foundation;
 using YLFramework.Singletons;
 using CoroutineStarter = YLFramework.Async.CoroutineStarter;
 
@@ -13,7 +14,7 @@ namespace YLFramework.Core
 {
 
     /// <summary>维护模块唯一注册、启动请求及统一关闭管线，协调业务对象的生命周期顺序。</summary>
-    /// <remarks>注册在启动完成前即可查询；当前模块只是默认上下文，不赋予跨模块对象的所有权。</remarks>
+    /// <remarks>注册在启动完成前即可查询。业务对象的所有权由调用方显式指定的模块决定。</remarks>
     public class ModuleManager
     {
 
@@ -117,9 +118,7 @@ namespace YLFramework.Core
             {
                 pending[i].Invalidate(new InvalidOperationException("Module startup execution session has ended."));
             }
-            _startupContext = null;
         }
-
 
         /// <summary>为内部注册表建立只读实时视图，不复制模块或转移其生命周期责任。</summary>
         private ModuleManager()
@@ -138,19 +137,13 @@ namespace YLFramework.Core
         private readonly IReadOnlyDictionary<string, Module> _allModules;
         private readonly IReadOnlyDictionary<string, Module> _allBaseModules;
         private readonly Dictionary<Type, StartUpModuleRequest> _startingModules = new Dictionary<Type, StartUpModuleRequest>();
-        private readonly HashSet<Type> _creatingModules = new HashSet<Type>();
+        private readonly HashSet<string> _creatingModules = new(StringComparer.Ordinal);
         private readonly List<Module> _registrationOrder = new List<Module>();
         private bool _isShuttingDown;
         private bool _isSessionEnded;
         private readonly object _executionSession = SingletonSessionState.ExecutionSession;
 
-        private Module _currentModule;
-        private Module _startupContext;
-
         #endregion
-
-
-
 
         #region 属性
 
@@ -164,65 +157,28 @@ namespace YLFramework.Core
         /// </summary>
         public static IReadOnlyDictionary<string, Module> AllBaseModules => Instance._allBaseModules;
 
-
-        private static Module CurrentModule
-        {
-            get
-            {
-                return Instance._currentModule;
-            }
-            set
-            {
-                Instance._currentModule = value;
-            }
-        }
-
         #endregion
 
         #region 方法
 
-        /// <summary>
-        /// 注册唯一实例；相同实例幂等，同名或同类型的其他实例明确拒绝。
-        /// </summary>
-        /// <param name="module">模块对象</param>
-        internal static void AddModule(Module module)
+        // 启动已预留请求。在调用可能重入的分类属性之前，发布完整的模块身份。
+        private void Register(Module module, StartUpModuleRequest request)
         {
-
-            if (module == null)
-            {
-                throw new ArgumentNullException(nameof(module));
-            }
-
-            if (Instance._isShuttingDown)
-            {
-                throw new InvalidOperationException("Cannot register a Module during Shutdown.");
-            }
-            if (Instance._isSessionEnded)
-            {
-                throw new InvalidOperationException("Cannot register a Module after its execution session ended.");
-            }
-
-            if (Instance._modules.TryGetValue(module.ModuleName, out var registered))
-            {
-                if (!ReferenceEquals(registered, module))
-                {
-                    throw new InvalidOperationException($"Module already registered: {module.ModuleName}");
-                }
-
-                return;
-            }
-            if (module.State == ModuleState.Closed || module.State == ModuleState.Closing || module.State == ModuleState.CloseFailed)
-            {
-                throw new InvalidOperationException($"Cannot register Module in state {module.State}: {module.ModuleName}");
-            }
-
-            Instance._modules.Add(module.ModuleName, module);
-            module.ViewLifecycle = new object();
-            Instance._registrationOrder.Add(module);
+            _modules.Add(module.ModuleName, module);
+            module.Registration = request.Registration;
+            _registrationOrder.Add(module);
             if (module.IsBaseModule)
             {
-                Instance._baseModules.Add(module.ModuleName, module);
+                _baseModules.Add(module.ModuleName, module);
             }
+        }
+
+        internal static bool IsRegistered(Module module, object registration)
+        {
+            var owner = _instance;
+            return owner != null && !owner._isSessionEnded && registration != null &&
+                ReferenceEquals(module.Registration, registration) &&
+                owner._modules.TryGetValue(module.ModuleName, out var current) && ReferenceEquals(current, module);
         }
 
         /// <summary>
@@ -230,17 +186,8 @@ namespace YLFramework.Core
         /// </summary>
         /// <param name="moduleTypeFullName">模块类型名称(含命名空间)</param>
         /// <returns>匹配的注册实例；不存在时为 null。</returns>
-        public static Module GetModule(string moduleTypeFullName)
-        {
-
-            Module m;
-            if (AllModules.TryGetValue(moduleTypeFullName, out m))
-            {
-                return m;
-            }
-            return null;
-
-        }
+        public static Module GetModule(string moduleTypeFullName) =>
+            AllModules.TryGetValue(moduleTypeFullName, out var module) ? module : null;
 
         /// <summary>
         /// 按具体类型查询已注册模块，不创建或启动实例。
@@ -302,32 +249,9 @@ namespace YLFramework.Core
         /// <summary>确认对象构造、初始化和退出已离开调用栈，避免模块级收尾与对象事务交叉。</summary>
         private static void ValidateObjectTransactions(Module module)
         {
-            if (module.ViewTransactions != 0)
+            if (module.HasObjectTransactions)
             {
-                throw new InvalidOperationException("Cannot start or close a Module during View initialization or exit.");
-            }
-            if (module.CreatingModels.Count != 0 || module.CreatingControllers.Count != 0)
-            {
-                throw new InvalidOperationException("Cannot start or close a Module during object construction.");
-            }
-
-            foreach (var controller in module.Controllers.Values)
-            {
-                if (controller.IsInitializing || controller.IsExiting)
-                {
-                    throw new InvalidOperationException("Cannot start or close a Module during Controller initialization or exit.");
-                }
-            }
-
-            foreach (var bucket in module.Models.Values)
-            {
-                foreach (var model in bucket.Values)
-                {
-                    if (model.IsInitializing || model.IsExiting)
-                    {
-                        throw new InvalidOperationException("Cannot start or close a Module during Model initialization or exit.");
-                    }
-                }
+                throw new InvalidOperationException("Cannot start or close a Module during an MVC lifecycle callback.");
             }
         }
 
@@ -349,7 +273,7 @@ namespace YLFramework.Core
                 throw new InvalidOperationException("Cannot close another Module during Shutdown.");
             }
 
-            if (!allowBaseModule && module.IsBaseModule)
+            if (!allowBaseModule && _baseModules.ContainsKey(module.ModuleName))
             {
                 throw new InvalidOperationException("基础模块不能关闭! 请使用ModuleManager.Shutdown。");
             }
@@ -357,7 +281,6 @@ namespace YLFramework.Core
             ValidateClose(module);
             module.State = ModuleState.Closing;
             var errors = new List<Exception>();
-            module.ViewLifecycle = null;
             var pendingViews = new List<IPendingViewRequest>(module.PendingViews);
             // 必须先冻结全部终态。任一 Provider 的 Dispose 都可能同步取消同批的另一消费者。
             foreach (var pending in pendingViews)
@@ -386,60 +309,17 @@ namespace YLFramework.Core
                 errors.Add(error);
             }
 
-            foreach (var controller in new List<Controller>(module.Controllers.Values))
-            {
-                try
-                {
-                    module.RemoveController(controller);
-                }
-                catch (Exception error)
-                {
-                    errors.Add(error);
-                }
-            }
+            ControllerManager.ExitAll(module, errors);
 
-            foreach (var session in views)
-            {
-                try
-                {
-                    ViewManager.RemoveView(module, session.Key, session.Value, !session.Key);
-                }
-                catch (Exception error)
-                {
-                    errors.Add(error);
-                }
-            }
+            ViewManager.ExitSessions(module, views, errors);
+            ModelManager.ExitAll(module, errors);
 
-            foreach (var model in module.GetModels<Model>())
-            {
-                try
-                {
-                    module.RemoveModel(model);
-                }
-                catch (Exception error)
-                {
-                    errors.Add(error);
-                }
-            }
-
+            // 直到所属对象收尾，加载器仍需为本轮登记保留资源。表现请求在进入 Closing 时已冻结。
+            module.Registration = null;
             _modules.Remove(module.ModuleName);
             _baseModules.Remove(module.ModuleName);
             _registrationOrder.RemoveAll(item => ReferenceEquals(item, module));
-            if (ReferenceEquals(module, _currentModule))
-            {
-                _currentModule = null;
-            }
 
-            if (ReferenceEquals(module, _startupContext))
-            {
-                _startupContext = null;
-            }
-
-            module.Controllers.Clear();
-            module.Models.Clear();
-            module.Views.Clear();
-            module.TypeViews.Clear();
-            module.OwnedViews.Clear();
             module.State = ModuleState.Closed;
             if (deferredNotifications != null)
             {
@@ -475,6 +355,11 @@ namespace YLFramework.Core
             if (Instance._isShuttingDown)
             {
                 return;
+            }
+
+            if (Instance._creatingModules.Count != 0 || Instance._startingModules.Count != 0)
+            {
+                throw new InvalidOperationException("Cannot begin Shutdown during Module construction or startup.");
             }
 
             var order = new List<Module>();
@@ -529,62 +414,10 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>取得 View 的资源查找顺序：所属模块在前，再按注册顺序加入有效基础模块项目并去重。</summary>
-        internal static List<string> ViewResourceProjects(Module owner)
-        {
-            var projects = new List<string> { owner.ProjectName };
-            foreach (var module in Instance._registrationOrder)
-            {
-                if (Instance._baseModules.TryGetValue(module.ModuleName, out var registered) && ReferenceEquals(registered, module) &&
-                    (module.State == ModuleState.Starting || module.State == ModuleState.Running) &&
-                    !projects.Contains(module.ProjectName))
-                {
-                    projects.Add(module.ProjectName);
-                }
-            }
-
-            return projects;
-        }
-
         /// <summary>检查已关闭模块是否仍残留对象索引，防止带着旧归属重新启动。</summary>
-        private static bool HasRegisteredObjects(Module module)
-        {
-            if (module.OwnedViews.Count != 0)
-            {
-                return true;
-            }
-
-            if (module.Controllers.Count != 0)
-            {
-                return true;
-            }
-
-            foreach (var bucket in module.Models.Values)
-            {
-                if (bucket.Count != 0)
-                {
-                    return true;
-                }
-            }
-
-            foreach (var bucket in module.Views.Values)
-            {
-                if (bucket.Count != 0)
-                {
-                    return true;
-                }
-            }
-
-            foreach (var bucket in module.TypeViews.Values)
-            {
-                if (bucket.Count != 0)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
+        private static bool HasRegisteredObjects(Module module) =>
+            module.OwnedViews.Count != 0 || module.Views.Count != 0 ||
+            module.Controllers.Count != 0 || module.Models.Count != 0;
 
         /// <summary>
         /// 关闭模块(泛型方式)
@@ -592,7 +425,11 @@ namespace YLFramework.Core
         /// <typeparam name="T">模块类型</typeparam>
         public static void CloseModule<T>() where T : Module
         {
-            CloseModule(typeof(T).FullName);
+            var module = GetModule<T>();
+            if (module != null)
+            {
+                CloseModule(module);
+            }
         }
 
         /// <summary>
@@ -612,7 +449,7 @@ namespace YLFramework.Core
             return Instance.StartModule(module);
         }
 
-        private StartUpModuleRequest StartModule(Module module)
+        private StartUpModuleRequest StartModule(Module module, bool synchronous = false)
         {
             if (_isShuttingDown)
             {
@@ -624,7 +461,7 @@ namespace YLFramework.Core
             }
 
             var type = module.GetType();
-            if (_creatingModules.Contains(type))
+            if (_creatingModules.Contains(module.ModuleName))
             {
                 throw new InvalidOperationException($"Module construction is in progress: {module.ModuleName}");
             }
@@ -642,6 +479,10 @@ namespace YLFramework.Core
 
             if (module.State == ModuleState.Starting)
             {
+                if (synchronous)
+                {
+                    throw new InvalidOperationException($"Module is starting. Use StartAsync: {module.ModuleName}");
+                }
                 return _startingModules[type];
             }
 
@@ -662,21 +503,15 @@ namespace YLFramework.Core
             }
             // 启动失败可能立即回滚，须在建立请求前排除尚未结束的对象事务。
             ValidateObjectTransactions(module);
-            var request = new StartUpModuleRequest(this, module, _currentModule);
+            var request = new StartUpModuleRequest(this, module);
             // 发布记录后才执行注册、协程和任何业务回调，支持无yield的同步完成与重入。
             module.State = ModuleState.Starting;
             _startingModules.Add(type, request);
             module.PendingStartup = request;
             try
             {
-                AddModule(module);
-                _currentModule = module;
-                var coroutine = CoroutineStarter.Start(request.StartUp());
-                request.AttachCoroutine(coroutine);
-                if (coroutine == null && !request.IsDone)
-                {
-                    request.Finish(new InvalidOperationException("Module startup requires an active coroutine host."));
-                }
+                Register(module, request);
+                request.Begin(synchronous);
             }
             catch (Exception error)
             {
@@ -701,14 +536,12 @@ namespace YLFramework.Core
                 return;
             }
 
-            bool restoreCurrent = ReferenceEquals(_currentModule, module);
             var deferredNotifications = new List<IPendingViewRequest>();
             try
             {
                 if (error == null)
                 {
                     module.State = ModuleState.Running;
-                    _currentModule = module;
                 }
                 else if (_modules.TryGetValue(module.ModuleName, out var registered) && ReferenceEquals(registered, module))
                 {
@@ -720,7 +553,7 @@ namespace YLFramework.Core
                     }
                     catch (Exception cleanupError)
                     {
-                        StartUpModuleRequest.AttachCleanupError(error, cleanupError);
+                        RequestErrors.AttachCleanupError(error, cleanupError);
                     }
                 }
                 else
@@ -735,13 +568,7 @@ namespace YLFramework.Core
                 {
                     module.PendingStartup = null;
                 }
-                if (error != null && restoreCurrent && (_currentModule == null || ReferenceEquals(_currentModule, module)))
-                {
-                    _currentModule = IsCurrentCandidate(request.PreviousCurrentModule) ? request.PreviousCurrentModule : null;
-                }
-
-                request.PreviousCurrentModule = null;
-                // View通知可重启同一实例；旧启动记录与上下文必须先完成收尾。
+                // View 通知可能重启同一实例，必须先释放旧请求。
                 foreach (var pendingView in deferredNotifications)
                 {
                     try
@@ -756,31 +583,15 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>仅在推进启动迭代器的调用栈内设置默认模块上下文，离开后恢复仍有效的旧上下文。</summary>
-        internal bool MoveStartup(Module module, System.Collections.IEnumerator routine)
+        /// <summary>每次推进前验证请求仍属于接受它的执行会话。</summary>
+        internal bool MoveStartup(System.Collections.IEnumerator routine)
         {
             if (_isSessionEnded || !ReferenceEquals(_instance, this) ||
                 !ReferenceEquals(_executionSession, SingletonSessionState.ExecutionSession) || !SingletonSessionState.CanRunExecution)
             {
                 throw new InvalidOperationException("Module startup execution session has ended.");
             }
-            var previous = _startupContext;
-            _startupContext = module;
-            try
-            {
-                return routine.MoveNext();
-            }
-            finally
-            {
-                _startupContext = !_isSessionEnded && IsCurrentCandidate(previous) ? previous : null;
-            }
-        }
-
-        /// <summary>检查实例仍是当前注册的 Starting 或 Running 模块，供默认上下文选择使用。</summary>
-        private bool IsCurrentCandidate(Module module)
-        {
-            return module != null && _modules.TryGetValue(module.ModuleName, out var registered) && ReferenceEquals(registered, module) &&
-                (module.State == ModuleState.Starting || module.State == ModuleState.Running);
+            return routine.MoveNext();
         }
 
         /// <summary>
@@ -788,7 +599,9 @@ namespace YLFramework.Core
         /// </summary>
         /// <param name="moduleType">模块类型</param>
         /// <returns>该实例对应的启动请求。</returns>
-        public static StartUpModuleRequest StartUpModule(Type moduleType)
+        public static StartUpModuleRequest StartUpModule(Type moduleType) => StartByType(moduleType, false);
+
+        private static StartUpModuleRequest StartByType(Type moduleType, bool synchronous)
         {
             var owner = Instance;
             if (owner._isShuttingDown)
@@ -818,9 +631,9 @@ namespace YLFramework.Core
                     throw new InvalidOperationException($"Module name already registered: {moduleType.FullName}");
                 }
 
-                return StartUpModule(registered);
+                return owner.StartModule(registered, synchronous);
             }
-            if (!owner._creatingModules.Add(moduleType))
+            if (!owner._creatingModules.Add(moduleType.FullName))
             {
                 throw new InvalidOperationException($"Module construction is in progress: {moduleType.FullName}");
             }
@@ -832,9 +645,9 @@ namespace YLFramework.Core
             }
             finally
             {
-                owner._creatingModules.Remove(moduleType);
+                owner._creatingModules.Remove(moduleType.FullName);
             }
-            return owner.StartModule(module);
+            return owner.StartModule(module, synchronous);
         }
 
         /// <summary>
@@ -847,55 +660,27 @@ namespace YLFramework.Core
             return StartUpModule(typeof(T));
         }
 
-        /// <summary>
-        /// 解析完整类型名后启动模块；解析结果仍须满足具体 Module 类型的要求。
-        /// </summary>
-        /// <param name="moduleTypeFullName">模块类型名称(含命名空间)</param>
-        /// <returns>该实例对应的启动请求。</returns>
-        public static StartUpModuleRequest StartUpModule(string moduleTypeFullName)
+        /// <summary>立即启动无需预载和切换场景的模块。正在启动或需要异步输入时明确拒绝。</summary>
+        public static T Start<T>() where T : Module, new() =>
+            RequireRunning<T>(StartByType(typeof(T), true));
+
+        /// <summary>等待本轮启动完成，只返回仍处于 Running 的登记。失败时抛出原异常。</summary>
+        public static async Task<T> StartAsync<T>() where T : Module, new() =>
+            RequireRunning<T>(await StartUpModule<T>().AsTask());
+
+        private static T RequireRunning<T>(StartUpModuleRequest request) where T : Module
         {
-            Type type = AssemblyTool.GetType(moduleTypeFullName);
-            return StartUpModule(type);
-        }
-
-
-
-        /// <summary>
-        /// 选择仍有效的默认模块，依次考虑启动调用栈、当前模块、普通模块和基础模块。
-        /// </summary>
-        /// <returns>可用模块；没有候选时为 null，不创建模块。</returns>
-        internal static Module GetCurrentModule()
-        {
-            if (Instance.IsCurrentCandidate(Instance._startupContext))
+            if (request.Exception != null)
             {
-                return Instance._startupContext;
+                ExceptionDispatchInfo.Capture(request.Exception).Throw();
             }
-
-            if (Instance.IsCurrentCandidate(CurrentModule))
+            if (!request.IsDone || !request.IsCurrent || request.Module.State != ModuleState.Running)
             {
-                return CurrentModule;
+                throw new InvalidOperationException($"Module registration ended before delivery: {request.Module.ModuleName}");
             }
-
-            foreach (var item in AllModules.Values)
-            {
-                if (Instance.IsCurrentCandidate(item) && !AllBaseModules.ContainsKey(item.ModuleName))
-                {
-                    return item;
-                }
-            }
-
-            foreach (var item in AllBaseModules.Values)
-            {
-                if (Instance.IsCurrentCandidate(item))
-                {
-                    return item;
-                }
-            }
-
-            return null;
+            return (T)request.Module;
         }
 
         #endregion
     }
-
 }

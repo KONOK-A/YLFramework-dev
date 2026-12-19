@@ -403,6 +403,43 @@ namespace YLFramework.Tests.Resource
 
         [Test]
         [Category(PackedContract)]
+        public void FullBuildDoesNotPublishArchiveWhenRemoteCatalogChangesBeforeSdkReturn()
+        {
+            var scratch = Path.GetFullPath("Temp/RemoteCatalogChanged-" + Guid.NewGuid().ToString("N"));
+            var archiveFolder = Directory.CreateDirectory(Path.Combine(scratch, "archive")).FullName;
+            string archive = Path.Combine(archiveFolder, "content-state.bin");
+            bool changed = false;
+            try
+            {
+                ConfigureSignedCatalog(scratch);
+                Add("remote-catalog-change", "ordinary/catalog-change");
+                SaveSettings();
+                Assert.That(_settings.BuildRemoteCatalog, Is.True);
+                BuildScript.buildCompleted += ChangeCatalog;
+
+                var error = Assert.Throws<InvalidOperationException>(() => ResourceEditorOperations.BuildContent(_settings, archive));
+                Assert.That(changed, Is.True, "必须先成功完成官方构建，再由回调更改已确认的开关。");
+                Assert.That(error.Message, Does.Contain("Catalog"));
+                Assert.That(Directory.GetFileSystemEntries(archiveFolder), Is.Empty);
+            }
+            finally
+            {
+                BuildScript.buildCompleted -= ChangeCatalog;
+                Directory.Delete(scratch, true);
+            }
+
+            void ChangeCatalog(AddressableAssetBuildResult result)
+            {
+                if (result is AddressablesPlayerBuildResult && string.IsNullOrEmpty(result.Error))
+                {
+                    _settings.BuildRemoteCatalog = false;
+                    changed = true;
+                }
+            }
+        }
+
+        [Test]
+        [Category(PackedContract)]
         public void OrdinaryFullAndContentUpdateBuildUseTheOfficialOutputsAndKeepTheSelectedArchive()
         {
             var scratch = Path.GetFullPath("Temp/OrdinaryContent-" + Guid.NewGuid().ToString("N"));

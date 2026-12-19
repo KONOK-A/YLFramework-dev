@@ -6,7 +6,7 @@ using YLFramework.Extensions;
 namespace YLFramework.Character2D
 {
     /// <summary>通过接触判定、短距离形状投射和排队位移控制二维刚体角色。</summary>
-    /// <remarks>Update 刷新接触状态，FixedUpdate 积分竖直速度并提交位移；投射结果不用于裁剪所有移动。</remarks>
+    /// <remarks>FixedUpdate 刷新接触状态，积分竖直速度并提交位移；投射结果不用于裁剪所有移动。</remarks>
     [RequireComponent(typeof(Rigidbody2D))]
     public class CharacterController2D : MonoBehaviour
     {
@@ -98,20 +98,22 @@ namespace YLFramework.Character2D
         private bool isCheckTop = false;
 
         private Vector2 _moveDelta;
+        private float _horizontalSpeed;
 
         private Vector2 _lastPosition;
 
         internal float SpeedVertical;
 
         /// <summary>组件积分竖直速度时使用的重力倍率，仅在开启地面检测时生效。</summary>
-        [Tooltip("当前角色受到的重力大小(仅在开启检测地面时有效,如果未开启检测地面,当前角色不会受到重力影响!)")]
+        [Tooltip("检测地面时由角色组件计算竖直运动。关闭检测后恢复刚体原有的重力设置。")]
         public float gravityScale = 1;
         /// <summary>组件积分下落速度时采用的速度上限大小。</summary>
         [Tooltip("下落的最大速度(默认:20)")]
         [Range(1, 100)]
         public float maxFallingVelocity = 20;
 
-        private float _rigidbodyGravityScale = 0;
+        private float _rigidbodyGravityScale;
+        private bool _ownsGravity;
 
         private CheckGround _checkGround;
 
@@ -236,7 +238,7 @@ namespace YLFramework.Character2D
 
 
         /// <summary>提交移动时按已观测刚体位置差计算的速度，不是当前排队位移。</summary>
-        /// <remarks>排队位移各分量都不超过 0.01 时直接置零；它不等同于刚体自身的速度属性。</remarks>
+        /// <remarks>合并输入并处理墙面限制后，位移的两个分量都为零时观测速度置零。该值可能与刚体自身的速度不同。</remarks>
         public Vector2 Velocity
         {
             get
@@ -279,11 +281,13 @@ namespace YLFramework.Character2D
             set
             {
                 isCheckGround = value;
-                if (isCheckGround == false)
+                if (!value)
                 {
-                    IsGrounded = false;
+                    ReleaseGravity();
                     ResetSpeedVertical();
-                    Rigidbody.gravityScale = _rigidbodyGravityScale;
+                    _checkGround = null;
+                    GroundInfo = default;
+                    IsGrounded = false;
                 }
             }
         }
@@ -372,7 +376,7 @@ namespace YLFramework.Character2D
 
         #region 生命周期
 
-        /// <summary>缓存初始刚体重力，并按当前对象层的二维碰撞矩阵建立检测掩码。</summary>
+        /// <summary>检查刚体，并按当前对象层的二维碰撞矩阵建立检测掩码。</summary>
         private void Awake()
         {
             if (Rigidbody == null)
@@ -380,7 +384,6 @@ namespace YLFramework.Character2D
                 throw new System.Exception("未查询到刚体组件!");
             }
 
-            _rigidbodyGravityScale = Rigidbody.gravityScale;
 
             _currentLayer = gameObject.layer;
             CheckLayerMask.Physics2DSetting(gameObject.layer);
@@ -406,6 +409,29 @@ namespace YLFramework.Character2D
             }
 
             int version = PhysicsVersion;
+            if (!ChecksGround && (_ownsGravity || _checkGround != null))
+            {
+                // Inspector、Undo 或序列化覆盖可能绕开属性入口。
+                ChecksGround = false;
+                if (!IsPhysicsCurrent(version))
+                {
+                    return;
+                }
+            }
+            if (_currentLayer != gameObject.layer)
+            {
+                CheckLayerMask.Physics2DSetting(gameObject.layer);
+                _currentLayer = gameObject.layer;
+            }
+            PhysicsCheck();
+            if (!IsPhysicsCurrent(version))
+            {
+                return;
+            }
+            if (autoRotation)
+            {
+                AutoRotation();
+            }
             UpdateSpeedVertical();
             if (!IsPhysicsCurrent(version))
             {
@@ -421,10 +447,9 @@ namespace YLFramework.Character2D
             JumpHeld();
         }
 
-        /// <summary>重新记录刚体重力、选择附属碰撞体，并重置位置差的起点。</summary>
+        /// <summary>选择附属碰撞体并重置位移起点。仅当组件实际接管竖直运动时才记录原重力。</summary>
         private void OnEnable()
         {
-            _rigidbodyGravityScale = Rigidbody.gravityScale;
             RefreshColliders();
             _lastPosition = Rigidbody.position;
         }
@@ -437,10 +462,8 @@ namespace YLFramework.Character2D
         private void ReleaseGravityAndResetState()
         {
             PhysicsVersion++;
-            if (Rigidbody)
-            {
-                Rigidbody.gravityScale = _rigidbodyGravityScale;
-            }
+            ReleaseGravity();
+            _horizontalSpeed = 0;
             _moveDelta = Vector2.zero;
             _velocity = Vector2.zero;
             SpeedVertical = 0;
@@ -456,30 +479,18 @@ namespace YLFramework.Character2D
             Array.Clear(Contacts, 0, Contacts.Length);
         }
 
-        /// <summary>按已有地面信息调整旋转、更新层掩码，再刷新启用的接触检测。</summary>
-        private void Update()
+        private void ReleaseGravity()
         {
-            if (!EnsureColliders())
+            if (!_ownsGravity)
             {
                 return;
             }
-
-            if (autoRotation)
+            _ownsGravity = false;
+            if (Rigidbody)
             {
-                AutoRotation();
+                Rigidbody.gravityScale = _rigidbodyGravityScale;
             }
-
-            if (_currentLayer != gameObject.layer)
-            {
-                CheckLayerMask.Physics2DSetting(gameObject.layer);
-                _currentLayer = gameObject.layer;
-            }
-
-            PhysicsCheck();
-
-
         }
-
 
         #endregion
 
@@ -495,11 +506,6 @@ namespace YLFramework.Character2D
                 return;
             }
 
-            if (IsIgnoreMoveX(delta))
-            {
-                delta.x = 0;
-            }
-
             _moveDelta += delta;
         }
 
@@ -508,14 +514,9 @@ namespace YLFramework.Character2D
         /// <param name="speed">带方向的移动速度，按 Time.fixedDeltaTime 换算位移。</param>
         public void MoveHorizontal(float speed)
         {
-            if (IsGrounded && ChecksGround)
+            if (isActiveAndEnabled && HasValidColliders)
             {
-                Vector3 dir = Vector3.Cross(GroundInfo.normal, Vector3.forward);
-                Move(dir.normalized * speed * Time.fixedDeltaTime);
-            }
-            else
-            {
-                Move(Vector2.right * speed * Time.fixedDeltaTime);
+                _horizontalSpeed += speed;
             }
         }
 
@@ -523,7 +524,21 @@ namespace YLFramework.Character2D
         private void Move()
         {
             int version = PhysicsVersion;
-            if (Mathf.Abs(_moveDelta.x) <= 0.01f && Mathf.Abs(_moveDelta.y) <= 0.01f)
+            var delta = _moveDelta;
+            if (_horizontalSpeed != 0)
+            {
+                Vector2 tangent = IsGrounded && ChecksGround
+                    ? new Vector2(GroundInfo.normal.y, -GroundInfo.normal.x).normalized
+                    : Vector2.right;
+                delta += tangent * (_horizontalSpeed * Time.fixedDeltaTime);
+                _horizontalSpeed = 0;
+            }
+            _moveDelta = Vector2.zero;
+            if (delta.x != 0 && IsIgnoreMoveX(delta))
+            {
+                delta.x = 0;
+            }
+            if (delta.x == 0 && delta.y == 0)
             {
                 Velocity = Vector2.zero;
                 if (!IsPhysicsCurrent(version))
@@ -531,13 +546,12 @@ namespace YLFramework.Character2D
                     return;
                 }
 
-                _moveDelta = Vector2.zero;
                 _lastPosition = Rigidbody.position;
                 return;
             }
 
             // MovePosition 请求物理移动；下面的位置差读取的是此刻刚体可观测的位置，不直接用排队位移充当速度。
-            Rigidbody.MovePosition(Rigidbody.position + _moveDelta);
+            Rigidbody.MovePosition(Rigidbody.position + delta);
 
             Velocity = (Rigidbody.position - _lastPosition) / Time.fixedDeltaTime;
             if (!IsPhysicsCurrent(version))
@@ -546,7 +560,6 @@ namespace YLFramework.Character2D
             }
 
             _lastPosition = Rigidbody.position;
-            _moveDelta = Vector2.zero;
 
             if (ChecksCeiling)
             {
@@ -578,7 +591,7 @@ namespace YLFramework.Character2D
 
         }
 
-        /// <summary>在地面检测开启且次数允许时发起跳跃，清除之前排队的位移与观测速度。</summary>
+        /// <summary>在地面检测开启且次数允许时发起跳跃，保留同一步水平输入并重置观测速度。</summary>
         /// <param name="speed">竖直初速度，正值表示向上。</param>
         public void Jump(float speed)
         {
@@ -622,7 +635,6 @@ namespace YLFramework.Character2D
                 return;
             }
 
-            _moveDelta = Vector2.zero;
             _lastPosition = Rigidbody.position;
         }
 
@@ -702,16 +714,20 @@ namespace YLFramework.Character2D
             if (_checkGround != null && _checkGround.IsGroundedByContacts && SpeedVertical <= 0)
             {
                 SpeedVertical = 0;
-                Rigidbody.gravityScale = _rigidbodyGravityScale;
+                ReleaseGravity();
             }
             else
             {
-                Rigidbody.gravityScale = 0;
+                if (!_ownsGravity)
+                {
+                    _rigidbodyGravityScale = Rigidbody.gravityScale;
+                    _ownsGravity = true;
+                    Rigidbody.gravityScale = 0;
+                }
 
                 // 空中积分会关闭刚体重力；已有合格下方接触且正在下落时，本步不再追加下落位移。
                 if (_checkGround != null)
                 {
-                    _contactCount = Rigidbody.GetContacts(Contacts);
                     if (_checkGround.HasColliderBelow(Contacts, _contactCount) && SpeedVertical < 0)
                     {
                         return;
@@ -831,7 +847,7 @@ namespace YLFramework.Character2D
 
                 _checkGround.Check(Contacts, this, _contactCount, groundAngle);
 
-                if (IsGrounded)
+                if (IsPhysicsCurrent(version) && IsGrounded)
                 {
                     CurrentJumpCount = 0;
                 }

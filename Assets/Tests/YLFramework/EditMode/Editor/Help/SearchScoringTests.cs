@@ -57,6 +57,25 @@ namespace YLFramework.Tests.Help
         }
 
         [Test]
+        public void NestedTypeAndPageGroupsRemainSearchableWithoutCompilerXml()
+        {
+            var module = Module(typeof(YLFramework.Actions.ActionKit.ScreenTransition));
+            var type = HelpApiIndex.Build(module).Single();
+            const string Query = "YLFramework.Actions.ActionKit.ScreenTransition 测试";
+            var fields = new List<HelpSearchField>();
+            type.AppendSearchFields(fields, false);
+            Assert.That(HelpSearch.Score(fields, HelpSearch.Tokenize(Query)), Is.GreaterThan(0));
+            Assert.That(type.Matches(Query), Is.True);
+            Assert.That(type.Matches("ActionKit.ScreenTransition 未声明成员"), Is.False);
+
+            var page = new HelpPage("guide", "路径", "红点导航", "聚合");
+            Assert.That(page.Matches("红点导航 聚合"), Is.True);
+            fields.Clear();
+            page.AppendSearchFields(fields);
+            Assert.That(HelpSearch.Score(fields, HelpSearch.Tokenize("红点导航 聚合")), Is.GreaterThan(0));
+        }
+
+        [Test]
         public void MemberNameOutweighsSummaryAndParameterDocumentation()
         {
             var module = Module(_fixture);

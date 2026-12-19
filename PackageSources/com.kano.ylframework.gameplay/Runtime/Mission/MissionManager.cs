@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 using YLFramework.Pooling;
@@ -20,6 +21,8 @@ namespace YLFramework.Mission
             internal string Name;
             /// <summary>只作为定义来源保留的配表资产。</summary>
             internal MissionsConfig Source;
+            // 构造期间保留名称和移除权，整表就绪后才向业务暴露实例。
+            internal bool IsReady;
             /// <summary>由 LoadConfig 取得、随配表释放的资源租约。</summary>
             internal AssetLease<MissionsConfig> Lease;
             /// <summary>以任务 ID 索引的运行实例。</summary>
@@ -36,7 +39,7 @@ namespace YLFramework.Mission
             "Mission config loading was cancelled by manager closure.");
         private static bool _isStopping;
         /// <summary>当前已登记的任务配表数量。</summary>
-        public static int ConfigCount => _configs.Count;
+        public static int ConfigCount => _configs.Values.Count(state => state.IsReady);
         /// <summary>登记执行会话重置与应用退出时的统一清理入口。</summary>
         static MissionManager()
         {
@@ -81,7 +84,7 @@ namespace YLFramework.Mission
             return key;
         }
         /// <summary>按名称查找运行配表，同时核对原始名称以避免哈希误匹配。</summary>
-        private static RuntimeConfig GetRuntime(string name)
+        private static RuntimeConfig FindRegistration(string name)
         {
             if (name == null || !_configs.TryGetValue(StringToHash(name), out var state) || !string.Equals(state.Name, name, StringComparison.Ordinal))
             {
@@ -90,12 +93,17 @@ namespace YLFramework.Mission
 
             return state;
         }
-        /// <summary>按已登记的配表名称哈希查找运行配表。</summary>
-        private static RuntimeConfig GetRuntime(int hash) => _configs.TryGetValue(hash, out var state) ? state : null;
+
+        private static RuntimeConfig GetRuntime(string name) =>
+            FindRegistration(name) is { IsReady: true } state ? state : null;
+
+        private static RuntimeConfig GetRuntime(int hash) =>
+            _configs.TryGetValue(hash, out var state) && state.IsReady ? state : null;
 
         /// <summary>校验并登记源配表，为参数和任务配置创建独立运行副本，并从类型池取得任务实例。</summary>
         /// <remarks>不接管调用方的资源租约；失败会尝试释放已创建的运行内容，不保证撤销构造器等业务副作用。</remarks>
-        public static void AddConfig(MissionsConfig source) => AddConfigCore(source);
+        /// <returns>首次登记返回 true，由本次登记者负责移除。重复登记返回 false。</returns>
+        public static bool AddConfig(MissionsConfig source) => AddConfigCore(source) != null;
 
         private static RuntimeConfig AddConfigCore(MissionsConfig source)
         {
@@ -107,6 +115,18 @@ namespace YLFramework.Mission
             if (_isStopping)
             {
                 throw new InvalidOperationException("任务会话正在退出。");
+            }
+
+            foreach (var registered in _configs.Values)
+            {
+                if (ReferenceEquals(registered.Source, source))
+                {
+                    if (!registered.IsReady)
+                    {
+                        throw new InvalidOperationException($"任务配表正在登记，不能重复加载: {registered.Name}");
+                    }
+                    return null;
+                }
             }
 
             var key = RememberKey(source.name);
@@ -157,7 +177,7 @@ namespace YLFramework.Mission
                     }
 
                     var type = string.IsNullOrWhiteSpace(data.missionTypeClassFullName) ? null : AssemblyTool.GetType(data.missionTypeClassFullName);
-                    if (type == null || type.IsAbstract || !typeof(MissionBase).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null)
+                    if (type == null || type.IsAbstract || type.ContainsGenericParameters || !typeof(MissionBase).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null)
                     {
                         throw new InvalidOperationException($"任务类型无效: 配表={source.name}, ID={data.id}, class={data.missionTypeClassFullName}");
                     }
@@ -178,7 +198,7 @@ namespace YLFramework.Mission
                         mission.ConfigNameHash = key;
                         state.Missions.Add(data.id, mission);
                         recorded = true;
-                        mission.Init();
+                        mission.Init(state.Parameters);
                         RequireRegistration(key, state, generation);
                         foreach (var condition in mission.MissionConfig.conditions)
                         {
@@ -210,6 +230,7 @@ namespace YLFramework.Mission
                     }
                 }
                 RequireRegistration(key, state, generation);
+                state.IsReady = true;
                 return state;
             }
             catch
@@ -240,14 +261,15 @@ namespace YLFramework.Mission
         }
 
         /// <summary>只同步登记已加载配表，冷资源明确抛 InProgress；失败只释放本次租约。</summary>
-        public static void LoadConfig(ResourceSystem resources, ResourceAddress address)
+        public static MissionsConfig LoadConfig(ResourceSystem resources, ResourceAddress address)
         {
-            _configLoads.Load(resources, address,
+            return _configLoads.Load(resources, address,
                 "The Mission config is not loaded. Use LoadConfigAsync: ");
         }
 
         /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
-        public static async Task LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
+        /// <returns>实际登记的配表根。重复取得同一根时不增加登记或移除责任。</returns>
+        public static async Task<MissionsConfig> LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             if (resources == null)
             {
@@ -257,13 +279,18 @@ namespace YLFramework.Mission
             {
                 throw new InvalidOperationException("任务会话正在退出。");
             }
-            await _configLoads.LoadAsync(resources, address);
+            return await _configLoads.LoadAsync(resources, address);
         }
 
         private static bool TryRegisterConfig(AssetLease<MissionsConfig> lease)
         {
             // 构造器可能改动源资产名称，始终交给本次通过身份校验的登记。
-            AddConfigCore(lease.Asset).Lease = lease;
+            var registration = AddConfigCore(lease.Asset);
+            if (registration == null)
+            {
+                return false;
+            }
+            registration.Lease = lease;
             return true;
         }
 
@@ -274,7 +301,7 @@ namespace YLFramework.Mission
         /// <summary>移除指定名称的配表，清理运行实例、参数订阅与管理器持有的租约。</summary>
         public static void RemoveConfig(string name)
         {
-            var state = GetRuntime(name);
+            var state = FindRegistration(name);
             if (state != null)
             {
                 RemoveConfig(StringToHash(state.Name));
@@ -399,7 +426,7 @@ namespace YLFramework.Mission
         /// <summary>复制同配表中引用指定参数的任务列表，供完成后的参数重置检查使用。</summary>
         internal static List<MissionBase> GetParamRefMission(int config, int parameter) => GetRuntime(config) is RuntimeConfig state && state.References.TryGetValue(parameter, out var list) ? new List<MissionBase>(list) : new List<MissionBase>();
         /// <summary>按配表和参数的名称哈希取得运行参数。</summary>
-        internal static MissionParameter GetMissionParam(int config, int parameter) => GetRuntime(config) is RuntimeConfig state && state.Parameters.TryGetValue(parameter, out var value) ? value : null;
+        private static MissionParameter GetMissionParam(int config, int parameter) => GetRuntime(config) is RuntimeConfig state && state.Parameters.TryGetValue(parameter, out var value) ? value : null;
         /// <summary>按原始名称核对并查找运行参数，缺少配表或参数时返回 null。</summary>
         private static MissionParameter GetMissionParam(string config, string parameter)
         {
@@ -507,7 +534,7 @@ namespace YLFramework.Mission
 
             foreach (var mission in state.Missions.Values)
             {
-                mission.Init();
+                mission.Init(state.Parameters);
             }
         }
         /// <summary>移除所有任务配表并释放类型池和名称索引，作为执行会话与应用退出的清理入口。</summary>

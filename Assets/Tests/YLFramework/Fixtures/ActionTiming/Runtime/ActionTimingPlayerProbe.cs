@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using YLFramework.Actions;
+using YLFramework.Audio;
 using YLFramework.Resource;
 using YLFramework.Timing;
 using Kit = YLFramework.Actions.ActionKit;
@@ -295,6 +296,12 @@ namespace YLFramework.ActionTiming.Acceptance
 
         private IEnumerator Run()
         {
+            Require(!AudioKitDebugWindow.IsVisible && !AudioKitDebugWindow.IsShortcutPollingEnabled &&
+                !UnityEngine.Object.FindFirstObjectByType<AudioKitDebugWindow>(FindObjectsInactive.Include),
+                "Release startup must not create an audio diagnostics host.");
+            Throws<InvalidOperationException>(() => AudioKitDebugWindow.SetShortcutsEnabled(true));
+            Require(!AudioKitDebugWindow.TryGetInstance(out _), "Rejected shortcuts must not start diagnostics.");
+
             Throws<ArgumentNullException>(() => Kit.Condition(null));
             Throws<ArgumentNullException>(() => Kit.Task(null));
             Throws<ArgumentOutOfRangeException>(() => Kit.Delay(float.NaN, null));
@@ -304,14 +311,14 @@ namespace YLFramework.ActionTiming.Acceptance
             var order = new List<int>();
             var sequenceDone = 0;
             Start(Own(Kit.Sequence().Callback(() => order.Add(1)).Delay(0).Parallel(p => p.Callback(() => order.Add(2)))
-                .Repeat(2, repeat => repeat.Callback(() => order.Add(3)))).StartHandle(this, () => sequenceDone++));
+                .Repeat(2, repeat => repeat.Callback(() => order.Add(3)))).Start(this, () => sequenceDone++));
             yield return Until(() => sequenceDone == 1);
             Require(order.SequenceEqual(new[] { 1, 2, 3, 3 }), "Composition order/count changed.");
             Pass("Action.Composition");
 
             var first = Own(Kit.Custom<Payload>(api => api.Data = new Payload { Value = 17 }));
             first.ActionId = 0;
-            var stale = Start(first.StartHandle(this));
+            var stale = Start(first.Start(this));
             Require(stale.Pause() && stale.Resume() && stale.Cancel(), "Anonymous control failed.");
             yield return null;
             yield return null;
@@ -319,32 +326,36 @@ namespace YLFramework.ActionTiming.Acceptance
             var reused = Own(Kit.Custom<Payload>(api => { api.Data = new Payload { Value = 29 }; api.OnStart(() => data = api.Data.Value); }));
             Require(ReferenceEquals(first, reused), "The actual typed action pool was not reused.");
             reused.ActionId = 0;
-            var current = Start(reused.StartHandle(this));
+            var current = Start(reused.Start(this));
             Require(!stale.IsActive && !stale.Cancel() && !stale.Pause() && current.IsActive && data == 29, "A stale pooled lease affected a new run.");
             var text = "";
-            var referenceData = Start(Own(Kit.Custom<string>(api => { api.Data = "aot"; api.OnStart(() => text = api.Data); })).StartHandle(this));
+            var referenceData = Start(Own(Kit.Custom<string>(api => { api.Data = "aot"; api.OnStart(() => text = api.Data); })).Start(this));
             Require(text == "aot", "Reference-type generic callbacks were stripped.");
             current.Cancel();
             referenceData.Cancel();
             Pass("Action.GenericLeaseReuse");
 
-            var oldNamed = Start(Own(Kit.Condition(() => false)).StartNamed(this, "aot"));
+            var oldAction = Own(Kit.Condition(() => false));
+            var oldFinishes = 0;
+            var oldNamed = Start(oldAction.StartNamed(this, "aot", () => oldFinishes++));
+            oldAction.Finish();
             var named = Start(Own(Kit.Condition(() => false)).ReplaceNamed(this, "aot"));
             Require(!oldNamed.IsActive && !oldNamed.Cancel() && named.IsActive && Kit.ContainsNamed(this, "aot"), "Named replacement lost its exact lease.");
+            yield return null;
+            Require(oldFinishes == 0 && oldAction.IsDeinitialized, "Replacement published the old completion.");
             named.Cancel();
             Require(!Kit.ContainsNamed(this, "aot"), "Cancelled name remained registered.");
             Pass("Action.NamedReplace");
 
             var lateCleanup = Own(new LateCleanupAction());
-            var controller = lateCleanup.Start(this);
+            var cleanupHandle = Start(lateCleanup.Start(this));
             ActionHandle sibling = default;
             lateCleanup.Cleanup = () =>
             {
-                sibling = Start(Own(Kit.Condition(() => false)).StartHandle(this));
-                Require(ReferenceEquals(controller.Action, lateCleanup), "Controller recycled during direct cleanup.");
-                controller.Deinit();
+                sibling = Start(Own(Kit.Condition(() => false)).Start(this));
+                Require(!cleanupHandle.IsActive && !cleanupHandle.Cancel(), "Cancelled lease survived direct cleanup.");
             };
-            controller.Deinit();
+            Require(cleanupHandle.Cancel(), "Direct cancellation failed.");
             Require(lateCleanup.CleanupCount == 1 && sibling.IsActive, "Reentrant cleanup ran twice or lost its sibling.");
             sibling.Cancel();
             Pass("Action.DirectCleanup");
@@ -352,8 +363,8 @@ namespace YLFramework.ActionTiming.Acceptance
             Time.timeScale = 0;
             var scaledDone = 0;
             var unscaledDone = 0;
-            var scaled = Start(Own(Kit.Delay(.01f, null)).StartHandle(this, () => scaledDone++));
-            var unscaled = Start(Own(Kit.Delay(.01f, null)).StartHandle(this, () => unscaledDone++));
+            var scaled = Start(Own(Kit.Delay(.01f, null)).Start(this, () => scaledDone++));
+            var unscaled = Start(Own(Kit.Delay(.01f, null)).Start(this, () => unscaledDone++));
             Require(unscaled.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime), "Cannot select Unscaled.");
             yield return Until(() => unscaledDone == 1);
             Require(scaled.IsActive && scaledDone == 0, "Scaled action advanced at timeScale zero.");
@@ -364,7 +375,7 @@ namespace YLFramework.ActionTiming.Acceptance
             var host = Create("ActionOwner");
             var ownerBehaviour = host.AddComponent<OwnerBehaviour>();
             var updates = 0;
-            var local = Start(Own(Kit.Custom(api => api.OnExecute(_ => updates++))).StartHandle(ownerBehaviour));
+            var local = Start(Own(Kit.Custom(api => api.OnExecute(_ => updates++))).Start(ownerBehaviour));
             ownerBehaviour.enabled = false;
             yield return Until(() => updates > 0);
             host.SetActive(false);
@@ -381,8 +392,8 @@ namespace YLFramework.ActionTiming.Acceptance
             var originalScene = SceneManager.GetActiveScene();
             var scene = SceneManager.CreateScene("ActionTimingTemporary");
             SceneManager.SetActiveScene(scene);
-            var sceneAction = Start(Own(Kit.Condition(() => false)).StartHandleCurrentScene());
-            var global = Start(Own(Kit.Condition(() => false)).StartHandleGlobal());
+            var sceneAction = Start(Own(Kit.Condition(() => false)).StartCurrentScene());
+            var global = Start(Own(Kit.Condition(() => false)).StartGlobal());
             SceneManager.SetActiveScene(originalScene);
             yield return SceneManager.UnloadSceneAsync(scene);
             Require(!sceneAction.IsActive && global.IsActive, "Scene/global scope boundary changed.");
@@ -390,31 +401,31 @@ namespace YLFramework.ActionTiming.Acceptance
             Pass("Action.SceneGlobalLifetime");
 
             var taskDone = 0;
-            var immediate = Start(Own(Kit.Task(() => Task.CompletedTask)).StartHandle(this, () => taskDone++));
+            var immediate = Start(Own(Kit.Task(() => Task.CompletedTask)).Start(this, () => taskDone++));
             Require(!immediate.IsActive && taskDone == 1, "Synchronous task completion changed.");
             var completionThread = 0;
-            Start(Own(Kit.Task(() => Task.Run(() => 42))).StartHandle(this, () => { completionThread = Thread.CurrentThread.ManagedThreadId; taskDone++; }));
+            Start(Own(Kit.Task(() => Task.Run(() => 42))).Start(this, () => { completionThread = Thread.CurrentThread.ManagedThreadId; taskDone++; }));
             yield return Until(() => taskDone == 2);
             Require(completionThread == _mainThread, "Task completion escaped Unity's context.");
             Pass("Action.Task");
 
             var producer = new TaskCompletionSource<int>();
-            var cancelled = Start(Own(Kit.Task(() => producer.Task)).StartHandle(this, () => taskDone++));
+            var cancelled = Start(Own(Kit.Task(() => producer.Task)).Start(this, () => taskDone++));
             Require(cancelled.Cancel() && !producer.Task.IsCompleted, "Cancellation took over the external producer.");
             producer.SetResult(1);
             yield return null;
             yield return null;
             Require(taskDone == 2, "Late cancelled task reported success.");
             ExpectError("Expected_ActionTiming_Task");
-            var fault = Start(Own(Kit.Task(() => Task.FromException(new InvalidOperationException("Expected_ActionTiming_Task")))).StartHandle(this));
+            var fault = Start(Own(Kit.Task(() => Task.FromException(new InvalidOperationException("Expected_ActionTiming_Task")))).Start(this));
             yield return Until(() => !fault.IsActive);
             VerifyExpectedError();
             Pass("Action.TaskCancelFault");
 
             var coroutineDone = 0;
-            Start(Own(Kit.Coroutine(() => CoroutineBody(() => coroutineDone++))).StartHandle(this));
+            Start(Own(Kit.Coroutine(() => CoroutineBody(() => coroutineDone++))).Start(this));
             yield return Until(() => coroutineDone == 1);
-            var stopped = Start(Own(Kit.Coroutine(() => CoroutineBody(() => coroutineDone++))).StartHandle(this));
+            var stopped = Start(Own(Kit.Coroutine(() => CoroutineBody(() => coroutineDone++))).Start(this));
             stopped.Cancel();
             yield return null;
             yield return null;
@@ -423,12 +434,12 @@ namespace YLFramework.ActionTiming.Acceptance
 
             var source = new Subject<int>();
             var observed = 0;
-            Start(Own(source.ToAction()).StartHandle(this, () => { Require(Thread.CurrentThread.ManagedThreadId == _mainThread, "Observable completion escaped main thread."); observed++; }));
+            Start(Own(source.ToAction()).Start(this, () => { Require(Thread.CurrentThread.ManagedThreadId == _mainThread, "Observable completion escaped main thread."); observed++; }));
             var signal = Task.Run(() => source.Next(7));
             yield return Until(() => SenderCompleted(signal) && observed == 1);
             Require(source.Disposals == 1, "Observable subscription was not released once.");
             var empty = new Subject<int>();
-            var emptyHandle = Start(Own(empty.ToAction()).StartHandle(this, () => observed++));
+            var emptyHandle = Start(Own(empty.ToAction()).Start(this, () => observed++));
             empty.Complete();
             yield return Until(() => !emptyHandle.IsActive);
             Require(observed == 1 && empty.Disposals == 1, "Empty observable became successful or leaked its subscription.");
@@ -581,11 +592,11 @@ namespace YLFramework.ActionTiming.Acceptance
             var foreign = StartCoroutine(ForeignFrames(() => foreignFrames++));
             try
             {
-                var action = Start(Own(Kit.Condition(() => false)).StartHandleGlobal());
+                var action = Start(Own(Kit.Condition(() => false)).StartGlobal());
                 var timer = Keep(Clock.Delay(100));
                 Kit.Shutdown();
                 Require(!action.IsActive && timer.IsActive, "Action shutdown crossed into Timer.");
-                var next = Start(Own(Kit.Condition(() => false)).StartHandleGlobal());
+                var next = Start(Own(Kit.Condition(() => false)).StartGlobal());
                 Clock.Shutdown();
                 Require(timer.Status == TimerState.Invalidated && next.IsActive, "Timer shutdown crossed into Action.");
                 var beforeUpdates = foreignUpdates;

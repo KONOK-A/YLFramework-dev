@@ -18,13 +18,15 @@
 
 | 入口 | 请求内容 |
 | --- | --- |
-| `Get(url, param, headers)` | 追加 query，保留原 query / fragment；键值分别编码，数值使用 InvariantCulture |
-| `PostForm(url, param, headers)` | UTF-8 URL 编码表单，null 字段值为空字符串 |
-| `PostJson(url, dictionary, headers)` | Json.NET 序列化字典；null 字典为 JSON null |
-| `PostBody(url, json, headers)` | 原样提交 JSON 字符串，不验证 JSON 内容。传入 null 时请求因参数错误而失败 |
-| `Put(url, param, headers)`、`Delete(url, param, headers)` | UTF-8 JSON 字典请求体 |
+| `Get(url, param = null, headers = null, timeoutSeconds = 5)` | 追加 query，保留原 query / fragment；键值分别编码，数值使用 InvariantCulture |
+| `PostForm(url, param, headers = null, timeoutSeconds = 5)` | UTF-8 URL 编码表单，null 字段值为空字符串 |
+| `PostJson(url, param, headers = null, timeoutSeconds = 5)` | Json.NET 序列化字典；null 字典为 JSON null |
+| `PostBody(url, jsonParam, headers = null, timeoutSeconds = 5)` | 原样提交 JSON 字符串，不验证 JSON 内容。传入 null 时请求因参数错误而失败 |
+| `Put(url, param, headers = null, timeoutSeconds = 5)`、`Delete(url, param, headers = null, timeoutSeconds = 5)` | UTF-8 JSON 字典请求体 |
 
-地址必须是绝对 HTTP / HTTPS URI；参数字典和 headers 可以传 null。默认原生 timeout 为 5 秒，headers 可覆盖初始 Content-Type。入口立即尝试启动，构造、参数或配置失败通过返回请求表达。
+地址必须是绝对 HTTP / HTTPS URI。GET 可仅传地址。其他入口需显式传入请求体参数，字典可传 null。`headers` 可覆盖初始 Content-Type。入口立即尝试启动，构造、参数或配置失败通过返回请求表达。
+
+用 `HttpManager.Get(url, timeoutSeconds: 1)` 为这一笔请求指定 1 秒超时，其他请求仍默认 5 秒。传 0 关闭原生超时，负值或超过 2,147,483 秒的值无法表示为非负 Int32 毫秒数，返回 `Failed`。单次配置先于全局 `PreWebRequest` 生效，钩子仍可覆盖它。
 
 **完整示例** 将 `HttpGetExample.cs` 挂到场景对象上，把 `url` 设置为允许访问的测试地址。进入 Play 时发送一次 GET，停用时取消本组件未完成的请求。
 
@@ -40,7 +42,7 @@ public sealed class HttpGetExample : MonoBehaviour
 
     private IEnumerator Start()
     {
-        var request = HttpManager.Get(url, null, null);
+        var request = HttpManager.Get(url);
         if (!this || !isActiveAndEnabled)
         {
             request.Abort();

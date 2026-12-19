@@ -472,6 +472,8 @@ namespace YLFramework.Resource.Encryption.Editor
         private static AddressablesPlayerBuildResult BuildEncryptedContent(AddressableAssetSettings settings,
             EncryptedContentBuilder builder, string previousState = null)
         {
+            // SBP 构建期间会卸载未使用的资产。临时构建器须存活到目录验证结束，由创建方在 finally 销毁。
+            builder.hideFlags = HideFlags.HideAndDontSave;
             bool oldLayout = ProjectConfigData.GenerateBuildLayout;
             var oldFormat = ProjectConfigData.BuildLayoutReportFileFormat;
             try

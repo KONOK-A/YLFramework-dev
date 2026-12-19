@@ -13,7 +13,7 @@ namespace YLFramework.Singletons
         /// 通过无参构造函数创建实例（public / private / protected 均可）；
         /// 抽象类型、缺少无参构造函数或构造函数抛异常时抛出带类型信息的异常。
         /// </summary>
-        private static T CreateNonPublicConstructorObject<T>() where T : class
+        internal static T CreateNonPublicConstructorObject<T>() where T : class
         {
             var type = typeof(T);
             if (type.IsAbstract)
@@ -41,25 +41,6 @@ namespace YLFramework.Singletons
                     $"[Singleton] 创建 {type.FullName} 失败：构造函数抛出异常 {e.InnerException.GetType().Name}。",
                     e.InnerException);
             }
-        }
-
-        /// <summary>
-        /// 创建单例实例：MonoBehaviour 派生类型走场景查找/创建流程（<see cref="CreateMonoSingleton{T}"/>），
-        /// 其他类型使用无参构造函数创建；创建成功后调用 OnSingletonInit。
-        /// </summary>
-        public static T CreateSingleTon<T>() where T : class, ISingleton
-        {
-            var type = typeof(T);
-            var monoBehaviourType = typeof(MonoBehaviour);
-
-            if (monoBehaviourType.IsAssignableFrom(type))
-            {
-                return CreateMonoSingleton<T>();
-            }
-
-            var instance = CreateNonPublicConstructorObject<T>();
-            instance?.OnSingletonInit();
-            return instance;
         }
 
         /// <summary>

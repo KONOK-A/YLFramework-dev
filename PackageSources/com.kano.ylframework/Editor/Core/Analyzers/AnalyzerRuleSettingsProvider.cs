@@ -9,7 +9,6 @@ using UnityEditor.Compilation;
 using UnityEngine;
 using UnityEngine.UIElements;
 using YLFramework.Editor.Help;
-using CompilationAssembly = UnityEditor.Compilation.Assembly;
 
 namespace YLFramework.Editor.Core.Analyzers
 {
@@ -38,7 +37,8 @@ namespace YLFramework.Editor.Core.Analyzers
         };
         // 编辑意图与磁盘读取快照、待应用预览分开保存；再次编辑规则会使旧预览失效。
         private readonly Dictionary<string, string> _changes = new Dictionary<string, string>(StringComparer.Ordinal);
-        private CompilationAssembly[] _assemblies = Array.Empty<CompilationAssembly>();
+        private CompilerTarget[] _assemblies = Array.Empty<CompilerTarget>();
+        private string _targetName;
         private GUIContent[] _assemblyLabels = Array.Empty<GUIContent>();
         private string _root;
         private int _selected;
@@ -120,9 +120,9 @@ namespace YLFramework.Editor.Core.Analyzers
             {
                 _scroll = scroll.scrollPosition;
                 DrawTarget(compact);
-                if (_assemblies.Length == 0)
+                if (_selected < 0)
                 {
-                    EditorGUILayout.HelpBox("未找到与 YLFramework.Runtime 相关的程序集。", MessageType.Info);
+                    EditorGUILayout.HelpBox(_scopeBlock, MessageType.Warning);
                     return;
                 }
 
@@ -156,7 +156,7 @@ namespace YLFramework.Editor.Core.Analyzers
         {
             if (_assemblies.Length != 0)
             {
-                var label = new GUIContent("目标程序集", _assemblyLabels[_selected].text);
+                var label = new GUIContent("目标程序集", _targetName);
                 if (compact)
                 {
                     EditorGUILayout.LabelField(label);
@@ -164,17 +164,20 @@ namespace YLFramework.Editor.Core.Analyzers
                 }
 
                 int selected = EditorGUILayout.Popup(label, _selected, _assemblyLabels);
-                if (selected != _selected && ConfirmDiscard())
+                if (selected >= 0 && selected != _selected && ConfirmDiscard())
                 {
+                    _changes.Clear();
+                    _scroll = Vector2.zero;
                     _selected = selected;
-                    LoadSelection();
+                    _targetName = _assemblies[selected].Name;
+                    ReadSelection();
                 }
             }
 
             using (new EditorGUILayout.HorizontalScope())
             {
                 var refresh = new GUIContent("刷新", "重新读取程序集、接入状态和 .ruleset。");
-                if (DrawButton(refresh) && ConfirmDiscard())
+                if (DrawButton(refresh))
                 {
                     Refresh();
                 }
@@ -218,7 +221,7 @@ namespace YLFramework.Editor.Core.Analyzers
                 EditorGUILayout.SelectableLabel(_dllDetails, EditorStyles.wordWrappedLabel, GUILayout.MinHeight(64));
             }
 
-            var observed = _assemblies[_selected].compilerOptions.RoslynAnalyzerRulesetPath;
+            var observed = _assemblies[_selected].RuleSet;
             DrawPath("编译配置中的 .ruleset", string.IsNullOrEmpty(observed) ? "未发现或尚未刷新" : observed);
             if (_loaded == null || string.IsNullOrEmpty(_loaded.TargetPath))
             {
@@ -399,8 +402,12 @@ namespace YLFramework.Editor.Core.Analyzers
 
         private void PreviewChanges()
         {
-            _preview = AnalyzerRuleSetFile.Preview(_root, _assemblies[_selected].name,
-                CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(_assemblies[_selected].name), _changes);
+            if (_selected < 0 || _scopeBlock != null || _loaded?.BlockedReason != null)
+            {
+                return;
+            }
+            var target = _assemblies[_selected];
+            _preview = AnalyzerRuleSetFile.Preview(_root, target.Name, target.Definition, _changes);
             _message = _preview.BlockedReason ?? (_preview.HasChanges ? null : "没有需要写入的更改。");
             _messageType = _preview.BlockedReason == null ? MessageType.Info : MessageType.Warning;
             _showXml = false;
@@ -410,42 +417,73 @@ namespace YLFramework.Editor.Core.Analyzers
 
         private static bool DrawButton(GUIContent content) => GUILayout.Button(content, GUILayout.Height(ButtonHeight));
 
-        /// <summary>重新读取引用 Runtime 的编译图，尽量保留目标程序集，再加载其配置与接入信息。</summary>
-        private void Refresh()
+        // DLL 列表、规则路径和写入边界都取自同一次 GetAssemblies。草稿只随用户切换目标或成功应用而清空。
+        internal sealed class CompilerTarget
         {
-            _root = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            var name = _assemblies.Length == 0 ? null : _assemblies[_selected].name;
-            _assemblies = CompilationPipeline.GetAssemblies(AssembliesType.Editor).Where(assembly =>
-                assembly.name == "YLFramework.Runtime" || assembly.assemblyReferences.Any(reference => reference.name == "YLFramework.Runtime"))
-                .OrderBy(assembly => assembly.name, StringComparer.Ordinal).ToArray();
-            _assemblyLabels = _assemblies.Select(assembly => new GUIContent(assembly.name, assembly.name)).ToArray();
-            _selected = Array.FindIndex(_assemblies, assembly => assembly.name == name);
-            if (_selected < 0)
+            internal readonly string Name;
+            internal readonly string Definition;
+            internal readonly string ScopeBlock;
+            internal readonly string RuleSet;
+            internal readonly string[] Analyzers;
+
+            internal CompilerTarget(string name, string definition, string scopeBlock, string ruleSet, string[] analyzers)
             {
-                _selected = Array.FindIndex(_assemblies, assembly => ConfigurationBlock(_root, assembly.name,
-                    CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name), true, assembly.sourceFiles) == null);
+                Name = name;
+                Definition = definition;
+                ScopeBlock = scopeBlock;
+                RuleSet = ruleSet;
+                Analyzers = analyzers;
             }
-            _selected = Math.Max(0, _selected);
-            LoadSelection();
         }
 
-        /// <summary>丢弃上一目标的编辑状态，只读加载当前目标的规则集和可配置边界。</summary>
-        private void LoadSelection()
+        private void Refresh()
         {
-            _changes.Clear();
+            var root = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            var targets = new List<CompilerTarget>();
+            foreach (var assembly in CompilationPipeline.GetAssemblies(AssembliesType.Editor))
+            {
+                bool referencesRuntime = assembly.assemblyReferences.Any(reference => reference.name == "YLFramework.Runtime");
+                if (assembly.name != "YLFramework.Runtime" && !referencesRuntime)
+                {
+                    continue;
+                }
+
+                var definition = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
+                string block = ConfigurationBlock(root, assembly.name, definition, referencesRuntime, assembly.sourceFiles);
+                targets.Add(new CompilerTarget(assembly.name, definition, block,
+                    assembly.compilerOptions.RoslynAnalyzerRulesetPath, assembly.compilerOptions.RoslynAnalyzerDllPaths));
+            }
+
+            RefreshCompilerState(root, targets);
+        }
+
+        internal void RefreshCompilerState(string root, IEnumerable<CompilerTarget> targets)
+        {
+            _root = root;
+            _assemblies = targets.OrderBy(target => target.Name, StringComparer.Ordinal).ToArray();
+            _assemblyLabels = _assemblies.Select(target => new GUIContent(target.Name, target.Name)).ToArray();
+            if (_targetName == null && _assemblies.Length > 0)
+            {
+                _targetName = (_assemblies.FirstOrDefault(target => target.ScopeBlock == null) ?? _assemblies[0]).Name;
+            }
+
+            _selected = Array.FindIndex(_assemblies, target => target.Name == _targetName);
+            ReadSelection();
+        }
+
+        private void ReadSelection()
+        {
             _preview = null;
             _showXml = false;
-            _scroll = Vector2.zero;
             _loaded = null;
             _message = null;
-            _scopeBlock = null;
-            if (_assemblies.Length != 0)
+            _scopeBlock = _targetName == null ? "未找到与 YLFramework.Runtime 相关的程序集。" :
+                $"当前编译图中找不到 {_targetName}。已保留草稿，请检查程序集名称和引用。";
+            if (_selected >= 0)
             {
-                var assembly = _assemblies[_selected];
-                var definition = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
-                _scopeBlock = ConfigurationBlock(_root, assembly.name, definition,
-                    assembly.assemblyReferences.Any(reference => reference.name == "YLFramework.Runtime"), assembly.sourceFiles);
-                _loaded = AnalyzerRuleSetFile.Preview(_root, assembly.name, definition, _changes);
+                var target = _assemblies[_selected];
+                _scopeBlock = target.ScopeBlock;
+                _loaded = AnalyzerRuleSetFile.Preview(_root, target.Name, target.Definition, new Dictionary<string, string>());
             }
             RefreshConnection();
         }
@@ -497,11 +535,9 @@ namespace YLFramework.Editor.Core.Analyzers
                         _platformsDisabled = known ? disabled : (bool?)null;
                     }
                 }
-                var selected = _assemblies.Length == 0 ? null : CompilationPipeline.GetAssemblies(AssembliesType.Editor)
-                    .SingleOrDefault(assembly => assembly.name == _assemblies[_selected].name);
-                if (selected?.compilerOptions.RoslynAnalyzerDllPaths != null)
+                if (_selected >= 0 && _assemblies[_selected].Analyzers != null)
                 {
-                    _included = selected.compilerOptions.RoslynAnalyzerDllPaths.Any(candidate =>
+                    _included = _assemblies[_selected].Analyzers.Any(candidate =>
                         AnalyzerRuleSetFile.PathComparer.Equals(FullPath(_root, candidate), full));
                 }
                 using var sha = SHA256.Create();
@@ -518,7 +554,7 @@ namespace YLFramework.Editor.Core.Analyzers
         /// <summary>确认 Error 后写入既有预览，再导入规则文件并请求编译。</summary>
         private void ApplyPreview()
         {
-            if (_preview?.CanApply != true)
+            if (_selected < 0 || _scopeBlock != null || _preview?.CanApply != true)
             {
                 return;
             }
@@ -546,7 +582,8 @@ namespace YLFramework.Editor.Core.Analyzers
             SetCompileActivity(AwaitingCompilation);
             try
             {
-                LoadSelection();
+                _changes.Clear();
+                ReadSelection();
                 _message = "已写入规则文件。\n" + path;
                 _messageType = MessageType.Info;
                 var relative = Path.GetRelativePath(_root, path).Replace('\\', '/');
@@ -565,9 +602,9 @@ namespace YLFramework.Editor.Core.Analyzers
             Repaint();
         }
 
-        /// <summary>刷新或切换目标前确认可丢弃尚未应用的编辑意图。</summary>
+        /// <summary>切换目标前确认可丢弃尚未应用的编辑意图。</summary>
         private bool ConfirmDiscard() => _changes.Count == 0 || EditorUtility.DisplayDialog("尚未应用的规则修改",
-            "刷新或切换目标会丢弃尚未应用的修改。继续？", "丢弃并继续", "取消");
+            "切换目标会丢弃尚未应用的修改。继续？", "丢弃并继续", "取消");
 
         /// <summary>开始观察新一轮编译活动，重置错误标记并刷新页面。</summary>
         private void CompilationStarted(object context)
@@ -593,7 +630,7 @@ namespace YLFramework.Editor.Core.Analyzers
 
             SetCompileActivity(activity);
             _hasObservedCompilationStart = false;
-            RefreshConnection();
+            Refresh();
             Repaint();
         }
 

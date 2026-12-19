@@ -4,8 +4,11 @@ using UnityEngine;
 namespace YLFramework.Actions
 {
     // 以 Time.frameCount 的全局帧号计时，而不是累计 dt 或执行器更新次数；暂停期间帧号仍在推进。
-    internal class DelayFrame : IAction
+    internal class DelayFrame : IAction, IActionExecutionVersion
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         /// <inheritdoc />
         public bool IsPaused
         {
@@ -62,8 +65,12 @@ namespace YLFramework.Actions
         {
             if (Time.frameCount >= _startFrameCount + _delayedFrameCount)
             {
+                var execution = new ActionExecution(this);
                 _onDelayFinish?.Invoke();
-                this.Finish();
+                if (execution.IsCurrent)
+                {
+                    this.Finish();
+                }
             }
         }
 
@@ -86,6 +93,7 @@ namespace YLFramework.Actions
         /// <summary>清除起始帧并重置执行阶段及暂停标记，保留等待帧数和回调。</summary>
         public void Reset()
         {
+            _executionVersion++;
             Status = ActionStatus.NotStart;
             IsPaused = false;
             _startFrameCount = 0;

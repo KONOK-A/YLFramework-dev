@@ -38,6 +38,32 @@ namespace YLFramework.Tests.RedDots.Save
         }
 
         [Test]
+        public void SnapshotDefaultsToTheSelectedSlotAndNeverImplicitlyUsesZero()
+        {
+            using var state = new ReddotReadState("account");
+            using var store = new SaveStore(_root);
+            store.CreateSaveItem(0);
+            store.CreateSaveItem(5);
+            store.CurrentSaveId = 5;
+            state.MarkRead("mail", "v1");
+            store.SaveReddotSnapshotAsync(state.Export(), "confirmed").GetAwaiter().GetResult();
+            state.MarkRead("mail", "v2");
+            store.SaveReddotSnapshotAsync(state.Export(), "confirmed", 0).GetAwaiter().GetResult();
+            store.ClearCache();
+            var selected = store.ReadReddotSnapshotAsync("confirmed").GetAwaiter().GetResult();
+            var zero = store.ReadReddotSnapshotAsync("confirmed", 0).GetAwaiter().GetResult();
+            Assert.That(selected.Value.records[0].versions, Is.EqualTo(new[] { "v1" }));
+            Assert.That(zero.Value.records[0].versions, Is.EqualTo(new[] { "v1", "v2" }));
+            Assert.That(store.CurrentSaveId, Is.EqualTo(5));
+
+            store.CurrentSaveId = null;
+            Assert.Throws<InvalidOperationException>(() =>
+                store.ReadReddotSnapshotAsync("confirmed").GetAwaiter().GetResult());
+            Assert.Throws<InvalidOperationException>(() =>
+                store.SaveReddotSnapshotAsync(state.Export(), "confirmed").GetAwaiter().GetResult());
+        }
+
+        [Test]
         public void SaveSnapshotRoundTripAndMissingCorruptCases()
         {
             using var author = new ReddotReadState("account/slot-7");
@@ -48,13 +74,13 @@ namespace YLFramework.Tests.RedDots.Save
                 store.CreateSaveItem(7);
                 store.CreateSaveItem(8);
                 store.CurrentSaveId = 8;
-                var missing = store.ReadReddotSnapshotAsync(name: "confirmed", id: 7,
+                var missing = store.ReadReddotSnapshotAsync(name: "confirmed", slotId: 7,
                     cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
                 Assert.That(missing.Status, Is.EqualTo(SaveReadStatus.Missing));
                 Assert.That(missing.Value, Is.Null);
                 Assert.That(missing.IsCached, Is.False);
                 Assert.That(File.Exists(SnapshotPath(7)), Is.False);
-                store.SaveReddotSnapshotAsync(value: author.Export(), name: "confirmed", id: 7,
+                store.SaveReddotSnapshotAsync(value: author.Export(), name: "confirmed", slotId: 7,
                     cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
                 Assert.That(store.CurrentSaveId, Is.EqualTo(8), "Snapshot IO must not infer or switch the active slot.");
                 Assert.That(store.ReadReddotSnapshotAsync("confirmed", 8).GetAwaiter().GetResult().Status,
@@ -138,6 +164,12 @@ namespace YLFramework.Tests.RedDots.Save
                 .GetAwaiter().GetResult());
             Assert.That(File.ReadAllText(SnapshotPath(0)), Is.EqualTo("{interrupted"));
             Assert.That(File.ReadAllText(SnapshotPath(0) + ".bak"), Is.EqualTo(first));
+            string preserved = store.RestoreObjectBackup<ReddotReadSnapshot>("confirmed", 0);
+            Assert.That(File.ReadAllText(preserved), Is.EqualTo("{interrupted"));
+            var restored = store.ReadReddotSnapshotAsync("confirmed", 0).GetAwaiter().GetResult();
+            Assert.That(restored.Status, Is.EqualTo(SaveReadStatus.Success));
+            Assert.That(restored.IsCached, Is.False);
+            Assert.That(restored.Value.records[0].versions, Is.EqualTo(new[] { "v1" }));
         }
 
         [Test]

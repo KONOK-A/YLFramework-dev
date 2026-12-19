@@ -63,10 +63,21 @@ namespace YLFramework.Resource
         internal ResourceEventTrace EventTrace;
         internal int DiagnosticId;
         internal (string Operation, string Key, string Owner) DiagnosticIdentity;
-        internal ResourceException MissingAssetLocationError;
+        private ResourceException _assetContentError;
+        private bool _isMissingLocation;
 
-        // 仅接受本请求产生的定位失败。Provider 可以转发其他请求的异常。
-        internal bool IsAssetLocationMissing => MissingAssetLocationError != null && ReferenceEquals(Error, MissingAssetLocationError);
+        /// <summary>本次资产定位无结果，或内容提供者已确认加载失败。取消、会话失效、提交和清理错误不属于此类。</summary>
+        public bool IsAssetContentFailure => Status == ResourceRequestStatus.Failed &&
+            _assetContentError != null && ReferenceEquals(Error, _assetContentError);
+
+        internal bool IsAssetLocationMissing => _isMissingLocation && IsAssetContentFailure;
+
+        // Provider 可能转发其他请求的异常，且归还句柄时可能出现新的错误。只认本次操作标记且实际交付的原因。
+        internal void MarkAssetContentFailure(ResourceException error, bool missingLocation)
+        {
+            _assetContentError = error;
+            _isMissingLocation = missingLocation;
+        }
 
         ResourceRequestDiagnostics IResourceRequest.CaptureDiagnostics() => new(DiagnosticId, DiagnosticIdentity, Status, Error?.ToString());
 

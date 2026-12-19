@@ -78,9 +78,16 @@ public sealed class MenuAudio : MonoBehaviour
 | 命名控制通道 | channel.PlayNamed | channel.PlayAsync |
 | 通道借源，仅 Exclusive | channel.PlayBorrowedNamed | channel.PlayBorrowedAsync |
 
-同步入口返回 `AudioHandle`，异步入口返回 `AudioPlayRequest`。使用内建 Resource Provider 时，同步列仅是热路径，不会替冷资产阻塞加载。缺省 Music 的 null Options 循环，Voice/Sound 非循环；通道的 null Options 始终非循环，循环要显式传 `MusicDefaults` 或 Loop=true。Sound 回调参数顺序为 onFinished 再 onStarted，其余命名入口为 onStarted 再 onFinished。
+同步入口返回 `AudioHandle`，异步入口返回 `AudioPlayRequest`。使用内建 Resource Provider 时，同步列仅是热路径，不会替冷资产阻塞加载。缺省 Music 的 null Options 循环，Voice/Sound 非循环；通道的 null Options 始终非循环，循环要显式传 `MusicDefaults` 或 Loop=true。所有命名入口和直接播放都先传 `onStarted`，再传 `onFinished`。两个回调的类型相同，建议用 `onStarted:` 和 `onFinished:` 标明用途。
 
-命名 Crossfade 使用 `address, duration, options=null, onStarted=null, onFinished=null`，没有直接 Clip `CrossFadeMusic` 的 ignoreTimeScale/curve 可选参数。它复用内核默认的 unscaled/EqualPower 过渡，加载可提交前不截断旧曲，尾轨各持有原资源租约。
+命名和直接交叉淡变都将过渡配置作为第二个参数。默认使用非缩放时间和等功率曲线。零时长立即替换。加载期间保留正在播放的曲目，提交时使用入口捕获的过渡和播放配置，尾轨各自持有原资源租约。
+
+**方法片段** 传入有效的 `AudioClipAddress address`，以下过渡按游戏时间推进，暂停时冻结增益。
+
+```csharp
+var transition = new MusicTransition(1.5f, ignoreTimeScale: false, curve: AudioCrossfadeCurve.Linear);
+AudioPlayRequest target = AudioKit.CrossFadeMusicAsync(address, transition);
+```
 
 内建 `ResourceAudioClipProvider.Load(key)` 只调用 `TryAcquireLoaded<AudioClip>` 增持就绪引用；没有可用租约时抛 `ResourceException`，`Kind == ResourceError.InProgress`，包括尚未发起加载的冷地址。只由外部 Addressables 持有并不保证命中 YL 热集合；默认使用异步播放或先显式预载，不用同步等待补救。
 
@@ -132,7 +139,7 @@ if (request.EndReason == AudioPlayEnd.Completed)
 
 `Cancel()` 与 Dispose 等价，可在加载、数据等待、提交重入或接纳后调用，只结束/停止本次原请求，不停止另一等待者或物理取消共享加载。后端不支持物理取消时，逻辑终态不证明 IO 已停；producer 永不完成时，也只能保留其真实清理责任，不能提前归还仍在使用的资源。
 
-EndReason 只有 Completed 表示自然完成，其他为 Canceled、Stopped、Replaced、Unavailable、Failed、Shutdown、Rejected。异步取得/开始错误保存在 Error；同步取得或提交异常向调用方抛出。onFinished 仅通知自然完成，不是全终态事件；进入自然回调前命名请求已记 Completed，但原 Handle 可仍有效，Clip 保活到回调返回。
+EndReason 只有 Completed 表示自然完成，其他为 Canceled、Stopped、Replaced、Unavailable、Failed、Shutdown、Rejected。异步取得或开始失败时，`Error` 保留首个原始异常，包括分类重开或通道恢复后才触发的开始回调异常。同步取得或提交异常向调用方抛出。onFinished 仅通知自然完成，不是全终态事件；进入自然回调前命名请求已记 Completed，但原 Handle 可仍有效，Clip 保活到回调返回。
 
 Exclusive 的最新有效命名请求撤销同拓扑旧 pending，旧播放保留到新资源/数据可提交，加载失败不先截断旧曲。直接 Clip 播放、Stop、通道 Dispose、Sound off 和 Shutdown 同样约束 pending；Overlap 等待者独立。旧会话迟到结果只归还原责任，不创建新 Source/宿主，也不投递新会话的开始/失败通知。
 

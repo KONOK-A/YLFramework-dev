@@ -143,6 +143,149 @@ namespace YLFramework.Tests.Extensions.Behavior
             _assets.Clear();
         }
 
+        [TestCase("A")]
+        [TestCase("")]
+        [TestCase("  ")]
+        [TestCase(null)]
+        public void UniqueLayerRejectsInvalidNamesBeforeStartup(string name)
+        {
+            var host = Host(Asset("First"), "A");
+            host.AddRuntimeFsmController(Asset("Other"), name);
+            Assert.That(host.RuntimeFsmControllerLayers, Has.Count.EqualTo(1));
+            Assert.That(host.RuntimeFsmControllerLayers[0].name, Is.EqualTo("A"));
+        }
+
+        [Test]
+        public void RemovingByIndexTargetsOnlyOneSerializedLayerEvenWithDuplicateNames()
+        {
+            var first = Asset("First");
+            var host = Host(first, "A");
+            host.RuntimeFsmControllerLayers.Add(new RuntimeFsmControllerLayer { name = "A", controller = Asset("Other") });
+            host.RemoveRuntimeFsmController(1);
+            Assert.That(host.RuntimeFsmControllerLayers, Has.Count.EqualTo(1));
+            Assert.That(host.RuntimeFsmControllerLayers[0].controller, Is.SameAs(first));
+        }
+
+        [UnityTest]
+        public IEnumerator NamedRemovalPrefersTheActiveLayerOverAnUnboundEntry()
+        {
+            var host = Host(Asset("Active"), "A");
+            var sources = host.RuntimeFsmControllerLayers;
+            var unbound = new RuntimeFsmControllerLayer { name = "A" };
+            sources.Insert(0, unbound);
+            yield return null;
+
+            var instance = host.GetCurrentStateInfo("A").Instance;
+            var clone = instance.RuntimeFsmController;
+            host.RemoveRuntimeFsmController("A");
+            Assert.That(instance.IsDisposed, Is.True);
+            Assert.That(host.RuntimeFsmControllerLayers, Is.Empty);
+            Assert.That(sources, Is.EqualTo(new[] { unbound }));
+            yield return null;
+            Assert.That(clone == null, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator NamedRemovalUsesRuntimeNamesAfterSourceNamesChange()
+        {
+            var host = Host(Asset("First"), "A");
+            host.AddRuntimeFsmController(Asset("Second"), "B");
+            var sources = host.RuntimeFsmControllerLayers;
+            var second = sources[1];
+            yield return null;
+
+            // 模拟播放中在 Inspector 修改源定义。已启动实例仍使用启动时的层名。
+            sources[0].name = "Renamed";
+            second.name = "A";
+            var firstInstance = host.GetCurrentStateInfo("A").Instance;
+            var secondInstance = host.GetCurrentStateInfo("B").Instance;
+            host.RemoveRuntimeFsmController("A");
+            Assert.That(firstInstance.IsDisposed, Is.True);
+            host.RemoveRuntimeFsmController("A");
+            Assert.That(host.GetCurrentStateInfo("B").Instance, Is.SameAs(secondInstance));
+            Assert.That(sources, Is.EqualTo(new[] { second }));
+            host.RemoveRuntimeFsmController("B");
+            Assert.That(secondInstance.IsDisposed, Is.True);
+            Assert.That(sources, Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator ReplacingTheLayerReferenceCannotTransferDestructionRights()
+        {
+            var source = Asset("Source");
+            var host = Host(source, "A");
+            yield return null;
+            var instance = host.GetCurrentStateInfo("A").Instance;
+            var owned = instance.RuntimeFsmController;
+            _assets.Add(owned);
+            Assert.That(typeof(RuntimeFsmControllerInstance).GetProperty(nameof(instance.RuntimeFsmController))
+                .GetSetMethod(), Is.Null);
+            host.RuntimeFsmControllerLayers[0].controller = source;
+            host.RemoveRuntimeFsmController("A");
+            yield return null;
+            Assert.That(source != null, Is.True);
+            Assert.That(owned == null, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator FirstLayerExitCanRemoveSecondWithoutClosingItTwice()
+        {
+            var trace = new Trace();
+            var host = Host(Asset("First"), "A", trace);
+            host.AddRuntimeFsmController(Asset("Second"), "B");
+            yield return null;
+            var removed = host.GetCurrentStateInfo("B").Instance;
+            var clone = removed.RuntimeFsmController;
+            trace.Exit = state =>
+            {
+                if (state.CurrentStateInfo.Instance.LayerName == "A")
+                {
+                    host.RemoveRuntimeFsmController("B");
+                }
+            };
+            host.enabled = false;
+            Assert.That(removed.IsDisposed, Is.True);
+            Assert.That(trace.Events.FindAll(value => value == "Idle.exit"), Has.Count.EqualTo(2));
+            Assert.That(host.RuntimeFsmControllerLayers, Has.Count.EqualTo(1));
+            yield return null;
+            Assert.That(clone == null, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator UniqueLayerAndZeroValue()
+        {
+            var first = Asset("Zero");
+            var second = Asset("Nonzero");
+            foreach (var asset in new[] { first, second })
+            {
+                asset.parameters.Add(new FsmParameterData { name = "Level", parameterType = ParameterType.Int });
+                asset.parameters.Add(new FsmParameterData { name = "Rate", parameterType = ParameterType.Float });
+            }
+            second.parameters[2].Value = 7;
+            second.parameters[3].Value = 1.25f;
+            var host = Host(first, "A");
+            host.AddRuntimeFsmController(second, "B");
+            yield return null;
+            Assert.That(host.TryGetInt("A", "Level", out var zero), Is.True);
+            Assert.That(zero, Is.Zero);
+            Assert.That(host.TryGetInt("B", "Level", out var seven), Is.True);
+            Assert.That(seven, Is.EqualTo(7));
+            Assert.That(host.TryGetFloat("B", "Rate", out var rate), Is.True);
+            Assert.That(rate, Is.EqualTo(1.25f));
+            Assert.That(host.TryGetBool("A", "Go", out var go), Is.True);
+            Assert.That(go, Is.False);
+            Assert.That(host.TryGetTrigger("A", "Fire", out var fire), Is.True);
+            Assert.That(fire, Is.False);
+            Assert.That(host.TryGetInt("A", "Rate", out _), Is.False);
+            Assert.That(host.TryGetInt("Missing", "Level", out _), Is.False);
+            host.SetInt("Level", 3);
+            Assert.That(host.TryGetInt("A", "Level", out var a) && a == 3, Is.True);
+            Assert.That(host.TryGetInt("B", "Level", out var b) && b == 3, Is.True);
+            host.RemoveRuntimeFsmController(0);
+            Assert.That(host.TryGetInt("A", "Level", out _), Is.False);
+            Assert.That(host.TryGetInt("B", "Level", out _), Is.True);
+        }
+
         [UnityTest]
         public IEnumerator ObserversCoexistWithDeferredParametersAndConditionSubscriptions()
         {

@@ -652,7 +652,7 @@ namespace YLFramework.Tests.Audio
             Assert.IsFalse(first.IsValid);
             Assert.IsTrue(second.IsValid);
             AssertLease(second, AudioKit.Music);
-            var external = AudioKit.CrossFadeMusic(_clip, 10f);
+            var external = AudioKit.CrossFadeMusic(_clip, new MusicTransition(10f));
             Assert.IsTrue(second.IsValid);
             secondOwner.enabled = false;
             Assert.IsFalse(second.IsValid);

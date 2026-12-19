@@ -54,17 +54,21 @@ namespace YLFramework.Core
         }
 
         /// <summary>取得最多一个匹配实例；缺失返回 null，多实例要求调用方按 ID 消除歧义。</summary>
-        private static View Single(IEnumerable<View> views)
+        private static T Single<T>(Dictionary<int, View> views) where T : View
         {
-            View result = null;
-            foreach (var view in views)
+            T result = null;
+            foreach (var view in views.Values)
             {
+                if (view is not T match)
+                {
+                    continue;
+                }
                 if (result != null)
                 {
                     throw new InvalidOperationException("Multiple Views match; specify an ID.");
                 }
 
-                result = view;
+                result = match;
             }
             return result;
         }
@@ -78,7 +82,7 @@ namespace YLFramework.Core
             }
 
             PruneDestroyed(module);
-            return module.Views.TryGetValue(assetName, out var named) ? Single(named.Values) : null;
+            return module.Views.TryGetValue(assetName, out var named) ? Single<View>(named) : null;
         }
 
         internal static T GetView<T>(Module module, string assetName) where T : View
@@ -90,7 +94,7 @@ namespace YLFramework.Core
         internal static T GetView<T>(Module module) where T : View
         {
             PruneDestroyed(module);
-            return module.TypeViews.TryGetValue(typeof(T), out var typed) ? (T)Single(typed) : null;
+            return Single<T>(module.OwnedViews);
         }
 
         internal static List<View> GetViews(Module module, string assetName)
@@ -106,8 +110,18 @@ namespace YLFramework.Core
 
         internal static List<T> GetViews<T>(Module module, string assetName) where T : View
         {
+            if (assetName == null)
+            {
+                throw new ArgumentNullException(nameof(assetName));
+            }
+
+            PruneDestroyed(module);
             var views = new List<T>();
-            foreach (var view in GetViews(module, assetName))
+            if (!module.Views.TryGetValue(assetName, out var named))
+            {
+                return views;
+            }
+            foreach (var view in named.Values)
             {
                 if (view is T typed)
                 {

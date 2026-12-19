@@ -1,7 +1,7 @@
 namespace YLFramework.Actions
 {
-    /// <summary>控制一次动作执行的进度和更新时间源，通常由 Start 返回。</summary>
-    /// <remarks>完成或取消后由执行器回收，调用方不应继续操作旧控制器引用。</remarks>
+    /// <summary>供自定义执行器控制一次动作执行的进度和更新时间源。</summary>
+    /// <remarks>执行器负责回收。业务启动动作后持有 ActionHandle，避免保存池化控制器引用。</remarks>
     public interface IActionController
     {
         /// <summary>控制器绑定的动作分配标识，必须与 Action 匹配。</summary>

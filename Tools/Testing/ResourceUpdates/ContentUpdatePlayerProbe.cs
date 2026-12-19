@@ -566,7 +566,7 @@ namespace YLFramework.Testing
                 seededCacheDigest = Hash(File.ReadAllBytes(request.legacyCacheCatalog));
             }
 
-            var startup = new ResourceStartup(null, false, null, updates);
+            var startup = new ResourceStartup(null, false, updates);
             if (request.preexisting == "locator")
                 Addressables.AddResourceLocator(new ResourceLocationMap("foreign-catalog"));
             if (request.preexisting == "transform")
@@ -580,6 +580,7 @@ namespace YLFramework.Testing
                 }
                 catch (ResourceException error) when (error.Kind == ResourceError.ConfigurationConflict)
                 {
+                    await StopRejectedStartupAsync(startup);
                     result.bootStatus = "GuardRejected";
                     result.operationStatus = "GuardRejected";
                     RecordState(updates, result);
@@ -591,7 +592,7 @@ namespace YLFramework.Testing
             var start = startup.StartAsync();
             if (request.preexisting == "concurrent")
             {
-                var concurrent = new ResourceStartup(null, false, null, updates);
+                var concurrent = new ResourceStartup(null, false, updates);
                 try
                 {
                     await concurrent.StartAsync();
@@ -612,8 +613,11 @@ namespace YLFramework.Testing
                     error.InnerException is InvalidDataException invalid &&
                     invalid.Message.Contains("committed resource content state is missing", StringComparison.Ordinal))
                 {
-                    Require(!startup.OwnsResourceSystem && !Addressables.ResourceLocators.Any() &&
-                        Addressables.InternalIdTransformFunc == null, "Missing committed state left startup routing changes.");
+                    Require(!Addressables.ResourceLocators.Any() && Addressables.InternalIdTransformFunc == null,
+                        "Missing committed state installed startup routing before the failure.");
+                    await StopRejectedStartupAsync(startup);
+                    Require(!Addressables.ResourceLocators.Any() && Addressables.InternalIdTransformFunc == null,
+                        "Missing committed state left startup routing changes after shutdown.");
                     result.bootStatus = result.operationStatus = "StateRejected";
                     result.bootError = error.Kind.ToString();
                     result.bootDetail = error.ToString();
@@ -793,6 +797,15 @@ namespace YLFramework.Testing
             if (result.scopeGuard != null)
                 result.scopeGuard.stopped = stopped;
             Require(stopped, "Resource startup did not finish stopping.");
+        }
+
+        private static async Task StopRejectedStartupAsync(ResourceStartup startup)
+        {
+            Require(startup.OwnsResourceSystem && startup.Resources == null && startup.CoreProvider == null,
+                "Rejected startup must keep its shutdown responsibility without delivering the service.");
+            Require(await startup.StopAsync(), "Rejected startup could not be stopped.");
+            Require(!startup.OwnsResourceSystem && startup.Resources == null && startup.CoreProvider == null,
+                "Rejected startup retained its service after shutdown.");
         }
 
         private static string SeedOfficialCatalog(string source, string suffix)

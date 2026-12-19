@@ -24,7 +24,7 @@ namespace YLFramework.Async
         private string _error = string.Empty;
         private const string CheckingError = "正在检测中...";
 
-        /// <summary>请求是否已经结束；成功、失败或基类 Abort 都会结束等待。</summary>
+        /// <summary>请求是否已经结束。具体结果和可用的取消操作由生产者定义。</summary>
         public bool IsDone => IsCompleted;
 
         /// <summary>供派生类读取的单向结束标记；只能通过完成入口提交。</summary>
@@ -75,6 +75,21 @@ namespace YLFramework.Async
                 _completionSource.TrySetResult(this as T);
             }
             return _completionSource.Task;
+        }
+
+        /// <summary>将生产者的失败转为诊断文字。异常格式化本身失败时仍可结束等待。</summary>
+        protected static string FormatFailure(Exception error, out Exception formattingError)
+        {
+            formattingError = null;
+            try
+            {
+                return error?.ToString();
+            }
+            catch (Exception failure)
+            {
+                formattingError = failure;
+                return error.GetType().FullName;
+            }
         }
 
         /// <summary>请求首次通过完成入口结束时的扩展钩子；常规完成在通知订阅后调用，静默完成直接调用。</summary>
@@ -189,14 +204,10 @@ namespace YLFramework.Async
             _completed = null;
         }
 
-        /// <summary>以取消错误结束等待，先执行完成链，再调用 OnAbort。</summary>
-        /// <remarks>
-        /// 基类本身不会停止实际生产任务，派生类需实现取消逻辑。
-        /// 仅首次取消生效；完成链抛异常仍执行一次 OnAbort，终态后调用无副作用。
-        /// </remarks>
-        public virtual void Abort() => Complete("request abort!", true, true);
+        /// <summary>由支持取消的生产者在实际中止后调用，普通等待方不能强制提交终态。</summary>
+        protected void CompleteAborted(string error) => Complete(error, true, true);
 
-        /// <summary>首次基类取消的钩子，完成通知后执行一次；不能假定此时生产任务已经停止。</summary>
+        /// <summary>首次提交取消时，在完成通知后执行一次。</summary>
         protected virtual void OnAbort()
         {
         }

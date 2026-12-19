@@ -21,6 +21,8 @@ namespace YLFramework.Core.Tests
 
         public bool StartWithScene;
         public Action StartAction;
+        public Action RegisterAction;
+        protected override void OnRegister() => RegisterAction?.Invoke();
         public string TableName = Table;
         public string SceneOverride;
         public int StartCount
@@ -41,7 +43,7 @@ namespace YLFramework.Core.Tests
 
         public override string DefaultStartUpScene => SceneOverride ?? (StartWithScene ? SceneName : string.Empty);
 
-        public override void OnStart()
+        protected override void OnStart()
         {
             StartCount++;
             var row = GetModel<YLCoreSmokeRow>(101);
@@ -67,22 +69,18 @@ namespace YLFramework.Core.Tests
         {
             get; private set;
         }
-        public override void OnInit()
+        protected override void OnInit()
         {
             InitCount++;
             InitAction?.Invoke(this);
         }
-        public override void OnExit() => ExitCount++;
+        protected override void OnExit() => ExitCount++;
     }
 
     public sealed class YLCoreResourceProjectModule : YLFramework.Core.Module
     {
-        public bool AllowClose;
-        public override bool IsBaseModule => !AllowClose;
+        public override bool IsBaseModule => true;
         public override Dictionary<string, Type> PreloadConfigTables =>
             new Dictionary<string, Type> { { YLCoreSmokeModule.Table, typeof(YLCoreSmokeRow[]) } };
-        public override void OnStart()
-        {
-        }
     }
 }

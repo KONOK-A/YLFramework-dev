@@ -7,7 +7,7 @@ namespace YLFramework.Core
 {
 
     /// <summary>管理 Module 内 Model 的类型与 ID 索引、自动编号及注册失败回滚，不使用 Model 对象池。</summary>
-    internal class ModelManager
+    internal static class ModelManager
     {
         /// <summary>建立数据归属后执行初始化；失败时解除注册并恢复传入时的业务 ID。</summary>
         public static void AddModel(Module module, Model model)
@@ -77,7 +77,7 @@ namespace YLFramework.Core
             model.IsInitializing = true;
             try
             {
-                model.OnInit();
+                model.InvokeInit();
                 model.IsInitializing = false;
             }
             catch (Exception initializationError)
@@ -89,7 +89,7 @@ namespace YLFramework.Core
                 }
                 catch (Exception cleanupError)
                 {
-                    StartUpModuleRequest.AttachCleanupError(initializationError, cleanupError);
+                    RequestErrors.AttachCleanupError(initializationError, cleanupError);
                 }
                 model.Id = originalId;
                 throw;
@@ -139,7 +139,7 @@ namespace YLFramework.Core
             model.IsExiting = true;
             try
             {
-                model.OnExit();
+                model.InvokeExit();
             }
             finally
             {
@@ -164,19 +164,18 @@ namespace YLFramework.Core
         public static Model GetModel(Module module, Type modelType)
         {
             ValidateModelType(modelType);
-            if (module.Models.ContainsKey(modelType) && module.Models[modelType].Count > 1)
+            if (!module.Models.TryGetValue(modelType, out var models))
             {
-                throw new Exception(string.Format("数据:{0}存在多份，请根据id查询!", modelType.FullName));
+                return null;
             }
-
-            if (module.Models.ContainsKey(modelType) && module.Models[modelType].Count == 1)
+            if (models.Count > 1)
             {
-                foreach (var item in module.Models[modelType].Values)
-                {
-                    return item;
-                }
+                throw new InvalidOperationException($"Multiple Models of type {modelType.FullName} are registered. Specify an ID.");
             }
-
+            foreach (var model in models.Values)
+            {
+                return model;
+            }
             return null;
         }
 
@@ -184,12 +183,8 @@ namespace YLFramework.Core
         public static Model GetModel(Module module, Type modelType, long id)
         {
             ValidateModelType(modelType);
-            if (module.Models.ContainsKey(modelType) && module.Models[modelType].ContainsKey(id))
-            {
-                return module.Models[modelType][id];
-            }
-
-            return null;
+            return module.Models.TryGetValue(modelType, out var models) && models.TryGetValue(id, out var model)
+                ? model : null;
         }
 
         /// <summary>按调用时的注册身份清理本模块数据，保留退出回调中的新登记。</summary>
@@ -247,10 +242,10 @@ namespace YLFramework.Core
         }
 
         /// <summary>复制本模块中指定类型及派生类型的注册实例，不改变任何实例的归属。</summary>
-        public static List<Model> GetModels(Module module, Type modelType)
+        internal static List<T> GetModels<T>(Module module, Type modelType) where T : Model
         {
             ValidateModelType(modelType);
-            List<Model> models = new List<Model>();
+            var models = new List<T>();
 
             foreach (var item in module.Models.Keys)
             {
@@ -258,7 +253,7 @@ namespace YLFramework.Core
                 {
                     foreach (var model in module.Models[item].Values)
                     {
-                        models.Add(model);
+                        models.Add((T)model);
                     }
                 }
             }
@@ -268,7 +263,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>复用本模块精确类型的唯一实例，缺失时构造并初始化；退出中拒绝复用。</summary>
-        public static Model LoadModel(Module module, Type modelType)
+        public static Model GetOrCreateModel(Module module, Type modelType)
         {
             ValidateModelType(modelType);
 
@@ -277,7 +272,7 @@ namespace YLFramework.Core
             {
                 if (model.IsExiting)
                 {
-                    throw new InvalidOperationException("Cannot load a Model during exit.");
+                    throw new InvalidOperationException("Cannot get or create a Model during exit.");
                 }
 
                 return model;
@@ -293,6 +288,8 @@ namespace YLFramework.Core
                 throw new InvalidOperationException("Recursive Model construction is not allowed.");
             }
 
+            var registration = module.Registration;
+            object modelRegistration;
             module.BeginObjectTransaction();
             try
             {
@@ -305,18 +302,34 @@ namespace YLFramework.Core
                     module.CreatingModels.Remove(modelType);
                 }
                 AddModel(module, model);
-                return model;
+                modelRegistration = model.Registration;
             }
             finally
             {
                 module.EndObjectTransaction();
             }
+
+            // 外层事务结束时可能同步回滚启动，甚至在完成通知中重新登记同一对象。
+            if (!ModuleManager.IsRegistered(module, registration) || !ReferenceEquals(model.Registration, modelRegistration))
+            {
+                throw new InvalidOperationException("Model registration ended during initialization.");
+            }
+            return model;
         }
 
-        /// <summary>以泛型具体类型加载本模块的唯一数据实例，不向其他模块回退。</summary>
-        public static T LoadModel<T>(Module module) where T : Model
+        internal static void ExitAll(Module module, List<Exception> errors)
         {
-            return LoadModel(module, typeof(T)) as T;
+            foreach (var model in GetModels<Model>(module, typeof(Model)))
+            {
+                try
+                {
+                    RemoveModel(module, model);
+                }
+                catch (Exception error)
+                {
+                    errors.Add(error);
+                }
+            }
         }
 
         /// <summary>拒绝空类型及非 Model 类型，不在查询入口要求类型可构造。</summary>

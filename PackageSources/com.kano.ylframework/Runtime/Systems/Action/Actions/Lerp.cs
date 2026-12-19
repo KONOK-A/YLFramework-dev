@@ -6,8 +6,11 @@ namespace YLFramework.Actions
     /// <summary>
     /// 按执行传入的 dt，从 A 到 B 进行线性插值的池化动作。
     /// </summary>
-    public class Lerp : IAction
+    public class Lerp : IAction, IActionExecutionVersion
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         private static readonly ActionPool<Lerp> _pool =
             new ActionPool<Lerp>(() => new Lerp(), null, 10);
 
@@ -60,6 +63,7 @@ namespace YLFramework.Actions
         /// <summary>清零累计时间并重置执行阶段和暂停状态，保留插值配置与回调。</summary>
         public void Reset()
         {
+            _executionVersion++;
             Status = ActionStatus.NotStart;
             IsPaused = false;
             _currentTime = 0.0f;
@@ -107,9 +111,13 @@ namespace YLFramework.Actions
             }
             else
             {
+                var execution = new ActionExecution(this);
                 this.Finish();
                 OnLerp?.Invoke(Mathf.Lerp(A, B, 1.0f));
-                OnLerpFinish?.Invoke();
+                if (execution.IsCurrent)
+                {
+                    OnLerpFinish?.Invoke();
+                }
             }
         }
 

@@ -64,9 +64,28 @@ namespace YLFramework.Tests.Extensions.Behavior
             var target = Create(Vector3.down * 2).AddComponent<BoxCollider2D>();
             Create(Vector3.up * 2).AddComponent<BoxCollider2D>();
             Physics2D.SyncTransforms();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastComplete.Count, Is.EqualTo(1));
             Assert.That(_detector.LastComplete[0].Collider, Is.SameAs(target));
+        }
+
+        [Test]
+        public void NonuniformCircleScaleReportsInvalidGeometryBeforeQuerying()
+        {
+            _detector.Composite = new OverlapComposite2D(OverlapShape2D.Circle(Vector2.zero, 1f));
+            var target = Create(Vector3.zero).AddComponent<BoxCollider2D>();
+            Physics2D.SyncTransforms();
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
+
+            _detector.transform.localScale = new Vector3(2, 1, 1);
+            var sample = _detector.Sample();
+            Assert.That(sample.Status, Is.EqualTo(OverlapSampleStatus.NotCommitted));
+            Assert.That(sample.HasQuery, Is.False);
+            Assert.That(sample.Query.Status, Is.EqualTo(OverlapQueryStatus.Invalidated));
+            Assert.That(sample.Query.InvalidationReason, Is.EqualTo(OverlapQueryInvalidationReason.InvalidGeometry));
+            Assert.That(_detector.LastQuery.InvalidationReason, Is.EqualTo(sample.Query.InvalidationReason));
+            Assert.That(_detector.ConfigurationError, Is.Not.Empty);
+            Assert.That(_detector.LastComplete.Single().Collider, Is.SameAs(target));
         }
 
         [Test]
@@ -75,11 +94,11 @@ namespace YLFramework.Tests.Extensions.Behavior
             var query = Create(new Vector3(10000, 10000, 10000)).AddComponent<OverlapDetector3D>();
             Create(query.transform.position).AddComponent<BoxCollider>();
             Physics.SyncTransforms();
-            Assert.That(query.Sample(), Is.True);
+            Assert.That(query.Sample().IsCompleted, Is.True);
             Assert.That(query.LastComplete.Count, Is.EqualTo(1));
             Assert.DoesNotThrow(() => query.Filter = default);
             Assert.That(query.Filter.TriggerInteraction, Is.EqualTo(QueryTriggerInteraction.Ignore));
-            Assert.That(query.Sample(), Is.True);
+            Assert.That(query.Sample().IsCompleted, Is.True);
             Assert.That(query.LastComplete, Is.Empty);
         }
 
@@ -92,19 +111,19 @@ namespace YLFramework.Tests.Extensions.Behavior
             target.size = Vector2.one * 0.2f;
             Positions(Vector3.zero, new Vector3(1, 2, 0), new Vector3(3, 4, 0));
             Physics2D.SyncTransforms();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastComplete.Count, Is.EqualTo(1));
             Assert.That(_detector.LastComplete[0].Collider, Is.SameAs(target));
             var exits = 0;
             _detector.Exited += (_, __) => exits++;
             Positions();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastComplete, Is.Empty);
             Assert.That(exits, Is.EqualTo(1));
             Assert.That(_detector.IsRunning, Is.True);
             _detector.Composite = new OverlapComposite2D(OverlapShape2D.Circle(new Vector2(-1, 0.5f), 1));
             _detector.transform.rotation = Quaternion.identity;
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastComplete.Count, Is.EqualTo(1), "Assigning Composite explicitly switches out of Area mode.");
         }
 
@@ -116,14 +135,14 @@ namespace YLFramework.Tests.Extensions.Behavior
             var target = Create(Vector3.zero).AddComponent<BoxCollider2D>();
             Transforms(a, b, null);
             Physics2D.SyncTransforms();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastComplete.Count, Is.EqualTo(1));
             a.position += Vector3.right * 20;
             b.position += Vector3.right * 20;
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastComplete, Is.Empty);
             Object.DestroyImmediate(b.gameObject);
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastComplete, Is.Empty);
             Assert.That(target, Is.Not.Null);
         }
@@ -135,11 +154,11 @@ namespace YLFramework.Tests.Extensions.Behavior
             Create(Vector3.zero).AddComponent<BoxCollider2D>();
             Positions(new Vector3(-1, -1), new Vector3(1, 1));
             Physics2D.SyncTransforms();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             var exits = 0;
             _detector.Exited += (_, __) => exits++;
             Positions(Vector3.zero, new Vector3(nonFinite, 1));
-            Assert.That(_detector.Sample(), Is.False);
+            Assert.That(_detector.Sample().IsCompleted, Is.False);
             Assert.That(_detector.LastQuery.Status, Is.EqualTo(OverlapQueryStatus.Invalidated));
             Assert.That(_detector.ConfigurationError, Is.Not.Empty);
             Assert.That(_detector.LastComplete.Count, Is.EqualTo(1));
@@ -154,7 +173,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             Create(Vector3.zero).AddComponent<BoxCollider2D>();
             Positions(new Vector3(-1, -1), new Vector3(1, 1));
             Physics2D.SyncTransforms();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             var exits = 0;
             _detector.Exited += (_, why) =>
             {
@@ -163,11 +182,11 @@ namespace YLFramework.Tests.Extensions.Behavior
                 exits++;
             };
             Positions(Vector3.zero, new Vector3(width, height));
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastQuery.Status, Is.EqualTo(OverlapQueryStatus.Complete));
             Assert.That(_detector.LastComplete, Is.Empty);
             Assert.That(_detector.ConfigurationError, Is.Empty);
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(exits, Is.EqualTo(1));
         }
 
@@ -178,7 +197,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             var second = Create(new Vector3(2, 3)).AddComponent<BoxCollider2D>();
             Positions(new Vector3(-1, -1), new Vector3(1, 1), new Vector3(1, 5), new Vector3(3, 3));
             Physics2D.SyncTransforms();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastComplete.Count, Is.EqualTo(2));
             Assert.That(_detector.LastComplete.Select(contact => contact.Collider), Is.EquivalentTo(new[] { first, second }));
         }
@@ -191,11 +210,11 @@ namespace YLFramework.Tests.Extensions.Behavior
             Create(Vector3.zero).AddComponent<BoxCollider2D>();
             Transforms(from, to);
             Physics2D.SyncTransforms();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             var exits = 0;
             _detector.Exited += (_, why) => { Assert.That(why, Is.EqualTo(OverlapExitReason.Separated)); exits++; };
             to.position = from.position;
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastComplete, Is.Empty);
             Assert.That(exits, Is.EqualTo(1));
         }
@@ -206,9 +225,9 @@ namespace YLFramework.Tests.Extensions.Behavior
             Create(Vector3.zero).AddComponent<BoxCollider2D>();
             Positions(new Vector3(-1, -1), new Vector3(1, 1));
             Physics2D.SyncTransforms();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Positions(new Vector3(-float.MaxValue, 0), new Vector3(float.MaxValue, 0));
-            Assert.That(_detector.Sample(), Is.False);
+            Assert.That(_detector.Sample().IsCompleted, Is.False);
             Assert.That(_detector.LastComplete.Count, Is.EqualTo(1));
             Assert.That(_detector.LastQuery.Status, Is.EqualTo(OverlapQueryStatus.Invalidated));
         }
@@ -219,9 +238,9 @@ namespace YLFramework.Tests.Extensions.Behavior
             Create(Vector3.zero).AddComponent<BoxCollider2D>();
             Positions(new Vector3(-1, -1), new Vector3(1, 1));
             Physics2D.SyncTransforms();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Positions(new Vector3(float.NaN, 1));
-            Assert.That(_detector.Sample(), Is.False);
+            Assert.That(_detector.Sample().IsCompleted, Is.False);
             Assert.That(_detector.LastQuery.Status, Is.EqualTo(OverlapQueryStatus.Invalidated));
             Assert.That(_detector.LastComplete.Count, Is.EqualTo(1));
         }
@@ -237,11 +256,11 @@ namespace YLFramework.Tests.Extensions.Behavior
             }
             Positions(new Vector3(-1, -1), new Vector3(2, 2), new Vector3(-1, -1));
             Physics2D.SyncTransforms();
-            Assert.That(_detector.Sample(), Is.True);
+            Assert.That(_detector.Sample().IsCompleted, Is.True);
             Assert.That(_detector.LastComplete.Count, Is.EqualTo(120));
             Assert.That(_detector.BufferCapacity, Is.GreaterThan(120));
             _detector.ConfigureCapacity(8, 8);
-            Assert.That(_detector.Sample(), Is.False);
+            Assert.That(_detector.Sample().IsCompleted, Is.False);
             Assert.That(_detector.LastQuery.Status, Is.EqualTo(OverlapQueryStatus.MayBeTruncated));
             Assert.That(_detector.LastComplete.Count, Is.EqualTo(120));
         }
@@ -496,6 +515,52 @@ namespace YLFramework.Tests.Extensions.Behavior
             _rig.Start();
             Assert.That(_rig.Sample(), Is.True);
             Assert.That(_rig.Count, Is.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DistinguishSkippedTruncatedAndInterrupted(bool stop)
+        {
+            _rig.Capacity(2, 2, false);
+            Sync();
+            var empty = _rig.SampleDetails();
+            Assert.That(empty, Is.EqualTo((OverlapSampleStatus.Completed, true, true, OverlapQueryStatus.Complete, 0)));
+            Target(Vector3.zero);
+            var extra = Target(Vector3.right * 0.2f);
+            Sync();
+            var truncated = _rig.SampleDetails();
+            Assert.That(truncated.Status, Is.EqualTo(OverlapSampleStatus.NotCommitted));
+            Assert.That(truncated.HasQuery, Is.True);
+            Assert.That(truncated.Committed, Is.False);
+            Assert.That(truncated.Query, Is.EqualTo(OverlapQueryStatus.MayBeTruncated));
+            Assert.That(_rig.Count, Is.Zero);
+            extra.gameObject.SetActive(false);
+            Sync();
+            var entered = 0;
+            void Interrupt(Object target, int id)
+            {
+                entered++;
+                if (stop)
+                {
+                    _rig.Stop();
+                }
+                else
+                {
+                    _rig.Filter(mask: 0);
+                }
+            }
+            _rig.Entered += Interrupt;
+            var interrupted = _rig.SampleDetails();
+            _rig.Entered -= Interrupt;
+            Assert.That(interrupted, Is.EqualTo((OverlapSampleStatus.Interrupted, true, true, OverlapQueryStatus.Complete, 1)));
+            Assert.That(entered, Is.EqualTo(1));
+            _rig.Filter();
+            _rig.Start();
+            var complete = _rig.SampleDetails();
+            Assert.That(complete, Is.EqualTo((OverlapSampleStatus.Completed, true, true, OverlapQueryStatus.Complete, 1)));
+            _rig.Stop();
+            var skipped = _rig.SampleDetails();
+            Assert.That(skipped, Is.EqualTo((OverlapSampleStatus.Skipped, false, false, OverlapQueryStatus.Invalidated, 0)));
         }
 
         [TestCase(2)]
@@ -1429,7 +1494,19 @@ namespace YLFramework.Tests.Extensions.Behavior
             public IEnumerable Snapshot => _three ? (IEnumerable)_three.LastComplete : _two.LastComplete;
             public string ConfigurationJson => JsonUtility.ToJson(_three ? (object)_three.Composite : _two.Composite);
             public Object TargetAt(int index) => _three ? _three.LastComplete[index].Target : _two.LastComplete[index].Target;
-            public bool Sample() => _three ? _three.Sample() : _two.Sample();
+            public (OverlapSampleStatus Status, bool HasQuery, bool Committed, OverlapQueryStatus Query, int Count)
+                SampleDetails()
+            {
+                if (_three)
+                {
+                    var sample = _three.Sample();
+                    return (sample.Status, sample.HasQuery, sample.IsCommitted, sample.Query.Status, sample.Query.Count);
+                }
+                var result = _two.Sample();
+                return (result.Status, result.HasQuery, result.IsCommitted, result.Query.Status, result.Query.Count);
+            }
+
+            public bool Sample() => _three ? _three.Sample().IsCompleted : _two.Sample().IsCompleted;
             public void Stop()
             {
                 if (_three)

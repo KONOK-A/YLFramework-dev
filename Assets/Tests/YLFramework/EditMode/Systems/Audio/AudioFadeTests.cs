@@ -364,7 +364,7 @@ namespace YLFramework.Tests.Audio
             var callbacks = 0;
             var options = AudioSoundOptions.Defaults;
             options.Loop = true;
-            var old = AudioKit.PlaySoundFollowing(_clip, _target.transform, options, (_, __) => callbacks++);
+            var old = AudioKit.PlaySoundFollowing(_clip, _target.transform, options, onFinished: (_, __) => callbacks++);
             old.FadeOut(1f);
             _target.SetActive(false);
             old.Voice.CheckFinished();

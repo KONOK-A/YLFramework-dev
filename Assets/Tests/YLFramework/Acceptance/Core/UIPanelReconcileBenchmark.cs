@@ -59,9 +59,6 @@ namespace YLFramework.Core.Tests
 
         private sealed class BenchmarkModule : Module
         {
-            public override void OnStart()
-            {
-            }
         }
 
         private string _outputPath;

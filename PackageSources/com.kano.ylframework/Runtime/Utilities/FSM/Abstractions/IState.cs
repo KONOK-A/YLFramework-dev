@@ -2,11 +2,11 @@ namespace YLFramework.FSM
 {
     /// <summary>
     /// 状态机中的单个状态契约。
-    /// 状态对象由调用方提供并持有，FSM 仅保存引用：注册时调用 Init，回收时调用 DeInit，
+    /// 状态对象由调用方提供并持有，FSM 仅保存引用：注册时调用 Init，结束时调用 DeInit，
     /// 不会主动 Dispose 状态对象。
     /// 同一个状态实例同一时间只应注册到一个 FSM；注册到多个 FSM 会互相覆盖 Init 注入的引用。
     /// </summary>
-    public interface IState
+    public interface IState<TStateId>
     {
         /// <summary>
         /// 询问此状态当前是否允许被切入。
@@ -21,11 +21,10 @@ namespace YLFramework.FSM
         /// 状态初始化。FSM 在 AddState / State(id) 创建状态时调用；
         /// 若之后重新调用 FSM.Init(owner) 更换宿主，会对已注册状态再次调用。
         /// </summary>
-        /// <param name="args">依次为：FSM 实例、状态 ID、IFsmOwner（可能为 null）。</param>
-        void Init(params object[] args);
+        void Init(Fsm<TStateId> machine, TStateId id, IFsmOwner owner);
 
         /// <summary>
-        /// 释放状态持有的引用。FSM 每次回收（RecycleToCache）时对每个已注册状态各调用一次，
+        /// 释放状态持有的引用。FSM 释放或回收时对每个已注册状态各调用一次，
         /// 之后状态对象可被重新注册复用。
         /// </summary>
         void DeInit();

@@ -90,9 +90,11 @@ protected override void OnOpen()
 }
 ```
 
-只在钩子内借读 `args`，不要把参数容器捕获到 configure 委托。普通 View 在 `OnLoaded` 调用。普通 GameObject 可启用「自动开始会话」，或显式调用 `BeginSession`。Panel 装配见源码仓库当前的 [UI 指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/UI.md)。
+无参窗口在 `OnOpen()` 配置本次展示，`Panel<TArgs>` 在 `OnOpen(TArgs)` 接收数据。普通 View 在 `OnLoaded()` 中读取 `LoadArgs`，只将需要的业务值传给配置委托，不捕获借用的参数袋。普通 GameObject 可启用「自动开始会话」，或显式调用 `BeginSession`。Panel 装配见源码仓库当前的 [UI 指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/UI.md)。
 
 - State 为 Inactive/Loading/Ready/Failed；Error 暴露失败，Retry 仅重试本轮。
+- UGUI、TMP 和图片组件重复赋予同一模板实例时保留原绑定。需要更换内容时请赋予新的模板实例。在 `configure` 中多次替换同一成员的模板会合并为一次，以最后一次赋值为准，保留本轮 `StringBinding.BindVariable` 建立的变量和注销句柄。组不会为这些赋值重放 `configure`。
+- 首次绑定前应准备有效模板。配置时换入空的必填引用、模板变量与本轮业务变量重名或重绑时再次更改模板，都会使 `BeginSession` 抛出异常并让组进入 `Failed`。修复模板或回调后调用 `Retry()`。
 - 首次和切语言等待本组必要文本、图片、字体；先应用资产，再文本、合并布局，最后揭示内容。
 - 普通 Ready 状态的数值变化只改相关文本/布局，不反复整组 loading。
 - `BeginSession` 每次建立新轮次。若 `Loading` 监听器同步关闭或重开，外层调用返回自己已经释放的会话。布局回调更换轮次后，旧轮次不会再发出 `Ready`。成员恢复显示或释放绑定时重开，旧轮次只清理自己登记的成员和句柄。UGUI 与 TMP 的文本组件在恢复文本时若触发同步重绑，会保留新一轮的 `StringBinding`，最终关闭时恢复原文本与字体。替换引用触发恢复时，若回调停用组件，外层不会再创建绑定，也不会释放借用的会话。
@@ -112,7 +114,7 @@ protected override void OnOpen()
 [LocalizedExcelReference(AllowEmpty = true)] public LocalizedSprite picture;
 ```
 
-右键单击配置根，在 `YLFramework/本地化` 下选择 `校验数据引用`、`预览引用工作簿` 或 `导出引用工作簿`。字段继续使用官方选择器，右键单击官方引用字段时，同一子菜单提供 `复制 Excel 稳定引用` 和 `定位本地化表`。打开 `LocalizationGroup` 组件的菜单，可在 `YLFramework/本地化/校验当前内容` 检查组件配置。
+右键单击配置根，选择 `YLFramework/本地化/校验数据引用` 检查当前引用。导出或预览导入时使用 `YLFramework/编辑数据工作簿`，与普通 DataAssets 配表共用一个窗口。脚本入口为 `DataAssetsExcelCommands.Export(root, path)` 和 `DataAssetsExcelCommands.PreviewImport(root, path)`，安装选装包后自动启用本地化引用校验。字段继续使用官方选择器，右键单击官方引用字段时，同一子菜单提供 `复制 Excel 稳定引用` 和 `定位本地化表`。打开 `LocalizationGroup` 组件的菜单，可在 `YLFramework/本地化/校验当前内容` 检查组件配置。
 
 Json 列支持两种严格互斥的输入：
 

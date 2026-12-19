@@ -29,7 +29,11 @@ namespace YLFramework.Tests.ResourceBuild
             Assert.That(startup.Resources, Is.Null);
             Assert.That(startup.OwnsResourceSystem, Is.False);
             Assert.That(startup.CoreProvider, Is.Null);
-            Assert.That(startup.AudioProviders, Is.Empty);
+            Assert.That(startup.StartupCatalogId, Is.Null);
+            Assert.That(startup.StartupCatalogUpdated, Is.Null);
+            Assert.Throws<System.ArgumentException>(() => new ResourceStartup(startupCatalogId: " "));
+            Assert.Throws<System.ArgumentException>(() =>
+                new ResourceStartup(new ResourceConfiguration(), startupCatalogId: "disabled"));
             Assert.That(ResourceSystem.Current, Is.Null);
             Assert.That(YLFramework.Core.CoreResourceAccess.Provider, Is.Null);
         }

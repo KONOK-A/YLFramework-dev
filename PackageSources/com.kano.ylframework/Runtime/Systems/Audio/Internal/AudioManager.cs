@@ -87,27 +87,13 @@ namespace YLFramework.Audio
             var settings = AudioKit.Settings;
             _subscriptions.Add(settings.IsMusicOn.Register(RefreshMusicEnabled));
             _subscriptions.Add(settings.IsVoiceOn.Register(RefreshVoiceEnabled));
-            _subscriptions.Add(settings.IsSoundOn.Register(value =>
-            {
-                if (!value)
-                {
-                    StopSoundsAndPending();
-                }
-            }));
+            _subscriptions.Add(settings.IsSoundOn.Register(RefreshSoundEnabled));
             _subscriptions.Add(settings.MusicVolume.Register(RefreshMusicVolume));
-            _subscriptions.Add(settings.VoiceVolume.Register(value =>
-            {
-                Voice.SetVolume(value);
-                RefreshChannelVolume(AudioCategory.Voice);
-            }));
-            _subscriptions.Add(settings.SoundVolume.Register(SetSoundVolume));
+            _subscriptions.Add(settings.VoiceVolume.Register(RefreshVoiceVolume));
+            _subscriptions.Add(settings.SoundVolume.Register(RefreshSoundVolume));
             _subscriptions.Add(settings.IsMusicMuted.Register(RefreshMusicMute));
-            _subscriptions.Add(settings.IsVoiceMuted.Register(value =>
-            {
-                Voice.SetMute(value);
-                RefreshChannelMute(AudioCategory.Voice);
-            }));
-            _subscriptions.Add(settings.IsSoundMuted.Register(SetSoundMute));
+            _subscriptions.Add(settings.IsVoiceMuted.Register(RefreshVoiceMute));
+            _subscriptions.Add(settings.IsSoundMuted.Register(RefreshSoundMute));
             _subscriptions.Add(settings.MusicOutputGroup.Register(RefreshMusicOutputGroup));
             _subscriptions.Add(settings.VoiceOutputGroup.Register(RefreshVoiceOutputGroup));
             _subscriptions.Add(settings.SoundOutputGroup.Register(RefreshSoundOutputGroup));
@@ -291,7 +277,7 @@ namespace YLFramework.Audio
 
             if (channel.Category == AudioCategory.Sound)
             {
-                return PlaySound(clip, in options, mode, finished, started, false, default, null, resource, channel, source);
+                return PlaySound(clip, in options, mode, started: started, finished: finished, false, default, null, resource, channel, source);
             }
 
             if (!ReferenceEquals(source, null))
@@ -341,7 +327,7 @@ namespace YLFramework.Audio
         }
         /// <summary>按 Clip、全局容量和优先级接纳 Sound，提交计数与去重后启动原代次。</summary>
         internal AudioHandle PlaySound(AudioClip clip, in AudioPlaybackOptions options, AudioKit.PlaySoundModes mode,
-            Action<AudioClip, AudioHandle> finished, Action<AudioClip, AudioHandle> started, bool spatial, Vector3 position, Transform target,
+            Action<AudioClip, AudioHandle> started, Action<AudioClip, AudioHandle> finished, bool spatial, Vector3 position, Transform target,
             AudioResourceLease resource = null, AudioChannel channel = null, AudioSource borrowedSource = null)
         {
             var capacity = AudioKit.CurrentSoundConcurrency;
@@ -673,22 +659,61 @@ namespace YLFramework.Audio
             AudioKit.SoundCounters.OwnedSourceCount--;
             AudioKit.SoundCounters.SourceReleasedCount++;
         }
-        /// <summary>把分类音量与各命名通道音量相乘后更新全部有效 Sound。</summary>
-        private void SetSoundVolume(float value)
+        // 更早的监听器可以重入改值、播放或重建宿主。这里只处理原有效宿主的最新设置。
+        private void RefreshSoundEnabled(bool _)
         {
+            if (IsAvailable && !AudioKit.CurrentSettings.IsSoundOn.Value)
+            {
+                StopSoundsAndPending();
+            }
+        }
+
+        private void RefreshVoiceVolume(float _)
+        {
+            if (IsAvailable)
+            {
+                Voice.SetVolume(AudioKit.CurrentSettings.VoiceVolume.Value);
+                RefreshChannelVolume(AudioCategory.Voice);
+            }
+        }
+
+        private void RefreshVoiceMute(bool _)
+        {
+            if (IsAvailable)
+            {
+                Voice.SetMute(AudioKit.CurrentSettings.IsVoiceMuted.Value);
+                RefreshChannelMute(AudioCategory.Voice);
+            }
+        }
+
+        private void RefreshSoundVolume(float _)
+        {
+            if (!IsAvailable)
+            {
+                return;
+            }
+
+            float value = AudioKit.CurrentSettings.SoundVolume.Value;
             foreach (var voice in _sounds)
             {
                 voice.SetVolume(value * (voice.Channel?.Volume ?? 1f));
             }
         }
-        /// <summary>将 Sound 分类静音与各局部通道静音取 OR 后更新音源。</summary>
-        private void SetSoundMute(bool value)
+
+        private void RefreshSoundMute(bool _)
         {
+            if (!IsAvailable)
+            {
+                return;
+            }
+
+            bool value = AudioKit.CurrentSettings.IsSoundMuted.Value;
             foreach (var voice in _sounds)
             {
                 voice.SetMute(value || (voice.Channel?.IsMuted ?? false));
             }
         }
+
         /// <summary>取得请求当前的分类与局部通道音量乘积，不包含请求倍率或包络。</summary>
         internal float GetSharedVolume(AudioVoice voice)
         {

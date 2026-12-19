@@ -253,6 +253,74 @@ namespace YLFramework.Editor.Domain
             }
         }
 
+        internal static void AddCreationItems(GenericMenu menu, string prefix, Func<Type> getParent,
+            Type defaultType, Type runtimeBase, Action<Type, (string Guid, string FullName)> create)
+        {
+            Type parent;
+            try
+            {
+                parent = getParent();
+            }
+            catch (InvalidOperationException error)
+            {
+                menu.AddDisabledItem(new GUIContent(prefix + error.Message));
+                return;
+            }
+
+            var types = DomainScriptIndex.DerivedTypes(parent).Prepend(parent)
+                .Where(DomainTypeRules.IsConcrete).Distinct().ToArray();
+            if (types.Length != 1)
+            {
+                foreach (var type in types)
+                {
+                    string label = type == defaultType ? "基础配置" : type.FullName;
+                    menu.AddItem(new GUIContent(prefix + label), false, () => Create(type, default));
+                }
+                return;
+            }
+
+            var only = types[0];
+            menu.AddItem(new GUIContent(prefix + "空白配置"), false, () => Create(only, default));
+            foreach (var group in Candidates(runtimeBase))
+            {
+                if (group.Count() != 1)
+                {
+                    menu.AddDisabledItem(new GUIContent(prefix + group.Key + "（类型全名重复）"));
+                    continue;
+                }
+
+                var choice = (group.First().Guid, group.Key);
+                menu.AddItem(new GUIContent(prefix + group.Key), false, () => Create(only, choice));
+            }
+
+            void Create(Type type, (string Guid, string FullName) script)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(script.Guid) && !Matches(runtimeBase, script.Guid, script.FullName))
+                    {
+                        throw new InvalidOperationException("运行脚本已变更，请重新选择。");
+                    }
+                    create(type, script);
+                }
+                catch (InvalidOperationException error)
+                {
+                    EditorUtility.DisplayDialog("无法新建条目", error.Message, "确定");
+                }
+            }
+        }
+
+        private static IEnumerable<IGrouping<string, (string Guid, Type Type)>> Candidates(Type baseType) =>
+            DomainScriptIndex.Scripts.Where(item => DomainTypeRules.CanBind(baseType, item.Type))
+                .GroupBy(item => item.Type.FullName).OrderBy(group => group.Key, StringComparer.Ordinal);
+
+        private static bool Matches(Type baseType, string guid, string fullName)
+        {
+            var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(guid));
+            var selected = script ? script.GetClass() : null;
+            return DomainTypeRules.CanBind(baseType, selected) && selected.FullName == fullName;
+        }
+
         private static void ShowScripts(Rect rect, SerializedProperty name, string guidPath, Type baseType, string clearLabel)
         {
             // 弹出菜单的回调可能晚于本次 Inspector 绘制，不在闭包中保留 SerializedProperty。
@@ -268,9 +336,7 @@ namespace YLFramework.Editor.Domain
             }
 
             int initialItems = menu.GetItemCount();
-            var entries = DomainScriptIndex.Scripts.Where(item => DomainTypeRules.CanBind(baseType, item.Type))
-                .GroupBy(item => item.Type.FullName).OrderBy(group => group.Key, StringComparer.Ordinal);
-            foreach (var group in entries)
+            foreach (var group in Candidates(baseType))
             {
                 if (group.Count() > 1)
                 {
@@ -293,14 +359,9 @@ namespace YLFramework.Editor.Domain
                 {
                     return;
                 }
-                if (!string.IsNullOrEmpty(guid))
+                if (!string.IsNullOrEmpty(guid) && !Matches(baseType, guid, fullName))
                 {
-                    var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(guid));
-                    var selected = script ? script.GetClass() : null;
-                    if (!DomainTypeRules.CanBind(baseType, selected) || selected.FullName != fullName)
-                    {
-                        return;
-                    }
+                    return;
                 }
 
                 using var serialized = new SerializedObject(target);

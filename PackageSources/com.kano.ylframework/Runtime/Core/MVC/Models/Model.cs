@@ -49,16 +49,20 @@ namespace YLFramework.Core
         /// <summary>
         /// 每次有效注册时调用一次；期间可查询自身，但注册尚未提交完成。
         /// </summary>  
-        public virtual void OnInit()
+        protected virtual void OnInit()
         {
         }
 
         /// <summary>
         /// 正常移除或初始化失败回滚时调用；此时归属仍有效，之后无论是否抛错均解除注册。
         /// </summary>
-        public virtual void OnExit()
+        protected virtual void OnExit()
         {
         }
+
+        internal void InvokeInit() => OnInit();
+
+        internal void InvokeExit() => OnExit();
 
         #endregion
 

@@ -4,6 +4,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine.TestTools;
+using YLFramework.Editor.Core;
 using YLFramework.Editor.Resource;
 
 namespace YLFramework.Tests.ResourceEditor
@@ -85,6 +86,8 @@ namespace YLFramework.Tests.ResourceEditor
             {
                 CreateJunction(link, outside);
                 Assert.Throws<InvalidOperationException>(() => Publish(_root + "/Linked/Generated"));
+                Assert.Throws<InvalidOperationException>(() => CreateModuleCommand.CreateModule("MainModule", _root + "/Linked", "Game"));
+                Assert.That(File.Exists(Path.Combine(outside, "MainModule.cs")), Is.False);
                 Assert.Throws<InvalidOperationException>(() => Publish(_root));
                 Assert.That(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(outside, "foreign"))), Is.EqualTo("keep"));
                 Assert.That(Directory.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(outside, "Generated"))), Is.False);

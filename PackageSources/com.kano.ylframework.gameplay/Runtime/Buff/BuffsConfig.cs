@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using YLFramework.Foundation;
 
 namespace YLFramework.Buff
 {
@@ -21,57 +20,64 @@ namespace YLFramework.Buff
         [Header("显示名称")]
         public string displayName;
 
-        /// <summary>本配表的定义列表；修改后调用 ClearCache 使查询索引失效。</summary>
+        /// <summary>共享 Buff 定义列表，修改后查询会重新核对条目身份及 ID。</summary>
         [Tooltip("Buff配表集合")]
         public List<BuffConfigData> buffs = new List<BuffConfigData>();
 
-        private Dictionary<int, BuffConfigData> _buffsDic = new Dictionary<int, BuffConfigData>();
-
-
-        /// <summary>编辑器限制新建配置类型所用的脚本 GUID；为空时使用基础配置类型。</summary>
+        /// <summary>编辑器限制新建配置类型的脚本 GUID；为空时使用基础配置类型。</summary>
         [global::YLFramework.Excel.ExcelColumnName("type_script_guid")] public string typeScriptGuid;
 
-        /// <summary>
-        /// 查询Buff配置信息
-        /// </summary>
-        /// <param name="buffId">要查询的 Buff ID。</param>
-        /// <returns>配表中的共享定义；未找到时返回 null，不创建运行实例。</returns>
-        /// <exception cref="System.Exception">建立缓存时发现重复 ID。</exception>
+        private Dictionary<int, BuffConfigData> _index;
+        private (BuffConfigData Row, int? Id)[] _snapshot;
+
+        /// <summary>按根内 ID 借读共享定义。编辑列表或条目后重新核对，重复 ID 会阻止整个索引发布。</summary>
+        /// <exception cref="InvalidOperationException">多个有效条目使用同一 ID。</exception>
         public BuffConfigData GetBuffData(int buffId)
         {
-
-            if (_buffsDic.Count == 0)
+            if (!CacheMatches())
             {
-                foreach (var item in buffs)
+                var index = new Dictionary<int, BuffConfigData>();
+                var snapshot = new (BuffConfigData, int?)[buffs?.Count ?? 0];
+                for (var i = 0; i < snapshot.Length; i++)
                 {
-                    if (!item)
+                    var row = buffs[i];
+                    snapshot[i] = (row, row ? row.id : (int?)null);
+                    if (row && !index.TryAdd(row.id, row))
                     {
-                        continue;
+                        throw new InvalidOperationException($"Buff '{name}': duplicate ID {row.id}, row {i}.");
                     }
+                }
 
-                    if (_buffsDic.ContainsKey(item.id))
-                    {
-                        throw new System.Exception(string.Format("BuffInfo id:{0}重复!", item.id));
-                    }
+                _snapshot = snapshot;
+                _index = index;
+            }
 
-                    _buffsDic.Add(item.id, item);
+            return _index.TryGetValue(buffId, out var value) ? value : null;
+        }
+
+        private bool CacheMatches()
+        {
+            if (_index == null || _snapshot.Length != (buffs?.Count ?? 0))
+            {
+                return false;
+            }
+
+            for (var i = 0; i < _snapshot.Length; i++)
+            {
+                var row = buffs[i];
+                if (!ReferenceEquals(_snapshot[i].Row, row) || _snapshot[i].Id != (row ? row.id : (int?)null))
+                {
+                    return false;
                 }
             }
-
-            if (_buffsDic.ContainsKey(buffId))
-            {
-                return _buffsDic[buffId];
-            }
-
-            return null;
+            return true;
         }
 
-
-        /// <summary>使 ID 查询缓存失效，下次查询时从定义列表重建。</summary>
+        /// <summary>只使源定义索引失效，不修改条目或运行实例。</summary>
         public void ClearCache()
         {
-            _buffsDic.Clear();
+            _index = null;
+            _snapshot = null;
         }
-
     }
 }

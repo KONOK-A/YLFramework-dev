@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | 没有 MonoBehaviour 的调用者启动协程 | `CoroutineStarter.Start(enumerator)` | 返回的 `Coroutine` 由调用方保存，需要时交给同一入口的 `Stop` |
 | 观察一个已有 Coroutine | `CoroutineObservation.Observe(producer, callback)` | 仅拥有观察 wrapper，`Dispose` 不停止 producer |
-| 定义可等待的请求对象 | `CustomAsyncOperation<T>` | 派生类自行启动、推进、提交结果并实现实际取消 |
+| 定义可等待的请求对象 | `CustomAsyncOperation<T>` | 派生类负责启动、推进与提交结果，按实际能力提供取消 |
 | 在 async 方法等待同一请求 | `request.AsTask()` | 按需缓存 `Task<T>`。请求实例可赋给 `T` 时返回该实例，成功与取消按具体请求判断 |
 | 等待秒数、帧数或周期回调 | [Timing](Timing.md) | 使用精确 Timer 句柄，不必创建自定义协程 |
 | 组合条件、插值和多个步骤 | [Action](Action.md) | 由动作执行器管理组合与回收 |
@@ -149,8 +149,8 @@ yield return request; // 已结束，不再等待；不会自动抛出 Error。
 - 派生类通过只读的 `IsCompleted` 检查终态，通过 `Complete(error)` 或 `CompleteWithoutNotify(error)` 结束请求。已结束的请求不能重新打开。
 - `AddCompleteEvent` 重复注册会分别通知；请求已结束时只立即同步调用本次委托，不再保存它，异常直接传给注册者。
 - 保存同一委托并配对调用 `RemoveCompleteEvent`；一次只移除一个匹配。`RemoveAllCompleteEvent` 清全部完成订阅，不能用来清理其他 owner 的请求。
-- 常规通知按委托顺序 fail-fast，回调中的增删不撤回原通知快照；重入完成不会重发或改写结果。前序通知抛错仍会执行一次 `OnCompleted()`；首次基类取消还会执行一次 `OnAbort()`。单个异常原样传播，多处异常按发生顺序保存在 `AggregateException` 中。
-- 基类 `Abort()` 以 `request abort!` 完成等待；重复或终态后的 Abort 无副作用，不会重复执行 hook。但基类不会停止真实生产者，派生类必须负责真实取消与资源收尾。[HTTP](Http.md)、[Resource](Resource.md) 和 [Audio](Audio.md) 各自拥有不同的结果与取消责任。
+- 常规通知按委托顺序 fail-fast，回调中的增删不撤回原通知快照；重入完成不会重发或改写结果。前序通知抛错仍会执行一次 `OnCompleted()`；首次以 `CompleteAborted` 提交的请求还会执行一次 `OnAbort()`。单个异常原样传播，多处异常按发生顺序保存在 `AggregateException` 中。
+- 基类仅向调用方提供等待和完成通知。支持取消的派生请求可以公开 `Abort()`，负责停止实际工作、释放持有的资源，再以受保护的 `CompleteAborted(error)` 提交终态。重复提交无副作用。[HTTP](Http.md)、[Resource](Resource.md) 和 [Audio](Audio.md) 各自拥有不同的结果与取消责任。
 - 创建、完成、订阅和取得 Task 由请求 owner 串行使用；基类不保证并发线程安全，通知仍在调用线程同步执行，不自动切回 Unity 主线程。
 
 ## 使用 async / await
@@ -170,9 +170,9 @@ else
 ```
 
 - 第一次 `AsTask()` 才创建桥，多次调用返回同一 Task，可供多个消费者反复 await；不使用它的请求不分配 Task 桥，不启动后台任务、协程或轮询。
-- 普通通知、`OnCompleted` 和首次基类取消的 `OnAbort` 结束后，Task 交付与完成回调相同的 `T` 类型结果。重入调用 `AsTask()`、回调抛错、静默完成或 `RemoveAllCompleteEvent` 都不会丢失完成信号。
+- 普通通知、`OnCompleted` 和取消终态的 `OnAbort` 结束后，Task 交付与完成回调相同的 `T` 类型结果。重入调用 `AsTask()`、回调抛错、静默完成或 `RemoveAllCompleteEvent` 都不会丢失完成信号。
 - 业务失败、取消或失效不会自动使 Task 进入 Faulted 或 Canceled 状态。检查派生请求的 `Status`、`Exception`、`Error` 等结果。取消由请求拥有者通过 `Abort()` 等入口发起。
 - 桥使用 `RunContinuationsAsynchronously`，但已完成 Task 的 await 仍可能同步继续。未完成等待遵守正常 Task/UnitySynchronizationContext 调度，不承诺每次延后一帧；不得用 `.Wait()` 或 `.Result` 阻塞 Unity 主线程。
 - 等待不取得或释放业务资源，通用基类也不保证任意生产者停止后一定提交终态。自定义请求若只停协程而不交付结果，Task 仍可能一直 Pending。
-- Core 的 `StartUpModuleRequest` 绑定接受时的 manager 与执行会话；退出、会话重置、实际宿主 GameObject 失活/销毁时，会内部失败收束、回滚模块并归还本次资源请求消费者，之后结束协程/Task 等待。正在执行的业务回调会先返回，再进行回滚。详见 [Module 与 MVC](UI.md#module-与-mvc)。这不是新增的用户取消能力，`Abort` 仍明确拒绝。
+- Core 的 `StartUpModuleRequest` 绑定接受时的 manager 与执行会话；退出、会话重置、实际宿主 GameObject 失活/销毁时，会内部失败收束、回滚模块并归还本次资源请求消费者，之后结束协程/Task 等待。正在执行的业务回调会先返回，再进行回滚。详见 [Module 与 MVC](UI.md#module-与-mvc)。启动请求只供观察，不提供取消入口。
 - 仅将宿主组件的 `enabled` 设为 false 不停止协程；GameObject 失活不会自动恢复旧工作，显式重新激活后需重新发起启动。绕过请求 owner 任意调用原生 StopCoroutine/StopAllCoroutines 仍不等于受支持的请求取消，不能依赖其执行 finally。HTTP 使用独立的原生完成与会话收束，不依赖此宿主。

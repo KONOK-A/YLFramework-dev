@@ -10,10 +10,6 @@ namespace YLFramework.Core
         /// </summary>
         public static T Instance => ModuleManager.GetModule<T>();
 
-        /// <summary>提供空的业务启动钩子，派生模块可重写以执行自己的启动逻辑。</summary>
-        public override void OnStart()
-        {
-        }
     }
 
 }

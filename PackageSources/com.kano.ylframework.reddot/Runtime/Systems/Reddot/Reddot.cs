@@ -12,6 +12,7 @@ namespace YLFramework.RedDots
         [SerializeField, Tooltip("只控制此指示器。不能是本物体或其祖先，避免关闭监听宿主。")]
         private GameObject indicator;
         private IDisposable _subscription;
+        private string _subscribedPath;
 
         /// <summary>用于查询自身或后代状态的业务路径；设置后立即刷新，空路径不显示。</summary>
         public string Path
@@ -20,10 +21,6 @@ namespace YLFramework.RedDots
             set
             {
                 path = value;
-                if (isActiveAndEnabled)
-                {
-                    BindSubscription();
-                }
                 Refresh();
             }
         }
@@ -39,23 +36,26 @@ namespace YLFramework.RedDots
         }
 
         /// <summary>重新绑定路径变化通知并立即刷新，补上停用期间发生的状态变化。</summary>
-        private void OnEnable()
-        {
-            BindSubscription();
-            Refresh();
-        }
+        private void OnEnable() => Refresh();
 
-        private void BindSubscription()
+#if UNITY_EDITOR
+        // Undo 和直接序列化修改会绕过属性和 Inspector。播放帧不保证执行 Editor 的 delayCall，
+        // 因此在下一次主线程 Update 对照实际订阅，Player 中不编译这段检查。
+        private void Update()
         {
-            _subscription?.Dispose();
-            _subscription = ReddotManager.Subscribe(path, _ => Refresh(), false);
+            if (_subscribedPath != path)
+            {
+                Refresh();
+            }
         }
+#endif
 
         /// <summary>解除路径变化订阅，不主动改变指示器当前显隐状态。</summary>
         private void OnDisable()
         {
             _subscription?.Dispose();
             _subscription = null;
+            _subscribedPath = null;
         }
 
         /// <summary>销毁时补做订阅清理，不释放业务登记的红点来源。</summary>
@@ -64,6 +64,12 @@ namespace YLFramework.RedDots
         /// <summary>按组件启用状态与路径聚合结果更新指示器，拒绝控制本物体或其祖先以免关闭监听宿主。</summary>
         public void Refresh()
         {
+            if (isActiveAndEnabled && (_subscription == null || _subscribedPath != path))
+            {
+                _subscription?.Dispose();
+                _subscription = ReddotManager.Subscribe(path, _ => Refresh(), false);
+                _subscribedPath = path;
+            }
             if (!indicator || indicator == gameObject || transform.IsChildOf(indicator.transform))
             {
                 return;

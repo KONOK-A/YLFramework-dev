@@ -30,12 +30,12 @@ namespace YLFramework.Core
             internal readonly bool IsAsync;
             private readonly int _acceptedFrame = Time.frameCount;
             private readonly int _thread = Thread.CurrentThread.ManagedThreadId;
-            private ICoreResourceProvider _provider;
-            private readonly List<string> _projects;
+            private CorePrefabLookup _source;
             private readonly List<(GameObject Source, UIRootContext Root)> _closedScopes = new List<(GameObject, UIRootContext)>();
             internal PanelOpenData OpenData;
-            internal CorePrefabLease Lease;
-            private CoreResourceRequest<CorePrefabLease> _resource;
+            internal CorePrefabLookup Source => _source;
+            internal CorePrefabLease Lease => _source?.Lease;
+            internal CorePrefabLease TakeLease() => _source.TakeLease();
             private CoroutineStarter _host;
             private Coroutine _coroutine;
             internal PanelConfig Settings;
@@ -77,7 +77,7 @@ namespace YLFramework.Core
                 PanelRuleSnapshot rules, PanelOverrides overrides, Type expected, long sequence, bool asynchronous)
             {
                 Owner = owner;
-                _lifecycle = owner.ViewLifecycle;
+                _lifecycle = owner.Registration;
                 Name = name;
                 Prefab = prefab;
                 OpenData = data;
@@ -87,8 +87,7 @@ namespace YLFramework.Core
                 _expected = expected;
                 Sequence = sequence;
                 IsAsync = asynchronous;
-                _provider = name != null ? CoreResourceAccess.Provider : null;
-                _projects = ModuleManager.ViewResourceProjects(owner);
+                _source = name != null ? new CorePrefabLookup(owner, name) : null;
                 if (asynchronous)
                 {
                     owner.PendingViews.Add(this);
@@ -163,7 +162,7 @@ namespace YLFramework.Core
 
             private void ValidateDependencies()
             {
-                if (Owner == null || !ReferenceEquals(Owner.ViewLifecycle, _lifecycle))
+                if (Owner == null || !ReferenceEquals(Owner.Registration, _lifecycle))
                 {
                     throw new InvalidOperationException("Panel 请求的 Module 代次已结束。");
                 }
@@ -219,19 +218,7 @@ namespace YLFramework.Core
                 {
                     return ReferenceEquals(Prefab, other.Prefab);
                 }
-                if (Name == null || other.Name == null || !ReferenceEquals(_provider, other._provider) ||
-                    !StringComparer.Ordinal.Equals(Name, other.Name) || _projects.Count != other._projects.Count)
-                {
-                    return false;
-                }
-                for (int i = 0; i < _projects.Count; i++)
-                {
-                    if (!StringComparer.Ordinal.Equals(_projects[i], other._projects[i]))
-                    {
-                        return false;
-                    }
-                }
-                return true;
+                return _source != null && _source.Matches(other._source);
             }
 
             internal void Prepare(GameObject resolved)
@@ -264,26 +251,8 @@ namespace YLFramework.Core
                     return;
                 }
 
-                CoreResourceAccess.RequireProvider(_provider);
-                Exception failure = null;
-                foreach (var project in _projects)
-                {
-                    try
-                    {
-                        Lease = _provider.AcquirePrefab(project, Name);
-                    }
-                    catch (Exception error) when (CoreResourceAccess.CanFallback(error))
-                    {
-                        failure = error;
-                    }
-                    Validate();
-                    if (Lease != null)
-                    {
-                        Prepare(Lease.Prefab);
-                        return;
-                    }
-                }
-                throw new InvalidOperationException("Panel prefab not found: " + Name, failure);
+                _source.Resolve(Validate);
+                Prepare(Lease.Prefab);
             }
 
             internal void ValidateAcquired(View view)
@@ -303,71 +272,23 @@ namespace YLFramework.Core
                     yield break;
                 }
 
-                CoreResourceAccess.RequireProvider(_provider);
-                Exception failure = null;
-                foreach (var project in _projects)
+                using var acquiring = _source.ResolveAsync(Validate, InvalidateSource);
+                while (acquiring.MoveNext())
                 {
-                    try
-                    {
-                        _resource = _provider.AcquirePrefabAsync(project, Name) ?? throw new InvalidOperationException("Panel 资源请求为 null。");
-                    }
-                    catch (Exception error) when (CoreResourceAccess.CanFallback(error))
-                    {
-                        failure = error;
-                        Validate();
-                        continue;
-                    }
-                    CoreResourceStatus status;
-                    do
-                    {
-                        Validate();
-                        status = _resource.Status;
-                        Validate();
-                        if (status == CoreResourceStatus.Pending)
-                        {
-                            ProgressChanged?.Invoke(_resource.Progress);
-                            yield return null;
-                        }
-                    } while (status == CoreResourceStatus.Pending);
-
-                    if (status == CoreResourceStatus.Succeeded)
-                    {
-                        Lease = _resource.TakeResult() ?? throw new InvalidOperationException("Panel 来源租约为 null。");
-                        DisposeRequest(null);
-                        Validate();
-                        Prepare(Lease.Prefab);
-                        // 留出同帧其他请求的解析边界，解析完成后每次提交前仍重验依赖。
-                        yield return null;
-                        yield break;
-                    }
-
-                    failure = _resource.Error ?? new CoreResourceException(CoreResourceError.LoadFailed, "Panel 资源解析失败。");
-                    if (status == CoreResourceStatus.Invalidated && IsPending)
-                    {
-                        Status = PanelOpenStatus.Invalidated;
-                        Failure = failure;
-                    }
-                    DisposeRequest(failure);
-                    if (status == CoreResourceStatus.Canceled || status == CoreResourceStatus.Invalidated || !CoreResourceAccess.CanFallback(failure))
-                    {
-                        throw failure;
-                    }
+                    ProgressChanged?.Invoke(acquiring.Current);
+                    yield return null;
                 }
-                throw new InvalidOperationException("Panel prefab not found: " + Name, failure);
+                Prepare(Lease.Prefab);
+                // 同帧的其他请求也须有机会完成解析，再按原展示规则提交。
+                yield return null;
             }
 
-            private void DisposeRequest(Exception failure)
+            private void InvalidateSource(Exception failure)
             {
-                var resource = _resource;
-                _resource = null;
-                try
+                if (IsPending)
                 {
-                    resource?.Dispose();
-                }
-                catch (Exception cleanup) when (failure != null)
-                {
-                    StartUpModuleRequest.AttachCleanupError(failure, cleanup);
-                    throw failure;
+                    Status = PanelOpenStatus.Invalidated;
+                    Failure = failure;
                 }
             }
 
@@ -386,7 +307,7 @@ namespace YLFramework.Core
                     {
                         bool more = false;
                         var owner = Owner;
-                        owner.BeginObjectTransaction();
+                        owner.BeginPresentationInput();
                         _isRunning = true;
                         _isResolving = true;
                         try
@@ -424,7 +345,7 @@ namespace YLFramework.Core
                                 finally
                                 {
                                     _isRunning = false;
-                                    owner.EndObjectTransaction();
+                                    owner.EndPresentationInput();
                                 }
                             }
                         }
@@ -466,7 +387,7 @@ namespace YLFramework.Core
                 {
                     if (Failure != null && !ReferenceEquals(Failure, error))
                     {
-                        StartUpModuleRequest.AttachCleanupError(Failure, error);
+                        RequestErrors.AttachCleanupError(Failure, error);
                     }
                     return;
                 }
@@ -599,7 +520,7 @@ namespace YLFramework.Core
                     {
                         foreach (var owner in transactionOwners)
                         {
-                            owner.EndObjectTransaction();
+                            owner.EndPresentationInput();
                         }
                     }
                 }
@@ -627,7 +548,7 @@ namespace YLFramework.Core
                             if (owner != null)
                             {
                                 (transactionOwners ??= new List<Module>()).Add(owner);
-                                owner.BeginObjectTransaction();
+                                owner.BeginPresentationInput();
                             }
                             operation.ReleaseInputs();
                             released = true;
@@ -658,14 +579,10 @@ namespace YLFramework.Core
                 _released = true;
                 Owner?.PendingViews.Remove(this);
                 var coroutine = _coroutine;
-                var lease = Lease;
-                var resource = _resource;
+                var source = _source;
                 _coroutine = null;
-                _resource = null;
-                Lease = null;
+                _source = null;
                 OpenData = null;
-                _provider = null;
-                _projects.Clear();
                 ProgressChanged = null;
                 BeforeCommit = null;
 
@@ -673,13 +590,9 @@ namespace YLFramework.Core
                 {
                     Cleanup(() => CoroutineStarter.Stop(coroutine));
                 }
-                if (resource != null)
+                if (source != null)
                 {
-                    Cleanup(resource.Dispose);
-                }
-                if (lease != null)
-                {
-                    Cleanup(lease.Dispose);
+                    Cleanup(source.Dispose);
                 }
             }
 
@@ -700,7 +613,7 @@ namespace YLFramework.Core
                     }
                     else
                     {
-                        StartUpModuleRequest.AttachCleanupError(Failure, error);
+                        RequestErrors.AttachCleanupError(Failure, error);
                     }
                 }
             }

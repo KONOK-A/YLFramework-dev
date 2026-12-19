@@ -79,6 +79,8 @@ namespace YLFramework.Tests.Extensions.Equipment
             var load = _fixture.Track(EquipmentManager.LoadConfigAsync(Resources, _fixture.Address("config")));
             yield return AddressablesDomainResourceFixture.Wait(() => load.IsCompleted, "equipment config load");
             Assert.That(load.IsCompletedSuccessfully, Is.True, load.Exception?.ToString());
+            Assert.That(load.Result, Is.SameAs(_root));
+            Assert.That(EquipmentManager.AddConfig(_root), Is.False);
             if (preloadPrefab)
             {
                 using var request = Resources.AcquireAssetAsync<GameObject>(_fixture.Key("prefab"));

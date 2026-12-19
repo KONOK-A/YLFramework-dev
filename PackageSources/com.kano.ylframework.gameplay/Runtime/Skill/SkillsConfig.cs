@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using YLFramework.Foundation;
 
 namespace YLFramework.Skill
 {
@@ -29,51 +28,57 @@ namespace YLFramework.Skill
         [HideInInspector]
         [global::YLFramework.Excel.ExcelColumnName("type_script_guid")] public string typeScriptGuid;
 
-        private Dictionary<int, SkillConfigData> _skillsDic = new Dictionary<int, SkillConfigData>();
+        private Dictionary<int, SkillConfigData> _index;
+        private (SkillConfigData Row, int? Id)[] _snapshot;
 
-        /// <summary>
-        /// 查询技能数据
-        /// </summary>
-        /// <param name="id">源技能定义的 ID。</param>
-        /// <returns>源定义；未找到时为 null，不返回装备实例的配置副本。</returns>
-        /// <exception cref="Exception">首次建立缓存时发现重复技能 ID。</exception>
-        /// <remarks>非空缓存不自动跟随列表或 ID 修改，修改后需调用 ClearCache。</remarks>
+        /// <summary>按根内 ID 借读共享定义。编辑列表或条目后重新核对，重复 ID 会阻止整个索引发布。</summary>
+        /// <exception cref="InvalidOperationException">多个有效条目使用同一 ID。</exception>
         public SkillConfigData GetSkillConfigData(int id)
         {
-
-            if (_skillsDic.Count == 0)
+            if (!CacheMatches())
             {
-                foreach (var item in skills)
+                var index = new Dictionary<int, SkillConfigData>();
+                var snapshot = new (SkillConfigData, int?)[skills?.Count ?? 0];
+                for (var i = 0; i < snapshot.Length; i++)
                 {
-
-                    if (item == null)
+                    var row = skills[i];
+                    snapshot[i] = (row, row ? row.id : (int?)null);
+                    if (row && !index.TryAdd(row.id, row))
                     {
-                        continue;
+                        throw new InvalidOperationException($"Skill '{name}': duplicate ID {row.id}, row {i}.");
                     }
+                }
 
-                    if (_skillsDic.ContainsKey(item.id))
-                    {
-                        throw new Exception(string.Format("技能id:{0}重复!", id));
-                    }
+                _snapshot = snapshot;
+                _index = index;
+            }
 
-                    _skillsDic.Add(item.id, item);
+            return _index.TryGetValue(id, out var value) ? value : null;
+        }
+
+        private bool CacheMatches()
+        {
+            if (_index == null || _snapshot.Length != (skills?.Count ?? 0))
+            {
+                return false;
+            }
+
+            for (var i = 0; i < _snapshot.Length; i++)
+            {
+                var row = skills[i];
+                if (!ReferenceEquals(_snapshot[i].Row, row) || _snapshot[i].Id != (row ? row.id : (int?)null))
+                {
+                    return false;
                 }
             }
-
-            if (_skillsDic.ContainsKey(id))
-            {
-                return _skillsDic[id];
-            }
-
-            return null;
+            return true;
         }
 
-        /// <summary>清空定义查找缓存，让下次查询重读列表，不改变已装备技能。</summary>
+        /// <summary>只使源定义索引失效，不修改条目或运行实例。</summary>
         public void ClearCache()
         {
-            _skillsDic.Clear();
+            _index = null;
+            _snapshot = null;
         }
-
     }
-
 }

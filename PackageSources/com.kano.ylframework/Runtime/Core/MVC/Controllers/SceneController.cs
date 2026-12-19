@@ -31,7 +31,7 @@ namespace YLFramework.Core
         private int _threadId;
 
         /// <summary>为本次 Module 注册建立新的身份与线程约束，不延用上次注册的加载意图。</summary>
-        public override void OnInit()
+        protected override void OnInit()
         {
             CheckThread();
             if (Module == null || _registration != null)
@@ -151,7 +151,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>先使本次注册失效，再取消在途请求；已交付的完成结果仍由调用方负责。</summary>
-        public override void OnExit()
+        protected override void OnExit()
         {
             CheckThread();
             _registration = null;

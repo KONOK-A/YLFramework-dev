@@ -140,6 +140,129 @@ namespace YLFramework.Tests.Extensions.Data.Save
         }
 
         [Test]
+        public void SelectedSlotAndRecoveryAreExplicit()
+        {
+            Run(root =>
+            {
+                using (var store = Open(root))
+                {
+                    store.CreateSaveItem(0);
+                    store.CreateSaveItem(5);
+                    store.CurrentSaveId = 5;
+                    store.SaveObject(new Payload { Number = 50 }, "player");
+                    store.SaveObject(new Payload { Number = 51 }, "player");
+                    store.SaveObject(new Payload { Number = 10 }, "player", 0);
+                    Assert.That(store.CurrentSaveId, Is.EqualTo(5));
+                    Assert.That(store.ReadObject<Payload>("player").Value.Number, Is.EqualTo(51));
+                    Assert.That(store.ReadObject<Payload>("player", 0).Value.Number, Is.EqualTo(10));
+                }
+
+                var path = global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(root, "SaveData/5/player.json"));
+                File.WriteAllText(path, "{broken");
+                using var reopened = Open(root);
+                var first = reopened.ReadObject<Payload>("player");
+                Assert.That(first.Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+                Assert.That(first.IsCached, Is.False);
+                Assert.That(first.Value.Number, Is.EqualTo(50));
+                var cached = reopened.ReadObjectAsync<Payload>("player").GetAwaiter().GetResult();
+                Assert.That(cached.Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+                Assert.That(cached.IsCached, Is.True);
+                Assert.That(cached.Value, Is.SameAs(first.Value));
+                Assert.That(File.ReadAllText(path), Is.EqualTo("{broken"));
+                Assert.That(reopened.ReadObject<Payload>("player", 0).Value.Number, Is.EqualTo(10));
+            });
+        }
+
+        [Test]
+        public void UnselectedStoreNeverFallsBackToSlotZero()
+        {
+            Run(root =>
+            {
+                using var store = Open(root);
+                store.CreateSaveItem(0);
+                Assert.That(store.CurrentSaveId, Is.Null);
+                Assert.Throws<InvalidOperationException>(() => store.SaveObject(new Payload(), "player"));
+                Assert.Throws<InvalidOperationException>(() => store.ReadObject<Payload>("player"));
+                Assert.Throws<InvalidOperationException>(() => store.HasObject("player"));
+                Assert.Throws<InvalidOperationException>(() => store.GetObjectNames());
+                Assert.Throws<InvalidOperationException>(() =>
+                    store.ReadObjectAsync<Payload>("player").GetAwaiter().GetResult());
+                Assert.Throws<InvalidOperationException>(() =>
+                    store.SaveObjectAsync(new Payload(), "player").GetAwaiter().GetResult());
+                Assert.That(Directory.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(
+                    Path.Combine(root, "SaveData/0"))), Is.False);
+            });
+        }
+
+        [Test]
+        public void QueuedObjectOperationsKeepTheSelectionAtCallTime()
+        {
+            Run(root =>
+            {
+                var converter = new BlockingReadConverter();
+                var settings = new JsonSerializerSettings();
+                settings.Converters.Add(converter);
+                using var store = Open(root, settings);
+                store.CreateSaveItem(0);
+                store.CreateSaveItem(5);
+                store.SaveObject(new Payload { Number = 1 }, "barrier", 5);
+                store.SaveObject(new Payload { Number = 10 }, "player", 0);
+                store.SaveObject(new Payload { Number = 50 }, "player", 5);
+                store.CurrentSaveId = 5;
+                store.ClearCache();
+                var barrier = store.ReadObjectAsync<Payload>("barrier", 5);
+                Task<SaveReadResult<Payload>> read;
+                Task write;
+                try
+                {
+                    Assert.That(converter.Entered.Wait(3000), Is.True);
+                    read = store.ReadObjectAsync<Payload>("player");
+                    write = store.SaveObjectAsync(new Payload { Number = 51 }, "next");
+                    store.CurrentSaveId = 0;
+                }
+                finally
+                {
+                    converter.Release.Set();
+                }
+                Task.WaitAll(barrier, read, write);
+                Assert.That(read.Result.Value.Number, Is.EqualTo(50));
+                store.ClearCache();
+                Assert.That(store.ReadObject<Payload>("next", 5).Value.Number, Is.EqualTo(51));
+                Assert.That(store.ReadObject<Payload>("next", 0).Status, Is.EqualTo(SaveReadStatus.Missing));
+                Assert.That(store.CurrentSaveId, Is.Zero);
+            });
+        }
+
+        [Test]
+        public void CreatingAndSavingAnotherSlotDoesNotCommitTheFirstSlotsDraft()
+        {
+            Run(root =>
+            {
+                DateTime originalTime;
+                using (var store = Open(root))
+                {
+                    var draft = store.CreateSaveItem(0);
+                    originalTime = draft.LastSaveTime;
+                    draft.Rename("draft").SetNote("unsaved").UpdateSaveTime(originalTime.AddDays(1));
+                    store.CreateSaveItem(5);
+                    Assert.That(store.RenameSaveItem(5, "confirmed"), Is.True);
+                }
+                using (var reopened = Open(root))
+                {
+                    var item = reopened.GetSaveItem(0);
+                    Assert.That(item.DisplayName, Is.Null);
+                    Assert.That(item.Note, Is.Null);
+                    Assert.That(item.LastSaveTime, Is.EqualTo(originalTime));
+                    Assert.That(reopened.GetSaveItem(5).DisplayName, Is.EqualTo("confirmed"));
+                    Assert.That(reopened.RenameSaveItem(0, "explicit"), Is.True);
+                }
+                using var verified = Open(root);
+                Assert.That(verified.GetSaveItem(0).DisplayName, Is.EqualTo("explicit"));
+                Assert.That(verified.GetSaveItem(5).DisplayName, Is.EqualTo("confirmed"));
+            });
+        }
+
+        [Test]
         public void SlotsObjectsSettingsAndCurrentItemSurviveAColdReopen()
         {
             Run(root =>
@@ -153,13 +276,13 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     store.CurrentSaveId = 7;
                     var payload = new Payload { Number = 42 };
                     store.SaveObject(payload, "player", 7);
-                    Assert.That((object)store.LoadObject<Payload>("player", 7), Is.SameAs(payload));
+                    Assert.That((object)store.ReadObject<Payload>("player", 7).Value, Is.SameAs(payload));
                     store.SaveGlobalSetting(new Payload { Number = 9 }, "options");
                 }
                 using (var store = Open(root))
                 {
                     Assert.That((int?)store.CurrentSaveId, Is.EqualTo(7));
-                    Assert.That((int)store.LoadObject<Payload>("player", 7).Number, Is.EqualTo(42));
+                    Assert.That((int)store.ReadObject<Payload>("player", 7).Value.Number, Is.EqualTo(42));
                     Assert.That((int)store.LoadGlobalSetting<Payload>("options").Number, Is.EqualTo(9));
                     Assert.That((int)store.GetAllSaveItems().Count, Is.EqualTo(2));
                     Assert.That(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(root, "SaveData/7/player.json"))), Does.Contain("42"));
@@ -179,7 +302,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     Assert.Throws<KeyNotFoundException>(() => store.SaveObject(
                         new Payload { Number = 42 }, "player", saveId));
                     AssertEmptyStoreHasNoSaveData(store, root);
-                    Assert.Throws<KeyNotFoundException>(() => store.LoadObject<Payload>("player", saveId));
+                    Assert.Throws<KeyNotFoundException>(() => store.ReadModel<Model>(saveId));
                     AssertEmptyStoreHasNoSaveData(store, root);
                     Assert.Throws<KeyNotFoundException>(() => store.ReadObject<Payload>("player", saveId));
                     AssertEmptyStoreHasNoSaveData(store, root);
@@ -203,7 +326,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     Assert.ThrowsAsync<KeyNotFoundException>(() => store.SaveObjectAsync(
                         new Payload { Number = 42 }, "player", saveId));
                     AssertEmptyStoreHasNoSaveData(store, root);
-                    Assert.ThrowsAsync<KeyNotFoundException>(() => store.LoadObjectAsync<Payload>("player", saveId));
+                    Assert.ThrowsAsync<KeyNotFoundException>(() => store.ReadModelAsync<Model>(saveId));
                     AssertEmptyStoreHasNoSaveData(store, root);
                     Assert.ThrowsAsync<KeyNotFoundException>(() => store.ReadObjectAsync<Payload>("player", saveId));
                     AssertEmptyStoreHasNoSaveData(store, root);
@@ -266,7 +389,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     Assert.That(store.GetSaveItem(7), Is.Null);
                     Assert.That(store.GetAllSaveItems().Single().SaveId, Is.EqualTo(0));
                     Assert.That(store.CurrentSaveId, Is.EqualTo(0));
-                    Assert.That(store.LoadObject<Payload>("player", 0), Is.SameAs(payload));
+                    Assert.That(store.ReadObject<Payload>("player", 0).Value, Is.SameAs(payload));
                     Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
                     Assert.That(Directory.GetFileSystemEntries(
                         global::YLFramework.Testing.PackageTestPaths.Physical(root), "*", SearchOption.AllDirectories),
@@ -277,13 +400,13 @@ namespace YLFramework.Tests.Extensions.Data.Save
 
         [TestCase(false)]
         [TestCase(true)]
-        public void BorrowedMetadataMutationsDoNotWriteImmediatelyOrSurviveDisposalWithoutAnIndexWrite(bool fromList)
+        public void MetadataSnapshotsNeverMutateTheIndexOrFlushOnDisposal(bool fromList)
         {
             Run(root =>
             {
                 var path = global::YLFramework.Testing.PackageTestPaths.Physical(
                     Path.Combine(root, "SaveData/SaveSystemData.json"));
-                SaveItem borrowed;
+                SaveItem snapshot;
                 DateTime savedAt;
                 byte[] before;
                 using (var store = Open(root))
@@ -291,31 +414,31 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     store.CreateSaveItem(0);
                     Assert.That(store.RenameSaveItem(0, "saved-name"), Is.True);
                     Assert.That(store.SetSaveItemNote(0, "saved-note"), Is.True);
-                    borrowed = fromList ? store.GetAllSaveItems().Single() : store.GetSaveItem(0);
-                    Assert.That(borrowed, Is.SameAs(store.GetSaveItem(0)));
-                    Assert.That(borrowed, Is.SameAs(store.GetAllSaveItems().Single()));
-                    savedAt = borrowed.LastSaveTime;
+                    snapshot = fromList ? store.GetAllSaveItems().Single() : store.GetSaveItem(0);
+                    Assert.That(snapshot, Is.Not.SameAs(store.GetSaveItem(0)));
+                    Assert.That(snapshot, Is.Not.SameAs(store.GetAllSaveItems().Single()));
+                    savedAt = snapshot.LastSaveTime;
                     before = File.ReadAllBytes(path);
 
-                    borrowed.DisplayName = "memory-name";
-                    Assert.That(store.GetSaveItem(0).DisplayName, Is.EqualTo("memory-name"));
+                    snapshot.DisplayName = "memory-name";
+                    Assert.That(store.GetSaveItem(0).DisplayName, Is.EqualTo("saved-name"));
                     Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
-                    borrowed.Note = "memory-note";
-                    Assert.That(store.GetAllSaveItems().Single().Note, Is.EqualTo("memory-note"));
+                    snapshot.Note = "memory-note";
+                    Assert.That(store.GetAllSaveItems().Single().Note, Is.EqualTo("saved-note"));
                     Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
-                    borrowed.UpdateSaveTime(savedAt.AddHours(1));
-                    Assert.That(store.GetSaveItem(0).LastSaveTime, Is.EqualTo(savedAt.AddHours(1)));
+                    snapshot.UpdateSaveTime(savedAt.AddHours(1));
+                    Assert.That(store.GetSaveItem(0).LastSaveTime, Is.EqualTo(savedAt));
                     Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
                     Assert.That(Directory.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(
                         Path.Combine(root, "SaveData/0"))), Is.False,
                         "No object files may recalibrate the cold-open timestamp.");
                 }
 
-                Assert.That(File.ReadAllBytes(path), Is.EqualTo(before), "Dispose must not flush borrowed metadata.");
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(before), "Dispose must not flush snapshot metadata.");
                 using (var reopened = Open(root))
                 {
                     var restored = reopened.GetSaveItem(0);
-                    Assert.That(restored, Is.Not.SameAs(borrowed));
+                    Assert.That(restored, Is.Not.SameAs(snapshot));
                     Assert.That(restored.DisplayName, Is.EqualTo("saved-name"));
                     Assert.That(restored.Note, Is.EqualTo("saved-note"));
                     Assert.That(restored.LastSaveTime, Is.EqualTo(savedAt));
@@ -325,7 +448,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
         }
 
         [Test]
-        public void ExplicitMetadataChangesUpdateBorrowedReferencesAndSurviveAColdReopen()
+        public void ExplicitMetadataChangesLeavePreviousSnapshotsAloneAndSurviveAColdReopen()
         {
             Run(root =>
             {
@@ -334,20 +457,22 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 using (var store = Open(root))
                 {
                     store.CreateSaveItem(0);
-                    var borrowed = store.GetSaveItem(0);
+                    var snapshot = store.GetSaveItem(0);
                     var beforeRename = File.ReadAllBytes(path);
 
                     Assert.That(store.RenameSaveItem(0, "persisted-name"), Is.True);
-                    Assert.That(borrowed.DisplayName, Is.EqualTo("persisted-name"));
-                    Assert.That(store.GetSaveItem(0), Is.SameAs(borrowed));
+                    Assert.That(snapshot.DisplayName, Is.Null);
+                    Assert.That(store.GetSaveItem(0).DisplayName, Is.EqualTo("persisted-name"));
+                    Assert.That(store.GetSaveItem(0), Is.Not.SameAs(snapshot));
                     var beforeNote = File.ReadAllBytes(path);
                     Assert.That(beforeNote, Is.Not.EqualTo(beforeRename));
                     Assert.That(JObject.Parse(File.ReadAllText(path))["SaveItemDict"]["0"]["DisplayName"].Value<string>(),
                         Is.EqualTo("persisted-name"));
 
                     Assert.That(store.SetSaveItemNote(0, "persisted-note"), Is.True);
-                    Assert.That(borrowed.Note, Is.EqualTo("persisted-note"));
-                    Assert.That(store.GetAllSaveItems().Single(), Is.SameAs(borrowed));
+                    Assert.That(snapshot.Note, Is.Null);
+                    Assert.That(store.GetSaveItem(0).Note, Is.EqualTo("persisted-note"));
+                    Assert.That(store.GetAllSaveItems().Single(), Is.Not.SameAs(snapshot));
                     Assert.That(File.ReadAllBytes(path), Is.Not.EqualTo(beforeNote));
                     Assert.That(JObject.Parse(File.ReadAllText(path))["SaveItemDict"]["0"]["Note"].Value<string>(),
                         Is.EqualTo("persisted-note"));
@@ -362,40 +487,39 @@ namespace YLFramework.Tests.Extensions.Data.Save
         }
 
         [Test]
-        public void CreatingAnUnrelatedSlotPersistsTheCurrentBorrowedMetadataSnapshot()
+        public void CreatingAnotherSlotCannotPersistAQuerySnapshot()
         {
             Run(root =>
             {
                 var path = global::YLFramework.Testing.PackageTestPaths.Physical(
                     Path.Combine(root, "SaveData/SaveSystemData.json"));
-                DateTime changedAt;
+                DateTime savedAt;
                 using (var store = Open(root))
                 {
                     store.CreateSaveItem(0);
-                    var borrowed = store.GetSaveItem(0);
+                    var snapshot = store.GetSaveItem(0);
                     var before = File.ReadAllBytes(path);
-                    changedAt = borrowed.LastSaveTime.AddHours(1);
-                    borrowed.DisplayName = "borrowed-name";
-                    borrowed.Note = "borrowed-note";
-                    borrowed.UpdateSaveTime(changedAt);
+                    savedAt = snapshot.LastSaveTime;
+                    snapshot.DisplayName = "snapshot-name";
+                    snapshot.Note = "snapshot-note";
+                    snapshot.UpdateSaveTime(savedAt.AddHours(1));
                     Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
 
-                    // 索引容器浅拷贝会携带其他槽的借出条目，不能把“不立即写盘”扩大为“永不持久化”。
+                    // 创建另一个槽会写入完整索引，不能顺带保存之前查询到的草稿。
                     store.CreateSaveItem(7);
 
-                    Assert.That(store.GetSaveItem(0), Is.SameAs(borrowed));
+                    Assert.That(store.GetSaveItem(0), Is.Not.SameAs(snapshot));
                     var committed = JObject.Parse(File.ReadAllText(path));
-                    Assert.That(committed["SaveItemDict"]["0"]["DisplayName"].Value<string>(),
-                        Is.EqualTo("borrowed-name"));
-                    Assert.That(committed["SaveItemDict"]["0"]["Note"].Value<string>(), Is.EqualTo("borrowed-note"));
+                    Assert.That(committed["SaveItemDict"]["0"]["DisplayName"], Is.Null);
+                    Assert.That(committed["SaveItemDict"]["0"]["Note"], Is.Null);
                 }
 
                 using (var reopened = Open(root))
                 {
                     Assert.That(reopened.GetAllSaveItems().Count, Is.EqualTo(2));
-                    Assert.That(reopened.GetSaveItem(0).DisplayName, Is.EqualTo("borrowed-name"));
-                    Assert.That(reopened.GetSaveItem(0).Note, Is.EqualTo("borrowed-note"));
-                    Assert.That(reopened.GetSaveItem(0).LastSaveTime, Is.EqualTo(changedAt));
+                    Assert.That(reopened.GetSaveItem(0).DisplayName, Is.Null);
+                    Assert.That(reopened.GetSaveItem(0).Note, Is.Null);
+                    Assert.That(reopened.GetSaveItem(0).LastSaveTime, Is.EqualTo(savedAt));
                     Assert.That(reopened.HasSaveItem(7), Is.True);
                     Assert.That(reopened.CurrentSaveId, Is.Null);
                 }
@@ -415,14 +539,14 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     store.CreateSaveItem(0);
                     Assert.That(store.RenameSaveItem(0, "owner-name"), Is.True);
                     Assert.That(store.SetSaveItemNote(0, "owner-note"), Is.True);
-                    var borrowed = store.GetSaveItem(0);
+                    var snapshot = store.GetSaveItem(0);
                     var external = JObject.Parse(File.ReadAllText(path));
                     external["SaveItemDict"]["0"]["DisplayName"] = "external-name";
                     external["SaveItemDict"]["0"]["Note"] = "external-note";
                     var externalJson = external.ToString(Formatting.Indented);
                     File.WriteAllText(path, externalJson);
 
-                    Assert.That(store.GetSaveItem(0), Is.SameAs(borrowed));
+                    Assert.That(store.GetSaveItem(0), Is.Not.SameAs(snapshot));
                     Assert.That(store.GetSaveItem(0).DisplayName, Is.EqualTo("owner-name"));
                     Assert.That(store.GetAllSaveItems().Single().Note, Is.EqualTo("owner-note"));
                     Assert.That(store.CurrentSaveId, Is.Null);
@@ -525,7 +649,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     }
 
                     Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path)), Is.EqualTo(before));
-                    Assert.That((object)store.LoadObject<Payload>("player", 0), Is.SameAs(previous));
+                    Assert.That((object)store.ReadObject<Payload>("player", 0).Value, Is.SameAs(previous));
                     Assert.That(Directory.GetFiles(global::YLFramework.Testing.PackageTestPaths.Physical(Path.GetDirectoryName(path)), "*.tmp-*").Length, Is.EqualTo(0));
                 }
             });
@@ -543,7 +667,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     canceled.Cancel();
                     Assert.Catch<OperationCanceledException>(() => ((Task)store.SaveObjectAsync(new Payload { Number = 9 }, "player", 0, canceled.Token)).GetAwaiter().GetResult());
                     Assert.That((bool)store.HasObject("player", 0), Is.False);
-                    Assert.That((object)store.LoadObject<Payload>("player", 0), Is.Null);
+                    Assert.That((object)store.ReadObject<Payload>("player", 0).Value, Is.Null);
                 }
             });
         }
@@ -556,20 +680,20 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 using var store = Open(root);
                 store.CreateSaveItem();
                 var original = new Payload { Number = 1 };
-                store.SaveObject(original, "Player");
-                Assert.That(store.ReadObject<Payload>("Player").Value, Is.SameAs(original));
-                bool distinct = !store.HasObject("player");
-                var alternate = store.ReadObject<Payload>("player");
+                store.SaveObject(original, "Player", 0);
+                Assert.That(store.ReadObject<Payload>("Player", 0).Value, Is.SameAs(original));
+                bool distinct = !store.HasObject("player", 0);
+                var alternate = store.ReadObject<Payload>("player", 0);
                 Assert.That(alternate.IsCached, Is.False);
                 Assert.That(alternate.Value?.Number, Is.EqualTo(distinct ? (int?)null : 1));
 
-                store.SaveObject(new Payload { Number = 2 }, "player");
-                Assert.That(store.LoadObject<Payload>("Player").Number, Is.EqualTo(distinct ? 1 : 2));
-                Assert.That(store.LoadObject<Payload>("player").Number, Is.EqualTo(2));
+                store.SaveObject(new Payload { Number = 2 }, "player", 0);
+                Assert.That(store.ReadObject<Payload>("Player", 0).Value.Number, Is.EqualTo(distinct ? 1 : 2));
+                Assert.That(store.ReadObject<Payload>("player", 0).Value.Number, Is.EqualTo(2));
                 store.ClearCache();
-                Assert.That(store.LoadObject<Payload>("Player").Number, Is.EqualTo(distinct ? 1 : 2));
-                Assert.That(store.DeleteObject("player"), Is.True);
-                Assert.That(store.LoadObject<Payload>("Player")?.Number, Is.EqualTo(distinct ? 1 : (int?)null));
+                Assert.That(store.ReadObject<Payload>("Player", 0).Value.Number, Is.EqualTo(distinct ? 1 : 2));
+                Assert.That(store.DeleteObject("player", 0), Is.True);
+                Assert.That(store.ReadObject<Payload>("Player", 0).Value?.Number, Is.EqualTo(distinct ? 1 : (int?)null));
             });
         }
 
@@ -609,8 +733,8 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 }
                 using (var store = Open(root))
                 {
-                    Assert.That((int)store.LoadObject<Payload>("player", 0).Number, Is.InRange(0, 38));
-                    Assert.That((int)store.LoadObject<Payload>("player", 1).Number, Is.InRange(1, 39));
+                    Assert.That((int)store.ReadObject<Payload>("player", 0).Value.Number, Is.InRange(0, 38));
+                    Assert.That((int)store.ReadObject<Payload>("player", 1).Value.Number, Is.InRange(1, 39));
                     Assert.That(Directory.GetFiles(global::YLFramework.Testing.PackageTestPaths.Physical(root), "*.tmp-*", SearchOption.AllDirectories).Length, Is.EqualTo(0));
                 }
             });
@@ -630,7 +754,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     store.CreateSaveItem(1);
                     store.SaveObject(new Payload { Number = 1 }, "player", 0);
                     store.ClearCache();
-                    var blocked = (Task<Payload>)store.LoadObjectAsync<Payload>("player", 0, CancellationToken.None);
+                    var blocked = store.ReadObjectAsync<Payload>("player", 0, CancellationToken.None);
                     Assert.That(converter.Entered.Wait(3000), Is.True);
                     var independent = Task.Run(() =>
                     {
@@ -647,7 +771,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     }
                     Task.WaitAll(blocked, independent);
                     Assert.That(progressed, Is.True, "A different slot should not wait for this slot's converter.");
-                    Assert.That((int)store.LoadObject<Payload>("player", 1).Number, Is.EqualTo(2));
+                    Assert.That((int)store.ReadObject<Payload>("player", 1).Value.Number, Is.EqualTo(2));
                 }
             });
         }
@@ -666,7 +790,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     store.CreateSaveItem();
                     store.SaveObject(new Payload { Number = 1 }, "player", 0);
                     store.ClearCache();
-                    var blocked = (Task<Payload>)store.LoadObjectAsync<Payload>("player", 0, CancellationToken.None);
+                    var blocked = store.ReadObjectAsync<Payload>("player", 0, CancellationToken.None);
                     Assert.That(converter.Entered.Wait(3000), Is.True);
                     var queued = (Task)store.DeleteSaveItemAsync(0, CancellationToken.None);
                     var closing = Task.Run(() => ((IDisposable)store).Dispose());
@@ -704,7 +828,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     using (var reopened = Open(root))
                     {
                         Assert.That((bool)reopened.HasSaveItem(0), Is.True);
-                        Assert.That((int)reopened.LoadObject<Payload>("player", 0).Number, Is.EqualTo(1));
+                        Assert.That((int)reopened.ReadObject<Payload>("player", 0).Value.Number, Is.EqualTo(1));
                     }
                 }
                 finally
@@ -731,7 +855,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 var backup = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path + ".bak"));
                 using (var store = Open(root))
                 {
-                    Assert.That((int)store.LoadObject<Payload>("player", 0).Number, Is.EqualTo(5));
+                    Assert.That((int)store.ReadObject<Payload>("player", 0).Value.Number, Is.EqualTo(5));
                     var failure = Assert.Catch(() => store.CreateSaveItem());
                     Assert.That(failure.GetType().Name, Is.EqualTo("SaveRecoveryRequiredException"));
                     Assert.That(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(path)), Is.EqualTo("damaged-index"));
@@ -760,7 +884,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     }
                     else
                     {
-                        store.SaveObject(value, "player");
+                        store.SaveObject(value, "player", 0);
                     }
                 }
 
@@ -771,7 +895,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 File.WriteAllText(path, "{\"Number\":\"bad\"}");
                 var primary = File.ReadAllBytes(path);
                 var backup = File.ReadAllBytes(path + ".bak");
-                var result = setting ? store.ReadGlobalSetting<Payload>("player") : store.ReadObject<Payload>("player");
+                var result = setting ? store.ReadGlobalSetting<Payload>("player") : store.ReadObject<Payload>("player", 0);
                 Assert.That(result.Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
                 Assert.That(result.Value.Number, Is.EqualTo(5));
 
@@ -779,12 +903,12 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 Assert.Throws<SaveRecoveryRequiredException>(() => Save(7));
                 CollectionAssert.AreEqual(primary, File.ReadAllBytes(path));
                 CollectionAssert.AreEqual(backup, File.ReadAllBytes(path + ".bak"));
-                string preserved = setting ? store.RestoreSettingBackup("player") : store.RestoreObjectBackup("player");
+                string preserved = setting ? store.RestoreSettingBackup("player") : store.RestoreObjectBackup("player", 0);
                 CollectionAssert.AreEqual(primary, File.ReadAllBytes(preserved));
                 CollectionAssert.AreEqual(backup, File.ReadAllBytes(path));
                 Save(8);
                 Assert.That((setting ? store.LoadGlobalSetting<Payload>("player") :
-                    store.LoadObject<Payload>("player")).Number, Is.EqualTo(8));
+                    store.ReadObject<Payload>("player", 0).Value).Number, Is.EqualTo(8));
             });
         }
 
@@ -818,14 +942,14 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 using var store = Open(root, settings);
                 store.CreateSaveItem();
                 store.SaveGlobalSetting(new Payload { Number = 1 }, "one");
-                store.SaveObject(new Payload { Number = 1 }, "one");
+                store.SaveObject(new Payload { Number = 1 }, "one", 0);
                 var path = Path.Combine(root, setting ? "Setting/one.json" : "SaveData/0/one.json");
                 var backup = path + ".bak";
                 File.Copy(path, backup);
                 File.WriteAllText(path, "{\"Number\":-1}");
                 store.ClearCache();
                 var result = setting ? store.ReadGlobalSetting<Payload>("one") :
-                    store.ReadObjectAsync<Payload>("one").GetAwaiter().GetResult();
+                    store.ReadObjectAsync<Payload>("one", 0).GetAwaiter().GetResult();
                 Assert.That(result.Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
 
                 void Write()
@@ -837,23 +961,23 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     }
                     else
                     {
-                        store.SaveObjectAsync(value, "one").GetAwaiter().GetResult();
+                        store.SaveObjectAsync(value, "one", 0).GetAwaiter().GetResult();
                     }
                 }
 
                 string Restore() => setting ? store.RestoreSettingBackup<Payload>("one") :
-                    store.RestoreObjectBackup<Payload>("one");
+                    store.RestoreObjectBackup<Payload>("one", 0);
 
                 Assert.Throws<SaveRecoveryRequiredException>(Write);
                 if (setting)
                 {
-                    store.SaveObject(new Payload { Number = 8 }, "one");
+                    store.SaveObject(new Payload { Number = 8 }, "one", 0);
                     Assert.Throws<InvalidOperationException>(() => store.RestoreSettingBackup<object>("one"));
                 }
                 else
                 {
                     store.SaveGlobalSetting(new Payload { Number = 8 }, "one");
-                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>("one"));
+                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>("one", 0));
                 }
 
                 File.WriteAllText(backup, "{\"Number\":-2}");
@@ -888,16 +1012,16 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 settings.Converters.Add(new UntypedPayloadConverter());
                 using var store = Open(root, settings);
                 store.CreateSaveItem();
-                store.SaveObject(new Payload { Number = 1 }, "player");
-                store.SaveObject(new Payload { Number = 2 }, "player");
+                store.SaveObject(new Payload { Number = 1 }, "player", 0);
+                store.SaveObject(new Payload { Number = 2 }, "player", 0);
                 var path = Path.Combine(root, "SaveData/0/player.json");
                 byte[] primary = File.ReadAllBytes(path);
                 byte[] backup = File.ReadAllBytes(path + ".bak");
 
-                Assert.Throws<InvalidDataException>(() => store.RestoreObjectBackup<Payload>("player"));
-                Assert.Throws<SaveRecoveryRequiredException>(() => store.SaveObject(new Payload(), "player"));
+                Assert.Throws<InvalidDataException>(() => store.RestoreObjectBackup<Payload>("player", 0));
+                Assert.Throws<SaveRecoveryRequiredException>(() => store.SaveObject(new Payload(), "player", 0));
                 store.ClearCache();
-                Assert.Throws<InvalidDataException>(() => store.ReadObject<Payload>("player"));
+                Assert.Throws<InvalidDataException>(() => store.ReadObject<Payload>("player", 0));
                 CollectionAssert.AreEqual(primary, File.ReadAllBytes(path));
                 CollectionAssert.AreEqual(backup, File.ReadAllBytes(path + ".bak"));
             });
@@ -922,7 +1046,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     }
                     else
                     {
-                        store.SaveObject(value, "player");
+                        store.SaveObject(value, "player", 0);
                     }
                     File.Copy(path, path + ".bak");
                     File.WriteAllText(path, "{\"Number\":-1}");
@@ -938,12 +1062,12 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 }
                 else
                 {
-                    Assert.Throws<SaveRecoveryRequiredException>(() => reopened.SaveObject(replacement, "player"));
+                    Assert.Throws<SaveRecoveryRequiredException>(() => reopened.SaveObject(replacement, "player", 0));
                 }
                 CollectionAssert.AreEqual(primary, File.ReadAllBytes(path));
                 CollectionAssert.AreEqual(backup, File.ReadAllBytes(path + ".bak"));
                 string preserved = setting ? reopened.RestoreSettingBackup<Payload>("player") :
-                    reopened.RestoreObjectBackup<Payload>("player");
+                    reopened.RestoreObjectBackup<Payload>("player", 0);
                 CollectionAssert.AreEqual(primary, File.ReadAllBytes(preserved));
                 CollectionAssert.AreEqual(backup, File.ReadAllBytes(path));
             });
@@ -958,29 +1082,29 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 using var store = Open(root);
                 store.CreateSaveItem();
                 var value = new Payload { Number = 5 };
-                store.SaveObject(value, original);
-                store.SaveObject(value, original);
-                bool distinct = !store.HasObject(alternate);
+                store.SaveObject(value, original, 0);
+                store.SaveObject(value, original, 0);
+                bool distinct = !store.HasObject(alternate, 0);
                 string path = Path.Combine(root, "SaveData/0", original + ".json");
                 File.WriteAllText(path, "{\"Number\":\"bad\"}");
                 store.ClearCache();
-                Assert.That(store.ReadObject<Payload>(original).Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+                Assert.That(store.ReadObject<Payload>(original, 0).Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
 
                 if (distinct)
                 {
-                    Assert.That(store.DeleteObject(alternate), Is.False);
-                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>(original));
-                    store.SaveObject(value, alternate);
-                    store.SaveObject(value, alternate);
-                    Assert.That(store.DeleteObject(alternate), Is.True);
-                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>(original));
+                    Assert.That(store.DeleteObject(alternate, 0), Is.False);
+                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>(original, 0));
+                    store.SaveObject(value, alternate, 0);
+                    store.SaveObject(value, alternate, 0);
+                    Assert.That(store.DeleteObject(alternate, 0), Is.True);
+                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>(original, 0));
                 }
                 else
                 {
-                    Assert.Throws<SaveRecoveryRequiredException>(() => store.SaveObject(new object(), alternate));
-                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>(alternate));
-                    store.RestoreObjectBackup<Payload>(alternate);
-                    store.SaveObject(value, original);
+                    Assert.Throws<SaveRecoveryRequiredException>(() => store.SaveObject(new object(), alternate, 0));
+                    Assert.Throws<InvalidOperationException>(() => store.RestoreObjectBackup<object>(alternate, 0));
+                    store.RestoreObjectBackup<Payload>(alternate, 0);
+                    store.SaveObject(value, original, 0);
                 }
             });
         }
@@ -993,7 +1117,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 using var store = Open(root);
                 store.CreateSaveItem();
                 var value = new Payload { Number = 1 };
-                store.SaveObject(value, "one");
+                store.SaveObject(value, "one", 0);
                 store.SaveGlobalSetting(value, "one");
                 foreach (string folder in new[] { "SaveData/0", "Setting" })
                 {
@@ -1002,12 +1126,12 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     File.WriteAllText(path, "{\"Number\":\"bad\"}");
                 }
                 store.ClearCache();
-                Assert.That(store.ReadObject<Payload>("one").Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+                Assert.That(store.ReadObject<Payload>("one", 0).Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
                 Assert.That(store.ReadGlobalSetting<Payload>("one").Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
 
-                Assert.That(store.DeleteObject("one"), Is.True);
+                Assert.That(store.DeleteObject("one", 0), Is.True);
                 store.DeleteAllSetting();
-                store.SaveObject(value, "one");
+                store.SaveObject(value, "one", 0);
                 store.SaveGlobalSetting(value, "one");
             });
         }
@@ -1028,14 +1152,14 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 var backup = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path + ".bak"));
                 using (var store = Open(root))
                 {
-                    Assert.That((int)store.LoadObject<Payload>("player", 0).Number, Is.EqualTo(5));
+                    Assert.That((int)store.ReadObject<Payload>("player", 0).Value.Number, Is.EqualTo(5));
                     Assert.That(Assert.Catch(() => store.SaveObject(new Payload { Number = 7 }, "player", 0)).GetType().Name, Is.EqualTo("SaveRecoveryRequiredException"));
                     var preserved = (string)store.RestoreObjectBackup("player", 0);
                     Assert.That(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(preserved)), Is.EqualTo("damaged-object"));
                     Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path)), Is.EqualTo(backup));
                     Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path + ".bak")), Is.EqualTo(backup));
                     store.SaveObject(new Payload { Number = 8 }, "player", 0);
-                    Assert.That((int)store.LoadObject<Payload>("player", 0).Number, Is.EqualTo(8));
+                    Assert.That((int)store.ReadObject<Payload>("player", 0).Value.Number, Is.EqualTo(8));
                 }
             });
         }
@@ -1087,9 +1211,57 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path)), Is.EqualTo(bytes));
                     Assert.That((string)item.DisplayName, Is.Null);
                     Assert.That((int)store.GetAllSaveItems().Count, Is.EqualTo(1));
-                    Assert.That((object)store.LoadObject<Payload>("player", 0), Is.SameAs(value));
+                    Assert.That((object)store.ReadObject<Payload>("player", 0).Value, Is.SameAs(value));
                     Assert.That(File.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(root, "SaveData/0/player.json"))), Is.True);
                 }
+            });
+        }
+
+        [Test]
+        public void ModelReadsPreserveRecoveryAndValidateCachedIdsAcrossAllEntrypoints()
+        {
+            Run(root =>
+            {
+                using var store = Open(root);
+                store.CreateSaveItem(0);
+                var model = store.CreateModel<Model>(5);
+                Assert.Throws<InvalidOperationException>(() => store.ReadModel<Model>());
+                Assert.That(store.ReadModel<Model>(0).Status, Is.EqualTo(SaveReadStatus.Missing));
+                store.CurrentSaveId = 0;
+                model.Score = 31;
+                store.SaveModel(model);
+                model.Score = 32;
+                store.SaveModelAsync(model).GetAwaiter().GetResult();
+                Assert.That(store.ReadModel<Model>().Status, Is.EqualTo(SaveReadStatus.Missing));
+                store.CurrentSaveId = 5;
+                store.ClearCache();
+                string path = global::YLFramework.Testing.PackageTestPaths.Physical(
+                    Path.Combine(root, "SaveData/5", SaveStore.ModelFileName + ".json"));
+                File.WriteAllText(path, "{broken");
+                var first = store.ReadModelAsync<Model>().GetAwaiter().GetResult();
+                Assert.That(first.Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+                Assert.That(first.IsCached, Is.False);
+                Assert.That(first.Value.Score, Is.EqualTo(31));
+                var cached = store.ReadModel<Model>(slotId: 5);
+                Assert.That(cached.IsCached, Is.True);
+                Assert.That(cached.Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+                Assert.That(cached.Value, Is.SameAs(first.Value));
+                var all = store.ReadAllModelsAsync<Model>().GetAwaiter().GetResult();
+                Assert.That(all.Single().Status, Is.EqualTo(SaveReadStatus.RecoveredFromBackup));
+                Assert.That(all[0].Value, Is.SameAs(first.Value));
+                Assert.Throws<SaveRecoveryRequiredException>(() => store.SaveModel(first.Value));
+                Assert.That(File.ReadAllText(path), Is.EqualTo("{broken"));
+                first.Value.Id = 0;
+                Assert.Throws<InvalidDataException>(() => store.ReadModel<Model>());
+                Assert.Throws<InvalidDataException>(() => store.ReadModelAsync<Model>().GetAwaiter().GetResult());
+                Assert.Throws<InvalidDataException>(() => store.ReadAllModelsAsync<Model>().GetAwaiter().GetResult());
+                string preserved = store.RestoreObjectBackup<Model>(SaveStore.ModelFileName, 5);
+                Assert.That(File.ReadAllText(preserved), Is.EqualTo("{broken"));
+                var restored = store.ReadModel<Model>();
+                Assert.That(restored.Status, Is.EqualTo(SaveReadStatus.Success));
+                Assert.That(restored.IsCached, Is.False);
+                Assert.That(restored.Value.Id, Is.EqualTo(5));
+                Assert.That(restored.Value.Score, Is.EqualTo(31));
             });
         }
 
@@ -1104,14 +1276,14 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     model.Score = 20;
                     store.SaveModel(model);
                     store.CurrentSaveId = 5;
-                    Assert.That((object)store.LoadModel<Model>(), Is.SameAs(model));
-                    Assert.That((object)store.LoadObject<Model>(SaveStore.ModelFileName, 5), Is.SameAs(model));
+                    Assert.That((object)store.ReadModel<Model>().Value, Is.SameAs(model));
+                    Assert.That((object)store.ReadObject<Model>(SaveStore.ModelFileName, 5).Value, Is.SameAs(model));
                     Assert.Catch<IOException>(() => store.CreateModel<Model>(5));
                 }
                 using (var store = Open(root))
                 {
-                    Assert.That((int)store.LoadModel<Model>().Id, Is.EqualTo(5));
-                    Assert.That((int)store.LoadModel<Model>().Score, Is.EqualTo(20));
+                    Assert.That((int)store.ReadModel<Model>().Value.Id, Is.EqualTo(5));
+                    Assert.That((int)store.ReadModel<Model>().Value.Score, Is.EqualTo(20));
                     store.DeleteSaveItem(5);
                     Assert.That((int?)store.CurrentSaveId, Is.Null);
                     Assert.That((bool)store.HasSaveItem(5), Is.False);
@@ -1175,7 +1347,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     }
                     using (var store = Open(root))
                     {
-                        Assert.That(store.LoadObject<Payload>("player", 0).Number, Is.EqualTo(4));
+                        Assert.That(store.ReadObject<Payload>("player", 0).Value.Number, Is.EqualTo(4));
                     }
 
                     Assert.That(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(root, "SaveData/SaveSystemData.json"))), Does.Not.Contain("$type"));
@@ -1201,7 +1373,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     store.SaveObject(new Payload { Number = 8 }, "player", 0);
                     store.ClearCache();
                     var caller = Thread.CurrentThread.ManagedThreadId;
-                    Assert.That((int)store.LoadObject<Payload>("player", 0).Number, Is.EqualTo(8));
+                    Assert.That((int)store.ReadObject<Payload>("player", 0).Value.Number, Is.EqualTo(8));
                     Assert.That(converter.ReadThread, Is.EqualTo(caller));
                 }
             });
@@ -1218,7 +1390,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     store.CreateSaveItem();
                     store.SaveObject(new StringPayload { Text = Text }, "player", 0);
                     store.ClearCache();
-                    Assert.That((string)store.LoadObject<StringPayload>("player", 0).Text, Is.EqualTo(Text));
+                    Assert.That((string)store.ReadObject<StringPayload>("player", 0).Value.Text, Is.EqualTo(Text));
                 }
             });
         }
@@ -1232,7 +1404,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 {
                     store.CreateSaveItem();
                     Directory.CreateDirectory(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(root, "SaveData/0/player.json")));
-                    Assert.Catch<UnauthorizedAccessException>(() => store.LoadObject<Payload>("player", 0));
+                    Assert.Catch<UnauthorizedAccessException>(() => store.ReadObject<Payload>("player", 0));
                 }
             });
         }
@@ -1276,7 +1448,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     store.CreateSaveItem();
                     store.SaveObject(new Payload { Number = 1 }, "player", 0);
                     store.ClearCache();
-                    var blocked = store.LoadObjectAsync<Payload>("player", 0);
+                    var blocked = store.ReadObjectAsync<Payload>("player", 0);
                     Assert.That(converter.Entered.Wait(3000), Is.True);
                     var queued = store.SaveObjectAsync(new Payload { Number = 99 }, "player", 0, cancellation.Token);
                     cancellation.Cancel();
@@ -1288,8 +1460,8 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     {
                         converter.Release.Set();
                     }
-                    Assert.That(blocked.GetAwaiter().GetResult().Number, Is.EqualTo(1));
-                    Assert.That(store.LoadObject<Payload>("player", 0).Number, Is.EqualTo(1));
+                    Assert.That(blocked.GetAwaiter().GetResult().Value.Number, Is.EqualTo(1));
+                    Assert.That(store.ReadObject<Payload>("player", 0).Value.Number, Is.EqualTo(1));
                     Assert.That(JObject.Parse(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(root, "SaveData/0/player.json"))))["Number"].Value<int>(), Is.EqualTo(1));
                 }
             });
@@ -1333,10 +1505,10 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     first.Score = 30;
                     store.SaveModelAsync(first).GetAwaiter().GetResult();
                     store.ClearCache();
-                    var all = store.LoadAllModelsAsync<Model>().GetAwaiter().GetResult();
-                    Assert.That(all.Select(model => model.Id).ToArray(), Is.EqualTo(new[] { 3, 9 }));
-                    Assert.That(all.Select(model => model.Score).ToArray(), Is.EqualTo(new[] { 30, 90 }));
-                    Assert.That(store.LoadObject<Model>(SaveStore.ModelFileName, 3), Is.SameAs(all[0]));
+                    var all = store.ReadAllModelsAsync<Model>().GetAwaiter().GetResult();
+                    Assert.That(all.Select(result => result.Value.Id).ToArray(), Is.EqualTo(new[] { 3, 9 }));
+                    Assert.That(all.Select(result => result.Value.Score).ToArray(), Is.EqualTo(new[] { 30, 90 }));
+                    Assert.That(store.ReadObject<Model>(SaveStore.ModelFileName, 3).Value, Is.SameAs(all[0].Value));
                     Assert.That(store.CurrentSaveId, Is.Null);
                 }
             });
@@ -1409,13 +1581,13 @@ namespace YLFramework.Tests.Extensions.Data.Save
                         if (committed)
                         {
                             Assert.That(JObject.Parse(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(path)))["Text"].Value<string>().Length, Is.EqualTo(16 * 1024 * 1024));
-                            Assert.That(store.LoadObject<StringPayload>("player", 0), Is.SameAs(replacement));
+                            Assert.That(store.ReadObject<StringPayload>("player", 0).Value, Is.SameAs(replacement));
                             Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path + ".bak")), Is.EqualTo(before));
                         }
                         else
                         {
                             Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path)), Is.EqualTo(before));
-                            Assert.That(store.LoadObject<StringPayload>("player", 0), Is.SameAs(previous));
+                            Assert.That(store.ReadObject<StringPayload>("player", 0).Value, Is.SameAs(previous));
                         }
                         Assert.That(Directory.GetFiles(global::YLFramework.Testing.PackageTestPaths.Physical(Path.GetDirectoryName(path)), "*.tmp-*").Length, Is.EqualTo(0));
                     }
@@ -1439,7 +1611,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     var error = Assert.Catch(() => store.SaveObject(new Payload { Number = 99 }, "player", 0));
                     Assert.That(error is IOException || error is UnauthorizedAccessException, Is.True);
                     Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(path)), Is.EqualTo(before));
-                    Assert.That(store.LoadObject<Payload>("player", 0), Is.SameAs(previous));
+                    Assert.That(store.ReadObject<Payload>("player", 0).Value, Is.SameAs(previous));
                     Assert.That(Directory.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(path + ".bak")), Is.True);
                     Assert.That(Directory.GetFiles(global::YLFramework.Testing.PackageTestPaths.Physical(Path.GetDirectoryName(path)), "*.tmp-*").Length, Is.EqualTo(0));
                 }
@@ -1457,10 +1629,10 @@ namespace YLFramework.Tests.Extensions.Data.Save
                     model.DateText = "2026-01-02T03:04:05+03:00";
                     store.SaveModel(model);
                     store.ClearCache();
-                    Assert.That(store.LoadModel<Model>(3).DateText, Is.EqualTo("2026-01-02T03:04:05+03:00"));
+                    Assert.That(store.ReadModel<Model>(3).Value.DateText, Is.EqualTo("2026-01-02T03:04:05+03:00"));
                     File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(root, "SaveData/3/" + SaveStore.ModelFileName + ".json")), "{\"Id\":99,\"Score\":1}");
                     store.ClearCache();
-                    Assert.Catch<InvalidDataException>(() => store.LoadModel<Model>(3));
+                    Assert.Catch<InvalidDataException>(() => store.ReadModel<Model>(3));
                 }
             });
         }

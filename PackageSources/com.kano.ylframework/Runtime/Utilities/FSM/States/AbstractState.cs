@@ -1,5 +1,3 @@
-using System;
-
 namespace YLFramework.FSM
 {
     /// <summary>
@@ -8,7 +6,7 @@ namespace YLFramework.FSM
     /// 回收时通过 DeInit 清空这些引用；生命周期方法全部由 FSM 驱动，派生类覆写对应的 OnXxx 即可。
     /// </summary>
     /// <typeparam name="TStateId">状态 ID 类型。</typeparam>
-    public abstract class AbstractState<TStateId> : IState
+    public abstract class AbstractState<TStateId> : IState<TStateId>
     {
         /// <summary>所属状态机；注册后可用，回收后为 null。</summary>
         protected Fsm<TStateId> StateMachine;
@@ -20,27 +18,11 @@ namespace YLFramework.FSM
         protected IFsmOwner Owner;
 
         /// <inheritdoc />
-        public virtual void Init(params object[] args)
+        public virtual void Init(Fsm<TStateId> machine, TStateId id, IFsmOwner owner)
         {
-            if (args == null)
-            {
-                throw new Exception("FrameWorkError: 状态机状态初始化参数为空!");
-            }
-
-            if (args.Length > 0)
-            {
-                StateMachine = args[0] as Fsm<TStateId>;
-            }
-
-            if (args.Length > 1)
-            {
-                StateId = args[1] is TStateId ? (TStateId)args[1] : default;
-            }
-
-            if (args.Length > 2)
-            {
-                Owner = args[2] as IFsmOwner;
-            }
+            StateMachine = machine;
+            StateId = id;
+            Owner = owner;
         }
 
         /// <inheritdoc />
@@ -52,43 +34,43 @@ namespace YLFramework.FSM
         }
 
         /// <inheritdoc />
-        bool IState.Condition()
+        bool IState<TStateId>.Condition()
         {
             return OnCondition();
         }
 
         /// <inheritdoc />
-        void IState.Enter()
+        void IState<TStateId>.Enter()
         {
             OnEnter();
         }
 
         /// <inheritdoc />
-        void IState.Update()
+        void IState<TStateId>.Update()
         {
             OnUpdate();
         }
 
         /// <inheritdoc />
-        void IState.LateUpdate()
+        void IState<TStateId>.LateUpdate()
         {
             OnLateUpdate();
         }
 
         /// <inheritdoc />
-        void IState.FixedUpdate()
+        void IState<TStateId>.FixedUpdate()
         {
             OnFixedUpdate();
         }
 
         /// <summary>OnGUI 生命周期回调；由 FSM 驱动，派生类覆写即可，不建议外部直接调用。</summary>
-        // 此方法同时是 IState.OnGUI 的隐式实现，必须为 public；其余生命周期通过显式实现收敛为 protected OnXxx。
+        // 此方法同时是 IState<TStateId>.OnGUI 的隐式实现，必须为 public；其余生命周期通过显式实现收敛为 protected OnXxx。
         public virtual void OnGUI()
         {
         }
 
         /// <inheritdoc />
-        void IState.Exit()
+        void IState<TStateId>.Exit()
         {
             OnExit();
         }

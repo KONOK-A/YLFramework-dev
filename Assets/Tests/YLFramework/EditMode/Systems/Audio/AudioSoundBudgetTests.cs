@@ -75,9 +75,9 @@ namespace YLFramework.Tests.Audio
         {
             AudioKit.SoundConcurrency = Concurrency(scope == 1 ? 0 : 3, scope == 0 ? 0 : 2, policy);
             var finished = 0;
-            var other = AudioKit.PlaySound(_other, Options(10), (_, __) => finished++);
-            var oldestClip = AudioKit.PlaySound(_clip, Options(10), (_, __) => finished++);
-            var newestClip = AudioKit.PlaySound(_clip, Options(20), (_, __) => finished++);
+            var other = AudioKit.PlaySound(_other, Options(10), onFinished: (_, __) => finished++);
+            var oldestClip = AudioKit.PlaySound(_clip, Options(10), onFinished: (_, __) => finished++);
+            var newestClip = AudioKit.PlaySound(_clip, Options(20), onFinished: (_, __) => finished++);
             other.Pause();
             oldestClip.Pause();
             newestClip.Pause();
@@ -771,7 +771,7 @@ namespace YLFramework.Tests.Audio
                 var voice = AudioKit.PlayVoiceWithOptions(_clip, options);
                 var at = AudioKit.PlayVoiceAt(_clip, Vector3.one, options);
                 var following = AudioKit.PlayVoiceFollowing(_clip, target.transform, options);
-                var crossfade = AudioKit.CrossFadeMusic(_other, 1f, options);
+                var crossfade = AudioKit.CrossFadeMusic(_other, new MusicTransition(1f), options);
                 Assert.IsTrue(music.IsValid);
                 Assert.AreEqual(0, music.Voice.Options.Priority);
                 Assert.IsFalse(voice.IsValid);

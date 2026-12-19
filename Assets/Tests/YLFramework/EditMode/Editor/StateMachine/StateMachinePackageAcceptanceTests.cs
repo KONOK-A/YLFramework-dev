@@ -267,10 +267,12 @@ namespace YLFramework.StateMachine.Acceptance
             var asset = CreatePlayerConfiguration(run);
             string path = AssetDatabase.GetAssetPath(asset);
             string guid = AssetDatabase.AssetPathToGUID(path);
-            asset.layers.Add("Nested");
-            asset.originGuid = guid;
-            asset.viewPosition = new Vector3(20, 40, 0);
-            asset.viewScale = Vector3.one * 0.6f;
+            var nestedRect = asset.GetStateNodeData("Nested").rect;
+            var view = Context.Instance.GetView(asset);
+            view.Layers.Add("Nested");
+            view.Position = new Vector3(20, 40, 0);
+            view.Scale = Vector3.one * 0.6f;
+            view.HasViewport = true;
             var transition = asset.GetTransitionData("Idle", "Nested");
             transition.autoSwitch = automatic;
             transition.groupConditions.Add(new GroupCondition
@@ -313,10 +315,11 @@ namespace YLFramework.StateMachine.Acceptance
                 var reopened = AssetDatabase.LoadAssetAtPath<RuntimeFsmController>(path);
                 Assert.That(ReferenceEquals(reopened, asset), Is.False);
                 Assert.That(AssetDatabase.AssetPathToGUID(path), Is.EqualTo(guid));
-                Assert.That(reopened.layers, Is.EqualTo(new[] { "Nested" }));
-                Assert.That(reopened.originGuid, Is.EqualTo(guid));
-                Assert.That(reopened.viewPosition, Is.EqualTo(new Vector3(20, 40, 0)));
-                Assert.That(reopened.viewScale, Is.EqualTo(Vector3.one * 0.6f));
+                var restoredView = Context.Instance.GetView(reopened);
+                Assert.That(restoredView.Layers, Is.EqualTo(new[] { "Nested" }));
+                Assert.That(restoredView.Position, Is.EqualTo(new Vector3(20, 40, 0)));
+                Assert.That(restoredView.Scale, Is.EqualTo(Vector3.one * 0.6f));
+                Assert.That(reopened.GetStateNodeData("Nested").rect, Is.EqualTo(nestedRect));
                 Assert.That(reopened.GetDefaultStateNodeData(string.Empty).name, Is.EqualTo("Idle"));
                 Assert.That(reopened.GetDefaultStateNodeData("Nested").name, Is.EqualTo("Child"));
                 Assert.That(reopened.GetStateNodeData("Nested").isSubStateMachine, Is.True);

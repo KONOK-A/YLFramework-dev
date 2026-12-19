@@ -93,7 +93,7 @@ namespace YLFramework.Tests.Audio
         {
             var resource = new Resource();
             var finishes = 0;
-            var handle = AudioKit.PlaySoundWithSnapshot(_clip, AudioPlaybackOptions.Defaults, (_, original) =>
+            var handle = AudioKit.PlaySoundWithSnapshot(_clip, AudioPlaybackOptions.Defaults, onFinished: (_, original) =>
             {
                 finishes++;
                 Assert.IsTrue(original.IsValid);
@@ -111,7 +111,7 @@ namespace YLFramework.Tests.Audio
             var missing = new Resource();
             var options = AudioPlaybackOptions.Defaults;
             options.Loop = true;
-            var lost = AudioKit.PlaySoundWithSnapshot(_clip, options, (_, __) => finishes++, resource: new AudioResourceLease(missing));
+            var lost = AudioKit.PlaySoundWithSnapshot(_clip, options, onFinished: (_, __) => finishes++, resource: new AudioResourceLease(missing));
             Object.Destroy(lost.Voice.Source);
             yield return null;
             yield return null;
@@ -173,12 +173,12 @@ namespace YLFramework.Tests.Audio
                 var started = 0;
                 var finishes = 0;
                 AudioHandle observed = default;
-                handle = AudioKit.PlaySoundWithSnapshot(clip, AudioPlaybackOptions.Defaults, (_, __) => finishes++,
-                    (_, original) =>
+                handle = AudioKit.PlaySoundWithSnapshot(clip, AudioPlaybackOptions.Defaults,
+                    onStarted: (_, original) =>
                     {
                         started++;
                         observed = original;
-                    }, resource: new AudioResourceLease(resource));
+                    }, onFinished: (_, __) => finishes++, resource: new AudioResourceLease(resource));
                 var initialState = clip.loadState;
                 var initialPlaying = handle.IsPlaying;
                 Assert.AreEqual(1, started, "Started remains the synchronous Source.Play submission notification.");

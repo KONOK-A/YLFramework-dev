@@ -22,9 +22,6 @@ namespace YLFramework.Core.Tests
     {
         private sealed class TestModule : Module
         {
-            public override void OnStart()
-            {
-            }
         }
 
         private TestModule _module;

@@ -139,12 +139,13 @@ namespace YLFramework.Editor.Resource
         internal sealed class BuildPreflight
         {
             internal BuildPreflight(BuildTarget target, string profileId, string profileName, ScriptableObject builder,
-                bool isRemoteCatalogEnabled, IReadOnlyList<BuildCheck> checks)
+                int builderIndex, bool isRemoteCatalogEnabled, IReadOnlyList<BuildCheck> checks)
             {
                 Target = target;
                 ProfileId = profileId;
                 ProfileName = profileName;
                 Builder = builder;
+                BuilderIndex = builderIndex;
                 BuilderName = builder ? builder.name : null;
                 IsRemoteCatalogEnabled = isRemoteCatalogEnabled;
                 Checks = checks;
@@ -159,6 +160,10 @@ namespace YLFramework.Editor.Resource
                 get;
             }
             internal string ProfileName
+            {
+                get;
+            }
+            internal int BuilderIndex
             {
                 get;
             }
@@ -312,7 +317,7 @@ namespace YLFramework.Editor.Resource
                 "请在构建内容前保存打开的场景。", sceneAsset);
 
             return new BuildPreflight(EditorUserBuildSettings.activeBuildTarget, profileId, profileName, builder,
-                settings && settings.BuildRemoteCatalog, checks);
+                settings ? settings.ActivePlayerDataBuilderIndex : -1, settings && settings.BuildRemoteCatalog, checks);
         }
 
         private static ScriptableObject ReadPlayerBuilder(AddressableAssetSettings settings)
@@ -322,9 +327,10 @@ namespace YLFramework.Editor.Resource
             return builders != null && index >= 0 && index < builders.Count ? builders[index] : null;
         }
 
-        private static BuildPreflight RequireBuild(AddressableAssetSettings settings)
+        private static BuildPreflight RequireBuild(AddressableAssetSettings settings, Action<BuildPreflight> verify = null)
         {
             var preflight = InspectBuild(settings);
+            verify?.Invoke(preflight);
             var blocker = preflight.Checks.FirstOrDefault(check => check.State == BuildCheckState.Blocked);
             if (blocker != null)
             {
@@ -338,6 +344,10 @@ namespace YLFramework.Editor.Resource
                     }
                 }
                 throw new InvalidOperationException(message);
+            }
+            if (!preflight.CanBuild)
+            {
+                throw new InvalidOperationException("构建预检尚未完成，请重新检查。");
             }
             return preflight;
         }
@@ -370,11 +380,15 @@ namespace YLFramework.Editor.Resource
 
         /// <summary>构建当前官方配置，并以拒绝覆盖的方式保存该 Player/平台对应的官方内容状态文件。</summary>
         public static ResourceEditorBuildReport BuildContent(AddressableAssetSettings settings, string contentStateArchivePath,
-            CancellationToken cancellation = default)
+            CancellationToken cancellation = default) =>
+            BuildContent(settings, contentStateArchivePath, cancellation, null);
+
+        internal static ResourceEditorBuildReport BuildContent(AddressableAssetSettings settings, string contentStateArchivePath,
+            CancellationToken cancellation, Action<BuildPreflight> verify)
         {
             var archive = RequireNewStatePath(contentStateArchivePath);
             cancellation.ThrowIfCancellationRequested();
-            var preflight = RequireBuild(settings);
+            var preflight = RequireBuild(settings, verify);
             _isBuilding = true;
             try
             {
@@ -415,10 +429,10 @@ namespace YLFramework.Editor.Resource
             BuildContentUpdate(settings, previousContentStatePath, null, cancellation);
 
         internal static ResourceEditorBuildReport BuildContentUpdate(AddressableAssetSettings settings, string previousContentStatePath,
-            string expectedArchiveHash, CancellationToken cancellation)
+            string expectedArchiveHash, CancellationToken cancellation, Action<BuildPreflight> verify = null)
         {
             cancellation.ThrowIfCancellationRequested();
-            var preflight = RequireBuild(settings);
+            var preflight = RequireBuild(settings, verify);
             _isBuilding = true;
             try
             {
@@ -497,9 +511,13 @@ namespace YLFramework.Editor.Resource
             if (!ResourcePlayModeScripts.IsProjectDefault(settings) ||
                 ResourceGroupPolicyEdits.ReadActiveProfileId(settings) != preflight.ProfileId ||
                 EditorUserBuildSettings.activeBuildTarget != preflight.Target ||
+                settings.profileSettings?.GetProfileName(preflight.ProfileId) != preflight.ProfileName ||
+                settings.BuildRemoteCatalog != preflight.IsRemoteCatalogEnabled ||
+                settings.ActivePlayerDataBuilderIndex != preflight.BuilderIndex ||
+                !preflight.Builder || preflight.Builder.name != preflight.BuilderName ||
                 ReadPlayerBuilder(settings) != preflight.Builder)
             {
-                throw new InvalidOperationException($"{operation}期间，Addressables 设置、Profile、目标平台或构建器发生变化。");
+                throw new InvalidOperationException($"{operation}期间，Addressables 设置、Profile、目标平台、远端 Catalog 开关或构建器发生变化。");
             }
         }
 

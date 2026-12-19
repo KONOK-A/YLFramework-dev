@@ -66,8 +66,8 @@ namespace YLFramework.Editor.Resource
                     var path = ResourceEditorOperations.ValidateArchiveSelection(_settings, SelectedArchive(isUpdate), isUpdate);
                     var expectedArchiveHash = isUpdate ? ReadArchiveHash(path) : null;
                     var context = _preflight;
-                    var revision = _revision;
-                    var builder = _settings.ActivePlayerDataBuilderIndex;
+                    // 无事件的条目编辑也会改变 Addressables 内容，不能沿用旧确认。
+                    var revision = (_window._buildRevision, _settings.currentHash);
                     var dialog = Styled(new VisualElement { name = "workbench-build-confirmation" }, "yl-card", "yl-entry-edit-dialog");
                     var title = isUpdate ? "确认构建内容更新" : "确认全量构建";
                     dialog.Add(Styled(LiteralLabel(title), "yl-card-title", "yl-entry-edit-title"));
@@ -99,7 +99,7 @@ namespace YLFramework.Editor.Resource
 
                     var cancel = AddAction(buttons, "workbench-build-cancel", "取消", Cancel);
                     AddAction(buttons, "workbench-build-confirm", isUpdate ? "构建更新" : "开始构建",
-                        () => QueueBuild(dialog, isUpdate, path, expectedArchiveHash, context, revision, builder), "yl-primary",
+                        () => QueueBuild(dialog, isUpdate, path, expectedArchiveHash, context, revision), "yl-primary",
                         isUpdate ? "使用确认的历史归档构建内容更新。" : "执行全量构建并写入确认的新归档路径。");
 
                     _confirmationOwner = isUpdate ? _updateBuild : _fullBuild;
@@ -140,7 +140,7 @@ namespace YLFramework.Editor.Resource
             }
 
             private void QueueBuild(VisualElement dialog, bool isUpdate, string path, string expectedArchiveHash,
-                BuildPreflight context, int revision, int builder)
+                BuildPreflight context, (int Events, Hash128 Content) revision)
             {
                 if (_window._pendingDeliveryBuild != null || _confirmation?.Contains(dialog) != true)
                 {
@@ -153,7 +153,7 @@ namespace YLFramework.Editor.Resource
                 var heading = isUpdate ? _updateHeading : _fullHeading;
                 var focusAnchor = shouldTransferFocus ? heading : null;
                 var build = new PendingDeliveryBuild(_window, this, isUpdate, focusAnchor,
-                    changed => RunBuild(isUpdate, path, expectedArchiveHash, context, revision, builder, changed));
+                    () => RunBuild(isUpdate, path, expectedArchiveHash, context, revision));
                 _window._pendingDeliveryBuild = build;
                 try
                 {
@@ -200,7 +200,7 @@ namespace YLFramework.Editor.Resource
             }
 
             private void RunBuild(bool isUpdate, string path, string expectedArchiveHash,
-                BuildPreflight context, int revision, int builder, bool hasDetachedViewChanged)
+                BuildPreflight context, (int Events, Hash128 Content) revision)
             {
                 const string ContextChanged = "构建环境或归档已变化。请重新确认后构建。";
                 var hasStarted = false;
@@ -212,37 +212,28 @@ namespace YLFramework.Editor.Resource
                         return;
                     }
 
-                    var current = _window._delivery;
-                    BuildPreflight preflight;
-                    if (current != null)
+                    // 执行入口负责重新完整检查；界面用同一份结果更新检查项和核对已确认的上下文。
+                    void Verify(BuildPreflight preflight)
                     {
-                        current.CheckBuild(validateConfiguration: true);
-                        preflight = current._preflight;
-                    }
-                    else
-                    {
-                        preflight = ResourceEditorOperations.InspectBuild(_settings);
-                    }
-                    var blocker = BuildBlocker(isUpdate, _settings, preflight, "构建条件已变化。请处理受阻项后重新检查。");
-                    if (blocker != null)
-                    {
-                        ReportBuildStatus(isUpdate, blocker, isError: true);
-                        return;
-                    }
-
-                    var currentPath = ResourceEditorOperations.ValidateArchiveSelection(
-                        _settings, SelectedArchive(isUpdate), isUpdate);
-                    if (hasDetachedViewChanged || revision != _revision || !SameBuildContext(context, preflight) ||
-                        builder != _settings.ActivePlayerDataBuilderIndex || currentPath != path)
-                    {
-                        ReportBuildStatus(isUpdate, ContextChanged, isError: true);
-                        return;
+                        _window._delivery?.ShowPreflight(preflight, validateConfiguration: true);
+                        var blocker = BuildBlocker(isUpdate, _settings, preflight, "构建条件已变化。请处理受阻项后重新检查。");
+                        if (blocker != null)
+                        {
+                            throw new InvalidOperationException(blocker);
+                        }
+                        var currentPath = ResourceEditorOperations.ValidateArchiveSelection(
+                            _settings, SelectedArchive(isUpdate), isUpdate);
+                        if (_window.settings != _settings || currentPath != path || !SameBuildContext(context, preflight) ||
+                            revision.Events != _window._buildRevision || revision.Content != _settings.currentHash)
+                        {
+                            throw new InvalidOperationException(ContextChanged);
+                        }
+                        hasStarted = true;
                     }
 
-                    hasStarted = true;
                     var report = isUpdate
-                        ? ResourceEditorOperations.BuildContentUpdate(_settings, path, expectedArchiveHash, default)
-                        : ResourceEditorOperations.BuildContent(_settings, path);
+                        ? ResourceEditorOperations.BuildContentUpdate(_settings, path, expectedArchiveHash, default, Verify)
+                        : ResourceEditorOperations.BuildContent(_settings, path, default, Verify);
                     _window.RecordBuildReceipt(_settings, report, DateTimeOffset.Now);
                     ReportBuildStatus(isUpdate, isUpdate ? "已完成内容更新。" : "已完成全量构建并归档状态。");
                 }

@@ -22,22 +22,14 @@ namespace YLFramework.Localization
         public LocalizedString StringReference
         {
             get => _stringReference;
-            set
-            {
-                _stringReference = value;
-                Rebind();
-            }
+            set => SetTemplate(ref _stringReference, value);
         }
 
         /// <summary>可选官方字体引用；为空则保留 Text 原字体。</summary>
         public LocalizedFont FontReference
         {
             get => _fontReference;
-            set
-            {
-                _fontReference = value;
-                Rebind();
-            }
+            set => SetTemplate(ref _fontReference, value);
         }
 
         /// <summary>本轮私有字符串绑定，用于配置业务局部变量。</summary>
@@ -46,6 +38,9 @@ namespace YLFramework.Localization
         /// <inheritdoc/>
         protected override void CreateBindings(LocalizationSession session) =>
             _binding.Bind(this, session, _stringReference, _fontReference);
+
+        /// <inheritdoc/>
+        protected internal override void RebindConfigured(LocalizationSession session) => CreateBindings(session);
 
         /// <inheritdoc/>
         protected override void RestoreValues() => _binding.Restore();

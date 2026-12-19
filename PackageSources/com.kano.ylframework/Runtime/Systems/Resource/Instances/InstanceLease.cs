@@ -5,7 +5,7 @@ using UnityEngine;
 namespace YLFramework.Resource
 {
     /// <summary>不可复用的一次实例身份；旧 Lease 不能操作下一次 checkout。</summary>
-    public sealed class InstanceLease : IDisposable, IResourceLease
+    public sealed class InstanceLease : IDisposable, IBudgetedResourceLease
     {
         private readonly InstanceCache _cache;
         private List<ResourceRequest<bool>> _closing;

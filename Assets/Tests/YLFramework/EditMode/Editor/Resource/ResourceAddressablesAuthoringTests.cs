@@ -45,6 +45,18 @@ namespace YLFramework.Tests.Resource
             _settings.DisableCatalogUpdateOnStartup = true;
         }
 
+        private ResourceWorkbenchWindow OpenBatchWindow()
+        {
+            Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
+            _batchSelection = Selection.objects;
+            Selection.objects = new Object[] { _settings };
+            ResourceWorkbenchWindow.OpenWorkbench();
+            _batchWindow = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+            _batchWindow.ShowTab();
+            _batchWindow.Focus();
+            return _batchWindow;
+        }
+
         private void RestoreBatchWindow()
         {
             if (_batchWindow)
@@ -152,14 +164,9 @@ namespace YLFramework.Tests.Resource
             const string label = "introduced-externally";
             var guid = Add("external-label", "labels/external").guid;
             var group = _settings.DefaultGroup;
-            var previousSelection = Selection.objects;
-            ResourceWorkbenchWindow window = null;
             try
             {
-                Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
-                Selection.objects = new Object[] { _settings };
-                ResourceWorkbenchWindow.OpenWorkbench();
-                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var window = OpenBatchWindow();
                 var deadline = EditorApplication.timeSinceStartup + 30;
                 while (window.rootVisualElement.Q("workbench-shell")?.panel == null)
                 {
@@ -218,11 +225,7 @@ namespace YLFramework.Tests.Resource
             }
             finally
             {
-                if (window)
-                {
-                    window.Close();
-                }
-                Selection.objects = previousSelection;
+                RestoreBatchWindow();
             }
         }
 
@@ -241,16 +244,9 @@ namespace YLFramework.Tests.Resource
             _settings.AddLabel(DeletedRemoval, postEvent: false);
             _settings.AddLabel(Retained, postEvent: false);
             Assert.That(entry.SetLabel(DeletedRemoval, true, postEvent: false), Is.True);
-            _batchSelection = Selection.objects;
             try
             {
-                Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
-                Selection.objects = new Object[] { _settings };
-                ResourceWorkbenchWindow.OpenWorkbench();
-                var window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
-                _batchWindow = window;
-                window.ShowTab();
-                window.Focus();
+                var window = OpenBatchWindow();
                 var root = window.rootVisualElement;
                 yield return WaitForLivePreview(() => EditorWindow.focusedWindow == window &&
                     root.Q("workbench-shell")?.panel != null);
@@ -325,16 +321,9 @@ namespace YLFramework.Tests.Resource
             var firstGuid = Add("batch-first", "batch/first").guid;
             var secondGuid = Add("batch-second", "batch/second").guid;
             var group = _settings.DefaultGroup;
-            _batchSelection = Selection.objects;
             try
             {
-                Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
-                Selection.objects = new Object[] { _settings };
-                ResourceWorkbenchWindow.OpenWorkbench();
-                var window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
-                _batchWindow = window;
-                window.ShowTab();
-                window.Focus();
+                var window = OpenBatchWindow();
                 var root = window.rootVisualElement;
                 yield return WaitForLivePreview(() => root.Q("workbench-shell")?.panel != null);
 
@@ -421,17 +410,12 @@ namespace YLFramework.Tests.Resource
             var group = _settings.DefaultGroup;
             var path = AssetDatabase.GUIDToAssetPath(firstGuid);
             var contents = File.ReadAllBytes(path);
-            var previousSelection = Selection.objects;
-            ResourceWorkbenchWindow window = null;
             try
             {
-                Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
-                Selection.objects = new Object[] { _settings };
-                ResourceWorkbenchWindow.OpenWorkbench();
-                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var window = OpenBatchWindow();
                 var root = window.rootVisualElement;
-                yield return WaitForLivePreview(() => root.Q("workbench-shell")?.panel != null);
-                window.Focus();
+                yield return WaitForLivePreview(() => EditorWindow.focusedWindow == window &&
+                    root.Q("workbench-shell")?.panel != null && !EditorApplication.isUpdating);
 
                 var applied = 0;
                 var dialog = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.SimplifyAddress,
@@ -477,11 +461,7 @@ namespace YLFramework.Tests.Resource
             }
             finally
             {
-                if (window)
-                {
-                    window.Close();
-                }
-                Selection.objects = previousSelection;
+                RestoreBatchWindow();
             }
         }
 
@@ -491,17 +471,12 @@ namespace YLFramework.Tests.Resource
             Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
             var guid = Add("remove-keyboard", "remove/keyboard").guid;
             var group = _settings.DefaultGroup;
-            var previousSelection = Selection.objects;
-            ResourceWorkbenchWindow window = null;
             try
             {
-                Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
-                Selection.objects = new Object[] { _settings };
-                ResourceWorkbenchWindow.OpenWorkbench();
-                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var window = OpenBatchWindow();
                 var root = window.rootVisualElement;
-                yield return WaitForLivePreview(() => root.Q("workbench-shell")?.panel != null);
-                window.Focus();
+                yield return WaitForLivePreview(() => EditorWindow.focusedWindow == window &&
+                    root.Q("workbench-shell")?.panel != null && !EditorApplication.isUpdating);
 
                 var applied = 0;
                 var cancelled = 0;
@@ -563,11 +538,7 @@ namespace YLFramework.Tests.Resource
             }
             finally
             {
-                if (window)
-                {
-                    window.Close();
-                }
-                Selection.objects = previousSelection;
+                RestoreBatchWindow();
             }
         }
 

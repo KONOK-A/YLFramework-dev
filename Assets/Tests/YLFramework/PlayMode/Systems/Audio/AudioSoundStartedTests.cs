@@ -159,15 +159,15 @@ namespace YLFramework.Tests.Audio
             switch (entry)
             {
                 case 0:
-                    return AudioKit.PlaySound(_clip, options, finished, started);
+                    return AudioKit.PlaySound(_clip, options, onFinished: finished, onStarted: started);
                 case 1:
-                    return AudioKit.PlaySoundAt(_clip, Vector3.one, options, finished, started);
+                    return AudioKit.PlaySoundAt(_clip, Vector3.one, options, onFinished: finished, onStarted: started);
                 case 2:
-                    return AudioKit.PlaySoundFollowing(_clip, _target, options, finished, started);
+                    return AudioKit.PlaySoundFollowing(_clip, _target, options, onFinished: finished, onStarted: started);
                 case 3:
-                    return AudioKit.PlayRandomSound(new[] { _clip, null, _other }, options, finished, started);
+                    return AudioKit.PlayRandomSound(new[] { _clip, null, _other }, options, onFinished: finished, onStarted: started);
                 default:
-                    return AudioKit.PlayWeightedRandomSound(new[] { new AudioWeightedClip(_clip), new AudioWeightedClip(_other, 3f) }, options, finished, started);
+                    return AudioKit.PlayWeightedRandomSound(new[] { new AudioWeightedClip(_clip), new AudioWeightedClip(_other, 3f) }, options, onFinished: finished, onStarted: started);
             }
         }
 
@@ -315,8 +315,8 @@ namespace YLFramework.Tests.Audio
             AudioKit.PlaySoundMode = AudioKit.PlaySoundModes.IgnoreSameSoundInSoundFrames;
             var admitted = AudioKit.PlaySound(_clip, Loop());
             admitted.Pause();
-            Assert.IsFalse(AudioKit.PlaySound(_clip, Loop(), finished, started).IsValid);
-            Assert.IsFalse(AudioKit.PlaySound(_other, Loop(), finished, started).IsValid);
+            Assert.IsFalse(AudioKit.PlaySound(_clip, Loop(), onFinished: finished, onStarted: started).IsValid);
+            Assert.IsFalse(AudioKit.PlaySound(_other, Loop(), onFinished: finished, onStarted: started).IsValid);
             Assert.IsTrue(admitted.IsPaused);
             Assert.AreEqual(1, AudioKit.SoundCount);
             Assert.AreEqual(0, starts);
@@ -370,7 +370,7 @@ namespace YLFramework.Tests.Audio
                     Assert.IsFalse(handle.Voice.Source.isPlaying, "Wait for real native completion without running host Update.");
                     Assert.IsTrue(handle.IsValid);
                     Assert.AreEqual(1, AudioKit.SoundCount);
-                    Assert.IsFalse(AudioKit.PlaySound(_other, Loop(), (_, __) => finishes++, (_, __) => starts++).IsValid);
+                    Assert.IsFalse(AudioKit.PlaySound(_other, Loop(), onFinished: (_, __) => finishes++, onStarted: (_, __) => starts++).IsValid);
                     Assert.AreEqual(1, starts);
                     Assert.AreEqual(0, finishes, "Admission must not proactively CheckFinished to reclaim capacity and run user code.");
                 }
@@ -409,7 +409,7 @@ namespace YLFramework.Tests.Audio
                     var other = AudioKit.PlaySound(_other, options);
                     var finished = 0;
                     var observed = default(AudioHandle);
-                    var handle = AudioKit.PlaySound(_clip, Loop(), (_, __) => finished++, (clip, callbackHandle) =>
+                    var handle = AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finished++, onStarted: (clip, callbackHandle) =>
                     {
                         observed = callbackHandle;
                         Assert.AreSame(_clip, clip);
@@ -453,7 +453,7 @@ namespace YLFramework.Tests.Audio
             first.Pause();
             var finished = 0;
             var observed = default(AudioHandle);
-            var trimmed = AudioKit.PlaySound(_other, Loop(), (_, __) => finished++, (_, callbackHandle) =>
+            var trimmed = AudioKit.PlaySound(_other, Loop(), onFinished: (_, __) => finished++, onStarted: (_, callbackHandle) =>
             {
                 observed = callbackHandle;
                 Assert.AreEqual(2, AudioKit.SoundCount);
@@ -465,7 +465,7 @@ namespace YLFramework.Tests.Audio
             Assert.IsFalse(trimmed.IsValid);
             Assert.IsFalse(AudioKit.Channels.CanPlay(_other.GetInstanceID(), AudioKit.PlaySoundMode, Time.frameCount));
             AudioKit.SoundConcurrency = Concurrency(0);
-            var current = AudioKit.PlaySound(_clip, Loop(), (_, __) => finished++, (_, callbackHandle) =>
+            var current = AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finished++, onStarted: (_, callbackHandle) =>
             {
                 AudioKit.SoundConcurrency = Concurrency(1, SoundOverflowPolicy.StopOldest);
                 Assert.IsFalse(first.IsValid);
@@ -487,7 +487,7 @@ namespace YLFramework.Tests.Audio
             var starts = 0;
             var finishes = 0;
             var observed = default(AudioHandle);
-            var handle = AudioKit.PlaySound(_clip, Loop(), (_, __) => finishes++, (_, callbackHandle) =>
+            var handle = AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finishes++, onStarted: (_, callbackHandle) =>
             {
                 starts++;
                 observed = callbackHandle;
@@ -523,7 +523,7 @@ namespace YLFramework.Tests.Audio
                 var failed = default(AudioHandle);
                 var failure = new InvalidOperationException("expected sound start failure");
                 var finished = 0;
-                var actual = Assert.Throws<InvalidOperationException>(() => AudioKit.PlaySound(_clip, Loop(), (_, __) => finished++, (_, callbackHandle) =>
+                var actual = Assert.Throws<InvalidOperationException>(() => AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finished++, onStarted: (_, callbackHandle) =>
                 {
                     failed = callbackHandle;
                     Assert.IsTrue(callbackHandle.Voice.Source.isPlaying);
@@ -564,10 +564,10 @@ namespace YLFramework.Tests.Audio
                 var old = default(AudioHandle);
                 var failure = new InvalidOperationException("expected reused sound start failure");
                 var finished = 0;
-                Assert.AreSame(failure, Assert.Throws<InvalidOperationException>(() => AudioKit.PlaySound(_clip, Loop(), (_, __) => finished++, (_, callbackHandle) =>
+                Assert.AreSame(failure, Assert.Throws<InvalidOperationException>(() => AudioKit.PlaySound(_clip, Loop(), onFinished: (_, __) => finished++, onStarted: (_, callbackHandle) =>
                 {
                     old = callbackHandle;
-                    nested = AudioKit.PlaySound(_other, Loop(), (_, __) => finished++);
+                    nested = AudioKit.PlaySound(_other, Loop(), onFinished: (_, __) => finished++);
                     Assert.AreSame(callbackHandle.Voice, nested.Voice);
                     Assert.AreNotEqual(callbackHandle.Generation, nested.Generation);
                     Assert.IsFalse(callbackHandle.IsValid);
@@ -637,7 +637,7 @@ namespace YLFramework.Tests.Audio
             AudioKit.Settings.IsSoundMuted.Value = true;
             var starts = 0;
             var finishes = 0;
-            var first = AudioKit.PlaySoundFollowing(_clip, _target, Loop(), (_, __) => finishes++, (_, __) => starts++);
+            var first = AudioKit.PlaySoundFollowing(_clip, _target, Loop(), onFinished: (_, __) => finishes++, onStarted: (_, __) => starts++);
             first.Pause();
             Assert.IsTrue(first.Voice.Source.mute);
             Assert.IsTrue(first.Voice.Source.loop);
@@ -648,14 +648,14 @@ namespace YLFramework.Tests.Audio
             Assert.IsFalse(first.IsValid);
             Assert.AreEqual(0, AudioKit.SoundCount);
             _target.gameObject.SetActive(true);
-            var following = AudioKit.PlaySoundFollowing(_other, _target, Loop(), (_, __) => finishes++, (_, __) => starts++);
+            var following = AudioKit.PlaySoundFollowing(_other, _target, Loop(), onFinished: (_, __) => finishes++, onStarted: (_, __) => starts++);
             Assert.IsTrue(following.IsValid);
             Object.Destroy(_target.gameObject);
             yield return null;
             yield return null;
             Assert.IsFalse(following.IsValid);
             Assert.AreEqual(0, AudioKit.SoundCount);
-            var fixedSound = AudioKit.PlaySoundAt(_clip, Vector3.one, Loop(), (_, __) => finishes++, (_, __) => starts++);
+            var fixedSound = AudioKit.PlaySoundAt(_clip, Vector3.one, Loop(), onFinished: (_, __) => finishes++, onStarted: (_, __) => starts++);
             AudioKit.Settings.IsSoundOn.Value = false;
             Assert.IsFalse(fixedSound.IsValid);
             Assert.AreEqual(0, AudioKit.SoundCount);

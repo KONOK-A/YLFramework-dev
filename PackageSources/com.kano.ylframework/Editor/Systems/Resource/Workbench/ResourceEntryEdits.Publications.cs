@@ -152,26 +152,16 @@ namespace YLFramework.Editor.Resource
                         return;
                     }
 
-                    var folderKey = ResourceAddressablesAuthoring.GetFolderPublication(folder?.Group, folder?.Address,
-                        entry.Address, out bool includesChildAddress);
-                    if (folderKey != null)
+                    foreach (var (key, kind) in ResourceAddressablesAuthoring.GetPublishedKeys(schema,
+                        folder?.Group, folder?.Address, entry.Address, entry.Guid, entry.Labels, labels))
                     {
-                        AddKey(keys, folderKey, new PublishedKey(entry, isLabel: true));
-                    }
-                    if (schema.IncludeAddressInCatalog && includesChildAddress && !string.IsNullOrWhiteSpace(entry.Address))
-                    {
-                        AddKey(keys, entry.Address, new PublishedKey(entry, isLabel: false));
-                    }
-                    if (schema.IncludeGUIDInCatalog)
-                    {
-                        AddKey(keys, entry.Guid, new PublishedKey(entry, isLabel: false));
-                    }
-                    if (schema.IncludeLabelsInCatalog)
-                    {
-                        foreach (var label in entry.Labels.Where(labels.Contains))
+                        if (kind == ResourceAddressablesAuthoring.PublicationKind.Address && string.IsNullOrWhiteSpace(key))
                         {
-                            AddKey(keys, label, new PublishedKey(entry, isLabel: true));
+                            continue;
                         }
+                        bool isShared = kind is ResourceAddressablesAuthoring.PublicationKind.Label or
+                            ResourceAddressablesAuthoring.PublicationKind.Folder;
+                        AddKey(keys, key, new PublishedKey(entry, isShared));
                     }
                 }
             }
@@ -249,7 +239,7 @@ namespace YLFramework.Editor.Resource
                     for (var j = 0; j < matches.Count; j++)
                     {
                         var other = matches[j];
-                        if ((!other.IsLabel && j <= i) || !CanConflict(single, other))
+                        if ((!other.IsLabel && j <= i) || !single.Owner.ConflictsWith(other.Owner))
                         {
                             continue;
                         }
@@ -257,16 +247,6 @@ namespace YLFramework.Editor.Resource
                     }
                 }
             }
-        }
-
-        private static bool CanConflict(PublishedKey first, PublishedKey second)
-        {
-            if (first.BuiltIn || second.BuiltIn)
-            {
-                return first.BuiltIn != second.BuiltIn && first.Entry.IsScene == second.Entry.IsScene;
-            }
-            return first.Entry.Guid != second.Entry.Guid &&
-                (!second.IsLabel || first.Entry.IsScene == second.Entry.IsScene);
         }
 
         private static string Describe(PublishedKey key)
@@ -284,6 +264,9 @@ namespace YLFramework.Editor.Resource
                 IsLabel = isLabel;
                 BuiltIn = builtIn;
             }
+
+            internal ResourceAddressablesAuthoring.KeyOwner Owner =>
+                new(Entry.Guid, Entry.IsScene, IsLabel, BuiltIn);
 
             internal EntryState Entry
             {

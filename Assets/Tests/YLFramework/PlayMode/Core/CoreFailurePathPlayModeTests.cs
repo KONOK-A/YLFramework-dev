@@ -15,7 +15,7 @@ namespace YLFramework.Core.Tests
         public bool FailStart;
         public bool FailClose;
         public int CloseCount;
-        public override void OnStart()
+        protected override void OnStart()
         {
             AddModel(new YLCoreFailureProbeModel { Id = 1 });
             if (FailStart)
@@ -36,10 +36,10 @@ namespace YLFramework.Core.Tests
     public sealed class YLCoreFailureProbeModel : YLFramework.Core.Model
     {
         public int ExitCount;
-        public override void OnInit()
+        protected override void OnInit()
         {
         }
-        public override void OnExit() => ExitCount++;
+        protected override void OnExit() => ExitCount++;
     }
 
     public sealed class YLCoreShutdownProbeModule<T> : SingletonModule<YLCoreShutdownProbeModule<T>>
@@ -50,6 +50,8 @@ namespace YLFramework.Core.Tests
         public Exception ProjectGetterError;
         public Exception TableGetterError;
         public Exception SceneGetterError;
+        public string SceneName;
+        public Action RegisterAction;
         public int ProjectReadCount;
         public bool RegisteredAtProjectRead;
         public Action StartAction;
@@ -72,10 +74,11 @@ namespace YLFramework.Core.Tests
             set => base.ProjectName = value;
         }
         public override Dictionary<string, Type> PreloadConfigTables => TableGetterError != null ? throw TableGetterError : null;
-        public override string DefaultStartUpScene => SceneGetterError != null ? throw SceneGetterError : string.Empty;
+        public override string DefaultStartUpScene => SceneGetterError != null ? throw SceneGetterError : SceneName;
+        protected override void OnRegister() => RegisterAction?.Invoke();
         public override bool Equals(object obj) => ReferenceEquals(this, obj) || (EqualModules && obj is Module);
         public override int GetHashCode() => EqualModules ? 1 : base.GetHashCode();
-        public override void OnStart() => StartAction?.Invoke();
+        protected override void OnStart() => StartAction?.Invoke();
         protected override void OnClose()
         {
             CloseCount++;
@@ -116,7 +119,7 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
-        public IEnumerator StartupFailureAutomaticallyClosesAndDoesNotPolluteCurrent()
+        public IEnumerator StartupFailureAutomaticallyClosesAndPreservesOtherRegistration()
         {
             var other = new YLCoreDirectViewModule();
             try
@@ -136,8 +139,8 @@ namespace YLFramework.Core.Tests
                 Assert.That(request.Progress, Is.EqualTo(1));
                 AssertStartupDetached(_module);
                 Assert.That(_module.CloseCount, Is.EqualTo(1));
-                var manager = typeof(ModuleManager).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-                Assert.That(typeof(ModuleManager).GetField("_currentModule", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager), Is.SameAs(other));
+                Assert.That(ModuleManager.AllModules[other.ModuleName], Is.SameAs(other));
+                Assert.That(other.State, Is.EqualTo(ModuleState.Running));
                 _module.Close();
                 Assert.That(_module.CloseCount, Is.EqualTo(1));
                 _module.FailStart = false;
@@ -214,7 +217,7 @@ namespace YLFramework.Core.Tests
         {
             var formattingError = new InvalidOperationException("startup diagnostic formatting failed");
             var original = new StartupFormattingException(formattingError);
-            var failed = new YLCoreShutdownProbeModule<YLCoreProbeModel> { ProjectGetterError = original };
+            var failed = new YLCoreShutdownProbeModule<YLCoreProbeModel> { StartAction = () => throw original };
             try
             {
                 LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: startup diagnostic formatting failed"));
@@ -495,10 +498,32 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
-        public IEnumerator ProjectNameDefaultsBeforeStartupAndIsCapturedWithoutDependingOnOnStart()
+        public IEnumerator RegistrationFailureExitsPartialObjectsOnceAndRethrowsThePrimaryError()
+        {
+            var failed = new YLCoreShutdownProbeModule<int>();
+            var model = new YLCoreFailureProbeModel();
+            var expected = new InvalidOperationException("registration failed");
+            failed.RegisterAction = () =>
+            {
+                failed.AddModel(model);
+                throw expected;
+            };
+            failed.StartAction = () => Assert.Fail("Registration failure must prevent gameplay.");
+            var result = ModuleManager.StartUpModule(failed);
+            Assert.That(result.Exception, Is.SameAs(expected));
+            Assert.That(result.Step, Is.EqualTo(ModuleStartupStep.OnRegister));
+            Assert.That(result.IsCurrent, Is.False);
+            Assert.That(failed.CloseCount, Is.EqualTo(1));
+            Assert.That(model.ExitCount, Is.EqualTo(1));
+            AssertStartupDetached(failed);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator EmptyStartupLeavesProjectLookupToActualResourceAcquisition()
         {
             var failed = new YLCoreShutdownProbeModule<YLCoreProbeModel>();
-            var original = new InvalidOperationException("project capture before failed OnStart");
+            var original = new InvalidOperationException("failure without a resource lookup");
             try
             {
                 Assert.That(failed.ProjectName, Is.EqualTo(failed.GetType().Name));
@@ -506,7 +531,7 @@ namespace YLFramework.Core.Tests
                 failed.ProjectReadCount = 0;
                 failed.StartAction = () =>
                 {
-                    Assert.That(failed.ProjectReadCount, Is.GreaterThan(0), "Startup captures the project even when no table or scene is requested.");
+                    Assert.That(failed.ProjectReadCount, Is.Zero, "An empty startup does not require a project.");
                     throw original;
                 };
                 var request = ModuleManager.StartUpModule(failed);
@@ -538,6 +563,7 @@ namespace YLFramework.Core.Tests
                     failed.StartAction = () => started = true;
                     if (getter == 0)
                     {
+                        failed.SceneName = "requires-project";
                         failed.ProjectGetterError = original;
                     }
 
@@ -572,6 +598,7 @@ namespace YLFramework.Core.Tests
                     }
                     finally
                     {
+                        failed.SceneName = null;
                         failed.ProjectGetterError = null;
                         failed.TableGetterError = null;
                         failed.SceneGetterError = null;
@@ -614,8 +641,8 @@ namespace YLFramework.Core.Tests
                 outer.StartAction = () =>
                 {
                     Assert.That(ModuleManager.StartUpModule(inner).Error, Is.Null.Or.Empty);
-                    sharedModel = inner.LoadModel<YLCoreProbeModel>();
-                    sharedController = inner.LoadController<YLCoreProbeController>();
+                    sharedModel = inner.GetOrCreateModel<YLCoreProbeModel>();
+                    sharedController = inner.GetOrCreateController<YLCoreProbeController>();
                     sharedView = inner.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null);
                     var owner = ModuleManager.GetModule<YLCoreDirectViewModule>();
                     Assert.That(owner.GetModel<YLCoreProbeModel>(), Is.SameAs(sharedModel));
@@ -637,8 +664,7 @@ namespace YLFramework.Core.Tests
                 Assert.That(sharedController.ExitCount, Is.Zero);
                 Assert.That(sharedView.RemovedCount, Is.Zero);
                 Assert.That(sharedView.gameObject.activeSelf, Is.True);
-                var manager = typeof(ModuleManager).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-                Assert.That(typeof(ModuleManager).GetField("_currentModule", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager), Is.SameAs(inner));
+                Assert.That(ModuleManager.AllModules[inner.ModuleName], Is.SameAs(inner));
             }
             finally
             {
@@ -686,8 +712,8 @@ namespace YLFramework.Core.Tests
                 Assert.That(_module.State, Is.EqualTo(ModuleState.Closed));
                 Assert.That(ModuleManager.GetModule<YLCoreFailureProbeModule>(), Is.Null);
                 Assert.That(ModuleManager.GetModule<YLCoreDirectViewModule>(), Is.SameAs(other));
-                var manager = typeof(ModuleManager).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-                Assert.That(typeof(ModuleManager).GetField("_currentModule", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager), Is.SameAs(other));
+                Assert.That(ModuleManager.AllModules[other.ModuleName], Is.SameAs(other));
+                Assert.That(other.State, Is.EqualTo(ModuleState.Running));
             }
             finally
             {
@@ -751,7 +777,7 @@ namespace YLFramework.Core.Tests
                 Assert.Throws<InvalidOperationException>(() => baseFirst.Close());
                 Assert.That(baseFirst.State, Is.EqualTo(ModuleState.Running));
                 Assert.That(baseFirst.CloseCount, Is.Zero);
-                var model = baseFirst.LoadModel<YLCoreProbeModel>();
+                var model = baseFirst.GetOrCreateModel<YLCoreProbeModel>();
                 var closeError = new InvalidOperationException("ordinary close");
                 ordinaryLast.CloseAction = () =>
                 {
@@ -772,11 +798,6 @@ namespace YLFramework.Core.Tests
                 Assert.That(ModuleManager.AllModules, Is.Empty);
                 Assert.That(ModuleManager.AllBaseModules, Is.Empty);
                 var manager = typeof(ModuleManager).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-                foreach (var name in new[] { "_currentModule", "_startupContext" })
-                {
-                    Assert.That(typeof(ModuleManager).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager), Is.Null, name);
-                }
-
                 foreach (var name in new[] { "_startingModules", "_registrationOrder" })
                 {
                     Assert.That((ICollection)typeof(ModuleManager).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager), Is.Empty, name);
@@ -842,9 +863,89 @@ namespace YLFramework.Core.Tests
             finally
             {
                 failed.CloseAction = null;
-                failed.IsBase = false;
-                failed.Close();
+                CoreClassPoolScope.ShutdownOwned(failed);
                 _classPool.Restore(new Module[] { failed });
+            }
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator CloseRespectsExactRegistrationAcrossAssemblies()
+        {
+            var startup = ModuleManager.StartUpModule(_module);
+            Assert.That(startup.Error, Is.Null.Or.Empty);
+            var name = new AssemblyName("YLModuleIdentity_" + Guid.NewGuid().ToString("N"));
+            var assembly = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(name,
+                System.Reflection.Emit.AssemblyBuilderAccess.Run);
+            var other = assembly.DefineDynamicModule("Probe")
+                .DefineType(_module.ModuleName, TypeAttributes.Public | TypeAttributes.Abstract, typeof(Module)).CreateType();
+            Assert.That(other.FullName, Is.EqualTo(_module.ModuleName));
+            Assert.That(ModuleManager.GetModule(other), Is.Null);
+            typeof(ModuleManager).GetMethod(nameof(ModuleManager.CloseModule), Type.EmptyTypes)
+                .MakeGenericMethod(other).Invoke(null, null);
+            Assert.That(ModuleManager.GetModule<YLCoreFailureProbeModule>(), Is.SameAs(_module));
+            Assert.That(_module.CloseCount, Is.Zero);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator CloseUsesTheBaseClassificationFromThisRegistration()
+        {
+            var module = new YLCoreShutdownProbeModule<int> { IsBase = true };
+            try
+            {
+                Assert.That(ModuleManager.StartUpModule(module).Error, Is.Null.Or.Empty);
+                module.IsBase = false;
+                Assert.Throws<InvalidOperationException>(module.Close);
+                Assert.That(ModuleManager.AllBaseModules[module.ModuleName], Is.SameAs(module));
+                Assert.That(module.CloseCount, Is.Zero);
+                ModuleManager.Shutdown();
+                Assert.That(module.CloseCount, Is.EqualTo(1));
+
+                Assert.That(ModuleManager.StartUpModule(module).Error, Is.Null.Or.Empty);
+                module.FailBaseGetter = true;
+                module.CloseAction = module.Close;
+                Assert.DoesNotThrow(module.Close);
+                Assert.That(module.CloseCount, Is.EqualTo(2));
+                Assert.That(module.State, Is.EqualTo(ModuleState.Closed));
+            }
+            finally
+            {
+                module.CloseAction = null;
+                ModuleManager.Shutdown();
+                _classPool.Restore(new Module[] { module });
+            }
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator ShutdownDuringConstructionRejectsBeforeClosingRegisteredModules()
+        {
+            Assert.That(ModuleManager.StartUpModule(_module).Error, Is.Null.Or.Empty);
+            bool rejected = false;
+            YLCoreStartupProbeModule.ConstructorAction = () =>
+            {
+                try
+                {
+                    ModuleManager.Shutdown();
+                }
+                catch (InvalidOperationException)
+                {
+                    rejected = true;
+                }
+            };
+            try
+            {
+                var startup = ModuleManager.StartUpModule<YLCoreStartupProbeModule>();
+                Assert.That(startup.Error, Is.Null.Or.Empty);
+                Assert.That(rejected, Is.True);
+                Assert.That(ModuleManager.GetModule<YLCoreFailureProbeModule>(), Is.SameAs(_module));
+                Assert.That(_module.CloseCount, Is.Zero);
+            }
+            finally
+            {
+                YLCoreStartupProbeModule.ConstructorAction = null;
+                YLCoreStartupProbeModule.Instance?.Close();
             }
             yield return null;
         }
@@ -892,17 +993,12 @@ namespace YLFramework.Core.Tests
         {
             Assert.That(ModuleManager.GetModule(failed.ModuleName), Is.Null);
             Assert.That(ModuleManager.AllBaseModules.ContainsKey(failed.ModuleName), Is.False);
-            foreach (var name in new[] { "Models", "Controllers", "Views", "TypeViews" })
+            foreach (var name in new[] { "Models", "Controllers", "Views", "OwnedViews" })
             {
                 Assert.That((IDictionary)typeof(Module).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(failed), Is.Empty, name);
             }
 
             var manager = typeof(ModuleManager).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-            foreach (var name in new[] { "_currentModule", "_startupContext" })
-            {
-                Assert.That(typeof(ModuleManager).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager), Is.Not.SameAs(failed), name);
-            }
-
             var starting = (IDictionary)typeof(ModuleManager).GetField("_startingModules", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager);
             Assert.That(starting.Contains(failed.GetType()), Is.False);
             var order = (IList)typeof(ModuleManager).GetField("_registrationOrder", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager);

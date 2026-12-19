@@ -217,6 +217,39 @@ namespace YLFramework.Tests
         }
 
         [Test]
+        public void SubscriptionScopeReleasesOnlyItsOwnPointerRegistration()
+        {
+            var root = new GameObject("Events.Listener.Scope");
+            try
+            {
+                int hits = 0;
+                Action<PointerEventData> action = _ => hits++;
+                var first = new SubscriptionScope();
+                first.Add(root.transform.OnClick(action));
+                var second = root.transform.OnClick(action);
+                var listener = root.GetComponent<EventListener>();
+                listener.OnPointerClick(null);
+                Assert.That(hits, Is.EqualTo(2));
+                first.Dispose();
+                first.Dispose();
+                listener.OnPointerClick(null);
+                Assert.That(hits, Is.EqualTo(3));
+                second.Unregister();
+                var current = root.transform.OnClick(action);
+                second.Unregister();
+                listener.OnPointerClick(null);
+                Assert.That(hits, Is.EqualTo(4));
+                current.Unregister();
+                listener.OnPointerClick(null);
+                Assert.That(hits, Is.EqualTo(4));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
         public void ListenerExtensionsDoNotCreateOnRemovalAndResetStopsOldCodeSnapshot()
         {
             var root = new GameObject("Events.Listener.ExtensionTest");

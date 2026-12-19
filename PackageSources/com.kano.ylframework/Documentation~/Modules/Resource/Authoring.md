@@ -78,6 +78,8 @@ Addressables 1.29.0 工程若使用旧 Profile 格式，请先在官方 Profiles
 
 ## 正式内容构建
 
+工作台先检查当前设置并显示确认信息，执行前重新检查。配置变更通知会使原确认失效。即使名称和槽位未变，换用其他 Player Builder 也要重新确认。内容更新还会比对确认时的输入归档内容。调用官方构建器前后都会复核远端 Catalog 开关。若构建回调改变开关，本轮不会发布新归档或成功回执。仅切换工作台页面不会撤销已确认的构建，返回交付页可查看结果。
+
 **构建与交付** 中的状态来自当前 Settings，显示启动 Catalog 检查方式和远端 Catalog 开关。已安装资源加密选装包时，存在保护组或 Provider 配对问题才显示加密概览与定位入口，普通全量和更新构建的卡片与确认页会同时提示应使用正式加密导出入口。概览检查只读取配置，普通构建继续使用既有预检门禁。签名前置、验签边界与加密手册入口见[内容交付](Delivery.md#启动更新窗口)及[可选的 Bundle 加密](Delivery.md#可选的-bundle-加密)。
 
 进入 **构建与交付**，在构建前预检卡核对当前目标平台、Profile、Player Builder、配置与打开场景的保存状态。处理阻断项后点 **重新检查**。选择 **全量构建并归档状态**，或调用 `ResourceEditorOperations.BuildContent(settings, contentStateArchivePath, cancellation)`。它使用官方 `AddressableAssetSettings.BuildPlayerContent`。传入当前默认 Settings 和新的归档 `.bin` 路径，父目录须已存在，输出不能覆盖旧文件。

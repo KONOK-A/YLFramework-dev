@@ -169,7 +169,7 @@ namespace YLFramework.Tests.Audio
             options.PlaySoundMode = AudioKit.PlaySoundModes.EveryOne;
             var calls = 0;
             var callbackHandle = default(AudioHandle);
-            var handle = AudioKit.PlayWeightedRandomSound(clips, options, (clip, lease) =>
+            var handle = AudioKit.PlayWeightedRandomSound(clips, options, onFinished: (clip, lease) =>
             {
                 calls++;
                 Assert.AreSame(_short, clip);
@@ -245,7 +245,7 @@ namespace YLFramework.Tests.Audio
             Assert.IsTrue(current.IsValid);
             var calls = 0;
             Random.state = before;
-            var rejected = AudioKit.PlayWeightedRandomSound(clips, options, (_, __) => calls++);
+            var rejected = AudioKit.PlayWeightedRandomSound(clips, options, onFinished: (_, __) => calls++);
             Assert.IsFalse(rejected.IsValid);
             Assert.AreEqual(afterOne, Random.state, "Rejection must not draw another candidate.");
             Assert.AreEqual(1, AudioKit.SoundCount);
