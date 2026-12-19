@@ -32,14 +32,14 @@ namespace YLFramework.Tests.Resource
         private const string DefaultRegistration = AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName;
         private const string LegacyRegistration = AddressableAssetSettingsDefaultObject.kDefaultConfigAssetName;
 
-        private Action _restoreProjectFocus;
+        private Action _restoreWindowState;
 
         [TearDown]
-        public void RestoreProjectFocus()
+        public void RestoreWindowState()
         {
             // Unity 测试运行器可能在嵌套等待抛错后直接停止外层枚举。
-            var restore = _restoreProjectFocus;
-            _restoreProjectFocus = null;
+            var restore = _restoreWindowState;
+            _restoreWindowState = null;
             restore?.Invoke();
         }
 
@@ -138,6 +138,8 @@ namespace YLFramework.Tests.Resource
             var root = "Assets/YLWorkbenchView-" + Guid.NewGuid().ToString("N");
             ResourceWorkbenchWindow window = null;
             Scene dirtyScene = default;
+            Assert.That(Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>(), Is.Empty);
+            _restoreWindowState = Restore;
             try
             {
                 Assert.That(AssetDatabase.CreateFolder("Assets", Path.GetFileName(root)), Is.Not.Empty);
@@ -203,6 +205,11 @@ namespace YLFramework.Tests.Resource
                 Assert.That(ResourceSystem.Current, Is.Null);
             }
             finally
+            {
+                RestoreWindowState();
+            }
+
+            void Restore()
             {
                 if (window)
                 {
@@ -2643,7 +2650,7 @@ namespace YLFramework.Tests.Resource
             ResourceWorkbenchWindow window = null;
             EditorWindow project = null;
             string folderGuid = null;
-            _restoreProjectFocus = Restore;
+            _restoreWindowState = Restore;
             try
             {
                 folderGuid = AssetDatabase.CreateFolder("Assets", Path.GetFileName(folder));
@@ -2771,7 +2778,7 @@ namespace YLFramework.Tests.Resource
             }
             finally
             {
-                RestoreProjectFocus();
+                RestoreWindowState();
             }
 
             void Restore()
@@ -3023,6 +3030,8 @@ namespace YLFramework.Tests.Resource
                 // 用实际窗口事件验证标题、说明、遮罩和焦点丢失后的弹窗按键。
                 foreach (var area in new[] { "标题", "说明", "遮罩" })
                 {
+                    window.Focus();
+                    yield return WaitFor(() => EditorWindow.focusedWindow == window && !EditorApplication.isUpdating);
                     remove.Focus();
                     Submit(remove);
                     var dialog = root.Q("workbench-edit-preview");
@@ -3030,7 +3039,9 @@ namespace YLFramework.Tests.Resource
                     var removePreview = dialog.Q("workbench-edit-changes");
                     yield return WaitFor(() => HasFocusWithin(dialog) && apply.enabledInHierarchy &&
                         removePreview.resolvedStyle.display == DisplayStyle.Flex && removePreview.layout.height > 0 &&
-                        !dialog.ClassListContains("yl-modal-enter"));
+                        !dialog.ClassListContains("yl-modal-enter"),
+                        () => $"{area}，窗口 {EditorWindow.focusedWindow?.GetType().Name}，焦点 {root.focusController.focusedElement}，" +
+                            $"可应用 {apply.enabledInHierarchy}，预览 {removePreview.resolvedStyle.display}/{removePreview.layout.height}。");
                     yield return null;
                     var overlay = dialog.parent;
                     var hitTarget = area switch

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using UnityEditor;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Resource
 {
@@ -43,19 +44,11 @@ namespace YLFramework.Editor.Resource
             var path = Path.Combine(directory, SourceName);
             var asmdef = Path.Combine(directory, AssemblyName + ".asmdef");
             ResourcePathValidation.ValidateAssetPath(directory);
-            if (Directory.Exists(directory + ".meta"))
-            {
-                throw new InvalidOperationException("生成目录的 meta 路径被文件夹占用：" + directory);
-            }
-            ResourcePathValidation.RejectLinks(directory + ".meta");
+            AssetNameTools.ValidateOutputDirectory(directory);
             // 根级 asmdef/asmref 会改变新目录的身份；不能静默改为本工具的子程序集。
             var parent = Path.GetDirectoryName(Path.GetFullPath(directory));
             while (parent != null && parent.Length >= Path.GetFullPath("Assets").Length)
             {
-                if (!Directory.Exists(parent) && (File.Exists(parent) || File.Exists(parent + ".meta")))
-                {
-                    throw new InvalidOperationException("生成位置的上级目录被文件或未知孤立 meta 占用，拒绝接管：" + parent);
-                }
                 if (Directory.Exists(parent))
                 {
                     foreach (var configuration in Directory.EnumerateFiles(parent).Where(file =>
@@ -73,16 +66,7 @@ namespace YLFramework.Editor.Resource
 
                 parent = Path.GetDirectoryName(parent);
             }
-            if (File.Exists(directory))
-            {
-                throw new InvalidOperationException("生成目录被文件占用：" + directory);
-            }
-
             var existed = Directory.Exists(directory);
-            if (!existed && File.Exists(directory + ".meta"))
-            {
-                throw new InvalidOperationException("生成目录存在未知孤立 meta，拒绝接管：" + directory);
-            }
 
             if (existed)
             {

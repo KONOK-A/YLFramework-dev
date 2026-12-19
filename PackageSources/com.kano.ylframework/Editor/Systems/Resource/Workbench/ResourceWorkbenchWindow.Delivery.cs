@@ -26,6 +26,7 @@ namespace YLFramework.Editor.Resource
             _deliverySessions = new();
         private DeliveryView _delivery;
         private PendingDeliveryBuild _pendingDeliveryBuild;
+        private int _buildRevision;
 
         private sealed class DeliverySession
         {
@@ -78,8 +79,7 @@ namespace YLFramework.Editor.Resource
             private readonly ResourceWorkbenchWindow _window;
             private readonly DeliveryView _owner;
             private readonly VisualElement _focusAnchor;
-            private readonly Action<bool> _build;
-            private bool _hasDetachedViewChanged;
+            private readonly Action _build;
             private bool _isRunning;
 
             internal bool IsUpdate
@@ -89,7 +89,7 @@ namespace YLFramework.Editor.Resource
             internal DeliverySession Session => _owner.Session;
 
             internal PendingDeliveryBuild(ResourceWorkbenchWindow window, DeliveryView owner, bool isUpdate,
-                VisualElement focusAnchor, Action<bool> build)
+                VisualElement focusAnchor, Action build)
             {
                 _window = window;
                 _owner = owner;
@@ -113,14 +113,6 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-            internal void MarkDetachedViewChanged(DeliveryView current)
-            {
-                if (_owner != current)
-                {
-                    _hasDetachedViewChanged = true;
-                }
-            }
-
             private void Run()
             {
                 if (_window._pendingDeliveryBuild != this)
@@ -131,7 +123,7 @@ namespace YLFramework.Editor.Resource
                 _isRunning = true;
                 try
                 {
-                    _build(_hasDetachedViewChanged);
+                    _build();
                 }
                 finally
                 {
@@ -208,8 +200,6 @@ namespace YLFramework.Editor.Resource
             private BuildCheck _configuredCheck;
             private IReadOnlyList<BuildCheck> _renderedChecks;
             private bool _isRenderedConfigurationStale;
-            private int _revision;
-            private int _builderIndex = -1;
             private bool _isConfigurationStale;
             private VisualElement _confirmation;
             private VisualElement _confirmationNoticeSlot;
@@ -355,7 +345,6 @@ namespace YLFramework.Editor.Resource
 
             internal void MarkChanged()
             {
-                _revision++;
                 InvalidateConfiguration();
                 UpdateDirectoryLocation();
                 CheckBuild(validateConfiguration: false);

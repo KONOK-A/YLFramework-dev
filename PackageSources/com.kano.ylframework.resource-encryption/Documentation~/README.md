@@ -105,7 +105,7 @@ await startup.StartAsync();
 var encryption = new EncryptedResourceContentExtension(keys);
 var updates = new ResourceContentUpdates(trust, announcementUri, storageDirectory, encryption);
 startup = new ResourceStartup(configuration: null, bindCoreResourceProvider: true,
-    audioProjects: null, contentUpdates: updates);
+    contentUpdates: updates);
 await startup.StartAsync();
 ```
 

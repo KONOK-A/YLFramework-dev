@@ -89,7 +89,7 @@ string storageDirectory = System.IO.Path.Combine(storageRoot,
     "player-" + playerBaselineGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture));
 var updates = new ResourceContentUpdates(trust, announcementUri, storageDirectory);
 startup = new ResourceStartup(configuration: null, bindCoreResourceProvider: true,
-    audioProjects: null, contentUpdates: updates);
+    contentUpdates: updates);
 await startup.StartAsync();
 var boot = updates.LastStartup;
 var content = updates.ReadState();
