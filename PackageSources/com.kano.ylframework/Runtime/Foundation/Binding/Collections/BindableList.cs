@@ -99,27 +99,17 @@ namespace YLFramework.Binding
 
         #region 批量通知
 
-        [NonSerialized] private int _batchDepth;
-        [NonSerialized] private int _batchStartCount;
-        [NonSerialized] private bool _isBatchDirty;
+        [NonSerialized] private BatchState _batch;
 
         /// <summary>
         /// 是否处于批量通知状态，期间不会触发任何事件
         /// </summary>
-        public bool IsNotificationSuspended => _batchDepth > 0;
+        public bool IsNotificationSuspended => _batch.IsActive;
 
         /// <summary>
         /// 开始批量修改。期间所有事件被抑制，EndBatch 时最多触发一次 OnCountChanged 和一次 OnChanged(Reset)
         /// </summary>
-        public void BeginBatch()
-        {
-            if (_batchDepth == 0)
-            {
-                _batchStartCount = Count;
-                _isBatchDirty = false;
-            }
-            _batchDepth++;
-        }
+        public void BeginBatch() => _batch.Begin(Count);
 
         /// <summary>
         /// 结束一层批量修改：仍在嵌套中时只减少层级；到达最外层且期间发生过变化时，
@@ -128,19 +118,12 @@ namespace YLFramework.Binding
         /// <exception cref="InvalidOperationException">调用次数多于 BeginBatch（当前不在批量状态）。</exception>
         public void EndBatch()
         {
-            if (_batchDepth == 0)
-            {
-                throw new InvalidOperationException("EndBatch 调用次数多于 BeginBatch。");
-            }
-
-            _batchDepth--;
-            if (_batchDepth > 0 || !_isBatchDirty)
+            if (!_batch.End(out int startCount))
             {
                 return;
             }
 
-            _isBatchDirty = false;
-            if (Count != _batchStartCount)
+            if (Count != startCount)
             {
                 _onCountChanged?.Trigger(Count);
             }
@@ -315,9 +298,8 @@ namespace YLFramework.Binding
         /// <summary>将已完成的插入广播给操作、数量和统一变化监听。</summary>
         private void NotifyAdd(int index, T item)
         {
-            if (_batchDepth > 0)
+            if (_batch.TryDefer())
             {
-                _isBatchDirty = true;
                 return;
             }
 
@@ -329,9 +311,8 @@ namespace YLFramework.Binding
         /// <summary>携带移除前的元素值，广播删除、数量和统一变化通知。</summary>
         private void NotifyRemove(int index, T item)
         {
-            if (_batchDepth > 0)
+            if (_batch.TryDefer())
             {
-                _isBatchDirty = true;
                 return;
             }
 
@@ -343,9 +324,8 @@ namespace YLFramework.Binding
         /// <summary>广播原位置的新旧值，不发送数量变化通知。</summary>
         private void NotifyReplace(int index, T oldItem, T newItem)
         {
-            if (_batchDepth > 0)
+            if (_batch.TryDefer())
             {
-                _isBatchDirty = true;
                 return;
             }
 
@@ -356,9 +336,8 @@ namespace YLFramework.Binding
         /// <summary>将内部移除与插入合并为移动通知，不暴露中间操作。</summary>
         private void NotifyMove(int oldIndex, int newIndex, T item)
         {
-            if (_batchDepth > 0)
+            if (_batch.TryDefer())
             {
-                _isBatchDirty = true;
                 return;
             }
 
@@ -369,9 +348,8 @@ namespace YLFramework.Binding
         /// <summary>广播清空结果，并根据操作前数量决定是否发送数量变化通知。</summary>
         private void NotifyClear(int beforeCount)
         {
-            if (_batchDepth > 0)
+            if (_batch.TryDefer())
             {
-                _isBatchDirty = true;
                 return;
             }
 

@@ -63,6 +63,8 @@ public sealed class SessionCache : Singleton<SessionCache>
 }
 ```
 
+普通单例构造期间递归访问同一类型的 `Instance` 会抛出 `InvalidOperationException`。在 `OnSingletonInit` 中，同一线程再次访问 `Instance` 会得到正在初始化的对象。`HasInstance` 和 `TryGetInstance` 只报告初始化成功的实例。初始化失败后可重试，旧实例重复调用 `Dispose()` 不会清除新实例。
+
 普通单例需要无参构造，public / private / protected 均可；示例用 private 防止业务直接构造。资源清理、事件注销等责任应由业务显式完成，`SingletonProperty<T>.Dispose()` 不会调用实例的清理回调。
 
 ## 便利 API

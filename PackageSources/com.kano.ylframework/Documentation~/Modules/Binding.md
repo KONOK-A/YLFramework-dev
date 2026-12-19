@@ -56,7 +56,7 @@ using (items.BeginBatchScope())
 }
 ```
 
-`RegisterWithInitValue` 先读取一次 `Value` 并同步回调，成功后才注册。对 `CustomProperty` 会调用外部 getter，无需预读。读取或初始回调抛异常都不会留下本次订阅。传入 null 回调时跳过读取并返回空句柄。
+`RegisterWithInitValue` 先读取一次 `Value` 并同步回调，成功后才注册。对 `CustomProperty` 会调用外部 getter，无需预读。读取或初始回调抛异常都不会留下本次订阅。在这个过程中归还属性再借出同一对象，旧监听不会进入新的借用。仅调用 `UnregisterAll()` 清空已有监听时，本次订阅仍会在回调结束后生效。传入 null 回调时跳过读取并返回空句柄。
 
 ## 字典接口
 
@@ -76,23 +76,23 @@ using (items.BeginBatchScope())
 - 单次操作按“具体事件 → `OnCountChanged` → `OnChanged`”顺序触发；`Replace` / `Move` 不触发 `OnCountChanged`。
 - `Clear` 在空集合上也会触发 `OnClear` / `OnChanged(Clear)`，但不触发 `OnCountChanged`。
 - 批量通知结束时 `OnChanged(Reset)` 只表示“结构已变化，需要整体刷新”，不携带具体差异；即使批量内净变化为零也会发一次 Reset（只抑制重复通知，不比对快照）。
-- 回调基于 `EasyEvent` / 共享 `EventChannel` 的注册快照：回调中新增监听收不到本次事件，普通注销 / `UnregisterAll` 不撤回已开始的快照；owner 的 `ResetOwner` / 回收会截断旧代次。某个监听抛异常会中断后续监听和后续通知阶段，数据修改本身已完成、不回滚。
-- 回调内再次修改同一属性或集合会同步触发嵌套分发，事件可能交错；这是 `EasyEvent` 的实时语义，Binding 不加重入锁、也不吞掉合法更新。`RegisterOnce` 先注销再回调，回调抛异常也已注销。
+- 回调基于 `EventChannel` 的注册快照：回调中新增监听收不到本次事件，普通注销 / `UnregisterAll` 不撤回已开始的快照；owner 的 `ResetOwner` / 回收会截断旧代次。某个监听抛异常会中断后续监听和后续通知阶段，数据修改本身已完成、不回滚。
+- 回调内再次修改同一属性或集合会同步触发嵌套分发，事件可能交错；这是 `EventChannel` 的实时语义，Binding 不加重入锁、也不吞掉合法更新。`RegisterOnce` 先注销再回调，回调抛异常也已注销。
 - `BindableList.RemoveAll` 在每轮开始钳制游标，可处理移除通知导致的集合收缩；`match` 谓词本身应保持只读，不保证其内部任意增删安全。
 - 批量建议使用 `using (list.BeginBatchScope())` / `using (dict.BeginBatchScope())`：代码抛异常时也会 `EndBatch` 并补发合并通知。`BeginBatch` / `EndBatch` 保留，少调用一次 `EndBatch` 会保持静默直到补齐，多调用一次抛 `InvalidOperationException`（不会破坏状态）。
 - 批量作用域不隔离通知异常：`OnCountChanged` 抛异常时，不再执行随后的 `OnChanged(Reset)`；`Dispose` 期间的异常也会向上传播。
 
 ## 依赖
 
-- [Events](Events.md) 提供属性使用的 `EasyEvent`、集合使用的 `EventChannel` 和共用的 `IUnregister`。可用 `UnregisterWhenGameObjectDestroyed` 等扩展绑定生命周期。
-- [Pool](Pool.md)：`BindableProperty<T>.Allocate/Recycle` 与事件复用。
+- [Events](Events.md) 提供 `EventChannel` 和 `IUnregister`。普通属性持有私有通知通道，直接构造不创建事件池。可用 `UnregisterWhenGameObjectDestroyed` 等扩展绑定生命周期。
+- [Pool](Pool.md)：`BindableProperty<T>.Allocate/Recycle` 用于显式属性复用。
 
 ## 已知限制
 
 - `BindableList(List<T>)` / `BindableDictionary(Dictionary)` 是引用语义：直接包装传入集合，外部修改不会触发事件（`BindableList(IEnumerable<T>)` 构造会复制）。
 - 持久化属性不监听外部对 PlayerPrefs / EditorPrefs 的直接修改，需要时调用 `Reload()`；`Delete()` 删除键并把内存值重置为默认值（不写回键）。
 - PlayerPrefs 属性仅调用 `PlayerPrefs.SetX`，不主动调用 `PlayerPrefs.Save()`；需要确定落盘时由业务选择时机保存。`SetValueWithoutCallback` 不触发持久化写回，`ForceNotify` 则会走写回与通知流程。
-- `Allocate` 得到的基础属性通过 `Recycle` / `RecycleToCache` 归还；外部 `new` 出的对象、派生实例或旧池借用不被当前基础属性池接纳。不要归还或永久关闭其他属性拥有的通知事件。
+- `Allocate` 得到的基础属性通过 `Recycle` / `RecycleToCache` 归还原池。原池已关闭时只清理，不创建新池。外部 `new` 出的对象不可归还。不要归还或永久关闭其他属性拥有的通知事件。
 - 派生属性仅支持单源 `Map`，不支持 Where/Merge/CombineLatest/Throttle 等响应式操作符；多源组合需自行用 `Register` 组装并管理注销。
 - 同一个属性在自身回调里再次赋值会导致嵌套分发，后置 listener 可能“先收到新值、再收到外层旧值”；需要严格顺序时应避免在回调里修改同一属性。
 - `Map` 收到通知时读取源的当前值。对 `CustomProperty` 会复用最新采样，不会为每个映射再次调用外部 getter。嵌套写入可能使 selector 对同一值重复求值，建议保持 selector 无副作用。若 selector 或目标值比较器执行期间再次收到通知或映射被释放，旧计算不再提交。初值始终绕过相等比较，初次计算失败会解除订阅。

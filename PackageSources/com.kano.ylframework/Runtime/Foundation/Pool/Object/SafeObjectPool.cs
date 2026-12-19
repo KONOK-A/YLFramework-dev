@@ -3,6 +3,27 @@ using YLFramework.Singletons;
 
 namespace YLFramework.Pooling
 {
+    // 只给提供便利归还入口的对象记录来源。未借出、借用中和已归还不能靠可写的 IsRecycled 区分。
+    internal interface IPoolBorrower<T> where T : class, IOfPool, new()
+    {
+        PoolOrigin<T> Origin
+        {
+            get; set;
+        }
+    }
+
+    internal readonly struct PoolOrigin<T> where T : class, IOfPool, new()
+    {
+        internal readonly SafeObjectPool<T> Pool;
+        internal readonly bool WasPooled;
+
+        internal PoolOrigin(SafeObjectPool<T> pool)
+        {
+            Pool = pool;
+            WasPooled = true;
+        }
+    }
+
     /// <summary>
     /// IOfPool 的类型化单例入口，缓存与真实所有权由统一内核负责。
     /// IsRecycled 仅为领域可观察状态，不是池身份或租用代次。
@@ -73,7 +94,12 @@ namespace YLFramework.Pooling
                 throw new InvalidOperationException($"[Pool] {typeof(T).FullName} 尚未设置对象工厂。");
             }
 
-            return _objectFactory.Create();
+            var item = _objectFactory.Create();
+            if (item is IPoolBorrower<T> borrower && borrower.Origin.WasPooled)
+            {
+                throw new InvalidOperationException("[Pool] 工厂必须返回未纳入其他池的独占新对象。");
+            }
+            return item;
         }
 
         /// <summary>冷/热取得均执行 OnAllocate，成功后才交付对象。</summary>
@@ -118,11 +144,38 @@ namespace YLFramework.Pooling
         }
 
         /// <summary>为 Raw 预热的新对象设置空闲标记，不调用领域生命周期回调。</summary>
-        private void PrepareRaw(T item) => item.IsRecycled = true;
+        private void PrepareRaw(T item) => MarkReturned(item);
+
+        internal static void RecycleOriginal(T item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+            if (item is not IPoolBorrower<T> borrower || !borrower.Origin.WasPooled)
+            {
+                throw new InvalidOperationException("[Pool] 不能归还未经本类型池借出的对象。");
+            }
+            // 已归还的对象不再持有池。仍在借用中的对象由原池核对裸引用和租约。
+            borrower.Origin.Pool?.Recycle(item);
+        }
+
+        private static void MarkReturned(T item)
+        {
+            if (item is IPoolBorrower<T> borrower)
+            {
+                borrower.Origin = new PoolOrigin<T>(null);
+            }
+            item.IsRecycled = true;
+        }
 
         /// <summary>先清除回收标记，再通知领域对象准备本次借用。</summary>
         private void OnAllocate(T item)
         {
+            if (item is IPoolBorrower<T> borrower)
+            {
+                borrower.Origin = new PoolOrigin<T>(this);
+            }
             item.IsRecycled = false;
             item.OnAllocate();
         }
@@ -130,7 +183,7 @@ namespace YLFramework.Pooling
         /// <summary>在回收标记为 true 时执行领域清理，并在回调结束或失败后恢复该标记。</summary>
         private void Reset(T item)
         {
-            item.IsRecycled = true;
+            MarkReturned(item);
             try
             {
                 item.OnRecycle();
@@ -142,7 +195,7 @@ namespace YLFramework.Pooling
         }
 
         /// <summary>永久退出缓存时只设置回收标记，不补调 OnRecycle 或 Dispose。</summary>
-        private void OnDiscard(T item) => item.IsRecycled = true;
+        private void OnDiscard(T item) => MarkReturned(item);
 
         /// <summary>
         /// 关闭原实例后，仅摘除仍指向自己的静态入口。旧引用不能关闭新单例；
@@ -162,10 +215,7 @@ namespace YLFramework.Pooling
                     _sessionPool = null;
                 }
 
-                if (SingletonProperty<SafeObjectPool<T>>.TryGetInstance(out var current) && ReferenceEquals(current, this))
-                {
-                    SingletonProperty<SafeObjectPool<T>>.Dispose();
-                }
+                SingletonProperty<SafeObjectPool<T>>.Release(this);
             }
         }
     }

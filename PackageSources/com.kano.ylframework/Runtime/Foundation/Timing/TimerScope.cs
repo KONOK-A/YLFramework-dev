@@ -35,29 +35,29 @@ namespace YLFramework.Timing
         /// <summary>匿名秒等待，参数与 TimerScheduler.Delay 一致。</summary>
         public TimerHandle Delay(double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
             Action<TimerCancellationReason> onCancelled = null) =>
-            Schedule(null, false, clock, delay, 0, 0, 0, false, 1, callback, null, onCancelled);
+            Schedule(TimerRequest.Delay(delay, callback, clock, onCancelled));
 
         /// <summary>匿名秒周期任务，count 含首轮，null 为无限。</summary>
         public TimerHandle Repeat(double firstDelay, double interval, Action<long> callback = null, int? count = null,
             TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null) =>
-            Schedule(null, false, clock, firstDelay, 0, interval, 0, true, count, null, callback, onCancelled);
+            Schedule(TimerRequest.Repeat(firstDelay, interval, callback, count, clock, onCancelled));
 
         /// <summary>匿名 rendered frame 等待，零表示下一个合法帧。</summary>
         public TimerHandle DelayFrames(long frameDelay, Action callback = null,
             Action<TimerCancellationReason> onCancelled = null) =>
-            Schedule(null, false, TimerClock.RenderedFrame, 0, frameDelay, 0, 0, false, 1, callback, null, onCancelled, true);
+            Schedule(TimerRequest.DelayFrames(frameDelay, callback, onCancelled));
 
         /// <summary>匿名帧周期任务，interval 须为正数，count 含首轮。</summary>
         public TimerHandle RepeatFrames(long firstDelay, long interval, Action<long> callback = null, int? count = null,
             Action<TimerCancellationReason> onCancelled = null) =>
-            Schedule(null, false, TimerClock.RenderedFrame, 0, firstDelay, 0, interval, true, count, null, callback, onCancelled, true);
+            Schedule(TimerRequest.RepeatFrames(firstDelay, interval, callback, count, onCancelled));
 
         /// <summary>登记命名秒等待；名称须非空白，活动同名任务拒绝重复投递。</summary>
         public TimerHandle PostNamed(string name, double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
             Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
-            return Schedule(name, false, clock, delay, 0, 0, 0, false, 1, callback, null, onCancelled);
+            return Schedule(TimerRequest.Delay(delay, callback, clock, onCancelled), name);
         }
 
         /// <summary>登记命名秒周期任务；firstDelay 与 interval 独立，count 含首轮。</summary>
@@ -65,7 +65,8 @@ namespace YLFramework.Timing
             int? count = null, TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
-            return Schedule(name, false, clock, firstDelay, 0, interval, 0, true, count, null, callback, onCancelled);
+            return Schedule(TimerRequest.Repeat(firstDelay, interval, callback, count, clock, onCancelled),
+                name);
         }
 
         /// <summary>登记命名帧等待。</summary>
@@ -73,7 +74,7 @@ namespace YLFramework.Timing
             Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
-            return Schedule(name, false, TimerClock.RenderedFrame, 0, frameDelay, 0, 0, false, 1, callback, null, onCancelled, true);
+            return Schedule(TimerRequest.DelayFrames(frameDelay, callback, onCancelled), name);
         }
 
         /// <summary>登记命名帧周期任务，count 含首轮。</summary>
@@ -81,7 +82,8 @@ namespace YLFramework.Timing
             int? count = null, Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
-            return Schedule(name, false, TimerClock.RenderedFrame, 0, firstDelay, 0, interval, true, count, null, callback, onCancelled, true);
+            return Schedule(TimerRequest.RepeatFrames(firstDelay, interval, callback, count, onCancelled),
+                name);
         }
 
         /// <summary>
@@ -92,7 +94,7 @@ namespace YLFramework.Timing
             Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
-            return Schedule(name, true, clock, delay, 0, 0, 0, false, 1, callback, null, onCancelled);
+            return Schedule(TimerRequest.Delay(delay, callback, clock, onCancelled), name, replace: true);
         }
 
         /// <summary>替换命名秒周期任务；同名取消重入优先于本次外层投递。</summary>
@@ -100,7 +102,8 @@ namespace YLFramework.Timing
             int? count = null, TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
-            return Schedule(name, true, clock, firstDelay, 0, interval, 0, true, count, null, callback, onCancelled);
+            return Schedule(TimerRequest.Repeat(firstDelay, interval, callback, count, clock, onCancelled),
+                name, replace: true);
         }
 
         /// <summary>替换命名帧等待；先校验参数，同名取消重入优先。</summary>
@@ -108,7 +111,7 @@ namespace YLFramework.Timing
             Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
-            return Schedule(name, true, TimerClock.RenderedFrame, 0, frameDelay, 0, 0, false, 1, callback, null, onCancelled, true);
+            return Schedule(TimerRequest.DelayFrames(frameDelay, callback, onCancelled), name, replace: true);
         }
 
         /// <summary>替换命名帧周期任务；先校验参数，同名取消重入优先。</summary>
@@ -116,40 +119,13 @@ namespace YLFramework.Timing
             int? count = null, Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
-            return Schedule(name, true, TimerClock.RenderedFrame, 0, firstDelay, 0, interval, true, count, null, callback, onCancelled, true);
+            return Schedule(TimerRequest.RepeatFrames(firstDelay, interval, callback, count, onCancelled),
+                name, replace: true);
         }
 
         /// <summary>校验并登记范围内任务；命名替换以版本标记确认取消通知重入后是否仍持有本次投递责任。</summary>
-        private TimerHandle Schedule(string name, bool replace, TimerClock clock, double delay, long frames,
-            double intervalSeconds, long intervalFrames, bool repeating, int? count, Action callback,
-            Action<long> tickCallback, Action<TimerCancellationReason> onCancelled, bool frameTask = false)
+        private TimerHandle Schedule(in TimerRequest request, string name = null, bool replace = false)
         {
-            if (frameTask)
-            {
-                if (frames < 0)
-                {
-                    throw new ArgumentOutOfRangeException(repeating ? "firstDelay" : "frameDelay");
-                }
-
-                if (repeating && intervalFrames <= 0)
-                {
-                    throw new ArgumentOutOfRangeException("interval");
-                }
-            }
-            else
-            {
-                TimerScheduler.ValidateSeconds(delay, repeating ? "firstDelay" : "delay");
-                TimerScheduler.ValidateSecondClock(clock);
-                if (repeating)
-                {
-                    TimerScheduler.ValidateSeconds(intervalSeconds, "interval");
-                    if (intervalSeconds == 0)
-                    {
-                        throw new ArgumentOutOfRangeException("interval");
-                    }
-                }
-            }
-            TimerScheduler.ValidateCount(count);
             ThrowIfUnavailable();
             if (!replace && name != null && Contains(name))
             {
@@ -157,8 +133,10 @@ namespace YLFramework.Timing
             }
 
             var version = replace ? checked(++_version) : 0;
+            ulong previousVersion = 0;
             if (replace)
             {
+                _replacements.TryGetValue(name, out previousVersion);
                 _replacements[name] = version;
             }
 
@@ -166,7 +144,7 @@ namespace YLFramework.Timing
             {
                 if (replace)
                 {
-                    (_scheduler ?? Timer.GetScheduler()).ValidateDeadline(clock, delay, frameTask ? Math.Max(1, frames) : 0);
+                    (_scheduler ?? Timer.GetScheduler()).GetDeadline(request);
                     ThrowIfUnavailable();
                     if (!_replacements.TryGetValue(name, out var validated) || validated != version)
                     {
@@ -193,18 +171,7 @@ namespace YLFramework.Timing
                     throw new InvalidOperationException("Timer name already exists in this scope: " + name);
                 }
 
-                TimerHandle handle;
-                if (frameTask)
-                {
-                    handle = repeating ? scheduler.RepeatFrames(frames, intervalFrames, tickCallback, count, onCancelled) :
-                        scheduler.DelayFrames(frames, callback, onCancelled);
-                }
-                else
-                {
-                    handle = repeating ? scheduler.Repeat(delay, intervalSeconds, tickCallback, count, clock, onCancelled) :
-                        scheduler.Delay(delay, callback, clock, onCancelled);
-                }
-
+                var handle = scheduler.Schedule(request);
                 var run = handle.Run;
                 run.Scope = this;
                 run.Name = name;
@@ -220,7 +187,15 @@ namespace YLFramework.Timing
             {
                 if (replace && _replacements.TryGetValue(name, out var current) && current == version)
                 {
-                    _replacements.Remove(name);
+                    // 嵌套替换在登记前失败时，保留外层仍合法的投递。成功登记会摘除版本，不能恢复。
+                    if (previousVersion != 0)
+                    {
+                        _replacements[name] = previousVersion;
+                    }
+                    else
+                    {
+                        _replacements.Remove(name);
+                    }
                 }
             }
         }

@@ -29,6 +29,37 @@ namespace YLFramework.Tests
 
     public class SingletonContractTests
     {
+        private sealed class ReentrantProbe : Singleton<ReentrantProbe>
+        {
+            internal static int Constructions;
+            internal static bool ShouldReenterConstructor;
+            internal static bool ShouldFail;
+            internal static ReentrantProbe Observed;
+
+            private ReentrantProbe()
+            {
+                Constructions++;
+                if (ShouldReenterConstructor && Constructions == 1)
+                {
+                    _ = Instance;
+                }
+            }
+
+            public override void OnSingletonInit()
+            {
+                if (Constructions == 1)
+                {
+                    Observed = Instance;
+                    Assert.That(HasInstance, Is.False);
+                    Assert.That(TryGetInstance(out _), Is.False);
+                }
+                if (ShouldFail)
+                {
+                    throw new System.InvalidOperationException("init");
+                }
+            }
+        }
+
         [TearDown]
         public void TearDown()
         {
@@ -38,6 +69,55 @@ namespace YLFramework.Tests
             }
 
             SingletonProperty<PlainSingletonProbe>.Dispose();
+            SingletonProperty<ReentrantProbe>.Dispose();
+            ReentrantProbe.Constructions = 0;
+            ReentrantProbe.ShouldReenterConstructor = false;
+            ReentrantProbe.ShouldFail = false;
+            ReentrantProbe.Observed = null;
+        }
+
+        [Test]
+        public void OldDisposeCannotClearNew()
+        {
+            var first = PlainSingletonProbe.Instance;
+            first.Dispose();
+            var second = PlainSingletonProbe.Instance;
+            first.Dispose();
+            Assert.That(PlainSingletonProbe.TryGetInstance(out var current), Is.True);
+            Assert.That(current, Is.SameAs(second));
+        }
+
+        [Test]
+        public void ConstructorReentryIsRejectedBeforeCreatingAnotherInstance()
+        {
+            ReentrantProbe.ShouldReenterConstructor = true;
+            Assert.Throws<System.InvalidOperationException>(() => _ = ReentrantProbe.Instance);
+            Assert.That(ReentrantProbe.HasInstance, Is.False);
+            Assert.That(ReentrantProbe.Constructions, Is.EqualTo(1));
+            ReentrantProbe.ShouldReenterConstructor = false;
+            Assert.That(ReentrantProbe.Instance, Is.Not.Null);
+            Assert.That(ReentrantProbe.Constructions, Is.EqualTo(2));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void InitReentryObservesOneInstanceAndFailureAllowsRetry(bool fail)
+        {
+            ReentrantProbe.ShouldFail = fail;
+            if (fail)
+            {
+                Assert.Throws<System.InvalidOperationException>(() => _ = ReentrantProbe.Instance);
+                Assert.That(ReentrantProbe.HasInstance, Is.False);
+                Assert.That(ReentrantProbe.Observed, Is.Not.Null);
+                Assert.That(ReentrantProbe.Constructions, Is.EqualTo(1));
+                ReentrantProbe.ShouldFail = false;
+                Assert.That(ReentrantProbe.Instance, Is.Not.SameAs(ReentrantProbe.Observed));
+                Assert.That(ReentrantProbe.Constructions, Is.EqualTo(2));
+                return;
+            }
+
+            Assert.That(ReentrantProbe.Instance, Is.SameAs(ReentrantProbe.Observed));
+            Assert.That(ReentrantProbe.Constructions, Is.EqualTo(1));
         }
 
         [Test]

@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using NUnit.Framework;
+using YLFramework.Binding;
+using YLFramework.Events;
+using YLFramework.FSM;
 using YLFramework.Pooling;
 using YLFramework.Singletons;
 
@@ -128,17 +131,307 @@ namespace YLFramework.Tests
 
         private enum FsmStateId
         {
+            Active,
+            Pending
+        }
+
+        private enum OtherStateId
+        {
             Active
+        }
+
+        private sealed class OtherState : AbstractState<OtherStateId>
+        {
+        }
+
+        private sealed class StateProbe : AbstractState<FsmStateId>
+        {
+            internal Action<Fsm<FsmStateId>> Initialized;
+
+            public override void Init(Fsm<FsmStateId> machine, FsmStateId id, IFsmOwner owner)
+            {
+                base.Init(machine, id, owner);
+                Initialized?.Invoke(StateMachine);
+            }
+        }
+
+        [TestCase(MachineState.NotStart)]
+        [TestCase(MachineState.Running)]
+        [TestCase(MachineState.Stop)]
+        public void FailedStateInitializationCannotPublishAnActiveState(MachineState initial)
+        {
+            using var machine = new Fsm<FsmStateId>();
+            if (initial != MachineState.NotStart)
+            {
+                machine.State(FsmStateId.Active);
+                Assert.That(machine.SetUp(FsmStateId.Active), Is.True);
+                if (initial == MachineState.Stop)
+                {
+                    Assert.That(machine.Pause(), Is.True);
+                }
+            }
+            var before = machine.CurrentState;
+            var error = new InvalidOperationException("failed registration");
+            bool isAccepted = false;
+            var pending = new StateProbe
+            {
+                Initialized = current =>
+                {
+                    isAccepted = initial switch
+                    {
+                        MachineState.NotStart => current.SetUp(FsmStateId.Pending),
+                        MachineState.Stop => current.Continue(FsmStateId.Pending),
+                        _ => current.ChangeState(FsmStateId.Pending)
+                    };
+                    throw error;
+                }
+            };
+            Assert.That(Assert.Throws<InvalidOperationException>(() => machine.AddState(FsmStateId.Pending, pending)),
+                Is.SameAs(error));
+            Assert.That(isAccepted, Is.False);
+            Assert.That(machine.MachineState, Is.EqualTo(initial));
+            Assert.That(machine.CurrentState, Is.SameAs(before));
+            Assert.That(machine.HasState(FsmStateId.Pending), Is.False);
+            pending.Initialized = null;
+            Assert.That(machine.AddState(FsmStateId.Pending, pending), Is.True);
+            Assert.That(initial switch
+            {
+                MachineState.NotStart => machine.SetUp(FsmStateId.Pending),
+                MachineState.Stop => machine.Continue(FsmStateId.Pending),
+                _ => machine.ChangeState(FsmStateId.Pending)
+            }, Is.True);
+            Assert.That(machine.CurrentState, Is.SameAs(pending));
+        }
+
+        [Test]
+        public void PausedStateCannotResumeWhileEvaluatingAnotherState()
+        {
+            using var machine = new Fsm<FsmStateId>();
+            var active = machine.State(FsmStateId.Active);
+            bool hasResumed = false;
+            bool hasSwitched = false;
+            machine.State(FsmStateId.Pending).OnCondition(() =>
+            {
+                hasSwitched = machine.Continue(FsmStateId.Active);
+                hasResumed = machine.Continue();
+                return false;
+            });
+            Assert.That(machine.SetUp(FsmStateId.Active), Is.True);
+            Assert.That(machine.Pause(), Is.True);
+            Assert.That(machine.Continue(FsmStateId.Pending), Is.False);
+            Assert.That(hasSwitched || hasResumed, Is.False);
+            Assert.That(machine.IsPaused, Is.True);
+            Assert.That(machine.CurrentState, Is.SameAs(active));
+            Assert.That(machine.Continue(), Is.True);
+        }
+
+        [Test]
+        public void RegisterRejectsWrongStateId()
+        {
+            foreach (var method in typeof(Fsm<FsmStateId>).GetMethods())
+            {
+                if (method.Name == nameof(Fsm<FsmStateId>.AddState))
+                {
+                    Assert.That(method.GetParameters()[1].ParameterType.IsAssignableFrom(typeof(OtherState)), Is.False);
+                }
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FsmRejectsRecycleDuringStateInitialization(bool rebind)
+        {
+            using var pool = SafeObjectPool<Fsm<FsmStateId>>.Instance;
+            var machine = Fsm<FsmStateId>.Allocate();
+            var state = new StateProbe();
+            if (rebind)
+            {
+                Assert.That(machine.AddState(FsmStateId.Active, state), Is.True);
+            }
+
+            state.Initialized = current => current.RecycleToCache();
+            if (rebind)
+            {
+                Assert.Throws<InvalidOperationException>(() => machine.Init(null));
+                Assert.That(machine.StateCount, Is.EqualTo(1));
+            }
+            else
+            {
+                Assert.Throws<InvalidOperationException>(() => machine.AddState(FsmStateId.Active, state));
+                Assert.That(machine.StateCount, Is.Zero);
+                state.Initialized = null;
+                Assert.That(machine.AddState(FsmStateId.Active, state), Is.True);
+            }
+            Assert.That(machine.IsRecycled, Is.False);
+            Assert.That(machine.SetUp(FsmStateId.Active), Is.True);
+            machine.RecycleToCache();
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RejectedDirectReturnDuringInitPreservesBorrow(bool leased)
+        {
+            using var pool = SafeObjectPool<Fsm<FsmStateId>>.Instance;
+            Fsm<FsmStateId> machine;
+            PoolLease<Fsm<FsmStateId>> lease = default;
+            if (leased)
+            {
+                lease = pool.Rent(out machine);
+            }
+            else
+            {
+                machine = pool.Allocate();
+            }
+
+            void Return(Fsm<FsmStateId> current)
+            {
+                if (leased)
+                {
+                    lease.Dispose();
+                }
+                else
+                {
+                    pool.Recycle(current);
+                }
+            }
+
+            var state = new StateProbe { Initialized = Return };
+            Assert.Throws<InvalidOperationException>(() => machine.AddState(FsmStateId.Active, state));
+            Assert.That(machine.IsRecycled, Is.False);
+            Assert.That(machine.StateCount, Is.Zero);
+            Assert.That(pool.CurStoreCount, Is.Zero);
+            Return(machine);
+            Assert.That(machine.IsRecycled, Is.True);
+            Assert.That(pool.CurStoreCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void LateReturnUsesOriginalPoolForEvent()
+        {
+            var item = EasyEvent<FsmStateId>.Allocate();
+            item.Register(_ => Assert.Fail("Expired listener"));
+            SafeObjectPool<EasyEvent<FsmStateId>>.Instance.Dispose();
+            using var next = SafeObjectPool<EasyEvent<FsmStateId>>.Instance;
+            item.RecycleToCache();
+            item.RecycleToCache();
+            Assert.That(item.IsRecycled, Is.True);
+            Assert.That(item.HasListener, Is.False);
+            Assert.That(next.CurStoreCount, Is.Zero);
+        }
+
+        [Test]
+        public void LateReturnUsesOriginalPoolForProperty()
+        {
+            var property = BindableProperty<SessionItem>.Allocate();
+            property.Value = new SessionItem();
+            SafeObjectPool<BindableProperty<SessionItem>>.Instance.Dispose();
+            using var next = SafeObjectPool<BindableProperty<SessionItem>>.Instance;
+            BindableProperty<SessionItem>.Recycle(property);
+            property.RecycleToCache();
+            Assert.That(property.IsRecycled, Is.True);
+            Assert.That(property.Value, Is.Null);
+            Assert.That(next.CurStoreCount, Is.Zero);
+        }
+
+        [Test]
+        public void LateReturnUsesOriginalPoolForFsm()
+        {
+            var machine = Fsm<FsmStateId>.Allocate();
+            var exits = 0;
+            machine.State(FsmStateId.Active).OnExit(() => exits++);
+            Assert.That(machine.SetUp(FsmStateId.Active), Is.True);
+            SafeObjectPool<Fsm<FsmStateId>>.Instance.Dispose();
+            using var next = SafeObjectPool<Fsm<FsmStateId>>.Instance;
+            machine.RecycleToCache();
+            machine.RecycleToCache();
+            Assert.That(exits, Is.EqualTo(1));
+            Assert.That(machine.StateCount, Is.Zero);
+            Assert.That(machine.IsRecycled, Is.True);
+            Assert.That(next.CurStoreCount, Is.Zero);
+        }
+
+        [Test]
+        public void LateReturnDoesNotCreateReplacementOrBypassLease()
+        {
+            var pool = SafeObjectPool<EasyEvent<OtherStateId>>.Instance;
+            var raw = pool.Allocate();
+            using var lease = pool.Rent(out var leased);
+            pool.Dispose();
+            Assert.Throws<InvalidOperationException>(leased.RecycleToCache);
+            Assert.That(leased.IsRecycled, Is.False);
+            lease.Dispose();
+            raw.RecycleToCache();
+            raw.RecycleToCache();
+            Assert.That(leased.IsRecycled, Is.True);
+            Assert.That(raw.IsRecycled, Is.True);
+            var foreign = new EasyEvent<OtherStateId> { IsRecycled = true };
+            Assert.Throws<InvalidOperationException>(foreign.RecycleToCache);
+            Assert.That(SingletonProperty<SafeObjectPool<EasyEvent<OtherStateId>>>.HasInstance, Is.False);
+        }
+
+        [Test]
+        public void ReplacementFactoryCannotStealOutstandingBorrow()
+        {
+            var original = SafeObjectPool<EasyEvent<OtherStateId>>.Instance;
+            var borrowed = original.Allocate();
+            original.Dispose();
+            using var next = SafeObjectPool<EasyEvent<OtherStateId>>.Instance;
+            next.SetFactoryMethod(() => borrowed);
+            Assert.Throws<InvalidOperationException>(() => next.Allocate());
+            Assert.That(original.Recycle(borrowed), Is.False);
+            borrowed.RecycleToCache();
+            Assert.That(borrowed.IsRecycled, Is.True);
+            Assert.That(next.CurStoreCount, Is.Zero);
+        }
+
+        [Test]
+        public void OrdinaryFsmEndsOnceWithoutCreatingAPool()
+        {
+            using var machine = new Fsm<OtherStateId>();
+            var exits = 0;
+            var enters = 0;
+            machine.State(OtherStateId.Active)
+                .OnEnter(() => enters++)
+                .OnExit(() =>
+                {
+                    Assert.Throws<InvalidOperationException>(machine.Dispose);
+                    exits++;
+                });
+            Assert.That(machine.AddState(OtherStateId.Active, new OtherState()), Is.False);
+            Assert.That(machine.SetUp(OtherStateId.Active), Is.True);
+            Assert.Throws<InvalidOperationException>(machine.RecycleToCache);
+            Assert.That(machine.Pause(), Is.True);
+            Assert.That(machine.Continue(), Is.True);
+            machine.Dispose();
+            machine.Dispose();
+            Assert.That(enters, Is.EqualTo(2));
+            Assert.That(exits, Is.EqualTo(2));
+            Assert.That(machine.CurrentState, Is.Null);
+            Assert.That(machine.StateCount, Is.Zero);
+            Assert.Throws<ObjectDisposedException>(() => machine.State(OtherStateId.Active));
+            Assert.That(SingletonProperty<SafeObjectPool<Fsm<OtherStateId>>>.HasInstance, Is.False);
+        }
+
+        [Test]
+        public void PoolBorrowCannotBeDisposedAsAnOrdinaryFsm()
+        {
+            using var pool = SafeObjectPool<Fsm<FsmStateId>>.Instance;
+            var machine = Fsm<FsmStateId>.Allocate();
+            Assert.Throws<InvalidOperationException>(machine.Dispose);
+            Assert.That(machine.IsRecycled, Is.False);
+            Assert.That(pool.Recycle(machine), Is.True);
+            machine.RecycleToCache();
+            Assert.That(pool.CurStoreCount, Is.EqualTo(1));
         }
 
         [TestCase(false)]
         [TestCase(true)]
         public void FsmRetainsCallbackReturnGateAndFailedExitIsIsolatedRatherThanRetried(bool failExit)
         {
-            var fsm = YLFramework.FSM.Fsm<FsmStateId>.Allocate();
-            var pool = SafeObjectPool<YLFramework.FSM.Fsm<FsmStateId>>.Instance;
+            var fsm = Fsm<FsmStateId>.Allocate();
+            var pool = SafeObjectPool<Fsm<FsmStateId>>.Instance;
             var exits = 0;
-            var state = new YLFramework.FSM.CustomState()
+            var state = new CustomState<FsmStateId>()
                 .OnUpdate(() => Assert.Throws<InvalidOperationException>(fsm.RecycleToCache))
                 .OnExit(() =>
                 {
@@ -168,7 +461,7 @@ namespace YLFramework.Tests
                 Assert.That(fsm.IsRecycled, Is.True);
                 fsm.RecycleToCache();
                 Assert.That(exits, Is.EqualTo(1));
-                var next = YLFramework.FSM.Fsm<FsmStateId>.Allocate();
+                var next = Fsm<FsmStateId>.Allocate();
                 Assert.That(ReferenceEquals(next, fsm), Is.EqualTo(!failExit));
                 next.RecycleToCache();
             }

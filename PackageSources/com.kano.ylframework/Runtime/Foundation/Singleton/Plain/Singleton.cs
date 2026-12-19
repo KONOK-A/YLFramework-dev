@@ -31,11 +31,11 @@ namespace YLFramework.Singletons
         }
 
         /// <summary>
-        /// 单例类实例释放，下次访问 Instance 会重新创建
+        /// 仅当本实例仍为当前单例时清缓存，重复释放旧实例不影响后继。
         /// </summary>
         public virtual void Dispose()
         {
-            SingletonProperty<T>.Dispose();
+            SingletonProperty<T>.Release(this);
         }
     }
 }

@@ -62,7 +62,7 @@ changed.ResetOwner(); // 截断旧 owner 的在途快照；实例仍可重新注
 ### 运行时入口
 
 - `EasyEvent`（0~3 个参数）：继承共享 channel 的池化适配（`IOfPool`），`Register` 返回精确 `IUnregister`；支持 `RegisterOnce`、`HasListener` / `ListenerCount`。
-- `EasyEvent` 注册、注销或调用 `UnregisterAll()` 不会撤回正在分发的快照。回收和重新分配会终止上一轮分发，归还后不要继续使用原引用。
+- `EasyEvent` 注册、注销或调用 `UnregisterAll()` 不会撤回正在分发的快照。回收和重新分配会终止上一轮分发。`Recycle` 和 `RecycleToCache` 归还原借出池，原池已关闭时只清理。归还后不要继续使用原引用。
 - `EasyEvents`：按事件定义 `Type` 管理实例，不是 payload bus。`Clear` / `Remove<T>` 只丢映射；`ClearListeners` 摘本轮映射后逐项清监听，错误集中报告，重入新增映射保留，不自动归池。
 - `EventListener` 组件：按 `EventType`（鼠标、拖拽、碰撞、触发器）注册回调，并支持 Inspector 中的 UnityEvent。
 - 绑定属性回收时会使原有订阅失效。集合通知顺序、值比较与持久化规则见 [Binding](Binding.md)。
@@ -82,7 +82,7 @@ changed.ResetOwner(); // 截断旧 owner 的在途快照；实例仍可重新注
 
 ## 上下文所有权
 
-独立业务域由其 owner 显式持有 `new EventBus()` 并在退出时 `Dispose`；不要仅为调用方便将不同上下文并入 `Default`。Core View 使用共享 Default，由 `RegisterEvent` 管理启用/停用轮次的精确订阅。
+独立业务域由其 owner 显式持有 `new EventBus()` 并在退出时 `Dispose`；不要仅为调用方便将不同上下文并入 `Default`。Core View 使用共享 Default。在 `Awake` 方法体调用 `RegisterEvent`，框架按启用轮次精确订阅。参数为 `EventKey`，可直接传字符串、整数、枚举或 `Type`。例如 `RegisterEvent<Hit>(EventKey.ForType<Hit>(), OnHit)` 接收 `SendMessage<Hit>`。同一个键只能使用一种参数签名。需要跨停用或只保留本次展示的订阅时，见 [UI 订阅有效期](UI.md)。
 
 发布和清理沿实际 owner：共享发布不需要创建上下文时先 `TryGetDefault`；Module/View 退出只取消自己持有的 token，不调用 Default 的 `ClearKeys` 或 `ResetDefault` 清理其他消费者。`ViewRemoved` 保留 `ON_REMOVE_VIEW` 键和 `SendAll` 的全部尝试/聚合异常语义。
 
@@ -102,7 +102,9 @@ changed.ResetOwner(); // 截断旧 owner 的在途快照；实例仍可重新注
 - 指针 / 拖拽使用 `PointerEventData`；3D / 2D 碰撞使用 `Collision` / `Collision2D`；3D / 2D Trigger 使用 `Collider` / `Collider2D`。`OnMouseEnter/Exit` 是 EventSystem 指针入口，不是 Unity 无参鼠标消息。
 - `Register<T>` 在分配通道前精确校验原生 payload；错误类型抛 `ArgumentException`，非法 EventType 抛 `ArgumentOutOfRangeException`。正确类型的 null 回调返回空 token；已销毁组件不能重新注册。
 - 只取消自己的监听时，使用注册返回的句柄。仅禁用组件不会自动退订。需要在 GameObject 停用时退订，可对句柄调用 `UnregisterWhenDisabled(go)`。
-- 管理指定的 `EventListener listener` 时，调用 `listener.Unregister(eventType)` 清除该类型的全部代码监听，或调用 `listener.UnregisterAll()` 清除该实例的全部代码监听。`Component` 扩展 `UnregisterEvent(eventType)` 和 `RemoveAllEvent()` 会重新调用 `GetComponent<EventListener>()` 查找目标。同一物体上有多个监听组件时，请直接操作目标实例。
+- 单条订阅用注册返回的句柄，例如 `var click = transform.OnClick(OnPressed);`，结束时调用 `click.Unregister();`。同一委托注册两次时两份句柄互相独立。多条订阅由 `SubscriptionScope` 一起释放。
+- 已知事件类型与回调时可调用 `transform.UnregisterEvent(YLFramework.Events.EventType.OnClick, callback)`。需要独立移除重复注册时保留每份句柄。
+- 只有管理整个代码通道的所有者才应批量清理。管理指定的 `EventListener listener` 时，调用 `listener.Unregister(eventType)` 清除该类型的全部代码监听，或调用 `listener.UnregisterAll()` 清除该实例的全部代码监听。`Component` 扩展 `UnregisterEvent(eventType)` 和 `RemoveAllEvent()` 会重新调用 `GetComponent<EventListener>()` 查找目标。同一物体上有多个监听组件时，请直接操作目标实例。
 - 始终先代码监听、后 Inspector UnityEvent；代码异常仍阻断后续 UnityEvent。默认 `UnregisterAll()` 不动 Inspector 通道；显式 `UnregisterAll(true)` 把全部 20 个 UnityEvent 字段置 null，不重置物理掩码，仅断开组件的运行时通道，不改资产，也不清外部持有的旧 UnityEvent 对象。
 - `PhysicsLayerMask`（序列化字段 `physicsLayerMask`）仅过滤12个Collision/Trigger消息的**对方 GameObject 层**，3D/2D共用，同时约束代码和Inspector；八种指针/拖拽消息不受影响。默认AllLayers，显式None/0不接收物理通知；不修改Unity碰撞矩阵。一次回调入口只过滤一次，代码回调内改掩码只影响下一次消息，不承诺层变化后的Enter/Exit配对或对Stay去重。
 - 专用 LayerMask 物理监听、`OnAnimationEvent(string)` 和覆盖完整 EventTriggerType 的 UGUI 扩展各自独立；局部监听组件属于 Events，通用 UGUI 扩展属于 `YLFramework.Extensions`。

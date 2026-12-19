@@ -2,6 +2,53 @@ using System;
 
 namespace YLFramework.Binding
 {
+    /// <summary>集合只共享通知的延迟状态，具体事件与顺序由各集合决定。</summary>
+    internal struct BatchState
+    {
+        private int _depth;
+        private int _startCount;
+        private bool _dirty;
+
+        internal bool IsActive => _depth > 0;
+
+        internal void Begin(int count)
+        {
+            if (_depth == 0)
+            {
+                _startCount = count;
+            }
+            _depth++;
+        }
+
+        internal bool TryDefer()
+        {
+            if (!IsActive)
+            {
+                return false;
+            }
+            _dirty = true;
+            return true;
+        }
+
+        /// <summary>只在最外层有修改时通知。先结束本轮，允许通知回调独立开始新一轮。</summary>
+        internal bool End(out int startCount)
+        {
+            if (!IsActive)
+            {
+                throw new InvalidOperationException("EndBatch 调用次数多于 BeginBatch。");
+            }
+
+            startCount = _startCount;
+            _depth--;
+            if (IsActive || !_dirty)
+            {
+                return false;
+            }
+            _dirty = false;
+            return true;
+        }
+    }
+
     /// <summary>
     /// 一次性批量作用域：Dispose 时结束批量，重复 Dispose 安全
     /// </summary>

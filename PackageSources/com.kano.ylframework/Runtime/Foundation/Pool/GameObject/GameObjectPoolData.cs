@@ -139,18 +139,20 @@ namespace YLFramework.Pooling
                 throw new ArgumentException("只能接纳场景实例，不能归还 Prefab 资产。", nameof(obj));
             }
 
-            if (obj && _cacheRoots.TryGetValue(obj.transform, out _))
+            if (obj && IsCacheRoot(obj.transform))
             {
                 throw new ArgumentException("不能将缓存根放入对象池。", nameof(obj));
             }
         }
+
+        internal static bool IsCacheRoot(Transform node) => _cacheRoots.TryGetValue(node, out _);
 
         /// <summary>沿祖先链判断目标层级是否属于任意已登记缓存根，供借出时排除缓存层级。</summary>
         internal static bool IsCacheHierarchy(Transform parent)
         {
             for (var node = parent; node; node = node.parent)
             {
-                if (_cacheRoots.TryGetValue(node, out _))
+                if (IsCacheRoot(node))
                 {
                     return true;
                 }
@@ -421,7 +423,7 @@ namespace YLFramework.Pooling
         public GameObject Allocate(Transform parent = null) => Allocate(parent, SceneManager.GetActiveScene());
 
         // 异步调用方可捕获目标场景；不能在完成时误用后来切换的 active scene。
-        internal GameObject Allocate(Transform parent, Scene targetScene)
+        internal GameObject Allocate(Transform parent, Scene targetScene, Action<GameObject> beforeActivation = null)
         {
             var lifetime = _lifetime;
             if (!IsLive(lifetime))
@@ -451,6 +453,7 @@ namespace YLFramework.Pooling
                 entry.State = State.Allocating;
                 try
                 {
+                    beforeActivation?.Invoke(obj);
                     obj.transform.SetParent(parent, true);
                     if (obj && IsLive(lifetime))
                     {

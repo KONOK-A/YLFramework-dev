@@ -18,6 +18,7 @@ namespace YLFramework.Foundation.Tests
         private sealed class Probe : CustomAsyncOperation<Probe>
         {
             public void Finish() => Complete();
+            public void Abort() => CompleteAborted("request abort!");
         }
 
         private CoroutineStarter _host;

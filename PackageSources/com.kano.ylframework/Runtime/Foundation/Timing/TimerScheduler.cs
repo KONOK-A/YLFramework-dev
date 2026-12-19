@@ -63,7 +63,7 @@ namespace YLFramework.Timing
         internal void AdvanceAutomatic() => AdvanceCore(_scaledTime, _unscaledTime, _renderedFrame);
 
         /// <summary>为命名替换预先检查期限是否可表示；取消通知可能改变样本，正式登记时仍需重新校验。</summary>
-        internal void ValidateDeadline(TimerClock clock, double delay, long frames)
+        internal (double Seconds, long Frame) GetDeadline(in TimerRequest request)
         {
             Refresh();
             ThrowIfDisposed();
@@ -72,14 +72,9 @@ namespace YLFramework.Timing
                 throw new InvalidOperationException("Rendered frame clock is exhausted.");
             }
 
-            if (clock == TimerClock.RenderedFrame)
-            {
-                _ = checked(_renderedFrame + frames);
-            }
-            else
-            {
-                AddSeconds(ReadClock(clock), delay);
-            }
+            return request.Clock == TimerClock.RenderedFrame
+                ? (0d, checked(_renderedFrame + request.FrameDelay))
+                : (AddSeconds(ReadClock(request.Clock), request.DelaySeconds), 0L);
         }
 
         /// <summary>以明确的初始双时钟和 rendered frame 样本创建手动实例；输入须有限且非负。</summary>
@@ -94,76 +89,31 @@ namespace YLFramework.Timing
 
         /// <summary>登记一次秒等待；默认 Unscaled，零 delay 最早在下一 rendered frame 执行，callback 可为 null。</summary>
         public TimerHandle Delay(double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
-            Action<TimerCancellationReason> onCancelled = null)
-        {
-            ValidateSeconds(delay, nameof(delay));
-            ValidateSecondClock(clock);
-            return Schedule(clock, delay, 0, 0, 0, 1, callback, null, onCancelled);
-        }
+            Action<TimerCancellationReason> onCancelled = null) =>
+            Schedule(TimerRequest.Delay(delay, callback, clock, onCancelled));
 
         /// <summary>
         /// 首次只等待 firstDelay，后续等待 interval（须大于零），下一 deadline 为实际派发样本 + interval。
         /// count 为含首轮的总次数且须大于零；null 表示无限。callback 参数为从 1 开始的轮数，可为 null。
         /// </summary>
         public TimerHandle Repeat(double firstDelay, double interval, Action<long> callback = null, int? count = null,
-            TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null)
-        {
-            ValidateSeconds(firstDelay, nameof(firstDelay));
-            ValidateSeconds(interval, nameof(interval));
-            if (interval == 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(interval));
-            }
-
-            ValidateCount(count);
-            ValidateSecondClock(clock);
-            return Schedule(clock, firstDelay, 0, interval, 0, count, null, callback, onCancelled);
-        }
+            TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null) =>
+            Schedule(TimerRequest.Repeat(firstDelay, interval, callback, count, clock, onCancelled));
 
         /// <summary>等待登记帧之后的 frameDelay 个 rendered frame；零等同下一个帧，不能用于 FixedUpdate 计数。</summary>
         public TimerHandle DelayFrames(long frameDelay, Action callback = null,
-            Action<TimerCancellationReason> onCancelled = null)
-        {
-            if (frameDelay < 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(frameDelay));
-            }
-
-            return Schedule(TimerClock.RenderedFrame, 0, Math.Max(1, frameDelay), 0, 0, 1, callback, null, onCancelled);
-        }
+            Action<TimerCancellationReason> onCancelled = null) =>
+            Schedule(TimerRequest.DelayFrames(frameDelay, callback, onCancelled));
 
         /// <summary>帧周期任务；首次等待 max(1, firstDelay) 帧，后续 interval 须大于零；count 含首轮，null 为无限。</summary>
         public TimerHandle RepeatFrames(long firstDelay, long interval, Action<long> callback = null, int? count = null,
-            Action<TimerCancellationReason> onCancelled = null)
-        {
-            if (firstDelay < 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(firstDelay));
-            }
-
-            if (interval <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(interval));
-            }
-
-            ValidateCount(count);
-            return Schedule(TimerClock.RenderedFrame, 0, Math.Max(1, firstDelay), 0, interval, count, null, callback, onCancelled);
-        }
+            Action<TimerCancellationReason> onCancelled = null) =>
+            Schedule(TimerRequest.RepeatFrames(firstDelay, interval, callback, count, onCancelled));
 
         /// <summary>为已校验的入口分配或复用任务存储，更新代次并加入延后队列，不内联执行到期回调。</summary>
-        internal TimerHandle Schedule(TimerClock clock, double delay, long frames, double intervalSeconds,
-            long intervalFrames, int? count, Action callback, Action<long> tickCallback,
-            Action<TimerCancellationReason> onCancelled, TimerRun storage = null)
+        internal TimerHandle Schedule(in TimerRequest request, TimerRun storage = null)
         {
-            Refresh();
-            ThrowIfDisposed();
-            if (_renderedFrame == long.MaxValue)
-            {
-                throw new InvalidOperationException("Rendered frame clock is exhausted.");
-            }
-
-            var dueSeconds = clock == TimerClock.RenderedFrame ? 0 : AddSeconds(ReadClock(clock), delay);
-            var dueFrame = clock == TimerClock.RenderedFrame ? checked(_renderedFrame + frames) : 0;
+            var deadline = GetDeadline(request);
             var run = storage ?? new TimerRun();
             if (run.Owner != null)
             {
@@ -173,21 +123,21 @@ namespace YLFramework.Timing
             run.Generation = checked(run.Generation + 1);
             run.Owner = this;
             run.State = TimerState.Scheduled;
-            run.Clock = clock;
-            run.Callback = callback;
-            run.TickCallback = tickCallback;
-            run.OnCancelled = onCancelled;
-            run.RemainingCount = count;
-            run.IntervalSeconds = intervalSeconds;
-            run.IntervalFrames = intervalFrames;
-            run.DueSeconds = dueSeconds;
-            run.DueFrame = dueFrame;
+            run.Clock = request.Clock;
+            run.Callback = request.Callback;
+            run.TickCallback = request.TickCallback;
+            run.OnCancelled = request.OnCancelled;
+            run.RemainingCount = request.Count;
+            run.IntervalSeconds = request.IntervalSeconds;
+            run.IntervalFrames = request.IntervalFrames;
+            run.DueSeconds = deadline.Seconds;
+            run.DueFrame = deadline.Frame;
             run.ExecutionCount = 0;
             run.ExecutingGeneration = 0;
             run.PauseNext = false;
-            run.FrozenSeconds = delay;
-            run.FrozenFrames = frames;
-            run.NeedsAnchor = clock == TimerClock.RenderedFrame ? !_isFrameReady : !_isSecondsReady;
+            run.FrozenSeconds = request.DelaySeconds;
+            run.FrozenFrames = request.FrameDelay;
+            run.NeedsAnchor = request.Clock == TimerClock.RenderedFrame ? !_isFrameReady : !_isSecondsReady;
             Queue(run);
             _owned.Add(run);
             return new TimerHandle(run);

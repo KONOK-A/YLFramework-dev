@@ -26,7 +26,7 @@ namespace YLFramework.Binding
         /// </summary>
         /// <param name="onValueChanged">值变化回调，为 null 时不产生实际监听。</param>
         /// <returns>用于注销本次注册的句柄。</returns>
-        /// <remarks>读取初值或初始回调抛出异常时不留下本次注册；初始回调期间的变化不会通知本次监听。</remarks>
+        /// <remarks>读取初值或初始回调抛出异常时不留下本次注册；初始回调期间的变化不会通知本次监听。属性换代时取消本次注册。</remarks>
         IUnregister RegisterWithInitValue(Action<T> onValueChanged);
 
         /// <summary>
@@ -77,8 +77,13 @@ namespace YLFramework.Binding
     /// 非线程安全。
     /// </summary>
     /// <typeparam name="T">属性值类型。</typeparam>
-    public class BindableProperty<T> : IBindableProperty<T>, IEasyEvent
+    public class BindableProperty<T> : IBindableProperty<T>, IEasyEvent, IPoolBorrower<BindableProperty<T>>
     {
+        PoolOrigin<BindableProperty<T>> IPoolBorrower<BindableProperty<T>>.Origin
+        {
+            get; set;
+        }
+
         /// <summary>
         /// 创建值为 default 的属性（无参构造优先于带默认值的构造）。
         /// </summary>
@@ -198,14 +203,14 @@ namespace YLFramework.Binding
         public override string ToString() => Value?.ToString() ?? string.Empty;
 
 
-        private readonly EasyEvent<T> _onValueChanged = EasyEvent<T>.Allocate();
+        private readonly EventChannel<T> _onValueChanged = new();
 
         /// <summary>
         /// 触发一次值变化通知（回调参数为当前值）；派生类可扩展通知渠道，扩展时通常应先调用 base。
         /// </summary>
         protected virtual void OnValueChange()
         {
-            _onValueChanged?.Trigger(Value);
+            _onValueChanged.Trigger(Value);
         }
 
         /// <inheritdoc />
@@ -220,7 +225,7 @@ namespace YLFramework.Binding
         /// </summary>
         public void UnregisterAll()
         {
-            _onValueChanged?.UnregisterAll();
+            _onValueChanged.ClearListeners();
         }
 
         /// <summary>
@@ -228,11 +233,17 @@ namespace YLFramework.Binding
         /// </summary>
         /// <param name="onValueChanged">值变化回调，为 null 时不产生实际监听。</param>
         /// <returns>用于注销本次注册的句柄。</returns>
-        /// <remarks>回调为 null 时不读取初值。读取初值或初始回调抛出异常时不留下本次注册。</remarks>
+        /// <remarks>回调为 null 时不读取初值。读取初值或初始回调抛出异常或导致属性换代时不留下本次注册。</remarks>
         public IUnregister RegisterWithInitValue(Action<T> onValueChanged)
         {
-            onValueChanged?.Invoke(Value);
-            return Register(onValueChanged);
+            if (onValueChanged == null)
+            {
+                return EmptyUnregister.Instance;
+            }
+
+            var incarnation = _onValueChanged.Incarnation;
+            onValueChanged(Value);
+            return _onValueChanged.IsCurrent(incarnation) ? Register(onValueChanged) : EmptyUnregister.Instance;
         }
 
         /// <summary>
@@ -280,13 +291,12 @@ namespace YLFramework.Binding
         }
 
         /// <summary>
-        /// 把本池取得的实例归还当前类型池，清空监听、比较器并重置值。
-        /// 外部构造、派生实例及旧池借用不被新池接纳；持有旧池者可归还原池。
+        /// 归还原借出池，清空监听、比较器并重置值。原池关闭后只清理，不创建新池。
+        /// 外部构造的对象不可归还。
         /// </summary>
         public static void Recycle(BindableProperty<T> property)
         {
-            EnsurePoolInitialized();
-            SafeObjectPool<BindableProperty<T>>.Instance.Recycle(property);
+            SafeObjectPool<BindableProperty<T>>.RecycleOriginal(property);
         }
 
         // 池实例不存在（首次使用 / Session 重置 / 手动 Dispose 后）时重新初始化配置，

@@ -70,7 +70,7 @@ namespace YLFramework.Editor.Help
                         "在 Project 右键定位或添加资产。资源编排支持拖放、地址直编、标签复选与单步撤销。" +
                         "在运行诊断中选择下次运行时录制，筛选并复制脱敏事件。显式采集后可搜索所有快照分区，分享详情前请脱敏。" +
                         "构建与交付显示当前 Settings 的 Catalog 配置。已安装加密选装包时可核对保护组，正式制品由项目发布流程生成。"),
-                    HelpBlock.Notice("交付边界", "框架只通过 UPM 包安装，旧 unitypackage Exporter 已退役。主包包含 Runtime、Editor、正式资产、许可、Documentation~ 与需显式导入的 Samples~。" +
+                    HelpBlock.Notice("交付边界", "通过 UPM 安装框架。主包包含 Runtime、Editor、正式资产、许可、Documentation~ 与需显式导入的 Samples~。" +
                         "不含 Tests、独立选装包、外部SDK、开发工具、中间产物、游戏资源或 Assets/YLFrameworkData。" +
                          "框架仍需 UGUI、Newtonsoft 等既有依赖，主体不依赖外部资源框架。EventListener 使用原生 Inspector，Sirenix 插件已退出，宿主商业插件不分发。"),
                     Document("工具导航与 UPM 安装", "README.md"),
@@ -83,7 +83,7 @@ namespace YLFramework.Editor.Help
                     HelpBlock.Paragraph("显式扩展元数据", "CustomClassNameGui 保存类型显示名；CustomPropertyGui 是抽象字段绘制契约，当前没有内置自动扫描器或通用 Inspector 消费者。" +
                         "自定义 Editor 须显式读取并调用；OnPropertyGui 及其业务 override 必须保持 #if UNITY_EDITOR 隔离，Player 不包含该方法。"),
                     HelpBlock.Notice("声明与文档", "精选 API 来自真实编译元数据，读取不构造对象或访问静态实例属性。缺少 XML 时仍显示声明，不按名字编造摘要。" +
-                        "Core 的 YL0001～YL0007 自有分析器、Warning 默认、作用域与源码重建入口见 Core 帮助及 Attributes 文档。"),
+                        "在 Core 帮助中按诊断 ID 或中文规则名称搜索改正建议，点击对应规则即可打开 Attributes 文档。"),
                     Document("Attributes、分析器与配置", "Modules/Attributes.md"))
             };
             var types = guides.SelectMany(p => p.FeaturedTypes).Distinct().ToArray();

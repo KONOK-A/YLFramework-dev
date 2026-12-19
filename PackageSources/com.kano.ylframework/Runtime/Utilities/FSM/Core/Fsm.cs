@@ -8,12 +8,12 @@ namespace YLFramework.FSM
 {
     /// <summary>
     /// 代码优先的轻量有限状态机。
-    /// 生命周期：Allocate() → Init(owner) → AddState(id, state) / State(id) → SetUp(startStateId)
-    /// → Update / LateUpdate / FixedUpdate / OnGUI → Pause / Continue → RecycleToCache()。
+    /// 生命周期：直接构造或 Allocate() → Init(owner) → AddState(id, state) / State(id) → SetUp(startStateId)
+    /// → Update / LateUpdate / FixedUpdate / OnGUI → Pause / Continue → Dispose() 或 RecycleToCache()。
     /// Init 可选（owner 允许为 null）；SetUp 之后才能驱动与切换状态。
     /// 回收后本次借用结束，不应继续使用；再次 Allocate 得到的实例需重新 Init、注册状态并 SetUp。
     /// 用户回调异常向外传播，内部重入标记在 finally 中解除；启动、切换与暂停的提交时机见各入口。
-    /// 驱动回调或状态切换回调（Condition / Exit / OnStateChanged / Enter）中调用 RecycleToCache 会被拒绝，
+    /// 初始化、驱动或切换回调中调用 Dispose 或 RecycleToCache 会被拒绝，
     /// 避免对象已回池而旧调用栈继续运行。
     /// </summary>
     /// <typeparam name="TStateId">状态 ID 类型，常用枚举，也可为字符串等。</typeparam>
@@ -22,8 +22,13 @@ namespace YLFramework.FSM
     /// 本类不是 Unity 组件，更新入口须由调用方转发。
     /// 两个 Continue 入口没有切换重入拒绝检查，不应从条件求值或进入/退出回调中重入恢复。
     /// </remarks>
-    public class Fsm<TStateId> : IOfPool, IPoolType
+    public class Fsm<TStateId> : IDisposable, IOfPool, IPoolType, IPoolBorrower<Fsm<TStateId>>, IPoolReturnGuard
     {
+        PoolOrigin<Fsm<TStateId>> IPoolBorrower<Fsm<TStateId>>.Origin
+        {
+            get; set;
+        }
+
         /// <summary>当前运行状态（NotStart / Running / Stop）。其中 Stop 表示已暂停而非终止。</summary>
         public MachineState MachineState { get; private set; } = MachineState.NotStart;
 
@@ -46,7 +51,7 @@ namespace YLFramework.FSM
         /// 当前状态实例；未启动或回收后为 null。
         /// 暂停（Stop）期间仍保留引用，Continue() 会对其重新 Enter。
         /// </summary>
-        public IState CurrentState
+        public IState<TStateId> CurrentState
         {
             get; private set;
         }
@@ -55,7 +60,7 @@ namespace YLFramework.FSM
         /// 上一个状态实例，由 PreviousStateId 解析得到；未启动（NotStart）或无法解析时为 null。
         /// 仅一层 Previous，不提供历史栈。
         /// </summary>
-        public IState PreviousState =>
+        public IState<TStateId> PreviousState =>
             MachineState == MachineState.NotStart ? null : GetState(PreviousStateId);
 
         /// <summary>已注册状态数量。</summary>
@@ -104,19 +109,20 @@ namespace YLFramework.FSM
         }
 
         // 全部已注册状态
-        private readonly Dictionary<TStateId, IState> _stateDict = new();
+        private readonly Dictionary<TStateId, IState<TStateId>> _stateDict = new();
 
-        // 状态切换中（Condition / Exit / OnStateChanged / Enter 回调内）的重入保护标记
+        // 状态初始化或切换期间不能重入启动、切换、暂停或恢复。
         private bool _isTransitioning;
 
-        // 驱动回调（Update / LateUpdate / FixedUpdate / OnGUI 内）深度，用于拒绝回调内回收
+        // 驱动回调允许切换状态，但不能在回调中结束本次使用。
         private int _callbackDepth;
 
-        // 正在执行 OnRecycle 清理
+        // 正在执行状态退出和引用清理
         private bool _isRecycling;
+        private bool _isDisposed;
 
         // 回收时先摘除全部状态引用，再执行 DeInit 回调，避免 DeInit 异常留下半清理对象
-        private readonly List<IState> _recycleBuffer = new();
+        private readonly List<IState<TStateId>> _recycleBuffer = new();
 
         /// <summary>
         /// 初始化状态机并记录宿主。
@@ -126,12 +132,36 @@ namespace YLFramework.FSM
         /// <returns>当前状态机，便于链式调用。</returns>
         public Fsm<TStateId> Init(IFsmOwner owner)
         {
+            ThrowIfClosed();
             Owner = owner;
             foreach (var pair in _stateDict)
             {
-                pair.Value.Init(this, pair.Key, owner);
+                InitializeState(pair.Value, pair.Key);
             }
             return this;
+        }
+
+        private void InitializeState(IState<TStateId> state, TStateId id)
+        {
+            // 切换回调中允许注册状态，嵌套初始化完成后仍须保留外层保护。
+            bool wasTransitioning = _isTransitioning;
+            _isTransitioning = true;
+            try
+            {
+                state.Init(this, id, Owner);
+            }
+            finally
+            {
+                _isTransitioning = wasTransitioning;
+            }
+        }
+
+        private void ThrowIfClosed()
+        {
+            if (_isDisposed || _isRecycling)
+            {
+                throw new ObjectDisposedException(nameof(Fsm<TStateId>));
+            }
         }
 
         /// <summary>
@@ -191,13 +221,14 @@ namespace YLFramework.FSM
         /// <param name="id">状态 ID。</param>
         /// <param name="state">状态实例，由调用方持有，FSM 只保存引用。</param>
         /// <returns>注册成功返回 true。</returns>
-        public bool AddState(TStateId id, IState state)
+        public bool AddState(TStateId id, IState<TStateId> state)
         {
             // 回收清理期间拒绝注册，避免污染即将入池的实例
             if (_isRecycling)
             {
                 return false;
             }
+            ThrowIfClosed();
             if (state == null)
             {
                 throw new ArgumentNullException(nameof(state),
@@ -209,7 +240,7 @@ namespace YLFramework.FSM
             }
             try
             {
-                state.Init(this, id, Owner);
+                InitializeState(state, id);
             }
             catch
             {
@@ -227,14 +258,17 @@ namespace YLFramework.FSM
         /// </summary>
         /// <param name="stateId">状态 ID。</param>
         /// <returns>CustomState 实例；已注册状态不是 CustomState 时返回 null。</returns>
-        public CustomState State(TStateId stateId)
+        public CustomState<TStateId> State(TStateId stateId)
         {
+            ThrowIfClosed();
             var state = GetState(stateId);
             if (state != null)
             {
-                return state as CustomState;
+                return state as CustomState<TStateId>;
             }
-            return CreateState(stateId);
+            var created = new CustomState<TStateId>();
+            AddState(stateId, created);
+            return created;
         }
 
         /// <summary>是否存在指定 ID 的状态。</summary>
@@ -248,7 +282,7 @@ namespace YLFramework.FSM
         /// <param name="stateId">状态 ID。</param>
         /// <param name="state">获取到的状态；不存在时为 null。</param>
         /// <returns>存在返回 true。</returns>
-        public bool TryGetState(TStateId stateId, out IState state)
+        public bool TryGetState(TStateId stateId, out IState<TStateId> state)
         {
             return _stateDict.TryGetValue(stateId, out state);
         }
@@ -346,12 +380,12 @@ namespace YLFramework.FSM
         /// <summary>
         /// 从暂停恢复：重新进入暂停前的当前状态。计时延续（不重置）。
         /// Enter 成功后才提交 Running；Enter 抛异常时保持 Stop、计时不变并原样抛出，可重试 Continue。
-        /// 仅 MachineState == Stop 时生效。
+        /// 仅暂停且未处于初始化或切换回调时生效。
         /// </summary>
         /// <returns>恢复成功返回 true。</returns>
         public bool Continue()
         {
-            if (MachineState != MachineState.Stop)
+            if (MachineState != MachineState.Stop || _isTransitioning || _isRecycling)
             {
                 return false;
             }
@@ -379,10 +413,10 @@ namespace YLFramework.FSM
         /// Enter 异常时切换已提交并保持 Running。
         /// </summary>
         /// <param name="stateId">目标状态 ID。</param>
-        /// <returns>切换成功返回 true；非 Stop、目标不存在或 Condition 不通过返回 false。</returns>
+        /// <returns>切换成功返回 true；非 Stop、重入、目标不存在或 Condition 不通过返回 false。</returns>
         public bool Continue(TStateId stateId)
         {
-            if (MachineState != MachineState.Stop)
+            if (MachineState != MachineState.Stop || _isTransitioning || _isRecycling)
             {
                 return false;
             }
@@ -491,34 +525,44 @@ namespace YLFramework.FSM
             return true;
         }
 
-        /// <summary>保留对象池的无参创建入口；直接构造被标记为编译错误，业务应调用 Allocate。</summary>
-        [Obsolete("请使用FSM<T>.Allocate()来申请一个状态机", true)]
-        public Fsm()
+        /// <summary>从对象池申请一个状态机实例，结束时调用 RecycleToCache。</summary>
+        public static Fsm<TStateId> Allocate() => SafeObjectPool<Fsm<TStateId>>.Instance.Allocate();
+
+        /// <summary>结束普通构造的状态机。池借用须使用原归还入口，不能通过 Dispose 结束。</summary>
+        public void Dispose()
         {
+            if (_isDisposed)
+            {
+                return;
+            }
+            if (((IPoolBorrower<Fsm<TStateId>>)this).Origin.WasPooled)
+            {
+                throw new InvalidOperationException("[FSM] 池借用须归还原池或结束对应租约。");
+            }
+            ClearStates(true);
         }
 
-        /// <summary>从对象池申请一个状态机实例。</summary>
-        public static Fsm<TStateId> Allocate()
-        {
-            var fsm = SafeObjectPool<Fsm<TStateId>>.Instance.Allocate();
-            return fsm;
-        }
+        void IOfPool.OnRecycle() => ClearStates(false);
 
         /// <summary>
-        /// 回收清理（由对象池在回收时调用）：
+        /// 普通释放与池化回收共用的清理流程：
         /// 先 Pause 退出当前状态；该步抛异常时直接退出，不进入后续清空。
         /// 成功后把 FSM 自身状态清干净（宿主、状态表、当前/上一状态、回调、计时、内部标记），
         /// 再对已摘除的状态逐个执行 DeInit。这样即使某个 DeInit 抛异常，也不会留下半清理对象；
         /// 所有状态的 DeInit 都会被执行，只向上抛出第一个异常；异常时对象池会拒绝入池（不会以脏状态被复用）。
         /// 状态对象本身由调用方持有，这里不会 Dispose，只解除 FSM 的引用并调用 DeInit。
         /// </summary>
-        public void OnRecycle()
+        private void ClearStates(bool dispose)
         {
+            ThrowIfInCallback();
             _isRecycling = true;
             try
             {
                 // 先退出当前状态（若在运行）
                 Pause();
+
+                // 退出成功后普通对象即关闭，即使后续 DeInit 抛错也不重新开放。
+                _isDisposed = dispose;
 
                 // 摘除全部状态引用，再执行外部 DeInit 回调
                 _recycleBuffer.Clear();
@@ -558,9 +602,6 @@ namespace YLFramework.FSM
                 }
                 _recycleBuffer.Clear();
 
-                // 防御：DeInit 回调中若重新 Init，不允许 Owner 残留在池中实例上
-                Owner = null;
-
                 if (firstError != null)
                 {
                     ExceptionDispatchInfo.Capture(firstError).Throw();
@@ -586,13 +627,19 @@ namespace YLFramework.FSM
         /// <exception cref="InvalidOperationException">在生命周期回调中调用时抛出。</exception>
         public void RecycleToCache()
         {
-            if (_isTransitioning || _callbackDepth > 0)
+            ThrowIfInCallback();
+            SafeObjectPool<Fsm<TStateId>>.RecycleOriginal(this);
+        }
+
+        void IPoolReturnGuard.ValidateReturn() => ThrowIfInCallback();
+
+        private void ThrowIfInCallback()
+        {
+            if (_isTransitioning || _isRecycling || _callbackDepth > 0)
             {
                 throw new InvalidOperationException(
-                    $"[FSM<{typeof(TStateId).Name}>] 生命周期回调中不能回收状态机" +
-                    $"（MachineState={MachineState}, CurrentStateID={CurrentStateId}）。请退出回调后再调用 RecycleToCache。");
+                    $"[FSM<{typeof(TStateId).Name}>] 生命周期回调中不能释放或回收状态机。");
             }
-            SafeObjectPool<Fsm<TStateId>>.Instance.Recycle(this);
         }
 
         /// <summary>
@@ -600,7 +647,7 @@ namespace YLFramework.FSM
         /// 求值期间禁止重入 ChangeState / Pause / RecycleToCache（分别返回 false 或抛异常），避免破坏外层切换。
         /// Condition 抛异常时原样向上传播，此时不提交任何状态变化。
         /// </summary>
-        private bool EvaluateCondition(IState state)
+        private bool EvaluateCondition(IState<TStateId> state)
         {
             _isTransitioning = true;
             try
@@ -614,7 +661,7 @@ namespace YLFramework.FSM
         }
 
         /// <summary>在调用方的切换保护内提交目标状态，并在通知失败时仍尝试重置计时和进入目标。</summary>
-        private void CommitTransition(IState nextState, TStateId nextStateId, bool exitCurrentState)
+        private void CommitTransition(IState<TStateId> nextState, TStateId nextStateId, bool exitCurrentState)
         {
             if (exitCurrentState)
             {
@@ -637,18 +684,9 @@ namespace YLFramework.FSM
         }
 
         /// <summary>按 ID 查询已注册状态，不存在时返回 null，不创建状态。</summary>
-        private IState GetState(TStateId stateType)
+        private IState<TStateId> GetState(TStateId stateType)
         {
             return _stateDict.GetValueOrDefault(stateType);
-        }
-
-        /// <summary>创建并初始化委托状态，再尝试加入注册表，供 State 的按需创建入口使用。</summary>
-        private CustomState CreateState(TStateId stateType)
-        {
-            var newState = new CustomState();
-            newState.Init(this, stateType, Owner);
-            _stateDict.TryAdd(stateType, newState);
-            return newState;
         }
     }
 }
