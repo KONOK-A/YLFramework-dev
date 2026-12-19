@@ -136,6 +136,31 @@ namespace YLFramework.Tests.Localization.Samples
             Assert.That(AssetDatabase.IsValidFolder(folder), Is.False);
         }
 
+        [Test]
+        public void SampleSaveScopeExcludesBuiltInPackagesButProtectsLocalAndUnresolvedPaths()
+        {
+            var type = Type.GetType("YLFramework.Localization.Samples.Editor.LocalizationSampleBuilder, YLFramework.Localization.Sample.Editor", true);
+            var method = type.GetMethod("IsInSaveScope", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null);
+            var inScope = (Func<string, bool>)method.CreateDelegate(typeof(Func<string, bool>));
+            var owner = new GameObject("EventSystem script lookup");
+            owner.SetActive(false);
+            try
+            {
+                var script = MonoScript.FromMonoBehaviour(owner.AddComponent<UnityEngine.EventSystems.EventSystem>());
+                string path = AssetDatabase.GetAssetPath(script);
+                Assert.That(path, Does.StartWith("Packages/com.unity.ugui/"));
+                Assert.That(inScope(path), Is.False);
+                Assert.That(inScope("Assets/Unrelated.asset"), Is.True);
+                Assert.That(inScope("Packages/com.kano.ylframework.localization/package.json"), Is.True);
+                Assert.That(inScope("Packages/com.example.unresolved/Unrelated.asset"), Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
         [Test, Order(-10)]
         public void UnrelatedDirtyPersistentAssetsCannotBeSavedIndirectlyByOfficialGroupCreation()
         {

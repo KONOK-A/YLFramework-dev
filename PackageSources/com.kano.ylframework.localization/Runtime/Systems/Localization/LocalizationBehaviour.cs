@@ -7,7 +7,7 @@ namespace YLFramework.Localization
 {
     internal interface ILocalizationGroupOwner
     {
-        void RequestRebind();
+        void RequestRebind(LocalizationBehaviour member);
         bool Owns(LocalizationBehaviour member);
     }
 
@@ -148,6 +148,20 @@ namespace YLFramework.Localization
             return true;
         }
 
+        /// <summary>替换模板引用。重复赋予同一实例时保留现有会话与变量。</summary>
+        protected void SetTemplate<T>(ref T field, T value) where T : class
+        {
+            if (ReferenceEquals(field, value))
+            {
+                return;
+            }
+            field = value;
+            Rebind();
+        }
+
+        /// <summary>在本轮加载之前应用配置回调中的模板变动。持有业务变量的组件须保留已登记的变量。</summary>
+        protected internal virtual void RebindConfigured(LocalizationSession session) => Bind(session);
+
         /// <summary>引用通过属性被替换后，重新建立当前有效绑定。</summary>
         protected void Rebind()
         {
@@ -155,7 +169,7 @@ namespace YLFramework.Localization
                 return;
             if (FindGroup() is ILocalizationGroupOwner group)
             {
-                group.RequestRebind();
+                group.RequestRebind(this);
                 return;
             }
             var borrowed = _standalone == null ? _session : null;
@@ -213,7 +227,7 @@ namespace YLFramework.Localization
         {
             _groupOwner = FindGroup();
             if (_groupOwner is ILocalizationGroupOwner group)
-                group.RequestRebind();
+                group.RequestRebind(this);
             else
             {
                 try
@@ -238,7 +252,7 @@ namespace YLFramework.Localization
             _groupOwner = null;
             Unbind();
             if (previous && previous is ILocalizationGroupOwner group)
-                group.RequestRebind();
+                group.RequestRebind(this);
         }
 
         /// <summary>成员移出组时立即撤销旧所有权，不能让旧面板继续等待或写入新层级。</summary>
@@ -253,10 +267,10 @@ namespace YLFramework.Localization
             _groupOwner = current;
             Unbind();
             if (previous && previous is ILocalizationGroupOwner oldGroup)
-                oldGroup.RequestRebind();
+                oldGroup.RequestRebind(this);
             if (current is ILocalizationGroupOwner group)
             {
-                group.RequestRebind();
+                group.RequestRebind(this);
             }
             else if (_session == null)
             {
@@ -291,6 +305,7 @@ namespace YLFramework.Localization
             private TFont _lastFont;
             private bool _hasWrittenText;
             private bool _hasWrittenFont;
+            private IDisposable _fontBinding;
 
             public TextBinding(Func<TLabel, string> readText, Action<TLabel, string> writeText,
                 Func<TLabel, TFont> readFont, Action<TLabel, TFont> writeFont)
@@ -321,6 +336,17 @@ namespace YLFramework.Localization
                     return;
                 }
 
+                if (StringBinding != null)
+                {
+                    // 尚未激活加载，保留回调刚配置的业务变量及其注销句柄。
+                    StringBinding.ReplaceTemplate(textReference);
+                    if (_fontBinding != null)
+                    {
+                        _fontBinding.Dispose();
+                        owner._bindings.Remove(_fontBinding);
+                        _fontBinding = null;
+                    }
+                }
                 _target = owner.GetComponent<TLabel>();
                 _originalText = _readText(_target);
                 _originalFont = _readFont(_target);
@@ -340,6 +366,11 @@ namespace YLFramework.Localization
                     {
                         return;
                     }
+                    _fontBinding = fontBinding;
+                }
+                if (StringBinding != null)
+                {
+                    return;
                 }
                 var stringBinding = session.BindString(textReference, text =>
                 {
@@ -364,6 +395,7 @@ namespace YLFramework.Localization
             {
                 // 两种标签的 setter 都会触发同步通知。写回后不能再清空回调建立的新绑定。
                 StringBinding = null;
+                _fontBinding = null;
                 bool restoreText = _hasWrittenText && _target && _readText(_target) == _lastText;
                 _hasWrittenText = false;
                 if (restoreText)

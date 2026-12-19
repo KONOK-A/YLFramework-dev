@@ -1,7 +1,7 @@
 {
   "name": "YLFramework.Localization.Excel.Editor",
   "rootNamespace": "YLFramework.Editor.Localization.Excel",
-  "references": ["YLFramework.DataAssets", "YLFramework.DataAssets.Editor", "YLFramework.Localization.Editor", "YLFramework.Localization.DataAssets.Editor", "YLFramework.Excel.Editor"],
+  "references": ["YLFramework.DataAssets", "YLFramework.Localization.Editor", "YLFramework.Excel.Editor"],
   "includePlatforms": ["Editor"],
   "overrideReferences": true,
   "precompiledReferences": [],

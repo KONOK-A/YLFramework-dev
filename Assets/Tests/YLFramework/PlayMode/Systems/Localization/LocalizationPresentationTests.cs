@@ -16,6 +16,209 @@ namespace YLFramework.Tests.Localization
 {
     public class LocalizationPresentationTests
     {
+        private enum TemplateAssignment
+        {
+            BeforeOpen,
+            Once,
+            SameInstance,
+            EquivalentInstance
+        }
+
+        [UnityTest]
+        public IEnumerator ConfigureTemplateConvergesWhenAssignedBeforeOpen() =>
+            ConfigureTemplateConverges(TemplateAssignment.BeforeOpen);
+
+        [UnityTest]
+        public IEnumerator ConfigureTemplateConvergesWhenReplacedOnce() =>
+            ConfigureTemplateConverges(TemplateAssignment.Once);
+
+        [UnityTest]
+        public IEnumerator ConfigureTemplateConvergesWhenReassigningTheSameInstance() =>
+            ConfigureTemplateConverges(TemplateAssignment.SameInstance);
+
+        [UnityTest]
+        public IEnumerator ConfigureTemplateConvergesWhenRecreatingAnEquivalentInstance() =>
+            ConfigureTemplateConverges(TemplateAssignment.EquivalentInstance);
+
+        private static IEnumerator ConfigureTemplateConverges(TemplateAssignment assignment)
+        {
+            using var fixture = new LocalizationFixture(true);
+            var surface = new Surface(fixture);
+            var group = (LocalizationGroup)surface.Group;
+            var template = new LocalizedString(fixture.Strings, "count");
+            if (assignment == TemplateAssignment.BeforeOpen || assignment == TemplateAssignment.SameInstance)
+            {
+                surface.Text.StringReference = template;
+            }
+            int calls = 0;
+            var count = new BindableProperty<int>(7);
+            var session = group.BeginSession(configure: _ =>
+            {
+                calls++;
+                if (assignment == TemplateAssignment.EquivalentInstance)
+                {
+                    surface.Text.StringReference = new LocalizedString(fixture.Strings, "count");
+                }
+                else if (assignment == TemplateAssignment.SameInstance ||
+                         (assignment == TemplateAssignment.Once && calls == 1))
+                {
+                    surface.Text.StringReference = template;
+                }
+                surface.Text.StringBinding.BindVariable("count", count);
+            });
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Loading));
+            Assert.That(surface.Content.interactable, Is.False);
+            fixture.Settings.CompleteInitialization();
+            yield return WaitForDelivery(group, () => calls == 1);
+            Assert.That(calls, Is.EqualTo(1), $"Unexpected configure replay in {group.State}.");
+            Assert.That(session.IsDisposed, Is.False);
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Ready), group.Error?.ToString());
+            Assert.That(surface.Content.interactable, Is.True);
+            Assert.That(surface.Content.alpha, Is.EqualTo(1));
+            Assert.That(surface.Label.text, Is.EqualTo("7"));
+        }
+
+        [UnityTest]
+        public IEnumerator InvalidConfiguredTemplateFailsOnceAndCanRetryAfterRepair()
+        {
+            using var fixture = new LocalizationFixture();
+            var surface = new Surface(fixture);
+            var group = (LocalizationGroup)surface.Group;
+            var valid = surface.Text.StringReference;
+            int calls = 0;
+            Assert.Throws<ArgumentException>(() => group.BeginSession(configure: _ =>
+            {
+                if (++calls == 1)
+                {
+                    surface.Text.StringReference = new LocalizedString();
+                }
+            }));
+            yield return null;
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Failed));
+            Assert.That(group.Error, Is.TypeOf<ArgumentException>());
+            Assert.That(surface.Failure.activeSelf, Is.True);
+            Assert.That(surface.Content.interactable, Is.False);
+            surface.Text.StringReference = valid;
+            group.Retry();
+            yield return WaitForDelivery(group, () => calls == 2);
+            Assert.That(calls, Is.EqualTo(2));
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Ready));
+            Assert.That(surface.Content.interactable, Is.True);
+            Assert.That(surface.Label.text, Is.EqualTo("Sword"));
+        }
+
+        [UnityTest]
+        public IEnumerator ConfiguredAssetsAndTextCommitTogetherAndKeepTheVariableSubscription()
+        {
+            using var fixture = new LocalizationFixture();
+            var surface = new Surface(fixture);
+            var group = (LocalizationGroup)surface.Group;
+            var font = fixture.Own(Font.CreateDynamicFontFromOSFont("Arial", 12));
+            fixture.SetAsset(fixture.English, "font", font);
+            var texture = fixture.Own(new Texture2D(2, 2));
+            var sprite = fixture.Own(Sprite.Create(texture, new Rect(0, 0, 2, 2), Vector2.zero));
+            fixture.SetAsset(fixture.English, "icon", sprite);
+            var image = new GameObject("icon", typeof(RectTransform), typeof(Image));
+            image.transform.SetParent(surface.Content.transform, false);
+            var icon = image.AddComponent<LocalizeSprite>();
+            icon.SpriteReference = new LocalizedSprite { TableReference = fixture.Assets, TableEntryReference = "old" };
+            var count = new BindableProperty<int>(3);
+            LocalizedStringBinding binding = null;
+            int calls = 0;
+            var session = group.BeginSession(configure: _ =>
+            {
+                calls++;
+                binding = surface.Text.StringBinding;
+                binding.BindVariable("count", count);
+                surface.Text.StringReference = new LocalizedString();
+                surface.Text.StringReference = new LocalizedString(fixture.Strings, "count");
+                surface.Text.FontReference = new LocalizedFont
+                {
+                    TableReference = fixture.Assets,
+                    TableEntryReference = "font"
+                };
+                icon.SpriteReference = new LocalizedSprite
+                {
+                    TableReference = fixture.Assets,
+                    TableEntryReference = "icon"
+                };
+            });
+            yield return WaitForDelivery(group, () => calls == 1);
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Ready), group.Error?.ToString());
+            Assert.That(image.GetComponent<Image>().sprite, Is.SameAs(sprite));
+            Assert.That(surface.Label.font, Is.SameAs(font));
+            Assert.That(surface.Label.text, Is.EqualTo("3"));
+            Assert.That(surface.Text.StringBinding, Is.SameAs(binding));
+
+            var spriteReference = icon.SpriteReference;
+            var fontReference = surface.Text.FontReference;
+            var stringReference = surface.Text.StringReference;
+            icon.SpriteReference = spriteReference;
+            surface.Text.FontReference = fontReference;
+            surface.Text.StringReference = stringReference;
+            count.Value = 9;
+            double deadline = Time.realtimeSinceStartupAsDouble + 5;
+            do
+            {
+                yield return null;
+            } while (surface.Label.text != "9" && calls == 1 && Time.realtimeSinceStartupAsDouble < deadline);
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(session.IsDisposed, Is.False);
+            Assert.That(surface.Label.text, Is.EqualTo("9"));
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Ready));
+        }
+
+        [UnityTest]
+        public IEnumerator QueuedTemplatesCannotReclaimDisabledOrReparentedMembersAfterReopen()
+        {
+            using var fixture = new LocalizationFixture();
+            var first = new Surface(fixture);
+            var second = new Surface(fixture);
+            var group = (LocalizationGroup)first.Group;
+            var destination = (LocalizationGroup)second.Group;
+            int calls = 0;
+            var original = group.BeginSession(configure: _ =>
+            {
+                calls++;
+                first.Text.StringReference = new LocalizedString(fixture.Strings, "name");
+                first.Text.enabled = false;
+            });
+            yield return WaitForDelivery(group, () => calls == 1);
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Ready));
+            Assert.That(first.Text.StringBinding, Is.Null);
+            first.Text.enabled = true;
+            LocalizationSession destinationSession = null;
+            var reopened = group.BeginSession(configure: _ =>
+            {
+                calls++;
+                first.Text.StringReference = new LocalizedString(fixture.Strings, "name");
+                first.Text.transform.SetParent(second.Content.transform, false);
+                destinationSession = destination.BeginSession();
+            });
+            var destinationBinding = first.Text.StringBinding;
+            yield return WaitForDelivery(group, () => calls == 2);
+            Assert.That(original.IsDisposed, Is.True);
+            Assert.That(reopened.IsDisposed, Is.False);
+            Assert.That(calls, Is.EqualTo(2));
+            Assert.That(group.State, Is.EqualTo(LocalizationGroupState.Ready));
+            group.EndSession();
+            yield return WaitForDelivery(destination, () => !destinationSession.IsDisposed);
+            Assert.That(destination.State, Is.EqualTo(LocalizationGroupState.Ready));
+            Assert.That(first.Text.StringBinding, Is.SameAs(destinationBinding));
+            Assert.That(first.Label.text, Is.EqualTo("Sword"));
+        }
+
+        private static IEnumerator WaitForDelivery(LocalizationGroup group, Func<bool> isCurrent)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + 5;
+            while (group.State == LocalizationGroupState.Loading && isCurrent() &&
+                   Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                yield return null;
+            }
+        }
+
         [UnityTest]
         public IEnumerator GroupWaitsForTheRequiredFontWithoutRestartingBusinessObjects()
         {

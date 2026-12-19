@@ -64,7 +64,7 @@ namespace YLFramework.Localization
             var guid = reference.TableReference.TableCollectionNameGuid;
             var id = reference.TableEntryReference.KeyId;
             if (guid == Guid.Empty || id == 0)
-                throw new FormatException("Export through LocalizationExcelCommands to resolve readable references to stable IDs.");
+                throw new FormatException("Export through DataAssetsExcelCommands to resolve readable references to stable IDs.");
             return new JObject
             {
                 ["tableGuid"] = guid.ToString("N"),

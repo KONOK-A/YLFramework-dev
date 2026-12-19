@@ -67,6 +67,8 @@ namespace YLFramework.Editor.Localization
             Selection.activeObject = resolved.Collection;
         }
 
+        internal static bool HasReferences(Type type) => Fields(type).Any();
+
         private static IEnumerable<FieldInfo> Fields(Type type)
         {
             var hierarchy = new Stack<Type>();

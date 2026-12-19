@@ -21,11 +21,7 @@ namespace YLFramework.Localization
         public LocalizedSprite SpriteReference
         {
             get => _spriteReference;
-            set
-            {
-                _spriteReference = value;
-                Rebind();
-            }
+            set => SetTemplate(ref _spriteReference, value);
         }
 
         /// <inheritdoc/>
