@@ -19,6 +19,47 @@ using YLFramework.Resource;
 
 namespace YLFramework.Tests.Integrations.HybridCLR
 {
+    public class HybridCLRRequestCompletionTests
+    {
+        private sealed class FormattingFailure : Exception
+        {
+            public override string ToString() => throw new InvalidOperationException("broken message");
+        }
+
+        [Test]
+        public void FormattingFailureStillCompletesBothRequestsAndTheInternalContinuation()
+        {
+            var load = new HybridCLRLoadRequest();
+            var module = new HybridCLRModuleRequest();
+            var error = new FormattingFailure();
+            int loadCount = 0;
+            int moduleCount = 0;
+            int resumed = 0;
+            load.AddCompleteEvent(_ => loadCount++);
+            module.AddCompleteEvent(_ => moduleCount++);
+            var loadTask = load.AsTask();
+            var moduleTask = module.AsTask();
+            load.ContinueWith(request =>
+            {
+                resumed++;
+                module.Finish(request.Exception);
+            });
+
+            load.Finish(null, error);
+            load.Finish(null);
+            Assert.That(load.IsDone && module.IsDone, Is.True);
+            Assert.That(loadTask.IsCompleted && moduleTask.IsCompleted, Is.True);
+            Assert.That(loadTask.Result, Is.SameAs(load));
+            Assert.That(moduleTask.Result, Is.SameAs(module));
+            Assert.That(ReferenceEquals(load.Exception, error) && ReferenceEquals(module.Exception, error), Is.True);
+            Assert.That(load.Error, Does.Contain(nameof(FormattingFailure)));
+            Assert.That(module.Error, Does.Contain(nameof(FormattingFailure)));
+            Assert.That(loadCount, Is.EqualTo(1));
+            Assert.That(moduleCount, Is.EqualTo(1));
+            Assert.That(resumed, Is.EqualTo(1));
+        }
+    }
+
     public class HybridCLRLoaderTests
     {
         internal ResourceSystem ResourcesSystem;
@@ -257,7 +298,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         }
 
         [UnityTest]
-        public IEnumerator InFlightRequestsJoinAndAbortDoesNotModifyTheirState()
+        public IEnumerator InFlightRequestsJoinWithoutExposingCancellation()
         {
             yield return Initialize();
             HoldResources = true;
@@ -267,9 +308,8 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             Assert.That(request.IsDone, Is.False);
             Assert.That(repeat, Is.SameAs(request));
 
-            var done = request.IsDone;
-            Assert.Throws<NotSupportedException>(() => request.Abort());
-            Assert.That(request.IsDone, Is.EqualTo(done));
+            Assert.That(typeof(HybridCLRLoadRequest).GetMethod("Abort"), Is.Null);
+            Assert.That(request.AsTask().IsCompleted, Is.False);
             FinishPendingResources();
             yield return request;
             Assert.That(request.Exception, Is.Null, request.Error);

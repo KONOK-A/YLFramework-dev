@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 
 namespace YLFramework.Core.Tests
@@ -12,6 +13,20 @@ namespace YLFramework.Core.Tests
 #pragma warning restore YL0005
 
         public void Track(LoadViewArgs args) => _arguments.Add(args);
+
+        // 基础模块只允许整体关闭。复核全表，避免夹具替其他所有者关停。
+        internal static void ShutdownOwned(params Module[] owned)
+        {
+            foreach (var registered in ModuleManager.AllModules.Values)
+            {
+                if (!owned.Any(module => ReferenceEquals(module, registered)))
+                {
+                    throw new InvalidOperationException("Unexpected registered module: " + registered.ModuleName);
+                }
+            }
+
+            ModuleManager.Shutdown();
+        }
 
         public void Restore(ICollection<Module> ownedModules)
         {

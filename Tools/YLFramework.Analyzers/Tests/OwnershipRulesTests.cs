@@ -94,6 +94,22 @@ namespace YLFramework.Analyzers.Tests
             Assert.That(diagnostics.Select(d => d.Id), Is.EqualTo(violation ? new[] { "YL0005" } : new string[0]));
         }
 
+        [TestCase("View", "protected LoadViewArgs LoadArgs {get;private set;}", false)]
+        [TestCase("View", "protected LoadViewArgs Other {get;private set;}", true)]
+        [TestCase("View", "public LoadViewArgs LoadArgs {get;private set;}", true)]
+        [TestCase("View", "protected LoadViewArgs LoadArgs {get;set;}", true)]
+        [TestCase("View", "protected static LoadViewArgs LoadArgs {get;private set;}", true)]
+        [TestCase("View", "protected LoadViewArgs LoadArgs;", true)]
+        [TestCase("OtherView", "protected LoadViewArgs LoadArgs {get;private set;}", true)]
+        public async Task OnlyTheActualViewCanExposeTheReadOnlyCallbackArgument(string owner, string member,
+            bool violation)
+        {
+            var source = "namespace YLFramework.Core{[RoslynAnalyzers.MethodLocalOnly]public class LoadViewArgs{}" +
+                "public class " + owner + "{" + member + "}}";
+            var diagnostics = await AnalyzerFixture.Diagnostics(AnalyzerFixture.CoreCompilation(source));
+            Assert.That(diagnostics.Select(d => d.Id), Is.EqualTo(violation ? new[] { "YL0005" } : Array.Empty<string>()));
+        }
+
         [TestCase("internal", "Args", "PanelManager")]
         [TestCase("public", "Args", "PanelManager")]
         [TestCase("private", "Args", "PanelManager")]

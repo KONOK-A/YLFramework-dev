@@ -6,10 +6,24 @@ using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.TestTools;
 using YLFramework.Editor.Core;
+using YLFramework.Testing.Editor;
 
 namespace YLFramework.Editor
 {
+    public sealed class UIPanelPlayerTests
+    {
+        [UnityTest]
+        [NUnit.Framework.Category("YL.Special.CoreUIPlayer")]
+        public IEnumerator WindowsPlayerExercisesInputAndPendingQuit()
+        {
+            var output = YLTestEntry.RequireOwnedRunOutput();
+            yield return UIPanelAcceptanceBuild.PrepareTextResources();
+            UIPanelAcceptanceBuild.BuildAndRun(output);
+        }
+    }
+
     /// <summary>仓库测试专用的 UIAcceptance Windows64 IL2CPP 门，不随框架导出或自动运行。</summary>
     public static class UIPanelAcceptanceBuild
     {
@@ -18,6 +32,7 @@ namespace YLFramework.Editor
         [Serializable]
         private sealed class HostMarker
         {
+            public string id;
             public string purpose;
             public string kind;
             public string path;
@@ -55,9 +70,51 @@ namespace YLFramework.Editor
             }
         }
 
+        [Serializable]
+        private sealed class EditorEvidence
+        {
+            public int schemaVersion = 1;
+            public string resultId;
+            public int pid;
+            public int exitCode;
+            public string unityVersion = Application.unityVersion;
+            public string target;
+            public string backend;
+            public string stripping;
+        }
+
+        internal static void BuildAndRun(string output)
+        {
+            var owner = Path.Combine(Directory.GetParent(output).FullName, ".yl-owner.json");
+            var id = JsonUtility.FromJson<HostMarker>(File.ReadAllText(owner)).id;
+            var directory = PlayerAcceptance.CreatePlayerDirectory(output, "ui-player-path.txt", id);
+            var executable = Path.Combine(directory, "UIAcceptance.exe");
+            var evidence = Build(executable, true);
+            var execution = PlayerAcceptance.Run(executable, output, "-ylUIResult " + id, "UIPlayer", 1,
+                ScriptingImplementation.IL2CPP, graphics: true, windowed: true);
+            evidence.resultId = id;
+            evidence.pid = execution.ProcessId;
+            evidence.exitCode = execution.ExitCode;
+            using var file = new FileStream(Path.Combine(output, "UIPlayer-process.json"), FileMode.CreateNew, FileAccess.Write);
+            using var writer = new StreamWriter(file, new System.Text.UTF8Encoding(false));
+            writer.Write(JsonUtility.ToJson(evidence));
+        }
+
         /// <summary>使用 Medium stripping 构建真实输入关口，结束后恢复原后端和裁剪设置；不保存用户场景。</summary>
         [MenuItem("YLFramework/开发/构建 Windows64 IL2CPP UI 验收", false, 94)]
         public static void BuildWindows64IL2CPP()
+        {
+            string outputRoot = Environment.GetEnvironmentVariable("YL_TEST_OUTPUT_ROOT");
+            if (string.IsNullOrEmpty(outputRoot))
+            {
+                outputRoot = Path.Combine(Application.dataPath, "../Temp");
+            }
+            var output = Path.GetFullPath(Path.Combine(outputRoot, "UI.Panel.IL2CPP", "UIAcceptance.exe"));
+            Build(output, false);
+            Debug.Log("仅完成构建，尚未运行或验收：" + output);
+        }
+
+        private static EditorEvidence Build(string output, bool automated)
         {
             if (Application.isPlaying || EditorApplication.isCompiling || PrefabStageUtility.GetCurrentPrefabStage() != null)
             {
@@ -98,27 +155,27 @@ namespace YLFramework.Editor
             {
                 PlayerSettings.SetScriptingBackend(target, ScriptingImplementation.IL2CPP);
                 PlayerSettings.SetManagedStrippingLevel(target, ManagedStrippingLevel.Medium);
-                string outputRoot = Environment.GetEnvironmentVariable("YL_TEST_OUTPUT_ROOT");
-                if (string.IsNullOrEmpty(outputRoot))
-                {
-                    outputRoot = Path.Combine(Application.dataPath, "../Temp");
-                }
-                var output = Path.GetFullPath(Path.Combine(outputRoot, "UI.Panel.IL2CPP", "UIAcceptance.exe"));
                 Directory.CreateDirectory(Path.GetDirectoryName(output));
-                var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                var options = new BuildPlayerOptions
                 {
                     scenes = new[] { ScenePath },
                     target = BuildTarget.StandaloneWindows64,
                     locationPathName = output,
                     extraScriptingDefines = new[] { "YL_UI_ACCEPTANCE" },
                     options = BuildOptions.Development
-                });
+                };
+                var report = automated ? PlayerAcceptance.Build(options) : BuildPipeline.BuildPlayer(options);
                 if (report.summary.result != BuildResult.Succeeded)
                 {
                     throw new InvalidOperationException("IL2CPP 构建未成功：" + report.summary.result);
                 }
 
-                Debug.Log("仅完成构建，尚未运行或验收：" + output + "。运行默认 UI 场景并检查退出、原生捕获门标记及无相关异常。");
+                return new EditorEvidence
+                {
+                    target = report.summary.platform.ToString(),
+                    backend = PlayerSettings.GetScriptingBackend(target).ToString(),
+                    stripping = PlayerSettings.GetManagedStrippingLevel(target).ToString()
+                };
             }
             finally
             {

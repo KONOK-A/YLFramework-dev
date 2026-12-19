@@ -89,8 +89,9 @@ namespace YLFramework.Testing.Editor
             }
         }
 
-        public static (int ProcessId, string ReportPath) Run(string executable, string output, string resultOption,
-            string evidencePrefix, int round, ScriptingImplementation backend, bool graphics = false, string logPrefix = null)
+        public static (int ProcessId, string ReportPath, int ExitCode) Run(string executable, string output, string resultOption,
+            string evidencePrefix, int round, ScriptingImplementation backend, bool graphics = false, string logPrefix = null,
+            bool windowed = false)
         {
             string root = RequireOutput(output);
             string player = RequirePlayerDirectory(executable);
@@ -99,7 +100,7 @@ namespace YLFramework.Testing.Editor
             var clock = Stopwatch.StartNew();
             try
             {
-                return PlayerProcess.Run(start, output, resultOption, evidencePrefix, round, graphics, logPrefix);
+                return PlayerProcess.Run(start, output, resultOption, evidencePrefix, round, graphics, logPrefix, windowed: windowed);
             }
             finally
             {

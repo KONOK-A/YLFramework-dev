@@ -315,14 +315,16 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(definition.references.Select(ResolveReference), Is.EquivalentTo(new[]
             {
                 EditorAssemblyName, "YLFramework.Runtime", "YLFramework.Dev.Editor",
-                "UnityEngine.UI", "UnityEngine.TestRunner", "UnityEditor.TestRunner", "YLFramework.Tests.Fixtures"
+                "UnityEngine.UI", "UnityEngine.TestRunner", "UnityEditor.TestRunner", "YLFramework.Tests.Fixtures",
+                "YLFramework.Tests.Infrastructure.Editor"
             }));
             Assert.That(definition.overrideReferences, Is.True);
             Assert.That(definition.precompiledReferences, Is.EqualTo(new[] { "nunit.framework.dll" }));
             Assert.That(definition.defineConstraints, Does.Contain("UNITY_INCLUDE_TESTS"));
             Assert.That(definition.autoReferenced, Is.False);
             Assert.That(typeof(CoreEditorIdentityTests).Assembly.GetReferencedAssemblies()
-                .Any(a => a.Name != "YLFramework.Dev.Editor" && a.Name != "YLFramework.Tests.Fixtures" && IsForbiddenReference(a.Name)), Is.False);
+                .Any(a => a.Name != "YLFramework.Dev.Editor" && a.Name != "YLFramework.Tests.Fixtures" &&
+                    a.Name != "YLFramework.Tests.Infrastructure.Editor" && IsForbiddenReference(a.Name)), Is.False);
         }
 
         [Test]

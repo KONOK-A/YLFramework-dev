@@ -65,7 +65,7 @@ namespace YLFramework.Integrations.HybridCLR
 #if UNITY_EDITOR
         private readonly Dictionary<(ResourceAddress, string, string), HybridCLRModuleRequest> _editorModuleRequests = new Dictionary<(ResourceAddress, string, string), HybridCLRModuleRequest>();
 #endif
-        private readonly HashSet<Module> _modules = new HashSet<Module>();
+        private readonly List<StartUpModuleRequest> _modules = new();
         private Job _active;
         private bool _isDisposed;
         private bool _hasSessionEnded;
@@ -781,15 +781,20 @@ namespace YLFramework.Integrations.HybridCLR
                 throw new TypeLoadException("A concrete YL Module type in the exact entry assembly is required: " + moduleTypeFullName);
             }
 
+            // 关闭再重启同一引用会获得新登记。历史请求只记录结果，不持有新一轮所有权。
+            _modules.RemoveAll(previous => !previous.IsCurrent);
             var registered = ModuleManager.GetModule(type);
-            if (registered != null && !_modules.Contains(registered))
+            if (registered != null && !_modules.Exists(previous => ReferenceEquals(previous.Module, registered)))
             {
                 throw new InvalidOperationException("This Module is already owned by another startup entry.");
             }
 
             var startup = ModuleManager.StartUpModule(type);
-            request.Module = startup.Module;
-            _modules.Add(startup.Module);
+            request.CoreStartup = startup;
+            if (registered == null && startup.IsCurrent)
+            {
+                _modules.Add(startup);
+            }
             // 转发 Core 终态，并在启动失败时移除加载器的 Module 登记。
             void Started(StartUpModuleRequest done)
             {
@@ -800,7 +805,7 @@ namespace YLFramework.Integrations.HybridCLR
 
                 if (done.Exception != null)
                 {
-                    _modules.Remove(done.Module);
+                    _modules.Remove(done);
                 }
 
                 request.Stage = done.Exception == null ? "Complete" : "Module/" + done.Step;
@@ -870,8 +875,8 @@ namespace YLFramework.Integrations.HybridCLR
                 return;
             }
 
-            if (_active != null || PendingModuleRequests.Any(r => !r.IsDone) || !_isExecutionStopping && !_hasSessionEnded && _session == _generation && _modules.Any(m =>
-                m.State == ModuleState.Starting || m.State == ModuleState.Running || m.State == ModuleState.Closing))
+            if (_active != null || PendingModuleRequests.Any(r => !r.IsDone) ||
+                !_isExecutionStopping && !_hasSessionEnded && _session == _generation && _modules.Exists(m => m.IsCurrent))
             {
                 throw new InvalidOperationException("Finish pending code/Module startup and close this entry's Modules before disposing its manifest barrier.");
             }

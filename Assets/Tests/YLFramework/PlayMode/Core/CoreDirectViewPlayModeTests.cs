@@ -20,7 +20,7 @@ namespace YLFramework.Core.Tests
     {
         public Action StartAction;
         public Action CloseAction;
-        public override void OnStart() => StartAction?.Invoke();
+        protected override void OnStart() => StartAction?.Invoke();
         protected override void OnClose() => CloseAction?.Invoke();
     }
 
@@ -40,6 +40,59 @@ namespace YLFramework.Core.Tests
         protected override void OnOpen(IPanelTestItem item) => Item = item;
     }
 
+    public sealed class BoundRecordPanel : Panel<int>
+    {
+        public const string Activated = "BoundRecord.Activated";
+        public const string Changed = "BoundRecord.Changed";
+        public const string Refreshed = "BoundRecord.Refreshed";
+        public enum RecordEvent
+        {
+            Opened = 1
+        }
+        public readonly List<int> Displays = new();
+        public readonly List<int> Values = new();
+        public int Activations;
+        public int Refreshes;
+
+        private IUnregister _session;
+        private SubscriptionScope _display;
+
+        protected override void Awake()
+        {
+            base.Awake();
+            RegisterEvent(Activated, () => Activations++);
+            RegisterEvent(1, () => Values.Add(1));
+            RegisterEvent("1", () => Values.Add(2));
+            RegisterEvent<int, int>(RecordEvent.Opened, (a, b) => Values.Add(a + b));
+            RegisterEvent<int>(EventKey.ForType<int>(), value => Values.Add(value));
+        }
+
+        protected override void OnLoaded()
+        {
+            _session = EventBus.Default.Register(Refreshed, () => Refreshes++);
+        }
+
+        protected override void OnOpen(int record)
+        {
+            _display?.Dispose();
+            _display = new SubscriptionScope();
+            var handle = CaptureHandle();
+            _display.Add(EventBus.Default.Register(Changed, () =>
+            {
+                if (handle.IsValid)
+                {
+                    Displays.Add(record);
+                }
+            }));
+        }
+
+        protected override void OnRemove()
+        {
+            _display?.Dispose();
+            _session?.Unregister();
+        }
+    }
+
     public sealed class YLCoreUnobservedView : View
     {
     }
@@ -49,9 +102,10 @@ namespace YLFramework.Core.Tests
         internal int InitializeCalls;
         internal object Payload;
 
-        public override void OnLoaded(LoadViewArgs args)
+        protected override void OnLoaded()
         {
             InitializeCalls++;
+            var args = LoadArgs;
             Payload = args.GetObject("payload");
             Assert.That(args.GetObject("nullable"), Is.Null);
             Assert.Throws<InvalidOperationException>(() => args.SetObject("payload", new object()));
@@ -116,7 +170,9 @@ namespace YLFramework.Core.Tests
     public sealed class YLCoreParentChangeProbe : MonoBehaviour
     {
         public Action Changed;
+        internal static Action<GameObject> Enabled;
         private void OnTransformParentChanged() => Changed?.Invoke();
+        private void OnEnable() => Enabled?.Invoke(gameObject);
     }
 
 #if ENABLE_LEGACY_INPUT_MANAGER
@@ -765,8 +821,8 @@ namespace YLFramework.Core.Tests
 
                 Assert.That(request.IsDone, Is.True);
                 Assert.That(request.Error, Is.Null.Or.Empty);
-                var model = baseModule.LoadModel<YLCoreProbeModel>();
-                var controller = baseModule.LoadController<YLCoreProbeController>();
+                var model = baseModule.GetOrCreateModel<YLCoreProbeModel>();
+                var controller = baseModule.GetOrCreateController<YLCoreProbeController>();
                 var prefab = Template<YLCoreSmokeView>("YLCoreBaseLookupPrefab");
                 var view = Track(baseModule.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
 
@@ -800,12 +856,11 @@ namespace YLFramework.Core.Tests
             }
             finally
             {
-                baseModule.AllowClose = true;
                 try
                 {
                     if (ReferenceEquals(ModuleManager.GetModule(baseModule.ModuleName), baseModule))
                     {
-                        baseModule.Close();
+                        CoreClassPoolScope.ShutdownOwned(baseModule, _module);
                     }
                 }
                 finally
@@ -940,7 +995,7 @@ namespace YLFramework.Core.Tests
                 Assert.That(request.Error, Is.Null.Or.Empty);
                 var prefab = Template<YLCoreSmokeView>("YLCoreExactOwnerPrefab");
                 var view = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
-                var model = _module.LoadModel<YLCoreProbeModel>();
+                var model = _module.GetOrCreateModel<YLCoreProbeModel>();
                 view.BoundModel = model;
                 var session = ViewSession(view);
                 InvokeViewManager("AddView", _module, view);
@@ -998,7 +1053,7 @@ namespace YLFramework.Core.Tests
         public IEnumerator SharedModelBindingsDoNotOwnModelAndOldRegistrationCannotRevive()
         {
             yield return StartModule();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             var prefab = Template<YLCoreSmokeView>("YLCoreSharedBindingPrefab");
             var first = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
             var second = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
@@ -1037,7 +1092,7 @@ namespace YLFramework.Core.Tests
         public IEnumerator ExplicitUnbindFailureClearsSlotPreservesModelAndMarksInstanceForDiscard()
         {
             yield return StartModule();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             var prefab = Template<YLCoreSmokeView>("YLCoreExplicitUnbindPrefab");
             var view = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
             view.BoundModel = model;
@@ -1077,7 +1132,7 @@ namespace YLFramework.Core.Tests
         public IEnumerator CloseIsReentrantAndEveryObserverRunsBeforeNecessaryCleanupAndCompletion()
         {
             yield return StartModule();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             var prefab = Template<YLCoreSmokeView>("YLCoreExitObserversPrefab");
             var view = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
             view.BoundModel = model;
@@ -1190,7 +1245,7 @@ namespace YLFramework.Core.Tests
         public IEnumerator GlobalRemovalObserverReplacementSessionDoesNotReceiveOldCompletionHook()
         {
             yield return StartModule();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             for (int phase = 0; phase < 2; phase++)
             {
                 var prefab = Template<YLCoreSmokeView>("YLCoreBroadcastReplacementPrefab" + phase);
@@ -1257,7 +1312,7 @@ namespace YLFramework.Core.Tests
         public IEnumerator NecessaryCleanupFailuresFinishExitButDestroyInstanceRatherThanPoolIt()
         {
             yield return StartModule();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             for (int phase = 0; phase < 3; phase++)
             {
                 var prefab = Template<YLCoreSmokeView>("YLCoreNecessaryFailurePrefab" + phase);
@@ -1321,7 +1376,7 @@ namespace YLFramework.Core.Tests
             Assert.That(reused, Is.SameAs(view));
             Assert.That(reused.Id, Is.EqualTo(id));
             Assert.That(ViewSession(reused), Is.Not.SameAs(previousSession));
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             reused.BoundModel = model;
             InvokeViewManager("RemoveView", _module, reused, previousSession, false);
             Assert.That(reused.Module, Is.SameAs(_module));
@@ -1341,7 +1396,7 @@ namespace YLFramework.Core.Tests
         public IEnumerator DestroyedViewsEndBindingsAndUnactivatedWrappersArePrunedBySavedIdentity()
         {
             yield return StartModule();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             var prefab = Template<YLCoreSmokeView>("YLCoreDestroyedViewPrefab");
             var view = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
             view.BoundModel = model;
@@ -1380,7 +1435,7 @@ namespace YLFramework.Core.Tests
         public IEnumerator AllClearOverloadsContinueAfterSiblingFailureAndPreserveModelRegistration()
         {
             yield return StartModule();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             for (int phase = 0; phase < 3; phase++)
             {
                 var prefab = Template<YLCoreSmokeView>("YLCoreClearFailurePrefab" + phase);
@@ -1452,7 +1507,7 @@ namespace YLFramework.Core.Tests
             InvokeViewManager("InitView", _module, view, prefab.name, null);
             Assert.That(view.IsLoaded, Is.True);
             Assert.That(view.LoadedCount, Is.EqualTo(1));
-            Assert.That(view.ArgsCount, Is.EqualTo(1));
+            Assert.That(view.ArgsCount, Is.Zero);
             Assert.That(view.RemovedCount, Is.Zero);
             view.Close();
             Assert.That(view.IsLoaded, Is.False);
@@ -1463,7 +1518,7 @@ namespace YLFramework.Core.Tests
         public IEnumerator FailedInitializationRollsBackRegistrationAndBindingWithoutExitingModel()
         {
             yield return StartModule();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             var prefab = Template<YLCoreSmokeView>("YLCoreInitializationRollbackPrefab");
             var view = prefab.GetComponent<YLCoreSmokeView>();
             var failure = new InvalidOperationException("view initialization");
@@ -1604,6 +1659,7 @@ namespace YLFramework.Core.Tests
             Assert.That(first.IsLoaded, Is.True);
             Assert.That(first.ArgsCount, Is.EqualTo(1));
             Assert.That(first.Token, Is.EqualTo(41));
+            Assert.That(first.HasLoadArgs, Is.False);
             Assert.That(first.gameObject.activeSelf, Is.True);
             Assert.That(_module.GetView<YLCoreSmokeView>(prefab.name, first.Id), Is.SameAs(first));
             yield return null;
@@ -1809,7 +1865,7 @@ namespace YLFramework.Core.Tests
             Assert.Throws<InvalidOperationException>(() => _module.GetView<YLCoreSmokeView>());
             Assert.Throws<InvalidOperationException>(() => _module.GetView(prefab.name));
             Assert.Throws<InvalidOperationException>(() => _module.GetView<YLCoreSmokeView>(prefab.name));
-            Assert.That(_module.GetView<View>(), Is.Null, "Type-only lookup uses the exact runtime type.");
+            Assert.Throws<InvalidOperationException>(() => _module.GetView<View>());
             Assert.That(_module.GetView<YLCoreSmokeView>(first.Id), Is.SameAs(first), "The prefab name is deliberately not the component type name.");
             Assert.That(_module.GetView<View>(second.Id), Is.SameAs(second));
             Assert.Throws<InvalidCastException>(() => _module.GetView<YLCoreSmokePanel>(prefab.name, first.Id));
@@ -1819,6 +1875,7 @@ namespace YLFramework.Core.Tests
             Assert.That(second.gameObject.activeSelf, Is.True);
             Assert.That(_module.GetViews<YLCoreSmokeView>(), Is.EqualTo(new[] { second }));
             Assert.That(_module.GetViews<View>(), Is.EqualTo(new View[] { second }));
+            Assert.That(_module.GetView<View>(), Is.SameAs(second));
             Assert.That(_module.GetView<YLCoreSmokeView>(prefab.name), Is.SameAs(second));
             Assert.Throws<InvalidCastException>(() => _module.GetView<YLCoreSmokePanel>(prefab.name));
         }
@@ -2145,7 +2202,7 @@ namespace YLFramework.Core.Tests
             var remaining = new YLCoreProbeModel { Id = 2, ExitAction = _ => events.Add("remaining.exit") };
             _module.AddModel(bound);
             _module.AddModel(remaining);
-            var controller = _module.LoadController<YLCoreProbeController>();
+            var controller = _module.GetOrCreateController<YLCoreProbeController>();
             controller.ExitAction = _ => events.Add("controller.exit");
             var prefab = Template<YLCoreSmokeView>("YLCoreCloseOrderPrefab");
             var view = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
@@ -2192,7 +2249,7 @@ namespace YLFramework.Core.Tests
                 yield return StartModule();
                 var prefab = Template<YLCoreSmokeView>("YLCoreHookClosePrefab" + phase);
                 var view = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
-                var controller = _module.LoadController<YLCoreProbeController>();
+                var controller = _module.GetOrCreateController<YLCoreProbeController>();
                 _module.CloseAction = phase == 0 ? (Action)(() => view.Close()) : null;
                 controller.ExitAction = _ => view.Close();
                 view.ViewRemoved += () => Assert.That(view.Module, Is.SameAs(_module));
@@ -2224,7 +2281,7 @@ namespace YLFramework.Core.Tests
                 var prefab = Template<YLCoreSmokeView>("YLCoreTransferOnClosePrefab");
                 view = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
                 var sibling = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
-                var bound = _module.LoadModel<YLCoreProbeModel>();
+                var bound = _module.GetOrCreateModel<YLCoreProbeModel>();
                 view.BoundModel = bound;
                 YLCoreSmokeView reloaded = null;
                 YLCoreSmokeView reloadedSibling = null;
@@ -2274,7 +2331,7 @@ namespace YLFramework.Core.Tests
         public IEnumerator ViewCleanupErrorDoesNotBlockSiblingViewsOrRemainingModelCleanup()
         {
             yield return StartModule();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             var prefab = Template<YLCoreSmokeView>("YLCoreCloseFailurePrefab");
             var first = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
             var sibling = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
@@ -2304,8 +2361,8 @@ namespace YLFramework.Core.Tests
             var prefab = Template<YLCoreSmokeView>("YLCoreAggregatedExitPrefab");
             var first = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
             var sibling = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
-            var controller = _module.LoadController<YLCoreProbeController>();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var controller = _module.GetOrCreateController<YLCoreProbeController>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             first.BoundModel = model;
             var controllerError = new InvalidOperationException("controller exit");
             var observerError = new ArgumentException("view observer");
@@ -2459,7 +2516,7 @@ namespace YLFramework.Core.Tests
         public IEnumerator BusinessInitializationAndEventActivationFailuresRollbackWithoutReusingDamagedInstance()
         {
             yield return StartModule();
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             for (int phase = 0; phase < 3; phase++)
             {
                 var prefab = Template<YLCoreSmokeView>("YLCoreLoadFailurePrefab" + phase);
@@ -2553,7 +2610,7 @@ namespace YLFramework.Core.Tests
             var parent = new GameObject("YLCoreInactiveParent");
             parent.SetActive(false);
             _objects.Add(parent);
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             var args = NewArgs();
             args.SetInt("token", 51);
             var view = Track(_module.LoadView<YLCoreSmokeView>(prefab, parent.transform, loadViewArgs: args));
@@ -2687,7 +2744,7 @@ namespace YLFramework.Core.Tests
         {
             yield return StartModule();
             var prefab = Template<YLCoreSmokeView>("YLCoreDestroyDuringEventOpenPrefab");
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             var args = NewArgs();
             YLCoreSmokeView destroyed = null;
             GameObject root = null;
@@ -2721,7 +2778,7 @@ namespace YLFramework.Core.Tests
         {
             yield return StartModule();
             var prefab = Template<YLCoreSmokeView>("YLCoreModelChangesDuringLoadPrefab");
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             var args = NewArgs();
             YLCoreSmokeView failed = null;
             YLCoreSmokeView.LoadingProbe = view =>
@@ -2937,6 +2994,374 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
+        public IEnumerator ParameterlessLoadSkipsEmptyLease()
+        {
+            yield return StartModule();
+            var prefab = Template<YLCoreSmokeView>("NoArguments");
+            var observed = new List<bool>();
+            YLCoreSmokeView.ArgsProbe = (_, args) => observed.Add(args != null);
+            var loaded = Track(_module.LoadView<YLCoreSmokeView>(prefab));
+            var sceneObject = Template<YLCoreSmokeView>("SceneObject").GetComponent<YLCoreSmokeView>();
+            _module.AttachView(sceneObject);
+            Assert.That(loaded.LoadedCount, Is.EqualTo(1));
+            Assert.That(sceneObject.LoadedCount, Is.EqualTo(1));
+            CollectionAssert.AreEqual(new[] { false, false }, observed);
+            Assert.That(loaded.ArgsCount + sceneObject.ArgsCount, Is.Zero);
+            Assert.That(loaded.HasLoadArgs || sceneObject.HasLoadArgs, Is.False);
+        }
+
+        [TestCase(1)]
+        [TestCase(32)]
+        [TestCase(100)]
+        public void AttachingSameTypeChildrenKeepsOneRegistrationPerInstance(int size)
+        {
+            var startup = ModuleManager.StartUpModule(_module);
+            Assert.That(startup.IsDone && startup.Exception == null, Is.True, startup.Error);
+            var group = new GameObject("Attach batch");
+            _objects.Add(group);
+            group.SetActive(false);
+            for (int i = 0; i < size; i++)
+            {
+                var child = new GameObject("Child " + i);
+                child.transform.SetParent(group.transform, false);
+                child.AddComponent<YLCoreSmokeView>();
+            }
+
+            var attached = _module.AttachViews(group);
+            Assert.That(attached, Has.Count.EqualTo(size));
+            CollectionAssert.AreEquivalent(attached, _module.GetViews<YLCoreSmokeView>());
+            foreach (var view in attached)
+            {
+                Assert.That(_module.GetView<View>(view.Id), Is.SameAs(view));
+                Assert.That(((YLCoreSmokeView)view).LoadedCount, Is.EqualTo(1));
+                Assert.That(((YLCoreSmokeView)view).ArgsCount, Is.Zero);
+            }
+            _module.ClearView<View>();
+            Assert.That(_module.GetViews<View>(), Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator NestedViewLoadsKeepIndependentArgumentWindows()
+        {
+            yield return StartModule();
+            var outer = Template<YLCoreSmokeView>("OuterArguments").GetComponent<YLCoreSmokeView>();
+            var inner = Template<YLCoreSmokeView>("InnerArguments").GetComponent<YLCoreSmokeView>();
+            var first = NewArgs();
+            first.SetInt("token", 12);
+            var second = NewArgs();
+            second.SetInt("token", 34);
+            outer.LoadedAction = () =>
+            {
+                Assert.That(outer.HasLoadArgs, Is.True);
+                _module.AttachView(inner, second);
+                Assert.That(inner.HasLoadArgs, Is.False);
+                Assert.That(outer.HasLoadArgs, Is.True);
+            };
+            _module.AttachView(outer, first);
+            Assert.That(outer.Token, Is.EqualTo(12));
+            Assert.That(inner.Token, Is.EqualTo(34));
+            Assert.That(outer.HasLoadArgs || inner.HasLoadArgs, Is.False);
+            AssertArgsReleased(first);
+            AssertArgsReleased(second);
+        }
+
+        [UnityTest]
+        public IEnumerator QueryAndClearAgreeAcrossDerivedViews()
+        {
+            yield return StartModule();
+            var first = _module.AttachView(Template<YLCoreSmokeView>("DerivedA").GetComponent<YLCoreSmokeView>());
+            var second = _module.AttachView(Template<YLCoreUnobservedView>("DerivedB").GetComponent<YLCoreUnobservedView>());
+            Assert.That(_module.GetViews<View>(), Is.EquivalentTo(new View[] { first, second }));
+            Assert.Throws<InvalidOperationException>(() => _module.GetView<View>());
+            Assert.That(_module.GetView<View>(second.Id), Is.SameAs(second));
+            _module.ClearView<YLCoreSmokeView>();
+            Assert.That(_module.GetView<View>(), Is.SameAs(second));
+            _module.ClearView<View>();
+            Assert.That(_module.GetViews<View>(), Is.Empty);
+            Assert.That(_module.GetView<View>(), Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator BorrowedChildStaysOutOfReusedRoot()
+        {
+            yield return StartModule();
+            var prefab = Template<YLCoreSmokeView>("CheckoutRoot");
+            var templateChild = Template<YLCoreSmokeView>("Template");
+            templateChild.transform.SetParent(prefab.transform);
+            var root = Track(_module.LoadView<YLCoreSmokeView>(prefab));
+            var child = Template<YLCoreSmokeView>("Borrowed").GetComponent<YLCoreSmokeView>();
+            var nested = Template<YLCoreSmokeView>("BorrowedChild").GetComponent<YLCoreSmokeView>();
+            var scene = child.gameObject.scene;
+            nested.transform.SetParent(child.transform, false);
+            child.transform.SetParent(root.transform, false);
+            _module.AttachViews(child.gameObject);
+            Assert.That(child.IsLoaded && nested.IsLoaded, Is.True);
+            root.Close();
+
+            Assert.That(child.Module, Is.Null);
+            Assert.That(nested.Module, Is.Null);
+            Assert.That(child.RemovedCount, Is.EqualTo(1));
+            Assert.That(nested.RemovedCount, Is.EqualTo(1));
+            Assert.That(child.transform.parent, Is.Null);
+            Assert.That(nested.transform.parent, Is.SameAs(child.transform));
+            Assert.That(child.gameObject.scene, Is.EqualTo(scene));
+
+            var next = ModuleManager.Start<YLCoreConsumerModule>();
+            try
+            {
+                var reused = Track(next.LoadView<YLCoreSmokeView>(prefab));
+                Assert.That(reused, Is.SameAs(root));
+                Assert.That(next.GetViews<YLCoreSmokeView>(), Has.Count.EqualTo(2));
+                Assert.That(reused.transform.Find("Template"), Is.Not.Null);
+                Assert.That(child.LoadedCount, Is.EqualTo(1));
+                Assert.That(nested.LoadedCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                next.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ReparentedBorrowedViewFollowsTheCurrentOwnerOnly()
+        {
+            yield return StartModule();
+            var first = Track(_module.LoadView<YLCoreSmokeView>(Template<YLCoreSmokeView>("old")));
+            var second = Track(_module.LoadView<YLCoreSmokeView>(Template<YLCoreSmokeView>("new")));
+            var child = Template<YLCoreSmokeView>("guest").GetComponent<YLCoreSmokeView>();
+            child.transform.SetParent(first.transform);
+            _module.AttachView(child);
+            child.transform.SetParent(second.transform);
+            first.Close();
+            Assert.That(child.IsLoaded, Is.True);
+            Assert.That(child.transform.parent, Is.SameAs(second.transform));
+            second.Close();
+            Assert.That(child.transform.parent, Is.Null);
+            Assert.That(child.Module, Is.Null);
+            Assert.That(child.RemovedCount, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator CachedRootAndChildrenCannotBeReattachedOutsideACheckout()
+        {
+            yield return StartModule();
+            var prefab = Template<YLCoreSmokeView>("CachedRoot");
+            Template<YLCoreSmokeView>("Child").transform.SetParent(prefab.transform, false);
+            var view = Track(_module.LoadView<YLCoreSmokeView>(prefab));
+            var child = view.transform.GetChild(0).GetComponent<YLCoreSmokeView>();
+            Exception immediate = null;
+            view.AfterClose = () =>
+            {
+                view.AfterClose = null;
+                try
+                {
+                    _module.AttachView(view);
+                }
+                catch (InvalidOperationException error)
+                {
+                    immediate = error;
+                }
+            };
+            view.Close();
+            Assert.That(immediate, Is.TypeOf<InvalidOperationException>());
+            Assert.Throws<InvalidOperationException>(() => _module.AttachView(child));
+            Assert.Throws<InvalidOperationException>(() => _module.AttachViews(view.gameObject));
+            Assert.That(_module.GetViews<View>(), Is.Empty);
+            Assert.That(Track(_module.LoadView<YLCoreSmokeView>(prefab)), Is.SameAs(view));
+            Assert.That(child.Module, Is.SameAs(_module));
+        }
+
+        [UnityTest]
+        public IEnumerator ChildBorrowedByFirstEnableNeverBecomesPartOfTheTemplate()
+        {
+            yield return StartModule();
+            var prefab = Template<YLCoreSmokeView>("ActivationRoot");
+            prefab.AddComponent<YLCoreParentChangeProbe>();
+            Template<YLCoreSmokeView>("Original").transform.SetParent(prefab.transform, false);
+            var sceneChild = Template<YLCoreSmokeView>("SceneOwned").GetComponent<YLCoreSmokeView>();
+            YLCoreParentChangeProbe.Enabled = instance =>
+            {
+                YLCoreParentChangeProbe.Enabled = null;
+                sceneChild.transform.SetParent(instance.transform, false);
+            };
+            try
+            {
+                var root = Track(_module.LoadView<YLCoreSmokeView>(prefab));
+                var original = root.transform.Find("Original");
+                Assert.That(sceneChild.Module, Is.SameAs(_module));
+                root.Close();
+                Assert.That(sceneChild.Module, Is.Null);
+                Assert.That(sceneChild.transform.parent, Is.Null);
+                var reused = Track(_module.LoadView<YLCoreSmokeView>(prefab));
+                Assert.That(reused, Is.SameAs(root));
+                Assert.That(reused.transform.Find("Original"), Is.SameAs(original));
+                Assert.That(sceneChild.Module, Is.Null);
+            }
+            finally
+            {
+                YLCoreParentChangeProbe.Enabled = null;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator FailedFirstLoadReturnsTheSceneSubtreeBorrowedByAnActiveTemplate()
+        {
+            yield return StartModule();
+            var prefab = Template<YLCoreSmokeView>("FailedActivation");
+            prefab.AddComponent<YLCoreParentChangeProbe>();
+            prefab.SetActive(true);
+            var external = Template<YLCoreSmokeView>("SceneParent");
+            var nested = Template<YLCoreSmokeView>("SceneChild");
+            nested.transform.SetParent(external.transform, false);
+            var expected = new InvalidOperationException("root binding failed");
+            YLCoreParentChangeProbe.Enabled = instance =>
+            {
+                YLCoreParentChangeProbe.Enabled = null;
+                external.transform.SetParent(instance.transform, false);
+            };
+            YLCoreSmokeView.LoadingProbe = _ => throw expected;
+            try
+            {
+                var error = Assert.Throws<InvalidOperationException>(() => _module.LoadView<YLCoreSmokeView>(prefab));
+                Assert.That(error, Is.SameAs(expected));
+            }
+            finally
+            {
+                YLCoreParentChangeProbe.Enabled = null;
+                YLCoreSmokeView.LoadingProbe = null;
+            }
+            yield return null;
+            Assert.That(external && nested, Is.True);
+            Assert.That(external.transform.parent, Is.Null);
+            Assert.That(nested.transform.parent, Is.SameAs(external.transform));
+            Assert.That(_module.GetViews<View>(), Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator CachedHierarchyCannotBeUsedAsParentForAnUnseenPrefab()
+        {
+            yield return StartModule();
+            var parentPrefab = Template<YLCoreSmokeView>("CachedParent");
+            var other = Template<YLCoreSmokeView>("NewChild");
+            var parent = Track(_module.LoadView<YLCoreSmokeView>(parentPrefab));
+            parent.Close();
+            Assert.Throws<InvalidOperationException>(() => _module.LoadView<YLCoreSmokeView>(other, parent.transform));
+            Assert.That(_module.GetViews<View>(), Is.Empty);
+            Assert.That(Track(_module.LoadView<YLCoreSmokeView>(parentPrefab)), Is.SameAs(parent));
+            Assert.That(parent.transform.childCount, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator LiveCheckoutCannotHideACachedAncestorFromAttach()
+        {
+            yield return StartModule();
+            var parked = Track(_module.LoadView<YLCoreSmokeView>(Template<YLCoreSmokeView>("Parked")));
+            var live = Track(_module.LoadView<YLCoreSmokeView>(Template<YLCoreSmokeView>("Live")));
+            var child = Template<YLCoreSmokeView>("Borrowed").GetComponent<YLCoreSmokeView>();
+            parked.Close();
+            live.transform.SetParent(parked.transform, false);
+            child.transform.SetParent(live.transform, false);
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() => _module.AttachView(child));
+                Assert.That(child.Module, Is.Null);
+            }
+            finally
+            {
+                child.transform.SetParent(null, false);
+                live.transform.SetParent(null, false);
+            }
+
+            child.transform.SetParent(live.transform, false);
+            Assert.That(_module.AttachView(child), Is.SameAs(child));
+            live.Close();
+            Assert.That(child.Module, Is.Null);
+            Assert.That(child.transform.parent, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator DestroyedCheckoutComponentStillReleasesItsBorrowedHierarchy()
+        {
+            yield return StartModule();
+            var prefab = Template<YLCoreSmokeView>("DestroyedRoot");
+            prefab.AddComponent<YLCoreParentChangeProbe>();
+            prefab.SetActive(true);
+            var external = Template<YLCoreSmokeView>("SceneOwned");
+            var nested = Template<YLCoreSmokeView>("SceneChild");
+            nested.transform.SetParent(external.transform, false);
+            YLCoreParentChangeProbe.Enabled = instance =>
+            {
+                YLCoreParentChangeProbe.Enabled = null;
+                external.transform.SetParent(instance.transform, false);
+            };
+            YLCoreSmokeView.EnabledProbe = view =>
+            {
+                YLCoreSmokeView.EnabledProbe = null;
+                Object.DestroyImmediate(view);
+            };
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() => _module.LoadView<YLCoreSmokeView>(prefab));
+            }
+            finally
+            {
+                YLCoreParentChangeProbe.Enabled = null;
+                YLCoreSmokeView.EnabledProbe = null;
+            }
+            yield return null;
+            Assert.That(external && nested, Is.True);
+            Assert.That(external.transform.parent, Is.Null);
+            Assert.That(nested.transform.parent, Is.SameAs(external.transform));
+            Assert.That(_module.GetViews<View>(), Is.Empty);
+            Assert.DoesNotThrow(() => _module.Close());
+        }
+
+        [UnityTest]
+        public IEnumerator ReentrantAttachCannotStealCheckout()
+        {
+            yield return StartModule();
+            var prefab = Template<YLCoreSmokeView>("CheckoutConflict");
+            prefab.AddComponent<YLCoreParentChangeProbe>();
+            for (var reuse = 0; reuse < 2; reuse++)
+            {
+                if (reuse == 1)
+                {
+                    Track(_module.LoadView<YLCoreSmokeView>(prefab)).Close();
+                }
+
+                var args = NewArgs();
+                args.SetInt("token", 25);
+                YLCoreSmokeView attached = null;
+                var external = Template<YLCoreSmokeView>("BorrowedDuringAttach");
+                YLCoreParentChangeProbe.Enabled = instance =>
+                {
+                    YLCoreParentChangeProbe.Enabled = null;
+                    external.transform.SetParent(instance.transform, false);
+                    attached = Track(_module.AttachView(instance.GetComponent<YLCoreSmokeView>()));
+                };
+                try
+                {
+                    Assert.Throws<InvalidOperationException>(() =>
+                        _module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: args));
+                }
+                finally
+                {
+                    YLCoreParentChangeProbe.Enabled = null;
+                }
+
+                Assert.That(attached, Is.Not.Null);
+                Assert.That(attached.Module, Is.Null);
+                Assert.That(attached.RemovedCount, Is.EqualTo(reuse + 1));
+                Assert.That(_module.GetViews<View>(), Is.Empty);
+                AssertArgsReleased(args);
+                yield return null;
+                Assert.That(!attached, Is.True, "The checkout with competing ownership must be discarded.");
+                Assert.That(external, Is.Not.Null);
+                Assert.That(external && !external.transform.parent, Is.True, "The borrowed child must survive checkout rollback.");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator LoadedHierarchyIncludesInactiveChildrenAndOnlyRootReturnsToBackend()
         {
             yield return StartModule();
@@ -3101,7 +3526,7 @@ namespace YLFramework.Core.Tests
             _module.AttachView(dormant);
             active.gameObject.SetActive(true);
             int dormantId = dormant.Id;
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             active.BoundModel = model;
             Object.Destroy(active.gameObject);
             Object.Destroy(dormant.gameObject);
@@ -4280,6 +4705,57 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
+        public IEnumerator ReopeningReplacesOnlyDisplayBindings()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("YLWindow.Bindings");
+            var prefab = Template<BoundRecordPanel>("YLWindow.Record", true).GetComponent<BoundRecordPanel>();
+            var panel = Track(_module.OpenPanel(prefab, 1, root));
+            var bus = EventBus.Default;
+            bus.Send(1);
+            bus.Send("1");
+            bus.Send(BoundRecordPanel.RecordEvent.Opened, 1, 2);
+            bus.SendMessage(4);
+            Assert.That(panel.Values, Is.EqualTo(new[] { 1, 2, 3, 4 }));
+            void Send()
+            {
+                bus.Send(BoundRecordPanel.Activated);
+                bus.Send(BoundRecordPanel.Refreshed);
+                bus.Send(BoundRecordPanel.Changed);
+            }
+
+            Send();
+            Assert.That(_module.OpenPanel(prefab, 2, root), Is.SameAs(panel));
+            Assert.That(bus.ListenerCount(BoundRecordPanel.Changed), Is.EqualTo(1));
+            Send();
+            panel.Hide();
+            Send();
+            Assert.That(panel.Displays, Is.EqualTo(new[] { 1, 2, 2 }));
+            Assert.That(panel.Refreshes, Is.EqualTo(3));
+            Assert.That(panel.Activations, Is.EqualTo(3));
+            panel.Show();
+            panel.enabled = false;
+            Send();
+            Assert.That(panel.Activations, Is.EqualTo(3));
+            panel.enabled = true;
+            Send();
+            panel.Close();
+            Send();
+            Assert.That(panel.Displays, Is.EqualTo(new[] { 1, 2, 2, 2, 2 }));
+            Assert.That(panel.Refreshes, Is.EqualTo(5));
+            Assert.That(panel.Activations, Is.EqualTo(4));
+            Assert.That(bus.HasListener(BoundRecordPanel.Changed), Is.False);
+            Assert.That(bus.HasListener(BoundRecordPanel.Refreshed), Is.False);
+            Assert.That(bus.HasListener(BoundRecordPanel.Activated), Is.False);
+
+            Assert.That(_module.OpenPanel(prefab, 3, root), Is.SameAs(panel));
+            Send();
+            Assert.That(panel.Displays, Is.EqualTo(new[] { 1, 2, 2, 2, 2, 3 }));
+            Assert.That(panel.Refreshes, Is.EqualTo(6));
+            Assert.That(panel.Activations, Is.EqualTo(5));
+        }
+
+        [UnityTest]
         public IEnumerator PanelEntryReopensSingleSessionWithoutReloadAndCloseEndsIdentity()
         {
             yield return StartModule();
@@ -4379,6 +4855,7 @@ namespace YLFramework.Core.Tests
             var prefab = Template<YLCoreSmokePanel>("YLWindow.Multi", true);
             _module.BindPanelRules(new[] { new PanelRule(prefab, new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CacheOnClose = false }) });
             var first = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
+            prefab.SetActive(true);
             var second = Track(_module.OpenPanel(prefab.GetComponent<YLCoreSmokePanel>(), 0, root: root));
             Assert.That(first, Is.Not.SameAs(second));
             first.Close();
@@ -4386,6 +4863,10 @@ namespace YLFramework.Core.Tests
             Assert.That(second.Module, Is.SameAs(_module));
             yield return null;
             Assert.That(first == null, Is.True, "Non-reusable acquired instance must be destroyed, not cached.");
+            var pool = YLFramework.Pooling.GameObjectPool.Instance;
+            string key = "YL.Core.Direct/" + prefab.GetInstanceID();
+            Assert.That(pool.transform.Cast<Transform>().Any(child => child.name == key), Is.False,
+                "禁用缓存的窗口不能为每个 Prefab 留下一个空桶。");
         }
 
         [UnityTest]
@@ -4816,6 +5297,7 @@ namespace YLFramework.Core.Tests
             var parent = new GameObject("ParentSelectable", typeof(RectTransform), typeof(UnityEngine.UI.Button));
             parent.transform.SetParent(outer.transform, false);
             var child = new GameObject("IndependentPanel", typeof(RectTransform), typeof(YLCoreSmokePanel));
+            _objects.Add(child);
             child.SetActive(false);
             child.transform.SetParent(parent.transform, false);
             new GameObject("ChildButton", typeof(RectTransform), typeof(UnityEngine.UI.Button)).transform.SetParent(child.transform, false);
@@ -4823,6 +5305,8 @@ namespace YLFramework.Core.Tests
             StringAssert.Contains("Selectable", error.Message);
             Assert.That(child.GetComponent<YLCoreSmokePanel>().Module, Is.Null);
             Assert.That(parent.GetComponent<UnityEngine.UI.Button>().interactable, Is.True);
+            outer.Close();
+            Assert.That(child && !child.transform.parent, Is.True, "拒绝挂接的独立对象仍由场景持有。");
         }
 
         [UnityTest]
@@ -6099,24 +6583,46 @@ namespace YLFramework.Core.Tests
         [UnityTest]
         public IEnumerator InputSystemOnlyDiagnosticShortcutUsesF1WithoutLegacyPolling()
         {
-            var type = Type.GetType("YLFramework.Audio.AudioKitDebugWindow, YLFramework.Runtime");
-            Assert.That(type, Is.Not.Null);
-            bool visible = (bool)type.GetProperty("IsVisible").GetValue(null);
-            type.GetMethod("Hide").Invoke(null, null);
-            var inputType = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem");
+            var type = Type.GetType("YLFramework.Audio.AudioKitDebugWindow, YLFramework.Runtime", true);
+            Assert.That(UnityEngine.Object.FindObjectOfType(type, true), Is.Null);
+            bool IsVisible() => (bool)type.GetProperty("IsVisible").GetValue(null);
+            void SetShortcuts(bool enabled) => type.GetMethod("SetShortcutsEnabled").Invoke(null, new object[] { enabled });
+            var inputType = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem", true);
             var keyboard = inputType.GetMethod("AddDevice", new[] { typeof(string), typeof(string), typeof(string) })
                 .Invoke(null, new object[] { "Keyboard", "YLInput.DiagnosticKeyboard", null });
+            IEnumerator PressF1()
+            {
+                QueueKeyboard(inputType, keyboard, "F1");
+                yield return null;
+                QueueKeyboard(inputType, keyboard);
+                yield return null;
+            }
+
             try
             {
                 yield return null;
-                QueueKeyboard(inputType, keyboard, "F1"); yield return null;
-                QueueKeyboard(inputType, keyboard); yield return null;
-                Assert.That((bool)type.GetProperty("IsVisible").GetValue(null), Is.True);
+                yield return PressF1();
+                Assert.That(IsVisible(), Is.False);
+                type.GetMethod("Show").Invoke(null, null);
+                Assert.That(IsVisible(), Is.True);
+                yield return PressF1();
+                Assert.That(IsVisible(), Is.True);
+                SetShortcuts(true);
+                yield return PressF1();
+                Assert.That(IsVisible(), Is.False);
+                SetShortcuts(false);
+                yield return PressF1();
+                Assert.That(IsVisible(), Is.False);
             }
             finally
             {
-                type.GetMethod(visible ? "Show" : "Hide").Invoke(null, null);
                 inputType.GetMethod("RemoveDevice").Invoke(null, new[] { keyboard });
+                SetShortcuts(false);
+                var host = UnityEngine.Object.FindObjectOfType(type, true) as Component;
+                if (host)
+                {
+                    UnityEngine.Object.Destroy(host.gameObject);
+                }
             }
         }
 #endif
@@ -6848,8 +7354,7 @@ namespace YLFramework.Core.Tests
             }
             finally
             {
-                other.AllowClose = true;
-                other.Close();
+                CoreClassPoolScope.ShutdownOwned(other, _module);
                 _classPool.Restore(new Module[] { other });
             }
         }

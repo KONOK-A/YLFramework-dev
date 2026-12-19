@@ -10,7 +10,7 @@ namespace YLFramework.Core
         internal static T Load<T>(Module owner, string name, PanelBase prefab, PanelOpenData data, UIRootContext root, PanelOverrides overrides) where T : PanelBase
         {
             PanelOperation operation = null;
-            owner?.BeginObjectTransaction();
+            owner?.BeginPresentationInput();
             try
             {
                 operation = Accept(owner, name, prefab, data, root, overrides, typeof(T), false);
@@ -44,7 +44,7 @@ namespace YLFramework.Core
                 }
                 finally
                 {
-                    owner?.EndObjectTransaction();
+                    owner?.EndPresentationInput();
                 }
             }
         }
@@ -52,7 +52,7 @@ namespace YLFramework.Core
         /// <summary>接受独立异步消费者并启动协程；启动失败也通过该消费者的终态交付。</summary>
         internal static OpenPanelRequest<T> Start<T>(Module owner, string name, PanelBase prefab, PanelOpenData data, UIRootContext root, PanelOverrides overrides) where T : PanelBase
         {
-            owner?.BeginObjectTransaction();
+            owner?.BeginPresentationInput();
             try
             {
                 var operation = Accept(owner, name, prefab, data, root, overrides, typeof(T), true);
@@ -70,7 +70,7 @@ namespace YLFramework.Core
             }
             finally
             {
-                owner?.EndObjectTransaction();
+                owner?.EndPresentationInput();
             }
         }
 
@@ -92,15 +92,20 @@ namespace YLFramework.Core
             try
             {
                 // 只有真正的 null 才继续回退；已销毁的显式根和绑定根均报错。
-                var selected = !ReferenceEquals(root, null) ? root : !ReferenceEquals(owner.PanelRoot, null) ? owner.PanelRoot :
-                    YLFrameworkRoot.Instance.GetPanelRoot();
-                if (!selected)
+                var selected = root ?? owner.PanelRoot;
+                if (ReferenceEquals(selected, null))
                 {
-                    throw new InvalidOperationException("显式或 Module 绑定的 Panel 根已销毁，不能回退默认根。");
+                    selected = YLFrameworkRoot.Instance.GetPanelRoot();
+                }
+                else
+                {
+                    if (!selected)
+                    {
+                        throw new InvalidOperationException("显式或 Module 绑定的 Panel 根已销毁，不能回退默认根。");
+                    }
+                    RegisterPanelRoot(selected, overrides.Layer);
                 }
 
-                selected.ValidateStructure(overrides.Layer);
-                RegisterRoot(selected);
                 return new PanelOperation(owner, name, named ? null : prefab.gameObject, data, selected, owner.PanelRules, overrides,
                     expected, checked(++Instance._sequence), asynchronous);
             }
@@ -111,14 +116,16 @@ namespace YLFramework.Core
         }
 
         /// <summary>登记现有实际根，不抢占宿主默认角色、不改变场景或对象寿命。</summary>
-        public static void RegisterRoot(UIRootContext root)
+        public static void RegisterRoot(UIRootContext root) => RegisterPanelRoot(root, null);
+
+        private static void RegisterPanelRoot(UIRootContext root, int? layer)
         {
             if (!root)
             {
                 throw new ArgumentNullException(nameof(root));
             }
 
-            root.ValidateStructure();
+            root.ValidateStructure(layer);
             var manager = Instance;
             manager._registeredRoots.Add(root);
             manager.RefreshInput();

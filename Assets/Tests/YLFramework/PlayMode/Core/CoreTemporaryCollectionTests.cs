@@ -12,9 +12,21 @@ namespace YLFramework.Core.Tests
     {
         private sealed class ProbeModule : Module
         {
-            public override void OnStart()
-            {
-            }
+        }
+
+        private ProbeModule _module;
+
+        private ProbeModule StartModule()
+        {
+            Assert.That(ModuleManager.GetModule<ProbeModule>(), Is.Null);
+            return _module = ModuleManager.Start<ProbeModule>();
+        }
+
+        [TearDown]
+        public void CloseModule()
+        {
+            _module?.Close();
+            _module = null;
         }
 
         private sealed class ProbeModel : Model
@@ -23,7 +35,7 @@ namespace YLFramework.Core.Tests
             public Action ExitAction;
             public int ExitCount;
 
-            public override void OnExit()
+            protected override void OnExit()
             {
                 ExitCount++;
                 ExitAction?.Invoke();
@@ -39,7 +51,7 @@ namespace YLFramework.Core.Tests
             public Action ExitAction;
             public int ExitCount;
 
-            public override void OnExit()
+            protected override void OnExit()
             {
                 ExitCount++;
                 ExitAction?.Invoke();
@@ -100,7 +112,7 @@ namespace YLFramework.Core.Tests
         [TestCase(true)]
         public void ClearModelKeepsSameInstanceRegisteredAgainDuringExit(bool typed)
         {
-            var module = new ProbeModule();
+            var module = StartModule();
             var first = new ProbeModel();
             var second = new ProbeModel();
             module.AddModel(first);
@@ -136,7 +148,7 @@ namespace YLFramework.Core.Tests
         [Test]
         public void ClearControllerKeepsSameInstanceRegisteredAgainDuringExit()
         {
-            var module = new ProbeModule();
+            var module = StartModule();
             var first = new ProbeController();
             var second = new OtherController();
             module.AddController(first);
@@ -166,7 +178,7 @@ namespace YLFramework.Core.Tests
         [TestCase(true)]
         public void ModelExitFailureReturnsEmptySnapshotsWithoutChangingCleanup(bool typed)
         {
-            var module = new ProbeModule();
+            var module = StartModule();
             var failure = new InvalidOperationException("model exit failure");
             var model = new ProbeModel { ExitError = failure };
             module.AddModel(model);
@@ -225,7 +237,7 @@ namespace YLFramework.Core.Tests
         [Test]
         public void NestedModelClearUsesIndependentSnapshotsAndExitsEachModelOnce()
         {
-            var module = new ProbeModule();
+            var module = StartModule();
             var first = new ProbeModel();
             var second = new ProbeModel();
             module.AddModel(first);
@@ -271,7 +283,7 @@ namespace YLFramework.Core.Tests
         [Test]
         public void SecondModelSnapshotAllocationFailureReturnsFirstSnapshot()
         {
-            var module = new ProbeModule();
+            var module = StartModule();
             var model = new ProbeModel();
             module.AddModel(model);
             var keys = ListPool<Type>.Allocate();

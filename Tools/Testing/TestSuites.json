@@ -614,7 +614,7 @@
         "dailyOnly": [
           "Assets/Tests/YLFramework/EditMode/Core/CoreArchitectureBoundaryTests.cs",
           "Assets/Tests/YLFramework/EditMode/Core/CoreLoadViewArgsTests.cs",
-          "Assets/Tests/YLFramework/EditMode/Core/CoreTemporaryCollectionTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Core/CoreTemporaryCollectionTests.cs",
           "Assets/Tests/YLFramework/EditMode/Core/PanelConfigurationTests.cs",
           "Assets/Tests/YLFramework/EditMode/Core/UIAdaptationTests.cs",
           "Assets/Tests/YLFramework/EditMode/Core/UIDisplayLayoutTests.cs",
@@ -650,6 +650,12 @@
       "specialBackend": "SessionNative",
       "specialModes": ["EditMode"],
       "specialCategory": "YL.Special.CoreSession",
+      "requiredSpecialCategories": [
+        "YL.Contract.Core.TwoPlaysUI",
+        "YL.Contract.Core.TwoPlaysStartup",
+        "YL.Contract.Core.HostDeactivated",
+        "YL.Contract.Core.HostDestroyed"
+      ],
       "disableDomainReload": true,
       "prepareSceneTemplates": true,
       "prepareSessionScene": true,
@@ -659,6 +665,7 @@
         "YL.NativeClipboard",
         "YL.Resource.Addressables",
         "YL.Special.CoreSession",
+        "YL.Special.CoreUIPlayer",
         "YL.UPM.Generators"
       ],
       "description": "Actual Core lifecycle, authoring and resource fixtures through the complete UPM package. Real OS clipboard acceptance is the separately executed CoreClipboard desktop profile.",
@@ -1932,6 +1939,40 @@
       "sampleInputs": []
     },
     {
+      "name": "CoreUIPlayer",
+      "description": "Standalone Win64 IL2CPP Development UI window, Input System handoff and pending-request shutdown.",
+      "suites": ["Special"],
+      "category": "",
+      "assemblies": [],
+      "excludedCategories": [],
+      "nativeLayout": "Framework",
+      "shortHostKey": true,
+      "graphics": true,
+      "sortingLayer": "YL.Testing.Core",
+      "specialBackend": "PlayerNative",
+      "specialModes": ["EditMode"],
+      "specialCategory": "YL.Special.CoreUIPlayer",
+      "nativeUnityPackages": ["com.unity.inputsystem"],
+      "prepareSceneTemplates": true,
+      "prepareSessionScene": true,
+      "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
+      "nativeSources": [
+        "Assets/Editor/YLFrameworkDev",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptanceEntry.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIInputAcceptance.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIPanelReconcileBenchmark.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptance.unity"
+      ],
+      "editTests": ["Assets/Tests/YLFramework/EditMode/Editor/Core/UIPanelAcceptanceBuild.cs"],
+      "playTests": [],
+      "assemblyMetadata": [
+        "Assets/Tests/YLFramework/EditMode/Editor/Core/YLFramework.Core.Editor.Tests.asmdef",
+        "Assets/Tests/YLFramework/Acceptance/Core/YLFramework.UI.Acceptance.asmdef"
+      ],
+      "packageInputs": ["com.kano.ylframework"],
+      "sampleInputs": []
+    },
+    {
       "name": "CoreClipboard",
       "category": "YL.NativeClipboard",
       "specialCategory": "YL.NativeClipboard",
@@ -2048,7 +2089,7 @@
       "graphics": true,
       "sortingLayer": "",
       "excludedCategories": ["YL.Resource.Addressables"],
-      "description": "Explicitly imported official Addressables sample, serialized references, no implicit native startup and safe Editor guard.",
+      "description": "Imported Resource Startup and Basic Panels samples, serialized references, explicit resource ownership and direct panels without a Provider.",
       "suites": ["Daily"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
       "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"],
@@ -2057,7 +2098,7 @@
       "playTests": [],
       "assemblyMetadata": ["Assets/Tests/YLFramework/EditMode/YLFramework.Tests.EditMode.asmdef", "Assets/Tests/YLFramework/Fixtures/Shared/YLFramework.Tests.Fixtures.asmdef", "Assets/Tests/YLFramework/EditMode/Samples/ResourceStartup/YLFramework.ResourceStartup.Sample.Tests.EditMode.asmdef"],
       "packageInputs": ["com.kano.ylframework"],
-      "sampleInputs": [{ "package": "com.kano.ylframework", "name": "Resource Startup" }]
+      "sampleInputs": [{ "package": "com.kano.ylframework", "name": "Resource Startup" }, { "package": "com.kano.ylframework", "name": "Basic Panels" }]
     }
   ]
 }

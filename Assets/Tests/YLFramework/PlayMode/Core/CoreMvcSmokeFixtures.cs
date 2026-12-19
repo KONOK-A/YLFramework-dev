@@ -16,7 +16,7 @@ namespace YLFramework.Core.Tests
             ConstructorAction?.Invoke();
         }
 
-        public override void OnStart()
+        protected override void OnStart()
         {
             StartCount++;
             StartAction?.Invoke();
@@ -36,7 +36,7 @@ namespace YLFramework.Core.Tests
         public YLCoreProbeController StartedController;
         public Action CloseAction;
 
-        public override void OnStart()
+        protected override void OnStart()
         {
             StartCount++;
             Events.Add("module.start");
@@ -49,7 +49,7 @@ namespace YLFramework.Core.Tests
 
             StartedModel = new YLCoreProbeModel { Id = 101, Events = Events };
             AddModel(StartedModel);
-            StartedController = LoadController<YLCoreProbeController>();
+            StartedController = GetOrCreateController<YLCoreProbeController>();
         }
 
         protected override void OnClose()
@@ -63,19 +63,11 @@ namespace YLFramework.Core.Tests
 
     public sealed class YLCoreConsumerModule : YLFramework.Core.Module
     {
-        public override void OnStart()
-        {
-        }
     }
 
     public sealed class YLCoreBaseProbeModule : YLFramework.Core.Module
     {
-        // Only the fixture may make its own base module closable during cleanup.
-        public bool AllowClose;
-        public override bool IsBaseModule => !AllowClose;
-        public override void OnStart()
-        {
-        }
+        public override bool IsBaseModule => true;
     }
 
     public class YLCoreProbeModel : YLFramework.Core.Model
@@ -96,7 +88,7 @@ namespace YLFramework.Core.Tests
         public Action<YLCoreProbeModel> InitAction;
         public Action<YLCoreProbeModel> ExitAction;
 
-        public override void OnInit()
+        protected override void OnInit()
         {
             InitCount++;
             RegisteredAtInit = ReferenceEquals(Module.GetModel(GetType(), Id), this);
@@ -108,7 +100,7 @@ namespace YLFramework.Core.Tests
             InitAction?.Invoke(this);
         }
 
-        public override void OnExit()
+        protected override void OnExit()
         {
             ExitCount++;
             RegisteredAtExit = ReferenceEquals(Module.GetModel(GetType(), Id), this);
@@ -147,7 +139,7 @@ namespace YLFramework.Core.Tests
         public Action<YLCoreProbeController> InitAction;
         public Action<YLCoreProbeController> ExitAction;
 
-        public override void OnInit()
+        protected override void OnInit()
         {
             InitCount++;
             OwnerAtInit = Module;
@@ -160,7 +152,7 @@ namespace YLFramework.Core.Tests
             InitAction?.Invoke(this);
         }
 
-        public override void OnExit()
+        protected override void OnExit()
         {
             ExitCount++;
             OwnerAtExit = Module;

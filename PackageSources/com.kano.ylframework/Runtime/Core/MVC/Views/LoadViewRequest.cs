@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using YLFramework.Async;
 #if UNITY_EDITOR
 using UnityEditor;
 #endif
@@ -60,10 +61,8 @@ namespace YLFramework.Core
         private Module _completionTransactionOwner;
         private object _lifecycle;
         private string _assetName;
-        private List<string> _projects;
-        private ICoreResourceProvider _provider;
-        private CoreResourceRequest<CorePrefabLease> _resourceRequest;
-        private CorePrefabLease _prefabLease;
+        private CorePrefabLookup _source;
+        private CoroutineStarter _host;
         private Transform _parent;
         private bool _hasParent;
         private Scene _targetScene;
@@ -83,9 +82,8 @@ namespace YLFramework.Core
         internal LoadViewRequest(Module module, string name, Transform target, LoadViewArgs claimedArgs, GameObject prefab = null)
         {
             _owner = module;
-            _lifecycle = module.ViewLifecycle;
+            _lifecycle = module.Registration;
             _assetName = name;
-            _projects = ModuleManager.ViewResourceProjects(module);
             _parent = target;
             _hasParent = !ReferenceEquals(target, null);
             _targetScene = _hasParent ? target.gameObject.scene : SceneManager.GetActiveScene();
@@ -100,7 +98,7 @@ namespace YLFramework.Core
             _args = claimedArgs;
             _directPrefab = prefab;
             _hasDirectPrefab = !ReferenceEquals(prefab, null);
-            _provider = _hasDirectPrefab ? null : CoreResourceAccess.Provider;
+            _source = _hasDirectPrefab ? null : new CorePrefabLookup(module, name);
             Validate();
             _owner.PendingViews.Add(this);
             Application.quitting += OnExecutionEnded;
@@ -110,8 +108,15 @@ namespace YLFramework.Core
         }
 
         /// <summary>执行会话结束时主动提交失效结果，不依赖 Unity 停止协程时执行迭代器的 finally。</summary>
-        private void OnExecutionEnded()
-            => Finish(null, new InvalidOperationException("View execution session has ended."), LoadViewStatus.Invalidated);
+        private void OnExecutionEnded() => Interrupt(LoadViewStatus.Invalidated);
+
+        private void OnHostUnavailable(CoroutineStarter host)
+        {
+            if (ReferenceEquals(host, _host))
+            {
+                Interrupt(LoadViewStatus.Invalidated);
+            }
+        }
 
 #if UNITY_EDITOR
         /// <summary>离开 Play Mode 时复用执行结束入口，释放尚未完成请求的监听与输入。</summary>
@@ -143,7 +148,7 @@ namespace YLFramework.Core
             }
 
             ViewManager.EnsureOwner(_owner);
-            if (!ReferenceEquals(_owner.ViewLifecycle, _lifecycle))
+            if (!ReferenceEquals(_owner.Registration, _lifecycle))
             {
                 throw new InvalidOperationException("View owner lifecycle has ended.");
             }
@@ -172,20 +177,27 @@ namespace YLFramework.Core
         }
 
         /// <summary>等待期立即结束；同步初始化中的重入取消在该事务回滚后通知。</summary>
-        public override void Abort()
+        public void Abort()
         {
             if (Thread.CurrentThread.ManagedThreadId != _threadId)
             {
                 throw new InvalidOperationException("View request Abort must run on its accepting thread.");
             }
 
+            Interrupt(LoadViewStatus.Canceled);
+        }
+
+        private void Interrupt(LoadViewStatus status)
+        {
             if (_isTerminal || _interruption != null)
             {
                 return;
             }
 
-            _interruption = new OperationCanceledException("View request canceled.");
-            _interruptedStatus = LoadViewStatus.Canceled;
+            _interruption = status == LoadViewStatus.Canceled
+                ? new OperationCanceledException("View request canceled.")
+                : new InvalidOperationException("View execution session or coroutine host has ended.");
+            _interruptedStatus = status;
             if (!_isExecuting)
             {
                 Finish(null, _interruption, _interruptedStatus);
@@ -218,7 +230,7 @@ namespace YLFramework.Core
             }
             catch (Exception cleanupError)
             {
-                StartUpModuleRequest.AttachCleanupError(_interruption, cleanupError);
+                RequestErrors.AttachCleanupError(_interruption, cleanupError);
                 throw;
             }
         }
@@ -236,6 +248,8 @@ namespace YLFramework.Core
         /// <summary>先撤销监听和持有引用，再释放本请求的资源租约及参数；不接管已交付实例的退出。</summary>
         private void ReleaseInputs()
         {
+            CoroutineStarter.HostUnavailable -= OnHostUnavailable;
+            _host = null;
             Application.quitting -= OnExecutionEnded;
 #if UNITY_EDITOR
             EditorApplication.playModeStateChanged -= OnPlayModeChanged;
@@ -246,37 +260,23 @@ namespace YLFramework.Core
             }
 
             var previousArgs = _args;
-            var previousRequest = _resourceRequest;
-            var previousPrefab = _prefabLease;
-            _resourceRequest = null;
-            _prefabLease = null;
-            _provider = null;
+            var source = _source;
+            _source = null;
             _args = null;
             _owner = null;
             _lifecycle = null;
             _parent = null;
             _parentSessions.Clear();
-            _projects = null;
             _assetName = null;
             _directPrefab = null;
             _targetScene = default;
             try
             {
-                previousRequest?.Dispose();
+                source?.Dispose();
             }
             finally
             {
-                try
-                {
-                    previousPrefab?.Dispose();
-                }
-                finally
-                {
-                    if (previousArgs != null)
-                    {
-                        previousArgs.Release();
-                    }
-                }
+                previousArgs?.Release();
             }
         }
 
@@ -295,7 +295,7 @@ namespace YLFramework.Core
             {
                 // 等待期 Abort/失败同样可能在 Dispose 回调里使启动失效。
                 transactionOwner = _owner;
-                transactionOwner?.BeginObjectTransaction();
+                transactionOwner?.BeginPresentationInput();
             }
             try
             {
@@ -307,7 +307,7 @@ namespace YLFramework.Core
                 {
                     if (failure != null)
                     {
-                        StartUpModuleRequest.AttachCleanupError(failure, cleanupError);
+                        RequestErrors.AttachCleanupError(failure, cleanupError);
                     }
                     else
                     {
@@ -320,7 +320,9 @@ namespace YLFramework.Core
                 Status = status;
                 try
                 {
-                    Complete(failure?.ToString());
+                    string message = FormatFailure(failure, out var formattingError);
+                    RequestErrors.AttachCleanupError(failure, formattingError);
+                    Complete(message);
                 }
                 catch (Exception notificationError)
                 {
@@ -329,13 +331,16 @@ namespace YLFramework.Core
             }
             finally
             {
-                transactionOwner?.EndObjectTransaction();
+                transactionOwner?.EndPresentationInput();
             }
         }
 
         /// <summary>推进加载迭代器并记录同步执行边界，使回调中的取消等待初始化回滚后再通知。</summary>
         internal IEnumerator Run()
         {
+            // StartCoroutine 同栈执行首步。只观察实际启动本次请求的宿主。
+            _host = CoroutineStarter.CurrentHost;
+            CoroutineStarter.HostUnavailable += OnHostUnavailable;
             var routine = Load();
             Exception failure = null;
             try
@@ -357,7 +362,7 @@ namespace YLFramework.Core
                     {
                         _isExecuting = false;
                     }
-                    if (!next)
+                    if (!next || _interruption != null)
                     {
                         break;
                     }
@@ -367,13 +372,20 @@ namespace YLFramework.Core
             }
             finally
             {
-                (routine as IDisposable)?.Dispose();
+                try
+                {
+                    (routine as IDisposable)?.Dispose();
+                }
+                catch (Exception cleanup)
+                {
+                    RequestErrors.Record(ref failure, cleanup);
+                }
             }
             if (!_isTerminal && !_isClosingOwner)
             {
                 if (_ownerInvalidated && failure != null && !ReferenceEquals(failure, _interruption))
                 {
-                    StartUpModuleRequest.AttachCleanupError(_interruption, failure);
+                    RequestErrors.AttachCleanupError(_interruption, failure);
                     failure = _interruption;
                 }
                 Finish(null, failure ?? _interruption ?? new InvalidOperationException("View producer stopped without a result."),
@@ -386,87 +398,29 @@ namespace YLFramework.Core
         private IEnumerator Load()
         {
             GameObject prefab = _directPrefab;
-            Exception resourceError = null;
             // 即时完成的后端与直接 Prefab 同样保留接受/取消边界。
             yield return null;
             ValidateWaiting();
-            if (!_hasDirectPrefab)
+            if (_source != null)
             {
-                CoreResourceAccess.RequireProvider(_provider);
-            }
-
-            for (int i = 0; !prefab && i < _projects.Count; i++)
-            {
-                var project = _projects[i];
-                Validate();
-                CoreResourceRequest<CorePrefabLease> acquired;
-                try
+                using var acquiring = _source.ResolveAsync(ValidateWaiting);
+                while (acquiring.MoveNext())
                 {
-                    acquired = _provider.AcquirePrefabAsync(project, _assetName);
-                }
-                catch (Exception error) when (CoreResourceAccess.CanFallback(error))
-                {
-                    resourceError = error;
-                    continue;
-                }
-                // Provider/Source 可同步重入关闭 owner，返回值仍须由本调用接管或归还。
-                try
-                {
-                    ValidateWaiting();
-                }
-                catch (Exception error)
-                {
-                    try
-                    {
-                        acquired?.Dispose();
-                    }
-                    catch (Exception cleanup)
-                    {
-                        StartUpModuleRequest.AttachCleanupError(error, cleanup);
-                    }
-                    throw;
-                }
-                _resourceRequest = acquired;
-                var request = _resourceRequest ?? throw new InvalidOperationException("View asset request is null.");
-                while (request.Status == CoreResourceStatus.Pending)
-                {
-                    ValidateWaiting();
-                    Progress = request.Progress;
+                    Progress = acquiring.Current;
                     yield return null;
                 }
-                ValidateWaiting();
-                if (request.Status != CoreResourceStatus.Succeeded)
-                {
-                    resourceError = request.Error ?? new CoreResourceException(CoreResourceError.LoadFailed, $"View asset load failed: {project}/{_assetName}.");
-                    request.Dispose();
-                    _resourceRequest = null;
-                    if (request.Status == CoreResourceStatus.Canceled || request.Status == CoreResourceStatus.Invalidated ||
-                        !CoreResourceAccess.CanFallback(resourceError))
-                    {
-                        throw resourceError;
-                    }
-
-                    continue;
-                }
-                _prefabLease = request.TakeResult();
-                request.Dispose();
-                _resourceRequest = null;
-                prefab = _prefabLease.Prefab;
+                prefab = _source.Lease.Prefab;
                 if (!prefab)
                 {
-                    throw new InvalidOperationException($"View prefab is no longer valid: {project}/{_assetName}.");
+                    throw new InvalidOperationException($"View prefab is no longer valid: {_assetName}.");
                 }
-            }
-            if (!prefab)
-            {
-                throw new InvalidOperationException($"View prefab not found: {_assetName}.", resourceError);
+                ValidateWaiting();
             }
 
-            ValidateWaiting();
             // 同步初始化返回后输入仍由请求持有，保护持续到 Finish 归还参数与来源租约。
             _completionTransactionOwner = _owner;
-            _completionTransactionOwner.BeginObjectTransaction();
-            var result = ViewManager.CompleteAsync<T>(_owner, prefab, _assetName, _parent, _targetScene, _args, ValidateWaiting, _prefabLease);
+            _completionTransactionOwner.BeginPresentationInput();
+            var result = ViewManager.CompleteAsync<T>(_owner, prefab, _assetName, _parent, _targetScene, _args, ValidateWaiting, _source);
             // 初始化已结束再提交；完成通知可以关闭或开启下一笔会话。
             _isExecuting = false;
             Finish(result, null, LoadViewStatus.Succeeded);

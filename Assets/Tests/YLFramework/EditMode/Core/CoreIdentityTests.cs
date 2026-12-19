@@ -24,12 +24,18 @@ namespace YLFramework.Core.Tests
         }
 
         [Test]
-        public void ViewLoadingHasOneTypedInitializationAndNoRetiredControllerPolicy()
+        public void ViewLoadingHasOneProtectedInitializationAndOnlyExplicitArguments()
         {
-            var loaded = typeof(View).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-                .Where(method => method.Name == nameof(View.OnLoaded)).ToArray();
-            Assert.That(loaded.Length, Is.EqualTo(1));
-            Assert.That(loaded[0].GetParameters().Select(parameter => parameter.ParameterType), Is.EqualTo(new[] { typeof(LoadViewArgs) }));
+            const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic |
+                                         BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            var loaded = typeof(View).GetMethods(Members).Single(method => method.Name == "OnLoaded");
+            Assert.That(loaded.GetParameters(), Is.Empty);
+            Assert.That(loaded.IsFamily && loaded.IsVirtual, Is.True);
+            var args = typeof(View).GetProperty("LoadArgs", Members);
+            Assert.That(args.PropertyType, Is.EqualTo(typeof(LoadViewArgs)));
+            Assert.That(args.GetGetMethod(true).IsFamily && args.GetSetMethod(true).IsPrivate, Is.True);
+            Assert.That(typeof(PanelBase).GetMethod("OnPanelLoaded", Members), Is.Null);
+            Assert.That(typeof(View).GetMethod("OnRemove", Members).IsFamily, Is.True);
             var entryPoints = typeof(Module).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Where(method => method.Name == "LoadView" || method.Name == "LoadViewAsync").ToArray();
             Assert.That(entryPoints.Length, Is.EqualTo(8));

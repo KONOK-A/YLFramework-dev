@@ -123,18 +123,24 @@ namespace YLFramework.Core.Tests
             DisabledProbe?.Invoke(this);
         }
 
-        public override void OnLoaded(LoadViewArgs args)
+        public bool HasLoadArgs => LoadArgs != null;
+
+        protected override void OnLoaded()
         {
             LoadedCount++;
-            Parameter = args.GetObject("parameter");
+            var args = LoadArgs;
+            Parameter = args?.GetObject("parameter");
             LoadedAction?.Invoke();
             LoadingProbe?.Invoke(this);
-            ArgsCount++;
-            Token = args.GetInt("token");
+            if (args != null)
+            {
+                ArgsCount++;
+            }
+            Token = args?.GetInt("token") ?? 0;
             ArgsProbe?.Invoke(this, args);
         }
 
-        public override void OnRemove()
+        protected override void OnRemove()
         {
             RemovedCount++;
             RemoveAction?.Invoke();

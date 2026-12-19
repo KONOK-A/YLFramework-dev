@@ -88,6 +88,11 @@ namespace YLFramework.Testing.Editor
                 {
                     symbol = "YL_TEST_RESOURCE_STARTUP_SAMPLE";
                 }
+                else if (input.package == "com.kano.ylframework" && input.name == "Basic Panels")
+                {
+                    // 正式窗口样例使用常规程序集，导入无需额外宏。
+                    symbol = null;
+                }
                 else if (input.package == "com.kano.ylframework.hybridclr" && input.name == "HybridCLR Module")
                 {
                     symbol = "YL_TEST_HYBRIDCLR_SAMPLES";
@@ -108,20 +113,20 @@ namespace YLFramework.Testing.Editor
                 }
                 var sample = samples[0];
                 var receipt = Path.Combine(Path.GetDirectoryName(Application.dataPath), ".yl-samples.json");
-                if (input.package == "com.kano.ylframework" && input.name == "Resource Startup" && File.Exists(receipt))
+                if (input.package == "com.kano.ylframework" && File.Exists(receipt))
                 {
                     // 宿主已逐项核过回执。2022 强制重导相同样例会删除导入路径的父目录 .meta。
                     // 再对照本轮已解析包的实际文件，再次发现/运行仍须消费完全相同的样例。
                     if (!sample.isImported || JsonUtility.FromJson<InputReceipt>(File.ReadAllText(receipt)).inputHash != _request.inputHash)
                     {
-                        throw new InvalidOperationException("Resource Startup import does not match the current host receipt.");
+                        throw new InvalidOperationException(input.name + " import does not match the current host receipt.");
                     }
                     foreach (var source in Directory.GetFiles(sample.resolvedPath, "*", SearchOption.AllDirectories))
                     {
                         var imported = Path.Combine(sample.importPath, Path.GetRelativePath(sample.resolvedPath, source));
                         if (!File.Exists(imported) || !File.ReadAllBytes(source).SequenceEqual(File.ReadAllBytes(imported)))
                         {
-                            throw new InvalidOperationException("Resource Startup import differs from the selected package: " + imported);
+                            throw new InvalidOperationException(input.name + " import differs from the selected package: " + imported);
                         }
                     }
                 }
@@ -129,7 +134,10 @@ namespace YLFramework.Testing.Editor
                 {
                     throw new InvalidOperationException("The selected sample was not imported.");
                 }
-                symbols.Add(symbol);
+                if (symbol != null)
+                {
+                    symbols.Add(symbol);
+                }
             }
             PlayerSettings.SetScriptingDefineSymbolsForGroup(target, string.Join(";", symbols.OrderBy(value => value, StringComparer.Ordinal)));
             AssetDatabase.SaveAssets();
@@ -209,6 +217,12 @@ namespace YLFramework.Testing.Editor
 
         private static void PrepareHostProfile()
         {
+#if !ENABLE_INPUT_SYSTEM || ENABLE_LEGACY_INPUT_MANAGER
+            if (_request.inputSystemOnly && _request.action != "PrepareInput")
+            {
+                throw new InvalidOperationException("The requested Input System only profile was not compiled.");
+            }
+#endif
             if (Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem", false) != null)
             {
                 using (var inputSettings = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset")[0]))
@@ -218,9 +232,10 @@ namespace YLFramework.Testing.Editor
                     {
                         throw new InvalidOperationException("The owned Input System host has no active input handling setting.");
                     }
-                    if (inputHandler.intValue != 2)
+                    int expected = _request.inputSystemOnly ? 1 : 2;
+                    if (inputHandler.intValue != expected)
                     {
-                        inputHandler.intValue = 2;
+                        inputHandler.intValue = expected;
                         inputSettings.ApplyModifiedPropertiesWithoutUndo();
                         AssetDatabase.SaveAssetIfDirty(inputSettings.targetObject);
                     }
@@ -549,6 +564,7 @@ namespace YLFramework.Testing.Editor
                 var expected = _tests.Where(test => test.mode == mode)
                     .Select(test => (test.assembly, test.fullName)).ToHashSet();
                 if (run.action != "Run" || run.resultId != _request.resultId || run.inputHash != _request.inputHash ||
+                    run.inputSystemOnly != _request.inputSystemOnly ||
                     !string.Equals(run.output, output, StringComparison.OrdinalIgnoreCase) ||
                     run.tests.Length != expected.Count || run.tests.Any(test => test.mode != mode ||
                         test.runState != "Runnable" || !expected.Remove((test.assembly, test.fullName))))
@@ -876,6 +892,7 @@ namespace YLFramework.Testing.Editor
             public string[] excludedCategories = Array.Empty<string>();
             public string sortingLayer = string.Empty;
             public bool disableDomainReload;
+            public bool inputSystemOnly;
             public bool prepareSceneTemplates;
             public bool prepareSessionScene;
             public bool prepareAddressablesContent;

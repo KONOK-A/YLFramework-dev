@@ -91,7 +91,7 @@ Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消�
 
 | 所有者 | 责任 |
 | --- | --- |
-| Module / ModuleManager | 注册、启动、关闭及业务 Models / Controllers / Views / Panels |
+| Module / ModuleManager | 具体类型唯一登记。可选配表后 OnRegister，默认场景与 View 挂接后 OnStart。统一关闭所属 Models / Controllers / Views / Panels |
 | View / ViewManager | 表现会话、索引、加载、查询与归还；Panel 复用此生命周期 |
 | OpenPanelRequest / PanelManager | 每个请求独立取消和交付；同源 Single 按提交时最新有效参数创建或更新一次展示 |
 | PanelHandle | 标识窗口的业务会话与展示代次；成功重开或关闭使旧回调失去关闭权 |
@@ -102,7 +102,7 @@ Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消�
 
 ### 跨系统协作
 
-- Resource 为 Core 安装资源适配，Core 不直接依赖具体加载器。
+- Resource 为 Core 安装资源适配，Core 不直接依赖具体加载器。命名 View 与 Panel 默认使用模块自己的项目，备用项目由模块显式绑定，与基础模块关闭策略无关。
 - Resource → Audio 的装配在 `Systems/Resource/Integration/Audio`，命名 Provider 用独立资源租约保活；ResourceSystem 只结算自己取得的官方引用，Addressables 管底层共享内容和依赖。
 - `Systems/Audio/Actions/PlaySoundAction` 是同一 Runtime 内的 Action/Audio 协作；DOTween 则是有外部 SDK 前置的条件适配。
 - DataAssets 与 Gameplay 配置可以借用 ResourceSystem；主包资源以 Addressables 为唯一内核，Scope/Lease 表达 YL 业务所有权。Localization 的表/Locale/本地化资产继续由官方包管理，各消费方只归还自己取得的句柄，不清全局设施。主包不反向引用选装模块。
@@ -137,7 +137,7 @@ Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消�
 
 Editor 按 Runtime 所有者组织。`YLFramework.Editor.Common` 提供中立资产、Inspector、Scene、Settings、TreeView 和 Window 支撑；领域作者策略归所属选装包，例如 Gameplay 的 `Editor/Shared` 与 Overlap 的 `Editor/OverlapDetectorInspector.cs`。
 
-Module 生成输出为 `Assets/YLFrameworkData/Generated/Modules`，SO 创建助手默认为 `Assets/YLFrameworkData/ScriptableObjects`。作者工具须尊重 Undo、Prefab、只读包输入、未知输出与脏场景，不自动覆盖项目内容。详见 [Editor](Modules/Editor.md)和[UI 资产准备](Modules/UI.md#资产准备)。
+Module 生成器在作者指定的可写业务目录生成脚本，默认复用所在程序集，显式选择时才生成独立 asmdef。SO 创建助手默认为 `Assets/YLFrameworkData/ScriptableObjects`。作者工具须尊重 Undo、Prefab、只读包输入、未知输出与脏场景，不自动覆盖项目内容。详见 [Editor](Modules/Editor.md)和[UI 资产准备](Modules/UI.md#资产准备)。
 
 工作台由 `ResourceWorkbenchWindow` 协调页面与生命周期。编排页由 `ResourceWorkbenchQuery` 处理行查询与排序，`ResourceWorkbenchFocus` 处理键盘及模态焦点，交付页通过 `ResourceDeliveryChecks` 比对预览和构建上下文。Excel 作者工具的筛选、路径检查和提交由窗口之外的内部类型负责。HybridCLR 的公开构建入口保留阶段次序，环境、编译、AOT 验证、指纹、载荷归属和资源发布分别处理。
 

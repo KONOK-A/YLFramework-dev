@@ -59,7 +59,7 @@ namespace YLFramework.Core.Tests
                     "var ui = typeof(global::UnityEngine.UI.Image); } } " +
                     "internal sealed class SupportedConfigTableModule : global::YLFramework.Core.Module { " +
                     "public override global::System.Collections.Generic.Dictionary<string, global::System.Type> PreloadConfigTables => null; " +
-                    "public override void OnStart() {} }");
+                    "protected override void OnStart() {} }");
                 var forbidden = Path.Combine(folder, "ForbiddenSystemsConsumer.cs");
                 File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(forbidden), "using Upper = global::YLFramework.Audio.AudioKit; " +
                     "internal static class ForbiddenSystemsConsumer { static global::System.Type Type() => typeof(Upper); " +

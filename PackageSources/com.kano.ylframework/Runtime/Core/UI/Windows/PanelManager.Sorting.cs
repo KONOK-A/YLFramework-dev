@@ -56,12 +56,13 @@ namespace YLFramework.Core
         private void ValidateOpen(UIRootContext root, PanelConfig settings, PanelBase existing = null)
         {
             settings.Validate();
-            root.GetLayer(settings.layer);
             if (existing)
             {
+                // BuildOrders 按本次目标设置校验所有参与排序的层。
                 BuildOrders(existing, settings);
                 return;
             }
+            root.GetLayer(settings.layer);
             long count = settings.modal ? 2 : 1;
             foreach (var state in _states.Values)
             {

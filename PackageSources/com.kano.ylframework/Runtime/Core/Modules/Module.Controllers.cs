@@ -1,7 +1,4 @@
 using System;
-using System.Collections.Generic;
-using UnityEngine;
-using YLFramework.Foundation;
 
 namespace YLFramework.Core
 {
@@ -43,47 +40,6 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 按完整类型名只查询本模块Controller，不创建；类型或实例不存在时返回null。
-        /// </summary>
-        public Controller GetController(string controllerTypeFullName)
-        {
-            if (string.IsNullOrEmpty(controllerTypeFullName))
-            {
-                return null;
-            }
-
-            Type type = AssemblyTool.GetType(controllerTypeFullName);
-            if (type == null)
-            {
-                return null;
-            }
-
-            return GetController(type);
-        }
-
-        /// <summary>
-        /// 按完整类型名加载本模块Controller，缺失时才创建并注册到本模块。
-        /// </summary>
-        /// <param name="controllerTypeFullName">业务逻辑脚本名称(包含命名空间)</param>
-        /// <returns>已有实例或完成初始化的新实例。</returns>
-        /// <exception cref="Exception">无法解析指定的完整类型名。</exception>
-        public Controller LoadController(string controllerTypeFullName)
-        {
-            if (string.IsNullOrEmpty(controllerTypeFullName))
-            {
-                throw new ArgumentException("Controller type name is required.", nameof(controllerTypeFullName));
-            }
-
-            Type type = AssemblyTool.GetType(controllerTypeFullName);
-            if (type == null)
-            {
-                throw new Exception(string.Format("未查询到类:{0}!", controllerTypeFullName));
-            }
-
-            return LoadController(type);
-        }
-
-        /// <summary>
         /// 移除本模块精确类型的 Controller；缺失时无操作，不影响其他模块。
         /// </summary>
         /// <param name="controllerType">业务逻辑类型</param>
@@ -93,13 +49,13 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 加载本模块Controller，缺失时才创建；初始化期间返回临时注册对象，退出期间拒绝Load。
+        /// 取得本模块 Controller，缺失时才创建；初始化期间返回临时注册对象，退出期间拒绝获取。
         /// </summary>
         /// <param name="controllerType">业务逻辑类型</param>
         /// <returns>已有实例或完成初始化的新实例。</returns>
-        public Controller LoadController(Type controllerType)
+        public Controller GetOrCreateController(Type controllerType)
         {
-            return ControllerManager.LoadController(this, controllerType);
+            return ControllerManager.GetOrCreateController(this, controllerType);
         }
 
         /// <summary>
@@ -111,13 +67,13 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 加载本模块Controller，缺失时才创建；初始化期间返回临时注册对象，退出期间拒绝Load。
+        /// 取得本模块 Controller，缺失时才创建；初始化期间返回临时注册对象，退出期间拒绝获取。
         /// </summary>
         /// <typeparam name="T">要精确匹配的 Controller 类型。</typeparam>
         /// <returns>已有实例或完成初始化的新实例。</returns>
-        public T LoadController<T>() where T : Controller
+        public T GetOrCreateController<T>() where T : Controller
         {
-            return ControllerManager.LoadController<T>(this);
+            return (T)GetOrCreateController(typeof(T));
         }
 
         /// <summary>
@@ -135,7 +91,7 @@ namespace YLFramework.Core
         /// </summary>
         public T CreateController<T>() where T : Controller
         {
-            return ControllerManager.CreateController<T>(this);
+            return (T)CreateController(typeof(T));
         }
 
         /// <summary>
@@ -144,25 +100,6 @@ namespace YLFramework.Core
         public Controller CreateController(Type type)
         {
             return ControllerManager.CreateController(this, type);
-        }
-
-        /// <summary>
-        /// 按完整类型名新建本地Controller，不查询或借用其他模块的实例。
-        /// </summary>
-        public Controller CreateController(string controllerTypeFullName)
-        {
-            if (string.IsNullOrEmpty(controllerTypeFullName))
-            {
-                throw new ArgumentException("Controller type name is required.", nameof(controllerTypeFullName));
-            }
-
-            Type type = AssemblyTool.GetType(controllerTypeFullName);
-            if (type == null)
-            {
-                throw new Exception(string.Format("未查询到类:{0}!", controllerTypeFullName));
-            }
-
-            return CreateController(type);
         }
 
         #endregion

@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
@@ -24,17 +23,11 @@ namespace YLFramework.Tests.CommonSystem
         private sealed class TestModule : Module
         {
             internal Action Closing;
-            public override void OnStart()
-            {
-            }
             protected override void OnClose() => Closing?.Invoke();
         }
 
         private sealed class OtherModule : Module
         {
-            public override void OnStart()
-            {
-            }
         }
 
         private sealed class ProbeRequest : CoreResourceRequest<CoreSceneResult>
@@ -186,7 +179,6 @@ namespace YLFramework.Tests.CommonSystem
         private readonly List<Module> _owners = new();
         private SceneController _controller;
         private ProbeProvider _provider;
-        private Module _previousCurrent;
         private ResourceStartup _resourceStartup;
         private ResourceSystem _resources;
         private readonly List<Scene> _realScenes = new();
@@ -206,9 +198,6 @@ namespace YLFramework.Tests.CommonSystem
             Assert.That(CoreResourceAccess.Provider, Is.Null, "Do not replace an external provider.");
             Assert.That(ModuleManager.GetModule<TestModule>(), Is.Null);
             _owners.Clear();
-            var manager = typeof(ModuleManager).GetProperty("Instance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-            _previousCurrent = (Module)typeof(ModuleManager).GetField("_currentModule", BindingFlags.Instance | BindingFlags.NonPublic)
-                .GetValue(manager);
             _provider = new ProbeProvider();
             CoreResourceAccess.Bind(_provider);
             _module = new TestModule { ProjectName = "controller-project" };
@@ -217,7 +206,7 @@ namespace YLFramework.Tests.CommonSystem
             yield return startup;
             Assert.That(startup.Error, Is.Null.Or.Empty);
             Assert.That(_module.State, Is.EqualTo(ModuleState.Running));
-            _controller = _module.LoadController<SceneController>();
+            _controller = _module.GetOrCreateController<SceneController>();
         }
 
         [UnityTearDown]
@@ -250,9 +239,6 @@ namespace YLFramework.Tests.CommonSystem
                 request.Dispose();
             }
 
-            var manager = typeof(ModuleManager).GetProperty("Instance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-            typeof(ModuleManager).GetField("_currentModule", BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(manager, _previousCurrent);
             if (_resourceStartup != null)
             {
                 using var shutdown = _resourceStartup.StopAsync();
@@ -299,9 +285,9 @@ namespace YLFramework.Tests.CommonSystem
             Assert.That(_provider.Calls.Count, Is.EqualTo(1));
             using var second = _controller.LoadSceneAsync("P", "scene");
             using var third = _controller.LoadSceneAsync("p", "Scene");
-            var other = new OtherModule();
+            var other = ModuleManager.Start<OtherModule>();
             _owners.Add(other);
-            using var independent = other.LoadController<SceneController>().LoadSceneAsync("p", "scene");
+            using var independent = other.GetOrCreateController<SceneController>().LoadSceneAsync("p", "scene");
             Assert.That(_provider.Calls.Count, Is.EqualTo(4));
             first.Cancel();
             using var repeated = _controller.LoadSceneAsync("p", "scene");
@@ -477,9 +463,9 @@ namespace YLFramework.Tests.CommonSystem
         [Test]
         public void ClosingRejectsWorkBeforeExitAndCancelsOnlyThisOwner()
         {
-            var other = new OtherModule();
+            var other = ModuleManager.Start<OtherModule>();
             _owners.Add(other);
-            using var independent = other.LoadController<SceneController>().LoadSceneAsync("scene");
+            using var independent = other.GetOrCreateController<SceneController>().LoadSceneAsync("scene");
             using var pending = _controller.LoadSceneAsync("scene");
             var rejected = 0;
             _module.Closing = () =>

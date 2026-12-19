@@ -77,7 +77,7 @@ namespace YLFramework.Samples.HybridCLR
         /// <remarks>拒绝与本实例尚未关闭的职责重叠；发生异常后调用方仍负责关闭已创建的入口。</remarks>
         public IEnumerator Run(ResourceConfiguration configuration, string projectId, string compatibilityId, string startupCatalogId = null)
         {
-            if (_isStarting || Startup?.Resources != null || Loader != null)
+            if (_isStarting || Startup?.OwnsResourceSystem == true || Loader != null)
             {
                 throw new InvalidOperationException("Close this sample's prior responsibilities first.");
             }
@@ -94,21 +94,11 @@ namespace YLFramework.Samples.HybridCLR
                 HybridCLRExampleState.ProjectId = projectId;
                 HybridCLRExampleState.Message = null;
                 HybridCLRExampleState.Async = null;
-                Startup = new ResourceStartup(configuration, bindCoreResourceProvider: true);
+                Startup = new ResourceStartup(configuration, bindCoreResourceProvider: true, startupCatalogId: startupCatalogId);
                 using var initialized = Startup.StartAsync();
                 yield return initialized;
                 initialized.TakeResult();
-                if (startupCatalogId != null)
-                {
-                    using var check = Startup.Resources.CheckForCatalogUpdatesAsync();
-                    yield return check;
-                    if (check.TakeResult().Contains(startupCatalogId, StringComparer.Ordinal))
-                    {
-                        using var apply = Startup.Resources.ApplyCatalogUpdatesAsync(new[] { startupCatalogId });
-                        yield return apply;
-                        StartupCatalogUpdated = apply.TakeResult();
-                    }
-                }
+                StartupCatalogUpdated = Startup.StartupCatalogUpdated == true;
                 Loader = new HybridCLRLoader(Startup.Resources, compatibilityId);
                 ModuleRequest = Loader.StartModuleAsync(new ResourceAddress(projectId, HybridCLRManifest.ManifestPath), EntryAssembly, ModuleType);
                 yield return ModuleRequest;
@@ -142,7 +132,7 @@ namespace YLFramework.Samples.HybridCLR
             }
         }
 
-        /// <summary>启动结束后关闭运行中的 Module、释放 Prefab 实例及加载器屏障，保留资源服务。</summary>
+        /// <summary>启动结束后仅关闭本轮仍在运行的 Module，释放 Prefab 实例及加载器屏障，保留资源服务。</summary>
         /// <remarks>
         /// 不取消启动、不卸载 DLL；实例的延迟销毁仍须排空，运行另一代码版本须重启进程。
         /// </remarks>
@@ -158,7 +148,7 @@ namespace YLFramework.Samples.HybridCLR
                 throw new InvalidOperationException("The sample has not started.");
             }
 
-            if (ModuleRequest?.Module != null && ModuleRequest.Module.State == ModuleState.Running)
+            if (ModuleRequest?.IsCurrent == true && ModuleRequest.Module.State == ModuleState.Running)
             {
                 ModuleRequest.Module.Close();
             }

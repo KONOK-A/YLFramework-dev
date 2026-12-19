@@ -132,7 +132,7 @@ namespace YLFramework.Integrations.HybridCLR
             ProgressChanged = null;
             try
             {
-                Complete(exception?.ToString());
+                Complete(FormatFailure(exception, out _));
             }
             catch (Exception notificationError)
             {
@@ -171,10 +171,6 @@ namespace YLFramework.Integrations.HybridCLR
 
         // 移除已结束 Module 请求持有的加载续接。
         internal void RemoveContinuation(Action<HybridCLRLoadRequest> continuation) => _continuations.Remove(continuation);
-
-        /// <summary>始终拒绝取消，且不改变请求状态；已发生的 native 加载无法撤销。</summary>
-        /// <exception cref="NotSupportedException">任何调用均抛出。</exception>
-        public override void Abort() => throw new NotSupportedException("HybridCLR code loading does not support Abort; native loads cannot be undone.");
     }
 
     /// <summary>串联代码加载与 Core Module 启动的协程请求，不支持中途取消。</summary>
@@ -184,11 +180,17 @@ namespace YLFramework.Integrations.HybridCLR
         internal Action<Exception> Invalidate;
         internal Coroutine ProgressRoutine;
 
-        /// <summary>Core 启动请求创建的 Module；失败时可能为空，关闭责任仍由入口管理。</summary>
-        public Module Module
+        internal StartUpModuleRequest CoreStartup
         {
-            get; internal set;
+            get; set;
         }
+
+        /// <summary>本轮启动的模块实例，失败时可能为空。请求完成后仍保留历史引用。</summary>
+        public Module Module => CoreStartup?.Module;
+
+        /// <summary>本轮模块登记是否仍有效。外部重启同一实例不会恢复旧请求的关闭权。</summary>
+        public bool IsCurrent => CoreStartup?.IsCurrent == true;
+
         /// <summary>启动使用的代码结果；代码阶段尚未成功时可为空。</summary>
         public HybridCLRLoadResult Code
         {
@@ -243,16 +245,12 @@ namespace YLFramework.Integrations.HybridCLR
             RequiresRestart = restart;
             try
             {
-                Complete(exception?.ToString());
+                Complete(FormatFailure(exception, out _));
             }
             catch (Exception notificationError)
             {
                 Debug.LogException(notificationError);
             }
         }
-
-        /// <summary>始终拒绝取消，不改变代码加载或 Core 启动状态。</summary>
-        /// <exception cref="NotSupportedException">任何调用均抛出。</exception>
-        public override void Abort() => throw new NotSupportedException("HybridCLR Module startup does not support Abort.");
     }
 }

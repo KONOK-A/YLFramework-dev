@@ -43,8 +43,6 @@ namespace YLFramework.Core.Tests
         private readonly List<UIRootContext> _ownedRoots = new List<UIRootContext>();
         private YLCoreSmokeModule _module;
         private YLCoreSmokeRow _row;
-        private object _moduleManager;
-        private object _previousCurrent;
         private object _previousPanelManager;
         private GameObject _previousManagerEventSystem;
         private Scene _previousActive;
@@ -83,8 +81,6 @@ namespace YLFramework.Core.Tests
             _previousPanelManager = Singleton(typeof(YLFramework.Core.PanelManager));
             _previousManagerEventSystem = _previousPanelManager == null ? null :
                 (GameObject)Field(_previousPanelManager, "_eventSystem");
-            _moduleManager = typeof(YLFramework.Core.ModuleManager).GetProperty("Instance", StaticPrivate).GetValue(null);
-            _previousCurrent = Field(_moduleManager, "_currentModule");
             _isInitialized = true;
 
             Assert.That(YLFramework.Core.ModuleManager.GetModule<YLCoreSmokeModule>(), Is.Null,
@@ -153,7 +149,6 @@ namespace YLFramework.Core.Tests
                 _row = _module.GetModel<YLCoreSmokeRow>(101);
                 _module.Close();
             });
-            Attempt(() => typeof(YLFramework.Core.ModuleManager).GetField("_currentModule", InstancePrivate).SetValue(_moduleManager, _previousCurrent));
             Attempt(CleanPanelManager);
             Attempt(() => _classPool.Restore(new Module[] { _module }));
             Attempt(_updateHosts.ReleaseOwnedIdleHosts);
@@ -261,6 +256,37 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
+        public IEnumerator SynchronousPrefabLookupProtectsTheOwnerBeforeRent()
+        {
+            yield return StartModule();
+            Assert.That(ConsumerLeaseCount(), Is.Zero);
+            bool visited = false;
+            var probe = new InspectingProvider(_provider)
+            {
+                ResolveAddress = address =>
+                {
+                    visited = true;
+                    Assert.Throws<InvalidOperationException>(() => _module.Close());
+                    return address;
+                }
+            };
+            CoreResourceAccess.Bind(probe);
+            try
+            {
+                var view = Track(_module.LoadView<YLCoreSmokeView>(nameof(YLCoreSmokeView)));
+                Assert.That(visited, Is.True);
+                Assert.That(view.Module, Is.SameAs(_module));
+                view.Close();
+                _module.Close();
+                Assert.That(ConsumerLeaseCount(), Is.Zero);
+            }
+            finally
+            {
+                _resources.BindCoreResourceProvider();
+            }
+        }
+
+        [UnityTest]
         public IEnumerator ProviderReturningAfterOwnerCloseDisposesItsUnclaimedPrefabRequest()
         {
             yield return StartModule();
@@ -272,7 +298,7 @@ namespace YLFramework.Core.Tests
                 yield return Await(() => request.IsDone, "provider reentry owner close");
                 Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Invalidated));
                 Assert.That(probe.Captured.IsDisposed, Is.True, "A request returned after Core invalidation must be released locally.");
-                Assert.That(Field(request, "_resourceRequest"), Is.Null);
+                Assert.That(Field(request, "_source"), Is.Null);
                 Assert.That(ConsumerLeaseCount(), Is.Zero);
             }
             finally
@@ -731,11 +757,9 @@ namespace YLFramework.Core.Tests
             var rejected = new YLCoreSmokeModule();
             Assert.Throws<InvalidOperationException>(() => YLFramework.Core.ModuleManager.StartUpModule(rejected));
             Assert.Throws<InvalidOperationException>(() => _module.Close());
-            YLFramework.Async.CustomAsyncOperation<StartUpModuleRequest> foundation = startup;
-            Assert.Throws<NotSupportedException>(() => foundation.Abort());
+            Assert.That(typeof(StartUpModuleRequest).GetMethod("Abort"), Is.Null);
             Assert.That(startup.IsDone, Is.False);
-            var current = Field(_moduleManager, "_currentModule");
-            Assert.That(current, Is.SameAs(_module));
+            Assert.That(ModuleManager.AllModules[_module.ModuleName], Is.SameAs(_module));
             int callbacks = 0;
             startup.AddCompleteEvent(done =>
             {
@@ -745,7 +769,7 @@ namespace YLFramework.Core.Tests
                 Assert.That(repeated.IsDone, Is.True);
                 Assert.That(repeated, Is.Not.SameAs(done));
                 Assert.That(repeated.Error, Is.Null.Or.Empty);
-                Assert.That(Field(_moduleManager, "_currentModule"), Is.SameAs(current));
+                Assert.That(ModuleManager.GetModule<YLCoreSmokeModule>(), Is.SameAs(_module));
             });
             startup.AddCompleteEvent(_ => throw new InvalidOperationException("YLCore completion subscriber failure"));
             LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: YLCore completion subscriber failure"));
@@ -808,7 +832,7 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
-        public IEnumerator BaseStartupUsesItsExplicitResourceProjectInsteadOfCurrentModule()
+        public IEnumerator BaseStartupUsesItsExplicitResourceProjectIndependentlyOfOtherModules()
         {
             var current = new YLCoreConsumerModule { ProjectName = "YLCoreUnrelatedCurrentProject" };
             var baseModule = new YLCoreResourceProjectModule { ProjectName = YLCoreSmokeModule.Project };
@@ -829,10 +853,7 @@ namespace YLFramework.Core.Tests
             }
             finally
             {
-                // 仅fixture结束自己的基础模块，不对全工程调用Shutdown。
-                baseModule.AllowClose = true;
-                baseModule.Close();
-                current.Close();
+                CoreClassPoolScope.ShutdownOwned(baseModule, current);
                 _classPool.Restore(new Module[] { baseModule, current });
             }
         }
@@ -1014,8 +1035,7 @@ namespace YLFramework.Core.Tests
             Assert.That(PendingViewCount(), Is.EqualTo(2), "Duplicate Claim cannot disturb the original pending request.");
             int canceledCallbacks = 0;
             canceled.AddCompleteEvent(_ => canceledCallbacks++);
-            YLFramework.Async.CustomAsyncOperation<LoadViewRequest<YLCoreSmokeView>> foundation = canceled;
-            foundation.Abort();
+            canceled.Abort();
             canceled.Abort();
             AssertTerminal(canceled, LoadViewStatus.Canceled);
             Assert.That(canceledTask.Status, Is.EqualTo(TaskStatus.RanToCompletion));
@@ -1068,7 +1088,7 @@ namespace YLFramework.Core.Tests
             var args = NewArgs();
             args.SetObject("retained", _module);
             var request = _module.LoadViewAsync<YLCoreSmokeView>(nameof(YLCoreSmokeView), loadViewArgs: args);
-            var oldLifecycle = typeof(Module).GetField("ViewLifecycle", InstancePrivate).GetValue(_module);
+            var oldLifecycle = typeof(Module).GetField("Registration", InstancePrivate).GetValue(_module);
             Assert.That(request.Status, Is.EqualTo(LoadViewStatus.Pending));
             bool inputsReleasedBeforeViewExit = false;
             oldView.RemoveAction = () =>
@@ -1100,7 +1120,7 @@ namespace YLFramework.Core.Tests
             Assert.That(restart, Is.Not.Null);
             yield return Await(() => restart.IsDone && fresh != null && fresh.IsDone, "restart same Module after pending invalidation");
             Assert.That(restart.Error, Is.Null.Or.Empty);
-            Assert.That(typeof(Module).GetField("ViewLifecycle", InstancePrivate).GetValue(_module), Is.Not.SameAs(oldLifecycle));
+            Assert.That(typeof(Module).GetField("Registration", InstancePrivate).GetValue(_module), Is.Not.SameAs(oldLifecycle));
             AssertTerminal(request, LoadViewStatus.Invalidated);
             AssertTerminal(fresh, LoadViewStatus.Succeeded);
             var view = Track(fresh.View);
@@ -1357,7 +1377,7 @@ namespace YLFramework.Core.Tests
         {
             yield return StartModule();
             LoadFixture<GameObject>(nameof(YLCoreSmokeView));
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             for (int phase = 0; phase < 2; phase++)
             {
                 var args = NewArgs();
@@ -1494,7 +1514,7 @@ namespace YLFramework.Core.Tests
             OwnAsset(prefab);
             AssertView(view, parent, 52, 1);
             Assert.Throws<ObjectDisposedException>(() => args.GetInt("token"));
-            var model = _module.LoadModel<YLCoreProbeModel>();
+            var model = _module.GetOrCreateModel<YLCoreProbeModel>();
             view.BoundModel = model;
             var removed = 0;
             view.ViewRemoved += () => removed++;
@@ -1514,7 +1534,7 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
-        public IEnumerator NamedResourceFallbackUsesBaseProjectButKeepsConsumerOwnership()
+        public IEnumerator ExplicitResourceFallbackKeepsConsumerOwnership()
         {
             yield return StartModule();
             var consumer = new YLCoreDirectViewModule { ProjectName = "YLCoreMissingViewProject" };
@@ -1527,12 +1547,7 @@ namespace YLFramework.Core.Tests
                 startup = YLFramework.Core.ModuleManager.StartUpModule(consumer);
                 yield return Await(() => startup.IsDone, "View consumer module");
                 Assert.That(startup.Error, Is.Null.Or.Empty);
-                var candidates = typeof(YLFramework.Core.ModuleManager).GetMethod("ViewResourceProjects", StaticPrivate);
-                Assert.That(candidates.Invoke(null, new object[] { consumer }),
-                    Is.EqualTo(new[] { consumer.ProjectName, YLCoreSmokeModule.Project }));
-                consumer.ProjectName = YLCoreSmokeModule.Project;
-                Assert.That(candidates.Invoke(null, new object[] { consumer }), Is.EqualTo(new[] { YLCoreSmokeModule.Project }));
-                consumer.ProjectName = "YLCoreMissingViewProject";
+                consumer.BindViewFallbackProjects(new[] { resourceModule.ProjectName });
                 var coldArgs = NewArgs();
                 coldArgs.SetObject("retained", consumer);
                 var cold = Assert.Throws<CoreResourceException>(() => consumer.LoadView<YLCoreSmokeView>(nameof(YLCoreSmokeView), loadViewArgs: coldArgs));
@@ -1552,7 +1567,14 @@ namespace YLFramework.Core.Tests
                 Assert.That(_module.GetViews<YLFramework.Core.View>(), Is.Empty);
                 Assert.That(resourceModule.GetViews<YLFramework.Core.View>(), Is.Empty);
                 Assert.Throws<ObjectDisposedException>(() => args.GetInt("token"));
+                var borrowedObject = Own(new GameObject("YLCore.BorrowedFromScene"));
+                borrowedObject.SetActive(false);
+                borrowedObject.transform.SetParent(view.transform, false);
+                var borrowed = consumer.AttachView(borrowedObject.AddComponent<YLCoreSmokeView>());
                 view.Close();
+                Assert.That(borrowed.Module, Is.Null);
+                Assert.That(borrowed.transform.parent, Is.Null);
+                Assert.Throws<InvalidOperationException>(() => consumer.AttachView(view));
                 args = NewArgs();
                 args.SetInt("token", 85);
                 var asyncFallback = consumer.LoadViewAsync<YLCoreSmokeView>(nameof(YLCoreSmokeView), loadViewArgs: args);
@@ -1561,6 +1583,9 @@ namespace YLFramework.Core.Tests
                 Assert.That(asyncFallback.View, Is.SameAs(view));
                 Assert.That(view.Module, Is.SameAs(consumer));
                 Assert.That(view.Token, Is.EqualTo(85));
+                Assert.That(borrowed.LoadedCount, Is.EqualTo(1));
+                Assert.That(borrowed.ArgsCount, Is.Zero, "A scene attachment must not borrow a default argument container.");
+                Assert.That(view.HasLoadArgs, Is.False);
                 Assert.That(resourceModule.GetViews<View>(), Is.Empty);
                 Assert.That(_module.GetViews<View>(), Is.Empty);
                 AssertReleasedArgs(args);
@@ -1571,8 +1596,7 @@ namespace YLFramework.Core.Tests
             finally
             {
                 consumer.Close();
-                resourceModule.AllowClose = true;
-                resourceModule.Close();
+                CoreClassPoolScope.ShutdownOwned(resourceModule, _module);
                 _classPool.Restore(new YLFramework.Core.Module[] { consumer, resourceModule });
             }
         }
@@ -1583,6 +1607,7 @@ namespace YLFramework.Core.Tests
             yield return StartModule();
             var consumer = new YLCoreDirectViewModule { ProjectName = "cold-first-" + Guid.NewGuid().ToString("N") };
             var resourceModule = new YLCoreBaseProbeModule { ProjectName = YLCoreSmokeModule.Project };
+            consumer.BindViewFallbackProjects(new[] { resourceModule.ProjectName });
             var name = nameof(YLCoreSmokeView);
             var coldKey = consumer.ProjectName + "/" + name;
             var query = Addressables.LoadResourceLocationsAsync(Key(name), typeof(GameObject));
@@ -1617,8 +1642,7 @@ namespace YLFramework.Core.Tests
             finally
             {
                 consumer.Close();
-                resourceModule.AllowClose = true;
-                resourceModule.Close();
+                CoreClassPoolScope.ShutdownOwned(resourceModule, _module);
                 Addressables.RemoveResourceLocator(locator);
                 Addressables.Release(query);
             }
@@ -2393,7 +2417,7 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
-        public IEnumerator AbortInsideOnPanelLoadedDoesNotCancelTheCommittedOpen()
+        public IEnumerator AbortInsideOnLoadedDoesNotCancelTheCommittedOpen()
         {
             yield return StartModule();
             LoadFixture<GameObject>(nameof(YLCoreSmokePanel));
@@ -2414,7 +2438,7 @@ namespace YLFramework.Core.Tests
             request = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel), 41, root: root);
             var operation = Field(request, "_operation");
             request.AddCompleteEvent(_ => notifications++);
-            yield return Await(() => request.IsDone, "Panel Abort during OnPanelLoaded");
+            yield return Await(() => request.IsDone, "Panel Abort during OnLoaded");
             AssertTerminal(request, PanelOpenStatus.Succeeded);
             AssertPanelInputsReleased(operation);
             Assert.That(request.Panel, Is.SameAs(initialized));
@@ -2444,8 +2468,7 @@ namespace YLFramework.Core.Tests
             Assert.That(PendingViewCount(), Is.EqualTo(1));
             int waitingCallbacks = 0;
             waiting.AddCompleteEvent(_ => waitingCallbacks++);
-            YLFramework.Async.CustomAsyncOperation<OpenPanelRequest<YLCoreSmokePanel>> foundation = waiting;
-            foundation.Abort();
+            waiting.Abort();
             waiting.Abort();
             AssertTerminal(waiting, PanelOpenStatus.Canceled);
             Assert.That(waitingTask.Status, Is.EqualTo(TaskStatus.RanToCompletion));
@@ -2531,13 +2554,13 @@ namespace YLFramework.Core.Tests
                 var pending = _module.OpenPanelAsync<YLCoreSmokePanel, int>(nameof(YLCoreSmokePanel),
                     77, root: root);
                 var operation = Field(pending, "_operation");
-                var lifecycle = typeof(Module).GetField("ViewLifecycle", InstancePrivate).GetValue(_module);
+                var lifecycle = typeof(Module).GetField("Registration", InstancePrivate).GetValue(_module);
                 var oldRow = _row;
                 bool releasedBeforeExit = false;
                 oldPanel.RemoveAction = () =>
                 {
                     releasedBeforeExit = _module.State == ModuleState.Closing && !pending.IsDone &&
-                        PendingViewCount() == 0 && Field(operation, "OpenData") == null && Field(operation, "Lease") == null;
+                        PendingViewCount() == 0 && Field(operation, "OpenData") == null && Field(operation, "_source") == null;
                 };
                 StartUpModuleRequest restarted = null;
                 OpenPanelRequest<YLCoreSmokePanel> fresh = null;
@@ -2564,7 +2587,7 @@ namespace YLFramework.Core.Tests
                 yield return Await(() => restarted != null && restarted.IsDone && fresh != null && fresh.IsDone,
                     "DDOL Panel restarted owner session");
                 Assert.That(restarted.Error, Is.Null.Or.Empty);
-                Assert.That(typeof(Module).GetField("ViewLifecycle", InstancePrivate).GetValue(_module), Is.Not.SameAs(lifecycle));
+                Assert.That(typeof(Module).GetField("Registration", InstancePrivate).GetValue(_module), Is.Not.SameAs(lifecycle));
                 AssertTerminal(pending, PanelOpenStatus.Invalidated);
                 AssertTerminal(fresh, PanelOpenStatus.Succeeded);
                 var panel = Track(fresh.Panel);
@@ -2665,7 +2688,7 @@ namespace YLFramework.Core.Tests
         {
             yield return PrepareDefaultSceneTest();
             yield return StartModule();
-            var controller = _module.LoadController<YLFramework.Core.SceneController>();
+            var controller = _module.GetOrCreateController<YLFramework.Core.SceneController>();
             using var request = controller.LoadSceneAsync(YLCoreSmokeModule.SceneName, LoadSceneMode.Single);
             yield return Await(() => !request.keepWaiting, "SceneController Single scene");
             Assert.That(request.Status, Is.EqualTo(CoreResourceStatus.Succeeded), request.Error?.ToString());
@@ -2773,6 +2796,13 @@ namespace YLFramework.Core.Tests
         {
             yield return PrepareDefaultSceneTest();
             YLCoreSmokeView sceneView = null;
+            var controller = new YLCoreProbeController();
+            var order = new List<string>();
+            YLCoreSmokeRow.InitAction = row =>
+            {
+                Assert.That(ModuleManager.GetModule<YLCoreSmokeModule>(), Is.SameAs(row.Module));
+                order.Add("table");
+            };
             void InjectView(Scene scene, LoadSceneMode mode)
             {
                 if (scene.path != YLCoreSmokeModule.ScenePath)
@@ -2784,22 +2814,37 @@ namespace YLFramework.Core.Tests
                 obj.SetActive(false);
                 SceneManager.MoveGameObjectToScene(obj, scene);
                 obj.transform.SetParent(scene.GetRootGameObjects()[0].transform);
+                order.Add("scene");
                 sceneView = obj.AddComponent<YLCoreSmokeView>();
+                sceneView.LoadedAction = () =>
+                {
+                    Assert.That(sceneView.Module.GetController<YLCoreProbeController>(), Is.SameAs(controller));
+                    order.Add("view");
+                };
             }
             SceneManager.sceneLoaded += InjectView;
             try
             {
                 yield return StartModule(true, () =>
                 {
+                    order.Add("start");
                     Assert.That(sceneView.IsLoaded, Is.True, "Default scene attachment commits before Module.OnStart.");
                     Assert.That(sceneView.Module, Is.SameAs(_module));
                     Assert.That(_module.GetView<YLCoreSmokeView>(sceneView.Id), Is.SameAs(sceneView));
                     Assert.That(sceneView.AwakeCount, Is.Zero);
+                }, () =>
+                {
+                    Assert.That(_module.GetModel<YLCoreSmokeRow>(101).InitCount, Is.EqualTo(1));
+                    _module.AddController(controller);
+                    order.Add("register");
                 });
+                Assert.That(_module.State, Is.EqualTo(ModuleState.Running));
+                CollectionAssert.AreEqual(new[] { "table", "register", "scene", "view", "start" }, order);
             }
             finally
             {
                 SceneManager.sceneLoaded -= InjectView;
+                YLCoreSmokeRow.InitAction = null;
             }
             var loaded = SceneManager.GetSceneByPath(YLCoreSmokeModule.ScenePath);
             Assert.That(loaded.IsValid() && loaded.isLoaded, Is.True);
@@ -2811,6 +2856,7 @@ namespace YLFramework.Core.Tests
             _module.Close();
             Assert.That(sceneView.Module, Is.Null);
             Assert.That(sceneView.RemovedCount, Is.EqualTo(1));
+            Assert.That(controller.ExitCount, Is.EqualTo(1));
             Assert.That(sceneView, Is.Not.Null);
         }
 
@@ -2908,9 +2954,9 @@ namespace YLFramework.Core.Tests
             _isSingleSceneTest = _ownsScene = true;
         }
 
-        private IEnumerator StartModule(bool withScene = false, Action onStart = null)
+        private IEnumerator StartModule(bool withScene = false, Action onStart = null, Action onRegister = null)
         {
-            _module = new YLCoreSmokeModule { StartWithScene = withScene, StartAction = onStart };
+            _module = new YLCoreSmokeModule { StartWithScene = withScene, StartAction = onStart, RegisterAction = onRegister };
             var request = YLFramework.Core.ModuleManager.StartUpModule(_module);
             Assert.That(request, Is.Not.Null);
             yield return Await(() => request.IsDone, "Core startup");
@@ -3131,7 +3177,7 @@ namespace YLFramework.Core.Tests
                 Assert.That(request.Exception, Is.Not.Null);
                 Assert.That(request.Error, Is.Not.Null.And.Not.Empty);
             }
-            foreach (var name in new[] { "_owner", "_lifecycle", "_assetName", "_projects", "_parent", "_args" })
+            foreach (var name in new[] { "_owner", "_lifecycle", "_assetName", "_source", "_parent", "_args" })
             {
                 Assert.That(Field(request, name), Is.Null, "Terminal request retains " + name);
             }
@@ -3181,7 +3227,7 @@ namespace YLFramework.Core.Tests
         private static void AssertPanelInputsReleased(object operation)
         {
             Assert.That(Field(operation, "OpenData"), Is.Null, "Terminal Panel operation must release typed open data.");
-            Assert.That(Field(operation, "Lease"), Is.Null, "Terminal Panel operation must release its temporary source lease.");
+            Assert.That(Field(operation, "_source"), Is.Null, "Terminal Panel operation must release the lookup, pending request and temporary lease.");
         }
 
         private static int FixtureInstanceCount(GameObject prefab)
@@ -3256,7 +3302,12 @@ namespace YLFramework.Core.Tests
         }
 
         private static object Singleton(Type type) => type.GetField("_instance", StaticPrivate).GetValue(null);
-        private static object Field(object target, string name) => target.GetType().GetField(name, InstancePrivate).GetValue(target);
+        private static object Field(object target, string name)
+        {
+            var field = target.GetType().GetField(name, InstancePrivate);
+            Assert.That(field, Is.Not.Null, $"Missing test field {target.GetType().Name}.{name}.");
+            return field.GetValue(target);
+        }
 
         private sealed class YLCoreIncompatiblePanel : Panel
         {

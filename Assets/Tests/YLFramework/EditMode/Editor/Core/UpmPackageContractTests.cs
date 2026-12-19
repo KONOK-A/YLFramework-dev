@@ -51,7 +51,8 @@ namespace YLFramework.Core.Tests
         [Test]
         public void UserOutputsAndAuthorOnlyWritersAreNotInstalledPackageContent()
         {
-            Assert.That(CreateModuleCommand.OutputRoot, Is.EqualTo("Assets/YLFrameworkData/Generated/Modules"));
+            var path = FrameworkPackagePaths.AssetPath(typeof(YLFrameworkRoot).Assembly, "Prefabs");
+            Assert.Throws<InvalidOperationException>(() => CreateModuleCommand.CreateModule("MainModule", path, "Game"));
             Assert.That(ScriptableObjectExtensions.GeneratedAssetRoot, Is.EqualTo("Assets/YLFrameworkData/ScriptableObjects"));
             var editor = typeof(CreateModuleCommand).Assembly;
             Assert.That(editor.GetType("YLFramework.Editor.Core.ListenerInitOnLoad"), Is.Null);

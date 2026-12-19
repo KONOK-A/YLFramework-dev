@@ -14,11 +14,11 @@ namespace YLFramework.Core.Tests
     {
         private static readonly PropertyInfo _managerInstance = typeof(YLFramework.Core.ModuleManager)
             .GetProperty("Instance", BindingFlags.Static | BindingFlags.NonPublic);
-        private static readonly FieldInfo _currentModule = typeof(YLFramework.Core.ModuleManager)
-            .GetField("_currentModule", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static Type ControllerTypeByName =>
+            YLFramework.Foundation.AssemblyTool.GetType(typeof(YLCoreProbeController).FullName);
+
         private readonly List<YLFramework.Core.Module> _ownedModules = new List<YLFramework.Core.Module>();
         private object _manager;
-        private object _previousCurrentModule;
         private CoreClassPoolScope _classPool;
 
         [SetUp]
@@ -29,9 +29,7 @@ namespace YLFramework.Core.Tests
             YLCoreStartupProbeModule.ConstructorAction = null;
             _ownedModules.Clear();
             Assert.That(_managerInstance, Is.Not.Null);
-            Assert.That(_currentModule, Is.Not.Null);
             _manager = _managerInstance.GetValue(null);
-            _previousCurrentModule = _currentModule.GetValue(_manager);
             _classPool = new CoreClassPoolScope();
         }
 
@@ -52,10 +50,9 @@ namespace YLFramework.Core.Tests
                         continue;
                     }
 
-                    var baseProbe = module as YLCoreBaseProbeModule;
-                    if (baseProbe != null)
+                    if (module is YLCoreBaseProbeModule)
                     {
-                        baseProbe.AllowClose = true;
+                        continue;
                     }
 
                     try
@@ -67,15 +64,14 @@ namespace YLFramework.Core.Tests
                         failures.Add(error);
                     }
                 }
+                if (_ownedModules.Exists(module => module is YLCoreBaseProbeModule &&
+                    ReferenceEquals(ModuleManager.GetModule(module.GetType()), module)))
+                {
+                    CoreClassPoolScope.ShutdownOwned(_ownedModules.ToArray());
+                }
             }
             finally
             {
-                // Do not clear shared dictionaries or replace the manager singleton.
-                if (_manager != null)
-                {
-                    _currentModule.SetValue(_manager, _previousCurrentModule);
-                }
-
                 try
                 {
                     _classPool?.Restore(_ownedModules);
@@ -116,7 +112,7 @@ namespace YLFramework.Core.Tests
             Assert.That(module.StartedModel.ExitCount, Is.Zero);
             Assert.That(module.StartedController.ExitCount, Is.Zero);
             CollectionAssert.AreEqual(previousOrder, order);
-            Assert.That(_currentModule.GetValue(_manager), Is.SameAs(other));
+            Assert.That(other.State, Is.EqualTo(ModuleState.Running));
 
             module.Close();
             Assert.DoesNotThrow(() => scope.Restore(new[] { module }));
@@ -167,12 +163,11 @@ namespace YLFramework.Core.Tests
             var count = YLFramework.Core.ModuleManager.AllModules.Count;
             var other = new YLCoreConsumerModule();
             yield return AwaitStartup(StartOwned(other));
-            var current = _currentModule.GetValue(_manager);
             var repeated = StartOwned(module);
             Assert.That(repeated.IsDone, Is.True);
             Assert.That(repeated.Error, Is.Null.Or.Empty);
             Assert.That(repeated, Is.Not.SameAs(first));
-            Assert.That(_currentModule.GetValue(_manager), Is.SameAs(current));
+            Assert.That(ModuleManager.GetModule<YLCoreConsumerModule>(), Is.SameAs(other));
 
             Assert.That(module.StartCount, Is.EqualTo(1));
             Assert.That(YLFramework.Core.ModuleManager.AllModules.Count, Is.EqualTo(count + 1));
@@ -201,20 +196,20 @@ namespace YLFramework.Core.Tests
                 Assert.That(module.State, Is.EqualTo(ModuleState.Starting));
                 Assert.That(YLCoreStartupProbeModule.Instance, Is.SameAs(module));
                 Assert.That(ModuleManager.GetModule(typeof(YLCoreStartupProbeModule)), Is.SameAs(module));
-                Assert.That(_currentModule.GetValue(_manager), Is.SameAs(module));
+                Assert.That(ModuleManager.AllModules[module.ModuleName], Is.SameAs(module));
                 reentrant = ModuleManager.StartUpModule(module);
                 Assert.That(reentrant.IsDone, Is.False);
                 waiter = reentrant.AsTask();
                 Assert.That(waiter.IsCompleted, Is.False);
                 Assert.That(ModuleManager.StartUpModule<YLCoreStartupProbeModule>(), Is.SameAs(reentrant));
                 Assert.That(ModuleManager.StartUpModule(typeof(YLCoreStartupProbeModule)), Is.SameAs(reentrant));
-                Assert.That(ModuleManager.StartUpModule(module.ModuleName), Is.SameAs(reentrant));
+                Assert.Throws<InvalidOperationException>(() => ModuleManager.Start<YLCoreStartupProbeModule>());
                 Assert.Throws<InvalidOperationException>(() => module.Close());
                 Assert.Throws<InvalidOperationException>(() => ModuleManager.Shutdown());
                 YLFramework.Async.CustomAsyncOperation<StartUpModuleRequest> operation = reentrant;
-                Assert.Throws<NotSupportedException>(() => operation.Abort());
+                Assert.That(operation.GetType().GetMethod("Abort"), Is.Null);
                 Assert.That(operation.IsDone, Is.False);
-                Assert.That(waiter.IsCompleted, Is.False, "Rejected Abort must not complete the Task waiter.");
+                Assert.That(waiter.IsCompleted, Is.False, "Observing startup must not complete the waiter.");
             };
             var first = StartOwned(module);
             Assert.That(first, Is.SameAs(reentrant));
@@ -237,42 +232,38 @@ namespace YLFramework.Core.Tests
                 restarted = StartOwned(module);
             });
             Assert.That(restarted, Is.Not.SameAs(first));
+            Assert.That(first.IsCurrent, Is.False);
+            Assert.That(restarted.IsCurrent, Is.True);
             Assert.That(restarted.IsDone, Is.True);
             Assert.That(module.StartCount, Is.EqualTo(2));
-            Assert.That(first.Error, Is.Null.Or.Empty);
-            Assert.Throws<NotSupportedException>(() => first.Abort());
             Assert.That(first.Error, Is.Null.Or.Empty);
             yield return null;
         }
 
         [UnityTest]
-        public IEnumerator ConflictingInstanceCannotStartCloseOwnerOrChangeCurrentAndRegistriesAreReadOnly()
+        public IEnumerator ConflictingInstanceCannotStartOrCloseOwnerAndRegistriesAreReadOnly()
         {
             var module = new YLCoreLifecycleModule();
             yield return AwaitStartup(StartOwned(module));
             var other = new YLCoreConsumerModule();
             yield return AwaitStartup(StartOwned(other));
-            var current = _currentModule.GetValue(_manager);
             var rejected = new YLCoreLifecycleModule();
-            var addModule = typeof(ModuleManager).GetMethod("AddModule", BindingFlags.Static | BindingFlags.NonPublic);
-            addModule.Invoke(null, new object[] { module });
+            Assert.That(ModuleManager.StartUpModule(module).Module, Is.SameAs(module));
             Assert.That(module.StartCount, Is.EqualTo(1));
-            var registrationError = Assert.Throws<TargetInvocationException>(() => addModule.Invoke(null, new object[] { rejected }));
-            Assert.That(registrationError.InnerException, Is.TypeOf<InvalidOperationException>());
             Assert.Throws<InvalidOperationException>(() => ModuleManager.StartUpModule(rejected));
             rejected.Close();
             Assert.That(rejected.State, Is.EqualTo(ModuleState.Created));
             Assert.That(rejected.StartCount, Is.Zero);
             Assert.That(rejected.CloseCount, Is.Zero);
             Assert.That(ModuleManager.GetModule<YLCoreLifecycleModule>(), Is.SameAs(module));
-            Assert.That(_currentModule.GetValue(_manager), Is.SameAs(current));
+            Assert.That(ModuleManager.GetModule<YLCoreConsumerModule>(), Is.SameAs(other));
             var readOnly = ModuleManager.AllModules;
             Assert.That(ModuleManager.AllModules, Is.SameAs(readOnly));
             Assert.Throws<NotSupportedException>(() => ((IDictionary<string, Module>)readOnly).Remove(module.ModuleName));
             Assert.Throws<NotSupportedException>(() => ((IDictionary<string, Module>)ModuleManager.AllBaseModules).Clear());
             module.Close();
             Assert.That(readOnly.ContainsKey(module.ModuleName), Is.False);
-            Assert.That(_currentModule.GetValue(_manager), Is.SameAs(current));
+            Assert.That(ModuleManager.GetModule<YLCoreConsumerModule>(), Is.SameAs(other));
             yield return AwaitStartup(StartOwned(rejected));
             Assert.That(ModuleManager.GetModule<YLCoreLifecycleModule>(), Is.SameAs(rejected));
             Assert.Throws<InvalidOperationException>(() => ModuleManager.StartUpModule(module));
@@ -282,7 +273,7 @@ namespace YLFramework.Core.Tests
             Assert.That(ModuleManager.GetModule<YLCoreLifecycleModule>(), Is.SameAs(rejected));
             Assert.That(rejected.State, Is.EqualTo(ModuleState.Running));
             Assert.That(rejected.CloseCount, Is.Zero);
-            Assert.That(_currentModule.GetValue(_manager), Is.SameAs(rejected));
+            Assert.That(ModuleManager.AllModules[rejected.ModuleName], Is.SameAs(rejected));
         }
 
         [UnityTest]
@@ -301,7 +292,7 @@ namespace YLFramework.Core.Tests
             Assert.That(YLCoreStartupProbeModule.ConstructionCount, Is.EqualTo(constructions + 1));
             Assert.That(ModuleManager.StartUpModule(typeof(YLCoreStartupProbeModule)).Module, Is.SameAs(module));
             Assert.That(ModuleManager.StartUpModule<YLCoreStartupProbeModule>().Module, Is.SameAs(module));
-            Assert.That(ModuleManager.StartUpModule(module.ModuleName).Module, Is.SameAs(module));
+            Assert.That(ModuleManager.Start<YLCoreStartupProbeModule>(), Is.SameAs(module));
             Assert.That(YLCoreStartupProbeModule.ConstructionCount, Is.EqualTo(constructions + 1));
             module.Close();
             Assert.That(YLCoreStartupProbeModule.Instance, Is.Null);
@@ -334,18 +325,18 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
-        public IEnumerator NestedStartupKeepsExecutingOwnerContextAndOuterFailurePreservesSuccessfulInnerCurrent()
+        public IEnumerator OuterStartupFailurePreservesNestedRegistrationAndExplicitOwner()
         {
             var outer = new YLCoreStartupProbeModule();
             var inner = new YLCoreConsumerModule();
-            var getCurrent = typeof(ModuleManager).GetMethod("GetCurrentModule", BindingFlags.Static | BindingFlags.NonPublic);
             outer.StartAction = () =>
             {
-                Assert.That(getCurrent.Invoke(null, null), Is.SameAs(outer));
+                Assert.That(YLCoreStartupProbeModule.Instance, Is.SameAs(outer));
                 var nested = StartOwned(inner);
                 Assert.That(nested.IsDone, Is.True);
                 Assert.That(nested.Error, Is.Null.Or.Empty);
-                Assert.That(getCurrent.Invoke(null, null), Is.SameAs(outer), "The active OnStart context owns automatic View loading.");
+                Assert.That(ModuleManager.GetModule<YLCoreConsumerModule>(), Is.SameAs(inner));
+                Assert.That(YLCoreStartupProbeModule.Instance, Is.SameAs(outer));
                 throw new InvalidOperationException("outer startup failure after inner success");
             };
             var request = StartOwned(outer);
@@ -356,8 +347,7 @@ namespace YLFramework.Core.Tests
             Assert.That(YLCoreStartupProbeModule.Instance, Is.Null);
             AssertIndexesEmpty(outer);
             Assert.That(inner.State, Is.EqualTo(ModuleState.Running));
-            Assert.That(getCurrent.Invoke(null, null), Is.SameAs(inner));
-            Assert.That(_currentModule.GetValue(_manager), Is.SameAs(inner));
+            Assert.That(ModuleManager.GetModule<YLCoreConsumerModule>(), Is.SameAs(inner));
             yield return null;
         }
 
@@ -387,7 +377,7 @@ namespace YLFramework.Core.Tests
             Assert.That(callbackSawStartedModule, Is.True);
             Assert.That(callbackSawCompletion, Is.True);
             Assert.That(request.Module, Is.SameAs(module));
-            Assert.That(request.Step, Is.EqualTo(YLFramework.Core.StartingModuleSteps.LoadScene));
+            Assert.That(request.Step, Is.EqualTo(YLFramework.Core.ModuleStartupStep.OnStart));
             Assert.That(foundation.Progress, Is.EqualTo(1f));
             Assert.That(foundation.keepWaiting, Is.False);
             Assert.That(foundation.Error, Is.Null.Or.Empty);
@@ -428,11 +418,11 @@ namespace YLFramework.Core.Tests
             Assert.That(module.GetModel(typeof(YLCoreProbeModel), 22), Is.SameAs(second));
             Assert.That(module.GetModel<YLCoreDerivedProbeModel>(), Is.SameAs(automatic));
             Assert.That(module.GetModels<YLCoreProbeModel>(), Is.EquivalentTo(new[] { first, second, automatic }));
-            var ambiguous = Assert.Throws<Exception>(() => module.GetModel<YLCoreProbeModel>());
+            var ambiguous = Assert.Throws<InvalidOperationException>(() => module.GetModel<YLCoreProbeModel>());
             StringAssert.Contains(typeof(YLCoreProbeModel).FullName, ambiguous.Message);
-            Assert.Throws<Exception>(() => module.GetModel(typeof(YLCoreProbeModel)));
-            Assert.Throws<Exception>(() => module.LoadModel<YLCoreProbeModel>());
-            Assert.Throws<Exception>(() => module.LoadModel(typeof(YLCoreProbeModel)));
+            Assert.Throws<InvalidOperationException>(() => module.GetModel(typeof(YLCoreProbeModel)));
+            Assert.Throws<InvalidOperationException>(() => module.GetOrCreateModel<YLCoreProbeModel>());
+            Assert.Throws<InvalidOperationException>(() => module.GetOrCreateModel(typeof(YLCoreProbeModel)));
             Assert.That(module.GetModels(typeof(YLCoreProbeModel)), Is.EquivalentTo(new[] { first, second, automatic }));
 
             var duplicate = new YLCoreProbeModel { Id = 11 };
@@ -514,9 +504,9 @@ namespace YLFramework.Core.Tests
             yield return AwaitStartup(StartOwned(consumerFirst ? (YLFramework.Core.Module)consumer : owner));
             yield return AwaitStartup(StartOwned(consumerFirst ? (YLFramework.Core.Module)owner : consumer));
             Assert.That(owner.IsBaseModule, Is.False);
-            var shared = owner.LoadController<YLCoreProbeController>();
-            Assert.That(owner.LoadController(typeof(YLCoreProbeController)), Is.SameAs(shared));
-            Assert.That(owner.LoadController(typeof(YLCoreProbeController).FullName), Is.SameAs(shared));
+            var shared = owner.GetOrCreateController<YLCoreProbeController>();
+            Assert.That(owner.GetOrCreateController(typeof(YLCoreProbeController)), Is.SameAs(shared));
+            Assert.That(owner.GetOrCreateController(ControllerTypeByName), Is.SameAs(shared));
             Assert.That(consumer.GetController<YLCoreProbeController>(), Is.Null);
             var borrowed = YLFramework.Core.ModuleManager.GetModule<YLCoreLifecycleModule>().GetController<YLCoreProbeController>();
             Assert.That(borrowed, Is.SameAs(shared));
@@ -525,20 +515,20 @@ namespace YLFramework.Core.Tests
             Assert.That(shared.OwnerAtInit, Is.SameAs(owner));
             Assert.That(shared.InitCount, Is.EqualTo(1));
 
-            var local = (YLCoreProbeController)consumer.LoadController(typeof(YLCoreProbeController));
+            var local = (YLCoreProbeController)consumer.GetOrCreateController(typeof(YLCoreProbeController));
             Assert.That(local, Is.Not.SameAs(shared));
             Assert.That(local.Module, Is.SameAs(consumer));
             Assert.That(local.OwnerAtInit, Is.SameAs(consumer));
             Assert.That(local.InitCount, Is.EqualTo(1));
-            Assert.That(consumer.LoadController<YLCoreProbeController>(), Is.SameAs(local));
+            Assert.That(consumer.GetOrCreateController<YLCoreProbeController>(), Is.SameAs(local));
             Assert.That(consumer.GetController(typeof(YLCoreProbeController)), Is.SameAs(local));
-            Assert.That(consumer.GetController(typeof(YLCoreProbeController).FullName), Is.SameAs(local));
+            Assert.That(consumer.GetController(ControllerTypeByName), Is.SameAs(local));
             consumer.RemoveController<YLCoreProbeController>();
             Assert.That(local.ExitCount, Is.EqualTo(1));
             Assert.That(local.OwnerAtExit, Is.SameAs(consumer));
             Assert.That(shared.ExitCount, Is.Zero);
             Assert.That(consumer.GetController<YLCoreProbeController>(), Is.Null);
-            var replacement = (YLCoreProbeController)consumer.LoadController(typeof(YLCoreProbeController).FullName);
+            var replacement = (YLCoreProbeController)consumer.GetOrCreateController(ControllerTypeByName);
             Assert.That(replacement, Is.Not.SameAs(local).And.Not.SameAs(shared));
             Assert.That(replacement.Module, Is.SameAs(consumer));
             consumer.Close();
@@ -553,14 +543,14 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
-        public IEnumerator GetQueriesDoNotConstructAndLoadOnlyCreatesMissingLocalObjects()
+        public IEnumerator QueriesDoNotConstructAndGetOrCreateOnlyCreatesMissingLocalObjects()
         {
             var owner = new YLCoreBaseProbeModule();
             var consumer = new YLCoreConsumerModule();
             yield return AwaitStartup(StartOwned(consumer));
             yield return AwaitStartup(StartOwned(owner));
-            var sharedModel = owner.LoadModel<YLCoreProbeModel>();
-            var sharedController = owner.LoadController<YLCoreProbeController>();
+            var sharedModel = owner.GetOrCreateModel<YLCoreProbeModel>();
+            var sharedController = owner.GetOrCreateController<YLCoreProbeController>();
             int modelConstructions = YLCoreProbeModel.ConstructionCount;
             int controllerConstructions = YLCoreProbeController.ConstructionCount;
 
@@ -572,20 +562,21 @@ namespace YLFramework.Core.Tests
             Assert.That(consumer.GetModels(typeof(YLCoreProbeModel)), Is.Empty);
             Assert.That(consumer.GetController<YLCoreProbeController>(), Is.Null);
             Assert.That(consumer.GetController(typeof(YLCoreProbeController)), Is.Null);
-            Assert.That(consumer.GetController(typeof(YLCoreProbeController).FullName), Is.Null);
-            Assert.That(consumer.GetController("YLFramework.Core.Tests.NoSuchController"), Is.Null);
+            Assert.That(consumer.GetController(ControllerTypeByName), Is.Null);
+            Assert.That(YLFramework.Foundation.AssemblyTool.GetType("YLFramework.Core.Tests.NoSuchController"), Is.Null);
+            Assert.That(typeof(Module).GetMethod("GetController", new[] { typeof(string) }), Is.Null);
             Assert.That(YLCoreProbeModel.ConstructionCount, Is.EqualTo(modelConstructions));
             Assert.That(YLCoreProbeController.ConstructionCount, Is.EqualTo(controllerConstructions));
             AssertIndexesEmpty(consumer);
 
-            var localModel = consumer.LoadModel(typeof(YLCoreProbeModel));
+            var localModel = consumer.GetOrCreateModel(typeof(YLCoreProbeModel));
             Assert.That(localModel, Is.Not.SameAs(sharedModel));
             Assert.That(localModel.Module, Is.SameAs(consumer));
             Assert.That(((YLCoreProbeModel)localModel).InitCount, Is.EqualTo(1));
-            Assert.That(consumer.LoadModel<YLCoreProbeModel>(), Is.SameAs(localModel));
-            Assert.That(consumer.LoadModel(typeof(YLCoreProbeModel)), Is.SameAs(localModel));
-            Assert.That(owner.LoadModel(typeof(YLCoreProbeModel)), Is.SameAs(sharedModel));
-            var localController = consumer.LoadController<YLCoreProbeController>();
+            Assert.That(consumer.GetOrCreateModel<YLCoreProbeModel>(), Is.SameAs(localModel));
+            Assert.That(consumer.GetOrCreateModel(typeof(YLCoreProbeModel)), Is.SameAs(localModel));
+            Assert.That(owner.GetOrCreateModel(typeof(YLCoreProbeModel)), Is.SameAs(sharedModel));
+            var localController = consumer.GetOrCreateController<YLCoreProbeController>();
             Assert.That(localController, Is.Not.SameAs(sharedController));
             Assert.That(localController.Module, Is.SameAs(consumer));
             Assert.That(localController.InitCount, Is.EqualTo(1));
@@ -617,7 +608,7 @@ namespace YLFramework.Core.Tests
             Assert.That(byType.Module, Is.SameAs(consumer));
             Assert.That(consumer.GetController<YLCoreProbeController>(), Is.SameAs(byType));
             consumer.RemoveController<YLCoreProbeController>();
-            var byName = (YLCoreProbeController)consumer.CreateController(typeof(YLCoreProbeController).FullName);
+            var byName = (YLCoreProbeController)consumer.CreateController(ControllerTypeByName);
             Assert.That(byName, Is.Not.SameAs(shared).And.Not.SameAs(byType));
             Assert.That(byName.Module, Is.SameAs(consumer));
             Assert.That(consumer.GetController<YLCoreProbeController>(), Is.SameAs(byName));
@@ -638,9 +629,9 @@ namespace YLFramework.Core.Tests
             int constructions = YLCoreProbeController.ConstructionCount;
             Assert.Throws<InvalidOperationException>(() => module.CreateController<YLCoreProbeController>());
             Assert.Throws<InvalidOperationException>(() => module.CreateController(typeof(YLCoreProbeController)));
-            Assert.Throws<InvalidOperationException>(() => module.CreateController(typeof(YLCoreProbeController).FullName));
+            Assert.Throws<InvalidOperationException>(() => module.CreateController(ControllerTypeByName));
             Assert.That(YLCoreProbeController.ConstructionCount, Is.EqualTo(constructions));
-            Assert.That(module.LoadController<YLCoreProbeController>(), Is.SameAs(registered));
+            Assert.That(module.GetOrCreateController<YLCoreProbeController>(), Is.SameAs(registered));
             Assert.That(registered.InitCount, Is.EqualTo(1));
             module.Close();
             Assert.That(registered.ExitCount, Is.EqualTo(1));
@@ -673,7 +664,7 @@ namespace YLFramework.Core.Tests
             Assert.That(model.Module, Is.SameAs(owner));
             Assert.That(owner.GetModel<YLCoreProbeModel>(id), Is.SameAs(model));
 
-            var controller = owner.LoadController<YLCoreProbeController>();
+            var controller = owner.GetOrCreateController<YLCoreProbeController>();
             owner.AddController(controller);
             var otherController = new YLCoreProbeController();
             owner.RemoveController(otherController);
@@ -748,8 +739,8 @@ namespace YLFramework.Core.Tests
             model.InitAction = self =>
             {
                 Assert.That(module.GetModel<YLCoreProbeModel>(self.Id), Is.SameAs(self));
-                Assert.That(module.LoadModel<YLCoreProbeModel>(), Is.SameAs(self));
-                Assert.That(module.LoadModel(typeof(YLCoreProbeModel)), Is.SameAs(self));
+                Assert.That(module.GetOrCreateModel<YLCoreProbeModel>(), Is.SameAs(self));
+                Assert.That(module.GetOrCreateModel(typeof(YLCoreProbeModel)), Is.SameAs(self));
                 Assert.Throws<InvalidOperationException>(() => module.AddModel(self));
                 Assert.Throws<InvalidOperationException>(() => module.AddModel(new YLCoreProbeModel { Id = self.Id }));
                 Assert.Throws<InvalidOperationException>(() => consumer.AddModel(self));
@@ -761,8 +752,8 @@ namespace YLFramework.Core.Tests
             controller.InitAction = self =>
             {
                 Assert.That(module.GetController<YLCoreProbeController>(), Is.SameAs(self));
-                Assert.That(module.LoadController<YLCoreProbeController>(), Is.SameAs(self));
-                Assert.That(module.LoadController(typeof(YLCoreProbeController).FullName), Is.SameAs(self));
+                Assert.That(module.GetOrCreateController<YLCoreProbeController>(), Is.SameAs(self));
+                Assert.That(module.GetOrCreateController(ControllerTypeByName), Is.SameAs(self));
                 int constructions = YLCoreProbeController.ConstructionCount;
                 Assert.Throws<InvalidOperationException>(() => module.CreateController<YLCoreProbeController>());
                 Assert.That(YLCoreProbeController.ConstructionCount, Is.EqualTo(constructions));
@@ -793,7 +784,7 @@ namespace YLFramework.Core.Tests
                 self.InitAction = _ => throw initializationError;
                 self.ExitAction = _ => throw cleanupError;
             };
-            Assert.That(Assert.Throws<InvalidOperationException>(() => module.LoadModel<YLCoreProbeModel>()), Is.SameAs(initializationError));
+            Assert.That(Assert.Throws<InvalidOperationException>(() => module.GetOrCreateModel<YLCoreProbeModel>()), Is.SameAs(initializationError));
             Assert.That(initializationError.Data["YLFramework.Core.CleanupException"], Is.SameAs(cleanupError));
             Assert.That(failedModel.Module, Is.Null);
             Assert.That(failedModel.Id, Is.EqualTo(-1L));
@@ -816,7 +807,7 @@ namespace YLFramework.Core.Tests
                 self.InitAction = _ => throw controllerInitializationError;
                 self.ExitAction = _ => throw cleanupError;
             };
-            Assert.That(Assert.Throws<InvalidOperationException>(() => module.CreateController(typeof(YLCoreProbeController).FullName)), Is.SameAs(controllerInitializationError));
+            Assert.That(Assert.Throws<InvalidOperationException>(() => module.CreateController(ControllerTypeByName)), Is.SameAs(controllerInitializationError));
             Assert.That(controllerInitializationError.Data["YLFramework.Core.CleanupException"], Is.SameAs(cleanupError));
             Assert.That(failedController.Module, Is.Null);
             Assert.That(failedController.OwnerAtExit, Is.SameAs(module));
@@ -825,7 +816,7 @@ namespace YLFramework.Core.Tests
             YLCoreProbeController.ConstructorAction = null;
             module.RemoveController(failedController);
             Assert.That(failedController.ExitCount, Is.EqualTo(1));
-            var replacement = module.LoadController<YLCoreProbeController>();
+            var replacement = module.GetOrCreateController<YLCoreProbeController>();
             Assert.That(replacement, Is.Not.SameAs(failedController));
             Assert.That(replacement.Module, Is.SameAs(module));
             Assert.That(replacement.InitCount, Is.EqualTo(1));
@@ -837,13 +828,13 @@ namespace YLFramework.Core.Tests
             var module = new YLCoreLifecycleModule();
             yield return AwaitStartup(StartOwned(module));
             var exitError = new InvalidOperationException("MVC exit failed");
-            var model = module.LoadModel<YLCoreProbeModel>();
+            var model = module.GetOrCreateModel<YLCoreProbeModel>();
             model.ExitAction = self =>
             {
                 Assert.That(module.GetModel<YLCoreProbeModel>(self.Id), Is.SameAs(self));
                 Assert.That(self.Module, Is.SameAs(module));
                 module.RemoveModel(self);
-                Assert.Throws<InvalidOperationException>(() => module.LoadModel<YLCoreProbeModel>());
+                Assert.Throws<InvalidOperationException>(() => module.GetOrCreateModel<YLCoreProbeModel>());
                 Assert.Throws<InvalidOperationException>(() => module.AddModel(self));
                 throw exitError;
             };
@@ -852,13 +843,13 @@ namespace YLFramework.Core.Tests
             Assert.That(model.ExitCount, Is.EqualTo(1));
             Assert.That(module.GetModels<YLCoreProbeModel>(), Is.Empty);
             module.RemoveModel(model);
-            var controller = module.LoadController<YLCoreProbeController>();
+            var controller = module.GetOrCreateController<YLCoreProbeController>();
             controller.ExitAction = self =>
             {
                 Assert.That(module.GetController<YLCoreProbeController>(), Is.SameAs(self));
                 Assert.That(self.Module, Is.SameAs(module));
                 module.RemoveController(self);
-                Assert.Throws<InvalidOperationException>(() => module.LoadController<YLCoreProbeController>());
+                Assert.Throws<InvalidOperationException>(() => module.GetOrCreateController<YLCoreProbeController>());
                 Assert.Throws<InvalidOperationException>(() => module.AddController(self));
                 throw exitError;
             };
@@ -877,13 +868,13 @@ namespace YLFramework.Core.Tests
             var module = new YLCoreLifecycleModule();
             yield return AwaitStartup(StartOwned(module));
             int modelConstructions = YLCoreProbeModel.ConstructionCount;
-            YLCoreProbeModel.ConstructorAction = _ => module.LoadModel<YLCoreProbeModel>();
-            var modelError = Assert.Throws<TargetInvocationException>(() => module.LoadModel(typeof(YLCoreProbeModel)));
+            YLCoreProbeModel.ConstructorAction = _ => module.GetOrCreateModel<YLCoreProbeModel>();
+            var modelError = Assert.Throws<TargetInvocationException>(() => module.GetOrCreateModel(typeof(YLCoreProbeModel)));
             Assert.That(modelError.InnerException, Is.TypeOf<InvalidOperationException>());
             Assert.That(YLCoreProbeModel.ConstructionCount, Is.EqualTo(modelConstructions + 1));
             AssertIndexesEmpty(module);
             YLCoreProbeModel.ConstructorAction = null;
-            var model = module.LoadModel<YLCoreProbeModel>();
+            var model = module.GetOrCreateModel<YLCoreProbeModel>();
             Assert.That(model.InitCount, Is.EqualTo(1));
             module.RemoveModel(model);
             int controllerConstructions = YLCoreProbeController.ConstructionCount;
@@ -905,7 +896,7 @@ namespace YLFramework.Core.Tests
             var pooled = pool.Allocate();
             Assert.That(pool.Recycle(pooled), Is.True);
             var constructions = YLCoreProbeModel.ConstructionCount;
-            var first = module.LoadModel<YLCoreProbeModel>();
+            var first = module.GetOrCreateModel<YLCoreProbeModel>();
             Assert.That(first, Is.Not.SameAs(pooled));
             Assert.That(YLCoreProbeModel.ConstructionCount, Is.EqualTo(constructions + 1));
             first.Events = new List<string> { "old business state" };
@@ -915,7 +906,7 @@ namespace YLFramework.Core.Tests
             Assert.That(pool.Allocate(), Is.SameAs(pooled));
             Assert.That(pool.Recycle(pooled), Is.True);
             Assert.Throws<InvalidOperationException>(() => pool.Recycle(first));
-            var second = module.LoadModel(typeof(YLCoreProbeModel)) as YLCoreProbeModel;
+            var second = module.GetOrCreateModel(typeof(YLCoreProbeModel)) as YLCoreProbeModel;
             Assert.That(second, Is.Not.SameAs(first));
             Assert.That(second.Events, Is.Null);
             Assert.That(second.InitCount, Is.EqualTo(1));
@@ -957,7 +948,7 @@ namespace YLFramework.Core.Tests
             AssertIndexesEmpty(module);
             var newModel = new YLCoreProbeModel { Id = 101 };
             module.AddModel(newModel);
-            var newController = module.LoadController<YLCoreProbeController>();
+            var newController = module.GetOrCreateController<YLCoreProbeController>();
             Assert.That(module.GetModel<YLCoreProbeModel>(101), Is.SameAs(newModel));
             Assert.That(newController, Is.Not.SameAs(oldController));
             Assert.That(newController.InitCount, Is.EqualTo(1));
@@ -982,10 +973,10 @@ namespace YLFramework.Core.Tests
                 Assert.That(module.State, Is.EqualTo(ModuleState.Closing));
                 Assert.That(module.GetModel<YLCoreProbeModel>(101), Is.SameAs(model));
                 Assert.That(module.GetController<YLCoreProbeController>(), Is.SameAs(controller));
-                Assert.That(module.LoadController<YLCoreProbeController>(), Is.SameAs(controller));
+                Assert.That(module.GetOrCreateController<YLCoreProbeController>(), Is.SameAs(controller));
                 Assert.Throws<InvalidOperationException>(() => module.AddModel(new YLCoreProbeModel()));
                 int constructions = YLCoreConstantHashModel.ConstructionCount;
-                Assert.Throws<InvalidOperationException>(() => module.LoadModel<YLCoreConstantHashModel>());
+                Assert.Throws<InvalidOperationException>(() => module.GetOrCreateModel<YLCoreConstantHashModel>());
                 Assert.That(YLCoreConstantHashModel.ConstructionCount, Is.EqualTo(constructions));
                 Assert.Throws<InvalidOperationException>(() => module.AddController(new YLCoreProbeController()));
                 Assert.Throws<InvalidOperationException>(() => module.CreateController<YLCoreProbeController>());
@@ -1005,32 +996,35 @@ namespace YLFramework.Core.Tests
             Assert.That(model.ExitCount, Is.EqualTo(1));
             Assert.That(module.State, Is.EqualTo(ModuleState.Closed));
             AssertIndexesEmpty(module);
-            Assert.Throws<InvalidOperationException>(() => module.LoadModel<YLCoreProbeModel>());
+            Assert.Throws<InvalidOperationException>(() => module.GetOrCreateModel<YLCoreProbeModel>());
         }
 
         [UnityTest]
-        public IEnumerator CreatedModuleCannotStartInsideAnExistingObjectTransaction()
+        public IEnumerator CreatedModuleRejectsRegistrationAndRunningCallbacksCanQueryTheirOwner()
         {
             var module = new YLCoreLifecycleModule();
-            var model = new YLCoreProbeModel
-            {
-                InitAction = _ =>
-                {
-                    Assert.Throws<InvalidOperationException>(() => StartOwned(module));
-                    Assert.That(module.State, Is.EqualTo(ModuleState.Created));
-                    Assert.That(ModuleManager.GetModule(module.ModuleName), Is.Null);
-                }
-            };
-            try
-            {
-                module.AddModel(model);
-            }
-            finally
-            {
-                module.RemoveModel(model);
-            }
-            Assert.That(model.ExitCount, Is.EqualTo(1));
+            var model = new YLCoreProbeModel();
+            var controller = new YLCoreProbeController();
+            Assert.Throws<InvalidOperationException>(() => module.AddModel(model));
+            Assert.Throws<InvalidOperationException>(() => module.AddController(controller));
+            Assert.Throws<InvalidOperationException>(() => module.GetOrCreateModel<YLCoreProbeModel>());
+            Assert.Throws<InvalidOperationException>(() => module.CreateController<YLCoreProbeController>());
+            Assert.That(module.State, Is.EqualTo(ModuleState.Created));
+            Assert.That(model.InitCount, Is.Zero);
+            Assert.That(controller.InitCount, Is.Zero);
+            Assert.That(ModuleManager.GetModule(module.ModuleName), Is.Null);
+            AssertIndexesEmpty(module);
+
             yield return AwaitStartup(StartOwned(module));
+            model.InitAction = self =>
+            {
+                Assert.That(module.GetModel<YLCoreProbeModel>(), Is.SameAs(self));
+                Assert.That(ModuleManager.Start<YLCoreLifecycleModule>(), Is.SameAs(module));
+                Assert.Throws<InvalidOperationException>(module.Close);
+            };
+            module.AddModel(model);
+            module.RemoveModel(model);
+            Assert.That(model.ExitCount, Is.EqualTo(1));
             Assert.That(module.State, Is.EqualTo(ModuleState.Running));
         }
 
@@ -1120,7 +1114,7 @@ namespace YLFramework.Core.Tests
 
         private static void AssertIndexesEmpty(YLFramework.Core.Module module)
         {
-            foreach (var name in new[] { "Models", "Controllers", "Views", "TypeViews" })
+            foreach (var name in new[] { "Models", "Controllers", "Views", "OwnedViews" })
             {
                 var field = typeof(YLFramework.Core.Module).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
                 Assert.That(field, Is.Not.Null, name);

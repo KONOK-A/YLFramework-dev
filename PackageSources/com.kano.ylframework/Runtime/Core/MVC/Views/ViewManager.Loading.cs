@@ -26,11 +26,9 @@ namespace YLFramework.Core
                 args.Claim();
             }
 
-            GameObject instance = null;
-            CorePrefabLease prefabLease = null;
-            CoreInstanceLease instanceLease = null;
+            CorePrefabLookup source = null;
             bool transaction = false;
-            module?.BeginObjectTransaction();
+            module?.BeginPresentationInput();
             try
             {
                 EnsureOwner(module);
@@ -40,6 +38,9 @@ namespace YLFramework.Core
                 }
 
                 FindBackendRoot(module, parent);
+                // 项目 getter 和 Provider 都能调用业务代码，必须在进入这些入口前保护本次登记。
+                module.ViewTransactions++;
+                transaction = true;
                 if (named)
                 {
                     if (string.IsNullOrWhiteSpace(assetName))
@@ -47,27 +48,12 @@ namespace YLFramework.Core
                         throw new ArgumentException("View asset name is required.", nameof(assetName));
                     }
 
-                    var provider = CoreResourceAccess.RequireProvider(CoreResourceAccess.Provider);
-                    Exception resourceError = null;
-                    foreach (var project in ModuleManager.ViewResourceProjects(module))
-                    {
-                        try
-                        {
-                            prefabLease = provider.AcquirePrefab(project, assetName);
-                        }
-                        catch (Exception error) when (CoreResourceAccess.CanFallback(error))
-                        {
-                            resourceError = error;
-                        }
-                        if (prefabLease != null)
-                        {
-                            prefab = prefabLease.Prefab;
-                            break;
-                        }
-                    }
+                    source = new CorePrefabLookup(module, assetName);
+                    source.Resolve();
+                    prefab = source.Lease.Prefab;
                     if (!prefab)
                     {
-                        throw new InvalidOperationException($"View prefab not found: {assetName}.", resourceError);
+                        throw new InvalidOperationException($"View prefab is no longer valid: {assetName}.");
                     }
                 }
                 else
@@ -79,52 +65,18 @@ namespace YLFramework.Core
 
                     assetName = prefab.name;
                 }
-                var sourceView = ValidateView<T>(prefab);
-                if (sourceView is PanelBase)
-                {
-                    throw new InvalidOperationException("根 View 是 Panel，请使用 Module.OpenPanel/OpenPanelAsync。");
-                }
-                // 后端可能先触发Awake/OnEnable；取得实例也属于同步事务，不能在此关闭owner。
-                module.ViewTransactions++;
-                transaction = true;
                 var scene = parent ? parent.gameObject.scene : SceneManager.GetActiveScene();
-                // Prefab 租约只负责资源借用；取得的实例租约在初始化时交给根 View，会独立存活到退出。
-                instanceLease = named ? prefabLease.Rent(parent, scene) : AcquireDirectInstance(prefab, parent, scene);
-                instance = instanceLease.Instance;
-                if (!instance)
-                {
-                    throw new InvalidOperationException($"View instance load failed: {assetName}.");
-                }
-
-                var view = ValidateView<T>(instance);
-                if (view is PanelBase)
-                {
-                    throw new InvalidOperationException("根 View 是 Panel，请使用 Module.OpenPanel/OpenPanelAsync。");
-                }
-
-                EnsureOwner(module);
-                if (!ReferenceEquals(parent, null) && !parent)
-                {
-                    throw new ArgumentException("View parent was destroyed during acquisition.", nameof(parent));
-                }
-
-                instance.transform.localPosition = Vector3.zero;
-                InitializeHierarchy(module, new List<View>(instance.GetComponentsInChildren<View>(true)), view, assetName,
-                    args, ref instanceLease);
-                return view;
+                return CompleteCheckout<T>(module, prefab, assetName, parent, scene, args, null, source, null);
             }
             catch (Exception error)
             {
-                if (instanceLease != null)
+                try
                 {
-                    try
-                    {
-                        instanceLease.Discard();
-                    }
-                    catch (Exception cleanupError)
-                    {
-                        StartUpModuleRequest.AttachCleanupError(error, cleanupError);
-                    }
+                    source?.Dispose();
+                }
+                catch (Exception cleanup)
+                {
+                    RequestErrors.AttachCleanupError(error, cleanup);
                 }
                 throw;
             }
@@ -132,22 +84,15 @@ namespace YLFramework.Core
             {
                 try
                 {
-                    prefabLease?.Dispose();
+                    args?.Release();
                 }
                 finally
                 {
-                    try
+                    if (transaction)
                     {
-                        args?.Release();
+                        module.EndViewTransaction();
                     }
-                    finally
-                    {
-                        if (transaction)
-                        {
-                            module.EndViewTransaction();
-                        }
-                        module?.EndObjectTransaction();
-                    }
+                    module?.EndPresentationInput();
                 }
             }
         }
@@ -197,9 +142,10 @@ namespace YLFramework.Core
                     instance = null;
                 }
             }
-            if (!instance)
+            bool created = !instance;
+            if (created)
             {
-                instance = UnityEngine.Object.Instantiate(prefab, parent);
+                instance = pool.InstantiateInactive(prefab);
             }
 
             if (!instance)
@@ -210,6 +156,12 @@ namespace YLFramework.Core
             var lease = new DirectInstanceLease(pool, key, instance);
             try
             {
+                if (created)
+                {
+                    CorePrefabLease.RecordTemplate(instance);
+                    instance.transform.SetParent(parent, false);
+                }
+
                 if (!parent && instance.scene != scene)
                 {
                     SceneManager.MoveGameObjectToScene(instance, scene);
@@ -290,7 +242,7 @@ namespace YLFramework.Core
             }
 
             LoadViewRequest<T> request;
-            module?.BeginObjectTransaction();
+            module?.BeginPresentationInput();
             try
             {
                 try
@@ -319,7 +271,7 @@ namespace YLFramework.Core
                         }
                         catch (Exception cleanupError)
                         {
-                            StartUpModuleRequest.AttachCleanupError(error, cleanupError);
+                            RequestErrors.AttachCleanupError(error, cleanupError);
                         }
                     }
                     throw;
@@ -339,13 +291,28 @@ namespace YLFramework.Core
             }
             finally
             {
-                module?.EndObjectTransaction();
+                module?.EndPresentationInput();
             }
         }
 
         /// <summary>在异步等待结束后同步取得及初始化实例，跨业务回调复检请求有效性，失败丢弃本次实例。</summary>
         internal static T CompleteAsync<T>(Module module, GameObject prefab, string assetName, Transform parent, Scene scene,
-            LoadViewArgs args, Action validate, CorePrefabLease prefabLease = null, PanelManager.PanelOperation panelOperation = null) where T : View
+            LoadViewArgs args, Action validate, CorePrefabLookup source, PanelManager.PanelOperation panelOperation = null) where T : View
+        {
+            module.ViewTransactions++;
+            try
+            {
+                return CompleteCheckout<T>(module, prefab, assetName, parent, scene, args, validate, source, panelOperation);
+            }
+            finally
+            {
+                module.EndViewTransaction();
+            }
+        }
+
+        // 直接和命名来源共用实例交割。窗口可继续持有来源，普通 View 登记前就交还临时租约。
+        private static T CompleteCheckout<T>(Module module, GameObject prefab, string assetName, Transform parent, Scene scene,
+            LoadViewArgs args, Action validate, CorePrefabLookup source, PanelManager.PanelOperation panelOperation) where T : View
         {
             var sourceView = ValidateView<T>(prefab);
             if (sourceView is PanelBase && panelOperation == null)
@@ -353,17 +320,23 @@ namespace YLFramework.Core
                 throw new InvalidOperationException("根 View 是 Panel，请使用 Module.OpenPanel/OpenPanelAsync。");
             }
 
-            GameObject instance = null;
             CoreInstanceLease instanceLease = null;
-            module.ViewTransactions++;
             try
             {
-                validate();
+                validate?.Invoke();
+                if (!ReferenceEquals(parent, null) && !parent)
+                {
+                    throw new ArgumentException("View parent was destroyed during acquisition.", nameof(parent));
+                }
                 FindBackendRoot(module, parent);
-                instanceLease = prefabLease != null
-                    ? prefabLease.Rent(parent, scene)
+                instanceLease = source != null
+                    ? source.Lease.Rent(parent, scene)
                     : AcquireDirectInstance(prefab, parent, scene, panelOperation != null);
-                instance = instanceLease.Instance;
+                if (panelOperation == null)
+                {
+                    source?.TakeLease().Dispose();
+                }
+                var instance = instanceLease.Instance;
                 if (!instance)
                 {
                     throw new InvalidOperationException($"View instance load failed: {assetName}.");
@@ -374,7 +347,11 @@ namespace YLFramework.Core
                     throw new InvalidOperationException("View 实例租约已失效。");
                 }
 
-                validate();
+                validate?.Invoke();
+                if (!ReferenceEquals(parent, null) && !parent)
+                {
+                    throw new ArgumentException("View parent was destroyed during acquisition.", nameof(parent));
+                }
                 var view = ValidateView<T>(instance);
                 if (view is PanelBase && panelOperation == null)
                 {
@@ -399,21 +376,45 @@ namespace YLFramework.Core
                 {
                     try
                     {
+                        // 会话未接管租约时也可能已触发 OnEnable。只归还借入的场景子树，不干预已有登记。
+                        if (instanceLease.IsValid)
+                        {
+                            DetachBeforeDiscard(instanceLease.Instance);
+                        }
+                    }
+                    catch (Exception cleanupError)
+                    {
+                        RequestErrors.AttachCleanupError(error, cleanupError);
+                    }
+                    try
+                    {
                         instanceLease.Discard();
                     }
                     catch (Exception cleanupError)
                     {
-                        StartUpModuleRequest.AttachCleanupError(error, cleanupError);
+                        RequestErrors.AttachCleanupError(error, cleanupError);
                     }
                 }
                 throw;
             }
-            finally
-            {
-                module.EndViewTransaction();
-            }
         }
 
+        private static void DetachBeforeDiscard(GameObject instance)
+        {
+            if (!instance || !instance.TryGetComponent<View>(out var root) || root.BackendTemplateViews == null)
+            {
+                return;
+            }
+
+            var parent = instance.transform;
+            foreach (var child in instance.GetComponentsInChildren<View>(true))
+            {
+                if (child && IsBorrowedRoot(child, root, parent))
+                {
+                    child.transform.SetParent(null, true);
+                }
+            }
+        }
 
         internal static void InitView(Module module, View view, string prefabName, LoadViewArgs loadViewArgs)
         {
@@ -422,7 +423,7 @@ namespace YLFramework.Core
                 loadViewArgs.Claim();
             }
 
-            module?.BeginObjectTransaction();
+            module?.BeginPresentationInput();
             try
             {
                 if (!view)
@@ -454,7 +455,7 @@ namespace YLFramework.Core
                         }
                         catch (Exception cleanupError)
                         {
-                            StartUpModuleRequest.AttachCleanupError(error, cleanupError);
+                            RequestErrors.AttachCleanupError(error, cleanupError);
                         }
                         finally
                         {
@@ -472,7 +473,7 @@ namespace YLFramework.Core
                 }
                 finally
                 {
-                    module?.EndObjectTransaction();
+                    module?.EndPresentationInput();
                 }
             }
         }
@@ -495,10 +496,8 @@ namespace YLFramework.Core
             object session = null;
             GameObject instance = view.gameObject;
             bool transaction = false;
-            bool defaultArgs = false;
             long openGeneration = 0;
             var panelOperation = backend ? hierarchyOperation : null;
-            var previousInitialization = InitializingView;
             try
             {
                 EnsureOwner(module);
@@ -517,7 +516,6 @@ namespace YLFramework.Core
                 view.BackendRoot = backendRoot;
                 view.BackendRootSession = backendRoot != null ? backendRoot.Session : null;
                 view.IsInitializing = true;
-                InitializingView = new KeyValuePair<View, object>(view, session);
                 module.ViewTransactions++;
                 transaction = true;
                 var panel = view as PanelBase;
@@ -531,30 +529,8 @@ namespace YLFramework.Core
                 view.BeforeOnLoaded();
                 validate?.Invoke();
                 ValidateInitialization(module, view, session);
-                if (panel)
-                {
-                    panelOperation?.BeginCommit();
-                    panel.OnLoaded(null);
-                }
-                else
-                {
-                    if (args == null)
-                    {
-                        args = LoadViewArgs.New();
-                        args.Claim();
-                        defaultArgs = true;
-                    }
-                    args.BeginRead();
-                    try
-                    {
-                        view.OnLoaded(args);
-                    }
-                    finally
-                    {
-                        args.EndRead();
-                    }
-                }
-
+                panelOperation?.BeginCommit();
+                view.InvokeLoaded(panel ? null : args);
                 validate?.Invoke();
                 ValidateInitialization(module, view, session);
                 view.IsSessionLoaded = true;
@@ -593,36 +569,21 @@ namespace YLFramework.Core
                 }
                 catch (Exception cleanupError)
                 {
-                    StartUpModuleRequest.AttachCleanupError(initializationError, cleanupError);
+                    RequestErrors.AttachCleanupError(initializationError, cleanupError);
                 }
                 throw;
             }
             finally
             {
-                if (ReferenceEquals(InitializingView.Key, view) && ReferenceEquals(InitializingView.Value, session))
-                {
-                    InitializingView = previousInitialization;
-                }
-
                 view.IsInitializing = false;
                 if (view is PanelBase completedPanel)
                 {
                     completedPanel.DefersEvents = false;
                     completedPanel.InitialOpen = null;
                 }
-                try
+                if (transaction)
                 {
-                    if (defaultArgs)
-                    {
-                        args.Release();
-                    }
-                }
-                finally
-                {
-                    if (transaction)
-                    {
-                        module.EndViewTransaction();
-                    }
+                    module.EndViewTransaction();
                 }
             }
             return openGeneration;
@@ -645,7 +606,7 @@ namespace YLFramework.Core
                 args.Claim();
             }
 
-            module?.BeginObjectTransaction();
+            module?.BeginPresentationInput();
             try
             {
                 if (view is PanelBase)
@@ -663,7 +624,7 @@ namespace YLFramework.Core
                 }
                 finally
                 {
-                    module?.EndObjectTransaction();
+                    module?.EndPresentationInput();
                 }
             }
         }
@@ -675,14 +636,14 @@ namespace YLFramework.Core
                 throw new ArgumentNullException(nameof(panel));
             }
 
-            module?.BeginObjectTransaction();
+            module?.BeginPresentationInput();
             try
             {
                 InitializeHierarchy(module, new List<View> { panel }, null, null, attachedOpenData: openData);
             }
             finally
             {
-                module?.EndObjectTransaction();
+                module?.EndPresentationInput();
             }
         }
 
@@ -732,8 +693,20 @@ namespace YLFramework.Core
         /// <summary>沿父链寻找同模块的取得实例根；拒绝跨模块归属或嵌入尚未结束的生命周期事务。</summary>
         private static View FindBackendRoot(Module module, Transform target)
         {
+            View root = null;
             for (var parent = target; parent; parent = parent.parent)
             {
+                if (GameObjectPoolData.IsCacheRoot(parent))
+                {
+                    throw new InvalidOperationException("Cannot attach a View under an inactive instance cache.");
+                }
+
+                // 只认最近的实例所有者，但仍须排除更外层的缓存根。
+                if (root)
+                {
+                    continue;
+                }
+
                 var ancestor = parent.GetComponent<View>();
                 if (!ancestor)
                 {
@@ -755,9 +728,9 @@ namespace YLFramework.Core
                     throw new InvalidOperationException("Acquired hierarchy belongs to another Module.");
                 }
 
-                return ancestor;
+                root = ancestor;
             }
-            return null;
+            return root;
         }
 
         /// <summary>尚无会话的有参 Panel 必须显式传参，批量纳管也跳过该 Panel 的子树。</summary>
@@ -799,17 +772,18 @@ namespace YLFramework.Core
                 if (acquiredRoot != null)
                 {
                     outerRoot = FindBackendRoot(module, acquiredRoot.transform);
-                    if (acquiredRoot.BackendTemplatePanels == null)
+                    if (acquiredRoot.Session != null)
                     {
-                        acquiredRoot.BackendTemplatePanels = new HashSet<PanelBase>();
-                        foreach (var view in views)
+                        // Instantiate / Rent 激活期间可能已经发生 Attach。外层租约尚未交付，
+                        // 同一实例不能跳过参数和资源接管，按本次操作回滚临时挂接并丢弃该租约。
+                        if (!acquiredRoot.UsesBackend && ReferenceEquals(acquiredRoot.Module, module))
                         {
-                            if (view is PanelBase panel && panel != acquiredRoot && panel.Session == null)
-                            {
-                                acquiredRoot.BackendTemplatePanels.Add(panel);
-                            }
+                            added.Add(new KeyValuePair<View, object>(acquiredRoot, acquiredRoot.Session));
                         }
+                        throw new InvalidOperationException("The acquired root was attached during activation.");
                     }
+                    // 自定义后端也可直接交付尚未激活的原始模板。
+                    acquiredRoot.RecordTemplateMembers(views);
                 }
 
                 if (acquiredRoot != null || filterImplicitPanels)
@@ -839,6 +813,7 @@ namespace YLFramework.Core
                         throw new InvalidOperationException("Cannot attach during a View lifecycle transaction.");
                     }
 
+                    roots.Add(view, acquiredRoot != null ? acquiredRoot : FindBackendRoot(module, view.transform));
                     if (view is PanelBase panel)
                     {
                         bool openingRoot = ReferenceEquals(view, acquiredRoot) && panelOperation != null;
@@ -853,12 +828,11 @@ namespace YLFramework.Core
 
                     if (view.Session != null || view.Module != null)
                     {
-                        if (!ReferenceEquals(view.Module, module) || !view.IsLoaded || !HasRegistration(module, view, view.Session))
+                        if (!view.IsLoaded || !CanReuseRegistration(module, view))
                         {
                             throw new InvalidOperationException("View already has a conflicting or incomplete registration.");
                         }
                     }
-                    roots.Add(view, acquiredRoot != null ? acquiredRoot : FindBackendRoot(module, view.transform));
                 }
                 foreach (var view in views)
                 {
@@ -927,7 +901,7 @@ namespace YLFramework.Core
                     }
                     catch (Exception cleanupError)
                     {
-                        StartUpModuleRequest.AttachCleanupError(error, cleanupError);
+                        RequestErrors.AttachCleanupError(error, cleanupError);
                     }
                 }
                 throw;

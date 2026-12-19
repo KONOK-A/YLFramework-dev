@@ -27,9 +27,6 @@ namespace YLFramework.Samples.BasicPanels
 
             internal SampleModule(BasicPanelsDemo demo) => Demo = demo;
 
-            public override void OnStart()
-            {
-            }
         }
 
         private IEnumerator Start()
@@ -38,6 +35,10 @@ namespace YLFramework.Samples.BasicPanels
             var startup = ModuleManager.StartUpModule(_module);
             yield return startup;
 
+            if (!this)
+            {
+                yield break;
+            }
             if (startup.Exception != null)
             {
                 status.text = "Sample module failed to start. See the Console.";
@@ -45,6 +46,10 @@ namespace YLFramework.Samples.BasicPanels
                 yield break;
             }
 
+            if (!startup.IsCurrent)
+            {
+                yield break;
+            }
             openRecordButton.interactable = true;
             openGuideButton.interactable = true;
             status.text = "Ready to open record A.";

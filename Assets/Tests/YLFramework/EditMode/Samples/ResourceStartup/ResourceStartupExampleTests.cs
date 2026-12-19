@@ -1711,6 +1711,57 @@ namespace YLFramework.Tests.ResourceBuild
             Assert.That(settings, Is.Not.Null, "Prepare official default Settings before the sample fixture.");
             return settings;
         }
+        [UnityTest]
+        public IEnumerator BasicPanelsRunsTheImportedSceneWithoutAResourceProvider()
+        {
+            RequireOwner(Directory.GetParent(Application.dataPath).FullName, "Host");
+            EnsureRestorableScenes();
+            var scenes = AssetDatabase.FindAssets("BasicPanels t:Scene", new[] { "Assets/Samples" })
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .Where(path => Path.GetFileName(path) == "BasicPanels.unity").ToArray();
+            Assert.That(scenes, Has.Length.EqualTo(1));
+            EditorSceneManager.OpenScene(scenes[0], OpenSceneMode.Single);
+            yield return new EnterPlayMode();
+
+            static Button ButtonNamed(string name) =>
+                Object.FindObjectsByType<Button>(FindObjectsInactive.Exclude, FindObjectsSortMode.None)
+                    .Single(button => button.name == name && button.gameObject.scene == SceneManager.GetActiveScene());
+
+            var open = ButtonNamed("Open A");
+            double until = Time.realtimeSinceStartupAsDouble + 5;
+            while (!open.interactable && Time.realtimeSinceStartupAsDouble < until)
+            {
+                yield return null;
+            }
+            Assert.That(open.IsInteractable(), Is.True);
+            Assert.That(CoreResourceAccess.Provider, Is.Null);
+            open.onClick.Invoke();
+            var record = ButtonNamed("Present B").GetComponentInParent<PanelBase>();
+            var owner = record.Module;
+            var original = record.CaptureHandle();
+            Assert.That(original.IsValid, Is.True);
+            Assert.That(owner.State, Is.EqualTo(ModuleState.Running));
+            ButtonNamed("Present B").onClick.Invoke();
+            Assert.That(original.IsValid, Is.False);
+            var callback = ButtonNamed("Run A callback");
+            Assert.That(callback.GetComponentInParent<PanelBase>(), Is.SameAs(record));
+            callback.onClick.Invoke();
+            Assert.That(record.IsVisible, Is.True);
+            Assert.That(record.GetComponentsInChildren<Text>().Single(t => t.name == "Callback result").text,
+                Does.EndWith("False."));
+            ButtonNamed("Close current").onClick.Invoke();
+            Assert.That(record.IsLoaded, Is.False);
+
+            ButtonNamed("Open guide").onClick.Invoke();
+            var close = ButtonNamed("Close guide");
+            Assert.That(close.GetComponentInParent<PanelBase>().Module, Is.SameAs(owner));
+            close.onClick.Invoke();
+            Assert.That(owner.GetViews<PanelBase>(), Is.Empty);
+            Assert.That(CoreResourceAccess.Provider, Is.Null);
+            Assert.That(ResourceSystem.Current, Is.Null);
+            yield return new ExitPlayMode();
+        }
+
         private static void PreparePlay()
         {
             RequireOwner(Directory.GetParent(Application.dataPath).FullName, "Host");

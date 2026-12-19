@@ -640,9 +640,6 @@ namespace YLFramework.Tests.Localization
         }
         public sealed class PresentationModule : YLFramework.Core.Module
         {
-            public override void OnStart()
-            {
-            }
         }
         public sealed class PresentationPanel : Panel
         {

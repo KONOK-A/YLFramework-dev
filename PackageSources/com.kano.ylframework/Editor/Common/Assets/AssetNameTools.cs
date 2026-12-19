@@ -1,5 +1,5 @@
-using System.Collections;
-using System.Collections.Generic;
+using System;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 
@@ -9,6 +9,38 @@ namespace YLFramework.Editor.Common
     public class AssetNameTools
     {
 
+
+        /// <summary>检查生成目录及其祖先。允许尚未创建的目录，不接管孤立的 Unity 资产身份。</summary>
+        internal static void ValidateOutputDirectory(string directory)
+        {
+            string assets = Path.GetFullPath(Application.dataPath);
+            string path = Path.GetFullPath(directory).TrimEnd('/', '\\');
+            var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!string.Equals(path, assets, comparison) && !path.StartsWith(assets + Path.DirectorySeparatorChar, comparison))
+            {
+                throw new InvalidOperationException("生成目录必须位于 Assets 下：" + directory);
+            }
+
+            while (path != null)
+            {
+                if (File.Exists(path) || (Directory.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0))
+                {
+                    throw new InvalidOperationException("生成目录被文件或链接占用：" + path);
+                }
+
+                if (path.Length > assets.Length)
+                {
+                    string meta = path + ".meta";
+                    if (Directory.Exists(meta) || (File.Exists(meta) &&
+                        (!Directory.Exists(path) || (File.GetAttributes(meta) & FileAttributes.ReparsePoint) != 0)))
+                    {
+                        throw new InvalidOperationException("生成目录存在孤立或无效的 meta，拒绝接管：" + meta);
+                    }
+                }
+
+                path = Path.GetDirectoryName(path);
+            }
+        }
 
         /// <summary>
         /// 在指定目录及其子目录中避开同名资产；目录无效时原样返回预期名称。

@@ -32,8 +32,8 @@ namespace YLFramework.Core
         internal GameObject DirectSource;
         internal View BackendRoot;
         internal object BackendRootSession;
-        // 物理实例首次纳管时的 Panel 子树，跨池复用保留，识别后续借用和缺件。
-        internal HashSet<PanelBase> BackendTemplatePanels;
+        // 仅首次取得实例时记录模板成员，避免把后来挂入的场景 View 一起归池。
+        internal HashSet<View> BackendTemplateViews;
         internal int SceneHandle;
         internal bool IsAttaching;
         internal bool DiscardOnExit;
@@ -43,7 +43,7 @@ namespace YLFramework.Core
         internal bool IsUnbinding;
         private bool _hasRegisteredEvents;
         private long _eventEpoch;
-        private List<IUnregister> _eventSubscriptions;
+        private SubscriptionScope _eventSubscriptions;
 
         #endregion
 
@@ -286,19 +286,59 @@ namespace YLFramework.Core
         internal void ResumeEvents() => RegisterEvents();
 
 
-        /// <summary>本会话唯一的业务初始化回调；仅在回调期间借读参数，不得保存容器、修改或再次传入加载入口。</summary>
-        public virtual void OnLoaded(LoadViewArgs args)
+        /// <summary>只在 OnLoaded 内借读本次显式传入的参数，未传参和回调结束后为 null。</summary>
+        protected LoadViewArgs LoadArgs
         {
+            get; private set;
+        }
+
+        /// <summary>每次表现会话初始化一次。窗口每次展示的数据由 OnOpen 接收。</summary>
+        protected virtual void OnLoaded()
+        {
+        }
+
+        internal void InvokeLoaded(LoadViewArgs args)
+        {
+            args?.BeginRead();
+            LoadArgs = args;
+            try
+            {
+                OnLoaded();
+            }
+            finally
+            {
+                LoadArgs = null;
+                args?.EndRead();
+            }
         }
 
         /// <summary>
         /// 正常退出或初始化失败回滚时执行的业务清理钩子；此时已停止表现事件，但归属尚未撤销。
         /// </summary>
-        public virtual void OnRemove()
+        protected virtual void OnRemove()
         {
-
         }
 
+        internal void InvokeRemove() => OnRemove();
+
+
+        internal void RecordTemplateMembers(IReadOnlyList<View> members)
+        {
+            if (BackendTemplateViews != null)
+            {
+                return;
+            }
+
+            BackendTemplateViews = new HashSet<View>();
+            for (int index = 0; index < members.Count; index++)
+            {
+                var member = members[index];
+                if (member && member != this && member.Session == null)
+                {
+                    BackendTemplateViews.Add(member);
+                }
+            }
+        }
 
         internal virtual void BeforeOnLoaded()
         {
@@ -309,15 +349,15 @@ namespace YLFramework.Core
 
         #region 事件注册
 
-        private readonly List<(EventKey Key, Type Signature, Func<Func<bool>, IUnregister> Subscribe)> _eventDeclarations = new();
+        private List<(EventKey Key, Type Signature, Func<Func<bool>, IUnregister> Subscribe)> _eventDeclarations;
 
         /// <summary>
-        /// 声明 string 键的无参监听，供表现会话启用时订阅。
+        /// 使用字符串、整数、枚举或类型键声明无参监听。仅在表现会话启用时订阅。
         /// </summary>
         [RestrictedCall("Awake")]
-        protected void RegisterEvent(string eventName, Action callback)
+        protected void RegisterEvent(EventKey key, Action callback)
         {
-            DeclareEvent(eventName, callback, (target, current) => EventBus.Default.Register(eventName, () =>
+            DeclareEvent(key, callback, (target, current) => EventBus.Default.Register(key, () =>
             {
                 if (current())
                 {
@@ -327,27 +367,12 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 声明 int 键的无参监听，供表现会话启用时订阅。
+        /// 声明单参监听，参数类型须与该键的通道签名一致。
         /// </summary>
         [RestrictedCall("Awake")]
-        protected void RegisterEvent(int eventId, Action callback)
+        protected void RegisterEvent<T1>(EventKey key, Action<T1> callback)
         {
-            DeclareEvent(eventId, callback, (target, current) => EventBus.Default.Register(eventId, () =>
-            {
-                if (current())
-                {
-                    target();
-                }
-            }));
-        }
-
-        /// <summary>
-        /// 声明 string 键的单参监听，参数类型须与该键的通道签名一致。
-        /// </summary>
-        [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1>(string eventName, Action<T1> callback)
-        {
-            DeclareEvent(eventName, callback, (target, current) => EventBus.Default.Register<T1>(eventName, p1 =>
+            DeclareEvent(key, callback, (target, current) => EventBus.Default.Register<T1>(key, p1 =>
             {
                 if (current())
                 {
@@ -357,27 +382,12 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 声明 int 键的单参监听，参数类型须与该键的通道签名一致。
+        /// 声明双参监听，参数类型及顺序共同确定签名。
         /// </summary>
         [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1>(int eventId, Action<T1> callback)
+        protected void RegisterEvent<T1, T2>(EventKey key, Action<T1, T2> callback)
         {
-            DeclareEvent(eventId, callback, (target, current) => EventBus.Default.Register<T1>(eventId, p1 =>
-            {
-                if (current())
-                {
-                    target(p1);
-                }
-            }));
-        }
-
-        /// <summary>
-        /// 声明 string 键的双参监听，参数类型及顺序共同确定签名。
-        /// </summary>
-        [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2>(string eventName, Action<T1, T2> callback)
-        {
-            DeclareEvent(eventName, callback, (target, current) => EventBus.Default.Register<T1, T2>(eventName, (p1, p2) =>
+            DeclareEvent(key, callback, (target, current) => EventBus.Default.Register<T1, T2>(key, (p1, p2) =>
             {
                 if (current())
                 {
@@ -387,27 +397,12 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 声明 int 键的双参监听，参数类型及顺序共同确定签名。
+        /// 声明三参监听，参数类型及顺序共同确定签名。
         /// </summary>
         [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2>(int eventId, Action<T1, T2> callback)
+        protected void RegisterEvent<T1, T2, T3>(EventKey key, Action<T1, T2, T3> callback)
         {
-            DeclareEvent(eventId, callback, (target, current) => EventBus.Default.Register<T1, T2>(eventId, (p1, p2) =>
-            {
-                if (current())
-                {
-                    target(p1, p2);
-                }
-            }));
-        }
-
-        /// <summary>
-        /// 声明 string 键的三参监听，参数类型及顺序共同确定签名。
-        /// </summary>
-        [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2, T3>(string eventName, Action<T1, T2, T3> callback)
-        {
-            DeclareEvent(eventName, callback, (target, current) => EventBus.Default.Register<T1, T2, T3>(eventName, (p1, p2, p3) =>
+            DeclareEvent(key, callback, (target, current) => EventBus.Default.Register<T1, T2, T3>(key, (p1, p2, p3) =>
             {
                 if (current())
                 {
@@ -417,27 +412,12 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 声明 int 键的三参监听，参数类型及顺序共同确定签名。
+        /// 声明四参监听，参数类型及顺序共同确定签名。
         /// </summary>
         [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2, T3>(int eventId, Action<T1, T2, T3> callback)
+        protected void RegisterEvent<T1, T2, T3, T4>(EventKey key, Action<T1, T2, T3, T4> callback)
         {
-            DeclareEvent(eventId, callback, (target, current) => EventBus.Default.Register<T1, T2, T3>(eventId, (p1, p2, p3) =>
-            {
-                if (current())
-                {
-                    target(p1, p2, p3);
-                }
-            }));
-        }
-
-        /// <summary>
-        /// 声明 string 键的四参监听，参数类型及顺序共同确定签名。
-        /// </summary>
-        [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2, T3, T4>(string eventName, Action<T1, T2, T3, T4> callback)
-        {
-            DeclareEvent(eventName, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4>(eventName, (p1, p2, p3, p4) =>
+            DeclareEvent(key, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4>(key, (p1, p2, p3, p4) =>
             {
                 if (current())
                 {
@@ -447,27 +427,12 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 声明 int 键的四参监听，参数类型及顺序共同确定签名。
+        /// 声明五参监听，参数类型及顺序共同确定签名。
         /// </summary>
         [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2, T3, T4>(int eventId, Action<T1, T2, T3, T4> callback)
+        protected void RegisterEvent<T1, T2, T3, T4, T5>(EventKey key, Action<T1, T2, T3, T4, T5> callback)
         {
-            DeclareEvent(eventId, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4>(eventId, (p1, p2, p3, p4) =>
-            {
-                if (current())
-                {
-                    target(p1, p2, p3, p4);
-                }
-            }));
-        }
-
-        /// <summary>
-        /// 声明 string 键的五参监听，参数类型及顺序共同确定签名。
-        /// </summary>
-        [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2, T3, T4, T5>(string eventName, Action<T1, T2, T3, T4, T5> callback)
-        {
-            DeclareEvent(eventName, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4, T5>(eventName, (p1, p2, p3, p4, p5) =>
+            DeclareEvent(key, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4, T5>(key, (p1, p2, p3, p4, p5) =>
             {
                 if (current())
                 {
@@ -477,27 +442,12 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 声明 int 键的五参监听，参数类型及顺序共同确定签名。
+        /// 声明六参监听，参数类型及顺序共同确定签名。
         /// </summary>
         [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2, T3, T4, T5>(int eventId, Action<T1, T2, T3, T4, T5> callback)
+        protected void RegisterEvent<T1, T2, T3, T4, T5, T6>(EventKey key, Action<T1, T2, T3, T4, T5, T6> callback)
         {
-            DeclareEvent(eventId, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4, T5>(eventId, (p1, p2, p3, p4, p5) =>
-            {
-                if (current())
-                {
-                    target(p1, p2, p3, p4, p5);
-                }
-            }));
-        }
-
-        /// <summary>
-        /// 声明 string 键的六参监听，参数类型及顺序共同确定签名。
-        /// </summary>
-        [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2, T3, T4, T5, T6>(string eventName, Action<T1, T2, T3, T4, T5, T6> callback)
-        {
-            DeclareEvent(eventName, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4, T5, T6>(eventName, (p1, p2, p3, p4, p5, p6) =>
+            DeclareEvent(key, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4, T5, T6>(key, (p1, p2, p3, p4, p5, p6) =>
             {
                 if (current())
                 {
@@ -507,42 +457,12 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 声明 int 键的六参监听，参数类型及顺序共同确定签名。
+        /// 声明七参监听，参数类型及顺序共同确定签名。
         /// </summary>
         [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2, T3, T4, T5, T6>(int eventId, Action<T1, T2, T3, T4, T5, T6> callback)
+        protected void RegisterEvent<T1, T2, T3, T4, T5, T6, T7>(EventKey key, Action<T1, T2, T3, T4, T5, T6, T7> callback)
         {
-            DeclareEvent(eventId, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4, T5, T6>(eventId, (p1, p2, p3, p4, p5, p6) =>
-            {
-                if (current())
-                {
-                    target(p1, p2, p3, p4, p5, p6);
-                }
-            }));
-        }
-
-        /// <summary>
-        /// 声明 string 键的七参监听，参数类型及顺序共同确定签名。
-        /// </summary>
-        [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2, T3, T4, T5, T6, T7>(string eventName, Action<T1, T2, T3, T4, T5, T6, T7> callback)
-        {
-            DeclareEvent(eventName, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4, T5, T6, T7>(eventName, (p1, p2, p3, p4, p5, p6, p7) =>
-            {
-                if (current())
-                {
-                    target(p1, p2, p3, p4, p5, p6, p7);
-                }
-            }));
-        }
-
-        /// <summary>
-        /// 声明 int 键的七参监听，参数类型及顺序共同确定签名。
-        /// </summary>
-        [RestrictedCall("Awake")]
-        protected void RegisterEvent<T1, T2, T3, T4, T5, T6, T7>(int eventId, Action<T1, T2, T3, T4, T5, T6, T7> callback)
-        {
-            DeclareEvent(eventId, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4, T5, T6, T7>(eventId, (p1, p2, p3, p4, p5, p6, p7) =>
+            DeclareEvent(key, callback, (target, current) => EventBus.Default.Register<T1, T2, T3, T4, T5, T6, T7>(key, (p1, p2, p3, p4, p5, p6, p7) =>
             {
                 if (current())
                 {
@@ -561,6 +481,7 @@ namespace YLFramework.Core
                 return;
             }
 
+            _eventDeclarations ??= new();
             foreach (var declaration in _eventDeclarations)
             {
                 if (declaration.Key == key && declaration.Signature != typeof(TCallback))
@@ -588,16 +509,19 @@ namespace YLFramework.Core
             var session = Session;
             long epoch = ++_eventEpoch;
             _hasRegisteredEvents = true;
-            var subscriptions = new List<IUnregister>();
+            var subscriptions = _eventDeclarations == null ? null : new SubscriptionScope();
             _eventSubscriptions = subscriptions;
             // 退订不能撤回 EventBus 的在途快照，业务回调还须核对会话与订阅轮次，避免旧快照进入重开的 View。
             bool IsCurrent() => this && _hasRegisteredEvents && ReferenceEquals(Session, session) && _eventEpoch == epoch &&
                 IsSessionLoaded && !IsRemoving && isActiveAndEnabled;
             try
             {
-                foreach (var declaration in _eventDeclarations)
+                if (subscriptions != null)
                 {
-                    subscriptions.Add(declaration.Subscribe(IsCurrent));
+                    foreach (var declaration in _eventDeclarations)
+                    {
+                        subscriptions.Add(declaration.Subscribe(IsCurrent));
+                    }
                 }
 
                 PanelManager.ActivateView(this);
@@ -620,7 +544,7 @@ namespace YLFramework.Core
                     }
                     catch (Exception cleanupError)
                     {
-                        StartUpModuleRequest.AttachCleanupError(error, cleanupError);
+                        RequestErrors.AttachCleanupError(error, cleanupError);
                     }
                 }
                 else
@@ -628,11 +552,11 @@ namespace YLFramework.Core
                     // 激活钩子可能已重开；失败只取消旧轮取得的精确身份。
                     try
                     {
-                        SubscriptionCleanup.ReleaseAll(subscriptions, token => token.Unregister());
+                        subscriptions?.Dispose();
                     }
                     catch (Exception cleanupError)
                     {
-                        StartUpModuleRequest.AttachCleanupError(error, cleanupError);
+                        RequestErrors.AttachCleanupError(error, cleanupError);
                     }
                 }
                 throw;
@@ -654,16 +578,13 @@ namespace YLFramework.Core
             var subscriptions = _eventSubscriptions;
             _eventSubscriptions = null;
             var errors = new List<Exception>();
-            foreach (var subscription in subscriptions)
+            try
             {
-                try
-                {
-                    subscription.Unregister();
-                }
-                catch (Exception error)
-                {
-                    errors.Add(error);
-                }
+                subscriptions?.Dispose();
+            }
+            catch (Exception error)
+            {
+                errors.Add(error);
             }
             try
             {

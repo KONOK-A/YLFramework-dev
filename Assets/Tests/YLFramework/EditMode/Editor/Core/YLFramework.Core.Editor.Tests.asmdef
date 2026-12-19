@@ -8,7 +8,8 @@
     "UnityEngine.UI",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner",
-    "YLFramework.Tests.Fixtures"
+    "YLFramework.Tests.Fixtures",
+    "YLFramework.Tests.Infrastructure.Editor"
   ],
   "includePlatforms": [
     "Editor"
