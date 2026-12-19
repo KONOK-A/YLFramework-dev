@@ -136,7 +136,17 @@ $modes | ForEach-Object { $_.slowest } | Sort-Object durationMs -Descending | Se
 
 ### 本轮测试缓存清理
 
-本轮通过、失败或中止后，先保全日志、回执和验收输入。核对归属、进程、租约及原路径依赖后，回收本轮可重建且已无用途的缓存和 Player。固定现场、仍用于验收或复现的原件、唯一或归属不明的数据保留原位。交付时复核实际清理结果和保留原因。
+日常运行复用同一工作根和宿主。只有做冷启动对照或隔离输入时才另建工作根。阶段结束后，核对归属、进程、租约和回执路径，回收无用的临时工程与可重建缓存。保留仍在使用的冻结基座、未解决的故障现场和唯一或归属不明的输入。
+
+常规入口 `Invoke-YLTests.ps1` 的 `Run` 和 `Discover` 按下表保留结果。两个开关不能同时使用。
+
+| 用途 | 参数 | 结果目录 | 本轮生成的常规 Player |
+| --- | --- | --- | --- |
+| 日常验证 | 默认 | 自动轮换 | 整轮通过并核对归档后回收 |
+| 跨批次引用报告 | `-KeepReport` | 固定报告、选集、XML 和日志 | 同默认 |
+| 复跑或调试原构建 | `-KeepArtifacts` | 固定结果 | 保留 |
+
+常规 Player 位于复用宿主的 `P/<8位编号>`。只有本轮新建、位置记录有效、运行报告和日志与结果副本逐字节一致的构建才会回收。失败、中止、已有构建和固定宿主不自动清理。此步骤保留宿主与增量编译缓存。结果目录中的 `player-retention.json` 记录回收状态，`removed` 列出实际移除的目录。清理异常会另行提示，测试结论不变。
 
 ### 常规结果轮换
 
@@ -146,7 +156,7 @@ $modes | ForEach-Object { $_.slowest } | Sort-Object durationMs -Descending | Se
 pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Clean -Suite Daily -Module Save -WorkspaceRoot $workspace
 ```
 
-轮换按 Action、Suite、模块和 Editor 身份分组，每组留最新 1 份普通通过或发现完成记录，以及 3 份非普通终态。常规入口的 `-KeepArtifacts` 固定结果。使用中和无法确认归属或完整性的目录受保护。
+轮换按 Action、Suite、模块和 Editor 身份分组，每组留最新 1 份普通通过或发现完成记录，以及 3 份非普通终态。固定结果、使用中和无法确认归属或完整性的目录受保护。`Clean` 只轮换结果目录，不会移除宿主或单独清理旧 Player。
 
 ### 专项产物回收
 
@@ -187,12 +197,12 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Special
 需要验证构建和真实窗口时，单独运行 `Special/CoreUIPlayer`。请在可用于测试的 Windows 桌面串行执行。
 
 ```powershell
-pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Invoke-YLTests.ps1 -Action Run -Suite Special -Module CoreUIPlayer -Unity $unity -WorkspaceRoot $workspace -TimeoutSeconds 1800 -KeepArtifacts
+pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Invoke-YLTests.ps1 -Action Run -Suite Special -Module CoreUIPlayer -Unity $unity -WorkspaceRoot $workspace -TimeoutSeconds 1800
 ```
 
 [构建入口](../../Assets/Tests/YLFramework/EditMode/Editor/Core/UIPanelAcceptanceBuild.cs) 在工具宿主准备 Both 输入和已安装的官方 TMP 资源，构建 Win64 IL2CPP Development Player，采用 Medium 裁剪。测试会打开独立的 1280 × 720 图形窗口。常规 `Daily/Core` 和 `Special/Core` 都不会构建此 Player。
 
-核对 `summary.json` 中的 `uiPlayer`、`timings.players` 以及 `Run-EditMode` 下的原始回执。构建端记录在 `UIPlayer-process.json`，退出回调写入 `UIPlayer-1.json`，日志为 `UIPlayer-1.log`，可执行文件目录见 `ui-player-path.txt`。CLI 核对本轮身份、PID、图形后端、输入路由、下拉框、焦点交接、`UI34 PLAYER_PASS`、`UI34 QUIT_PENDING_PASS` 和自然退出码 0。手动菜单只构建。真实剪贴板仍由 `Special/CoreClipboard` 独立验证。
+核对 `summary.json` 中的 `uiPlayer`、`timings.players` 以及 `Run-EditMode` 下的原始回执。构建端记录在 `UIPlayer-process.json`，退出回调写入 `UIPlayer-1.json`，日志为 `UIPlayer-1.log`。若要复用原构建跑基准，在上面的命令中加 `-KeepArtifacts`，再按 `ui-player-path.txt` 查找可执行文件。CLI 核对本轮身份、PID、图形后端、输入路由、下拉框、焦点交接、`UI34 PLAYER_PASS`、`UI34 QUIT_PENDING_PASS` 和自然退出码 0。手动菜单只构建。真实剪贴板仍由 `Special/CoreClipboard` 独立验证。
 
 如仅需手动构建，先在该版本的独立宿主准备好 UI 场景和 TMP 资源，退出 Editor 后以 `-batchmode -quit -buildTarget Win64 -projectPath <host> -executeMethod YLFramework.Editor.UIPanelAcceptanceBuild.BuildWindows64IL2CPP` 调用。通过 `YL_TEST_OUTPUT_ROOT` 为该进程指定新的输出目录，生成文件位于 `UI.Panel.IL2CPP/UIAcceptance.exe`。
 

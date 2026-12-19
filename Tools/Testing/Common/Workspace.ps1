@@ -190,7 +190,7 @@ function Lock-YLTestDirectory {
 }
 
 function Get-YLTestTreeFiles {
-    param([string] $Path, [switch] $ForCleanup, [switch] $ProtectNested)
+    param([string] $Path, [switch] $ForCleanup, [switch] $ProtectNested, [switch] $AllowRootPin)
     $pending = [Collections.Generic.Stack[string]]::new()
     $pending.Push((Get-YLTestPath $Path))
     while ($pending.Count -ne 0) {
@@ -199,9 +199,9 @@ function Get-YLTestTreeFiles {
         if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked cleanup entry is refused: $current" }
         if ($ProtectNested -and $current -ine $Path) {
             $leaf = [IO.Path]::GetFileName($current)
-            if ($leaf -in '.pinned','.git' -or
+            if (($leaf -ieq '.pinned' -and -not ($AllowRootPin -and [IO.Path]::GetDirectoryName($current) -ieq $Path)) -or $leaf -ieq '.git' -or
                 ($leaf -in '.yl-owner.json','.lease' -and [IO.Path]::GetDirectoryName($current) -ine $Path)) {
-                throw "Protected nested evidence in one-shot host: $current"
+                throw "Protected nested evidence in cleanup target: $current"
             }
         }
         if ($attributes -band [IO.FileAttributes]::Directory) {
