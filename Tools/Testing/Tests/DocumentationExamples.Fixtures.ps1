@@ -76,6 +76,10 @@ value = 2;
         $valid.counts.complete -ne 2 -or $valid.counts.fragments -ne 2 -or $valid.counts.illustrations -ne 2 -or
         $valid.counts.diagnostic -ne 1) { throw "Invalid positive documentation fixture: $($valid.problems -join '; ')" }
 
+    foreach ($value in @('`Dispose()`', '[调用者释放](./Example.md)', '**调用者释放**')) {
+        $report = Read-FixtureReport ($source.Replace('调用者释放', $value))
+        if ($report.problems.Count) { throw "Visible access cell rejected: $($report.problems -join '; ')" }
+    }
     $cases = @(
         @('**完整示例**', '完整示例', 'missing **完整示例**'),
         @('~~~cs group=demo', '~~~cshapr group=demo', ':17: expected a C# fence'),
@@ -85,6 +89,8 @@ value = 2;
         @('`com.kano.ylframework`', '`com.kano.other`', ':5: missing owning package'),
         @('生命周期与释放', '说明', 'incomplete module access table'),
         @('调用者释放', '', 'incomplete module access table'),
+        @('调用者释放', '   ', 'incomplete module access table'),
+        @('调用者释放', '<!-- TODO -->', 'incomplete module access table'),
         @('int value = 1;', 'int[] values = [1,2];', ':26: CS8773'),
         @('int value = 1;', "#if UNITY_EDITOR`nint broken = ;`n#endif", ':27: CS'),
         @('int value = 1;', "#if DOTWEEN`nint broken = ;`n#endif", ':27: CS'),

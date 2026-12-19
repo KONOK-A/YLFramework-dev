@@ -41,12 +41,19 @@ function Read-YLDocAccessTable($Table) {
         if ($row.IsHeader) { continue }
         $title = ''
         $codes = @()
-        if ($row.Count -eq 2 -and $row[0].Count -and $row[1].Count -and $null -ne $row[1][0].Inline.FirstChild -and
+        if ($row.Count -eq 2 -and $row[0].Count -and $row[1].Count -and
             $row[0][0].Inline.FirstChild -is [Markdig.Syntax.Inlines.LiteralInline]) {
-            $title = $row[0][0].Inline.FirstChild.Content.ToString()
+            # Markdig 会在空白、代码和链接前保留空的 LiteralInline。检查整格的可见内容。
+            $hasText = $false
             $codes = @(foreach ($part in [Markdig.Syntax.MarkdownObjectExtensions]::Descendants($row[1])) {
-                if ($part -is [Markdig.Syntax.Inlines.CodeInline]) { $part.Content }
+                if ($part -is [Markdig.Syntax.Inlines.CodeInline]) {
+                    if (-not [string]::IsNullOrWhiteSpace($part.Content)) { $part.Content }
+                } elseif ($part -is [Markdig.Syntax.Inlines.LiteralInline] -and
+                    -not [string]::IsNullOrWhiteSpace($part.Content.ToString())) {
+                    $hasText = $true
+                }
             })
+            if ($hasText -or $codes.Count) { $title = $row[0][0].Inline.FirstChild.Content.ToString() }
         }
         @{ name = $title; code = $codes; line = $row.Line + 1 }
     }
