@@ -448,9 +448,10 @@ namespace YLFramework.Tests.Resource
             _initializationGate.Unblock();
             yield return WaitForRetiredInitialization();
             Assert.That(Application.isPlaying, Is.False, "The retired operation must drain without entering Play again.");
+            Assert.That(_startup.OwnsResourceSystem, Is.False);
             Assert.That(ResourceSystem.Current, Is.Null);
             Assert.That(_startup.Resources, Is.Null);
-            Assert.That(_startup.AudioProviders, Is.Empty);
+            Assert.That(_system.AudioProviderCount, Is.Zero);
             Assert.That(CoreResourceAccess.Provider, Is.Null);
         }
 
@@ -512,7 +513,7 @@ namespace YLFramework.Tests.Resource
         {
             AssertDomainSurvives();
             _initializationGate = new InitializationDataGate(Addressables.ResourceManager);
-            _startup = new ResourceStartup(audioProjects: new[] { "ownership" });
+            _startup = new ResourceStartup();
             _startupAtExit = _startup.StartAsync();
             _startupNotifications = 0;
             _startupResumes = 0;
@@ -532,9 +533,10 @@ namespace YLFramework.Tests.Resource
             AssertDomainSurvives();
             Assert.That(_system.State, Is.EqualTo(ResourceSystemState.Invalidated));
             Assert.That(ResourceSystem.Current, Is.Null);
+            Assert.That(_startup.OwnsResourceSystem, Is.True);
             Assert.That(_startup.Resources, Is.Null);
             Assert.That(_startup.CoreProvider, Is.Null);
-            Assert.That(_startup.AudioProviders, Is.Empty);
+            Assert.That(_system.AudioProviderCount, Is.Zero);
             Assert.That(CoreResourceAccess.Provider, Is.Null);
             Assert.That(_startupAtExit.Status, Is.EqualTo(ResourceRequestStatus.Invalidated));
             Assert.That(_startupAwaitAtExit.IsCompletedSuccessfully, Is.True);
@@ -605,7 +607,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(starting.TakeResult(), Is.SameAs(_startup));
             Assert.That(_startup.Resources, Is.SameAs(next));
             var core = _startup.CoreProvider;
-            var audio = _startup.AudioProviders["ownership"];
+            var audio = _startup.Resources.GetAudioClipProvider("ownership");
             Assert.That(core, Is.Not.Null);
             Assert.That(CoreResourceAccess.Provider, Is.SameAs(core));
             using var request = next.AcquireAssetAsync<TextAsset>(MessageKey);
@@ -622,10 +624,11 @@ namespace YLFramework.Tests.Resource
                 Assert.That(lease.Asset.text, Is.EqualTo(MessageText));
                 Assert.That(next.IsAvailable, Is.True);
                 Assert.That(ResourceSystem.Current, Is.SameAs(next));
+                Assert.That(_startup.OwnsResourceSystem, Is.True);
                 Assert.That(_startup.Resources, Is.SameAs(next));
                 Assert.That(_startup.CoreProvider, Is.SameAs(core));
                 Assert.That(CoreResourceAccess.Provider, Is.SameAs(core));
-                Assert.That(_startup.AudioProviders["ownership"], Is.SameAs(audio));
+                Assert.That(_startup.Resources.GetAudioClipProvider("ownership"), Is.SameAs(audio));
             }
             yield return Stop(_startup);
         }

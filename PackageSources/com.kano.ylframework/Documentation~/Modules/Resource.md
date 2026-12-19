@@ -25,13 +25,14 @@ YL Resource 以官方 Addressables 为资源内核。官方负责定位、依赖
 **方法片段** 在应用组合根的主线程 `async` 方法中执行。文件导入 `YLFramework.Resource`，类中声明 `private ResourceStartup startup;`，仅在首次启动时赋值。
 
 ```csharp
-startup = new ResourceStartup(new ResourceConfiguration(),
-    bindCoreResourceProvider: true, audioProjects: new[] { "game-audio" });
+startup = new ResourceStartup();
 await startup.StartAsync();
 var resources = startup.Resources;
 ```
 
-Core 默认绑定；可传 `false` 只使用资源能力。音频命名空间登记不启动 Audio、不修改偏好或接管 Audio 生命周期。已有外部 Core Provider 冲突会明确失败，不强制替换。
+Core 默认绑定。可传 `bindCoreResourceProvider: false` 只使用资源能力。已有外部 Core Provider 冲突会明确失败。首次需要音频时调用 `resources.GetAudioClipProvider("game-audio")`，同一会话按项目复用适配器。获取适配器不预热 Clip，也不启动 Audio。仅检查项目名时可显式构造 `new ResourceAddress(projectId, "cue")`。
+
+自动准备指定目录时使用 `new ResourceStartup(startupCatalogId: id)`。传入自定义配置时须启用 `enableStartupCatalogUpdates: true`。启动先完成目录检查，只应用指定 ID，再绑定 Core、交付服务。目录缺失会报告 `AddressNotFound`。指定目录缺少本地哈希或更新依赖时，启动以 `InvalidConfiguration` 失败。检查期间同名目录被替换或哈希配置变更，或应用更新时原登记被移除、替换，启动以 `ConfigurationConflict` 失败。同一登记由 Provider 更新为新的 Locator ID 是有效更新。成功后读取 `startup.StartupCatalogUpdated`，已更新为 `true`，已是最新为 `false`，未指定为 `null`。只启用受控更新且未指定 ID 时，由应用在首次业务加载前手动应用。签名选版使用独立构造入口。
 
 完整组件、取消、失败、`OnDestroy` 收尾及重试见随包的 [Resource Startup](../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs)；按[样例步骤](Resource/Authoring.md#运行资源样例)导入、建场景并显式运行。样例展示 Scope 重用与销毁绑定、预热与归还前复位、Core 文本和音频 Clip 租约。配置预览后，独立的预览 Scope 持有图片，`RawImage` 显示占位图或已加载的纹理。指定 `startupCatalogId` 时，样例在受控首次启动中检查并按需应用指定 Catalog，再开放业务。留空时跳过样例的主动检查和应用，Addressables 初始化仍受启动设置和已有缓存影响。
 
@@ -120,7 +121,7 @@ foreach (var text in batch.Assets)
 | 按 Label 取得一批资产 | `using var batch = await resources.AcquireBatchAsync<AudioClip>(new[] { label }, cancellation)` | 整批资产，使用 `batch.Assets`；不会自动登记每个地址的单键就绪状态 |
 | 让 Audio/Core 按键同步读取 | `await scope.LoadAssetAsync<AudioClip>(new ResourceAddress(projectId, "cue"), cancellation)` | Scope 持有指定键和类型；Audio 的 `Load("cue")` 随后取得独立租约 |
 
-按键预热后，关闭预热 Scope 不会归还 Audio 或 Core 已取得的独立租约；最后一个同键租约归还后，再同步获取会得到 `InProgress`，即使 Bundle 已下载或某个批量租约仍持有该对象。需要搜索模块和基础模块的候选地址时，使用 `LoadViewAsync`；同步冷未命中不能证明首候选不存在，不应据此跳到基础模块。
+按键预热后，关闭预热 Scope 不会归还 Audio 或 Core 已取得的独立租约；最后一个同键租约归还后，再同步获取会得到 `InProgress`，即使 Bundle 已下载或某个批量租约仍持有该对象。命名加载先查当前模块的 `ProjectName`。用 `BindViewFallbackProjects` 显式指定有序备用项目。冷资源请使用 `LoadViewAsync`，同步返回 `InProgress` 时不会跳到下一项。
 
 [Resource Startup 样例](../../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs) 串联上述三种用法。音频引用用来选定 `AudioClip`；运行时按 `项目名/cue` 加载，cue 组不必发布 GUID。使用预热 Label 时必须登记、分配给 cue 并发布；仅 cue 自身的 Label 与其地址同名是合法的。message 始终按 GUID 加载，只有启用 Core 命名读取时还需发布 `项目名/message`。
 
@@ -211,9 +212,15 @@ Core 的默认 Module 场景与 SceneController 默认仍为 Single，不等于 
 
 Core 通过 `ICoreResourceProvider` 消费资源；应用用 `ResourceStartup` 的 `bindCoreResourceProvider: true` 装配主包适配，之后再按 [UI 文档](UI.md)启动业务。`CorePrefabLease.Rent` 允许后端复用实例，不消费 Prefab 租约。Audio 播放、缓存和交叉淡化尾轨各持独立 Clip 责任，见[命名音频接入](Audio/Resources.md)。DataAssets/Gameplay 的配置根由领域 owner 持有，条目只借读；Scope 不能替代业务登记注销。Localization 走官方包，与 YL 共享官方设施而不共享释放权。详见[选装手册](../README.md#选装能力)。
 
+可选预览可以根据本次请求的 `IsAssetContentFailure` 识别定位缺失和可恢复的内容加载失败。预览得到非纹理资产时也可以保留占位图。取消、会话失效、提交错误、缺少 Provider 和清理失败仍需交给上层处理。请求保留实际异常和依赖原因，无需按 `InnerException` 层级猜测。
+
 ## 停止与诊断
 
+`scope.CloseAsync()` 先归还实例，再卸载场景，最后释放资产。立即回池的实例和同步资产归还共享本轮最多 32 项、约 1 毫秒的预算，达到任一限制后下一轮继续。单次归还可能跨过时间预算。需要延迟销毁的实例仍等到真实销毁。
+
 先结束业务模块、Audio 尾轨与缓存、界面，归还独立 Lease，再调用 `startup.StopAsync()`。停止时服务冻结新工作，先检查外部持有的独立租约。有阻塞时，服务不会先卸载场景或销毁父对象。错误消息列出阻塞租约的 ID、键和持有者。
+
+`OwnsResourceSystem` 表示原启动者仍有收尾责任，涵盖初始化中、启动失败、运行中和会话退出后的排空阶段。取消最后一个启动等待者也要保留原入口。只有初始化和所选装配全部成功后，`Resources` 才可供业务借读。启动失败时用原入口调用 `StopAsync()`。如已安装的 Core 绑定被替换，重复启动或领取未取走的启动结果会报告 `ConfigurationConflict`，不会抢回绑定。
 
 `StopAsync()` 返回 `ResourceRequest<bool>`。若仍有独立租约，`await` 会抛出 `ResourceException`，其 `Kind` 为 `ResourceError.Busy`。使用协程时，`yield return request` 后检查 `request.Status` 和 `request.Error?.Kind`。归还阻塞租约后，用原 `ResourceStartup` 重试，服务才会关闭自有 Scope、清理缓存并等待排空。
 

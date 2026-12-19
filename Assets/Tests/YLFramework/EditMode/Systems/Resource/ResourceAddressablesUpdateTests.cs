@@ -20,6 +20,7 @@ using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using UnityEngine.TestTools;
 using YLFramework.Resource;
+using CoreResourceAccess = YLFramework.Core.CoreResourceAccess;
 
 namespace YLFramework.Tests.Resource
 {
@@ -165,6 +166,204 @@ namespace YLFramework.Tests.Resource
             yield return Wait(start);
             Assert.That(start.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), start.Error?.ToString());
             start.TakeResult();
+        }
+
+        private IDisposable RegisterCatalogsAfterOfficialInitialization(params string[] ids)
+        {
+            // 受控启动拒绝已存在的外部目录。待正式目录装入后再注入可控制远端 Hash 的测试目录。
+            return ResourceSystem.GetOwnedSystem(_startup).AddTick(() =>
+            {
+                if (_provider != null || !Addressables.ResourceLocators.Any())
+                {
+                    return;
+                }
+                foreach (var id in ids)
+                {
+                    AddControlledCatalog(id);
+                }
+            });
+        }
+
+        [UnityTest]
+        public IEnumerator StartupPublishesAfterSelectedCatalog()
+        {
+            const string Selected = "updates/selected";
+            const string Other = "updates/other";
+            _startup = new ResourceStartup(startupCatalogId: Selected);
+            using var first = _startup.StartAsync();
+            using var follower = _startup.StartAsync();
+            using var registration = RegisterCatalogsAfterOfficialInitialization(Selected, Other);
+            yield return Until(() => _provider?.Pending == 2 || first.IsDone);
+            Assert.That(first.IsDone || follower.IsDone, Is.False, first.Error?.ToString());
+            Assert.That(_startup.Resources, Is.Null);
+            Assert.That(_startup.StartupCatalogUpdated, Is.Null);
+            Assert.That(CoreResourceAccess.Provider, Is.Null);
+            Assert.That(ResourceSystem.Current, Is.Null);
+            var system = ResourceSystem.GetOwnedSystem(_startup);
+            Assert.That(system.State, Is.EqualTo(ResourceSystemState.Initializing));
+            using var premature = system.AcquireAssetAsync<TextAsset>("ownership/message");
+            Assert.That(premature.Error.Kind, Is.EqualTo(ResourceError.SessionUnavailable));
+            var untouched = Addressables.GetLocatorInfo(Other).Locator;
+            _provider.AutomaticHashes = true;
+            _provider.CompleteHashes();
+            yield return Wait(first);
+            Assert.That(first.TakeResult(), Is.SameAs(_startup));
+            Assert.That(follower.TakeResult(), Is.SameAs(_startup));
+            Assert.That(_startup.StartupCatalogUpdated, Is.True);
+            Assert.That(_provider.CatalogsProvided, Is.EqualTo(new[] { Selected }));
+            Assert.That(Addressables.GetLocatorInfo(Other).Locator, Is.SameAs(untouched));
+            Assert.That(ResourceSystem.Current, Is.SameAs(system));
+            Assert.That(CoreResourceAccess.Provider, Is.Not.Null.And.SameAs(_startup.CoreProvider));
+            using var load = _startup.Resources.AcquireAssetAsync<TextAsset>("ownership/message");
+            yield return Wait(load);
+            using var lease = load.TakeResult();
+            Assert.That(lease.Asset.text, Is.EqualTo("official addressables content"));
+            using var repeated = _startup.StartAsync();
+            Assert.That(repeated.TakeResult().Resources, Is.SameAs(system));
+            Assert.That(_provider.CatalogsProvided, Is.EqualTo(new[] { Selected }));
+        }
+
+        [UnityTest]
+        public IEnumerator SelectedCatalogAlreadyCurrentSkipsApply()
+        {
+            const string Id = "updates/current";
+            _startup = new ResourceStartup(startupCatalogId: Id);
+            using var start = _startup.StartAsync();
+            using var registration = RegisterCatalogsAfterOfficialInitialization(Id);
+            yield return Until(() => _provider?.Pending == 1 || start.IsDone);
+            Assert.That(start.IsDone, Is.False, start.Error?.ToString());
+            _provider.CompleteHashes("old");
+            yield return Wait(start);
+            Assert.That(start.TakeResult().StartupCatalogUpdated, Is.False);
+            Assert.That(_provider.CatalogsProvided, Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator SelectedCatalogCannotBeReplacedWhileItsHashIsPending()
+        {
+            const string Id = "updates/replaced";
+            _startup = new ResourceStartup(startupCatalogId: Id);
+            using var start = _startup.StartAsync();
+            using var registration = RegisterCatalogsAfterOfficialInitialization(Id);
+            yield return Until(() => _provider?.Pending == 1 || start.IsDone);
+            Assert.That(start.IsDone, Is.False, start.Error?.ToString());
+            var checkedInfo = Addressables.GetLocatorInfo(Id);
+            var replacement = new ResourceLocationMap(Id);
+            _locators.Add(replacement);
+            Addressables.RemoveResourceLocator(checkedInfo.Locator);
+            Addressables.AddResourceLocator(replacement, "different", checkedInfo.CatalogLocation);
+            Assert.That(Addressables.GetLocatorInfo(Id).Locator, Is.SameAs(replacement));
+
+            // 旧目录的 Hash 未变化，但新目录根本没参加这轮检查。
+            _provider.CompleteHashes("old");
+            yield return Wait(start);
+            Assert.That(start.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(start.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
+            Assert.That(_provider.CatalogsProvided, Is.Empty);
+            Assert.That(_startup.StartupCatalogUpdated, Is.Null);
+            Assert.That(_startup.Resources, Is.Null);
+            Assert.That(_startup.OwnsResourceSystem, Is.True);
+            Assert.That(CoreResourceAccess.Provider, Is.Null);
+            Assert.That(Addressables.GetLocatorInfo(Id).Locator, Is.SameAs(replacement));
+        }
+
+        [UnityTest]
+        public IEnumerator SelectedCatalogCannotBeReplacedWhileApplyIsPending()
+        {
+            const string Id = "updates/replaced-during-apply";
+            _startup = new ResourceStartup(startupCatalogId: Id);
+            using var start = _startup.StartAsync();
+            using var registration = RegisterCatalogsAfterOfficialInitialization(Id);
+            yield return Until(() => _provider?.Pending == 1 || start.IsDone);
+            Assert.That(start.IsDone, Is.False, start.Error?.ToString());
+            _provider.CompleteHashes();
+
+            // Check 已确认可更新，等待 Apply 请求其余依赖后再替换登记。
+            yield return Until(() => _provider.Pending != 0 || start.IsDone);
+            Assert.That(start.IsDone, Is.False, start.Error?.ToString());
+            var original = Addressables.GetLocatorInfo(Id);
+            var previous = original.Locator;
+            Addressables.RemoveResourceLocator(previous);
+            AddControlledCatalog(Id, "different");
+            var replacement = Addressables.GetLocatorInfo(Id);
+            _provider.CompleteHashes();
+            yield return Wait(start);
+
+            Assert.That(_provider.CatalogsProvided, Is.EqualTo(new[] { Id }));
+            Assert.That(original.Locator, Is.Not.SameAs(previous), "The SDK updated the detached registration.");
+            Assert.That(Addressables.GetLocatorInfo(Id), Is.SameAs(replacement));
+            Assert.That(replacement.LocalHash, Is.EqualTo("different"));
+            Assert.That(start.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(start.Error.Kind, Is.EqualTo(ResourceError.ConfigurationConflict));
+            Assert.That(_startup.StartupCatalogUpdated, Is.Null);
+            Assert.That(_startup.Resources, Is.Null);
+            Assert.That(_startup.OwnsResourceSystem, Is.True);
+            Assert.That(CoreResourceAccess.Provider, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator SelectedCatalogWithoutLocalHashCannotBeReportedAsCurrent()
+        {
+            const string Id = "updates/no-local-hash";
+            _startup = new ResourceStartup(startupCatalogId: Id);
+            using var start = _startup.StartAsync();
+            using var registration = ResourceSystem.GetOwnedSystem(_startup).AddTick(() =>
+            {
+                if (_provider != null || !Addressables.ResourceLocators.Any())
+                {
+                    return;
+                }
+
+                AddControlledCatalog(Id, null);
+                AddControlledCatalog("updates/checkable");
+            });
+            yield return Until(() => _provider?.Pending == 1 || start.IsDone);
+            var selected = Addressables.GetLocatorInfo(Id);
+            Assert.That(selected.CatalogLocation, Is.Not.Null);
+            Assert.That(selected.CanUpdateContent, Is.False);
+            _provider.CompleteHashes("old");
+            yield return Wait(start);
+            Assert.That(start.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(start.Error.Kind, Is.EqualTo(ResourceError.InvalidConfiguration));
+            Assert.That(_provider.CatalogsProvided, Is.Empty);
+            Assert.That(_startup.StartupCatalogUpdated, Is.Null);
+            Assert.That(_startup.Resources, Is.Null);
+            Assert.That(_startup.OwnsResourceSystem, Is.True);
+            Assert.That(CoreResourceAccess.Provider, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator AbsentSelectedCatalogIsNotReportedAsCurrent()
+        {
+            _startup = new ResourceStartup(startupCatalogId: "updates/absent");
+            using var start = _startup.StartAsync();
+            yield return Wait(start);
+            Assert.That(start.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(start.Error.Kind, Is.EqualTo(ResourceError.AddressNotFound));
+            Assert.That(_startup.StartupCatalogUpdated, Is.Null);
+            Assert.That(_startup.Resources, Is.Null);
+            Assert.That(_startup.OwnsResourceSystem, Is.True);
+            Assert.That(CoreResourceAccess.Provider, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator FailedSelectedCatalogCheckKeepsOwnerWithoutPublication()
+        {
+            const string Id = "updates/unreadable";
+            _startup = new ResourceStartup(startupCatalogId: Id);
+            using var start = _startup.StartAsync();
+            using var registration = RegisterCatalogsAfterOfficialInitialization(Id);
+            yield return Until(() => _provider?.Pending == 1 || start.IsDone);
+            Assert.That(start.IsDone, Is.False, start.Error?.ToString());
+            _provider.CompleteHashes(" ");
+            yield return Wait(start);
+            Assert.That(start.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(start.Error.Kind, Is.EqualTo(ResourceError.LoadFailed));
+            Assert.That(_provider.CatalogsProvided, Is.Empty);
+            Assert.That(_startup.StartupCatalogUpdated, Is.Null);
+            Assert.That(_startup.Resources, Is.Null);
+            Assert.That(_startup.OwnsResourceSystem, Is.True);
+            Assert.That(CoreResourceAccess.Provider, Is.Null);
         }
 
         [UnityTest]
@@ -574,6 +773,25 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator ApplyCanChangeTheLocatorIdWithoutReplacingTheRegistration()
+        {
+            const string Id = "updates/old-name";
+            const string UpdatedId = "updates/new-name";
+            yield return Start(true);
+            AddControlledCatalog(Id, updatedId: UpdatedId);
+            var original = Addressables.GetLocatorInfo(Id);
+            _provider.AutomaticHashes = true;
+            using var apply = _startup.Resources.ApplyCatalogUpdatesAsync(new[] { Id });
+            yield return Wait(apply);
+            var updated = original.Locator;
+            _locators.Add(updated);
+            Assert.That(updated.LocatorId, Is.EqualTo(UpdatedId));
+            Assert.That(Addressables.GetLocatorInfo(UpdatedId), Is.SameAs(original));
+            Assert.That(apply.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), apply.Error?.ToString());
+            Assert.That(apply.TakeResult(), Is.True);
+        }
+
+        [UnityTest]
         public IEnumerator CheckWithMissingPackedCatalogHash_FailsInsteadOfReportingNoUpdate()
         {
             yield return Start();
@@ -858,7 +1076,7 @@ namespace YLFramework.Tests.Resource
             return catalog;
         }
 
-        private void AddControlledCatalog(string id)
+        private void AddControlledCatalog(string id, string localHash = "old", string updatedId = null)
         {
             if (_provider == null)
             {
@@ -868,11 +1086,11 @@ namespace YLFramework.Tests.Resource
             var hashes = Enumerable.Range(0, (int)ContentCatalogProvider.DependencyHashIndex.Count)
                 .Select(index => (IResourceLocation)new ResourceLocationBase(id + "/hash/" + index,
                     id + "/hash/" + index, _provider.ProviderId, typeof(string))).ToArray();
-            var location = new ResourceLocationBase(id, id, _provider.ProviderId, typeof(IResourceLocator), hashes);
+            var location = new ResourceLocationBase(updatedId ?? id, id, _provider.ProviderId, typeof(IResourceLocator), hashes);
             var locator = new ResourceLocationMap(id);
             _locators.Add(locator);
-            Addressables.AddResourceLocator(locator, "old", location);
-            Assert.That(Addressables.GetLocatorInfo(id).CanUpdateContent, Is.True,
+            Addressables.AddResourceLocator(locator, localHash, location);
+            Assert.That(Addressables.GetLocatorInfo(id).CanUpdateContent, Is.EqualTo(!string.IsNullOrEmpty(localHash)),
                 "The test catalog must satisfy this Addressables version's official dependency contract.");
         }
 

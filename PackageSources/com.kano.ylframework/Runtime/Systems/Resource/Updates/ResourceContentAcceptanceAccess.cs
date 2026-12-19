@@ -1,7 +1,3 @@
-using System.Runtime.CompilerServices;
-
-[assembly: InternalsVisibleTo("YLFramework.ResourceUpdates.Fixture")]
-
 #if YL_RESOURCE_PUBLIC_DELIVERY_PROBE
 namespace YLFramework.Resource
 {

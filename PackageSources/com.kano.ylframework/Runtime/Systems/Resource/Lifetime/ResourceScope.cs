@@ -378,10 +378,10 @@ namespace YLFramework.Resource
                     gatesOpened = true;
                 }
                 ResourceRequest<bool> close;
-                var synchronous = lease as ISynchronousResourceLease;
-                if (synchronous != null)
+                var budgeted = lease as IBudgetedResourceLease;
+                if (budgeted != null)
                 {
-                    while (!_system.TryCloseSynchronousLease(synchronous, out close))
+                    while (!_system.TryCloseBudgetedLease(budgeted, out close))
                     {
                         yield return null;
                         if (lease.IsSettled)
@@ -401,7 +401,7 @@ namespace YLFramework.Resource
 
                 using (close)
                 {
-                    if (synchronous == null || !close.IsDone)
+                    if (budgeted == null || !close.IsDone)
                     {
                         yield return close;
                     }
@@ -570,6 +570,10 @@ namespace YLFramework.Resource
                             Remove();
                             foreach (var request in _waiting.ToArray())
                             {
+                                if (!request.IsDone && done.IsAssetContentFailure)
+                                {
+                                    request.MarkAssetContentFailure(done.Error, done.IsAssetLocationMissing);
+                                }
                                 request.SetFailure(done.Status, done.Error);
                                 request.NotifyCompletion();
                             }

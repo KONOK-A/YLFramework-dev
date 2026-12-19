@@ -21,6 +21,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.ResourceLocators;
+using UnityEngine.AddressableAssets.ResourceProviders;
 using UnityEngine.ResourceManagement;
 using UnityEngine.ResourceManagement.Exceptions;
 using UnityEngine.ResourceManagement.ResourceLocations;
@@ -409,6 +410,11 @@ namespace YLFramework.Tests.ResourceBuild
             var scene = example.scene;
             var cueLabel = example.audioPreloadLabel;
             var project = Settings().FindAssetEntry(message.AssetGUID).address.Split('/')[0];
+            example.audioProjects = new[] { "invalid/project" };
+            Assert.Throws<ArgumentException>(() => example.ValidateReferences());
+            Assert.Throws<ArgumentException>(() => example.StartExampleAsync());
+            Assert.That(example.Startup, Is.Null);
+            Assert.That(ResourceSystem.Current, Is.Null);
             example.audioProjects = new[] { project };
             var run = example.StartExampleAsync();
             Assert.That(run.IsCompleted, Is.False);
@@ -435,7 +441,7 @@ namespace YLFramework.Tests.ResourceBuild
             CollectionAssert.AreEquivalent(new[] { "Core.ApplicationScenes", label, label + "/preview" },
                 _lastSystem.GetDiagnostics().Scopes.Select(scope => scope.Owner));
             Assert.That(_lastSystem.GetDiagnostics().LeaseCount, Is.GreaterThan(0));
-            Assert.That(example.Startup.AudioProviders.Keys, Is.EquivalentTo(new[] { project }));
+            Assert.That(_lastSystem.GetAudioClipProvider(project), Is.SameAs(_lastSystem.GetAudioClipProvider(project)));
             Assert.That(CoreResourceAccess.Provider, Is.SameAs(example.Startup.CoreProvider));
             Assert.That(example.Startup.CoreProvider, Is.Not.Null);
             Assert.That(SceneManager.GetSceneByPath(Bootstrap).isLoaded && SceneManager.GetSceneByPath(Business).isLoaded, Is.True);
@@ -674,6 +680,16 @@ namespace YLFramework.Tests.ResourceBuild
             yield return new EnterPlayMode();
             var error = new OperationCanceledException("sample-preview-provider-canceled");
             yield return VerifyRejectedPreview(ResourceError.LoadFailed, null, error);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator PreviewProviderSessionFailureDoesNotDegrade()
+        {
+            PreparePlay();
+            yield return new EnterPlayMode();
+            var error = new ResourceException(ResourceError.SessionUnavailable, "sample-preview-provider-session");
+            yield return VerifyRejectedPreview(ResourceError.SessionUnavailable, null, error);
             yield return new ExitPlayMode();
         }
 
@@ -1333,6 +1349,128 @@ namespace YLFramework.Tests.ResourceBuild
             stop.GetAwaiter().GetResult();
             AssertClosed(_lastSystem);
             Assert.That(CoreResourceAccess.Provider, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator StopDuringCatalogCheckDrainsWithoutApplyOrCoreBinding()
+        {
+            PreparePlay();
+            yield return new EnterPlayMode();
+            yield return CancelDuringCatalogCheck(stopExample: true);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator CallerCancellationDuringCatalogCheckDrainsWithoutApplyOrCoreBinding()
+        {
+            PreparePlay();
+            yield return new EnterPlayMode();
+            yield return CancelDuringCatalogCheck(stopExample: false);
+            yield return new ExitPlayMode();
+        }
+
+        private static IEnumerator CancelDuringCatalogCheck(bool stopExample)
+        {
+            const string Id = "sample/cancel-startup";
+            var example = Example();
+            example.startupCatalogId = Id;
+            example.bindCoreResourceProvider = true;
+            using var cancellation = new CancellationTokenSource();
+            var run = example.StartExampleAsync(cancellation.Token);
+            var startup = example.Startup;
+            yield return Wait(() => startup.OwnsResourceSystem || run.IsCompleted, "sample startup");
+            _lastSystem = ResourceSystem.GetOwnedSystem(startup);
+            Assert.That(_lastSystem, Is.Not.Null, run.Exception?.ToString());
+            var provider = new GatedCatalogProvider();
+            var locator = new ResourceLocationMap(Id);
+            var providers = Addressables.ResourceManager.ResourceProviders;
+            providers.Add(provider);
+            try
+            {
+                // 受控启动要求先由样例完成官方初始化，再加入仅在内存中响应的目录。
+                using var registration = _lastSystem.AddTick(() =>
+                {
+                    if (!Addressables.ResourceLocators.Any() || Addressables.GetLocatorInfo(Id) != null)
+                    {
+                        return;
+                    }
+                    var hashes = Enumerable.Range(0, (int)ContentCatalogProvider.DependencyHashIndex.Count)
+                        .Select(i => (IResourceLocation)new ResourceLocationBase(Id + i, Id + i, provider.ProviderId,
+                            typeof(string))).ToArray();
+                    Addressables.AddResourceLocator(locator, "old",
+                        new ResourceLocationBase(Id, Id, provider.ProviderId, typeof(IResourceLocator), hashes));
+                });
+                yield return Wait(() => provider.Pending.HasValue || run.IsCompleted, "pending catalog check");
+                Assert.That(provider.Pending.HasValue, Is.True, run.Exception?.ToString());
+                using var observer = startup.StartAsync();
+                var isBound = false;
+                observer.Completed += _ => isBound = CoreResourceAccess.Provider != null;
+                Task stop = null;
+                if (stopExample)
+                {
+                    stop = example.StopExampleAsync();
+                }
+                else
+                {
+                    cancellation.Cancel();
+                }
+                Assert.That(run.IsCompleted, Is.False);
+                Assert.That(stop?.IsCompleted, Is.Not.True);
+                provider.CompleteCheck();
+                yield return Wait(() => run.IsCompleted && (stop == null || stop.IsCompleted), "startup cleanup");
+                stop?.GetAwaiter().GetResult();
+                Assert.That(provider.AppliedLocator, Is.Null, "Stopping during Check must not start Apply.");
+                Assert.That(isBound, Is.False);
+                Assert.That(run.IsCanceled, Is.True, run.Exception?.ToString());
+                Assert.That(startup.OwnsResourceSystem, Is.False);
+                AssertClosed(_lastSystem);
+            }
+            finally
+            {
+                provider.CompleteCheck();
+                Addressables.RemoveResourceLocator(locator);
+                if (provider.AppliedLocator != null)
+                {
+                    Addressables.RemoveResourceLocator(provider.AppliedLocator);
+                }
+                providers.Remove(provider);
+            }
+        }
+
+        private sealed class GatedCatalogProvider : ResourceProviderBase
+        {
+            public ProvideHandle? Pending;
+            public IResourceLocator AppliedLocator;
+            private bool _isReleased;
+
+            public GatedCatalogProvider() => Initialize(Guid.NewGuid().ToString("N"), null);
+            public override bool CanProvide(Type type, IResourceLocation location) => true;
+            public override Type GetDefaultType(IResourceLocation location) => location.ResourceType;
+
+            public override void Provide(ProvideHandle handle)
+            {
+                if (handle.Type != typeof(string))
+                {
+                    AppliedLocator = new ResourceLocationMap(handle.Location.PrimaryKey);
+                    handle.Complete<object>(AppliedLocator, true, null);
+                }
+                else if (_isReleased)
+                {
+                    handle.Complete("new", true, null);
+                }
+                else
+                {
+                    Pending = handle;
+                }
+            }
+
+            public void CompleteCheck()
+            {
+                _isReleased = true;
+                var hash = Pending;
+                Pending = null;
+                hash?.Complete("new", true, null);
+            }
         }
 
         [UnityTest]

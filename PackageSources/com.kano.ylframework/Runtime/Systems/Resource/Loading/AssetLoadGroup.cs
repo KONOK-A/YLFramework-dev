@@ -22,7 +22,7 @@ namespace YLFramework.Resource
             _cancellationMessage = cancellationMessage;
         }
 
-        internal void Load(ResourceSystem resources, ResourceAddress address, string coldMessage)
+        internal T Load(ResourceSystem resources, ResourceAddress address, string coldMessage)
         {
             if (resources == null)
             {
@@ -34,10 +34,10 @@ namespace YLFramework.Resource
             {
                 throw new ResourceException(ResourceError.InProgress, coldMessage + address.ToKey());
             }
-            Register(lease, generation);
+            return Register(lease, generation);
         }
 
-        internal async Task LoadAsync(ResourceSystem resources, ResourceAddress address)
+        internal async Task<T> LoadAsync(ResourceSystem resources, ResourceAddress address)
         {
             int generation = Generation;
             using var request = resources.AcquireAssetAsync<T>(address);
@@ -46,7 +46,7 @@ namespace YLFramework.Resource
             _pending.Add(request);
             try
             {
-                Register(await request, generation);
+                return Register(await request, generation);
             }
             finally
             {
@@ -54,14 +54,16 @@ namespace YLFramework.Resource
             }
         }
 
-        private void Register(AssetLease<T> lease, int generation)
+        private T Register(AssetLease<T> lease, int generation)
         {
             bool accepted = false;
             try
             {
                 RequireCurrent(generation);
+                var root = lease.Asset;
                 accepted = _tryRegister(lease);
                 RequireCurrent(generation);
+                return root;
             }
             finally
             {

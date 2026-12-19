@@ -222,6 +222,16 @@ namespace YLFramework.Resource
                     throw handle.OperationException ?? new InvalidOperationException("Addressables initialization failed.");
                 if (State != ResourceSystemState.Initializing || _ended)
                     throw new ResourceException(ResourceError.Canceled, "Startup was stopped during initialization.");
+                if (_startup.StartupCatalogId != null)
+                {
+                    // 等官方初始化的完成通知和自动释放结束，再发起目录操作。此时尚未开放业务入口。
+                    yield return null;
+                    yield return PrepareSelectedCatalog(_startup.StartupCatalogId);
+                    if (State != ResourceSystemState.Initializing || !IsSessionActive)
+                    {
+                        throw new ResourceException(ResourceError.Canceled, "Startup was stopped during catalog preparation.");
+                    }
+                }
                 contentBoot?.ValidateOfficial(handle.Result);
                 InitializeImageProvider();
                 contentBoot?.Commit(_contentStartupCancellation.Token);
@@ -313,7 +323,7 @@ namespace YLFramework.Resource
             if (!request.IsDone)
             {
                 scope?.BeginAssetWork();
-                Run(AcquireRoutine(key, request, scope), error => Fail(request, scope == null ? error : ScopedAssetError(error)));
+                Run(AcquireRoutine(key, request, scope), error => Fail(request, error));
             }
             return request;
         }
@@ -349,9 +359,7 @@ namespace YLFramework.Resource
                     if (locations == null || locations.Count == 0)
                     {
                         var missing = new ResourceException(ResourceError.AddressNotFound, "An asset key must resolve to exactly one location: " + key);
-                        if (scope != null)
-                            throw new ScopedAssetContentFailure(missing);
-                        request.MissingAssetLocationError = missing;
+                        request.MarkAssetContentFailure(missing, missingLocation: true);
                         throw missing;
                     }
                     throw CreateAmbiguousAssetError(key, typeof(T), locations);
@@ -461,7 +469,19 @@ namespace YLFramework.Resource
                 owner.ObserveWork(false);
                 RequireAvailable();
                 if (handle.Status != AsyncOperationStatus.Succeeded)
-                    throw AssetProviderError(scope, location, handle.OperationException, key);
+                {
+                    var cause = handle.OperationException;
+                    if (cause == null)
+                    {
+                        throw new InvalidOperationException("Asset loading failed: " + key);
+                    }
+                    var error = Wrap(cause);
+                    if (IsProviderContentFailure(cause))
+                    {
+                        request.MarkAssetContentFailure(error, missingLocation: false);
+                    }
+                    throw error;
+                }
                 if (!handle.Result)
                     throw new ResourceException(ResourceError.LoadFailed, "The loaded Unity object is missing: " + key);
                 var lease = new AssetLease<T>(this, key, owner, location);
@@ -475,47 +495,20 @@ namespace YLFramework.Resource
             }
         }
 
-        private static Exception AssetProviderError(ResourceScope scope, IResourceLocation location, Exception cause, string key)
-        {
-            if (scope == null || cause == null || !IsProviderContentFailure(cause))
-                return cause ?? new InvalidOperationException("Asset loading failed: " + key);
-            var provider = new ProviderException(cause.Message, location, cause);
-            var original = cause as ResourceException;
-            return new ScopedAssetContentFailure(new ResourceException(original?.Kind ?? ResourceError.LoadFailed,
-                cause.Message, provider, original?.Address, original?.SourceId));
-        }
-
         private static bool IsProviderContentFailure(Exception error)
         {
             if (error is OperationCanceledException or UnknownResourceProviderException ||
                 error is ResourceException resource &&
                 resource.Kind is not (ResourceError.AddressNotFound or ResourceError.TypeMismatch or ResourceError.LoadFailed))
-                return false;
-            // Addressables reports dependency failures as inner causes. Keep the official chain intact.
-            if (error is AggregateException aggregate)
-                return aggregate.InnerExceptions.Count != 0 && aggregate.InnerExceptions.All(IsProviderContentFailure);
-            return error.InnerException == null || IsProviderContentFailure(error.InnerException);
-        }
-
-        private static ResourceException ScopedAssetError(Exception error)
-        {
-            if (error is ScopedAssetContentFailure content)
-                return content.Error;
-            var failure = Wrap(error);
-            if (failure.InnerException is ProviderException ||
-                (failure.Kind == ResourceError.AddressNotFound && failure.InnerException == null))
-                return new ResourceException(failure.Kind, failure.Message, failure, failure.Address, failure.SourceId);
-            return failure;
-        }
-
-        // This never leaves the load routine. It survives unwinding the handles before notifying the request.
-        private sealed class ScopedAssetContentFailure : Exception
-        {
-            internal ResourceException Error
             {
-                get;
+                return false;
             }
-            internal ScopedAssetContentFailure(ResourceException error) : base(error.Message, error) => Error = error;
+            // 官方依赖失败可以包含多个原因。有任何不可降级的错误时保留整个失败。
+            if (error is AggregateException aggregate)
+            {
+                return aggregate.InnerExceptions.Count != 0 && aggregate.InnerExceptions.All(IsProviderContentFailure);
+            }
+            return error.InnerException == null || IsProviderContentFailure(error.InnerException);
         }
 
         /// <summary>只增持项目地址对应的就绪资产，成功后调用方负责归还独立租约。</summary>
@@ -639,7 +632,7 @@ namespace YLFramework.Resource
             _work.Add(new Job(routine, failed));
         }
 
-        internal bool TryCloseSynchronousLease(ISynchronousResourceLease lease, out ResourceRequest<bool> close)
+        internal bool TryCloseBudgetedLease(IBudgetedResourceLease lease, out ResourceRequest<bool> close)
         {
             if (_synchronousClosesThisTick >= SynchronousClosesPerTick || _synchronousCloseTicks >= _synchronousCloseBudgetTicks)
             {
@@ -842,7 +835,7 @@ namespace YLFramework.Resource
                 _update = null;
                 if (ReferenceEquals(_authority, this))
                     _authority = null;
-                _startup.OnServiceStopped(this);
+                _startup.WithdrawResources(this);
                 CompleteStops(null);
             }
             finally
@@ -902,6 +895,7 @@ namespace YLFramework.Resource
                 return;
             _ended = true;
             State = ResourceSystemState.Invalidated;
+            _startup.WithdrawResources(this);
             _contentStartupCancellation?.Cancel();
             var stopping = SetStopResults(new ResourceException(ResourceError.SessionUnavailable, "The resource session ended."),
                 ResourceRequestStatus.Invalidated);
@@ -941,7 +935,6 @@ namespace YLFramework.Resource
             if (_leases.Count == 0 && _work.Count == 0 && _drains.Count == 0 && !HasInstanceWork && !HasImageWork)
             {
                 _drainingSessions.Remove(this);
-                _startup.OnServiceStopped(this);
             }
         }
 
@@ -1036,7 +1029,22 @@ namespace YLFramework.Resource
             : new ResourceException(ResourceError.SessionUnavailable, "ResourceSystem is not accepting new work.");
 
         internal void CheckThread() => AssertThread();
-        internal static ResourceSystem GetOwnedSystem(ResourceStartup startup) => _authority != null && ReferenceEquals(_authority._startup, startup) ? _authority : null;
+        internal static ResourceSystem GetOwnedSystem(ResourceStartup startup)
+        {
+            // 禁用 Domain Reload 时，同一个启动者可以在旧会话排空前进入下一次 Play。
+            if (_authority != null && ReferenceEquals(_authority._startup, startup))
+            {
+                return _authority;
+            }
+            foreach (var retired in _drainingSessions)
+            {
+                if (ReferenceEquals(retired._startup, startup))
+                {
+                    return retired;
+                }
+            }
+            return null;
+        }
         internal static void CheckStartupThread() => AssertThread();
         private static void AssertThread()
         {

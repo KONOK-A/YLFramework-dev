@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using YLFramework.Audio;
+using YLFramework.Core;
 
 namespace YLFramework.Resource
 {
@@ -10,45 +9,53 @@ namespace YLFramework.Resource
     {
         private readonly ResourceConfiguration _configuration;
         private readonly bool _bindCore;
-        private readonly string[] _audioProjects;
         private readonly List<ResourceRequest<ResourceStartup>> _waiters = new();
-        private bool _starting;
-        private bool _started;
+        private bool _isStarting;
 
-        /// <summary>成功初始化后借读资源服务，不自动取得任何业务资产。</summary>
+        /// <summary>初始化和所选装配均成功后，供业务借读的资源服务。</summary>
         public ResourceSystem Resources
         {
             get; private set;
         }
-        /// <summary>当前是否仍拥有本服务的停止责任。</summary>
-        public bool OwnsResourceSystem => Resources != null;
-        /// <summary>本入口明确请求的 Core 绑定。</summary>
+        /// <summary>本入口仍有启动、运行、失败待停止或旧会话排空中的资源服务。</summary>
+        public bool OwnsResourceSystem => ResourceSystem.GetOwnedSystem(this) != null;
+        /// <summary>本入口安装的 Core 适配器。当前绑定可能已由应用显式替换。</summary>
         public CoreResourceProvider CoreProvider
         {
             get; private set;
         }
-        /// <summary>按业务命名空间装配的音频提供者，不拥有 Audio 系统生命周期。</summary>
-        public IReadOnlyDictionary<string, ResourceAudioClipProvider> AudioProviders
+        /// <summary>明确选择的官方 Catalog ID。未选择时不自动检查。</summary>
+        public string StartupCatalogId
         {
-            get; private set;
-        } =
-            new Dictionary<string, ResourceAudioClipProvider>();
+            get;
+        }
+        /// <summary>成功启动后，指定目录发生变化为 true，已是最新为 false，未选择或尚未交付为 null。</summary>
+        public bool? StartupCatalogUpdated => Resources?.StartupCatalogUpdated;
 
         /// <summary>只记录选项，不在构造或读取属性时初始化。</summary>
-        public ResourceStartup(ResourceConfiguration configuration = null, bool bindCoreResourceProvider = true, IEnumerable<string> audioProjects = null)
+        public ResourceStartup(ResourceConfiguration configuration = null, bool bindCoreResourceProvider = true,
+            string startupCatalogId = null)
         {
-            _configuration = configuration ?? new ResourceConfiguration();
+            _configuration = configuration ?? new ResourceConfiguration(enableStartupCatalogUpdates: startupCatalogId != null);
+            if (startupCatalogId != null &&
+                (string.IsNullOrWhiteSpace(startupCatalogId) || !_configuration.EnableStartupCatalogUpdates))
+            {
+                throw new ArgumentException("Select an exact catalog ID with controlled startup updates enabled.",
+                    nameof(startupCatalogId));
+            }
             _bindCore = bindCoreResourceProvider;
-            _audioProjects = (audioProjects ?? Array.Empty<string>()).Distinct(StringComparer.Ordinal).ToArray();
+            StartupCatalogId = startupCatalogId;
         }
 
         /// <summary>应用组合根明确选择签名内容事务。须先于所有业务 Addressables 使用者启动。</summary>
-        public ResourceStartup(ResourceConfiguration configuration, bool bindCoreResourceProvider, IEnumerable<string> audioProjects,
-            ResourceContentUpdates contentUpdates) : this(configuration, bindCoreResourceProvider, audioProjects)
+        public ResourceStartup(ResourceConfiguration configuration, bool bindCoreResourceProvider,
+            ResourceContentUpdates contentUpdates) : this(configuration, bindCoreResourceProvider)
         {
             ContentUpdates = contentUpdates ?? throw new ArgumentNullException(nameof(contentUpdates));
             if (_configuration.EnableStartupCatalogUpdates)
+            {
                 throw new ArgumentException($"Signed startup owns the Catalog. Set {nameof(ResourceConfiguration.EnableStartupCatalogUpdates)} to false.", nameof(configuration));
+            }
         }
 
         /// <summary>应用显式启用的签名内容事务。</summary>
@@ -62,16 +69,18 @@ namespace YLFramework.Resource
         {
             ResourceSystem.CheckStartupThread();
             var request = new ResourceRequest<ResourceStartup>();
-            if (_started && Resources?.State == ResourceSystemState.Ready && Resources.IsSessionActive)
+            if (Resources?.State == ResourceSystemState.Ready && Resources.IsSessionActive)
             {
                 SetStartResult(request, Resources);
                 return request;
             }
             _waiters.Add(request);
             request.Attach(() => _waiters.Remove(request), null);
-            if (_starting)
+            if (_isStarting)
+            {
                 return request;
-            _starting = true;
+            }
+            _isStarting = true;
             var initialization = ResourceSystem.InitializeAsync(_configuration, this);
             initialization.Completed += done =>
             {
@@ -81,13 +90,15 @@ namespace YLFramework.Resource
                 try
                 {
                     if (done.Status != ResourceRequestStatus.Succeeded)
+                    {
                         throw done.Error;
-                    Resources = done.TakeResult();
-                    var audioProviders = _audioProjects.ToDictionary(project => project, project => Resources.GetAudioClipProvider(project), StringComparer.Ordinal);
+                    }
+                    var initialized = done.TakeResult();
                     if (_bindCore)
-                        CoreProvider = Resources.BindCoreResourceProvider(replaceExisting: false);
-                    AudioProviders = audioProviders;
-                    _started = true;
+                    {
+                        CoreProvider = initialized.BindCoreResourceProvider(replaceExisting: false);
+                    }
+                    Resources = initialized;
                 }
                 catch (Exception failure)
                 {
@@ -96,7 +107,7 @@ namespace YLFramework.Resource
                 finally
                 {
                     done.Dispose();
-                    _starting = false;
+                    _isStarting = false;
                 }
                 var waiters = _waiters.ToArray();
                 _waiters.Clear();
@@ -104,9 +115,13 @@ namespace YLFramework.Resource
                 foreach (var waiter in waiters)
                 {
                     if (error == null)
+                    {
                         SetStartResult(waiter, service);
+                    }
                     else
+                    {
                         waiter.SetFailure(failureStatus, ResourceSystem.Wrap(error));
+                    }
                     waiter.NotifyCompletion();
                 }
             };
@@ -119,26 +134,38 @@ namespace YLFramework.Resource
             {
                 return;
             }
-            if (!CanDeliver(service))
+            var error = GetDeliveryError(service);
+            if (error != null)
             {
-                request.SetFailure(ResourceRequestStatus.Invalidated, StartupResultExpired());
+                var status = error.Kind == ResourceError.SessionUnavailable
+                    ? ResourceRequestStatus.Invalidated : ResourceRequestStatus.Failed;
+                request.SetFailure(status, error);
                 return;
             }
             request.ValidateBeforeTake = () =>
             {
-                if (!CanDeliver(service))
+                if (GetDeliveryError(service) is { } failure)
                 {
-                    throw StartupResultExpired();
+                    throw failure;
                 }
             };
             request.SetSuccess(this);
         }
 
-        private bool CanDeliver(ResourceSystem service) =>
-            ReferenceEquals(Resources, service) && service?.State == ResourceSystemState.Ready && service.IsSessionActive;
-
-        private static ResourceException StartupResultExpired() =>
-            new(ResourceError.SessionUnavailable, "The resource service ended before its startup result was delivered.");
+        private ResourceException GetDeliveryError(ResourceSystem service)
+        {
+            if (!ReferenceEquals(Resources, service) || service?.State != ResourceSystemState.Ready || !service.IsSessionActive)
+            {
+                return new ResourceException(ResourceError.SessionUnavailable,
+                    "The resource service ended before its startup result was delivered.");
+            }
+            if (_bindCore && !ReferenceEquals(CoreResourceAccess.Provider, CoreProvider))
+            {
+                return new ResourceException(ResourceError.ConfigurationConflict,
+                    "The Core resource provider installed by this startup is no longer bound.");
+            }
+            return null;
+        }
 
         /// <summary>冻结新工作并请求停止，不强行销毁调用者仍持有的内容。</summary>
         /// <returns>独立租约未归还时请求失败，await 抛出 Kind 为 ResourceError.Busy 的 ResourceException。</returns>
@@ -146,33 +173,18 @@ namespace YLFramework.Resource
         public ResourceRequest<bool> StopAsync()
         {
             ResourceSystem.CheckStartupThread();
-            if (Resources == null)
-            {
-                var current = ResourceSystem.GetOwnedSystem(this);
-                if (current == null)
-                    return ResourceSystem.Success(true);
-                Resources = current;
-            }
-            var service = Resources;
-            var request = service.ShutdownAsync(this);
-            request.Completed += done =>
-            {
-                if (done.Status == ResourceRequestStatus.Succeeded)
-                {
-                    OnServiceStopped(service);
-                }
-            };
-            return request;
+            var service = ResourceSystem.GetOwnedSystem(this);
+            return service == null ? ResourceSystem.Success(true) : service.ShutdownAsync(this);
         }
 
-        internal void OnServiceStopped(ResourceSystem system)
+        internal void WithdrawResources(ResourceSystem system)
         {
             if (!ReferenceEquals(Resources, system))
+            {
                 return;
-            _started = false;
+            }
             Resources = null;
             CoreProvider = null;
-            AudioProviders = new Dictionary<string, ResourceAudioClipProvider>();
         }
 
         /// <summary>仅发起停止；需要确认清理完成或 Busy 时必须等待 StopAsync。</summary>

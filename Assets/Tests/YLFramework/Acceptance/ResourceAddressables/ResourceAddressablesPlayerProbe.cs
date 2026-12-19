@@ -127,6 +127,8 @@ namespace YLFramework.Acceptance
             public int vSyncCount, targetFrameRate;
             public string processor, graphicsDevice;
             public ScopeCloseSample[] cases;
+            public ScopeCloseSample rent;
+            public ScopeCloseSample instantiate;
         }
 
         [Serializable]
@@ -134,6 +136,7 @@ namespace YLFramework.Acceptance
         {
             public int leases;
             public int distinctAssets;
+            public int distinctInstances;
             public long closeWallTicks;
             public long maxSliceReleaseTicks;
             public ScopeCloseSlice[] slices;
@@ -925,55 +928,102 @@ namespace YLFramework.Acceptance
                 Require(ready.ScopeCount == 1 && ready.LeaseCount == count && ready.RequestCount == 0 &&
                     ready.DrainingHandleCount == 0 && ready.Errors.Count == 0 && ready.Leases.All(item => item.Owner == scope.OwnerLabel),
                     "Only the preloaded Scope's settled inputs may enter the close window.");
-                var slices = new List<ScopeCloseSlice>(count);
-                yield return null;
-                var requestFrame = Time.frameCount;
-                var remaining = _system.ActiveLeaseCount;
-                var started = Stopwatch.GetTimestamp();
-                using var close = scope.CloseAsync();
-                var sampledCompletion = false;
-                using (_system.AddTick(() =>
+                yield return CaptureCloseSlices(scope, count, 0, false, sample =>
                 {
-                    if (sampledCompletion)
-                    {
-                        return;
-                    }
-                    var current = _system.ActiveLeaseCount;
-                    slices.Add(new ScopeCloseSlice
-                    {
-                        frame = Time.frameCount, released = remaining - current, releaseTicks = _system.SynchronousCloseTicks
-                    });
-                    remaining = current;
-                    sampledCompletion = close.IsDone;
-                }))
-                {
-                    while (!sampledCompletion)
-                    {
-                        yield return null;
-                        Require(Stopwatch.GetTimestamp() - started < 45 * Stopwatch.Frequency && slices.Count <= count,
-                            "Scope close did not complete within the observation window.");
-                    }
-                }
-                var closeWallTicks = Stopwatch.GetTimestamp() - started;
-                Require(close.TakeResult() && slices.Count > 0 && slices[0].frame == requestFrame + 1 &&
-                    remaining == 0 && IsMeasurementDrained(_system.GetDiagnostics()),
-                    "Scope close did not settle every preloaded lease.");
-                cases.Add(new ScopeCloseSample
-                {
-                    leases = count, distinctAssets = assets.Count, closeWallTicks = closeWallTicks,
-                    maxSliceReleaseTicks = slices.Max(slice => slice.releaseTicks), slices = slices.ToArray()
+                    sample.distinctAssets = assets.Count;
+                    cases.Add(sample);
                 });
+                Require(IsMeasurementDrained(_system.GetDiagnostics()), "TextAsset scope did not drain.");
             }
-            yield return StopMeasurementSystem();
-            _report.scopeClose = new ScopeCloseMeasurement
+            var measurements = new ScopeCloseMeasurement
             {
                 stopwatchFrequency = Stopwatch.Frequency, vSyncCount = QualitySettings.vSyncCount, targetFrameRate = Application.targetFrameRate,
                 processor = SystemInfo.processorType, graphicsDevice = SystemInfo.graphicsDeviceName, cases = cases.ToArray()
             };
+            yield return MeasureInstanceClose(100, true, sample => measurements.rent = sample);
+            yield return MeasureInstanceClose(8, false, sample => measurements.instantiate = sample);
+            yield return StopMeasurementSystem();
+            _report.scopeClose = measurements;
 #else
             throw new InvalidOperationException("Scope close measurement requires an acceptance Player build.");
 #endif
         }
+
+#if YL_RESOURCE_ADDRESSABLES_ACCEPTANCE
+        private IEnumerator MeasureInstanceClose(int count, bool reusable, Action<ScopeCloseSample> record)
+        {
+            using var loading = _system.AcquireAssetAsync<GameObject>(PrefabKey);
+            yield return Wait(loading);
+            using var prefab = loading.TakeResult();
+            using var cache = _system.GetOrCreateInstanceCache(prefab);
+            cache.MaxCapacity = count;
+            var anchors = _system.ActiveLeaseCount;
+            using var scope = _system.CreateScope(reusable ? "scope-close-rent" : "scope-close-instantiate");
+            var objects = new HashSet<GameObject>();
+            for (var index = 0; index < count; index++)
+            {
+                var instance = scope.Own(reusable ? cache.Rent() : _system.Instantiate(prefab));
+                Require(objects.Add(instance.GameObject), "Each measured checkout must own a distinct instance.");
+            }
+            yield return CaptureCloseSlices(scope, count, anchors, !reusable, sample =>
+            {
+                sample.distinctAssets = 1;
+                sample.distinctInstances = objects.Count;
+                record(sample);
+            });
+            Require(reusable
+                ? cache.CachedCount == count && objects.All(value => value && !value.activeInHierarchy)
+                : cache.CachedCount == 0 && objects.All(value => !value),
+                "The instance close did not reach the expected idle or destroyed state.");
+            cache.Dispose();
+            prefab.Dispose();
+            yield return WaitForMeasurementDrain(scope.OwnerLabel);
+            Require(objects.All(value => !value), "Retiring the measurement cache left live instances.");
+        }
+
+        private IEnumerator CaptureCloseSlices(ResourceScope scope, int count, int anchors, bool deferred,
+            Action<ScopeCloseSample> record)
+        {
+            var slices = new List<ScopeCloseSlice>(count);
+            yield return null;
+            var requestFrame = Time.frameCount;
+            var remaining = _system.ActiveLeaseCount - anchors;
+            Require(remaining == count, "The scope must own exactly the measured workload.");
+            var started = Stopwatch.GetTimestamp();
+            using var close = scope.CloseAsync();
+            var sampledCompletion = false;
+            using (_system.AddTick(() =>
+            {
+                if (sampledCompletion)
+                {
+                    return;
+                }
+                var current = _system.ActiveLeaseCount - anchors;
+                slices.Add(new ScopeCloseSlice
+                {
+                    frame = Time.frameCount, released = remaining - current, releaseTicks = _system.SynchronousCloseTicks
+                });
+                remaining = current;
+                sampledCompletion = close.IsDone;
+            }))
+            {
+                while (!sampledCompletion)
+                {
+                    yield return null;
+                    Require(Stopwatch.GetTimestamp() - started < 45 * Stopwatch.Frequency && (deferred || slices.Count <= count),
+                        "Scope close did not complete within the observation window.");
+                }
+            }
+            var closeWallTicks = Stopwatch.GetTimestamp() - started;
+            Require(close.TakeResult() && slices.Count > 0 && slices[0].frame == requestFrame + 1 && remaining == 0,
+                "Scope close did not settle every measured lease.");
+            record(new ScopeCloseSample
+            {
+                leases = count, closeWallTicks = closeWallTicks,
+                maxSliceReleaseTicks = slices.Max(slice => slice.releaseTicks), slices = slices.ToArray()
+            });
+        }
+#endif
 
         private IEnumerator MeasurePerformance(bool bare)
         {

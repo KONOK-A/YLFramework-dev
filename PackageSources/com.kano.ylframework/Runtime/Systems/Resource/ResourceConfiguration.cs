@@ -16,7 +16,7 @@ namespace YLFramework.Resource
         {
             get;
         }
-        /// <summary>显式组织受控启动更新。组合根承诺本方最先初始化且没有外部并发 Init/Check/Update；本选项不自动证明全进程顺序。</summary>
+        /// <summary>允许手动应用目录更新。仅当 ResourceStartup 另行指定 Catalog ID 时才自动检查和应用。组合根承诺本方最先初始化且没有外部并发 Init/Check/Update；本选项不自动证明全进程顺序。</summary>
         public bool EnableStartupCatalogUpdates
         {
             get;

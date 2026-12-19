@@ -8,7 +8,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
-using UnityEngine.ResourceManagement.Exceptions;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using YLFramework.Audio;
@@ -37,7 +36,7 @@ namespace YLFramework.Samples.Resource
         public string contentProjectId;
         [Tooltip("可选的 Catalog ID。仅当此组件首先初始化 Addressables 且已禁用启动时自动检查时填写。")]
         public string startupCatalogId;
-        [Tooltip("可选音频地址命名空间；登记 Provider 不代表已经播放或拥有 Audio 系统。")]
+        [Tooltip("启动前校验这些音频项目名，仅检查格式，不加载或预热音频。")]
         public string[] audioProjects = Array.Empty<string>();
 
         private static readonly HashSet<Session> _pendingShutdowns = new HashSet<Session>();
@@ -93,14 +92,9 @@ namespace YLFramework.Samples.Resource
             var cueLabel = string.IsNullOrEmpty(audioPreloadLabel) ? null : audioPreloadLabel;
             var projectId = string.IsNullOrEmpty(contentProjectId) ? null : contentProjectId;
             var catalogId = string.IsNullOrEmpty(startupCatalogId) ? null : startupCatalogId;
-            var projects = (audioProjects ?? Array.Empty<string>()).ToArray();
-            foreach (var project in projects)
-            {
-                _ = new ResourceAddress(project, "audio");
-            }
             var session = new Session
             {
-                Startup = new ResourceStartup(new ResourceConfiguration(enableStartupCatalogUpdates: catalogId != null), bindCoreResourceProvider, projects),
+                Startup = new ResourceStartup(bindCoreResourceProvider: bindCoreResourceProvider, startupCatalogId: catalogId),
                 CallerToken = cancellation,
                 Cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellation, CancellationToken.None),
                 Owner = gameObject,
@@ -108,7 +102,7 @@ namespace YLFramework.Samples.Resource
             };
             _session = session;
             session.Business = LoadBusinessAsync(session, messageKey, dataKey, prefabKey, sceneKey, reusePrefab,
-                (projectId, catalogId, previewKey, hasCue, cueLabel));
+                (projectId, previewKey, hasCue, cueLabel));
             return ObserveStartAsync(session);
         }
 
@@ -127,26 +121,47 @@ namespace YLFramework.Samples.Resource
         [ContextMenu("YLFramework/样例/重试关闭待处理的资源会话")]
         private void RetryShutdowns() => Observe(RetryPendingShutdownsAsync());
 
+        private static async Task StartResourcesAsync(Session session, CancellationToken token)
+        {
+            var start = session.Startup.StartAsync();
+            var mainThread = Thread.CurrentThread;
+            var context = SynchronizationContext.Current;
+            void CancelStartup()
+            {
+                if (start.IsDone || !session.Startup.OwnsResourceSystem)
+                {
+                    return;
+                }
+                // 样例独占此启动入口。先冻结尚未开始的 Apply 和装配，再取消等待，关闭流程负责等实际排空。
+                session.StartupStop = session.Startup.StopAsync();
+                start.Cancel();
+            }
+
+            using var registration = token.Register(() =>
+            {
+                if (Thread.CurrentThread == mainThread)
+                {
+                    CancelStartup();
+                }
+                else
+                {
+                    context.Post(_ => CancelStartup(), null);
+                }
+            });
+            await start;
+        }
+
         private static async Task<string> LoadBusinessAsync(Session session, string messageKey, string dataKey,
             string prefabKey, string sceneKey, bool reuse,
-            (string Project, string Catalog, string Preview, bool Cue, string CueLabel) options)
+            (string Project, string Preview, bool Cue, string CueLabel) options)
         {
             // 先发布 Business Task，再允许用户组件回调重入 Stop/OnDestroy；所有 await 保留 Unity 主线程上下文。
             await Task.Yield();
             var token = session.Cancellation.Token;
             token.ThrowIfCancellationRequested();
-            await session.Startup.StartAsync();
+            await StartResourcesAsync(session, token);
             token.ThrowIfCancellationRequested();
             var resources = session.Resources = session.Startup.Resources;
-            if (options.Catalog != null)
-            {
-                var available = await resources.CheckForCatalogUpdatesAsync(token);
-                if (available.Contains(options.Catalog, StringComparer.Ordinal))
-                {
-                    await resources.ApplyCatalogUpdatesAsync(new[] { options.Catalog }, token);
-                }
-            }
-            token.ThrowIfCancellationRequested();
             session.Scope = resources.CreateScope(session.Label).BindToDestroy(session.Owner);
             var text = await session.Scope.LoadAssetAsync<TextAsset>(messageKey, token);
             var sameText = await session.Scope.LoadAssetAsync<TextAsset>(messageKey, token);
@@ -309,11 +324,7 @@ namespace YLFramework.Samples.Resource
                 {
                     asset = await request;
                 }
-                catch (ResourceException error) when (ReferenceEquals(error, request.Error) &&
-                    request.Status == ResourceRequestStatus.Failed && (
-                        (error.Kind == ResourceError.AddressNotFound && error.InnerException == null) ||
-                        (error.Kind is ResourceError.AddressNotFound or ResourceError.LoadFailed or ResourceError.TypeMismatch) &&
-                        error.InnerException is ProviderException))
+                catch (ResourceException error) when (request.IsAssetContentFailure && ReferenceEquals(error, request.Error))
                 {
                     contentError = error;
                 }
@@ -564,7 +575,9 @@ namespace YLFramework.Samples.Resource
                 }
                 try
                 {
-                    await session.Startup.StopAsync();
+                    var stop = session.StartupStop ?? session.Startup.StopAsync();
+                    session.StartupStop = null;
+                    await stop;
                     session.Resources = null;
                     session.PreviewScope = null;
                     session.Scope = null;
@@ -620,6 +633,10 @@ namespace YLFramework.Samples.Resource
 
         private bool ValidateNamedInputs()
         {
+            foreach (var project in audioProjects ?? Array.Empty<string>())
+            {
+                _ = new ResourceAddress(project, "audio");
+            }
             var cue = Key(audioCue, nameof(audioCue), true);
             if (!string.IsNullOrEmpty(audioPreloadLabel) && (cue == null || string.IsNullOrWhiteSpace(audioPreloadLabel)))
             {
@@ -682,6 +699,7 @@ namespace YLFramework.Samples.Resource
             public AudioClipLease Cue;
             public CancellationTokenSource Cancellation;
             public Task<string> Business;
+            public ResourceRequest<bool> StartupStop;
             public Task Shutdown;
             public Exception BusinessError;
             public Exception StartFailure;
