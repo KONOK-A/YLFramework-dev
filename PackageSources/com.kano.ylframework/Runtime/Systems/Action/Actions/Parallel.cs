@@ -14,8 +14,11 @@ namespace YLFramework.Actions
 
     // 并行组合在同一次推进中处理多个子动作，不创建线程，也不保证始终按加入顺序执行。
     // 任一子动作取消或租约失效都会取消整个组合，组合自身取消时会释放所有仍匹配的子动作。
-    internal class Parallel : IParallel
+    internal class Parallel : IParallel, IActionExecutionVersion
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         /// <summary>仅供对象池创建空并行组合，子动作由 Append 加入。</summary>
         private Parallel()
         {
@@ -72,6 +75,7 @@ namespace YLFramework.Actions
                 return;
             }
 
+            var execution = new ActionExecution(this);
             for (var i = _finishedCount; i < _actions.Count; i++)
             {
                 bool finished;
@@ -83,7 +87,10 @@ namespace YLFramework.Actions
                 {
                     try
                     {
-                        TryCancelIfChildDeinited();
+                        if (execution.IsCurrent)
+                        {
+                            TryCancelIfChildDeinited();
+                        }
                     }
                     catch (Exception cleanupException)
                     {
@@ -91,7 +98,7 @@ namespace YLFramework.Actions
                     }
                     throw;
                 }
-                if (TryCancelIfChildDeinited())
+                if (!execution.IsCurrent || TryCancelIfChildDeinited())
                 {
                     return;
                 }
@@ -138,7 +145,7 @@ namespace YLFramework.Actions
 
             foreach (var lease in _actions)
             {
-                if (lease.Matches && !lease.Action.IsDeinitialized)
+                if (lease.IsActive)
                 {
                     continue;
                 }
@@ -202,6 +209,7 @@ namespace YLFramework.Actions
         /// <summary>重置完成计数和有效子动作进度，不恢复被完成项交换改变的排列。</summary>
         public void Reset()
         {
+            _executionVersion++;
             Status = ActionStatus.NotStart;
             _finishedCount = 0;
             IsPaused = false;
@@ -210,28 +218,28 @@ namespace YLFramework.Actions
                 return;
             }
 
-            var actionId = ActionId;
+            var execution = new ActionExecution(this);
             // Reset 可能释放订阅并修改或回收其他子动作，快照与租约检查保护本次迭代。
             var actions = _actions.ToArray();
             foreach (var lease in actions)
             {
-                if (IsDeinitialized || ActionId != actionId)
+                if (!execution.IsCurrent)
                 {
                     return;
                 }
 
-                if (!lease.Matches || lease.Action.IsDeinitialized)
+                if (!lease.IsActive)
                 {
                     Deinit();
                     return;
                 }
                 lease.Action.Reset();
-                if (IsDeinitialized || ActionId != actionId)
+                if (!execution.IsCurrent)
                 {
                     return;
                 }
 
-                if (!lease.Matches || lease.Action.IsDeinitialized)
+                if (!lease.IsActive)
                 {
                     Deinit();
                     return;

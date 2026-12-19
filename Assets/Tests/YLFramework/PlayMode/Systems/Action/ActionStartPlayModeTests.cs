@@ -13,7 +13,7 @@ namespace YLFramework.Tests.Actions
     public class ActionStartPlayModeTests
     {
         private readonly List<IAction> _actions = new List<IAction>();
-        private readonly List<IActionController> _controllers = new List<IActionController>();
+        private readonly List<ActionHandle> _handles = new List<ActionHandle>();
         private readonly List<GameObject> _roots = new List<GameObject>();
         private readonly List<AsyncOperation> _unloads = new List<AsyncOperation>();
         private readonly List<Scene> _scenes = new List<Scene>();
@@ -37,7 +37,6 @@ namespace YLFramework.Tests.Actions
             _previousSceneHost = Object.FindObjectOfType<ActionKitCurrentScene>(true);
             _previousRecycle = Object.FindObjectOfType<ActionRecycleDriver>(true);
             _previousUpdateHost = Object.FindObjectOfType<YLFramework.Update.UpdateManager>(true);
-            // Only self-owned executors may be destroyed before recycling this fixture's controllers.
             Assert.That(_previousGlobal == null, Is.True, "Run this fixture in an isolated test scene without an existing ActionKit global host; it will not modify another owner's executor.");
             Assert.That(_previousSceneHost == null, Is.True, "Run this fixture without an existing ActionKit current-scene host; it will not replace or destroy another owner's host.");
             _ownsActionSession = canOwnActionSession;
@@ -53,10 +52,10 @@ namespace YLFramework.Tests.Actions
             return action;
         }
 
-        private IActionController Track(IActionController controller)
+        private ActionHandle Track(ActionHandle handle)
         {
-            _controllers.Add(controller);
-            return controller;
+            _handles.Add(handle);
+            return handle;
         }
 
         [UnityTest]
@@ -67,9 +66,9 @@ namespace YLFramework.Tests.Actions
             SceneManager.SetActiveScene(scene);
             SceneManager.MoveGameObjectToScene(_caller.gameObject, scene);
             var ticks = 0;
-            var local = Own(Kit.Custom(api => api.OnExecute(_ => ticks++))).StartHandle(_caller);
-            var scoped = Own(Kit.Condition(() => false)).StartHandleCurrentScene();
-            var global = Own(Kit.Condition(() => false)).StartHandleGlobal();
+            var local = Own(Kit.Custom(api => api.OnExecute(_ => ticks++))).Start(_caller);
+            var scoped = Own(Kit.Condition(() => false)).StartCurrentScene();
+            var global = Own(Kit.Condition(() => false)).StartGlobal();
             _caller.enabled = false;
             yield return null;
             yield return null;
@@ -129,15 +128,12 @@ namespace YLFramework.Tests.Actions
                     action.Deinit();
                 }
             }
-            foreach (var controller in _controllers)
+            foreach (var handle in _handles)
             {
-                if (controller.Action != null)
-                {
-                    controller.Recycle();
-                }
+                handle.Cancel();
             }
             _actions.Clear();
-            _controllers.Clear();
+            _handles.Clear();
             ActionQueue.Drain();
             var recycle = Object.FindObjectOfType<ActionRecycleDriver>(true);
             if (recycle && recycle != _previousRecycle)
@@ -175,55 +171,47 @@ namespace YLFramework.Tests.Actions
             yield return null;
         }
 
-        private IEnumerator CheckSynchronousStart(int scope, bool typed)
+        private IEnumerator CheckSynchronousStart(int scope, bool named)
         {
             var calls = 0;
             var action = Own(Kit.Callback(() => calls++));
-            IActionController observed = null;
-            var beforeDeinit = false;
-            System.Action<IActionController> typedCallback = controller =>
+            void Completed()
             {
-                observed = controller;
-                beforeDeinit = !controller.Action.IsDeinitialized;
+                Assert.That(action.IsDeinitialized, Is.False);
                 calls++;
-            };
-            System.Action callback = () => calls++;
-            IActionController result;
+            }
+
+            ActionHandle result;
             if (scope == 0)
             {
-                result = typed ? action.Start(_caller, typedCallback) : action.Start(_caller, callback);
+                result = named ? action.StartNamed(_caller, "now", Completed) : action.Start(_caller, Completed);
             }
             else if (scope == 1)
             {
-                result = typed ? action.StartCurrentScene(typedCallback) : action.StartCurrentScene(callback);
+                result = named ? action.StartNamedCurrentScene("now", Completed) : action.StartCurrentScene(Completed);
             }
             else
             {
-                result = typed ? action.StartGlobal(typedCallback) : action.StartGlobal(callback);
+                result = named ? action.StartNamedGlobal("now", Completed) : action.StartGlobal(Completed);
             }
 
-            Track(result);
+            Assert.That(result.IsActive || result.Cancel(), Is.False);
             Assert.That(calls, Is.EqualTo(2));
             Assert.That(action.IsDeinitialized, Is.True);
-            if (typed)
-            {
-                Assert.That(observed, Is.SameAs(result));
-                Assert.That(beforeDeinit, Is.True);
-            }
             yield return null;
             Assert.That(calls, Is.EqualTo(2));
         }
 
         [UnityTest]
-        public IEnumerator LocalTypedStartCompletesSynchronously() => CheckSynchronousStart(0, true);
+        public IEnumerator LocalNamedStartCompletesSynchronously() => CheckSynchronousStart(0, true);
         [UnityTest]
         public IEnumerator LocalActionStartCompletesSynchronously() => CheckSynchronousStart(0, false);
         [UnityTest]
-        public IEnumerator SceneTypedStartCompletesSynchronously() => CheckSynchronousStart(1, true);
+        public IEnumerator SceneNamedStartCompletesSynchronously() => CheckSynchronousStart(1, true);
         [UnityTest]
         public IEnumerator SceneActionStartCompletesSynchronously() => CheckSynchronousStart(1, false);
         [UnityTest]
-        public IEnumerator GlobalTypedStartCompletesSynchronously() => CheckSynchronousStart(2, true);
+        public IEnumerator GlobalNamedStartCompletesSynchronously() => CheckSynchronousStart(2, true);
         [UnityTest]
         public IEnumerator GlobalActionStartCompletesSynchronously() => CheckSynchronousStart(2, false);
 
@@ -232,7 +220,7 @@ namespace YLFramework.Tests.Actions
         {
             var calls = 0;
             var sequence = Own(Kit.Sequence().DelayFrame(1).Callback(() => calls++));
-            var controller = Track(sequence.Start(_caller, () => calls++));
+            var handle = Track(sequence.Start(_caller, () => calls++));
             Assert.That(_caller.GetComponents<MonoUpdateActionExecutor>().Length, Is.EqualTo(1));
             for (var frame = 0; frame < 8 && calls < 2; frame++)
             {
@@ -241,7 +229,7 @@ namespace YLFramework.Tests.Actions
 
             Assert.That(calls, Is.EqualTo(2));
             Assert.That(sequence.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         [UnityTest]
@@ -289,19 +277,19 @@ namespace YLFramework.Tests.Actions
         }
 
         [UnityTest]
-        public IEnumerator ControllerPauseResumeAndDeinitDoNotTurnCancellationIntoCompletion()
+        public IEnumerator HandlePauseResumeAndCancelDoNotTurnCancellationIntoCompletion()
         {
             var ready = false;
             var calls = 0;
             var action = Own(Kit.Condition(() => ready));
-            var controller = Track(action.Start(_caller, () => calls++));
-            controller.Pause();
+            var handle = Track(action.Start(_caller, () => calls++));
+            handle.Pause();
             ready = true;
             yield return null;
             yield return null;
             Assert.That(calls, Is.Zero);
             Assert.That(action.IsDeinitialized, Is.False);
-            controller.Resume();
+            handle.Resume();
             for (var frame = 0; frame < 5 && calls == 0; frame++)
             {
                 yield return null;
@@ -310,12 +298,12 @@ namespace YLFramework.Tests.Actions
             Assert.That(calls, Is.EqualTo(1));
 
             var cancelled = Own(Kit.Condition(() => false));
-            var cancelController = Track(cancelled.Start(_caller, () => calls++));
-            cancelController.Deinit();
+            var cancelHandle = Track(cancelled.Start(_caller, () => calls++));
+            Assert.That(cancelHandle.Cancel(), Is.True);
             yield return null;
             yield return null;
             Assert.That(calls, Is.EqualTo(1));
-            Assert.That(cancelController.Action, Is.Null);
+            Assert.That(cancelHandle.IsActive, Is.False);
         }
 
         [UnityTest]
@@ -326,8 +314,9 @@ namespace YLFramework.Tests.Actions
             var unscaledCalls = 0;
             var scaled = Own(Kit.Lerp(0, 1, 0.01f, value => { }, () => scaledCalls++));
             var unscaled = Own(Kit.Lerp(0, 1, 0.01f, value => { }, () => unscaledCalls++));
-            var scaledController = Track(scaled.Start(_caller));
-            var unscaledController = Track(unscaled.Start(_caller)).IgnoreTimeScale();
+            var scaledHandle = Track(scaled.Start(_caller));
+            var unscaledHandle = Track(unscaled.Start(_caller));
+            Assert.That(unscaledHandle.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime), Is.True);
             var limit = Time.realtimeSinceStartup + 2f;
             while (unscaledCalls == 0 && Time.realtimeSinceStartup < limit)
             {
@@ -336,8 +325,8 @@ namespace YLFramework.Tests.Actions
 
             Assert.That(unscaledCalls, Is.EqualTo(1));
             Assert.That(scaledCalls, Is.Zero);
-            Assert.That(unscaledController.Action, Is.Null);
-            Assert.That(scaledController.Action, Is.SameAs(scaled));
+            Assert.That(unscaledHandle.IsActive, Is.False);
+            Assert.That(scaledHandle.IsActive, Is.True);
         }
 
         [UnityTest]
@@ -382,12 +371,12 @@ namespace YLFramework.Tests.Actions
         public IEnumerator DestroyingLocalHostCancelsItsOwnedActions()
         {
             var action = Own(Kit.Condition(() => false));
-            var controller = Track(action.Start(_caller));
+            var handle = Track(action.Start(_caller));
             Object.Destroy(_caller.gameObject);
             yield return null;
             yield return null;
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         [UnityTest]

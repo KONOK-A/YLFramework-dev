@@ -62,6 +62,18 @@ namespace YLFramework.Tests.Actions
             return controller;
         }
 
+        // 内部调度测试还要检查控制器是否归池，业务启动接口只交付句柄。
+        private IActionController Track(ActionHandle handle) => Track((IActionController)HandleField(handle, "_controller"));
+
+        private IActionController ScheduleController(IAction action, Action<IActionController> onFinish)
+        {
+            var controller = Track(ActionController.Allocate());
+            controller.Action = action;
+            controller.ActionId = action.ActionId;
+            _executor.Execute(controller, onFinish);
+            return controller;
+        }
+
         [TestCase("condition")]
         [TestCase("branchCondition")]
         [TestCase("branchSetting")]
@@ -180,12 +192,13 @@ namespace YLFramework.Tests.Actions
         public void AnonymousSafeStartExposesExactlyTheThreePlannedSignatures()
         {
             var extensions = typeof(YLFramework.Actions.IActionExtensions);
-            foreach (var name in new[] { "StartHandle", "StartHandleCurrentScene", "StartHandleGlobal" })
+            foreach (var name in new[] { "Start", "StartCurrentScene", "StartGlobal" })
             {
-                var parameters = name == "StartHandle"
+                var parameters = name == "Start"
                     ? new[] { typeof(IAction), typeof(MonoBehaviour), typeof(Action) }
                     : new[] { typeof(IAction), typeof(Action) };
                 var method = extensions.GetMethod(name, parameters);
+                Assert.That(extensions.GetMethod("StartHandle" + name.Substring(5)), Is.Null);
                 Assert.That(method, Is.Not.Null, name);
                 Assert.That(method.ReturnType, Is.EqualTo(typeof(ActionHandle)));
                 Assert.That(method.GetParameters()[parameters.Length - 1].IsOptional, Is.True);
@@ -200,7 +213,7 @@ namespace YLFramework.Tests.Actions
         {
             var action = Own(Kit.Condition(() => false));
             action.ActionId = 0;
-            var old = action.StartHandle(_executor);
+            var old = action.Start(_executor);
             var controller = (ActionController)HandleField(old, "_controller");
             var task = HandleField(old, "_task");
             Assert.That(old.IsActive && old.Pause(), Is.True);
@@ -213,7 +226,7 @@ namespace YLFramework.Tests.Actions
             var replacement = Own(Kit.Condition(() => false));
             Assert.That(replacement, Is.SameAs(action));
             replacement.ActionId = 0;
-            var current = replacement.StartHandle(_executor);
+            var current = replacement.Start(_executor);
             Assert.That(HandleField(current, "_controller"), Is.SameAs(controller));
             Assert.That(HandleField(current, "_task"), Is.SameAs(task));
             Assert.That(old.IsActive || old.Pause() || old.Resume() || old.Cancel() ||
@@ -226,7 +239,7 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void AnonymousStartDoesNotUseNameRegistrationAndCoexistsWithNamedExecution()
         {
-            var handle = Own(Kit.Condition(() => false)).StartHandle(_executor);
+            var handle = Own(Kit.Condition(() => false)).Start(_executor);
             var fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
             Assert.That(typeof(MonoUpdateActionExecutor).GetField("_namedTasks", fields).GetValue(_executor), Is.Null);
             Assert.That(typeof(MonoUpdateActionExecutor).GetField("_nextNameToken", fields).GetValue(_executor), Is.EqualTo(0UL));
@@ -241,18 +254,18 @@ namespace YLFramework.Tests.Actions
         {
             ActionHandle replacement = default;
             var completions = 0;
-            var completed = Own(Kit.Callback(null)).StartHandle(_executor, () =>
+            var completed = Own(Kit.Callback(null)).Start(_executor, () =>
             {
                 completions++;
-                replacement = Own(Kit.Condition(() => false)).StartHandle(_executor);
+                replacement = Own(Kit.Condition(() => false)).Start(_executor);
             });
             Assert.That(completions, Is.EqualTo(1));
             Assert.That(completed.IsActive || completed.Cancel(), Is.False);
             Assert.That(replacement.IsActive, Is.True);
             var child = Own(CleanupProbe.Allocate());
             ActionHandle reentrant = default;
-            child.Cleanup = () => reentrant = Own(Kit.Condition(() => false)).StartHandle(_executor);
-            var cancelled = child.StartHandle(_executor, () => completions++);
+            child.Cleanup = () => reentrant = Own(Kit.Condition(() => false)).Start(_executor);
+            var cancelled = child.Start(_executor, () => completions++);
             Assert.That(cancelled.Cancel(), Is.True);
             Assert.That(cancelled.IsActive || cancelled.Cancel(), Is.False);
             Assert.That(reentrant.IsActive, Is.True);
@@ -281,7 +294,7 @@ namespace YLFramework.Tests.Actions
                 }
                 else
                 {
-                    handle = sibling.StartHandle(_executor);
+                    handle = sibling.Start(_executor);
                 }
             }
 
@@ -303,7 +316,7 @@ namespace YLFramework.Tests.Actions
             {
                 StartSibling();
             }
-            var finished = completing.StartHandle(_executor);
+            var finished = completing.Start(_executor);
             if (siblingAddedLast)
             {
                 StartSibling();
@@ -705,24 +718,24 @@ namespace YLFramework.Tests.Actions
 
         [TestCase(false)]
         [TestCase(true)]
-        public void LocalStartOverloadsExecuteSynchronouslyBeforeReturning(bool typedCallback)
+        public void LocalStartAndExecutorCompleteSynchronouslyBeforeReturning(bool viaExecutor)
         {
             var calls = 0;
             var callbackObservedBeforeDeinit = false;
             var action = Own(Kit.Callback(() => calls++));
             IActionController callbackController = null;
-            var controller = typedCallback
-                ? Track(action.Start(_executor, value =>
+            var controller = viaExecutor
+                ? ScheduleController(action, value =>
                 {
                     callbackController = value;
                     callbackObservedBeforeDeinit = !value.Action.IsDeinitialized;
                     calls++;
-                }))
+                })
                 : Track(action.Start(_executor, () => calls++));
             Assert.That(calls, Is.EqualTo(2));
             Assert.That(action.IsDeinitialized, Is.True);
             Assert.That(controller.Action, Is.Null, "Synchronous completion must release the controller too.");
-            if (typedCallback)
+            if (viaExecutor)
             {
                 Assert.That(callbackController, Is.SameAs(controller));
                 Assert.That(callbackObservedBeforeDeinit, Is.True);
@@ -735,12 +748,12 @@ namespace YLFramework.Tests.Actions
         {
             var action = Own(DeltaProbe.Allocate());
             var calls = 0;
-            var controller = Track(action.Start(_executor, value =>
+            var controller = ScheduleController(action, value =>
             {
                 Assert.That(value.Action, Is.SameAs(action));
                 Assert.That(value.Action.IsDeinitialized, Is.False);
                 calls++;
-            }));
+            });
             controller.UpdateMode = mode;
             Assert.That(action.Starts, Is.EqualTo(1));
             Assert.That(action.Executions, Is.Zero);
@@ -762,7 +775,7 @@ namespace YLFramework.Tests.Actions
             ActionHandle sibling = default;
             action.Cleanup = () =>
             {
-                sibling = Own(Kit.Condition(() => false)).StartHandle(_executor);
+                sibling = Own(Kit.Condition(() => false)).Start(_executor);
                 Assert.That(controller.Action, Is.SameAs(action));
             };
 
@@ -838,16 +851,15 @@ namespace YLFramework.Tests.Actions
         public void AnonymousStartsShareTheExecutorAndOnlyScheduleTheSuppliedAction()
         {
             Assert.That(typeof(Kit).Assembly.GetType("YLFramework.Actions.MonoUpdateActionExecutorExtension"), Is.Null);
-            var sibling = Own(Kit.Condition(() => false)).StartHandle(_executor);
+            var sibling = Own(Kit.Condition(() => false)).Start(_executor);
             var action = Own(Kit.Condition(() => true));
             var calls = 0;
-            IActionController notified = null;
-            var controller = Track(action.Start(_executor, current =>
+            IActionController controller = null;
+            controller = Track(action.Start(_executor, () =>
             {
                 calls++;
-                notified = current;
-                Assert.That(current.Action, Is.SameAs(action));
-                Assert.That(current.ActionId, Is.EqualTo(action.ActionId));
+                Assert.That(controller.Action, Is.SameAs(action));
+                Assert.That(controller.ActionId, Is.EqualTo(action.ActionId));
                 Assert.That(action.IsDeinitialized, Is.False);
             }));
             Assert.That(controller.Action, Is.SameAs(action));
@@ -855,7 +867,6 @@ namespace YLFramework.Tests.Actions
             Assert.That(_executor.ScheduledCount, Is.EqualTo(2));
             _executor.Tick(0, 0);
             Assert.That(calls, Is.EqualTo(1));
-            Assert.That(notified, Is.SameAs(controller));
             Assert.That(controller.Action, Is.Null);
             Assert.That(_executor.ScheduledCount, Is.EqualTo(1));
             Assert.That(sibling.IsActive, Is.True);
@@ -983,7 +994,7 @@ namespace YLFramework.Tests.Actions
             var next = Own(Kit.Condition(() => false));
             IActionController replacement = null;
             var first = Own(Kit.Callback(null));
-            var error = Assert.Throws<InvalidOperationException>(() => first.Start(_executor, controller =>
+            var error = Assert.Throws<InvalidOperationException>(() => ScheduleController(first, controller =>
             {
                 controller.Recycle();
                 replacement = Track(next.Start(_executor));
@@ -999,8 +1010,329 @@ namespace YLFramework.Tests.Actions
         public sealed class ResetProbe : AbstractAction<ResetProbe>
         {
             internal Action ResetCallback;
+            internal Action StartCallback;
+            public override void OnStart() => StartCallback?.Invoke();
             protected override void OnReset() => ResetCallback?.Invoke();
-            protected override void OnDeinit() => ResetCallback = null;
+            protected override void OnDeinit()
+            {
+                ResetCallback = null;
+                StartCallback = null;
+            }
+        }
+
+        [TestCase("task")]
+        [TestCase("custom")]
+        [TestCase("derived")]
+        public void ResetDuringStartRetriesTheFactoryOnTheSameHandle(string kind)
+        {
+            var calls = 0;
+            var completions = 0;
+            IAction action = null;
+            void StartOrReset()
+            {
+                if (++calls == 1)
+                {
+                    action.Reset();
+                }
+                else if (kind != "task")
+                {
+                    action.Finish();
+                }
+            }
+
+            if (kind == "task")
+            {
+                action = Own(Kit.Task(() =>
+                {
+                    StartOrReset();
+                    return System.Threading.Tasks.Task.CompletedTask;
+                }));
+            }
+            else if (kind == "custom")
+            {
+                action = Own(Kit.Custom(api => api.OnStart(StartOrReset)));
+            }
+            else
+            {
+                var probe = Own(ResetProbe.Allocate());
+                probe.StartCallback = StartOrReset;
+                action = probe;
+            }
+
+            var handle = action.Start(_executor, () => completions++);
+            Assert.That(action.Status, Is.EqualTo(ActionStatus.NotStart));
+            Assert.That(handle.IsActive, Is.True);
+            _executor.Tick(0, 0);
+            Assert.That(calls, Is.EqualTo(2));
+            Assert.That(completions, Is.EqualTo(1));
+            Assert.That(handle.IsActive, Is.False);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ResetDuringDelayCallbackDoesNotCommitOldTimeOrFinish(bool frames)
+        {
+            var calls = 0;
+            IAction action = null;
+            void ResetOnce()
+            {
+                if (++calls == 1)
+                {
+                    action.Reset();
+                }
+            }
+
+            action = Own(frames ? Kit.DelayFrame(0, ResetOnce) : Kit.Delay(1, ResetOnce));
+            for (var round = 1; round <= 2; round++)
+            {
+                Assert.That(action.Execute(0), Is.False);
+                if (!frames)
+                {
+                    Assert.That(action.Execute(1), Is.False, "Each run must wait the full delay.");
+                }
+                Assert.That(action.Execute(1), Is.EqualTo(round == 2));
+                Assert.That(calls, Is.EqualTo(round));
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ShutdownInsideManualBranchConfigurationReleasesTheInterruptedSequence(bool fail)
+        {
+            var cleanup = 0;
+            var original = new InvalidOperationException("branch configuration");
+            var branch = Own(ConditionSequence.Allocate(() => true, sequence =>
+            {
+                var child = CleanupProbe.Allocate();
+                child.Cleanup = () => cleanup++;
+                sequence.Append(child);
+                Kit.Shutdown();
+                if (fail)
+                {
+                    throw original;
+                }
+            }));
+
+            if (fail)
+            {
+                Assert.That(Assert.Throws<InvalidOperationException>(() => branch.Execute(0)), Is.SameAs(original));
+            }
+            else
+            {
+                Assert.That(branch.Execute(0), Is.False);
+            }
+            Assert.That(cleanup, Is.EqualTo(1));
+            branch.Deinit();
+            Assert.That(cleanup, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ResetDuringDynamicDelayFactoryKeepsTheNestedDuration()
+        {
+            var calls = 0;
+            Delay action = null;
+            action = Own(Delay.Allocate(() =>
+            {
+                if (++calls == 1)
+                {
+                    action.Reset();
+                    action.Execute(0);
+                    return 100;
+                }
+                return 1;
+            }));
+
+            Assert.That(action.Execute(0), Is.False);
+            Assert.That(action.Execute(1), Is.False);
+            Assert.That(action.Execute(0), Is.True);
+            Assert.That(calls, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void ResetInsideSecondCallbackStopsOldStep()
+        {
+            var first = 0;
+            var second = 0;
+            var parent = Own(Kit.Sequence());
+            parent.Callback(() => first++).Callback(() =>
+            {
+                second++;
+                if (second < 3)
+                {
+                    parent.Reset();
+                }
+            });
+
+            for (var round = 1; round <= 3; round++)
+            {
+                var finished = parent.Execute(0);
+                Assert.That(first, Is.EqualTo(round));
+                Assert.That(second, Is.EqualTo(round));
+                Assert.That(finished, Is.EqualTo(round == 3));
+                Assert.That(parent.Status, Is.EqualTo(round == 3 ? ActionStatus.Finished : ActionStatus.NotStart));
+            }
+        }
+
+        [Test]
+        public void ResetInsideChildResetStopsOldStepAndPreservesAppendedChild()
+        {
+            var parent = Own(Kit.Sequence());
+            var child = ResetProbe.Allocate();
+            var resets = 0;
+            var calls = 0;
+            parent.Append(child);
+            child.ResetCallback = () =>
+            {
+                resets++;
+                if (resets == 1)
+                {
+                    parent.Callback(() => calls++);
+                    parent.Reset();
+                }
+            };
+
+            Assert.That(parent.Execute(0), Is.False);
+            Assert.That(parent.Status, Is.EqualTo(ActionStatus.NotStart));
+            Assert.That(child.Status, Is.EqualTo(ActionStatus.NotStart));
+            Assert.That(parent.Execute(0), Is.False);
+            child.Finish();
+            Assert.That(parent.Execute(0), Is.True);
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ResetInsideParallelCallbackStopsBeforeTheNextChild()
+        {
+            var parent = Own(Kit.Parallel());
+            var first = 0;
+            var second = 0;
+            parent.Callback(() =>
+            {
+                first++;
+                if (first == 1)
+                {
+                    parent.Reset();
+                }
+            }).Callback(() => second++);
+
+            Assert.That(parent.Execute(0), Is.False);
+            Assert.That(parent.Execute(0), Is.False);
+            Assert.That(second, Is.Zero);
+            Assert.That(parent.Status, Is.EqualTo(ActionStatus.NotStart));
+            Assert.That(parent.Execute(0), Is.False);
+            Assert.That(parent.Execute(0), Is.True);
+            Assert.That(first, Is.EqualTo(2));
+            Assert.That(second, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ResetDuringBranchConfigurationPreservesTheNestedRestart()
+        {
+            ConditionSequence branch = null;
+            var starts = 0;
+            var calls = 0;
+            branch = Own(ConditionSequence.Allocate(() => true, inner =>
+            {
+                starts++;
+                if (starts == 1)
+                {
+                    branch.Reset();
+                    Assert.That(branch.Execute(0), Is.False);
+                }
+                else
+                {
+                    inner.Callback(() => calls++);
+                }
+            }));
+
+            Assert.That(branch.Execute(0), Is.False);
+            Assert.That(branch.IsDeinitialized, Is.False);
+            Assert.That(branch.Execute(0), Is.True);
+            Assert.That(starts, Is.EqualTo(2));
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void CancellingConditionSequenceInPredicateSkipsConfiguration()
+        {
+            ConditionSequence branch = null;
+            var calls = 0;
+            branch = Own(ConditionSequence.Allocate(() =>
+            {
+                branch.Deinit();
+                return true;
+            }, _ => calls++));
+
+            Assert.That(branch.Execute(0), Is.False);
+            Assert.That(branch.IsDeinitialized, Is.True);
+            Assert.That(calls, Is.Zero);
+        }
+
+        [Test]
+        public void ResetInsideConditionSkipsOldNotification()
+        {
+            IAction action = null;
+            var calls = 0;
+            action = Own(Kit.Condition(() =>
+            {
+                action.Reset();
+                return true;
+            }, () => calls++));
+
+            Assert.That(action.Execute(0), Is.False);
+            Assert.That(action.Execute(0), Is.False);
+            Assert.That(action.Status, Is.EqualTo(ActionStatus.NotStart));
+            Assert.That(calls, Is.Zero);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ShutdownAtLerpEndpointSuppressesFinish(bool scheduled)
+        {
+            var endpoints = 0;
+            var finishes = 0;
+            var action = Own(Lerp.Allocate(0, 1, 1, value =>
+            {
+                if (value == 1)
+                {
+                    endpoints++;
+                    Kit.Shutdown();
+                }
+            }, () => finishes++));
+
+            if (scheduled)
+            {
+                action.Start(_executor, () => finishes++);
+                _executor.Tick(1, 1);
+                Assert.That(action.IsDeinitialized, Is.True);
+            }
+            else
+            {
+                Assert.That(action.Execute(0), Is.False);
+                Assert.That(action.Execute(1), Is.False);
+            }
+            Assert.That(endpoints, Is.EqualTo(1));
+            Assert.That(finishes, Is.Zero);
+        }
+
+        [Test]
+        public void CallbackCannotFinishANewLeaseOfItself()
+        {
+            IAction original = null;
+            IAction replacement = null;
+            var calls = 0;
+            original = Own(Kit.Callback(() =>
+            {
+                original.Deinit();
+                ActionQueue.Drain();
+                replacement = Own(Kit.Callback(() => calls++));
+            }));
+
+            Assert.That(original.Execute(0), Is.False);
+            Assert.That(replacement, Is.SameAs(original));
+            Assert.That(replacement.Status, Is.EqualTo(ActionStatus.NotStart));
+            Assert.That(replacement.Execute(0), Is.True);
+            Assert.That(calls, Is.EqualTo(1));
         }
 
         [Test]
@@ -1010,7 +1342,7 @@ namespace YLFramework.Tests.Actions
             action.Finish();
             action.ResetCallback = Kit.Shutdown;
             IActionController controller = null;
-            Assert.DoesNotThrow(() => controller = action.Start(_executor));
+            Assert.DoesNotThrow(() => controller = Track(action.Start(_executor)));
             Assert.That(action.IsDeinitialized, Is.True);
             Assert.That(controller.Action, Is.Null);
             Assert.That(Kit.IsInitialized, Is.False);

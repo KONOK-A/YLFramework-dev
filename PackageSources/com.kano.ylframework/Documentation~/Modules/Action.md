@@ -46,14 +46,14 @@ public sealed class ActionExample : MonoBehaviour
         _run = ActionKit.Sequence()
             .Delay(1f)
             .Callback(() => Debug.Log("动作序列结束"))
-            .StartHandle(this);
+            .Start(this);
     }
 
     private void OnDisable() => _run.Cancel();
 }
 ```
 
-示例主动选择组件停用即取消。`StartHandle(owner)` 和普通 `Start(owner)` 都绑定 owner 所在 GameObject 的执行器，单独禁用组件不会自动停止动作；需要跨场景工作时显式选择全局范围并自行清理。
+示例主动选择组件停用即取消。`Start(owner)` 绑定 owner 所在 GameObject 的执行器，单独禁用组件不会自动停止动作；需要跨场景工作时显式选择全局范围并自行清理。
 
 ## 目录与依赖
 
@@ -81,11 +81,11 @@ DOTween 适配使用 `YLFramework.Integrations.DOTween`，消费方 asmdef 显�
 
 - `ActionKit`（partial class）：静态工厂入口 + 7 个全局消息事件（`OnUpdate` / `OnFixedUpdate` / `OnLateUpdate` / `OnGUI` / `OnApplicationQuit` / `OnApplicationPause` / `OnApplicationFocus`）。
 - `IAction` / `AbstractAction<T>`：`ActionStatus` 状态机与 `OnStart` / `OnExecute` / `OnFinish` / `OnDeinit` 契约；自定义动作继承 `AbstractAction<T>`。
-- `IActionController` / `ActionController`：匿名 `Start` 返回的池化控制器，含 `UpdateMode` 与 `IgnoreTimeScale` 扩展；取消即 `Deinit()`，回收后不可继续操作原始引用。
+- `IActionController` / `ActionController`：供自定义执行器使用。标准执行器在内部取得并回收控制器，业务代码保存 `ActionHandle`。
 - `ActionHandle`：匿名安全启动或命名根执行返回的只读值类型句柄，每次操作验证动作标识、控制器代次、任务身份及可选名字代次；失效后不影响后来同名或池复用的任务。
 - 执行器：`IActionExecutor` 契约 + internal `MonoUpdateActionExecutor`（每个宿主 GameObject 一个实例，由 Unity Update 驱动）。
 - 组合节点：`Sequence`、`Parallel`、`Repeat`、`Condition`、`ConditionSequence`、`Lerp`、`Delay`、`DelayFrame`、`Callback`、`Coroutine`、`Task`、`Custom<TData>`。
-- 启动范围：`StartHandle(owner)` / `StartHandleCurrentScene()` / `StartHandleGlobal()`；原 Start 系列仍返回短期控制器。扩展所在实际类型为 `IActionExtensions`。
+- 启动范围：`Start(owner)` / `StartCurrentScene()` / `StartGlobal()`。扩展所在实际类型为 `IActionExtensions`。
 - 事件与注销：7 个全局消息返回 `YLFramework.Events` 的 `EasyEvent` / `EasyEvent<bool>`；订阅、注销句柄与生命周期触发器统一使用 [Events 模块](Events.md)。
 - ScreenTransition：`ActionKit.ScreenTransition.FadeIn` / `FadeOut` + internal 共享画布 `ScreenTransitionCanvas`；`FadeInOut(onInFinish)` 返回普通 `ISequence`，不创建隐藏全局序列。
 
@@ -104,24 +104,24 @@ DOTween 适配使用 `YLFramework.Integrations.DOTween`，消费方 asmdef 显�
 
 ```text
 创建：ActionKit.Sequence()/Delay(seconds, callback) → Xxx.Allocate() → ActionPool<T>.Allocate()（取得 ActionId，未启动）
-启动：action.StartHandle(owner) / Start(owner) → ActionKit.Initialize() → ActionController.Allocate() → 执行器登记 → Step → OnStart
-推进：Unity Update → MonoUpdateActionExecutor.Tick(Time.deltaTime, Time.unscaledDeltaTime) → IAction.Execute(dt) → OnExecute(dt)
-完成：Execute 检测到 Finished → OnFinish 并返回 true → 执行器调用外部 onFinish 回调 → Deinit → ActionQueue
+启动：action.Start(owner) → ActionKit.Initialize() → ActionController.Allocate() → 执行器登记 → Step → OnStart
+推进：Unity Update → MonoUpdateActionExecutor.Tick(Time.deltaTime, Time.unscaledDeltaTime) → Step → OnExecute(dt)
+完成：执行器确认 Finished → 句柄失效并摘名 → 根动作 OnFinish → 执行器调用外部 onFinish 回调 → Deinit → ActionQueue
       → ActionRecycleDriver.Update → Drain → ActionPool<T>.Recycle
-取消：controller.Deinit() 或宿主销毁 → 动作 Deinit 入回收队列，不触发完成回调；控制器立即失效
+取消：handle.Cancel() 或宿主销毁 → 动作 Deinit 入回收队列，不触发完成回调；句柄立即失效
 ```
 
 行为要点：
 
 - 禁用 GameObject 会暂停该执行器的更新；销毁 GameObject 会取消它持有的动作；禁用传入的组件不影响执行器。
-- 即时动作（如 `Callback`）可能在 `Start` 返回前完成并回收，返回的控制器此时已无效；`Condition` 不在首次 OnStart 检查条件。
-- 首次推进只调用 `OnStart`，不调用 `OnExecute`；在钩子中标记 Finished 可在同一次 `Execute` 内触发 `OnFinish`。`Finish()` 本身只改状态，不立即通知或回收。手动 `Execute` 不负责回收，对 Finished 再次执行还会再次调用 `OnFinish`。
+- 即时动作（如 `Callback`）可能在 `Start` 返回前完成并回收，返回的句柄此时已无效；`Condition` 不在首次 OnStart 检查条件。
+- 首次推进只调用 `OnStart`，不调用 `OnExecute`；在钩子中标记 Finished 可在同一次 `Execute` 内触发 `OnFinish`。`Finish()` 本身只改状态，不立即通知或回收。执行器在调用根动作 `OnFinish` 前提交完成。若两次 Tick 之间仅标记了 Finished，仍可取消或替换，此时旧动作的 `OnFinish` 和外部通知都不会执行。手动 `Execute` 不负责回收，对 Finished 再次执行还会再次调用 `OnFinish`。
 - `Delay` 先检查已有累计时间，再加本次 dt，因此跨过时长后在下一次推进检测完成；它不采用 Timer 的到期算法。
 - 执行或完成通知抛错会结束该任务并清理，不视作成功；清理错误保留为附加诊断或聚合异常。不要假定同一执行器本帧其余任务仍会继续推进。
 
 ### 常用节点语义
 
-- `Sequence` 按加入顺序推进，即时完成的子动作可在同次推进中连续执行；`Parallel` 在同次推进中依次更新子动作，并非多线程并行，空 Parallel 不自动完成。
+- `Sequence` 按加入顺序推进，即时完成的子动作可在同次推进中连续执行；`Parallel` 在同次推进中依次更新子动作，并非多线程并行，空 Parallel 不自动完成。子项回调中重置组合会中断本轮推进，下一轮重新开始，不会继续运行旧步骤。
 - `Repeat(repeatCount)` 的正数为总轮数，-1 和 0 表示无限重复，小于 -1 时立即抛 `ArgumentOutOfRangeException`；不要把它与 Timer 的 count 合同混用。
 - `DelayFrame` / `NextFrame` 读取 Unity `Time.frameCount`，不按 `Execute` 次数计帧；非正帧数在启动后的首次执行完成，不转换为秒数。
 - `Lerp` 按执行器选择的 dt 推进，启动和后续更新回调均可交付插值结果。`Finish()` 只标记状态，手动驱动者仍负责通知时序和 Deinit。
@@ -138,14 +138,14 @@ DOTween 适配使用 `YLFramework.Integrations.DOTween`，消费方 asmdef 显�
 
 | 入口 | 所有权范围 |
 | --- | --- |
-| `StartHandle(owner, Action onFinish = null)` | owner 所在 GameObject |
-| `StartHandleCurrentScene(Action onFinish = null)` | 复用可用的场景宿主。找不到时在当前活动场景创建。切换活动场景不会移动已有宿主，卸载宿主所在场景会取消动作 |
-| `StartHandleGlobal(Action onFinish = null)` | 跨场景全局宿主 |
+| `Start(owner, Action onFinish = null)` | owner 所在 GameObject |
+| `StartCurrentScene(Action onFinish = null)` | 复用可用的场景宿主。找不到时在当前活动场景创建。切换活动场景不会移动已有宿主，卸载宿主所在场景会取消动作 |
+| `StartGlobal(Action onFinish = null)` | 跨场景全局宿主 |
 
 三个匿名入口都返回 `ActionHandle`，可传无参的正常完成通知。若动作同步完成，返回时句柄已失效。取消不会触发成功通知。
 
-- 需要暂停、取消或切换时间源时，用 `var handle = action.StartHandle(owner, onFinish)`。非缩放时间可通过 `handle.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime)` 设置。
-- 完成通知需要控制器时，用 `action.Start(owner, onFinish)`，其中 `onFinish` 为 `Action<IActionController>`。控制器由执行器创建和回收。
+- 需要暂停、取消或切换时间源时，用 `var handle = action.Start(owner, onFinish)`。非缩放时间可通过 `handle.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime)` 设置。
+- 完成回调使用无参 `Action`。需要上下文时在回调中捕获业务数据，避免依赖尚未返回的句柄。
 
 句柄的 `IsActive` / `Pause` / `Resume` / `Cancel` / `SetUpdateMode` 每次复核原租约。完成、取消、异常、宿主销毁或 Shutdown 后失效，池复用不使其重新有效；失效操作返回 false，不建立宿主。活跃执行只接受 ScaledDeltaTime / UnscaledDeltaTime，非法模式抛 `ArgumentOutOfRangeException` 且不改原模式；失效句柄先返回 false。无效动作或 null/已销毁 owner 在接管前拒绝；场景/全局宿主不可用时抛 `InvalidOperationException`，不返回假运行任务。
 
@@ -172,10 +172,10 @@ if (ActionKit.TryGetNamed(this, "opening", out var current))
 ActionKit.Delay(2f, null).ReplaceNamed(this, "opening");
 ```
 
-- 启动：`StartNamed(owner, flag)`、`StartNamedCurrentScene(flag)`、`StartNamedGlobal(flag)`；每种都有 `Action<IActionController>` 或无参数 `Action` 正常完成通知重载。
+- 启动：`StartNamed(owner, flag)`、`StartNamedCurrentScene(flag)`、`StartNamedGlobal(flag)`；都可传入无参 `Action` 作为正常完成通知。
 - 替换：`ReplaceNamed(owner, flag)`、`ReplaceNamedCurrentScene(flag)`、`ReplaceNamedGlobal(flag)`。先验证新动作和参数，再取消旧同名任务；新启动或旧清理失败不会复活旧任务。清理重入新建同名任务时，外层替换会拒绝覆盖新登记。不能用仍被执行器持有的同一动作实例替换自己。
 - 查询与控制：`ActionKit.TryGetNamed(owner, flag, out handle)`、`ContainsNamed`、`CancelNamed`、`PauseNamed`、`ResumeNamed`；场景和全局版本分别加 `CurrentScene`、`Global` 后缀且不接收 owner。只读现有宿主缓存和执行器，不创建对象或初始化模块。合法名字不存在或已失效时返回 `false`。
-- 名字采用 `StringComparer.Ordinal`，区分大小写，所有命名入口拒绝 null/空白名字。默认有效重名抛出 `InvalidOperationException`，不消费新动作，也不扰动旧任务。匿名 `Start` / `StartHandle` 不创建名字字典或命名包装对象。
+- 名字采用 `StringComparer.Ordinal`，区分大小写，所有命名入口拒绝 null/空白名字。默认有效重名抛出 `InvalidOperationException`，不消费新动作，也不扰动旧任务。匿名 `Start` 不创建名字字典或命名包装对象。
 - 作用域为组件所属 GameObject，而非单个组件；其他对象、场景/全局执行器及 Timer 可以使用相同名字，索引彼此独立。沿用现有场景宿主行为，不因 activeScene 切换自动取消或新建作用域。
 - 首次同步推进前登记；同步完成不留名。根完成通知中可以用新动作启动同名执行，旧收尾不删新登记；子节点回调和 Repeat 每轮回调仍属于活跃根执行，不提前释放名字。
 - `ActionHandle.IsActive`、`Pause()`、`Resume()`、`Cancel()`、`SetUpdateMode(mode)` 每次核验原租约。默认值、正常完成、取消、异常、宿主销毁、Shutdown 后返回 `false`，控制器/动作池复用不使旧句柄重新有效；ActionId 为 0 也可有效。活跃动作 Reset 仅重置进度，不改变句柄租约。
@@ -191,7 +191,7 @@ public sealed class GlobalActionExample : MonoBehaviour
 {
     private ActionHandle _background;
 
-    private void OnEnable() => _background = ActionKit.Delay(10f, null).StartHandleGlobal();
+    private void OnEnable() => _background = ActionKit.Delay(10f, null).StartGlobal();
     private void OnDisable() => _background.Cancel();
 }
 ```
@@ -249,7 +249,7 @@ public sealed class TweenActionExample : MonoBehaviour
 
 - 只能接管独立根 Tween 或 `DG.Tweening.Sequence` 本身，不支持其内部子 Tween。null、已经 Kill 或被另一个 Action 执行占有的 Tween 会被拒绝。
 - 绑定与启动要求真实 Unity 主线程和原始 `UnitySynchronizationContext`；错误线程/上下文在调用工厂或 Pause 前抛错，不支持自定义上下文或人工 pump。
-- 播放由 DOTween 驱动，动作的 dt、`IgnoreTimeScale`、`SetUpdateMode` 不自动改变 Tween 时钟。需要非缩放播放时像示例一样显式配置 Tween。
+- 播放由 DOTween 驱动，动作的 dt 和 `SetUpdateMode` 不自动改变 Tween 时钟。需要非缩放播放时像示例一样显式配置 Tween。
 - 动作 Pause 只暂停仍由自己拥有且正在播放的 Tween；Resume 只恢复动作自己发起的暂停，不接管外部 Pause。
 - Tween 正常完成才算动作正常完成；未完成的 `Kill(false)` 或持有标记丢失会取消动作，不触发成功通知。
 - 工厂动作 Reset 保留工厂，下次启动必须交付新 Tween，不能复用已 Kill 的实例。`ToAction` 在首次启动前的 Reset 保留预绑定，首次启动后的 Reset 不重新认领原生命周期，重启会取消。
@@ -260,7 +260,8 @@ public sealed class TweenActionExample : MonoBehaviour
 ## 生命周期与资源
 
 - 模块操作与 Unity 宿主仅在 Unity 主线程使用，不提供线程安全。`Initialize()` 是标准初始化入口，幂等懒初始化；`Start` 或全局宿主访问会自动初始化。`Shutdown()` 取消模块管理的动作、释放自有宿主与事件；Play 会话重置清理前一轮残留，不恢复旧动作。
-- 全局 `OnUpdate` / `OnFixedUpdate` / `OnLateUpdate` 的自动通知复用 `YLFramework.Update.UpdateManager`。每个初始化成功且启用的全局宿主持有三个精确订阅，组件 disabled 或对象 inactive 时断开，恢复后重新连接；借用 inactive 宿主不会被自动激活。连接轮次与执行会话检查拒绝退订后仍留在公共快照中的旧回调。
+- 普通帧监听可直接调用 `YLFramework.Update.UpdateManager.AddUpdateEvent(callback)`，固定更新与帧末分别用 `AddFixedUpdateEvent` 和 `AddLateUpdateEvent`。保存返回的注销句柄并在结束时调用 `Unregister()`。这类监听不启动 Action，ActionKit.Shutdown 不会清除它们。组件自身的焦点、暂停优先使用 Unity 的 `OnApplicationFocus` 和 `OnApplicationPause`。
+- 需要随 Action 会话结束的监听使用 ActionKit 事件。全局 `OnUpdate` / `OnFixedUpdate` / `OnLateUpdate` 的自动通知复用 `YLFramework.Update.UpdateManager`。每个初始化成功且启用的全局宿主持有三个精确订阅，组件 disabled 或对象 inactive 时断开，恢复后重新连接；借用 inactive 宿主不会被自动激活。连接轮次与执行会话检查拒绝退订后仍留在公共快照中的旧回调。
 - 七个属性返回模块自有 `EasyEvent` / `EasyEvent<bool>`；Action 监听采用 fail-fast，抛异常会停止该消息的后续监听，公共源仍继续其他公共消费者并报告异常。借用事件不应自行 Dispose/归池；本方监听用 token 退订，Shutdown 不清理公共源的其他订阅。
 - 初始化补丁中取得宿主不会提前连接，成功提交后刷新已有宿主；初始化失败期间不自动广播。失败会清除本轮模块实例并传播异常，但不提供完整的补丁事务回滚。初始化配置期间调用 Shutdown 会抛错；执行回调内 Shutdown 先停止后续回调，最外层执行退出后再释放。Shutdown/重建终结旧消息代次，旧 token 不进入新宿主。
 - GUI/Focus/Pause/Quit 与 Action 协程仍由全局宿主处理；Quit 通知前设置共享会话退出屏障，监听中 Shutdown 后无法重建宿主或启动 Foundation 协程。需要注销的事件或句柄应提前保存，不在退出后重新访问创建式属性。

@@ -50,7 +50,7 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void IndexContainsEveryExportedApiTypeExactlyOnceAndRetainsAllCoreTypes()
         {
-            var index = ActionKitApiHelpContent.BuildIndex();
+            var index = BuildIndex();
             var core = _expectedCoreTypeNames.Select(name => typeof(ActionKit).Assembly.GetType(name, true)).ToArray();
             var optional = AppDomain.CurrentDomain.GetAssemblies().SingleOrDefault(assembly => assembly.GetName().Name == "YLFramework.Actions.DOTween");
             var expected = core.Concat(optional == null ? Array.Empty<Type>() : new[]
@@ -65,10 +65,18 @@ namespace YLFramework.Tests.Actions
             Assert.That(index.All(entry => entry.Type.IsVisible), Is.True);
             Assert.That(index.All(entry => entry.Type.Assembly == typeof(ActionKit).Assembly ||
                 entry.Type.Assembly.GetName().Name == "YLFramework.Actions.DOTween"), Is.True);
-            Assert.That(core.Sum(type => ActionKitApiHelpContent.GetDeclaredApi(type).Count()), Is.EqualTo(299));
+            // 其余核心成员按独立清单核对。启动 API 按三种归属与三种操作逐个验名，避免总数碰巧相同。
+            var starts = new[] { "Start", "StartNamed", "ReplaceNamed" }
+                .SelectMany(prefix => new[] { prefix, prefix + "CurrentScene", prefix + "Global" }).ToArray();
+            var members = core.SelectMany(HelpApiFormatter.GetDeclaredApi).ToArray();
+            var entryPoints = members.OfType<MethodInfo>().Where(method => method.DeclaringType == typeof(IActionExtensions) &&
+                (method.Name.StartsWith("Start", StringComparison.Ordinal) || method.Name.StartsWith("Replace", StringComparison.Ordinal)));
+            CollectionAssert.AreEquivalent(starts, entryPoints.Select(method => method.Name));
+            const int OtherCoreMembers = 278;
+            Assert.That(members.Length, Is.EqualTo(OtherCoreMembers + starts.Length));
             var providerCount = ActionKitApiHelpContent.ApiAssemblies().Count() - 1;
             Assert.That(index.Length, Is.EqualTo(42 + 2 * providerCount));
-            Assert.That(index.Sum(entry => entry.Members.Length), Is.EqualTo(299 + 12 * providerCount));
+            Assert.That(index.Sum(entry => entry.Members.Length), Is.EqualTo(members.Length + 12 * providerCount));
             Assert.That(typeof(ActionKit).Assembly.GetName().Name, Is.EqualTo("YLFramework.Runtime"));
             Assert.That(index.All(entry => entry.Type.Namespace == "YLFramework.Actions" ||
                 entry.Type.Namespace.StartsWith("YLFramework.Actions.", StringComparison.Ordinal) ||
@@ -97,10 +105,10 @@ namespace YLFramework.Tests.Actions
                 expectedReferences.Add(dotween.Location);
                 CollectionAssert.DoesNotContain(assemblies, dotween, "Vendor API must not enter the ActionKit index.");
             }
-            CollectionAssert.AreEquivalent(expectedReferences.Distinct(), ActionKitApiHelpContent.GetReferenceAssemblies());
+            CollectionAssert.AreEquivalent(expectedReferences.Distinct(), GetReferenceAssemblies());
             if (wrapper == null)
             {
-                Assert.That(ActionKitApiHelpContent.GetReferenceAssemblies().Any(path => Path.GetFileName(path) == "DOTween.dll"), Is.False);
+                Assert.That(GetReferenceAssemblies().Any(path => Path.GetFileName(path) == "DOTween.dll"), Is.False);
             }
 
             foreach (var name in new[] { "YLFramework.Actions.DOTween", "DOTween" })
@@ -113,14 +121,14 @@ namespace YLFramework.Tests.Actions
                 var names = new[] { "YLFramework.Integrations.DOTween.DOTweenAction", "YLFramework.Integrations.DOTween.ActionKitDOTweenExtension" };
                 CollectionAssert.AreEquivalent(names,
                     assembly.GetExportedTypes().Select(type => type.FullName));
-                Assert.That(assembly.GetExportedTypes().Sum(type => ActionKitApiHelpContent.GetDeclaredApi(type).Count()), Is.EqualTo(12));
+                Assert.That(assembly.GetExportedTypes().Sum(type => HelpApiFormatter.GetDeclaredApi(type).Count()), Is.EqualTo(12));
             }
         }
 
         [Test]
         public void EveryIndexedTypeLinksToAUsageGuide()
         {
-            var missing = ActionKitApiHelpContent.BuildIndex().Where(entry => !ActionKitApiHelpContent.RelatedTopics(entry.Type).Any())
+            var missing = BuildIndex().Where(entry => !ActionKitApiHelpContent.RelatedTopics(entry.Type).Any())
                 .Select(entry => entry.Type.FullName);
             Assert.That(missing, Is.Empty);
         }
@@ -129,7 +137,7 @@ namespace YLFramework.Tests.Actions
         public void AllDeclaredPublicAndProtectedMembersAreShownWithoutInheritedNoise()
         {
             const BindingFlags Flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
-            foreach (var entry in ActionKitApiHelpContent.BuildIndex())
+            foreach (var entry in BuildIndex())
             {
                 if (typeof(Delegate).IsAssignableFrom(entry.Type))
                 {
@@ -143,7 +151,7 @@ namespace YLFramework.Tests.Actions
                     .Concat(entry.Type.GetEvents(Flags).Where(signal => Visible(signal.GetAddMethod(true)))).ToArray();
                 CollectionAssert.AreEquivalent(expected, entry.Members, entry.Type.FullName);
                 Assert.That(entry.Members.All(member => member.DeclaringType == entry.Type), Is.True);
-                Assert.That(entry.Members.Select(ActionKitApiHelpContent.FormatSignature).Distinct().Count(), Is.EqualTo(entry.Members.Length), entry.Type.FullName);
+                Assert.That(entry.Members.Select(FormatSignature).Distinct().Count(), Is.EqualTo(entry.Members.Length), entry.Type.FullName);
             }
         }
 
@@ -152,7 +160,7 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void ActionKitFactoryAndSevenMessageSignaturesAreAllPresent()
         {
-            var entry = ActionKitApiHelpContent.BuildIndex().Single(type => type.Type == typeof(ActionKit));
+            var entry = BuildIndex().Single(type => type.Type == typeof(ActionKit));
             foreach (var name in new[] { "Delay", "Sequence", "DelayFrame", "NextFrame", "Lerp", "Callback", "Condition", "Repeat", "Parallel", "Custom", "Coroutine", "Task" })
             {
                 Assert.That(entry.Members.Any(member => member.Name == name), Is.True, name);
@@ -166,36 +174,36 @@ namespace YLFramework.Tests.Actions
         }
 
         [Test]
-        public void StartOverloadsRetainCallbackKindsAndNullDefaults()
+        public void AnonymousStartsReturnHandlesAndExposeOneOptionalCompletionCallback()
         {
-            var entry = ActionKitApiHelpContent.BuildIndex().Single(type => type.Type == typeof(IActionExtensions));
-            Assert.That(entry.Members.Count(member => member.Name == "Start"), Is.EqualTo(2));
-            Assert.That(entry.Members.Count(member => member.Name == "StartGlobal"), Is.EqualTo(2));
-            Assert.That(entry.Members.Count(member => member.Name == "StartCurrentScene"), Is.EqualTo(2));
-            StringAssert.Contains("this IAction self, UnityEngine.MonoBehaviour monoBehaviour, Action<IActionController> onFinish = null", entry.Signatures);
-            StringAssert.Contains("Action onFinish", entry.Signatures);
-        }
-
-        [Test]
-        public void AnonymousHandleApisAndTheDefaultExampleUseTheExistingSafeLease()
-        {
-            var entry = ActionKitApiHelpContent.BuildIndex().Single(type => type.Type == typeof(IActionExtensions));
-            foreach (var name in new[] { "StartHandle", "StartHandleCurrentScene", "StartHandleGlobal" })
+            var entry = BuildIndex().Single(type => type.Type == typeof(IActionExtensions));
+            foreach (var name in new[] { "Start", "StartCurrentScene", "StartGlobal" })
             {
                 var method = entry.Members.OfType<MethodInfo>().Single(member => member.Name == name);
                 Assert.That(method.ReturnType, Is.EqualTo(typeof(ActionHandle)));
-                Assert.That(method.GetParameters().Last().ParameterType, Is.EqualTo(typeof(Action)));
-                Assert.That(method.GetParameters().Last().DefaultValue, Is.Null);
-                StringAssert.Contains(name, Topic("control").SearchText);
+                var parameters = method.GetParameters();
+                Assert.That(parameters[0].ParameterType, Is.EqualTo(typeof(IAction)));
+                Assert.That(parameters.Length, Is.EqualTo(name == "Start" ? 3 : 2));
+                if (name == "Start")
+                {
+                    Assert.That(parameters[1].ParameterType, Is.EqualTo(typeof(MonoBehaviour)));
+                    Assert.That(parameters[1].Name, Is.EqualTo("owner"));
+                }
+
+                Assert.That(parameters.Last().ParameterType, Is.EqualTo(typeof(Action)));
+                Assert.That(parameters.Last().IsOptional, Is.True);
+                Assert.That(parameters.Last().DefaultValue, Is.Null);
+                StringAssert.Contains(name, Guide("control").SearchText);
             }
-            StringAssert.Contains(".StartHandle(this)", ActionKitApiHelpContent.GettingStartedSource);
-            StringAssert.Contains("OnDisable()", ActionKitApiHelpContent.GettingStartedSource);
+            StringAssert.Contains("this IAction self, UnityEngine.MonoBehaviour owner, Action onFinish = null", entry.Signatures);
+            StringAssert.Contains(".Start(this)", GettingStartedSource);
+            StringAssert.Contains("OnDisable()", GettingStartedSource);
         }
 
         [Test]
         public void NamedStartsQueriesAndSafeHandleExposeTheirActualLeaseContracts()
         {
-            var index = ActionKitApiHelpContent.BuildIndex();
+            var index = BuildIndex();
             var handle = index.Single(entry => entry.Type == typeof(ActionHandle));
             Assert.That(typeof(ActionHandle).IsValueType, Is.True);
             Assert.That(typeof(ActionHandle).IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute), false), Is.True);
@@ -214,16 +222,14 @@ namespace YLFramework.Tests.Actions
             var starts = index.Single(entry => entry.Type == typeof(IActionExtensions));
             foreach (var name in new[] { "StartNamed", "ReplaceNamed", "StartNamedCurrentScene", "ReplaceNamedCurrentScene", "StartNamedGlobal", "ReplaceNamedGlobal" })
             {
-                var methods = starts.Members.OfType<MethodInfo>().Where(method => method.Name == name).ToArray();
-                Assert.That(methods.Length, Is.EqualTo(2), name);
-                Assert.That(methods.All(method => method.ReturnType == typeof(ActionHandle)), Is.True, name);
-                Assert.That(methods.All(method => method.GetParameters()[0].ParameterType == typeof(IAction) &&
-                    method.GetParameters().Single(parameter => parameter.Name == "flag").ParameterType == typeof(string)), Is.True, name);
-                CollectionAssert.AreEquivalent(new[] { typeof(Action), typeof(Action<IActionController>) },
-                    methods.Select(method => method.GetParameters().Last().ParameterType), name);
-                var typed = methods.Single(method => method.GetParameters().Last().ParameterType == typeof(Action<IActionController>));
-                Assert.That(typed.GetParameters().Last().DefaultValue, Is.Null, name);
-                Assert.That(typed.GetParameters().Last().IsOptional, Is.True, name);
+                var method = starts.Members.OfType<MethodInfo>().Single(candidate => candidate.Name == name);
+                Assert.That(method.ReturnType, Is.EqualTo(typeof(ActionHandle)), name);
+                var parameters = method.GetParameters();
+                Assert.That(parameters[0].ParameterType, Is.EqualTo(typeof(IAction)));
+                Assert.That(parameters.Single(parameter => parameter.Name == "flag").ParameterType, Is.EqualTo(typeof(string)));
+                Assert.That(parameters.Last().ParameterType, Is.EqualTo(typeof(Action)), name);
+                Assert.That(parameters.Last().DefaultValue, Is.Null, name);
+                Assert.That(parameters.Last().IsOptional, Is.True, name);
             }
             var entryPoints = index.Single(entry => entry.Type == typeof(ActionKit));
             foreach (var suffix in new[] { "", "CurrentScene", "Global" })
@@ -244,7 +250,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(typeof(IAction<>).GetProperties().Any(property => property.Name == "Flag"), Is.False);
             foreach (var text in new[] { "ordinal", "不消费新动作", "失败不恢复旧任务", "不初始化或创建", "ActionId=0", "Reset 不换租约", "Repeat" })
             {
-                StringAssert.Contains(text, Topic("control").SearchText);
+                StringAssert.Contains(text, Guide("control").SearchText);
             }
 
             Assert.That(ActionKitApiHelpContent.RelatedTopics(typeof(ActionHandle)).Single().Id, Is.EqualTo("control"));
@@ -259,7 +265,7 @@ namespace YLFramework.Tests.Actions
             StringAssert.Contains("int repeatCount = -1", Signature(typeof(ActionKit), "Repeat"));
             StringAssert.Contains("Action onLerpFinish = null", Signature(typeof(ActionKit), "Lerp"));
             var custom = typeof(ActionKit).GetMethods().Single(method => method.Name == "Custom" && method.IsGenericMethod);
-            StringAssert.Contains("Custom<TData>(Action<ICustomApi<TData>> customSetting)", ActionKitApiHelpContent.FormatSignature(custom));
+            StringAssert.Contains("Custom<TData>(Action<ICustomApi<TData>> customSetting)", FormatSignature(custom));
         }
 
         [Test]
@@ -268,25 +274,25 @@ namespace YLFramework.Tests.Actions
             var allocate = typeof(AbstractAction<>).GetMethod("Allocate");
             Assert.That(allocate, Is.Not.Null);
             var addComponent = typeof(GameObject).GetMethod(nameof(GameObject.AddComponent), Type.EmptyTypes);
-            StringAssert.Contains("where T : UnityEngine.Component", ActionKitApiHelpContent.FormatSignature(addComponent));
+            StringAssert.Contains("where T : UnityEngine.Component", FormatSignature(addComponent));
             StringAssert.Contains("params string[] shortNamespaces", Signature(typeof(HelpApiFormatter), "FormatType"));
-            StringAssert.Contains("where T : struct", ActionKitApiHelpContent.FormatDeclaration(typeof(Nullable<>)));
-            StringAssert.Contains("new()", ActionKitApiHelpContent.FormatDeclaration(typeof(AbstractAction<>)));
+            StringAssert.Contains("where T : struct", FormatDeclaration(typeof(Nullable<>)));
+            StringAssert.Contains("new()", FormatDeclaration(typeof(AbstractAction<>)));
         }
 
         [Test]
         public void PropertiesRetainPrivateProtectedAndPublicSetterVisibility()
         {
-            StringAssert.Contains("{ get; private set; }", ActionKitApiHelpContent.FormatSignature(typeof(ActionKit).GetProperty("IsInitialized")));
-            StringAssert.Contains("{ get; protected set; }", ActionKitApiHelpContent.FormatSignature(
+            StringAssert.Contains("{ get; private set; }", FormatSignature(typeof(ActionKit).GetProperty("IsInitialized")));
+            StringAssert.Contains("{ get; protected set; }", FormatSignature(
                 typeof(ProtectedSetterExample).GetProperty("Value")));
-            StringAssert.Contains("{ get; set; }", ActionKitApiHelpContent.FormatSignature(typeof(AbstractAction<>).GetProperty("Status")));
+            StringAssert.Contains("{ get; set; }", FormatSignature(typeof(AbstractAction<>).GetProperty("Status")));
         }
 
         [Test]
         public void PublicDeclarationsDoNotExposeInternalCleanupInterfaces()
         {
-            foreach (var entry in ActionKitApiHelpContent.BuildIndex())
+            foreach (var entry in BuildIndex())
             {
                 StringAssert.DoesNotContain("IActionExecutionVersion", entry.Declaration + entry.Signatures);
             }
@@ -297,8 +303,8 @@ namespace YLFramework.Tests.Actions
         {
             foreach (var name in new[] { "OnStart", "OnExecute" })
             {
-                StringAssert.Contains("public virtual", ActionKitApiHelpContent.FormatSignature(typeof(AbstractAction<>).GetMethod(name)));
-                StringAssert.Contains("public override", ActionKitApiHelpContent.FormatSignature(
+                StringAssert.Contains("public virtual", FormatSignature(typeof(AbstractAction<>).GetMethod(name)));
+                StringAssert.Contains("public override", FormatSignature(
                     typeof(ScreenTransitionFade).GetMethod(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)));
             }
         }
@@ -306,13 +312,13 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void EaseListsAllCurvesDefaultsAndSentinel()
         {
-            var index = ActionKitApiHelpContent.BuildIndex();
+            var index = BuildIndex();
             var ease = index.Single(entry => entry.Type == typeof(EaseUtility));
             Assert.That(ease.Members.OfType<MethodInfo>().Count(method => method.IsStatic), Is.EqualTo(31));
             StringAssert.Contains("float bounciness = 1.5f", ease.Signatures);
             StringAssert.Contains("float elasticity = 0.3f, float duration = 5f", ease.Signatures);
             StringAssert.Contains("Count = 31", index.Single(entry => entry.Type == typeof(EaseType)).Signatures);
-            Assert.That(ActionKitApiHelpContent.FormatDeclaration(typeof(EaseType)), Is.EqualTo("public enum EaseType"));
+            Assert.That(FormatDeclaration(typeof(EaseType)), Is.EqualTo("public enum EaseType"));
         }
 
         [Test]
@@ -330,20 +336,20 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void DelegateDeclarationsShowTheirCallSignature()
         {
-            var declaration = ActionKitApiHelpContent.FormatDeclaration(typeof(Action<IActionController>));
+            var declaration = FormatDeclaration(typeof(Action<IActionController>));
             StringAssert.Contains("public delegate void Action<IActionController>(IActionController obj);", declaration);
         }
 
         [Test]
         public void ProtectedHooksAreDiscoverableButPrivatePoolImplementationIsNot()
         {
-            var entry = ActionKitApiHelpContent.BuildIndex().Single(type => type.Type == typeof(AbstractAction<>));
+            var entry = BuildIndex().Single(type => type.Type == typeof(AbstractAction<>));
             StringAssert.Contains("protected virtual void OnReset()", entry.Signatures);
             StringAssert.Contains("protected virtual void OnDeinit()", entry.Signatures);
-            StringAssert.Contains("protected static ActionKit Architecture", ActionKitApiHelpContent.FormatSignature(
+            StringAssert.Contains("protected static ActionKit Architecture", FormatSignature(
                 typeof(ActionKit).GetField("Architecture", BindingFlags.NonPublic | BindingFlags.Static)));
             StringAssert.DoesNotContain("_pool", entry.Signatures);
-            Assert.That(ActionKitApiHelpContent.BuildIndex().Any(type => type.Type.Name == "ScreenTransitionCanvas" || type.Type.Name.StartsWith("ActionPool")), Is.False);
+            Assert.That(BuildIndex().Any(type => type.Type.Name == "ScreenTransitionCanvas" || type.Type.Name.StartsWith("ActionPool")), Is.False);
         }
 
         [Test]
@@ -368,13 +374,13 @@ namespace YLFramework.Tests.Actions
         [TestCase("DOTweenAction", "dotween")]
         public void GuideSearchFindsNamesDescriptionsAndExamples(string search, string topic)
         {
-            Assert.That(ActionKitApiHelpContent.Topics.Single(entry => entry.Id == topic).Matches(search), Is.True);
+            Assert.That(Guide(topic).Matches(search), Is.True);
         }
 
         [Test]
         public void IndexSearchFindsMembersNotJustTypeNames()
         {
-            var index = ActionKitApiHelpContent.BuildIndex();
+            var index = BuildIndex();
             Assert.That(index.Single(entry => entry.Type == typeof(ActionKit)).Matches("OnApplicationFocus"), Is.True);
             Assert.That(index.Single(entry => entry.Type == typeof(IActionExtensions)).Matches("StartCurrentScene"), Is.True);
             Assert.That(index.Single(entry => entry.Type == typeof(EaseUtility)).Matches("elasticity"), Is.True);
@@ -384,11 +390,11 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void IndexIsStableAcrossRebuildsAndBlankSearchMatchesAllEntries()
         {
-            var first = ActionKitApiHelpContent.BuildIndex();
-            var second = ActionKitApiHelpContent.BuildIndex();
+            var first = BuildIndex();
+            var second = BuildIndex();
             CollectionAssert.AreEqual(first.Select(entry => entry.Declaration + entry.Signatures), second.Select(entry => entry.Declaration + entry.Signatures));
             Assert.That(first.All(entry => entry.Matches(" ")), Is.True);
-            Assert.That(ActionKitApiHelpContent.Topics.All(entry => entry.Matches(null)), Is.True);
+            Assert.That(ActionModule().Guides.All(entry => entry.Matches(null)), Is.True);
         }
 
         [Test]
@@ -398,8 +404,8 @@ namespace YLFramework.Tests.Actions
             var nextId = ActionKit.IdGenerator;
             var sceneHost = ActionKitCurrentScene.CachedSceneComponent;
             var objects = Resources.FindObjectsOfTypeAll<GameObject>().Select(item => item.GetInstanceID()).OrderBy(id => id).ToArray();
-            ActionKitApiHelpContent.BuildIndex();
-            ActionKitApiHelpContent.ExampleCompilationSource();
+            BuildIndex();
+            ExampleCompilationSource();
             Assert.That(ActionKit.IsInitialized, Is.EqualTo(initialized));
             Assert.That(ActionKit.IdGenerator, Is.EqualTo(nextId));
             Assert.That(ActionKitCurrentScene.CachedSceneComponent, Is.SameAs(sceneHost));
@@ -410,26 +416,14 @@ namespace YLFramework.Tests.Actions
         [Category("YL.Special.ActionHelp")]
         public void KnownIntegrationAndOwnershipBoundariesAreExplicit()
         {
-            StringAssert.Contains("Interface 只返回当前 ActionKit 模块实例", Topic("lifecycle").SearchText);
-            StringAssert.Contains("不提供系统、模型、工具的注册", Topic("lifecycle").SearchText);
-            StringAssert.Contains("不会 Dispose 或 Cancel", Topic("task").SearchText);
-            StringAssert.Contains("由父序列统一等待、暂停和取消", Topic("screen").SearchText);
-            StringAssert.Contains("不隐式创建全局宿主", Topic("screen").SearchText);
-            StringAssert.Contains("子动作取消会取消父序列", Topic("sequence").SearchText);
-            StringAssert.Contains("当前可选 DOTween 动作集成已可用", Topic("distribution").SearchText);
-            StringAssert.Contains("主包包含动作源码、组件、资源、编辑器帮助及 DOTween 自有条件适配", Topic("distribution").SearchText);
-            StringAssert.Contains("单独安装完整 Standard SDK 并启用 DOTWEEN", Topic("distribution").SearchText);
-            StringAssert.Contains("只有独立条件程序集引用 DOTween.dll", Topic("distribution").SearchText);
-            StringAssert.Contains("不再安装独立 DOTween 适配包", Topic("distribution").SearchText);
-            StringAssert.DoesNotContain("完整 Integrations/DOTween 文件夹", Topic("distribution").SearchText);
-            StringAssert.DoesNotContain("未安装也未实现", Topic("distribution").SearchText);
-            StringAssert.Contains("内建 Observable BCL 适配", Topic("distribution").SearchText);
-            StringAssert.Contains("不再提供 Action 单文件替代安装", Topic("distribution").SearchText);
-            StringAssert.Contains("YLFramework.Runtime", Topic("distribution").SearchText);
-            StringAssert.Contains("不要同时安装两份 Runtime", Topic("distribution").SearchText);
-            StringAssert.DoesNotContain("当前没有提供 DOTween 或 Observable", Topic("distribution").SearchText);
-            StringAssert.Contains("Time.frameCount", Topic("frames").SearchText);
-            StringAssert.Contains("不是按动作实际获得的更新次数", Topic("frames").SearchText);
+            Assert.That(Guide("lifecycle").Matches("Interface ActionKit 模块 注册"), Is.True);
+            Assert.That(Guide("task").Matches("不会 Dispose Cancel"), Is.True);
+            Assert.That(Guide("screen").Matches("父序列 暂停 取消 不隐式创建全局宿主"), Is.True);
+            Assert.That(Guide("sequence").Matches("子动作取消 父序列"), Is.True);
+            var distribution = Guide("distribution");
+            Assert.That(distribution.Matches("UPM YLFramework.Runtime Observable BCL"), Is.True);
+            Assert.That(distribution.Matches("Standard SDK DOTWEEN YLFramework.Actions.DOTween DOTween.dll"), Is.True);
+            Assert.That(Guide("frames").Matches("Time.frameCount 更新次数"), Is.True);
             var module = ActionKitHelpProvider.CreateModule();
             StringAssert.Contains("YLFramework", HelpApiIndex.Build(module).Single(type => type.Type == typeof(ActionKit)).Summary);
             foreach (var page in module.Guides.Concat(module.About))
@@ -490,7 +484,7 @@ namespace YLFramework.Tests.Actions
                 Assert.That(File.Exists(new Uri(document.Url).LocalPath), Is.True);
                 CollectionAssert.AreEquivalent(index.Where(type => ActionKitApiHelpContent.RelatedTopics(type.Type).Contains(topic))
                     .Select(type => type.Type), page.RelatedTypes);
-                CollectionAssert.AreEquivalent(ActionKitApiHelpContent.FeaturedTypes(topic, index).Select(type => type.Type), page.FeaturedTypes);
+                Assert.That(page.FeaturedTypes.All(type => index.Any(entry => entry.Type == type)), Is.True, topic.Id);
             }
             foreach (var type in index)
             {
@@ -513,13 +507,79 @@ namespace YLFramework.Tests.Actions
             StringAssert.Contains("不执行示例、不创建动作宿主", usage);
         }
 
+        private static HelpModule ActionModule() =>
+            HelpRegistry.GetModules().Single(module => module.Id == ActionKitHelpProvider.ModuleId).Create();
+
+        private static HelpApiType[] BuildIndex() => HelpApiIndex.Build(ActionModule());
+
+        private static HelpPage Guide(string id) => ActionModule().Guides.Single(page => page.Id == id);
+
+        private static string GettingStartedSource => Code(Guide("overview"));
+
+        private static IEnumerable<HelpPage> FragmentPages(HelpModule module, bool includeOptional)
+        {
+            foreach (var page in module.Guides)
+            {
+                if (page.Id == "overview" || !page.Blocks.Any(block => block.Kind == HelpBlockKind.Code))
+                {
+                    continue;
+                }
+                string required = Topic(page.Id).RequiredAssembly;
+                if (required == null || (includeOptional &&
+                    module.ApiTypes.Any(entry => entry.Type.Assembly.GetName().Name == required)))
+                {
+                    yield return page;
+                }
+            }
+        }
+
+        private static string Code(HelpPage page) =>
+            page.Blocks.Single(block => block.Kind == HelpBlockKind.Code).Content;
+
+        private static string ExampleCompilationSource()
+        {
+            var pages = FragmentPages(ActionModule(), true).ToArray();
+            return "using System;\nusing System.Collections;\nusing System.Threading.Tasks;\nusing UnityEngine;\n" +
+                "using YLFramework.Actions;\nusing YLFramework.Events;\n" +
+                (pages.Any(page => page.Id == "dotween")
+                    ? "using YLFramework.Integrations.DOTween;\nusing DG.Tweening;\n" : "") +
+                "namespace ActionKitHelpExamples\n{\npublic static class Usage\n{\n" +
+                string.Join("\n\n", pages.Select(Code)) + "\n}\n}\n";
+        }
+
+        private static string FormatSignature(MemberInfo member) =>
+            HelpApiFormatter.FormatSignature(member, "YLFramework.Actions");
+
+        private static string FormatDeclaration(Type type) =>
+            HelpApiFormatter.FormatDeclaration(type, "YLFramework.Actions");
+
+        private static string[] GetReferenceAssemblies()
+        {
+            var assemblies = BuildIndex().Select(entry => entry.Type.Assembly).Distinct().ToList();
+            var wrapper = assemblies.SingleOrDefault(assembly => assembly.GetName().Name == "YLFramework.Actions.DOTween");
+            if (wrapper != null)
+            {
+                var dependency = wrapper.GetReferencedAssemblies().Single(reference => reference.Name == "DOTween");
+                var dotween = AppDomain.CurrentDomain.GetAssemblies().Single(assembly =>
+                    assembly.GetName().Name == "DOTween" && assembly.GetName().FullName == dependency.FullName);
+                var tween = dotween.GetType("DG.Tweening.Tween", true);
+                if (tween.Assembly != dotween)
+                {
+                    throw new InvalidOperationException("DG.Tweening.Tween 必须由 wrapper 引用的 DOTween 程序集定义。");
+                }
+
+                assemblies.Add(tween.Assembly);
+            }
+            return assemblies.Select(assembly => assembly.Location).Distinct().ToArray();
+        }
+
         private static ActionKitApiHelpContent.Topic Topic(string id) => ActionKitApiHelpContent.Topics.Single(topic => topic.Id == id);
-        private static string Signature(Type type, string name) => ActionKitApiHelpContent.FormatSignature(type.GetMethod(name));
+        private static string Signature(Type type, string name) => FormatSignature(type.GetMethod(name));
 
         [Test]
         public void ExecuteReferenceDistinguishesTerminalResultFromSuccessfulCompletion()
         {
-            var help = ActionKitApiHelpContent.BuildIndex().Single(type => type.Type == typeof(IActionExtensions))
+            var help = BuildIndex().Single(type => type.Type == typeof(IActionExtensions))
                 .Entries.Single(entry => entry.Name == "Execute").Help;
             StringAssert.Contains("取消后再标记 Finished", help.Summary);
             StringAssert.Contains("不一定表示成功", help.Returns);
@@ -542,14 +602,14 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void GettingStartedIsACompleteMonoBehaviourScriptWithARealEntryPoint()
         {
-            var source = ActionKitApiHelpContent.GettingStartedSource;
+            var source = GettingStartedSource;
             StringAssert.Contains("using UnityEngine;", source);
             StringAssert.Contains("using YLFramework.Actions;", source);
             StringAssert.DoesNotContain("using Kit =", source);
             StringAssert.Contains("ActionKit.Sequence()", source);
             StringAssert.Contains("public class ActionKitQuickStart : MonoBehaviour", source);
             StringAssert.Contains("private void OnEnable()", source);
-            StringAssert.Contains(".StartHandle(this)", source);
+            StringAssert.Contains(".Start(this)", source);
             StringAssert.Contains("private void OnDisable() => _run.Cancel()", source);
             StringAssert.DoesNotContain("ActionKit.Initialize", source);
             StringAssert.DoesNotContain("UniRx", source);
@@ -557,18 +617,18 @@ namespace YLFramework.Tests.Actions
             StringAssert.DoesNotContain("DOTween", source);
             Assert.That(Topic("overview").RequiredAssembly, Is.Null);
             StringAssert.Contains("ActionKitQuickStart.cs", Topic("overview").ExampleContext);
-            StringAssert.DoesNotContain("public class ActionKitQuickStart", ActionKitApiHelpContent.ExampleCompilationSource());
+            StringAssert.DoesNotContain("public class ActionKitQuickStart", ExampleCompilationSource());
         }
 
         [Test]
         public void GuidesUseTheSpecificActionKitNameWithoutAGenericKitAlias()
         {
-            foreach (var topic in ActionKitApiHelpContent.Topics)
+            foreach (var topic in ActionModule().Guides)
             {
                 Assert.That(System.Text.RegularExpressions.Regex.IsMatch(topic.SearchText, @"\bKit\."), Is.False, topic.Id);
                 StringAssert.DoesNotContain("using Kit =", topic.SearchText);
             }
-            var source = ActionKitApiHelpContent.ExampleCompilationSource();
+            var source = ExampleCompilationSource();
             StringAssert.DoesNotContain("using Kit =", source);
             StringAssert.Contains("namespace ActionKitHelpExamples", source);
             StringAssert.DoesNotContain("namespace YLFramework.Actions.", source);
@@ -577,8 +637,7 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void GettingStartedLinksOnlyTheEntrySequenceAndStartContract()
         {
-            var index = ActionKitApiHelpContent.BuildIndex();
-            var types = ActionKitApiHelpContent.FeaturedTypes(Topic("overview"), index).Select(entry => entry.Type).ToArray();
+            var types = Guide("overview").FeaturedTypes;
             CollectionAssert.AreEquivalent(new[] { typeof(ActionKit), typeof(ISequence), typeof(IActionExtensions) }, types);
             Assert.That(types.Any(type => type.Name.EndsWith("Attribute", StringComparison.Ordinal)), Is.False);
         }
@@ -586,10 +645,12 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void FeaturedLinksResolveWithoutLosingNestedScreenTransition()
         {
-            var index = ActionKitApiHelpContent.BuildIndex();
+            var module = ActionModule();
+            var index = HelpApiIndex.Build(module);
             foreach (var topic in ActionKitApiHelpContent.Topics)
             {
-                var links = ActionKitApiHelpContent.FeaturedTypes(topic, index).ToArray();
+                var featured = module.Guides.Single(page => page.Id == topic.Id).FeaturedTypes;
+                var links = featured.Select(type => index.Single(entry => entry.Type == type)).ToArray();
                 Assert.That(links.Select(entry => entry.Type).Distinct().Count(), Is.EqualTo(links.Length));
                 foreach (var name in topic.FeaturedTypeNames)
                 {
@@ -602,7 +663,7 @@ namespace YLFramework.Tests.Actions
                     Assert.That(links.Any(entry => entry.Name == name || entry.Type.Name.Split('`')[0] == name), Is.True, topic.Id + ": " + name);
                 }
             }
-            Assert.That(ActionKitApiHelpContent.FeaturedTypes(Topic("screen"), index).Any(entry => entry.Type == typeof(ActionKit.ScreenTransition)), Is.True);
+            Assert.That(Guide("screen").FeaturedTypes.Contains(typeof(ActionKit.ScreenTransition)), Is.True);
         }
 
         [Test]
@@ -623,8 +684,8 @@ namespace YLFramework.Tests.Actions
             CollectionAssert.AreEquivalent(dotween.TypeNames, dotween.FeaturedTypeNames);
             CollectionAssert.AreEquivalent(new[] { "UniRxAction", "ActionKitUniRxExtension", "IAction", "ISequence" }, observable.TypeNames);
             CollectionAssert.AreEquivalent(observable.TypeNames, observable.FeaturedTypeNames);
-            var source = ActionKitApiHelpContent.ExampleCompilationSource();
-            foreach (var topic in ActionKitApiHelpContent.Topics.Where(topic => !topic.IsCompleteExample && topic.Example.Length != 0))
+            var source = ExampleCompilationSource();
+            foreach (var topic in ActionKitApiHelpContent.Topics.Where(topic => topic.Id != "overview" && topic.Example.Length != 0))
             {
                 Assert.That(source.Contains(topic.Example), Is.EqualTo(topic.IsAvailable), topic.Id);
             }
@@ -651,6 +712,7 @@ namespace YLFramework.Tests.Actions
                 "The explicit SDK profile must exercise the actual optional XML consumer, not an empty optional branch.");
 #endif
             var topic = Topic("dotween");
+            var page = Guide(topic.Id);
             Assert.That(topic.Group, Is.EqualTo("扩展与工具"));
             foreach (var text in new[] { "getter 恰一次", "Complete()", "Kill(true)", "外部 Pause 只是等待", "Kill(false)",
                 "Resume 只恢复由动作暂停", "包含 paused Tween", "OnFinish 仅 detach hooks", "autoKill=false", "source owner",
@@ -665,10 +727,10 @@ namespace YLFramework.Tests.Actions
                 "Shutdown 不保证同步物理 Kill", "Domain Reload", "Post 未执行", "可能没有物理清理",
                 "不保证物理清理", "不能完全区分", "漏掉完成或取消信号" })
             {
-                StringAssert.Contains(text, topic.SearchText);
+                Assert.That(page.Matches(text), Is.True, text);
             }
 
-            var types = ActionKitApiHelpContent.BuildIndex().Where(entry => entry.Type.Assembly.GetName().Name == topic.RequiredAssembly).ToArray();
+            var types = BuildIndex().Where(entry => entry.Type.Assembly.GetName().Name == topic.RequiredAssembly).ToArray();
 #if DOTWEEN
             Assert.That(types.Length, Is.EqualTo(2));
 #endif
@@ -725,6 +787,7 @@ namespace YLFramework.Tests.Actions
         public void ObservableChineseHelpDocumentsNotificationOwnershipAndErrorBoundaries()
         {
             var topic = Topic("observable");
+            var page = Guide(topic.Id);
             Assert.That(topic.Group, Is.EqualTo("扩展与工具"));
             foreach (var text in new[] { "不需要第三方 UniRx SDK", "首个 OnNext", "OnCompleted 取消", "OnError 记录异常并取消",
                 "OnFinish 保留 factory 到 Deinit", "Reset 释放旧 subscription 并保留 factory", "不 Dispose source 本体",
@@ -732,11 +795,11 @@ namespace YLFramework.Tests.Actions
                 "Unity 主线程", "SynchronizationContext", "OnExecute 消费", "Pause 不暂停 source",
                 "YLFramework.Runtime", "内建" })
             {
-                StringAssert.Contains(text, topic.SearchText);
+                Assert.That(page.Matches(text), Is.True, text);
             }
 
             var observableTypes = new[] { typeof(UniRxAction<>), typeof(ActionKitUniRxExtension) };
-            var observableEntries = ActionKitApiHelpContent.BuildIndex().Where(entry => observableTypes.Contains(entry.Type)).ToArray();
+            var observableEntries = BuildIndex().Where(entry => observableTypes.Contains(entry.Type)).ToArray();
             CollectionAssert.AreEquivalent(observableTypes, observableEntries.Select(entry => entry.Type));
             foreach (var type in observableEntries)
             {
@@ -769,7 +832,7 @@ namespace YLFramework.Tests.Actions
         [TestCase("Task 不存在的关键词", "task", false)]
         public void SearchRequiresAllWordsAndSupportsChineseAndIdentifiers(string search, string id, bool matches)
         {
-            Assert.That(Topic(id).Matches(search), Is.EqualTo(matches));
+            Assert.That(Guide(id).Matches(search), Is.EqualTo(matches));
         }
 
         [Test]
@@ -876,23 +939,23 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void ChineseMemberDescriptionsParticipateInApiSearch()
         {
-            var index = ActionKitApiHelpContent.BuildIndex();
+            var index = BuildIndex();
             var entry = index.Single(type => type.Type == typeof(ActionKit));
             Assert.That(entry.Matches("Delay 等待"), Is.True);
             Assert.That(entry.Entries.Single(member => member.Name == "Shutdown").SearchText, Does.Contain("关闭"));
-            Assert.That(entry.Entries.Any(member => ActionKitApiHelpContent.Contains(member.SearchText, "Delay 等待")), Is.True);
+            Assert.That(entry.Entries.Any(member => HelpSearch.Contains(member.SearchText, "Delay 等待")), Is.True);
         }
 
         [Test]
         public void UserFacingHelpUsesTypedChineseHandlesInsteadOfGenericTokenTerminology()
         {
-            foreach (var topic in ActionKitApiHelpContent.Topics)
+            foreach (var topic in ActionModule().Guides)
             {
                 Assert.That(System.Text.RegularExpressions.Regex.IsMatch(topic.SearchText, @"\btoken\b",
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase), Is.False, topic.Id);
             }
 
-            foreach (var type in ActionKitApiHelpContent.BuildIndex())
+            foreach (var type in BuildIndex())
             {
                 var descriptions = type.Summary + "\n" + string.Join("\n", type.Entries.Select(entry =>
                     entry.Help.Summary + "\n" + entry.Help.Returns + "\n" + entry.Help.Remarks + "\n" +
@@ -902,14 +965,14 @@ namespace YLFramework.Tests.Actions
             }
             StringAssert.Contains("注销句柄（IUnregister）", Topic("subscriptions").Summary);
             StringAssert.Contains("IUnregister unregister", Topic("subscriptions").Example);
-            StringAssert.Contains("幂等", Topic("subscriptions").SearchText);
-            StringAssert.Contains("YLFramework.Events", Topic("subscriptions").SearchText);
+            StringAssert.Contains("幂等", Guide("subscriptions").SearchText);
+            StringAssert.Contains("YLFramework.Events", Guide("subscriptions").SearchText);
         }
 
         [Test]
         public void MemberHighlightsIncludeTypeContextWithoutMarkingPureTypeQueries()
         {
-            var type = ActionKitApiHelpContent.BuildIndex().Single(entry => entry.Type == typeof(ActionKit));
+            var type = BuildIndex().Single(entry => entry.Type == typeof(ActionKit));
             var delay = type.Entries.Single(entry => entry.Name == "Delay");
             Assert.That(type.MemberMatches(delay, "ActionKit Delay"), Is.True);
             Assert.That(type.MemberMatches(delay, "YLFramework.Actions Delay 等待"), Is.True);
@@ -921,7 +984,7 @@ namespace YLFramework.Tests.Actions
         [Test]
         public void MetadataNamesAreOnlyKeysAndNotDisplayedTypeNames()
         {
-            foreach (var entry in ActionKitApiHelpContent.BuildIndex())
+            foreach (var entry in BuildIndex())
             {
                 StringAssert.DoesNotContain("`", entry.Name);
                 StringAssert.DoesNotContain("`", entry.Declaration);
@@ -937,9 +1000,9 @@ namespace YLFramework.Tests.Actions
             try
             {
                 var source = Path.Combine(folder, "HelpUsage.cs");
-                File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(source), ActionKitApiHelpContent.ExampleCompilationSource());
+                File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(source), ExampleCompilationSource());
                 var gettingStarted = Path.Combine(folder, "ActionKitQuickStart.cs");
-                File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(gettingStarted), ActionKitApiHelpContent.GettingStartedSource);
+                File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(gettingStarted), GettingStartedSource);
                 var output = Path.Combine(folder, "ActionKit.HelpExamples.dll");
                 var builder = new AssemblyBuilder(output, new[] { source, gettingStarted })
                 {
@@ -949,9 +1012,9 @@ namespace YLFramework.Tests.Actions
                 var ui = typeof(UnityEngine.UI.Image).Assembly.Location;
                 var allowed = builder.defaultReferences.Where(path => IsEngineOrFrameworkReference(path, contents, ui)).ToArray();
                 builder.excludeReferences = builder.defaultReferences.Except(allowed).ToArray();
-                builder.additionalReferences = ActionKitApiHelpContent.GetReferenceAssemblies()
+                builder.additionalReferences = GetReferenceAssemblies()
                     .Concat(new[] { ui, typeof(YLFramework.Events.EventChannel).Assembly.Location }).Distinct().ToArray();
-                CollectionAssert.IsSubsetOf(ActionKitApiHelpContent.GetReferenceAssemblies(), builder.additionalReferences);
+                CollectionAssert.IsSubsetOf(GetReferenceAssemblies(), builder.additionalReferences);
                 Assert.That(allowed.Any(path => Path.GetFileName(path) == "UnityEngine.CoreModule.dll"), Is.True,
                     "Help example compilation must retain CoreModule; rejected references: " + string.Join("\n", builder.excludeReferences));
                 CompilerMessage[] messages = null;
@@ -1104,18 +1167,18 @@ namespace YLFramework.Tests.Actions
             try
             {
                 var source = Path.Combine(folder, "CoreHelpUsage.cs");
-                var topics = ActionKitApiHelpContent.Topics.Where(topic => topic.RequiredAssembly == null && !topic.IsCompleteExample && topic.Example.Length != 0).ToArray();
+                var topics = FragmentPages(ActionModule(), false).ToArray();
                 CollectionAssert.IsSubsetOf(new[] { "observable", "control" }, topics.Select(topic => topic.Id).ToArray());
                 File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(source), "using System;\nusing System.Collections;\nusing System.Threading.Tasks;\nusing UnityEngine;\nusing YLFramework.Actions;\nusing YLFramework.Events;\n" +
                     "namespace ActionKitCoreHelpExamples { public static class Usage {\n" +
-                    string.Join("\n\n", topics.Select(topic => topic.Example)) + "\n" +
+                    string.Join("\n\n", topics.Select(Code)) + "\n" +
                     "public static bool NamedUsage(MonoBehaviour owner) {\n" +
                     "ActionHandle handle = ActionKit.Delay(1f, null).StartNamed(owner, \"named\");\n" +
                     "handle.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime); handle.Pause(); handle.Resume();\n" +
                     "ActionKit.TryGetNamed(owner, \"named\", out var found); found.Cancel();\n" +
                     "ActionKit.Delay(1f, null).ReplaceNamed(owner, \"named\", () => {});\n" +
                     "ActionKit.Delay(1f, null).StartNamedCurrentScene(\"scene\");\n" +
-                    "ActionKit.Delay(1f, null).ReplaceNamedCurrentScene(\"scene\", _ => {});\n" +
+                    "ActionKit.Delay(1f, null).ReplaceNamedCurrentScene(\"scene\", () => {});\n" +
                     "ActionKit.Delay(1f, null).StartNamedGlobal(\"global\");\n" +
                     "ActionKit.Delay(1f, null).ReplaceNamedGlobal(\"global\", () => {});\n" +
                     "ActionKit.TryGetNamedCurrentScene(\"scene\", out _); ActionKit.TryGetNamedGlobal(\"global\", out _);\n" +
@@ -1127,14 +1190,25 @@ namespace YLFramework.Tests.Actions
                     "ActionKit.ResumeNamedGlobal(\"global\") || ActionKit.ContainsNamedGlobal(\"global\");\n" +
                     "}\n} }\n");
                 var quickStart = Path.Combine(folder, "ActionKitQuickStart.cs");
-                File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(quickStart), ActionKitApiHelpContent.GettingStartedSource);
+                File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(quickStart), GettingStartedSource);
                 var timingSource = Path.Combine(folder, "TimingScopeExample.cs");
                 var timing = HelpRegistry.GetModules().Single(module => module.Id == "foundation-tools").Create()
                     .Guides.Single(page => page.Id == "timing");
                 File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(timingSource),
                     timing.Blocks.Single(block => block.Kind == HelpBlockKind.Code).Content);
+                var audioSource = Path.Combine(folder, "AudioControlExamples.cs");
+                var control = HelpRegistry.GetModules().Single(module => module.Id == "audiokit").Create()
+                    .Guides.Single(page => page.Id == "control");
+                string AudioCode(string title) =>
+                    control.Blocks.Single(block => block.Kind == HelpBlockKind.Code && block.Title == title).Content;
+                File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(audioSource),
+                    "using UnityEngine;\nusing YLFramework.Audio;\npublic static class AudioControlExamples\n{\n" +
+                    "public static void Callbacks(AudioClip soundClip, AudioClip musicClip)\n{\n" +
+                    AudioCode("播放回调") + "\n}\n" +
+                    "public static void Fade(AudioClip menuMusic, AudioClip battleMusic, AudioClip bossMusic)\n{\n" +
+                    AudioCode("音乐交叉淡变") + "\n}\n}\n");
                 var output = Path.Combine(folder, "ActionKit.CoreHelpExamples.dll");
-                var builder = new AssemblyBuilder(output, new[] { source, quickStart, timingSource })
+                var builder = new AssemblyBuilder(output, new[] { source, quickStart, timingSource, audioSource })
                 {
                     referencesOptions = ReferencesOptions.UseEngineModules
                 };

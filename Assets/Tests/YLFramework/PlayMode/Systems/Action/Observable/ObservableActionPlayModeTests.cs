@@ -175,7 +175,7 @@ namespace YLFramework.Tests.Actions
 
         private UniRxAction<int> Action(ObservableProbe source) => Own(UniRxAction<int>.Allocate(() => source));
 
-        private IActionController Start(IAction action, int scope, Action<IActionController> onFinish)
+        private ActionHandle Start(IAction action, int scope, Action onFinish)
         {
             if (scope == 0)
             {
@@ -225,18 +225,16 @@ namespace YLFramework.Tests.Actions
             var action = Action(source);
             var callbacks = 0;
             var callbackThread = 0;
-            IActionController observed = null;
             var beforeDeinit = false;
-            var controller = Start(action, scope, current =>
+            var handle = Start(action, scope, () =>
             {
                 callbacks++;
                 callbackThread = Thread.CurrentThread.ManagedThreadId;
-                observed = current;
-                beforeDeinit = !current.Action.IsDeinitialized;
+                beforeDeinit = action.Status == ActionStatus.Finished && !action.IsDeinitialized;
             });
             Assert.That(source.SubscribeThread, Is.EqualTo(_mainThread));
             Assert.That(action.Status, Is.EqualTo(ActionStatus.Started));
-            Assert.That(controller.Action, Is.SameAs(action));
+            Assert.That(handle.IsActive, Is.True);
             yield return null;
             source.Observers[0].OnNext(1);
             Assert.That(action.Status, Is.EqualTo(ActionStatus.Finished));
@@ -246,11 +244,10 @@ namespace YLFramework.Tests.Actions
             yield return null;
             yield return null;
             Assert.That(callbacks, Is.EqualTo(1));
-            Assert.That(observed, Is.SameAs(controller));
             Assert.That(beforeDeinit, Is.True);
             Assert.That(callbackThread, Is.EqualTo(_mainThread));
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
             Assert.That(source.Tokens[0].DisposeThread, Is.EqualTo(_mainThread));
             Assert.That(source.SourceDisposals, Is.Zero);
@@ -271,10 +268,10 @@ namespace YLFramework.Tests.Actions
             var action = Action(source);
             source.DuringSubscribe = observer => observer.OnNext(1);
             var callbacks = 0;
-            var controller = action.Start(_caller, () => callbacks++);
+            var handle = action.Start(_caller, () => callbacks++);
             Assert.That(callbacks, Is.EqualTo(1));
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
             yield return null;
             yield return null;
@@ -290,14 +287,14 @@ namespace YLFramework.Tests.Actions
             var source = new ObservableProbe();
             var action = Action(source);
             var callbacks = 0;
-            var controller = Start(action, scope, _ => callbacks++);
+            var handle = Start(action, scope, () => callbacks++);
             yield return null;
             var host = scope == 0 ? _caller.gameObject : scope == 1 ? ActionKitCurrentScene.SceneComponent.gameObject : ActionGlobalHost.Instance.gameObject;
             Object.Destroy(host);
             yield return null;
             yield return null;
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(callbacks, Is.Zero);
             Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
             var cancelledStatus = action.Status;
@@ -318,7 +315,7 @@ namespace YLFramework.Tests.Actions
             var source = new ObservableProbe();
             var action = Action(source);
             int completed = 0;
-            var handle = action.StartHandle(host, () => completed++);
+            var handle = action.Start(host, () => completed++);
             Assert.That(handle.IsActive, Is.True);
             Assert.That(source.Tokens.Count, Is.EqualTo(1));
             yield return null;
@@ -345,10 +342,10 @@ namespace YLFramework.Tests.Actions
             var host = root.AddComponent<ObservableActionTestHost>();
             var source = new ObservableProbe();
             var action = Action(source);
-            var controller = action.Start(host);
+            var handle = action.Start(host);
             Object.DestroyImmediate(root);
             ActionKit.Shutdown();
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
             yield return null;
             Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
@@ -366,7 +363,7 @@ namespace YLFramework.Tests.Actions
             var source = new ObservableProbe();
             var action = Action(source);
             var callbacks = 0;
-            var controller = action.Start(_caller, () => callbacks++);
+            var handle = action.Start(_caller, () => callbacks++);
             yield return null;
             if (faulted)
             {
@@ -383,7 +380,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(action.Status, Is.Not.EqualTo(ActionStatus.Finished));
             yield return null;
             yield return null;
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(callbacks, Is.Zero);
             Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
             Assert.That(source.SourceDisposals, Is.Zero);
@@ -400,8 +397,8 @@ namespace YLFramework.Tests.Actions
             var source = new ObservableProbe();
             var action = Action(source);
             var callbacks = 0;
-            var controller = action.Start(_caller, () => callbacks++);
-            controller.Pause();
+            var handle = action.Start(_caller, () => callbacks++);
+            handle.Pause();
             yield return null;
             Assert.That(action.IsPaused, Is.True);
             source.Observers[0].OnNext(1);
@@ -410,7 +407,7 @@ namespace YLFramework.Tests.Actions
             yield return null;
             Assert.That(callbacks, Is.EqualTo(1));
             Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         private IEnumerator ResetDuringStart(bool resetInFactory)
@@ -440,7 +437,7 @@ namespace YLFramework.Tests.Actions
                 return source;
             }));
             var callbacks = 0;
-            var controller = action.Start(_caller, () => callbacks++);
+            var handle = action.Start(_caller, () => callbacks++);
             yield return null;
             yield return null;
             Assert.That(factoryCalls, Is.EqualTo(2), "An executor must restart the slot invalidated by a synchronous Reset.");
@@ -451,7 +448,7 @@ namespace YLFramework.Tests.Actions
             yield return null;
             yield return null;
             Assert.That(callbacks, Is.EqualTo(1));
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             foreach (var token in source.Tokens)
             {
                 Assert.That(token.Disposals, Is.EqualTo(1));
@@ -493,14 +490,14 @@ namespace YLFramework.Tests.Actions
             }));
             var id = original.ActionId;
             var oldCallbacks = 0;
-            var oldController = original.Start(_caller, () => oldCallbacks++);
+            var oldHandle = original.Start(_caller, () => oldCallbacks++);
             Assert.That(replacement, Is.SameAs(original));
             Assert.That(replacement.ActionId, Is.Not.EqualTo(id));
             Assert.That(replacement.Status, Is.EqualTo(ActionStatus.NotStart), "Start must not let an old Execute stack change the replacement lease.");
-            Assert.That(oldController.Action, Is.Null);
+            Assert.That(oldHandle.IsActive, Is.False);
             Assert.That(second.Observers, Is.Empty);
             var callbacks = 0;
-            var controller = replacement.Start(_caller, () => callbacks++);
+            var handle = replacement.Start(_caller, () => callbacks++);
             Assert.That(second.Observers.Count, Is.EqualTo(1));
             yield return null;
             Assert.That(oldCallbacks, Is.Zero);
@@ -510,7 +507,7 @@ namespace YLFramework.Tests.Actions
             yield return null;
             Assert.That(callbacks, Is.EqualTo(1));
             Assert.That(oldCallbacks, Is.Zero);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             foreach (var token in first.Tokens)
             {
                 Assert.That(token.Disposals, Is.EqualTo(1));
@@ -533,8 +530,8 @@ namespace YLFramework.Tests.Actions
             var action = Action(source);
             var callbacks = 0;
             var callbackThread = 0;
-            IActionController controller = null;
-            WithContext(context, () => controller = action.Start(_caller, () =>
+            ActionHandle handle = default;
+            WithContext(context, () => handle = action.Start(_caller, () =>
             {
                 callbacks++;
                 callbackThread = Thread.CurrentThread.ManagedThreadId;
@@ -556,7 +553,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(callbackThread, Is.EqualTo(_mainThread));
             Assert.That(source.Tokens[0].DisposeThread, Is.EqualTo(_mainThread));
             Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         [UnityTest]
@@ -567,7 +564,7 @@ namespace YLFramework.Tests.Actions
             var action = Action(source);
             var callbacks = 0;
             var callbackThread = 0;
-            var controller = action.Start(_caller, () =>
+            var handle = action.Start(_caller, () =>
             {
                 callbacks++;
                 callbackThread = Thread.CurrentThread.ManagedThreadId;
@@ -581,7 +578,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(callbackThread, Is.EqualTo(_mainThread));
             Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
             Assert.That(source.Tokens[0].DisposeThread, Is.EqualTo(_mainThread));
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         [UnityTest]
@@ -617,21 +614,21 @@ namespace YLFramework.Tests.Actions
             var original = Action(first);
             var oldId = original.ActionId;
             var oldCallbacks = 0;
-            IActionController oldController = null;
-            WithContext(context, () => oldController = original.Start(_caller, () => oldCallbacks++));
+            ActionHandle oldHandle = default;
+            WithContext(context, () => oldHandle = original.Start(_caller, () => oldCallbacks++));
             OnWorker(() => first.Observers[0].OnNext(1));
             Assert.That(context.Posts, Is.EqualTo(1));
-            oldController.Deinit();
+            Assert.That(oldHandle.Cancel(), Is.True);
             Assert.That(first.Tokens[0].Disposals, Is.EqualTo(1));
             yield return null;
             yield return null;
-            Assert.That(oldController.Action, Is.Null);
+            Assert.That(oldHandle.IsActive, Is.False);
             var second = new ObservableProbe();
             var replacement = Action(second);
             Assert.That(replacement, Is.SameAs(original));
             Assert.That(replacement.ActionId, Is.Not.EqualTo(oldId));
             var newCallbacks = 0;
-            var newController = replacement.Start(_caller, () => newCallbacks++);
+            var newHandle = replacement.Start(_caller, () => newCallbacks++);
             context.DeliverOnMainThread();
             first.Observers[0].OnError(new InvalidOperationException("cancelled posted observer"));
             Assert.That(replacement.Status, Is.EqualTo(ActionStatus.Started));
@@ -645,7 +642,7 @@ namespace YLFramework.Tests.Actions
             yield return null;
             Assert.That(newCallbacks, Is.EqualTo(1));
             Assert.That(oldCallbacks, Is.Zero);
-            Assert.That(newController.Action, Is.Null);
+            Assert.That(newHandle.IsActive, Is.False);
             Assert.That(first.SourceDisposals + second.SourceDisposals, Is.Zero);
         }
 
@@ -698,8 +695,8 @@ namespace YLFramework.Tests.Actions
             var source = new ObservableProbe();
             var action = Action(source);
             var callbacks = 0;
-            IActionController controller = null;
-            WithContext(context, () => controller = action.Start(_caller, () => callbacks++));
+            ActionHandle handle = default;
+            WithContext(context, () => handle = action.Start(_caller, () => callbacks++));
             OnWorker(() =>
             {
                 source.Observers[0].OnCompleted();
@@ -716,7 +713,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(source.Tokens[0].DisposeThread, Is.EqualTo(_mainThread));
             yield return null;
             yield return null;
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(callbacks, Is.Zero);
             Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
         }
@@ -733,7 +730,7 @@ namespace YLFramework.Tests.Actions
                 return source;
             });
             var callbacks = 0;
-            var controller = repeat.Start(_caller, () => callbacks++);
+            var handle = repeat.Start(_caller, () => callbacks++);
             yield return null;
             yield return null;
             Assert.That(sources.Count, Is.EqualTo(1));
@@ -750,7 +747,7 @@ namespace YLFramework.Tests.Actions
             yield return null;
             yield return null;
             Assert.That(callbacks, Is.EqualTo(1));
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             foreach (var source in sources)
             {
                 Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
@@ -766,7 +763,7 @@ namespace YLFramework.Tests.Actions
             var tailCalls = 0;
             var callbacks = 0;
             var parent = Own(ActionKit.Sequence()).Append(child).Callback(() => tailCalls++);
-            var controller = parent.Start(_caller, () => callbacks++);
+            var handle = parent.Start(_caller, () => callbacks++);
             _caller.gameObject.SetActive(false);
             if (faulted)
             {
@@ -790,7 +787,7 @@ namespace YLFramework.Tests.Actions
             yield return null;
             yield return null;
             Assert.That(parent.IsDeinitialized, Is.True, "The inactive parent's old child lease must remain cancelled after recycling.");
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(tailCalls, Is.Zero);
             Assert.That(callbacks, Is.Zero);
             Assert.That(replacement.IsDeinitialized, Is.False);
@@ -802,7 +799,7 @@ namespace YLFramework.Tests.Actions
             yield return null;
             Assert.That(callbacks, Is.EqualTo(1));
             Assert.That(tailCalls, Is.Zero);
-            Assert.That(restarted.Action, Is.Null);
+            Assert.That(restarted.IsActive, Is.False);
             Assert.That(first.Tokens[0].Disposals, Is.EqualTo(1));
             Assert.That(second.Tokens[0].Disposals, Is.EqualTo(1));
             Assert.That(first.SourceDisposals + second.SourceDisposals, Is.Zero);
@@ -822,20 +819,22 @@ namespace YLFramework.Tests.Actions
             ActionKitCurrentScene.CachedSceneComponent = userSceneHost;
             var sources = new[] { new ObservableProbe(), new ObservableProbe(), new ObservableProbe() };
             var actions = new UniRxAction<int>[3];
-            var controllers = new IActionController[3];
+            var handles = new ActionHandle[3];
             var callbacks = 0;
             for (var scope = 0; scope < 3; scope++)
             {
                 actions[scope] = Action(sources[scope]);
                 // The fixture owns this user host but Shutdown must not destroy it.
-                controllers[scope] = scope == 1 ? actions[scope].StartCurrentScene(() => callbacks++) : Start(actions[scope], scope, _ => callbacks++);
+                handles[scope] = scope == 1
+                    ? actions[scope].StartCurrentScene(() => callbacks++)
+                    : Start(actions[scope], scope, () => callbacks++);
             }
             yield return null;
             ActionKit.Shutdown();
             for (var scope = 0; scope < 3; scope++)
             {
                 Assert.That(actions[scope].IsDeinitialized, Is.True);
-                Assert.That(controllers[scope].Action, Is.Null);
+                Assert.That(handles[scope].IsActive, Is.False);
                 Assert.That(sources[scope].Tokens[0].Disposals, Is.EqualTo(1));
                 Assert.That(sources[scope].SourceDisposals, Is.Zero);
                 sources[scope].Observers[0].OnNext(1);
@@ -858,7 +857,7 @@ namespace YLFramework.Tests.Actions
             yield return null;
             yield return null;
             Assert.That(callbacks, Is.EqualTo(1));
-            Assert.That(restarted.Action, Is.Null);
+            Assert.That(restarted.IsActive, Is.False);
         }
     }
 }

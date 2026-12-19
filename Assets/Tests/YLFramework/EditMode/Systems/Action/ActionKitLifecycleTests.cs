@@ -180,7 +180,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(OwnedScene));
             var owner = new GameObject("ActionTiming.FirstOwner").AddComponent<MonoUpdateActionExecutor>();
             var completed = 0;
-            var old = Kit.Condition(() => false).StartHandle(owner, () => completed++);
+            var old = Kit.Condition(() => false).Start(owner, () => completed++);
             var named = Kit.Condition(() => false).StartNamed(owner, "session", () => completed++);
             var timer = Timing.Timer.Delay(1000, () => completed++);
             Assert.That(timer.Pause(), Is.True);
@@ -198,7 +198,7 @@ namespace YLFramework.Tests.Actions
 
             yield return new EnterPlayMode(false);
             Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(OwnedScene));
-            var current = Kit.Condition(() => false).StartHandleGlobal();
+            var current = Kit.Condition(() => false).StartGlobal();
             var currentTimerCalls = 0;
             Timing.Timer.Delay(0, () => currentTimerCalls++);
             Assert.That(old.Cancel() || named.Cancel() || timer.Cancel(), Is.False);
@@ -233,13 +233,13 @@ namespace YLFramework.Tests.Actions
             var foreign = shared.StartCoroutine(CountFrames(() => frames++));
             try
             {
-                var first = Kit.Condition(() => false).StartHandleGlobal();
+                var first = Kit.Condition(() => false).StartGlobal();
                 var timer = Timing.Timer.Delay(1000);
                 timer.Pause();
                 Kit.Shutdown();
                 Assert.That(first.IsActive, Is.False);
                 Assert.That(timer.IsActive, Is.True);
-                var second = Kit.Condition(() => false).StartHandleGlobal();
+                var second = Kit.Condition(() => false).StartGlobal();
                 Timing.Timer.Shutdown();
                 Assert.That(timer.Status, Is.EqualTo(TimerState.Invalidated));
                 Assert.That(second.IsActive, Is.True);
@@ -306,24 +306,33 @@ namespace YLFramework.Tests.Actions
                 _manualApi.hideFlags = HideFlags.HideAndDontSave;
                 _manualCallbacks = new ManualCallbacks();
                 _manualApi.RegisterCallbacks(_manualCallbacks);
-                EditorApplication.update += PumpManualRunner;
-                EditorApplication.delayCall += () =>
+                // 2022 在启动时可能清空首轮 delayCall。使用首个就绪的编辑器更新发起一次实际测试。
+                EditorApplication.update += StartManualRunner;
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error);
+                ReleaseManualRunner();
+            }
+        }
+
+        private static void StartManualRunner()
+        {
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+            {
+                return;
+            }
+
+            EditorApplication.update -= StartManualRunner;
+            EditorApplication.update += PumpManualRunner;
+            try
+            {
+                _manualApi.Execute(new ExecutionSettings(new Filter
                 {
-                    try
-                    {
-                        _manualApi.Execute(new ExecutionSettings(new Filter
-                        {
-                            testMode = UnityEditor.TestTools.TestRunner.Api.TestMode.EditMode,
-                            assemblyNames = new[] { typeof(ActionVisualTests).Assembly.GetName().Name },
-                            testNames = new[] { typeof(ActionVisualTests).FullName + "." + nameof(FormalOverlayReallyCoversTheScreenAndRevealsTheBackground) }
-                        }));
-                    }
-                    catch (Exception error)
-                    {
-                        Debug.LogException(error);
-                        ReleaseManualRunner();
-                    }
-                };
+                    testMode = UnityEditor.TestTools.TestRunner.Api.TestMode.EditMode,
+                    assemblyNames = new[] { typeof(ActionVisualTests).Assembly.GetName().Name },
+                    testNames = new[] { typeof(ActionVisualTests).FullName + "." + nameof(FormalOverlayReallyCoversTheScreenAndRevealsTheBackground) }
+                }));
             }
             catch (Exception error)
             {
@@ -340,6 +349,7 @@ namespace YLFramework.Tests.Actions
 
         private static void ReleaseManualRunner()
         {
+            EditorApplication.update -= StartManualRunner;
             EditorApplication.update -= PumpManualRunner;
             if (_manualApi)
             {
@@ -493,6 +503,10 @@ namespace YLFramework.Tests.Actions
             camera.cullingMask = 0;
             var canvas = ScreenTransitionCanvas.Instance;
             Assert.That(canvas.GetComponent<Canvas>().renderMode, Is.EqualTo(RenderMode.ScreenSpaceOverlay));
+            // 首次使用 UI 材质时，异步变体可能暂时画成青色。只预编本次遮罩的真实通道。
+            var material = canvas.colorImage.materialForRendering;
+            ShaderUtil.CompilePass(material, 0, true);
+            Assert.That(ShaderUtil.IsPassCompiled(material, 0), Is.True);
             var enabled = canvas.colorImage.enabled;
             try
             {
@@ -629,11 +643,11 @@ namespace YLFramework.Tests.Actions
             var executor = _root.AddComponent<MonoUpdateActionExecutor>();
             var calls = 0;
             var action = Kit.Condition(() => false);
-            var controller = action.Start(executor, () => calls++);
+            var handle = action.Start(executor, () => calls++);
             Kit.Shutdown();
             Assert.That(_root != null, Is.True);
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(calls, Is.Zero);
             Assert.That(_root.GetComponent<MonoUpdateActionExecutor>(), Is.Null);
         }
@@ -644,10 +658,10 @@ namespace YLFramework.Tests.Actions
             _root = new GameObject("ActionKit.Lifecycle.ReentrantTest");
             var executor = _root.AddComponent<MonoUpdateActionExecutor>();
             var action = Kit.Callback(Kit.Shutdown);
-            IActionController result = null;
+            ActionHandle result = default;
             Assert.DoesNotThrow(() => result = action.Start(executor));
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(result.Action, Is.Null);
+            Assert.That(result.IsActive, Is.False);
             Assert.That(Kit.IsInitialized, Is.False);
         }
 
@@ -669,7 +683,7 @@ namespace YLFramework.Tests.Actions
             }
 
             action.Callback(ActionKit.Shutdown).Callback(() => calls++);
-            var controller = action.Start(executor, () => finished++);
+            var handle = action.Start(executor, () => finished++);
             for (var tick = 0; tick < 3 && !action.IsDeinitialized; tick++)
             {
                 executor.Tick(1, 1);
@@ -678,7 +692,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(calls, Is.Zero);
             Assert.That(finished, Is.Zero);
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(ActionKit.IsInitialized, Is.False);
             Assert.That(ActionQueue.PendingCount, Is.Zero);
         }
@@ -694,11 +708,11 @@ namespace YLFramework.Tests.Actions
                 ActionKit.Shutdown();
                 return true;
             }, () => calls++);
-            var controller = action.Start(executor, () => calls++);
+            var handle = action.Start(executor, () => calls++);
             Assert.DoesNotThrow(() => executor.Tick(1, 1));
             Assert.That(calls, Is.Zero);
             Assert.That(action.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(ActionQueue.PendingCount, Is.Zero);
         }
 
@@ -711,13 +725,13 @@ namespace YLFramework.Tests.Actions
             var first = Kit.Condition(() => ready);
             var secondCalls = 0;
             var second = Kit.Custom(api => api.OnExecute(_ => secondCalls++));
-            var firstController = first.Start(executor, Kit.Shutdown);
-            var secondController = second.Start(executor);
+            var firstHandle = first.Start(executor, Kit.Shutdown);
+            var secondHandle = second.Start(executor);
             ready = true;
             Assert.DoesNotThrow(() => executor.Tick(1, 1));
             Assert.That(secondCalls, Is.Zero);
-            Assert.That(firstController.Action, Is.Null);
-            Assert.That(secondController.Action, Is.Null);
+            Assert.That(firstHandle.IsActive, Is.False);
+            Assert.That(secondHandle.IsActive, Is.False);
         }
 
         [Test]

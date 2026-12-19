@@ -4,8 +4,11 @@ using UnityEngine;
 namespace YLFramework.Actions
 {
     // 按执行器传入的 dt 累计等待时长；完成检测在累加之前，因此跨越阈值的下一次执行才会完成。
-    internal class Delay : IAction
+    internal class Delay : IAction, IActionExecutionVersion
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         /// <summary>本轮等待时长，单位为秒；动态时长工厂会在启动时覆盖此值。</summary>
         public float DelayTime;
 
@@ -82,9 +85,13 @@ namespace YLFramework.Actions
         {
             if (DelayTimeFactory != null)
             {
+                var execution = new ActionExecution(this);
                 var duration = DelayTimeFactory();
                 ActionKit.ValidateDuration(duration, nameof(DelayTimeFactory));
-                DelayTime = duration;
+                if (execution.IsCurrent)
+                {
+                    DelayTime = duration;
+                }
             }
         }
 
@@ -94,8 +101,13 @@ namespace YLFramework.Actions
         {
             if (CurrentSeconds >= DelayTime)
             {
+                var execution = new ActionExecution(this);
                 this.Finish();
                 OnDelayFinish?.Invoke();
+                if (!execution.IsCurrent)
+                {
+                    return;
+                }
             }
 
             CurrentSeconds += dt;
@@ -109,6 +121,7 @@ namespace YLFramework.Actions
         /// <summary>清零累计时间并重置执行阶段及暂停标记，保留时长配置和回调。</summary>
         public void Reset()
         {
+            _executionVersion++;
             Status = ActionStatus.NotStart;
             IsPaused = false;
             CurrentSeconds = 0.0f;

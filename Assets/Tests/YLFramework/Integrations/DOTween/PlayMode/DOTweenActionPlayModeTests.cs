@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using DG.Tweening;
 using NUnit.Framework;
@@ -20,7 +21,7 @@ namespace YLFramework.Tests.Actions.DOTween
         private readonly List<ActionLease> _actions = new List<ActionLease>();
         private readonly Dictionary<Tween, object> _tweens = new Dictionary<Tween, object>();
         private readonly List<GameObject> _roots = new List<GameObject>();
-        private readonly List<IActionController> _controllers = new List<IActionController>();
+        private readonly List<ActionHandle> _handles = new List<ActionHandle>();
         private MonoUpdateActionExecutor _local;
         private Action _restoreSettings;
         private bool _ownsEnvironment;
@@ -31,7 +32,7 @@ namespace YLFramework.Tests.Actions.DOTween
             _ownsEnvironment = false;
             Assert.That(Application.isPlaying, Is.True);
             Assert.That(ActionKit.IsInitialized, Is.False, "Shutdown tests require an unowned ActionKit session.");
-            Assert.That(Object.FindObjectsOfType<MonoUpdateActionExecutor>(true), Is.Empty, "Existing controllers must not be cancelled by this fixture.");
+            Assert.That(Object.FindObjectsOfType<MonoUpdateActionExecutor>(true), Is.Empty, "Existing handles must not be cancelled by this fixture.");
             Assert.That(Object.FindObjectsOfType<ActionGlobalHost>(true), Is.Empty);
             Assert.That(Object.FindObjectsOfType<ActionKitCurrentScene>(true), Is.Empty);
             Assert.That(Object.FindObjectsOfType<ActionRecycleDriver>(true), Is.Empty);
@@ -126,7 +127,7 @@ namespace YLFramework.Tests.Actions.DOTween
                         lease.Action.Deinit();
                     }
                 }
-                // Setup proved all module hosts/controllers were absent before acquiring this session.
+                // Setup proved all module hosts/handles were absent before acquiring this session.
                 ActionKit.Shutdown();
                 foreach (var root in _roots)
                 {
@@ -138,12 +139,9 @@ namespace YLFramework.Tests.Actions.DOTween
 
                 yield return UnityContextTurn();
                 yield return null;
-                foreach (var controller in _controllers)
+                foreach (var handle in _handles)
                 {
-                    if (controller.Action != null)
-                    {
-                        controller.Recycle();
-                    }
+                    handle.Cancel();
                 }
 
                 ActionQueue.Drain();
@@ -168,7 +166,7 @@ namespace YLFramework.Tests.Actions.DOTween
 
                 _restoreSettings?.Invoke();
                 _restoreSettings = null;
-                _controllers.Clear();
+                _handles.Clear();
                 _actions.Clear();
                 _tweens.Clear();
                 _roots.Clear();
@@ -195,12 +193,12 @@ namespace YLFramework.Tests.Actions.DOTween
             return tween;
         }
 
-        private IActionController Start(IAction action, int scope, Action<IActionController> finished = null)
+        private ActionHandle Start(IAction action, int scope, Action finished = null)
         {
-            IActionController controller;
+            ActionHandle handle;
             if (scope == 0)
             {
-                controller = action.Start(_local, finished);
+                handle = action.Start(_local, finished);
             }
             else if (scope == 1)
             {
@@ -210,7 +208,7 @@ namespace YLFramework.Tests.Actions.DOTween
                     _roots.Add(host.gameObject);
                 }
 
-                controller = action.StartCurrentScene(finished);
+                handle = action.StartCurrentScene(finished);
             }
             else
             {
@@ -220,10 +218,10 @@ namespace YLFramework.Tests.Actions.DOTween
                     _roots.Add(host.gameObject);
                 }
 
-                controller = action.StartGlobal(finished);
+                handle = action.StartGlobal(finished);
             }
-            _controllers.Add(controller);
-            return controller;
+            _handles.Add(handle);
+            return handle;
         }
 
         private static IEnumerator Await(Func<bool> condition)
@@ -297,24 +295,22 @@ namespace YLFramework.Tests.Actions.DOTween
             var complete = 0;
             var kills = 0;
             var calls = 0;
-            IActionController observed = null;
             var observedLiveAction = false;
             var tween = NewTween(autoKill).OnComplete(() => complete++).OnKill(() => kills++);
             var action = Own(tween.ToAction());
-            var controller = Start(action, scope, current =>
+            var handle = Start(action, scope, () =>
             {
                 calls++;
-                observed = current;
-                observedLiveAction = ReferenceEquals(current.Action, action) && !action.IsDeinitialized;
+                observedLiveAction = action.Status == ActionStatus.Finished && !action.IsDeinitialized;
             });
-            Assert.That(controller.Action, Is.SameAs(action));
+            Assert.That(handle.IsActive, Is.True);
             Assert.That(tween.IsPlaying(), Is.True);
             Assert.That(calls, Is.Zero);
             Advance();
-            yield return Await(() => controller.Action == null);
+            yield return Await(() => !handle.IsActive);
             Assert.That(calls, Is.EqualTo(1));
             Assert.That(complete, Is.EqualTo(1));
-            Assert.That(observed, Is.SameAs(controller));
+            Assert.That(action.IsDeinitialized, Is.True);
             Assert.That(observedLiveAction, Is.True);
             Assert.That(kills, Is.EqualTo(autoKill ? 1 : 0));
             Assert.That(tween.IsActive(), Is.EqualTo(!autoKill));
@@ -346,16 +342,16 @@ namespace YLFramework.Tests.Actions.DOTween
             var complete = 0;
             var tween = NewTween().OnComplete(() => complete++);
             var action = Own(tween.ToAction());
-            var controller = Start(action, scope, _ => calls++);
+            var handle = Start(action, scope, () => calls++);
             tween.Pause();
             Advance();
             yield return null;
             yield return null;
-            Assert.That(controller.Action, Is.SameAs(action));
+            Assert.That(handle.IsActive, Is.True);
             Assert.That(action.IsDeinitialized, Is.False);
             Assert.That(calls, Is.Zero);
             tween.Kill(false);
-            yield return Await(() => controller.Action == null);
+            yield return Await(() => !handle.IsActive);
             Assert.That(complete, Is.Zero);
             Assert.That(calls, Is.Zero);
         }
@@ -376,8 +372,8 @@ namespace YLFramework.Tests.Actions.DOTween
             var tween = NewTween().OnKill(() => killed++);
             var unrelated = NewTween(false).Play();
             var action = Own(tween.ToAction());
-            var controller = Start(action, scope, _ => calls++);
-            controller.Pause();
+            var handle = Start(action, scope, () => calls++);
+            handle.Pause();
             GameObject host;
             if (scope == 0)
             {
@@ -393,7 +389,7 @@ namespace YLFramework.Tests.Actions.DOTween
             }
 
             Object.Destroy(host);
-            yield return Await(() => controller.Action == null);
+            yield return Await(() => !handle.IsActive);
             yield return UnityContextTurn();
             Assert.That(tween.IsActive(), Is.False);
             Assert.That(killed, Is.EqualTo(1));
@@ -412,44 +408,44 @@ namespace YLFramework.Tests.Actions.DOTween
         public IEnumerator DestroyGlobalHostKillsOnlyItsPausedOwnedTween() => CheckDestroy(2);
 
         [UnityTest]
-        public IEnumerator ControllerPauseResumeDoesNotTakeOverAnExternalPause()
+        public IEnumerator HandlePauseResumeDoesNotTakeOverAnExternalPause()
         {
             var calls = 0;
             var tween = NewTween();
             var action = Own(tween.ToAction());
-            var controller = Start(action, 0, _ => calls++);
-            controller.Pause();
+            var handle = Start(action, 0, () => calls++);
+            handle.Pause();
             Assert.That(tween.IsPlaying(), Is.False);
             Advance(0.4f, 0.4f);
             yield return null;
             Assert.That(tween.Elapsed(), Is.Zero);
-            controller.Resume();
+            handle.Resume();
             Assert.That(tween.IsPlaying(), Is.True);
             tween.Pause();
-            controller.Pause();
-            controller.Resume();
+            handle.Pause();
+            handle.Resume();
             Assert.That(tween.IsPlaying(), Is.False);
             Advance();
             yield return null;
-            Assert.That(controller.Action, Is.SameAs(action));
+            Assert.That(handle.IsActive, Is.True);
             Assert.That(calls, Is.Zero);
             tween.Play();
             Advance();
-            yield return Await(() => controller.Action == null);
+            yield return Await(() => !handle.IsActive);
             Assert.That(calls, Is.EqualTo(1));
         }
 
         [UnityTest]
-        public IEnumerator ControllerCancellationKeepsReservationUntilRealContextKillFalse()
+        public IEnumerator HandleCancellationKeepsReservationUntilRealContextKillFalse()
         {
             var complete = 0;
             var kills = 0;
             var calls = 0;
             var tween = NewTween(false).OnComplete(() => complete++).OnKill(() => kills++);
             var action = Own(tween.ToAction());
-            var controller = Start(action, 0, _ => calls++);
-            controller.Pause();
-            controller.Deinit();
+            var handle = Start(action, 0, () => calls++);
+            handle.Pause();
+            Assert.That(handle.Cancel(), Is.True);
             Assert.That(action.IsDeinitialized, Is.True);
             Assert.That(action.Status, Is.EqualTo(ActionStatus.Started));
             Assert.That(tween.IsActive(), Is.True);
@@ -461,7 +457,7 @@ namespace YLFramework.Tests.Actions.DOTween
             Assert.That(complete, Is.Zero);
             Assert.That(calls, Is.Zero);
             yield return UnityContextTurn();
-            yield return Await(() => controller.Action == null);
+            yield return Await(() => !handle.IsActive);
             Assert.That(tween.IsActive(), Is.False);
             Assert.That(kills, Is.EqualTo(1));
             Assert.That(complete, Is.Zero);
@@ -475,19 +471,22 @@ namespace YLFramework.Tests.Actions.DOTween
             var defaultIndependent = DOTween.defaultTimeScaleIndependent;
             var scaledTween = NewTween(false, false);
             var independentTween = NewTween(false, true);
-            var scaled = Start(Own(scaledTween.ToAction()), 0).IgnoreTimeScale();
+            var scaled = Start(Own(scaledTween.ToAction()), 0);
+            Assert.That(scaled.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime), Is.True);
             var independent = Start(Own(independentTween.ToAction()), 0);
             Advance(0, 0.5f);
             yield return null;
-            Assert.That(scaled.UpdateMode, Is.EqualTo(ActionUpdateModes.UnscaledDeltaTime));
+            var field = typeof(ActionHandle).GetField("_controller", BindingFlags.NonPublic | BindingFlags.Instance);
+            var controller = (IActionController)field.GetValue(scaled);
+            Assert.That(controller.UpdateMode, Is.EqualTo(ActionUpdateModes.UnscaledDeltaTime));
             Assert.That(scaledTween.IsTimeScaleIndependent(), Is.False);
             Assert.That(independentTween.IsTimeScaleIndependent(), Is.True);
             Assert.That(scaledTween.Elapsed(), Is.Zero);
             Assert.That(independentTween.Elapsed(), Is.EqualTo(0.5f).Within(0.001f));
             Assert.That(DOTween.defaultUpdateType, Is.EqualTo(defaultUpdate));
             Assert.That(DOTween.defaultTimeScaleIndependent, Is.EqualTo(defaultIndependent));
-            Assert.That(scaled.Action, Is.Not.Null);
-            Assert.That(independent.Action, Is.Not.Null);
+            Assert.That(scaled.IsActive, Is.True);
+            Assert.That(independent.IsActive, Is.True);
         }
 
         [UnityTest]
@@ -496,13 +495,13 @@ namespace YLFramework.Tests.Actions.DOTween
             var tween = NewTween();
             var action = Own(tween.ToAction());
             var calls = 0;
-            var controller = Start(action, 0, _ => calls++);
+            var handle = Start(action, 0, () => calls++);
             Assert.Throws<InvalidOperationException>(() => Start(action, 2));
-            Assert.That(controller.Action, Is.SameAs(action));
+            Assert.That(handle.IsActive, Is.True);
             Assert.That(action.IsDeinitialized, Is.False);
             Assert.That(tween.IsPlaying(), Is.True);
             Advance();
-            yield return Await(() => controller.Action == null);
+            yield return Await(() => !handle.IsActive);
             Assert.That(calls, Is.EqualTo(1));
         }
 
@@ -518,12 +517,12 @@ namespace YLFramework.Tests.Actions.DOTween
                 action.Deinit();
             });
             action = Own(tween.ToAction());
-            var controller = Start(action, 1, _ => calls++);
+            var handle = Start(action, 1, () => calls++);
             Advance();
             Assert.That(action.IsDeinitialized, Is.True);
             Assert.That(tween.IsActive(), Is.True);
             Assert.Throws<InvalidOperationException>(() => tween.ToAction());
-            yield return Await(() => controller.Action == null);
+            yield return Await(() => !handle.IsActive);
             yield return UnityContextTurn();
             Assert.That(userComplete, Is.EqualTo(1));
             Assert.That(calls, Is.Zero);
@@ -539,20 +538,20 @@ namespace YLFramework.Tests.Actions.DOTween
             var nextTween = NewTween();
             var first = Own(firstTween.ToAction());
             var next = Own(nextTween.ToAction());
-            IActionController nextController = null;
-            var firstController = Start(first, 0, _ =>
+            ActionHandle nextHandle = default;
+            var firstHandle = Start(first, 0, () =>
             {
                 firstCalls++;
-                nextController = Start(next, 2, __ => nextCalls++);
+                nextHandle = Start(next, 2, () => nextCalls++);
             });
             Advance();
-            yield return Await(() => firstController.Action == null);
+            yield return Await(() => !firstHandle.IsActive);
             Assert.That(firstCalls, Is.EqualTo(1));
             Assert.That(nextCalls, Is.Zero);
-            Assert.That(nextController.Action, Is.SameAs(next));
+            Assert.That(nextHandle.IsActive, Is.True);
             Assert.That(nextTween.IsActive(), Is.True);
             Advance();
-            yield return Await(() => nextController.Action == null);
+            yield return Await(() => !nextHandle.IsActive);
             Assert.That(nextCalls, Is.EqualTo(1));
         }
 
@@ -565,7 +564,7 @@ namespace YLFramework.Tests.Actions.DOTween
             {
                 var tween = NewTween();
                 owned.Add(tween);
-                Start(Own(tween.ToAction()), scope, _ => calls++).Pause();
+                Start(Own(tween.ToAction()), scope, () => calls++).Pause();
             }
             var unrelated = NewTween(false).Play();
             var userRoot = _local.gameObject;
@@ -576,9 +575,9 @@ namespace YLFramework.Tests.Actions.DOTween
                 Assert.That(tween.IsActive(), Is.True);
                 Assert.Throws<InvalidOperationException>(() => tween.ToAction());
             }
-            foreach (var controller in _controllers)
+            foreach (var handle in _handles)
             {
-                Assert.That(controller.Action, Is.Null);
+                Assert.That(handle.IsActive, Is.False);
             }
 
             Assert.That(unrelated.IsActive(), Is.True);
@@ -611,9 +610,9 @@ namespace YLFramework.Tests.Actions.DOTween
                 ActionKit.Shutdown();
                 return returned = NewTween();
             }));
-            var controller = Start(action, 0, _ => calls++);
+            var handle = Start(action, 0, () => calls++);
             Assert.That(factoryCalls, Is.EqualTo(1));
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(returned.IsActive(), Is.True);
             Assert.Throws<InvalidOperationException>(() => returned.ToAction());
             Assert.That(unrelated.IsActive(), Is.True);
@@ -635,14 +634,14 @@ namespace YLFramework.Tests.Actions.DOTween
                 created.Add(tween);
                 return tween;
             }));
-            var controller = Start(repeat, 0, _ => calls++);
+            var handle = Start(repeat, 0, () => calls++);
             for (var round = 0; round < 3; round++)
             {
                 var expected = round + 1;
                 yield return Await(() => created.Count == expected);
                 Advance();
             }
-            yield return Await(() => controller.Action == null);
+            yield return Await(() => !handle.IsActive);
             Assert.That(created.Count, Is.EqualTo(3));
             Assert.That(new HashSet<Tween>(created).Count, Is.EqualTo(3));
             Assert.That(calls, Is.EqualTo(1));

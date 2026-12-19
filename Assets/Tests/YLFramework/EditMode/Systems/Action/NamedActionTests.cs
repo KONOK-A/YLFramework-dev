@@ -162,6 +162,59 @@ namespace YLFramework.Tests.Actions
             Assert.That(rejected.IsDeinitialized, Is.False);
         }
 
+        [Test]
+        public void ReplacementSuppressesUnpublishedFinish()
+        {
+            var old = Own(Probe.Allocate());
+            var next = Own(Probe.Allocate());
+            var oldFinishes = 0;
+            var nextFinishes = 0;
+            old.Finished = () => oldFinishes++;
+            var first = old.StartNamed(_executor, "move", () => oldFinishes++);
+            _executor.Tick(0, 0);
+            old.Finish();
+
+            var replacement = next.ReplaceNamed(_executor, "move", () => nextFinishes++);
+            _executor.Tick(0, 0);
+            Assert.That(oldFinishes, Is.Zero);
+            Assert.That(old.IsDeinitialized, Is.True);
+            Assert.That(first.IsActive || first.Cancel(), Is.False);
+            Assert.That(replacement.IsActive, Is.True);
+            Assert.That(Kit.ContainsNamed(_executor, "move"), Is.True);
+            next.Finish();
+            _executor.Tick(0, 0);
+            Assert.That(nextFinishes, Is.EqualTo(1));
+            Assert.That(replacement.IsActive, Is.False);
+            Assert.That(_executor.ScheduledCount, Is.Zero);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void UnpublishedFinishCanStillBeCancelled(bool named)
+        {
+            var action = Own(Probe.Allocate());
+            var finishes = 0;
+            action.Finished = () => finishes++;
+            var handle = named
+                ? action.StartNamed(_executor, "move", () => finishes++)
+                : action.Start(_executor, () => finishes++);
+            action.Finish();
+
+            if (named)
+            {
+                Assert.That(Kit.ContainsNamed(_executor, "move"), Is.True);
+                var duplicate = Own(Probe.Allocate());
+                Assert.Throws<InvalidOperationException>(() => duplicate.StartNamed(_executor, "move"));
+            }
+
+            Assert.That(handle.Cancel(), Is.True);
+            _executor.Tick(0, 0);
+            Assert.That(finishes, Is.Zero);
+            Assert.That(action.IsDeinitialized, Is.True);
+            Assert.That(handle.IsActive, Is.False);
+            Assert.That(_executor.ScheduledCount, Is.Zero);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void RootCompletionCallbacksCanCreateSameNameWithoutOldCleanupRemovingIt(bool internalFinish)

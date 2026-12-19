@@ -16,7 +16,7 @@ namespace YLFramework.Editor.Actions
         {
             new Topic("overview", "从一个动作序列开始", "入门与生命周期",
                 "把回调和等待按顺序组合，再绑定到场景对象执行。",
-                 "ActionKit.Sequence() 创建序列，Callback 添加要执行的代码，Delay 添加以秒为单位的等待，StartHandle(this) 开始执行并返回安全句柄。" +
+                 "ActionKit.Sequence() 创建序列，Callback 添加要执行的代码，Delay 添加以秒为单位的等待，Start(this) 开始执行并返回安全句柄。" +
                 "Start 会自动初始化模块，不必为每个使用动作的组件先调用 Initialize。\n" +
                 "示例先输出开始消息，等待动作完成后再输出结束消息。序列由对象上的执行器推进，对象销毁时取消未完成动作。",
                 "等待随执行器的时间步长推进，不保证恰好在某个真实时间点结束。不要在每个使用者的 OnDisable 中调用 Shutdown，" +
@@ -29,7 +29,7 @@ namespace YLFramework.Editor.Actions
                  "public class ActionKitQuickStart : MonoBehaviour\n{\n    private ActionHandle _run;\n\n    private void OnEnable()\n    {\n" +
                  "        _run = ActionKit.Sequence()\n            .Callback(() => Debug.Log(\"动作开始\"))\n" +
                 "            .Delay(1f)\n            .Callback(() => Debug.Log(\"等待结束\"))\n" +
-                 "            .StartHandle(this);\n    }\n\n    private void OnDisable() => _run.Cancel();\n}",
+                 "            .Start(this);\n    }\n\n    private void OnDisable() => _run.Cancel();\n}",
                 "ActionKit", "ISequence", "IActionExtensions")
             {
                 FeaturedTypeNames = new[] { "ActionKit", "ISequence", "IActionExtensions" }
@@ -58,7 +58,7 @@ namespace YLFramework.Editor.Actions
                 "ActionKit.Delay(seconds, callback) 的 callback 参数必须传入；序列的 Delay 可以省略回调。" +
                 "序列也接受 Func<float>，在这次等待开始时计算一次时长，不会每次更新重新计算。\n" +
                 "等待动作先判断已累计时间是否达到时长，再累加本次 dt。正常执行默认使用受时间缩放影响的步长，" +
-                "控制器的 IgnoreTimeScale 可改用未缩放步长。完成后由执行器释放动作；取消不会调用成功完成回调。",
+                "句柄的 SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime) 可改用未缩放步长。完成后由执行器释放动作；取消不会调用成功完成回调。",
                  "不能用参数秒数保证精确的真实时间完成点。时长和动态工厂的每次返回值必须有限；NaN/正负 Infinity 及时报错。" +
                  "有限的零和负值保留原完成时点。暂停不推进等待，但时间缩放和对象停用也会影响自动更新。",
                 MethodContext + "\n调用 DelayedCallback(owner) 后会启动两个独立等待；第二个序列只等待，不输出日志。",
@@ -140,7 +140,7 @@ namespace YLFramework.Editor.Actions
                 "ActionKit.Repeat(repeatCount) 的默认值为 -1。现代 Repeat 中，-1 和 0 都表示无限重复，1 表示执行一次，" +
                 "正整数 n 表示执行 n 次。每次内部序列完成后会重置，下一次执行推进下一轮。\n" +
                 "暂停通过父动作的执行门控制；内部动作取消时，整个重复动作取消。IRepeat 不提供当前迭代次数。",
-                 "小于 -1 时抛 ArgumentOutOfRangeException，不再静默挂起。无限重复需要由拥有者明确取消；刻意永久等待可用 Condition(() => false)。",
+                 "小于 -1 时抛 ArgumentOutOfRangeException。无限重复需要由拥有者明确取消；刻意永久等待可用 Condition(() => false)。",
                 MethodContext + "\nRepeatedCallbacks(owner) 每轮先等待再输出一次消息，总共五轮，然后执行成功完成回调。",
                 "public static void RepeatedCallbacks(MonoBehaviour owner)\n{\n" +
                 "    ActionKit.Repeat(5).Delay(0.2f).Callback(() => Debug.Log(\"完成一轮\"))\n" +
@@ -172,7 +172,7 @@ namespace YLFramework.Editor.Actions
                 "ActionKit.Coroutine 接受返回 IEnumerator 的工厂；序列的 Coroutine 扩展也可接收工厂，" +
                 "已有枚举器可以通过 ToAction 转为动作。工厂在动作开始时提供枚举器。\n" +
                 "动作取消时只停止自己拥有的协程句柄，不停止宿主上不相关的协程。模块协程宿主销毁时也会取消相关动作。",
-                "控制器 Pause 不会暂停 Unity 正在运行的底层协程，IgnoreTimeScale 也不改变 WaitForSeconds 的计时规则。" +
+                "句柄的 Pause 不会暂停 Unity 正在运行的底层协程，SetUpdateMode 也不改变 WaitForSeconds 的计时规则。" +
                 "这与取消后停止该协程是两种不同操作。\n" +
                 "嵌套 IEnumerator 的 MoveNext 异常仍由 Unity 报告，不保证所有此类故障都会自动完成或取消动作。" +
                 "重复执行时应使用工厂，已有枚举器的 ToAction 不会自动创建新的枚举器。",
@@ -285,32 +285,27 @@ namespace YLFramework.Editor.Actions
                 "只禁用 owner 组件不会取消动作；GameObject 不激活时自动 Update 暂停。\n" +
                 "StartCurrentScene 使用场景共享宿主，在宿主所属场景卸载时取消，不是每次活动场景切换都取消。" +
                 "StartGlobal 使用跨场景的模块宿主。\n" +
-                "Start 返回控制器；Pause 停止动作推进，Resume 恢复，IgnoreTimeScale 改用未缩放 dt，" +
-                 "Deinit 取消当前动作且不调用成功完成回调。\n" +
-                 "StartHandle(owner)、StartHandleCurrentScene()、StartHandleGlobal() 返回同一个 ActionHandle 安全句柄，不需要伪名字。" +
-                 "仅接受可选无参数完成回调；同步完成时返回已失效句柄，不创建名字字典或名字代次。\n" +
+                "三个范围的 Start 都返回 ActionHandle，Pause 暂停推进，Resume 恢复，Cancel 取消且不通知成功。" +
+                "通过 SetUpdateMode 切换时间源。可以传入无参完成通知，同步完成时返回的句柄已失效。\n" +
                 "StartNamed(owner, flag)、StartNamedCurrentScene(flag)、StartNamedGlobal(flag) 返回 ActionHandle，命名的是根执行而非子节点。" +
                 "同作用域名字采用 ordinal、区分大小写，拒绝空白和有效重名；重名拒绝不消费新动作。" +
                 "ReplaceNamed 及对应 CurrentScene/Global 入口先验证，再取消旧任务并启动新任务；失败不恢复旧任务，也不通知旧任务成功。\n" +
                 "ActionKit.TryGetNamed/ContainsNamed/CancelNamed/PauseNamed/ResumeNamed 及 CurrentScene/Global 后缀只查询现有宿主和执行器，不初始化或创建。" +
-                "名字在根执行正常结束、取消、异常、宿主销毁或 Shutdown 时释放；正常完成通知可新建同名任务，旧收尾不会删除新登记。" +
+                "Finish 标记完成后仍可取消或替换，直到执行器即将调用根 OnFinish 时释放名字。完成通知可重开同名任务，旧收尾不会删除新登记。" +
                 "Repeat 子节点每轮回调不等于根完成，仍占用名字，最终根完成才释放。",
                 "控制器和动作都是池中的原始引用，完成或回收后不能作为永久句柄保存。立即完成的动作可能在 Start 返回前已释放控制器。" +
                 "同一活动租约的重复启动会被拒绝。\n" +
-                "IgnoreTimeScale 不改变 Task、协程或 DOTween 自己的时钟。Recycle、Reset 和修改 ActionId 属于基础设施操作，" +
+                "SetUpdateMode 不改变 Task、协程或 DOTween 自己的时钟。Recycle、Reset 和修改 ActionId 属于基础设施操作，" +
                 "不是日常取消方式。\n" +
                 "ActionHandle 的 IsActive/Pause/Resume/Cancel/SetUpdateMode 每次验证原执行租约，默认值和已结束句柄返回 false；" +
-                 "ActionId=0 也可有效，运行中 Reset 不换租约。Start 返回的原始 IActionController 仍不是安全长期句柄。" +
+                 "ActionId=0 也可有效，运行中 Reset 不换租约。IActionController 供自定义执行器使用。" +
                  "活跃执行的非法 UpdateMode 抛 ArgumentOutOfRangeException，失效句柄先返回 false。" +
                 "对象作用域是 GameObject，不是单独组件；不同对象、场景/全局执行器及 Timer 的名字索引互不共享。",
-                MethodContext + "\n示例用较长等待确保获取控制器后仍有活动动作，立即演示暂停、恢复和取消；" +
+                MethodContext + "\n示例用较长等待确保获取句柄后仍有活动动作，立即演示暂停、恢复和取消；" +
                 "因此该等待的完成日志不应出现。另两项日志来自独立的场景和全局动作。",
                  "public static void ControlledAction(MonoBehaviour owner)\n{\n" +
-                 "    var anonymous = ActionKit.Delay(10f, null).StartHandle(owner);\n" +
+                 "    var anonymous = ActionKit.Delay(10f, () => Debug.Log(\"等待正常结束\")).Start(owner);\n" +
                  "    anonymous.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime);\n    anonymous.Pause();\n    anonymous.Resume();\n    anonymous.Cancel();\n" +
-                "    var controller = ActionKit.Delay(10f, () => Debug.Log(\"等待正常结束\")).Start(owner).IgnoreTimeScale();\n" +
-                "    controller.Pause();\n    controller.Resume();\n" +
-                "    controller.Deinit(); // 只取消这个仍在运行的动作。\n" +
                 "    ActionKit.NextFrame(() => Debug.Log(\"场景范围动作\")).StartCurrentScene();\n" +
                 "    ActionKit.NextFrame(() => Debug.Log(\"全局范围动作\")).StartGlobal();\n" +
                 "    var handle = ActionKit.Delay(10f, null).StartNamed(owner, \"named\");\n" +
@@ -324,19 +319,18 @@ namespace YLFramework.Editor.Actions
                 FeaturedTypeNames = new[] { "IActionExtensions", "IActionController", "IActionControllerExtensions", "ActionHandle", "ActionKit" }
             },
             new Topic("messages", "监听 Unity 消息", "扩展与工具",
-                "通过模块事件监听更新、界面绘制、应用退出、暂停和焦点消息。",
+                "普通帧订阅直接使用 UpdateManager，需要随 Action 关闭的事件才从 ActionKit 订阅。",
                 "OnUpdate、OnFixedUpdate、OnLateUpdate、OnGUI 和 OnApplicationQuit 使用无参数 EasyEvent。" +
                 "OnApplicationPause 与 OnApplicationFocus 使用带 bool 参数的事件，分别表示暂停和焦点状态。\n" +
-                "运行时访问这些事件属性可能创建全局宿主。Register 返回注销句柄（IUnregister），" +
+                "运行时访问这些事件属性可能创建全局宿主。普通组件用 Unity 的 OnApplicationFocus 与 OnApplicationPause 处理焦点和暂停。Register 返回注销句柄（IUnregister），" +
                 "可绑定到对象销毁时注销，也可以由调用方自行注销。",
                 "这些是 YLFramework.Actions 的 Unity 消息事件。每个监听都要有明确生命周期，" +
                 "不能只注册而忽略注销。OnGUI 等消息由 Unity 的相应阶段触发，不等同于每帧一次普通 Update。",
                 MethodContext + "\nSubscribeToMessages(owner) 将监听绑定到 owner 的 GameObject 销毁，" +
-                "只禁用 owner 组件不会触发这里的销毁注销。更新监听在示例中不执行额外操作，焦点变化输出中文消息。" +
+                "只禁用 owner 组件不会触发这里的销毁注销。此示例的更新监听独立于 Action 会话。" +
                 "另需添加 using YLFramework.Events;。",
                 "public static void SubscribeToMessages(MonoBehaviour owner)\n{\n" +
-                "    ActionKit.OnUpdate.Register(() => { }).UnregisterWhenGameObjectDestroyed(owner.gameObject);\n" +
-                "    ActionKit.OnApplicationFocus.Register(focused => Debug.Log(focused ? \"获得焦点\" : \"失去焦点\"))\n" +
+                "    YLFramework.Update.UpdateManager.AddUpdateEvent(() => { })\n" +
                 "        .UnregisterWhenGameObjectDestroyed(owner);\n}",
                 "ActionKit", "EasyEvent", "IUnregister")
             {
@@ -424,15 +418,15 @@ namespace YLFramework.Editor.Actions
             new Topic("distribution", "框架内建与可选集成", "扩展与工具",
                 "通过正式 YLFramework 安装使用内建动作，并确认可选集成边界。",
                 "Action 与 Observable 内建于 YLFramework.Runtime，消费者 asmdef 引用该唯一 Runtime。" +
-                "使用正式 UPM 主包，不再提供 Action 单文件替代安装或旧框架导出菜单。" +
+                "通过 UPM 安装主包。" +
                 "主包包含动作源码、组件、资源、编辑器帮助及 DOTween 自有条件适配，不包含 Tests 或供应商 SDK。" +
                 "DOTween 仍需单独安装完整 Standard SDK 并启用 DOTWEEN；只有独立条件程序集引用 DOTween.dll。",
                 "沿用 YLFramework 的 UGUI 等既有依赖契约，不承诺零外部依赖；不要同时安装两份 Runtime。\n" +
-                "当前可选 DOTween 动作集成已可用，提供 DOTweenAction 与 ActionKitDOTweenExtension；" +
+                "可选 DOTween 动作集成提供 DOTweenAction 与 ActionKitDOTweenExtension；" +
                 "消费者还需引用 YLFramework.Actions.DOTween 与实际 DOTween.dll。帮助仅索引已加载的精确可选程序集，不把供应商 API 当作 ActionKit API。" +
                 "内建 Observable BCL 适配提供 UniRxAction<T> 与 ActionKitUniRxExtension，不依赖第三方 UniRx SDK。" +
                 "导入另一工程后仍需检查目标平台编译及实际资源效果。",
-                "此页不需要运行时调用示例。请安装正式 UPM 主包，按需独立安装供应商 SDK 并完成 DOTWEEN Setup，不再安装独立 DOTween 适配包。",
+                "使用 DOTween 时，请安装供应商 SDK 并完成 DOTween Setup，再确认当前目标平台启用了 DOTWEEN。",
                 "",
                 "ActionKit", "UniRxAction", "ActionKitUniRxExtension")
             {

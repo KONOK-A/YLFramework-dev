@@ -44,8 +44,11 @@ namespace YLFramework.Actions
     }
 
     // 生命周期完全由配置回调和调用方 Finish 驱动：OnStart/OnExecute 转发给回调，是否完成由回调内部决定。
-    internal class Custom<TData> : IAction, ICustomApi<TData>
+    internal class Custom<TData> : IAction, ICustomApi<TData>, IActionExecutionVersion
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         /// <inheritdoc />
         public TData Data
         {
@@ -101,6 +104,7 @@ namespace YLFramework.Actions
         /// <summary>重置执行阶段及暂停标记，保留数据和生命周期回调供下一轮使用。</summary>
         public void Reset()
         {
+            _executionVersion++;
             IsPaused = false;
             Status = ActionStatus.NotStart;
         }

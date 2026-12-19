@@ -5,11 +5,14 @@ namespace YLFramework.Actions
     /// <summary>
     /// 每次启动时只检测一次条件，为真时创建子序列并在后续执行中推进，否则直接完成。
     /// </summary>
-    public class ConditionSequence : IAction
+    public class ConditionSequence : IAction, IActionExecutionVersion
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         private Func<bool> _condition;
         private Action<ISequence> _sequenceSetting;
-        private ISequence _sequence;
+        private ActionLease _sequence;
 
         private static ActionPool<ConditionSequence> _pool =
             new ActionPool<ConditionSequence>(() => new ConditionSequence(), null, 10, action =>
@@ -75,34 +78,42 @@ namespace YLFramework.Actions
         /// <summary>判断一次条件；为真时配置新子序列，为假时直接标记完成。</summary>
         public void OnStart()
         {
-            if (_condition())
+            var execution = new ActionExecution(this);
+            var shouldRun = _condition();
+            if (!execution.IsCurrent)
+            {
+                return;
+            }
+
+            if (shouldRun)
             {
                 var sequence = ActionKit.Sequence();
-                _sequence = sequence;
+                var lease = new ActionLease(sequence);
+                _sequence = lease;
                 try
                 {
                     _sequenceSetting.Invoke(sequence);
-                    if (sequence.IsDeinitialized)
-                    {
-                        Deinit();
-                    }
                 }
                 catch (Exception settingException)
                 {
                     try
                     {
-                        sequence.Deinit();
+                        ReleaseConfiguredSequence(lease);
                     }
                     catch (Exception deinitException)
                     {
                         // 保留配置异常作为主异常，同时记录清理失败信息。
                         settingException.Data["ConditionSequence.DeinitException"] = deinitException;
                     }
-                    finally
-                    {
-                        _sequence = null;
-                    }
                     throw;
+                }
+                if (!execution.IsCurrent)
+                {
+                    ReleaseConfiguredSequence(lease);
+                }
+                else if (!lease.IsActive)
+                {
+                    Deinit();
                 }
             }
             else
@@ -116,20 +127,21 @@ namespace YLFramework.Actions
         public void OnExecute(float dt)
         {
             var sequence = _sequence;
-            if (sequence == null)
+            if (sequence.Action == null)
             {
                 return;
             }
 
-            if (sequence.IsDeinitialized)
+            if (!sequence.IsActive)
             {
                 Deinit();
                 return;
             }
+            var execution = new ActionExecution(this);
             Exception executionError = null;
             try
             {
-                if (sequence.Execute(dt) && !sequence.IsDeinitialized)
+                if (sequence.Action.Execute(dt) && execution.IsCurrent && sequence.IsActive)
                 {
                     this.Finish();
                 }
@@ -141,7 +153,7 @@ namespace YLFramework.Actions
             }
             finally
             {
-                if (sequence.IsDeinitialized && !IsDeinitialized)
+                if (execution.IsCurrent && !sequence.IsActive)
                 {
                     try
                     {
@@ -161,12 +173,25 @@ namespace YLFramework.Actions
         }
 
         /// <summary>正常完成后释放本轮子序列，不清除条件和配置回调。</summary>
-        public void OnFinish()
+        public void OnFinish() => ReleaseSequence();
+
+        // 手动推进时 Shutdown 不接管子序列。Reset 后重启的分支则由新配置负责。
+        private void ReleaseConfiguredSequence(ActionLease lease)
         {
-            if (_sequence != null)
+            if (lease.Matches && ReferenceEquals(lease.Action, _sequence.Action))
             {
-                _sequence.Deinit();
-                _sequence = null;
+                ReleaseSequence();
+            }
+        }
+
+        // 释放回调可能重入启动，先断开旧子序列，且只释放本次租约。
+        private void ReleaseSequence()
+        {
+            var sequence = _sequence;
+            _sequence = default;
+            if (sequence.IsActive)
+            {
+                sequence.Action.Deinit();
             }
         }
 
@@ -178,11 +203,10 @@ namespace YLFramework.Actions
                 IsDeinitialized = true;
                 try
                 {
-                    _sequence?.Deinit();
+                    ReleaseSequence();
                 }
                 finally
                 {
-                    _sequence = null;
                     _condition = null;
                     _sequenceSetting = null;
                     ActionQueue.AddCallback(new ActionQueueRecycleCallback<ConditionSequence>(_pool, this));
@@ -193,17 +217,10 @@ namespace YLFramework.Actions
         /// <summary>释放旧子序列并重置执行阶段；下次启动重新判断条件和配置子序列。</summary>
         public void Reset()
         {
-            // 先释放旧子序列，下次启动重新判断条件并配置新序列。
-            try
-            {
-                _sequence?.Deinit();
-            }
-            finally
-            {
-                _sequence = null;
-                IsPaused = false;
-                Status = ActionStatus.NotStart;
-            }
+            _executionVersion++;
+            IsPaused = false;
+            Status = ActionStatus.NotStart;
+            ReleaseSequence();
         }
     }
 

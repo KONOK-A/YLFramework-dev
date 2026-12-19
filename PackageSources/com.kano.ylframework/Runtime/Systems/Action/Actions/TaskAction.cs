@@ -7,8 +7,11 @@ namespace YLFramework.Actions
     /// 观察 Task 完成的池化动作，取消动作不会取消或 Dispose 外部 Task。
     /// </summary>
     /// <remarks>Reset 使旧完成通知失效；暂停动作不暂停外部 Task。</remarks>
-    public class TaskAction : IAction
+    public class TaskAction : IAction, IActionExecutionVersion
     {
+        private ulong _executionVersion;
+        ulong IActionExecutionVersion.ExecutionVersion => _executionVersion;
+
         private static ActionPool<TaskAction> _pool =
             new ActionPool<TaskAction>(() => new TaskAction(), null, 10);
 
@@ -66,6 +69,7 @@ namespace YLFramework.Actions
         /// <summary>使旧完成通知失效并重置阶段；下次启动重新调用工厂，不取消旧 Task。</summary>
         public void Reset()
         {
+            _executionVersion++;
             InvalidateCompletion();
             IsPaused = false;
             Status = ActionStatus.NotStart;

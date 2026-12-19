@@ -7,6 +7,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
 using YLFramework.Actions;
+using YLFramework.Audio;
 using YLFramework.Events;
 using YLFramework.Foundation;
 using Kit = YLFramework.Actions.ActionKit;
@@ -89,6 +90,73 @@ namespace YLFramework.Tests.Actions
             }
             ActionFixtureSession.ReleaseIdleUpdateHost(_previousUpdateHost);
             yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator IndependentSubscriptionsDoNotStartUnrelatedSystems()
+        {
+            Time.timeScale = 1;
+            var counts = new int[3];
+            _cleanup.Add(UpdateManager.AddUpdateEvent(() => counts[0]++).Unregister);
+            _cleanup.Add(UpdateManager.AddFixedUpdateEvent(() => counts[1]++).Unregister);
+            _cleanup.Add(UpdateManager.AddLateUpdateEvent(() => counts[2]++).Unregister);
+            yield return new WaitForFixedUpdate();
+            yield return null;
+            yield return null;
+            Assert.That(counts, Is.All.GreaterThan(0));
+            Assert.That(Kit.IsInitialized, Is.False);
+            Assert.That(Object.FindObjectOfType<ActionGlobalHost>(true), Is.Null);
+            Assert.That(Object.FindObjectOfType<AudioKitDebugWindow>(true), Is.Null);
+
+            AudioKitDebugWindow.Show();
+            Assert.That(AudioKitDebugWindow.TryGetInstance(out var window), Is.True);
+            _roots.Add(window.gameObject);
+            Assert.That(AudioKitDebugWindow.IsVisible, Is.True);
+            Assert.That(AudioKitDebugWindow.IsShortcutPollingEnabled, Is.False);
+            AudioKitDebugWindow.SetShortcutsEnabled(true);
+            Assert.That(AudioKitDebugWindow.IsShortcutPollingEnabled, Is.True);
+            AudioKitDebugWindow.SetShortcutsEnabled(false);
+            Assert.That(AudioKitDebugWindow.IsVisible, Is.True);
+            Assert.That(AudioKitDebugWindow.IsShortcutPollingEnabled, Is.False);
+            AudioKitDebugWindow.Hide();
+            Assert.That(AudioKitDebugWindow.IsVisible, Is.False);
+            Assert.That(Kit.IsInitialized, Is.False);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DisabledDiagnosticHostRejectsActivationWithoutReplacingTheOwner(bool deactivateObject)
+        {
+            Assert.That(Object.FindObjectOfType<AudioKitDebugWindow>(true), Is.Null);
+            AudioKitDebugWindow.Show();
+            AudioKitDebugWindow.SetShortcutsEnabled(true);
+            Assert.That(AudioKitDebugWindow.TryGetInstance(out var window), Is.True);
+            _roots.Add(window.gameObject);
+            if (deactivateObject)
+            {
+                window.gameObject.SetActive(false);
+            }
+            else
+            {
+                window.enabled = false;
+            }
+
+            Assert.That(AudioKitDebugWindow.IsVisible, Is.False);
+            Assert.That(AudioKitDebugWindow.IsShortcutPollingEnabled, Is.False);
+            Assert.Throws<InvalidOperationException>(AudioKitDebugWindow.Show);
+            Assert.Throws<InvalidOperationException>(AudioKitDebugWindow.Toggle);
+            Assert.Throws<InvalidOperationException>(() => AudioKitDebugWindow.SetShortcutsEnabled(true));
+            Assert.That(window.isActiveAndEnabled, Is.False);
+            Assert.That(Object.FindObjectsOfType<AudioKitDebugWindow>(true), Is.EqualTo(new[] { window }));
+
+            AudioKitDebugWindow.Hide();
+            AudioKitDebugWindow.SetShortcutsEnabled(false);
+            window.gameObject.SetActive(true);
+            window.enabled = true;
+            Assert.That(AudioKitDebugWindow.IsVisible || AudioKitDebugWindow.IsShortcutPollingEnabled, Is.False);
+            AudioKitDebugWindow.Show();
+            AudioKitDebugWindow.SetShortcutsEnabled(true);
+            Assert.That(AudioKitDebugWindow.IsVisible && AudioKitDebugWindow.IsShortcutPollingEnabled, Is.True);
         }
 
         [UnityTest]

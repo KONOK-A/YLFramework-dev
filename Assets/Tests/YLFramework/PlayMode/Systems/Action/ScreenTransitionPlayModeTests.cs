@@ -13,7 +13,7 @@ namespace YLFramework.Tests.Actions
     public class ScreenTransitionPlayModeTests
     {
         private readonly List<IAction> _actions = new List<IAction>();
-        private readonly List<IActionController> _controllers = new List<IActionController>();
+        private readonly List<ActionHandle> _handles = new List<ActionHandle>();
         private ScreenTransitionCanvas _canvas;
         private ActionRecycleDriver _previousRecycle;
         private float _timeScale;
@@ -47,10 +47,10 @@ namespace YLFramework.Tests.Actions
             return action;
         }
 
-        private IActionController Track(IActionController controller)
+        private ActionHandle Track(ActionHandle handle)
         {
-            _controllers.Add(controller);
-            return controller;
+            _handles.Add(handle);
+            return handle;
         }
 
         [UnityTearDown]
@@ -82,15 +82,12 @@ namespace YLFramework.Tests.Actions
                     action.Deinit();
                 }
             }
-            foreach (var controller in _controllers)
+            foreach (var handle in _handles)
             {
-                if (controller.Action != null)
-                {
-                    controller.Recycle();
-                }
+                handle.Cancel();
             }
             _actions.Clear();
-            _controllers.Clear();
+            _handles.Clear();
             ActionQueue.Drain();
             var recycle = Object.FindObjectOfType<ActionRecycleDriver>(true);
             if (recycle && recycle != _previousRecycle)
@@ -135,17 +132,17 @@ namespace YLFramework.Tests.Actions
         }
 
         [UnityTest]
-        public IEnumerator FadeInAndFadeOutRunInSequenceAndFinishTheReturnedController()
+        public IEnumerator FadeInAndFadeOutRunInSequenceAndFinishTheReturnedHandle()
         {
             var completed = 0;
             var sequence = Own(Kit.Sequence()
                 .Append(Own(Kit.ScreenTransition.FadeIn().Duration(0.01f)))
                 .Append(Own(Kit.ScreenTransition.FadeOut().Duration(0.01f))));
-            var controller = Track(sequence.StartGlobal(() => completed++));
+            var handle = Track(sequence.StartGlobal(() => completed++));
             yield return Until(() => completed == 1);
             Assert.That(_canvas.colorImage.color.a, Is.Zero);
             Assert.That(sequence.IsDeinitialized, Is.True);
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
         }
 
         [UnityTest]
@@ -154,11 +151,11 @@ namespace YLFramework.Tests.Actions
             Time.timeScale = 0;
             var completed = 0;
             var fade = Own(Kit.ScreenTransition.FadeIn().Duration(0.01f));
-            var controller = Track(fade.StartGlobal(() => completed++));
+            var handle = Track(fade.StartGlobal(() => completed++));
             yield return null;
             yield return null;
             Assert.That(completed, Is.Zero);
-            controller.IgnoreTimeScale();
+            Assert.That(handle.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime), Is.True);
             yield return Until(() => completed == 1);
             Assert.That(_canvas.colorImage.color.a, Is.EqualTo(1));
         }
@@ -174,8 +171,8 @@ namespace YLFramework.Tests.Actions
                     Assert.That(_canvas.colorImage.color.a, Is.EqualTo(1));
                     middle++;
                 }));
-            var controller = Track(transition.Start(_canvas, () => finished++));
-            yield return Until(() => controller.Action == null);
+            var handle = Track(transition.Start(_canvas, () => finished++));
+            yield return Until(() => !handle.IsActive);
             Assert.That(middle, Is.EqualTo(1));
             Assert.That(_canvas.colorImage.color.a, Is.Zero);
             Assert.That(transition.IsDeinitialized, Is.True);
@@ -190,15 +187,15 @@ namespace YLFramework.Tests.Actions
             var finished = 0;
             Time.timeScale = 0;
             var transition = Own(Kit.ScreenTransition.FadeInOut(() => middle++));
-            var controller = Track(transition.Start(_canvas, () => finished++));
-            controller.Pause();
-            controller.IgnoreTimeScale();
+            var handle = Track(transition.Start(_canvas, () => finished++));
+            handle.Pause();
+            Assert.That(handle.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime), Is.True);
             yield return null;
             yield return null;
             Assert.That(_canvas.colorImage.color.a, Is.Zero);
-            controller.Deinit();
+            Assert.That(handle.Cancel(), Is.True);
             Time.timeScale = 1;
-            yield return Until(() => controller.Action == null);
+            yield return Until(() => !handle.IsActive);
             yield return null;
             Assert.That(transition.IsDeinitialized, Is.True);
             Assert.That(_canvas.colorImage.color.a, Is.Zero);
@@ -214,13 +211,14 @@ namespace YLFramework.Tests.Actions
             var finished = 0;
             Time.timeScale = 0;
             var transition = Own(Kit.ScreenTransition.FadeInOut(() => middle++));
-            var controller = Track(transition.Start(_canvas, () => finished++)).IgnoreTimeScale();
+            var handle = Track(transition.Start(_canvas, () => finished++));
+            Assert.That(handle.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime), Is.True);
             var end = Time.realtimeSinceStartup + 4;
-            while (controller.Action != null && Time.realtimeSinceStartup < end)
+            while (handle.IsActive && Time.realtimeSinceStartup < end)
             {
                 yield return null;
             }
-            Assert.That(controller.Action, Is.Null);
+            Assert.That(handle.IsActive, Is.False);
             Assert.That(middle, Is.EqualTo(1));
             Assert.That(finished, Is.EqualTo(1));
             Assert.That(_canvas.colorImage.color.a, Is.Zero);
@@ -234,8 +232,8 @@ namespace YLFramework.Tests.Actions
             Time.timeScale = 20;
             var transition = Own(Kit.ScreenTransition.FadeInOut(() => throw new InvalidOperationException("transition middle fixture")));
             LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("InvalidOperationException: transition middle fixture"));
-            var controller = Track(transition.Start(_canvas, () => finished++));
-            yield return Until(() => controller.Action == null);
+            var handle = Track(transition.Start(_canvas, () => finished++));
+            yield return Until(() => !handle.IsActive);
             Assert.That(transition.IsDeinitialized, Is.True);
             Assert.That(finished, Is.Zero);
             Assert.That(_canvas.colorImage.color.a, Is.EqualTo(1));
