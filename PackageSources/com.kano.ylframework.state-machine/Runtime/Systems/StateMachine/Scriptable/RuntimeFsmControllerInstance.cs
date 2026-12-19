@@ -16,10 +16,21 @@ namespace YLFramework.StateMachine
         public string Name;
 
         /// <summary>所属宿主中的层名称。</summary>
-        public string LayerName;
+        public string LayerName
+        {
+            get;
+        }
+
+        internal RuntimeFsmControllerLayer SourceLayer
+        {
+            get; set;
+        }
 
         /// <summary>本实例拥有的配置克隆，释放后清空，不应替换为共享源资产。</summary>
-        public RuntimeFsmController RuntimeFsmController;
+        public RuntimeFsmController RuntimeFsmController
+        {
+            get; private set;
+        }
         /// <summary>用于创建本实例的共享源配置，不由实例销毁。</summary>
         public RuntimeFsmController SourceController
         {
@@ -114,12 +125,12 @@ namespace YLFramework.StateMachine
             _currentStates.Clear();
 
             RuntimeFsmController = GameObject.Instantiate(runtimeFsmController);
-#if UNITY_EDITOR
-            FsmEditorHooks.CloneCreated?.Invoke(runtimeFsmController, RuntimeFsmController);
-#endif
-            RuntimeFsmController.name = runtimeFsmController.name;
             try
             {
+#if UNITY_EDITOR
+                FsmEditorHooks.CloneCreated?.Invoke(runtimeFsmController, RuntimeFsmController);
+#endif
+                RuntimeFsmController.name = runtimeFsmController.name;
                 // 参数通知只绑定到本层克隆；默认值单独保留，关闭时绕过通知恢复。
                 Parameters.Clear();
                 for (int i = 0; i < RuntimeFsmController.parameters.Count; i++)

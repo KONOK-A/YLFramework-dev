@@ -63,8 +63,6 @@ namespace YLFramework.Tests.Extensions.Behavior
         }
 
         [TestCase(typeof(FsmController), "runtimeFsmControllerLayers")]
-        [TestCase(typeof(RuntimeFsmController), "layers")]
-        [TestCase(typeof(RuntimeFsmController), "originGuid")]
         [TestCase(typeof(FsmStateNodeData), "isDefaultState")]
         [TestCase(typeof(FsmStateNodeData), "stateScripts")]
         [TestCase(typeof(FsmStateNodeData), "isBuiltInState")]
@@ -95,6 +93,93 @@ namespace YLFramework.Tests.Extensions.Behavior
                         "System.Text", "UnityEngine", "UnityEngine.Serialization" }, import.Groups[1].Value, file);
                 }
                 Assert.That(source.Contains("YLFramework.Utilities.FSM"), Is.False, "The two FSMs must not share a new execution kernel.");
+            }
+        }
+
+        [Test]
+        public void ViewportAndNavigationAreIsolatedFromAuthoringData()
+        {
+            var first = ScriptableObject.CreateInstance<RuntimeFsmController>();
+            var second = ScriptableObject.CreateInstance<RuntimeFsmController>();
+            try
+            {
+                var context = (Context)Activator.CreateInstance(typeof(Context), true);
+                var before = EditorJsonUtility.ToJson(first);
+                var dirty = EditorUtility.GetDirtyCount(first);
+                var view = context.GetView(first);
+                view.Layers.Add("Nested");
+                view.Position = Vector3.right * 50;
+                view.Scale = Vector3.one * 0.7f;
+                view.HasViewport = true;
+                Assert.That(context.GetView(second).HasViewport, Is.False);
+                Assert.That(context.GetView(second).Layers, Is.Empty);
+                Assert.That(context.GetView(first), Is.SameAs(view));
+                Assert.That(first.GetCurrentShowStateNodeData("Missing"), Is.Null);
+                Assert.That(EditorJsonUtility.ToJson(first), Is.EqualTo(before));
+                Assert.That(EditorUtility.GetDirtyCount(first), Is.EqualTo(dirty));
+                using var serialized = new SerializedObject(first);
+                foreach (var name in new[] { "layers", "viewScale", "viewPosition", "originGuid", "OriginGuid" })
+                {
+                    Assert.That(serialized.FindProperty(name), Is.Null, name);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(first);
+                Object.DestroyImmediate(second);
+            }
+        }
+
+        [Test]
+        public void UndoAncestorRenameFallsBackBeforeCreatingAnotherState()
+        {
+            var asset = ScriptableObject.CreateInstance<RuntimeFsmController>();
+            try
+            {
+                var context = (Context)Activator.CreateInstance(typeof(Context), true);
+                context.RuntimeFsmController = asset;
+                asset.states.Add(new FsmStateNodeData
+                {
+                    name = "Outer",
+                    isDefaultState = true,
+                    isSubStateMachine = true
+                });
+                asset.states.Add(new FsmStateNodeData
+                {
+                    name = "Inner",
+                    isDefaultState = true,
+                    isSubStateMachine = true,
+                    parents = new() { "Outer" }
+                });
+                asset.states.Add(new FsmStateNodeData
+                {
+                    name = "Idle",
+                    isDefaultState = true,
+                    parents = new() { "Outer", "Inner" }
+                });
+                Undo.IncrementCurrentGroup();
+                Assert.That(FsmStateNodeFactory.Rename(asset, asset.states[0], "Renamed"), Is.True);
+                Undo.FlushUndoRecordObjects();
+                context.AddLayer("Renamed");
+                context.AddLayer("Inner");
+                Assert.That(context.Layers, Is.EqualTo(new[] { "Renamed", "Inner" }));
+
+                Undo.PerformUndo();
+                asset.ClearCache();
+                Assert.That(asset.GetStateNodeData("Idle").parents, Is.EqualTo(new[] { "Outer", "Inner" }));
+                var dirty = EditorUtility.GetDirtyCount(asset);
+                Assert.That(context.Layers, Is.Empty);
+                Assert.That(EditorUtility.GetDirtyCount(asset), Is.EqualTo(dirty));
+
+                var added = FsmStateNodeFactory.CreateStateNode(asset, "New", default, false,
+                    parent: new List<string>(context.Layers));
+                Assert.That(added.BaseLayer(), Is.True);
+                Assert.That(asset.ValidateConfiguration(out var error), Is.True, error);
+            }
+            finally
+            {
+                Undo.ClearUndo(asset);
+                Object.DestroyImmediate(asset);
             }
         }
 

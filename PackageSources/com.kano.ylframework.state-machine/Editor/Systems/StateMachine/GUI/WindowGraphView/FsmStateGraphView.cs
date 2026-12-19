@@ -103,6 +103,7 @@ namespace YLFramework.Editor.StateMachine
         /// <summary>切换配置时恢复其视口平移及缩放，随后重建当前父层节点。</summary>
         private void RefreshView()
         {
+            SaveScaleAndPosition();
             Transition.OnTransitionSelection(null);
             RestoreViewportFromCurrentConfiguration();
             _controller = Context.Instance.RuntimeFsmController;
@@ -119,17 +120,25 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-#if UNITY_6000_2_OR_NEWER
-            Vector3 position = controller.viewPosition;
-            contentViewContainer.style.translate = new Translate(position.x, position.y, position.z);
-            contentViewContainer.style.scale = new Scale((Vector2)controller.viewScale);
-#else
-            viewTransform.position = controller.viewPosition;
-            viewTransform.scale = controller.viewScale;
-#endif
+            var view = Context.Instance.GetView(controller);
+            if (view.HasViewport)
+            {
+                UpdateViewTransform(view.Position, view.Scale);
+                return;
+            }
+
+            // 节点布局完成后才能按实际范围取景。切图或主动调整视口时放弃旧请求。
+            schedule.Execute(() =>
+            {
+                if (controller && _controller == controller && !_hasChangedViewTransform &&
+                    !view.HasViewport && StateNodes.Count > 0)
+                {
+                    FrameAll();
+                }
+            });
         }
 
-        /// <summary>将变化的视口缩放和平移写入当前配置并标脏，不记录 Undo 或立即落盘。</summary>
+        /// <summary>视口变化只保存在窗口会话，不修改图资产。</summary>
         private void SaveScaleAndPosition()
         {
             if (!_hasChangedViewTransform || (Window != null && !Window.IsCanvasVisible))
@@ -138,35 +147,27 @@ namespace YLFramework.Editor.StateMachine
             }
 
             _hasChangedViewTransform = false;
-            if (!_controller || (EditorApplication.isPlaying && EditorUtility.IsPersistent(_controller)))
+            if (!_controller)
             {
                 return;
             }
 
+            var view = Context.Instance.GetView(_controller);
 #if UNITY_6000_2_OR_NEWER
-            Vector3 scale = contentViewContainer.resolvedStyle.scale.value;
-            Vector3 position = contentViewContainer.resolvedStyle.translate;
+            view.Scale = contentViewContainer.resolvedStyle.scale.value;
+            view.Position = contentViewContainer.resolvedStyle.translate;
 #else
-            Vector3 scale = viewTransform.scale;
-            Vector3 position = viewTransform.position;
+            view.Scale = viewTransform.scale;
+            view.Position = viewTransform.position;
 #endif
-
-            if (_controller.viewScale == scale && _controller.viewPosition == position)
-            {
-                return;
-            }
-
-            _controller.viewScale = scale;
-            _controller.viewPosition = position;
-            _controller.Save();
+            view.HasViewport = true;
         }
 
         private void OnViewTransformChanged(GraphView _)
         {
             if (Window == null || Window.IsCanvasVisible)
             {
-                _hasChangedViewTransform = _controller &&
-                    (!EditorApplication.isPlaying || !EditorUtility.IsPersistent(_controller));
+                _hasChangedViewTransform = _controller;
             }
 
             // Unity 6 的 USS 变换在布局更新后生效，使用当时的节点位置重新命中。

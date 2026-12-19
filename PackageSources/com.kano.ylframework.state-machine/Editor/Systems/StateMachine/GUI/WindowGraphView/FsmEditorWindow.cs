@@ -1174,7 +1174,7 @@ namespace YLFramework.Editor.StateMachine
                 return controller;
             }
 
-            string path = AssetDatabase.GUIDToAssetPath(controller.originGuid);
+            string path = AssetDatabase.GUIDToAssetPath(controller.OriginGuid);
             return string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<RuntimeFsmController>(path);
         }
 
@@ -1368,6 +1368,7 @@ namespace YLFramework.Editor.StateMachine
             ClearDetails();
             if (_instance == this)
             {
+                Context.Instance.ClearViews();
                 _instance = null;
             }
         }

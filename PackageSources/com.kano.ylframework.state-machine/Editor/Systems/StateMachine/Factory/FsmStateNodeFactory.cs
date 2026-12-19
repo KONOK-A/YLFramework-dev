@@ -203,15 +203,11 @@ namespace YLFramework.Editor.StateMachine
 
             if (node.isSubStateMachine)
             {
-                if (controller.layers != null)
+                var layers = Context.Instance.GetView(controller).Layers;
+                int layer = layers.IndexOf(oldName);
+                if (layer >= 0)
                 {
-                    for (int i = 0; i < controller.layers.Count; i++)
-                    {
-                        if (controller.layers[i] == oldName)
-                        {
-                            controller.layers[i] = newName;
-                        }
-                    }
+                    layers[layer] = newName;
                 }
 
                 // 后代通过祖先名称关联容器，容器改名必须同步整条祖先链而不只更新显示标题。
