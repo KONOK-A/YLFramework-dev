@@ -169,15 +169,31 @@ function Assert-YLResourceScopeCloseMeasurement {
     }
     $budgetTicks = [Math]::Max(1L, [long][Math]::Floor([decimal]$Measurement.stopwatchFrequency / 1000))
     $index = 0
-    foreach ($count in @(1, 100, 1000)) {
-        $row = $Measurement.cases[$index++]
+    foreach ($workload in @('TextAsset-1', 'TextAsset-100', 'TextAsset-1000', 'rent', 'instantiate')) {
+        $deferred = $workload -ceq 'instantiate'
+        $instance = $deferred -or $workload -ceq 'rent'
+        if ($instance) {
+            $row = $Measurement[$workload]
+            $count = if ($deferred) { 8 } else { 100 }
+            if ($row -isnot [Collections.IDictionary] -or
+                ($row['distinctInstances'] -isnot [int] -and $row['distinctInstances'] -isnot [long]) -or
+                $row.distinctInstances -ne $count) {
+                throw "Invalid scope close instance workload: $workload"
+            }
+            $assetCount = 1
+        } else {
+            $count = @(1, 100, 1000)[$index]
+            $assetCount = $count
+            $row = $Measurement.cases[$index++]
+        }
         if ($row -isnot [Collections.IDictionary]) { throw "Invalid scope close case: $count" }
         foreach ($field in @('leases', 'distinctAssets', 'closeWallTicks', 'maxSliceReleaseTicks')) {
             if ($row[$field] -isnot [int] -and $row[$field] -isnot [long]) { throw "Invalid scope close integer: $count/$field" }
         }
-        if ($row.leases -ne $count -or $row.distinctAssets -ne $count -or
+        if ($row.leases -ne $count -or $row.distinctAssets -ne $assetCount -or
             $row.closeWallTicks -le 0 -or $row.closeWallTicks -ge (45 * [decimal]$Measurement.stopwatchFrequency) -or
-            $row['slices'] -isnot [Array] -or $row.slices.Count -lt 1 -or $row.slices.Count -gt $count) {
+            $row['slices'] -isnot [Array] -or $row.slices.Count -lt 1 -or
+            (-not $deferred -and $row.slices.Count -gt $count)) {
             throw "Incomplete scope close samples: $count"
         }
         [long]$unspentWallTicks = $row.closeWallTicks
@@ -190,7 +206,9 @@ function Assert-YLResourceScopeCloseMeasurement {
             if (($frame -isnot [int] -and $frame -isnot [long]) -or $frame -lt 0 -or $frame -gt [int]::MaxValue -or
                 ($previousFrame -ge 0 -and $frame -ne (1L + $previousFrame)) -or
                 ($ticks -isnot [int] -and $ticks -isnot [long]) -or $ticks -lt 0 -or $ticks -gt $unspentWallTicks -or
-                ($releases -isnot [int] -and $releases -isnot [long]) -or $releases -le 0 -or $releases -gt $remaining) {
+                ($releases -isnot [int] -and $releases -isnot [long]) -or $releases -lt 0 -or $releases -gt $remaining -or
+                (-not $deferred -and $releases -eq 0) -or
+                ($deferred -and ($releases -gt 1 -or ($previousFrame -lt 0 -and $releases -ne 0)))) {
                 throw "Invalid scope close slice: $count/$frame"
             }
             if ($releases -gt 32) { throw "The scope close exceeded 32 releases in one slice: $count/$frame" }
@@ -199,7 +217,7 @@ function Assert-YLResourceScopeCloseMeasurement {
             $maxReleaseTicks = [Math]::Max($maxReleaseTicks, [long]$ticks)
             $remaining -= $releases
             # Only a measured release-time cutoff excuses a short nonfinal slice. The last release may cross it.
-            if ($remaining -gt 0 -and $releases -lt 32 -and $ticks -lt $budgetTicks) {
+            if (-not $deferred -and $remaining -gt 0 -and $releases -lt 32 -and $ticks -lt $budgetTicks) {
                 throw "The scope close yielded before using either budget: $count/$frame"
             }
         }

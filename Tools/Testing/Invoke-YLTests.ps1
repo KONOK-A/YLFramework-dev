@@ -9,6 +9,8 @@ param(
     [string] $WorkspaceRoot = $env:YL_TEST_WORKSPACE,
     [string] $Selection,
     [string] $DOTweenArchive,
+    [switch] $InputSystemOnly,
+    [ValidateNotNullOrEmpty()][string] $UpmReport,
     [ValidateRange(1, 86400)][int] $TimeoutSeconds = 600,
     [string] $Dotnet = (Get-Command dotnet -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue).Source,
     [string] $NUnitAssembly = (Join-Path $env:USERPROFILE '.nuget/packages/nunit/3.14.0/lib/net45/nunit.framework.dll'),
@@ -50,93 +52,13 @@ function Invoke-TestingProcess([string] $Exe, [string[]] $Arguments, [switch] $C
     }
     foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
     # 合并发现与首模式时，首次导入和用例写入的资产都可能留下正在正常退出的导入进程。
-    $importsAssets = $null -ne $OnPoll -or $Module -ceq 'Core' -or ($Suite -ceq 'Special' -and $Module -ceq 'ResourceUpdates')
+    $importsAssets = $null -ne $OnPoll -or $Module -cin @('Core', 'CoreUIPlayer') -or ($Suite -ceq 'Special' -and $Module -ceq 'ResourceUpdates')
     $grace = if ($importsAssets -and '-batchmode' -cin $Arguments) { 45000 } else { 2000 }
     $fact = Invoke-YLTestProcess -StartInfo $start -Log (Join-Path $run.path "process-$script:processStep.log") `
         -TimeoutMilliseconds ($TimeoutSeconds * 1000) -DescendantGraceMilliseconds $grace -CleanupOwnedUnityHub:$CleanupOwnedUnityHub -OnPoll $OnPoll
     $summary.processes += $fact
     Assert-YLTestProcessSucceeded $fact -AllowOwnedUnityHubCleanup:$CleanupOwnedUnityHub
     return $fact
-}
-
-function Get-SelectedSources([switch] $Native, [object] $EditorProfile, [string] $NativeSuite) {
-    $tests = [Collections.Generic.List[string]]::new()
-    $roots = Get-YLTestSourceRoots $definition -Native:$Native
-    $runtimeSources = @($definition.runtimeSources)
-    $runtime = [Collections.Generic.List[string]]::new()
-    foreach ($relative in $runtimeSources) {
-        $path = Get-YLTestPath (Join-Path $repository $relative)
-        $paths = if ([IO.Directory]::Exists($path)) { @(Get-YLTestTreeFiles $path) } else { @($path) }
-        foreach ($file in $paths) {
-            if ($file.EndsWith('.cs', [StringComparison]::OrdinalIgnoreCase)) {
-                $source = [IO.Path]::GetRelativePath($repository, $file).Replace('\', '/')
-                if (-not $Native -and ($source.StartsWith('PackageSources/com.kano.ylframework/Runtime/Systems/Action/Integration/DOTween/', [StringComparison]::Ordinal) -or
-                    $source.StartsWith('PackageSources/com.kano.ylframework.reddot/Runtime/Integration/Save/', [StringComparison]::Ordinal))) { continue }
-                $runtime.Add($source)
-            }
-        }
-    }
-    foreach ($folder in $roots.tests) {
-        $path = Get-YLTestPath (Join-Path $repository $folder)
-        foreach ($file in @(Get-YLTestTreeFiles $path)) {
-            if ($file.EndsWith('.cs', [StringComparison]::OrdinalIgnoreCase)) { $tests.Add([IO.Path]::GetRelativePath($repository, $file).Replace('\', '/')) }
-        }
-    }
-    $inputs = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $assetSources = $roots.assets + $roots.tests + $roots.support
-    foreach ($relative in $roots.support) { $tests.Add($relative) }
-    if ($Native) {
-        $ids = if ('packageInputs' -cin $definition.PSObject.Properties.Name) { @($definition.packageInputs) } else { @('com.kano.ylframework') }
-        $assetSources += @(Get-YLUpmPackages -Repository $repository -Ids $ids | ForEach-Object relative)
-    }
-    foreach ($relative in $assetSources) {
-        $path = Get-YLTestPath (Join-Path $repository $relative)
-        if ([IO.Directory]::Exists($path)) {
-            foreach ($file in @(Get-YLTestTreeFiles $path)) {
-                $name = [IO.Path]::GetRelativePath($repository, $file).Replace('\', '/')
-                $null = $inputs.Add($name)
-                if ([IO.Path]::GetExtension($file) -cin @('.cs', '.asmdef', '.asmref', '.dll') -and -not [IO.File]::Exists($file + '.meta')) {
-                    throw "Missing participating asset metadata: $name.meta"
-                }
-            }
-        } else { $null = $inputs.Add($relative) }
-        $meta = $relative + '.meta'
-        if ([IO.File]::Exists((Join-Path $repository $meta))) { $null = $inputs.Add($meta) }
-        elseif (-not $relative.StartsWith('PackageSources/', [StringComparison]::Ordinal)) { throw "Missing participating asset metadata: $meta" }
-    }
-    foreach ($relative in @('Tools/Testing/TestSuites.json', 'Tools/Testing/Invoke-YLTests.ps1',
-        'Tools/Testing/Common/Workspace.ps1', 'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Results.ps1', 'Tools/Testing/Common/Packages.ps1', 'Tools/Packaging/PackageCatalog.json')) { $null = $inputs.Add($relative) }
-    if ($Native -and 'nativeSdk' -cin $definition.PSObject.Properties.Name -and $definition.nativeSdk -ceq 'HybridCLR') {
-        foreach ($relative in (Get-YLIntegrationHybridSdk -Repository $repository).inputs) { $null = $inputs.Add($relative) }
-    }
-    if ($Native) {
-        $null = $inputs.Add('Tools/Testing/UnityHost.ps1')
-        if ('sourceInputs' -cin $definition.PSObject.Properties.Name) {
-            foreach ($relative in $definition.sourceInputs) {
-                $path = Get-YLTestPath (Join-Path $repository $relative)
-                if (-not [IO.Path]::Exists($path)) {
-                    throw "PrerequisiteNotMet: missing author input $relative. Run Tools/YLFramework.Analyzers/build.ps1 -VerifyDeployment."
-                }
-                foreach ($file in Get-YLTestTreeFiles $path) {
-                    $null = $inputs.Add([IO.Path]::GetRelativePath($repository, $file).Replace('\', '/'))
-                }
-            }
-        }
-        if ($definition.nativeLayout -ceq 'Framework') {
-            foreach ($relative in @(Get-YLUnityPackageInputs -EditorProfile $EditorProfile)) { $null = $inputs.Add($relative) }
-        }
-    }
-    else { $null = $inputs.Add('Tools/Testing/NUnitHost.cs'); $null = $inputs.Add('Tools/YLFramework.Analyzers/global.json') }
-    $projection = if ($Native -and $NativeSuite -and 'executionInputs' -cin $definition.PSObject.Properties.Name) {
-        Select-YLUnityInputs -Repository $repository -Definition $definition -EditorProfile $EditorProfile `
-            -Suite $NativeSuite -Inputs $inputs -Tests $tests
-    }
-    $selected = @($inputs)
-    return [pscustomobject]@{
-        tests = $tests.ToArray(); runtime = $runtime.ToArray(); inputs = $selected
-        hostInputs = $(if ($projection) { $projection.hostInputs } else { $selected })
-        configurationHash = $(if ($projection) { $projection.configurationHash } else { '' })
-    }
 }
 
 function Compile-OfflineAssembly([string] $Output, [string[]] $Sources, [string[]] $References, [switch] $Executable) {
@@ -175,6 +97,10 @@ function Get-OfflineSelection([string] $Executable, [object] $InputIdentity) {
 }
 
 try {
+    if ($UpmReport -and $Action -cnotin @('Discover','Run')) { throw 'UpmReport requires offline discovery or execution.' }
+    if ($InputSystemOnly -and ($Module -cne 'Core' -or $Suite -cne 'Daily' -or $Action -cnotin @('Discover','Run'))) {
+        throw 'InputSystemOnly is available only for Daily/Core discovery or execution.'
+    }
     if ($PSBoundParameters.ContainsKey('DOTweenArchive') -and ($Module -cne 'DOTween' -or $Suite -cne 'Special' -or $Action -cnotin @('Run', 'Discover'))) {
         throw 'DOTweenArchive is accepted only by the explicit Special DOTween native module.'
     }
@@ -216,11 +142,14 @@ try {
             $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Unity)
             $editor = Get-YLTestEditorProfile -Editors $configuration.editors -VersionInfo $version
             $dotnetProfile = 'offlineRuntime' -cin $definition.PSObject.Properties.Name -and $definition.offlineRuntime.kind -ceq 'DotNet'
-            if ($Suite -ceq 'Daily' -or ($Suite -ceq 'Special' -and -not $dotnetProfile)) {
+            $offline = Test-YLOfflineSuite $definition $Suite
+            if ($UpmReport -and (-not $offline -or 'offlinePackageReferences' -cnotin $definition.PSObject.Properties.Name -or
+                $editor.version -cnotlike '2022.*')) { throw 'UpmReport is only for 2022 offline suites with installed package references.' }
+            if (-not $offline) {
                 . (Join-Path $PSScriptRoot 'UnityHost.ps1')
                 $definition = Resolve-YLUnityDefinition $definition $Suite
                 Invoke-YLUnitySuite -Repository $repository -Definition $definition -EditorProfile $editor -Unity $Unity -WorkspaceRoot $root `
-                    -Action $Action -Suite $Suite -Module $Module -TimeoutSeconds $TimeoutSeconds -Selection $Selection -DOTweenArchive $DOTweenArchive -KeepArtifacts ([bool]$KeepArtifacts) -Summary $summary -SuiteClock $suiteClock
+                    -Action $Action -Suite $Suite -Module $Module -TimeoutSeconds $TimeoutSeconds -Selection $Selection -DOTweenArchive $DOTweenArchive -InputSystemOnly:$InputSystemOnly -KeepArtifacts ([bool]$KeepArtifacts) -Summary $summary -SuiteClock $suiteClock
                 $exitCode = 0
             } else {
             $Dotnet = Get-YLTestPath -Path $Dotnet -ReadOnly
@@ -257,10 +186,14 @@ try {
                 $runtimeReferences += @($definition.offlineReferences | ForEach-Object { Get-YLTestPath -Path (Join-Path $repository $_) -ReadOnly })
             }
             if ('offlinePackageReferences' -cin $definition.PSObject.Properties.Name) {
+                if ($UpmReport) {
+                    $workspace = Initialize-YLTestWorkspace -WorkspaceRoot $root -Repository $repository
+                }
                 foreach ($reference in $definition.offlinePackageReferences) {
                     $declaredReference = ConvertFrom-Json -InputObject (ConvertTo-Json -InputObject $reference -Depth 5) -AsHashtable
                     Assert-YLPackageFields $declaredReference @('package', 'path')
-                    $resolvedReference = Get-YLInstalledPackageReference -Repository $repository -PackageId $declaredReference.package -RelativePath $declaredReference.path -UnityVersion $editor.version
+                    $resolvedReference = Get-YLInstalledPackageReference -Repository $repository -PackageId $declaredReference.package -RelativePath $declaredReference.path -UnityVersion $editor.version `
+                        -UpmReport $UpmReport -Workspace $workspace -Unity $Unity
                     $runtimeReferences += $resolvedReference.path
                     $installedReferenceEvidence += $resolvedReference.evidence
                 }
@@ -291,9 +224,9 @@ try {
             }
             $summary.toolchain = [ordered]@{ sdk = $sdk; compiler = $compiler; executor = $offlineRunner; nunit = $NUnitAssembly; defines = $compileDefines; runtimeConfig = $runtimeConfig }
             Set-YLTestPhase $suiteClock 'Inputs'
-            $sources = Get-SelectedSources
+            $sources = Get-SelectedSources -Repository $repository -Definition $definition -Suite $Suite -EditorProfile $editor
             $baseIdentity = Get-YLTestInputIdentity -Repository $repository -Paths $sources.inputs -Toolchain $toolFiles -Profile $profile
-            $workspace = Initialize-YLTestWorkspace -WorkspaceRoot $root -Repository $repository
+            $workspace ??= Initialize-YLTestWorkspace -WorkspaceRoot $root -Repository $repository
             $key = "$Action-$Suite-$Module-$($editor.version)"
             $run = New-YLTestDirectory -Workspace $workspace -Kind Result -Key $key
             $runLease = Lock-YLTestDirectory -Workspace $workspace -Path $run.path
@@ -321,7 +254,7 @@ try {
                 foreach ($path in @(@($NUnitAssembly, $shared) + $runtimeReferences | Sort-Object -Unique)) { [IO.File]::Copy($path, (Join-Path $staging ([IO.Path]::GetFileName($path)))) }
                 $manifest = [ordered]@{ sourceIdentity = $baseIdentity.sha256; files = @([IO.Directory]::EnumerateFiles($staging) | ForEach-Object { [ordered]@{ name = [IO.Path]::GetFileName($_); sha256 = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash } }) }
                 Write-YLTestJson -Path (Join-Path $staging 'build.json') -Value $manifest
-                $fresh = Get-SelectedSources
+                $fresh = Get-SelectedSources -Repository $repository -Definition $definition -Suite $Suite -EditorProfile $editor
                 $recheck = Get-YLTestInputIdentity -Repository $repository -Paths $fresh.inputs -Toolchain $toolFiles -Profile $profile
                 if ($recheck.sha256 -cne $baseIdentity.sha256) { throw 'Source inputs drifted during compilation; refusing to publish the cache.' }
                 [IO.Directory]::Move($staging, $build)
@@ -340,7 +273,7 @@ try {
                 if ([IO.Path]::GetDirectoryName($path) -ine $build -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $_.sha256) { throw 'Owned build cache content is invalid.' }
                 $path
             })
-            $identity = Get-YLTestInputIdentity -Repository $repository -Paths $sources.inputs -Toolchain ($toolFiles + $binaries) -Profile $profile
+            $identity = Complete-YLTestInputIdentity -Baseline $baseIdentity -Artifacts $binaries
             $summary.inputIdentity = $identity
             $executable = Join-Path $build 'YLFramework.Tests.EditMode.exe'
             Set-YLTestPhase $suiteClock 'Discover'
@@ -371,7 +304,7 @@ try {
                 Set-YLTestPhase $suiteClock 'VerifyOffline'
                 $xml = Join-Path $run.path 'results.xml'
                 $summary.xml = @($xml)
-                $fresh = Get-SelectedSources
+                $fresh = Get-SelectedSources -Repository $repository -Definition $definition -Suite $Suite -EditorProfile $editor
                 $current = Get-YLTestInputIdentity -Repository $repository -Paths $fresh.inputs -Toolchain ($toolFiles + $binaries) -Profile $profile
                 $summary.testResult = Read-YLTestXml -Path $xml -Selection $actualSelection -InputIdentity $current -Mode Offline -ProcessResult $fact
                 $summary.status = 'Passed'

@@ -71,9 +71,8 @@ function Get-YLTestDeclarations([string] $Source) {
 
 function Get-YLInventoryProfiles([object[]] $Modules) {
     foreach ($module in $Modules) {
-        $properties = $module.PSObject.Properties.Name
         foreach ($suite in $module.suites) {
-            $offline = $suite -ceq 'Quick' -or ($suite -ceq 'Special' -and 'offlineRuntime' -cin $properties -and $module.offlineRuntime.kind -ceq 'DotNet')
+            $offline = Test-YLOfflineSuite $module $suite
             $roots = Get-YLTestSourceRoots $module -Native:(-not $offline)
             $paths = $roots.tests + $roots.support
             $category = $module.category
@@ -158,8 +157,10 @@ $count = $declarations.Count
 $manual = 0
 $required = @{}
 foreach ($module in $config.modules) {
-    if ('requiredDailyCategories' -cin $module.PSObject.Properties.Name) {
-        $required["Daily/$($module.name)"] = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($suite in $module.suites) {
+        if ("required${suite}Categories" -cin $module.PSObject.Properties.Name) {
+            $required["$suite/$($module.name)"] = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        }
     }
 }
 foreach ($path in ($declarations.Keys | Sort-Object)) {
@@ -190,7 +191,9 @@ foreach ($path in ($declarations.Keys | Sort-Object)) {
 if ($missing.Count) { throw "Unreachable test files ($($missing.Count)):`n$($missing -join [Environment]::NewLine)" }
 if (-not $count) { throw 'No test declarations were found.' }
 foreach ($module in $config.modules) {
-    $entry = "Daily/$($module.name)"
-    if ($required.ContainsKey($entry)) { Assert-YLRequiredCategories $module Daily @($required[$entry]) }
+    foreach ($suite in $module.suites) {
+        $entry = "$suite/$($module.name)"
+        if ($required.ContainsKey($entry)) { Assert-YLRequiredCategories $module $suite @($required[$entry]) }
+    }
 }
 "PASS: $count test files checked against $($profiles.Count) suite entries and the development host; $manual explicit manual method(s). Static inventory only."

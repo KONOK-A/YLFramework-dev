@@ -438,9 +438,60 @@ namespace UnityEditor.SceneManagement
     $valid.manifestSha256 = (Get-FileHash -LiteralPath $manifest).Hash
     $tokens = $null; $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Test-YLDistribution.ps1'), [ref]$tokens, [ref]$errors)
+    $isolate = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Initialize-DistributionChild' }, $true)
+    if (!$isolate) { throw 'Missing isolated launch for distribution checks.' }
+    . ([scriptblock]::Create($isolate.Extent.Text))
+    $child = [Diagnostics.ProcessStartInfo]::new()
+    $child.Environment['GIT_WORK_TREE'] = 'ignored-parent'
+    $child.Environment['YL_DISTRIBUTION_FIXTURE'] = 'unrelated'
+    Initialize-DistributionChild $child
+    if ($child.Environment.ContainsKey('GIT_WORK_TREE') -or $child.Environment.ContainsKey('YL_DISTRIBUTION_FIXTURE') -or
+        [string]::IsNullOrWhiteSpace($child.Environment['SystemRoot']) -or [string]::IsNullOrWhiteSpace($child.Environment['Path'])) {
+        throw 'A launch must retain the Windows toolchain without inheriting unrelated caller state.'
+    }
+    $checks++
+    if ([string]::IsNullOrWhiteSpace($child.Environment['ALLUSERSPROFILE'])) {
+        throw 'The isolated Unity process needs the Windows machine profile path for UPM.'
+    }
+    $checks++
     $audit = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-DistributionPackageContent' }, $true)
     . ([scriptblock]::Create($audit.Extent.Text))
     $content = Get-DistributionPackageContent -Root $packageRoot; $digest = $content.sha256
+    # 以实际源字节预期 2022 的默认 MonoImporter。源清单和其他类型的元数据保持原样。
+    . (Join-Path $PSScriptRoot '../UnityHost.ps1')
+    $projection = Get-DistributionPackageContent -Root $packageRoot -Unity2022FileCopy
+    $meta = 'Runtime/Demo.cs.meta'
+    $sourceBytes = [IO.File]::ReadAllBytes((Join-Path $packageRoot $meta))
+    $expectedBytes = Get-YLUnity2022ScriptMeta $sourceBytes
+    if ($projection.sha256 -ceq $digest -or $expectedBytes.Length -le $sourceBytes.Length -or
+        -not [Linq.Enumerable]::SequenceEqual[byte]($projection.scriptMetadata[$meta], $expectedBytes)) {
+        throw '2022 File copy must predict the exact imported script metadata.'
+    }
+    $checks++
+    if ($content.scriptMetadata.Count -or $projection.scriptMetadata.ContainsKey('Runtime/YLFramework.Runtime.asmdef.meta') -or
+        (Get-DistributionPackageContent -Root $packageRoot).sha256 -cne $digest) {
+        throw '2022 File copy changed source inventory or unrelated metadata.'
+    }
+    $checks++
+    $stageRoot = Join-Path $sandbox 'projected-main'
+    foreach ($file in $projection.files) {
+        $target = Join-Path $stageRoot $file.path
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+        if ($projection.scriptMetadata.ContainsKey($file.path)) {
+            [IO.File]::WriteAllBytes($target, $projection.scriptMetadata[$file.path])
+        } else {
+            [IO.File]::Copy((Join-Path $packageRoot $file.path), $target)
+        }
+    }
+    if ((Get-DistributionPackageContent -Root $stageRoot).sha256 -cne $projection.sha256) { throw '2022 host inventory does not match projected source.' }
+    $checks++
+    $metaPath = Join-Path $stageRoot $meta
+    [IO.File]::WriteAllText($metaPath, [Text.Encoding]::UTF8.GetString($expectedBytes).Replace('executionOrder: 0', 'executionOrder: 23'))
+    if ((Get-DistributionPackageContent -Root $stageRoot).sha256 -ceq $projection.sha256 -or
+        (Get-DistributionPackageContent -Root $stageRoot -Unity2022FileCopy).sha256 -ceq $projection.sha256) {
+        throw '2022 File copy must not treat an edited importer as the default.'
+    }
+    $checks++
     if ($content.files.Count -ne 24) { throw 'The complete main fixture must contain exactly 24 source/meta/resource/manifest/license files including its disabled conditional adapter.' }
     $valid.packages = @(@{ name = 'com.kano.ylframework'; version = '0.1.0-preview.1'; root = $packageRoot; contentSha256 = $digest; files = $content.files })
     $package = [UnityEditor.PackageManager.PackageInfo]::new()

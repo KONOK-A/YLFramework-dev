@@ -65,14 +65,11 @@ $Unity = Get-YLTestPath $Unity -ReadOnly
 $module = @(Get-YLFrozenWin64Module -Unity $Unity -Backend $Backend)
 $configuration = Read-YLPackageEvidenceJson (Join-Path $repo 'Tools/Testing/TestSuites.json')
 $editor = [pscustomobject](Get-YLTestEditorProfile -Editors $configuration.editors -VersionInfo ([Diagnostics.FileVersionInfo]::GetVersionInfo($Unity)))
-$aa = Get-YLUnityAddressablesVersion $editor
-$sbp = Get-YLUnityScriptableBuildPipelineVersion $editor
+$resources = Get-YLUnityResourcePackageProfile $editor -StandardProfile $Profile
+$aa = $resources.addressables
+$sbp = $resources.scriptableBuildPipeline
 $catalogName = if ($Profile -ceq 'Unity6') { 'catalog.bin' } else { 'catalog.json' }
 $builderName = if ($Profile -ceq 'Unity6') { 'BuildScriptSchemaDriven' } else { 'BuildScriptPackedMode' }
-if (($Profile -ceq 'Unity6' -and ($aa -cne '5.0.0' -or $editor.version -cne '6000.3.27f1')) -or
-    ($Profile -ceq 'Unity2022' -and ($aa -cne '1.29.0' -or $editor.version -cne '2022.3.62f3'))) {
-    throw 'Incorrect acceptance profile.'
-}
 $pins = @(Get-YLUnityPackageInputs -EditorProfile $editor)
 $lock = Read-YLPackageEvidenceJson (Join-Path $repo $pins[1])
 $workspace = Initialize-YLTestWorkspace -WorkspaceRoot $WorkspaceRoot -Repository $repo
