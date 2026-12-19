@@ -32,11 +32,11 @@ namespace YLFramework.Tests.Audio
             var options = AudioSoundOptions.Defaults;
             options.Loop = true;
             var finishes = 0;
-            var inactive = AudioKit.PlaySound(_clip, options, (_, __) => finishes++);
+            var inactive = AudioKit.PlaySound(_clip, options, onFinished: (_, __) => finishes++);
             inactive.Voice.Source.gameObject.SetActive(false);
             inactive.Voice.CheckFinished();
             Assert.IsFalse(inactive.IsValid);
-            var disabled = AudioKit.PlaySound(_clip, options, (_, __) => finishes++);
+            var disabled = AudioKit.PlaySound(_clip, options, onFinished: (_, __) => finishes++);
             disabled.Voice.Source.enabled = false;
             disabled.Voice.CheckFinished();
             Assert.IsFalse(disabled.IsValid);
@@ -176,7 +176,7 @@ namespace YLFramework.Tests.Audio
             options.Loop = true;
             for (var i = 0; i < sounds.Length; i++)
             {
-                sounds[i] = AudioKit.PlaySound(_clip, options, (_, __) => callbacks++);
+                sounds[i] = AudioKit.PlaySound(_clip, options, onFinished: (_, __) => callbacks++);
                 sounds[i].Pause();
                 sources[i] = sounds[i].Voice.Source;
             }
@@ -263,7 +263,7 @@ namespace YLFramework.Tests.Audio
             {
                 var callbacks = 0;
                 var sound = AudioKit.PlaySoundFollowing(_clip, target.transform, AudioSoundOptions.Defaults,
-                    (_, __) => callbacks++);
+                    onFinished: (_, __) => callbacks++);
                 var voice = sound.Voice;
                 var source = voice.Source;
                 sound.Stop();

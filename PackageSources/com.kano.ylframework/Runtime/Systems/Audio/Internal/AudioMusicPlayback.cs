@@ -233,19 +233,20 @@ namespace YLFramework.Audio
                 outgoing.Resume();
             }
         }
-        /// <summary>仅在原过渡代次内处理启动回调失败，必要时终结整个当前过渡。</summary>
+        /// <summary>结束启动失败的原请求，保留已被新过渡接管的尾轨。</summary>
         internal void StartFailed(AudioHandle failed, ulong epoch)
         {
-            if (Epoch != epoch)
+            if (!failed.IsValid)
             {
                 return;
             }
 
-            if (ReferenceEquals(Current, failed.Voice) && failed.IsValid)
+            // 分类开关会结束过渡并更新 Epoch，但仍保留原当前轨，不能让失败请求随下次开关复播。
+            if (ReferenceEquals(Current, failed.Voice))
             {
                 Stop(AudioRequestEnd.Failed);
             }
-            else if (failed.IsValid)
+            else if (Epoch == epoch)
             {
                 failed.Voice.Stop(AudioRequestEnd.Failed);
             }

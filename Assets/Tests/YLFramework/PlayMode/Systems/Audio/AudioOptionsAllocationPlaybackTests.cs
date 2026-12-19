@@ -444,8 +444,8 @@ namespace YLFramework.Tests.Audio
             CleanupBatch();
             AudioKit.PlayMusic(_clip).Stop();
             AudioKit.PlayVoice(_clip).Stop();
-            AudioKit.CrossFadeMusic(_clip, 10f);
-            AudioKit.CrossFadeMusic(_clip, 10f);
+            AudioKit.CrossFadeMusic(_clip, new MusicTransition(10f));
+            AudioKit.CrossFadeMusic(_clip, new MusicTransition(10f));
             foreach (var source in AudioManager.Instance.GetComponentsInChildren<AudioSource>(true))
             {
                 if (!_soundSources.Contains(source.GetInstanceID()))
@@ -746,10 +746,10 @@ namespace YLFramework.Tests.Audio
                         _handles[i] = AudioKit.PlayVoiceWithOptions(_clip, _options, onStarted: _started);
                         break;
                     case Path.CrossfadeDefault:
-                        _handles[i] = AudioKit.CrossFadeMusic(_clip, 10f, onStarted: _started);
+                        _handles[i] = AudioKit.CrossFadeMusic(_clip, new MusicTransition(10f), onStarted: _started);
                         break;
                     case Path.CrossfadeReused:
-                        _handles[i] = AudioKit.CrossFadeMusic(_clip, 10f, _options, onStarted: _started);
+                        _handles[i] = AudioKit.CrossFadeMusic(_clip, new MusicTransition(10f), _options, onStarted: _started);
                         break;
                     case Path.Emitter:
                         _emitter.Play();

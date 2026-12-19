@@ -122,8 +122,8 @@ _sound = AudioKit.PlaySound(soundClip, options);
 ```csharp
 AudioHandle sound = AudioKit.PlaySound(soundClip,
     new AudioSoundOptions { Volume = 0.8f, Pitch = 1.1f },
-    onFinished: (clip, handle) => UnityEngine.Debug.Log($"完成：{clip.name}"),
-    onStarted: (clip, handle) => handle.SetVolumeScale(0.5f));
+    onStarted: (clip, handle) => handle.SetVolumeScale(0.5f),
+    onFinished: (clip, handle) => UnityEngine.Debug.Log($"完成：{clip.name}"));
 
 float seconds = sound.Time;
 float duration = sound.Duration;
@@ -139,10 +139,11 @@ sound.Stop();
 | 入口 | 作用 |
 |---|---|
 | `PlayMusic(clip, loop=true, volume=1, onStarted=null, onFinished=null, outputRoute=default)` | 硬替换全部缺省 Music，取消过渡 |
+| `CrossFadeMusic(clip, new MusicTransition(1f), options=null, onStarted=null, onFinished=null)` | 与地址播放共用时长、时钟与增益曲线。默认使用非缩放时间和等功率曲线 |
 | `PlayVoice(clip, loop=false, volume=1, onStarted=null, onFinished=null, outputRoute=default)` | 替换缺省 Voice |
 | `PlayMusicWithOptions(clip, options, onStarted=null, onFinished=null)` | 2D 音乐，支持 Pitch、路由、自动包络 |
 | `PlayVoiceWithOptions(clip, options, onStarted=null, onFinished=null)` | 2D 人声，null 使用非循环默认值 |
-| `PlaySound(clip, options=null, onFinished=null, onStarted=null)` | 2D 音效，受开关、去重和并发限制 |
+| `PlaySound(clip, options=null, onStarted=null, onFinished=null)` | 2D 音效，受开关、去重和并发限制 |
 | `Music` / `Voice` | 最新 Music 目标 / 当前 Voice；空态读取不创建宿主 |
 | `SoundCount` | 有效 Sound 请求数，包含暂停、静音和循环，不等于发声数 |
 | `GetPlayingSounds()` / `CopyPlayingSounds(list)` | 分配数组快照 / 清空并填充可复用列表 |
@@ -166,7 +167,7 @@ sound.Stop();
 
 ### 回调时机与重入
 
-`onStarted/onFinished` 均为 `Action<AudioClip, AudioHandle>`，参数为实际 `(clip, handle)`。注意 Sound 的可选参数顺序为先 onFinished 再 onStarted，Music/Voice 为先 onStarted 再 onFinished，调用时优先写参数名。
+`onStarted/onFinished` 均为 `Action<AudioClip, AudioHandle>`，参数为实际 `(clip, handle)`。所有直接与命名播放都先传 `onStarted`，再传 `onFinished`。旧的 Sound 位置调用仍可能通过编译，但同型委托的含义已经交换。请按实际副作用改成命名参数，例如只在自然完成时执行的逻辑使用 `onFinished: HandleEnd`。
 
 - `onStarted` 在提交 `Source.Play` 后执行，可能早于播放方法返回。应控制回调传入的 handle，不捕获尚未完成赋值的返回变量。Music/Voice 等待分类开启时延迟首次开始通知，重播不重复通知。
 - Sound 通知前已配置实际 Clip、Pitch、路由、初始 gain，并登记句柄、计数、去重和统计；回调递归播放同 Clip 仍受去重限制。无效输入、关闭、去重或容量拒播不触发开始/自然完成回调。

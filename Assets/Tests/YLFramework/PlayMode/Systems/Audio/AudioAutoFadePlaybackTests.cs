@@ -616,7 +616,7 @@ namespace YLFramework.Tests.Audio
                         Assert.AreEqual(tail > 0f ? 0f : 1f, lease.Voice.Source.volume, .0001f);
                         Assert.IsFalse(lease.Voice.Source.loop);
                     };
-                    var handle = category == 0 ? AudioKit.PlaySound(_short, options, finished)
+                    var handle = category == 0 ? AudioKit.PlaySound(_short, options, onFinished: finished)
                         : category == 1 ? AudioKit.PlayMusicWithOptions(_short, options, onFinished: finished)
                         : AudioKit.PlayVoiceWithOptions(_short, options, onFinished: finished);
                     yield return WaitForEnd(handle);
@@ -679,7 +679,7 @@ namespace YLFramework.Tests.Audio
         {
             var target = OwnObject("AutoFade.Followed");
             var calls = 0;
-            var old = AudioKit.PlaySoundFollowing(_clip, target.transform, Options(), (_, __) => calls++);
+            var old = AudioKit.PlaySoundFollowing(_clip, target.transform, Options(), onFinished: (_, __) => calls++);
             Seek(old, 1d);
             target.SetActive(false);
             old.Voice.CheckFinished();
@@ -719,7 +719,7 @@ namespace YLFramework.Tests.Audio
         public IEnumerator ManualStopCompletionCannotTurnIntoAnAutomaticNaturalCallback()
         {
             var calls = 0;
-            var handle = AudioKit.PlaySound(_clip, Options(), (_, __) => calls++);
+            var handle = AudioKit.PlaySound(_clip, Options(), onFinished: (_, __) => calls++);
             Seek(handle, 1d);
             handle.FadeOut(.1f);
             handle.Voice.TickFade(.1f, .1f);

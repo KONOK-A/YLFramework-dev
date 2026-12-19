@@ -126,14 +126,14 @@ music.Stop();
 
 ```csharp
 AudioKit.PlayMusic(menuMusic);
-AudioHandle target = AudioKit.CrossFadeMusic(battleMusic, 1.5f,
-    ignoreTimeScale: true, curve: AudioCrossfadeCurve.EqualPower);
+var transition = new MusicTransition(1.5f);
+AudioHandle target = AudioKit.CrossFadeMusic(battleMusic, transition);
 AudioKit.PauseMusic();
 AudioKit.ResumeMusic();
 AudioKit.StopMusic();
 ```
 
-直接 Clip 签名为 `CrossFadeMusic(clip, duration, options=null, onStarted=null, onFinished=null, ignoreTimeScale=true, curve=EqualPower)`。null Options 默认 Loop=true，显式 Defaults 则 Loop=false；捕获 Volume/Pitch/OutputRoute/AutoFade，忽略空间字段、去重和 Priority，不使用 Sound 池/预算。命名版本的实际参数见[命名播放](Resources.md#命名播放)。
+直接 Clip 使用 `CrossFadeMusic(clip, transition, options=null, onStarted=null, onFinished=null)`。直接、命名和异步播放都接收 `MusicTransition`，构造时指定秒数，默认按非缩放时间使用 `EqualPower` 曲线。需要受游戏暂停影响的线性过渡时，可传 `new MusicTransition(1.5f, ignoreTimeScale: false, curve: AudioCrossfadeCurve.Linear)`。null Options 默认 Loop=true，显式 Defaults 则 Loop=false；捕获 Volume/Pitch/OutputRoute/AutoFade，忽略空间字段、去重和 Priority，不使用 Sound 池/预算。命名版本的实际参数见[命名播放](Resources.md#命名播放)。
 
 duration 有限且非负，0 立即替换；无效 Clip 返回 default、不改变音乐。合法 Clip 的参数、曲线、路由和包络元数据都在停止旧曲或分配 Source 前校验。未知曲线在 duration 校验后、副作用前抛错。
 
@@ -373,7 +373,7 @@ UnityEvent 可绑 Apply/ClearRouting/ClearParameter/TransitionToSnapshot/Transit
 
 ### 音效动作桥
 
-**方法片段** 在组件的播放方法中另导入 `YLFramework.Actions`，传入 `AudioClip soundClip` 与 `MonoBehaviour host`。动作随宿主 GameObject 销毁而取消。若需在停用时取消，改用 `StartHandle(host)`，保存返回值并在 `OnDisable` 调用其 `Cancel()`。
+**方法片段** 在组件的播放方法中另导入 `YLFramework.Actions`，传入 `AudioClip soundClip` 与 `MonoBehaviour host`。动作随宿主 GameObject 销毁而取消。若需在停用时取消，保存 `Start(host)` 返回的 `ActionHandle`，并在 `OnDisable` 调用其 `Cancel()`。
 
 ```csharp
 var options = new AudioSoundOptions
@@ -399,7 +399,11 @@ ActionKit.Sequence()
 
 当前播放按音乐、语音和音效分组，音乐的当前轨与淡出轨分别显示。展开条目可查看播放进度、请求路由、AudioSource 的实际输出组及相关参数。Sound 条目还显示 Clip 实例 ID、生效上限与接纳优先级（AudioSoundOptions.Priority）。「并发与策略」中的默认去重策略可由单次请求覆盖。分类的开关、静音、音量和默认输出组可在「分类设置」查看。Play Mode 中每 0.2 秒请求更新快照，编辑状态也可查看已有音效统计。窗口被动读取数据，播放和预算由业务代码管理。
 
-运行时浮窗在 Editor/Development Build 默认隐藏，可从音频诊断窗口顶栏切换。快捷键为桌面/WebGL 的 F1、Android 返回键、iOS 四指触屏，支持 Input Manager 和 Input System，Both 时使用 Input Manager。GUI 的平台快捷键不表示 Resource Bundle/远端也支持该平台。
+运行时浮窗仅在 Editor 或 Development Build 可用，默认不创建宿主。可从音频诊断窗口顶栏切换，或在播放模式调用 `AudioKitDebugWindow.Show()` / `Hide()`。这些操作不启用快捷键。
+
+手动停用诊断组件或其 GameObject 期间，窗口不可见且不轮询输入，显示和轮询配置保留。此时 `Show()`、`Toggle()` 和启用快捷键会抛出 `InvalidOperationException`，框架不会主动重启或替换宿主。仍可调用 `Hide()` 或关闭快捷键，用户恢复宿主后按保留的配置运行。
+
+应用可调用 `AudioKitDebugWindow.SetShortcutsEnabled(true)` 启用输入轮询，结束时传入 `false`，窗口可见性保持不变。快捷键为桌面/WebGL 的 F1、Android 返回键、iOS 四指触屏，支持 Input Manager 和 Input System，Both 时使用 Input Manager。GUI 的平台快捷键不表示 Resource Bundle/远端也支持该平台。
 
 在 `YLFramework/帮助` 中选择 AudioKit，也可从音频诊断窗口直接打开。提供方稳定 id 为 `audiokit`，指南页包括 overview/control/settings/spatial/mixer/components/action/timer/diagnostics，API 页反射当前公开类型。timer 页导航至独立 Timing。XML 来自本地构建产物 `Library/YLFramework.Runtime.xml`。 [帮助系统](../Help.md)
 

@@ -258,7 +258,7 @@ namespace YLFramework.Tests.Audio
             var options = AudioSoundOptions.Defaults;
             options.Loop = true;
             options.Volume = .5f;
-            var sound = AudioKit.PlaySound(_clip, options, (_, __) => finishes++);
+            var sound = AudioKit.PlaySound(_clip, options, onFinished: (_, __) => finishes++);
             var handles = new[] { music, voice, sound };
             yield return new WaitForSecondsRealtime(.1f);
             var generations = handles.Select(handle => handle.Generation).ToArray();
@@ -300,7 +300,7 @@ namespace YLFramework.Tests.Audio
             options.Volume = .5f;
             options.Pitch = 1.25f;
             var voice = AudioKit.PlayVoiceFollowing(_clip, _target.transform, options, (_, __) => starts++, (_, __) => finishes++);
-            var sound = AudioKit.PlaySoundAt(_clip, Vector3.one, options, (_, __) => finishes++);
+            var sound = AudioKit.PlaySoundAt(_clip, Vector3.one, options, onFinished: (_, __) => finishes++);
             var secondSound = AudioKit.PlaySound(_clip, options);
             options.OutputRoute = AudioOutputRoute.ToMixer(_foreign);
             var overridden = AudioKit.PlaySound(_clip, options);

@@ -83,9 +83,9 @@ namespace YLFramework.Tests.Audio
             Assert.AreEqual(typeof(Action<AudioClip, AudioHandle>), weighted[2].ParameterType);
             Assert.IsTrue(weighted[2].IsOptional);
             Assert.IsNull(weighted[2].DefaultValue);
-            Assert.AreEqual("onFinished", weighted[2].Name);
+            Assert.AreEqual("onStarted", weighted[2].Name);
             Assert.AreEqual(typeof(Action<AudioClip, AudioHandle>), weighted[3].ParameterType);
-            Assert.AreEqual("onStarted", weighted[3].Name);
+            Assert.AreEqual("onFinished", weighted[3].Name);
             Assert.IsTrue(weighted[3].IsOptional);
             Assert.IsNull(weighted[3].DefaultValue);
             var selector = typeof(AudioKit).GetMethod("TrySelectWeightedRandomClip");

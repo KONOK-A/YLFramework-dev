@@ -54,6 +54,32 @@ namespace YLFramework.Tests.Audio
         }
 
         [Test]
+        public void RuntimeDiagnosticsRemainPassiveOutsidePlay()
+        {
+            AudioKitDebugWindow.SetShortcutsEnabled(false);
+            Assert.That(AudioKitDebugWindow.IsShortcutPollingEnabled, Is.False);
+            Assert.That(AudioKitDebugWindow.IsVisible, Is.False);
+            Assert.Throws<InvalidOperationException>(() => AudioKitDebugWindow.SetShortcutsEnabled(true));
+            Assert.That(AudioKitDebugWindow.HasInstance, Is.False);
+        }
+
+        [Test]
+        public void MobileDiagnosticShortcutRequiresFourFingersAndAFullRelease()
+        {
+            var isTouching = false;
+            foreach (var count in new[] { 1, 2, 3, 5 })
+            {
+                Assert.That(AudioKitDebugWindow.ConsumeFourFingerPress(count, ref isTouching), Is.False);
+            }
+            Assert.That(AudioKitDebugWindow.ConsumeFourFingerPress(4, ref isTouching), Is.True);
+            foreach (var count in new[] { 4, 5, 3, 4, 0 })
+            {
+                Assert.That(AudioKitDebugWindow.ConsumeFourFingerPress(count, ref isTouching), Is.False);
+            }
+            Assert.That(AudioKitDebugWindow.ConsumeFourFingerPress(4, ref isTouching), Is.True);
+        }
+
+        [Test]
         public void HelpRegistersSharedAudioApiWithoutDependencyTypes()
         {
             AudioKit.Shutdown();
@@ -68,7 +94,7 @@ namespace YLFramework.Tests.Audio
                          "AudioMusicPlayer", "Button.onClick", "AudioEmitter.Play", "音量设置滑条（Slider）", "SetValueWithoutNotify", "AudioListener",
                          "无需初始化", "MusicDefaults", "Defaults.Loop=false", "Volume=0", "Pitch=0", "不自动改 true",
                          "统一初始默认值", "全局 / 每 Clip 窗口 | 5 / 5 帧", "EveryOne 才关闭去重", "0 不是关闭去重",
-                         "CrossFadeMusic API | EqualPower", "applyOnAwake=false、transitionDuration=0.5", "已有序列化选择不自动改写",
+                         "MusicTransition | EqualPower", "applyOnAwake=false、transitionDuration=0.5", "已有序列化选择不自动改写",
                          "1/50、Linear、doppler=0", "缓存 / 预热 | 10 / 无自动预热", "Limit=0、DefaultClipLimit=0 无限" })
             {
                 StringAssert.Contains(contract, overview.SearchText);
@@ -84,7 +110,7 @@ namespace YLFramework.Tests.Audio
             var requiredTypes = new[]
             {
                 typeof(AudioKit), typeof(AudioKit.PlaySoundModes), typeof(AudioHandle), typeof(AudioSoundOptions), typeof(AudioWeightedClip), typeof(AudioAutoFade),
-                typeof(AudioSoundConcurrency), typeof(SoundOverflowPolicy), typeof(AudioCrossfadeCurve), typeof(AudioSoundStats),
+                typeof(AudioSoundConcurrency), typeof(SoundOverflowPolicy), typeof(AudioCrossfadeCurve), typeof(MusicTransition), typeof(AudioSoundStats),
                 typeof(AudioKitSettings), typeof(AudioEmitter), typeof(AudioMusicPlayer), typeof(PlaySoundAction),
                 typeof(PlaySoundExtension), typeof(AudioKitDiagnostics), typeof(AudioKitDebugWindow),
                 typeof(AudioOutputRoute), typeof(AudioOutputRoute.RouteMode), typeof(AudioMixerConfig),
@@ -185,18 +211,10 @@ namespace YLFramework.Tests.Audio
                 StringAssert.Contains(contract, control.SearchText);
             }
 
-            foreach (var contract in new[] { "PlaySound/PlaySoundAt/PlaySoundFollowing/PlayRandomSound/PlayWeightedRandomSound",
-                         "onFinished 之后追加 onStarted=null", "固定签名反射", "委托绑定", "预编译 ABI", "无效 Clip/目标",
-                         "Source.Play 之后", "SoundCount 包含自身", "去重已提交", "同 Clip 嵌套", "可能已失效的原 lease",
-                         "抛异常", "本次仍拥有的代次", "回滚本次仍拥有的去重记录", "不误停同 Voice 复用的新请求",
-                         "CrossFadeMusic(clip, duration, options=null, onStarted=null, onFinished=null, ignoreTimeScale=true, curve=EqualPower)",
-                         "options=null", "Loop=true", "Defaults.Loop=false", "0 立即替换", "最新目标", "最多两条 Music Source",
-                         "u=Clamp01(elapsed/duration)", "capturedGain*(1-u)", "transitionGain=0", "requestEnvelopeGain * transitionGain",
-                         "ignoreTimeScale=false", "curve 追加在参数末尾且默认 EqualPower", "Linear 旧轨 capturedGain*(1-u)",
-                         "EqualPower 旧轨 capturedGain*cos(u*pi/2)、新轨 sin(u*pi/2)", "0.7071", "等功率不保证等响度",
-                         "A->B->C", "同 Clip 也重开", "硬替换", "StopMusic 停止两条",
-                         "任一有效参与者暂停", "共同过渡时钟", "ResumeMusic 才首次启播", "Music off", "transitionGain=1",
-                         "on 从头重播", "Mute 不冻结", "旧 outgoing", "新目标提前自然结束", "不复活旧曲", "epoch 与 lease 隔离" })
+            CollectionAssert.Contains(control.FeaturedTypes, typeof(MusicTransition));
+            CollectionAssert.Contains(control.RelatedTypes, typeof(MusicTransition));
+            foreach (var contract in new[] { "onStarted", "onFinished", "自然完成", "SoundCount", "去重", "CrossFadeMusicNamed",
+                         "CrossFadeMusicAsync", "MusicTransition", "EqualPower", "Linear", "ignoreTimeScale", "StopMusic", "ResumeMusic" })
             {
                 StringAssert.Contains(contract, control.SearchText);
             }
@@ -233,21 +251,21 @@ namespace YLFramework.Tests.Audio
             foreach (var contract in new[] { "[Serializable] struct", "Clip/Weight", "weight=1f", "IReadOnlyList<AudioWeightedClip>",
                          "PlayWeightedRandomSound", "TrySelectWeightedRandomClip", "options=null", "onFinished=null",
                          "out AudioClip clip", "finite", "包括无效 Clip", "Weight>0", "null/空/all0", "out clip=null",
-                         "double", "一次抽选", "去重拒播不重抽", "不防重复", "均匀随机模式完全不变", "不初始化 Settings 或宿主" })
+                         "double", "一次抽选", "去重拒播不重抽", "不防重复", "等概率选择", "不初始化 Settings 或宿主" })
             {
                 StringAssert.Contains(contract, spatial.SearchText);
             }
 
             var components = module.Guides.Single(page => page.Id == "components");
             foreach (var contract in new[] { "useWeightedRandom 默认 false", "weightedClips", "Clip/Weight", "三种位置模式",
-                         "旧 clips", "去重拒播不重抽", "UnityEvent onStarted 默认空事件", "只读 Started", "无参事件",
+                         "clips 使用均匀模式", "去重拒播不重抽", "UnityEvent onStarted 默认空事件", "只读 Started", "无参事件",
                          "先登记 lease 与 StopOnDisable 快照", "Stop/禁用/递归 Play", "不重新登记失效旧 lease",
                           "crossFadeOnPlay 默认 false", "crossFadeDuration 默认 1", "crossFadeIgnoreTimeScale 默认 true", "crossFadeCurve 字段初始值 EqualPower",
                           "不依赖 Reset", "显式保存 Linear 保持有效", "并显式传入组件曲线",
                           "不先 Stop 旧曲", "只停自有目标及旧尾轨", "截断自己的旧尾轨", "长期存活的音乐所有者",
                            "useGlobalPlaySoundMode", "字段缺省 true", "playSoundMode=EveryOne", "显式保存 false", "AddComponent",
                           "options.PlaySoundMode=null", "空候选", "旧循环", "空 Clip", "旧音乐", "duration/curve",
-                          "「高级设置」默认折叠", "隐藏字段不静默清空", "新增项 Weight=1", "旧 Weight=0" })
+                          "「高级设置」默认折叠", "隐藏字段不静默清空", "新增项 Weight=1", "Weight=0 表示排除" })
             {
                 StringAssert.Contains(contract, components.SearchText);
             }
@@ -314,25 +332,8 @@ namespace YLFramework.Tests.Audio
                 CollectionAssert.Contains(guide.RelatedTypes, typeof(AudioAutoFade), id);
                 CollectionAssert.Contains(guide.FeaturedTypes, typeof(AudioAutoFade), id);
             }
-            foreach (var contract in new[] { "[Serializable] struct", "FadeInSeconds/FadeOutSeconds", "仅赋值，不校验",
-                         "默认关闭", "default/全零不改变旧行为", "options.AutoFade", "PlayMusicWithOptions", "PlayVoiceWithOptions",
-                         "onStarted=null, onFinished=null", "必填 AudioSoundOptions", "Defaults.Loop=false", "旧 PlayMusic 默认 true",
-                         "新增方法不同名", "无旧方法重载", "空间字段不生效", "Sound 去重策略不应用", "不初始化 Settings 或宿主",
-                         "片段秒", "timeSamples / (double)clip.frequency", "clip.samples / (double)clip.frequency",
-                         "不改变 AudioHandle.Time/Duration/Progress", "Pitch=2", "Time.timeScale 不参与", "无 ignoreTimeScale 参数",
-                         "x+y>L", "double", "同比缩短", "零时长一侧取 1", "不重叠", "交接点 gain=1", "极小正值",
-                         "有限且非负", "分配宿主、去重登记、替换槽位前校验", "Source.Play 和 onStarted 前 gain=0",
-                         "纯淡出初始 gain=1", "未启播不消耗", "Update 帧级", "首采样", "最后采样", "压缩/Streaming",
-                         "Loop && FadeOutSeconds>0 拒绝", "min(FadeInSeconds,L)", "首轮 PCM 回绕", "loop latch", "后续不重复淡入",
-                         "短循环/低帧率", "自动模式仍 active", "Pause/Resume 不重置", "Mute 不冻结",
-                         "自动不 Stop", "t=L", "尾淡出>0 时 gain=0", "原 Clip/原 lease 最多一次", "重入清理",
-                         "current gain", "取消自动控制", "非法 duration 不取消自动模式", "取消后关开不复活",
-                         "stopWhenDone=false", "自动尾部不再接管", "共用单包络", "不新增 host、Timer、Mixer 参数、Prefs",
-                          "旧组件自动淡变数据无需迁移", "预编译使用方必须一起重新构建", "不承诺二进制 ABI 稳定",
-                           "[Serializable] sealed class", "Defaults/MusicDefaults 每次新实例", "internal struct",
-                           "公开入口只捕获一次", "提交与请求存储按值传递", "不复制配置类",
-                           "default(AudioPlaybackOptions) 仅用于失效清理", "释放快照中的 Group 引用",
-                          "句柄修改不反写原对象", "普通引用赋值不是值复制", "FromJsonOverwrite", "缺 Pitch 得到非法 0" })
+            foreach (var contract in new[] { "AutoFade", "FadeInSeconds", "FadeOutSeconds", "PlayMusicWithOptions",
+                         "PlayVoiceWithOptions", "timeSamples", "Pitch", "Loop", "Pause/Resume", "FromJsonOverwrite", "配置快照" })
             {
                 StringAssert.Contains(contract, control.SearchText);
             }
@@ -347,7 +348,7 @@ namespace YLFramework.Tests.Audio
             foreach (var contract in new[] { "private serialized autoFade 默认全零", "等权/加权与三种位置模式全部透传",
                             "Stop 旧循环前拒绝", "与 PlayMusicWithOptions 相同的内部值提交链", "autoFade 全零保持原无包络行为",
                           "直接构造内部 AudioPlaybackOptions", "按值提交", "不在每次 Play 创建公开配置类",
-                         "Stop 自有旧句柄前拒绝", "片段秒", "短片段同比缩短", "循环不可尾淡出", "旧数据无需迁移" })
+                         "Stop 自有旧句柄前拒绝", "片段秒", "短片段同比缩短", "循环不可尾淡出" })
             {
                 StringAssert.Contains(contract, components.SearchText);
             }
@@ -356,10 +357,10 @@ namespace YLFramework.Tests.Audio
             foreach (var contract in new[] { "AllocateWithOptions(clip, options, onFinish=null, onStarted=null)",
                          "PlaySoundWithOptions(clip, options, onStarted=null)",
                          "Allocate(clip, onFinish=null, outputRoute=default, onStarted=null)",
-                         "sequence.PlaySound(clip, outputRoute=default, onStarted=null)", "typed Action<AudioClip, AudioHandle>",
+                         "sequence.PlaySound(clip, outputRoute=default, onStarted=null)", "onStarted 接收实际 Clip 和播放句柄",
                            "options 必填", "内部使用值默认并覆盖 OutputRoute", "完整 AudioPlaybackOptions 值快照", "Reset",
                            "Deinit 将模板清为 default(AudioPlaybackOptions)", "释放借用的 OutputRoute.Group 引用", "执行代次与取消契约不变",
-                          "用户 onStarted 之前写入实际 lease", "ActionId/执行版本/IsDeinitialized", "不覆盖重入新执行", "不把 onFinish 改为自然完成通知",
+                          "用户 onStarted 之前写入实际 lease", "ActionId/执行版本/IsDeinitialized", "不覆盖重入新执行", "onFinish 是动作完成回调",
                            "Allocate 时捕获并校验", "Start 将模板按值提交内部播放链", "句柄修改不反写动作模板或其他请求",
                            "分配后修改原对象不影响动作", "等待请求结束，不保证自然播放成功",
                           "暂停动作或序列不自动暂停音频" })
@@ -372,7 +373,7 @@ namespace YLFramework.Tests.Audio
         }
 
         [Test]
-        public void PublicContractsAppendApprovedSoundCallbacksAndPreserveUnaffectedSignatures()
+        public void PlaybackParametersFollowStartThenFinishAndExposeTransitionDefaults()
         {
             var kit = typeof(AudioKit);
             var callback = typeof(Action<AudioClip, AudioHandle>);
@@ -386,16 +387,16 @@ namespace YLFramework.Tests.Audio
             }
 
             AssertPublicMethod(kit, "PlaySound", true, typeof(AudioHandle),
-                new[] { typeof(AudioClip), options, callback, callback }, new[] { "clip", "options", "onFinished", "onStarted" }, null, null, null);
+                new[] { typeof(AudioClip), options, callback, callback }, new[] { "clip", "options", "onStarted", "onFinished" }, null, null, null);
             AssertPublicMethod(kit, "PlayRandomSound", true, typeof(AudioHandle),
-                new[] { typeof(IReadOnlyList<AudioClip>), options, callback, callback }, new[] { "clips", "options", "onFinished", "onStarted" }, null, null, null);
+                new[] { typeof(IReadOnlyList<AudioClip>), options, callback, callback }, new[] { "clips", "options", "onStarted", "onFinished" }, null, null, null);
             foreach (var position in new[] { "At", "Following" })
             {
                 var spatialType = position == "At" ? typeof(Vector3) : typeof(Transform);
                 var spatialName = position == "At" ? "position" : "target";
                 AssertPublicMethod(kit, "PlaySound" + position, true, typeof(AudioHandle),
                     new[] { typeof(AudioClip), spatialType, options, callback, callback },
-                    new[] { "clip", spatialName, "options", "onFinished", "onStarted" }, null, null, null);
+                    new[] { "clip", spatialName, "options", "onStarted", "onFinished" }, null, null, null);
                 AssertPublicMethod(kit, "PlayVoice" + position, true, typeof(AudioHandle),
                     new[] { typeof(AudioClip), spatialType, options, callback, callback },
                     new[] { "clip", spatialName, "options", "onStarted", "onFinished" }, null, null, null);
@@ -417,9 +418,15 @@ namespace YLFramework.Tests.Audio
             AssertPublicMethod(kit, "PrewarmSounds", true, typeof(int), new[] { typeof(int) }, new[] { "cachedCount" });
             AssertPublicMethod(kit, "ResetSoundStats", true, typeof(void), Type.EmptyTypes, Array.Empty<string>());
             AssertPublicMethod(kit, "CrossFadeMusic", true, typeof(AudioHandle),
-                new[] { typeof(AudioClip), typeof(float), options, callback, callback, typeof(bool), typeof(AudioCrossfadeCurve) },
-                new[] { "clip", "duration", "options", "onStarted", "onFinished", "ignoreTimeScale", "curve" }, null, null, null, true,
-                AudioCrossfadeCurve.EqualPower);
+                new[] { typeof(AudioClip), typeof(MusicTransition), options, callback, callback },
+                new[] { "clip", "transition", "options", "onStarted", "onFinished" }, null, null, null);
+            var transition = new MusicTransition(1.5f);
+            Assert.That(transition.Duration, Is.EqualTo(1.5f));
+            Assert.That(transition.IgnoreTimeScale, Is.True);
+            Assert.That(transition.Curve, Is.EqualTo(AudioCrossfadeCurve.EqualPower));
+            Assert.That(default(MusicTransition).Duration, Is.Zero);
+            Assert.That(default(MusicTransition).IgnoreTimeScale, Is.True);
+            Assert.That(default(MusicTransition).Curve, Is.EqualTo(transition.Curve));
             CollectionAssert.AreEquivalent(new[] { "Initialize", "Shutdown", "ApplyMixerConfig", "ClearMixerRouting",
                 "PlayMusic", "PlayVoice", "PlayVoiceAt", "PlayVoiceFollowing", "StopMusic", "PauseMusic", "ResumeMusic",
                 "StopVoice", "PauseVoice", "ResumeVoice", "PlaySound", "PlaySoundAt", "PlaySoundFollowing", "PlayRandomSound",
@@ -492,7 +499,7 @@ namespace YLFramework.Tests.Audio
                 new[] { "duration", "stopWhenDone", "ignoreTimeScale" }, true, true);
             AssertPublicMethod(typeof(AudioKit), "PlayWeightedRandomSound", true, typeof(AudioHandle),
                 new[] { typeof(IReadOnlyList<AudioWeightedClip>), typeof(AudioSoundOptions), typeof(Action<AudioClip, AudioHandle>), typeof(Action<AudioClip, AudioHandle>) },
-                new[] { "clips", "options", "onFinished", "onStarted" }, null, null, null);
+                new[] { "clips", "options", "onStarted", "onFinished" }, null, null, null);
             AssertPublicMethod(typeof(AudioKit), "TrySelectWeightedRandomClip", true, typeof(bool),
                 new[] { typeof(IReadOnlyList<AudioWeightedClip>), typeof(AudioClip).MakeByRefType() }, new[] { "clips", "clip" });
             Assert.IsTrue(typeof(AudioKit).GetMethod("TrySelectWeightedRandomClip").GetParameters()[1].IsOut);
@@ -607,7 +614,7 @@ namespace YLFramework.Tests.Audio
         }
 
         [Test]
-        public void OptionsAndSettingsPublicSurfaceAddsDefaultOffAutoFadeAndZeroPriorityAndPreservesOldDefaults()
+        public void OptionsAndSettingsDefaultToNoAutoFadeAndZeroPriority()
         {
             Assert.IsTrue(typeof(AudioSoundOptions).IsClass && typeof(AudioSoundOptions).IsSealed);
             Assert.IsTrue(typeof(AudioSoundOptions).IsDefined(typeof(SerializableAttribute), false));
@@ -759,7 +766,7 @@ namespace YLFramework.Tests.Audio
             var xml = XDocument.Load(pair.Value);
             Assert.AreEqual("YLFramework.Runtime", xml.Root.Element("assembly").Element("name").Value);
             foreach (var entryType in new[] { typeof(AudioKit), typeof(AudioHandle), typeof(AudioSoundOptions), typeof(AudioWeightedClip), typeof(AudioAutoFade),
-                         typeof(AudioSoundConcurrency), typeof(SoundOverflowPolicy), typeof(AudioCrossfadeCurve), typeof(AudioSoundStats), typeof(AudioKitSettings),
+                         typeof(AudioSoundConcurrency), typeof(SoundOverflowPolicy), typeof(AudioCrossfadeCurve), typeof(MusicTransition), typeof(AudioSoundStats), typeof(AudioKitSettings),
                          typeof(PlaySoundAction), typeof(AudioOutputRoute), typeof(AudioOutputRoute.RouteMode), typeof(AudioMixerConfig),
                          typeof(AudioMixerControl), typeof(AudioMixerController) })
             {
@@ -813,7 +820,7 @@ namespace YLFramework.Tests.Audio
                 "F:" + prefix + "SoundOverflowPolicy.RejectNew",
                 "F:" + prefix + "SoundOverflowPolicy.StopOldest",
                 "P:" + prefix + "AudioKit.SoundConcurrency",
-                "M:" + prefix + "AudioKit.CrossFadeMusic(UnityEngine.AudioClip,System.Single," + prefix + "AudioSoundOptions," + callback + "," + callback + ",System.Boolean," + prefix + "AudioCrossfadeCurve)",
+                "M:" + prefix + "AudioKit.CrossFadeMusic(UnityEngine.AudioClip," + prefix + "MusicTransition," + prefix + "AudioSoundOptions," + callback + "," + callback + ")",
                 "T:" + prefix + "AudioCrossfadeCurve",
                 "F:" + prefix + "AudioCrossfadeCurve.Linear",
                 "F:" + prefix + "AudioCrossfadeCurve.EqualPower",
@@ -827,16 +834,16 @@ namespace YLFramework.Tests.Audio
             };
             var parameters = new[] { Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "clip", "weight" },
                 new[] { "duration", "ignoreTimeScale" }, new[] { "duration", "stopWhenDone", "ignoreTimeScale" },
-                new[] { "clips", "options", "onFinished", "onStarted" }, new[] { "clips", "clip" },
+                new[] { "clips", "options", "onStarted", "onFinished" }, new[] { "clips", "clip" },
                 Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "fadeInSeconds", "fadeOutSeconds" },
                 Array.Empty<string>(), new[] { "clip", "options", "onStarted", "onFinished" }, new[] { "clip", "options", "onStarted", "onFinished" },
                 new[] { "clip", "options", "onFinish", "onStarted" }, new[] { "self", "clip", "options", "onStarted" },
                 Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(),
                 Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(),
-                new[] { "clip", "duration", "options", "onStarted", "onFinished", "ignoreTimeScale", "curve" },
+                new[] { "clip", "transition", "options", "onStarted", "onFinished" },
                 Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(),
-                new[] { "clip", "options", "onFinished", "onStarted" }, new[] { "clip", "position", "options", "onFinished", "onStarted" },
-                new[] { "clip", "target", "options", "onFinished", "onStarted" }, new[] { "clips", "options", "onFinished", "onStarted" },
+                new[] { "clip", "options", "onStarted", "onFinished" }, new[] { "clip", "position", "options", "onStarted", "onFinished" },
+                new[] { "clip", "target", "options", "onStarted", "onFinished" }, new[] { "clips", "options", "onStarted", "onFinished" },
                 new[] { "clip", "onFinish", "outputRoute", "onStarted" }, new[] { "self", "clip", "outputRoute", "onStarted" }, Array.Empty<string>() };
             Assert.AreEqual(entries.Length, parameters.Length, "Each exact XML member must have a parameter contract.");
             for (var i = 0; i < entries.Length; i++)

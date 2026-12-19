@@ -81,7 +81,7 @@ namespace YLFramework.Tests.Audio
                 case 8:
                     return AudioKit.PlayMusicWithOptions(_clip, options, onStarted: started);
                 default:
-                    return AudioKit.CrossFadeMusic(_clip, 0f, options, onStarted: started);
+                    return AudioKit.CrossFadeMusic(_clip, new MusicTransition(0f), options, onStarted: started);
             }
         }
 
@@ -126,7 +126,7 @@ namespace YLFramework.Tests.Audio
                 ? AudioKit.PlaySoundWithSnapshot(_clip, snapshot, onStarted: started)
                 : entry == 1
                     ? AudioKit.PlaySlotWithSnapshot(_clip, false, snapshot, started, null)
-                    : AudioKit.CrossFadeMusicWithSnapshot(_clip, 0f, snapshot, onStarted: started);
+                    : AudioKit.CrossFadeMusicWithSnapshot(_clip, new MusicTransition(0f), snapshot, onStarted: started);
             Assert.IsTrue(handle.IsValid);
             Assert.IsTrue(handle.IsPaused);
             Assert.AreEqual(0f, snapshot.Volume);
@@ -399,7 +399,7 @@ namespace YLFramework.Tests.Audio
         {
             var options = new AudioSoundOptions { Volume = .4f, Pitch = 1.5f, Loop = true };
             var outgoing = AudioKit.PlayMusicWithOptions(_clip, options);
-            var incoming = AudioKit.CrossFadeMusic(_clip, 1f, options, curve: AudioCrossfadeCurve.Linear);
+            var incoming = AudioKit.CrossFadeMusic(_clip, new MusicTransition(1f, curve: AudioCrossfadeCurve.Linear), options);
             options.Volume = 0f;
             options.Pitch = 0f;
             Assert.AreEqual(.4f, outgoing.Voice.Options.Volume);
@@ -512,7 +512,7 @@ namespace YLFramework.Tests.Audio
         public void DefaultMusicCrossfadeUsesEqualPowerAndLinearRemainsExplicitlyAvailable()
         {
             var outgoing = AudioKit.PlayMusic(_clip);
-            var incoming = AudioKit.CrossFadeMusic(_clip, 1f);
+            var incoming = AudioKit.CrossFadeMusic(_clip, new MusicTransition(1f));
             Assert.AreEqual(AudioCrossfadeCurve.EqualPower, AudioManager.Instance.MusicPlayback.CurrentCurve);
             AudioManager.Instance.MusicPlayback.Tick(.5f, .5f);
             var a = outgoing.Voice.Source.volume;
@@ -522,7 +522,7 @@ namespace YLFramework.Tests.Audio
             Assert.AreEqual(1f, a * a + b * b, .001f);
             AudioKit.StopMusic();
             outgoing = AudioKit.PlayMusic(_clip);
-            incoming = AudioKit.CrossFadeMusic(_clip, 1f, curve: AudioCrossfadeCurve.Linear);
+            incoming = AudioKit.CrossFadeMusic(_clip, new MusicTransition(1f, curve: AudioCrossfadeCurve.Linear));
             AudioManager.Instance.MusicPlayback.Tick(.5f, .5f);
             Assert.AreEqual(AudioCrossfadeCurve.Linear, AudioManager.Instance.MusicPlayback.CurrentCurve);
             Assert.AreEqual(.5f, outgoing.Voice.Source.volume, .001f);

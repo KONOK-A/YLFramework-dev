@@ -290,7 +290,7 @@ namespace YLFramework.Tests.Audio
                 var options = AudioSoundOptions.MusicDefaults;
                 options.AutoPauseWhenTimeScaleZero = true;
                 var old = AudioKit.PlayMusicWithOptions(_clip, options);
-                var next = AudioKit.CrossFadeMusic(_clip, 1f, options);
+                var next = AudioKit.CrossFadeMusic(_clip, new MusicTransition(1f), options);
                 Time.timeScale = 1f;
                 old.Voice.RefreshAutomaticPause(false);
                 next.Voice.RefreshAutomaticPause(false);

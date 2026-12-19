@@ -84,7 +84,7 @@ namespace YLFramework.Audio
         /// <summary>校验命名地址和请求快照，登记独立等待身份后按同步或异步路径取得资源。</summary>
         private static AudioPlayRequest PlayNamed(AudioClipAddress address, AudioCategory category, AudioChannel channel,
             AudioSoundOptions options, Action<AudioClip, AudioHandle> started, Action<AudioClip, AudioHandle> finished,
-            bool asynchronous, float crossfade = -1f, AudioSource source = null, bool borrowed = false)
+            bool asynchronous, MusicTransition? transition = null, AudioSource source = null, bool borrowed = false)
         {
             address.Validate();
             channel?.RequireValid();
@@ -105,7 +105,7 @@ namespace YLFramework.Audio
 
                 host.ValidateBorrowedSource(source);
             }
-            var request = new AudioPlayRequest(host, address, category, channel, snapshot, started, finished, asynchronous, crossfade, source, borrowed);
+            var request = new AudioPlayRequest(host, address, category, channel, snapshot, started, finished, asynchronous, transition, source, borrowed);
             host.AddPending(request);
             request.Load(asynchronous);
             return request;
@@ -145,50 +145,40 @@ namespace YLFramework.Audio
         /// <summary>同步取得 Sound，沿用 Sound 去重/容量/优先级接纳，不将 Clip 缓存混作 Source 预算。</summary>
         /// <param name="address">显式 Provider 与完整资源键。</param>
         /// <param name="options">捕获的 2D Sound 配置，null 使用 Defaults。</param>
-        /// <param name="onFinished">仅自然完成时通知实际 Clip 和原句柄，随后归还原资源责任。</param>
         /// <param name="onStarted">接纳并启动后的实际 Clip 和原句柄，可在入口返回前同步通知。</param>
+        /// <param name="onFinished">仅自然完成时通知实际 Clip 和原句柄，随后归还原资源责任。</param>
         public static AudioHandle PlaySoundNamed(AudioClipAddress address, AudioSoundOptions options = null,
-            Action<AudioClip, AudioHandle> onFinished = null, Action<AudioClip, AudioHandle> onStarted = null) =>
+            Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
             PlayNamed(address, AudioCategory.Sound, null, options, onStarted, onFinished, false).Handle;
         /// <summary>异步 Sound 请求各自等待/取消，同完整 Provider key 合并在途取得，不合并播放生命周期。</summary>
         /// <param name="address">显式 Provider 与完整资源键。</param>
         /// <param name="options">入口捕获的 2D Sound 配置，null 使用 Defaults。</param>
-        /// <param name="onFinished">仅自然完成时通知实际 Clip 和原句柄，随后归还原资源责任。</param>
         /// <param name="onStarted">接纳并启动后的实际 Clip 和原句柄，Provider 可同步完成并触发通知。</param>
+        /// <param name="onFinished">仅自然完成时通知实际 Clip 和原句柄，随后归还原资源责任。</param>
         public static AudioPlayRequest PlaySoundAsync(AudioClipAddress address, AudioSoundOptions options = null,
-            Action<AudioClip, AudioHandle> onFinished = null, Action<AudioClip, AudioHandle> onStarted = null) =>
+            Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
             PlayNamed(address, AudioCategory.Sound, null, options, onStarted, onFinished, true);
         /// <summary>同步取得后使用原 Music crossfade；尾轨自己的后端租约保活到过渡终结。</summary>
         /// <param name="address">目标曲目的显式 Provider 与完整资源键。</param>
-        /// <param name="duration">有限非负过渡秒数；零立即替换旧音乐。</param>
+        /// <param name="transition">随本次请求保存的时长、时钟和增益曲线。</param>
         /// <param name="options">目标 2D 配置，null 使用 MusicDefaults。</param>
         /// <param name="onStarted">目标首次提交 Play 后的实际 Clip 和原句柄，通知前已设置过渡增益。</param>
         /// <param name="onFinished">仅目标自然完成时通知，不把尾轨替换视为自然完成。</param>
-        public static AudioHandle CrossFadeMusicNamed(AudioClipAddress address, float duration, AudioSoundOptions options = null,
+        public static AudioHandle CrossFadeMusicNamed(AudioClipAddress address, MusicTransition transition, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null)
         {
-            ValidateNamedCrossfade(duration);
-            return PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished, false, duration).Handle;
+            return PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished, false, transition).Handle;
         }
         /// <summary>异步取得后才开始原 Music crossfade；加载期间不截断旧曲或尾轨。</summary>
         /// <param name="address">目标曲目的显式 Provider 与完整资源键。</param>
-        /// <param name="duration">有限非负过渡秒数，目标接纳且有效参与轨可推进时才计时。</param>
+        /// <param name="transition">随本次请求保存的时长、时钟和增益曲线。</param>
         /// <param name="options">入口捕获的目标 2D 配置，null 使用 MusicDefaults。</param>
         /// <param name="onStarted">目标首次提交 Play 后的实际 Clip 和原句柄，可在异步入口返回前同步通知。</param>
         /// <param name="onFinished">仅目标自然完成时通知，不把尾轨替换视为自然完成。</param>
-        public static AudioPlayRequest CrossFadeMusicAsync(AudioClipAddress address, float duration, AudioSoundOptions options = null,
+        public static AudioPlayRequest CrossFadeMusicAsync(AudioClipAddress address, MusicTransition transition, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null)
         {
-            ValidateNamedCrossfade(duration);
-            return PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished, true, duration);
-        }
-        /// <summary>在登记命名请求前拒绝负数或非有限的过渡时长。</summary>
-        private static void ValidateNamedCrossfade(float duration)
-        {
-            if (!AudioSoundOptions.IsFinite(duration) || duration < 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(duration));
-            }
+            return PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished, true, transition);
         }
         /// <summary>将通道分类、借源选项和回调汇入统一命名加载路径。</summary>
         internal static AudioPlayRequest PlayChannelNamed(AudioChannel channel, AudioClipAddress address, AudioSoundOptions options,

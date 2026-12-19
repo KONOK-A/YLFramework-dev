@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace YLFramework.Audio
@@ -11,5 +12,40 @@ namespace YLFramework.Audio
         /// <summary>新音乐过渡的默认映射；正弦/余弦增益使不相关的满增益素材更接近恒功率，不保证等响度。</summary>
         [InspectorName("等功率")]
         EqualPower = 1
+    }
+
+    /// <summary>缺省音乐的过渡参数快照，直接 Clip 与命名播放使用同一组时钟和曲线。</summary>
+    public readonly struct MusicTransition
+    {
+        private readonly bool _useScaledTime;
+        private readonly bool _isLinear;
+
+        /// <summary>交叉淡变的秒数，零表示立即替换全部旧音乐。</summary>
+        public float Duration
+        {
+            get;
+        }
+        /// <summary>是否使用不受 timeScale 影响的时钟，默认启用。</summary>
+        public bool IgnoreTimeScale => !_useScaledTime;
+        /// <summary>两轨过渡增益曲线，默认等功率。</summary>
+        public AudioCrossfadeCurve Curve => _isLinear ? AudioCrossfadeCurve.Linear : AudioCrossfadeCurve.EqualPower;
+
+        /// <summary>创建已校验的过渡。默认值等价于零时长、非缩放时间、等功率。</summary>
+        public MusicTransition(float duration, bool ignoreTimeScale = true,
+            AudioCrossfadeCurve curve = AudioCrossfadeCurve.EqualPower)
+        {
+            if (!AudioSoundOptions.IsFinite(duration) || duration < 0f)
+            {
+                throw new ArgumentOutOfRangeException(nameof(duration));
+            }
+            if ((uint)curve > (uint)AudioCrossfadeCurve.EqualPower)
+            {
+                throw new ArgumentOutOfRangeException(nameof(curve));
+            }
+
+            Duration = duration;
+            _useScaledTime = !ignoreTimeScale;
+            _isLinear = curve == AudioCrossfadeCurve.Linear;
+        }
     }
 }

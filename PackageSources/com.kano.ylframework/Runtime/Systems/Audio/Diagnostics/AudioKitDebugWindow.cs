@@ -5,12 +5,13 @@ using YLFramework.Singletons;
 namespace YLFramework.Audio
 {
     /// <summary>默认关闭的运行时音频诊断窗口，支持 F1、Android 返回键和 iOS 四指入口。</summary>
-    /// <remarks>运行初始化只创建隐藏的入口宿主，不访问 AudioKit；显式打开后才绘制诊断。宿主跨场景保留。快捷键入口和绘制仅在 Editor 或 Development Build 编译。</remarks>
+    /// <remarks>默认不创建宿主、不轮询输入。显示窗口和启用快捷键相互独立。宿主跨场景保留。快捷键入口和绘制仅在 Editor 或 Development Build 编译。</remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("YLFramework/音频/AudioKit Debug Window")]
     public sealed class AudioKitDebugWindow : MonoSingletonHost<AudioKitDebugWindow>
     {
         private bool _isVisible;
+        private bool _isShortcutPollingEnabled;
 #if UNITY_IOS && !UNITY_EDITOR
         private bool _isTouching;
 #endif
@@ -41,12 +42,13 @@ namespace YLFramework.Audio
 #endif
 #endif
 
-        /// <summary>当前运行时窗口是否可见；读取不会创建宿主或初始化音频。</summary>
-        public static bool IsVisible => TryGetInstance(out var instance) && instance._isVisible;
+        /// <summary>当前运行时窗口是否可见；宿主停用时为 false。读取不创建宿主或初始化音频。</summary>
+        public static bool IsVisible => TryGetInstance(out var instance) &&
+            instance.isActiveAndEnabled && instance._isVisible;
 
         /// <summary>在播放模式显示诊断窗口，必要时创建宿主。</summary>
         /// <remarks>运行时诊断仅在 Editor 或 Development Build 可用。</remarks>
-        /// <exception cref="InvalidOperationException">当前不在播放模式，或当前构建不包含运行时诊断。</exception>
+        /// <exception cref="InvalidOperationException">当前不在播放模式、宿主停用或当前构建不包含运行时诊断。</exception>
         public static void Show() => EnsureInstance()._isVisible = true;
 
         /// <summary>隐藏现有诊断窗口，不停止音频，也不创建宿主。</summary>
@@ -60,18 +62,34 @@ namespace YLFramework.Audio
 
         /// <summary>在播放模式切换诊断窗口的显示状态。</summary>
         /// <remarks>运行时诊断仅在 Editor 或 Development Build 可用。</remarks>
-        /// <exception cref="InvalidOperationException">当前不在播放模式，或当前构建不包含运行时诊断。</exception>
+        /// <exception cref="InvalidOperationException">当前不在播放模式、宿主停用或当前构建不包含运行时诊断。</exception>
         public static void Toggle()
         {
             var instance = EnsureInstance();
             instance._isVisible = !instance._isVisible;
         }
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        /// <summary>场景加载前准备隐藏的快捷键宿主，不初始化音频播放。</summary>
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-        private static void InstallShortcuts() => EnsureInstance()._isVisible = false;
+        /// <summary>是否正在轮询快捷键。宿主停用时为 false，查询不会自动创建宿主。</summary>
+        public static bool IsShortcutPollingEnabled => TryGetInstance(out var instance) &&
+            instance.isActiveAndEnabled && instance._isShortcutPollingEnabled;
+
+        /// <summary>单独控制运行时快捷键轮询，不改变窗口可见性。禁用时不创建宿主。</summary>
+        /// <param name="enabled">启用后响应当前平台的 F1、Android 返回键或 iOS 四指触屏。</param>
+        /// <exception cref="InvalidOperationException">在非播放模式、宿主停用或非开发构建中请求启用。</exception>
+        public static void SetShortcutsEnabled(bool enabled)
+        {
+            if (enabled)
+            {
+                EnsureInstance()._isShortcutPollingEnabled = true;
+            }
+            else if (TryGetInstance(out var instance))
+            {
+                instance._isShortcutPollingEnabled = false;
+#if UNITY_IOS && !UNITY_EDITOR
+                instance._isTouching = false;
 #endif
+            }
+        }
 
         /// <summary>仅在支持诊断的播放环境取得窗口宿主，退出中或不支持时明确抛错。</summary>
         private static AudioKitDebugWindow EnsureInstance()
@@ -90,6 +108,11 @@ namespace YLFramework.Audio
                 throw new InvalidOperationException("AudioKit 诊断正在关闭。");
             }
 
+            if (!instance.isActiveAndEnabled)
+            {
+                throw new InvalidOperationException("AudioKit 诊断宿主已停用，请先由宿主所有者恢复启用。");
+            }
+
             return instance;
 #endif
         }
@@ -98,6 +121,11 @@ namespace YLFramework.Audio
         /// <summary>按当前平台和已编译输入后端读取快捷入口，切换窗口可见性。</summary>
         private void Update()
         {
+            if (!_isShortcutPollingEnabled)
+            {
+                return;
+            }
+
 #if ENABLE_LEGACY_INPUT_MANAGER
 #if UNITY_EDITOR || UNITY_STANDALONE || UNITY_WEBGL
             if (Input.GetKeyUp(KeyCode.F1))
@@ -110,14 +138,9 @@ namespace YLFramework.Audio
                 Toggle();
             }
 #elif UNITY_IOS
-            if (!_isTouching && Input.touchCount == 4)
+            if (ConsumeFourFingerPress(Input.touchCount, ref _isTouching))
             {
-                _isTouching = true;
                 Toggle();
-            }
-            else if (Input.touchCount == 0)
-            {
-                _isTouching = false;
             }
 #endif
 #elif ENABLE_INPUT_SYSTEM
@@ -140,18 +163,31 @@ namespace YLFramework.Audio
                     }
                 }
             }
-            if (!_isTouching && count == 4)
+            if (ConsumeFourFingerPress(count, ref _isTouching))
             {
-                _isTouching = true;
                 Toggle();
-            }
-            else if (count == 0)
-            {
-                _isTouching = false;
             }
 #endif
 #endif
         }
+
+#if UNITY_IOS || UNITY_EDITOR
+        // 两种输入后端共用触屏边沿，一次手势必须全部松开后才可再次触发。
+        internal static bool ConsumeFourFingerPress(int count, ref bool isTouching)
+        {
+            if (count == 0)
+            {
+                isTouching = false;
+            }
+            if (isTouching || count != 4)
+            {
+                return false;
+            }
+
+            isTouching = true;
+            return true;
+        }
+#endif
 
         /// <summary>窗口可见时按屏幕边界约束窗口大小和位置，再绘制诊断内容。</summary>
         private void OnGUI()
