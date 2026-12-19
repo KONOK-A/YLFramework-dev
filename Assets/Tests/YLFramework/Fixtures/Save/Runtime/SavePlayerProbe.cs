@@ -67,14 +67,19 @@ namespace YLFramework.Tests.SavePackage
                     Require(!Directory.Exists(root), "First run must not adopt another store.");
                     using (var store = new SaveStore(root))
                     {
-                        store.CreateSaveItem(7);
+                        store.CreateSaveItem(0);
+                        var draft = store.CreateSaveItem(7);
+                        store.CurrentSaveId = 7;
+                        draft.Note = "uncommitted";
                         store.RenameSaveItem(7, "player-slot");
                         await store.SaveObjectAsync(new Payload { Value = 17 }, "state", 7);
-                        await store.SaveObjectAsync(new Payload { Value = 23 }, "state", 7);
+                        await store.SaveObjectAsync(new Payload { Value = 23 }, "state");
                     }
                     using (var cold = new SaveStore(root))
                     {
-                        Require(cold.LoadObject<Payload>("state", 7).Value == 23 && cold.GetSaveItem(7).DisplayName == "player-slot", "Cold reopen lost the actual DTO or slot metadata.");
+                        Require(cold.CurrentSaveId == 7 && cold.ReadObject<Payload>("state").Value.Value == 23 &&
+                            cold.GetSaveItem(7).DisplayName == "player-slot" && cold.GetSaveItem(7).Note == null &&
+                            !cold.HasObject("state", 0), "Cold reopen lost the selected slot or captured a draft.");
                     }
                     report.coldReopened = true;
                 }
@@ -82,7 +87,7 @@ namespace YLFramework.Tests.SavePackage
                 {
                     using (var cold = new SaveStore(root))
                     {
-                        Require(cold.LoadObject<Payload>("state", 7).Value == 23, "The second process did not reopen the first process files.");
+                        Require(cold.ReadObject<Payload>("state", 7).Value.Value == 23, "The second process did not reopen the first process files.");
                     }
                     report.coldReopened = true;
                     string primary = Path.Combine(root, "SaveData/7/state.json");
@@ -97,7 +102,7 @@ namespace YLFramework.Tests.SavePackage
                     }
                     using (var restored = new SaveStore(root))
                     {
-                        Require(restored.LoadObject<Payload>("state", 7).Value == 17, "Explicit backup recovery did not survive cold reopen.");
+                        Require(restored.ReadObject<Payload>("state", 7).Value.Value == 17, "Explicit backup recovery did not survive cold reopen.");
                     }
                     report.backupRecovered = true;
                 }
@@ -144,7 +149,7 @@ namespace YLFramework.Tests.SavePackage
             }
 
             string preserved = store.RestoreObjectBackup<Payload>("state", 7);
-            Require(File.ReadAllText(preserved) == Invalid && store.LoadObject<Payload>("state", 7).Value == 17,
+            Require(File.ReadAllText(preserved) == Invalid && store.ReadObject<Payload>("state", 7).Value.Value == 17,
                 "Typed recovery lost the original file or failed to restore the DTO.");
         }
 

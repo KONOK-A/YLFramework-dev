@@ -20,6 +20,14 @@ namespace YLFramework.Tests.Extensions.Data.Save
         private string _root;
         private bool _ownsRoot;
 
+        public class Model : ISaveModel
+        {
+            public int Id
+            {
+                get; set;
+            }
+        }
+
         public class Payload
         {
             public int Number;
@@ -83,9 +91,9 @@ namespace YLFramework.Tests.Extensions.Data.Save
 
         [TestCase(0)]
         [TestCase(7)]
-        public void SynchronousLoadOnAnUnknownSlotThrowsWithoutLoggingOrWriting(int saveId)
+        public void ModelReadOnAnUnknownSlotThrowsWithoutLoggingOrWriting(int saveId)
         {
-            Assert.Throws<KeyNotFoundException>(() => SaveManager.Store.LoadObject<Payload>("player", saveId));
+            Assert.Throws<KeyNotFoundException>(() => SaveManager.Store.ReadModel<Model>(saveId));
 
             LogAssert.NoUnexpectedReceived();
             AssertEmptyRoot();
@@ -108,7 +116,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
 
         [TestCase(0)]
         [TestCase(7)]
-        public void ReadOnAnUnknownSlotHasTheSameExplicitErrorAsBothLoadPaths(int saveId)
+        public void ObjectReadOnAnUnknownSlotThrowsWithoutLoggingOrWriting(int saveId)
         {
             Assert.Throws<KeyNotFoundException>(() => SaveManager.Store.ReadObject<Payload>("player", saveId));
 
@@ -122,7 +130,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
         {
             Assert.ThrowsAsync<KeyNotFoundException>(() => SaveManager.Store.SaveObjectAsync(
                 new Payload { Number = 42 }, "player", saveId));
-            Assert.ThrowsAsync<KeyNotFoundException>(() => SaveManager.Store.LoadObjectAsync<Payload>("player", saveId));
+            Assert.ThrowsAsync<KeyNotFoundException>(() => SaveManager.Store.ReadModelAsync<Model>(saveId));
             Assert.ThrowsAsync<KeyNotFoundException>(() => SaveManager.Store.ReadObjectAsync<Payload>("player", saveId));
 
             LogAssert.NoUnexpectedReceived();

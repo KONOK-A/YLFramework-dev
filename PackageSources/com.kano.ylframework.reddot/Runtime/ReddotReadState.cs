@@ -46,15 +46,53 @@ namespace YLFramework.RedDots
                 return;
             }
             var next = CopyConfirmed();
-            if (!next.TryGetValue(key, out var versions))
-            {
-                versions = new HashSet<string>(StringComparer.Ordinal);
-                next.Add(key, versions);
-            }
-            versions.Add(version);
+            AddConfirmation(next, key, version);
             ReplaceConfirmed(next);
         }
 
+        /// <summary>Validate the entire batch before confirming its distinct key/version pairs in one update.</summary>
+        /// <remarks>Invalid input leaves the state untouched. Observers run after all confirmations commit.</remarks>
+        public void MarkRead(IEnumerable<(string key, string version)> items)
+        {
+            RequireActive();
+            if (items == null)
+            {
+                throw new ArgumentNullException(nameof(items));
+            }
+
+            // 枚举器可能执行调用方代码。枚举结束后再复制当前状态，避免覆盖枚举期间的合法修改。
+            var validated = new List<(string key, string version)>();
+            foreach (var item in items)
+            {
+                RequireText(item.key, nameof(items));
+                RequireText(item.version, nameof(items));
+                validated.Add(item);
+            }
+            RequireActive();
+            Dictionary<string, HashSet<string>> next = null;
+            foreach (var item in validated)
+            {
+                if (!Contains(_confirmed, item.key, item.version))
+                {
+                    next ??= CopyConfirmed();
+                    AddConfirmation(next, item.key, item.version);
+                }
+            }
+            if (next != null)
+            {
+                ReplaceConfirmed(next);
+            }
+        }
+
+        private static void AddConfirmation(Dictionary<string, HashSet<string>> records, string key, string version)
+        {
+            if (!records.TryGetValue(key, out var versions))
+            {
+                versions = new HashSet<string>(StringComparer.Ordinal);
+                records.Add(key, versions);
+            }
+            versions.Add(version);
+        }
         /// <summary>Remove only the specified confirmation; return false when it was not present.</summary>
         public bool Forget(string key, string version)
         {

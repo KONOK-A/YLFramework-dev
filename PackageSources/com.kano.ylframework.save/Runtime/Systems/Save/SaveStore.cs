@@ -134,14 +134,16 @@ namespace YLFramework.Save
             });
         }
 
-        /// <summary>取得新的槽列表容器，条目仍为引擎持有的原实例，未规定排序。</summary>
-        public List<SaveItem> GetAllSaveItems() => ReadIndex(index => index.SaveItemDict.Values.ToList());
+        /// <summary>取得各槽元数据的独立快照，未规定排序。</summary>
+        public List<SaveItem> GetAllSaveItems() =>
+            ReadIndex(index => index.SaveItemDict.Values.Select(item => item.Copy()).ToList());
         /// <summary>仅查询索引是否包含槽号，不检查槽目录或对象文件是否存在。</summary>
         /// <param name="id">待查询的槽号。</param>
         public bool HasSaveItem(int id) => ReadIndex(index => index.SaveItemDict.ContainsKey(id));
-        /// <summary>取得索引持有的槽元数据原实例，不存在时返回 null。</summary>
+        /// <summary>取得槽元数据的独立快照，不存在时返回 null。</summary>
         /// <param name="id">待查询的槽号。</param>
-        public SaveItem GetSaveItem(int id) => ReadIndex(index => index.SaveItemDict.TryGetValue(id, out var item) ? item : null);
+        public SaveItem GetSaveItem(int id) =>
+            ReadIndex(index => index.SaveItemDict.TryGetValue(id, out var item) ? item.Copy() : null);
         /// <summary>当前索引是否来自备份，必须先显式恢复才能继续修改索引或保存对象。</summary>
         public bool IndexNeedsRecovery => ReadIndex(_ => _requiresIndexRecovery);
         /// <summary>阻塞等待新建空槽及索引提交，不创建主模型或自动选中该槽。</summary>
@@ -210,7 +212,7 @@ namespace YLFramework.Save
                     SetCache(id, ModelFileName, model);
                 }
 
-                return item;
+                return item.Copy();
             }
         }
 
@@ -222,7 +224,7 @@ namespace YLFramework.Save
         /// <param name="id">待修改的槽号。</param>
         /// <param name="note">新的备注，允许为 null。</param>
         public bool SetSaveItemNote(int id, string note) => ChangeItem(id, item => item.SetNote(note));
-        /// <summary>对条目副本提交索引，成功后再同步已借出的原条目引用。</summary>
+        /// <summary>只替换目标条目的副本，索引成功写入后才发布。</summary>
         private bool ChangeItem(int id, Action<SaveItem> change)
         {
             return Execute(id, token =>
@@ -239,8 +241,6 @@ namespace YLFramework.Save
                     var next = _index.Copy();
                     next.SaveItemDict[id] = modified;
                     WriteIndex(next, token);
-                    change(original);
-                    _index.SaveItemDict[id] = original;
                     return true;
                 }
             });
@@ -314,17 +314,19 @@ namespace YLFramework.Save
         /// <summary>阻塞等待对象 JSON 提交，成功后将传入原实例放入该槽缓存。</summary>
         /// <param name="value">要保存的非 null 对象。</param>
         /// <param name="name">不含扩展名的合法文件名。</param>
-        /// <param name="id">必须已登记的槽号。</param>
-        public void SaveObject(object value, string name, int id = 0) => SaveObjectAsync(value, name, id).GetAwaiter().GetResult();
+        /// <param name="slotId">已登记的槽号；省略时使用当前槽，未选择则抛出异常。</param>
+        public void SaveObject(object value, string name, int? slotId = null) =>
+            SaveObjectAsync(value, name, slotId).GetAwaiter().GetResult();
         /// <summary>调用线程序列化后排入同槽 IO，拒绝覆盖需要恢复的主件，提交后才更新缓存与内存保存时间。</summary>
         /// <param name="value">要保存的非 null 对象；缓存保留此原实例，而非 JSON 反序列化副本。</param>
         /// <param name="name">不含扩展名的合法文件名。</param>
-        /// <param name="id">必须已登记且允许写入的槽号。</param>
+        /// <param name="slotId">已登记且允许写入的槽号；省略时在序列化和排队前确定当前槽。</param>
         /// <param name="cancellationToken">提交前取消信号，提交成功后不再改报取消。</param>
-        public Task SaveObjectAsync(object value, string name, int id = 0, CancellationToken cancellationToken = default)
+        public Task SaveObjectAsync(object value, string name, int? slotId = null, CancellationToken cancellationToken = default)
         {
             ValidateName(name);
             cancellationToken.ThrowIfCancellationRequested();
+            int id = ResolveSlot(slotId);
             var json = Serialize(value);
             return ExecuteAsync(id, token =>
             {
@@ -343,36 +345,26 @@ namespace YLFramework.Save
             }, cancellationToken);
         }
 
-        /// <summary>同步读取对象或返回缓存原实例；主备均缺失返回 null，内容或 IO 失败抛出异常。</summary>
-        /// <typeparam name="T">目标引用类型，必须与同名缓存的实际类型兼容。</typeparam>
-        /// <param name="name">不含扩展名的合法文件名。</param>
-        /// <param name="id">必须已登记的槽号。</param>
-        public T LoadObject<T>(string name, int id = 0) where T : class
-            => ReadObject<T>(name, id).Value;
-        /// <summary>通过异步读取取得对象，仍使用同一槽缓存；缺失返回 null，失败不转换成默认值。</summary>
-        /// <typeparam name="T">目标引用类型，反序列化及 Converter 不得调用 Unity API。</typeparam>
-        /// <param name="name">不含扩展名的合法文件名。</param>
-        /// <param name="id">必须已登记的槽号。</param>
-        /// <param name="cancellationToken">排队及文件读取前后检查的取消信号。</param>
-        public async Task<T> LoadObjectAsync<T>(string name, int id = 0, CancellationToken cancellationToken = default) where T : class
-            => (await ReadObjectAsync<T>(name, id, cancellationToken).ConfigureAwait(false)).Value;
         /// <summary>在调用线程读取对象，连同来源和缓存命中标记返回，不自动修复备份读取的主件。</summary>
         /// <typeparam name="T">目标引用类型。</typeparam>
         /// <param name="name">不含扩展名的合法文件名。</param>
-        /// <param name="id">必须已登记的槽号。</param>
-        public SaveReadResult<T> ReadObject<T>(string name, int id = 0) where T : class
+        /// <param name="slotId">已登记的槽号；省略时使用当前槽，未选择则抛出异常。</param>
+        public SaveReadResult<T> ReadObject<T>(string name, int? slotId = null) where T : class
         {
             ValidateName(name);
+            int id = ResolveSlot(slotId);
             return Execute(id, token => ReadObjectCore<T>(name, id, token));
         }
         /// <summary>按槽串行读取对象与来源信息；未命中缓存时在工作线程执行反序列化。</summary>
         /// <typeparam name="T">目标引用类型。</typeparam>
         /// <param name="name">不含扩展名的合法文件名。</param>
-        /// <param name="id">必须已登记的槽号。</param>
+        /// <param name="slotId">已登记的槽号；省略时使用当前槽，未选择则抛出异常。</param>
         /// <param name="cancellationToken">排队及读取前后检查的取消信号，不中断已进入的同步文件读取。</param>
-        public Task<SaveReadResult<T>> ReadObjectAsync<T>(string name, int id = 0, CancellationToken cancellationToken = default) where T : class
+        public Task<SaveReadResult<T>> ReadObjectAsync<T>(string name, int? slotId = null,
+            CancellationToken cancellationToken = default) where T : class
         {
             ValidateName(name);
+            int id = ResolveSlot(slotId);
             return ExecuteAsync(id, token => ReadObjectCore<T>(name, id, token), cancellationToken);
         }
         /// <summary>优先检查同槽同名缓存及类型，磁盘读取完成且未取消后才发布新缓存。</summary>
@@ -406,16 +398,18 @@ namespace YLFramework.Save
 
         /// <summary>查询已登记槽中的主文件是否存在，不查缓存、备份或内容有效性。</summary>
         /// <param name="name">不含扩展名的合法文件名。</param>
-        /// <param name="id">待查询的槽号；未登记时返回 false。</param>
-        public bool HasObject(string name, int id = 0)
+        /// <param name="slotId">显式槽号或当前槽；未登记时返回 false。</param>
+        public bool HasObject(string name, int? slotId = null)
         {
             ValidateName(name);
+            int id = ResolveSlot(slotId);
             return Execute(id, _ => HasSaveItem(id) && File.Exists(ObjectPath(id, name)));
         }
         /// <summary>按 Ordinal 排序列出槽目录下的 JSON 主文件基名，不包含备份与软删除文件。</summary>
-        /// <param name="id">待查询槽号；槽或目录不存在时返回空列表。</param>
-        public List<string> GetObjectNames(int id)
+        /// <param name="slotId">显式槽号或当前槽；槽或目录不存在时返回空列表。</param>
+        public List<string> GetObjectNames(int? slotId = null)
         {
+            int id = ResolveSlot(slotId);
             return Execute(id, _ =>
             {
                 if (!HasSaveItem(id) || !Directory.Exists(SlotPath(id)))
@@ -430,7 +424,7 @@ namespace YLFramework.Save
         /// <summary>软删除对象主件与备份并清除缓存，返回删除前主件是否存在；移动失败时尝试回滚已移动文件。</summary>
         /// <param name="name">不含扩展名的合法文件名。</param>
         /// <param name="id">所属槽号；未登记时返回 false。</param>
-        public bool DeleteObject(string name, int id = 0)
+        public bool DeleteObject(string name, int id)
         {
             ValidateName(name);
             return Execute(id, token =>
@@ -565,10 +559,10 @@ namespace YLFramework.Save
         /// <param name="name">不含扩展名的合法对象文件名。</param>
         /// <param name="id">必须已登记的槽号。</param>
         /// <returns>原主件保留路径；主件原本不存在时为 null。</returns>
-        public string RestoreObjectBackup(string name, int id = 0) => RestoreObject(name, id, null);
+        public string RestoreObjectBackup(string name, int id) => RestoreObject(name, id, null);
 
         /// <summary>使用当前 Store 的序列化配置校验指定类型，成功后才恢复对象备份。</summary>
-        public string RestoreObjectBackup<T>(string name, int id = 0) where T : class =>
+        public string RestoreObjectBackup<T>(string name, int id) where T : class =>
             RestoreObject(name, id, typeof(T));
 
         private string RestoreObject(string name, int id, Type type)
@@ -687,54 +681,52 @@ namespace YLFramework.Save
             }
             return SaveObjectAsync(model, ModelFileName, model.Id, cancellationToken);
         }
-        /// <summary>读取指定槽或当前槽主模型并校验 Id；未选择槽时抛出，模型缺失时返回 null。</summary>
-        /// <typeparam name="T">实现槽身份契约的目标模型类型。</typeparam>
-        /// <param name="id">显式槽号；null 使用索引的当前选择。</param>
-        public T LoadModel<T>(int? id = null) where T : class, ISaveModel
+        /// <summary>读取主模型并校验槽号，保留对象读取的来源、缓存标记和缺失状态。</summary>
+        /// <param name="slotId">显式槽号；省略时使用当前槽，未选择则抛出异常。</param>
+        public SaveReadResult<T> ReadModel<T>(int? slotId = null) where T : class, ISaveModel
         {
-            var slot = id ?? CurrentSaveId ?? throw new InvalidOperationException("No current save slot is selected.");
-            var model = LoadObject<T>(ModelFileName, slot);
-            if (model != null && model.Id != slot)
-            {
-                throw new InvalidDataException("Model Id does not match its slot: " + slot);
-            }
-
-            return model;
-        }
-        /// <summary>异步读取主模型并验证其 Id 与目标槽一致，不把身份错误或读取失败当作缺失。</summary>
-        /// <typeparam name="T">实现槽身份契约的目标模型类型。</typeparam>
-        /// <param name="id">显式槽号；null 使用索引的当前选择，未选择时抛出。</param>
-        /// <param name="cancellationToken">排队及读取前后检查的取消信号。</param>
-        public async Task<T> LoadModelAsync<T>(int? id = null, CancellationToken cancellationToken = default) where T : class, ISaveModel
-        {
-            var slot = id ?? CurrentSaveId ?? throw new InvalidOperationException("No current save slot is selected.");
-            var model = await LoadObjectAsync<T>(ModelFileName, slot, cancellationToken).ConfigureAwait(false);
-            if (model != null && model.Id != slot)
-            {
-                throw new InvalidDataException("Model Id does not match its slot: " + slot);
-            }
-
-            return model;
+            int id = ResolveSlot(slotId);
+            return ValidateModel(ReadObject<T>(ModelFileName, id), id);
         }
 
-        /// <summary>按槽号稳定加载主模型；跳过没有主模型的普通对象槽，仍使用同一对象缓存。</summary>
-        /// <typeparam name="T">实现槽身份契约的目标模型类型。</typeparam>
-        /// <param name="cancellationToken">各槽加载前及单次读取中检查的取消信号；失败不返回部分列表。</param>
-        public async Task<List<T>> LoadAllModelsAsync<T>(CancellationToken cancellationToken = default) where T : class, ISaveModel
+        /// <summary>排队前确定槽号，异步读取主模型并校验身份。</summary>
+        public async Task<SaveReadResult<T>> ReadModelAsync<T>(int? slotId = null,
+            CancellationToken cancellationToken = default) where T : class, ISaveModel
         {
-            var models = new List<T>();
+            int id = ResolveSlot(slotId);
+            var result = await ReadObjectAsync<T>(ModelFileName, id, cancellationToken).ConfigureAwait(false);
+            return ValidateModel(result, id);
+        }
+
+        private int ResolveSlot(int? slotId) =>
+            slotId ?? CurrentSaveId ?? throw new InvalidOperationException("No current save slot is selected.");
+
+        private static SaveReadResult<T> ValidateModel<T>(SaveReadResult<T> result, int id) where T : class, ISaveModel
+        {
+            if (result.Value != null && result.Value.Id != id)
+            {
+                throw new InvalidDataException("Model Id does not match its slot: " + id);
+            }
+            return result;
+        }
+
+        /// <summary>按槽号排序返回主模型读取结果。跳过未保存主模型的槽，读取失败不返回部分列表。</summary>
+        public async Task<List<SaveReadResult<T>>> ReadAllModelsAsync<T>(
+            CancellationToken cancellationToken = default) where T : class, ISaveModel
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var models = new List<SaveReadResult<T>>();
             foreach (var item in GetAllSaveItems().OrderBy(item => item.SaveId))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var model = await LoadModelAsync<T>(item.SaveId, cancellationToken).ConfigureAwait(false);
-                if (model != null)
+                var result = await ReadModelAsync<T>(item.SaveId, cancellationToken).ConfigureAwait(false);
+                if (result.Status != SaveReadStatus.Missing)
                 {
-                    models.Add(model);
+                    models.Add(result);
                 }
             }
             return models;
         }
-
         /// <summary>清空当前对象缓存而不改盘，不取消其他槽已在进行的读取或阻止它们随后重新填充缓存。</summary>
         public void ClearCache()
         {

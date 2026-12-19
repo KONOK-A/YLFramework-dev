@@ -23,7 +23,16 @@ namespace YLFramework.RedDots.Editor
                 new GUIContent("红点路径", "使用 / 分段，例如 Mail/Gift。路径区分大小写，空路径不显示红点。"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("indicator"),
                 new GUIContent("显示对象", "组件切换此 GameObject 的激活状态。它不能是监听组件所在物体或其祖先。"));
-            serializedObject.ApplyModifiedProperties();
+            if (serializedObject.ApplyModifiedProperties())
+            {
+                foreach (var edited in targets)
+                {
+                    if (edited is Reddot display && IsPlayingTarget(display))
+                    {
+                        display.Refresh();
+                    }
+                }
+            }
 
             if (serializedObject.isEditingMultipleObjects || !(target is Reddot reddot) || !reddot)
             {

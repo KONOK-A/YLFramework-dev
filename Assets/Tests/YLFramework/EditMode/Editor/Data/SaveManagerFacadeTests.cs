@@ -35,9 +35,9 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 var settings = SaveManager.DefaultSerializerSettings;
                 store.SaveObject(data, "record", item.SaveId);
                 store.SaveObject(data.Direct, "dictionary", item.SaveId);
-                Assert.That(store.LoadObject<Record>("record", item.SaveId), Is.SameAs(data));
+                Assert.That(store.ReadObject<Record>("record", item.SaveId).Value, Is.SameAs(data));
                 store.SaveObject(data, "Record", item.SaveId);
-                Assert.That(store.LoadObject<Record>("Record", item.SaveId), Is.SameAs(data));
+                Assert.That(store.ReadObject<Record>("Record", item.SaveId).Value, Is.SameAs(data));
 
                 // 两种拼写共用一个缓存位置。切换拼写后，首次读盘的实例才是后续同名读取的缓存。
                 var reloaded = store.ReadObject<Record>("record", item.SaveId);
@@ -55,13 +55,13 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 data.Nested[7].Number = -1;
                 SaveManager.SetStorageRoot(root);
                 store = SaveManager.Store;
-                var restored = store.LoadObject<Record>("record", item.SaveId);
+                var restored = store.ReadObject<Record>("record", item.SaveId).Value;
                 Assert.That(restored, Is.Not.SameAs(data));
                 Assert.That(restored, Is.Not.SameAs(cached.Value));
                 Assert.That(restored.Direct["a"], Is.EqualTo(2));
                 Assert.That(restored.Nested[7].Number, Is.EqualTo(6));
-                Assert.That(store.LoadObject<SerializedDictionary<string, int>>("dictionary", item.SaveId)["b"], Is.EqualTo(4));
-                Assert.That(store.LoadObject<Record>("Record", item.SaveId).Direct["a"], Is.EqualTo(2));
+                Assert.That(store.ReadObject<SerializedDictionary<string, int>>("dictionary", item.SaveId).Value["b"], Is.EqualTo(4));
+                Assert.That(store.ReadObject<Record>("Record", item.SaveId).Value.Direct["a"], Is.EqualTo(2));
                 Assert.That(store.GetSaveItem(0), Is.Not.SameAs(item));
                 Assert.That(store.GetAllSaveItems().Count, Is.EqualTo(1));
                 Assert.That(SaveManager.DefaultSerializerSettings, Is.SameAs(settings));
@@ -83,11 +83,11 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 store.SaveObjectAsync(payload, "player", 6).GetAwaiter().GetResult();
                 SaveManager.Close();
                 store = SaveManager.Store;
-                Assert.That(store.LoadObjectAsync<Payload>("player", 6).GetAwaiter().GetResult().Number, Is.EqualTo(81));
+                Assert.That(store.ReadObjectAsync<Payload>("player", 6).GetAwaiter().GetResult().Value.Number, Is.EqualTo(81));
                 store.SaveGlobalSettingAsync(new Payload { Number = 4 }, "options").GetAwaiter().GetResult();
                 Assert.That(store.LoadGlobalSetting<Payload>("options").Number, Is.EqualTo(4));
                 store.DeleteObject("player", item.SaveId);
-                var missing = store.LoadObject<Payload>("player", item.SaveId);
+                var missing = store.ReadObject<Payload>("player", item.SaveId).Value;
                 Assert.That(missing, Is.Null);
                 store.DeleteSaveItemAsync(6).GetAwaiter().GetResult();
                 Assert.That(store.GetAllSaveItems().Count, Is.EqualTo(0));
