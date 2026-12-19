@@ -52,6 +52,7 @@ namespace YLFramework.Editor.Character2D
             }
 
             serializedObject.Update();
+            bool checkedGround = motor.ChecksGround;
             DrawSetup(motor);
 
             _showMovement = EditorGUILayout.Foldout(_showMovement, "移动与跳跃", true);
@@ -86,6 +87,10 @@ namespace YLFramework.Editor.Character2D
 
             if (serializedObject.ApplyModifiedProperties())
             {
+                if (Application.IsPlaying(motor) && checkedGround && !motor.ChecksGround)
+                {
+                    motor.ChecksGround = false;
+                }
                 SceneView.RepaintAll();
             }
 

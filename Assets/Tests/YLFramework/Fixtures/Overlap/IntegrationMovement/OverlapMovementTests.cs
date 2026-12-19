@@ -68,7 +68,7 @@ namespace YLFramework.Overlap.Tests
             Assert.That(motor.IsGrounded, Is.True, "The real product motor must land on the real platform collider.");
             Assert.That(motor.GroundInfo.collider, Is.SameAs(platformCollider));
             Physics2D.SyncTransforms();
-            Assert.That(detector.Sample(), Is.True);
+            Assert.That(detector.Sample().IsCompleted, Is.True);
             Assert.That(detector.LastComplete.Select(contact => contact.Collider), Does.Contain(platformCollider));
             catcher.RefreshContacts();
             Assert.That(catcher.Contacts.Any(hit => hit.rigidbody == body), Is.True);
@@ -84,7 +84,7 @@ namespace YLFramework.Overlap.Tests
             Assert.That(platform.transform.position.x - platformBefore, Is.GreaterThan(0.2f));
             Assert.That(body.position.x - before.x, Is.GreaterThan(0.2f), "Platform2D, not the test or detector, must carry its native passenger.");
             Physics2D.SyncTransforms();
-            Assert.That(detector.Sample(), Is.True);
+            Assert.That(detector.Sample().IsCompleted, Is.True);
             Assert.That(detector.LastComplete.Select(contact => contact.Collider), Does.Contain(platformCollider));
             var hits = new RaycastHit2D[8];
             Assert.That(OverlapQuery2D.Cast(OverlapShape2D.Point(character.transform.position), Vector2.down, 4,
@@ -106,7 +106,7 @@ namespace YLFramework.Overlap.Tests
             detector.Composite = new OverlapComposite3D(OverlapShape3D.Box(Vector3.zero, Vector3.one * 3, Quaternion.identity),
                 OverlapShape3D.Sphere(Vector3.zero, 2));
             Physics.SyncTransforms();
-            Assert.That(detector.Sample(), Is.True);
+            Assert.That(detector.Sample().IsCompleted, Is.True);
             Assert.That(detector.LastComplete.Single().Collider, Is.SameAs(target));
             Assert.That(detector.LastComplete.Single().Point.z, Is.EqualTo(7));
             detector.enabled = false;

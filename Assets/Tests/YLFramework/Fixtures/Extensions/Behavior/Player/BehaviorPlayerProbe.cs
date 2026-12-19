@@ -186,10 +186,10 @@ namespace YLFramework.Behavior.Acceptance
             query.Entered += _ => enters++;
             query.Exited += (_, __) => exits++;
             Physics2D.SyncTransforms();
-            Require(query.Sample() && query.LastComplete.Count == 1 && enters == 1, "Overlap2D enter/contact failed.");
+            Require(query.Sample().IsCompleted && query.LastComplete.Count == 1 && enters == 1, "Overlap2D enter/contact failed.");
             target.transform.position += Vector3.up * 10;
             Physics2D.SyncTransforms();
-            Require(query.Sample() && query.LastComplete.Count == 0 && exits == 1, "Overlap2D exit failed.");
+            Require(query.Sample().IsCompleted && query.LastComplete.Count == 0 && exits == 1, "Overlap2D exit failed.");
 
             var spherePosition = origin + Vector3.forward * 20;
             Own("3DTarget", spherePosition).AddComponent<BoxCollider>();
@@ -197,7 +197,7 @@ namespace YLFramework.Behavior.Acceptance
             sphere.Composite = new OverlapComposite3D(OverlapShape3D.Sphere(Vector3.zero, 2));
             sphere.Filter = new OverlapFilter3D(1);
             Physics.SyncTransforms();
-            Require(sphere.Sample() && sphere.LastComplete.Count == 1, "Overlap3D failed.");
+            Require(sphere.Sample().IsCompleted && sphere.LastComplete.Count == 1, "Overlap3D failed.");
 
             var motorPosition = origin + Vector3.right * 5;
             var floor = Own("Floor", motorPosition + Vector3.down * 1.5f).AddComponent<BoxCollider2D>();
@@ -264,16 +264,16 @@ namespace YLFramework.Behavior.Acceptance
             eventReceiver.gameObject.SetActive(true);
             Physics2D.SyncTransforms();
             Physics.SyncTransforms();
-            Require(eventQuery.Sample() && eventSphere.Sample(), "Persistent Detector sample was invalid.");
+            Require(eventQuery.Sample().IsCompleted && eventSphere.Sample().IsCompleted, "Persistent Detector sample was invalid.");
             Require(eventReceiver.hitCount == 1 && eventReceiver.hit3DCount == 1, "Persistent Overlap2D/3D enter events did not execute in Player.");
-            Require(eventQuery.Sample() && eventSphere.Sample() && eventReceiver.stayCount == 1 && eventReceiver.stay3DCount == 1,
+            Require(eventQuery.Sample().IsCompleted && eventSphere.Sample().IsCompleted && eventReceiver.stayCount == 1 && eventReceiver.stay3DCount == 1,
                 "Persistent Overlap2D/3D stay events did not execute in Player.");
             Require(eventReceiver.point.z == 0 && eventReceiver.point3D.z == 20, "Contact points lost their 2D/3D dimensions.");
             eventTarget.transform.position += Vector3.up * 10;
             eventTarget3D.transform.position += Vector3.up * 10;
             Physics2D.SyncTransforms();
             Physics.SyncTransforms();
-            Require(eventQuery.Sample() && eventSphere.Sample(), "Persistent exit sample was invalid.");
+            Require(eventQuery.Sample().IsCompleted && eventSphere.Sample().IsCompleted, "Persistent exit sample was invalid.");
             Require(eventReceiver.hitCount == 2 && eventReceiver.hit3DCount == 2, "Persistent Overlap2D/3D exit events did not execute in Player.");
             Require(eventReceiver.exitReason == OverlapExitReason.Separated && eventReceiver.exitReason3D == OverlapExitReason.Separated &&
                 eventReceiver.exitPoint == eventReceiver.point && eventReceiver.exitPoint3D == eventReceiver.point3D,

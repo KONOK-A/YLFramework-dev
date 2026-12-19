@@ -95,6 +95,81 @@ namespace YLFramework.Tests.Movement2D
             }
         }
 
+        [Test]
+        public void GravityRestoresOnlyWhenOwned()
+        {
+            var obj = Own("InactiveMotor", Vector3.zero, false);
+            var body = obj.AddComponent<Rigidbody2D>();
+            body.gravityScale = 3.25f;
+            obj.AddComponent<BoxCollider2D>();
+            var motor = obj.AddComponent<CharacterController2D>();
+            motor.ChecksGround = false;
+            Assert.That(body.gravityScale, Is.EqualTo(3.25f));
+            obj.SetActive(true);
+            body.gravityScale = 4;
+            motor.enabled = false;
+            Assert.That(body.gravityScale, Is.EqualTo(4));
+        }
+
+        [UnityTest]
+        public IEnumerator SerializedGroundSwitchReturnsAirborneGravity()
+        {
+            var motor = Motor(new Vector3(450, 450));
+            var body = motor.GetComponent<Rigidbody2D>();
+            yield return new WaitForFixedUpdate();
+            Assert.That(body.gravityScale, Is.Zero);
+            // 模拟 Inspector 直接修改序列化字段，绕过属性 setter。
+            JsonUtility.FromJsonOverwrite("{\"isCheckGround\":false}", motor);
+            yield return new WaitForFixedUpdate();
+            Assert.That(motor.ChecksGround, Is.False);
+            Assert.That(body.gravityScale, Is.EqualTo(2));
+            body.gravityScale = 3;
+            motor.ChecksGround = true;
+            yield return new WaitForFixedUpdate();
+            Assert.That(body.gravityScale, Is.Zero);
+            motor.ChecksGround = false;
+            Assert.That(body.gravityScale, Is.EqualTo(3));
+        }
+
+        [UnityTest]
+        public IEnumerator SlowHorizontalInputMovesAtFiftyHertz() => SlowHorizontalInput(0.02f);
+
+        [UnityTest]
+        public IEnumerator SlowHorizontalInputMovesAtOneHundredHertz() => SlowHorizontalInput(0.01f);
+
+        private IEnumerator SlowHorizontalInput(float step)
+        {
+            Time.fixedDeltaTime = step;
+            var motor = Motor(new Vector3(64, 64));
+            var body = motor.GetComponent<Rigidbody2D>();
+            motor.ChecksGround = false;
+            body.gravityScale = 0;
+            var start = body.position.x;
+            var steps = Mathf.RoundToInt(0.2f / step);
+            for (var i = 0; i < steps; i++)
+            {
+                motor.MoveHorizontal(0.4f);
+                yield return new WaitForFixedUpdate();
+            }
+            Assert.That(body.position.x - start, Is.EqualTo(0.08f).Within(0.001f));
+        }
+
+        [UnityTest]
+        public IEnumerator WalkingThenJumpingPreservesTheSameHorizontalInputAsJumpingFirst()
+        {
+            var first = Motor(new Vector3(64, 80));
+            var second = Motor(new Vector3(64, 90));
+            first.MoveHorizontal(3);
+            first.Jump(6);
+            second.Jump(6);
+            second.MoveHorizontal(3);
+            yield return new WaitForFixedUpdate();
+            var walkThenJump = first.GetComponent<Rigidbody2D>().position.x;
+            var jumpThenWalk = second.GetComponent<Rigidbody2D>().position.x;
+            Assert.That(jumpThenWalk, Is.EqualTo(64.06f).Within(0.001f));
+            Assert.That(walkThenJump, Is.EqualTo(jumpThenWalk).Within(0.001f));
+        }
+
         [UnityTest]
         public IEnumerator RealGroundWallJumpAndCeilingPublishCommittedPublicStateAndRespectPausedPhysics()
         {

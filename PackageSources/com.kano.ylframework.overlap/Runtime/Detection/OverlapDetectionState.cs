@@ -5,6 +5,43 @@ using UnityEngine;
 
 namespace YLFramework.Overlap
 {
+    /// <summary>一次检测的提交与通知阶段。默认值表示未开始本轮检测。</summary>
+    public enum OverlapSampleStatus
+    {
+        Skipped,
+        NotCommitted,
+        Interrupted,
+        Completed
+    }
+
+    /// <summary>当前采样的独立快照。Query 只描述本轮，不借用检测器上次的查询结果。</summary>
+    public readonly struct OverlapSampleResult<TQuery> where TQuery : struct
+    {
+        public OverlapSampleStatus Status
+        {
+            get;
+        }
+        /// <summary>本轮是否实际发起过形状查询。准备失败或空区域不发起查询。</summary>
+        public bool HasQuery
+        {
+            get;
+        }
+        /// <summary>本轮查询或准备阶段的诊断，跳过时为默认值。</summary>
+        public TQuery Query
+        {
+            get;
+        }
+        public bool IsCommitted => Status == OverlapSampleStatus.Completed || Status == OverlapSampleStatus.Interrupted;
+        public bool IsCompleted => Status == OverlapSampleStatus.Completed;
+
+        internal OverlapSampleResult(OverlapSampleStatus status, bool hasQuery, TQuery query)
+        {
+            Status = status;
+            HasQuery = hasQuery;
+            Query = query;
+        }
+    }
+
     public enum OverlapSamplingMode
     {
         [InspectorName("手动")]

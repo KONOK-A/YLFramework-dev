@@ -2,10 +2,12 @@ using System;
 using System.Collections;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.Profiling;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using YLFramework.Overlap;
 using Object = UnityEngine.Object;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace YLFramework.Tests.Extensions.Behavior
 {
@@ -1088,7 +1090,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             int exits = 0;
             detector.Exited += (_, _) => exits++;
             Physics.SyncTransforms();
-            Assert.That(detector.Sample(), Is.True);
+            Assert.That(detector.Sample().IsCompleted, Is.True);
             Assert.That(detector.LastComplete.Count, Is.EqualTo(1));
             Assert.That(detector.GeometryPartCount, Is.GreaterThan(0));
             var mesh = GateMesh();
@@ -1097,7 +1099,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             unknown.convex = true;
             unknown.sharedMesh = mesh;
             Physics.SyncTransforms();
-            Assert.That(detector.Sample(), Is.False);
+            Assert.That(detector.Sample().IsCompleted, Is.False);
             Assert.That(detector.LastQuery.Count, Is.Zero);
             Assert.That(detector.LastQuery.RawCount, Is.EqualTo(2), "first completed child + failed child raw");
             Assert.That(detector.LastQuery.InvalidationReason, Is.EqualTo(OverlapQueryInvalidationReason.UnsupportedGeometry));
@@ -1111,7 +1113,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             target.AddComponent<BoxCollider>();
             detector.StartDetection();
             Physics.SyncTransforms();
-            Assert.That(detector.Sample(), Is.True);
+            Assert.That(detector.Sample().IsCompleted, Is.True);
             Assert.That(detector.HasGeometryWorkspace, Is.True);
             Object.DestroyImmediate(mesh);
         }
@@ -1139,15 +1141,15 @@ namespace YLFramework.Tests.Extensions.Behavior
                 detector.Composite = new OverlapComposite3D(shape);
                 target.transform.position = owner.transform.TransformPoint(shape.Center + shape.Orientation * Vector3.forward * 1.5f);
                 Physics.SyncTransforms();
-                Assert.That(detector.Sample(), Is.True);
+                Assert.That(detector.Sample().IsCompleted, Is.True);
                 Assert.That(detector.LastComplete.Count, Is.EqualTo(1));
                 target.transform.position = owner.transform.TransformPoint(shape.Center - shape.Orientation * Vector3.forward * 1.5f);
                 Physics.SyncTransforms();
-                Assert.That(detector.Sample(), Is.True);
+                Assert.That(detector.Sample().IsCompleted, Is.True);
                 Assert.That(detector.LastComplete.Count, Is.Zero);
             }
             owner.transform.localScale = new Vector3(1, 2, 1);
-            Assert.That(detector.Sample(), Is.False);
+            Assert.That(detector.Sample().IsCompleted, Is.False);
             Assert.That(detector.LastQuery.InvalidationReason, Is.EqualTo(OverlapQueryInvalidationReason.InvalidGeometry));
         }
 
@@ -1272,9 +1274,9 @@ namespace YLFramework.Tests.Extensions.Behavior
                 targets[i].AddComponent<SphereCollider>().radius = 0.1f;
             }
             Physics.SyncTransforms();
-            Assert.That(detector.Sample(), Is.True);
+            Assert.That(detector.Sample().IsCompleted, Is.True);
             detector.Composite = new OverlapComposite3D(shapes);
-            Assert.That(detector.Sample(), Is.False);
+            Assert.That(detector.Sample().IsCompleted, Is.False);
             Assert.That(detector.LastQuery.Status, Is.EqualTo(OverlapQueryStatus.MayBeTruncated));
             Assert.That(detector.LastQuery.RawCount, Is.EqualTo(3), "each child raw=1 Complete, only unique union overflowed");
             Assert.That(detector.LastComplete.Count, Is.EqualTo(1));
@@ -1302,6 +1304,164 @@ namespace YLFramework.Tests.Extensions.Behavior
             Assert.That(OverlapQuery3D.Query(_physics, OverlapShape3D.Ring(Vector3.zero, 0.1f, 0.5f, 1), new OverlapFilter3D(~0), buffer, workspace).InvalidationReason,
                 Is.EqualTo(OverlapQueryInvalidationReason.GeometryBudgetExceeded));
             Assert.That(OverlapQuery3D.Query(_physics, valid, new OverlapFilter3D(~0), buffer, workspace).Count, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator CompositeRetainsOnlyCurrentShapesAndRespectsCombinedPartBudget()
+        {
+            var detector = NewObject(Vector3.zero).AddComponent<OverlapDetector3D>();
+            detector.SamplingMode = OverlapSamplingMode.Manual;
+            detector.Filter = Filter();
+            var left = OverlapShape3D.Ring(Vector3.left * 5, 1, 3, 2);
+            var right = OverlapShape3D.Ring(Vector3.right * 5, 1, 4, 2);
+            Target(left.Center + Vector3.forward * 2);
+            Target(right.Center + Vector3.forward * 3.5f);
+            Physics.SyncTransforms();
+            detector.ConfigureGeometryWorkspace(0.02f, 192, 192, 16);
+            detector.Composite = new OverlapComposite3D(left, right);
+            Assert.That(detector.Sample().Query.Count, Is.EqualTo(2));
+            var workspace = WorkspaceOf(detector);
+            var scene = workspace.OwnedScene;
+            int cooks = workspace.CookCount;
+            detector.Composite = new OverlapComposite3D(right, left);
+            Assert.That(detector.Sample().Query.Count, Is.EqualTo(2));
+            Assert.That(workspace.CookCount, Is.EqualTo(cooks));
+            detector.Composite = new OverlapComposite3D(right);
+            Assert.That(detector.Sample().Query.Count, Is.EqualTo(1));
+            Assert.That(workspace.CookCount, Is.EqualTo(cooks));
+            yield return null;
+            Assert.That(EnabledParts(scene), Is.EqualTo(workspace.PartCount));
+
+            // 每个环单独满足 32 部件的预算，但不能同时保留两份。
+            detector.ConfigureGeometryWorkspace(0.02f, 192, 32, 16);
+            yield return workspace.ReleaseOperation;
+            Assert.That(scene.IsValid() && scene.isLoaded, Is.False);
+            detector.Composite = new OverlapComposite3D(left, right);
+            Assert.That(detector.Sample().IsCompleted, Is.True);
+            Assert.That(detector.LastComplete.Count, Is.EqualTo(2));
+            workspace = WorkspaceOf(detector);
+            Assert.That(EnabledParts(workspace.OwnedScene), Is.InRange(1, 32));
+            detector.Composite = new OverlapComposite3D(left, OverlapShape3D.Ring(right.Center, 1, 8, 2));
+            var rejected = detector.Sample();
+            Assert.That(rejected.Status, Is.EqualTo(OverlapSampleStatus.NotCommitted));
+            Assert.That(rejected.Query.InvalidationReason, Is.EqualTo(OverlapQueryInvalidationReason.GeometryBudgetExceeded));
+            Assert.That(detector.LastComplete.Count, Is.EqualTo(2));
+            detector.Composite = new OverlapComposite3D(left);
+            Assert.That(detector.Sample().IsCompleted, Is.True);
+            Assert.That(detector.LastComplete.Count, Is.EqualTo(1));
+            detector.Stop();
+            yield return workspace.ReleaseOperation;
+            Assert.That(workspace.OwnedScene.IsValid() && workspace.OwnedScene.isLoaded, Is.False);
+        }
+
+        private static int EnabledParts(Scene scene)
+        {
+            int count = 0;
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                if (root.TryGetComponent<MeshCollider>(out var part) && part.enabled)
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private static OverlapQueryWorkspace3D WorkspaceOf(OverlapDetector3D detector)
+        {
+            var field = typeof(OverlapDetector3D).GetField("_workspace",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            return (OverlapQueryWorkspace3D)field.GetValue(detector);
+        }
+
+        [UnityTest]
+        public IEnumerator MeasureDynamicKeysAndAlternatingShapes()
+        {
+            const int Samples = 32;
+            var left = Vector3.left * 5;
+            var right = Vector3.right * 5;
+            Target(left + Vector3.forward * 2);
+            Target(right + Vector3.forward * 2);
+            Physics.SyncTransforms();
+            var detector = NewObject(Vector3.zero).AddComponent<OverlapDetector3D>();
+            detector.SamplingMode = OverlapSamplingMode.Manual;
+            detector.Filter = Filter();
+            detector.ConfigureGeometryWorkspace(0.02f, 192, 192, 16);
+            foreach (var radius in new[] { 3f, 4f })
+            {
+                detector.Composite = new OverlapComposite3D(
+                    OverlapShape3D.Ring(left, 1, 3, 2), OverlapShape3D.Ring(right, 1, radius, 2));
+                detector.StartDetection();
+                for (var warmup = 0; warmup < 3; warmup++)
+                {
+                    Assert.That(detector.Sample().IsCompleted, Is.True);
+                    yield return null;
+                }
+
+                var workspace = WorkspaceOf(detector);
+                var scene = workspace.OwnedScene;
+                var initialCooks = workspace.CookCount;
+                var initialBuilds = workspace.GeometryBuildCount;
+                var initialObjects = workspace.CreatedObjectCount;
+                var retainedMeshBytes = MeshBytes(scene);
+                var peakMeshBytes = retainedMeshBytes;
+                var initialUnityBytes = Profiler.GetTotalAllocatedMemoryLong();
+                var peakUnityBytes = initialUnityBytes;
+                long allocated = 0;
+                long elapsedTicks = 0;
+                try
+                {
+                    for (var index = 0; index < Samples; index++)
+                    {
+                        // 两组使用完全相同的位姿序列，帧末让 Destroy 处理待销毁的几何。
+                        detector.transform.position = Vector3.up * ((index & 1) * 0.001f);
+                        var before = GC.GetAllocatedBytesForCurrentThread();
+                        var start = Stopwatch.GetTimestamp();
+                        var result = detector.Sample();
+                        elapsedTicks += Stopwatch.GetTimestamp() - start;
+                        allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+                        peakUnityBytes = Math.Max(peakUnityBytes, Profiler.GetTotalAllocatedMemoryLong());
+                        peakMeshBytes = Math.Max(peakMeshBytes, MeshBytes(scene));
+                        Assert.That(result.IsCompleted, Is.True);
+                        Assert.That(result.Query.Count, Is.EqualTo(2));
+                        Assert.That(detector.LastComplete.Count, Is.EqualTo(2));
+                        Assert.That(detector.GeneratedBoundaryError, Is.LessThanOrEqualTo(detector.RequestedBoundaryError));
+                        yield return null;
+                    }
+
+                    var cooks = workspace.CookCount - initialCooks;
+                    TestContext.WriteLine($"Overlap3D rings=3/{radius} samples={Samples} initialCooks={initialCooks} " +
+                        $"additionalCooks={cooks} builds={workspace.GeometryBuildCount - initialBuilds} " +
+                        $"objects={workspace.CreatedObjectCount - initialObjects} managedBytes={allocated} " +
+                        $"totalMs={elapsedTicks * 1000d / Stopwatch.Frequency:F3} " +
+                        $"unityStartBytes={initialUnityBytes} unityPeakBytes={peakUnityBytes} " +
+                        $"retainedMeshBytes={retainedMeshBytes} peakMeshBytes={peakMeshBytes}");
+                }
+                finally
+                {
+                    detector.Stop();
+                }
+
+                yield return workspace.ReleaseOperation;
+                Assert.That(scene.IsValid() && scene.isLoaded, Is.False);
+                Assert.That(workspace.CookCount - initialCooks, Is.Zero,
+                    $"Stable ring dimensions 3/{radius} must not recook when only poses change.");
+                Assert.That(workspace.GeometryBuildCount - initialBuilds, Is.Zero);
+                Assert.That(workspace.CreatedObjectCount - initialObjects, Is.Zero);
+            }
+        }
+
+        private static long MeshBytes(Scene scene)
+        {
+            long size = 0;
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                if (root.TryGetComponent<MeshCollider>(out var part) && part.sharedMesh)
+                {
+                    size += Profiler.GetRuntimeMemorySizeLong(part.sharedMesh);
+                }
+            }
+            return size;
         }
 
         [UnityTest]
@@ -1336,7 +1496,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             try
             {
                 Physics.SyncTransforms();
-                Assert.That(first.Sample() && second.Sample(), Is.True);
+                Assert.That(first.Sample().IsCompleted && second.Sample().IsCompleted, Is.True);
                 Assert.That(first.LastComplete.Count, Is.EqualTo(1));
                 Assert.That(second.LastComplete.Count, Is.EqualTo(1));
                 var firstWorkspace = Workspace(first);
@@ -1349,10 +1509,10 @@ namespace YLFramework.Tests.Extensions.Behavior
                 yield return firstWorkspace.ReleaseOperation;
                 Assert.That(firstScene.IsValid(), Is.False);
                 Assert.That(secondScene.IsValid(), Is.True);
-                Assert.That(second.Sample(), Is.True, "disposing one clone must not destroy another clone's mesh");
+                Assert.That(second.Sample().IsCompleted, Is.True, "disposing one clone must not destroy another clone's mesh");
                 Assert.That(secondWorkspace.CookCount, Is.EqualTo(secondCooks));
                 first.StartDetection();
-                Assert.That(first.Sample(), Is.True);
+                Assert.That(first.Sample().IsCompleted, Is.True);
                 Assert.That(first.LastComplete.Count, Is.EqualTo(1), "restart baseline before retirement");
                 var restarted = Workspace(first);
                 Assert.That(restarted, Is.Not.SameAs(firstWorkspace));
@@ -1363,7 +1523,7 @@ namespace YLFramework.Tests.Extensions.Behavior
                 SceneManager.MoveGameObjectToScene(owner, destination);
                 Target(destination, Vector3.forward * 2);
                 Physics.SyncTransforms();
-                Assert.That(first.Sample(), Is.True);
+                Assert.That(first.Sample().IsCompleted, Is.True);
                 TestContext.WriteLine("Curved scene retirement reasons=" + reasons + " raw=" + first.LastQuery.RawCount + " oldDisposed=" + restarted.IsDisposed);
                 Assert.That(retirementExits, Is.EqualTo(1));
                 Assert.That(reasons, Is.EqualTo("Disabled;"), "actual MoveGameObjectToScene retires through OnDisable before sampling");
@@ -1373,7 +1533,7 @@ namespace YLFramework.Tests.Extensions.Behavior
                 Assert.That(moved, Is.Not.SameAs(restarted));
                 yield return restarted.ReleaseOperation;
                 Assert.That(restarted.OwnedScene.IsValid(), Is.False);
-                Assert.That(second.Sample(), Is.True);
+                Assert.That(second.Sample().IsCompleted, Is.True);
                 first.Stop();
                 second.Stop();
                 yield return moved.ReleaseOperation;
@@ -1455,10 +1615,16 @@ namespace YLFramework.Tests.Extensions.Behavior
             var broad = workspace.BroadShape;
             Assert.That(broad.Center, Is.EqualTo(apex));
             Assert.That(broad.Orientation, Is.EqualTo(Quaternion.identity));
-            var meshes = (System.Collections.Generic.List<Mesh>)typeof(OverlapQueryWorkspace3D).GetField("_meshes",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(workspace);
-            foreach (var mesh in meshes)
+            var checkedMeshes = 0;
+            foreach (var root in workspace.OwnedScene.GetRootGameObjects())
             {
+                if (!root.TryGetComponent<MeshCollider>(out var part) || !part.enabled)
+                {
+                    continue;
+                }
+                var mesh = part.sharedMesh;
+                Assert.That(mesh != null, Is.True);
+                checkedMeshes++;
                 foreach (var vertex in mesh.vertices)
                 {
                     var relative = rotation * vertex;
@@ -1467,6 +1633,7 @@ namespace YLFramework.Tests.Extensions.Behavior
                     Assert.That(Math.Abs(relative.z), Is.LessThanOrEqualTo(broad.Size.z * 0.5f));
                 }
             }
+            Assert.That(checkedMeshes, Is.EqualTo(workspace.PartCount).And.GreaterThan(0));
             int cooks = workspace.CookCount;
             var moved = OverlapShape3D.Cone(apex + Vector3.up * 100, Quaternion.Euler(31, -73, 21), height, 2);
             OverlapQuery3D.Query(_physics, moved, new OverlapFilter3D(1 << 11), new Collider[16], workspace);

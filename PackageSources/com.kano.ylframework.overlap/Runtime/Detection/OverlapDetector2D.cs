@@ -330,17 +330,17 @@ namespace YLFramework.Overlap
             }
         }
 
-        /// <summary>Returns true only for an uninterrupted complete commit. Stop blocks explicit sampling until StartDetection.</summary>
-        public bool Sample()
+        /// <summary>手动检测并返回本轮独立结果。Stop 后须 StartDetection 才可再次检测。</summary>
+        public OverlapSampleResult<OverlapQueryResult2D> Sample()
         {
             if (IsSampling)
             {
                 _sampling.Invalidate();
-                return false;
+                return default;
             }
             if (!IsRunning || !isActiveAndEnabled)
             {
-                return false;
+                return default;
             }
             IsSampling = true;
             try
@@ -353,12 +353,12 @@ namespace YLFramework.Overlap
                     _tracker.End();
                     if (!uninterrupted || !IsRunning || !isActiveAndEnabled || _sceneHandle != gameObject.scene.handle)
                     {
-                        return false;
+                        return default;
                     }
                 }
                 if (!Prepare())
                 {
-                    return false;
+                    return new OverlapSampleResult<OverlapQueryResult2D>(OverlapSampleStatus.NotCommitted, false, LastQuery);
                 }
                 long generation = _sampling.Generation;
                 var filter = Filter;
@@ -377,7 +377,7 @@ namespace YLFramework.Overlap
                         {
                             LastQuery = new OverlapQueryResult2D(0, rawCount, OverlapQueryStatus.Invalidated,
                                 query.InvalidationReason);
-                            return false;
+                            return new OverlapSampleResult<OverlapQueryResult2D>(OverlapSampleStatus.NotCommitted, true, LastQuery);
                         }
                         complete &= query.Status == OverlapQueryStatus.Complete;
                         for (int j = 0; j < query.Count; j++)
@@ -398,7 +398,7 @@ namespace YLFramework.Overlap
                     }
                     if (!growBuffer || _buffer.Length == maxCapacity)
                     {
-                        return false;
+                        return new OverlapSampleResult<OverlapQueryResult2D>(OverlapSampleStatus.NotCommitted, true, LastQuery);
                     }
                     int size = _buffer.Length <= maxCapacity / 2 ? _buffer.Length * 2 : maxCapacity;
                     Array.Clear(_buffer, 0, _buffer.Length);
@@ -410,11 +410,16 @@ namespace YLFramework.Overlap
                 _committedFilter = filter;
                 _hasCommittedFilter = true;
                 _filterChanged = _configurationChanged = false;
+                // Stop 或重新配置可能在通知中清空 LastQuery，先保存本轮结果。
+                var querySnapshot = LastQuery;
+                bool hasQuery = _worldShapeCount > 0;
                 _tracker.Commit();
                 DispatchExits(_tracker.Exits, reason, generation, true);
                 Dispatch(_tracker.Enters, enteredEvent, _enterObservers.Snapshot, generation);
                 Dispatch(_tracker.Stays, stayedEvent, _stayObservers.Snapshot, generation);
-                return _sampling.Generation == generation;
+                var status = _sampling.Generation == generation
+                    ? OverlapSampleStatus.Completed : OverlapSampleStatus.Interrupted;
+                return new OverlapSampleResult<OverlapQueryResult2D>(status, hasQuery, querySnapshot);
             }
             finally
             {
@@ -474,7 +479,8 @@ namespace YLFramework.Overlap
             }
             if (ConfigurationError.Length != 0)
             {
-                LastQuery = new OverlapQueryResult2D(0, 0, OverlapQueryStatus.Invalidated);
+                LastQuery = new OverlapQueryResult2D(0, 0, OverlapQueryStatus.Invalidated,
+                    OverlapQueryInvalidationReason.InvalidGeometry);
                 return false;
             }
             if (_buffer == null || _buffer.Length > maxCapacity || _buffer.Length < initialCapacity)

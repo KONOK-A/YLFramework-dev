@@ -262,7 +262,7 @@ namespace YLFramework.Tests.Extensions.Behavior
                 Assert.That(result.InvalidationReason, Is.EqualTo(OverlapQueryInvalidationReason.RequiresPlayMode));
                 Assert.Throws<InvalidOperationException>(() => new OverlapQueryWorkspace3D());
                 detector.StartDetection();
-                Assert.That(detector.Sample(), Is.False);
+                Assert.That(detector.Sample().IsCompleted, Is.False);
                 Assert.That(detector.LastQuery.InvalidationReason, Is.EqualTo(OverlapQueryInvalidationReason.RequiresPlayMode));
                 Assert.That(detector.BufferCapacity, Is.Zero);
                 Assert.That(SceneManager.sceneCount, Is.EqualTo(count));
@@ -711,11 +711,11 @@ namespace YLFramework.Tests.Extensions.Behavior
             {
                 var three = (OverlapDetector3D)detector;
                 if (!three.IsRunning) three.StartDetection();
-                return three.Sample();
+                return three.Sample().IsCompleted;
             }
             var two = (OverlapDetector2D)detector;
             if (!two.IsRunning) two.StartDetection();
-            return two.Sample();
+            return two.Sample().IsCompleted;
         }
 
         private void AssertLocalCenter(Component detector, Vector3 expected)
@@ -908,7 +908,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             detector = _root.GetComponent<OverlapDetector2D>();
             Assert.That(OverlapDetectorInspector.ValidateConfiguration(detector), Is.Empty, "A singular authoring inverse must not invalidate the supported runtime Point.");
             detector.StartDetection();
-            Assert.That(detector.Sample(), Is.True);
+            Assert.That(detector.Sample().IsCompleted, Is.True);
             Assert.That(detector.LastQuery.Status, Is.EqualTo(OverlapQueryStatus.Complete));
             var sentinel = PrepareUndoSentinelAndSaveScene();
             string serialized = EditorJsonUtility.ToJson(detector);
@@ -1148,7 +1148,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             data.FindProperty("maxVerticesPerShape").intValue = 0;
             data.ApplyModifiedProperties();
             Assert.That(OverlapDetectorInspector.ValidateConfiguration(detector), Does.Contain("maxVerticesPerShape"));
-            Assert.That(detector.Sample(), Is.False);
+            Assert.That(detector.Sample().IsCompleted, Is.False);
             Assert.That(detector.LastQuery.Status, Is.EqualTo(OverlapQueryStatus.Invalidated));
             Assert.That(detector.BufferCapacity, Is.Zero);
         }

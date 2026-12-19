@@ -24,11 +24,12 @@ using YLFramework.Overlap;
 
 public static class CircleDetection
 {
-    public static bool StartAndSample(OverlapDetector2D detector, LayerMask targetLayers)
+    public static OverlapSampleResult<OverlapQueryResult2D> StartAndSample(
+        OverlapDetector2D detector, LayerMask targetLayers)
     {
         if (!detector || !detector.isActiveAndEnabled)
         {
-            return false;
+            return default;
         }
 
         detector.Composite = new OverlapComposite2D(
@@ -44,7 +45,7 @@ public static class CircleDetection
 }
 ```
 
-返回 false 时先检查组件是否存在且启用，再按[采样与停止](#采样与停止)核对本轮状态。后续只需调用 `detector.Sample()`，结束时由调用方执行 `detector.Stop()`。Composite 中的形状使用组件所在物体的局部坐标，不能直接填世界中心。
+按[采样与停止](#采样与停止)核对返回值的 `Status`、`HasQuery` 和 `Query`。后续只需调用 `detector.Sample()`，结束时由调用方执行 `detector.Stop()`。Composite 中的形状使用组件所在物体的局部坐标，不能直接填世界中心。
 
 配置复制形状值，不包含 Unity 对象引用或运行状态。共享一个配置不共享缓冲、接触或观察者；单子项也走相同 Union/diff 路径，空 Union 合法。忽略 Collider/root 属于组件及场景或 Prefab instance，不属于共享几何值。
 
@@ -62,7 +63,7 @@ public static class CircleDetection
 
 | 入口 / 模式 | 行为 |
 | --- | --- |
-| `Sample()` | 仅在运行且组件启用时显式采样；true 表示完整提交且通知结束时本周期未失效 |
+| `Sample()` | 仅在运行且组件启用时显式采样，返回本轮独立结果 |
 | `StartDetection()` | 重新开始检测，要求组件已启用 |
 | `Stop()` | 停止调度和显式采样，直至再次启动 |
 | `Update` | 使用 scaled delta time，在 Update 回调采样 |
@@ -71,7 +72,16 @@ public static class CircleDetection
 
 Frequency 必须有限且大于零，每个引擎回调至多采样一次，不为漏掉的历史间隔补跑多次。FixedUpdate 不承诺暂停时引擎仍发送回调。Stop、禁用和销毁会释放检测器自有曲面 Workspace，池重启后按需重新创建。迁场时的释放取决于是否经过禁用，见[迁场与采样](#迁场与采样)。
 
-`Sample()` 也可能在提交后，因通知回调中的 Stop、重配置或嵌套 Sample 使周期失效而返回 false。不要只凭 false 推断没有提交或通知，应结合 `LastQuery` 和当前运行状态处理。
+`Sample()` 返回 `OverlapSampleResult<OverlapQueryResult2D>` 或 `OverlapSampleResult<OverlapQueryResult3D>`。若只关心完整结束，原来的布尔分支改读 `detector.Sample().IsCompleted`。自动调度可直接忽略返回值。回调抛出的异常继续向调用方传播。
+
+| `Status` | 本轮发生了什么 |
+| --- | --- |
+| `Skipped` | 停用、已停止、嵌套调用或迁场清理被打断，尚未开始查询。`Query` 为默认值。 |
+| `NotCommitted` | 准备失败、查询失效或缓冲截断。保留此前完整的接触基线。 |
+| `Interrupted` | 已提交，但 Stop、重配或嵌套采样使通知中断。已发出的 Enter 不会自动重放。 |
+| `Completed` | 完整提交并结束通知，包含零命中。 |
+
+`IsCommitted` 对最后两种状态为 true。`HasQuery` 表示本轮是否发起过形状查询。空 Area 可以正常提交空集合而无需形状查询。准备失败时 `HasQuery` 为 false，仍可通过 `Query.InvalidationReason` 了解本次诊断。回调可能清空组件上的 `LastQuery`，要判断刚才的调用请使用返回结果的 `Query`。
 
 ## 容量与完整提交
 
@@ -115,7 +125,7 @@ Point 不是法线、穿透深度或连续接触解算。Enter/Stay 更新 Point
 - 迁场经过 `OnDisable` 时，按 `Disabled` 释放旧接触及 Workspace，不会为同一批接触再发一次 `SceneChanged`。宿主销毁时同样不会追加第二次离开通知。
 - 迁场未经过禁用时，运行中的 Detector 在下一次 `Sample()` 比较场景标识。默认 Manual 模式下，迁场本身不会刷新 `LastComplete` 或释放旧 Workspace。需要立即更新时，在迁移完成后主动采样。
 
-检测到变化后先释放旧 Workspace 和接触，按 `SceneChanged` 通知离开。若本轮未被打断，可在同一次采样中提交新场景的接触。若退出回调内嵌套采样、重配置或停止后立即重启，外层 `Sample()` 返回 false，旧接触仍会释放，下一次有效采样才提交新场景的接触。
+检测到变化后先释放旧 Workspace 和接触，按 `SceneChanged` 通知离开。若本轮未被打断，可在同一次采样中提交新场景的接触。若退出回调内嵌套采样、重配置或停止后立即重启，外层 `Sample()` 返回 `Skipped`，旧接触仍会释放，下一次有效采样才提交新场景的接触。
 
 ### 回调内重入与异常
 

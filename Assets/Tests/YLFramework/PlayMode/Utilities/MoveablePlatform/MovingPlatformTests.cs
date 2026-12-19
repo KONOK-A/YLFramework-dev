@@ -77,6 +77,58 @@ namespace YLFramework.Tests.Extensions.Behavior
             }
         }
 
+        [Test]
+        public void RunningDistanceAndTimeUseTheSameSnapshotAsMovement()
+        {
+            var start = NewObject("Start", new Vector3(100, 100));
+            var end = NewObject("End", start.transform.position + Vector3.right * 4);
+            var owner = NewObject("Snapshot", start.transform.position);
+            owner.SetActive(false);
+            var mover = owner.AddComponent<Moveable>();
+            mover.PositionType = PositionType.Transforms;
+            mover.Transforms.Add(start.transform);
+            mover.Transforms.Add(end.transform);
+            mover.Speed = 2;
+            owner.SetActive(true);
+            Assert.That(mover.IsRunning, Is.True);
+            end.transform.position += Vector3.right * 6;
+            Assert.That(mover.Distance, Is.EqualTo(4));
+            Assert.That(mover.Time, Is.EqualTo(2));
+        }
+
+        [UnityTest]
+        public IEnumerator SetPathCommitsOnlyValidSnapshotsAndRestartsFromTheReplacement()
+        {
+            var origin = new Vector3(200, 200);
+            var mover = NewMoveable(origin, origin, origin + Vector3.right * 4);
+            mover.Speed = 2;
+            yield return new WaitForFixedUpdate();
+            var before = mover.transform.position.x;
+            Assert.Throws<System.ArgumentException>(() => mover.SetPath(new[] { origin, Vector3.positiveInfinity }));
+            Assert.Throws<System.ArgumentException>(() => mover.SetPath(new Transform[] { null }));
+            Assert.That(mover.IsRunning, Is.True);
+            Assert.That(mover.Distance, Is.EqualTo(4));
+            yield return new WaitForFixedUpdate();
+            Assert.That(mover.transform.position.x, Is.GreaterThan(before));
+
+            var points = new[] { origin, origin + Vector3.up * 3 };
+            mover.SetPath(points);
+            points[1] = Vector3.zero;
+            Assert.That(mover.Distance, Is.EqualTo(3));
+            Assert.That(mover.Time, Is.EqualTo(1.5f));
+            yield return new WaitForFixedUpdate();
+            Assert.That(mover.transform.position.x, Is.EqualTo(origin.x).Within(0.001f));
+            Assert.That(mover.transform.position.y, Is.EqualTo(origin.y + 0.04f).Within(0.001f));
+
+            var start = NewObject("NewStart", origin).transform;
+            var end = NewObject("NewEnd", origin + Vector3.left * 5).transform;
+            mover.SetPath(new[] { start, end });
+            end.position = origin;
+            Assert.That(mover.Distance, Is.EqualTo(5));
+            yield return new WaitForFixedUpdate();
+            Assert.That(mover.transform.position.x, Is.EqualTo(origin.x - 0.04f).Within(0.001f));
+        }
+
         [UnityTest]
         public IEnumerator SingleNodeCompletesSafelyAndPauseStopDoNotRestartStoppedPath()
         {

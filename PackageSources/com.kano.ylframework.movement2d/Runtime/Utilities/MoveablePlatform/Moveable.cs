@@ -1,9 +1,7 @@
-using System.Collections;
+using System;
 using System.Collections.Generic;
-using System.Reflection;
 using UnityEngine;
 using UnityEngine.Events;
-using static UnityEngine.GraphicsBuffer;
 
 namespace YLFramework.Platform2D
 {
@@ -39,7 +37,7 @@ namespace YLFramework.Platform2D
         [SerializeField]
         private List<Vector3> positions = new List<Vector3>();
 
-        private readonly MoveablePath _path = new MoveablePath();
+        private MoveablePath _path = new MoveablePath();
         private readonly List<Vector3> _pathPoints = new List<Vector3>();
         private bool _hasStarted;
         private int _pathVersion;
@@ -119,12 +117,16 @@ namespace YLFramework.Platform2D
         /// <summary>是否处于运行状态，包含启动延迟期间；暂停或停止时为 false。</summary>
         public bool IsRunning => _isRunning;
 
-        /// <summary>按当前路径源重新计算的相邻节点总长度，不一定等于已建立运行快照的长度。</summary>
+        /// <summary>运行或暂停时返回快照总长度，未启动时按配置节点估算。</summary>
         /// <remarks>路径源无效时返回零；读取不会替换运行快照。</remarks>
         public float Distance
         {
             get
             {
+                if (_hasStarted)
+                {
+                    return _path.Distance;
+                }
                 if (!TryGetPathPoints(out _))
                 {
                     return 0;
@@ -220,7 +222,10 @@ namespace YLFramework.Platform2D
         /// <summary>检查速度、延迟及所选路径源，填充待构建节点但不替换运行快照。</summary>
         /// <param name="error">失败原因，节点问题包含索引；成功时为 null。</param>
         /// <returns>速度、延迟和节点是否通过此处校验；路径总长度溢出由构建阶段继续检查。</returns>
-        public bool ValidatePath(out string error)
+        public bool ValidatePath(out string error) =>
+            ValidateTiming(out error) && TryGetPathPoints(out error);
+
+        private bool ValidateTiming(out string error)
         {
             if (speed <= 0 || float.IsNaN(speed) || float.IsInfinity(speed))
             {
@@ -232,7 +237,8 @@ namespace YLFramework.Platform2D
                 error = "Delay must be finite and non-negative.";
                 return false;
             }
-            return TryGetPathPoints(out error);
+            error = null;
+            return true;
         }
 
         /// <summary>清空临时节点列表，从当前路径源读取并验证世界坐标。</summary>
@@ -332,13 +338,71 @@ namespace YLFramework.Platform2D
                 return;
             }
 
-            _timer = 0;
-            _delayTimer = 0;
             if (!Init())
             {
                 return;
             }
 
+            StartPath();
+        }
+
+        /// <summary>校验并替换整条世界坐标路径，从零开始计时。参数无效时原路径继续运行。</summary>
+        public void SetPath(IReadOnlyList<Vector3> points)
+        {
+            if (points == null)
+            {
+                throw new ArgumentNullException(nameof(points));
+            }
+
+            var copy = new List<Vector3>(points);
+            var path = BuildPath(copy);
+            positions = copy;
+            positionType = PositionType.Positions;
+            _path = path;
+            StartPath();
+        }
+
+        /// <summary>复制节点引用并一次读取世界位置，校验成功后替换整条路径并重新启动。</summary>
+        public void SetPath(IReadOnlyList<Transform> points)
+        {
+            if (points == null)
+            {
+                throw new ArgumentNullException(nameof(points));
+            }
+
+            var copy = new List<Transform>(points);
+            _pathPoints.Clear();
+            for (var i = 0; i < copy.Count; i++)
+            {
+                if (!copy[i])
+                {
+                    throw new ArgumentException($"Missing Transform at path node {i}.", nameof(points));
+                }
+                _pathPoints.Add(copy[i].position);
+            }
+
+            var path = BuildPath(_pathPoints);
+            transforms = copy;
+            positionType = PositionType.Transforms;
+            _path = path;
+            StartPath();
+        }
+
+        private MoveablePath BuildPath(List<Vector3> points)
+        {
+            var path = new MoveablePath();
+            if (!ValidateTiming(out var error) || !path.TryBuild(points, out error))
+            {
+                throw new ArgumentException(error, nameof(points));
+            }
+            return path;
+        }
+
+        private void StartPath()
+        {
+            _pathVersion++;
+            _timer = 0;
+            _delayTimer = 0;
             _hasStarted = true;
             _isRunning = true;
             onStartRun?.Invoke();

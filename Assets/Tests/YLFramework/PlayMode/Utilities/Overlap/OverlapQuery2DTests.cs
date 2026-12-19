@@ -474,7 +474,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             owner.Entered += _ => enters++;
             owner.Exited += (_, __) => exits++;
             Physics2D.SyncTransforms();
-            Assert.That(owner.Sample(), Is.True);
+            Assert.That(owner.Sample().IsCompleted, Is.True);
             Assert.That(owner.LastComplete.Count, Is.EqualTo(1));
             Assert.That(enters, Is.EqualTo(1));
             var edge = NewObject(Vector3.zero).AddComponent<EdgeCollider2D>();
@@ -486,7 +486,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             edge.points = points;
             target.enabled = false;
             Physics2D.SyncTransforms();
-            Assert.That(owner.Sample(), Is.False);
+            Assert.That(owner.Sample().IsCompleted, Is.False);
             Assert.That(owner.LastQuery.Status, Is.EqualTo(OverlapQueryStatus.Invalidated));
             Assert.That(owner.LastComplete.Count, Is.EqualTo(1));
             Assert.That(exits, Is.Zero, "Invalid geometry cannot emit a false separation.");
@@ -494,11 +494,11 @@ namespace YLFramework.Tests.Extensions.Behavior
             target.enabled = true;
             owner.Stayed += _ => owner.Stop();
             Physics2D.SyncTransforms();
-            Assert.That(owner.Sample(), Is.False);
+            Assert.That(owner.Sample().IsCompleted, Is.False);
             Assert.That(exits, Is.EqualTo(1));
             Assert.That(owner.LastComplete, Is.Empty);
             owner.StartDetection();
-            Assert.That(owner.Sample(), Is.True);
+            Assert.That(owner.Sample().IsCompleted, Is.True);
             Assert.That(enters, Is.EqualTo(2));
         }
 
@@ -688,8 +688,8 @@ namespace YLFramework.Tests.Extensions.Behavior
             first.Composite = second.Composite = new OverlapComposite2D(Sector(rotation: 90), Sector(rotation: 90));
             first.Filter = second.Filter = Filter(groupByRigidbody: true);
             Physics2D.SyncTransforms();
-            Assert.That(first.Sample(), Is.True);
-            Assert.That(second.Sample(), Is.True);
+            Assert.That(first.Sample().IsCompleted, Is.True);
+            Assert.That(second.Sample().IsCompleted, Is.True);
             var field = typeof(OverlapDetector2D).GetField("_workspace", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             var firstWorkspace = (OverlapQueryWorkspace2D)field.GetValue(first);
             var secondWorkspace = (OverlapQueryWorkspace2D)field.GetValue(second);
@@ -697,13 +697,13 @@ namespace YLFramework.Tests.Extensions.Behavior
             first.enabled = false;
             Assert.That(field.GetValue(first), Is.Null);
             Assert.Throws<ObjectDisposedException>(() => OverlapQuery2D.Query(_physics, Sector(), Filter(), new Collider2D[8], firstWorkspace));
-            Assert.That(second.Sample(), Is.True);
+            Assert.That(second.Sample().IsCompleted, Is.True);
             Assert.That(field.GetValue(second), Is.SameAs(secondWorkspace));
             Assert.That(second.LastComplete.Count, Is.EqualTo(1));
             second.Stop();
             Assert.That(field.GetValue(second), Is.Null);
             second.StartDetection();
-            Assert.That(second.Sample(), Is.True);
+            Assert.That(second.Sample().IsCompleted, Is.True);
             Assert.That(field.GetValue(second), Is.Not.SameAs(secondWorkspace));
             var restartedWorkspace = (OverlapQueryWorkspace2D)field.GetValue(second);
             Object.DestroyImmediate(second.gameObject);
@@ -769,12 +769,12 @@ namespace YLFramework.Tests.Extensions.Behavior
             owner.Filter = Filter();
             owner.ConfigureGeometryWorkspace(geometryTolerance: 0.03f);
             Physics2D.SyncTransforms();
-            Assert.That(owner.Sample(), Is.True);
+            Assert.That(owner.Sample().IsCompleted, Is.True);
             Assert.That(owner.LastComplete.Count, Is.EqualTo(1));
             OverlapExitReason? reason = null;
             owner.Exited += (_, actual) => reason = actual;
             owner.ConfigureGeometryWorkspace(geometryTolerance: 0.001f);
-            Assert.That(owner.Sample(), Is.True);
+            Assert.That(owner.Sample().IsCompleted, Is.True);
             Assert.That(owner.LastComplete, Is.Empty);
             Assert.That(reason, Is.EqualTo(OverlapExitReason.Reconfigured));
         }
@@ -893,7 +893,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             owner.Stayed += _ => stays++;
             owner.Exited += (_, __) => exits++;
             Physics2D.SyncTransforms();
-            Assert.That(owner.Sample(), Is.True);
+            Assert.That(owner.Sample().IsCompleted, Is.True);
             Assert.That(owner.LastComplete.Count, Is.EqualTo(1));
             baseline.enabled = false;
             if (budgetFailure)
@@ -916,7 +916,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             }
             owner.Composite = new OverlapComposite2D(circle, Sector(), circle);
             Physics2D.SyncTransforms();
-            Assert.That(owner.Sample(), Is.False);
+            Assert.That(owner.Sample().IsCompleted, Is.False);
             TestContext.WriteLine("FIX1 M1 budget=" + budgetFailure + "; actual=" + owner.LastQuery.Status + "/" +
                 owner.LastQuery.InvalidationReason + "; Count/Raw=" + owner.LastQuery.Count + "/" + owner.LastQuery.RawCount +
                 "; retained=" + owner.LastComplete.Count + "; callbacks=" + enters + "/" + stays + "/" + exits);
@@ -942,7 +942,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             owner.Filter = Filter();
             owner.ConfigureCapacity(8, 8);
             Physics2D.SyncTransforms();
-            Assert.That(owner.Sample(), Is.True);
+            Assert.That(owner.Sample().IsCompleted, Is.True);
             baseline.enabled = false;
             const float Extent = 72057594037927936f;
             var edge = NewObject(Vector3.zero).AddComponent<EdgeCollider2D>();
@@ -955,7 +955,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             owner.Stayed += _ => callbacks++;
             owner.Exited += (_, __) => callbacks++;
             owner.Composite = new OverlapComposite2D(circle, Sector(), circle);
-            bool committed = owner.Sample();
+            bool committed = owner.Sample().IsCompleted;
             TestContext.WriteLine("FIX1 uncertain native diagonal: candidate=1; committed=" + committed + "; actual=" +
                 owner.LastQuery.Status + "/" + owner.LastQuery.InvalidationReason + "; Count/Raw=" +
                 owner.LastQuery.Count + "/" + owner.LastQuery.RawCount + "; retained=" + owner.LastComplete.Count +
