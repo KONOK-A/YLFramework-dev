@@ -40,7 +40,7 @@ namespace YLFramework.Editor.Help
         public readonly string Summary;
         /// <summary>按阅读顺序排列的内容块。</summary>
         public readonly HelpBlock[] Blocks;
-        /// <summary>参与搜索的额外 API 名称或历史关键词。</summary>
+        /// <summary>参与搜索的额外 API 名称或关键词。</summary>
         public string[] Keywords = Array.Empty<string>();
         /// <summary>本页关联的 API，供 API 搜索与反向指南导航使用。</summary>
         public Type[] RelatedTypes = Type.EmptyTypes;
@@ -68,8 +68,8 @@ namespace YLFramework.Editor.Help
             Blocks = blocks ?? Array.Empty<HelpBlock>();
         }
 
-        /// <summary>可搜索的正文、代码和关键词。</summary>
-        public string SearchText => Title + "\n" + Summary + "\n" + string.Join("\n", Blocks.Select(block =>
+        /// <summary>可搜索的标题、分组、正文、代码和关键词。</summary>
+        public string SearchText => Title + "\n" + Group + "\n" + Summary + "\n" + string.Join("\n", Blocks.Select(block =>
             block.Title + "\n" + block.Content + "\n" + block.Context + "\n" + block.Url)) + "\n" + string.Join(" ", Keywords);
         /// <summary>按空白分词，同时匹配所有关键词。</summary>
         /// <param name="search">查询文本；null、空或全空白匹配所有页面。</param>

@@ -455,7 +455,7 @@ namespace YLFramework.Editor.Help
         internal void AppendSearchFields(List<HelpSearchField> fields, bool includeMembers, bool includeDocumentation = true)
         {
             fields.Add(new HelpSearchField(Name, HelpSearch.TitleWeight));
-            fields.Add(new HelpSearchField(Type.Namespace == null ? Type.Name : Type.Namespace + "." + Type.Name, HelpSearch.TechnicalWeight));
+            fields.Add(new HelpSearchField(QualifiedName, HelpSearch.TechnicalWeight));
             if (includeDocumentation)
             {
                 fields.Add(new HelpSearchField(Group, HelpSearch.KeywordWeight));
@@ -488,13 +488,16 @@ namespace YLFramework.Editor.Help
                 return false;
             }
 
-            var context = Type.Namespace + "\n" + Name + "\n" + Declaration;
+            var context = QualifiedName + "\n" + Declaration;
             var terms = search.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
             var memberTerms = terms.Where(term => !HelpSearch.Contains(context, term)).ToArray();
             return memberTerms.Length != 0 && memberTerms.All(term => HelpSearch.Contains(member.SearchText, term));
         }
 
-        private string SearchText => Type.Namespace + "\n" + Name + "\n" + Declaration + "\n" + HelpApiIndex.DocumentationText(Help) + "\n" +
+        private string QualifiedName => string.IsNullOrEmpty(Type.Namespace) ? Name : Type.Namespace + "." + Name;
+
+        private string SearchText => QualifiedName + "\n" + Group + "\n" + Declaration + "\n" +
+            HelpApiIndex.DocumentationText(Help) + "\n" +
             string.Join("\n", Entries.Select(entry => entry.SearchText)) + "\n" + string.Join("\n", RelatedPages.Select(page => page.SearchText));
     }
 

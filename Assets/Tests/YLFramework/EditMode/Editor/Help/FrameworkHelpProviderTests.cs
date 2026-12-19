@@ -9,6 +9,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.TestTools;
 using YLFramework.Editor.Core;
+using YLFramework.Editor.Core.Analyzers;
 using YLFramework.Editor.Help;
 
 namespace YLFramework.Tests.Help
@@ -117,10 +118,25 @@ namespace YLFramework.Tests.Help
                 Assert.That(core.Guides.Any(p => p.Matches(query)), Is.True, query);
             }
 
-            for (var id = 1; id <= 10; id++)
+            var guide = core.Guides.Single(page => page.Id == "analyzers");
+            var expectedIds = new[]
             {
-                Assert.That(core.Guides.Any(p => p.Matches("YL" + id.ToString("D4") + " Warning")), Is.True);
+                "YL0001", "YL0002", "YL0003", "YL0004", "YL0005", "YL0006",
+                "YL0007", "YL0008", "YL0009", "YL0010", "YL0011"
+            };
+            CollectionAssert.AreEqual(expectedIds, AnalyzerRuleCatalog.Rules.Select(rule => rule.Id));
+            foreach (var rule in AnalyzerRuleCatalog.Rules)
+            {
+                Assert.That(guide.Matches(rule.Id + " " + rule.Title + " Warning"), Is.True, rule.Id);
+                var block = guide.Blocks.Single(item => item.Kind == HelpBlockKind.Link &&
+                    item.Title.StartsWith(rule.Id + " ", StringComparison.Ordinal));
+                var target = new Uri(block.Url);
+                Assert.That(target.IsFile, Is.True);
+                Assert.That(target.Fragment, Is.EqualTo("#" + rule.Id.ToLowerInvariant()));
+                Assert.That(Path.GetFileName(target.LocalPath), Is.EqualTo("Attributes.md"));
+                StringAssert.Contains("id=\"" + rule.DocumentationAnchor + "\"", File.ReadAllText(target.LocalPath));
             }
+            Assert.That(guide.Matches("YL0011 租约 Rent Dispose"), Is.True);
 
             foreach (var query in new[] { "RoslynAnalyzer YLFramework.Runtime", "ruleset editorconfig", "build.ps1 -Deploy", "SDK 10.0.404",
                 "Project Settings > YLFramework > 分析器规则", "HasStarted IsDone" })
@@ -173,7 +189,7 @@ namespace YLFramework.Tests.Help
                 foreach (var registration in registrations)
                 {
                     window.SelectModule(registration.Id);
-                    var query = registration.Id == "core" ? "YL0007" : "CustomPropertyGui";
+                    var query = registration.Id == "core" ? "YL0011" : "CustomPropertyGui";
                     Set(window, "search", query);
                     window.Repaint();
                     for (var frame = 0; frame < 60 && (Get<bool>(window, "_needsReload") ||

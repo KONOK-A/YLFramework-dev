@@ -260,6 +260,84 @@ namespace YLFramework.Tests.Help
         }
 
         [Test]
+        public void RegistryRejectsAnEmptyFactoryResultWithoutCachingIt()
+        {
+            bool ready = false;
+            Editor.HelpRegistry.Register(First, "临时模块", () => ready ? PageModule("恢复页") : null);
+            var registration = Editor.HelpRegistry.GetModules().Single(item => item.Id == First);
+            Assert.Throws<InvalidOperationException>(() => registration.Create());
+            ready = true;
+            Assert.That(registration.Create().Guides.Single().Title, Is.EqualTo("恢复页"));
+        }
+
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        public void HelpFactoryFailureCanRecover(bool sameId, bool returnsNull)
+        {
+            Editor.HelpRegistry.Register(First, "原模块", () => PageModule("旧页"));
+            var window = ScriptableObject.CreateInstance<Editor.HelpWindow>();
+            try
+            {
+                window.SelectModule(First);
+                UpdateResults(window);
+                Assert.That(window.titleContent.text, Does.Contain("原模块"));
+                Assert.That(Visible(window).Single().Title, Is.EqualTo("旧页"));
+                int attempts = 0;
+                bool repaired = false;
+                string target = sameId ? First : Second;
+                Editor.HelpRegistry.Register(target, "更新模块", () =>
+                {
+                    attempts++;
+                    if (repaired)
+                    {
+                        return PageModule("新页");
+                    }
+                    if (returnsNull)
+                    {
+                        return null;
+                    }
+                    throw new InvalidOperationException("测试工厂异常");
+                });
+                Assert.That(attempts, Is.Zero);
+                if (sameId)
+                {
+                    Assert.DoesNotThrow(() => Invoke(window, "LoadModule"));
+                }
+                else
+                {
+                    Assert.DoesNotThrow(() => window.SelectModule(target));
+                }
+
+                Assert.That(attempts, Is.EqualTo(1));
+                Assert.That(window.titleContent.text, Does.Not.Contain("原模块"));
+                Assert.That(Get<string>(window, "_loadError"), Is.Not.Null.And.Not.Empty);
+                Assert.That(Get<Editor.HelpModule>(window, "_module"), Is.Null);
+                Assert.That(Get<Editor.HelpApiType[]>(window, "_index"), Is.Empty);
+                Assert.That(Visible(window), Is.Empty);
+                Invoke(window, "LoadModule");
+                Assert.That(attempts, Is.EqualTo(1), "Repainting must not repeatedly run a failing factory.");
+
+                repaired = true;
+                window.SelectModule(target);
+                UpdateResults(window);
+                Assert.That(attempts, Is.EqualTo(2));
+                Assert.That(Get<string>(window, "_loadError"), Is.Null.Or.Empty);
+                Assert.That(Get<Editor.HelpRegistration>(window, "_registration").Id, Is.EqualTo(target));
+                Assert.That(Get<string>(window, "moduleId"), Is.EqualTo(target));
+                Assert.That(window.titleContent.text, Does.Contain("更新模块"));
+                Assert.That(Visible(window).Single().Title, Is.EqualTo("新页"));
+                Invoke(window, "LoadModule");
+                Assert.That(attempts, Is.EqualTo(2));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+            }
+        }
+
+        [Test]
         public void WindowSwitchDoesNotReuseSearchOrSameIdPagesFromAnotherModule()
         {
             Editor.HelpRegistry.Register(First, "模块甲", () => PageModule("甲模块的等待"));
