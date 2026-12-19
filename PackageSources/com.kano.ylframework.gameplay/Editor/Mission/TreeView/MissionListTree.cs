@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
@@ -188,53 +187,15 @@ namespace YLFramework.Editor.Mission
 
         private void AddCreationItems(GenericMenu menu, string prefix)
         {
-            Type parent;
-            try
-            {
-                parent = _missionsConfig.GetDataType();
-            }
-            catch (InvalidOperationException error)
-            {
-                menu.AddDisabledItem(new GUIContent(error.Message));
-                return;
-            }
-
-            foreach (var type in GetAllMissionTypes(parent))
-            {
-                if (!DomainTypeRules.IsConcrete(type))
+            DomainScriptField.AddCreationItems(menu, prefix, () => _missionsConfig.GetDataType(),
+                typeof(MissionConfigData), typeof(MissionBase), (type, script) =>
                 {
-                    continue;
-                }
-                var name = type == typeof(MissionConfigData) ? "基础配置" : type.FullName;
-                menu.AddItem(new GUIContent(prefix + name), false, () => CreateMission(type));
-            }
-        }
-
-        private void CreateMission(Type type)
-        {
-            if (!_missionsConfig)
-            {
-                return;
-            }
-
-            try
-            {
-                if (!_missionsConfig.GetDataType().IsAssignableFrom(type))
-                {
-                    throw new InvalidOperationException("配表的数据类型已变更，请重新选择任务类型。");
-                }
-                int id = MissionsConfigController.CreateMissionConfigData(type, _missionsConfig);
-                if (id != -1)
-                {
-                    AssetDatabase.SaveAssetIfDirty(_missionsConfig);
-                    AssetDatabase.SaveAssetIfDirty(_missionsConfig.GetMissionConfigData(id));
-                    SelectAndReveal(new[] { id });
-                }
-            }
-            catch (InvalidOperationException error)
-            {
-                EditorUtility.DisplayDialog("无法新建任务", error.Message, "确定");
-            }
+                    if (_missionsConfig)
+                    {
+                        int id = MissionsConfigController.Create(type, _missionsConfig, script);
+                        SelectAndReveal(new[] { id });
+                    }
+                });
         }
 
         private bool StillInTable(MissionConfigData[] targets) => _missionsConfig && targets.Length > 0 &&
@@ -248,8 +209,7 @@ namespace YLFramework.Editor.Mission
                 return;
             }
 
-            SelectAndReveal(targets.Select(CopyMission).Where(id => id != -1).ToArray());
-            AssetDatabase.SaveAssetIfDirty(_missionsConfig);
+            SelectAndReveal(MissionsConfigController.Copy(_missionsConfig, targets));
         }
 
         internal void ConfirmDelete(MissionConfigData[] targets, Func<string, string, string, string, bool> confirm)
@@ -294,8 +254,7 @@ namespace YLFramework.Editor.Mission
             GUIUtility.systemCopyBuffer = MissionCopyFlag + JsonConvert.SerializeObject(objects);
         }
 
-        /// <summary>解析全部剪贴板身份后，按粘贴时的源内容逐个创建副本，保存配表并重载选择。</summary>
-        /// <remarks>先校验对象身份不等于创建过程原子化；后续复制失败时不会撤销已创建的副本。</remarks>
+        /// <summary>校验全部剪贴板身份，按粘贴时的源内容创建副本并定位。</summary>
         private void PasteSelection()
         {
             var text = GUIUtility.systemCopyBuffer;
@@ -316,19 +275,7 @@ namespace YLFramework.Editor.Mission
 
                 sources.Add(data);
             }
-            var selected = new List<int>();
-            foreach (var source in sources)
-            {
-                int id = CopyMission(source);
-                if (id != -1)
-                {
-                    selected.Add(id);
-                }
-            }
-
-            _missionsConfig.ClearCache();
-            AssetDatabase.SaveAssetIfDirty(_missionsConfig);
-            SelectAndReveal(selected);
+            SelectAndReveal(MissionsConfigController.Copy(_missionsConfig, sources));
         }
 
         /// <summary>经资产所有权边界移除任务条目，清理配表缓存并重载列表。</summary>
@@ -349,77 +296,6 @@ namespace YLFramework.Editor.Mission
             _missionsConfig.ClearCache();
             Reload();
         }
-
-        /// <summary>复制任务数据，分配新 ID 与当前配表归属，再生成不重名的显示名称并标脏。</summary>
-        private int CopyMission(MissionConfigData buff)
-        {
-            MissionConfigData data = GameObject.Instantiate(buff);
-            int id = MissionsConfigController.CreateMissionConfigData(data, _missionsConfig);
-            if (id == -1)
-            {
-                UnityEngine.Object.DestroyImmediate(data);
-                return id;
-            }
-            data.missionName = GetMissionName(buff.missionName ?? string.Empty);
-            EditorUtility.SetDirty(data);
-            AssetDatabase.SaveAssetIfDirty(data);
-            return id;
-        }
-
-        /// <summary>保留未占用名称，否则递增括号内数字后缀直至名称可用。</summary>
-        private string GetMissionName(string missionName)
-        {
-
-            if (!IsContainsMissionName(missionName))
-            {
-                return missionName;
-            }
-
-            int count = 1;
-
-            if (Regex.IsMatch(missionName, "\\([0-9]+\\)$"))
-            {
-                for (int i = missionName.Length - 1; i >= 0; i--)
-                {
-                    if (missionName[i] == '(')
-                    {
-                        string c = missionName.Substring(i + 1, missionName.Length - i - 2);
-                        count = int.Parse(c);
-
-                        missionName = missionName.Substring(0, i);
-                        break;
-                    }
-                }
-            }
-
-            missionName = missionName.TrimEnd();
-
-            string name = string.Empty;
-
-            do
-            {
-                name = string.Format("{0} ({1})", missionName, count);
-                count++;
-            } while (IsContainsMissionName(name));
-
-            return name;
-        }
-
-        /// <summary>按名称相等比较检查当前配表中的任务是否已经使用该名称。</summary>
-        private bool IsContainsMissionName(string missionName)
-        {
-            MissionsConfig config = _missionsConfig;
-            foreach (var item in config.missions)
-            {
-                if (item && item.missionName == missionName)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
 
         /// <summary>返回指定数据基类及脚本扫描到的派生类型，不过滤抽象类或保证运行任务类型有效。</summary>
         public static List<Type> GetAllMissionTypes(Type parent)

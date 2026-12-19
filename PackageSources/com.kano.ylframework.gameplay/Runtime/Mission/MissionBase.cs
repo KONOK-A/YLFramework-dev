@@ -194,13 +194,13 @@ namespace YLFramework.Mission
         }
 
         /// <summary>开启新的实例版本，并将各条件绑定到当前配表的运行参数。</summary>
-        internal void Init()
+        internal void Init(IReadOnlyDictionary<int, MissionParameter> parameters)
         {
             _version++;
             // 初始化条件
             foreach (var item in MissionConfig.conditions)
             {
-                item.Init(ConfigNameHash);
+                item.Init(parameters);
             }
         }
 

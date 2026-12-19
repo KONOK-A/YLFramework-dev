@@ -409,6 +409,34 @@ namespace YLFramework.Domain.Excel.Tests
         }
 
         [Test]
+        public void WorkbookCannotDeleteForeignEquipmentInGeneratedFolder()
+        {
+            var owner = ScriptableObject.CreateInstance<EquipmentsConfig>();
+            AssetDatabase.CreateAsset(owner, folder + "/Owner.asset");
+            var id = EquipmentsConfigController.CreateEquipmentConfigData(typeof(EquipmentExcelDerivedData), root);
+            var row = root.GetEquipmentConfigData(id);
+            row.parent = owner;
+            owner.Equipments.Add(row);
+            EditorUtility.SetDirty(row);
+            EditorUtility.SetDirty(owner);
+            AssetDatabase.SaveAssetIfDirty(row);
+            AssetDatabase.SaveAssetIfDirty(owner);
+            var assetPath = AssetDatabase.GetAssetPath(row);
+            var bytes = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(assetPath));
+            var guid = AssetDatabase.AssetPathToGUID(assetPath);
+            ExcelAuthoring.ScriptableObjectToExcel(new[] { Row(id + 1, EquipmentType.Asset) }, path, "equipments");
+
+            using var plan = Preview();
+            Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Failed));
+            Assert.That(string.Join("\n", plan.Errors), Does.Contain("归属"));
+            Assert.That(root.Equipments.Single(), Is.SameAs(row));
+            Assert.That(owner.Equipments.Single(), Is.SameAs(row));
+            Assert.That(row.parent, Is.SameAs(owner));
+            Assert.That(AssetDatabase.AssetPathToGUID(assetPath, AssetPathToGUIDOptions.OnlyExistingAssets), Is.EqualTo(guid));
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(assetPath)));
+        }
+
+        [Test]
         public void UpdatingScriptClassAtomicallyRebindsGuidAndSurvivesRefresh()
         {
             root.startId = 1000;

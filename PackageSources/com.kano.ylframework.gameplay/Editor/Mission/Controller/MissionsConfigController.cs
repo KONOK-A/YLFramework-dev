@@ -1,14 +1,10 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
-using UnityEditor.PackageManager.UI;
 using UnityEngine;
-using YLFramework.Foundation;
-using YLFramework.Attributes;
-using YLFramework.Editor.Common;
-using YLFramework.Mission;
 using YLFramework.Editor.Domain;
+using YLFramework.Mission;
 
 namespace YLFramework.Editor.Mission
 {
@@ -18,82 +14,61 @@ namespace YLFramework.Editor.Mission
 
         private static readonly List<MissionsConfig> _allConfigs = new();
 
-        /// <summary>重新扫描任务配表资产并返回共享结果列表；下次调用会清空并重填该列表。</summary>
+        /// <summary>扫描配表并返回下次调用时会清空重填的共享列表。</summary>
         public static List<MissionsConfig> GetAllConfigs() =>
             DomainAssetOwnership.FindConfigs(_allConfigs);
 
-        /// <summary>按给定数据类型创建任务对象，再交给条目创建入口登记为资产。</summary>
-        public static int CreateMissionConfigData(Type type, MissionsConfig config)
-        {
-            MissionConfigData mission = ScriptableObject.CreateInstance(type) as MissionConfigData;
-            return CreateMissionConfigData(mission, config);
-        }
+        /// <summary>在配表起始 ID 和已有最大 ID 后分配，超出整数范围时拒绝创建。</summary>
+        public static int GenerateId(MissionsConfig config) =>
+            checked(config.missions.Where(row => row).Select(row => row.id).Append(config.startId).Max() + 1);
 
-        /// <summary>为任务对象分配 ID 和默认名称，创建独立条目资产并登记到配表，未给配表时返回 -1。</summary>
-        /// <remarks>修改会标脏并清缓存；本入口不统一保存所有修改，也不提供跨文件的 Undo 或失败回滚。</remarks>
-        public static int CreateMissionConfigData(MissionConfigData mission, MissionsConfig config)
+        /// <summary>以绑定允许的数据类型创建空白条目。</summary>
+        public static int CreateMissionConfigData(Type type, MissionsConfig config) =>
+            Create(type, config, default);
+
+        internal static int Create(Type type, MissionsConfig root, (string Guid, string FullName) script)
         {
-            if (config == null)
+            if (!root)
             {
                 return -1;
             }
+            if (!DomainTypeRules.IsConcrete(root.GetDataType(), type))
+            {
+                throw new InvalidOperationException($"配表不允许创建该类型: {type}");
+            }
 
-            string assetPath = AssetDatabase.GetAssetPath(config);
-            string guid = AssetDatabase.AssetPathToGUID(assetPath);
-
-            int id = GenerateId(config);
-            mission.id = id;
-            mission.missionName = string.Format("Mission:{0}", id);
-            mission.parent = config;
-
-            string path = MissionAuthoring.GeneratedDirectory(config);
-            CreateAsset(mission, path, false);
-            config.missions.Add(mission);
-            EditorUtility.SetDirty(config);
-            config.ClearCache();
-            mission.Rename();
-            EditorUtility.SetDirty(mission);
-
-            return id;
+            return Append(root, 1, _ => (MissionConfigData)ScriptableObject.CreateInstance(type), false, script)[0];
         }
 
-        /// <summary>返回超过配表起始 ID 和现有最大任务 ID 的下一个值，不扫描其他配表。</summary>
-        public static int GenerateId(MissionsConfig config)
-        {
-            int maxId = config.startId;
+        /// <summary>接收尚未保存的独立定义，写入本根的目录并保存。禁止借用已持久化的条目。</summary>
+        public static int CreateMissionConfigData(MissionConfigData mission, MissionsConfig config) =>
+            config ? Append(config, 1, _ => mission, false, default)[0] : -1;
 
-            foreach (var item in config.missions)
+        internal static int[] Copy(MissionsConfig root, IReadOnlyList<MissionConfigData> sources) =>
+            Append(root, sources.Count, i => UnityEngine.Object.Instantiate(sources[i]), true, default);
+
+        private static int[] Append(MissionsConfig root, int count, Func<int, MissionConfigData> create, bool copy,
+            (string Guid, string FullName) script)
+        {
+            var names = copy ? root.missions.Where(row => row).Select(row => row.missionName).ToHashSet() : null;
+            return DomainAssetOwnership.Append(root, root.missions, MissionAuthoring.GeneratedDirectory(root),
+                root.GetDataType(), GenerateId(root), count, create, Initialize, root.ClearCache);
+
+            void Initialize(MissionConfigData data, int id)
             {
-                if (item && item.id > maxId)
+                data.id = id;
+                data.parent = root;
+                data.missionName = copy ? DomainAssetOwnership.CopyName(data.missionName, names, true) : $"Mission:{id}";
+                if (!string.IsNullOrEmpty(script.Guid))
                 {
-                    maxId = item.id;
+                    data.missionTypeClassFullName = script.FullName;
+                    data.missionTypeGuid = script.Guid;
                 }
             }
-
-            maxId++;
-
-            return maxId;
         }
 
-        /// <summary>必要时创建目录，以类型名生成不重名资产；ping 为 true 时同时选中并定位资产。</summary>
-        public static void CreateAsset(ScriptableObject scriptableObject, string path, bool ping = true)
-        {
-            if (!System.IO.Directory.Exists(path))
-            {
-                System.IO.Directory.CreateDirectory(path);
-                AssetDatabase.Refresh();
-            }
-
-            string name = AssetNameTools.GetName(scriptableObject.GetType().Name, path);
-            AssetDatabase.CreateAsset(scriptableObject, string.Format("{0}/{1}.asset", path, name));
-
-            if (ping)
-            {
-                Selection.activeObject = scriptableObject;
-                EditorGUIUtility.PingObject(scriptableObject);
-            }
-        }
-
+        /// <summary>在指定目录创建独立资产，可定位新建对象。</summary>
+        public static void CreateAsset(ScriptableObject scriptableObject, string path, bool ping = true) =>
+            DomainAssetOwnership.CreateAsset(scriptableObject, path, ping, ping);
     }
-
 }

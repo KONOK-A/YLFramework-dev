@@ -18,7 +18,12 @@ namespace YLFramework.Tests.Extensions.Domain
             public List<BuffBase> Buffs { get; } = new();
             public int Added;
             public int Removed;
-            public bool CanAdd(int id) => true;
+            public Action OnCanAdd;
+            public bool CanAdd(int id)
+            {
+                OnCanAdd?.Invoke();
+                return true;
+            }
             public void OnAddBuff(BuffBase buff) => Added++;
             public void OnRemoveBuff(BuffBase buff)
             {
@@ -44,6 +49,57 @@ namespace YLFramework.Tests.Extensions.Domain
             {
                 ExceptionDispatchInfo.Capture(error.InnerException).Throw();
                 throw;
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CanAddCannotMixRegistrationsWithTheSameId(bool reuseRoot)
+        {
+            var root = ScriptableObject.CreateInstance<BuffsConfig>();
+            var next = reuseRoot ? root : ScriptableObject.CreateInstance<BuffsConfig>();
+            var first = ScriptableObject.CreateInstance<BuffConfigData>();
+            var second = ScriptableObject.CreateInstance<BuffConfigData>();
+            try
+            {
+                root.name = "Domain.Buff.Original";
+                first.id = 100;
+                first.duration = 15;
+                first.buffClassFullName = typeof(Probe).FullName;
+                root.buffs.Add(first);
+                BuffManager.AddConfig(root);
+                second.id = 100;
+                second.duration = 42;
+                second.buffClassFullName = typeof(Probe).FullName;
+                var host = new Host();
+                host.OnCanAdd = () =>
+                {
+                    host.OnCanAdd = null;
+                    BuffManager.RemoveConfig(root);
+                    next.name = "Domain.Buff.Replacement";
+                    next.buffs.Clear();
+                    next.buffs.Add(second);
+                    BuffManager.AddConfig(next);
+                };
+                Assert.That(BuffManager.AddBuff(host, 100), Is.Null);
+                Assert.That(host.Buffs, Is.Empty);
+                Assert.That(host.Added, Is.Zero);
+                var added = BuffManager.AddBuff(host, 100);
+                Assert.That(added.BuffData.parent, Is.SameAs(next));
+                Assert.That(added.BuffData, Is.Not.SameAs(second));
+                Assert.That(added.Duration, Is.EqualTo(42));
+                Assert.That(host.Added, Is.EqualTo(1));
+            }
+            finally
+            {
+                BuffManager.Shutdown();
+                Object.DestroyImmediate(first);
+                Object.DestroyImmediate(second);
+                Object.DestroyImmediate(root);
+                if (!reuseRoot)
+                {
+                    Object.DestroyImmediate(next);
+                }
             }
         }
 

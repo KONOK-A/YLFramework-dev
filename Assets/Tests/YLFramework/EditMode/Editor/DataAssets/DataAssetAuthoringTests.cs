@@ -205,6 +205,21 @@ namespace YLFramework.Tests.DataAssets
         }
 
         [Test]
+        public void IndexPublishesAllOrNothing()
+        {
+            var first = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            var second = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            var last = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            first.id = 9;
+            second.id = 9;
+            last.id = 10;
+            Assert.That(() => _root.GetScriptableObjectData(500), Throws.InvalidOperationException.With.Message.Contains("9"));
+            Assert.That(() => _root.GetScriptableObjectData(10), Throws.InvalidOperationException.With.Message.Contains("9"));
+            second.id = 11;
+            Assert.That(_root.GetScriptableObjectData(10), Is.SameAs(last));
+        }
+
+        [Test]
         public void SameCountAndSameIdReferenceReplacementReturnsCurrentObject()
         {
             var first = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);

@@ -14,6 +14,17 @@ namespace YLFramework.Buff
     /// <summary>保留Single/Additive、时长与效果查询。宿主拥有Buff集合，退出显式CloseHost。</summary>
     public static class BuffManager
     {
+        // 每次登记创建独立身份，即使回调撤销后登记了相同根和 ID，也不能继续交付旧实例。
+        private sealed class Definition
+        {
+            internal BuffsConfig Root;
+            internal BuffConfigData Data;
+            internal Type RuntimeType;
+            internal int Slot;
+            internal string ClassName;
+        }
+
+        private static readonly Dictionary<int, Definition> _definitions = new();
         private static readonly List<BuffsConfig> _configs = new();
         private static readonly Dictionary<BuffsConfig, AssetLease<BuffsConfig>> _leases = new();
         private static readonly AssetLoadGroup<BuffsConfig> _configLoads = new(TryRegisterConfig,
@@ -48,7 +59,8 @@ namespace YLFramework.Buff
 
         /// <summary>校验并登记配表，不创建 Buff；直接登记的资产由调用方保持有效。</summary>
         /// <param name="config">定义、效果引用及 Buff 类型均有效，且 ID 不与其他已登记项重复的配表。</param>
-        public static void AddConfig(BuffsConfig config)
+        /// <returns>首次登记返回 true，由本次登记者负责移除。重复登记返回 false。</returns>
+        public static bool AddConfig(BuffsConfig config)
         {
             if (!config)
             {
@@ -62,11 +74,11 @@ namespace YLFramework.Buff
 
             if (_configs.Contains(config))
             {
-                return;
+                return false;
             }
 
             int generation = _configLoads.Generation;
-            var ids = new HashSet<int>();
+            var pending = new Dictionary<int, Definition>();
             foreach (var data in config.buffs)
             {
                 if (!data)
@@ -74,12 +86,19 @@ namespace YLFramework.Buff
                     throw new InvalidOperationException($"Buff配表存在空项: {config.name}");
                 }
 
-                if (!ids.Add(data.id) || GetBuffData(data.id) != null)
+                if (pending.ContainsKey(data.id) || _definitions.ContainsKey(data.id))
                 {
                     throw new InvalidOperationException($"Buff ID重复: {data.id}, 配表={config.name}");
                 }
 
-                ResolveType(data.buffClassFullName, data.id, config.name);
+                pending.Add(data.id, new Definition
+                {
+                    Root = config,
+                    Data = data,
+                    RuntimeType = ResolveType(data.buffClassFullName, data.id, config.name),
+                    Slot = pending.Count,
+                    ClassName = data.buffClassFullName
+                });
                 for (var i = 0; i < data.effects.Count; i++)
                 {
                     if (!data.effects[i])
@@ -90,19 +109,25 @@ namespace YLFramework.Buff
             }
             _configLoads.RequireCurrent(generation);
             _configs.Add(config);
+            foreach (var pair in pending)
+            {
+                _definitions.Add(pair.Key, pair.Value);
+            }
+            return true;
         }
 
         /// <summary>只同步登记已加载配表，冷资源明确抛 InProgress；根租约保留到配表或管理器关闭。</summary>
         /// <param name="resources">提供配表资产的资源系统。</param>
         /// <param name="address">Buff 配表的正式资源地址。</param>
-        public static void LoadConfig(ResourceSystem resources, ResourceAddress address)
+        public static BuffsConfig LoadConfig(ResourceSystem resources, ResourceAddress address)
         {
-            _configLoads.Load(resources, address,
+            return _configLoads.Load(resources, address,
                 "The Buff config is not loaded. Use LoadConfigAsync: ");
         }
 
         /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
-        public static async Task LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
+        /// <returns>实际登记的配表根。重复取得同一根时不增加登记或移除责任。</returns>
+        public static async Task<BuffsConfig> LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             if (resources == null)
             {
@@ -112,13 +137,17 @@ namespace YLFramework.Buff
             {
                 throw new InvalidOperationException("Buff配表正在关闭。");
             }
-            await _configLoads.LoadAsync(resources, address);
+            return await _configLoads.LoadAsync(resources, address);
         }
 
         private static bool TryRegisterConfig(AssetLease<BuffsConfig> lease)
         {
-            AddConfig(lease.Asset);
-            return _leases.TryAdd(lease.Asset, lease);
+            if (!AddConfig(lease.Asset))
+            {
+                return false;
+            }
+            _leases.Add(lease.Asset, lease);
+            return true;
         }
 
         /// <summary>按资产名称查找已登记配表，未找到时返回 null。</summary>
@@ -133,6 +162,15 @@ namespace YLFramework.Buff
             }
 
             _configs.Remove(config);
+            // 回调中可以重新登记其他根，先撤销本根全部 ID，再执行宿主清理。
+            foreach (var pair in new List<KeyValuePair<int, Definition>>(_definitions))
+            {
+                if (ReferenceEquals(pair.Value.Root, config))
+                {
+                    _definitions.Remove(pair.Key);
+                }
+            }
+
             var errors = new List<Exception>();
             _depth++;
             try
@@ -180,27 +218,17 @@ namespace YLFramework.Buff
                 throw new AggregateException(errors);
             }
         }
-        /// <summary>从已登记配表中查找共享定义，未命中时返回 null。</summary>
-        private static BuffConfigData GetBuffData(int id)
-        {
-            foreach (var config in _configs)
-            {
-                foreach (var data in config.buffs)
-                {
-                    if (data && data.id == id)
-                    {
-                        return data;
-                    }
-                }
-            }
+        private static bool IsCurrent(int id, Definition entry) =>
+            entry != null && _definitions.TryGetValue(id, out var current) && ReferenceEquals(current, entry) &&
+            entry.Root && entry.Data && entry.Data.id == id && entry.Data.buffClassFullName == entry.ClassName &&
+            entry.Root.buffs != null && entry.Slot < entry.Root.buffs.Count &&
+            ReferenceEquals(entry.Root.buffs[entry.Slot], entry.Data);
 
-            return null;
-        }
         /// <summary>解析可构造的 BuffBase 具体类型，并在失败信息中附带定义来源。</summary>
         private static Type ResolveType(string name, int id, string config)
         {
             var type = AssemblyTool.GetType(name);
-            if (type == null || type.IsAbstract || !typeof(BuffBase).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null)
+            if (type == null || type.IsAbstract || type.ContainsGenericParameters || !typeof(BuffBase).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null)
             {
                 throw new InvalidOperationException($"Buff类型无效: ID={id}, 配表={config}, class={name}");
             }
@@ -215,13 +243,7 @@ namespace YLFramework.Buff
         /// <returns>完成添加且回调后仍有效的实例；许可拒绝、宿主无效或添加中被移除时返回 null。</returns>
         public static BuffBase AddBuff(IAddableBuff host, int id, object userData = null)
         {
-            var data = GetBuffData(id);
-            if (!data)
-            {
-                throw new InvalidOperationException($"Buff配置不存在: {id}");
-            }
-
-            return AddBuff(host, id, data.duration, userData);
+            return AddBuffCore(host, id, null, userData);
         }
         /// <summary>按指定持续时间添加独立实例；同宿主同 ID 的嵌套添加会抛错。</summary>
         /// <param name="host">持有已初始化列表的宿主；null、已销毁或层级停用的组件宿主不添加。</param>
@@ -229,8 +251,16 @@ namespace YLFramework.Buff
         /// <param name="duration">本次持续秒数；小于等于零时不按时间自动移除。</param>
         /// <param name="userData">传给本次实例的业务数据，管理器不负责释放。</param>
         /// <returns>回调后仍挂接的实例；被拒绝或中途失效时返回 null，异常继续向调用方传播。</returns>
-        public static BuffBase AddBuff(IAddableBuff host, int id, float duration, object userData = null)
+        public static BuffBase AddBuff(IAddableBuff host, int id, float duration, object userData = null) =>
+            AddBuffCore(host, id, duration, userData);
+
+        private static BuffBase AddBuffCore(IAddableBuff host, int id, float? duration, object userData)
         {
+            if (!_definitions.TryGetValue(id, out var entry) || !IsCurrent(id, entry))
+            {
+                throw new InvalidOperationException($"Buff配置不存在或已改变，请重新登记: {id}");
+            }
+
             if (host == null)
             {
                 return null;
@@ -262,26 +292,21 @@ namespace YLFramework.Buff
             ObjectPool<BuffBase> pool = null;
             try
             {
-                if (!host.CanAdd(id) || _cancelledAdds.Contains(host))
+                if (!host.CanAdd(id) || _isStopping || _cancelledAdds.Contains(host) || !IsCurrent(id, entry))
                 {
                     return null;
                 }
 
-                var definition = GetBuffData(id);
-                if (!definition)
-                {
-                    throw new InvalidOperationException($"Buff配置不存在: {id}");
-                }
-
-                var owner = _configs.Find(config => config.buffs.Contains(definition));
-                var type = ResolveType(definition.buffClassFullName, id, definition.parent ? definition.parent.name : "(unparented)");
+                var definition = entry.Data;
+                var owner = entry.Root;
+                var type = entry.RuntimeType;
                 if (!_pools.TryGetValue(type, out pool))
                 {
                     pool = new ObjectPool<BuffBase>(() => (BuffBase)Activator.CreateInstance(type), reset: value => value.ClearRuntime());
                     _pools.Add(type, pool);
                 }
                 buff = pool.Allocate();
-                if (_isStopping || _cancelledAdds.Contains(host) || !_configs.Contains(owner))
+                if (_isStopping || _cancelledAdds.Contains(host) || !IsCurrent(id, entry))
                 {
                     _pending.Add((buff, pool));
                     return null;
@@ -296,14 +321,14 @@ namespace YLFramework.Buff
 
                 buff.ResetData();
                 buff.Owner = host;
-                buff.Duration = duration;
+                buff.Duration = duration ?? buff.BuffData.duration;
                 buff.UserData = userData;
-                if (_isStopping || _cancelledAdds.Contains(host) || !_configs.Contains(owner))
+                if (_isStopping || _cancelledAdds.Contains(host) || !IsCurrent(id, entry))
                 {
                     _pending.Add((buff, pool));
                     return null;
                 }
-                if (!buff.CanAdd())
+                if (!buff.CanAdd() || _isStopping || _cancelledAdds.Contains(host) || !IsCurrent(id, entry))
                 {
                     _pending.Add((buff, pool));
                     return null;
@@ -313,7 +338,7 @@ namespace YLFramework.Buff
                     RemoveBuff(host, id);
                 }
 
-                if (_isStopping || _closing.Contains(host) || _cancelledAdds.Contains(host) || !_configs.Contains(owner))
+                if (_isStopping || _closing.Contains(host) || _cancelledAdds.Contains(host) || !IsCurrent(id, entry))
                 {
                     _pending.Add((buff, pool));
                     return null;
@@ -741,6 +766,7 @@ namespace YLFramework.Buff
                 }
 
                 _leases.Clear();
+                _definitions.Clear();
                 _configs.Clear();
                 _effects.Clear();
                 _isStopping = false;

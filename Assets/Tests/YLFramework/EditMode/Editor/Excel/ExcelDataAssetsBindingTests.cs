@@ -62,6 +62,59 @@ namespace YLFramework.Tests.Extensions.Data
             }
         }
         [Test]
+        public void OneWorkbookEntryWithAndWithoutLocalization()
+        {
+            foreach (var assembly in new[] { typeof(DataAssetsExcelCommands).Assembly, typeof(global::YLFramework.Resource.ResourceSystem).Assembly })
+            {
+                Assert.That(assembly.GetReferencedAssemblies().Any(reference =>
+                    reference.Name.StartsWith("YLFramework.Localization", StringComparison.Ordinal) ||
+                    reference.Name.StartsWith("Unity.Localization", StringComparison.Ordinal)), Is.False);
+            }
+
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, _workbook);
+            Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Applied));
+            var expected = _root.GetScriptableObjectData<ExcelBoundDataFixture>(1);
+            Assert.That(expected.power, Is.EqualTo(42));
+            var output = Path.ChangeExtension(_workbook, ".round-trip.xlsx");
+            try
+            {
+                DataAssetsExcelCommands.Export(_root, output);
+                using var echo = DataAssetsExcelCommands.PreviewImport(_root, output);
+                Assert.That(echo.Errors, Is.Empty);
+                Assert.That(echo.Commit(true), Is.EqualTo(ExcelCommitResult.Applied));
+                Assert.That(_root.GetScriptableObjectData(1), Is.SameAs(expected));
+                Assert.That(expected.power, Is.EqualTo(42));
+            }
+            finally
+            {
+                DataAssetsWorkbookMemory.Forget(_root);
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void MissingOrConflictingIdsCannotPublishPartialRows(bool missing)
+        {
+            string workbook = Path.ChangeExtension(_workbook, ".invalid.xlsx");
+            if (missing)
+            {
+                ExcelAuthoringTests.WriteWorkbook(workbook, new[] { "power" }, new[] { "int" }, new object[] { 5 });
+            }
+            else
+            {
+                ExcelAuthoringTests.WriteWorkbook(workbook, new[] { "id", "power" }, new[] { "int", "int" },
+                    new object[] { 1, 5 }, new object[] { 1, 6 });
+            }
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, workbook);
+            Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Failed));
+            Assert.That(plan.Errors, Is.Not.Empty);
+            Assert.That(_root.configs, Is.Empty);
+            Assert.That(AssetDatabase.IsValidFolder(_entries), Is.False);
+            var rootPath = global::YLFramework.Testing.PackageTestPaths.Physical(AssetDatabase.GetAssetPath(_root));
+            Assert.That(File.ReadAllBytes(rootPath), Is.EqualTo(_original));
+        }
+
+        [Test]
         public void BaseListUsesBoundDerivedFieldsAndCreatesOwnedFolderOnlyAfterConfirmation()
         {
             using (var plan = DataAssetsExcelCommands.PreviewImport(_root, _workbook))

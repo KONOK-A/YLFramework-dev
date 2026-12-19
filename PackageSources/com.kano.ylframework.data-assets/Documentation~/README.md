@@ -108,7 +108,7 @@ Debug.Log(registration.Config.name);
 
 编辑条目名称或 ID 后可直接点击顶栏「保存」。外部引用在当前配表窗口中只读，可从可编辑配表的列表右键解除引用，或通过「定位资产」找到原资产。
 
-需要工作簿时，安装 Excel 包并打开 `YLFramework/数据/Excel 数据工作簿`。工作簿路径只按根 GUID 保存到本机 `EditorPrefs`。MiniExcel 和 Excel Editor 后端归 Excel 包所有。
+需要工作簿时，安装 Excel 包并打开 `YLFramework/数据/Excel 数据工作簿`。工作簿路径只按根 GUID 保存到本机 `EditorPrefs`。MiniExcel 和 Excel Editor 后端归 Excel 包所有。安装 Localization 包并添加官方本地化引用字段后，继续使用同一工作簿窗口。引用将由选装适配器在导入、导出时检查。
 
 ## 字段与地址
 

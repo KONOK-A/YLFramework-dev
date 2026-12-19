@@ -72,11 +72,30 @@ namespace YLFramework.Integrations.Excel.Editor
                 throw new ArgumentNullException(nameof(plan));
             }
 
-            var window = ScriptableObject.CreateInstance<ExcelPreviewWindow>();
-            window.SetPlan(plan);
-            window.SetContext(sourcePath, targetAssetPath);
-            window.ShowUtility();
-            return window;
+            ExcelPreviewWindow window = null;
+            try
+            {
+                window = ScriptableObject.CreateInstance<ExcelPreviewWindow>();
+                window.SetPlan(plan);
+                window.SetContext(sourcePath, targetAssetPath);
+                window.ShowUtility();
+                return window;
+            }
+            catch
+            {
+                try
+                {
+                    if (window)
+                    {
+                        window.Close();
+                    }
+                }
+                finally
+                {
+                    plan.Dispose();
+                }
+                throw;
+            }
         }
         // 取得整本工作簿的输出路径，取消选择或拒绝覆盖时返回空字符串。
         private static string SavePath()

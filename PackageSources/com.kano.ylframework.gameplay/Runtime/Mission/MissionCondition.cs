@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Newtonsoft.Json;
 using UnityEngine;
 using YLFramework.Events;
@@ -77,8 +78,6 @@ namespace YLFramework.Mission
 
 
         private bool _isMet = false;
-
-        private int _configName;
 
         private int _paramNameHash;
         [NonSerialized] private MissionParameter _parameter;
@@ -198,11 +197,11 @@ namespace YLFramework.Mission
         #region 方法
 
         /// <summary>解析参数名称哈希，并绑定指定配表的运行参数。</summary>
-        internal void Init(int configNameHash)
+        internal void Init(IReadOnlyDictionary<int, MissionParameter> parameters)
         {
-            this._configName = configNameHash;
             _paramNameHash = MissionManager.StringToHash(paramName);
-            Bind(MissionManager.GetMissionParam(configNameHash, _paramNameHash));
+            parameters.TryGetValue(_paramNameHash, out var parameter);
+            Bind(parameter);
         }
 
         /// <summary>释放旧绑定与回调，订阅新参数，并立即计算条件状态。</summary>

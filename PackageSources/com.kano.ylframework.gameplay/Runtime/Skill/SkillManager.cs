@@ -15,6 +15,17 @@ namespace YLFramework.Skill
     /// <remarks>源配表只提供定义；每次装备分配池化技能及配置副本，并在移除时统一清理。批量操作不保证原子回滚。</remarks>
     public static class SkillManager
     {
+        // 每次登记创建独立身份，即使回调撤销后登记了相同根和 ID，也不能继续交付旧实例。
+        private sealed class Definition
+        {
+            internal SkillsConfig Root;
+            internal SkillConfigData Data;
+            internal Type RuntimeType;
+            internal int Slot;
+            internal string ClassName;
+        }
+
+        private static readonly Dictionary<int, Definition> _definitions = new();
         private static readonly Dictionary<string, SkillsConfig> _configs = new(StringComparer.Ordinal);
         private static readonly Dictionary<SkillsConfig, AssetLease<SkillsConfig>> _leases = new();
         private static readonly AssetLoadGroup<SkillsConfig> _configLoads = new(TryRegisterConfig,
@@ -46,7 +57,8 @@ namespace YLFramework.Skill
 
         /// <summary>校验技能 ID 和运行类型后登记源配表；同一资产重复登记无操作，不同同名资产会抛错。</summary>
         /// <remarks>本入口不创建技能实例，也不接管调用方的资源租约。</remarks>
-        public static void AddConfig(SkillsConfig config)
+        /// <returns>首次登记返回 true，由本次登记者负责移除。重复登记返回 false。</returns>
+        public static bool AddConfig(SkillsConfig config)
         {
             if (!config)
             {
@@ -58,17 +70,16 @@ namespace YLFramework.Skill
                 throw new InvalidOperationException("技能配表正在关闭。");
             }
 
-            if (_configs.TryGetValue(config.name, out var existing))
+            if (_configs.ContainsValue(config))
             {
-                if (existing == config)
-                {
-                    return;
-                }
-
+                return false;
+            }
+            if (_configs.ContainsKey(config.name))
+            {
                 throw new InvalidOperationException($"技能配表名称重复: {config.name}");
             }
             int generation = _configLoads.Generation;
-            var ids = new HashSet<int>();
+            var pending = new Dictionary<int, Definition>();
             foreach (var data in config.skills)
             {
                 if (!data)
@@ -76,27 +87,40 @@ namespace YLFramework.Skill
                     throw new InvalidOperationException($"技能配表 {config.name} 存在空条目。");
                 }
 
-                if (!ids.Add(data.id) || GetSkillInfo(data.id) != null)
+                if (pending.ContainsKey(data.id) || _definitions.ContainsKey(data.id))
                 {
                     throw new InvalidOperationException($"技能ID重复: {data.id}, 配表: {config.name}");
                 }
 
-                ResolveType(data.skillClassFullName, data.id, config.name);
+                pending.Add(data.id, new Definition
+                {
+                    Root = config,
+                    Data = data,
+                    RuntimeType = ResolveType(data.skillClassFullName, data.id, config.name),
+                    Slot = pending.Count,
+                    ClassName = data.skillClassFullName
+                });
             }
             _configLoads.RequireCurrent(generation);
             _configs.Add(config.name, config);
+            foreach (var pair in pending)
+            {
+                _definitions.Add(pair.Key, pair.Value);
+            }
+            return true;
         }
 
         /// <summary>只同步登记已加载配表，冷资源明确抛 InProgress；根租约保留到配表或管理器关闭。</summary>
         /// <remarks>同一资产已有管理器租约时释放本次取得的租约；登记失败也释放本次租约。</remarks>
-        public static void LoadConfig(ResourceSystem resources, ResourceAddress address)
+        public static SkillsConfig LoadConfig(ResourceSystem resources, ResourceAddress address)
         {
-            _configLoads.Load(resources, address,
+            return _configLoads.Load(resources, address,
                 "The Skill config is not loaded. Use LoadConfigAsync: ");
         }
 
         /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
-        public static async Task LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
+        /// <returns>实际登记的配表根。重复取得同一根时不增加登记或移除责任。</returns>
+        public static async Task<SkillsConfig> LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             if (resources == null)
             {
@@ -106,13 +130,17 @@ namespace YLFramework.Skill
             {
                 throw new InvalidOperationException("技能配表正在关闭。");
             }
-            await _configLoads.LoadAsync(resources, address);
+            return await _configLoads.LoadAsync(resources, address);
         }
 
         private static bool TryRegisterConfig(AssetLease<SkillsConfig> lease)
         {
-            AddConfig(lease.Asset);
-            return _leases.TryAdd(lease.Asset, lease);
+            if (!AddConfig(lease.Asset))
+            {
+                return false;
+            }
+            _leases.Add(lease.Asset, lease);
+            return true;
         }
 
         /// <summary>按登记时的资产名称取得源配表；未登记或名称为 null 时返回 null。</summary>
@@ -144,6 +172,15 @@ namespace YLFramework.Skill
             if (key != null)
             {
                 _configs.Remove(key);
+            }
+
+            // 回调中可以重新登记其他根，先撤销本根全部 ID，再执行宿主清理。
+            foreach (var pair in new List<KeyValuePair<int, Definition>>(_definitions))
+            {
+                if (ReferenceEquals(pair.Value.Root, config))
+                {
+                    _definitions.Remove(pair.Key);
+                }
             }
 
             var errors = new List<Exception>();
@@ -200,28 +237,17 @@ namespace YLFramework.Skill
             }
         }
 
-        /// <summary>遍历已登记配表，取得指定 ID 的源技能定义。</summary>
-        private static SkillConfigData GetSkillInfo(int id)
-        {
-            foreach (var config in _configs.Values)
-            {
-                foreach (var data in config.skills)
-                {
-                    if (data && data.id == id)
-                    {
-                        return data;
-                    }
-                }
-            }
-
-            return null;
-        }
+        private static bool IsCurrent(int id, Definition entry) =>
+            entry != null && _definitions.TryGetValue(id, out var current) && ReferenceEquals(current, entry) &&
+            entry.Root && entry.Data && entry.Data.id == id && entry.Data.skillClassFullName == entry.ClassName &&
+            entry.Root.skills != null && entry.Slot < entry.Root.skills.Count &&
+            ReferenceEquals(entry.Root.skills[entry.Slot], entry.Data);
 
         /// <summary>解析技能类型并要求其为带公共无参构造器的非抽象 SkillBase 派生类。</summary>
         private static Type ResolveType(string name, int id, string config)
         {
             var type = AssemblyTool.GetType(name);
-            if (type == null || type.IsAbstract || !typeof(SkillBase).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null)
+            if (type == null || type.IsAbstract || type.ContainsGenericParameters || !typeof(SkillBase).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null)
             {
                 throw new InvalidOperationException($"技能类型无效: ID={id}, 配表={config}, class={name}");
             }
@@ -249,23 +275,14 @@ namespace YLFramework.Skill
                 throw new InvalidOperationException($"技能已装备: {skillId}");
             }
 
-            var definition = GetSkillInfo(skillId);
-            if (!definition)
+            if (!_definitions.TryGetValue(skillId, out var entry) || !IsCurrent(skillId, entry))
             {
-                throw new InvalidOperationException($"技能配置不存在: {skillId}");
+                throw new InvalidOperationException($"技能配置不存在或已改变，请重新登记: {skillId}");
             }
 
-            SkillsConfig owner = null;
-            foreach (var config in _configs.Values)
-            {
-                if (config.skills.Contains(definition))
-                {
-                    owner = config;
-                    break;
-                }
-            }
-
-            var type = ResolveType(definition.skillClassFullName, skillId, definition.parent ? definition.parent.name : "(unparented)");
+            var definition = entry.Data;
+            var owner = entry.Root;
+            var type = entry.RuntimeType;
             if (!_pools.TryGetValue(type, out var pool))
             {
                 pool = new ObjectPool<SkillBase>(() => (SkillBase)Activator.CreateInstance(type), reset: skill => skill.ClearRuntime());
@@ -277,7 +294,7 @@ namespace YLFramework.Skill
             try
             {
                 skill = pool.Allocate();
-                if (_cancelledAdds.Contains(host) || !_configs.ContainsValue(owner))
+                if (_cancelledAdds.Contains(host) || !IsCurrent(skillId, entry))
                 {
                     _pending.Add((skill, pool));
                     return null;
@@ -286,7 +303,7 @@ namespace YLFramework.Skill
                 skill.SkillData.parent = owner;
                 skill.Releaser = host;
                 skill.ResetData();
-                if (_isStopping || _cancelledAdds.Contains(host) || !_configs.ContainsValue(owner))
+                if (_isStopping || _cancelledAdds.Contains(host) || !IsCurrent(skillId, entry))
                 {
                     _pending.Add((skill, pool));
                     return null;
@@ -633,6 +650,7 @@ namespace YLFramework.Skill
                 }
 
                 _leases.Clear();
+                _definitions.Clear();
                 _configs.Clear();
                 _isStopping = false;
             }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
@@ -46,6 +47,96 @@ namespace YLFramework.Tests.Extensions.Domain
 
         private sealed class FixtureMission : MissionBase
         {
+        }
+
+        [TestCase(typeof(SkillsConfig))]
+        [TestCase(typeof(BuffsConfig))]
+        [TestCase(typeof(MissionsConfig))]
+        public void IndexPublishesAllOrNothing(Type rootType)
+        {
+            var root = ScriptableObject.CreateInstance(rootType);
+            try
+            {
+                switch (root)
+                {
+                    case SkillsConfig skills:
+                        CheckIndex(skills.skills, skills.GetSkillConfigData, (row, id) => row.id = id);
+                        break;
+                    case BuffsConfig buffs:
+                        CheckIndex(buffs.buffs, buffs.GetBuffData, (row, id) => row.id = id);
+                        break;
+                    case MissionsConfig missions:
+                        CheckIndex(missions.missions, missions.GetMissionConfigData, (row, id) => row.id = id);
+                        break;
+                    default:
+                        Assert.Fail(rootType.FullName);
+                        break;
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        private static void CheckIndex<T>(List<T> rows, Func<int, T> find, Action<T, int> setId)
+            where T : ScriptableObject
+        {
+            var first = ScriptableObject.CreateInstance<T>();
+            var duplicate = ScriptableObject.CreateInstance<T>();
+            var last = ScriptableObject.CreateInstance<T>();
+            var replacement = ScriptableObject.CreateInstance<T>();
+            try
+            {
+                setId(first, 9);
+                setId(duplicate, 9);
+                setId(last, 10);
+                rows.AddRange(new[] { first, duplicate, last });
+                var missing = Assert.Catch(() => find(500));
+                var existing = Assert.Catch(() => find(10));
+                Assert.That(missing.Message, Does.Contain("9"));
+                Assert.That(existing.Message, Does.Contain("9"));
+                setId(duplicate, 11);
+                Assert.That(find(10), Is.SameAs(last));
+                setId(last, 12);
+                Assert.That(find(10), Is.Null);
+                Assert.That(find(12), Is.SameAs(last));
+                setId(replacement, 12);
+                rows[2] = replacement;
+                Assert.That(find(12), Is.SameAs(replacement));
+            }
+            finally
+            {
+                Object.DestroyImmediate(first);
+                Object.DestroyImmediate(duplicate);
+                Object.DestroyImmediate(last);
+                Object.DestroyImmediate(replacement);
+            }
+        }
+
+        [Test]
+        public void ParameterIndexPublishesAllOrNothing()
+        {
+            var root = ScriptableObject.CreateInstance<MissionsConfig>();
+            try
+            {
+                root.parameters.Add(new MissionParameter { name = "score" });
+                root.parameters.Add(new MissionParameter { name = "score" });
+                var last = new MissionParameter { name = "count" };
+                root.parameters.Add(last);
+                Assert.That(Assert.Catch(() => root.GetMissionParam("missing")).Message, Does.Contain("score"));
+                Assert.That(Assert.Catch(() => root.GetMissionParam("count")).Message, Does.Contain("score"));
+                root.parameters[1].name = "damage";
+                Assert.That(root.GetMissionParam("count"), Is.SameAs(last));
+                last.name = "total";
+                Assert.That(root.GetMissionParam("count"), Is.Null);
+                root.parameters[2] = new MissionParameter { name = "total" };
+                Assert.That(root.GetMissionParam("total"), Is.SameAs(root.parameters[2]));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
         }
 
         [TestCase(typeof(SkillsConfig), typeof(SkillConfigData), typeof(SkillBase), typeof(FixtureSkill),
@@ -219,6 +310,8 @@ namespace YLFramework.Tests.Extensions.Domain
             });
 
             Assert.That(index.Resolve("stale", type.FullName).Guid, Is.Null);
+            Assert.That(index.GuidForClass(type.FullName), Is.Empty);
+            Assert.That(index.GuidForClass(typeof(FixtureBuff).FullName), Is.Empty);
             Assert.That(index.Resolve("other", typeof(FixtureBuff).FullName).Guid, Is.Null);
             Assert.That(index.Resolve("first", null), Is.EqualTo(("first", type.FullName)));
         }
@@ -245,6 +338,57 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(tree.VisibleSelection(), Is.Empty);
             tree.searchString = string.Empty;
             Assert.That(tree.VisibleSelection(), Is.EqualTo(new[] { 202 }));
+        }
+
+        [Test]
+        public void CreationRejectsPersistentInputAndBatchOverflowPublishesNothing()
+        {
+            var root = ScriptableObject.CreateInstance<SkillsConfig>();
+            AssetDatabase.CreateAsset(root, _folder + "/root.asset");
+            var other = ScriptableObject.CreateInstance<SkillsConfig>();
+            AssetDatabase.CreateAsset(other, _folder + "/other.asset");
+            var borrowed = AddSkill(other, 7, "借用");
+            Assert.Throws<InvalidOperationException>(() => SkillsConfigController.CreateSkillConfigData(borrowed, root));
+            Assert.That(borrowed.parent, Is.SameAs(other));
+            Assert.That(borrowed.id, Is.EqualTo(7));
+            Assert.That(borrowed.skillName, Is.EqualTo("借用"));
+            root.startId = int.MaxValue - 1;
+            Assert.Throws<OverflowException>(() => SkillsConfigController.Copy(root, new[] { borrowed, borrowed }));
+            Assert.That(root.skills, Is.Empty);
+            Assert.That(AssetDatabase.IsValidFolder(SkillsConfigController.GetSkillConfigDataPath(root)), Is.False);
+            Assert.That(other.skills.Single(), Is.SameAs(borrowed));
+        }
+
+        [Test]
+        public void ScriptChoiceAndCopyNamesAreSavedInTheFirstAssetVersion()
+        {
+            var root = ScriptableObject.CreateInstance<BuffsConfig>();
+            var path = _folder + "/buffs.asset";
+            AssetDatabase.CreateAsset(root, path);
+            var type = typeof(BuffBase);
+            var script = DomainScriptIndex.Rescan(type).Resolve(null, type.FullName);
+            Assert.That(script.Guid, Is.Not.Empty);
+            int id = BuffsConfigController.Create(typeof(BuffConfigData), root, script);
+            var source = root.GetBuffData(id);
+            var ids = BuffsConfigController.Copy(root, new[] { source, source });
+            Assert.That(ids, Is.EqualTo(new[] { id + 1, id + 2 }));
+            Assert.That(EditorUtility.IsDirty(root), Is.False);
+            foreach (var data in root.buffs)
+            {
+                Assert.That(EditorUtility.IsDirty(data), Is.False);
+                AssetDatabase.ImportAsset(AssetDatabase.GetAssetPath(data),
+                    ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            }
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            root = AssetDatabase.LoadAssetAtPath<BuffsConfig>(path);
+            Assert.That(root.buffs.Select(data => data.buffName),
+                Is.EqualTo(new[] { $"Buff:{id}", $"Buff:{id} (1)", $"Buff:{id} (2)" }));
+            foreach (var data in root.buffs)
+            {
+                Assert.That(data.parent, Is.SameAs(root));
+                Assert.That(data.buffClassGuid, Is.EqualTo(script.Guid));
+                Assert.That(data.buffClassFullName, Is.EqualTo(script.FullName));
+            }
         }
 
         [Test]
