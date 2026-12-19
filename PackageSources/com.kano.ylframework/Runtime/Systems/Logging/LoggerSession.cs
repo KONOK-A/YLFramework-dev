@@ -27,6 +27,7 @@ namespace YLFramework.Logging
         private readonly string _directory;
         private StreamWriter _writer;
         private bool _hasFileFailure;
+        private readonly bool _isManaged;
         private bool _isDisposed;
         private Action<LogType, string> _onLog;
         private Exception _lastError;
@@ -37,7 +38,13 @@ namespace YLFramework.Logging
         /// <param name="destination">接收通过控制台过滤日志的目标处理器，不能为 null；会话不负责释放它。</param>
         /// <param name="options">待复制的配置，不能为 null；开启文件输出时必须提供非空白目录。</param>
         public LoggerSession(ILogHandler destination, LoggerOptions options)
+            : this(destination, options, isManaged: false)
         {
+        }
+
+        internal LoggerSession(ILogHandler destination, LoggerOptions options, bool isManaged)
+        {
+            _isManaged = isManaged;
             _destination = destination ?? throw new ArgumentNullException(nameof(destination));
             if (options == null)
             {
@@ -273,7 +280,17 @@ namespace YLFramework.Logging
         }
 
         /// <summary>幂等关闭文件并清空事件，不释放借用的目标处理器，也不修改 Unity 当前日志处理器。</summary>
+        /// <exception cref="InvalidOperationException">当前会话由 LoggerManager 管理，须由启用者调用 Disable。</exception>
         public void Dispose()
+        {
+            if (_isManaged && !IsDisposed)
+            {
+                throw new InvalidOperationException("请由启用者调用 LoggerManager.Disable(session) 关闭日志会话。");
+            }
+            Close();
+        }
+
+        internal void Close()
         {
             lock (_gate)
             {

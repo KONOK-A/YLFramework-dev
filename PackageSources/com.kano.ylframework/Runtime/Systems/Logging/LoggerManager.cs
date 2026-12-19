@@ -14,26 +14,25 @@ namespace YLFramework.Logging
         private ILogHandler _previous;
 
         /// <summary>注册执行会话重置清理，不在静态初始化时自动安装日志处理器。</summary>
-        static LoggerManager() => SingletonSessionState.RegisterSessionReset(Disable);
+        static LoggerManager() => SingletonSessionState.RegisterSessionReset(ResetSession);
+
+        private static void ResetSession() => Disable(_current);
+
         /// <summary>是否仍登记着当前会话；不保证其他代码尚未替换 Unity 当前日志处理器。</summary>
         public static bool IsEnabled => _current != null;
-        /// <summary>已登记的日志会话；未启用或释放后为 null，读取不会自动创建宿主。</summary>
+        /// <summary>借用已登记的日志会话供观察及订阅，读取不创建宿主；只有启用者负责关闭。</summary>
         public static LoggerSession Current => _current;
 
-        /// <summary>当前会话重复启用返回同一对象，不重复安装。更换配置先 Disable。</summary>
-        /// <param name="options">会话配置；null 使用不写文件的默认配置，目录未提供时取持久化路径下的日志目录。</param>
-        /// <returns>持有跨场景宿主的当前日志会话，借用启用前的处理器作为输出目标。</returns>
-        /// <remarks>仅在有效运行会话的主线程显式调用；重复启用忽略新配置，不重新接管被外部替换的处理器。</remarks>
-        public static LoggerSession Enable(LoggerOptions options = null)
+        /// <summary>在主线程显式安装日志处理器。启用者负责按本次会话身份关闭，观察者只借用 Current。</summary>
+        /// <param name="session">新建的会话，未启用时为 null。</param>
+        /// <param name="options">本次会话配置，默认不写文件；未指定目录时使用持久化路径下的日志目录。</param>
+        /// <returns>安装成功时返回 true。已有会话或当前无法运行时返回 false，不替换已有处理器。</returns>
+        public static bool TryEnable(out LoggerSession session, LoggerOptions options = null)
         {
-            if (!SingletonSessionState.CanRunExecution)
+            session = null;
+            if (_current != null || !SingletonSessionState.CanRunExecution)
             {
-                throw new InvalidOperationException("Logger只能在有效Play会话中显式启用。");
-            }
-
-            if (_current != null)
-            {
-                return _current;
+                return false;
             }
 
             options ??= new LoggerOptions();
@@ -45,23 +44,24 @@ namespace YLFramework.Logging
                 FileFilter = options.FileFilter
             };
             var previous = Debug.unityLogger.logHandler;
-            var session = new LoggerSession(previous, resolved);
+            var created = new LoggerSession(previous, resolved, isManaged: true);
             GameObject obj = null;
             try
             {
                 obj = new GameObject("YLFramework.Logging.LoggerManager");
                 var host = obj.AddComponent<LoggerManager>();
                 host._previous = previous;
-                host._session = session;
+                host._session = created;
                 DontDestroyOnLoad(obj);
+                Debug.unityLogger.logHandler = created;
                 _host = host;
-                _current = session;
-                Debug.unityLogger.logHandler = session;
-                return session;
+                _current = created;
+                session = created;
+                return true;
             }
             catch
             {
-                session.Dispose();
+                created.Close();
                 if (obj)
                 {
                     Destroy(obj);
@@ -72,8 +72,15 @@ namespace YLFramework.Logging
         }
 
         /// <summary>在主线程关闭本方会话并销毁本方宿主；仅当 Unity 仍使用本方处理器时恢复前一个处理器。</summary>
-        public static void Disable()
+        /// <param name="session">本次启用成功时取得的会话。</param>
+        /// <returns>仅关闭匹配的当前会话。传入 null、旧会话或独立会话时返回 false。</returns>
+        public static bool Disable(LoggerSession session)
         {
+            if (session == null || !ReferenceEquals(_current, session))
+            {
+                return false;
+            }
+
             var host = _host;
             _host = null;
             if (host)
@@ -83,9 +90,10 @@ namespace YLFramework.Logging
             }
             else
             {
-                _current?.Dispose();
+                session.Close();
                 _current = null;
             }
+            return true;
         }
 
         /// <summary>释放本宿主的会话并清理匹配的静态引用，不覆盖其他代码后来安装的处理器。</summary>
@@ -103,7 +111,7 @@ namespace YLFramework.Logging
                 Debug.unityLogger.logHandler = _previous;
             }
 
-            session.Dispose();
+            session.Close();
             if (ReferenceEquals(_current, session))
             {
                 _current = null;

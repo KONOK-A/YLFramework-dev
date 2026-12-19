@@ -18,6 +18,7 @@ namespace YLFramework.Tests.LoggingOnly
         private bool _enabled;
         private EnterPlayModeOptions _options;
         private string _directory;
+        private LoggerSession _session;
 
         [UnityTearDown]
         public IEnumerator Cleanup()
@@ -30,7 +31,8 @@ namespace YLFramework.Tests.LoggingOnly
             {
                 yield return new ExitPlayMode();
             }
-            LoggerManager.Disable();
+            LoggerManager.Disable(_session);
+            _session = null;
             EditorSettings.enterPlayModeOptions = _options;
             EditorSettings.enterPlayModeOptionsEnabled = _enabled;
             if (_directory != null && Directory.Exists(_directory))
@@ -58,7 +60,9 @@ namespace YLFramework.Tests.LoggingOnly
             {
                 yield return new EnterPlayMode(false);
                 Assert.That(LoggerManager.IsEnabled, Is.False, "Entry must not reuse a previous session.");
-                var session = LoggerManager.Enable(new LoggerOptions { WriteToFile = true, Directory = _directory });
+                Assert.That(LoggerManager.TryEnable(out _session,
+                    new LoggerOptions { WriteToFile = true, Directory = _directory }), Is.True);
+                var session = _session;
                 session.LogFormat(LogType.Log, null, "main-only-logging-round-{0}", round);
                 string file = session.LogFilePath;
                 Assert.That(File.Exists(file), Is.True);
