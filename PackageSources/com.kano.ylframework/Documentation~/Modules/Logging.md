@@ -2,13 +2,21 @@
 
 > [文档首页](../README.md) · [安装](../Installation.md) · [架构总览](../Architecture.md)
 
-`YLFramework.Logging` 为 Unity 日志提供同步过滤、转发、订阅和可选文件输出。默认不安装处理器、不创建宿主、不写文件；应用显式决定启用时机、日志内容与输出目录。
+日志会话为 Unity 日志提供同步过滤、转发、订阅和可选文件输出。默认不安装处理器或创建日志文件。
 
-源码位于 [`Runtime/Systems/Logging/`](../../Runtime/Systems/Logging/)，属于 `YLFramework.Runtime`。业务 asmdef 引用 Runtime，无需 Root 或 Module，也不自动接管其他日志包。
+源码见 [Systems/Logging](../../Runtime/Systems/Logging/)。
+
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.Logging` |
+| 初始化 | 在有效 Play 会话的 Unity 主线程调用一次 `LoggerManager.Enable()`。 |
+| 生命周期与释放 | 应用负责 `LoggerManager.Disable()`，其他使用者只退订自己的处理器。 |
 
 ## 最小接入
 
-在有效 Play 会话的 Unity 主线程中启用一次，由应用级 owner 负责关闭。启用后仍使用 Unity `Debug` API 输出日志：
+**完整示例** 保存为 `LoggingExample.cs`，在 Play 会话中只挂载一次。已有日志会话时跳过启用，组件销毁时只关闭自己创建且仍在使用的会话。
 
 ```csharp
 using UnityEngine;
@@ -17,22 +25,34 @@ using YLFramework.Logging;
 public sealed class LoggingExample : MonoBehaviour
 {
     private LoggerSession _session;
+    private int _received;
+
+    public int ReceivedCount => System.Threading.Volatile.Read(ref _received);
 
     private void Start()
     {
-        _session = LoggerManager.Enable(); // 默认不写文件。
+        if (LoggerManager.IsEnabled)
+        {
+            return;
+        }
+
+        _session = LoggerManager.Enable();
         _session.OnLogEvent += OnLog;
         Debug.Log("日志会话已启用");
     }
 
     private void OnLog(LogType type, string message)
     {
-        // 在这里更新自己的记录，不再调用 Debug.Log，避免递归日志。
+        // 回调可能来自工作线程。只计数，避免在这里再次写日志。
+        System.Threading.Interlocked.Increment(ref _received);
     }
 
     private void OnDestroy()
     {
-        if (_session == null) return;
+        if (_session == null)
+        {
+            return;
+        }
         _session.OnLogEvent -= OnLog;
         if (ReferenceEquals(LoggerManager.Current, _session))
         {
@@ -43,18 +63,14 @@ public sealed class LoggingExample : MonoBehaviour
 }
 ```
 
-此例假定组件是唯一启用者。`Enable()` 返回共享的当前会话，不是引用计数租约；局部消费者只订阅/退订，不应关闭由应用其他 owner 启用的会话。
+`ReceivedCount` 记录本组件收到的日志条数。此例假定组件是唯一启用者。`Enable()` 返回共享的当前会话，不是引用计数租约；局部消费者只订阅/退订，不应关闭由应用其他 owner 启用的会话。
 
 ## 文件与过滤配置
 
-业务启动方法内可显式开启文件，并分别选择控制台和文件保留的类型：
+**方法片段** 在上例文件顶部添加 `using System.Collections.Generic;`。用下段替换 `Start()` 中的 `_session = LoggerManager.Enable();` 一行，保留已有的启用检查、订阅与销毁清理。
 
 ```csharp
-using System.Collections.Generic;
-using UnityEngine;
-using YLFramework.Logging;
-
-var session = LoggerManager.Enable(new LoggerOptions
+_session = LoggerManager.Enable(new LoggerOptions
 {
     WriteToFile = true,
     FileFilter = new Dictionary<LogType, bool>
@@ -64,8 +80,16 @@ var session = LoggerManager.Enable(new LoggerOptions
         [LogType.Exception] = true
     }
 });
-Debug.LogWarning("此条日志进入控制台和文件");
-string path = session.LogFilePath;
+Debug.LogWarning("测试文件日志");
+if (_session.LastError != null)
+{
+    // 在这里处理写入错误，避免向同一个文件重复报告。
+    UnityEngine.Debug.LogWarning("日志文件不可用，请检查输出目录和写入权限。");
+}
+else if (_session.LogFilePath != null)
+{
+    Debug.Log("日志文件已创建");
+}
 ```
 
 - `WriteToFile` 默认 false。Manager 未收到 Directory 时使用 `Application.persistentDataPath/YLFramework/Logs`；可传应用明确拥有且可写的目录。

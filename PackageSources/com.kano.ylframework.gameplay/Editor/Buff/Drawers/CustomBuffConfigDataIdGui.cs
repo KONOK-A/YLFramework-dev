@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using YLFramework.Attributes;
 using YLFramework.Buff;
+using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Buff
 {
@@ -72,35 +73,8 @@ namespace YLFramework.Editor.Buff
 
 
         /// <summary>扫描并返回新的可加载Buff源配表列表，用于全局 ID 占用检查。</summary>
-        public static List<BuffsConfig> GetAllConfigs()
-        {
-            List<BuffsConfig> allConfigs = new List<BuffsConfig>();
-
-            string[] guids = AssetDatabase.FindAssets(string.Format("t:{0}", typeof(BuffsConfig).FullName));
-            if (guids == null || guids.Length == 0)
-            {
-                return allConfigs;
-            }
-
-            foreach (var item in guids)
-            {
-                string assetpath = AssetDatabase.GUIDToAssetPath(item);
-                if (string.IsNullOrEmpty(assetpath))
-                {
-                    continue;
-                }
-
-                BuffsConfig config = AssetDatabase.LoadAssetAtPath<BuffsConfig>(assetpath);
-                if (config == null)
-                {
-                    continue;
-                }
-
-                allConfigs.Add(config);
-            }
-
-            return allConfigs;
-        }
+        public static List<BuffsConfig> GetAllConfigs() =>
+            DomainAssetOwnership.FindConfigs(new List<BuffsConfig>());
     }
 
 

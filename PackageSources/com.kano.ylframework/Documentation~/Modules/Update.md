@@ -4,11 +4,19 @@
 
 `YLFramework.Update.UpdateManager` 将 Unity 的 `Update`、`FixedUpdate`、`LateUpdate` 转发为三个独立订阅通道，供普通 C# 对象接收更新。不需要 Root、Module 或在场景中手动放置组件。
 
-源码为 [`Runtime/Foundation/Update/UpdateManager.cs`](../../Runtime/Foundation/Update/UpdateManager.cs)，属于 `YLFramework.Runtime`。带 asmdef 的业务程序集显式引用 Runtime，所有登记和清理均在 Unity 主线程进行。
+源码见 [UpdateManager.cs](../../Runtime/Foundation/Update/UpdateManager.cs)。
+
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.Update`，订阅句柄使用 `YLFramework.Events`。 |
+| 初始化 | Play 时在主线程首次注册有效回调即创建跨场景宿主，无需手动挂载。 |
+| 生命周期与释放 | 保存每次注册的 `IUnregister`，在对应组件停用或业务退出时退订。 |
 
 ## 最小用法
 
-每次启用建立本轮订阅，停用时先结束本轮，再精确退订。额外的轮次检查用于拒绝已经进入本次分发快照的迟到回调。
+**完整示例** 将 `UpdateExample.cs` 挂到场景对象上。每次启用时注册，停用时解除订阅。轮次检查用于忽略已经进入分发快照的迟到回调。
 
 ```csharp
 using UnityEngine;

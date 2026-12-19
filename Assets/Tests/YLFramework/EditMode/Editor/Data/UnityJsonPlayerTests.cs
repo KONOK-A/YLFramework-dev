@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using YLFramework.Testing.Editor;
 
 namespace YLFramework.Tests
 {
@@ -68,18 +69,7 @@ namespace YLFramework.Tests
             Assert.That(Directory.Exists(output) || File.Exists(output), Is.False);
             Directory.CreateDirectory(output);
             string project = Directory.GetParent(Application.dataPath).FullName;
-            Assert.That(File.Exists(Path.Combine(project, ".yl-owner.json")), Is.True);
-            string player = Path.Combine(project, "P", Guid.NewGuid().ToString("N").Substring(0, 8));
-            Assert.That(Directory.Exists(player) || File.Exists(player), Is.False);
-            for (var parent = new DirectoryInfo(player); parent != null; parent = parent.Parent)
-            {
-                if (parent.Exists)
-                {
-                    Assert.That((parent.Attributes & FileAttributes.ReparsePoint) == 0, Is.True);
-                }
-            }
-            Directory.CreateDirectory(player);
-            File.WriteAllText(Path.Combine(output, "unity-json-player-location.txt"), player);
+            string player = PlayerAcceptance.CreatePlayerDirectory(output, "unity-json-player-location.txt");
 
             const string EmptyScene = "Assets/YLTestingProfile/Empty.unity";
             Assert.That(File.Exists(Path.Combine(project, EmptyScene)), Is.True);
@@ -92,23 +82,19 @@ namespace YLFramework.Tests
             }
             var backend = PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone);
             var stripping = PlayerSettings.GetManagedStrippingLevel(BuildTargetGroup.Standalone);
-            string folder = "Assets/__YLUnityJson_" + Guid.NewGuid().ToString("N").Substring(0, 8);
-            Assert.That(Directory.Exists(Path.Combine(project, folder)) || File.Exists(Path.Combine(project, folder)), Is.False);
-            string folderGuid = AssetDatabase.CreateFolder("Assets", folder.Substring(7));
-            Assert.That(folderGuid, Is.Not.Null.And.Not.Empty);
             string executable = Path.Combine(player, "P.exe");
+            (string Path, string FolderGuid, string SceneGuid) savedScene;
             try
             {
                 var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 var probe = Type.GetType("YLFramework.Tests.DataBatch.UnityJsonPlayerProbe, YLFramework.Tests.Data.Probes", true);
                 new GameObject("UnityJsonPlayerProbe").AddComponent(probe);
-                string scenePath = folder + "/Player.unity";
-                Assert.That(EditorSceneManager.SaveScene(scene, scenePath), Is.True);
+                savedScene = PlayerAcceptance.SaveScene(scene, "UnityJson");
                 PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.IL2CPP);
                 PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Standalone, ManagedStrippingLevel.Medium);
-                var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                var build = PlayerAcceptance.Build(new BuildPlayerOptions
                 {
-                    scenes = new[] { scenePath },
+                    scenes = new[] { savedScene.Path },
                     locationPathName = executable,
                     target = BuildTarget.StandaloneWindows64,
                     options = BuildOptions.Development,
@@ -161,37 +147,13 @@ namespace YLFramework.Tests
             int firstPid = 0;
             for (int run = 1; run <= 2; run++)
             {
-                string path = Path.Combine(player, "result-" + run + ".json");
-                string log = Path.Combine(player, "player-" + run + ".log");
-                Assert.That(File.Exists(path) || File.Exists(log), Is.False);
-                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable)
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = player,
-                    Arguments = "-batchmode -nographics -ylUnityJsonResult \"" + path + "\" -logFile \"" + log + "\""
-                });
-                Assert.That(process, Is.Not.Null);
-                if (!process.WaitForExit(90000))
-                {
-                    process.Kill();
-                    process.WaitForExit(10000);
-                    Assert.Fail("Unity JSON IL2CPP Player timed out; no success or cold-process read is inferred.");
-                }
-                if (File.Exists(path))
-                {
-                    File.Copy(path, Path.Combine(output, "UnityJsonPlayer-" + run + ".json"));
-                }
-                if (File.Exists(log))
-                {
-                    File.Copy(log, Path.Combine(output, "player-" + run + ".log"));
-                }
-                Assert.That(File.Exists(path), Is.True, "The actual Player did not produce its report; inspect " + log);
-                var report = JsonUtility.FromJson<Report>(File.ReadAllText(path));
+                var execution = PlayerAcceptance.Run(executable, output, "-ylUnityJsonResult",
+                    "UnityJsonPlayer", run, ScriptingImplementation.IL2CPP, logPrefix: "player");
+                var report = JsonUtility.FromJson<Report>(File.ReadAllText(execution.ReportPath));
                 Assert.That(report, Is.Not.Null);
                 Assert.That(report.status, Is.EqualTo("Passed"), report.error);
-                Assert.That(process.ExitCode, Is.Zero, report.error);
                 Assert.That(report.errorLogs, Is.Null.Or.Empty);
-                Assert.That(report.pid, Is.EqualTo(process.Id).And.Not.EqualTo(firstPid));
+                Assert.That(report.pid, Is.EqualTo(execution.ProcessId).And.Not.EqualTo(firstPid));
                 Assert.That(report.run, Is.EqualTo(run));
                 Assert.That(report.isEditor, Is.False);
                 Assert.That(report.platform, Is.EqualTo("WindowsPlayer"));
@@ -207,12 +169,11 @@ namespace YLFramework.Tests
                 Assert.That(report.backupRecovered, Is.EqualTo(run == 2));
                 if (run == 1)
                 {
-                    firstPid = process.Id;
+                    firstPid = execution.ProcessId;
                 }
                 Assert.That(report.writerPid, Is.EqualTo(firstPid));
             }
-            Assert.That(AssetDatabase.AssetPathToGUID(folder), Is.EqualTo(folderGuid));
-            Assert.That(AssetDatabase.DeleteAsset(folder), Is.True);
+            PlayerAcceptance.DeleteScene(savedScene);
         }
     }
 }

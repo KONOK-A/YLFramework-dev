@@ -425,7 +425,7 @@ namespace YLFramework.Tests.Http
             var body = new Dictionary<string, object> { { "number", 12.5 }, { "text", "a +&=雪" } };
             var factories = new Func<SendWebRequest>[]
             {
-                () => HttpManager.PostBody(_server.Url("/echo"), body, Headers()),
+                () => HttpManager.PostJson(_server.Url("/echo"), body, Headers()),
                 () => HttpManager.PostBody(_server.Url("/echo"), "{\"number\":12.5,\"text\":\"a +&=雪\"}", Headers()),
                 () => HttpManager.Put(_server.Url("/echo"), body, Headers()),
                 () => HttpManager.Delete(_server.Url("/echo"), body, Headers())
@@ -459,7 +459,7 @@ namespace YLFramework.Tests.Http
         {
             var factories = new Func<SendWebRequest>[]
             {
-                () => HttpManager.PostBody(_server.Url("/echo"), (Dictionary<string, object>)null, null),
+                () => HttpManager.PostJson(_server.Url("/echo"), null, null),
                 () => HttpManager.Put(_server.Url("/echo"), null, null),
                 () => HttpManager.Delete(_server.Url("/echo"), null, null)
             };

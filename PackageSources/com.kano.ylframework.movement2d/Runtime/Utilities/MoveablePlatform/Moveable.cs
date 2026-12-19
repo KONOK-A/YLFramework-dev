@@ -195,7 +195,6 @@ namespace YLFramework.Platform2D
             }
             else
             {
-
                 switch (updateMode)
                 {
                     case UpdateMode.Normal:
@@ -205,12 +204,14 @@ namespace YLFramework.Platform2D
                         _delayTimer += UnityEngine.Time.fixedUnscaledDeltaTime;
                         break;
                 }
-
-
             }
         }
 
-
+        /// <summary>让停用前的移动回调失效，不重置路径进度、延迟或暂停状态。派生类重写时应调用基类实现。</summary>
+        protected virtual void OnDisable()
+        {
+            _pathVersion++;
+        }
 
         #endregion
 

@@ -222,25 +222,25 @@ namespace YLFramework.Resource
                     var key = assetReference != null && assetReference.RuntimeKeyIsValid()
                         ? assetReference.RuntimeKey.ToString() : address;
                     if (source == ImageSource.Atlas)
-                        Observe(system.AcquireAsync<SpriteAtlas>(key));
+                        Observe(system.AcquireAssetAsync<SpriteAtlas>(key));
                     else if (assetReference is AssetReferenceAtlasedSprite)
                     {
                         // Only a Sprite query selects AtlasSpriteProvider, which owns the returned Sprite clone.
-                        Observe(system.AcquireAsync<Sprite>(key));
+                        Observe(system.AcquireAssetAsync<Sprite>(key));
                     }
                     else if (acceptedTarget is RawImage)
                     {
-                        Observe(system.AcquireAsync<Texture>(key), LoadUnfiltered);
+                        Observe(system.AcquireAssetAsync<Texture>(key), LoadUnfiltered);
                     }
                     else
                     {
-                        Observe(system.AcquireAsync<Sprite>(key), LoadTexture2D);
+                        Observe(system.AcquireAssetAsync<Sprite>(key), LoadTexture2D);
                     }
 
-                    void LoadTexture2D() => Observe(system.AcquireAsync<Texture2D>(key), LoadUnfiltered);
+                    void LoadTexture2D() => Observe(system.AcquireAssetAsync<Texture2D>(key), LoadUnfiltered);
 
                     // 已无匹配的图片类型时检查普通位置，保持旧目录的宽类型和错误行为。
-                    void LoadUnfiltered() => Observe(system.AcquireAsync<UnityEngine.Object>(key));
+                    void LoadUnfiltered() => Observe(system.AcquireAssetAsync<UnityEngine.Object>(key));
                 }
             }
             catch (ArgumentException error)

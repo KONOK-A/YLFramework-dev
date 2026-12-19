@@ -7,9 +7,8 @@ namespace YLFramework.DependencyInjection
     /// 多键字典：(服务类型, 名称) → 已注册实例。
     /// 类型/名称索引器将 null 与空名称视为等价；继承的 Tuple 键入口不归一化名称。
     /// 同一键重复写入会覆盖旧值；值允许为 null（显式注册的空实例）。
-    /// 属于容器的公开状态，直接操作时不会经过注册校验。
     /// </summary>
-    public class TypeInstanceCollection : Dictionary<Tuple<Type, string>, object>
+    internal sealed class TypeInstanceCollection : Dictionary<Tuple<Type, string>, object>
     {
         /// <summary>
         /// 按服务类型与名称读写实例；键不存在时返回 null。

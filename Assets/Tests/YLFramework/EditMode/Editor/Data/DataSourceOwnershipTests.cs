@@ -51,6 +51,7 @@ namespace YLFramework.Tests.DataBatch
     public sealed class DataAuthoringCompositionTests
     {
         [Test]
+        [Category("YL.Contract.Data.ColdReadToSave")]
         public void AuthoredDataAndLanguageColdReadFeedOneExplicitStoreDictionary()
         {
             var folder = "Assets/__YLDataComposition_" + Guid.NewGuid().ToString("N");

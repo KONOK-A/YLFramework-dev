@@ -36,10 +36,13 @@ namespace YLFramework.Save
         /// <summary>保存对象原实例及其读取来源，使备份来源在缓存命中后仍可观察。</summary>
         private sealed class CachedObject
         {
+            internal string FileName;
             internal object Value;
             internal SaveReadStatus Status;
         }
         private readonly Dictionary<int, Dictionary<string, CachedObject>> _cache = new Dictionary<int, Dictionary<string, CachedObject>>();
+        // 按文件保留首次回退使用的类型。对象缓存失效和全局设置读取都不能解除写保护。
+        private readonly ConcurrentDictionary<string, Type> _pendingRecoveries = new(StringComparer.Ordinal);
         private readonly FileStream _rootLock;
         private SaveIndex _index;
         private bool _requiresIndexRecovery;
@@ -288,6 +291,7 @@ namespace YLFramework.Save
                         }
                         throw;
                     }
+                    ForgetRecoveryDirectory(path);
                     lock (_cacheLock)
                     {
                         _cache.Remove(id);
@@ -326,7 +330,7 @@ namespace YLFramework.Save
             {
                 RequireSlot(id, true);
                 var path = ObjectPath(id, name);
-                SaveFileIO.ValidateWritableJson(path);
+                RequireWritableData(path, value.GetType());
                 var savedAt = DateTime.Now;
                 SaveFileIO.WriteTextAtomic(path, json, token);
                 SetCache(id, name, value);
@@ -378,7 +382,9 @@ namespace YLFramework.Save
             token.ThrowIfCancellationRequested();
             lock (_cacheLock)
             {
-                if (_cache.TryGetValue(id, out var objects) && objects.TryGetValue(name, out var cached))
+                // 写入、删除和恢复仍在同一个忽略大小写的缓存槽中失效。拼写不同时让文件系统决定是否为同一文件。
+                if (_cache.TryGetValue(id, out var objects) && objects.TryGetValue(name, out var cached) &&
+                    string.Equals(cached.FileName, name, StringComparison.Ordinal))
                 {
                     if (cached.Value is T typed)
                     {
@@ -436,6 +442,7 @@ namespace YLFramework.Save
 
                 var path = ObjectPath(id, name);
                 var existed = File.Exists(path);
+                string recoveryKey = _pendingRecoveries.IsEmpty ? null : RecoveryKey(path);
                 // 备份先移走；失败不能让后续读取复活已删除对象。所有原件仍可在 tomb 中找回。
                 var suffix = ".deleted-" + Guid.NewGuid().ToString("N");
                 var files = new[] { path + ".bak", path };
@@ -468,6 +475,10 @@ namespace YLFramework.Save
                     }
                 }
 
+                if (recoveryKey != null)
+                {
+                    _pendingRecoveries.TryRemove(recoveryKey, out _);
+                }
                 return existed;
             });
         }
@@ -488,7 +499,7 @@ namespace YLFramework.Save
             return ExecuteAsync(-1, token =>
             {
                 var path = SettingPath(name);
-                SaveFileIO.ValidateWritableJson(path);
+                RequireWritableData(path, value.GetType());
                 SaveFileIO.WriteTextAtomic(path, json, token);
                 return true;
             }, cancellationToken);
@@ -509,6 +520,7 @@ namespace YLFramework.Save
                     return value;
                 }
 
+                RequireWritableData(path, typeof(T));
                 value = new T();
                 SaveFileIO.WriteTextAtomic(path, Serialize(value), token, false);
                 return value;
@@ -543,6 +555,7 @@ namespace YLFramework.Save
                 {
                     Directory.Move(SettingDirectory, SafePath(Path.Combine(StorageRoot, ".deleted-settings-" + Guid.NewGuid().ToString("N"))));
                 }
+                ForgetRecoveryDirectory(SettingDirectory);
 
                 return true;
             });
@@ -552,13 +565,19 @@ namespace YLFramework.Save
         /// <param name="name">不含扩展名的合法对象文件名。</param>
         /// <param name="id">必须已登记的槽号。</param>
         /// <returns>原主件保留路径；主件原本不存在时为 null。</returns>
-        public string RestoreObjectBackup(string name, int id = 0)
+        public string RestoreObjectBackup(string name, int id = 0) => RestoreObject(name, id, null);
+
+        /// <summary>使用当前 Store 的序列化配置校验指定类型，成功后才恢复对象备份。</summary>
+        public string RestoreObjectBackup<T>(string name, int id = 0) where T : class =>
+            RestoreObject(name, id, typeof(T));
+
+        private string RestoreObject(string name, int id, Type type)
         {
             ValidateName(name);
             return Execute(id, token =>
             {
                 RequireSlot(id);
-                var preserved = SaveFileIO.RestoreBackup<JToken>(ObjectPath(id, name), null, token);
+                var preserved = RestoreData(ObjectPath(id, name), type, token);
                 lock (_cacheLock)
                 {
                     if (_cache.TryGetValue(id, out var objects))
@@ -573,11 +592,17 @@ namespace YLFramework.Save
         /// <summary>显式用有效备份替换设置主件，保留原备份及已有主件。</summary>
         /// <param name="name">不含扩展名的合法设置文件名。</param>
         /// <returns>原主件保留路径；主件原本不存在时为 null。</returns>
-        public string RestoreSettingBackup(string name)
+        public string RestoreSettingBackup(string name) => RestoreSetting(name, null);
+
+        /// <summary>使用当前 Store 的序列化配置校验指定类型，成功后才恢复全局设置备份。</summary>
+        public string RestoreSettingBackup<T>(string name) where T : class => RestoreSetting(name, typeof(T));
+
+        private string RestoreSetting(string name, Type type)
         {
             ValidateName(name);
-            return Execute(-1, token => SaveFileIO.RestoreBackup<JToken>(SettingPath(name), null, token));
+            return Execute(-1, token => RestoreData(SettingPath(name), type, token));
         }
+
         /// <summary>仅在备份索引读取模式下恢复索引，提交后替换内存索引、解除恢复限制并清空对象缓存。</summary>
         /// <returns>原索引主件保留路径；主件原本不存在时为 null。</returns>
         public string RestoreIndexBackup()
@@ -592,8 +617,9 @@ namespace YLFramework.Save
                     }
 
                     SaveIndex restored = null;
-                    var preserved = SaveFileIO.RestoreBackup<SaveIndex>(SafePath(IndexPath), null, token, index =>
+                    var preserved = SaveFileIO.RestoreBackup(SafePath(IndexPath), typeof(SaveIndex), null, token, value =>
                     {
+                        var index = (SaveIndex)value;
                         index.Validate();
                         foreach (var item in index.SaveItemDict.Values)
                         {
@@ -731,7 +757,7 @@ namespace YLFramework.Save
                     _cache.Add(id, objects = new Dictionary<string, CachedObject>(StringComparer.OrdinalIgnoreCase));
                 }
 
-                objects[name] = new CachedObject { Value = value, Status = status };
+                objects[name] = new CachedObject { FileName = name, Value = value, Status = status };
             }
         }
 
@@ -742,6 +768,10 @@ namespace YLFramework.Save
         {
             ValidateSerializer();
             var status = SaveFileIO.ReadJson<T>(path, SerializerSettings, out var value, out var error);
+            if (status == SaveReadStatus.RecoveredFromBackup)
+            {
+                _pendingRecoveries.TryAdd(RecoveryKey(path), typeof(T));
+            }
             if (status == SaveReadStatus.Failed)
             {
                 throw new InvalidDataException("Cannot read save data: " + path + " | " + error);
@@ -749,6 +779,72 @@ namespace YLFramework.Save
 
             return new SaveReadResult<T>(value, status);
         }
+
+        // 同名异写是否指向同一份备份由文件系统决定。优先精确拼写，避免合并能共存的文件。
+        private static string RecoveryKey(string path)
+        {
+            string backup = path + SaveFileIO.BackupSuffix;
+            if (!File.Exists(backup))
+            {
+                return backup;
+            }
+
+            string alias = null;
+            foreach (string file in Directory.EnumerateFiles(Path.GetDirectoryName(path), Path.GetFileName(backup)))
+            {
+                if (file == backup)
+                {
+                    return backup;
+                }
+                alias = file;
+            }
+            return alias ?? backup;
+        }
+
+        private void RequireWritableData(string path, Type type)
+        {
+            if (!_pendingRecoveries.IsEmpty && _pendingRecoveries.ContainsKey(RecoveryKey(path)))
+            {
+                throw new SaveRecoveryRequiredException(path);
+            }
+            ValidateSerializer();
+            SaveFileIO.ValidateWritableJson(path, type, SerializerSettings);
+        }
+
+        private string RestoreData(string path, Type type, CancellationToken token)
+        {
+            string recoveryKey = RecoveryKey(path);
+            if (_pendingRecoveries.TryGetValue(recoveryKey, out var expected))
+            {
+                if (type != null && type != expected)
+                {
+                    throw new InvalidOperationException("Backup recovery must use the original read type: " + expected);
+                }
+                type = expected;
+            }
+
+            if (type != null)
+            {
+                ValidateSerializer();
+            }
+            // 没有读取记录且调用方未指定类型时，沿用原来的 JSON 结构校验。
+            var preserved = SaveFileIO.RestoreBackup(path, type ?? typeof(JToken),
+                type == null ? null : SerializerSettings, token);
+            _pendingRecoveries.TryRemove(recoveryKey, out _);
+            return preserved;
+        }
+
+        private void ForgetRecoveryDirectory(string directory)
+        {
+            foreach (string path in _pendingRecoveries.Keys)
+            {
+                if (string.Equals(Path.GetDirectoryName(path), directory, StringComparison.Ordinal))
+                {
+                    _pendingRecoveries.TryRemove(path, out _);
+                }
+            }
+        }
+
         /// <summary>在调用线程检查对象与引擎存活状态，使用当前显式配置生成待提交 JSON 快照。</summary>
         private string Serialize(object value)
         {

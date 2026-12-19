@@ -4,16 +4,21 @@
 
 Overlap 提供同步、调用方缓冲的二维/三维 Query 与 Cast，以及按完整观测提交 Enter / Stay / Exit 的持续检测组件。它不负责移动、伤害、遮挡、可见性或业务 FOV，也不要求 Root、Module 或全局更新服务。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.overlap` 依赖 `com.kano.ylframework`、`com.unity.modules.physics` 和 `com.unity.modules.physics2d`，无需其他选装包。 |
+| 程序集 | 业务 asmdef 直接引用 `YLFramework.Overlap`。 |
+| 命名空间 | `YLFramework.Overlap` |
+| 初始化 | 主线程准备世界形状、过滤器和结果数组即可查询。持续检测先配置并启用 Detector，再采样。 |
+| 生命周期与释放 | 调用方复用数组并释放自建 Workspace。Detector 在 `Stop()`、禁用或销毁时释放自有接触和 Workspace。 |
+
 ## 前置与程序集
 
-安装主包与 `com.kano.ylframework.overlap`；Unity 内置 physics、physics2d 由本包直接声明。最小自有包组合是主包与 Overlap，不要求 Movement2D、Gameplay、RedDots 或 Save。
+自定义 Inspector 或 Gizmos 需要访问检测数据时，也引用 `YLFramework.Overlap`，使用公开的 Runtime 类型。
 
-| 用途 | namespace | asmdef 引用 |
-| --- | --- | --- |
-| Query、几何、Detector | `YLFramework.Overlap` | `YLFramework.Overlap` |
-| 自定义 Inspector / Gizmos | `YLFramework.Editor.Overlap` | `YLFramework.Overlap.Editor` |
+Unity 自动加载[内置 Inspector 与场景预览](Detectors.md)。`YLFramework.Overlap.Editor` 中的 Inspector 类型为 `internal`，使用工程无需引用这个程序集。
 
-Runtime 依赖主包 `YLFramework.Runtime`，Editor 依赖本包 Runtime 与主包 `YLFramework.Editor`。本地 UPM 与 Git 自有依赖来源见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
+本包 Runtime 只依赖 Unity 和基础类库，Editor 依赖本包 Runtime 与主包 `YLFramework.Editor`。本地 UPM 与 Git 自有依赖来源见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
 
 ## 选择入口
 

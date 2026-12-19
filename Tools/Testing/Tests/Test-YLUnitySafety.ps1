@@ -62,13 +62,11 @@ try {
     $source = Join-Path $fixture.path 'Source'
     $inputs = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $definition = @($configuration.modules | Where-Object { $_.name -ceq 'Reddot' })[0]
-    foreach ($relative in @($definition.runtimeSources) + @($definition.nativeSources) + @($definition.assemblyMetadata) + @(
-        'Assets/Tests/YLFramework/Infrastructure/Editor/YLTestEntry.cs',
-        'Assets/Tests/YLFramework/Infrastructure/Editor/YLFramework.Tests.Infrastructure.Editor.asmdef')) {
+    foreach ($relative in @($definition.runtimeSources) + @($definition.nativeSources) + @($definition.assemblyMetadata)) {
         $null = $inputs.Add($relative)
         $null = $inputs.Add($relative + '.meta')
     }
-    foreach ($relative in @($definition.editTests) + @($definition.playTests)) {
+    foreach ($relative in @($definition.editTests) + @($definition.playTests) + 'Assets/Tests/YLFramework/Infrastructure/Editor') {
         $null = $inputs.Add($relative + '.meta')
         foreach ($file in Get-YLTestTreeFiles (Join-Path $repository $relative)) {
             $null = $inputs.Add([IO.Path]::GetRelativePath($repository, $file).Replace('\', '/'))

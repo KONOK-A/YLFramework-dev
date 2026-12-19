@@ -1,21 +1,32 @@
 # Save 使用手册
 
-Save 提供本地多槽存档、按显式文件名保存的对象、实现 `ISaveModel` 的主模型，以及不属于槽位的全局设置。`SaveStore` 是唯一业务 API；它独占一个根目录，管理文件、对象缓存和并发，不是云存档或跨文件事务系统。
+> [包入口](../README.md)
+
+Save 通过 `SaveStore` 管理本地多槽存档、按显式文件名保存的对象、实现 `ISaveModel` 的主模型和独立于槽位的全局设置。
+
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.save` 可独立安装，UPM 解析必需的 `com.unity.nuget.newtonsoft-json`。使用主包的 Inspector 字典时才需另装 `com.kano.ylframework`。 |
+| 程序集 | 业务 asmdef 引用 `YLFramework.Save`。启用 `overrideReferences` 时，调用签名包含 Json.NET 类型的 API 还要引用 `Newtonsoft.Json.dll`。使用主包字典另引用 `YLFramework.Runtime`。 |
+| 命名空间 | 存档 API 使用 `YLFramework.Save`，可选的主包字典使用 `YLFramework.Serialization`。 |
+| 初始化 | 在 Unity 主线程首次访问 `SaveManager.Store` 时创建默认实例，或用 `new SaveStore(rootPath)` 独占指定目录。读写槽对象前先登记槽位。 |
+| 生命周期与释放 | 自建实例由创建者 `Dispose()`。借用默认实例的业务代码不释放它，由应用调用 `SaveManager.Close()` 或由 Unity 会话退出时关闭。 |
 
 ## 前置与依赖
 
-只安装 `com.kano.ylframework.save` 即可，由 UPM 解析声明的 `com.unity.nuget.newtonsoft-json`。本包不依赖主包，也不携带另一份 Newtonsoft DLL。
-
-业务 asmdef 引用 `YLFramework.Save`，代码使用 `YLFramework.Save` namespace。若消费程序集启用了 `overrideReferences`，调用签名暴露 Json.NET 设置的 API 时还须显式加入 `Newtonsoft.Json.dll`，即使设置参数使用默认值。
+本包不携带另一份 Newtonsoft DLL。`SaveStore` 构造器的签名包含 Json.NET 类型，使用默认参数也适用上表的引用要求。
 
 对象和模型应为可序列化的普通 DTO。包内 `link.xml` 保留 `SaveIndex` 和 `SaveItem` 元数据；应用自己的 DTO、反射成员和 Converter 的 AOT / IL2CPP 保留仍由应用负责。
 
 ## 最小用法
 
-以下脚本不需要主包。挂到场景物体后，第一次运行创建槽 0 并写入分数，后续运行读取相同文件。它会访问应用真实的默认存档目录；自动化或编辑器工具应另用明确的隔离根。
+示例在 `Application.persistentDataPath` 下使用专用子目录 `SaveExample`，会实际写入 `SaveData/SaveSystemData.json` 和 `SaveData/0/progress.json`。请为它保留独立目录，不与业务或其他测试共用。
 
-```csharp
+**完整示例** 将 `SaveExample.cs` 挂到一个活动物体。首次运行创建槽 0，命名为「进度一」并写入分数 100，后续运行读取同一文件。
+
+```csharp refs=YLFramework.Save,Newtonsoft.Json.dll
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 using YLFramework.Save;
 
@@ -23,7 +34,20 @@ public sealed class SaveExample : MonoBehaviour
 {
     private void Start()
     {
-        var store = SaveManager.Store; // 借用默认 owner，不使用 using 或 Dispose。
+        if (string.IsNullOrEmpty(Application.persistentDataPath))
+        {
+            Debug.LogError("没有可用的持久化目录，停止存档。");
+            return;
+        }
+
+        var root = Path.Combine(Application.persistentDataPath, "SaveExample");
+        using var store = new SaveStore(root);
+        if (store.IndexNeedsRecovery)
+        {
+            Debug.LogWarning("索引来自备份，请先核对并恢复索引。");
+            return;
+        }
+
         if (!store.HasSaveItem(0))
         {
             store.CreateSaveItem(0);
@@ -38,10 +62,23 @@ public sealed class SaveExample : MonoBehaviour
             return;
         }
 
-        Debug.Log($"分数={result.Value["score"]}，来源={result.Status}，缓存={result.IsCached}");
+        if (result.Status == SaveReadStatus.RecoveredFromBackup)
+        {
+            Debug.LogWarning("已读取 progress.json.bak，请核对备份后再恢复主文件。");
+        }
+
+        if (!result.Value.TryGetValue("score", out var score))
+        {
+            Debug.LogError("存档缺少 score，保留原文件。");
+            return;
+        }
+
+        Debug.Log($"分数={score}，来源={result.Status}，缓存={result.IsCached}");
     }
 }
 ```
+
+`using var` 在 `Start` 正常结束、提前返回或抛错时释放自建实例和根锁。打开或读写失败时异常直接交给 Unity 报告。示例只在 `Missing` 时写入分数，读到备份只显示结果，核对文件后按[读取与显式恢复](#读取与显式恢复)处理。
 
 默认槽参数 `0` 不代表自动创建槽。需要槽位的同步 / 异步读写对不存在槽抛错；已登记槽中主件和备份均缺失时，`LoadObject<T>` 返回 null，`ReadObject<T>` 返回 `Missing`。不能将权限、IO、JSON 或版本错误当成缺失继续覆盖。
 
@@ -59,15 +96,15 @@ public sealed class SaveExample : MonoBehaviour
 
 对象使用 `SaveObject(value, name, id)`、`ReadObject<T>(name, id)` 或 `LoadObject<T>(name, id)`；文件名由调用方明确指定，不从类型名推断。`HasObject` 只查已登记槽的主文件是否存在，不验证备份或内容；`GetObjectNames` 按 Ordinal 排序列出主 JSON 文件基名。未知槽的这些查询返回 false / 空列表，`DeleteObject` 返回 false，不隐式创建槽。
 
-缓存按槽和文件名保存对象原实例，保存后立即读取可能命中同一对象，不是磁盘往返验证。同名缓存类型与请求类型不符时抛错。`ClearCache()` 不改盘，也不取消其他在途读取；隔离验证应先结束在途操作，再清缓存或释放并重开 owner。调用方负责缓存对象本身的并发修改。
+缓存按槽和文件名保存对象原实例。仅文件名拼写完全一致时才会命中，命中时类型与请求类型不符会抛错。仅大小写不同的名称共用一个缓存位置，切换拼写时重新读盘，由文件系统决定能否找到对应文件。建议同一对象始终使用相同拼写。`ClearCache()` 不改盘，也不取消其他在途读取；隔离验证应先结束在途操作，再清缓存或释放并重开 owner。调用方负责缓存对象本身的并发修改。
 
 全局设置使用 `SaveGlobalSetting`、`ReadGlobalSetting<T>`、`TryLoadGlobalSetting<T>`、`LoadGlobalSetting<T>`。只有 `LoadGlobalSetting<T>` 在主备均缺失时创建并保存 `new T()`；其他读取不创建默认值。`TryLoadGlobalSetting` 不吞损坏、权限或 IO 错误。设置不使用对象槽或对象缓存。
 
 ### 主模型
 
-模型实现 `ISaveModel` 的可读写 `int Id`：
+**完整示例** 将模型保存为 `ProgressModel.cs`，用可读写的 `int Id` 实现 `ISaveModel` 的槽号契约。
 
-```csharp
+```csharp refs=YLFramework.Save
 public sealed class ProgressModel : YLFramework.Save.ISaveModel
 {
     public int Id { get; set; }
@@ -89,12 +126,24 @@ public sealed class ProgressModel : YLFramework.Save.ISaveModel
 | `RecoveredFromBackup` | 使用有效备份值，主文件尚未修复；来源标记随缓存保留 |
 | `Missing` | 主件与备份均不存在，可由业务决定是否新建 |
 
-主文件缺失或读取失败会尝试备份；仍无有效结果则抛错，内部 `Failed` 不作为公开成功结果返回。有效备份可供读，不表示可以直接继续写入覆盖坏主件。
+未命中缓存而需要读盘时，只有主文件缺失或内容无法按目标类型读取，才会尝试同路径的 `.bak`。处理失败前先区分以下情况。
+
+| 读盘情况 | Save 的处理 |
+| --- | --- |
+| 主文件或其目录不存在 | 尝试备份。对象主备均缺失时，`ReadObject<T>` 返回 `Missing`。 |
+| 主文件 UTF-8 解码失败、JSON 无效（包括重复属性或 JSON null）、反序列化抛出 `JsonException`，或结果为空或类型不匹配 | 尝试备份。备份有效时返回 `RecoveredFromBackup`。若主备都没有可用值且至少一份内容无效，读取抛出 `InvalidDataException`。 |
+| 主文件被独占、权限不足或发生其他非缺失类 IO 错误 | 直接传播对应异常，即使有有效备份也不会切换。读取备份时遇到同类错误也会传播。 |
+| 主索引反序列化成功，但索引版本或结构校验失败 | 构造 `SaveStore` 时直接抛错。索引校验在选定文件之后执行，不再尝试备份。 |
+| 文件已成功反序列化，随后业务校验失败 | 由业务处理，Save 不会据此重新选择备份。 |
+
+读取备份不会修复主文件，也不会解除写入保护。内部 `Failed` 不作为公开读取结果返回。
 
 1. 读取时记录状态或异常，保全实际文件；不要把坏档当成空档，也不要自动清目录重试。
 2. 索引从备份打开时 `IndexNeedsRecovery == true`。显式调用 `RestoreIndexBackup()`，成功后才进行受保护的索引 / 槽位写入。健康索引不能用该入口任意回滚。
-3. 对对象或设置调用 `RestoreObjectBackup(name, id)` / `RestoreSettingBackup(name)`，用有效备份恢复主件。对象恢复会清掉对应缓存，索引恢复清空对象缓存。
+3. 对对象或设置优先调用 `RestoreObjectBackup<T>(name, id)` / `RestoreSettingBackup<T>(name)`，使用当前 Store 的序列化配置和目标类型复核备份。发生回退后必须使用原读取类型。原有非泛型入口会沿用已记录的类型，未记录类型时只检查 JSON 结构。对象恢复会清掉对应缓存，索引恢复清空对象缓存。
 4. 恢复保留 `.bak`，已有主件另存为 `.corrupt-*`，返回原件保留路径；原主件不存在时返回 null。核对恢复后的实际读取结果，再按业务继续写入。
+
+读到备份后，当前 Store 会保护对应文件，`ClearCache()` 不解除保护。不同拼写是否指向同一份备份由文件系统决定。成功恢复或显式删除该对象、槽位或设置目录后，才允许再次写入。重开 Store 时不会持久化 CLR 类型。已有 `.bak` 时，保存会在替换前按待写对象的实际类型和当前 Converter 重新读取主件，读取失败则拒绝覆盖。相同文件应始终使用相同的业务类型。保存过程中的这次校验运行在 IO 线程，Converter 不得依赖 Unity 主线程。读取、写前校验和恢复都会拒绝 Converter 返回的空值或与目标类型不兼容的对象。
 
 主件损坏且没有有效备份、索引版本不符，或根内已有存档却没有索引时会拒绝打开 / 操作，不自动修造空索引。版本不支持抛 `SaveVersionException`，需要先恢复的写入抛 `SaveRecoveryRequiredException`。根锁冲突时先结束原 owner，而非绕过锁并发打开。
 
@@ -127,7 +176,6 @@ public sealed class ProgressModel : YLFramework.Save.ISaveModel
 
 需要 Unity Inspector 中的通用字典时，可另装主包使用 `YLFramework.Serialization.SerializedDictionary<TKey,TValue>`；其运行时、Inspector 和 JSON 投影边界完整说明归[主包 Serialization](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/Serialization.md)，不是 Save 的安装依赖。
 
-- [包入口](../README.md)
 - [公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)
 - [框架快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)
 

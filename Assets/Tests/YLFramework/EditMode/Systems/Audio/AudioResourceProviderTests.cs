@@ -244,7 +244,7 @@ namespace YLFramework.Tests.Audio
             yield return _fixture.Start();
             var system = _fixture.System;
             var provider = system.GetAudioClipProvider(_fixture.Project);
-            using var loaded = system.AcquireAsync<AudioClip>(_fixture.Project + "/signal");
+            using var loaded = system.AcquireAssetAsync<AudioClip>(_fixture.Project + "/signal");
             yield return ResourceSessionTests.Wait(() => _fixture.Provider.Pending != null, "original real official asset");
             _fixture.Provider.Pending.Finish();
             yield return ResourceSessionTests.Wait(() => loaded.IsDone, "original independent Resource lease");
@@ -266,7 +266,7 @@ namespace YLFramework.Tests.Audio
             Assert.That(errors, Is.EqualTo(1));
             Assert.That(failure, Is.TypeOf<ResourceException>());
             Assert.That(((ResourceException)failure).Kind, Is.EqualTo(ResourceError.LoadFailed));
-            using (var typed = system.AcquireAsync<TextAsset>(_fixture.Project + "/signal"))
+            using (var typed = system.AcquireAssetAsync<TextAsset>(_fixture.Project + "/signal"))
             {
                 yield return ResourceSessionTests.Wait(() => typed.IsDone, "independent typed lookup failure");
                 Assert.That(typed.Status, Is.EqualTo(ResourceRequestStatus.Failed));

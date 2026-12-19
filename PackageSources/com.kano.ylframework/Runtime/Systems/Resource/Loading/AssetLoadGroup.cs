@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace YLFramework.Resource
+{
+    /// <summary>同一使用方的一组独立资产请求。登记回调返回 true 时才接管本次租约。</summary>
+    internal sealed class AssetLoadGroup<T> where T : UnityEngine.Object
+    {
+        private readonly HashSet<ResourceRequest<AssetLease<T>>> _pending = new();
+        private readonly Func<AssetLease<T>, bool> _tryRegister;
+        private readonly string _cancellationMessage;
+
+        internal int Generation
+        {
+            get; private set;
+        }
+
+        internal AssetLoadGroup(Func<AssetLease<T>, bool> tryRegister, string cancellationMessage)
+        {
+            _tryRegister = tryRegister;
+            _cancellationMessage = cancellationMessage;
+        }
+
+        internal void Load(ResourceSystem resources, ResourceAddress address, string coldMessage)
+        {
+            if (resources == null)
+            {
+                throw new ArgumentNullException(nameof(resources));
+            }
+
+            int generation = Generation;
+            if (!resources.TryAcquireLoaded<T>(address, out var lease))
+            {
+                throw new ResourceException(ResourceError.InProgress, coldMessage + address.ToKey());
+            }
+            Register(lease, generation);
+        }
+
+        internal async Task LoadAsync(ResourceSystem resources, ResourceAddress address)
+        {
+            int generation = Generation;
+            using var request = resources.AcquireAssetAsync<T>(address);
+            // 请求创建期间若发生关闭，它尚未进入取消快照，由本次 using 结算。
+            RequireCurrent(generation);
+            _pending.Add(request);
+            try
+            {
+                Register(await request, generation);
+            }
+            finally
+            {
+                _pending.Remove(request);
+            }
+        }
+
+        private void Register(AssetLease<T> lease, int generation)
+        {
+            bool accepted = false;
+            try
+            {
+                RequireCurrent(generation);
+                accepted = _tryRegister(lease);
+                RequireCurrent(generation);
+            }
+            finally
+            {
+                if (!accepted)
+                {
+                    lease.Dispose();
+                }
+            }
+        }
+
+        internal void RequireCurrent(int generation)
+        {
+            if (generation != Generation)
+            {
+                throw new OperationCanceledException(_cancellationMessage);
+            }
+        }
+
+        internal void CancelAll(List<Exception> errors)
+        {
+            Generation++;
+            if (_pending.Count == 0)
+            {
+                return;
+            }
+
+            // 取消会同步执行等待续体。先摘下旧批次，避免再次进入时影响新请求。
+            var snapshot = new List<ResourceRequest<AssetLease<T>>>(_pending);
+            _pending.Clear();
+            foreach (var request in snapshot)
+            {
+                try
+                {
+                    request.Cancel();
+                }
+                catch (Exception error)
+                {
+                    errors.Add(error);
+                }
+            }
+        }
+    }
+}

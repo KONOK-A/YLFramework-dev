@@ -143,7 +143,7 @@ namespace YLFramework.Tests.Http
         public void ConstructionAndJsonArgumentErrorsReturnStableFailedRequests()
         {
             var invalidUri = HttpManager.Get("not an absolute URI", null, null);
-            var nullJson = HttpManager.PostBody("http://127.0.0.1:1/", (string)null, null);
+            var nullJson = HttpManager.PostBody("http://127.0.0.1:1/", null, null);
             foreach (var request in new[] { invalidUri, nullJson })
             {
                 Assert.That(request.Status, Is.EqualTo(HttpRequestStatus.Failed));

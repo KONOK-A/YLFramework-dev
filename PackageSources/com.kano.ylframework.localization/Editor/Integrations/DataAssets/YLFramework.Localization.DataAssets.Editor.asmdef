@@ -1,7 +1,7 @@
 {
   "name": "YLFramework.Localization.DataAssets.Editor",
   "rootNamespace": "YLFramework.Editor.Localization.DataAssets",
-  "references": ["YLFramework.Runtime", "YLFramework.DataAssets", "YLFramework.DataAssets.Editor", "YLFramework.Localization", "YLFramework.Localization.Editor"],
+  "references": ["YLFramework.DataAssets", "YLFramework.DataAssets.Editor", "YLFramework.Localization.Editor"],
   "includePlatforms": ["Editor"],
   "overrideReferences": true,
   "precompiledReferences": [],

@@ -69,15 +69,6 @@ namespace YLFramework.ActionTiming.Tests
 
     public sealed class ActionTimingPlayerTests
     {
-        private static readonly string[] ExpectedCases =
-        {
-            "Action.Arguments", "Action.Composition", "Action.GenericLeaseReuse", "Action.NamedReplace", "Action.Clocks",
-            "Action.OwnerLifetime", "Action.SceneGlobalLifetime", "Action.Task", "Action.TaskCancelFault", "Action.Coroutine",
-            "Action.Observable", "Diagnostics.ThreadedLog", "Diagnostics.SenderFault", "Action.FadeNumeric", "Timing.Frames", "Timing.ClocksPause", "Timing.FixedDelay",
-            "Timing.ScopeReplaceGroupDispose", "Timing.ReusableWaitDispose", "Timing.FaultReentrancy", "Timing.ComponentLifetime",
-            "Modules.ShutdownIsolation", "Cleanup.Ownership"
-        };
-
         [Test]
         [Category("YL.Special.ActionTimingIL2CPP")]
         public void ActualReleaseIl2CppPlayersExerciseActionAndTimingWithMediumStripping()
@@ -166,13 +157,14 @@ namespace YLFramework.ActionTiming.Tests
                 Assert.That(report.token, Is.EqualTo(token));
                 Assert.That(report.inputFingerprint, Is.EqualTo(fingerprint));
                 Assert.That(report.sourceCommit, Is.EqualTo(commit));
-                CollectionAssert.AreEquivalent(ExpectedCases, report.cases);
-                Assert.That(report.cases.Distinct().Count(), Is.EqualTo(ExpectedCases.Length));
+                CollectionAssert.AreEquivalent(ActionTimingPlayerProbe.ExpectedCases, report.cases);
+                Assert.That(report.cases.Distinct().Count(), Is.EqualTo(ActionTimingPlayerProbe.ExpectedCases.Count));
                 Assert.That(report.activeActions, Is.Zero);
                 Assert.That(report.activeTimers, Is.Zero);
                 Assert.That(report.frameworkAssemblies.Any(name => name.Contains("Editor") || name.Contains("Tests")), Is.False);
             }
-            TestContext.WriteLine("IL2CPP Release, Medium stripping; two actual x64 Players, {0} completed cases each.", ExpectedCases.Length);
+            TestContext.WriteLine("IL2CPP Release, Medium stripping; two actual x64 Players, {0} completed cases each.",
+                ActionTimingPlayerProbe.ExpectedCases.Count);
             Assert.That(AssetDatabase.AssetPathToGUID(assets), Is.EqualTo(guid));
             Assert.That(AssetDatabase.DeleteAsset(assets), Is.True);
         }

@@ -34,7 +34,7 @@ namespace YLFramework.Editor.Core
                         "ProjectName 是官方 address 的业务命名空间；Core 将项目/路径投影为 project/path，缺失 Provider 或地址歧义明确失败。" +
                         "Core 与 Audio 借用同一 Addressables 资源服务，不建立第二套内容运行栈。"),
                     HelpBlock.Paragraph("资源启动与退出", "仅打开直接 Prefab 的 Module 可以使用空配置启动。命名资源、预载表或启动场景需要应用先装配 Provider。ResourceStartup 默认绑定 Core，audioProjects 可指定音频命名空间。" +
-                        "业务用 Resources.CreateScope(label) 和 Scope.LoadAsync 借用；Scope.InstantiateAsync 每次新建，RentAsync 才复用，冷同步加载明确拒绝。独立责任使用 AcquireAsync/Retain 并自行归还。" +
+                        "业务用 Resources.CreateScope(label) 和 Scope.LoadAssetAsync 借用；Scope.InstantiateAsync 每次新建，RentAsync 才复用，冷同步加载明确拒绝。独立责任使用 AcquireAssetAsync/Retain 并自行归还。" +
                         "先关闭业务 Module、停止播放并结算各自责任，等待 Scope.CloseAsync 后再等待 Startup.StopAsync；Dispose 只发起，不表示完成。Busy 时读取 Resources.GetDiagnostics 的 owner/key 并由真实持有者归还后重试。" +
                         "Scope 场景默认自动激活的 Additive；应用保留中立 Bootstrap 场景，Root 不会为停机临时制造空场景。" +
                         "当前 Module.DefaultStartUpScene 非空时使用 Core 的 Single 入口；需要保留 Bootstrap 时留空并由业务 Scope 显式加载。")),

@@ -34,6 +34,7 @@ namespace YLFramework.Editor.Buff
         private BuffConfigData _currentBuffConfigData;
         private SerializedObject _currentSerializedObject;
         private readonly Dictionary<string, SerializedProperty> _fields = new();
+        private Action<SerializedProperty, BuffConfigsWindow> _drawField;
         private readonly List<SerializedProperty> _customFields = new();
         private bool _showBasics = true;
         private bool _showIcon;
@@ -77,8 +78,9 @@ namespace YLFramework.Editor.Buff
                 parent.objectReferenceValue = buffsConfig;
             }
 
-            DrawSection("基础信息", _basicFields, ref _showBasics, window);
-            DrawSection("Buff 参数", _parameterFields, ref _showParameters, window);
+            _drawField ??= DrawField;
+            DomainInspectorFields.DrawSection(ref _showBasics, "基础信息", _basicFields, _fields, window, _drawField);
+            DomainInspectorFields.DrawSection(ref _showParameters, "Buff 参数", _parameterFields, _fields, window, _drawField);
 
             if (_fields.TryGetValue(nameof(BuffConfigData.effects), out var effects))
             {
@@ -86,36 +88,10 @@ namespace YLFramework.Editor.Buff
                 DrawField(effects, window);
             }
 
-            DrawSection("脚本绑定", _bindingFields, ref _showBinding, window);
-
-            if (_customFields.Count != 0)
+            DomainInspectorFields.DrawSection(ref _showBinding, "脚本绑定", _bindingFields, _fields, window, _drawField);
+            if (_customFields.Count != 0 && DomainInspectorFields.DrawSection(ref _showCustomFields, "自定义属性"))
             {
-                EditorGUILayout.Space(6);
-                _showCustomFields = EditorGUILayout.BeginFoldoutHeaderGroup(_showCustomFields, "自定义属性");
-                EditorGUILayout.EndFoldoutHeaderGroup();
-                if (_showCustomFields)
-                {
-                    foreach (var field in _customFields)
-                    {
-                        DrawField(field, window);
-                    }
-                }
-            }
-        }
-
-        private void DrawSection(string title, string[] names, ref bool expanded, BuffConfigsWindow window)
-        {
-            EditorGUILayout.Space(6);
-            expanded = EditorGUILayout.BeginFoldoutHeaderGroup(expanded, title);
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            if (!expanded)
-            {
-                return;
-            }
-
-            foreach (var name in names)
-            {
-                if (_fields.TryGetValue(name, out var field))
+                foreach (var field in _customFields)
                 {
                     DrawField(field, window);
                 }
@@ -127,18 +103,13 @@ namespace YLFramework.Editor.Buff
             if (property.name == nameof(BuffConfigData.icon))
             {
                 var icon = _currentBuffConfigData.icon;
-                string address = string.IsNullOrEmpty(icon?.iconName) ? "未设置" : $"{icon.projectName}/{icon.iconName}";
-                using (new EditorGUI.IndentLevelScope())
-                {
-                    _showIcon = EditorGUILayout.Foldout(_showIcon, new GUIContent($"Buff 图标    {address}", address), true);
-                }
-                if (!_showIcon)
+                if (!DomainInspectorFields.DrawIconHeader(ref _showIcon, "Buff图标", icon?.projectName, icon?.iconName))
                 {
                     return;
                 }
             }
 
-            var drawer = GetCustomDrawer(property) ?? GetDomainDrawer(property.name);
+            var drawer = DomainInspectorFields.GetDrawer(property, _attributes, _drawers);
             int previousId = _currentBuffConfigData.id;
             EditorGUI.BeginChangeCheck();
             if (drawer != null)
@@ -175,7 +146,6 @@ namespace YLFramework.Editor.Buff
             }
         }
 
-        // 专用窗口已有分区标题。基础字段使用原生控件和序列化属性，避免再显示旧 Header。
         private static void DrawDefaultField(SerializedProperty property)
         {
             if (property.name == nameof(BuffConfigData.description))
@@ -190,54 +160,8 @@ namespace YLFramework.Editor.Buff
                 nameof(BuffConfigData.mode) => "同 ID Buff 处理",
                 _ => null
             };
-            if (label == null)
-            {
-                if (property.IsScript())
-                {
-                    using (new EditorGUI.DisabledScope(true))
-                    {
-                        EditorGUILayout.PropertyField(property, new GUIContent("配置脚本", "定义该Buff配表条目字段的脚本。"));
-                    }
-                }
-                else
-                {
-                    DomainInspectorFields.Draw(property, true);
-                }
-                return;
-            }
-
-            var rect = EditorGUILayout.GetControlRect();
-            using (var scope = new EditorGUI.PropertyScope(rect, new GUIContent(label, property.tooltip), property))
-            {
-                EditorGUI.BeginChangeCheck();
-                if (property.propertyType == SerializedPropertyType.String)
-                {
-                    string value = EditorGUI.TextField(rect, scope.content, property.stringValue);
-                    if (EditorGUI.EndChangeCheck())
-                    {
-                        property.stringValue = value;
-                    }
-                }
-                else if (property.propertyType == SerializedPropertyType.Float)
-                {
-                    float value = EditorGUI.FloatField(rect, scope.content, property.floatValue);
-                    if (EditorGUI.EndChangeCheck())
-                    {
-                        property.floatValue = value;
-                    }
-                }
-                else
-                {
-                    var field = EditorGUI.PrefixLabel(rect, scope.content);
-                    int index = EditorGUI.Popup(field, property.enumValueIndex, property.enumDisplayNames);
-                    if (EditorGUI.EndChangeCheck())
-                    {
-                        property.enumValueIndex = index;
-                    }
-                }
-            }
+            DomainInspectorFields.DrawEntryField(property, label, "定义该Buff配表条目字段的脚本。");
         }
-
 
         private readonly Dictionary<SerializedProperty, CustomPropertyGui> _attributes = new();
         private Dictionary<string, CustomPropertyGui> _drawers = new();
@@ -250,8 +174,6 @@ namespace YLFramework.Editor.Buff
             [nameof(BuffConfigData.effects)] = new CustomBuffConfigDataEffectsGui(),
             [nameof(BuffConfigData.buffClassFullName)] = new CustomBuffConfigDataClassGui()
         };
-        /// <summary>按字段名取得内建Buff绘制器，未登记时返回 null。</summary>
-        private CustomPropertyGui GetDomainDrawer(string name) => _drawers.TryGetValue(name, out var drawer) ? drawer : null;
 
         /// <summary>切换选择时释放旧序列化缓存，并建立新条目的 SerializedObject、属性列表和绘制器。</summary>
         internal void BindSelection(BuffConfigData data)
@@ -305,18 +227,5 @@ namespace YLFramework.Editor.Buff
         }
         /// <summary>Inspector 停用时释放当前序列化选择。</summary>
         private void OnDisable() => ReleaseSelection();
-
-        /// <summary>按字段缓存业务绘制特性，保留绘制器自己的交互状态。</summary>
-        private CustomPropertyGui GetCustomDrawer(SerializedProperty property)
-        {
-            if (!_attributes.TryGetValue(property, out var attribute))
-            {
-                attribute = property.GetAttribute<CustomPropertyGui>();
-                _attributes.Add(property, attribute);
-            }
-
-            return attribute;
-        }
     }
-
 }

@@ -60,15 +60,15 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         internal static void MapGeneratedResources(HybridCLRBuildProfile profile)
         {
             RequireEditMode();
-            HybridCLRBuildPipeline.ValidateResourceInputs(profile);
-            HybridCLRBuildPipeline.ValidateInputPaths(profile);
+            HybridCLRResourcePublisher.ValidateResourceInputs(profile);
+            HybridCLRPayloadStore.ValidateInputPaths(profile);
             var path = profile.generatedAssetDirectory.TrimEnd('/') + "/" + HybridCLRManifest.ManifestPath;
             if (!File.Exists(path))
             {
                 throw new FileNotFoundException("请先生成代码资产。此操作会按 GUID 将已有代码资产登记到 Addressables 代码分组。", path);
             }
             var manifest = HybridCLRManifest.Parse(File.ReadAllText(path));
-            HybridCLRBuildPipeline.RegisterResourceEntries(profile, manifest);
+            HybridCLRResourcePublisher.RegisterResourceEntries(profile, manifest);
         }
 
         internal static HybridCLRProfileInspection Inspect(HybridCLRBuildProfile profile)
@@ -90,14 +90,14 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     result.Errors.Add(error.Message);
                 }
             }
-            Check(() => HybridCLRBuildPipeline.ValidateResourceInputs(profile));
-            Check(() => HybridCLRBuildPipeline.ValidateInputPaths(profile));
-            Check(() => HybridCLRBuildPipeline.ResolveBaseProfile(profile));
+            Check(() => HybridCLRResourcePublisher.ValidateResourceInputs(profile));
+            Check(() => HybridCLRPayloadStore.ValidateInputPaths(profile));
+            Check(() => HybridCLRBuildFingerprint.ResolveBaseProfile(profile));
             Check(() =>
             {
-                var names = HybridCLRBuildPipeline.ConfiguredNames();
+                var names = HybridCLRAssemblyCompiler.ConfiguredNames();
                 var graph = CompilationPipeline.GetAssemblies(AssembliesType.Player).ToDictionary(assembly => assembly.name, StringComparer.Ordinal);
-                var external = HybridCLRBuildPipeline.ExternalCandidates(names).ToDictionary(assembly => assembly.Name, StringComparer.Ordinal);
+                var external = HybridCLRAssemblyCompiler.ExternalCandidates(names).ToDictionary(assembly => assembly.Name, StringComparer.Ordinal);
                 var records = new List<HybridCLRAssemblyRecord>();
                 foreach (var name in names)
                 {
@@ -124,7 +124,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                         throw new InvalidDataException("Player 脚本和外部 DLL 均未提供该程序集：" + name);
                     }
                 }
-                var selected = HybridCLRBuildPipeline.SelectAssemblies(profile,
+                var selected = HybridCLRAssemblyCompiler.SelectAssemblies(profile,
                     new HybridCLRAssemblySet { HotUpdate = records, Aot = Array.Empty<HybridCLRAssemblyRecord>() });
                 result.Assemblies = selected.HotUpdate.Select(assembly => assembly.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
                 result.Dependencies = profile.hotUpdateAssemblies == null || profile.hotUpdateAssemblies.Length == 0 ? Array.Empty<string>() :

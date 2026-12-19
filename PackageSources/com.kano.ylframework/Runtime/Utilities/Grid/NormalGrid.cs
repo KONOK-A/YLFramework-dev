@@ -182,7 +182,7 @@ namespace YLFramework.Grids
 
         /// <summary>
         /// 调整网格尺寸，保留新旧范围交集中的已有数据，新增区域由 addValueGetter 生成。
-        /// 缩小尺寸时超范围数据被丢弃；操作失败时原网格保持不变。
+        /// 缩小尺寸时丢弃超范围数据。生成初值失败时不提交本次调整，回调自身的修改不会回滚。
         /// </summary>
         /// <param name="width">新宽度</param>
         /// <param name="height">新高度</param>
@@ -217,7 +217,7 @@ namespace YLFramework.Grids
                 }
             }
 
-            // 新增区域按 (x, y) 递增顺序生成；委托抛异常时尚未提交，原网格不受影响。
+            // 先生成所有新增格子的初值，全部成功后再提交本次调整。
             if (addValueGetter != null)
             {
                 for (var x = 0; x < width; x++)

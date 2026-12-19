@@ -606,7 +606,7 @@ namespace YLFramework.Tests.Resource
             var texture = Keep(new Texture2D(5, 3));
             var sprite = Keep(Sprite.Create(texture, new Rect(0, 0, 5, 3), Vector2.one * .5f));
             RegisterAsset(Address, sprite, texture);
-            using var dependency = _startup.Resources.AcquireAsync<Sprite>("image/absent-dependency");
+            using var dependency = _startup.Resources.AcquireAssetAsync<Sprite>("image/absent-dependency");
             yield return Until(() => dependency.IsDone);
             Assert.That(dependency.Error?.Kind, Is.EqualTo(ResourceError.AddressNotFound));
             var cause = dependency.Error;
@@ -742,7 +742,7 @@ namespace YLFramework.Tests.Resource
         public IEnumerator MissingAtlasSprite_RestoresBorrowedPlaceholder_LeavesIndependentAtlasAlive()
         {
             yield return Start(new ResourceImageOptions(idleCapacityBytes: 0), bindCoreResourceProvider: false);
-            var request = Own(_startup.Resources.AcquireAsync<SpriteAtlas>("ownership/atlas"));
+            var request = Own(_startup.Resources.AcquireAssetAsync<SpriteAtlas>("ownership/atlas"));
             yield return Until(() => request.IsDone);
             Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), request.Error?.ToString());
             var independent = Own(request.TakeResult());
@@ -784,7 +784,7 @@ namespace YLFramework.Tests.Resource
             var sprite = Keep(Sprite.Create(texture, new Rect(0, 0, 5, 3), Vector2.one * .5f));
             RegisterAsset("image/target-sprite", sprite);
             // Use the same requested type as the UI so the independent lease pins its official operation.
-            var request = Own(_startup.Resources.AcquireAsync<Sprite>("image/target-sprite"));
+            var request = Own(_startup.Resources.AcquireAssetAsync<Sprite>("image/target-sprite"));
             yield return Until(() => request.IsDone);
             Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), request.Error?.ToString());
             var independent = Own(request.TakeResult());
@@ -1234,7 +1234,7 @@ namespace YLFramework.Tests.Resource
         public IEnumerator OfficialAtlasAddress_OwnsClone_NotAtlasOrOtherConsumerClone()
         {
             yield return Start();
-            var request = Own(_startup.Resources.AcquireAsync<SpriteAtlas>("ownership/atlas"));
+            var request = Own(_startup.Resources.AcquireAssetAsync<SpriteAtlas>("ownership/atlas"));
             yield return request;
             var independent = Own(request.TakeResult());
             var atlas = independent.Asset;
@@ -1262,7 +1262,7 @@ namespace YLFramework.Tests.Resource
         {
             yield return Start(new ResourceImageOptions(idleCapacityBytes: 0), bindCoreResourceProvider: false);
             const string AtlasAddress = "ownership/color-atlas";
-            var request = Own(_startup.Resources.AcquireAsync<SpriteAtlas>(AtlasAddress));
+            var request = Own(_startup.Resources.AcquireAssetAsync<SpriteAtlas>(AtlasAddress));
             yield return Until(() => request.IsDone);
             Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), request.Error?.ToString());
             var independent = Own(request.TakeResult());

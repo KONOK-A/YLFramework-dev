@@ -234,8 +234,7 @@ namespace YLFramework.Integrations.HybridCLR
         /// <summary>将业务命名空间与规范代码路径投影为官方唯一 address，不使用旧冒号分隔格式。</summary>
         public static string ResourceKey(string projectId, string path)
         {
-            _ = new ResourceAddress(projectId, path);
-            return projectId + "/" + path;
+            return new ResourceAddress(projectId, path).ToKey();
         }
 
         // 摘要排除自身 ID，避免代码包身份递归依赖自身。

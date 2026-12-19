@@ -26,7 +26,7 @@ namespace YLFramework.Editor.Equipment
 
             var script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(root.typeScriptGuid));
             var type = script ? script.GetClass() : null;
-            if (type == null || !typeof(EquipmentConfigData).IsAssignableFrom(type) || type.IsAbstract || type.ContainsGenericParameters)
+            if (!DomainTypeRules.IsConcrete(typeof(EquipmentConfigData), type))
             {
                 throw new InvalidOperationException($"装备配表数据类型失效: {root.name}, GUID={root.typeScriptGuid}");
             }

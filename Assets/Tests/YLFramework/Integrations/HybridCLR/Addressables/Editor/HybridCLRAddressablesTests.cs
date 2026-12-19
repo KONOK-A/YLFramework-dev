@@ -55,20 +55,20 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         {
             _profile.schemaVersion = 1;
             var before = EditorJsonUtility.ToJson(_profile);
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateResourceInputs(_profile));
+            Assert.Throws<InvalidDataException>(() => HybridCLRResourcePublisher.ValidateResourceInputs(_profile));
             Assert.That(EditorJsonUtility.ToJson(_profile), Is.EqualTo(before));
         }
 
         [Test]
         public void CodeGroupMustBeIncludedInBuild()
         {
-            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.ValidateResourceInputs(_profile));
+            Assert.DoesNotThrow(() => HybridCLRResourcePublisher.ValidateResourceInputs(_profile));
 #if YL_ADDRESSABLES_5
             _profile.codeGroup.IncludeInBuild = false;
 #else
             _profile.codeGroup.GetSchema<BundledAssetGroupSchema>().IncludeInBuild = false;
 #endif
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateResourceInputs(_profile));
+            Assert.Throws<InvalidDataException>(() => HybridCLRResourcePublisher.ValidateResourceInputs(_profile));
         }
 
 #if YL_ADDRESSABLES_5
@@ -76,21 +76,21 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         [TestCase(false)]
         public void CodeGroupRequiresEnabledBundledAndUpdateSchemas(bool disableBundle)
         {
-            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.ValidateResourceInputs(_profile));
+            Assert.DoesNotThrow(() => HybridCLRResourcePublisher.ValidateResourceInputs(_profile));
             AddressableAssetGroupSchema schema = disableBundle
                 ? _profile.codeGroup.GetSchema<BundledAssetGroupSchema>()
                 : _profile.codeGroup.GetSchema<ContentUpdateGroupSchema>();
             schema.IsEnabled = false;
 
             Assert.That(_profile.codeGroup.IncludeInBuild, Is.True);
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateResourceInputs(_profile));
+            Assert.Throws<InvalidDataException>(() => HybridCLRResourcePublisher.ValidateResourceInputs(_profile));
         }
 
         [Test]
         public void MovedCodeEntryKeepsItsHomeFolderAddressPolicy()
         {
             var manifest = CreatePayloads();
-            HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest);
+            HybridCLRResourcePublisher.RegisterResourceEntries(_profile, manifest);
             var homeGroup = _settings.CreateGroup("Code folder", false, false, false, null, typeof(BundledAssetGroupSchema));
             var homeSchema = homeGroup.GetSchema<BundledAssetGroupSchema>();
             homeSchema.IncludeFolderKeysInCatalog = true;
@@ -105,11 +105,11 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             linkFolder.Invoke(entry, new object[] { home, false });
             Assert.That(entry.address, Is.EqualTo("hot-demo/hybridclr/manifest.json"));
             Assert.That(entry.parentGroup, Is.SameAs(_profile.codeGroup));
-            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest));
+            Assert.DoesNotThrow(() => HybridCLRResourcePublisher.RegisterResourceEntries(_profile, manifest));
 
             homeSchema.IncludeAddressesForFolderChildren = false;
 
-            var error = Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest));
+            var error = Assert.Throws<InvalidDataException>(() => HybridCLRResourcePublisher.RegisterResourceEntries(_profile, manifest));
             Assert.That(error.Message, Does.Contain("文件夹策略").And.Contain(entry.address));
             Assert.That(_settings.FindAssetEntry(entry.guid), Is.SameAs(entry));
             Assert.That(entry.ParentFolderAddress, Is.EqualTo(home.address));
@@ -158,7 +158,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         public void GeneratedCodeUsesOfficialEntriesWithCanonicalProjectPathKeys()
         {
             var manifest = CreatePayloads();
-            HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest);
+            HybridCLRResourcePublisher.RegisterResourceEntries(_profile, manifest);
 
             var path = _profile.generatedAssetDirectory + "/" + HybridCLRManifest.ManifestPath;
             var entry = _settings.FindAssetEntry(AssetDatabase.AssetPathToGUID(path));
@@ -180,7 +180,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var external = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(path), _settings.DefaultGroup);
             external.SetAddress("hot-demo/hybridclr/manifest.json");
 
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest));
+            Assert.Throws<InvalidDataException>(() => HybridCLRResourcePublisher.RegisterResourceEntries(_profile, manifest));
 
             Assert.That(external.AssetPath, Is.EqualTo(path));
             Assert.That(external.address, Is.EqualTo("hot-demo/hybridclr/manifest.json"));
@@ -200,7 +200,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             other.SetAddress("other/text");
             other.SetLabel("hot-demo/hybridclr/manifest.json", true);
 
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest));
+            Assert.Throws<InvalidDataException>(() => HybridCLRResourcePublisher.RegisterResourceEntries(_profile, manifest));
 
             Assert.That(other.labels, Does.Contain("hot-demo/hybridclr/manifest.json"));
         }
@@ -212,8 +212,8 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var retired = HybridCLRAssemblyAnalysis.Read(typeof(ResourceAddress).Assembly.Location);
             var full = new HybridCLRAssemblySet { HotUpdate = new[] { first, retired }, Aot = Array.Empty<HybridCLRAssemblyRecord>() };
             var manifest = Describe(first, retired);
-            HybridCLRBuildPipeline.CommitPayloads(_profile, manifest, full);
-            HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest);
+            HybridCLRPayloadStore.CommitPayloads(_profile, manifest, full);
+            HybridCLRResourcePublisher.RegisterResourceEntries(_profile, manifest);
             var retiredPath = _profile.generatedAssetDirectory + "/" + HybridCLRManifest.PayloadAddress(retired.Name, false);
             var retiredGuid = AssetDatabase.AssetPathToGUID(retiredPath);
             var externalPath = _root + "/unrelated.txt";
@@ -224,8 +224,8 @@ namespace YLFramework.Tests.Integrations.HybridCLR
 
             var reduced = new HybridCLRAssemblySet { HotUpdate = new[] { first }, Aot = Array.Empty<HybridCLRAssemblyRecord>() };
             var patch = Describe(first);
-            HybridCLRBuildPipeline.CommitPayloads(_profile, patch, reduced);
-            HybridCLRBuildPipeline.RegisterResourceEntries(_profile, patch);
+            HybridCLRPayloadStore.CommitPayloads(_profile, patch, reduced);
+            HybridCLRResourcePublisher.RegisterResourceEntries(_profile, patch);
 
             Assert.That(_settings.FindAssetEntry(retiredGuid), Is.Null);
             Assert.That(File.Exists(retiredPath), Is.False);
@@ -240,7 +240,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             File.WriteAllBytes(_profile.generatedAssetDirectory + "/" + manifest.HotUpdateAssemblies[0].Address,
                 new byte[] { 3, 2, 1 });
 
-            Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.RegisterResourceEntries(_profile, manifest));
+            Assert.Throws<InvalidDataException>(() => HybridCLRResourcePublisher.RegisterResourceEntries(_profile, manifest));
 
             var manifestPath = _profile.generatedAssetDirectory + "/" + HybridCLRManifest.ManifestPath;
             Assert.That(_settings.FindAssetEntry(AssetDatabase.AssetPathToGUID(manifestPath)), Is.Null);

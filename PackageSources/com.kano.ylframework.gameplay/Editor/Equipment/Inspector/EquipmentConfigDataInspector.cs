@@ -77,19 +77,13 @@ namespace YLFramework.Editor.Equipment
 
         private void DrawSections()
         {
-            _showBasics = DrawSection(_showBasics, "基础信息");
-            if (_showBasics)
+            if (DomainInspectorFields.DrawSection(ref _showBasics, "基础信息"))
             {
                 DrawProperty(serializedObject.FindProperty(nameof(EquipmentConfigData.equipmentName)));
                 DrawProperty(serializedObject.FindProperty(nameof(EquipmentConfigData.id)));
                 DrawProperty(serializedObject.FindProperty(nameof(EquipmentConfigData.parent)));
                 var icon = ((EquipmentConfigData)target).icon;
-                string address = string.IsNullOrEmpty(icon?.iconName) ? "未设置" : $"{icon.projectName}/{icon.iconName}";
-                using (new EditorGUI.IndentLevelScope())
-                {
-                    _showIcon = EditorGUILayout.Foldout(_showIcon, new GUIContent($"装备图标    {address}", address), true);
-                }
-                if (_showIcon)
+                if (DomainInspectorFields.DrawIconHeader(ref _showIcon, "装备图标", icon?.projectName, icon?.iconName))
                 {
                     DrawProperty(serializedObject.FindProperty(nameof(EquipmentConfigData.icon)));
                 }
@@ -98,8 +92,7 @@ namespace YLFramework.Editor.Equipment
             }
 
             var type = serializedObject.FindProperty(nameof(EquipmentConfigData.equipmentType));
-            _showMode = DrawSection(_showMode, "来源设置");
-            if (_showMode)
+            if (DomainInspectorFields.DrawSection(ref _showMode, "来源设置"))
             {
                 DrawProperty(type);
             }
@@ -108,8 +101,7 @@ namespace YLFramework.Editor.Equipment
             bool useScript = type.intValue == (int)EquipmentType.Script;
             if (usePrefab || useScript)
             {
-                _showSource = DrawSection(_showSource, usePrefab ? "资源配置" : "脚本绑定");
-                if (_showSource)
+                if (DomainInspectorFields.DrawSection(ref _showSource, usePrefab ? "资源配置" : "脚本绑定"))
                 {
                     if (usePrefab)
                     {
@@ -131,14 +123,6 @@ namespace YLFramework.Editor.Equipment
             DrawVisibleFields(true);
         }
 
-        private static bool DrawSection(bool expanded, string label)
-        {
-            EditorGUILayout.Space(6);
-            expanded = EditorGUILayout.BeginFoldoutHeaderGroup(expanded, label);
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            return expanded;
-        }
-
         private void DrawVisibleFields(bool derivedOnly)
         {
             using var iterator = serializedObject.GetIterator();
@@ -156,8 +140,7 @@ namespace YLFramework.Editor.Equipment
                     if (!hasCustom)
                     {
                         hasCustom = true;
-                        _showCustom = DrawSection(_showCustom, "自定义属性");
-                        if (!_showCustom)
+                        if (!DomainInspectorFields.DrawSection(ref _showCustom, "自定义属性"))
                         {
                             return;
                         }

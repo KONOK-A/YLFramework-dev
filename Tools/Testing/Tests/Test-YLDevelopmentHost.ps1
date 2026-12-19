@@ -23,6 +23,15 @@ function Get-YLDevelopmentHostDefinition([string] $Repository, [object] $Editor)
     return @{ sourceProfile = 'YLFrameworkDev-6000.3.27f1_672d562a42a7'; jsonVersion = '3.2.2'; renderPipelineVersion = '17.3.0' }
 }
 
+function Get-YLDevelopmentHostTests {
+    $directory = 'Assets/Tests/YLFramework/EditMode/Editor/Distribution'
+    $classes = @('FrameworkStructureTests', 'DevelopmentHostBoundaryTests')
+    return [pscustomobject]@{
+        directory = $directory; assembly = 'YLFramework.DevelopmentHost.Tests'
+        classes = $classes; sources = @($classes | ForEach-Object { "$directory/$_.cs" })
+    }
+}
+
 function Get-YLDevelopmentHostInputs([string] $Repository) {
     $paths = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
     foreach ($package in @(Get-YLUpmPackages -Repository $Repository)) {
@@ -31,9 +40,7 @@ function Get-YLDevelopmentHostInputs([string] $Repository) {
     foreach ($file in @(Get-YLTestTreeFiles (Join-Path $Repository 'Assets/Tests/YLFramework/Infrastructure/Editor'))) {
         $null = $paths.Add([IO.Path]::GetRelativePath($Repository, $file).Replace('\', '/'))
     }
-    foreach ($relative in @(
-        'Assets/Tests/YLFramework/EditMode/Editor/Distribution/FrameworkStructureTests.cs',
-        'Assets/Tests/YLFramework/EditMode/Editor/Distribution/DevelopmentHostBoundaryTests.cs',
+    foreach ($relative in (Get-YLDevelopmentHostTests).sources + @(
         'Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs',
         'Assets/Tests/YLFramework/Fixtures/Shared/YLFramework.Tests.Fixtures.asmdef',
         'Assets/Scenes/YLFrameworkDev.unity', 'Assets/Settings/UniversalRP.asset', 'Assets/Settings/Renderer2D.asset',
@@ -143,8 +150,9 @@ try {
         schemaVersion = 1; purpose = 'YLTesting.DevelopmentHost'; sourceProfile = $definition.sourceProfile; sourceRoot = $repository
         productVersion = $editor.productVersion; unityVersion = $editor.version; hostId = $hostRecord.id; workspaceId = $workspace.id
     }) + "`n")
-    $files['Assets/Tests/YLFramework/EditMode/Editor/Distribution/YLFramework.DevelopmentHost.Tests.asmdef'] = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @{
-        name = 'YLFramework.DevelopmentHost.Tests'; references = @('YLFramework.Runtime', 'YLFramework.Editor', 'YLFramework.Tests.Fixtures', 'UnityEngine.TestRunner', 'UnityEditor.TestRunner')
+    $authorTests = Get-YLDevelopmentHostTests
+    $files["$($authorTests.directory)/$($authorTests.assembly).asmdef"] = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @{
+        name = $authorTests.assembly; references = @('YLFramework.Runtime', 'YLFramework.Editor', 'YLFramework.Tests.Fixtures', 'UnityEngine.TestRunner', 'UnityEditor.TestRunner')
         includePlatforms = @('Editor'); overrideReferences = $true; precompiledReferences = @('nunit.framework.dll', 'Newtonsoft.Json.dll')
         autoReferenced = $false; defineConstraints = @('UNITY_INCLUDE_TESTS')
     } -Depth 5) + "`n")
@@ -162,7 +170,7 @@ try {
         $request = @{
             schemaVersion = 1; purpose = 'YLTesting.DevelopmentHost'; sourceProfile = $definition.sourceProfile
             hostId = $hostRecord.id; workspaceId = $workspace.id; resultId = $run.id; expectedUnityVersion = $editor.version
-            inputHash = $identity.sha256; action = $Action; assemblies = @('YLFramework.DevelopmentHost.Tests'); category = ''
+            inputHash = $identity.sha256; action = $Action; assemblies = @($authorTests.assembly); category = ''
             excludedCategories = @(); sortingLayer = ''; output = $output; tests = $Tests; interactiveDesktop = $false
         }
         $requestPath = Join-Path $output 'request.json'; Write-YLTestJson -Path $requestPath -Value $request
@@ -196,11 +204,11 @@ try {
     $tools = @($toolchain + @((Join-Path $hostRecord.path 'Packages/manifest.json'), (Join-Path $hostRecord.path 'Packages/packages-lock.json')) + @($discovery.response.compiledInputs) | Sort-Object -Unique)
     $effective = Get-YLTestInputIdentity -Repository $repository -Paths $paths -Toolchain $tools -Profile $profile
     $selection = New-YLTestSelection -InputIdentity $effective -Tests @($discovery.response.tests)
-    foreach ($class in @('FrameworkStructureTests', 'DevelopmentHostBoundaryTests')) {
-        if (@($selection.tests | Where-Object { $_.mode -ceq 'EditMode' -and $_.assembly -ceq 'YLFramework.DevelopmentHost.Tests' -and
+    foreach ($class in $authorTests.classes) {
+        if (@($selection.tests | Where-Object { $_.mode -ceq 'EditMode' -and $_.assembly -ceq $authorTests.assembly -and
             $_.fullName.StartsWith("YLFramework.Tests.$class.", [StringComparison]::Ordinal) }).Count -eq 0) { throw "The real author test class was not discovered: $class" }
     }
-    if (@($selection.tests | Where-Object { $_.mode -cne 'EditMode' -or $_.assembly -cne 'YLFramework.DevelopmentHost.Tests' }).Count -ne 0) { throw 'Unexpected author test execution boundary.' }
+    if (@($selection.tests | Where-Object { $_.mode -cne 'EditMode' -or $_.assembly -cne $authorTests.assembly }).Count -ne 0) { throw 'Unexpected author test execution boundary.' }
     $summary.selection = Join-Path $run.path 'selection.json'; Write-YLTestJson -Path $summary.selection -Value $selection
     $execution = Invoke-DevelopmentHostOperation Run -Tests @($selection.tests)
     if ($null -ne $sdk) { $null = Get-YLIntegrationDotweenSdk -Repository $repository -Archive $DOTweenArchive -OwnedSdkRoot (Join-Path $hostRecord.path 'Assets/Plugins/Demigiant/DOTween') }

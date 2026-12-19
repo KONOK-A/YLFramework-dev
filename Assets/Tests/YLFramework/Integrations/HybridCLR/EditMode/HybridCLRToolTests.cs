@@ -36,9 +36,9 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 Assert.That(profile.codeGroup, Is.Null, "The tool must not silently choose an official code group.");
                 Assert.That(profile.target, Is.EqualTo(BuildTarget.StandaloneWindows64));
                 Assert.That(EditorUtility.IsDirty(profile), Is.False);
-                Assert.Throws<InvalidDataException>(() => HybridCLRBuildPipeline.ValidateInputPaths(profile));
+                Assert.Throws<InvalidDataException>(() => HybridCLRPayloadStore.ValidateInputPaths(profile));
                 BindOfficialSettings(root, profile);
-                Assert.DoesNotThrow(() => HybridCLRBuildPipeline.ValidateInputPaths(profile));
+                Assert.DoesNotThrow(() => HybridCLRPayloadStore.ValidateInputPaths(profile));
                 var paths = new[] { AssetDatabase.GetAssetPath(profile), AssetDatabase.GetAssetPath(profile.addressableSettings), AssetDatabase.GetAssetPath(profile.codeGroup) };
                 var guids = paths.Select(AssetDatabase.AssetPathToGUID).ToArray();
                 var bytes = paths.Select(File.ReadAllBytes).ToArray();
@@ -228,7 +228,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 } }
             };
             manifest.Seal();
-            HybridCLRBuildPipeline.CommitPayloads(profile, manifest, new HybridCLRAssemblySet
+            HybridCLRPayloadStore.CommitPayloads(profile, manifest, new HybridCLRAssemblySet
             {
                 HotUpdate = new[] { assembly },
                 Aot = Array.Empty<HybridCLRAssemblyRecord>()

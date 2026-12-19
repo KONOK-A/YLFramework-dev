@@ -69,16 +69,6 @@ namespace YLFramework.Events
         /// 注销身上的 EventListener 组件上的所有代码事件。
         /// </summary>
         /// <param name="selfComponent">目标组件。</param>
-        /// <param name="eventType">历史参数，已忽略。</param>
-        public static void RemoveAllEvent(this Component selfComponent, EventType eventType)
-        {
-            RemoveAllEvent(selfComponent);
-        }
-
-        /// <summary>
-        /// 注销身上的 EventListener 组件上的所有代码事件。
-        /// </summary>
-        /// <param name="selfComponent">目标组件。</param>
         public static void RemoveAllEvent(this Component selfComponent)
         {
             var listener = selfComponent.GetComponent<EventListener>();

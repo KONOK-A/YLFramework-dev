@@ -261,6 +261,66 @@ namespace YLFramework.Tests.Actions
             Assert.That(reentrant.IsActive || replacement.Cancel(), Is.False);
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void CompletingActionCanCancelASiblingFromCleanup(bool siblingAddedLast, bool useController)
+        {
+            var sibling = Own(CleanupProbe.Allocate());
+            var completing = Own(CleanupProbe.Allocate());
+            int siblingCleanups = 0;
+            int completingCleanups = 0;
+            ActionHandle handle = default;
+            IActionController controller = null;
+            void StartSibling()
+            {
+                if (useController)
+                {
+                    controller = Track(sibling.Start(_executor));
+                }
+                else
+                {
+                    handle = sibling.StartHandle(_executor);
+                }
+            }
+
+            sibling.Cleanup = () => siblingCleanups++;
+            completing.Cleanup = () =>
+            {
+                completingCleanups++;
+                if (useController)
+                {
+                    controller.Deinit();
+                    Assert.That(controller.Action, Is.SameAs(sibling));
+                }
+                else
+                {
+                    Assert.That(handle.Cancel(), Is.True);
+                }
+            };
+            if (!siblingAddedLast)
+            {
+                StartSibling();
+            }
+            var finished = completing.StartHandle(_executor);
+            if (siblingAddedLast)
+            {
+                StartSibling();
+            }
+
+            completing.Finish();
+            _executor.Tick(0, 0);
+            Assert.That(siblingCleanups, Is.EqualTo(1));
+            Assert.That(completingCleanups, Is.EqualTo(1));
+            Assert.That(handle.IsActive || finished.IsActive, Is.False);
+            Assert.That(_executor.ScheduledCount, Is.Zero);
+            if (useController)
+            {
+                Assert.That(controller.Action, Is.Null);
+            }
+        }
+
         public sealed class CleanupProbe : AbstractAction<CleanupProbe>
         {
             internal Action Cleanup;
@@ -695,6 +755,64 @@ namespace YLFramework.Tests.Actions
         }
 
         [Test]
+        public void DirectCancellationKeepsTheControllerBoundThroughNestedStarts()
+        {
+            var action = Own(CleanupProbe.Allocate());
+            var controller = Track(action.Start(_executor));
+            ActionHandle sibling = default;
+            action.Cleanup = () =>
+            {
+                sibling = Own(Kit.Condition(() => false)).StartHandle(_executor);
+                Assert.That(controller.Action, Is.SameAs(action));
+            };
+
+            controller.Deinit();
+            Assert.That(controller.Action, Is.SameAs(action));
+            _executor.Tick(0, 0);
+            Assert.That(controller.Action, Is.Null);
+            Assert.That(sibling.IsActive, Is.True);
+            Assert.That(_executor.ScheduledCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DirectCancellationOnlyDefersItsOwnController()
+        {
+            var action = Own(CleanupProbe.Allocate());
+            var controller = Track(action.Start(_executor));
+            action.Cleanup = () =>
+            {
+                var immediate = Own(Kit.Callback(null));
+                var completed = Track(immediate.Start(_executor));
+                Assert.That(immediate.IsDeinitialized, Is.True);
+                Assert.That(completed.Action, Is.Null);
+                Assert.That(controller.Action, Is.SameAs(action));
+            };
+
+            controller.Deinit();
+            Assert.That(_executor.ScheduledCount, Is.EqualTo(1));
+            _executor.Tick(0, 0);
+            Assert.That(controller.Action, Is.Null);
+        }
+
+        [Test]
+        public void DirectCancellationPreservesNestedStartCleanupDiagnostics()
+        {
+            var action = Own(CleanupProbe.Allocate());
+            var controller = Track(action.Start(_executor));
+            var failing = Own(FaultProbe.Allocate());
+            failing.StartError = new InvalidOperationException("execution");
+            failing.CleanupError = new InvalidOperationException("cleanup");
+            action.Cleanup = () => failing.Start(_executor);
+
+            var error = Assert.Throws<InvalidOperationException>(() => controller.Deinit());
+            Assert.That(error, Is.SameAs(failing.StartError));
+            Assert.That(error.Data["ActionKit.CleanupException"], Is.InstanceOf<AggregateException>());
+            Assert.That(failing.IsDeinitialized, Is.True);
+            Assert.DoesNotThrow(() => _executor.Tick(0, 0));
+            Assert.That(_executor.ScheduledCount, Is.Zero);
+        }
+
+        [Test]
         public void CancellationSkipsFinishNotificationAndIsRemovedOnTheNextTick()
         {
             var action = Own(Kit.Condition(() => false));
@@ -717,17 +835,30 @@ namespace YLFramework.Tests.Actions
         }
 
         [Test]
-        public void ExecuteByUpdateReturnsTheActionAndUsesTheExistingComponent()
+        public void AnonymousStartsShareTheExecutorAndOnlyScheduleTheSuppliedAction()
         {
+            Assert.That(typeof(Kit).Assembly.GetType("YLFramework.Actions.MonoUpdateActionExecutorExtension"), Is.Null);
+            var sibling = Own(Kit.Condition(() => false)).StartHandle(_executor);
             var action = Own(Kit.Condition(() => true));
-            var controller = Track(ActionController.Allocate());
-            controller.Action = action;
-            controller.ActionId = action.ActionId;
             var calls = 0;
-            Assert.That(_executor.ExecuteByUpdate(action, controller, _ => calls++), Is.SameAs(action));
+            IActionController notified = null;
+            var controller = Track(action.Start(_executor, current =>
+            {
+                calls++;
+                notified = current;
+                Assert.That(current.Action, Is.SameAs(action));
+                Assert.That(current.ActionId, Is.EqualTo(action.ActionId));
+                Assert.That(action.IsDeinitialized, Is.False);
+            }));
+            Assert.That(controller.Action, Is.SameAs(action));
             Assert.That(_root.GetComponents<MonoUpdateActionExecutor>().Length, Is.EqualTo(1));
+            Assert.That(_executor.ScheduledCount, Is.EqualTo(2));
             _executor.Tick(0, 0);
             Assert.That(calls, Is.EqualTo(1));
+            Assert.That(notified, Is.SameAs(controller));
+            Assert.That(controller.Action, Is.Null);
+            Assert.That(_executor.ScheduledCount, Is.EqualTo(1));
+            Assert.That(sibling.IsActive, Is.True);
         }
 
         [Test]

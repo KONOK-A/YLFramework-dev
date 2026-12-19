@@ -6,6 +6,8 @@ namespace YLFramework.StateMachine
     internal sealed class FsmTriggerQueue
     {
         private readonly Dictionary<int, int> _pending = new Dictionary<int, int>();
+        internal bool HasPending => _pending.Count != 0;
+
         /// <summary>累加一次待触发次数，达到整数上限后保持饱和。</summary>
         /// <param name="key">Trigger 参数哈希。</param>
         public void Enqueue(int key)

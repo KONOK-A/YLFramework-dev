@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using YLFramework.Events;
 
 namespace YLFramework.Binding
 {
@@ -58,43 +57,43 @@ namespace YLFramework.Binding
 
         #region 监听事件
 
-        [NonSerialized] private EasyEvent<int> _onCountChanged;
+        [NonSerialized] private CollectionEvent<int>.Publisher _onCountChanged;
         /// <summary>
         /// 数量变化事件，参数为变化后的数量
         /// </summary>
-        public EasyEvent<int> OnCountChanged => _onCountChanged ??= new EasyEvent<int>();
-        [NonSerialized] private EasyEvent _onClear;
+        public CollectionEvent<int> OnCountChanged => (_onCountChanged ??= new()).View;
+        [NonSerialized] private CollectionEvent.Publisher _onClear;
         /// <summary>
         /// 非批量模式下清空完成后的无参通知；空列表再次清空也会发送。
         /// </summary>
-        public EasyEvent OnClear => _onClear ??= new EasyEvent();
-        [NonSerialized] private EasyEvent<int, T> _onAdd;
+        public CollectionEvent OnClear => (_onClear ??= new()).View;
+        [NonSerialized] private CollectionEvent<int, T>.Publisher _onAdd;
         /// <summary>
         /// 添加事件，参数依次为 Index、Value。
         /// </summary>
-        public EasyEvent<int, T> OnAdd => _onAdd ??= new EasyEvent<int, T>();
-        [NonSerialized] private EasyEvent<int, T> _onRemove;
+        public CollectionEvent<int, T> OnAdd => (_onAdd ??= new()).View;
+        [NonSerialized] private CollectionEvent<int, T>.Publisher _onRemove;
         /// <summary>
         /// 移除事件，参数依次为 Index、被移除的 Value。
         /// </summary>
-        public EasyEvent<int, T> OnRemove => _onRemove ??= new EasyEvent<int, T>();
-        [NonSerialized] private EasyEvent<int, int, T> _onMove;
+        public CollectionEvent<int, T> OnRemove => (_onRemove ??= new()).View;
+        [NonSerialized] private CollectionEvent<int, int, T>.Publisher _onMove;
         /// <summary>
         /// 三个参数依次为 OldIndex、NewIndex、Value
         /// </summary>
-        public EasyEvent<int, int, T> OnMove => _onMove ??= new EasyEvent<int, int, T>();
+        public CollectionEvent<int, int, T> OnMove => (_onMove ??= new()).View;
 
-        [NonSerialized] private EasyEvent<int, T, T> _onReplace;
+        [NonSerialized] private CollectionEvent<int, T, T>.Publisher _onReplace;
         /// <summary>
         /// 三个参数依次为 Index、OldValue、NewValue
         /// </summary>
-        public EasyEvent<int, T, T> OnReplace => _onReplace ??= new EasyEvent<int, T, T>();
+        public CollectionEvent<int, T, T> OnReplace => (_onReplace ??= new()).View;
 
-        [NonSerialized] private EasyEvent<BindableListChange<T>> _onChanged;
+        [NonSerialized] private CollectionEvent<BindableListChange<T>>.Publisher _onChanged;
         /// <summary>
         /// 统一变化事件：Add/Remove/Replace/Move/Clear 都会触发；批量通知结束时以 Reset 触发一次
         /// </summary>
-        public EasyEvent<BindableListChange<T>> OnChanged => _onChanged ??= new EasyEvent<BindableListChange<T>>();
+        public CollectionEvent<BindableListChange<T>> OnChanged => (_onChanged ??= new()).View;
 
         #endregion
 

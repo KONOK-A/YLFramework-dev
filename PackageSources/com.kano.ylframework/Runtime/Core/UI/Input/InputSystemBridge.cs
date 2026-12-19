@@ -241,8 +241,12 @@ namespace YLFramework.Core
         }
 #endif
 
-        internal static object GetPointerDevice(PointerEventData data) => data.GetType().GetProperty("device")?.GetValue(data);
-        internal static int GetTouchId(PointerEventData data) => (int?)data.GetType().GetProperty("touchId")?.GetValue(data) ?? 0;
+        // 标准 UGUI 指针没有这两个扩展属性。派生类型仍按实际布局读取设备和触点。
+        internal static object GetPointerDevice(PointerEventData data) => data.GetType() == typeof(PointerEventData)
+            ? null : data.GetType().GetProperty("device")?.GetValue(data);
+
+        internal static int GetTouchId(PointerEventData data) => data.GetType() == typeof(PointerEventData)
+            ? 0 : (int?)data.GetType().GetProperty("touchId")?.GetValue(data) ?? 0;
 
         /// <summary>按 Input System 的 added 状态确认设备移除；Legacy 无设备对象不视为已移除。</summary>
         internal static bool IsPointerDeviceRemoved(object device)

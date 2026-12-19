@@ -147,7 +147,10 @@ namespace YLFramework.Integrations.Excel.Editor
         }
 
         // 先写同目录临时文件，再替换或移动到目标，并清理本次临时文件。
-        internal static void WriteAtomic(string path, Action<string> writer)
+        internal static void WriteAtomic(string path, Action<string> writer) =>
+            WriteStaged(path, writer, replaceExisting: true);
+
+        internal static void WriteStaged(string path, Action<string> writer, bool replaceExisting)
         {
             path = Path.GetFullPath(path);
             string parent = Path.GetDirectoryName(path);
@@ -160,7 +163,7 @@ namespace YLFramework.Integrations.Excel.Editor
             try
             {
                 writer(temporary);
-                if (File.Exists(path))
+                if (replaceExisting && File.Exists(path))
                 {
                     File.Replace(temporary, path, null);
                 }

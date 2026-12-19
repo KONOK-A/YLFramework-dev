@@ -14,17 +14,20 @@ namespace YLFramework.Actions
         {
             MonoUpdateActionExecutor.ValidateAction(self);
             if (!owner)
+            {
                 throw new ArgumentNullException(nameof(owner));
+            }
+
             ActionKit.Initialize();
             return MonoUpdateActionExecutor.Find(owner.gameObject, true).StartAnonymous(self,
-                onFinish == null ? (Action<IActionController>)null : _ => onFinish());
+                onFinish == null ? (Action<IActionController>)null : _ => onFinish(), out _);
         }
 
         /// <summary>在当前场景宿主上启动匿名动作，场景卸载时取消。</summary>
         /// <param name="self">未被调度且未清理的动作。</param>
         /// <param name="onFinish">正常完成时通知，取消不通知。</param>
         /// <returns>只控制本次执行的安全句柄。</returns>
-        /// <remarks>复用原场景宿主缓存规则；切换活动场景不迁移已有宿主。</remarks>
+        /// <remarks>优先复用可用的场景宿主，找不到时在当前活动场景创建。切换活动场景不会移动已有宿主。</remarks>
         public static ActionHandle StartHandleCurrentScene(this IAction self, Action onFinish = null)
         {
             return self.StartHandle(GetStartHost(self, false), onFinish);
@@ -54,26 +57,13 @@ namespace YLFramework.Actions
         {
             MonoUpdateActionExecutor.ValidateAction(self);
             if (!monoBehaviour)
+            {
                 throw new ArgumentNullException(nameof(monoBehaviour));
-            ActionKit.Initialize();
-            var controller = ActionController.Allocate();
-            var generation = ((ActionController)controller).Generation;
-            controller.ActionId = self.ActionId;
-            controller.Action = self;
-            controller.UpdateMode = ActionUpdateModes.ScaledDeltaTime;
-            try
-            {
-                monoBehaviour.ExecuteByUpdate(self, controller, onFinish);
             }
-            catch
-            {
-                if (((ActionController)controller).Generation == generation)
-                {
-                    controller.Recycle();
-                }
 
-                throw;
-            }
+            ActionKit.Initialize();
+            MonoUpdateActionExecutor.Find(monoBehaviour.gameObject, true)
+                .StartAnonymous(self, onFinish, out var controller);
             return controller;
         }
 

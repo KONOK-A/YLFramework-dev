@@ -90,6 +90,58 @@ namespace YLFramework.Tests.Extensions.Behavior
         }
 
         [UnityTest]
+        public IEnumerator TogglingTheComponentDuringMovementInvalidatesThePendingPosition() =>
+            ReactivateDuringMove(false);
+
+        [UnityTest]
+        public IEnumerator TogglingTheObjectDuringMovementInvalidatesThePendingPosition() =>
+            ReactivateDuringMove(true);
+
+        private IEnumerator ReactivateDuringMove(bool toggleObject)
+        {
+            var origin = new Vector3(16000, 16050);
+            var replacement = origin + Vector3.up * 5;
+            var platform = NewInactivePlatform(origin, MoveType.Once, 10);
+            var targets = new List<Vector3>();
+            int stops = 0;
+            platform.onStop = new UnityEvent();
+            platform.onStop.AddListener(() => stops++);
+            platform.onMove = new Vector3UnityEvent();
+            platform.onMove.AddListener(target =>
+            {
+                targets.Add(target);
+                if (targets.Count > 1)
+                {
+                    platform.Pause(true);
+                    return;
+                }
+                if (toggleObject)
+                {
+                    platform.gameObject.SetActive(false);
+                    platform.transform.position = replacement;
+                    platform.gameObject.SetActive(true);
+                }
+                else
+                {
+                    platform.enabled = false;
+                    platform.transform.position = replacement;
+                    platform.enabled = true;
+                }
+            });
+
+            platform.gameObject.SetActive(true);
+            yield return new WaitForFixedUpdate();
+            Assert.That(platform.transform.position, Is.EqualTo(replacement));
+            Assert.That(platform.IsRunning, Is.True);
+            yield return new WaitForFixedUpdate();
+            Assert.That(targets.Count, Is.EqualTo(2));
+            Assert.That(targets[1].x, Is.GreaterThan(targets[0].x));
+            Assert.That(platform.transform.position, Is.EqualTo(replacement));
+            Assert.That(platform.IsRunning, Is.False);
+            Assert.That(stops, Is.Zero);
+        }
+
+        [UnityTest]
         public IEnumerator StopFromMoveCallbackPreventsPositionCommit()
         {
             var point = new Vector3(16000, 16100);

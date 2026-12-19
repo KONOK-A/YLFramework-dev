@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using NUnit.Framework;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -119,6 +120,17 @@ namespace YLFramework.Core.Tests
     }
 
 #if ENABLE_LEGACY_INPUT_MANAGER
+    public sealed class YLCoreCaptureButton : UnityEngine.UI.Button
+    {
+        public Action Released;
+
+        public override void OnPointerUp(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            base.OnPointerUp(eventData);
+            Released?.Invoke();
+        }
+    }
+
     public sealed class YLCoreLegacyPointerInput : UnityEngine.EventSystems.BaseInput
     {
         private Vector2 _position;
@@ -1073,7 +1085,7 @@ namespace YLFramework.Core.Tests
             var firstError = new InvalidOperationException("first observer");
             var lastError = new ArgumentException("last observer");
             var broadcastError = new InvalidOperationException("first broadcast observer");
-            view.ViewRemoved = () =>
+            view.ViewRemoved += () =>
             {
                 events.Add("first");
                 throw firstError;
@@ -1153,7 +1165,6 @@ namespace YLFramework.Core.Tests
             {
                 firstBroadcastToken.Unregister();
                 broadcastToken.Unregister();
-                view.ViewRemoved = null;
                 view.RemoveAction = null;
                 view.UnboundAction = null;
                 view.AfterClose = null;
@@ -1260,7 +1271,7 @@ namespace YLFramework.Core.Tests
 
                 if (phase == 2)
                 {
-                    view.ViewRemoved = () => view.BoundModel = null;
+                    view.ViewRemoved += () => view.BoundModel = null;
                 }
 
                 view.UnboundAction = previous =>
@@ -1378,7 +1389,8 @@ namespace YLFramework.Core.Tests
                 first.BoundModel = model;
                 sibling.BoundModel = model;
                 var failure = new InvalidOperationException("clear observer " + phase);
-                first.ViewRemoved = () => throw failure;
+                void FailRemoval() => throw failure;
+                first.ViewRemoved += FailRemoval;
                 try
                 {
                     var error = Assert.Throws<InvalidOperationException>(() =>
@@ -1412,7 +1424,7 @@ namespace YLFramework.Core.Tests
                 }
                 finally
                 {
-                    first.ViewRemoved = null;
+                    first.ViewRemoved -= FailRemoval;
                 }
             }
         }
@@ -2138,7 +2150,7 @@ namespace YLFramework.Core.Tests
             var prefab = Template<YLCoreSmokeView>("YLCoreCloseOrderPrefab");
             var view = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
             view.BoundModel = bound;
-            view.ViewRemoved = () => events.Add("view.remove");
+            view.ViewRemoved += () => events.Add("view.remove");
             view.RemoveAction = () => events.Add("view.onRemove");
             view.UnboundAction = previous =>
             {
@@ -2183,7 +2195,7 @@ namespace YLFramework.Core.Tests
                 var controller = _module.LoadController<YLCoreProbeController>();
                 _module.CloseAction = phase == 0 ? (Action)(() => view.Close()) : null;
                 controller.ExitAction = _ => view.Close();
-                view.ViewRemoved = () => Assert.That(view.Module, Is.SameAs(_module));
+                view.ViewRemoved += () => Assert.That(view.Module, Is.SameAs(_module));
                 _module.Close();
                 Assert.That(view.RemovedCount, Is.EqualTo(1));
                 Assert.That(view.Module, Is.Null);
@@ -2268,7 +2280,7 @@ namespace YLFramework.Core.Tests
             var sibling = Track(_module.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null));
             first.BoundModel = model;
             var viewError = new InvalidOperationException("view cleanup");
-            first.ViewRemoved = () => throw viewError;
+            first.ViewRemoved += () => throw viewError;
             var error = Assert.Throws<AggregateException>(() => _module.Close());
             Assert.That(error.InnerExceptions, Is.EqualTo(new[] { viewError }));
             Assert.That(_module.State, Is.EqualTo(ModuleState.Closed));
@@ -2283,7 +2295,6 @@ namespace YLFramework.Core.Tests
             first.Close();
             _module.Close();
             Assert.That(model.ExitCount, Is.EqualTo(1));
-            first.ViewRemoved = null;
         }
 
         [UnityTest]
@@ -2304,7 +2315,7 @@ namespace YLFramework.Core.Tests
             var siblingError = new InvalidOperationException("sibling observer");
             var modelError = new InvalidOperationException("model exit");
             controller.ExitAction = _ => throw controllerError;
-            first.ViewRemoved = () => throw observerError;
+            first.ViewRemoved += () => throw observerError;
             first.RemoveAction = () => throw removeError;
             first.UnboundAction = previous =>
             {
@@ -2317,7 +2328,7 @@ namespace YLFramework.Core.Tests
                 Assert.That(first.gameObject.activeSelf, Is.False);
                 throw completedError;
             };
-            sibling.ViewRemoved = () => throw siblingError;
+            sibling.ViewRemoved += () => throw siblingError;
             model.ExitAction = _ => throw modelError;
             var error = Assert.Throws<AggregateException>(() => _module.Close());
             Assert.That(error.InnerExceptions, Is.EquivalentTo(new Exception[]
@@ -2457,11 +2468,12 @@ namespace YLFramework.Core.Tests
                 var failure = new InvalidOperationException("load failure " + phase);
                 var cleanupError = new ArgumentException("load rollback cleanup");
                 YLCoreSmokeView failed = null;
+                int removals = 0;
                 YLCoreSmokeView.LoadingProbe = view =>
                 {
                     failed = Track(view);
                     view.BoundModel = model;
-                    view.ViewRemoved = () => Assert.Fail("Failed initialization must not publish normal removal notifications.");
+                    view.ViewRemoved += () => removals++;
                     if (phase == 0)
                     {
                         view.RemoveAction = () => throw cleanupError;
@@ -2490,7 +2502,9 @@ namespace YLFramework.Core.Tests
                 Assert.That(failed.RemovedCount, Is.EqualTo(1));
                 Assert.That(failed.UnboundCount, Is.EqualTo(1));
                 Assert.That(failed.ClosedCount, Is.Zero);
-                Assert.That(failed.ViewRemoved, Is.Null);
+                Assert.That(removals, Is.Zero, "Failed initialization must not publish normal removal notifications.");
+                var handlers = typeof(View).GetField(nameof(View.ViewRemoved), BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That(handlers.GetValue(failed), Is.Null);
                 Assert.That(_module.GetViews<View>(), Is.Empty);
                 Assert.That(model.ExitCount, Is.Zero);
                 Assert.That(_module.GetModel<YLCoreProbeModel>(), Is.SameAs(model));
@@ -2548,7 +2562,8 @@ namespace YLFramework.Core.Tests
             Assert.That(view.EnabledCount, Is.Zero);
             Assert.That(view.Token, Is.EqualTo(51));
             view.BoundModel = model;
-            view.ViewRemoved = () => { };
+            int removals = 0;
+            view.ViewRemoved += () => removals++;
             EventBus.Default.Send(YLCoreSmokeView.ProbeEvent);
             Assert.That(view.EventCount, Is.Zero);
             parent.SetActive(true);
@@ -2565,7 +2580,7 @@ namespace YLFramework.Core.Tests
             var reused = Track(_module.LoadView<YLCoreSmokeView>(prefab, parent.transform, loadViewArgs: null));
             Assert.That(reused, Is.SameAs(view));
             Assert.That(reused.Model, Is.Null);
-            Assert.That(reused.ViewRemoved, Is.Null);
+            Assert.That(removals, Is.EqualTo(1));
             Assert.That(reused.Token, Is.Zero);
             Assert.That(reused.LoadedCount, Is.EqualTo(2));
             Assert.That(reused.AwakeCount, Is.EqualTo(1));
@@ -2576,6 +2591,8 @@ namespace YLFramework.Core.Tests
             EventBus.Default.Send(YLCoreSmokeView.ProbeEvent);
             Assert.That(reused.EventCount, Is.EqualTo(2));
             Assert.That(model.ExitCount, Is.Zero);
+            reused.Close();
+            Assert.That(removals, Is.EqualTo(1), "A pooled instance must drop the previous session's observers.");
         }
 
         [UnityTest]
@@ -3975,6 +3992,87 @@ namespace YLFramework.Core.Tests
         }
 
 #if ENABLE_LEGACY_INPUT_MANAGER
+        [UnityTest]
+        public IEnumerator HeldPointerUpdatesReuseSnapshotsAndSurviveReentrantDisable()
+        {
+            yield return StartModule();
+            using var pointer = CreateNativePointer(true);
+            var root = PolicyRoot("YLInput.CaptureSnapshot");
+            var source = Template<YLCoreSmokePanel>("CaptureSnapshot", true);
+            var control = new GameObject("Button", typeof(RectTransform), typeof(YLCoreCaptureButton));
+            control.transform.SetParent(source.transform, false);
+            var panel = Track(_module.OpenPanel(source.GetComponent<YLCoreSmokePanel>(), 0, root: root));
+            panel.gameObject.SetActive(true);
+            yield return null;
+            yield return null;
+            pointer.Bind();
+
+            var button = panel.GetComponentInChildren<YLCoreCaptureButton>();
+            var target = button.gameObject;
+            var system = UnityEngine.EventSystems.EventSystem.current;
+            const int Iterations = 128;
+            // 同一帧中只驱动控件的 Unity 更新消息，排除输入排队、断言和其他帧工作。
+            long calibration = Measure(true);
+            Assert.That(calibration, Is.Positive, "先确认记录器能观测当前线程的已知分配。");
+            Measure();
+            long idle = Measure();
+            var left = Press(UnityEngine.EventSystems.PointerEventData.InputButton.Left);
+            Measure();
+            long allocated = Measure();
+            Debug.Log($"PanelInputCapture: calibration={calibration}, idle={idle}, GC.Alloc samples={allocated}, updates={Iterations}.");
+            Assert.That(left.pointerDrag, Is.SameAs(target));
+
+            var right = Press(UnityEngine.EventSystems.PointerEventData.InputButton.Right);
+            int releases = 0;
+            button.Released = () =>
+            {
+                releases++;
+                target.SetActive(false);
+            };
+            // 输入模块复用左键数据，清理旧手势时控件同步停用，必须独立撤销剩余捕获。
+            left.pointerId++;
+            target.SendMessage("Update");
+            Assert.That(releases, Is.EqualTo(2));
+            Assert.That(left.pointerDrag, Is.SameAs(target), "不得清空已被复用的指针数据。");
+            Assert.That(right.pointerDrag, Is.Null);
+            Assert.That(right.dragging, Is.False);
+            Assert.That(allocated, Is.Zero, "持续按压的热路径不应逐次分配。");
+
+            UnityEngine.EventSystems.PointerEventData Press(UnityEngine.EventSystems.PointerEventData.InputButton buttonId)
+            {
+                var data = new UnityEngine.EventSystems.PointerEventData(system)
+                {
+                    pointerId = -1,
+                    button = buttonId,
+                    pointerDrag = target,
+                    dragging = true
+                };
+                UnityEngine.EventSystems.ExecuteEvents.Execute(target, data, UnityEngine.EventSystems.ExecuteEvents.pointerDownHandler);
+                return data;
+            }
+
+            long Measure(bool calibrate = false)
+            {
+                const ProfilerRecorderOptions Options = ProfilerRecorderOptions.SumAllSamplesInFrame |
+                    ProfilerRecorderOptions.CollectOnlyOnCurrentThread;
+                using var recorder = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "GC.Alloc", 1, Options);
+                if (calibrate)
+                {
+                    GC.KeepAlive(new byte[4096]);
+                }
+                else
+                {
+                    for (int i = 0; i < Iterations; i++)
+                    {
+                        target.SendMessage("Update");
+                    }
+                }
+                recorder.Stop();
+                Assert.That(recorder.Valid, Is.True);
+                return recorder.Count == 0 ? 0 : recorder.GetSample(0).Count;
+            }
+        }
+
         [UnityTest]
         public IEnumerator CachedTypedChildNeedsNewDataBeforeReceivingLegacyClicks() => VerifyCachedTypedChildInput(true);
 #endif

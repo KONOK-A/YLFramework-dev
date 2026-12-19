@@ -1,7 +1,7 @@
 {
     "name": "YLFramework.Mission",
     "rootNamespace": "YLFramework.Mission",
-    "references": ["YLFramework.Runtime", "Unity.Addressables"],
+    "references": ["YLFramework.Runtime"],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

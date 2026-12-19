@@ -4,10 +4,16 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
-using YLFramework.StateMachine;
+using UnityEditor;
+using UnityEngine;
 using YLFramework.Editor.StateMachine;
+using YLFramework.StateMachine;
+using YLFramework.StateMachine.Acceptance;
+using YLFramework.Tests.Extensions.Shared;
+using Object = UnityEngine.Object;
 
 namespace YLFramework.Tests.Extensions.Behavior
 {
@@ -20,6 +26,29 @@ namespace YLFramework.Tests.Extensions.Behavior
             var type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("YLFramework.StateMachine." + name)).FirstOrDefault(t => t != null);
             Assert.That(type, Is.Not.Null, name + " has not been integrated.");
             return type;
+        }
+
+        [Test]
+        public void PlayerBuildRequiresTheExactDiscoveredAssemblySetAndContent()
+        {
+            string runtime = typeof(FsmController).Assembly.Location;
+            string editor = typeof(FsmStateCreator).Assembly.Location;
+            using var sha = SHA256.Create();
+            string digest = BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(runtime))).Replace("-", string.Empty).ToLowerInvariant();
+            var expected = new Dictionary<string, string>(StringComparer.Ordinal);
+            Assert.That(() => StateMachinePackageAcceptanceTests.VerifyAssemblyInputs(expected, Array.Empty<string>()),
+                Throws.InvalidOperationException.With.Message.Contains("discovery"));
+
+            expected.Add(runtime, digest);
+            StateMachinePackageAcceptanceTests.VerifyAssemblyInputs(expected, new[] { runtime });
+            Assert.That(() => StateMachinePackageAcceptanceTests.VerifyAssemblyInputs(expected, Array.Empty<string>()),
+                Throws.InvalidOperationException.With.Message.Contains(runtime));
+            Assert.That(() => StateMachinePackageAcceptanceTests.VerifyAssemblyInputs(expected, new[] { runtime, editor }),
+                Throws.InvalidOperationException.With.Message.Contains(editor));
+
+            expected[runtime] = new string('0', 64);
+            Assert.That(() => StateMachinePackageAcceptanceTests.VerifyAssemblyInputs(expected, new[] { runtime }),
+                Throws.InvalidOperationException.With.Message.Contains(digest));
         }
 
         [Test]
@@ -89,33 +118,127 @@ namespace YLFramework.Tests.Extensions.Behavior
         [Test]
         public void LayerDrawerDoesNotConsumeAnotherCallersDisabledScope()
         {
-            var source = File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(StateMachineSource, "Editor/Systems/StateMachine/GUI/CustomPropertyDrawer/CustomRuntimeFsmControllerLayer.cs")));
-            Assert.That(Regex.Matches(source, "BeginDisabledGroup\\(").Count, Is.EqualTo(Regex.Matches(source, "EndDisabledGroup\\(").Count));
+            var host = new GameObject("Layer drawer fixture");
+            host.SetActive(false);
+            var window = ScriptableObject.CreateInstance<E0ReorderableTestWindow>();
+            try
+            {
+                var controller = host.AddComponent<FsmController>();
+                using var serialized = new SerializedObject(controller);
+                var layers = serialized.FindProperty("runtimeFsmControllerLayers");
+                layers.arraySize = 1;
+                var layer = layers.GetArrayElementAtIndex(0);
+                var drawer = new CustomRuntimeFsmControllerLayer();
+                window.ShowUtility();
+                foreach (int width in new[] { 300, 560 })
+                {
+                    window.position = new Rect(100, 100, width, 180);
+                    window.Dispatch(EventType.MouseDown, () =>
+                    {
+                        bool initial = GUI.enabled;
+                        float labelWidth = EditorGUIUtility.labelWidth;
+                        foreach (bool disabled in new[] { false, true })
+                        {
+                            using (new EditorGUI.DisabledScope(disabled))
+                            {
+                                bool before = GUI.enabled;
+                                drawer.OnGUI(new Rect(0, 50, width, 48), layer, GUIContent.none);
+                                Assert.That(GUI.enabled, Is.EqualTo(before));
+                                Assert.That(EditorGUIUtility.labelWidth, Is.EqualTo(labelWidth));
+                            }
+                            Assert.That(GUI.enabled, Is.EqualTo(initial));
+                        }
+                    });
+                }
+            }
+            finally
+            {
+                window.Close();
+                Object.DestroyImmediate(host);
+            }
         }
 
         [Test]
         public void ReorderUsesSerializedOwnershipAndConditionErrorsDoNotEraseEdges()
         {
-            var source = File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(StateMachineSource, "Editor/Systems/StateMachine/GUI/Inspectors/FsmTransitionInspector.cs")));
-            Assert.That(source.Contains("new ReorderableList(_controllerObject,"), Is.True);
-            source = File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(StateMachineSource, "Runtime/Systems/StateMachine/Scriptable/RuntimeFsmController.cs")));
-            Assert.That(source.Contains("if (FsmConfigurationValidator.Validate(states, parameters, transitions) != null) return null"), Is.False);
+            var controller = ScriptableObject.CreateInstance<RuntimeFsmController>();
+            var helper = ScriptableObject.CreateInstance<FsmTransitionInspectorHelper>();
+            UnityEditor.Editor editor = null;
+            try
+            {
+                controller.states.Add(new FsmStateNodeData { name = "Idle", isDefaultState = true });
+                controller.states.Add(new FsmStateNodeData { name = "Run" });
+                controller.parameters.Add(new FsmParameterData { name = "Speed", parameterType = ParameterType.Float });
+                var edge = new FsmTransitionData { fromStateName = "Idle", toStateName = "Run" };
+                var group = new GroupCondition();
+                group.conditions.Add(new FsmConditionData { parameterName = "Speed", targetValue = 1 });
+                group.conditions.Add(new FsmConditionData { parameterName = "Speed", targetValue = 2 });
+                edge.groupConditions.Add(group);
+                controller.transitions.Add(edge);
+                Assert.That(controller.ValidateConfiguration(out var error), Is.True, error);
+
+                helper.controller = controller;
+                helper.transition = edge;
+                editor = UnityEditor.Editor.CreateEditor(helper);
+                Assert.That(editor, Is.InstanceOf<FsmTransitionInspector>());
+                var list = ((FsmTransitionInspector)editor).GetReorderableList(group);
+                Assert.That(list, Is.Not.Null);
+                var property = list.serializedProperty;
+                Assert.That(property.serializedObject.targetObject, Is.SameAs(controller));
+                Assert.That(property.MoveArrayElement(1, 0), Is.True);
+                Assert.That(property.serializedObject.ApplyModifiedPropertiesWithoutUndo(), Is.True);
+                var conditions = controller.transitions.Single().groupConditions.Single().conditions;
+                CollectionAssert.AreEqual(new[] { 2f, 1f }, conditions.Select(condition => condition.targetValue));
+
+                // 条件引用无效会阻止运行，作者仍须看见并能修复这条边。
+                conditions[0].parameterName = "Missing";
+                controller.ClearCache();
+                Assert.That(controller.ValidateConfiguration(out error), Is.False);
+                Assert.That(controller.GetCurrentShowTransitionData(string.Empty).Single(), Is.SameAs(controller.transitions.Single()));
+            }
+            finally
+            {
+                if (editor)
+                {
+                    Object.DestroyImmediate(editor);
+                }
+                Object.DestroyImmediate(helper);
+                Object.DestroyImmediate(controller);
+            }
+        }
+
+        [TestCase(typeof(FsmController), nameof(FsmController.Initialized), typeof(Action))]
+        [TestCase(typeof(FsmController), nameof(FsmController.StateChanged), typeof(Action<string, string>))]
+        [TestCase(typeof(FsmParameterData), nameof(FsmParameterData.ValueChanged), typeof(Action))]
+        [TestCase(typeof(FsmCondition), nameof(FsmCondition.ConditionMet), typeof(Action))]
+        [TestCase(typeof(FsmConditionGroup), nameof(FsmConditionGroup.ConditionMet), typeof(Action))]
+        public void RuntimeNotificationsOnlyExposeSubscription(Type owner, string name, Type handlerType)
+        {
+            var notification = owner.GetEvent(name);
+            Assert.That(notification, Is.Not.Null);
+            Assert.That(notification.EventHandlerType, Is.EqualTo(handlerType));
+            Assert.That(notification.GetAddMethod(), Is.Not.Null);
+            Assert.That(notification.GetRemoveMethod(), Is.Not.Null);
+            Assert.That(notification.GetRaiseMethod(), Is.Null);
+            Assert.That(owner.GetField(name), Is.Null);
         }
 
         [Test]
         public void ParameterChangeCommitsBeforeNotificationAndDoesNotNotifyEqualValue()
         {
-            var type = Model(nameof(FsmParameterData));
-            var data = Activator.CreateInstance(type);
-            var value = type.GetProperty("Value");
+            var data = new FsmParameterData();
             int notifications = 0;
-            type.GetField("ValueChanged").SetValue(data, (Action)(() =>
+            void Observe()
             {
-                Assert.That(value.GetValue(data), Is.EqualTo(3f));
+                Assert.That(data.Value, Is.EqualTo(3f));
                 notifications++;
-            }));
-            value.SetValue(data, 3f);
-            value.SetValue(data, 3f);
+            }
+
+            data.ValueChanged += Observe;
+            data.Value = 3f;
+            data.Value = 3f;
+            data.ValueChanged -= Observe;
+            data.Value = 4f;
             Assert.That(notifications, Is.EqualTo(1));
         }
 

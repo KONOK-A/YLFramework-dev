@@ -8,7 +8,7 @@ namespace YLFramework.Events
     public enum CallbackReleaseMode
     {
         /// <summary>
-        /// 严格在回调成功返回后清空：回调为 null 时调用会抛出 NullReferenceException（零初始化值类型句柄的默认行为），
+        /// 严格在回调成功返回后清空：回调为 null 时调用会抛出 NullReferenceException，
         /// 回调抛异常时句柄不清空、可重试。
         /// </summary>
         StrictAfterSuccess,
@@ -25,13 +25,16 @@ namespace YLFramework.Events
     }
 
     /// <summary>
-    /// 值类型回调句柄：持有注销回调与释放时机。
-    /// 结构体副本各自持有独立的释放状态：注销一个副本不会影响其他副本，复制后不要依赖两者联动。
+    /// 回调句柄。每次构造独立持有一次注销责任，赋值和接口转换共享同一释放状态。
     /// </summary>
-    public struct CallbackUnregister : IUnregister
+    public sealed class CallbackUnregister : IUnregister
     {
-        private Action _callback;
-        private readonly CallbackReleaseMode _mode;
+        private CallbackState _state;
+
+        /// <summary>保留无参构造的严格空回调语义。default(CallbackUnregister) 为 null。</summary>
+        public CallbackUnregister() : this(null, CallbackReleaseMode.StrictAfterSuccess)
+        {
+        }
 
         /// <summary>
         /// 创建回调句柄。
@@ -40,32 +43,61 @@ namespace YLFramework.Events
         /// <param name="mode">回调释放时机，默认 AfterSuccess。</param>
         public CallbackUnregister(Action callback, CallbackReleaseMode mode = CallbackReleaseMode.AfterSuccess)
         {
-            _callback = callback;
-            _mode = mode;
+            _state = new CallbackState(callback, mode);
         }
 
         /// <summary>
-        /// 按释放时机调用并清空回调。重复调用或重入时是否抛异常由 mode 决定：
+        /// 按释放时机调用并清空回调。执行中重入为空操作。
         /// StrictAfterSuccess 对已清空的句柄会抛出 NullReferenceException，其余模式为空操作。
         /// </summary>
-        public void Unregister()
+        public void Unregister() => _state.Unregister();
+    }
+
+    /// <summary>各引用句柄内嵌的可变释放状态，仅通过所属句柄操作，避免额外分配或复制。</summary>
+    internal struct CallbackState
+    {
+        private Action _callback;
+        private readonly CallbackReleaseMode _mode;
+        private bool _isExecuting;
+
+        internal CallbackState(Action callback, CallbackReleaseMode mode)
         {
-            var callback = _callback;
-            if (_mode == CallbackReleaseMode.BeforeInvoke)
+            _callback = callback;
+            _mode = mode;
+            _isExecuting = false;
+        }
+
+        internal void Unregister()
+        {
+            if (_isExecuting)
             {
+                return;
+            }
+
+            _isExecuting = true;
+            try
+            {
+                var callback = _callback;
+                if (_mode == CallbackReleaseMode.BeforeInvoke)
+                {
+                    _callback = null;
+                }
+
+                if (_mode == CallbackReleaseMode.StrictAfterSuccess)
+                {
+                    callback.Invoke();
+                }
+                else
+                {
+                    callback?.Invoke();
+                }
+
                 _callback = null;
             }
-
-            if (_mode == CallbackReleaseMode.StrictAfterSuccess)
+            finally
             {
-                callback.Invoke();
+                _isExecuting = false;
             }
-            else
-            {
-                callback?.Invoke();
-            }
-
-            _callback = null;
         }
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
@@ -18,7 +19,6 @@ namespace YLFramework.Editor.Domain
     {
         private const float MinListWidth = 224;
         private const float MinDetailWidth = 350;
-        private const float DividerWidth = 8;
         private const float ToolbarPadding = 6;
         private const float ToolbarControlHeight = 20;
         private const float ToolbarHeight = ToolbarControlHeight + ToolbarPadding * 2;
@@ -28,12 +28,35 @@ namespace YLFramework.Editor.Domain
         private const float IdWidth = 68;
 
         private SearchField _search;
-        private float _dragOffset;
+        private WindowDivider _divider;
         private GUIStyle _titleStyle;
         private GUIStyle _toolbarBackground;
         private GUIStyle _tablePopup;
 
         internal bool SearchHasFocus => _search != null && _search.HasFocus();
+
+        internal static bool TrySelectTableFolder(EditorWindow window, string title, out string path)
+        {
+            string folder = EditorUtility.OpenFolderPanel(title, Application.dataPath, string.Empty);
+            if (string.IsNullOrEmpty(folder))
+            {
+                path = null;
+                return false;
+            }
+
+            path = FileUtil.GetProjectRelativePath(folder);
+            if (!string.IsNullOrEmpty(path) &&
+                (path == "Assets" || path.StartsWith("Assets/", StringComparison.Ordinal)) &&
+                AssetDatabase.IsValidFolder(path))
+            {
+                return true;
+            }
+            window.ShowNotification(new GUIContent("请选择 Assets 内的目录。"));
+            return false;
+        }
+
+        internal static int NextTableStartId(IEnumerable<int> startIds) =>
+            Mathf.Max(0, startIds.DefaultIfEmpty().Max()) + 1000;
 
         /// <summary>原生工具栏有固定高度。只在本窗口按实际矩形绘制，确保底线与控件之间留白。</summary>
         internal Rect DrawToolbarBackground(float width)
@@ -134,7 +157,7 @@ namespace YLFramework.Editor.Domain
             float width = window.position.width;
             float height = window.position.height;
             var body = new Rect(0, ToolbarHeight, width, Mathf.Max(0, height - ToolbarHeight - FooterHeight));
-            if (width < MinListWidth + DividerWidth + MinDetailWidth)
+            if (width < MinListWidth + WindowDivider.Width + MinDetailWidth)
             {
                 int page = GUI.Toolbar(new Rect(6, body.y + 4, width - 12, 22), showDetails ? 1 : 0,
                     new[] { noun + "列表", noun + "详情" });
@@ -156,49 +179,15 @@ namespace YLFramework.Editor.Domain
             }
             else
             {
-                float x = Mathf.Clamp(Mathf.Round(width * split), MinListWidth, width - MinDetailWidth - DividerWidth);
-                DrawDivider(window, ref split, new Rect(x, body.y, DividerWidth, body.height));
-                left(new Rect(0, body.y, x, body.height));
-                right(new Rect(x + DividerWidth, body.y, width - x - DividerWidth, body.height));
+                var panes = _divider.Draw(window, body, ref split, MinListWidth, MinDetailWidth);
+                left(panes.Left);
+                right(panes.Right);
             }
 
             var bar = new Rect(0, height - FooterHeight, width, FooterHeight);
             GUI.Box(bar, GUIContent.none, EditorStyles.toolbar);
             GUI.Label(new Rect(8, bar.y, width - 16, bar.height), new GUIContent(status, status), EditorStyles.miniLabel);
         }
-
-        private void DrawDivider(EditorWindow window, ref float split, Rect rect)
-        {
-            int control = GUIUtility.GetControlID(FocusType.Passive, rect);
-            var evt = Event.current;
-            EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeHorizontal);
-            switch (evt.GetTypeForControl(control))
-            {
-                case EventType.MouseDown when evt.button == 0 && rect.Contains(evt.mousePosition):
-                    GUIUtility.hotControl = control;
-                    _dragOffset = evt.mousePosition.x - rect.x;
-                    evt.Use();
-                    break;
-                case EventType.MouseDrag when GUIUtility.hotControl == control:
-                    float width = window.position.width;
-                    split = Mathf.Clamp(evt.mousePosition.x - _dragOffset,
-                        MinListWidth, width - MinDetailWidth - DividerWidth) / width;
-                    evt.Use();
-                    window.Repaint();
-                    break;
-                case EventType.MouseUp when GUIUtility.hotControl == control:
-                    GUIUtility.hotControl = 0;
-                    evt.Use();
-                    break;
-                case EventType.Repaint:
-                    var color = GUIUtility.hotControl == control ? GUI.skin.settings.selectionColor : SeparatorColor;
-                    EditorGUI.DrawRect(new Rect(rect.center.x, rect.y, 1, rect.height), color);
-                    break;
-            }
-        }
-
-        private static Color SeparatorColor => EditorGUIUtility.isProSkin
-            ? new Color(0, 0, 0, 0.45f) : new Color(0, 0, 0, 0.2f);
 
         internal string DrawSearch(Rect rect, string value, string placeholder)
         {
@@ -265,6 +254,28 @@ namespace YLFramework.Editor.Domain
                     tree.Repaint();
                 });
             }
+        }
+
+        // 保留树的原始选择及其顺序。未搜索时可由领域索引判断，参数树始终以实际行作为依据。
+        internal static IEnumerable<int> VisibleSelection(EntryTree tree, Func<int, bool> contains = null)
+        {
+            var selected = tree.GetSelection();
+            if (selected.Count == 0)
+            {
+                return selected;
+            }
+            if (contains != null && string.IsNullOrEmpty(tree.searchString))
+            {
+                return selected.Where(contains);
+            }
+            if (selected.Count == 1)
+            {
+                return tree.GetRows().Any(row => row.id == selected[0]) ? selected : Array.Empty<int>();
+            }
+
+            // 筛选后全选时，只扫描一次结果列表。
+            var visible = new HashSet<int>(tree.GetRows().Select(row => row.id));
+            return selected.Where(visible.Contains);
         }
 
         private static void FrameSelection(EntryTree tree)
@@ -341,7 +352,7 @@ namespace YLFramework.Editor.Domain
             {
                 EditorGUIUtility.PingObject(target);
             }
-            EditorGUI.DrawRect(new Rect(rect.x, header.yMax + 6, rect.width, 1), SeparatorColor);
+            EditorGUI.DrawRect(new Rect(rect.x, header.yMax + 6, rect.width, 1), WindowDivider.SeparatorColor);
 
             rect.yMin = header.yMax + 12;
             rect.xMin += 8;

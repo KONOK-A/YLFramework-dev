@@ -69,7 +69,7 @@ namespace YLFramework.StateMachine
                 string parent = from.Parent;
                 FsmStateNode currentState = _controller.GetCurrentState(parent);
 
-                if (currentState == null)
+                if (currentState == null || !currentState.IsRunning || !_controller.HasActiveAncestors(from))
                 {
                     return false;
                 }

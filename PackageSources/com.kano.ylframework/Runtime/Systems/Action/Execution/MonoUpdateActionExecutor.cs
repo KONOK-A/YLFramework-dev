@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using UnityEngine;
+using YLFramework.Events;
+using YLFramework.Update;
 
 namespace YLFramework.Actions
 {
@@ -15,6 +17,7 @@ namespace YLFramework.Actions
         {
             /// <summary>本次调度接管的根动作。</summary>
             public IAction Action;
+            internal MonoUpdateActionExecutor Executor;
             /// <summary>绑定本次动作执行的控制器，任务结束后由执行器归还池。</summary>
             public IActionController Controller;
             /// <summary>根动作正常完成且释放前调用的通知，取消不触发。</summary>
@@ -25,6 +28,9 @@ namespace YLFramework.Actions
             internal uint ControllerGeneration;
             // 已结束（完成、被取消或被判定失效）；ReleaseFinished 会回收 Done 的任务。
             internal bool IsDone;
+            // 外部动作可能在清理结束时才设置 IsDeinitialized，重入期间由任务保证只调用一次。
+            internal bool HasStartedDeinit;
+            internal bool IsControllerDeinitializing;
             // 命名任务的名字；匿名任务为 null，不进入名字索引。
             internal string Flag;
             // 名字登记代次；句柄用它确认自己引用的仍是登记时的那个任务。
@@ -35,6 +41,11 @@ namespace YLFramework.Actions
         // 当前执行嵌套深度；大于 0 时说明有任务正在回调栈中执行，宿主释放要等栈退出。
         private int _executionDepth;
         private bool _isStopping;
+        private bool _isReleasing;
+        private bool _isReleaseRequested;
+        private bool _hasAwoken;
+        private static readonly HashSet<MonoUpdateActionExecutor> _inactiveExecutors = new();
+        private static IUnregister _activationWatch;
         // 匿名执行不创建名字索引，也不分配额外包装对象。
         private Dictionary<string, ActionTask> _namedTasks;
         private ulong _nextNameToken;
@@ -71,11 +82,14 @@ namespace YLFramework.Actions
             () => new ActionTask(), task =>
             {
                 task.Action = null;
+                task.Executor = null;
                 task.Controller = null;
                 task.OnFinish = null;
                 task.ActionId = 0;
                 task.ControllerGeneration = 0;
                 task.IsDone = false;
+                task.HasStartedDeinit = false;
+                task.IsControllerDeinitializing = false;
                 task.Flag = null;
                 task.NameToken = 0;
             }, 50);
@@ -170,18 +184,20 @@ namespace YLFramework.Actions
             }
 
             ValidateAction(action);
-            return StartStandard(action, flag, onFinish);
+            return StartStandard(action, flag, onFinish, out _);
         }
 
-        internal ActionHandle StartAnonymous(IAction action, Action<IActionController> onFinish)
+        internal ActionHandle StartAnonymous(IAction action, Action<IActionController> onFinish,
+            out ActionController controller)
         {
             ValidateAction(action);
-            return StartStandard(action, null, onFinish);
+            return StartStandard(action, null, onFinish, out controller);
         }
 
-        private ActionHandle StartStandard(IAction action, string flag, Action<IActionController> onFinish)
+        private ActionHandle StartStandard(IAction action, string flag, Action<IActionController> onFinish,
+            out ActionController controller)
         {
-            var controller = (ActionController)ActionController.Allocate();
+            controller = (ActionController)ActionController.Allocate();
             var generation = controller.Generation;
             controller.Action = action;
             controller.ActionId = action.ActionId;
@@ -246,18 +262,42 @@ namespace YLFramework.Actions
             return false;
         }
 
-        // 取消任务：先移出可选名字索引并标记 Done，再在受控执行作用域内清理动作，
-        // 栈退出时统一回收任务、控制器与动作对象。
-        internal void Cancel(ActionTask task)
+        // 直接取消也要保护业务清理栈，但控制器仍留到下一次调度时回收。
+        internal static bool TryDeinitController(ActionController controller)
         {
+            if (!_owners.TryGetValue(controller.Action, out var task) ||
+                !ReferenceEquals(task.Controller, controller) || !HasController(task))
+            {
+                return false;
+            }
+
+            task.Executor.Cancel(task, deferRecycle: true);
+            return true;
+        }
+
+        internal void Cancel(ActionTask task, bool deferRecycle = false)
+        {
+            if (task.HasStartedDeinit)
+            {
+                return;
+            }
+
             task.IsDone = true;
             RemoveName(task);
-            _executionDepth++;
+            // 直接取消只保护自己的控制器。回调中新启动的即时动作仍须在 Start 返回前清理。
+            if (deferRecycle)
+            {
+                task.IsControllerDeinitializing = true;
+            }
+            else
+            {
+                _executionDepth++;
+            }
             EnterExecutionScope();
             Exception executionError = null;
             try
             {
-                task.Controller.Deinit();
+                DeinitAction(task);
             }
             catch (Exception exception)
             {
@@ -268,7 +308,7 @@ namespace YLFramework.Actions
             {
                 try
                 {
-                    ExitExecution();
+                    ExitExecution(deferRecycle ? task : null);
                 }
                 catch (Exception cleanupError)
                 {
@@ -333,8 +373,16 @@ namespace YLFramework.Actions
                 }
             }
 
+            if (!_hasAwoken && _tasks.Count == 0 && Application.isPlaying && !gameObject.activeInHierarchy)
+            {
+                // 首次激活前销毁不会调用 OnDestroy，只在这段时间补充宿主存活检查。
+                _activationWatch ??= UpdateManager.AddUpdateEvent(ReleaseDestroyedHosts);
+                _inactiveExecutors.Add(this);
+            }
+
             var task = _actionTaskPool.Allocate();
             task.Action = controller.Action;
+            task.Executor = this;
             task.Controller = controller;
             task.OnFinish = onFinish;
             task.ActionId = controller.ActionId;
@@ -403,6 +451,56 @@ namespace YLFramework.Actions
                 }
             }
             return handle;
+        }
+
+        private void Awake()
+        {
+            _hasAwoken = true;
+            StopWatchingActivation();
+        }
+
+        private void StopWatchingActivation()
+        {
+            if (_inactiveExecutors.Remove(this) && _inactiveExecutors.Count == 0)
+            {
+                _activationWatch?.Unregister();
+                _activationWatch = null;
+            }
+        }
+
+        internal static void ReleaseDestroyedHosts()
+        {
+            List<MonoUpdateActionExecutor> destroyedExecutors = null;
+            foreach (var executor in _inactiveExecutors)
+            {
+                if (!executor)
+                {
+                    (destroyedExecutors ??= new List<MonoUpdateActionExecutor>()).Add(executor);
+                }
+            }
+
+            if (destroyedExecutors == null)
+            {
+                return;
+            }
+
+            // StopAll 会移除登记，用户清理回调还可能启用其他等待中的宿主。
+            List<Exception> errors = null;
+            foreach (var executor in destroyedExecutors)
+            {
+                try
+                {
+                    executor.StopAll();
+                }
+                catch (Exception error)
+                {
+                    (errors ??= new List<Exception>()).Add(error);
+                }
+            }
+            if (errors != null)
+            {
+                throw new AggregateException("ActionKit inactive host cleanup failed.", errors);
+            }
         }
 
         /// <summary>响应宿主 Update；ExecuteAlways 仅用于生命周期清理，编辑状态不自动推进动作。</summary>
@@ -523,6 +621,7 @@ namespace YLFramework.Actions
         internal void StopAll()
         {
             _isStopping = true;
+            StopWatchingActivation();
             _namedTasks?.Clear();
             if (_executionDepth == 0)
             {
@@ -531,14 +630,21 @@ namespace YLFramework.Actions
         }
 
         /// <summary>结束一次执行，按嵌套深度衔接任务释放与延后请求的模块关停。</summary>
-        private void ExitExecution()
+        private void ExitExecution(ActionTask deferredTask = null)
         {
-            _executionDepth--;
+            if (deferredTask != null)
+            {
+                deferredTask.IsControllerDeinitializing = false;
+            }
+            else
+            {
+                _executionDepth--;
+            }
             Exception releaseError = null;
             try
             {
                 // 只有最外层执行退出时才统一释放：更内层的回调仍可能在访问任务与控制器。
-                if (_executionDepth == 0)
+                if (_executionDepth == 0 && (deferredTask == null || _isStopping || _isReleasing))
                 {
                     ReleaseFinished();
                 }
@@ -576,30 +682,63 @@ namespace YLFramework.Actions
         /// <summary>移除已终止任务，按租约释放动作和控制器；停止期间一并释放尚未完成的任务。</summary>
         private void ReleaseFinished()
         {
-            // 逆序移除，避免原地删除改变尚未访问项的索引。
+            // Deinit 中取消兄弟任务、启动新任务或停止宿主时，只请求再扫一轮。
+            if (_isReleasing)
+            {
+                _isReleaseRequested = true;
+                return;
+            }
+
+            _isReleasing = true;
             List<Exception> errors = null;
+            try
+            {
+                do
+                {
+                    _isReleaseRequested = false;
+                    ReleaseFinishedPass(ref errors);
+                }
+                while (_isReleaseRequested);
+            }
+            finally
+            {
+                _isReleasing = false;
+                if (!_hasAwoken && _tasks.Count == 0)
+                {
+                    StopWatchingActivation();
+                }
+            }
+            if (errors != null)
+            {
+                throw new AggregateException("ActionKit action cleanup failed.", errors);
+            }
+        }
+
+        private static void DeinitAction(ActionTask task)
+        {
+            if (!task.HasStartedDeinit && task.Action.ActionId == task.ActionId && !task.Action.IsDeinitialized)
+            {
+                task.HasStartedDeinit = true;
+                task.Action.Deinit();
+            }
+        }
+
+        private void ReleaseFinishedPass(ref List<Exception> errors)
+        {
             for (var index = _tasks.Count - 1; index >= 0; index--)
             {
                 var task = _tasks[index];
-                if (!_isStopping && !task.IsDone)
+                if (task.IsControllerDeinitializing || (!_isStopping && !task.IsDone))
                 {
                     continue;
                 }
 
                 _tasks.RemoveAt(index);
                 RemoveName(task);
-                if (_owners.TryGetValue(task.Action, out var owner) && ReferenceEquals(owner, task))
-                {
-                    _owners.Remove(task.Action);
-                }
-
                 try
                 {
-                    // 依次释放动作、归还控制器、回收任务对象；每步独立收集异常，保证释放流程完整。
-                    if (task.Action.ActionId == task.ActionId && !task.Action.IsDeinitialized)
-                    {
-                        task.Action.Deinit();
-                    }
+                    // 清理返回前保留所有权，让重入的控制器仍能找到当前任务。
+                    DeinitAction(task);
                 }
                 catch (Exception exception)
                 {
@@ -612,6 +751,11 @@ namespace YLFramework.Actions
                 }
                 finally
                 {
+                    if (_owners.TryGetValue(task.Action, out var owner) && ReferenceEquals(owner, task))
+                    {
+                        _owners.Remove(task.Action);
+                    }
+
                     try
                     {
                         if (HasController(task))
@@ -634,45 +778,9 @@ namespace YLFramework.Actions
                     }
                 }
             }
-            if (errors != null)
-            {
-                throw new AggregateException("ActionKit action cleanup failed.", errors);
-            }
         }
 
         /// <summary>执行器销毁时取消其全部任务，不发出正常完成通知。</summary>
         private void OnDestroy() => StopAll();
-    }
-
-    /// <summary>将动作交给组件所属 GameObject 的 Update 执行器。</summary>
-    public static class MonoUpdateActionExecutorExtension
-    {
-        /// <summary>复用或添加模块执行器，立即接管控制器并首次推进动作。</summary>
-        /// <typeparam name="T">宿主组件的类型。</typeparam>
-        /// <param name="self">执行器所在 GameObject 的组件。</param>
-        /// <param name="action">返回给调用方的动作，应与 controller.Action 相同。</param>
-        /// <param name="controller">已绑定动作和匹配标识的控制器。</param>
-        /// <param name="onFinish">正常完成且清理前调用的回调。</param>
-        /// <returns>传入的动作；实际调度以 controller.Action 为准。</returns>
-        public static IAction ExecuteByUpdate<T>(this T self, IAction action, IActionController controller,
-            Action<IActionController> onFinish = null) where T : MonoBehaviour
-        {
-            MonoUpdateActionExecutor executor = null;
-            foreach (var candidate in self.gameObject.GetComponents<MonoUpdateActionExecutor>())
-            {
-                if (!candidate.IsStopping)
-                {
-                    executor = candidate;
-                    break;
-                }
-            }
-            if (!executor)
-            {
-                executor = self.gameObject.AddComponent<MonoUpdateActionExecutor>();
-            }
-
-            executor.Execute(controller, onFinish);
-            return action;
-        }
     }
 }

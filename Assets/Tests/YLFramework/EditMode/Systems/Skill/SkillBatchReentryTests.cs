@@ -14,12 +14,15 @@ namespace YLFramework.Tests.Extensions.Domain
         private sealed class Host : IEquippableSkill
         {
             public Dictionary<int, SkillBase> Skills { get; } = new();
-            public bool CanRelease() => true;
+            internal Func<bool> AllowRelease;
+            public bool CanRelease() => AllowRelease?.Invoke() ?? true;
         }
         public sealed class Probe : SkillBase
         {
             public Action<Probe> Removed;
             public Action<Probe> Late;
+            internal Func<bool> AllowRelease;
+            protected override bool CanRelease() => AllowRelease?.Invoke() ?? true;
             protected internal override void OnLateUpdate() => Late?.Invoke(this);
             protected internal override void OnRemove()
             {
@@ -33,8 +36,10 @@ namespace YLFramework.Tests.Extensions.Domain
         private static readonly BindingFlags _privateStatic = BindingFlags.NonPublic | BindingFlags.Static;
         private static void Reset(SkillBase skill)
         {
-            typeof(SkillBase).GetMethod("ClearRuntime", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(skill, null);
-            ((Probe)skill).Late = null;
+            skill.ClearRuntime();
+            var probe = (Probe)skill;
+            probe.Late = null;
+            probe.AllowRelease = null;
         }
 
         private static void Dispatch()
@@ -68,12 +73,12 @@ namespace YLFramework.Tests.Extensions.Domain
         }
 
         // 仅安排真实CLR技能和池的状态，不构造或替代任何Unity对象。
-        private Probe Attach(Host host, int id)
+        private Probe Attach(Host host, int id, bool isReleasing = true)
         {
             var skill = (Probe)_pool.Allocate();
             skill.Releaser = host;
             typeof(SkillBase).GetField("_isRemoving", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(skill, false);
-            typeof(SkillBase).GetProperty("IsReleasing").SetValue(skill, true);
+            typeof(SkillBase).GetProperty("IsReleasing").SetValue(skill, isReleasing);
             host.Skills.Add(id, skill);
             var hosts = (List<IEquippableSkill>)typeof(SkillManager).GetField("_hosts", _privateStatic).GetValue(null);
             if (!hosts.Contains(host))
@@ -82,6 +87,70 @@ namespace YLFramework.Tests.Extensions.Domain
             }
 
             return skill;
+        }
+
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        public void RemovalDuringReleaseChecksRejectsTheOldRequest(bool checkHost, bool reattach)
+        {
+            var host = new Host();
+            var skill = Attach(host, 123, isReleasing: false);
+            int checks = 0;
+            bool RemoveDuringCheck()
+            {
+                checks++;
+                SkillManager.RemoveSkills(host, 123);
+                if (reattach)
+                {
+                    Assert.That(Attach(host, 123, isReleasing: false), Is.SameAs(skill));
+                }
+                return true;
+            }
+
+            if (checkHost)
+            {
+                host.AllowRelease = RemoveDuringCheck;
+            }
+            else
+            {
+                skill.AllowRelease = RemoveDuringCheck;
+            }
+
+            Assert.That(skill.Release(), Is.EqualTo(ReleaseSkillStatus.ReleaserCannotRelease));
+            Assert.That(checks, Is.EqualTo(1));
+            Assert.That(host.Skills.Count, Is.EqualTo(reattach ? 1 : 0));
+            Assert.That(_pool.CurStoreCount, Is.EqualTo(reattach ? 0 : 1));
+            Assert.That(skill.IsReleasing, Is.False);
+            Assert.That(skill.IsCooldown, Is.True);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void NestedReleaseDuringSkillCheckCannotStartTwice(bool finishNestedRelease)
+        {
+            var host = new Host();
+            var skill = Attach(host, 123, isReleasing: false);
+            int starts = 0;
+            skill.ReleaseStarted += _ => starts++;
+            skill.AllowRelease = () =>
+            {
+                skill.AllowRelease = null;
+                Assert.That(skill.Release(), Is.EqualTo(ReleaseSkillStatus.Success));
+                if (finishNestedRelease)
+                {
+                    skill.Interrupt();
+                    skill.IsCooldown = true;
+                }
+                return true;
+            };
+
+            Assert.That(skill.Release(), Is.EqualTo(finishNestedRelease
+                ? ReleaseSkillStatus.ReleaserCannotRelease
+                : ReleaseSkillStatus.Releasing));
+            Assert.That(starts, Is.EqualTo(1));
+            Assert.That(skill.IsReleasing, Is.EqualTo(!finishNestedRelease));
         }
 
         [Test]
@@ -222,16 +291,21 @@ namespace YLFramework.Tests.Extensions.Domain
             hosts.RecycleToPool();
             skills.RecycleToPool();
             var error = new InvalidOperationException("dispatch-marker");
-            first.Late = _ => throw error;
+            first.Late = _ =>
+            {
+                SkillManager.RemoveSkills(host, 1);
+                Assert.That(_pool.CurStoreCount, Is.Zero);
+                throw error;
+            };
             Assert.That(Assert.Throws<InvalidOperationException>(Dispatch), Is.SameAs(error));
-            Assert.That(typeof(SkillManager).GetField("_depth", _privateStatic).GetValue(null), Is.EqualTo(0));
+            Assert.That(_pool.CurStoreCount, Is.EqualTo(1));
+            Assert.That(first.Releaser, Is.Null);
             var returnedHosts = ListPool<IEquippableSkill>.Allocate();
             var returnedSkills = ListPool<(SkillBase skill, int version)>.Allocate();
             Assert.That(returnedHosts, Is.SameAs(hosts));
             Assert.That(returnedSkills, Is.SameAs(skills));
             returnedHosts.RecycleToPool();
             returnedSkills.RecycleToPool();
-            first.Late = null;
             int calls = 0;
             second.Late = _ => calls++;
             Dispatch();

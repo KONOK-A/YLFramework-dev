@@ -1,6 +1,8 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.Serialization;
 using NUnit.Framework;
 using UnityEngine;
 using YLFramework.Binding;
@@ -11,6 +13,40 @@ namespace YLFramework.Tests
 {
     public class BindingContractTests
     {
+        [Test]
+        public void BorrowedPropertiesExposeOnlyObservationAndReturnIndependentSubscriptions()
+        {
+            var contract = typeof(IReadOnlyBindableProperty<int>);
+            Assert.That(typeof(IEventSource).IsAssignableFrom(contract), Is.True);
+            Assert.That(typeof(IEasyEvent).IsAssignableFrom(contract), Is.False);
+            Assert.That(typeof(IOfPool).IsAssignableFrom(contract), Is.False);
+            Assert.That(typeof(IPoolType).IsAssignableFrom(typeof(IBindableProperty<int>)), Is.False);
+            Assert.That(contract.GetMethod("Unregister"), Is.Null);
+            Assert.That(contract.GetProperty("Value").CanWrite, Is.False);
+
+            var owner = new BindableProperty<int>(1);
+            IReadOnlyBindableProperty<int> source = owner;
+            using var mapped = source.Map(value => value * 2);
+            Assert.That(mapped, Is.Not.InstanceOf<IOfPool>());
+            Assert.That(mapped, Is.Not.InstanceOf<IPoolType>());
+            var calls = 0;
+            Action<int> handler = _ => calls++;
+            var first = source.Register(handler);
+            var second = source.Register(handler);
+            first.Unregister();
+            var changes = 0;
+            var observer = ((IEventSource)mapped).Register(() => changes++);
+            owner.Value = 2;
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(changes, Is.EqualTo(1));
+            second.Unregister();
+            observer.Unregister();
+            owner.Value = 3;
+            Assert.That(mapped.Value, Is.EqualTo(6));
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(changes, Is.EqualTo(1));
+        }
+
         private sealed class PooledValue
         {
         }
@@ -118,6 +154,127 @@ namespace YLFramework.Tests
         }
 
         [Test]
+        public void CollectionEventsExposeSubscriptionsWithoutPublisherOwnership()
+        {
+            var list = new BindableList<int>();
+            var dictionary = new BindableDictionary<string, int>();
+            IEventSource[] sources =
+            {
+                list.OnAdd, list.OnRemove, list.OnMove, list.OnReplace, list.OnClear,
+                list.OnCountChanged, list.OnChanged,
+                dictionary.OnAdd, dictionary.OnRemove, dictionary.OnReplace, dictionary.OnClear,
+                dictionary.OnCountChanged, dictionary.OnChanged
+            };
+            foreach (var source in sources)
+            {
+                Assert.That(source, Is.Not.InstanceOf<EventChannelBase>());
+                Assert.That(source, Is.Not.InstanceOf<IEasyEvent>());
+                Assert.That(source, Is.Not.InstanceOf<IDisposable>());
+                Assert.That(source, Is.Not.InstanceOf<IOfPool>());
+                Assert.That(source, Is.Not.InstanceOf<IPoolType>());
+                foreach (var method in source.GetType().GetMethods(
+                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                {
+                    Assert.That(method.Name, Is.EqualTo("Register").Or.EqualTo("RegisterOnce"));
+                }
+            }
+
+            Assert.That(list.OnAdd, Is.SameAs(list.OnAdd));
+            Assert.That(dictionary.OnChanged, Is.SameAs(dictionary.OnChanged));
+
+            var calls = 0;
+            Action<int, int> handler = (_, _) => calls++;
+            var first = list.OnAdd.Register(handler);
+            var second = list.OnAdd.Register(handler);
+            var once = list.OnAdd.RegisterOnce(handler);
+            var observed = 0;
+            var observer = ((IEventSource)list.OnAdd).Register(() => observed++);
+            first.Unregister();
+            first.Unregister();
+            list.Add(1);
+            list.Add(2);
+            second.Unregister();
+            once.Unregister();
+            observer.Unregister();
+            list.Add(3);
+            Assert.That(calls, Is.EqualTo(3));
+            Assert.That(observed, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void DictionaryDoesNotAdvertiseIncompleteSerializationCallbacks()
+        {
+            var type = typeof(BindableDictionary<string, int>);
+            Assert.That(typeof(ISerializable).IsAssignableFrom(type), Is.False);
+            Assert.That(typeof(IDeserializationCallback).IsAssignableFrom(type), Is.False);
+            Assert.That(type.GetMethod("GetObjectData"), Is.Null);
+            Assert.That(type.GetMethod("OnDeserialization"), Is.Null);
+        }
+
+        [Test]
+        public void NonGenericDictionaryMatchesDictionaryForMissingAndInvalidKeysAndValues()
+        {
+            var owner = new BindableDictionary<string, int> { { "a", 1 } };
+            IDictionary dictionary = owner;
+            var notifications = 0;
+            owner.OnChanged.Register(_ => notifications++);
+
+            Assert.Throws<KeyNotFoundException>(() => _ = owner["missing"]);
+            Assert.That(dictionary["missing"], Is.Null);
+            Assert.That(dictionary[42], Is.Null);
+            Assert.That(dictionary.Contains(42), Is.False);
+            dictionary.Remove(42);
+            dictionary.Remove("missing");
+            Assert.Throws<ArgumentNullException>(() => _ = dictionary[null]);
+            Assert.Throws<ArgumentNullException>(() => dictionary.Contains(null));
+            Assert.Throws<ArgumentNullException>(() => dictionary.Remove(null));
+            Assert.Throws<ArgumentNullException>(() => dictionary.Add(null, 2));
+            Assert.Throws<ArgumentNullException>(() => dictionary[null] = 2);
+            Assert.Throws<ArgumentNullException>(() => dictionary.Add("b", null));
+            Assert.Throws<ArgumentNullException>(() => dictionary["a"] = null);
+            Assert.Throws<ArgumentException>(() => dictionary.Add(42, 2));
+            Assert.Throws<ArgumentException>(() => dictionary[42] = 2);
+            Assert.Throws<ArgumentException>(() => dictionary.Add("b", "wrong"));
+            Assert.Throws<ArgumentException>(() => dictionary["a"] = "wrong");
+            Assert.Throws<ArgumentException>(() => dictionary.Add("a", 2));
+            Assert.That(dictionary.Count, Is.EqualTo(1));
+            Assert.That(dictionary["a"], Is.EqualTo(1));
+            Assert.That(notifications, Is.Zero);
+        }
+
+        [Test]
+        public void NonGenericDictionaryPreservesNullableValuesComparerAndNotificationOrder()
+        {
+            var owner = new BindableDictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
+            IDictionary dictionary = owner;
+            var observed = new List<string>();
+            owner.OnAdd.Register((key, value) => observed.Add($"add:{key}:{value}"));
+            owner.OnReplace.Register((key, before, after) => observed.Add($"replace:{key}:{before}:{after}"));
+            owner.OnRemove.Register((key, value) => observed.Add($"remove:{key}:{value}"));
+            owner.OnCountChanged.Register(count => observed.Add("count:" + count));
+            owner.OnChanged.Register(change => observed.Add("changed:" + change.ChangeType));
+
+            dictionary.Add("a", null);
+            Assert.That(owner.ContainsKey("A"), Is.True);
+            dictionary["A"] = 1;
+            dictionary.Remove("a");
+            using (owner.BeginBatchScope())
+            {
+                dictionary["b"] = 2;
+                dictionary["b"] = null;
+            }
+
+            Assert.That(owner["B"], Is.Null);
+            CollectionAssert.AreEqual(new[]
+            {
+                "add:a:", "count:1", "changed:Add",
+                "replace:A::1", "changed:Replace",
+                "remove:a:1", "count:0", "changed:Remove",
+                "count:1", "changed:Reset"
+            }, observed);
+        }
+
+        [Test]
         public void ListNotificationsKeepDataFirstOperationCountChangedOrderAndBatchReset()
         {
             var list = new BindableList<int>();
@@ -170,6 +327,192 @@ namespace YLFramework.Tests
         }
 
         [Test]
+        public void MappingSamplesAnExternalGetterOnlyOncePerNotification()
+        {
+            var reads = 0;
+            var source = new CustomProperty<int>(() => ++reads);
+            using var mapped = source.Map(value => value * 10);
+            var observed = 0;
+            source.Register(value => observed = value);
+
+            Assert.That(mapped.Value, Is.EqualTo(10));
+            source.ForceNotify();
+            Assert.That(observed, Is.EqualTo(2));
+            Assert.That(mapped.Value, Is.EqualTo(20));
+            Assert.That(reads, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void CovariantMappingKeepsTheLatestSampleAcrossNestedNotifications()
+        {
+            var reads = 0;
+            var source = new CustomProperty<string>(() => (++reads).ToString());
+            source.Register(value =>
+            {
+                if (value == "2")
+                {
+                    source.ForceNotify();
+                }
+            });
+            IReadOnlyBindableProperty<object> borrowed = source;
+            using var mapped = borrowed.Map(value => value.ToString());
+            var observed = new List<string>();
+            mapped.Register(observed.Add);
+
+            source.ForceNotify();
+            Assert.That(reads, Is.EqualTo(3));
+            Assert.That(mapped.Value, Is.EqualTo("3"));
+            CollectionAssert.AreEqual(new[] { "3" }, observed);
+        }
+
+        [Test]
+        public void NestedInitialMappingBypassesTheTargetComparer()
+        {
+            var previous = BindableProperty<float>.Comparer;
+            try
+            {
+                BindableProperty<float>.Comparer = (left, right) => true;
+                var source = new BindableProperty<int>(1);
+                using var mapped = source.Map(value =>
+                {
+                    if (value == 1)
+                    {
+                        source.Value = 2;
+                    }
+                    return value * 10f;
+                });
+
+                Assert.That(mapped.Value, Is.EqualTo(20f));
+                source.Value = 3;
+                Assert.That(mapped.Value, Is.EqualTo(20f));
+            }
+            finally
+            {
+                BindableProperty<float>.Comparer = previous;
+            }
+        }
+
+        [Test]
+        public void MappingRetainsLatestValueWhenAnEarlierListenerWritesToTheSource()
+        {
+            var source = new BindableProperty<int>();
+            source.Register(value =>
+            {
+                if (value == 1)
+                {
+                    source.Value = 2;
+                }
+            });
+            using var mapped = source.Map(value => value * 10);
+            var observed = new List<int>();
+            mapped.Register(observed.Add);
+
+            source.Value = 1;
+            Assert.That(source.Value, Is.EqualTo(2));
+            Assert.That(mapped.Value, Is.EqualTo(20));
+            CollectionAssert.AreEqual(new[] { 20 }, observed);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void MappingDoesNotOverwriteNestedSelectorResult(bool duringConstruction)
+        {
+            var source = new BindableProperty<int>(duringConstruction ? 1 : 0);
+            using var mapped = source.Map(value =>
+            {
+                if (value == 1)
+                {
+                    source.Value = 2;
+                }
+                return value * 10;
+            });
+            if (!duringConstruction)
+            {
+                source.Value = 1;
+            }
+
+            Assert.That(source.Value, Is.EqualTo(2));
+            Assert.That(mapped.Value, Is.EqualTo(20));
+            source.Value = 3;
+            Assert.That(mapped.Value, Is.EqualTo(30));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TargetComparerCannotCommitAnObsoleteMapping(bool dispose)
+        {
+            var previous = BindableProperty<float>.Comparer;
+            var source = new BindableProperty<int>(1);
+            using var mapped = source.Map(value => value * 10f);
+            var observed = new List<float>();
+            mapped.Register(observed.Add);
+            try
+            {
+                BindableProperty<float>.Comparer = (candidate, current) =>
+                {
+                    if (candidate == 20f)
+                    {
+                        if (dispose)
+                        {
+                            mapped.Dispose();
+                        }
+                        else
+                        {
+                            source.Value = 3;
+                        }
+                    }
+                    return candidate == current;
+                };
+
+                source.Value = 2;
+                Assert.That(mapped.IsDisposed, Is.EqualTo(dispose));
+                Assert.That(mapped.Value, Is.EqualTo(dispose ? 10f : 30f));
+                CollectionAssert.AreEqual(dispose ? Array.Empty<float>() : new[] { 30f }, observed);
+
+                source.Value = 4;
+                Assert.That(mapped.Value, Is.EqualTo(dispose ? 10f : 40f));
+            }
+            finally
+            {
+                BindableProperty<float>.Comparer = previous;
+            }
+        }
+
+        [Test]
+        public void InitialMappingFailureLeavesNoSourceListener()
+        {
+            var source = new BindableProperty<int>();
+            var calls = 0;
+            Assert.Throws<InvalidOperationException>(() => source.Map<int, int>(_ =>
+            {
+                calls++;
+                throw new InvalidOperationException();
+            }));
+
+            source.Value = 1;
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DisposingInsideSelectorKeepsThePreviousMappedValue()
+        {
+            var source = new BindableProperty<int>(1);
+            MappedProperty<int, int> mapped = null;
+            mapped = source.Map(value =>
+            {
+                if (value == 2)
+                {
+                    mapped.Dispose();
+                }
+                return value * 10;
+            });
+
+            source.Value = 2;
+            Assert.That(mapped.IsDisposed, Is.True);
+            Assert.That(mapped.Value, Is.EqualTo(10));
+        }
+
+        [Test]
         public void DisposedMappingIgnoresCapturedSourceCallbackButRetainsTargetListeners()
         {
             var source = new BindableProperty<int>(1);
@@ -189,6 +532,38 @@ namespace YLFramework.Tests
             mapped.ForceNotify();
 
             CollectionAssert.AreEqual(new[] { 2, 2 }, observed);
+        }
+
+        [Test]
+        public void InitialCallbackReadsCurrentExternalValueOnceAndSkipsNullCallback()
+        {
+            var reads = 0;
+            var source = new CustomProperty<int>(() => ++reads);
+            var observed = new List<int>();
+            source.RegisterWithInitValue(null).Unregister();
+            Assert.That(reads, Is.Zero);
+            var listener = source.RegisterWithInitValue(observed.Add);
+            Assert.That(reads, Is.EqualTo(1));
+            source.ForceNotify();
+            listener.Unregister();
+            source.ForceNotify();
+            CollectionAssert.AreEqual(new[] { 1, 2 }, observed);
+        }
+
+        [Test]
+        public void FailedInitialReadOrCallbackDoesNotRegisterListener()
+        {
+            var failure = new InvalidOperationException();
+            var shouldThrow = true;
+            var source = new CustomProperty<int>(() => shouldThrow ? throw failure : 42);
+            var calls = 0;
+            Assert.That(Assert.Throws<InvalidOperationException>(
+                () => source.RegisterWithInitValue(_ => calls++)), Is.SameAs(failure));
+            shouldThrow = false;
+            Assert.That(Assert.Throws<InvalidOperationException>(
+                () => source.RegisterWithInitValue(_ => throw failure)), Is.SameAs(failure));
+            source.ForceNotify();
+            Assert.That(calls, Is.Zero);
         }
 
         [Test]

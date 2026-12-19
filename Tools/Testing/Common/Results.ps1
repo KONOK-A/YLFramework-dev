@@ -2,12 +2,49 @@
 #requires -PSEdition Core
 . (Join-Path $PSScriptRoot 'Workspace.ps1')
 
+# 离线清单和执行器使用相同的源码范围。可编译测试、辅助脚本和仅需装入宿主的资产保持分开。
+function Get-YLTestSourceRoots([object] $Definition, [switch] $Native) {
+    $tests = @($Definition.editTests)
+    $support = @()
+    $assets = @($Definition.runtimeSources) + @($Definition.assemblyMetadata)
+    if ($Native) {
+        $tests += $Definition.playTests
+        $assets += $Definition.nativeSources
+        # 目录元数据由首次导入的宿主管理，只同步明确接管的文件及其元数据。
+        $assets += @('Assets/Tests/YLFramework/Infrastructure/Editor/YLTestEntry.cs',
+            'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerProcess.cs',
+            'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerAcceptance.cs',
+            'Assets/Tests/YLFramework/Infrastructure/Editor/YLFramework.Tests.Infrastructure.Editor.asmdef')
+        $assets += if ('nativeFixtureInputs' -cin $Definition.PSObject.Properties.Name) { @($Definition.nativeFixtureInputs) }
+            else { 'Assets/Tests/YLFramework/Fixtures/Shared' }
+    } else {
+        if ('testSupport' -cin $Definition.PSObject.Properties.Name) { $support += $Definition.testSupport }
+        $pathSupport = 'Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs'
+        if ($pathSupport -cnotin $support) { $support += $pathSupport }
+    }
+    return [pscustomobject]@{ tests = $tests; support = $support; assets = $assets }
+}
+
+function Get-YLOmittedTestSources([object] $Definition, [string] $Suite) {
+    if ('executionInputs' -cnotin $Definition.PSObject.Properties.Name) { return }
+    $other = if ($Suite -ceq 'Daily') { 'specialOnly' } else { 'dailyOnly' }
+    if ($other -cin $Definition.executionInputs.PSObject.Properties.Name) { $Definition.executionInputs.$other }
+}
+
+function Assert-YLRequiredCategories([object] $Definition, [string] $Suite, [string[]] $Categories) {
+    if ($Suite -cne 'Daily' -or 'requiredDailyCategories' -cnotin $Definition.PSObject.Properties.Name) { return }
+    foreach ($required in $Definition.requiredDailyCategories) {
+        if ($required -cnotin $Categories) { throw "Missing required Daily/$($Definition.name) test category: $required" }
+    }
+}
+
 function Get-YLTestInputIdentity {
     param(
         [string] $Repository,
         [string[]] $Paths,
         [string[]] $Toolchain = @(),
-        [ValidateNotNullOrEmpty()][string] $Profile
+        [ValidateNotNullOrEmpty()][string] $Profile,
+        [string] $ConfigurationHash = ''
     )
     $Repository = Get-YLTestPath $Repository
     if ($Paths.Count -eq 0) { throw 'An empty input set cannot identify a test selection.' }
@@ -36,6 +73,10 @@ function Get-YLTestInputIdentity {
         schemaVersion = 1; repository = $Repository; profile = $Profile
         files = @($sources.GetEnumerator() | ForEach-Object { [ordered]@{ path = $_.Key; sha256 = $_.Value } })
         toolchain = @($tools.GetEnumerator() | ForEach-Object { [ordered]@{ path = $_.Key; sha256 = $_.Value } })
+    }
+    if ($ConfigurationHash) {
+        if ($ConfigurationHash -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid scoped configuration digest.' }
+        $identity['configuration'] = [ordered]@{ path = 'Tools/Testing/TestSuites.json'; sha256 = $ConfigurationHash }
     }
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes((ConvertTo-Json -InputObject $identity -Depth 10 -Compress))
     $identity['sha256'] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
@@ -138,6 +179,42 @@ function Assert-YLTestProcessSucceeded {
     }
 }
 
+# 从同一只单调时钟切分互斥阶段。合并发现和运行时，即使 Editor 进程未退出也能切换阶段。
+function New-YLTestClock {
+    return @{
+        watch = [Diagnostics.Stopwatch]::StartNew()
+        name = 'Initialize'
+        startMs = 0L
+        phases = [Collections.Generic.List[object]]::new()
+        players = [Collections.Generic.List[object]]::new()
+        playerTimingsIncomplete = $false
+    }
+}
+
+function Set-YLTestPhase([object] $Clock, [string] $Name) {
+    $now = $Clock.watch.ElapsedMilliseconds
+    $Clock.phases.Add([ordered]@{ name = $Clock.name; startMs = $Clock.startMs; elapsedMs = $now - $Clock.startMs })
+    $Clock.startMs = $now
+    $Clock.name = $Name
+}
+
+function Complete-YLTestClock([object] $Clock) {
+    $Clock.watch.Stop()
+    Set-YLTestPhase $Clock 'Complete'
+    return [ordered]@{
+        totalMs = $Clock.startMs; phases = $Clock.phases.ToArray()
+        players = $Clock.players.ToArray(); playerTimingsIncomplete = $Clock.playerTimingsIncomplete
+    }
+}
+
+function Get-YLNUnitMilliseconds([Xml.XmlElement] $Node) {
+    $seconds = 0.0
+    if ([double]::TryParse($Node.GetAttribute('duration'), [Globalization.NumberStyles]::Float,
+        [Globalization.CultureInfo]::InvariantCulture, [ref]$seconds) -and $seconds -ge 0 -and [double]::IsFinite($seconds * 1000)) {
+        return [Math]::Round($seconds * 1000, 4)
+    }
+}
+
 function Read-YLTestXml {
     param(
         [string] $Path,
@@ -175,6 +252,7 @@ function Read-YLTestXml {
     }
     if ($expected.Count -eq 0) { throw "Zero selected leaves for mode: $Mode" }
     $actual = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $durations = [Collections.Generic.List[object]]::new()
     foreach ($test in $document.SelectNodes('//*[local-name()="test-case"]')) {
         $name = $test.GetAttribute('fullname')
         if ([string]::IsNullOrWhiteSpace($name)) { throw 'Missing XML test identity.' }
@@ -190,6 +268,10 @@ function Read-YLTestXml {
         }
         $key = $assembly + '|' + $name
         if (-not $actual.Add($key)) { throw "Duplicate XML test identity: $key" }
+        $elapsed = Get-YLNUnitMilliseconds $test
+        if ($null -ne $elapsed) {
+            $durations.Add([pscustomobject]@{ assembly = $assembly; fullName = $name; durationMs = $elapsed })
+        }
     }
     if ($actual.Count -eq 0) { throw 'Zero executed XML leaves.' }
     if (-not $expected.SetEquals($actual)) {
@@ -204,7 +286,13 @@ function Read-YLTestXml {
         $wanted = if ($counter -cin @('total', 'passed')) { $actual.Count } else { 0 }
         if ($number -ne $wanted) { throw "XML count mismatch: $counter=$number, expected $wanted" }
     }
-    return [pscustomobject]@{ status = 'Passed'; total = $actual.Count; passed = $actual.Count; failed = 0; skipped = 0; mode = $Mode }
+    return [pscustomobject]@{
+        status = 'Passed'; total = $actual.Count; passed = $actual.Count; failed = 0; skipped = 0; mode = $Mode
+        durationMs = Get-YLNUnitMilliseconds $root
+        timedCases = $durations.Count
+        caseMs = if ($durations.Count) { [Math]::Round(($durations | Measure-Object durationMs -Sum).Sum, 4) }
+        slowest = @($durations | Sort-Object durationMs -Descending -Top 10)
+    }
 }
 
 function Read-YLPlayerSmoke {

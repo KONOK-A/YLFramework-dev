@@ -4,6 +4,7 @@ using System.Reflection;
 using NUnit.Framework;
 using YLFramework.Pooling;
 using YLFramework.Events;
+using ModelSnapshot = System.ValueTuple<YLFramework.Core.Model, object>;
 
 namespace YLFramework.Core.Tests
 {
@@ -31,6 +32,22 @@ namespace YLFramework.Core.Tests
                     throw ExitError;
                 }
             }
+        }
+
+        private class ProbeController : Controller
+        {
+            public Action ExitAction;
+            public int ExitCount;
+
+            public override void OnExit()
+            {
+                ExitCount++;
+                ExitAction?.Invoke();
+            }
+        }
+
+        private sealed class OtherController : ProbeController
+        {
         }
 
         private static ObjectPool<List<T>> Pool<T>() => (ObjectPool<List<T>>)typeof(ListPool<T>)
@@ -81,14 +98,80 @@ namespace YLFramework.Core.Tests
 
         [TestCase(false)]
         [TestCase(true)]
+        public void ClearModelKeepsSameInstanceRegisteredAgainDuringExit(bool typed)
+        {
+            var module = new ProbeModule();
+            var first = new ProbeModel();
+            var second = new ProbeModel();
+            module.AddModel(first);
+            module.AddModel(second);
+            ProbeModel retained = null;
+            first.ExitAction = () => RegisterAgain(second);
+            second.ExitAction = () => RegisterAgain(first);
+            if (typed)
+            {
+                module.ClearModel<ProbeModel>();
+            }
+            else
+            {
+                module.ClearModel();
+            }
+
+            Assert.That(first.ExitCount, Is.EqualTo(1));
+            Assert.That(second.ExitCount, Is.EqualTo(1));
+            Assert.That(retained, Is.Not.Null);
+            Assert.That(module.GetModel<ProbeModel>(), Is.SameAs(retained));
+            module.ClearModel();
+            Assert.That(retained.ExitCount, Is.EqualTo(2));
+
+            void RegisterAgain(ProbeModel other)
+            {
+                first.ExitAction = second.ExitAction = null;
+                module.RemoveModel(other);
+                module.AddModel(other);
+                retained = other;
+            }
+        }
+
+        [Test]
+        public void ClearControllerKeepsSameInstanceRegisteredAgainDuringExit()
+        {
+            var module = new ProbeModule();
+            var first = new ProbeController();
+            var second = new OtherController();
+            module.AddController(first);
+            module.AddController(second);
+            ProbeController retained = null;
+            first.ExitAction = () => RegisterAgain(second);
+            second.ExitAction = () => RegisterAgain(first);
+            module.ClearController();
+
+            Assert.That(first.ExitCount, Is.EqualTo(1));
+            Assert.That(second.ExitCount, Is.EqualTo(1));
+            Assert.That(retained, Is.Not.Null);
+            Assert.That(module.GetController(retained.GetType()), Is.SameAs(retained));
+            module.ClearController();
+            Assert.That(retained.ExitCount, Is.EqualTo(2));
+
+            void RegisterAgain(ProbeController other)
+            {
+                first.ExitAction = second.ExitAction = null;
+                module.RemoveController(other);
+                module.AddController(other);
+                retained = other;
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void ModelExitFailureReturnsEmptySnapshotsWithoutChangingCleanup(bool typed)
         {
             var module = new ProbeModule();
             var failure = new InvalidOperationException("model exit failure");
             var model = new ProbeModel { ExitError = failure };
             module.AddModel(model);
-            var models = ListPool<Model>.Allocate();
-            ListPool<Model>.Recycle(models);
+            var models = ListPool<ModelSnapshot>.Allocate();
+            ListPool<ModelSnapshot>.Recycle(models);
             var keys = ListPool<Type>.Allocate();
             ListPool<Type>.Recycle(keys);
             try
@@ -110,14 +193,14 @@ namespace YLFramework.Core.Tests
                 Assert.That(module.GetModels<ProbeModel>(), Is.Empty);
                 Assert.That(models, Is.Empty);
                 Assert.That(keys, Is.Empty);
-                var returnedModels = ListPool<Model>.Allocate();
+                var returnedModels = ListPool<ModelSnapshot>.Allocate();
                 try
                 {
                     Assert.That(returnedModels, Is.SameAs(models));
                 }
                 finally
                 {
-                    ListPool<Model>.Recycle(returnedModels);
+                    ListPool<ModelSnapshot>.Recycle(returnedModels);
                 }
                 if (typed)
                 {
@@ -147,10 +230,10 @@ namespace YLFramework.Core.Tests
             var second = new ProbeModel();
             module.AddModel(first);
             module.AddModel(second);
-            var inner = ListPool<Model>.Allocate();
-            var outer = ListPool<Model>.Allocate();
-            ListPool<Model>.Recycle(inner);
-            ListPool<Model>.Recycle(outer);
+            var inner = ListPool<ModelSnapshot>.Allocate();
+            var outer = ListPool<ModelSnapshot>.Allocate();
+            ListPool<ModelSnapshot>.Recycle(inner);
+            ListPool<ModelSnapshot>.Recycle(outer);
             var reentered = false;
             first.ExitAction = second.ExitAction = () =>
             {
@@ -193,17 +276,17 @@ namespace YLFramework.Core.Tests
             module.AddModel(model);
             var keys = ListPool<Type>.Allocate();
             ListPool<Type>.Recycle(keys);
-            var pool = Pool<Model>();
+            var pool = Pool<ModelSnapshot>();
             var factoryField = pool.GetType().GetField("_factory", BindingFlags.Instance | BindingFlags.NonPublic);
-            var previousFactory = (IObjectFactory<List<Model>>)factoryField.GetValue(pool);
-            var held = new List<List<Model>>();
+            var previousFactory = (IObjectFactory<List<ModelSnapshot>>)factoryField.GetValue(pool);
+            var held = new List<List<ModelSnapshot>>();
             var failure = new InvalidOperationException("second snapshot allocation failure");
             try
             {
                 // 暂借已有空闲项以走冷创建，结束后原样归还，不清空其他消费者的缓存。
                 while (pool.CurStoreCount > 0)
                 {
-                    held.Add(ListPool<Model>.Allocate());
+                    held.Add(ListPool<ModelSnapshot>.Allocate());
                 }
 
                 pool.SetFactoryMethod(() => throw failure);
@@ -228,7 +311,7 @@ namespace YLFramework.Core.Tests
                 pool.SetObjectFactory(previousFactory);
                 for (int i = held.Count - 1; i >= 0; i--)
                 {
-                    ListPool<Model>.Recycle(held[i]);
+                    ListPool<ModelSnapshot>.Recycle(held[i]);
                 }
 
                 module.RemoveModel(model);

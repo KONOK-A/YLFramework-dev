@@ -4,7 +4,9 @@
 
 ## 依赖与接入
 
-依赖主包 `com.kano.ylframework`。从当前源码以本地 UPM 接入时，显式提供主包和本包；尚未发布的兄弟包不会由 Registry 自动取得。业务 asmdef 引用 `YLFramework.DataAssets`，作者脚本另引用 Editor-only 的 `YLFramework.DataAssets.Editor`。
+依赖主包 `com.kano.ylframework`。从当前源码以本地 UPM 接入时，显式提供主包和本包。UPM 无法从 Registry 自动取得尚未发布的兄弟包。
+
+业务 asmdef 引用 `YLFramework.DataAssets`。按地址加载配置时还要直接引用 `YLFramework.Runtime`，并在脚本中引入 `YLFramework.Resource` 命名空间。作者脚本另引用 Editor-only 的 `YLFramework.DataAssets.Editor`。
 
 安装步骤见[公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，框架入门见[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。这些链接指向源码仓库当前文档。
 

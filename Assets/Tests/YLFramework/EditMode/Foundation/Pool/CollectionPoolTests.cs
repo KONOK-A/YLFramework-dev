@@ -550,6 +550,62 @@ namespace YLFramework.Tests
         }
 
         [Test]
+        public void IndexResultsKeepOrderAndDuplicatesAfterPoolReuse()
+        {
+            var table = new TableIndex<string, Item>(item => item.Key);
+            var first = new Item { Key = "a" };
+            var second = new Item { Key = "a" };
+            table.Add(first);
+            table.Add(second);
+            table.Add(first);
+            var result = table.Get("a");
+            var keys = table.GetKeys();
+            var copy = (Item[])table.Get("a");
+            copy[0] = second;
+            Assert.That(table.Get("a"), Is.EqualTo(new[] { first, second, first }));
+            Assert.That(table.Remove(first), Is.True);
+            Assert.That(table.Get("a"), Is.EqualTo(new[] { second, first }));
+            table.Clear();
+            table.Dispose();
+
+            using var other = new TableIndex<string, Item>(item => item.Key);
+            other.Add(new Item { Key = "b" });
+            Assert.That(result, Is.EqualTo(new[] { first, second, first }));
+            Assert.That(keys, Is.EqualTo(new[] { "a" }));
+            Assert.Throws<ObjectDisposedException>(() => table.Get("a"));
+            Assert.Throws<ObjectDisposedException>(() => table.GetKeys());
+            Assert.Throws<ObjectDisposedException>(() => table.ContainsKey("a"));
+            Assert.Throws<ObjectDisposedException>(() => table.CopyTo("a", new List<Item>()));
+            Assert.Throws<ObjectDisposedException>(() => _ = table.KeyCount);
+        }
+
+        [Test]
+        public void CopyToReplacesTheDestinationOnlyAfterSuccessfulLookup()
+        {
+            using var table = new TableIndex<string, Item>(item => item.Key);
+            var first = new Item { Key = "a" };
+            table.Add(first);
+            table.Add(first);
+            var buffer = new List<Item>(4) { new Item() };
+            Assert.That(table.CopyTo("a", buffer), Is.EqualTo(2));
+            Assert.That(buffer, Is.EqualTo(new[] { first, first }));
+            var allocated = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 128; i++)
+            {
+                table.CopyTo("a", buffer);
+            }
+            Assert.That(GC.GetAllocatedBytesForCurrentThread() - allocated, Is.Zero);
+            Assert.Throws<ArgumentNullException>(() => table.CopyTo(null, buffer));
+            Assert.Throws<ArgumentNullException>(() => table.CopyTo("a", null));
+            Assert.Throws<ArgumentNullException>(() => table.ContainsKey(null));
+            Assert.That(buffer, Is.EqualTo(new[] { first, first }));
+            Assert.That(table.CopyTo("missing", buffer), Is.Zero);
+            Assert.That(buffer, Is.Empty);
+            Assert.That(table.Get("missing"), Is.Empty);
+            Assert.That(buffer.Capacity, Is.EqualTo(4));
+        }
+
+        [Test]
         public void TableConstructorValidatesSelectorBeforeBorrowingDictionary()
         {
             var cached = DictionaryPool<string, List<Item>>.Allocate();
@@ -563,14 +619,21 @@ namespace YLFramework.Tests
         [Test]
         public void TableClearAndDisposeReturnOwnedCollectionsOnlyOnce()
         {
+            var dictionary = DictionaryPool<string, List<Item>>.Allocate();
+            dictionary.RecycleToPool();
+            var list = ListPool<Item>.Allocate();
+            list.RecycleToPool();
             using var table = new TableIndex<string, Item>(item => item.Key);
             var first = new Item { Key = "a" };
             table.Add(first);
-            var dictionary = (Dictionary<string, List<Item>>)table.Dictionary;
-            var list = dictionary["a"];
+            Assert.That(list, Is.EqualTo(new[] { first }));
+            Assert.That(dictionary["a"], Is.SameAs(list));
             table.Clear();
             table.Clear();
-            Assert.That(table.Dictionary, Is.SameAs(dictionary));
+            Assert.That(table.KeyCount, Is.Zero);
+            var next = DictionaryPool<string, List<Item>>.Allocate();
+            Assert.That(next, Is.Not.SameAs(dictionary));
+            next.RecycleToPool();
             var borrowed = ListPool<Item>.Allocate();
             Assert.That(borrowed, Is.SameAs(list));
             Assert.That(borrowed, Is.Empty);
@@ -588,14 +651,16 @@ namespace YLFramework.Tests
         [Test]
         public void TableRemoveReturnsEmptyBucketAndKeepsOtherKeys()
         {
+            var bucket = ListPool<Item>.Allocate();
+            bucket.RecycleToPool();
             using var table = new TableIndex<string, Item>(item => item.Key);
             var first = new Item { Key = "a" };
             var second = new Item { Key = "b" };
             table.Add(first);
             table.Add(second);
-            var bucket = table.Dictionary["a"];
+            Assert.That(bucket, Is.EqualTo(new[] { first }));
             Assert.That(table.Remove(first), Is.True);
-            Assert.That(table.Dictionary.ContainsKey("a"), Is.False);
+            Assert.That(table.ContainsKey("a"), Is.False);
             Assert.That(table.Get("b"), Is.EquivalentTo(new[] { second }));
             var reused = ListPool<Item>.Allocate();
             Assert.That(reused, Is.SameAs(bucket));
@@ -614,7 +679,7 @@ namespace YLFramework.Tests
             var key = new ThrowingKey { FailOnCall = 2 };
             Assert.That(Assert.Throws<InvalidOperationException>(() => table.Add(new Item { LookupKey = key })),
                 Is.SameAs(key.Error));
-            Assert.That(table.Dictionary.Count, Is.EqualTo(1));
+            Assert.That(table.KeyCount, Is.EqualTo(1));
             var returned = ListPool<Item>.Allocate();
             Assert.That(returned, Is.SameAs(cached));
             Assert.That(returned, Is.Empty);

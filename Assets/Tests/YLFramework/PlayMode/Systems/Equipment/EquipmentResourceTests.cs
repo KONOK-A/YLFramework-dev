@@ -81,7 +81,7 @@ namespace YLFramework.Tests.Extensions.Equipment
             Assert.That(load.IsCompletedSuccessfully, Is.True, load.Exception?.ToString());
             if (preloadPrefab)
             {
-                using var request = Resources.AcquireAsync<GameObject>(_fixture.Key("prefab"));
+                using var request = Resources.AcquireAssetAsync<GameObject>(_fixture.Key("prefab"));
                 yield return AddressablesDomainResourceFixture.Wait(() => request.IsDone, "equipment prefab preload");
                 Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), request.Error?.ToString());
                 using var lease = request.TakeResult();

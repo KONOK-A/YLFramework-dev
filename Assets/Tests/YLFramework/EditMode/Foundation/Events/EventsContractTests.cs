@@ -236,15 +236,72 @@ namespace YLFramework.Tests
         }
 
         [Test]
-        public void StrictCallbackCopiesKeepIndependentStateAndRepeatFailure()
+        public void StrictCallbacksShareStateAcrossAliasesButSeparateConstructionsRemainIndependent()
         {
             var calls = 0;
-            var token = new CallbackUnregister(() => calls++, CallbackReleaseMode.StrictAfterSuccess);
-            var copy = token;
+            Action callback = () => calls++;
+            var token = new CallbackUnregister(callback, CallbackReleaseMode.StrictAfterSuccess);
+            IUnregister alias = token;
+            var other = new CallbackUnregister(callback, CallbackReleaseMode.StrictAfterSuccess);
             token.Unregister();
-            Assert.Throws<NullReferenceException>(() => token.Unregister());
-            copy.Unregister();
+            Assert.Throws<NullReferenceException>(token.Unregister);
+            Assert.Throws<NullReferenceException>(alias.Unregister);
+            other.Unregister();
             Assert.That(calls, Is.EqualTo(2));
+            Assert.Throws<NullReferenceException>(new CallbackUnregister().Unregister);
+            Assert.That(default(CallbackUnregister), Is.Null);
+        }
+
+        [Test]
+        public void SubscriptionSetKeepsSeparateCallbacksAndRemovesOnlyTheRequestedInstance()
+        {
+            var calls = 0;
+            Action callback = () => calls++;
+            var first = new CallbackUnregister(callback);
+            var second = new CallbackUnregister(callback);
+            var items = new SubscriptionSet<IUnregister>();
+            IUnregister alias = first;
+            items.Add(first);
+            items.Add(alias);
+            items.Add(second);
+            Assert.That(items.Count, Is.EqualTo(2));
+            items.Remove(alias);
+            Assert.That(items.DetachAll(), Is.EqualTo(new IUnregister[] { second }));
+            items.Add(first);
+            items.Add(second);
+            items.ReleaseAll(item => item.Unregister());
+            Assert.That(calls, Is.EqualTo(2));
+            alias.Unregister();
+            second.Unregister();
+            Assert.That(calls, Is.EqualTo(2));
+            Assert.That(items.Count, Is.Zero);
+        }
+
+        [Test]
+        public void CallbackReentryAndFailedReleaseRetainOnlyTheFailedIdentity()
+        {
+            var items = new SubscriptionSet<CallbackUnregister>();
+            var attempts = 0;
+            var failure = new InvalidOperationException("cancel");
+            CallbackUnregister token = null;
+            token = new CallbackUnregister(() =>
+            {
+                if (++attempts == 1)
+                {
+                    token.Unregister();
+                    items.Add(token);
+                    throw failure;
+                }
+            });
+            items.Add(token);
+            Assert.That(Assert.Throws<InvalidOperationException>(() =>
+                items.ReleaseAll(item => item.Unregister())), Is.SameAs(failure));
+            Assert.That(attempts, Is.EqualTo(1));
+            Assert.That(items.Count, Is.EqualTo(1));
+            items.ReleaseAll(item => item.Unregister());
+            token.Unregister();
+            Assert.That(attempts, Is.EqualTo(2));
+            Assert.That(items.Count, Is.Zero);
         }
 
         [Test]

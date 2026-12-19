@@ -55,6 +55,7 @@ namespace YLFramework.Skill
 
         private float _cooldownSeconds;
         private int _version;
+        private int _releaseVersion;
         private bool _isRemoving;
         /// <summary>识别实例重置、移除和归还的版本，不随每次释放或中断递增。</summary>
         internal int Version => _version;
@@ -101,16 +102,24 @@ namespace YLFramework.Skill
                 }
 
                 _isCooldownComplete = value;
-                CooldownTimer = value ? Math.Max(0, CoolingTime) : 0;
-
-                if (_isCooldownComplete)
+                if (!value)
                 {
-                    var version = _version;
-                    CooldownCompleted?.Invoke(this);
-                    if (version == _version)
-                    {
-                        OnCooldownComplete();
-                    }
+                    CooldownTimer = 0;
+                    return;
+                }
+
+                int version = _version;
+                int releaseVersion = _releaseVersion;
+                float duration = CoolingTime;
+                if (version != _version || releaseVersion != _releaseVersion || !IsCooldown)
+                {
+                    return;
+                }
+                CooldownTimer = Math.Max(0, duration);
+                CooldownCompleted?.Invoke(this);
+                if (version == _version && releaseVersion == _releaseVersion && IsCooldown)
+                {
+                    OnCooldownComplete();
                 }
 
             }
@@ -179,12 +188,12 @@ namespace YLFramework.Skill
         {
             get
             {
-                if (IsCooldown || CoolingTime <= 0)
+                if (IsCooldown)
                 {
                     return 1;
                 }
-
-                return Mathf.Clamp01(CooldownTimer / CoolingTime);
+                float duration = CoolingTime;
+                return duration <= 0 ? 1 : Mathf.Clamp01(CooldownTimer / duration);
             }
         }
 
@@ -197,12 +206,8 @@ namespace YLFramework.Skill
             get
             {
 
-                if (Duration == 0)
-                {
-                    return 0;
-                }
-
-                return Mathf.Clamp01(ReleasedTimer / Duration);
+                float duration = Duration;
+                return duration == 0 ? 0 : Mathf.Clamp01(ReleasedTimer / duration);
             }
         }
 
@@ -240,24 +245,26 @@ namespace YLFramework.Skill
         /// <summary>
         /// 获取当前技能释放状态, Success表示该技能可以释放
         /// </summary>
-        /// <remarks>依次检查挂接与宿主、已在释放、冷却、自身条件和并行限制；读取本属性也会调用业务检查。</remarks>
+        /// <remarks>
+        /// 依次检查挂接与宿主、已在释放、冷却、自身条件和并行限制。读取本属性也会调用业务检查。
+        /// 检查期间换绑、移除或发生另一轮施放时，旧请求不能启动新一轮。
+        /// </remarks>
         public ReleaseSkillStatus ReleaseSkillStatus
         {
             get
             {
-                if (!IsAttached || !Releaser.CanRelease())
+                var releaser = Releaser;
+                int version = _version;
+                int releaseVersion = _releaseVersion;
+                if (!IsAttached || !releaser.CanRelease())
                 {
                     return ReleaseSkillStatus.ReleaserCannotRelease;
                 }
 
-                if (IsReleasing)
+                var status = CheckCurrentState();
+                if (status != ReleaseSkillStatus.Success)
                 {
-                    return ReleaseSkillStatus.Releasing;
-                }
-
-                if (!IsCooldown)
-                {
-                    return ReleaseSkillStatus.InCooling;
+                    return status;
                 }
 
                 if (!CanRelease())
@@ -265,12 +272,37 @@ namespace YLFramework.Skill
                     return ReleaseSkillStatus.DonotMeetTheCondition;
                 }
 
-                if (!IsCanbeReleaseAtSameTime())
+                status = CheckCurrentState();
+                if (status != ReleaseSkillStatus.Success)
                 {
-                    return ReleaseSkillStatus.OtherReleasing;
+                    return status;
                 }
 
-                return ReleaseSkillStatus.Success;
+                var skills = releaser.Skills;
+                status = CheckCurrentState();
+                return status == ReleaseSkillStatus.Success && !CanReleaseAlongside(skills)
+                    ? ReleaseSkillStatus.OtherReleasing
+                    : status;
+
+                // 外部判断可以同步移除、复用或再次释放技能，不能重调业务方法来确认状态。
+                ReleaseSkillStatus CheckCurrentState()
+                {
+                    if (!IsAttached || version != _version || !ReferenceEquals(releaser, Releaser))
+                    {
+                        return ReleaseSkillStatus.ReleaserCannotRelease;
+                    }
+                    if (IsReleasing)
+                    {
+                        return ReleaseSkillStatus.Releasing;
+                    }
+                    if (!IsCooldown)
+                    {
+                        return ReleaseSkillStatus.InCooling;
+                    }
+                    return releaseVersion == _releaseVersion
+                        ? ReleaseSkillStatus.Success
+                        : ReleaseSkillStatus.ReleaserCannotRelease;
+                }
             }
         }
 
@@ -290,7 +322,7 @@ namespace YLFramework.Skill
         [Tooltip("冷却完成的事件回调")]
         public Action<SkillBase> CooldownCompleted;
 
-        /// <summary>OnRelease 返回且实例未移除或复用时调用，此时释放状态已预先提交。</summary>
+        /// <summary>OnRelease 返回后，仅在同一实例的本轮施放仍进行时通知开始。</summary>
         [Tooltip("开始释放的事件回调")]
         public Action<SkillBase> ReleaseStarted;
 
@@ -315,7 +347,11 @@ namespace YLFramework.Skill
         /// <summary>使用当前帧增量推进释放或冷却。</summary>
         internal void Update() => Advance(Time.deltaTime);
 
-        /// <summary>推进释放与完成判定，或在非释放状态推进冷却，并在回调后检查实例版本。</summary>
+        // 同一挂接期间也能中断并重新施放，不能只检查池实例版本或 IsReleasing。
+        private bool IsCurrentRelease(int version, int releaseVersion) =>
+            version == _version && releaseVersion == _releaseVersion && IsAttached && IsReleasing;
+
+        /// <summary>推进释放与完成判定，或在非释放状态推进冷却，并在回调后检查实例与施放版本。</summary>
         internal void Advance(float deltaTime)
         {
             if (!IsAttached)
@@ -324,75 +360,87 @@ namespace YLFramework.Skill
             }
 
             var version = _version;
+            int releaseVersion = _releaseVersion;
             if (IsReleasing)
             {
-                // 释放
                 ReleasedTimer += deltaTime;
-
-                Releasing?.Invoke(this, ReleasingProgress);
-                if (version != _version || !IsAttached)
+                if (Releasing != null)
                 {
-                    return;
+                    float progress = ReleasingProgress;
+                    if (!IsCurrentRelease(version, releaseVersion))
+                    {
+                        return;
+                    }
+                    Releasing?.Invoke(this, progress);
+                    if (!IsCurrentRelease(version, releaseVersion))
+                    {
+                        return;
+                    }
                 }
 
                 OnUpdate();
-                if (version != _version || !IsAttached)
+                if (!IsCurrentRelease(version, releaseVersion))
                 {
                     return;
                 }
 
-                if (ReleasedTimer >= Duration && IsComplete())
+                if (ReleasedTimer >= Duration && IsCurrentRelease(version, releaseVersion) &&
+                    IsComplete() && IsCurrentRelease(version, releaseVersion))
                 {
                     ReleasedTimer = 0;
                     IsReleasing = false;
                     ReleaseCompleted?.Invoke(this);
-                    if (version != _version || !IsAttached)
+                    if (version == _version && releaseVersion == _releaseVersion && IsAttached)
                     {
-                        return;
+                        OnReleaseComplete();
                     }
-                    // 释放结束
-                    OnReleaseComplete();
                 }
-
             }
-            else
+            else if (!IsCooldown)
             {
-                // 判断是否正在冷却
-
-                if (!IsCooldown)
-                {
-                    if (CooldownTimer == 0)
-                    {
-                        CooldownStarted?.Invoke(this);
-                        if (version != _version || !IsAttached)
-                        {
-                            return;
-                        }
-                    }
-
-                    CooldownTimer += deltaTime;
-                    Cooling?.Invoke(this, CooldownProgress);
-                    if (version != _version || !IsAttached)
-                    {
-                        return;
-                    }
-                    // 冷却中
-                    OnCooling();
-                    if (version != _version || !IsAttached)
-                    {
-                        return;
-                    }
-
-                    if (CooldownTimer >= CoolingTime)
-                    {
-                        IsCooldown = true;
-
-                    }
-                }
-
+                AdvanceCooldown(deltaTime, version, releaseVersion);
             }
         }
 
+        private bool IsCurrentCooldown(int version, int releaseVersion) =>
+            version == _version && releaseVersion == _releaseVersion && IsAttached && !IsReleasing && !IsCooldown;
+
+        private void AdvanceCooldown(float deltaTime, int version, int releaseVersion)
+        {
+            if (CooldownTimer == 0)
+            {
+                CooldownStarted?.Invoke(this);
+                if (!IsCurrentCooldown(version, releaseVersion))
+                {
+                    return;
+                }
+            }
+
+            CooldownTimer += deltaTime;
+            if (Cooling != null)
+            {
+                float progress = CooldownProgress;
+                if (!IsCurrentCooldown(version, releaseVersion))
+                {
+                    return;
+                }
+                Cooling?.Invoke(this, progress);
+                if (!IsCurrentCooldown(version, releaseVersion))
+                {
+                    return;
+                }
+            }
+
+            OnCooling();
+            if (!IsCurrentCooldown(version, releaseVersion))
+            {
+                return;
+            }
+            if (CooldownTimer >= CoolingTime && IsCurrentCooldown(version, releaseVersion))
+            {
+                IsCooldown = true;
+            }
+        }
 
         /// <summary>限制固定步计时领先于释放计时的程度，再调用固定步业务钩子。</summary>
         internal void FixedUpdate()
@@ -411,12 +459,13 @@ namespace YLFramework.Skill
         /// 释放技能
         /// </summary>
         /// <returns>未通过检查时返回限制原因；已接受释放则返回 Success，即使回调中移除了技能。</returns>
-        /// <remarks>先重置计时、标记未冷却与释放中，再调用 OnRelease 和开始通知；本调用不推进冷却时间。</remarks>
+        /// <remarks>先重置计时并标记未冷却与释放中，调用 OnRelease 后仅对仍在进行的本轮施放通知开始。</remarks>
         public ReleaseSkillStatus Release()
         {
-            if (ReleaseSkillStatus != ReleaseSkillStatus.Success)
+            var status = ReleaseSkillStatus;
+            if (status != ReleaseSkillStatus.Success)
             {
-                return ReleaseSkillStatus;
+                return status;
             }
 
             CooldownTimer = 0;
@@ -425,8 +474,9 @@ namespace YLFramework.Skill
             ReleasedTimer = 0;
             _fixedTimer = 0;
             var version = _version;
+            int releaseVersion = ++_releaseVersion;
             OnRelease();
-            if (version != _version || !IsAttached)
+            if (!IsCurrentRelease(version, releaseVersion))
             {
                 return ReleaseSkillStatus.Success;
             }
@@ -462,15 +512,16 @@ namespace YLFramework.Skill
             IsReleasing = false;
             ReleasedTimer = 0;
             var version = _version;
+            int releaseVersion = _releaseVersion;
 
             Interrupted?.Invoke(this);
-            if (version != _version)
+            if (version != _version || releaseVersion != _releaseVersion)
             {
                 return;
             }
 
             OnInterrupt();
-            if (version != _version)
+            if (version != _version || releaseVersion != _releaseVersion)
             {
                 return;
             }
@@ -502,9 +553,9 @@ namespace YLFramework.Skill
         /// <summary>
         /// 检查宿主正在释放的技能，双方任一列表允许对方 ID 即可并行，同 ID 不允许重复释放。
         /// </summary>
-        private bool IsCanbeReleaseAtSameTime()
+        private bool CanReleaseAlongside(Dictionary<int, SkillBase> skills)
         {
-            foreach (var item in Releaser.Skills.Values)
+            foreach (var item in skills.Values)
             {
                 // 如果技能没在释放中 直接判断下一个
                 if (!item.IsReleasing)

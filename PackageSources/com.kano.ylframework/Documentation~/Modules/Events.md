@@ -2,16 +2,21 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
-## 作用
-
-提供实例事件、独立事件总线、精确订阅句柄与轻量组合。共享机制和 Unity 适配归 Runtime 主体的 Foundation；Core 的 `CoreEvents` 只定义领域事件键，不要求所有通知进入全局上下文。
+对象通知、跨对象消息与 Unity 事件监听可以分别接入。
 
 选择入口：对象自己的通知用 `EventChannel`，需要池化时用 `EasyEvent`；独立业务上下文用显式持有的 `EventBus`；只有确实需要全局通信时才选 `EventBus.Default`。局部 Unity 消息适配见 [局部 Unity 监听组件](#局部-unity-监听组件)。
+
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`。使用 uGUI 监听时需要主包声明的 uGUI。 |
+| 程序集 | `YLFramework.Runtime`。直接使用 `PointerEventData` 时另引 `UnityEngine.UI`。 |
+| 命名空间 | `YLFramework.Events` |
+| 初始化 | 局部通知直接创建 `EventChannel`，独立业务域创建自己的 `EventBus`。 |
+| 生命周期与释放 | 订阅者用句柄 `Unregister()`。创建者释放独立通道和总线，局部使用者不要重置共享总线。 |
 
 ## 位置
 
 - 共享机制与注销族：[`Runtime/Foundation/Events/Subscriptions/`](../../Runtime/Foundation/Events/Subscriptions/)，归 `YLFramework.Runtime`：Channel / Bus / Key / OrEvent、IUnregister / Scope、EasyEvent 与生命周期注销触发器。
-- Foundation 事件族公开 namespace 为 `YLFramework.Events`；业务 asmdef 引用 `YLFramework.Runtime` 即可，无需 Root 或 Module。
 - `Unity/`：EventListener 与便捷扩展、MonoEventListener 及物理/动画 Listener，统一使用 `YLFramework.Events`；不把各用途合并为同一组件。
 - `Internal/`：EasyEvent 池化入口。Core 的领域 `YLFramework.Core.CoreEvents` 另在 [`Runtime/Core/Events/`](../../Runtime/Core/Events/)。
 
@@ -28,10 +33,9 @@
 - 命名消息使用 `Register(key, callback)` / `Send(key, args)`；类型消息使用 `RegisterMessage<T>` / `RegisterMessageOnce<T>` / `SendMessage<T>` / `SendMessageAll<T>` / `UnregisterMessage<T>`。分开命名避免单参数 string/int/enum 被重载解析为错误的键域；路由仍是同一个 registry。
 - `Default` 是显式的共享上下文，Core View 的自动订阅和 `CoreEvents.ViewRemoved` 直接接入。`TryGetDefault(out bus)` 和 `ResetDefault()` 不创建实例；不需要创建上下文的发布先查询是否存在。Default 随 Play 会话重置关闭，独立 `new EventBus()` 由创建者清理。已关闭实例的 Register/Send 抛 `ObjectDisposedException`，旧 token 退订仍安全。
 
-```csharp
-using UnityEngine;
-using YLFramework.Events;
+**方法片段** 引入 `UnityEngine` 和 `YLFramework.Events`，在普通方法中分别发送总线消息和实例事件。退出时由 `using` 清理本例创建的订阅、通道和总线。
 
+```csharp
 using var bus = new EventBus();
 var subscription = bus.Register<int>("score", value => Debug.Log(value));
 bus.Send("score", 10);
@@ -50,25 +54,29 @@ changed.ResetOwner(); // 截断旧 owner 的在途快照；实例仍可重新注
 
 - `SubscriptionCleanup.ReleaseAll` / `SubscriptionSet.ReleaseAll` 先摘本轮责任，全部尝试后报告，保留失败项和重入新加入项；不在同一轮自动重试失败项。`UnregisterAllRetainingFailures` 为 `IUnregisterList` 提供相同必要清理入口。
 - `SubscriptionScope` 只管理明确加入的订阅；Dispose 先永久关闭再清理，关闭后 Add 立即取消。失败责任保留供明确处理；句柄自身若是调用前消费的 `SingleUseUnregister`，失败并不因此变得可恢复。
-- `CustomUnregister` 同实例执行中重入为空操作，成功后释放回调，失败可重试；`SingleUseUnregister` 在调用前消费回调，抛错也不会再次执行。`CallbackUnregister` 是值类型，副本各有释放状态；默认构造值使用 StrictAfterSuccess，空回调或重复调用会抛 `NullReferenceException`，不要将任意 IUnregister 都视为可重复执行。
+- `CallbackUnregister` 是引用类型。赋值或转换为接口后，共享同一份释放状态。若要分别注销两个回调，分别创建两个实例。`default(CallbackUnregister)` 为 null，`new CallbackUnregister()` 表示严格模式的空回调。
+- 同一句柄执行中重入为空操作。`CallbackUnregister(callback)` 默认使用 `AfterSuccess`，与 `CustomUnregister` 一样成功后清空，失败可重试。`StrictAfterSuccess` 在回调为空或成功后再次注销时抛 `NullReferenceException`。`BeforeInvoke` 和 `SingleUseUnregister` 在调用前消费回调，抛错也不会再次执行。
 - `OrEvent` 首 listener 才连接 source，末 listener 断开并可再注册重连；重复/追加 source 保留。连接失败回滚本次责任，旧 source 快照和迟到 token 不影响重连后的新轮；Dispose 永久终结并截断自身在途通知。source 描述保留到 Dispose，不是弱订阅。
 - `OrEvent` 首次连接尚未完成时，同步重入产生的 listener 属于该轮临时责任，失败时一并回滚；明确断连后重建的新轮不受旧轮回滚影响。取消失败的 source token 保留，可再次 `Dispose` 显式重试。
 
 ### 运行时入口
 
 - `EasyEvent`（0~3 个参数）：继承共享 channel 的池化适配（`IOfPool`），`Register` 返回精确 `IUnregister`；支持 `RegisterOnce`、`HasListener` / `ListenerCount`。
-- `EasyEvent` 普通注册 / 注销 / `UnregisterAll` 保留在途快照；`OnAllocate` / `OnRecycle` 使用 `ResetOwner`，截断旧代次。仅在需要池化的 owner 中使用，归还后不能继续持有原引用。
+- `EasyEvent` 注册、注销或调用 `UnregisterAll()` 不会撤回正在分发的快照。回收和重新分配会终止上一轮分发，归还后不要继续使用原引用。
 - `EasyEvents`：按事件定义 `Type` 管理实例，不是 payload bus。`Clear` / `Remove<T>` 只丢映射；`ClearListeners` 摘本轮映射后逐项清监听，错误集中报告，重入新增映射保留，不自动归池。
 - `EventListener` 组件：按 `EventType`（鼠标、拖拽、碰撞、触发器）注册回调，并支持 Inspector 中的 UnityEvent。
-- Binding 的 owned event 不随属性回收归池：属性回收只旋转事件代次，保留同实例；Once 使用共享机制。集合顺序、比较器与持久化边界见 [Binding](Binding.md)。
+- 绑定属性回收时会使原有订阅失效。集合通知顺序、值比较与持久化规则见 [Binding](Binding.md)。
 - Action 的 owned 消息事件在宿主结束时终结代次；Audio 的设置通知沿自身 session 守卫管理。事件机制不替代这些消费者的调度、播放或资源所有权。
 - 注销机制：`IUnregister` / `IUnregisterList` / `CustomUnregister`，以及随生命周期自动注销的触发器 `OnDestroyUnregisterTrigger`、`OnDisableUnregisterTrigger`、`SceneUnregisterTrigger`。
+
 - 扩展方法：`EventListenerExtension`、`UnregisterExtension`、`RegisterListExtension`。
 
 ## 注册 / 注销 API
 
 - 基础注册：`easyEvent.Register(action)` → `IUnregister`；该注册 token 的 `Unregister()` 幂等，只取消本次责任。
-- 一次性注册：`RegisterOnce(action)`；立即回调注册：`RegisterWithACall(action)`。
+- 一次性注册使用 `RegisterOnce(action)`。
+- 在 `EasyEvent` 和 `EventChannel` 系列中，只有无参版本提供 `RegisterWithACall(action)`。它先同步调用回调，成功后才注册。初次调用抛错不会留下本次订阅。`OrEvent` 也提供此入口。
+- 对 `EasyEvent<T>` 等带参数的事件，若需立即显示初值，先用当前值调用处理器，再用 `Register(handler)` 订阅后续变化。
 - 批量注销：`handle.AddToUnregisterList(owner)` + `owner.UnregisterAll()` 为快照/fail-fast；抛错后本轮剩余项不会继续，集合也已清空。必要所有权清理使用 `UnregisterAllRetainingFailures()`，逐项尝试并保留失败责任；Unity 生命周期触发器采用后者机制。
 - 生命周期绑定：`handle.UnregisterWhenGameObjectDestroyed(go)` / `UnregisterWhenDisabled(go)` / `UnregisterWhenSceneUnloaded(scene)` / `UnregisterWhenAnySceneUnloaded()`。
 
@@ -80,19 +88,21 @@ changed.ResetOwner(); // 截断旧 owner 的在途快照；实例仍可重新注
 
 ## 生命周期注销
 
+- 每个触发器的同一绑定范围按句柄引用去重，重复登记、移除都只认该实例，两个句柄即使回调或 `Equals` 相同也彼此独立。自定义结构体句柄每次转为接口都会装箱，需要复用时先保存同一个 `IUnregister` 引用。普通 `SubscriptionSet<T>` 使用类型的默认相等规则，`SubscriptionScope` 和 `IUnregisterList` 允许重复登记。
 - 触发器先摘本轮责任，逐项尝试；失败项与新加入项保留，不在同轮隐式重试。显式 `trigger.Unregister()` 结束后抛出原异常或 `AggregateException`；Unity 的 OnDisable / OnDestroy / sceneUnloaded 边界全部尝试后集中 `Debug.LogException`。
 - `UnregisterWhenGameObjectDestroyed`：随 GameObject 销毁；null / fake-null 宿主立即取消。Unity 2022.3 仅保证曾 active 的对象收到 OnDestroy，从未 active 的宿主需显式清理或使用 `SubscriptionScope`，适配器不会强制激活或扫描对象。
 - `UnregisterWhenDisabled`：绑定后下一次实际 OnDisable 才注销，绑定 inactive 对象不立即取消，Enable 不自动重订。触发组件自身销毁时也收尾 pending 责任；销毁后新增责任立即取消。
 - `UnregisterWhenSceneUnloaded(Scene)`：捕获显式传入的已加载 `Scene.handle`，只有该场景卸载才取消；active scene 切换、Additive 的其他场景卸载和业务 GameObject 迁移不改变所有权。无效或已卸载 Scene 立即取消，不创建宿主。
 - `UnregisterWhenAnySceneUnloaded()`：任意场景卸载时取消本轮 AnyScene 订阅，不清理绑定到其他指定 Scene 的订阅。
-- 两种场景绑定共用 `SceneUnregisterTrigger` 常驻宿主。显式 `Unregister()` 或宿主销毁清理其所有场景及 AnyScene 责任；销毁时先解除 sceneUnloaded 监听，不为清理创建新单例。
+- 两种场景绑定共用 `SceneUnregisterTrigger` 常驻宿主。AnyScene 与各指定 Scene 分别去重，需要跨范围绑定时使用幂等句柄。显式 `Unregister()` 或宿主销毁清理其所有场景及 AnyScene 责任，销毁时先解除 sceneUnloaded 监听，不为清理创建新单例。
 - 失败项保留只表示责任未被丢弃，是否可重试取决于 token 契约；已消费的 SingleUse 失败不能据此恢复。销毁边界报告失败，不声称全部取消成功。
 
 ### 通用 Unity 监听组件
 
 - 指针 / 拖拽使用 `PointerEventData`；3D / 2D 碰撞使用 `Collision` / `Collision2D`；3D / 2D Trigger 使用 `Collider` / `Collider2D`。`OnMouseEnter/Exit` 是 EventSystem 指针入口，不是 Unity 无参鼠标消息。
 - `Register<T>` 在分配通道前精确校验原生 payload；错误类型抛 `ArgumentException`，非法 EventType 抛 `ArgumentOutOfRangeException`。正确类型的 null 回调返回空 token；已销毁组件不能重新注册。
-- 代码监听由组件私有 `EventChannel<T>` 承载，直接复用共享精确 token，不依赖全局 EasyEvent 池寿命；公共 EasyEvent 池化能力不变。组件 Disable 不自动清代码，需要停用边界时绑定返回 token。销毁 / 清指定类型 / 清全部代码永久关闭对应通道，旧 token 和旧在途代码快照不能进入新通道。
+- 只取消自己的监听时，使用注册返回的句柄。仅禁用组件不会自动退订。需要在 GameObject 停用时退订，可对句柄调用 `UnregisterWhenDisabled(go)`。
+- 管理指定的 `EventListener listener` 时，调用 `listener.Unregister(eventType)` 清除该类型的全部代码监听，或调用 `listener.UnregisterAll()` 清除该实例的全部代码监听。`Component` 扩展 `UnregisterEvent(eventType)` 和 `RemoveAllEvent()` 会重新调用 `GetComponent<EventListener>()` 查找目标。同一物体上有多个监听组件时，请直接操作目标实例。
 - 始终先代码监听、后 Inspector UnityEvent；代码异常仍阻断后续 UnityEvent。默认 `UnregisterAll()` 不动 Inspector 通道；显式 `UnregisterAll(true)` 把全部 20 个 UnityEvent 字段置 null，不重置物理掩码，仅断开组件的运行时通道，不改资产，也不清外部持有的旧 UnityEvent 对象。
 - `PhysicsLayerMask`（序列化字段 `physicsLayerMask`）仅过滤12个Collision/Trigger消息的**对方 GameObject 层**，3D/2D共用，同时约束代码和Inspector；八种指针/拖拽消息不受影响。默认AllLayers，显式None/0不接收物理通知；不修改Unity碰撞矩阵。一次回调入口只过滤一次，代码回调内改掩码只影响下一次消息，不承诺层变化后的Enter/Exit配对或对Stay去重。
 - 专用 LayerMask 物理监听、`OnAnimationEvent(string)` 和覆盖完整 EventTriggerType 的 UGUI 扩展各自独立；局部监听组件属于 Events，通用 UGUI 扩展属于 `YLFramework.Extensions`。

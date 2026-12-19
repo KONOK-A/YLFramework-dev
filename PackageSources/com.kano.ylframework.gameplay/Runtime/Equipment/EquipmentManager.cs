@@ -69,9 +69,9 @@ namespace YLFramework.Equipment
         private static readonly object _returnedMarker = new();
         private static readonly Queue<Record> _pendingReturns = new();
         private static readonly List<Config> _retiredConfigs = new();
-        private static readonly HashSet<ResourceRequest<AssetLease<EquipmentsConfig>>> _configLoads = new();
+        private static readonly AssetLoadGroup<EquipmentsConfig> _configLoads = new(TryRegisterConfig,
+            "Equipment config loading was cancelled by manager closure.");
         private static readonly Dictionary<ResourceRequest<AssetLease<GameObject>>, (Config Config, IEquippable Host)> _creating = new();
-        private static int _configGeneration;
         private static int _depth;
         private static bool _isFlushing;
         private static bool _isStopping;
@@ -221,6 +221,7 @@ namespace YLFramework.Equipment
                 throw new InvalidOperationException($"Equipment config name already registered: {root.name}");
             }
 
+            int generation = _configLoads.Generation;
             var ids = new HashSet<int>();
             foreach (var data in root.Equipments)
             {
@@ -237,6 +238,7 @@ namespace YLFramework.Equipment
                 Validate(data);
             }
 
+            _configLoads.RequireCurrent(generation);
             _configs.Add(root.name, new Config { Root = root, Name = root.name });
         }
 
@@ -246,21 +248,8 @@ namespace YLFramework.Equipment
         public static void LoadConfig(ResourceSystem resources, ResourceAddress address) => Run(() =>
         {
             Admit();
-            if (resources == null)
-            {
-                throw new ArgumentNullException(nameof(resources));
-            }
-
-            if (!address.IsValid)
-            {
-                throw new ResourceException(ResourceError.InvalidAddress, "An Equipment config requires an exact project/path address.");
-            }
-            string key = address.ProjectId + "/" + address.Path;
-            if (!resources.TryAcquireLoaded<EquipmentsConfig>(key, out var lease))
-            {
-                throw new ResourceException(ResourceError.InProgress, "The Equipment config is not loaded. Use LoadConfigAsync: " + key);
-            }
-            RegisterConfig(lease);
+            _configLoads.Load(resources, address,
+                "The Equipment config is not loaded. Use LoadConfigAsync: ");
         });
 
         /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
@@ -268,47 +257,23 @@ namespace YLFramework.Equipment
         {
             Admit();
             if (resources == null)
+            {
                 throw new ArgumentNullException(nameof(resources));
-            int generation = _configGeneration;
-            using var request = resources.AcquireAsync<EquipmentsConfig>(address);
-            _configLoads.Add(request);
-            try
-            {
-                var lease = await request;
-                if (_isStopping || generation != _configGeneration)
-                {
-                    lease.Dispose();
-                    throw new OperationCanceledException("Equipment config loading was cancelled by manager closure.");
-                }
-                RegisterConfig(lease);
             }
-            finally
-            {
-                _configLoads.Remove(request);
-            }
+            await _configLoads.LoadAsync(resources, address);
         }
 
-        /// <summary>登记成功后接管本次根租约；重复登记或校验失败只归还本次取得的责任。</summary>
-        private static void RegisterConfig(AssetLease<EquipmentsConfig> lease) => Run(() =>
+        private static bool TryRegisterConfig(AssetLease<EquipmentsConfig> lease) => Run(() =>
         {
-            try
+            AddConfigCore(lease.Asset);
+            var config = _configs.Values.First(candidate => ReferenceEquals(candidate.Root, lease.Asset));
+            if (config.Lease != null)
             {
-                AddConfigCore(lease.Asset);
-                var config = _configs.Values.First(candidate => ReferenceEquals(candidate.Root, lease.Asset));
-                if (config.Lease == null)
-                {
-                    config.Lease = lease;
-                }
-                else
-                {
-                    lease.Dispose();
-                }
+                return false;
             }
-            catch
-            {
-                lease.Dispose();
-                throw;
-            }
+
+            config.Lease = lease;
+            return true;
         });
 
         /// <summary>按登记时的资产名称查找配表，未命中或资产已销毁时返回 null。</summary>
@@ -433,7 +398,8 @@ namespace YLFramework.Equipment
             var resources = ResourceSystem.Current ??
                 throw new InvalidOperationException("Initialize ResourceSystem before creating Asset equipment.");
             using var configPin = config.Lease?.Retain("Equipment.PendingCreation");
-            using var request = resources.AcquireAsync<GameObject>(new ResourceAddress(data.projectName, data.assetName));
+            using var request = resources.AcquireAssetAsync<GameObject>(
+                new ResourceAddress(data.projectName, data.assetName));
             _creating.Add(request, (config, host));
             try
             {
@@ -484,9 +450,11 @@ namespace YLFramework.Equipment
                     else
                     {
                         var address = new ResourceAddress(data.projectName, data.assetName);
-                        string key = address.ProjectId + "/" + address.Path;
-                        if (!resources.TryAcquireLoaded<GameObject>(key, out var loaded))
-                            throw new ResourceException(ResourceError.InProgress, "The Equipment prefab is not loaded. Use CreateEquipmentAsync: " + key);
+                        if (!resources.TryAcquireLoaded<GameObject>(address, out var loaded))
+                        {
+                            throw new ResourceException(ResourceError.InProgress,
+                                "The Equipment prefab is not loaded. Use CreateEquipmentAsync: " + address.ToKey());
+                        }
                         using (loaded)
                         {
                             record.Lease = resources.Rent(loaded);
@@ -881,7 +849,6 @@ namespace YLFramework.Equipment
             }
 
             _isStopping = true;
-            _configGeneration++;
             _aggregateReturns = true;
             foreach (var config in _configs.Values)
             {
@@ -891,10 +858,7 @@ namespace YLFramework.Equipment
 
             _configs.Clear();
             var errors = new List<Exception>();
-            foreach (var request in _configLoads.ToArray())
-            {
-                Attempt(errors, request.Cancel);
-            }
+            _configLoads.CancelAll(errors);
             foreach (var request in _creating.Keys.ToArray())
             {
                 Attempt(errors, request.Cancel);

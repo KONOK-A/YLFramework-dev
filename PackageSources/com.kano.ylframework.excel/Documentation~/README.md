@@ -2,11 +2,17 @@
 
 Excel 包把 `.xlsx` 作为作者输入：先解析和校验为一次性预览计划，再由用户明确确认写入。支持 ScriptableObject 定义资产、普通 List 与 JSON 输出，三种后端的所有权和恢复能力不同。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.excel` 依赖 `com.kano.ylframework`、`com.kano.ylframework.data-assets` 和 `com.unity.nuget.newtonsoft-json`。领域工作簿和本地化引用分别选装 `com.kano.ylframework.gameplay` 和 `com.kano.ylframework.localization`。 |
+| 程序集 | Editor 脚本引用 `YLFramework.Excel.Editor`。直接使用根、作者 API 或字段特性时，分别加 `YLFramework.DataAssets`、`YLFramework.DataAssets.Editor` 或 `YLFramework.Runtime`。 |
+| 命名空间 | 工作簿用 `YLFramework.Integrations.Excel.Editor`，字段特性用 `YLFramework.Excel`，数据根和作者 API 分别用 `YLFramework.DataAssets`、`YLFramework.Editor.DataAssets`。 |
+| 初始化 | 无需启动运行时服务。退出 Play 并保存目标资产后，在 Editor 选择工作簿并生成预览。 |
+| 生命周期与释放 | 预览窗口接管后在关闭时释放 `ExcelImportPlan`。自行处理时由调用方确认或取消，并在所有退出路径上释放计划。 |
+
 ## 前置与程序集
 
-安装主包、DataAssets 和 `com.kano.ylframework.excel`；由 UPM 解析 Newtonsoft.Json。随包 MiniExcel 1.31.2 只在 Editor 使用，不另行下载或复制 DLL。
-
-作者脚本放在使用工程的 Editor 目录或 Editor-only asmdef 中，引用 `YLFramework.Excel.Editor`，使用 `YLFramework.Integrations.Excel.Editor` namespace。需要直接操作 DataAssets 根时再引用 `YLFramework.DataAssets`，调用作者 API 时引用 `YLFramework.DataAssets.Editor`。本包没有 Runtime xlsx IO；主包 `YLFramework.Excel` 仅定义字段 Attribute、转换器基类与 `ExcelFieldsType`。
+作者脚本放在使用工程的 Editor 目录或 Editor-only asmdef 中。随包 MiniExcel 1.31.2 只在 Editor 使用，无需另行下载或复制 DLL。主包 `YLFramework.Excel` 仅定义字段 Attribute、转换器基类与 `ExcelFieldsType`，不提供运行时 xlsx 读写。
 
 ## 最小作者流程
 
@@ -29,9 +35,9 @@ Excel 包把 `.xlsx` 作为作者输入：先解析和校验为一次性预览�
 
 `boolean` 作为 `Bool`，`int64` 作为 `Long` 解释；`None` 不能作为有效列型。数值转换使用 `InvariantCulture`，非有限浮点数拒绝；长整型和浮点导出使用文本避免工作簿数值精度损失。只支持 `.xlsx`，不是通用 Excel 格式或公式计算引擎。
 
-默认列名为 `field.Name`，用主包的 `ExcelColumnName` 显式声明协议名：
+**完整示例** 在引用 `YLFramework.Runtime` 的程序集中定义普通列表行 `ItemRow`。默认列名为 `field.Name`，用 `ExcelColumnName` 将 `displayName` 映射到 `display_name`。
 
-```csharp
+```csharp refs=YLFramework.Runtime
 using YLFramework.Excel;
 
 public sealed class ItemRow
@@ -72,25 +78,34 @@ SO 必须有唯一 `ExcelScriptableObjectId` 标记字段，或可识别的 `id`
 | DataAssets | `DataAssetsExcelCommands.Export(root, path)` / `PreviewImport(root, path)`，校验根绑定与条目所有权 |
 | 公共预览窗口 | `ExcelAuthoringCommands.ShowPreview(plan)`，窗口持有并在关闭时释放计划 |
 
-对于自定义 Editor 代码，可让公共窗口接管计划：
+以下两个片段放在 Editor 方法体中，文件顶部引入 `YLFramework.Integrations.Excel.Editor`。`string path` 是用户选择的绝对 `.xlsx` 路径。
+
+**方法片段** 传入已保存的 `YLFramework.DataAssets.ScriptableObjectConfigs root` 和上述 `path`。窗口成功打开后由它持有计划，打开失败时由调用方释放并传递异常。
 
 ```csharp
-// Editor 方法体片段，root 是已保存的 DataAssets 根，path 是明确选择的绝对 .xlsx 路径。
 var plan = DataAssetsExcelCommands.PreviewImport(root, path);
-ExcelAuthoringCommands.ShowPreview(plan);
+try
+{
+    ExcelAuthoringCommands.ShowPreview(plan);
+}
+catch
+{
+    plan.Dispose();
+    throw;
+}
 ```
 
-若不使用窗口，自己检查错误并取得业务确认，最后无论确认、取消或异常都释放计划：
+**方法片段** 自行处理上文的 `ItemRow` 时，传入 `System.Collections.Generic.List<ItemRow> rows`、上述 `path` 和 `System.Func<ExcelImportPlan, bool> confirm`。由 `confirm` 展示本次 `Changes`，仅在用户确认后返回 `true`。
 
 ```csharp
-// rows/path/confirmed 由调用方提供；ItemRow 如上定义。
-using (var plan = ExcelAuthoring.PreviewList<ItemRow>(path, rows))
+using var plan = ExcelAuthoring.PreviewList<ItemRow>(path, rows);
+if (plan.CanCommit)
 {
-    foreach (var error in plan.Errors)
-        UnityEngine.Debug.LogError(error);
-
-    var result = plan.Commit(confirmed);
-    UnityEngine.Debug.Log(result);
+    UnityEngine.Debug.Log(plan.Commit(confirm(plan)));
+}
+foreach (var error in plan.Errors)
+{
+    UnityEngine.Debug.LogError(error);
 }
 ```
 
@@ -114,9 +129,10 @@ SO 默认只管理 owner 同文件的子资产；`assetFolder` 显式选择独�
 
 ## 错误、恢复与限制
 
-- 工作簿解析、单元格转换、重复列 / ID、非空未知列等错误进入 `Errors` 并阻止提交。缺少必需 ID 列不会静默生成身份。
+- 工作簿解析、单元格转换、重复列 / ID、非空未知列等错误进入 `Errors` 并阻止提交。即使只有三行表头，定义了 ID 的列表和 SO 也必须包含绑定类型的 ID 列，列名和列型必须匹配。有数据的多态 SO 表按每行具体类型识别 ID，显式标记优先于基类的约定字段。合法空表仍可预览删除全部现有条目，确认后才会应用。没有 ID 字段的普通列表继续按行号匹配。
 - 取消和仅预览不写目标；提交失败会记录异常。暂存清理异常可直接传播，不能只看 `Result` 忽略释放失败。
-- SO 提交捕获原文件和内存状态，失败时尝试恢复；回滚不完整会保留 `Temp/Extensions.Data.Excel/Recovery/<标识>/` 中的原文件与清单并报告路径。先保全证据、检查实际资产状态，再决定恢复或重试。
+- SO 提交前会备份资产、配套 `.meta` 和内存状态。提交失败时按原始字节恢复文件。已读取文件内容后遇到短暂共享冲突时，整批最多额外等待 150 毫秒。首次读取被拒绝、等候期间内容改变，或待重建的路径被其他文件占用时，停止覆盖并保留备份。
+- 回滚不完整时，错误信息会给出 `Temp/Extensions.Data.Excel/Recovery/<标识>/` 的路径。请在关闭 Editor 前保存其中的原文件与清单，检查实际资产状态，再决定恢复或重试。
 - SO 导入不是跨文件原子事务，也不提供通用 Undo 撤销保证；普通作者字段编辑的 Undo 不等于工作簿导入可整批 Undo。批量导入前使用版本控制或备份，不依赖预览成功替代提交验证。
 - List 只替换目标容器；JSON 使用临时文件替换目标文件。两者不与 SO 或其他工作簿组成原子事务，源文件哈希检查也不是持续文件锁。
 - 本包只用于 Editor。输出配置、工作簿与最近路径属于使用工程，更新或移除包不会自动覆盖 / 删除它们。

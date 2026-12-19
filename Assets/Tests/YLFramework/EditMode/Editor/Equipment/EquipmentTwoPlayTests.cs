@@ -178,7 +178,7 @@ namespace YLFramework.Tests.Extensions.Equipment
                 state.System = start.TakeResult().Resources;
             }
             var scope = state.System.CreateScope("Equipment.TwoPlay.Preload");
-            using (var preload = scope.LoadAsync<EquipmentsConfig>("eq-two-play/root"))
+            using (var preload = scope.LoadAssetAsync<EquipmentsConfig>("eq-two-play/root"))
             {
                 yield return Wait(() => preload.IsDone, "official root operation");
                 Assert.That(preload.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), preload.Error?.ToString());

@@ -23,6 +23,7 @@ namespace YLFramework.Tests.Extensions.Shared
         private readonly List<E0ReorderableTestWindow> _windows = new List<E0ReorderableTestWindow>();
         private readonly List<E0ReorderableListAsset> _assets = new List<E0ReorderableListAsset>();
         private string _folder;
+        private string _folderGuid;
         private EditorWindow _previousFocus;
 
         [SetUp]
@@ -32,8 +33,13 @@ namespace YLFramework.Tests.Extensions.Shared
             Assert.That(DragAndDrop.paths, Is.Null.Or.Empty, "不接管用户已有的文件拖拽。");
             _previousFocus = EditorWindow.focusedWindow;
             Assert.That(AssetDatabase.IsValidFolder(FixtureParent), Is.True);
-            _folder = FixtureParent + "/Run-" + Guid.NewGuid().ToString("N");
-            AssetDatabase.CreateFolder(FixtureParent, _folder.Substring(_folder.LastIndexOf('/') + 1));
+            string name = "Run-" + Guid.NewGuid().ToString("N");
+            string path = FixtureParent + "/" + name;
+            Assert.That(AssetDatabase.IsValidFolder(path), Is.False);
+            _folderGuid = AssetDatabase.CreateFolder(FixtureParent, name);
+            Assert.That(_folderGuid, Is.Not.Empty);
+            Assert.That(AssetDatabase.GUIDToAssetPath(_folderGuid), Is.EqualTo(path));
+            _folder = path;
         }
 
         [TearDown]
@@ -59,6 +65,7 @@ namespace YLFramework.Tests.Extensions.Shared
             _assets.Clear();
             if (_folder != null && AssetDatabase.IsValidFolder(_folder))
             {
+                Assert.That(AssetDatabase.AssetPathToGUID(_folder), Is.EqualTo(_folderGuid));
                 Assert.That(AssetDatabase.DeleteAsset(_folder), Is.True);
             }
 

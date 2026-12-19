@@ -96,15 +96,15 @@ namespace YLFramework.Tests.ResourceBuild
             var resources = startup.Resources;
             var first = resources.CreateScope("current-first");
             var second = resources.CreateScope("current-second");
-            using var firstLoad = first.LoadAsync<TextAsset>(firstAddress);
-            using var secondLoad = second.LoadAsync<TextAsset>(secondAddress);
+            using var firstLoad = first.LoadAssetAsync<TextAsset>(firstAddress);
+            using var secondLoad = second.LoadAssetAsync<TextAsset>(secondAddress);
             yield return firstLoad;
             yield return secondLoad;
             var firstAsset = firstLoad.TakeResult();
             var secondAsset = secondLoad.TakeResult();
             if (firstAsset.text != "current resource first" || secondAsset.text != "current resource second")
                 throw new InvalidDataException("A formal address loaded different content.");
-            using var acquired = resources.AcquireAsync<TextAsset>(firstAddress);
+            using var acquired = resources.AcquireAssetAsync<TextAsset>(firstAddress);
             yield return acquired;
             using var independent = acquired.TakeResult();
             using var firstClose = first.CloseAsync();

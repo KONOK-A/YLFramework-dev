@@ -58,7 +58,7 @@ namespace YLFramework.Editor.Equipment
         /// <returns>分配给新定义的全项目未占用 ID。</returns>
         public static int CreateEquipmentConfigData(Type type, EquipmentsConfig root)
         {
-            if (type == null || !root.GetDataType().IsAssignableFrom(type) || type.IsAbstract || type.ContainsGenericParameters)
+            if (type == null || !DomainTypeRules.IsConcrete(root.GetDataType(), type))
             {
                 throw new InvalidOperationException("无效的装备配置类型: " + type);
             }

@@ -12,6 +12,18 @@ namespace YLFramework.Core.Tests
     public class CoreIdentityTests
     {
         [Test]
+        public void ViewRemovalOnlyExposesSubscription()
+        {
+            var removal = typeof(View).GetEvent(nameof(View.ViewRemoved));
+            Assert.That(removal, Is.Not.Null);
+            Assert.That(removal.EventHandlerType, Is.EqualTo(typeof(Action)));
+            Assert.That(removal.GetAddMethod(), Is.Not.Null);
+            Assert.That(removal.GetRemoveMethod(), Is.Not.Null);
+            Assert.That(removal.GetRaiseMethod(), Is.Null);
+            Assert.That(typeof(View).GetField(nameof(View.ViewRemoved)), Is.Null);
+        }
+
+        [Test]
         public void ViewLoadingHasOneTypedInitializationAndNoRetiredControllerPolicy()
         {
             var loaded = typeof(View).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using YLFramework.Pooling;
 
 namespace YLFramework.Core
 {
@@ -55,7 +56,9 @@ namespace YLFramework.Core
 
             if (_captures.Count != 0)
             {
-                foreach (var capture in new List<Capture>(_captures.Values))
+                using var lease = ListPool<Capture>.Rent(out var snapshot, _captures.Count);
+                snapshot.AddRange(_captures.Values);
+                foreach (var capture in snapshot)
                 {
                     if ((owner == null || ReferenceEquals(capture.Owner, owner)) &&
                         (!system || (capture.Module && capture.Module.gameObject == system.gameObject)))
@@ -313,7 +316,9 @@ namespace YLFramework.Core
                 return;
             }
 
-            foreach (var capture in new List<Capture>(_captures.Values))
+            using var lease = ListPool<Capture>.Rent(out var snapshot, _captures.Count);
+            snapshot.AddRange(_captures.Values);
+            foreach (var capture in snapshot)
             {
                 if (capture.Owner == null || !capture.Owner.Owns(gameObject))
                 {
@@ -348,9 +353,12 @@ namespace YLFramework.Core
         {
             if (_captures.Count != 0)
             {
-                foreach (var pair in new List<KeyValuePair<long, Capture>>(_captures))
+                // 控件收尾会同步触发停用或换父级，每层遍历都独占自己的快照。
+                using var lease = ListPool<Capture>.Rent(out var snapshot, _captures.Count);
+                snapshot.AddRange(_captures.Values);
+                foreach (var capture in snapshot)
                 {
-                    var capture = pair.Value;
+                    long key = Key(capture.PointerId, capture.Button);
                     // 设备移除或 EventSystem 换入时旧模块不再派发 Up，只收尾原控件及仍归它所有的捕获。
                     bool deviceRemoved = InputSystemBridge.IsPointerDeviceRemoved(capture.Device);
                     if (deviceRemoved || !capture.Module || !capture.Module.isActiveAndEnabled ||
@@ -362,7 +370,7 @@ namespace YLFramework.Core
                             Cancel(capture);
                         }
                         FinishControls(capture);
-                        Forget(pair.Key, capture);
+                        Forget(key, capture);
                         continue;
                     }
 
@@ -370,7 +378,7 @@ namespace YLFramework.Core
                     if (!HasSamePointer(capture))
                     {
                         FinishControls(capture);
-                        Forget(pair.Key, capture);
+                        Forget(key, capture);
                         continue;
                     }
                     if (!IsValid(capture))
@@ -380,7 +388,7 @@ namespace YLFramework.Core
 
                     if (!InputSystemBridge.PointerStillPressed(capture.Module, capture.Data, capture.PointerId, capture.Button, gameObject))
                     {
-                        Forget(pair.Key, capture);
+                        Forget(key, capture);
                     }
                 }
             }

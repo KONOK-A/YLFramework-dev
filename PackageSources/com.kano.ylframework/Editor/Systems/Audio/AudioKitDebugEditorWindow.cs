@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Scripting.APIUpdating;
 using YLFramework.Audio;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Help;
 using PlaybackKind = YLFramework.Editor.Audio.AudioDiagnosticsSnapshot.PlaybackKind;
 using PlaybackRow = YLFramework.Editor.Audio.AudioDiagnosticsSnapshot.PlaybackRow;
@@ -45,7 +45,6 @@ namespace YLFramework.Editor.Audio
             new HashSet<(AudioVoice Voice, ulong Generation)>();
         private (int ControlId, (AudioVoice Voice, ulong Generation) Request) _playbackPress;
         private readonly GUIContent _rowTitle = new GUIContent();
-        private readonly GUIContent _titleMeasure = new GUIContent();
         private double _nextRefreshTimeSeconds;
         private ulong _lastSoundSession;
         private Vector2 _scrollPosition;
@@ -314,7 +313,8 @@ namespace YLFramework.Editor.Audio
             var stateRect = new Rect(area.xMax - timingWidth - 54, area.y, 54, area.height);
             var foldRect = new Rect(area.x, area.y, Mathf.Max(0, stateRect.x - area.x - 6), area.height);
             _playbackFoldout ??= new GUIStyle(EditorStyles.foldout) { clipping = TextClipping.Clip };
-            _rowTitle.text = FitTitle(title, Mathf.Max(0, foldRect.width - 17));
+            _rowTitle.text = title;
+            ImGuiText.FitLabel(_rowTitle, EditorStyles.label, Mathf.Max(0, foldRect.width - 17));
             _rowTitle.tooltip = title;
             bool isExpanded = _expandedRows.Contains(row.Key);
             if (DrawRowFoldout(foldRect, row, isExpanded) != isExpanded)
@@ -400,36 +400,6 @@ namespace YLFramework.Editor.Audio
             }
 
             _playbackPress = default;
-        }
-
-        private string FitTitle(string title, float width)
-        {
-            _titleMeasure.text = title;
-            if (EditorStyles.label.CalcSize(_titleMeasure).x <= width)
-            {
-                return title;
-            }
-
-            var offsets = StringInfo.ParseCombiningCharacters(title);
-            int first = 1;
-            int last = offsets.Length - 1;
-            string fitted = "…";
-            while (first <= last)
-            {
-                int length = (first + last) / 2;
-                _titleMeasure.text = title.Substring(0, offsets[length]) + "…";
-                if (EditorStyles.label.CalcSize(_titleMeasure).x <= width)
-                {
-                    fitted = _titleMeasure.text;
-                    first = length + 1;
-                }
-                else
-                {
-                    last = length - 1;
-                }
-            }
-
-            return fitted;
         }
 
         private void DrawPlaybackDetails(PlaybackRow row)

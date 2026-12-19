@@ -1,5 +1,3 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -120,4 +118,52 @@ namespace YLFramework.Editor.Common
 
     }
 
+    /// <summary>左右分栏的拖动与绘制，每个分隔条独立保存按下位置，分栏比例由窗口持有。</summary>
+    internal struct WindowDivider
+    {
+        internal const float Width = 8;
+        private float _dragOffset;
+
+        internal static Color SeparatorColor => EditorGUIUtility.isProSkin
+            ? new Color(0, 0, 0, 0.45f) : new Color(0, 0, 0, 0.2f);
+
+        internal (Rect Left, Rect Right) Draw(EditorWindow window, Rect body, ref float split,
+            float minLeftWidth, float minRightWidth)
+        {
+            float maxLeftWidth = body.width - minRightWidth - Width;
+            float leftWidth = Mathf.Clamp(Mathf.Round(body.width * split), minLeftWidth, maxLeftWidth);
+            var rect = new Rect(body.x + leftWidth, body.y, Width, body.height);
+            int control = GUIUtility.GetControlID(FocusType.Passive, rect);
+            var evt = Event.current;
+            EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeHorizontal);
+            switch (evt.GetTypeForControl(control))
+            {
+                case EventType.MouseDown when evt.button == 0 && rect.Contains(evt.mousePosition):
+                    GUIUtility.hotControl = control;
+                    _dragOffset = evt.mousePosition.x - rect.x;
+                    evt.Use();
+                    break;
+                case EventType.MouseDrag when GUIUtility.hotControl == control:
+                    float dragged = evt.mousePosition.x - _dragOffset - body.x;
+                    split = Mathf.Clamp(dragged, minLeftWidth, maxLeftWidth) / body.width;
+                    evt.Use();
+                    window.Repaint();
+                    break;
+                case EventType.MouseUp when GUIUtility.hotControl == control:
+                    GUIUtility.hotControl = 0;
+                    evt.Use();
+                    break;
+                case EventType.Repaint:
+                    var color = GUIUtility.hotControl == control ? GUI.skin.settings.selectionColor : SeparatorColor;
+                    EditorGUI.DrawRect(new Rect(rect.center.x, rect.y, 1, rect.height), color);
+                    break;
+            }
+
+            var left = body;
+            left.xMax = rect.xMin;
+            var right = body;
+            right.xMin = rect.xMax;
+            return (left, right);
+        }
+    }
 }

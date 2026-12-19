@@ -108,7 +108,7 @@ namespace YLFramework.Actions
         /// <inheritdoc />
         public void Deinit()
         {
-            if (HasCurrentAction)
+            if (HasCurrentAction && !MonoUpdateActionExecutor.TryDeinitController(this))
             {
                 Action.Deinit();
             }

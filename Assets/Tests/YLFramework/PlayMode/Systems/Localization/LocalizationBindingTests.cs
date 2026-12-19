@@ -175,6 +175,239 @@ namespace YLFramework.Tests.Localization
             Assert.That(text.text, Is.EqualTo("Epee"));
         }
 
+        [Test]
+        public void ExplicitBindingBeforeActivationKeepsTheBorrowedSession()
+        {
+            using var fixture = new LocalizationFixture();
+            using var session = new LocalizationSession();
+            var go = fixture.Own(new GameObject("inactive-text", typeof(RectTransform), typeof(Text)));
+            go.SetActive(false);
+            var component = go.AddComponent<LocalizeText>();
+            component.StringReference = new LocalizedString(fixture.Strings, "name");
+
+            component.Bind(session);
+            var binding = component.StringBinding;
+            Assert.That(binding, Is.Not.Null);
+            Assert.That(binding.IsDisposed, Is.False);
+            component.Unbind();
+            Assert.That(binding.IsDisposed, Is.True);
+            Assert.That(session.IsDisposed, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator ChangingStandaloneReferenceKeepsTheSessionBoundByADirtyCallback() =>
+            ChangeReferenceDuringRestore(false);
+
+        [UnityTest]
+        public IEnumerator ChangingStandaloneReferenceDoesNotRebindAfterADirtyCallbackDisablesTheComponent() =>
+            ChangeReferenceDuringRestore(true);
+
+        [UnityTest]
+        public IEnumerator ChangingBorrowedReferenceDoesNotRebindAfterADirtyCallbackDisablesTheComponent() =>
+            ChangeReferenceDuringRestore(true, borrowSession: true);
+
+        private static IEnumerator ChangeReferenceDuringRestore(bool disable, bool borrowSession = false)
+        {
+            using var fixture = new LocalizationFixture();
+            var go = fixture.Own(new GameObject("rebind-text", typeof(RectTransform), typeof(Text)));
+            go.SetActive(false);
+            var label = go.GetComponent<Text>();
+            label.text = "original";
+            var component = go.AddComponent<LocalizeText>();
+            component.StringReference = new LocalizedString(fixture.Strings, "name");
+            go.SetActive(true);
+            using var borrowed = borrowSession ? new LocalizationSession() : null;
+            if (borrowSession)
+            {
+                component.Bind(borrowed);
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                yield return null;
+            }
+            Assert.That(label.text, Is.EqualTo("Sword"));
+
+            var first = component.StringBinding;
+            using var replacement = new LocalizationSession();
+            LocalizedStringBinding current = null;
+            void OnRestore()
+            {
+                label.UnregisterDirtyVerticesCallback(OnRestore);
+                if (disable)
+                {
+                    component.enabled = false;
+                    return;
+                }
+                component.Bind(replacement);
+                current = component.StringBinding;
+            }
+
+            label.RegisterDirtyVerticesCallback(OnRestore);
+            try
+            {
+                component.StringReference = new LocalizedString(fixture.Strings, "name");
+                Assert.That(first.IsDisposed, Is.True);
+                if (disable)
+                {
+                    Assert.That(component.enabled, Is.False);
+                    Assert.That(component.StringBinding, Is.Null);
+                }
+                else
+                {
+                    Assert.That(current, Is.Not.Null);
+                    Assert.That(component.StringBinding, Is.SameAs(current));
+                    Assert.That(current.IsDisposed, Is.False);
+                }
+                for (int i = 0; i < 5; i++)
+                {
+                    yield return null;
+                }
+                Assert.That(label.text, Is.EqualTo(disable ? "original" : "Sword"));
+            }
+            finally
+            {
+                label.UnregisterDirtyVerticesCallback(OnRestore);
+                component.Unbind();
+            }
+            Assert.That(label.text, Is.EqualTo("original"));
+            Assert.That(replacement.IsDisposed, Is.False);
+            if (borrowSession)
+            {
+                Assert.That(borrowed.IsDisposed, Is.False);
+            }
+        }
+
+        public sealed class RebindingProbe : LocalizationBehaviour
+        {
+            internal LocalizedString Reference;
+            internal LocalizedStringBinding Previous;
+            internal LocalizedStringBinding Latest;
+            internal LocalizationSession CurrentSession;
+
+            internal void Restart() => Rebind();
+
+            protected override void CreateBindings(LocalizationSession session)
+            {
+                if (Reference == null)
+                {
+                    return;
+                }
+                if (CurrentSession != null)
+                {
+                    Latest = session.BindString(Reference, _ => { });
+                    Own(Latest);
+                    return;
+                }
+
+                CurrentSession = session;
+                Previous = session.BindString(Reference, _ => { }, _ => Bind(session));
+                Own(Previous);
+                throw new InvalidOperationException("outer binding failed");
+            }
+
+            protected override void RestoreValues()
+            {
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FailedOuterBindingReleasesOnlyItsOwnLateHandle(bool borrowSession)
+        {
+            using var fixture = new LocalizationFixture();
+            using var borrowed = borrowSession ? new LocalizationSession() : null;
+            var go = fixture.Own(new GameObject("nested-binding"));
+            var probe = go.AddComponent<RebindingProbe>();
+            probe.Reference = new LocalizedString(fixture.Strings, "name");
+
+            var error = Assert.Throws<InvalidOperationException>(() =>
+            {
+                if (borrowSession)
+                {
+                    probe.Bind(borrowed);
+                }
+                else
+                {
+                    probe.Restart();
+                }
+            });
+            Assert.That(error.Message, Is.EqualTo("outer binding failed"));
+            Assert.That(probe.Previous.IsDisposed, Is.True);
+            Assert.That(probe.Latest.IsDisposed, Is.False);
+            Assert.That(probe.CurrentSession.IsDisposed, Is.False);
+            Assert.That(probe.Error, Is.Null);
+            probe.Unbind();
+            Assert.That(probe.Latest.IsDisposed, Is.True);
+            Assert.That(probe.CurrentSession.IsDisposed, Is.EqualTo(!borrowSession));
+        }
+
+        [UnityTest]
+        public IEnumerator FontRestoreKeepsTheNewestTextBindingOnTheSameBorrowedSession()
+        {
+            using var fixture = new LocalizationFixture();
+            using var borrowed = new LocalizationSession();
+            fixture.StringTable(fixture.English).AddEntry("replacement", "Shield");
+            var font = fixture.Own(Font.CreateDynamicFontFromOSFont("Arial", 12));
+            fixture.SetAsset(fixture.English, "font", font);
+            var go = fixture.Own(new GameObject("rebind-font", typeof(RectTransform), typeof(Text)));
+            go.SetActive(false);
+            var label = go.GetComponent<Text>();
+            label.text = "original";
+            var originalFont = label.font;
+            var component = go.AddComponent<LocalizeText>();
+            component.StringReference = new LocalizedString(fixture.Strings, "name");
+            component.FontReference = new LocalizedFont { TableReference = fixture.Assets, TableEntryReference = "font" };
+            go.SetActive(true);
+            for (int i = 0; i < 12 && (label.text != "Sword" || label.font != font); i++)
+            {
+                yield return null;
+            }
+            Assert.That(label.text, Is.EqualTo("Sword"));
+            Assert.That(label.font, Is.SameAs(font));
+            var first = component.StringBinding;
+            LocalizedStringBinding latest = null;
+            bool hasRestoredText = false;
+            void HandleRestore()
+            {
+                if (!hasRestoredText && label.text == "original")
+                {
+                    hasRestoredText = true;
+                    component.Bind(borrowed);
+                }
+                else if (hasRestoredText && label.font == originalFont)
+                {
+                    label.UnregisterDirtyVerticesCallback(HandleRestore);
+                    component.StringReference = new LocalizedString(fixture.Strings, "replacement");
+                    latest = component.StringBinding;
+                }
+            }
+
+            label.RegisterDirtyVerticesCallback(HandleRestore);
+            try
+            {
+                component.Unbind();
+                Assert.That(first.IsDisposed, Is.True);
+                Assert.That(latest, Is.Not.Null);
+                Assert.That(component.StringBinding, Is.SameAs(latest));
+                Assert.That(latest.IsDisposed, Is.False);
+                for (int i = 0; i < 5; i++)
+                {
+                    yield return null;
+                }
+                Assert.That(label.text, Is.EqualTo("Shield"));
+                Assert.That(label.font, Is.SameAs(font));
+            }
+            finally
+            {
+                label.UnregisterDirtyVerticesCallback(HandleRestore);
+                component.Unbind();
+            }
+            Assert.That(latest.IsDisposed, Is.True);
+            Assert.That(borrowed.IsDisposed, Is.False);
+            Assert.That(label.text, Is.EqualTo("original"));
+            Assert.That(label.font, Is.SameAs(originalFont));
+        }
+
         [UnityTest]
         public IEnumerator UguiSpriteUsesTheOfficialAssetTableAndRestoresOnDisable()
         {
@@ -340,6 +573,31 @@ namespace YLFramework.Tests.Localization
         }
 
 #if UNITY_6000_0_OR_NEWER
+        private static LocalizationBehaviour CreateTmpLabel(LocalizationFixture fixture, out TextMeshProUGUI text,
+            out TMP_FontAsset original, out TMP_FontAsset translated)
+        {
+            var type = Type.GetType("YLFramework.Localization.LocalizeTMPText, YLFramework.Localization.TMP");
+            Assert.That(type, Is.Not.Null, "TMP must have its own typed integration, not the old reflected Other target.");
+            Assert.That(Resources.Load<TMP_Settings>("TMP Settings"), Is.Not.Null,
+                "The official TMP resources must be imported by the prebuild step before entering Play Mode.");
+            original = fixture.Own(TMP_FontAsset.CreateFontAsset("Arial", "Regular"));
+            translated = fixture.Own(TMP_FontAsset.CreateFontAsset("Arial", "Regular"));
+            Assert.That(original, Is.Not.Null);
+            Assert.That(translated, Is.Not.Null);
+            fixture.SetAsset(fixture.English, "tmp-font", translated);
+            var go = fixture.Own(new GameObject("tmp-localization", typeof(RectTransform)));
+            go.SetActive(false);
+            text = go.AddComponent<TextMeshProUGUI>();
+            text.font = original;
+            text.text = "original";
+            var component = (LocalizationBehaviour)go.AddComponent(type);
+            type.GetProperty("StringReference").SetValue(component, new LocalizedString(fixture.Strings, "name"));
+            type.GetProperty("FontReference").SetValue(component,
+                new LocalizedTmpFont { TableReference = fixture.Assets, TableEntryReference = "tmp-font" });
+            go.SetActive(true);
+            return component;
+        }
+
 #if UNITY_EDITOR
         [PrebuildSetup(typeof(TmpResourcesSetup))]
         [PostBuildCleanup(typeof(TmpResourcesSetup))]
@@ -348,31 +606,80 @@ namespace YLFramework.Tests.Localization
         public IEnumerator TmpTextAndFontUseTheTypedOptionalAdapter()
         {
             using var fixture = new LocalizationFixture();
-            var type = Type.GetType("YLFramework.Localization.LocalizeTMPText, YLFramework.Localization.TMP");
-            Assert.That(type, Is.Not.Null, "TMP must have its own typed integration, not the old reflected Other target.");
-            Assert.That(Resources.Load<TMP_Settings>("TMP Settings"), Is.Not.Null,
-                "The official TMP resources must be imported by the prebuild step before entering Play Mode.");
-            var first = fixture.Own(TMP_FontAsset.CreateFontAsset("Arial", "Regular"));
-            var second = fixture.Own(TMP_FontAsset.CreateFontAsset("Arial", "Regular"));
-            Assert.That(first, Is.Not.Null);
-            Assert.That(second, Is.Not.Null);
-            fixture.SetAsset(fixture.English, "tmp-font", second);
-            var go = fixture.Own(new GameObject("tmp-localization", typeof(RectTransform)));
-            go.SetActive(false);
-            var text = go.AddComponent<TextMeshProUGUI>();
-            text.font = first;
-            text.text = "original";
-            var component = go.AddComponent(type);
-            type.GetProperty("StringReference").SetValue(component, new LocalizedString(fixture.Strings, "name"));
-            type.GetProperty("FontReference").SetValue(component,
-                new LocalizedTmpFont { TableReference = fixture.Assets, TableEntryReference = "tmp-font" });
-            go.SetActive(true);
-            for (var i = 0; i < 6; i++) yield return null;
+            var component = CreateTmpLabel(fixture, out var text, out var original, out var translated);
+            for (int i = 0; i < 6; i++)
+            {
+                yield return null;
+            }
             Assert.That(text.text, Is.EqualTo("Sword"));
-            Assert.That(text.font, Is.SameAs(second));
-            go.SetActive(false);
+            Assert.That(text.font, Is.SameAs(translated));
+            component.gameObject.SetActive(false);
             Assert.That(text.text, Is.EqualTo("original"));
-            Assert.That(text.font, Is.SameAs(first));
+            Assert.That(text.font, Is.SameAs(original));
+        }
+
+#if UNITY_EDITOR
+        [PrebuildSetup(typeof(TmpResourcesSetup))]
+        [PostBuildCleanup(typeof(TmpResourcesSetup))]
+#endif
+        [UnityTest]
+        public IEnumerator RestoringTmpTextCannotClearTheBindingCreatedByADirtyCallback() =>
+            RestoreTmpTextWithReentrantBinding(false);
+
+#if UNITY_EDITOR
+        [PrebuildSetup(typeof(TmpResourcesSetup))]
+        [PostBuildCleanup(typeof(TmpResourcesSetup))]
+#endif
+        [UnityTest]
+        public IEnumerator ChangingTmpReferenceKeepsTheSessionBoundByADirtyCallback() =>
+            RestoreTmpTextWithReentrantBinding(true);
+
+        private static IEnumerator RestoreTmpTextWithReentrantBinding(bool changeReference)
+        {
+            using var fixture = new LocalizationFixture();
+            var component = CreateTmpLabel(fixture, out var text, out var original, out var translated);
+            var type = component.GetType();
+            var bindingProperty = type.GetProperty("StringBinding");
+            for (int i = 0; i < 6; i++)
+            {
+                yield return null;
+            }
+            Assert.That(text.text, Is.EqualTo("Sword"));
+            Assert.That(text.font, Is.SameAs(translated));
+
+            var first = (LocalizedStringBinding)bindingProperty.GetValue(component);
+            using var replacement = new LocalizationSession();
+            LocalizedStringBinding current = null;
+            void Reopen()
+            {
+                text.UnregisterDirtyVerticesCallback(Reopen);
+                component.Bind(replacement);
+                current = (LocalizedStringBinding)bindingProperty.GetValue(component);
+            }
+
+            text.RegisterDirtyVerticesCallback(Reopen);
+            if (changeReference)
+            {
+                type.GetProperty("StringReference").SetValue(component, new LocalizedString(fixture.Strings, "name"));
+            }
+            else
+            {
+                component.Unbind();
+            }
+            Assert.That(first.IsDisposed, Is.True);
+            Assert.That(current, Is.Not.Null);
+            Assert.That(bindingProperty.GetValue(component), Is.SameAs(current));
+            Assert.That(current.IsDisposed, Is.False);
+            for (int i = 0; i < 6; i++)
+            {
+                yield return null;
+            }
+            Assert.That(text.text, Is.EqualTo("Sword"));
+            Assert.That(text.font, Is.SameAs(translated));
+            component.Unbind();
+            Assert.That(current.IsDisposed, Is.True);
+            Assert.That(text.text, Is.EqualTo("original"));
+            Assert.That(text.font, Is.SameAs(original));
         }
 
 #if UNITY_EDITOR

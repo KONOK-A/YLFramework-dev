@@ -34,8 +34,7 @@ namespace YLFramework.Events
     /// </summary>
     public class CustomUnregister : IUnregister
     {
-        private CallbackUnregister _callback;
-        private bool _isExecuting;
+        private CallbackState _state;
 
         /// <summary>
         /// 使用自定义注销回调创建句柄。
@@ -43,28 +42,12 @@ namespace YLFramework.Events
         /// <param name="onUnregister">注销时执行的回调。</param>
         public CustomUnregister(Action onUnregister)
         {
-            _callback = new CallbackUnregister(onUnregister);
+            _state = new CallbackState(onUnregister, CallbackReleaseMode.AfterSuccess);
         }
 
         /// <summary>
         /// 执行自定义注销回调；成功后重复调用为空操作，失败保留回调供重试。
         /// </summary>
-        public void Unregister()
-        {
-            if (_isExecuting)
-            {
-                return;
-            }
-
-            _isExecuting = true;
-            try
-            {
-                _callback.Unregister();
-            }
-            finally
-            {
-                _isExecuting = false;
-            }
-        }
+        public void Unregister() => _state.Unregister();
     }
 }

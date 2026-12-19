@@ -17,6 +17,15 @@ namespace YLFramework.Tests
 {
     public class EventsLifecyclePlayModeTests
     {
+        private sealed class ValueEqualToken : IUnregister
+        {
+            public int Calls;
+
+            public void Unregister() => Calls++;
+            public override bool Equals(object obj) => obj is ValueEqualToken;
+            public override int GetHashCode() => 0;
+        }
+
         private readonly List<GameObject> _roots = new List<GameObject>();
         private Scene _scene;
         private Scene _otherScene;
@@ -128,6 +137,52 @@ namespace YLFramework.Tests
             source.Trigger();
             Assert.That(calls, Is.EqualTo(1));
             detached.Unregister();
+        }
+
+        [UnityTest]
+        public IEnumerator DisableBindingUsesHandleIdentityForRegistrationAndRemoval()
+        {
+            var root = Root();
+            var trigger = root.AddComponent<OnDisableUnregisterTrigger>();
+            var first = new ValueEqualToken();
+            var second = new ValueEqualToken();
+            var removed = new ValueEqualToken();
+            trigger.AddUnregister(first);
+            trigger.AddUnregister(first);
+            trigger.AddUnregister(second);
+            trigger.AddUnregister(removed);
+            trigger.RemoveUnregister(removed);
+            var calls = 0;
+            Action callback = () => calls++;
+            var token = new CallbackUnregister(callback);
+            token.UnregisterWhenDisabled(root);
+            token.UnregisterWhenDisabled(root.transform);
+            new CallbackUnregister(callback).UnregisterWhenDisabled(root);
+            root.SetActive(false);
+            Assert.That(first.Calls, Is.EqualTo(1));
+            Assert.That(second.Calls, Is.EqualTo(1));
+            Assert.That(removed.Calls, Is.Zero);
+            Assert.That(calls, Is.EqualTo(2));
+            trigger.Unregister();
+            token.Unregister();
+            Assert.That(calls, Is.EqualTo(2));
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator SceneBindingKeepsValueEqualHandlesDistinctAndReleasesEachOnce()
+        {
+            _scene = SceneManager.CreateScene("Events.Lifecycle.HandleIdentity");
+            var trigger = SceneUnregisterTrigger.Instance;
+            var first = new ValueEqualToken();
+            var second = new ValueEqualToken();
+            trigger.AddUnregister(first, _scene);
+            trigger.AddUnregister(first, _scene);
+            trigger.AddUnregister(second, _scene);
+            _unload = SceneManager.UnloadSceneAsync(_scene);
+            yield return _unload;
+            Assert.That(first.Calls, Is.EqualTo(1));
+            Assert.That(second.Calls, Is.EqualTo(1));
         }
 
         [UnityTest]

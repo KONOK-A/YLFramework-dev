@@ -280,7 +280,7 @@ namespace YLFramework.Core.Tests
                     failed.AddController(controller);
                     view = failed.LoadView<YLCoreSmokeView>(prefab, loadViewArgs: null);
                     view.BoundModel = bound;
-                    view.ViewRemoved = () => events.Add("view.remove");
+                    view.ViewRemoved += () => events.Add("view.remove");
                     throw original;
                 };
                 var request = ModuleManager.StartUpModule(failed);

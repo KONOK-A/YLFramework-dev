@@ -38,7 +38,7 @@ namespace YLFramework.Tests.Resource
             start.TakeResult();
             var resources = startup.Resources;
             var scope = resources.CreateScope("warm-cost-evidence");
-            using var loaded = scope.LoadAsync<TextAsset>("ownership/message");
+            using var loaded = scope.LoadAssetAsync<TextAsset>("ownership/message");
             yield return loaded;
             var text = loaded.TakeResult();
             var evidence = new WarmAssetEvidence { unity = Application.unityVersion, iterations = 200, stopwatchFrequency = Stopwatch.Frequency };
@@ -48,7 +48,7 @@ namespace YLFramework.Tests.Resource
                 var bare = Addressables.LoadAssetAsync<TextAsset>("ownership/message");
                 Assert.That(bare.IsDone, Is.True);
                 Addressables.Release(bare);
-                using var local = scope.LoadAsync<TextAsset>("ownership/message");
+                using var local = scope.LoadAssetAsync<TextAsset>("ownership/message");
                 local.TakeResult();
                 Assert.That(resources.TryAcquireLoaded<TextAsset>("ownership/message", out var extra), Is.True);
                 extra.Dispose();
@@ -68,7 +68,7 @@ namespace YLFramework.Tests.Resource
             ticks = Stopwatch.GetTimestamp();
             for (int i = 0; i < evidence.iterations; i++)
             {
-                using var request = scope.LoadAsync<TextAsset>("ownership/message");
+                using var request = scope.LoadAssetAsync<TextAsset>("ownership/message");
                 if (request.TakeResult() != text)
                     throw new InvalidOperationException("Scope returned a different object.");
             }
@@ -102,7 +102,7 @@ namespace YLFramework.Tests.Resource
             using var start = startup.StartAsync();
             yield return start;
             var resources = start.TakeResult().Resources;
-            using var loading = resources.AcquireAsync<TextAsset>("ownership/message");
+            using var loading = resources.AcquireAssetAsync<TextAsset>("ownership/message");
             yield return loading;
             using var anchor = loading.TakeResult();
             using var first = resources.CreateScope("budget-first");
@@ -148,7 +148,7 @@ namespace YLFramework.Tests.Resource
             using var start = startup.StartAsync();
             yield return start;
             var resources = start.TakeResult().Resources;
-            using var loadingAsset = resources.AcquireAsync<TextAsset>("ownership/message");
+            using var loadingAsset = resources.AcquireAssetAsync<TextAsset>("ownership/message");
             yield return loadingAsset;
             using var anchor = loadingAsset.TakeResult();
             using var loadingBatch = resources.AcquireBatchAsync<TextAsset>(new[] { "ownership/batch-texts" });
@@ -227,7 +227,7 @@ namespace YLFramework.Tests.Resource
             var resources = startup.Resources;
             Assert.That(resources.GetDiagnosticsHistory(), Is.Empty);
             var scope = resources.CreateScope("diagnostic-owner");
-            using var loaded = scope.LoadAsync<TextAsset>("ownership/message");
+            using var loaded = scope.LoadAssetAsync<TextAsset>("ownership/message");
             yield return loaded;
             loaded.TakeResult();
             var earlier = resources.GetDiagnostics();
@@ -256,16 +256,16 @@ namespace YLFramework.Tests.Resource
             yield return start;
             var system = start.TakeResult().Resources;
             using var scope = system.CreateScope("diagnostic-demo");
-            using var message = scope.LoadAsync<TextAsset>("ownership/message");
+            using var message = scope.LoadAssetAsync<TextAsset>("ownership/message");
             var pending = system.GetDiagnostics();
             var reader = pending.Requests.Single(row => row.Owner == scope.OwnerLabel);
             Assert.That(reader.Id, Is.Positive);
             Assert.That(reader.Key, Is.EqualTo("ownership/message"));
-            Assert.That(reader.Operation, Is.EqualTo(nameof(ResourceScope.LoadAsync)));
+            Assert.That(reader.Operation, Is.EqualTo(nameof(ResourceScope.LoadAssetAsync)));
             Assert.That(reader.Status, Is.EqualTo(ResourceRequestStatus.Pending));
             yield return message;
             Assert.That(message.TakeResult().text, Is.EqualTo("official addressables content"));
-            using var acquiring = system.AcquireAsync<GameObject>("ownership/prefab");
+            using var acquiring = system.AcquireAssetAsync<GameObject>("ownership/prefab");
             yield return acquiring;
             using var prefab = acquiring.TakeResult();
             using var pool = system.GetOrCreateInstanceCache(prefab);

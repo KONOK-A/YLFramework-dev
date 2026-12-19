@@ -130,14 +130,16 @@ namespace YLFramework.Save
         public static SaveReadStatus ReadJson<T>(string path, JsonSerializerSettings settings, out T value, out string error)
             where T : class
         {
-            var primary = ReadJsonFile(path, settings, out value, out error, out _);
+            var primary = ReadJsonFile(path, typeof(T), settings, out var data, out error, out _);
+            value = (T)data;
             if (primary == SaveReadStatus.Success)
             {
                 return primary;
             }
 
             var backupPath = path + BackupSuffix;
-            var backup = ReadJsonFile(backupPath, settings, out value, out var backupError, out _);
+            var backup = ReadJsonFile(backupPath, typeof(T), settings, out data, out var backupError, out _);
+            value = (T)data;
             if (backup == SaveReadStatus.Success)
             {
                 return SaveReadStatus.RecoveredFromBackup;
@@ -169,8 +171,8 @@ namespace YLFramework.Save
         }
 
         /// <summary>严格读取单个 UTF-8 JSON 文件，拒绝重复属性与 JSON null；内容错误返回失败，其他 IO 错误抛出。</summary>
-        internal static SaveReadStatus ReadJsonFile<T>(string path, JsonSerializerSettings settings, out T value, out string error, out string json)
-            where T : class
+        private static SaveReadStatus ReadJsonFile(string path, Type type, JsonSerializerSettings settings,
+            out object value, out string error, out string json)
         {
             value = null;
             error = null;
@@ -187,15 +189,16 @@ namespace YLFramework.Save
                 using (var text = new StringReader(json))
                 using (var reader = new JsonTextReader(text))
                 {
-                    value = JsonSerializer.Create(settings ?? new JsonSerializerSettings()).Deserialize<T>(reader);
+                    value = JsonSerializer.Create(settings ?? new JsonSerializerSettings()).Deserialize(reader, type);
                 }
 
-                if (value != null)
+                if (type.IsInstanceOfType(value))
                 {
                     return SaveReadStatus.Success;
                 }
 
-                error = "反序列化结果为空";
+                error = value == null ? "反序列化结果为空" : "反序列化结果与目标类型不匹配：" + type;
+                value = null;
                 return SaveReadStatus.Failed;
             }
             catch (JsonException e)
@@ -220,8 +223,18 @@ namespace YLFramework.Save
         }
 
         /// <summary>覆盖前确认主件可读或主备均缺失，拒绝覆盖需要显式恢复的数据。</summary>
-        internal static void ValidateWritableJson(string path)
+        internal static void ValidateWritableJson(string path, Type valueType = null, JsonSerializerSettings settings = null)
         {
+            // 重开 Store 后没有上次的回退记录。即将替换唯一备份时，必须先按本次业务类型验证主件。
+            if (valueType != null && File.Exists(path + BackupSuffix))
+            {
+                if (ReadJsonFile(path, valueType, settings, out _, out var detail, out _) != SaveReadStatus.Success)
+                {
+                    throw new SaveRecoveryRequiredException(path, detail);
+                }
+                return;
+            }
+
             var status = ReadJson<JToken>(path, null, out _, out var error);
             if (status == SaveReadStatus.Failed || status == SaveReadStatus.RecoveredFromBackup)
             {
@@ -230,11 +243,11 @@ namespace YLFramework.Save
         }
 
         /// <summary>校验备份后显式替换主件，先另存已有主件并保留原备份，返回被保留主件的路径或 null。</summary>
-        internal static string RestoreBackup<T>(string path, JsonSerializerSettings settings,
-            CancellationToken cancellationToken, Action<T> validate = null) where T : class
+        internal static string RestoreBackup(string path, Type type, JsonSerializerSettings settings,
+            CancellationToken cancellationToken, Action<object> validate = null)
         {
             var backup = path + BackupSuffix;
-            if (ReadJsonFile<T>(backup, settings, out var value, out var error, out var json) != SaveReadStatus.Success)
+            if (ReadJsonFile(backup, type, settings, out var value, out var error, out var json) != SaveReadStatus.Success)
             {
                 throw new InvalidDataException("Invalid backup: " + backup + " | " + error);
             }

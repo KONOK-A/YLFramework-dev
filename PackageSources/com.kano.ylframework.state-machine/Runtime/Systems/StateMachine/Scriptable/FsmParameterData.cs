@@ -31,7 +31,7 @@ namespace YLFramework.StateMachine
         public ParameterType parameterType;
 
         /// <summary>Value 提交新值后同步调用；任一订阅者抛错会中断后续通知。</summary>
-        public Action ValueChanged;
+        public event Action ValueChanged;
 
         /// <summary>实例初始化时由参数名称计算的运行时查找键。</summary>
         public int nameHash;
@@ -62,6 +62,7 @@ namespace YLFramework.StateMachine
 
         #endregion
 
+        internal void ClearValueChangedHandlers() => ValueChanged = null;
 
     }
 

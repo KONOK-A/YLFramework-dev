@@ -334,8 +334,8 @@ namespace YLFramework.Tests.Integrations.HybridCLR
         public IEnumerator PreloadedResourcesJoinWithoutHangingOrDoubleLoading()
         {
             yield return Initialize("Good", true);
-            using var manifestRequest = ResourcesSystem.AcquireAsync<TextAsset>(ManifestKey);
-            using var entryRequest = ResourcesSystem.AcquireAsync<TextAsset>(EntryKey);
+            using var manifestRequest = ResourcesSystem.AcquireAssetAsync<TextAsset>(ManifestKey);
+            using var entryRequest = ResourcesSystem.AcquireAssetAsync<TextAsset>(EntryKey);
             yield return Wait(() => manifestRequest.IsDone && entryRequest.IsDone, "explicit code preload");
             Assert.That(manifestRequest.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), manifestRequest.Error?.ToString());
             Assert.That(entryRequest.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), entryRequest.Error?.ToString());
@@ -515,7 +515,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             yield return Initialize();
             HoldResources = true;
             using var cancellation = new CancellationTokenSource();
-            using var waiter = ResourcesSystem.AcquireAsync<TextAsset>(ManifestKey, cancellation.Token);
+            using var waiter = ResourcesSystem.AcquireAssetAsync<TextAsset>(ManifestKey, cancellation.Token);
             var load = Loader.LoadAsync(Address);
             yield return Wait(() => PendingProvides == 1, "shared manifest producer");
             Assert.That(Provides, Is.EqualTo(1));

@@ -14,7 +14,7 @@
 | Prefabs / Resources | 随包的默认模板与运行资产 |
 | `Documentation~` / `Samples~` | 随包手册与可导入样例 |
 | 选装包 | 见[选装能力与包 ID](README.md#选装能力)；程序集依赖见下表 |
-| `Plugins/BouncyCastle/SOURCE.txt` | 旧加密实现的来源记录；不包含运行 DLL |
+| `Plugins/BouncyCastle/SOURCE.txt` | 仅保留第三方来源记录，不包含运行时 DLL |
 | `Assets/Tests/YLFramework` / `Tools` | 源码仓库的测试和工具，不进入产品包 |
 | `Assets/YLFrameworkData` | 使用工程自己的配置与生成内容，不属于框架包输入 |
 
@@ -26,7 +26,7 @@
 PackageSources/
   com.kano.ylframework/
     Runtime/  Foundation/  Core/  Systems/  Utilities/
-    Editor/   Foundation/  Core/  Systems/  Common/  Tools/  Help/  Distribution/
+    Editor/   Foundation/  Core/  Systems/  Common/  Tools/  Help/
     Plugins/  Prefabs/  Documentation~/  Samples~/ResourceStartup/  Samples~/BasicPanels/
     package.json  README.md  LICENSE.md
   <选装包 ID>/
@@ -43,10 +43,10 @@ PackageSources/
 | `YLFramework.Save` | Json.NET 与 UnityEngine，不依赖主包；普通 DTO/BCL 存储与主包字典组合可分别使用 |
 | `YLFramework.StateMachine` / `.Editor` | 主包与自身 Runtime，配置式执行内核独立于主包轻量 FSM |
 | `YLFramework.Character2D` / `YLFramework.Platform2D` | 同属 Movement2D，各引用主 Runtime，不互相引用；作者工具归 `YLFramework.Movement2D.Editor` |
-| `YLFramework.Overlap` / `.Editor` | 主包和物理模块，不依赖 Movement2D、Gameplay 或 Save |
+| `YLFramework.Overlap` / `.Editor` | Runtime 使用 Unity 物理模块，Editor 引用主包 Editor，不依赖 Movement2D、Gameplay 或 Save |
 | `YLFramework.Skill` / `YLFramework.Buff` / `YLFramework.Mission` / `YLFramework.Equipment` | 同属 Gameplay，各引用主 Runtime，Buff/Mission 引用 Json.NET；统一作者工具为 `YLFramework.Gameplay.Editor` |
 | `YLFramework.RedDots` / `.Editor` | 主包、红点核心与只读诊断工具，不强装 Save |
-| `YLFramework.Excel.Editor` | 主 Runtime/Editor、DataAssets Runtime/Editor、MiniExcel、Json.NET，仅 Editor |
+| `YLFramework.Excel.Editor` | 主 Runtime、DataAssets Runtime/Editor、MiniExcel、Json.NET，仅 Editor |
 | `YLFramework.HybridCLR` / `.Editor` | 主包与官方 HybridCLR SDK；dnlib 仅 Editor，业务显式引用，主体不反向依赖 |
 | `YLFramework.Resource.Encryption` / `.Editor` | 选装包依赖主包；加密程序集与 Windows x64 原生插件不进入主包，普通资源继续由 Addressables 管理 |
 | `YLFramework.Actions.DOTween` | 主包内的条件程序集，外置 DOTween.dll 与 `DOTWEEN` 同时成立才启用，需显式引用 |
@@ -131,11 +131,15 @@ Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消�
 
 共享定义与实例状态分离。重入、池化复用、停用/销毁、场景结束、禁用 Domain Reload 时都需保留准确的会话身份，避免迟到回调作用于新的使用者。
 
+主包资源模块的内部 `AssetLoadGroup<T>` 负责一组配置加载的在途请求和取消代次。Gameplay 四域各持有自己的请求组，通过登记回调接管租约，拒绝或失败的登记由请求组归还本次租约。关闭某个领域不会停止另一组，配置退役和宿主退出仍由各自的 Manager 处理。主包不引用领域类型。
+
 ## Editor 与生成内容
 
 Editor 按 Runtime 所有者组织。`YLFramework.Editor.Common` 提供中立资产、Inspector、Scene、Settings、TreeView 和 Window 支撑；领域作者策略归所属选装包，例如 Gameplay 的 `Editor/Shared` 与 Overlap 的 `Editor/OverlapDetectorInspector.cs`。
 
 Module 生成输出为 `Assets/YLFrameworkData/Generated/Modules`，SO 创建助手默认为 `Assets/YLFrameworkData/ScriptableObjects`。作者工具须尊重 Undo、Prefab、只读包输入、未知输出与脏场景，不自动覆盖项目内容。详见 [Editor](Modules/Editor.md)和[UI 资产准备](Modules/UI.md#资产准备)。
+
+工作台由 `ResourceWorkbenchWindow` 协调页面与生命周期。编排页由 `ResourceWorkbenchQuery` 处理行查询与排序，`ResourceWorkbenchFocus` 处理键盘及模态焦点，交付页通过 `ResourceDeliveryChecks` 比对预览和构建上下文。Excel 作者工具的筛选、路径检查和提交由窗口之外的内部类型负责。HybridCLR 的公开构建入口保留阶段次序，环境、编译、AOT 验证、指纹、载荷归属和资源发布分别处理。
 
 Help 按显式类型与真实编译器 XML 构建索引。`Runtime/csc.rsp` 生成主体 XML，DOTween 有独立 XML 配置；`Library` 中的 XML 是生成物，不随包分发，缺失时只显示可反射声明，不伪造 API 说明，见 [Help](Modules/Help.md)。
 

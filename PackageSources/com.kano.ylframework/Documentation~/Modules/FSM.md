@@ -2,11 +2,17 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`。无需配置式 StateMachine 选装包。 |
+| 程序集 | `YLFramework.Runtime` |
+| 命名空间 | `YLFramework.FSM` |
+| 初始化 | 调用 `Fsm<TStateId>.Allocate()`，注册状态并 `SetUp`，由业务驱动更新。 |
+| 生命周期与释放 | 退出回调后调用 `RecycleToCache()`。业务释放自有状态持有的资源。 |
+
 ## 定位
 
-代码优先、轻量、方便在普通业务代码中快速使用的有限状态机，适用于玩家 / 敌人行为状态、UI 流程、技能阶段、交互状态、任务流程阶段与小型玩法逻辑。
-
-本模块**不提供可视化 FSM Editor**，也**不以大型状态图制作为目标**：没有 GraphView、节点编辑器、状态机资产、序列化状态图、Hierarchical FSM、State Stack、异步 / 线程安全等能力。需要这些能力时应使用专门的状态机或行为树方案。
+用 `Fsm<TStateId>` 在代码中声明状态、回调和转换，适用于需要由业务自行驱动的小型状态机。
 
 需要资产驱动状态和转换配置时，查看 [StateMachine 包手册（源码仓库当前文档）](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.state-machine/Documentation~/README.md)。两者独立：轻量 FSM 不读取状态机资产，也不需要 Module、统一 Manager 或公共 Root。调用方自行驱动并管理回收，关闭 Module 不会自动停止外部 FSM。
 
@@ -16,31 +22,42 @@
 - `Abstractions/`：`IState`、`IFsmOwner`、`MachineState`。
 - `Core/`：`Fsm<TStateId>`。
 - `States/`：`CustomState`、`AbstractState<TStateId>`。
-- namespace：`YLFramework.FSM`；程序集：`YLFramework.Runtime`。有 asmdef 的使用者引用 Runtime 即可。
 
 ## 快速使用
 
-使用 `using YLFramework.FSM;`。以下为业务方法内的调用片段，`State` 枚举放在类型声明中；提供宿主时，其类型应实现空标记接口 `IFsmOwner`，不需要宿主可省略 `Init`。
+如需宿主，请让宿主实现 `IFsmOwner` 并在注册状态前调用 `fsm.Init(owner)`。下面演示一次完整的创建、推进、暂停、恢复和回收过程。
+
+**完整示例** 保存为 `PatrolExample.cs`。调用 `PatrolExample.Run()`，两个状态各推进一次，返回 `2`。在游戏中通常由宿主逐帧调用 `Update()`，退出时回收。
 
 ```csharp
-enum State { Idle, Move, Attack }
+using YLFramework.FSM;
 
-var fsm = Fsm<State>.Allocate();
-fsm.Init(null);                                     // 可选；仅实现 IFsmOwner 的宿主才能传 this
+public static class PatrolExample
+{
+    private enum State { Idle, Move }
 
-fsm.State(State.Idle)
-   .OnEnter(() => { })
-   .OnUpdate(() => { })
-   .OnExit(() => { });
-fsm.State(State.Move).OnUpdate(() => { });
-fsm.State(State.Attack).OnEnter(() => { });
-
-fsm.SetUp(State.Idle);                              // 启动
-fsm.Update();                                       // 由业务每帧驱动
-fsm.ChangeState(State.Move);                        // 切换
-fsm.Pause();                                        // 暂停（当前状态 Exit）
-fsm.Continue();                                     // 恢复（重新 Enter）
-fsm.RecycleToCache();                               // 回收，之后不再使用该实例
+    public static int Run()
+    {
+        int updates = 0;
+        var fsm = Fsm<State>.Allocate();
+        try
+        {
+            fsm.State(State.Idle).OnUpdate(() => updates++);
+            fsm.State(State.Move).OnUpdate(() => updates++);
+            fsm.SetUp(State.Idle);
+            fsm.Update();
+            fsm.ChangeState(State.Move);
+            fsm.Pause();
+            fsm.Continue();
+            fsm.Update();
+            return updates;
+        }
+        finally
+        {
+            fsm.RecycleToCache();
+        }
+    }
+}
 ```
 
 ## 核心 API

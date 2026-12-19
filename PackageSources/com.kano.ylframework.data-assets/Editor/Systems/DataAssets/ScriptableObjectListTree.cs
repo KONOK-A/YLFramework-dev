@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
@@ -201,7 +200,9 @@ namespace YLFramework.Editor.DataAssets
                             ? string.IsNullOrWhiteSpace(data.configName) ? "（未命名）" : data.configName
                             : "（引用缺失）";
                         rect.xMax -= 4;
-                        DefaultGUI.Label(rect, FitName(name, rect.width), args.selected, args.focused);
+                        _content.text = name;
+                        ImGuiText.FitLabel(_content, EditorStyles.label, rect.width);
+                        DefaultGUI.Label(rect, _content.text, args.selected, args.focused);
                         _content.text = string.Empty;
                         _content.tooltip = data ? $"{name} · ID {data.id}\n{data.description}".TrimEnd()
                             : "使用「解除引用」移除此空槽。";
@@ -209,35 +210,6 @@ namespace YLFramework.Editor.DataAssets
                         break;
                 }
             }
-        }
-
-        private string FitName(string name, float width)
-        {
-            _content.text = name;
-            if (EditorStyles.label.CalcSize(_content).x <= width)
-            {
-                return name;
-            }
-
-            var starts = StringInfo.ParseCombiningCharacters(name);
-            int first = 1;
-            int last = starts.Length - 1;
-            string fitted = "…";
-            while (first <= last)
-            {
-                int length = (first + last) / 2;
-                _content.text = name.Substring(0, starts[length]) + "…";
-                if (EditorStyles.label.CalcSize(_content).x <= width)
-                {
-                    fitted = _content.text;
-                    first = length + 1;
-                }
-                else
-                {
-                    last = length - 1;
-                }
-            }
-            return fitted;
         }
 
         /// <summary>在树空白区域打开新条目创建菜单。</summary>

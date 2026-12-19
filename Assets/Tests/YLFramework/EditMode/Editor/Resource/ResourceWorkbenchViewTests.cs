@@ -1561,7 +1561,10 @@ namespace YLFramework.Tests.Resource
                 Assert.That(entries.itemsSource.Count, Is.Zero);
                 var add = view.Q<Button>("workbench-add-assets");
                 Selection.objects = Array.Empty<Object>();
+                window.Focus();
+                yield return WaitFor(() => EditorWindow.focusedWindow == window && !EditorApplication.isUpdating);
                 add.Focus();
+                yield return WaitFor(() => view.focusController.focusedElement == add);
                 Submit(add);
                 Assert.That(view.Q("workbench-add-asset-picker"), Is.Not.Null);
                 Assert.That(view.Q<Button>("workbench-apply-edit").enabledSelf, Is.False);
@@ -1580,11 +1583,16 @@ namespace YLFramework.Tests.Resource
                 Assert.That(picker.value, Is.EqualTo(settings.DefaultGroup.Name));
                 Submit(view.Q<Button>("workbench-cancel-edit"));
                 Submit(view.Q<Button>("workbench-group-" + group.Guid));
+                // 上一次拖放已由 AcceptDrag 接收，新手势重新提供自己的资源。
+                DragAndDrop.objectReferences = paths.Select(path => AssetDatabase.LoadMainAssetAtPath(path)).ToArray();
+                DragAndDrop.paths = Array.Empty<string>();
                 DropAssets(view.Q("workbench-entry-empty"));
                 picker = view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group");
                 Assert.That(picker.value, Is.EqualTo(group.Name));
-                yield return WaitFor(() => view.Q<Button>("workbench-apply-edit").enabledSelf);
+                yield return WaitFor(() => view.Q<Button>("workbench-apply-edit").enabledInHierarchy &&
+                    HasFocusWithin(view.Q("workbench-edit-preview")));
                 Submit(view.Q<Button>("workbench-apply-edit"));
+                Assert.That(view.Q("workbench-edit-preview"), Is.Null, "添加后应立即关闭预览并选中新条目。");
                 Assert.That(entries.selectedItems.Cast<ResourceWorkbenchQuery.Row>().Select(row => row.AssetGuid),
                     Is.EquivalentTo(guids));
                 Assert.That(view.Q<Button>("workbench-group-" + group.Guid).ClassListContains("yl-group-button-active"), Is.True);

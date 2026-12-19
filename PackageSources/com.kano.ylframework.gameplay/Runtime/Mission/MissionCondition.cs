@@ -182,17 +182,15 @@ namespace YLFramework.Mission
         /// <summary>
         /// 当条件满足时触发
         /// </summary>
-        /// <remarks>参数更新时先通知进度，再在未满足转为满足且版本仍有效时调用本委托。</remarks>
-        [NonSerialized]
-        [Tooltip("当条件满足时触发")]
-        public Action Met;
+        /// <remarks>先通知进度，再在未满足转为满足且版本仍有效时发布本事件。</remarks>
+        [field: NonSerialized]
+        public event Action Met;
 
         /// <summary>
         /// 参数更新并完成条件计算后同步触发，不要求进度数值确实变化。
         /// </summary>
-        [NonSerialized]
-        [Tooltip("当进度改变时触发")]
-        public Action<MissionCondition> ProgressValueChanged;
+        [field: NonSerialized]
+        public event Action<MissionCondition> ProgressValueChanged;
 
         #endregion
 

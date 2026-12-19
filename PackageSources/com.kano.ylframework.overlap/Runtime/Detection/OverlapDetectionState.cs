@@ -155,6 +155,102 @@ namespace YLFramework.Overlap
         }
     }
 
+    // 每个检测器独占一份。控制采样时钟和通知代次，不持有任何物理对象。
+    internal struct OverlapSamplingState
+    {
+        private double _elapsed;
+        private int _notificationDepth;
+        private OverlapExitReason? _deferredRelease;
+        private bool _clearObservers;
+
+        internal long Generation
+        {
+            get; private set;
+        }
+
+        internal void Invalidate() => Generation++;
+
+        internal void Restart()
+        {
+            _elapsed = 0;
+            Invalidate();
+        }
+
+        internal bool IsDue(float frequency, float delta)
+        {
+            if (!OverlapShape2D.IsFinite(frequency) || frequency <= 0)
+            {
+                // 非法序列化配置仍交给 Sample 的校验路径报告。
+                return true;
+            }
+
+            double interval = 1d / frequency;
+            _elapsed += delta;
+            if (_elapsed >= interval)
+            {
+                _elapsed %= interval;
+                return true;
+            }
+            return false;
+        }
+
+        // 先使旧周期失效。UnityEvent 的监听批次不可拆分，实际释放须等最外层批次退出。
+        internal bool TryBeginRelease(OverlapExitReason reason, out long generation)
+        {
+            generation = ++Generation;
+            if (_notificationDepth != 0)
+            {
+                _deferredRelease ??= reason;
+                return false;
+            }
+            _elapsed = 0;
+            return true;
+        }
+
+        internal bool DeferObserverClear()
+        {
+            if (_notificationDepth == 0)
+            {
+                return false;
+            }
+            _clearObservers = true;
+            return true;
+        }
+
+        internal void BeginNotification() => _notificationDepth++;
+
+        internal (OverlapExitReason? Reason, bool ClearObservers) EndNotification()
+        {
+            if (--_notificationDepth != 0)
+            {
+                return default;
+            }
+            var pending = (_deferredRelease, _clearObservers);
+            _deferredRelease = null;
+            _clearObservers = false;
+            return pending;
+        }
+    }
+
+    // 只在增删订阅时更新快照，派发中的订阅变更从下一批生效。
+    internal struct OverlapObservers<T> where T : Delegate
+    {
+        private T _callbacks;
+        private Delegate[] _snapshot;
+
+        internal Delegate[] Snapshot => _snapshot ?? Array.Empty<Delegate>();
+
+        internal void Add(T callback) => Set((T)Delegate.Combine(_callbacks, callback));
+
+        internal void Remove(T callback) => Set((T)Delegate.Remove(_callbacks, callback));
+
+        private void Set(T callbacks)
+        {
+            _callbacks = callbacks;
+            _snapshot = callbacks?.GetInvocationList();
+        }
+    }
+
     internal static class OverlapDetectionGeometry
     {
         internal static void Basis(Matrix4x4 matrix, Quaternion rotation, out Vector3 x, out Vector3 y,

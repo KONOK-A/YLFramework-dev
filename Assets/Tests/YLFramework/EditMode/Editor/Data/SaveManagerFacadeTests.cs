@@ -35,11 +35,20 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 var settings = SaveManager.DefaultSerializerSettings;
                 store.SaveObject(data, "record", item.SaveId);
                 store.SaveObject(data.Direct, "dictionary", item.SaveId);
-                store.SaveObject(data, "Record", item.SaveId);
                 Assert.That(store.LoadObject<Record>("record", item.SaveId), Is.SameAs(data));
+                store.SaveObject(data, "Record", item.SaveId);
                 Assert.That(store.LoadObject<Record>("Record", item.SaveId), Is.SameAs(data));
-                var cached = store.LoadObject<Record>("record", item.SaveId);
-                Assert.That(cached, Is.SameAs(data));
+
+                // 两种拼写共用一个缓存位置。切换拼写后，首次读盘的实例才是后续同名读取的缓存。
+                var reloaded = store.ReadObject<Record>("record", item.SaveId);
+                Assert.That(reloaded.IsCached, Is.False);
+                Assert.That(reloaded.Status, Is.EqualTo(SaveReadStatus.Success));
+                Assert.That(reloaded.Value, Is.Not.SameAs(data));
+                Assert.That(reloaded.Value.Direct["a"], Is.EqualTo(2));
+                Assert.That(reloaded.Value.Nested[7].Number, Is.EqualTo(6));
+                var cached = store.ReadObject<Record>("record", item.SaveId);
+                Assert.That(cached.IsCached, Is.True);
+                Assert.That(cached.Value, Is.SameAs(reloaded.Value));
                 Assert.That(JToken.DeepEquals(JToken.Parse(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(root, "SaveData/0/dictionary.json")))), JToken.Parse("{\"a\":2,\"b\":4}")), Is.True);
                 Assert.That(JToken.DeepEquals(JToken.Parse(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(Path.Combine(root, "SaveData/0/record.json")))), JToken.Parse("{\"Direct\":{\"a\":2,\"b\":4},\"Nested\":{\"7\":{\"Number\":6}}}")), Is.True);
                 data.Direct["a"] = -1;
@@ -48,6 +57,7 @@ namespace YLFramework.Tests.Extensions.Data.Save
                 store = SaveManager.Store;
                 var restored = store.LoadObject<Record>("record", item.SaveId);
                 Assert.That(restored, Is.Not.SameAs(data));
+                Assert.That(restored, Is.Not.SameAs(cached.Value));
                 Assert.That(restored.Direct["a"], Is.EqualTo(2));
                 Assert.That(restored.Nested[7].Number, Is.EqualTo(6));
                 Assert.That(store.LoadObject<SerializedDictionary<string, int>>("dictionary", item.SaveId)["b"], Is.EqualTo(4));

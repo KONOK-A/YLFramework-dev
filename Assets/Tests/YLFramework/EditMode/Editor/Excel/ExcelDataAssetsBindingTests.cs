@@ -61,33 +61,21 @@ namespace YLFramework.Tests.Extensions.Data
                 AssetDatabase.DeleteAsset(_folder);
             }
         }
-        private static object Adapter(string name, params object[] args)
-        {
-            var type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("YLFramework.Integrations.Excel.Editor.DataAssetsExcelCommands")).Single(t => t != null);
-            try
-            {
-                return type.GetMethod(name, BindingFlags.Public | BindingFlags.Static).Invoke(null, args);
-            }
-            catch (TargetInvocationException e)
-            {
-                throw e.InnerException;
-            }
-        }
         [Test]
         public void BaseListUsesBoundDerivedFieldsAndCreatesOwnedFolderOnlyAfterConfirmation()
         {
-            using (var plan = (IDisposable)Adapter("PreviewImport", _root, _workbook))
+            using (var plan = DataAssetsExcelCommands.PreviewImport(_root, _workbook))
             {
-                Assert.That(ExcelAuthoringTests.Errors(plan), Is.Empty);
+                Assert.That(plan.Errors, Is.Empty);
                 Assert.That(Directory.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(_entries)), Is.False);
-                Assert.That(ExcelAuthoringTests.Commit(plan, false), Is.EqualTo("Cancelled"));
+                Assert.That(plan.Commit(false), Is.EqualTo(ExcelCommitResult.Cancelled));
             }
             Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_folder + "/Root.asset")), Is.EqualTo(_original));
             Assert.That(Directory.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(_entries)), Is.False);
-            using (var plan = (IDisposable)Adapter("PreviewImport", _root, _workbook))
+            using (var plan = DataAssetsExcelCommands.PreviewImport(_root, _workbook))
             {
-                Assert.That(ExcelAuthoringTests.Errors(plan), Is.Empty);
-                Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Applied"));
+                Assert.That(plan.Errors, Is.Empty);
+                Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Applied));
             }
             Assert.That(_root.configs, Has.Count.EqualTo(1));
             Assert.That(_root.configs[0], Is.TypeOf<ExcelBoundDataFixture>());
@@ -100,12 +88,15 @@ namespace YLFramework.Tests.Extensions.Data
         [Test]
         public void BuiltInDataColumnsKeepTheirExistingWorkbookNames()
         {
-            var type = AppDomain.CurrentDomain.GetAssemblies()
-                .Select(assembly => assembly.GetType("YLFramework.Integrations.Excel.Editor.ExcelValues")).Single(value => value != null);
-            var columnName = type.GetMethod("ColumnName", BindingFlags.Static | BindingFlags.NonPublic);
-            Assert.That(columnName, Is.Not.Null);
-            Assert.That(columnName.Invoke(null, new object[] { typeof(ScriptableObjectData).GetField("configName") }), Is.EqualTo("config_name"));
-            Assert.That(columnName.Invoke(null, new object[] { typeof(ScriptableObjectData).GetField("description") }), Is.EqualTo("des"));
+            string workbook = Path.ChangeExtension(_workbook, ".columns.xlsx");
+            ExcelAuthoringTests.WriteWorkbook(workbook, new[] { "id", "config_name", "des" },
+                new[] { "int", "string", "string" }, new object[] { 1, "legacy name", "legacy description" });
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, workbook);
+            Assert.That(plan.Errors, Is.Empty);
+            Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Applied));
+            var row = _root.configs.Single();
+            Assert.That(row.configName, Is.EqualTo("legacy name"));
+            Assert.That(row.description, Is.EqualTo("legacy description"));
         }
 
         [Test]
@@ -114,10 +105,10 @@ namespace YLFramework.Tests.Extensions.Data
             _root.typeScriptGuid = "ffffffffffffffffffffffffffffffff";
             ScriptableObjectConfigsController.Save(_root);
             byte[] before = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_folder + "/Root.asset"));
-            using (var plan = (IDisposable)Adapter("PreviewImport", _root, _workbook))
+            using (var plan = DataAssetsExcelCommands.PreviewImport(_root, _workbook))
             {
-                Assert.That(ExcelAuthoringTests.Errors(plan).Any(e => e.Contains("typeScriptGuid")), Is.True);
-                Assert.That(ExcelAuthoringTests.Commit(plan, true), Is.EqualTo("Failed"));
+                Assert.That(plan.Errors.Any(e => e.Contains("typeScriptGuid")), Is.True);
+                Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Failed));
             }
             Assert.That(_root.configs, Is.Empty);
             Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_folder + "/Root.asset")), Is.EqualTo(before));
@@ -132,8 +123,8 @@ namespace YLFramework.Tests.Extensions.Data
             EditorUtility.SetDirty(second);
             ScriptableObjectConfigsController.Save(_root);
 
-            using var plan = (IDisposable)Adapter("PreviewImport", _root, _workbook);
-            Assert.That(ExcelAuthoringTests.Errors(plan),
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, _workbook);
+            Assert.That(plan.Errors,
                 Has.Some.Contains("第 2 行：ID 1 重复，首次出现在第 1 行。"));
         }
         [Test]
@@ -181,10 +172,10 @@ namespace YLFramework.Tests.Extensions.Data
         {
             Assert.That(typeof(ScriptableObjectConfigs).GetField("excel_path"), Is.Null);
             byte[] before = File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_folder + "/Root.asset"));
-            using (var plan = (IDisposable)Adapter("PreviewImport", _root, _workbook))
+            using (var plan = DataAssetsExcelCommands.PreviewImport(_root, _workbook))
             {
-                Assert.That(ExcelAuthoringTests.Errors(plan), Is.Empty);
-                Assert.That(ExcelAuthoringTests.Commit(plan, false), Is.EqualTo("Cancelled"));
+                Assert.That(plan.Errors, Is.Empty);
+                Assert.That(plan.Commit(false), Is.EqualTo(ExcelCommitResult.Cancelled));
             }
             Assert.That(EditorJsonUtility.ToJson(_root), Does.Not.Contain("excel_path"));
             Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_folder + "/Root.asset")), Is.EqualTo(before));
@@ -198,7 +189,7 @@ namespace YLFramework.Tests.Extensions.Data
             Directory.CreateDirectory(global::YLFramework.Testing.PackageTestPaths.Physical(Path.GetDirectoryName(output)));
             try
             {
-                Adapter("Export", _root, output);
+                DataAssetsExcelCommands.Export(_root, output);
                 Assert.That(File.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(output)), Is.True);
                 Assert.That(DataAssetsWorkbookMemory.TryGetPath(_root, out var remembered), Is.True);
                 Assert.That(remembered, Is.EqualTo(Path.GetFullPath(global::YLFramework.Testing.PackageTestPaths.Physical(output))));

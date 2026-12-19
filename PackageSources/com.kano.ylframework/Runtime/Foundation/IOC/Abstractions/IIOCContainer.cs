@@ -206,28 +206,7 @@ namespace YLFramework.DependencyInjection
         /// <returns>解析到非 null 结果返回 true。</returns>
         bool TryResolve(Type type, out object value, string name = null);
 
-        /// <summary>
-        /// 类型映射集合（服务类型 + 名称 → 实现类型）。
-        /// </summary>
-        TypeMappingCollection Mappings
-        {
-            get; set;
-        }
-
-        /// <summary>
-        /// 已注册实例集合。
-        /// </summary>
-        TypeInstanceCollection Instances
-        {
-            get; set;
-        }
-
-        /// <summary>
-        /// 关系映射集合（(TFor, TBase) → TConcrete）。
-        /// </summary>
-        TypeRelationCollection RelationshipMappings
-        {
-            get; set;
-        }
+        /// <summary>按需复制当前注册表。实例值保留原引用，不触发解析或成员注入。</summary>
+        IOCRegistrationSnapshot GetRegistrationSnapshot();
     }
 }

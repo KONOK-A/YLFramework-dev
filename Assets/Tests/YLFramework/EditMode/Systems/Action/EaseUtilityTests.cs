@@ -49,7 +49,7 @@ namespace YLFramework.Tests.Actions
                 Assert.That(method.IsGenericMethod, Is.False, name);
                 var parameters = method.GetParameters();
                 var isBack = name.EndsWith("Back", StringComparison.Ordinal);
-                var isBounce = name.EndsWith("Bounce", StringComparison.Ordinal);
+                var isBounce = name == nameof(EaseUtility.InBounce) || name == nameof(EaseUtility.OutBounce);
                 var isElastic = name.EndsWith("Elastic", StringComparison.Ordinal);
                 Assert.That(parameters.Length, Is.EqualTo(isElastic ? 5 : isBack || isBounce ? 4 : 3), name);
                 var requiredNames = new[] { "start", "end", "pos" };
@@ -190,14 +190,11 @@ namespace YLFramework.Tests.Actions
         }
 
         [Test]
-        public void LegacyBounceQuirksRemainCharacterizedNotApprovedAsCorrectCurves()
+        public void BounceKeepsBothHalvesOfTheOriginalCurveWithoutAnUnusedParameter()
         {
-            // AK-924: retain the local baseline until a separate behavior change is approved.
             Assert.That(EaseUtility.InBounce(0f, 1f, 1f), Is.EqualTo(0f));
-            Assert.That(EaseUtility.InOutBounce(0f, 1f, 0.25f, 1f),
-                Is.EqualTo(EaseUtility.InOutBounce(0f, 1f, 0.25f, 20f)));
-            Assert.That(EaseUtility.InOutBounce(0f, 1f, 0.75f, 1f),
-                Is.EqualTo(EaseUtility.InOutBounce(0f, 1f, 0.75f, 20f)));
+            Assert.That(EaseUtility.InOutBounce(0f, 1f, 0.25f), Is.EqualTo(-0.3828125f));
+            Assert.That(EaseUtility.InOutBounce(0f, 1f, 0.75f), Is.EqualTo(0.8828125f));
         }
 
         [Test]

@@ -62,6 +62,20 @@ namespace YLFramework.ActionTiming.Acceptance
         public string runToken;
         public string inputFingerprint;
         public string sourceCommit;
+        public static IReadOnlyList<string> ExpectedCases
+        {
+            get;
+        } = new[]
+        {
+            "Action.Arguments", "Action.Composition", "Action.GenericLeaseReuse", "Action.NamedReplace",
+            "Action.DirectCleanup", "Action.Clocks", "Action.OwnerLifetime", "Action.SceneGlobalLifetime",
+            "Action.Task", "Action.TaskCancelFault", "Action.Coroutine", "Action.Observable",
+            "Diagnostics.ThreadedLog", "Diagnostics.SenderFault", "Action.FadeNumeric", "Timing.Frames",
+            "Timing.ClocksPause", "Timing.FixedDelay", "Timing.ScopeReplaceGroupDispose",
+            "Timing.ReusableWaitDispose", "Timing.FaultReentrancy", "Timing.ComponentLifetime",
+            "Modules.ShutdownIsolation", "Cleanup.Ownership"
+        };
+
         private readonly List<IAction> _nodes = new();
         private readonly List<ActionHandle> _actions = new();
         private readonly List<TimerHandle> _timers = new();
@@ -76,6 +90,49 @@ namespace YLFramework.ActionTiming.Acceptance
         [UnityEngine.Scripting.Preserve]
         public sealed class OwnerBehaviour : MonoBehaviour
         {
+        }
+
+        // 模拟在业务清理返回后才标记结束的外部动作。
+        private sealed class LateCleanupAction : IAction
+        {
+            public ulong ActionId { get; set; } = 321;
+            public ActionStatus Status
+            {
+                get; set;
+            }
+            public bool IsPaused
+            {
+                get; set;
+            }
+            public bool IsDeinitialized
+            {
+                get; set;
+            }
+            internal int CleanupCount;
+            internal Action Cleanup;
+
+            public void Reset() => Status = ActionStatus.NotStart;
+            public void OnStart() => Status = ActionStatus.Started;
+            public void OnExecute(float dt)
+            {
+            }
+            public void OnFinish()
+            {
+            }
+
+            public void Deinit()
+            {
+                if (IsDeinitialized)
+                {
+                    return;
+                }
+
+                if (++CleanupCount == 1)
+                {
+                    Cleanup();
+                }
+                IsDeinitialized = true;
+            }
         }
 
         private struct Payload
@@ -178,7 +235,8 @@ namespace YLFramework.ActionTiming.Acceptance
                 report.cases = _cases.ToArray();
                 report.frameworkAssemblies = AppDomain.CurrentDomain.GetAssemblies().Select(assembly => assembly.GetName().Name)
                     .Where(name => name.StartsWith("YLFramework", StringComparison.Ordinal)).OrderBy(name => name, StringComparer.Ordinal).ToArray();
-                report.status = report.error == null && _cases.Count == 23 ? "Passed" : "Failed";
+                report.status = report.error == null && _cases.Count == ExpectedCases.Count &&
+                    ExpectedCases.All(_cases.Contains) ? "Passed" : "Failed";
                 var persisted = false;
                 try
                 {
@@ -276,6 +334,20 @@ namespace YLFramework.ActionTiming.Acceptance
             named.Cancel();
             Require(!Kit.ContainsNamed(this, "aot"), "Cancelled name remained registered.");
             Pass("Action.NamedReplace");
+
+            var lateCleanup = Own(new LateCleanupAction());
+            var controller = lateCleanup.Start(this);
+            ActionHandle sibling = default;
+            lateCleanup.Cleanup = () =>
+            {
+                sibling = Start(Own(Kit.Condition(() => false)).StartHandle(this));
+                Require(ReferenceEquals(controller.Action, lateCleanup), "Controller recycled during direct cleanup.");
+                controller.Deinit();
+            };
+            controller.Deinit();
+            Require(lateCleanup.CleanupCount == 1 && sibling.IsActive, "Reentrant cleanup ran twice or lost its sibling.");
+            sibling.Cancel();
+            Pass("Action.DirectCleanup");
 
             Time.timeScale = 0;
             var scaledDone = 0;

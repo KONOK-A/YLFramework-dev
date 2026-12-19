@@ -162,7 +162,7 @@ namespace YLFramework.Tests.Resource
         public IEnumerator ScopeClosesItsDeferredGateBeforeUnloadingAnEarlierOwnedScene()
         {
             using var scope = _system.CreateScope("two owned scene identities");
-            using var loadingText = _system.AcquireAsync<TextAsset>("ownership/message");
+            using var loadingText = _system.AcquireAssetAsync<TextAsset>("ownership/message");
             yield return Wait(() => loadingText.IsDone);
             var text = scope.Own(loadingText.TakeResult());
             using var creating = scope.InstantiateAsync("ownership/prefab");
@@ -965,7 +965,7 @@ namespace YLFramework.Tests.Resource
         public IEnumerator StopDrainsDeferredSceneInAnotherScopeAfterIndependentLeaseIsReturned()
         {
             var bootstrap = SceneManager.GetActiveScene();
-            using var assetRequest = _system.AcquireAsync<TextAsset>("ownership/message");
+            using var assetRequest = _system.AcquireAssetAsync<TextAsset>("ownership/message");
             yield return Wait(() => assetRequest.IsDone);
             using var independent = assetRequest.TakeResult();
 

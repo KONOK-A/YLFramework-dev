@@ -1,4 +1,3 @@
-using System;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -379,23 +378,14 @@ namespace YLFramework.Editor.Mission
 
         private void CreateNew()
         {
-            string folder = EditorUtility.OpenFolderPanel("选择任务配表目录", Application.dataPath, string.Empty);
-            if (string.IsNullOrEmpty(folder))
+            if (!GameplayWindowGUI.TrySelectTableFolder(this, "选择任务配表目录", out var path))
             {
-                return;
-            }
-
-            string path = FileUtil.GetProjectRelativePath(folder);
-            if (string.IsNullOrEmpty(path) || (path != "Assets" && !path.StartsWith("Assets/", StringComparison.Ordinal)) ||
-                !AssetDatabase.IsValidFolder(path))
-            {
-                ShowNotification(new GUIContent("请选择 Assets 内的目录。"));
                 return;
             }
 
             var table = CreateInstance<MissionsConfig>();
-            int maxStart = MissionsConfigController.GetAllConfigs().Select(item => item.startId).DefaultIfEmpty().Max();
-            table.startId = Mathf.Max(0, maxStart) + 1000;
+            table.startId = GameplayWindowGUI.NextTableStartId(
+                MissionsConfigController.GetAllConfigs().Select(item => item.startId));
             MissionsConfigController.CreateAsset(table, path);
             SetCurrentConfigs(table);
             ExitCurrentGui();

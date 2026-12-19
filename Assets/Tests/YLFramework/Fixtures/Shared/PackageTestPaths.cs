@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+#if UNITY_EDITOR
+using System.Linq;
+#endif
 
 namespace YLFramework.Testing
 {
@@ -14,6 +17,26 @@ namespace YLFramework.Testing
             return Path.GetFullPath(Path.Combine(repository, "PackageSources/com.kano.ylframework"));
 #endif
         }
+
+#if UNITY_EDITOR
+        /// <summary>按包内相对路径枚举实际安装的许可与第三方声明，预期清单由各包测试维护。</summary>
+        public static string[] LicenseNotices(string packageName)
+        {
+            string root = Physical("Packages/" + packageName);
+            return Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+                .Where(file => !file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
+                .Where(file =>
+                {
+                    string name = Path.GetFileName(file).ToLowerInvariant();
+                    return name.Contains("license", StringComparison.Ordinal) ||
+                        name.Contains("licence", StringComparison.Ordinal) ||
+                        name.Contains("thirdpartynotice", StringComparison.Ordinal) ||
+                        name.Contains("third-party-notice", StringComparison.Ordinal);
+                })
+                .Select(file => file.Substring(root.Length + 1).Replace('\\', '/'))
+                .ToArray();
+        }
+#endif
 
         public static string Physical(string path)
         {

@@ -2,9 +2,15 @@
 
 Gameplay 包含 Skill、Buff、Mission、Equipment 四个独立领域。ScriptableObject 资产保存共享定义，Manager 创建或登记运行实例；领域逻辑不把可变状态写回源资产，也不自动接管背包、属性、奖励发放或存档。
 
-## 前置与入口
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.gameplay` 依赖 `com.kano.ylframework`、`com.unity.addressables` 和 `com.unity.nuget.newtonsoft-json`。工作簿另装 `com.kano.ylframework.excel` 及其依赖 `com.kano.ylframework.data-assets`。 |
+| 程序集 | 按领域直接引用 `YLFramework.Skill`、`YLFramework.Buff`、`YLFramework.Mission`、`YLFramework.Equipment`。使用 Resource 时加 `YLFramework.Runtime`。作者工具位于仅限 Editor 的 `YLFramework.Gameplay.Editor`。 |
+| 命名空间 | 各域运行时命名空间与程序集同名，资源用 `YLFramework.Resource`。作者工具分别用 `YLFramework.Editor.Skill`、`YLFramework.Editor.Buff`、`YLFramework.Editor.Mission`、`YLFramework.Editor.Equipment`。 |
+| 初始化 | 在主线程用对应 Manager 的 `AddConfig` 登记已有根，或在应用启动 `ResourceStartup` 后等待 `LoadConfigAsync`，再创建实例。 |
+| 生命周期与释放 | 宿主退出时对技能、Buff、装备调用 `CloseHost`。登记方用 `RemoveConfig` 移除自己的根，全域退出才用 `Shutdown`。应用最后停止资源系统。 |
 
-安装主包和 `com.kano.ylframework.gameplay`，由 UPM 解析 Newtonsoft.Json。业务 asmdef 按实际使用引用下表的 Runtime 程序集；它们各自引用主包 Runtime，Buff / Mission 另显式引用 Json.NET，没有统一 Gameplay Runtime 总入口。
+## 前置与入口
 
 | 领域 | namespace / Runtime 程序集 | 配置根与入口 |
 | --- | --- | --- |
@@ -13,39 +19,50 @@ Gameplay 包含 Skill、Buff、Mission、Equipment 四个独立领域。Scriptab
 | 任务 | `YLFramework.Mission` | `MissionsConfig`、`MissionManager` |
 | 装备 | `YLFramework.Equipment` | `EquipmentsConfig`、`EquipmentManager` |
 
-所有作者工具属于 Editor-only 的 `YLFramework.Gameplay.Editor`，namespace 分别为 `YLFramework.Editor.Skill/Buff/Mission/Equipment`。普通作者流程不需要 Excel；四域配置也不继承 DataAssets 的根或条目。
+四域各有自己的 Manager，Buff 和 Mission 程序集另显式引用 Json.NET。普通作者流程不需要 Excel，四域配置也不继承 DataAssets 的根或条目。
+
+### 编辑器脚本筛选
+
+自定义编辑器可用 `TypeCache.GetTypesDerivedFrom<BuffConfigData>()` 或 `TypeCache.GetTypesDerivedFrom<MissionConfigData>()` 枚举条目派生类。需要基类时显式加入。若要创建实例，须排除抽象类和开放泛型。
+
+技能、Buff 和任务的运行脚本必须是可实例化的类型，具有公开无参构造函数。选择菜单和刷新绑定会排除抽象类、开放泛型和缺少此构造函数的脚本。可直接使用具体基类 `MissionBase` 和 `BuffBase`。`SkillBase` 是抽象类，需绑定具体派生类。
 
 ## 最小用法
 
-以 Mission 为例，在 `Assets/Create/YLFramework/玩法/任务配置` 创建根。打开 `YLFramework/玩法/任务配置` 创建 ID 1 的条目，绑定 `YLFramework.Mission.MissionBase` 或其具体派生类。参数与条件按任务需要配置并保存，然后把根赋给以下脚本。示例独占该根的登记责任。
+以 Mission 为例，在 `Assets/Create/YLFramework/玩法/任务配置` 创建根。打开 `YLFramework/玩法/任务配置` 创建 ID 1 的条目，绑定 `YLFramework.Mission.MissionBase` 或其具体派生类。参数与条件按任务需要配置并保存。
 
-```csharp
+**完整示例** 将 `MissionExample.cs` 挂到场景对象，把根赋给 `root`。本组件独占该根的登记责任，停用时按登记时的名称移除。
+
+```csharp refs=YLFramework.Mission
 using UnityEngine;
 using YLFramework.Mission;
 
 public sealed class MissionExample : MonoBehaviour
 {
     [SerializeField] private MissionsConfig root;
-    private bool registered;
+    private string registeredName;
 
     private void OnEnable()
     {
         MissionManager.AddConfig(root);
-        registered = true;
-        var mission = MissionManager.GetMission(root.name, 1);
-        if (mission != null)
+        registeredName = root.name;
+        var mission = MissionManager.GetMission(registeredName, 1);
+        if (mission == null)
         {
-            mission.State = MissionState.InProgress;
-            Debug.Log($"任务状态={mission.State}，进度={mission.Progress}");
+            Debug.LogError("未找到任务 1");
+            return;
         }
+        mission.State = MissionState.InProgress;
+        Debug.Log($"任务状态={mission.State}，进度={mission.Progress}");
     }
 
     private void OnDisable()
     {
-        if (registered)
+        if (registeredName != null)
         {
-            MissionManager.RemoveConfig(root.name);
-            registered = false;
+            var nameToRemove = registeredName;
+            registeredName = null;
+            MissionManager.RemoveConfig(nameToRemove);
         }
     }
 }
@@ -63,29 +80,42 @@ public sealed class MissionExample : MonoBehaviour
 | `Manager.LoadConfig(resources, address)` | 同步只增持 YL 已持有的根；冷资源抛 `ResourceException`，`Kind == ResourceError.InProgress` |
 | `await Manager.LoadConfigAsync(resources, address)` | 四个 Manager 均提供，返回 `Task`；异步取得并登记根，成功后由对应 Manager 持有独立 `AssetLease` |
 
-例如在 Unity 主线程 async 方法中初始化四域：
+只加载技能时，删除 Buff、Mission 和 Equipment 的调用及相应的 `using`。业务 asmdef 引用 `YLFramework.Skill` 与 `YLFramework.Runtime` 即可。
 
-```csharp
+**完整示例** 引用四个领域程序集和 `YLFramework.Runtime`。由管理四域登记的应用在 Unity 主线程执行 `await GameplayConfigLoader.LoadAsync(startup.Resources)`，其中 `startup` 是已启动的 `ResourceStartup`。
+
+```csharp refs=YLFramework.Runtime,YLFramework.Skill,YLFramework.Buff,YLFramework.Mission,YLFramework.Equipment
+using System.Threading.Tasks;
 using YLFramework.Buff;
 using YLFramework.Equipment;
 using YLFramework.Mission;
 using YLFramework.Resource;
 using YLFramework.Skill;
 
-// resources 是应用已启动的 ResourceStartup.Resources。
-await SkillManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/skills"));
-await BuffManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/buffs"));
-await MissionManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/missions"));
-await EquipmentManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/equipment"));
+public static class GameplayConfigLoader
+{
+    public static async Task LoadAsync(ResourceSystem resources)
+    {
+        await SkillManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/skills"));
+        await BuffManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/buffs"));
+        await MissionManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/missions"));
+        await EquipmentManager.LoadConfigAsync(resources, new ResourceAddress("game", "config/equipment"));
+    }
+}
 ```
 
 这些操作各自登记，不是四域事务；后一步失败不回滚前面的成功根。应用按自身登记记录收尾，不在异常处理中无条件关闭他人共用的领域。配置根租约不是 Task 的返回值，不对 Task 使用 `using`；由登记方 `RemoveConfig` 或对应 Manager `Shutdown()` 归还。条目借读根，运行时副本与实例责任仍按各域规则管理。
 
-同步入口不会查找或阻塞加载冷资产，也不因外部 Addressables 已加载就自动命中。确需同步登记时先异步预加载，调用时保持租约有效：
+每个 Manager 独立跟踪本域的在途请求。即使底层共享同一份加载，`Shutdown()` 也只取消本域等待。关闭后可以重新加载，旧请求不会把结果登记到新会话。重复登记或校验失败时，未接管的租约由本次加载归还。Mission 按本次登记记录接管租约，构造器中替换同名配表会使旧登记取消。
+
+同步入口不会查找或阻塞加载冷资产，也不因外部 Addressables 已加载就自动命中。
+
+**方法片段** 可替换上例 `LoadAsync` 中的技能加载语句，沿用该方法的 `using` 和 `resources`。预加载失败会向等待方抛出异常，登记成功后仍由应用负责移除配置。
 
 ```csharp
-using var warm = await resources.AcquireAsync<SkillsConfig>("game/config/skills");
-SkillManager.LoadConfig(resources, new ResourceAddress("game", "config/skills"));
+var address = new ResourceAddress("game", "config/skills");
+using var warm = await resources.AcquireAssetAsync<SkillsConfig>(address);
+SkillManager.LoadConfig(resources, address);
 // Manager 已增持自己的根租约；warm 释放不移除登记。
 ```
 
@@ -102,16 +132,16 @@ Manager 不返回 DataAssets 式的每消费者登记 token。配置登记和移
 宿主实现 `IEquippableSkill`，稳定持有已初始化的 `Dictionary<int, SkillBase> Skills`，并实现 `CanRelease()`。配置条目 `skillClassFullName` 绑定有 public 无参构造的具体 `SkillBase` 派生类。
 
 1. `SkillManager.AddSkills(host, id)` 分配池化运行技能和独立配置副本，挂接宿主并接入更新后调用 `OnAdd`；回调中移除或关闭可使返回值为 null。
-2. 调用实例 `Release()`，检查 `ReleaseSkillStatus`，而非只看对象存在。它检查挂接、宿主许可、正在释放、冷却、自身条件和并行限制。
+2. 调用实例 `Release()` 并检查返回的 `ReleaseSkillStatus`。每次调用只做一轮释放检查，被拒绝时直接返回本轮的限制原因。它检查挂接、宿主许可、正在释放、冷却、自身条件和并行限制。
 3. `RemoveSkills` 移除指定技能，宿主结束用 `CloseHost(host)`；源配置由登记方 `RemoveConfig(root)`，全域退出用 `Shutdown()`。
 
 释放状态在回调前更新。持续时间达到后仍须 `IsComplete()` 允许才自然结束，冷却只在非释放状态推进。`IsCooldown == true` 表示冷却已完成，可释放；`ReleasingProgress` 在结束时清零，不能据它判断技能是否已经结束。
 
 `Cancel()` 受 `ActiveCancellation` 限制，`Interrupt()` 强制中断且不发自然完成通知；两者不直接清除冷却。并行技能允许双方任一运行列表声明对方 ID。运行计时和取消设置由定义初始化，之后修改配置字段不自动同步这些运行值。
 
-回调同步执行，异常会中断相应通知链；版本检查识别移除和池复用，不是任意重入隔离保证。批量添加 / 移除逐项执行，中途失败不承诺回滚已成功项。
+回调同步执行，异常会中断相应通知链；技能按挂接和施放轮次检查回调结果。释放中断、移除或重新施放后，旧的更新与完成判定不再作用于新一轮。批量添加 / 移除逐项执行，中途失败不承诺回滚已成功项。
 
-Skill/Buff的三阶段派发使用独立的作用域集合快照，嵌套派发不共享可写缓冲，退出或异常均归还临时集合。实例仍由领域的版本与最外层延迟队列管理，不能改用通用池租约替代；公开返回给调用方的查询集合不会自动回池。预热后的快照分配与发行耗时分别测量，不承诺业务回调、配置复制或整个Player零GC。
+Skill 和 Buff 在每次更新开始时确定本次遍历的实例。嵌套更新不会改写外层遍历范围。移除后的实例由对应 Manager 归还，业务侧不要手动回收。调用方持有的查询列表由调用方管理。
 
 ## Buff 与效果
 
@@ -121,7 +151,9 @@ Skill/Buff的三阶段派发使用独立的作用域集合快照，嵌套派发�
 - `Additive` 保留多个同 ID 实例，分别计时，不自动合并为层数计数器。持续时间小于等于 0 时不按时间自动移除。
 - 添加时复制定义及每项效果，重复效果引用仍保留为重复项。列表与效果索引先提交，再调用实例 `OnAdd`；仍有效时才通知宿主 `OnAddBuff`。
 - 宿主或实例拒绝、宿主失效、回调中移除时可返回 null；同宿主同 ID 的嵌套添加抛错。回调失败会清理本域挂接，不撤销外部业务副作用。
-- `ContainsEffect` 查询效果 ID，`GetEffects<T>` / `GetEffectsByType<T>` 先清空再写入调用方列表，按效果具体 CLR 类型、ID 或业务分类筛选，不复制或去重；引用只在所属 Buff 有效时使用。`EffectData` 只是定义，不自动执行增益。
+- `ContainsEffect(host, id)` 只查询效果 ID 是否存在。`EffectData` 描述效果定义，实际增益由业务实现。
+- `GetEffects<T>(host, results)` 收集所有符合 `effect is T` 的效果，包括 `T` 的派生类型。带 `id` 的重载还要求 `effect.id == id`。`GetEffectsByType<T>(host, results, type)` 则同时要求 `effect.type == type`，其中 `type` 是业务分类编号。
+- 这三个列表查询都先清空调用方的 `results`，再写入匹配的运行时引用。重复项保留，引用只在所属 Buff 有效期间使用。
 - 用 `RemoveBuff` 或实例 `Remove()` 结束单项，宿主结束用 `CloseHost`，全域退出用 `Shutdown`。`userData` 的释放由业务自己负责。
 
 `OnRemoveBuff` 期间实例已出列表但尚未归还，只在回调内读取本次数据，不能保留引用等待下一帧。效果与 Buff 的可变业务行为由实现方自行应用和撤销。
@@ -133,6 +165,8 @@ Skill/Buff的三阶段派发使用独立的作用域集合快照，嵌套派发�
 `MissionBase.State` 为 `NotStarted/InProgress/Completed`。进入 `InProgress` 绑定条件监听并立即校验；非空条件全部满足才自动完成，多条件 `Progress` 是各条件进度的乘积，不是平均值。`rewards` 仅保存奖励定义，不执行发奖。
 
 通过 `SetBool/SetInt/SetFloat`、`AddInt/AddFloat` 更新运行参数，用对应 getter 读取。Manager 执行 `onlySetInProgress` 和 `onlySetLarger` 约束；直接写 `MissionParameter.Value` 不检查这些策略，`SetValueWithoutNotify` 更不会重算条件或通知。
+
+`MissionCondition.Met` 和 `MissionCondition.ProgressValueChanged` 是 C# 事件。保存自己的处理器，用 `+=` 订阅并在结束监听时用 `-=` 退订。
 
 条件驱动完成时，`resetParamOnCompleted` 控制完成后对未被其他执行中任务引用的参数归零；直接将 `State` 设为 `Completed` 不执行这段条件完成重置。状态、进度和参数通知同步执行，业务必须避免让副作用重复触发。
 
@@ -148,17 +182,18 @@ Mission 没有宿主 `CloseHost`。`Reset(rootName)` 保留登记和租约，但
 2. `Equip(host, equipment)` 返回 `EquipState`；同一实例已有挂载时返回 `AlreadyEquipped`，同 ID 的不同实例可以同时装备。`CreateAndEquip` 合并创建与尝试挂接。
 3. `Unequip(equipment, false)` 卸下但保留可重装的自有实例；默认 `destroy == true` 会安排归还。最终用 `DestroyEquipment`、移除所属根或 `Shutdown` 归还保留实例。
 
-Asset 冷路径使用返回 `Task<IEquipment>` 的 `CreateEquipmentAsync(id)` 或 `CreateAndEquipAsync(host, id)`。它们先 `AcquireAsync`，再用已持有 Prefab 进入同一套 `Rent` 与生命周期路径，不改成每次强制新建：
+首次加载 Asset 装备时，调用返回 `Task<IEquipment>` 的 `CreateEquipmentAsync(id)` 或 `CreateAndEquipAsync(host, id)`。入口会先异步取得 Prefab，再通过 `Rent` 复用或创建实例。
+
+**方法片段** 在 Unity 主线程的 `async Task` 方法中使用。引入 `YLFramework.Equipment`，传入已初始化 `Equipments` 集合的 `IEquippable host`。先登记包含 ID `1001` 的装备配置，或将示例 ID 换成实际值。Asset 装备还需应用先启动当前 Resource 会话，即使配置根由 `AddConfig` 直接登记。调用方处理取消和异常，宿主退出时调用 `EquipmentManager.CloseHost(host)`。
 
 ```csharp
-// 先 await EquipmentManager.LoadConfigAsync(...)；host 由业务提供并初始化 Equipments。
 var equipment = await EquipmentManager.CreateAndEquipAsync(host, 1001);
 if (equipment == null)
 {
-    // 本次业务许可拒绝或挂接未成功，不是资源加载错误的替代结果。
+    UnityEngine.Debug.Log("宿主拒绝装备或挂接未成功");
     return;
 }
-// 宿主退出时 EquipmentManager.CloseHost(host)，不保留已归还的 equipment 引用。
+UnityEngine.Debug.Log("已装备 1001");
 ```
 
 `CreateEquipment/CreateAndEquip` 保留 Script 和已加载 Prefab 的同步热路径；Asset 未命中热资源时抛 `ResourceException`，`Kind == ResourceError.InProgress`，应改异步入口或显式先预载。冷地址错误、组件数不等于 1、配置/生命周期异常均明确失败，不静默转换为 null。
@@ -215,7 +250,7 @@ ProjectSettings/YLFramework/Core/YLFramework.Editor.Buff.BuffSystemSettings.asse
 - 宿主停用、销毁或场景结束时明确处理本方实例；普通 CLR 宿主必须显式调用关闭入口。`CloseHost` 不销毁宿主，完整收尾后可再次装备；Equipment 的回调屏障与延迟归还见上文。
 - 关闭顺序是先停止业务借读和新建请求，再用 `CloseHost` 收尾 Skill / Buff / Equipment 宿主，登记方移除自己持有的配置；只有全域退出才调用对应 `Shutdown()`。Mission 没有 `CloseHost`，用 `RemoveConfig` 或全域 `Shutdown`。
 - 各 Manager 的 `Shutdown` 仅取消自己的在途配置加载并归还本域更新、池、回调和独立根租约；不会取消另一域加载或停止共享 Resource。装备配置根保留到相关实例及收尾责任结束，不能提前释放定义。
-- 最后由应用等待 `ResourceStartup.StopAsync()`。仍有其他消费者的独立租约时可返回 `Busy`，应归还责任后重试，不强卸载。关闭业务 Module 或 Resource Scope 都不等于清除这些业务 registry；Scope 不是 `RemoveConfig/Shutdown` 的替代。
+- 关闭业务 Module 或 Resource Scope 后，配置登记方仍须调用对应的 `RemoveConfig` 或 `Shutdown`。最后由应用执行 `await startup.StopAsync()`。若其他消费者仍持有独立租约，等待会抛出 `ResourceException`。仅在 `Kind == ResourceError.Busy` 时，通知持有人归还阻塞租约，等归还完成后用原 `ResourceStartup` 重试。
 - 运行实例和回调引用仅在当前挂接 / checkout 有效，结束后不得保留作后续调用。退订业务监听与释放业务 `UserData` 仍由订阅者 / 创建者负责。
 - 配置类型错误、ID 冲突、缺失参数、非法宿主或关闭期间新增责任会按各 API 合同拒绝。异步登记失败只归还本次取得的根租约，不移除其他成功配置；Manager 关闭取消自己的等待，迟到结果不重新登记。清理可能在尝试其余对象后汇总异常；记录并修复原因，不通过重写源定义掩盖失败。
 - 资源按官方 Addressables 内容流程与 Player 配套构建、发布和验证，不维护另一套私有 Catalog / 摘要；一次 Editor 成功不代表任意 SDK、平台或 Player 后端已验证。

@@ -2,6 +2,14 @@
 
 > [文档首页](../README.md) · [架构总览](../Architecture.md) · [Action](Action.md) · [Audio](Audio.md)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` |
+| 程序集 | `YLFramework.Editor`，仅供 Editor 扩展引用。 |
+| 命名空间 | `YLFramework.Editor.Help` |
+| 初始化 | 用 `YLFramework/帮助` 查看手册。自定义提供方在 `[InitializeOnLoad]` 静态构造中注册。 |
+| 生命周期与释放 | 长期注册随 Editor 域存在。临时提供方结束时调用 `HelpRegistry.Unregister(id)`。 |
+
 ## 模块定位
 
 HelpKit 是 Unity Editor 内的只读帮助窗口基础设施：项目模块显式注册帮助内容，窗口统一提供“使用指南 / API 参考 / 关于”三个页签；API 声明来自编译元数据。Action 的成员说明来自 Runtime XML。
@@ -42,7 +50,7 @@ Runtime / Editor 主体的 `autoReferenced` 为 true；具体程序集依赖见[
 
 1. [`HelpRegistry.cs`](../../Editor/Help/HelpRegistry.cs)：模块接入协议。
 2. [`HelpModel.cs`](../../Editor/Help/HelpModel.cs)：内容模型。
-3. [`HelpWindow.cs`](../../Editor/Help/HelpWindow.cs)：窗口与 `Open(moduleId)` 入口。
+3. [`HelpWindow.cs`](../../Editor/Help/HelpWindow.cs)：窗口与 `Open(moduleId)` 入口。导航历史、阅读区、成员列表、代码展示与样式由同一窗口的分部文件组织。`HelpResultFilter` 处理筛选和排序，`HelpMemberPresentation` 从编译元数据生成成员说明。
 4. [`Api/HelpApiIndex.cs`](../../Editor/Help/Api/HelpApiIndex.cs)：索引、声明 / 签名与合并。
 5. [`Api/HelpXmlDocumentation.cs`](../../Editor/Help/Api/HelpXmlDocumentation.cs)：XML 成员 ID 与 `inheritdoc`。
 
@@ -72,7 +80,7 @@ Runtime / Editor 主体的 `autoReferenced` 为 true；具体程序集依赖见[
 - 内容扩展：`HelpPage` / `HelpBlock` 工厂方法；`XmlPaths` 指定实际编译器 XML；通用 `Documentation` 是显式可选覆盖能力，不要求每个提供方维护一套成员模板。`CollapsedGuideGroups` / `CollapsedApiGroups` 控制初始折叠。
 - 无渲染扩展点：窗口与渲染为固定 IMGUI 实现，相关类型多为 internal。
 
-最小提供方放在 Editor 程序集中，显式登记指南内容；需要 API 索引时再填入 `ApiTypes`：
+**完整示例** 将 `InventoryHelp.cs` 放入 Editor 程序集。编译后在 `YLFramework/帮助` 中选择「背包」。需要生成 API 索引时再配置 `ApiTypes`。
 
 ```csharp
 using UnityEditor;

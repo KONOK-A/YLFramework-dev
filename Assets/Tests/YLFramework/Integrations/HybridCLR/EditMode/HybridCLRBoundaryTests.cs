@@ -28,7 +28,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             Assert.That(package.source, Is.EqualTo(PackageSource.Git));
             var declared = JObject.Parse(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical("Packages/manifest.json")))["dependencies"][PackageName].Value<string>();
             var locked = JObject.Parse(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical("Packages/packages-lock.json")))["dependencies"][PackageName];
-            Assert.DoesNotThrow(() => HybridCLRBuildPipeline.ValidateGitProvenance(package.version, package.source.ToString(), declared,
+            Assert.DoesNotThrow(() => HybridCLRBuildEnvironment.ValidateGitProvenance(package.version, package.source.ToString(), declared,
                 locked.Value<string>("source"), locked.Value<string>("version"), locked.Value<string>("hash"), package.git?.revision, package.git?.hash));
         }
 
@@ -140,8 +140,8 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                          "UnityEngine.TestRunner", "UnityEditor.TestRunner", "YLFramework.Tests.Fixtures" }
                      : new[] { "YLFramework.Runtime", "YLFramework.HybridCLR", "Unity.Addressables", "Unity.ResourceManager", "UnityEngine.TestRunner", "YLFramework.Tests.Fixtures" })
                  : (editorOnly
-                      ? new[] { "YLFramework.Runtime", "YLFramework.Editor", "YLFramework.HybridCLR", "HybridCLR.Runtime", "HybridCLR.Editor", "Unity.Addressables", "Unity.Addressables.Editor", "Unity.ResourceManager" }
-                     : new[] { "YLFramework.Runtime", "HybridCLR.Runtime", "Unity.Addressables" });
+                      ? new[] { "YLFramework.Runtime", "YLFramework.Editor", "YLFramework.HybridCLR", "HybridCLR.Editor", "Unity.Addressables", "Unity.Addressables.Editor", "Unity.ResourceManager" }
+                     : new[] { "YLFramework.Runtime", "HybridCLR.Runtime" });
             Assert.That(definition["references"].Values<string>(), Is.EquivalentTo(expectedReferences));
             var expectedPrecompiled = new[] { "Newtonsoft.Json.dll" }
                 .Concat(test ? new[] { "nunit.framework.dll" } : Array.Empty<string>())

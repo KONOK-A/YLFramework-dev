@@ -31,11 +31,10 @@ namespace YLFramework.Audio
         {
             _resources.RequireAvailable();
             var address = new ResourceAddress(ProjectId, key);
-            string resourceKey = address.ProjectId + "/" + address.Path;
-            if (!_resources.TryAcquireLoaded<AudioClip>(resourceKey, out var lease))
+            if (!_resources.TryAcquireLoaded<AudioClip>(address, out var lease))
             {
                 throw new ResourceException(ResourceError.InProgress,
-                    "The AudioClip is not loaded. Preload it or use LoadAsync: " + resourceKey);
+                    "The AudioClip is not loaded. Preload it or use LoadAsync: " + address.ToKey());
             }
             return Wrap(lease);
         }
@@ -51,7 +50,7 @@ namespace YLFramework.Audio
                 throw new ArgumentNullException(nameof(completed));
             }
 
-            var request = _resources.AcquireAsync<AudioClip>(new ResourceAddress(ProjectId, key));
+            var request = _resources.AcquireAssetAsync<AudioClip>(new ResourceAddress(ProjectId, key));
             IUnregister observer = null;
             var finished = false;
             var lastProgress = -1f;

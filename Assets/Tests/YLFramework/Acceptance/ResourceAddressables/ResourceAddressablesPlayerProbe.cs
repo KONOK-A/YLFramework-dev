@@ -333,7 +333,7 @@ namespace YLFramework.Acceptance
                 TextAsset first = null;
                 for (int index = 0; index < 4; index++)
                 {
-                    using var reading = a.LoadAsync<TextAsset>(TextKey);
+                    using var reading = a.LoadAssetAsync<TextAsset>(TextKey);
                     yield return Wait(reading);
                     var value = reading.TakeResult();
                     Require(value && value.text == "local:" + _build.buildToken, "The actual built local TextAsset differs.");
@@ -342,14 +342,14 @@ namespace YLFramework.Acceptance
                 }
                 Require(_system.GetDiagnostics().Leases.Count(item => item.Key == TextKey && item.Owner == a.OwnerLabel) == 1,
                     "Repeated Scope reads accumulated YL leases.");
-                using var otherReading = b.LoadAsync<TextAsset>(TextKey);
+                using var otherReading = b.LoadAssetAsync<TextAsset>(TextKey);
                 yield return Wait(otherReading);
                 Require(ReferenceEquals(first, otherReading.TakeResult()), "Independent scopes must share the official asset, not a clone.");
                 Require(_system.GetDiagnostics().Leases.Count(item => item.Key == TextKey && !item.Internal) == 2,
                     "Two scopes must own two independent references.");
                 _checks.Add("ScopeReadOnce");
 
-                using var acquiring = _system.AcquireAsync<TextAsset>(TextKey);
+                using var acquiring = _system.AcquireAssetAsync<TextAsset>(TextKey);
                 yield return Wait(acquiring);
                 using var independent = acquiring.TakeResult();
                 using var retained = independent.Retain("player independent retained lease");
@@ -360,7 +360,7 @@ namespace YLFramework.Acceptance
                 yield return VerifyProviderProgressReentrantCancel();
                 _checks.Add("ProviderProgressReentrantCancel");
 
-                using (var prefabRequest = _system.AcquireAsync<GameObject>(PrefabKey))
+                using (var prefabRequest = _system.AcquireAssetAsync<GameObject>(PrefabKey))
                 {
                     yield return Wait(prefabRequest);
                     using var prefab = prefabRequest.TakeResult();
@@ -457,7 +457,7 @@ namespace YLFramework.Acceptance
                 finally { Addressables.Release(size); }
                 Require(_report.round == 1 ? _report.downloadBytesBefore > 0 : _report.downloadBytesBefore == 0,
                     "Official download sizing did not reflect the real persistent cache.");
-                using (var cachedReading = a.LoadAsync<TextAsset>(CachedKey))
+                using (var cachedReading = a.LoadAssetAsync<TextAsset>(CachedKey))
                 {
                     yield return Wait(cachedReading);
                     Require(cachedReading.TakeResult().text == "cached:" + _build.buildToken, "The actual remote bundle bytes differ.");
@@ -479,7 +479,7 @@ namespace YLFramework.Acceptance
                 Require(busy.Status == ResourceRequestStatus.Failed && busy.Error?.Kind == ResourceError.Busy &&
                     _startup.OwnsResourceSystem && ReferenceEquals(_startup.Resources, _system) && retained.IsValid && !b.IsDisposed,
                     "Stop must report Busy without destroying independent owners or their scope parents.");
-                using var rejected = _system.AcquireAsync<TextAsset>(TextKey);
+                using var rejected = _system.AcquireAssetAsync<TextAsset>(TextKey);
                 yield return Wait(rejected);
                 Require(rejected.Status != ResourceRequestStatus.Succeeded && !_system.IsAvailable,
                     "A Busy stop must freeze new work.");
@@ -540,7 +540,7 @@ namespace YLFramework.Acceptance
             Addressables.AddResourceLocator(locator);
             try
             {
-                using var request = _system.AcquireAsync<TextAsset>(key);
+                using var request = _system.AcquireAssetAsync<TextAsset>(key);
                 provider.Cancel = request.Cancel;
                 int notifications = 0;
                 request.Completed += _ => notifications++;
@@ -551,7 +551,7 @@ namespace YLFramework.Acceptance
                     provider.Releases == 0, "Reentrant provider progress repeated cancellation or released the pending handle.");
                 provider.Complete();
                 yield return Until(() => provider.Releases == 1);
-                using var next = _system.AcquireAsync<TextAsset>(TextKey);
+                using var next = _system.AcquireAssetAsync<TextAsset>(TextKey);
                 yield return Wait(next);
                 using var lease = next.TakeResult();
                 Require(_system.IsAvailable && lease.IsValid && lease.Asset.text == "local:" + _build.buildToken &&
@@ -595,7 +595,7 @@ namespace YLFramework.Acceptance
             try
             {
                 using var preview = _system.CreateScope("player preview");
-                using var load = preview.LoadAsync<UnityEngine.Object>(key);
+                using var load = preview.LoadAssetAsync<UnityEngine.Object>(key);
                 yield return Wait(load);
                 var asset = load.TakeResult();
                 Require(asset && !(asset is Texture) && ReferenceEquals(asset, provider.Asset) && provider.Releases == 0,
@@ -626,7 +626,7 @@ namespace YLFramework.Acceptance
 #if YL_RESOURCE_ADDRESSABLES_ACCEPTANCE && !UNITY_EDITOR
             yield return VerifyPackedSprite(Published.ResourceNames.Addresses.AcceptancePublishedPackedSprite);
 
-            using var exact = _system.AcquireAsync<UnityEngine.Object>(Published.ResourceNames.Addresses.AcceptanceText);
+            using var exact = _system.AcquireAssetAsync<UnityEngine.Object>(Published.ResourceNames.Addresses.AcceptanceText);
             yield return Wait(exact);
             using var main = exact.TakeResult();
             Require(main.Asset is TextAsset text && text.text == "local:" + _build.buildToken,
@@ -640,12 +640,12 @@ namespace YLFramework.Acceptance
                 "The generated label must load both authored objects, excluding the disabled label output.");
 
             var reference = new AssetReferenceT<TextAsset>(_build.guidOnlyKey);
-            using var loadingGuid = _system.AcquireAsync(reference);
+            using var loadingGuid = _system.AcquireAssetByReferenceAsync(reference);
             yield return Wait(loadingGuid);
             using var guidOnly = loadingGuid.TakeResult();
             Require(guidOnly.Asset.text == "guid-only:" + _build.buildToken, "The published AssetReference key resolved the wrong asset.");
 
-            using var loadingAddress = _system.AcquireAsync<TextAsset>(Published.ResourceNames.Addresses.AcceptancePublishedAddressOnly);
+            using var loadingAddress = _system.AcquireAssetAsync<TextAsset>(Published.ResourceNames.Addresses.AcceptancePublishedAddressOnly);
             yield return Wait(loadingAddress);
             using var addressOnly = loadingAddress.TakeResult();
             Require(addressOnly.Asset.text == "address-only:" + _build.buildToken, "Suppressing a GUID must not suppress its published address.");
@@ -653,7 +653,7 @@ namespace YLFramework.Acceptance
             foreach (var key in new[] { SuppressedAddress, new AssetReferenceT<TextAsset>(_build.suppressedGuidKey).RuntimeKey.ToString(),
                 SuppressedLabel, ExcludedAddress, "unassigned-publication-label" })
             {
-                using var missing = _system.AcquireAsync<TextAsset>(key);
+                using var missing = _system.AcquireAssetAsync<TextAsset>(key);
                 yield return Wait(missing);
                 Require(missing.Status == ResourceRequestStatus.Failed && missing.Error?.Kind == ResourceError.AddressNotFound,
                     "A disabled or unused key must be absent from the packed Player: " + key);
@@ -707,13 +707,13 @@ namespace YLFramework.Acceptance
             AssetLease<UnityEngine.Object> broad = null;
             try
             {
-                yield return ObservePackedSpriteAcquisition(_system.AcquireAsync<Texture2D>(address),
+                yield return ObservePackedSpriteAcquisition(_system.AcquireAssetAsync<Texture2D>(address),
                     evidence.texture = new PackedSpriteAcquisition { key = address }, lease => texture = lease);
-                yield return ObservePackedSpriteAcquisition(_system.AcquireAsync<Sprite>(address),
+                yield return ObservePackedSpriteAcquisition(_system.AcquireAssetAsync<Sprite>(address),
                     evidence.sprite = new PackedSpriteAcquisition { key = address }, lease => sprite = lease);
-                yield return ObservePackedSpriteAcquisition(_system.AcquireAsync<UnityEngine.Object>(address),
+                yield return ObservePackedSpriteAcquisition(_system.AcquireAssetAsync<UnityEngine.Object>(address),
                     evidence.broad = new PackedSpriteAcquisition { key = address }, lease => broad = lease);
-                yield return ObservePackedSpriteAcquisition(_system.AcquireAsync(named),
+                yield return ObservePackedSpriteAcquisition(_system.AcquireAssetByReferenceAsync(named),
                     evidence.namedSprite = new PackedSpriteAcquisition { key = evidence.namedSpriteKey }, lease => namedSprite = lease);
 
                 evidence.spriteUsesAcquiredTexture = sprite != null && texture != null && sprite.Asset.texture == texture.Asset;
@@ -901,7 +901,7 @@ namespace YLFramework.Acceptance
             {
                 using var scope = _system.CreateScope("scope-close-" + count);
                 var assets = new HashSet<int>();
-                var requests = Enumerable.Range(0, count).Select(index => scope.LoadAsync<TextAsset>(ScopeCloseKey(index))).ToArray();
+                var requests = Enumerable.Range(0, count).Select(index => scope.LoadAssetAsync<TextAsset>(ScopeCloseKey(index))).ToArray();
                 try
                 {
                     yield return Until(() => requests.All(request => request.IsDone));
@@ -1191,7 +1191,7 @@ namespace YLFramework.Acceptance
                     TextAsset value = null;
                     for (int read = 0; read < borrows; read++)
                     {
-                        using var reading = scope.LoadAsync<TextAsset>(TextKey);
+                        using var reading = scope.LoadAssetAsync<TextAsset>(TextKey);
                         row.loadCalls++;
                         if (!reading.IsDone) yield return Wait(reading);
                         var next = reading.TakeResult();
@@ -1230,7 +1230,7 @@ namespace YLFramework.Acceptance
                             handles[i] = Addressables.LoadAssetAsync<TextAsset>(ParallelKey);
                             row.AcquireOwner();
                         }
-                        else requests[i] = _system.AcquireAsync<TextAsset>(ParallelKey);
+                        else requests[i] = _system.AcquireAssetAsync<TextAsset>(ParallelKey);
                         row.loadCalls++;
                     }
                     for (int i = 0; i < abandon; i++)
@@ -1404,7 +1404,7 @@ namespace YLFramework.Acceptance
                 }
                 else
                 {
-                    using var acquiring = _system.AcquireAsync<GameObject>(PrefabKey);
+                    using var acquiring = _system.AcquireAssetAsync<GameObject>(PrefabKey);
                     yield return Wait(acquiring);
                     prefab = acquiring.TakeResult();
                     if (reuse) cache = _system.GetOrCreateInstanceCache(prefab);

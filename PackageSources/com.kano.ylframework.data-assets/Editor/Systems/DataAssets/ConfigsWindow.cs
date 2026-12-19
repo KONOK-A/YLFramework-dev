@@ -19,7 +19,6 @@ namespace YLFramework.Editor.DataAssets
         private const float FooterHeight = 22;
         private const float ListMinWidth = 240;
         private const float DetailsMinWidth = 350;
-        private const float DividerWidth = 8;
         private const float Inset = 8;
         private const string FinishTextEditingCommand = "YLDataAssetsFinishTextEditing";
 
@@ -62,17 +61,13 @@ namespace YLFramework.Editor.DataAssets
         private Vector2 _detailScroll;
         private Vector2 _settingsScroll;
         private bool _scrollToDiagnostics;
-        private float _dividerDragOffset;
+        private WindowDivider _divider;
         private GUIStyle _toolbarStyle;
         private GUIStyle _popupStyle;
         private GUIStyle _detailTitleStyle;
 
         /// <summary>按工程路径隔离当前配表的本机偏好键。</summary>
         private static string PreferenceKey => "YLFramework.DataAssets.SelectedRoot." + Hash128.Compute(Application.dataPath);
-
-        private static Color SeparatorColor => EditorGUIUtility.isProSkin
-            ? new Color(0, 0, 0, 0.45f)
-            : new Color(0, 0, 0, 0.2f);
 
         private bool SearchHasFocus => (position.width >= NarrowWidth || page == Page.Entries) &&
             _searchField?.HasFocus() == true;
@@ -539,40 +534,9 @@ namespace YLFramework.Editor.DataAssets
 
         private void DrawSplit(Rect body)
         {
-            float split = Mathf.Clamp(Mathf.Round(body.width * horizontalSplitPercent), ListMinWidth,
-                body.width - DetailsMinWidth - DividerWidth);
-            DrawDivider(new Rect(split, body.y, DividerWidth, body.height));
-            DrawGuiLeft(new Rect(0, body.y, split, body.height));
-            DrawGuiRight(new Rect(split + DividerWidth, body.y, body.width - split - DividerWidth, body.height));
-        }
-
-        private void DrawDivider(Rect divider)
-        {
-            int control = GUIUtility.GetControlID(FocusType.Passive, divider);
-            var evt = Event.current;
-            EditorGUIUtility.AddCursorRect(divider, MouseCursor.ResizeHorizontal);
-            switch (evt.GetTypeForControl(control))
-            {
-                case EventType.MouseDown when evt.button == 0 && divider.Contains(evt.mousePosition):
-                    GUIUtility.hotControl = control;
-                    _dividerDragOffset = evt.mousePosition.x - divider.x;
-                    evt.Use();
-                    break;
-                case EventType.MouseDrag when GUIUtility.hotControl == control:
-                    horizontalSplitPercent = Mathf.Clamp(evt.mousePosition.x - _dividerDragOffset,
-                        ListMinWidth, position.width - DetailsMinWidth - DividerWidth) / position.width;
-                    evt.Use();
-                    Repaint();
-                    break;
-                case EventType.MouseUp when GUIUtility.hotControl == control:
-                    GUIUtility.hotControl = 0;
-                    evt.Use();
-                    break;
-                case EventType.Repaint:
-                    var color = GUIUtility.hotControl == control ? GUI.skin.settings.selectionColor : SeparatorColor;
-                    EditorGUI.DrawRect(new Rect(divider.center.x, divider.y, 1, divider.height), color);
-                    break;
-            }
+            var panes = _divider.Draw(this, body, ref horizontalSplitPercent, ListMinWidth, DetailsMinWidth);
+            DrawGuiLeft(panes.Left);
+            DrawGuiRight(panes.Right);
         }
 
         protected override void DrawGuiLeft(Rect rect)
@@ -688,7 +652,7 @@ namespace YLFramework.Editor.DataAssets
             {
                 EditorGUIUtility.PingObject(_selected);
             }
-            EditorGUI.DrawRect(new Rect(rect.x, header.yMax + 5, rect.width, 1), SeparatorColor);
+            EditorGUI.DrawRect(new Rect(rect.x, header.yMax + 5, rect.width, 1), WindowDivider.SeparatorColor);
             rect.yMin = Mathf.Min(rect.yMax, header.yMax + 12);
             DrawScrollPane(rect, ref _detailScroll, DrawEntryInspector);
         }

@@ -273,7 +273,7 @@ namespace YLFramework.Tests.Resource
             yield return Wait(closed);
             Assert.That(closed.TakeResult(), Is.True);
             yield return Start();
-            using var loaded = _startup.Resources.AcquireAsync<TextAsset>("ownership/message");
+            using var loaded = _startup.Resources.AcquireAssetAsync<TextAsset>("ownership/message");
             yield return Wait(loaded);
             var lease = Own(loaded.TakeResult());
             Assert.That(lease.Asset.text, Is.EqualTo("official addressables content"));
@@ -363,7 +363,7 @@ namespace YLFramework.Tests.Resource
             AddGatedDownload(key, () =>
             {
                 interval.Start();
-                using var marker = scope.LoadAsync<TextAsset>(string.Empty);
+                using var marker = scope.LoadAssetAsync<TextAsset>(string.Empty);
                 nestedRequest = marker.EventTrace.Id;
                 Thread.Sleep(20);
                 interval.Stop();
@@ -660,7 +660,7 @@ namespace YLFramework.Tests.Resource
             yield return Until(() => _provider.Pending != 0);
             Assert.That(apply.IsDone, Is.False);
             var active = system.GetDiagnostics();
-            using var before = system.AcquireAsync<TextAsset>("ownership/message");
+            using var before = system.AcquireAssetAsync<TextAsset>("ownership/message");
             Assert.That(before.Status, Is.EqualTo(ResourceRequestStatus.Failed));
             Assert.That(before.Error.Kind, Is.EqualTo(ResourceError.Busy));
             before.Dispose();
@@ -679,7 +679,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(stillActive.PendingWorkCount, Is.EqualTo(active.PendingWorkCount));
             apply.Cancel();
             Assert.That(apply.Status, Is.EqualTo(ResourceRequestStatus.Canceled));
-            using var afterCancel = system.AcquireAsync<TextAsset>("ownership/message");
+            using var afterCancel = system.AcquireAssetAsync<TextAsset>("ownership/message");
             Assert.That(afterCancel.Status, Is.EqualTo(ResourceRequestStatus.Failed));
             Assert.That(afterCancel.Error.Kind, Is.EqualTo(ResourceError.Busy));
             Assert.That(system.IsAvailable, Is.False);
@@ -687,7 +687,7 @@ namespace YLFramework.Tests.Resource
             yield return Until(() => system.IsAvailable && system.GetDiagnostics().PendingWorkCount == 0);
             Assert.That(_provider.CatalogsProvided, Is.EqualTo(new[] { "updates/delayed-apply" }));
             AssertLateDelivery(apply.EventTrace.Id, ResourceEventSource.CatalogApply);
-            using var accepted = system.AcquireAsync<TextAsset>("ownership/message");
+            using var accepted = system.AcquireAssetAsync<TextAsset>("ownership/message");
             yield return Wait(accepted);
             using var lease = accepted.TakeResult();
             Assert.That(lease.Asset.text, Is.EqualTo("official addressables content"));
@@ -735,7 +735,7 @@ namespace YLFramework.Tests.Resource
             var check = Own(_startup.Resources.CheckForCatalogUpdatesAsync());
             yield return Until(() => _provider.Pending == 1);
             using var apply = _startup.Resources.ApplyCatalogUpdatesAsync(new[] { "updates/queued" });
-            using var load = _startup.Resources.AcquireAsync<TextAsset>("ownership/message");
+            using var load = _startup.Resources.AcquireAssetAsync<TextAsset>("ownership/message");
             yield return Wait(load);
             Own(load.TakeResult());
             _provider.CompleteHashes();
@@ -749,7 +749,7 @@ namespace YLFramework.Tests.Resource
         public IEnumerator StopStart_DoesNotReopenBusinessWindow()
         {
             yield return Start(true);
-            using var load = _startup.Resources.AcquireAsync<TextAsset>("ownership/message");
+            using var load = _startup.Resources.AcquireAssetAsync<TextAsset>("ownership/message");
             yield return Wait(load);
             Assert.That(load.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), load.Error?.ToString());
             using var lease = load.TakeResult();

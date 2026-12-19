@@ -351,7 +351,7 @@ namespace YLFramework.Tests.Resource
 
         private IEnumerator ProbeYLMessage()
         {
-            using var request = _startup.Resources.AcquireAsync<TextAsset>(MessageKey);
+            using var request = _startup.Resources.AcquireAssetAsync<TextAsset>(MessageKey);
             yield return Wait(request, "YL official TextAsset");
             using var lease = request.TakeResult();
             Assert.That(lease.Asset.text, Is.EqualTo(EnglishMessage));

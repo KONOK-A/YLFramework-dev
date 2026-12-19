@@ -130,7 +130,7 @@ namespace YLFramework.Http
         /// <param name="url">绝对 HTTP 或 HTTPS 地址。</param>
         /// <param name="param">待序列化的请求体字典。</param>
         /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
-        public static SendWebRequest PostBody(string url, Dictionary<string, object> param, Dictionary<string, string> headers)
+        public static SendWebRequest PostJson(string url, Dictionary<string, object> param, Dictionary<string, string> headers)
             => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbPOST, JsonConvert.SerializeObject(param), "application/json; charset=utf-8"), headers);
 
         /// <summary>原样提交 JSON 字符串；null 字符串为参数错误，不进行 JSON 内容校验。</summary>

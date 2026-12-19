@@ -95,7 +95,7 @@ namespace YLFramework.Tests.Resource
             _owner = new ResourceStartup(new ResourceConfiguration());
             yield return ResourceSessionTests.Start(_owner);
             var resources = _owner.Resources;
-            using var acquired = resources.AcquireAsync<TextAsset>(ResourceSessionTests.MessageKey);
+            using var acquired = resources.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
             yield return ResourceSessionTests.Wait(() => acquired.IsDone, "independent asset before Busy");
             Assert.That(acquired.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), acquired.Error?.ToString());
             _held = acquired.TakeResult();
@@ -103,7 +103,7 @@ namespace YLFramework.Tests.Resource
             int originalId = resources.GetDiagnostics().Leases.Single(lease => lease.Key == ResourceSessionTests.MessageKey).Id;
             using var retained = _held.Retain(retainedOwner);
             int retainedId = resources.GetDiagnostics().Leases.Single(lease => lease.Owner == retainedOwner).Id;
-            using var pending = resources.AcquireAsync<TextAsset>(ResourceSessionTests.MessageKey);
+            using var pending = resources.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
             Assert.That(pending.Status, Is.EqualTo(ResourceRequestStatus.Pending));
             ResourceException originalBusy;
             using (var busy = _owner.StopAsync())
@@ -132,7 +132,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(retry.Error.Message, Does.Contain($"#{originalId} ").And.Not.Contain($"#{retainedId} ").And.Not.Contain(retainedOwner));
                 Assert.That(originalBusy.Message, Does.Contain($"#{retainedId} ").And.Contain(retainedOwner));
             }
-            using var rejected = resources.AcquireAsync<TextAsset>(ResourceSessionTests.MessageKey);
+            using var rejected = resources.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
             Assert.That(rejected.Status, Is.EqualTo(ResourceRequestStatus.Failed));
             Assert.That(rejected.Error.Kind, Is.EqualTo(ResourceError.SessionUnavailable));
             Assert.That(Assert.Throws<ResourceException>(() => resources.TryAcquireLoaded<TextAsset>(ResourceSessionTests.MessageKey, out _)).Kind,
@@ -156,11 +156,11 @@ namespace YLFramework.Tests.Resource
             _owner = new ResourceStartup();
             yield return ResourceSessionTests.Start(_owner);
             var system = _owner.Resources;
-            using var acquired = system.AcquireAsync<TextAsset>(ResourceSessionTests.MessageKey);
+            using var acquired = system.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
             yield return acquired;
             _held = acquired.TakeResult();
             var scope = system.CreateScope("healthy stop scope");
-            using var loading = scope.LoadAsync<TextAsset>(ResourceSessionTests.MessageKey);
+            using var loading = scope.LoadAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
             yield return loading;
             Assert.That(loading.TakeResult().text, Is.EqualTo(ResourceSessionTests.MessageText));
 
@@ -196,7 +196,7 @@ namespace YLFramework.Tests.Resource
         {
             _owner = new ResourceStartup();
             yield return ResourceSessionTests.Start(_owner);
-            using var load = _owner.Resources.AcquireAsync<TextAsset>(ResourceSessionTests.MessageKey);
+            using var load = _owner.Resources.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
             int resumed = 0;
             var awaiting = ResourceSessionTests.ObserveAwaitError(load, () => resumed++);
             Assert.That(awaiting.IsCompleted, Is.False);
@@ -421,7 +421,7 @@ namespace YLFramework.Tests.Resource
             RegisterTone();
             Assert.That(Assert.Throws<ResourceException>(() => audio.Load("tone")).Kind, Is.EqualTo(ResourceError.InProgress));
             Assert.That(_provider.Provides, Is.Zero, "A cold synchronous miss does not start a producer.");
-            using (var loading = resources.AcquireAsync<AudioClip>("startup-c05/tone"))
+            using (var loading = resources.AcquireAssetAsync<AudioClip>("startup-c05/tone"))
             {
                 yield return ResourceSessionTests.Wait(() => loading.IsDone, "official tone operation");
                 Assert.That(loading.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), loading.Error?.ToString());

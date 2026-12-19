@@ -174,8 +174,31 @@ namespace YLFramework.Core
         #region 事件
 
         /// <summary>已加载会话移除时的实例内通知；发生在解绑及索引撤销前，退出后清空，不沿用到下一会话。</summary>
-        [Tooltip("View被移除时触发")]
-        public Action ViewRemoved;
+        public event Action ViewRemoved;
+
+        /// <summary>按移除时的订阅快照逐项通知，观察者异常并入本次会话的清理错误。</summary>
+        internal void NotifyRemoved(List<Exception> errors)
+        {
+            var observers = ViewRemoved;
+            if (observers == null)
+            {
+                return;
+            }
+
+            foreach (Action observer in observers.GetInvocationList())
+            {
+                try
+                {
+                    observer();
+                }
+                catch (Exception error)
+                {
+                    errors.Add(error);
+                }
+            }
+        }
+
+        internal void ClearViewRemovedHandlers() => ViewRemoved = null;
 
         #endregion
 

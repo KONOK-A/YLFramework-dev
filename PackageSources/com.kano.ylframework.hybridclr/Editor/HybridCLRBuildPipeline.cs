@@ -2,24 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
-using System.Text;
 using System.Threading;
-using dnlib.DotNet;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
-using UnityEditor.AddressableAssets.Settings.GroupSchemas;
-using UnityEditor.Build.Player;
 using UnityEditor.Build.Reporting;
-using UnityEditor.Compilation;
 using UnityEngine;
-using UnityEngine.AddressableAssets;
 using YLFramework.Editor.Resource;
-using YLFramework.Resource;
-using PackageInfo = UnityEditor.PackageManager.PackageInfo;
-using Settings = HybridCLR.Settings.HybridCLRSettings;
 using SettingsUtil = HybridCLR.SettingsUtil;
 
 namespace YLFramework.Integrations.HybridCLR.Editor
@@ -85,7 +73,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
     [InitializeOnLoad]
     public static class HybridCLRBuildPipeline
     {
-        private const string OwnerFile = "hybridclr-owner.json";
+
         private static readonly int _mainThread;
         private static bool _isBusy;
 
@@ -128,7 +116,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                         throw new InvalidDataException("请通过基座所属配置构建原生 Player。已绑定基座的项目只能发布补丁。");
                     }
 
-                    ValidatePlayerOptions(profile, options);
+                    HybridCLRBuildEnvironment.ValidatePlayerOptions(profile, options);
                     inputs = HybridCLRBuildInputs.Capture(profile);
                 }, cancellation))
                 {
@@ -139,7 +127,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 HybridCLRAssemblySet compiled = null;
                 HybridCLRAssemblySet prepared = null;
                 HybridCLRManifest registration = null;
-                if (!Run(report, "Compile", () => compiled = Compile(profile, workspace), cancellation))
+                if (!Run(report, "Compile", () => compiled = HybridCLRAssemblyCompiler.Compile(profile, workspace), cancellation))
                 {
                     return report;
                 }
@@ -149,7 +137,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     return report;
                 }
 
-                if (!Run(report, "LinkXml", () => GenerateLink(compiled), cancellation))
+                if (!Run(report, "LinkXml", () => HybridCLRAssemblyCompiler.GenerateLink(compiled), cancellation))
                 {
                     return report;
                 }
@@ -173,9 +161,9 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     {
                         if (!Run(report, "StripAot", () =>
                         {
-                            strippedWithLink = AddressablesLinkFingerprint();
+                            strippedWithLink = HybridCLRBuildFingerprint.AddressablesLinkFingerprint();
                             global::HybridCLR.Commands.StripAOTDllCommand.GenerateStripedAOTDlls(profile.target);
-                            if (AddressablesLinkFingerprint() != strippedWithLink)
+                            if (HybridCLRBuildFingerprint.AddressablesLinkFingerprint() != strippedWithLink)
                             {
                                 throw new InvalidDataException("AOT 裁剪期间 Addressables 官方链接器输入发生变化。");
                             }
@@ -188,8 +176,8 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     if (!Run(report, "FullMethodBridge", () =>
                     {
                         profile = inputs.Reload();
-                        prepared = AnalyzeStripped(profile, compiled.HotUpdate);
-                        GenerateBridge(prepared, profile.development, SettingsUtil.GeneratedCppDir + "/MethodBridge.inc");
+                        prepared = HybridCLRAotVerification.AnalyzeStripped(profile, compiled.HotUpdate);
+                        HybridCLRAssemblyCompiler.GenerateBridge(prepared, profile.development, SettingsUtil.GeneratedCppDir + "/MethodBridge.inc");
                     }, cancellation))
                     {
                         return report;
@@ -198,8 +186,8 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     if (!Run(report, "Manifest", () =>
                     {
                         // 基座冻结全局登记，资源交付只投影当前项目，不裁掉其他项目的原生能力证据。
-                        registration = CreateManifestForSet(profile, prepared);
-                        report.Manifest = CreateManifest(profile, prepared);
+                        registration = HybridCLRAssemblyCompiler.CreateManifestForSet(profile, prepared);
+                        report.Manifest = HybridCLRAssemblyCompiler.CreateManifest(profile, prepared);
                     }, cancellation))
                     {
                         return report;
@@ -208,7 +196,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     if (!Run(report, "PayloadCommit", () =>
                     {
                         inputs.BeginResourceWrite();
-                        CommitPayloads(profile, report.Manifest, prepared);
+                        HybridCLRPayloadStore.CommitPayloads(profile, report.Manifest, prepared);
                     }, cancellation))
                     {
                         return report;
@@ -219,10 +207,10 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                         profile = inputs.Reload();
                         var contentWorkspace = Path.Combine(workspace, "content-" + attempt);
                         Directory.CreateDirectory(contentWorkspace);
-                        PublishResources(report, profile, cancellation, null, contentWorkspace);
+                        HybridCLRResourcePublisher.PublishResources(report, profile, cancellation, null, contentWorkspace);
                         inputs.CaptureAuthoring(profile);
                         profile = inputs.Reload();
-                        addressablesLink = AddressablesLinkFingerprint();
+                        addressablesLink = HybridCLRBuildFingerprint.AddressablesLinkFingerprint();
                         if (addressablesLink == null || (attempt != 0 && addressablesLink != strippedWithLink))
                         {
                             throw new InvalidDataException("打包后的 Addressables 链接器输入缺失，或在第二次 AOT 裁剪后仍不稳定。未生成 Player 基线。");
@@ -247,7 +235,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                             throw new InvalidOperationException("显式发起的基座 Player 构建未成功。");
                         }
 
-                        ValidatePlayerOutputs(options.locationPathName, report.PlayerBuild.summary.outputPath);
+                        HybridCLRBuildEnvironment.ValidatePlayerOutputs(options.locationPathName, report.PlayerBuild.summary.outputPath);
                         profile = inputs.Reload();
                     }, cancellation))
                     {
@@ -258,21 +246,21 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 Run(report, "Baseline", () =>
                 {
                     profile = inputs.Reload();
-                    RequireAddressablesLink(addressablesLink);
-                    var final = AnalyzeStripped(profile, compiled.HotUpdate);
-                    VerifyFinalAot(prepared, final, registration);
+                    HybridCLRBuildFingerprint.RequireAddressablesLink(addressablesLink);
+                    var final = HybridCLRAotVerification.AnalyzeStripped(profile, compiled.HotUpdate);
+                    HybridCLRAotVerification.VerifyFinalAot(prepared, final, registration);
                     var baseline = new HybridCLRBuildBaseline
                     {
-                        ProfileGuid = ProfileGuid(profile),
-                        SettingsFingerprint = SettingsFingerprint(profile),
-                        PlayerBuildHash = PlayerFingerprint(options.locationPathName),
-                        NativeRequirements = NativeRequirements(final),
+                        ProfileGuid = HybridCLRPayloadStore.ProfileGuid(profile),
+                        SettingsFingerprint = HybridCLRBuildFingerprint.SettingsFingerprint(profile),
+                        PlayerBuildHash = HybridCLRBuildFingerprint.PlayerFingerprint(options.locationPathName),
+                        NativeRequirements = HybridCLRAotVerification.NativeRequirements(final),
                         InitialManifest = registration
                     };
                     var sources = final.Aot.Select(a => new KeyValuePair<string, string>("Aot/" + a.Name + ".dll", a.Path))
                         .Concat(final.HotUpdate.Select(a => new KeyValuePair<string, string>("HotUpdate/" + a.Name + ".dll", a.Path)))
                          .Concat(HybridCLRBuildBaseline.GeneratedNames.Select(n => new KeyValuePair<string, string>("Generated/" + n,
-                             n == "link.xml" ? LinkPath() : SettingsUtil.GeneratedCppDir + "/" + n)))
+                             n == "link.xml" ? HybridCLRAssemblyCompiler.LinkPath() : SettingsUtil.GeneratedCppDir + "/" + n)))
                          .Append(new KeyValuePair<string, string>(HybridCLRBuildBaseline.ContentStateFile, report.ResourceBuild.ContentStatePath));
                     baseline.Freeze(profile.baselineDirectory, sources);
                     report.BaselineDirectory = baseline.Root;
@@ -282,25 +270,6 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             finally
             {
                 _isBusy = false;
-            }
-        }
-
-        private static string AddressablesLinkFingerprint()
-        {
-            var path = Path.Combine(Addressables.BuildPath, "AddressablesLink", "link.xml");
-            HybridCLRBuildBaseline.RejectLinks(path);
-            if (Directory.Exists(path))
-            {
-                throw new InvalidDataException("Addressables 官方链接器路径指向目录。");
-            }
-            return File.Exists(path) ? HybridCLRManifest.Hash(File.ReadAllBytes(path)) : null;
-        }
-
-        internal static void RequireAddressablesLink(string expected)
-        {
-            if (expected == null || AddressablesLinkFingerprint() != expected)
-            {
-                throw new InvalidDataException("最终 Player 必须使用与准备 AOT 程序集时完全相同的 Addressables 官方链接器输入。");
             }
         }
 
@@ -328,14 +297,14 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 {
                     inputs = HybridCLRBuildInputs.Capture(profile);
                     baseline = HybridCLRBuildBaseline.Read(profile.baselineDirectory);
-                    ValidateBaselineBinding(profile, baseline, SettingsFingerprint(profile));
+                    HybridCLRBuildFingerprint.ValidateBaselineBinding(profile, baseline, HybridCLRBuildFingerprint.SettingsFingerprint(profile));
                     report.BaselineDirectory = baseline.Root;
                 }, cancellation))
                 {
                     return report;
                 }
 
-                if (!Run(report, "Compile", () => compiled = Compile(profile, Path.GetFullPath("Temp/YLHybridCLR/" + Guid.NewGuid().ToString("N"))), cancellation))
+                if (!Run(report, "Compile", () => compiled = HybridCLRAssemblyCompiler.Compile(profile, Path.GetFullPath("Temp/YLHybridCLR/" + Guid.NewGuid().ToString("N"))), cancellation))
                 {
                     return report;
                 }
@@ -343,10 +312,10 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 if (!Run(report, "PatchCompatibility", () =>
                 {
                     profile = inputs.Reload();
-                    var selected = SelectAssemblies(profile, compiled);
+                    var selected = HybridCLRAssemblyCompiler.SelectAssemblies(profile, compiled);
                     patch = HybridCLRAssemblyAnalysis.Analyze(selected.HotUpdate.Select(a => a.Path),
-                        baseline.Files.Where(f => f.Path.StartsWith("Aot/", StringComparison.Ordinal)).Select(f => HybridCLRBuildBaseline.Child(baseline.Root, f.Path)), UnityAotAliases());
-                    ValidatePatchSet(baseline, patch);
+                        baseline.Files.Where(f => f.Path.StartsWith("Aot/", StringComparison.Ordinal)).Select(f => HybridCLRBuildBaseline.Child(baseline.Root, f.Path)), HybridCLRAotVerification.UnityAotAliases());
+                    HybridCLRAotVerification.ValidatePatchSet(baseline, patch);
                     var checker = new global::HybridCLR.HotUpdate.MissingMetadataChecker(baseline.Root + "/Aot", patch.HotUpdate.Select(a => a.Name));
                     foreach (var assembly in patch.HotUpdate)
                     {
@@ -356,7 +325,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                         }
                     }
 
-                    report.Manifest = CreateManifest(profile, patch);
+                    report.Manifest = HybridCLRAssemblyCompiler.CreateManifest(profile, patch);
                 }, cancellation))
                 {
                     return report;
@@ -365,7 +334,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 if (!Run(report, "PayloadCommit", () =>
                 {
                     inputs.BeginResourceWrite();
-                    CommitPayloads(profile, report.Manifest, patch);
+                    HybridCLRPayloadStore.CommitPayloads(profile, report.Manifest, patch);
                 }, cancellation))
                 {
                     return report;
@@ -373,7 +342,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
                 Run(report, "AddressablesContentUpdate", () =>
                 {
-                    PublishResources(report, profile, cancellation, baseline);
+                    HybridCLRResourcePublisher.PublishResources(report, profile, cancellation, baseline);
                     inputs.CaptureAuthoring(profile);
                     profile = inputs.Reload();
                 }, cancellation);
@@ -449,7 +418,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 throw new InvalidOperationException("请先保存选中的 HybridCLR 配置。");
             }
 
-            ValidateResourceInputs(profile);
+            HybridCLRResourcePublisher.ValidateResourceInputs(profile);
             ResourceEditorOperations.ValidateBuild(profile.addressableSettings);
             if (profile.addressableSettings.BuildAddressablesWithPlayerBuild != AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer)
             {
@@ -457,1263 +426,16 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     "请在 Addressables Settings 中将 Build Addressables on Player Build 设为 " +
                     "Do not Build Addressables content on Player build。HybridCLR 会先构建并冻结内容，再构建 Player。");
             }
-            ValidateInputPaths(profile);
-            var owner = ResolveBaseProfile(profile);
+            HybridCLRPayloadStore.ValidateInputPaths(profile);
+            var owner = HybridCLRBuildFingerprint.ResolveBaseProfile(profile);
             if (EditorUtility.IsDirty(owner))
             {
                 throw new InvalidOperationException("请先保存所绑定的原生基座配置。");
             }
 
-            ValidateEnvironment(profile);
-            ValidateRoots(profile.hotUpdateAssemblies, ConfiguredNames());
-            LinkPath();
-        }
-
-        // 核对当前 Windows64、IL2CPP、Framework、精确包来源和已安装原生工具链，不代为配置。
-        internal static void ValidateEnvironment(HybridCLRBuildProfile profile)
-        {
-            if (profile.target != BuildTarget.StandaloneWindows64 || EditorUserBuildSettings.activeBuildTarget != profile.target ||
-                profile.development != EditorUserBuildSettings.development || Application.platform != RuntimePlatform.WindowsEditor)
-            {
-                throw new InvalidDataException(
-                    "原生构建需要 Windows Editor 和活动的 Windows x64 目标。请确保 Development Build 与当前配置一致。");
-            }
-
-            if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64) ||
-                !Directory.Exists(EditorApplication.applicationContentsPath + "/il2cpp"))
-            {
-                throw new InvalidOperationException("请先安装 Windows IL2CPP 构建支持。");
-            }
-
-            if (PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone) != ScriptingImplementation.IL2CPP ||
-                PlayerSettings.GetApiCompatibilityLevel(BuildTargetGroup.Standalone) != ApiCompatibilityLevel.NET_4_6)
-            {
-                throw new InvalidOperationException("请在目标项目明确设置 IL2CPP 和 .NET Framework。本操作保留现有 PlayerSettings。");
-            }
-
-            var package = PackageInfo.GetAllRegisteredPackages().Single(p => p.name == "com.code-philosophy.hybridclr");
-            var installer = new global::HybridCLR.Installer.InstallerController();
-            ValidateSupportedVersions(package.version, installer.PackageVersion, installer.InstalledLibil2cppVersion);
-            if (!installer.HasInstalledHybridCLR())
-            {
-                throw new InvalidOperationException("请先显式安装本地官方 HybridCLR 运行时。");
-            }
-
-            var declared = JObject.Parse(File.ReadAllText("Packages/manifest.json"))["dependencies"]?["com.code-philosophy.hybridclr"]?.Value<string>();
-            var locked = JObject.Parse(File.ReadAllText("Packages/packages-lock.json"))["dependencies"]?["com.code-philosophy.hybridclr"];
-            ValidateGitProvenance(package.version, package.source.ToString(), declared, locked?.Value<string>("source"),
-                locked?.Value<string>("version"), locked?.Value<string>("hash"), package.git?.revision, package.git?.hash);
-            if (!Settings.instance.enable || Settings.instance.useGlobalIl2cpp)
-            {
-                throw new InvalidOperationException("请显式启用已安装的本地官方 HybridCLR 运行时。");
-            }
-
-            using var kits = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows Kits\Installed Roots");
-            ValidateNativeToolchain(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                "Microsoft Visual Studio/Installer/vswhere.exe"), kits?.GetValue("KitsRoot10") as string);
-        }
-
-        // 要求解析包、Installer 包版本与本地 libil2cpp 版本均精确为 9.0.3。
-        internal static void ValidateSupportedVersions(string resolvedVersion, string declaredVersion, string installedVersion)
-        {
-            if (resolvedVersion != "9.0.3" || declaredVersion != "9.0.3" || installedVersion != "9.0.3")
-            {
-                throw new InvalidOperationException("官方包和显式安装的本地运行时都必须是 9.0.3。");
-            }
-        }
-
-        // 交叉验证 manifest、UPM lock 与可用的 PackageInfo，拒绝同版本号但来源不同的包。
-        internal static void ValidateGitProvenance(string version, string source, string declared, string lockSource,
-            string lockVersion, string lockHash, string apiRevision, string apiHash)
-        {
-            const string Url = "https://gitee.com/focus-creative-games/hybridclr_unity.git#v9.0.3";
-            const string Hash = "6cadd24d101f4cbd00cd80190106f6621132d24d";
-            // Unity 启动时 PackageInfo.git 可以为空；实际 UPM lock 与 manifest 仍必须给出完整精确来源。
-            if (version != "9.0.3" || source != "Git" || declared != Url || lockSource != "git" || lockVersion != Url || lockHash != Hash ||
-                !string.IsNullOrEmpty(apiRevision) && apiRevision != "v9.0.3" || !string.IsNullOrEmpty(apiHash) && apiHash != Hash)
-            {
-                throw new InvalidOperationException("manifest、packages-lock、已解析包或 API 来源与受支持的官方 Git 标签不一致。");
-            }
-        }
-
-        // 只发现并检查既有 x64 C++ 工具与 SDK 库，不启动安装。
-        internal static void ValidateNativeToolchain(string vswherePath, string sdkRoot)
-        {
-            if (!File.Exists(vswherePath) || string.IsNullOrEmpty(sdkRoot) || !Directory.Exists(Path.Combine(sdkRoot, "Lib")))
-            {
-                throw new InvalidOperationException("Windows IL2CPP 需要 Visual Studio C++ 工具以及 Windows 10/11 SDK，请手动安装。");
-            }
-
-            var libraries = Path.Combine(sdkRoot, "Lib");
-            if (!Directory.GetDirectories(libraries).Any(d => File.Exists(Path.Combine(d, "um/x64/kernel32.lib")) && File.Exists(Path.Combine(d, "ucrt/x64/ucrt.lib"))))
-            {
-                throw new InvalidOperationException("Windows SDK 缺少 x64 UM 或 UCRT 库。");
-            }
-
-            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(vswherePath,
-                "-latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath")
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                CreateNoWindow = true
-            });
-            if (process == null)
-            {
-                throw new InvalidOperationException("无法启动 Visual Studio C++ 工具链探测。");
-            }
-
-            if (!process.WaitForExit(30000))
-            {
-                process.Kill();
-                throw new InvalidOperationException("探测 Visual Studio C++ 工具链超时。");
-            }
-            var installation = process.StandardOutput.ReadToEnd().Trim();
-            if (process.ExitCode != 0 || string.IsNullOrEmpty(installation) || !Directory.Exists(Path.Combine(installation, "VC/Tools/MSVC")))
-            {
-                throw new InvalidOperationException("未找到受支持的 x64 Visual Studio C++ 工具链。");
-            }
-        }
-
-        // 从官方设置读取非保留热更名单，拒绝空项、大小写碰撞和隐式默认程序集。
-        internal static string[] ConfiguredNames()
-        {
-            var names = SettingsUtil.HotUpdateAssemblyNamesExcludePreserved.ToArray();
-            if (names.Length == 0 || names.Length > HybridCLRManifest.MaximumAssemblyCount || names.Any(string.IsNullOrWhiteSpace) ||
-                names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length)
-            {
-                throw new InvalidDataException("请在官方 HybridCLRSettings 中配置非空且无重复的热更新程序集集合。");
-            }
-
-            foreach (var name in names)
-            {
-                _ = new ResourceAddress(name, "assembly");
-                if (name == "Assembly-CSharp" || name == "Assembly-CSharp-firstpass")
-                {
-                    throw new InvalidDataException("请使用显式 asmdef 或外部 DLL。Assembly-CSharp 不受支持。");
-                }
-            }
-            return names.OrderBy(n => n, StringComparer.Ordinal).ToArray();
-        }
-
-        // 在全新工作区编译官方全局集合，复制显式外部 DLL，并拒绝 AOT 到热更的静态引用。
-        private static HybridCLRAssemblySet Compile(HybridCLRBuildProfile profile, string workspace)
-        {
-            var output = workspace + "/Compiled";
-            if (Directory.Exists(workspace) || File.Exists(workspace))
-            {
-                throw new IOException("请使用新的编译暂存目录。");
-            }
-
-            Directory.CreateDirectory(output);
-            var names = ConfiguredNames();
-            var playerGraph = CompilationPipeline.GetAssemblies(AssembliesType.Player);
-            var sourceNames = names.Where(n => playerGraph.Any(a => a.name == n)).ToArray();
-            var editorOnly = CompilationPipeline.GetAssemblies(AssembliesType.Editor).Where(a => names.Contains(a.name) && !sourceNames.Contains(a.name)).ToArray();
-            if (editorOnly.Length != 0)
-            {
-                throw new InvalidDataException("仅供 Editor 使用的程序集不能用作热更新输入：" + editorOnly[0].name);
-            }
-
-            var settings = new ScriptCompilationSettings
-            {
-                group = BuildTargetGroup.Standalone,
-                target = profile.target,
-                options = profile.development ? ScriptCompilationOptions.DevelopmentBuild : ScriptCompilationOptions.None
-            };
-            var result = PlayerBuildInterface.CompilePlayerScripts(settings, output);
-            if (result.assemblies == null || result.assemblies.Count == 0)
-            {
-                throw new InvalidDataException("CompilePlayerScripts 未报告成功的程序集产物。");
-            }
-
-            var returned = result.assemblies.Select(p => Path.IsPathRooted(p) || File.Exists(p) ? Path.GetFullPath(p) : Path.GetFullPath(Path.Combine(output, p))).ToArray();
-            if (returned.Any(p => !Within(p, output)))
-            {
-                throw new InvalidDataException("编译产物位于新建的暂存目录之外。");
-            }
-
-            var hot = VerifyCompiledOutputs(returned, sourceNames).ToList();
-            var external = ExternalCandidates(names).ToArray();
-            foreach (var assembly in external)
-            {
-                if (hot.Any(h => string.Equals(h.Name, assembly.Name, StringComparison.OrdinalIgnoreCase)))
-                {
-                    throw new InvalidDataException("asmdef 和外部 DLL 同时声明了同一个程序集：" + assembly.Name);
-                }
-
-                var path = workspace + "/External/" + assembly.Name + ".dll";
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.Copy(assembly.Path, path, false);
-                var staged = HybridCLRAssemblyAnalysis.Read(path);
-                if (staged.Sha256 != assembly.Sha256 || staged.Identity != assembly.Identity)
-                {
-                    throw new InvalidDataException("暂存过程中外部 DLL 发生变化。");
-                }
-
-                hot.Add(staged);
-            }
-            if (!names.SequenceEqual(hot.Select(a => a.Name).OrderBy(n => n, StringComparer.Ordinal)))
-            {
-                throw new InvalidDataException("已配置的热更新输入缺失或无法唯一确定。");
-            }
-
-            foreach (var path in returned)
-            {
-                var assembly = HybridCLRAssemblyAnalysis.Read(path);
-                if (!names.Contains(assembly.Name) && assembly.References.Any(r => names.Contains(new AssemblyName(r).Name)))
-                {
-                    throw new InvalidDataException("AOT 脚本程序集静态引用了热更新代码：" + assembly.Name);
-                }
-            }
-            return new HybridCLRAssemblySet { HotUpdate = hot.AsReadOnly(), Aot = Array.Empty<HybridCLRAssemblyRecord>() };
-        }
-
-        // 仅接纳本轮编译器明确返回且名称唯一的输出，不能用遗留 DLL 补齐成功。
-        internal static IReadOnlyList<HybridCLRAssemblyRecord> VerifyCompiledOutputs(IEnumerable<string> returnedAssemblies, IEnumerable<string> expectedNames)
-        {
-            if (returnedAssemblies == null || expectedNames == null)
-            {
-                throw new InvalidDataException("未取得编译结果。");
-            }
-
-            var expected = expectedNames.ToArray();
-            if (expected.Distinct(StringComparer.OrdinalIgnoreCase).Count() != expected.Length)
-            {
-                throw new InvalidDataException("预期的编译产物标识有重复项。");
-            }
-
-            var candidates = returnedAssemblies.Select(HybridCLRAssemblyAnalysis.Read).ToArray();
-            var output = new List<HybridCLRAssemblyRecord>();
-            foreach (var name in expected)
-            {
-                var matches = candidates.Where(r => r.Name == name).ToArray();
-                if (matches.Length != 1)
-                {
-                    throw new InvalidDataException("编译器未为下列程序集报告唯一且有效的产物：" + name);
-                }
-
-                output.Add(matches[0]);
-            }
-            return output.AsReadOnly();
-        }
-
-        // 在官方显式外部目录及 Windows64 子目录查找唯一 DLL，不扩展到未知来源。
-        internal static IEnumerable<HybridCLRAssemblyRecord> ExternalCandidates(string[] names)
-        {
-            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var declared in Settings.instance.externalHotUpdateAssembliyDirs ?? Array.Empty<string>())
-            {
-                if (string.IsNullOrWhiteSpace(declared) || declared.StartsWith("\\\\", StringComparison.Ordinal) || declared.StartsWith("//", StringComparison.Ordinal))
-                {
-                    throw new InvalidDataException("外部热更新程序集目录必须使用明确的本地路径。");
-                }
-
-                var root = Path.GetFullPath(declared);
-                HybridCLRBuildBaseline.RejectLinks(root);
-                if (!Directory.Exists(root))
-                {
-                    throw new DirectoryNotFoundException(root);
-                }
-
-                foreach (var directory in new[] { root + "/StandaloneWindows64", root })
-                {
-                    if (!Directory.Exists(directory) || !visited.Add(directory))
-                    {
-                        continue;
-                    }
-
-                    HybridCLRBuildBaseline.RejectLinks(directory);
-                    foreach (var file in Directory.GetFiles(directory).Where(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".dll.bytes", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        var record = HybridCLRAssemblyAnalysis.Read(file);
-                        if (!names.Contains(record.Name))
-                        {
-                            continue;
-                        }
-
-                        if (!found.Add(record.Name))
-                        {
-                            throw new InvalidDataException("外部程序集标识重复：" + record.Name);
-                        }
-
-                        yield return record;
-                    }
-                }
-            }
-        }
-
-        // 检查可执行 Player 模式、场景和互不重叠的新输出，保护已有 Player 与基线。
-        internal static void ValidatePlayerOptions(HybridCLRBuildProfile profile, BuildPlayerOptions options)
-        {
-#if UNITY_EDITOR_WIN
-            ValidateExecutableBuildMode(EditorUserBuildSettings.buildScriptsOnly, UnityEditor.WindowsStandalone.UserBuildSettings.createSolution);
-#endif
-            if (options.target != profile.target || options.targetGroup != BuildTargetGroup.Standalone ||
-                ((options.options & BuildOptions.Development) != 0) != profile.development ||
-                (options.options & (BuildOptions.BuildScriptsOnly | BuildOptions.IncludeTestAssemblies)) != 0 || options.subtarget != (int)StandaloneBuildSubtarget.Player)
-            {
-                throw new InvalidDataException("Player 选项必须与受支持的基座配置一致。请构建完整客户端，勿使用仅脚本、测试或服务器构建。");
-            }
-
-            var scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
-            if (options.scenes == null || scenes.Length == 0 || !options.scenes.SequenceEqual(scenes) || scenes.Any(s => !File.Exists(s)))
-            {
-                throw new InvalidDataException("显式选择的基座场景列表必须与官方 Strip AOT 的已启用场景列表完全一致。");
-            }
-
-            for (var i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
-            {
-                if (UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).isDirty)
-                {
-                    throw new InvalidOperationException("请手动保存场景后再构建基座。");
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(options.locationPathName) || !options.locationPathName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException("请明确指定 Windows Player 可执行文件的新建路径。");
-            }
-
-            var output = Path.GetDirectoryName(Path.GetFullPath(options.locationPathName));
-            HybridCLRBuildBaseline.RejectLinks(output);
-            if (Directory.Exists(output) && Directory.GetFileSystemEntries(output).Length != 0)
-            {
-                throw new IOException("Player 输出目录必须全新或为空。已有 Player 文件会保留原样。");
-            }
-
-            if (Within(output, profile.generatedAssetDirectory) || Within(output, profile.baselineDirectory) ||
-                Within(profile.generatedAssetDirectory, output) || Within(profile.baselineDirectory, output))
-            {
-                throw new InvalidDataException("Player、载荷和基线必须分别输出到独立目录。");
-            }
-
-            if (Directory.Exists(profile.baselineDirectory) || File.Exists(profile.baselineDirectory))
-            {
-                throw new IOException("请为新基座指定新的不可变基线目录。");
-            }
-        }
-
-        // 解析官方 Assets 相对 link.xml 输出，拒绝链接及逃出 Assets 的路径。
-        private static string LinkPath()
-        {
-            var relative = Settings.instance.outputLinkFile;
-            if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.Split('/', '\\').Any(p => p == "." || p == ".." || p.Length == 0))
-            {
-                throw new InvalidDataException("官方 link.xml 输出必须使用明确的 Assets 相对路径。");
-            }
-
-            var path = Path.GetFullPath(Path.Combine(Application.dataPath, relative));
-            HybridCLRBuildBaseline.RejectLinks(path);
-            if (!Within(path, Application.dataPath) || Path.GetFileName(path) != "link.xml")
-            {
-                throw new InvalidDataException("官方链接器输出必须是 Assets 下的 link.xml 文件。");
-            }
-
-            return path;
-        }
-
-        // 依据全局热更输入生成官方裁剪保留文件，并同步导入。
-        private static void GenerateLink(HybridCLRAssemblySet compiled)
-        {
-            var analyzer = new global::HybridCLR.CodeGen.Link.LinkAnalyzer(HybridCLRAssemblyAnalysis.CreateResolver(compiled));
-            var types = analyzer.CollectRefs(compiled.HotUpdate.Select(a => a.Name).ToList(), Settings.instance.linkPreserveLevel);
-            new global::HybridCLR.CodeGen.Link.LinkXmlWriter().Write(LinkPath(), types);
-            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-        }
-
-        // 用真实 Player 裁剪目录建立 AOT 集合，不以编译前引用程序集冒充最终输入。
-        private static HybridCLRAssemblySet AnalyzeStripped(HybridCLRBuildProfile profile, IReadOnlyList<HybridCLRAssemblyRecord> hot)
-        {
-            var directory = SettingsUtil.GetAssembliesPostIl2CppStripDir(profile.target);
-            if (!Directory.Exists(directory) || Directory.GetFiles(directory, "*.dll").Length == 0)
-            {
-                throw new InvalidDataException("未找到实际 Player 的裁剪产物。");
-            }
-
-            return HybridCLRAssemblyAnalysis.Analyze(hot.Select(a => a.Path), Directory.GetFiles(directory, "*.dll").OrderBy(p => p, StringComparer.Ordinal), UnityAotAliases());
-        }
-
-        // 结合裁剪 AOT、热更回调及 calli 需求生成完整原生桥接。
-        private static void GenerateBridge(HybridCLRAssemblySet assemblies, bool development, string path)
-        {
-            var resolver = HybridCLRAssemblyAnalysis.CreateResolver(assemblies);
-            var collector = new global::HybridCLR.Meta.AssemblyReferenceDeepCollector(resolver, assemblies.Aot.Select(a => a.Name).ToList());
-            var analyzer = new global::HybridCLR.CodeGen.MethodBridge.MethodBridgeAnalyzer(new global::HybridCLR.CodeGen.MethodBridge.MethodBridgeAnalyzer.Options
-            {
-                Collector = collector,
-                MaxIterationCount = Math.Min(20, Settings.instance.maxMethodBridgeGenericIteration)
-            });
-            analyzer.Run();
-            var cache = new global::HybridCLR.Mod.AssemblyCache(resolver);
-            var hot = assemblies.HotUpdate.Select(a => a.Name).ToList();
-            var callbacks = new global::HybridCLR.CodeGen.MethodBridge.MonoPInvokeCallbackAnalyzer(cache, hot);
-            callbacks.Run();
-            var calli = new global::HybridCLR.CodeGen.MethodBridge.CalliAnalyzer(cache, hot);
-            calli.Run();
-            new global::HybridCLR.CodeGen.MethodBridge.Generator(new global::HybridCLR.CodeGen.MethodBridge.Generator.Options
-            {
-                Development = development,
-                OutputFile = path,
-                GenericMethods = analyzer.GenericMethods,
-                ReversePInvokeMethods = callbacks.ReversePInvokeMethods,
-                CalliMethodSignatures = calli.CalliMethodSignatures.ToArray()
-            }).Generate();
-        }
-
-        // 将项目入口投影为热更依赖闭包后生成交付清单。
-        private static HybridCLRManifest CreateManifest(HybridCLRBuildProfile profile, HybridCLRAssemblySet assemblies)
-            => CreateManifestForSet(profile, SelectAssemblies(profile, assemblies));
-
-        // 为明确程序集集合生成代码及所需 metadata 描述，并封口为规范清单。
-        private static HybridCLRManifest CreateManifestForSet(HybridCLRBuildProfile profile, HybridCLRAssemblySet assemblies)
-        {
-            var hotNames = new HashSet<string>(assemblies.HotUpdate.Select(a => a.Name), StringComparer.Ordinal);
-            // 保留完整 DLL 指纹，仅热更描述携带集合内直接依赖。
-            HybridCLRPayload Payload(HybridCLRAssemblyRecord record, bool aot) => new HybridCLRPayload
-            {
-                Name = record.Name,
-                Identity = record.Identity,
-                Mvid = record.Mvid,
-                Length = record.Length,
-                Sha256 = record.Sha256,
-                Address = HybridCLRManifest.PayloadAddress(record.Name, aot),
-                References = record.References,
-                Dependencies = aot ? Array.Empty<string>() : record.References.Select(r => new AssemblyName(r).Name).Where(hotNames.Contains).ToArray()
-            };
-            var manifest = new HybridCLRManifest
-            {
-                ProjectId = profile.projectId,
-                AppContentCompatibilityId = profile.appContentCompatibilityId,
-                UnityVersion = Application.unityVersion,
-                Development = profile.development,
-                HotUpdateAssemblies = assemblies.HotUpdate.Select(a => Payload(a, false)).ToArray(),
-                AotMetadata = HybridCLRAssemblyAnalysis.CollectRequiredAotMetadata(assemblies, Math.Min(20, Settings.instance.maxGenericReferenceIteration)).Select(a => Payload(a, true)).ToArray()
-            };
-            manifest.Seal();
-            return manifest;
-        }
-
-        // 确认最终 Player 的 AOT 身份与字节未偏离已准备并发布的 SuperSet 输入。
-        private static void VerifyFinalAot(HybridCLRAssemblySet prepared, HybridCLRAssemblySet final, HybridCLRManifest manifest)
-        {
-            if (!prepared.Aot.Select(a => a.Identity).SequenceEqual(final.Aot.Select(a => a.Identity)))
-            {
-                throw new InvalidDataException("最终 Player 的 AOT 程序集集合与准备阶段的基座不一致。");
-            }
-
-            foreach (var original in prepared.Aot)
-            {
-                var actual = final.Aot.Single(a => a.Name == original.Name);
-                if (actual.Sha256 != original.Sha256 || actual.Mvid != original.Mvid)
-                {
-                    throw new InvalidDataException("最终 AOT 文件与准备阶段的 SuperSet 输入字节不一致，无法确认兼容性：" + original.Name);
-                }
-            }
-            foreach (var payload in manifest.AotMetadata)
-            {
-                var actual = final.Aot.Single(a => a.Name == payload.Name);
-                if (actual.Identity != payload.Identity || actual.Sha256 != payload.Sha256 || actual.Mvid != payload.Mvid)
-                {
-                    throw new InvalidDataException("已发布的元数据与最终 Player 不匹配：" + payload.Name);
-                }
-            }
-        }
-
-        // 补丁必须是全局登记、已登记 metadata 和冻结原生需求的子集，而非仅在目录中存在同名文件。
-        internal static void ValidatePatchSet(HybridCLRBuildBaseline baseline, HybridCLRAssemblySet patch)
-        {
-            var registered = new HashSet<string>(baseline.InitialManifest.HotUpdateAssemblies.Select(a => a.Name), StringComparer.Ordinal);
-            if (patch.HotUpdate.Any(a => !registered.Contains(a.Name)))
-            {
-                throw new InvalidDataException("使用冻结全局登记之外的程序集需要构建新基座。");
-            }
-
-            var required = HybridCLRAssemblyAnalysis.CollectRequiredAotMetadata(patch, Math.Min(20, Settings.instance.maxGenericReferenceIteration));
-            if (required.Any(a => !baseline.InitialManifest.AotMetadata.Any(m => m.Name == a.Name)))
-            {
-                throw new InvalidDataException("新增 AOT 元数据依赖需要构建新基座。");
-            }
-
-            var allowed = new HashSet<string>(baseline.NativeRequirements, StringComparer.Ordinal);
-            if (NativeRequirements(patch).Any(r => !allowed.Contains(r)))
-            {
-                throw new InvalidDataException("新增 AOT 泛型或原生桥接需求时，须重新构建基座。动态泛型的兼容性须另行验证。");
-            }
-        }
-
-        // 解析精确项目入口；空集合保留官方全量语义，非空非法项不得静默回退。
-        internal static string[] ValidateRoots(string[] roots, IEnumerable<string> configured)
-        {
-            var all = new HashSet<string>(configured, StringComparer.Ordinal);
-            if (roots == null || roots.Length == 0)
-            {
-                return all.OrderBy(n => n, StringComparer.Ordinal).ToArray();
-            }
-
-            var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var name in roots)
-            {
-                if (string.IsNullOrEmpty(name) || !all.Contains(name) || !unique.Add(name))
-                {
-                    throw new InvalidDataException("项目根程序集必须使用官方登记中的精确名称，且不得重复：" + name);
-                }
-            }
-
-            return roots.ToArray();
-        }
-
-        // 沿实际引用展开项目热更闭包，保留原有顺序和可用 AOT 集合。
-        internal static HybridCLRAssemblySet SelectAssemblies(HybridCLRBuildProfile profile, HybridCLRAssemblySet assemblies)
-        {
-            if (!profile)
-            {
-                throw new ArgumentNullException(nameof(profile));
-            }
-
-            if (assemblies == null)
-            {
-                throw new ArgumentNullException(nameof(assemblies));
-            }
-
-            var all = assemblies.HotUpdate.ToDictionary(a => a.Name, StringComparer.Ordinal);
-            var pending = new Stack<string>(ValidateRoots(profile.hotUpdateAssemblies, all.Keys));
-            var selected = new HashSet<string>(StringComparer.Ordinal);
-            while (pending.Count != 0)
-            {
-                var name = pending.Pop();
-                if (!selected.Add(name))
-                {
-                    continue;
-                }
-
-                foreach (var reference in all[name].References)
-                {
-                    var dependency = new AssemblyName(reference).Name;
-                    if (all.ContainsKey(dependency))
-                    {
-                        pending.Push(dependency);
-                    }
-                }
-            }
-            return new HybridCLRAssemblySet { HotUpdate = Array.AsReadOnly(assemblies.HotUpdate.Where(a => selected.Contains(a.Name)).ToArray()), Aot = assemblies.Aot };
-        }
-
-        // 解析唯一直接基座拥有者，拒绝自引用、链式绑定及目录或构建身份不匹配。
-        internal static HybridCLRBuildProfile ResolveBaseProfile(HybridCLRBuildProfile profile)
-        {
-            ValidateResourceInputs(profile);
-
-            if (!profile.baseProfile)
-            {
-                return profile;
-            }
-
-            var owner = profile.baseProfile;
-            if (owner == profile || owner.baseProfile)
-            {
-                throw new InvalidDataException("原生基座须直接绑定到另一份未绑定基座的所属配置。");
-            }
-
-            ValidateResourceInputs(owner);
-            if (owner.development != profile.development || owner.target != profile.target ||
-                owner.appContentCompatibilityId != profile.appContentCompatibilityId || owner.addressableSettings != profile.addressableSettings ||
-                string.IsNullOrWhiteSpace(owner.baselineDirectory) || string.IsNullOrWhiteSpace(profile.baselineDirectory) ||
-                !Path.GetFullPath(owner.baselineDirectory).TrimEnd('\\', '/').Equals(Path.GetFullPath(profile.baselineDirectory).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException(
-                    "当前配置的构建目标、Development Build、内容兼容性 ID、Addressables 设置和冻结基线目录必须与基座所属配置一致。");
-            }
-
-            ProfileGuid(owner);
-            return owner;
-        }
-
-        // 按直接拥有者验证冻结基线，同时保留当前项目自己的发布身份。
-        internal static void ValidateBaselineBinding(HybridCLRBuildProfile profile, HybridCLRBuildBaseline baseline, string fingerprint)
-        {
-            var owner = ResolveBaseProfile(profile);
-            baseline.InitialManifest.Validate(owner.projectId, profile.appContentCompatibilityId, Application.unityVersion, profile.development);
-            if (baseline.ProfileGuid != ProfileGuid(owner) || baseline.SettingsFingerprint != fingerprint)
-            {
-                throw new InvalidDataException("基座所属配置、工具或设置标识已变化。请使用新的兼容性 ID 构建新基座。");
-            }
-        }
-
-        // 收集静态可见的 AOT 泛型、反向回调、calli 与 P/Invoke 需求，生成稳定比较集合。
-        private static string[] NativeRequirements(HybridCLRAssemblySet assemblies)
-        {
-            var hot = assemblies.HotUpdate.Select(a => a.Name).ToList();
-            var resolver = HybridCLRAssemblyAnalysis.CreateResolver(assemblies);
-            var collector = new global::HybridCLR.Meta.AssemblyReferenceDeepCollector(resolver, hot);
-            var analyzer = new global::HybridCLR.CodeGen.AOT.AOTReferenceAnalyzer(new global::HybridCLR.CodeGen.AOT.AOTReferenceAnalyzer.Options
-            {
-                Collector = collector,
-                MaxIterationCount = Math.Min(20, Settings.instance.maxGenericReferenceIteration),
-                ComputeAotAssembly = false
-            });
-            analyzer.Run();
-            var cache = new global::HybridCLR.Mod.AssemblyCache(resolver);
-            var callbacks = new global::HybridCLR.CodeGen.MethodBridge.MonoPInvokeCallbackAnalyzer(cache, hot);
-            callbacks.Run();
-            var calli = new global::HybridCLR.CodeGen.MethodBridge.CalliAnalyzer(cache, hot);
-            calli.Run();
-            var requirements = analyzer.AotGenericTypes.Select(NativeTypeRequirement).Concat(analyzer.AotGenericMethods.Select(m => "method:" + MethodRequirement(m.Method) + "|" + SignatureArguments(m.KlassInst) + "|" + SignatureArguments(m.MethodInst)))
-                .Concat(callbacks.ReversePInvokeMethods.Select(m => "reverse:" + MethodRequirement(m.Method) + "|" +
-                    (m.GenerationAttribute == null ? "" : string.Join(";", m.GenerationAttribute.ConstructorArguments.Select(a => a.ToString())))))
-                .Concat(calli.CalliMethodSignatures.Select(s => "calli:" + MethodSignature(s.MethodSig).ToString(Formatting.None) + "|" + s.Callvention));
-            foreach (var module in collector.GetLoadedModulesOfRootAssemblies())
-            {
-                requirements = requirements.Concat(module.GetTypes().SelectMany(t => t.Methods).Where(m => m.IsPinvokeImpl)
-                    .Select(m => "pinvoke:" + MethodRequirement(m) + "|" + m.ImplMap.Module.Name + "|" + m.ImplMap.Name + "|" + m.ImplMap.Attributes));
-            }
-
-            return requirements.Distinct(StringComparer.Ordinal).OrderBy(s => s, StringComparer.Ordinal).ToArray();
-        }
-
-        // 保留嵌套泛型实参及其程序集范围，防止同名类型被误判为同一原生需求。
-        internal static string NativeTypeRequirement(global::HybridCLR.Meta.GenericClass type) =>
-            "type:" + TypeSignature(type.ToTypeSig()).ToString(Formatting.None);
-
-        // 拒绝仅脚本或 Visual Studio 工程导出，避免将其报告为可执行基座。
-        internal static void ValidateExecutableBuildMode(bool scriptsOnly, bool createSolution)
-        {
-            if (scriptsOnly || createSolution)
-            {
-                throw new InvalidDataException("构建原生可执行基座前，请关闭 Build Scripts Only 和 Windows Create Solution。");
-            }
-        }
-
-        // 在 Unity 报告之外确认精确输出 exe 及 GameAssembly.dll 实际存在。
-        internal static void ValidatePlayerOutputs(string requested, string actual)
-        {
-            if (string.IsNullOrEmpty(actual) || Path.GetFullPath(requested) != Path.GetFullPath(actual) || !File.Exists(requested) ||
-                !File.Exists(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(requested)), "GameAssembly.dll")))
-            {
-                throw new InvalidDataException("构建报告已返回成功。请确认实际生成了指定的可执行文件和 GameAssembly.dll。");
-            }
-        }
-
-        // 将有序泛型实参编码为保留完整类型结构的稳定描述。
-        private static string SignatureArguments(IEnumerable<TypeSig> arguments) =>
-            new JArray((arguments ?? Array.Empty<TypeSig>()).Select(t => TypeSignature(t))).ToString(Formatting.None);
-
-        // 组合声明类型、名称及签名，避免仅按方法名比较原生需求。
-        private static string MethodRequirement(MethodDef method) => new JObject
-        {
-            ["declaringType"] = TypeReference(method.DeclaringType),
-            ["name"] = method.Name.String,
-            ["signature"] = MethodSignature(method.MethodSig)
-        }.ToString(Formatting.None);
-
-        // 记录类型的完整名称与定义程序集，缺少范围时拒绝构建需求描述。
-        private static JObject TypeReference(ITypeDefOrRef type) => new JObject
-        {
-            ["assembly"] = type.DefinitionAssembly?.FullName ?? throw new InvalidDataException("原生类型需求缺少程序集作用域。"),
-            ["name"] = type.FullName
-        };
-
-        // 有界编码调用约定、泛型元数、返回值及含 sentinel 的参数结构。
-        private static JObject MethodSignature(MethodSig signature, int depth = 0)
-        {
-            if (signature == null || depth > 64)
-            {
-                throw new InvalidDataException("原生方法签名缺失或嵌套过深。");
-            }
-
-            return new JObject
-            {
-                ["convention"] = (int)signature.CallingConvention,
-                ["arity"] = signature.GenParamCount,
-                ["return"] = TypeSignature(signature.RetType, depth + 1),
-                ["parameters"] = new JArray(signature.Params.Select(t => TypeSignature(t, depth + 1))),
-                ["sentinelParameters"] = new JArray((signature.ParamsAfterSentinel ?? Array.Empty<TypeSig>()).Select(t => TypeSignature(t, depth + 1)))
-            };
-        }
-
-        // 有界展开类型签名及修饰、数组或泛型所有者，拒绝无法准确表示的叶节点。
-        private static JObject TypeSignature(TypeSig type, int depth = 0)
-        {
-            if (type == null || depth > 64)
-            {
-                throw new InvalidDataException("原生类型签名缺失或嵌套过深。");
-            }
-
-            var value = new JObject { ["kind"] = (int)type.ElementType };
-            switch (type)
-            {
-                case GenericInstSig generic:
-                    value["definition"] = TypeSignature(generic.GenericType, depth + 1);
-                    value["arguments"] = new JArray(generic.GenericArguments.Select(t => TypeSignature(t, depth + 1)));
-                    break;
-                case TypeDefOrRefSig reference:
-                    value["type"] = TypeReference(reference.TypeDefOrRef);
-                    break;
-                case GenericVar variable:
-                    value["number"] = variable.Number;
-                    if (variable.OwnerType != null)
-                    {
-                        value["owner"] = TypeReference(variable.OwnerType);
-                    }
-
-                    break;
-                case GenericMVar variable:
-                    value["number"] = variable.Number;
-                    if (variable.OwnerMethod != null)
-                    {
-                        value["owner"] = TypeReference(variable.OwnerMethod.DeclaringType);
-                        value["methodToken"] = variable.OwnerMethod.MDToken.Raw;
-                    }
-                    break;
-                case FnPtrSig pointer:
-                    if (!(pointer.Signature is MethodSig method))
-                    {
-                        throw new InvalidDataException("原生函数指针签名不受支持。");
-                    }
-
-                    value["method"] = MethodSignature(method, depth + 1);
-                    break;
-                default:
-                    if (type.Next == null)
-                    {
-                        throw new InvalidDataException("原生类型签名的末端类型不受支持：" + type.ElementType);
-                    }
-
-                    value["next"] = TypeSignature(type.Next, depth + 1);
-                    if (type is ModifierSig modifier)
-                    {
-                        value["modifier"] = TypeReference(modifier.Modifier);
-                    }
-
-                    if (type is ArraySig array)
-                    {
-                        value["rank"] = array.Rank;
-                        value["sizes"] = new JArray(array.Sizes);
-                        value["lowerBounds"] = new JArray(array.LowerBounds);
-                    }
-                    if (type is ValueArraySig fixedArray)
-                    {
-                        value["size"] = fixedArray.Size;
-                    }
-
-                    if (type is ModuleSig module)
-                    {
-                        value["module"] = module.Index;
-                    }
-
-                    break;
-            }
-            return value;
-        }
-
-        // 仅从当前 Unity 安装的 Framework 引用及原生实现建立明确身份别名。
-        internal static IReadOnlyDictionary<string, string> UnityAotAliases()
-        {
-            var referenceRoot = EditorApplication.applicationContentsPath + "/UnityReferenceAssemblies/unity-4.8-api";
-            var implementationRoot = EditorApplication.applicationContentsPath + "/MonoBleedingEdge/lib/mono/unityaot-win32";
-            if (!Directory.Exists(referenceRoot) || !Directory.Exists(implementationRoot))
-            {
-                throw new InvalidOperationException("缺少受支持的 Unity Framework 引用或原生配置。");
-            }
-
-            var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var path in Directory.GetFiles(referenceRoot, "*.dll", SearchOption.AllDirectories))
-            {
-                var reference = HybridCLRAssemblyAnalysis.Read(path);
-                var implementationPath = Path.Combine(implementationRoot, reference.Name + ".dll");
-                if (!File.Exists(implementationPath))
-                {
-                    continue;
-                }
-
-                var implementation = HybridCLRAssemblyAnalysis.Read(implementationPath);
-                var expected = new AssemblyName(reference.Identity);
-                var actual = new AssemblyName(implementation.Identity);
-                // 仅接纳已安装 Unity 官方 reference/native profile 的同名同版本同 culture 重定向；热更之间仍完全匹配。
-                if (reference.Identity == implementation.Identity || expected.Name != actual.Name || expected.Version != actual.Version ||
-                    (expected.CultureName ?? "") != (actual.CultureName ?? ""))
-                {
-                    continue;
-                }
-
-                if (aliases.TryGetValue(reference.Identity, out var prior) && prior != implementation.Identity)
-                {
-                    throw new InvalidDataException("已安装的 Framework 标识绑定无法唯一确定。");
-                }
-
-                aliases[reference.Identity] = implementation.Identity;
-            }
-            return aliases;
-        }
-
-        // 固定影响全局原生能力的工具、构建和官方登记设置，不纳入项目入口子集。
-        internal static string SettingsFingerprint(HybridCLRBuildProfile profile)
-        {
-            var settings = Settings.instance;
-            var description = new
-            {
-                Unity = Application.unityVersion,
-                Version = "9.0.3",
-                ResourceBackend = "addressables-v2",
-                AddressablesVersion = PackageInfo.FindForAssembly(typeof(AddressableAssetSettings).Assembly)?.version,
-                AddressablesSettingsGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(profile.addressableSettings)),
-                AddressablesProfileId = profile.addressableSettings.activeProfileId,
-                Target = profile.target.ToString(),
-                Development = profile.development,
-                Api = PlayerSettings.GetApiCompatibilityLevel(BuildTargetGroup.Standalone).ToString(),
-                Backend = PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone).ToString(),
-                Stripping = PlayerSettings.GetManagedStrippingLevel(BuildTargetGroup.Standalone).ToString(),
-                Defines = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.Standalone).Split(';').OrderBy(s => s, StringComparer.Ordinal).ToArray(),
-                Hot = ConfiguredNames(),
-                Preserved = SettingsUtil.HotUpdateAssemblyNamesIncludePreserved.OrderBy(n => n, StringComparer.Ordinal).ToArray(),
-                settings.enable,
-                settings.useGlobalIl2cpp,
-                settings.linkPreserveLevel,
-                settings.maxGenericReferenceIteration,
-                settings.maxMethodBridgeGenericIteration,
-                settings.outputLinkFile,
-                settings.externalHotUpdateAssembliyDirs
-            };
-            return HybridCLRManifest.Hash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(description)));
-        }
-
-        // 对实际 Player 输出的相对路径、长度和字节摘要整体计算基座指纹。
-        private static string PlayerFingerprint(string executable)
-        {
-            if (!File.Exists(executable))
-            {
-                throw new FileNotFoundException("基座 Player 可执行文件缺失。", executable);
-            }
-
-            var root = Path.GetDirectoryName(Path.GetFullPath(executable));
-            var files = HybridCLRBuildBaseline.SafeFiles(root).OrderBy(p => p, StringComparer.Ordinal).Select(p => new
-            {
-                Path = p.Substring(root.Length + 1).Replace('\\', '/'),
-                Length = new FileInfo(p).Length,
-                Sha256 = HybridCLRManifest.Hash(File.ReadAllBytes(p))
-            }).ToArray();
-            if (!files.Any(f => f.Path == "GameAssembly.dll"))
-            {
-                throw new InvalidDataException("未生成原生 IL2CPP GameAssembly.dll。");
-            }
-
-            return HybridCLRManifest.Hash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(files)));
-        }
-
-        // 登记真实源 GUID 与规范 key，再执行正式官方完整构建或基于冻结内容状态的更新。
-        internal static void PublishResources(HybridCLRBuildReport report, HybridCLRBuildProfile profile, CancellationToken cancellation,
-            HybridCLRBuildBaseline baseline = null, string workspace = null)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            RegisterResourceEntries(profile, report.Manifest);
-            SaveAddressables(profile);
-            if (baseline == null)
-            {
-                if (string.IsNullOrEmpty(workspace))
-                {
-                    throw new ArgumentException("必须使用新的基座构建工作目录。", nameof(workspace));
-                }
-                report.ResourceBuild = ResourceEditorOperations.BuildContent(profile.addressableSettings,
-                    Path.Combine(workspace, "addressables_content_state.bin"), cancellation);
-            }
-            else
-            {
-                report.ResourceBuild = ResourceEditorOperations.BuildContentUpdate(profile.addressableSettings,
-                    HybridCLRBuildBaseline.Child(baseline.Root, HybridCLRBuildBaseline.ContentStateFile), cancellation);
-            }
-        }
-
-        internal static void ValidateResourceInputs(HybridCLRBuildProfile profile)
-        {
-            if (!profile || profile.schemaVersion != 2)
-            {
-                throw new InvalidDataException("需要格式版本为 2 的 Addressables HybridCLR 配置。请创建新配置以构建原生基座。");
-            }
-            if (!profile.addressableSettings || !profile.codeGroup || profile.codeGroup.Settings != profile.addressableSettings ||
-                !profile.addressableSettings.groups.Contains(profile.codeGroup) || profile.codeGroup.ReadOnly)
-            {
-                throw new InvalidDataException("请选择现有的官方 Addressables 设置及其所属的可写代码分组。");
-            }
-            _ = new ResourceAddress(profile.projectId, HybridCLRManifest.ManifestPath);
-            _ = new ResourceAddress(profile.appContentCompatibilityId, "compatibility");
-            var bundle = profile.codeGroup.GetSchema<BundledAssetGroupSchema>();
-            var update = profile.codeGroup.GetSchema<ContentUpdateGroupSchema>();
-            var localLoadPath = new ProfileValueReference();
-            localLoadPath.SetVariableByName(profile.addressableSettings, AddressableAssetSettings.kLocalLoadPath);
-#if YL_ADDRESSABLES_5
-            var includesCode = profile.codeGroup.IncludeInBuild && bundle && bundle.IsEnabled && update && update.IsEnabled;
-#else
-            var includesCode = bundle && bundle.IncludeInBuild && update;
-#endif
-            if (!includesCode || !bundle.IncludeAddressInCatalog || update.StaticContent ||
-                !profile.addressableSettings.BuildRemoteCatalog ||
-                bundle.LoadPath.Id == localLoadPath.Id)
-            {
-                throw new InvalidDataException(
-                    "代码分组须参与构建并启用 Content Packing & Loading 和 Content Update Restriction。" +
-                    "请开启 Included in Catalog 下的 Addresses（Addressables 1.x 中为 Include Addresses in Catalog），" +
-                    "关闭 Prevent Updates，在 Build & Load Paths 中使用非本地 Load Path，" +
-                    "并在 Addressables Settings 中开启 Build Remote Catalog。");
-            }
-        }
-
-        // 整批验证文件、GUID、key 和现有登记后才开始写官方 Entries，不覆盖别人的地址或分组。
-        internal static void RegisterResourceEntries(HybridCLRBuildProfile profile, HybridCLRManifest manifest)
-        {
-            ValidateResourceInputs(profile);
-            if (manifest == null)
-            {
-                throw new ArgumentNullException(nameof(manifest));
-            }
-            manifest.Validate(profile.projectId, profile.appContentCompatibilityId, Application.unityVersion, profile.development);
-            var root = profile.generatedAssetDirectory.TrimEnd('/') + "/";
-            var paths = manifest.HotUpdateAssemblies.Concat(manifest.AotMetadata).Select(payload => payload.Address)
-                .Append(HybridCLRManifest.ManifestPath).ToArray();
-            var all = new List<AddressableAssetEntry>();
-            profile.addressableSettings.GetAllAssets(all, false);
-#if YL_ADDRESSABLES_5
-            var bundle = profile.codeGroup.GetSchema<BundledAssetGroupSchema>();
-#endif
-            var inputs = new List<(string Guid, string Key)>();
-            foreach (var relative in paths)
-            {
-                var path = root + relative;
-                HybridCLRBuildBaseline.RejectLinks(path);
-                var guid = AssetDatabase.AssetPathToGUID(path);
-                if (string.IsNullOrEmpty(guid) || !File.Exists(path) || !AssetDatabase.LoadAssetAtPath<TextAsset>(path))
-                {
-                    throw new InvalidDataException("生成的代码必须能解析为实际 TextAsset 和源资产 GUID：" + path);
-                }
-                var key = HybridCLRManifest.ResourceKey(profile.projectId, relative);
-                if (all.Any(entry => (entry.address == key || entry.guid == key) && entry.guid != guid || entry.labels.Contains(key)) ||
-                    all.Any(entry => entry.guid == guid && (entry.address != key || entry.parentGroup != profile.codeGroup || entry.ReadOnly)))
-                {
-                    throw new InvalidDataException("Addressables 官方条目与生成资源的规范源或键冲突：" + key);
-                }
-#if YL_ADDRESSABLES_5
-                var existing = profile.addressableSettings.FindAssetEntry(guid);
-                if (existing != null)
-                {
-                    existing.GetCatalogFolderKey(bundle.IncludeFolderKeysInCatalog, bundle.IncludeAddressesForFolderChildren,
-                        out var includesAddress);
-                    if (!includesAddress)
-                    {
-                        throw new InvalidDataException("Addressables 文件夹策略屏蔽了规范代码地址：" + key);
-                    }
-                }
-#endif
-                inputs.Add((guid, key));
-            }
-            foreach (var payload in manifest.HotUpdateAssemblies.Concat(manifest.AotMetadata))
-            {
-                HybridCLRManifest.ValidatePayload(payload, File.ReadAllBytes(root + payload.Address));
-            }
-            var descriptor = HybridCLRManifest.Parse(File.ReadAllText(root + HybridCLRManifest.ManifestPath));
-            if (descriptor.CodePackageId != manifest.CodePackageId)
-            {
-                throw new InvalidDataException("生成的清单文件与已校验的代码包不匹配。");
-            }
-            if (all.Any(entry => entry.AssetPath.StartsWith(root, StringComparison.Ordinal) &&
-                !inputs.Any(input => input.Guid == entry.guid)) || all.Any(entry => entry.IsFolder &&
-                root.StartsWith(entry.AssetPath.TrimEnd('/') + "/", StringComparison.Ordinal)))
-            {
-                throw new InvalidDataException("官方条目包含未声明的生成文件或隐式代码目录。请仅使用明确的生成条目。");
-            }
-            Undo.RecordObjects(new UnityEngine.Object[] { profile.addressableSettings, profile.codeGroup }, "登记 HybridCLR 的 Addressables 条目");
-            foreach (var input in inputs)
-            {
-                if (profile.addressableSettings.FindAssetEntry(input.Guid) == null)
-                {
-                    profile.addressableSettings.CreateOrMoveEntry(input.Guid, profile.codeGroup).SetAddress(input.Key);
-                }
-            }
-        }
-
-        private static void SaveAddressables(HybridCLRBuildProfile profile)
-        {
-            AssetDatabase.SaveAssetIfDirty(profile.codeGroup);
-            AssetDatabase.SaveAssetIfDirty(profile.addressableSettings);
-        }
-
-        // 检查自有 Assets 生成根及独立持久基线，并在写入前验证现有归属。
-        internal static void ValidateInputPaths(HybridCLRBuildProfile profile)
-        {
-            ValidateResourceInputs(profile);
-            if (!profile || string.IsNullOrWhiteSpace(profile.generatedAssetDirectory) || !profile.generatedAssetDirectory.StartsWith("Assets/", StringComparison.Ordinal) ||
-                profile.generatedAssetDirectory.Contains('\\') || profile.generatedAssetDirectory.Split('/').Any(p => p.Length == 0 || p == "." || p == ".."))
-            {
-                throw new InvalidDataException("请明确指定受管载荷的 Assets 相对目录。");
-            }
-
-            if (string.IsNullOrWhiteSpace(profile.baselineDirectory) || profile.baselineDirectory.StartsWith("\\\\", StringComparison.Ordinal) || profile.baselineDirectory.StartsWith("//", StringComparison.Ordinal))
-            {
-                throw new InvalidDataException("请明确指定本地持久化基线目录。");
-            }
-
-            var baseline = Path.GetFullPath(profile.baselineDirectory);
-            var generated = Path.GetFullPath(profile.generatedAssetDirectory);
-            foreach (var reserved in new[] { "Assets", "Packages", "Library", "Temp", ".git", ".kilo", Path.GetTempPath() })
-            {
-                if (Within(baseline, reserved))
-                {
-                    throw new InvalidDataException("基线必须持久化，且位于 Assets、Packages、Library、Temp 和配置目录之外：" + baseline);
-                }
-            }
-
-            if (Within(generated, baseline) || Within(baseline, generated))
-            {
-                throw new InvalidDataException("载荷目录与基线根目录重叠。");
-            }
-
-            HybridCLRBuildBaseline.RejectLinks(baseline);
-            HybridCLRBuildBaseline.RejectLinks(generated);
-            ReadOwner(profile);
-        }
-
-        /// <summary>生成根的 Profile 归属与已提交文件指纹，不用于认领未知用户文件。</summary>
-        private sealed class Owner
-        {
-            /// <summary>生成归属回执的格式版本。</summary>
-            public int SchemaVersion = 2;
-            /// <summary>拥有此生成根的已保存 Profile GUID。</summary>
-            public string ProfileGuid;
-            /// <summary>上次提交的规范代码文件及指纹。</summary>
-            public HybridCLRBaselineFile[] Files = Array.Empty<HybridCLRBaselineFile>();
-        }
-
-        // 只接纳本配置的完整归属记录及已知目录元数据，拒绝未知或被外部修改的文件。
-        private static Owner ReadOwner(HybridCLRBuildProfile profile)
-        {
-            var root = Path.GetFullPath(profile.generatedAssetDirectory);
-            var files = HybridCLRBuildBaseline.SafeFiles(root);
-            var folders = new[] { "hybridclr", "hybridclr/assemblies", "hybridclr/metadata" };
-            if (Directory.Exists(root) && Directory.GetDirectories(root, "*", SearchOption.AllDirectories)
-                .Any(p => !folders.Contains(p.Substring(root.Length + 1).Replace('\\', '/'))))
-            {
-                throw new InvalidDataException("生成目录包含未知子目录。");
-            }
-
-            var path = Path.Combine(root, OwnerFile);
-            if (!File.Exists(path))
-            {
-                if (files.Any(f => !IsPayloadDirectoryMeta(root, f)))
-                {
-                    throw new InvalidDataException("生成目录包含归属不明的文件，操作已在覆盖前停止。");
-                }
-
-                return new Owner { ProfileGuid = ProfileGuid(profile) };
-            }
-            if (new FileInfo(path).Length > 1024 * 1024)
-            {
-                throw new InvalidDataException("输出归属记录超出大小限制。");
-            }
-
-            Owner owner;
-            try
-            {
-                owner = HybridCLRBuildBaseline.ReadObject(File.ReadAllText(path)).ToObject<Owner>(JsonSerializer.Create(new JsonSerializerSettings { MissingMemberHandling = MissingMemberHandling.Error }));
-            }
-            catch (JsonException exception)
-            {
-                throw new InvalidDataException("输出归属记录无效。", exception);
-            }
-            if (owner == null || owner.SchemaVersion != 2 || owner.ProfileGuid != ProfileGuid(profile) || owner.Files == null || owner.Files.Length > 257)
-            {
-                throw new InvalidDataException("生成目录属于其他配置，或归属记录不完整。");
-            }
-
-            var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { path, path + ".meta" };
-            foreach (var record in owner.Files)
-            {
-                if (record == null || !IsPayloadPath(record.Path) || !HybridCLRBuildBaseline.IsHash(record.Sha256) ||
-                    record.Length <= 0 || record.Length > HybridCLRManifest.MaximumPayloadBytes)
-                {
-                    throw new InvalidDataException("受管载荷记录无效。");
-                }
-
-                var file = HybridCLRBuildBaseline.Child(root, record.Path);
-                if (!expected.Add(file) || !File.Exists(file) || new FileInfo(file).Length != record.Length || HybridCLRManifest.Hash(File.ReadAllBytes(file)) != record.Sha256)
-                {
-                    throw new InvalidDataException("所属的已生成载荷文件缺失，或在本管线之外被修改：" + record.Path);
-                }
-
-                expected.Add(file + ".meta");
-            }
-            foreach (var file in files)
-            {
-                if (!expected.Contains(file) && !IsPayloadDirectoryMeta(root, file))
-                {
-                    throw new InvalidDataException("未知的生成文件：" + file);
-                }
-            }
-            return owner;
-        }
-
-        // 识别允许预先创建的规范代码目录元数据，不扩大可认领范围。
-        private static bool IsPayloadDirectoryMeta(string root, string file) => file.EndsWith(".meta", StringComparison.Ordinal) &&
-            Directory.Exists(file.Substring(0, file.Length - 5)) && new[] { "hybridclr.meta", "hybridclr/assemblies.meta", "hybridclr/metadata.meta" }
-                .Contains(file.Substring(root.Length + 1).Replace('\\', '/'));
-
-        // 识别受管清单及固定两类 DLL 资源路径。
-        private static bool IsPayloadPath(string path) => path == HybridCLRManifest.ManifestPath || path != null &&
-            (path.StartsWith("hybridclr/assemblies/", StringComparison.Ordinal) || path.StartsWith("hybridclr/metadata/", StringComparison.Ordinal)) &&
-            path.EndsWith(".dll.bytes", StringComparison.Ordinal) && path.Split('/').Length == 3;
-
-        // 复核输入后更新自有文件及归属，最后写 manifest；跨文件失败不承诺自动回滚。
-        internal static void CommitPayloads(HybridCLRBuildProfile profile, HybridCLRManifest manifest, HybridCLRAssemblySet assemblies)
-        {
-            ValidateInputPaths(profile);
-            manifest.Validate(profile.projectId, profile.appContentCompatibilityId, Application.unityVersion, profile.development);
-            var root = Path.GetFullPath(profile.generatedAssetDirectory);
-            var owner = ReadOwner(profile);
-            var payloads = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-            var inputs = assemblies.HotUpdate.Concat(assemblies.Aot).ToDictionary(a => a.Name, StringComparer.Ordinal);
-            foreach (var payload in manifest.HotUpdateAssemblies.Concat(manifest.AotMetadata))
-            {
-                var bytes = File.ReadAllBytes(inputs[payload.Name].Path);
-                HybridCLRManifest.ValidatePayload(payload, bytes);
-                payloads.Add(payload.Address, bytes);
-            }
-            var descriptor = Encoding.UTF8.GetBytes(manifest.ToJson());
-            if (descriptor.Length > HybridCLRManifest.MaximumManifestBytes)
-            {
-                throw new InvalidDataException("生成的清单超出字节限制。");
-            }
-
-            payloads.Add(HybridCLRManifest.ManifestPath, descriptor);
-            var retiredEntries = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var record in owner.Files.Where(record => !payloads.ContainsKey(record.Path)))
-            {
-                var path = profile.generatedAssetDirectory.TrimEnd('/') + "/" + record.Path;
-                var guid = AssetDatabase.AssetPathToGUID(path);
-                var entry = string.IsNullOrEmpty(guid) ? null : profile.addressableSettings.FindAssetEntry(guid);
-                if (entry != null)
-                {
-                    if (entry.address != HybridCLRManifest.ResourceKey(profile.projectId, record.Path) ||
-                        entry.parentGroup != profile.codeGroup || entry.ReadOnly)
-                    {
-                        throw new InvalidDataException("已退役的生成资源被另一作者工具登记：" + path);
-                    }
-                    retiredEntries.Add(record.Path, guid);
-                }
-            }
-            var next = new Owner
-            {
-                ProfileGuid = owner.ProfileGuid,
-                Files = payloads.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p =>
-                new HybridCLRBaselineFile { Path = p.Key, Length = p.Value.LongLength, Sha256 = HybridCLRManifest.Hash(p.Value) }).ToArray()
-            };
-            Directory.CreateDirectory(root);
-            foreach (var file in payloads.Where(p => p.Key != HybridCLRManifest.ManifestPath))
-            {
-                WriteOwned(root, file.Key, file.Value);
-            }
-
-            foreach (var obsolete in owner.Files.Where(f => !payloads.ContainsKey(f.Path)))
-            {
-                if (retiredEntries.ContainsKey(obsolete.Path))
-                {
-                    Undo.RecordObjects(new UnityEngine.Object[] { profile.addressableSettings, profile.codeGroup }, "移除过时的 HybridCLR Addressables 条目");
-                }
-                if (!AssetDatabase.DeleteAsset(profile.generatedAssetDirectory.TrimEnd('/') + "/" + obsolete.Path))
-                {
-                    throw new IOException("无法移除已核实的过时受管载荷文件：" + obsolete.Path);
-                }
-                if (retiredEntries.TryGetValue(obsolete.Path, out var guid))
-                {
-                    profile.addressableSettings.RemoveAssetEntry(guid);
-                }
-            }
-
-            WriteOwned(root, OwnerFile, Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(next)));
-            WriteOwned(root, HybridCLRManifest.ManifestPath, descriptor);
-            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-        }
-
-        // 单文件持久写入后原子替换，内容相同时不改写且保留既有 .meta 身份。
-        internal static void WriteOwned(string root, string relative, byte[] bytes, Action<string, string> replace = null, Action<int> backoff = null)
-        {
-            var target = HybridCLRBuildBaseline.Child(root, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(target));
-            var previous = File.Exists(target) ? File.ReadAllBytes(target) : null;
-            if (previous != null && previous.SequenceEqual(bytes))
-            {
-                return;
-            }
-
-            var pending = target + ".pending-" + Guid.NewGuid().ToString("N");
-            using (var stream = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                stream.Write(bytes, 0, bytes.Length);
-                stream.Flush(true);
-            }
-            if (previous == null)
-            {
-                File.Move(pending, target);
-                return;
-            }
-            for (var attempt = 0; ; attempt++)
-            {
-                try
-                {
-                    if (replace == null)
-                    {
-                        File.Replace(pending, target, null);
-                    }
-                    else
-                    {
-                        replace(pending, target);
-                    }
-
-                    return;
-                }
-                catch (IOException error) when (Application.platform == RuntimePlatform.WindowsEditor && (uint)error.HResult == 0x80070497u)
-                {
-                    // 与 Resource Publisher 一致：1175 保留原名；仅在两边未变化时有限重试，绝不吞掉部分提交类错误。
-                    HybridCLRBuildBaseline.RejectLinks(target);
-                    HybridCLRBuildBaseline.RejectLinks(pending);
-                    if (!File.Exists(target) || !File.Exists(pending) || !File.ReadAllBytes(target).SequenceEqual(previous) || !File.ReadAllBytes(pending).SequenceEqual(bytes))
-                    {
-                        throw new InvalidOperationException("原子替换失败后受管载荷发生变化，操作已停止。", error);
-                    }
-
-                    if (attempt >= 5)
-                    {
-                        File.Delete(pending);
-                        throw;
-                    }
-                    var delay = attempt == 0 ? 10 : 25 << (attempt - 1);
-                    if (backoff == null)
-                    {
-                        Thread.Sleep(delay);
-                    }
-                    else
-                    {
-                        backoff(delay);
-                    }
-                }
-            }
-        }
-
-        // 要求 Profile 已保存为有稳定 GUID 的资产，作为归属与基座拥有者身份。
-        private static string ProfileGuid(HybridCLRBuildProfile profile)
-        {
-            var path = AssetDatabase.GetAssetPath(profile);
-            var guid = AssetDatabase.AssetPathToGUID(path);
-            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(guid))
-            {
-                throw new InvalidDataException("需要具有稳定 GUID 的已保存配置。");
-            }
-
-            return guid;
-        }
-
-        // 按规范绝对路径判断相等或目录包含，避免前缀同名造成边界误判。
-        private static bool Within(string candidate, string directory)
-        {
-            var full = Path.GetFullPath(candidate).TrimEnd('\\', '/');
-            var root = Path.GetFullPath(directory).TrimEnd('\\', '/');
-            return full.Equals(root, StringComparison.OrdinalIgnoreCase) || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            HybridCLRBuildEnvironment.ValidateEnvironment(profile);
+            HybridCLRAssemblyCompiler.ValidateRoots(profile.hotUpdateAssemblies, HybridCLRAssemblyCompiler.ConfiguredNames());
+            HybridCLRAssemblyCompiler.LinkPath();
         }
     }
 }

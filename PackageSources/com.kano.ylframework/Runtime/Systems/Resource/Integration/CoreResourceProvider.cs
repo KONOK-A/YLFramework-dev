@@ -53,7 +53,7 @@ namespace YLFramework.Resource
 
         /// <summary>取得 TextAsset 后读出文本值并归还临时资产租约，不把原资产交给 Core 消费者。</summary>
         public CoreResourceRequest<string> ReadTextAsync(string projectId, string address)
-            => Convert(() => _owner.AcquireAsync<TextAsset>(new ResourceAddress(projectId, address)), lease =>
+            => Convert(() => _owner.AcquireAssetAsync<TextAsset>(new ResourceAddress(projectId, address)), lease =>
             {
                 using (lease)
                 {
@@ -68,11 +68,11 @@ namespace YLFramework.Resource
             {
                 _owner.RequireAvailable();
                 var resourceAddress = new ResourceAddress(projectId, address);
-                string key = resourceAddress.ProjectId + "/" + resourceAddress.Path;
-                if (!_owner.TryAcquireLoaded<GameObject>(key, out var lease))
+                if (!_owner.TryAcquireLoaded<GameObject>(resourceAddress, out var lease))
                 {
                     throw new ResourceException(ResourceError.InProgress,
-                        "The Core prefab is not loaded. Preload it or use AcquirePrefabAsync: " + key);
+                        "The Core prefab is not loaded. Preload it or use AcquirePrefabAsync: " +
+                        resourceAddress.ToKey());
                 }
                 return new PrefabLease(_owner, lease);
             }
@@ -85,7 +85,7 @@ namespace YLFramework.Resource
         /// <summary>异步取得 Prefab 租约；未领取结果随请求释放，领取后由 Core 消费者独立归还。</summary>
         public CoreResourceRequest<CorePrefabLease> AcquirePrefabAsync(string projectId, string address)
             => Convert<AssetLease<GameObject>, CorePrefabLease>(
-                () => _owner.AcquireAsync<GameObject>(new ResourceAddress(projectId, address)),
+                () => _owner.AcquireAssetAsync<GameObject>(new ResourceAddress(projectId, address)),
                 lease => new PrefabLease(_owner, lease), lease => lease.Dispose());
 
         /// <summary>成功场景归应用场景域持有；Core 只观察真实场景，关闭 Module 或请求不隐式卸载。</summary>
@@ -94,7 +94,7 @@ namespace YLFramework.Resource
                 () =>
                 {
                     var resourceAddress = new ResourceAddress(projectId, address);
-                    return _owner.LoadSceneAsync(resourceAddress.ProjectId + "/" + resourceAddress.Path, mode);
+                    return _owner.LoadSceneAsync(resourceAddress.ToKey(), mode);
                 }, lease =>
                 {
                     try

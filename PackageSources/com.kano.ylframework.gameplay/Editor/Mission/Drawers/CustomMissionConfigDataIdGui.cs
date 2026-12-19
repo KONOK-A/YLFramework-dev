@@ -5,6 +5,7 @@ using UnityEditor;
 using UnityEngine;
 using YLFramework.Attributes;
 using YLFramework.Mission;
+using YLFramework.Editor.Domain;
 
 
 namespace YLFramework.Editor.Mission
@@ -65,35 +66,8 @@ namespace YLFramework.Editor.Mission
         }
 
         /// <summary>扫描并返回可加载的任务配表资产，结果使用新的列表保存。</summary>
-        public static List<MissionsConfig> GetAllConfigs()
-        {
-            List<MissionsConfig> allConfigs = new List<MissionsConfig>();
-
-            string[] guids = AssetDatabase.FindAssets(string.Format("t:{0}", typeof(MissionsConfig).FullName));
-            if (guids == null || guids.Length == 0)
-            {
-                return allConfigs;
-            }
-
-            foreach (var item in guids)
-            {
-                string assetpath = AssetDatabase.GUIDToAssetPath(item);
-                if (string.IsNullOrEmpty(assetpath))
-                {
-                    continue;
-                }
-
-                MissionsConfig config = AssetDatabase.LoadAssetAtPath<MissionsConfig>(assetpath);
-                if (config == null)
-                {
-                    continue;
-                }
-
-                allConfigs.Add(config);
-            }
-
-            return allConfigs;
-        }
+        public static List<MissionsConfig> GetAllConfigs() =>
+            DomainAssetOwnership.FindConfigs(new List<MissionsConfig>());
 
     }
 

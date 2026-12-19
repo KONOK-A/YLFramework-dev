@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using YLFramework.DependencyInjection;
 
 namespace YLFramework.Events
 {
@@ -10,7 +11,7 @@ namespace YLFramework.Events
     /// </summary>
     public abstract class UnregisterTriggerBase : MonoBehaviour
     {
-        private readonly SubscriptionSet<IUnregister> _subscriptions = new();
+        private readonly SubscriptionSet<IUnregister> _subscriptions = new(ObjectReferenceComparer.Instance);
         private bool _isCleaning;
         private bool _isClosed;
 
@@ -18,7 +19,7 @@ namespace YLFramework.Events
         protected bool IsClosed => _isClosed || !this;
 
         /// <summary>
-        /// 加入一个注销句柄，生命周期触发时统一注销；同一句柄重复加入只保留一份（去重）。
+        /// 加入一个注销句柄，生命周期触发时统一注销。同一引用只保留一份，不调用句柄自定义的相等比较。
         /// </summary>
         /// <param name="subscription">待托管的注销句柄。</param>
         /// <returns>传入的句柄，便于链式使用。</returns>

@@ -4,6 +4,14 @@
 
 二维 Sector 是世界 XY 平面内的填充区域，通过解析窄相处理真实导出形状，不是把圆弧切成多边形，也不是遮挡测试、斩击动画或连续扫掠。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.overlap` 依赖 `com.kano.ylframework`、`com.unity.modules.physics` 和 `com.unity.modules.physics2d`，无需其他选装包。 |
+| 程序集 | 业务 asmdef 直接引用 `YLFramework.Overlap`。 |
+| 命名空间 | `YLFramework.Overlap` |
+| 初始化 | 在主线程创建 `OverlapQueryWorkspace2D`，作为 Sector 查询的最后一个参数传入。 |
+| 生命周期与释放 | 调用方复用结果数组和自建 Workspace，最后一次查询结束后调用 `Dispose()`。Detector 管理自己的 Workspace。 |
+
 ## 定义与 Workspace
 
 `OverlapShape2D.Sector(center, outerRadius, angleDegrees, innerRadius = 0, rotationDegrees = 0)`：
@@ -13,19 +21,29 @@
 - 内半径为零包含顶点；360 度没有径向边，分别表示圆盘或完整圆环。
 - `Angle` 表示 Z 旋转，`RotationDegrees` 是其明确命名的属性；不要把它当 aperture。
 
-Query 最后一个参数必须提供可复用的 `OverlapQueryWorkspace2D`。以下是主线程方法体内的单次调用形式，center、scene、filter、callerResults 均由调用方明确提供：
+**完整示例** 将以下代码保存为 `SectorQuery2D.cs`。调用方传入物理场景、世界中心、过滤器和非空数组，单次查询结束时自动释放 Workspace。
 
 ```csharp
-using var workspace = new OverlapQueryWorkspace2D(
-    maxShapesPerCollider: 256,
-    maxVerticesPerShape: 4096,
-    geometryTolerance: 0.00001f);
-var region = OverlapShape2D.Sector(
-    center, 5f, 120f, innerRadius: 1f, rotationDegrees: 30f);
-var result = OverlapQuery2D.Query(scene, region, filter, callerResults, workspace);
+using UnityEngine;
+using YLFramework.Overlap;
+
+public static class SectorQuery2D
+{
+    public static OverlapQueryResult2D QueryOnce(
+        PhysicsScene2D scene, Vector2 center, OverlapFilter2D filter, Collider2D[] results)
+    {
+        using var workspace = new OverlapQueryWorkspace2D(
+            maxShapesPerCollider: 256,
+            maxVerticesPerShape: 4096,
+            geometryTolerance: 0.00001f);
+        var region = OverlapShape2D.Sector(
+            center, 5f, 120f, innerRadius: 1f, rotationDegrees: 30f);
+        return OverlapQuery2D.Query(scene, region, filter, results, workspace);
+    }
+}
 ```
 
-需要重复查询时，应在循环外创建并由单一 owner 持有，owner 结束时 Dispose，而不是每次查询创建。它是普通 `sealed IDisposable`，不是组件、全局缓存或共享服务；只保留底层几何存储和数值顶点，不保留 Collider、body、场景或目标几何缓存。
+调用方先检查返回的 [Status 与失效原因](Queries.md#完整性与失败)，仅在 `Complete` 时将 `[0, Count)` 视为完整结果。重复查询时将 Workspace 的创建移到循环外，由同一调用方独占。Workspace 只保留底层几何存储和数值顶点，不保留 Collider、body、场景或目标几何缓存。
 
 已释放或重入使用在触及输出前抛出，查询中 Dispose 也拒绝。不带 Workspace 的 Sector Query 返回空 `Invalidated / WorkspaceRequired`。Sector Cast 返回空 `Invalidated / UnsupportedCast`，不执行原生 Cast。
 
@@ -78,6 +96,6 @@ TilemapCollider2D、CustomCollider2D 与未知类型缺少可信提取前上界�
 
 二维 Detector 的局部 Sector 遵循圆形的均匀 XY、无 shear 转换，镜像前向也参与转换；内外半径、aperture 与旋转分别序列化。含 Sector 时惰性创建 Detector 自有 Workspace，纯 primitive Union 不创建 shape group。
 
-`ConfigureGeometryWorkspace(256, 4096, 0.00001f)` 配置有限预算与容差。改预算、Stop、禁用、销毁或场景退役会释放自有存储，下一次运行样本再创建；无效或超预算保留 LastComplete，不产生假离开。
+`ConfigureGeometryWorkspace(256, 4096, 0.00001f)` 配置有限预算与容差。改预算、Stop、禁用、销毁或采样时发现所属场景变化都会释放自有存储，后续按需创建。未经过禁用的迁场见[迁场与采样](Detectors.md#迁场与采样)。同一场景内无效或超预算的查询保留 LastComplete，不产生假离开。
 
 Inspector 预览使用独立 Workspace，同样遵守预算、容差和二维全局 Trigger 前置。raw 列表是原生外圆候选，橙色也可能表示位于扇形外或圆环洞内。线框使用真实内外弧和有限径向边：圆盘省略内弧，完整圆环省略径向边。Sector Cast 明确不可用，不绘制虚构扫掠线框。完整作者流程见[持续检测与作者工具](Detectors.md)。

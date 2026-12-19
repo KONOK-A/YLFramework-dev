@@ -8,6 +8,7 @@ using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 using YLFramework.Editor.Common;
+using YLFramework.Editor.Domain;
 using YLFramework.Mission;
 
 
@@ -169,21 +170,7 @@ namespace YLFramework.Editor.Mission
             };
         }
 
-        internal int[] VisibleSelection()
-        {
-            var selected = GetSelection();
-            if (selected.Count == 0)
-            {
-                return Array.Empty<int>();
-            }
-            if (selected.Count == 1)
-            {
-                return GetRows().Any(row => row.id == selected[0]) ? new[] { selected[0] } : Array.Empty<int>();
-            }
-
-            var visible = new HashSet<int>(GetRows().Select(row => row.id));
-            return selected.Where(visible.Contains).ToArray();
-        }
+        internal int[] VisibleSelection() => GameplayWindowGUI.VisibleSelection(this).ToArray();
 
         internal bool TrySelectParameter(string name)
         {

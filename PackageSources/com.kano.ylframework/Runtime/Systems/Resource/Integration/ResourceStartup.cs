@@ -140,7 +140,9 @@ namespace YLFramework.Resource
         private static ResourceException StartupResultExpired() =>
             new(ResourceError.SessionUnavailable, "The resource service ended before its startup result was delivered.");
 
-        /// <summary>冻结新工作，独立租约未归还时返回 Busy，不强行销毁调用者的内容。</summary>
+        /// <summary>冻结新工作并请求停止，不强行销毁调用者仍持有的内容。</summary>
+        /// <returns>独立租约未归还时请求失败，await 抛出 Kind 为 ResourceError.Busy 的 ResourceException。</returns>
+        /// <remarks>由持有人归还阻塞租约后，在同一 ResourceStartup 上重试。</remarks>
         public ResourceRequest<bool> StopAsync()
         {
             ResourceSystem.CheckStartupThread();

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Compilation;
@@ -15,6 +16,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using YLFramework.Editor.StateMachine;
+using YLFramework.Testing.Editor;
 
 namespace YLFramework.StateMachine.Acceptance
 {
@@ -29,16 +31,6 @@ namespace YLFramework.StateMachine.Acceptance
         private static readonly string _domainToken = Guid.NewGuid().ToString("N");
         private static string Project => Path.GetFullPath(Directory.GetParent(Application.dataPath).FullName);
         private static string PendingKey => "YLFramework.StateMachine.Acceptance/CreateAndAdd/" + Application.dataPath;
-
-        [Serializable]
-        private sealed class Owner
-        {
-            public int schemaVersion;
-            public string purpose;
-            public string kind;
-            public string path;
-            public string workspaceId;
-        }
 
         [Serializable]
         private sealed class OwnedAsset
@@ -112,6 +104,7 @@ namespace YLFramework.StateMachine.Acceptance
         }
 
         [UnityTest]
+        [Order(0)]
         public IEnumerator CreateAndAddCompilesANewUserAssemblyAndPersistsTheBindingAcrossReload()
         {
             BeginCreateAndAdd();
@@ -147,7 +140,8 @@ namespace YLFramework.StateMachine.Acceptance
             WriteNew(Path.Combine(run.output, "FsmBinding-verified.json"), JsonUtility.ToJson(run, true));
             SessionState.SetString(PendingKey, JsonUtility.ToJson(run));
             DeleteOwnedAssets(run);
-            CompilationPipeline.RequestScriptCompilation(RequestScriptCompilationOptions.CleanBuildCache);
+            // 删除生成程序集后仍要求真实重编译和域重载，保留宿主已有的增量构建缓存。
+            CompilationPipeline.RequestScriptCompilation();
         }
 
         private static void VerifyCleanupReload()
@@ -470,27 +464,79 @@ namespace YLFramework.StateMachine.Acceptance
         }
 
         [Test]
-        public void MonoPlayerLoadsTheNewRuntimeAssetAndRunsUserStateLifecyclesInTwoProcesses()
+        public void MonoPlayerLoadsTheNewRuntimeAssetAndRunsUserStateLifecyclesInTwoProcesses() =>
+            VerifyPlayer(ScriptingImplementation.Mono2x);
+
+        [Test]
+        public void IL2CPPPlayerLoadsTheNewRuntimeAssetAndRunsUserStateLifecyclesInTwoProcesses() =>
+            VerifyPlayer(ScriptingImplementation.IL2CPP);
+
+        internal static void VerifyAssemblyInputs(IReadOnlyDictionary<string, string> expected, IEnumerable<string> actualPaths)
+        {
+            if (expected.Count == 0)
+            {
+                throw new InvalidOperationException("No assembly inputs were recorded at discovery.");
+            }
+
+            var missing = new HashSet<string>(expected.Keys, StringComparer.Ordinal);
+            foreach (string path in actualPaths)
+            {
+                if (!missing.Remove(path))
+                {
+                    throw new InvalidOperationException($"Unexpected assembly input before Player build: {path}");
+                }
+
+                string actual = Hash(path);
+                if (actual != expected[path])
+                {
+                    throw new InvalidOperationException($"Assembly input drift before Player build: {path}, expected {expected[path]}, actual {actual}");
+                }
+            }
+
+            if (missing.Count > 0)
+            {
+                throw new InvalidOperationException($"Missing assembly input before Player build: {missing.First()}");
+            }
+        }
+
+        private static void VerifyPlayer(ScriptingImplementation backend)
         {
             string output = RequireContext();
-            RequireEmptyScenes();
             Assert.That(SessionState.GetString(PendingKey, string.Empty), Is.Empty, "Do not build a Player after an incomplete generated-assembly run.");
+            Assert.That(File.Exists(Path.Combine(output, "FsmBinding-result.json")), Is.True, "The cleanup reload must pass before building a Player.");
+            Assert.That(EditorApplication.isCompiling || EditorApplication.isUpdating || EditorUtility.scriptCompilationFailed, Is.False);
+            // 只读取本轮 CLI 核准的选集。不能用重载后的文件重建基线，否则会把漂移当成正常输入。
+            string selection = Path.Combine(Path.GetDirectoryName(output), "selection.json");
+            NoLinks(selection);
+            var toolchain = (JArray)JObject.Parse(File.ReadAllText(selection))["inputIdentity"]["toolchain"];
+            var expected = toolchain.Where(item => ((string)item["path"]).EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(item => (string)item["path"], item => (string)item["sha256"], StringComparer.Ordinal);
+            VerifyAssemblyInputs(expected, YLTestEntry.GetCompiledAssemblyPaths());
+            Debug.Log($"[YLTesting] StateMachine {backend} verified {expected.Count} assembly inputs before build.");
+            bool il2Cpp = backend == ScriptingImplementation.IL2CPP;
+            if (il2Cpp)
+            {
+                output = Path.Combine(output, "IL2CPP");
+                NoLinks(output);
+                Assert.That(Directory.Exists(output) || File.Exists(output), Is.False);
+                Directory.CreateDirectory(output);
+            }
+            RequireEmptyScenes();
             Assert.That(Application.platform, Is.EqualTo(RuntimePlatform.WindowsEditor));
             Assert.That(BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64), Is.True);
             var run = NewOwnedAssets(output);
-            string player = Path.Combine(Project, "P", run.token.Substring(0, 8));
-            Assert.That(Directory.Exists(player) || File.Exists(player), Is.False);
-            NoLinks(player);
-            Directory.CreateDirectory(player);
+            string player = PlayerAcceptance.CreatePlayerDirectory(output, "fsm-player-location.txt", run.token);
             WriteNew(Path.Combine(player, ".fsm-owner.json"), JsonUtility.ToJson(run, true));
-            WriteNew(Path.Combine(output, "fsm-player-location.txt"), player);
             NoLinks(Physical(RunnerScene));
             Assert.That(File.Exists(Physical(RunnerScene)), Is.True, "The owned session must provide its prepared empty scene.");
             EditorSceneManager.OpenScene(RunnerScene, OpenSceneMode.Single);
             RequireEmptyScenes();
             var originalActive = SceneManager.GetActiveScene();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-            var backend = PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone);
+            var target = UnityEditor.Build.NamedBuildTarget.Standalone;
+            var previousBackend = PlayerSettings.GetScriptingBackend(target);
+            var stripping = PlayerSettings.GetManagedStrippingLevel(target);
+            var compiler = PlayerSettings.GetIl2CppCompilerConfiguration(target);
             string executable = Path.Combine(player, "P.exe");
             RuntimeFsmController configuration;
             try
@@ -525,20 +571,32 @@ namespace YLFramework.StateMachine.Acceptance
                 }
                 run.status = "PlayerInputSaved";
                 WriteNew(Path.Combine(output, "FsmPlayer-current-input.json"), JsonUtility.ToJson(run, true));
-                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.Mono2x);
-                var build = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                PlayerSettings.SetScriptingBackend(target, backend);
+                if (il2Cpp)
+                {
+                    PlayerSettings.SetManagedStrippingLevel(target, ManagedStrippingLevel.Medium);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(target, Il2CppCompilerConfiguration.Release);
+                    Assert.That(PlayerSettings.GetManagedStrippingLevel(target), Is.EqualTo(ManagedStrippingLevel.Medium));
+                    Assert.That(PlayerSettings.GetIl2CppCompilerConfiguration(target), Is.EqualTo(Il2CppCompilerConfiguration.Release));
+                }
+                var build = PlayerAcceptance.Build(new BuildPlayerOptions
                 {
                     scenes = new[] { scenePath },
                     locationPathName = executable,
                     target = BuildTarget.StandaloneWindows64,
-                    options = BuildOptions.Development,
+                    options = il2Cpp ? BuildOptions.None : BuildOptions.Development,
                     extraScriptingDefines = new[] { "YL_STATE_MACHINE_ACCEPTANCE" }
                 });
                 Assert.That(build.summary.result, Is.EqualTo(UnityEditor.Build.Reporting.BuildResult.Succeeded));
             }
             finally
             {
-                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, backend);
+                if (il2Cpp)
+                {
+                    PlayerSettings.SetManagedStrippingLevel(target, stripping);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(target, compiler);
+                }
+                PlayerSettings.SetScriptingBackend(target, previousBackend);
                 if (originalActive.IsValid() && originalActive.isLoaded)
                 {
                     SceneManager.SetActiveScene(originalActive);
@@ -548,35 +606,24 @@ namespace YLFramework.StateMachine.Acceptance
                     Assert.That(EditorSceneManager.CloseScene(scene, true), Is.True);
                 }
             }
-            string managed = Path.Combine(player, "P_Data/Managed");
-            CollectionAssert.AreEquivalent(new[] { "YLFramework.Runtime.dll", "YLFramework.StateMachine.dll", ProbeAssembly + ".dll" },
-                Directory.GetFiles(managed, "YLFramework*.dll").Select(Path.GetFileName));
+            if (il2Cpp)
+            {
+                Assert.That(File.Exists(Path.Combine(player, "GameAssembly.dll")), Is.True);
+            }
+            else
+            {
+                string managed = Path.Combine(player, "P_Data/Managed");
+                CollectionAssert.AreEquivalent(
+                    new[] { "YLFramework.Runtime.dll", "YLFramework.StateMachine.dll", ProbeAssembly + ".dll" },
+                    Directory.GetFiles(managed, "YLFramework*.dll").Select(Path.GetFileName));
+            }
             int previousPid = 0;
             for (int round = 1; round <= 2; round++)
             {
-                string result = Path.Combine(player, "result-" + round + ".json");
-                Assert.That(File.Exists(result), Is.False);
-                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable)
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = player,
-                    Arguments = "-batchmode -nographics -ylFsmResult \"" + result + "\" -logFile \"" + Path.Combine(player, "player-" + round + ".log") + "\""
-                });
-                Assert.That(process, Is.Not.Null);
-                if (!process.WaitForExit(90000))
-                {
-                    process.Kill();
-                    process.WaitForExit(10000);
-                    Assert.Fail("The actual FSM Player timed out. A killed process is not a successful lifecycle run.");
-                }
-                Assert.That(process.ExitCode, Is.Zero);
-                NoLinks(result);
-                var report = JsonUtility.FromJson<PlayerReport>(File.ReadAllText(result));
-                string copy = Path.Combine(output, "FsmPlayer-" + round + ".json");
-                Assert.That(File.Exists(copy), Is.False);
-                File.Copy(result, copy, false);
-                AssertPlayerReport(report, process.Id, previousPid, round, run.token);
-                previousPid = process.Id;
+                var execution = PlayerAcceptance.Run(executable, output, "-ylFsmResult", "FsmPlayer", round, backend);
+                var report = JsonUtility.FromJson<PlayerReport>(File.ReadAllText(execution.ReportPath));
+                AssertPlayerReport(report, execution.ProcessId, previousPid, round, run.token, il2Cpp ? "IL2CPP" : "Mono");
+                previousPid = execution.ProcessId;
             }
             configuration = AssetDatabase.LoadAssetAtPath<RuntimeFsmController>(run.folder + "/StateMachinePackageAcceptance.asset");
             Assert.That((bool)configuration, Is.True);
@@ -623,7 +670,8 @@ namespace YLFramework.StateMachine.Acceptance
             return asset;
         }
 
-        private static void AssertPlayerReport(PlayerReport report, int pid, int previousPid, int round, string token)
+        private static void AssertPlayerReport(PlayerReport report, int pid, int previousPid, int round,
+            string token, string backend)
         {
             Assert.That(report, Is.Not.Null);
             Assert.That(report.schemaVersion, Is.EqualTo(1));
@@ -634,7 +682,7 @@ namespace YLFramework.StateMachine.Acceptance
             Assert.That(report.token, Is.EqualTo(token));
             Assert.That(report.isEditor, Is.False);
             Assert.That(report.platform, Is.EqualTo("WindowsPlayer"));
-            Assert.That(report.backend, Is.EqualTo("Mono"));
+            Assert.That(report.backend, Is.EqualTo(backend));
             Assert.That(report.unityVersion, Is.EqualTo(Application.unityVersion));
             Assert.That(report.runtimeAssembly, Is.EqualTo("YLFramework.StateMachine"));
             Assert.That(report.configurationAssembly, Is.EqualTo("YLFramework.StateMachine"));
@@ -660,30 +708,6 @@ namespace YLFramework.StateMachine.Acceptance
         {
             Assert.That(Application.isBatchMode && !EditorApplication.isPlaying, Is.True, "Only the tool-owned batch host may run this fixture.");
             string output = global::YLFramework.Testing.Editor.YLTestEntry.RequireOwnedRunOutput();
-            NoLinks(Project);
-            string hostPath = Path.Combine(Project, ".yl-owner.json");
-            NoLinks(hostPath);
-            var host = JsonUtility.FromJson<Owner>(File.ReadAllText(hostPath));
-            Assert.That(host.schemaVersion, Is.EqualTo(1));
-            Assert.That(host.purpose, Is.EqualTo("YLTesting.Directory"));
-            Assert.That(host.kind, Is.EqualTo("Host"));
-            Assert.That(Path.GetFullPath(host.path), Is.EqualTo(Project).IgnoreCase);
-            Assert.That(host.workspaceId, Is.Not.Null.And.Not.Empty);
-            NoLinks(output);
-            var ancestor = new DirectoryInfo(output);
-            while (ancestor != null && !File.Exists(Path.Combine(ancestor.FullName, ".yl-owner.json")))
-            {
-                ancestor = ancestor.Parent;
-            }
-            Assert.That(ancestor, Is.Not.Null, "A current result owner is required.");
-            string ownerPath = Path.Combine(ancestor.FullName, ".yl-owner.json");
-            NoLinks(ownerPath);
-            var result = JsonUtility.FromJson<Owner>(File.ReadAllText(ownerPath));
-            Assert.That(result.schemaVersion, Is.EqualTo(1));
-            Assert.That(result.purpose, Is.EqualTo("YLTesting.Directory"));
-            Assert.That(result.kind, Is.EqualTo("Result"));
-            Assert.That(result.workspaceId, Is.EqualTo(host.workspaceId));
-            Assert.That(Path.GetFullPath(result.path), Is.EqualTo(ancestor.FullName).IgnoreCase);
             var packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()
                 .Where(package => package.name == "com.kano.ylframework" || package.name.StartsWith("com.kano.ylframework.", StringComparison.Ordinal))
                 .Select(package => package.name);
@@ -788,7 +812,8 @@ namespace YLFramework.StateMachine.Acceptance
         private static string Hash(string path)
         {
             using var sha = SHA256.Create();
-            return BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(path))).Replace("-", string.Empty).ToLowerInvariant();
+            using var stream = File.OpenRead(path);
+            return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", string.Empty).ToLowerInvariant();
         }
 
         private static void WriteNew(string path, string value)

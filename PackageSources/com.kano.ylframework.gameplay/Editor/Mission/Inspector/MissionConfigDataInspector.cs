@@ -67,7 +67,7 @@ namespace YLFramework.Editor.Mission
                 parent.objectReferenceValue = missionsConfig;
             }
 
-            if (DrawSection(ref _showBasics, "基础信息"))
+            if (DomainInspectorFields.DrawSection(ref _showBasics, "基础信息"))
             {
                 DrawField(nameof(MissionConfigData.missionName), window);
                 DrawField(nameof(MissionConfigData.id), window);
@@ -77,39 +77,31 @@ namespace YLFramework.Editor.Mission
             }
 
             var conditions = _fields[nameof(MissionConfigData.conditions)];
-            if (DrawSection(ref _showConditions, $"完成条件（{conditions.arraySize}）"))
+            if (DomainInspectorFields.DrawSection(ref _showConditions, $"完成条件（{conditions.arraySize}）"))
             {
                 DrawField(nameof(MissionConfigData.resetParamOnCompleted), window);
                 DrawField(nameof(MissionConfigData.conditions), window);
             }
 
             var rewards = _fields[nameof(MissionConfigData.rewards)];
-            if (DrawSection(ref _showRewards, $"任务奖励（{rewards.arraySize}）"))
+            if (DomainInspectorFields.DrawSection(ref _showRewards, $"任务奖励（{rewards.arraySize}）"))
             {
                 DrawField(nameof(MissionConfigData.rewards), window);
             }
 
-            if (DrawSection(ref _showBinding, "脚本绑定"))
+            if (DomainInspectorFields.DrawSection(ref _showBinding, "脚本绑定"))
             {
                 DrawField(nameof(MissionConfigData.missionTypeClassFullName), window);
                 DrawField("m_Script", window);
             }
 
-            if (_customFields.Count > 0 && DrawSection(ref _showCustom, "自定义属性"))
+            if (_customFields.Count > 0 && DomainInspectorFields.DrawSection(ref _showCustom, "自定义属性"))
             {
                 foreach (var field in _customFields)
                 {
                     DrawField(field.name, window);
                 }
             }
-        }
-
-        private static bool DrawSection(ref bool expanded, string title)
-        {
-            EditorGUILayout.Space(6);
-            expanded = EditorGUILayout.BeginFoldoutHeaderGroup(expanded, title);
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            return expanded;
         }
 
         private void DrawField(string name, ConfigsWindow window)
@@ -121,27 +113,13 @@ namespace YLFramework.Editor.Mission
             if (name == nameof(MissionConfigData.icon))
             {
                 var icon = _currentMissionConfigData.icon;
-                string address = string.IsNullOrEmpty(icon?.iconName) ? "未设置" : $"{icon.projectName}/{icon.iconName}";
-                using (new EditorGUI.IndentLevelScope())
-                {
-                    _showIcon = EditorGUILayout.Foldout(_showIcon, new GUIContent($"任务图标    {address}", address), true);
-                }
-                if (!_showIcon)
+                if (!DomainInspectorFields.DrawIconHeader(ref _showIcon, "任务图标", icon?.projectName, icon?.iconName))
                 {
                     return;
                 }
             }
 
-            if (!_attributes.TryGetValue(field, out var drawer))
-            {
-                drawer = field.GetAttribute<CustomPropertyGui>();
-                if (drawer == null)
-                {
-                    _drawers.TryGetValue(name, out drawer);
-                }
-                _attributes.Add(field, drawer);
-            }
-
+            var drawer = DomainInspectorFields.GetDrawer(field, _attributes, _drawers);
             int previousId = _currentMissionConfigData.id;
             EditorGUI.BeginChangeCheck();
             if (drawer != null)

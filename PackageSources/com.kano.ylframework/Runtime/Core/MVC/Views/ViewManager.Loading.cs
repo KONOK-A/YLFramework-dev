@@ -962,7 +962,8 @@ namespace YLFramework.Core
         }
 
         // 异步加载
-        internal static LoadViewRequest<T> LoadViewAsync<T>(Module module, string assetName, Transform parent = null, bool sameScene = false, LoadViewArgs loadViewArgs = null) where T : View
+        internal static LoadViewRequest<T> LoadViewAsync<T>(Module module, string assetName,
+            Transform parent = null, LoadViewArgs loadViewArgs = null) where T : View
         {
             return StartAsync<T>(module, assetName, parent, loadViewArgs);
         }

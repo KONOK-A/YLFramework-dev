@@ -130,7 +130,7 @@ foreach ($id in $packageIds) {
 
 将输出作为各条目的值合并到使用工程 `dependencies`，条目之间补 JSON 逗号。各自有包固定同一修订，`?path=` 在 `#` 之前。不要使用短 SHA，Git URL 也无法取得尚未提交或未推送的本地修改。生成 URL 仅确认修订和格式，不代表该提交已完成你的工程与目标平台验证。
 
-HybridCLR 的官方 SDK 还需独立来源。当前 native 构建门禁要求精确 Git URL `https://gitee.com/focus-creative-games/hybridclr_unity.git#v9.0.3` 及其锁定提交，不能任意改为另一 locator，即使版本字符串相同；细节以该包 `Dependencies.json` 与手册为准。Registry 分发属于维护者的后续发行流程，不是当前安装主线。
+HybridCLR 的官方 SDK 还需独立来源。原生构建校验要求使用 Git URL `https://gitee.com/focus-creative-games/hybridclr_unity.git#v9.0.3` 及其锁定提交。即使版本号相同，换用其他来源也无法通过校验。详见该包 `Dependencies.json` 与使用手册。
 
 ## 样例与项目数据
 

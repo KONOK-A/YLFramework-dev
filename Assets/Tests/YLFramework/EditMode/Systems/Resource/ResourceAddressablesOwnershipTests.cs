@@ -1,25 +1,16 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections;
-using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Newtonsoft.Json.Linq;
+using System.Threading;
 using NUnit.Framework;
-using UnityEditor;
-using UnityEditor.AddressableAssets;
-using UnityEditor.AddressableAssets.Build;
-using UnityEditor.AddressableAssets.Settings;
-using UnityEditor.AddressableAssets.Build.DataBuilders;
-using UnityEditor.SceneManagement;
-using UnityEditor.U2D;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using UnityEngine.TestTools;
-using UnityEngine.U2D;
 using YLFramework.Core;
 using YLFramework.Resource;
 
@@ -51,14 +42,14 @@ namespace YLFramework.Tests.Resource
             start.Dispose();
             var system = startup.Resources;
             using var scope = system.CreateScope("ownership-test");
-            using var first = scope.LoadAsync<TextAsset>("ownership/message");
-            using var second = scope.LoadAsync<TextAsset>("ownership/message");
+            using var first = scope.LoadAssetAsync<TextAsset>("ownership/message");
+            using var second = scope.LoadAssetAsync<TextAsset>("ownership/message");
             yield return Wait(first);
             yield return Wait(second);
             Assert.That(first.TakeResult(), Is.SameAs(second.TakeResult()));
             Assert.That(Count(system), Is.EqualTo(1));
 
-            using var independent = system.AcquireAsync<TextAsset>("ownership/message");
+            using var independent = system.AcquireAssetAsync<TextAsset>("ownership/message");
             yield return Wait(independent);
             using var lease = independent.TakeResult();
             Assert.That(Count(system), Is.EqualTo(2));
@@ -76,6 +67,97 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator ProjectAddressesShareKeysButKeepCancellationAndLeaseOwnershipIndependent()
+        {
+            var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);
+            using var start = startup.StartAsync();
+            yield return Wait(start);
+            start.TakeResult();
+
+            var system = startup.Resources;
+            var address = new ResourceAddress("ownership", "message");
+            using var scope = system.CreateScope("address-test");
+            Assert.That(system.TryAcquireLoaded<TextAsset>(address, out _), Is.False);
+            Assert.That(scope.TryGetLoaded<TextAsset>(address, out _), Is.False);
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            using var canceled = system.AcquireAssetAsync<TextAsset>(address, cancellation.Token);
+            using var canceledBorrow = scope.LoadAssetAsync<TextAsset>(address, cancellation.Token);
+            var acquireError = Assert.Throws<OperationCanceledException>(() => canceled.GetAwaiter().GetResult());
+            var borrowError = Assert.Throws<OperationCanceledException>(() => canceledBorrow.GetAwaiter().GetResult());
+            Assert.That(acquireError.CancellationToken, Is.EqualTo(cancellation.Token));
+            Assert.That(borrowError.CancellationToken, Is.EqualTo(cancellation.Token));
+            Assert.That(Count(system), Is.Zero);
+
+            using var typed = scope.LoadAssetAsync<TextAsset>(address);
+            using var keyed = scope.LoadAssetAsync<TextAsset>("ownership/message");
+            yield return Wait(typed);
+            yield return Wait(keyed);
+            var asset = typed.TakeResult();
+            Assert.That(keyed.TakeResult(), Is.SameAs(asset));
+            Assert.That(scope.TryGetLoaded<TextAsset>(address, out var borrowed), Is.True);
+            Assert.That(borrowed, Is.SameAs(asset));
+            Assert.That(Count(system), Is.EqualTo(1));
+
+            Assert.That(system.TryAcquireLoaded<TextAsset>(address, out var retained), Is.True);
+            using (retained)
+            using (var independent = system.AcquireAssetAsync<TextAsset>("ownership/message"))
+            {
+                yield return Wait(independent);
+                using var lease = independent.TakeResult();
+                Assert.That(Count(system), Is.EqualTo(3));
+                using var close = scope.CloseAsync();
+                yield return Wait(close);
+                Assert.That(close.TakeResult(), Is.True);
+                Assert.That(retained.Asset, Is.SameAs(asset));
+                Assert.That(lease.Asset, Is.SameAs(asset));
+            }
+            Assert.That(Count(system), Is.Zero);
+            using var stop = startup.StopAsync();
+            yield return Wait(stop);
+            Assert.That(stop.TakeResult(), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator OfficialReferencesShareTheRuntimeKeyWithoutUsingTheReferenceHandle()
+        {
+            var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);
+            using var start = startup.StartAsync();
+            yield return Wait(start);
+            start.TakeResult();
+
+            var system = startup.Resources;
+            using var scope = system.CreateScope("reference-owner");
+            string guid = UnityEditor.AssetDatabase.AssetPathToGUID(ResourceAddressablesTestContent.Root + "/Message.txt");
+            Assert.That(guid, Is.Not.Empty);
+            var reference = new AssetReferenceT<TextAsset>(guid);
+            Assert.Throws<ArgumentException>(() => system.AcquireAssetByReferenceAsync<TextAsset>(null));
+            Assert.Throws<ArgumentException>(() => scope.LoadAssetByReferenceAsync<TextAsset>(null));
+            using var byReference = scope.LoadAssetByReferenceAsync(reference);
+            using var byKey = scope.LoadAssetAsync<TextAsset>(guid);
+            using var acquired = system.AcquireAssetByReferenceAsync(reference);
+            yield return Wait(byReference);
+            yield return Wait(byKey);
+            yield return Wait(acquired);
+            using (var lease = acquired.TakeResult())
+            {
+                Assert.That(byReference.TakeResult(), Is.SameAs(lease.Asset));
+                Assert.That(byKey.TakeResult(), Is.SameAs(lease.Asset));
+                Assert.That(Count(system), Is.EqualTo(2));
+                Assert.That(reference.OperationHandle.IsValid(), Is.False);
+                using var close = scope.CloseAsync();
+                yield return Wait(close);
+                Assert.That(close.TakeResult(), Is.True);
+                Assert.That(lease.Asset.text, Is.EqualTo("official addressables content"));
+                Assert.That(Count(system), Is.EqualTo(1));
+            }
+            Assert.That(Count(system), Is.Zero);
+            using var stop = startup.StopAsync();
+            yield return Wait(stop);
+            Assert.That(stop.TakeResult(), Is.True);
+        }
+
+        [UnityTest]
         public IEnumerator ScopeCloseBetweenCompletionAndClaimRejectsBorrowedDelivery()
         {
             var startup = new ResourceStartup(new ResourceConfiguration(), bindCoreResourceProvider: false);
@@ -83,7 +165,7 @@ namespace YLFramework.Tests.Resource
             yield return Wait(start);
             start.TakeResult();
             var scope = startup.Resources.CreateScope("close-before-claim");
-            var request = scope.LoadAsync<TextAsset>("ownership/message");
+            var request = scope.LoadAssetAsync<TextAsset>("ownership/message");
             request.Completed += _ => scope.Dispose();
             yield return request;
 
@@ -104,8 +186,8 @@ namespace YLFramework.Tests.Resource
             using var producer = new DeferredBatchProvider();
             using var unrelated = new DeferredBatchProvider();
             using var scope = system.CreateScope("closing consumer");
-            using var pending = scope.LoadAsync<TextAsset>(producer.Key);
-            using var other = system.AcquireAsync<TextAsset>(unrelated.Key);
+            using var pending = scope.LoadAssetAsync<TextAsset>(producer.Key);
+            using var other = system.AcquireAssetAsync<TextAsset>(unrelated.Key);
             var external = Addressables.LoadAssetAsync<TextAsset>(producer.Key);
             try
             {
@@ -140,8 +222,8 @@ namespace YLFramework.Tests.Resource
             var start = startup.StartAsync();
             yield return Wait(start);
             start.TakeResult();
-            var canceled = startup.Resources.AcquireAsync<TextAsset>("ownership/message");
-            var live = startup.Resources.AcquireAsync<TextAsset>("ownership/message");
+            var canceled = startup.Resources.AcquireAssetAsync<TextAsset>("ownership/message");
+            var live = startup.Resources.AcquireAssetAsync<TextAsset>("ownership/message");
             canceled.Cancel();
             yield return Wait(live);
             using var lease = live.TakeResult();
@@ -165,7 +247,7 @@ namespace YLFramework.Tests.Resource
             var owner = new GameObject("never active owner");
             owner.SetActive(false);
             var scope = startup.Resources.CreateScope("destroy binding").BindToDestroy(owner);
-            var load = scope.LoadAsync<TextAsset>("ownership/message");
+            var load = scope.LoadAssetAsync<TextAsset>("ownership/message");
             yield return Wait(load); load.TakeResult();
             UnityEngine.Object.Destroy(owner);
             float deadline = Time.realtimeSinceStartup + 30;
@@ -188,7 +270,7 @@ namespace YLFramework.Tests.Resource
             using var scope = resources.CreateScope("cached borrow before automatic close").BindToDestroy(owner);
             try
             {
-                using var load = scope.LoadAsync<TextAsset>(Key);
+                using var load = scope.LoadAssetAsync<TextAsset>(Key);
                 yield return Wait(load);
                 var asset = load.TakeResult();
                 owner.SetActive(false);
@@ -199,7 +281,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(scope.IsDisposed, Is.False, "The test must borrow before the automatic close tick.");
                 var syncError = Assert.Throws<ResourceException>(() => scope.TryGetLoaded<TextAsset>(Key, out _));
                 Assert.That(syncError.Kind, Is.EqualTo(ResourceError.SessionUnavailable));
-                using var asynchronous = scope.LoadAsync<TextAsset>(Key);
+                using var asynchronous = scope.LoadAssetAsync<TextAsset>(Key);
                 var asyncError = Assert.Throws<ResourceException>(() => asynchronous.TakeResult());
                 Assert.That(asyncError.Kind, Is.EqualTo(syncError.Kind));
             }
@@ -227,13 +309,13 @@ namespace YLFramework.Tests.Resource
             var start = startup.StartAsync(); yield return Wait(start); start.TakeResult();
             var owner = new GameObject("disabled owner");
             var scope = startup.Resources.CreateScope("disable binding").BindToDestroy(owner);
-            var loaded = scope.LoadAsync<TextAsset>("ownership/message"); yield return Wait(loaded); loaded.TakeResult();
+            var loaded = scope.LoadAssetAsync<TextAsset>("ownership/message"); yield return Wait(loaded); loaded.TakeResult();
             owner.SetActive(false);
             yield return null;
             Assert.That(scope.IsDisposed, Is.False);
             using var cancellation = new System.Threading.CancellationTokenSource();
             cancellation.Cancel();
-            var canceled = scope.LoadAsync<TextAsset>("ownership/message", cancellation.Token);
+            var canceled = scope.LoadAssetAsync<TextAsset>("ownership/message", cancellation.Token);
             Assert.That(canceled.Status, Is.EqualTo(ResourceRequestStatus.Canceled));
             var error = Assert.Throws<OperationCanceledException>(() => canceled.GetAwaiter().GetResult());
             Assert.That(error.CancellationToken, Is.EqualTo(cancellation.Token));
@@ -265,8 +347,8 @@ namespace YLFramework.Tests.Resource
             var start = startup.StartAsync(); yield return Wait(start); start.TakeResult();
             var first = startup.Resources.CreateScope("first business");
             var second = startup.Resources.CreateScope("second business");
-            var a = first.LoadAsync<TextAsset>(key: "ownership/message");
-            var b = second.LoadAsync<TextAsset>("ownership/message");
+            var a = first.LoadAssetAsync<TextAsset>(key: "ownership/message");
+            var b = second.LoadAssetAsync<TextAsset>("ownership/message");
             yield return Wait(a); yield return Wait(b);
             Assert.That(a.TakeResult(), Is.SameAs(b.TakeResult()));
             Assert.That(Count(startup.Resources), Is.EqualTo(2));
@@ -299,7 +381,7 @@ namespace YLFramework.Tests.Resource
             yield return Wait(start);
             start.TakeResult();
             var scope = startup.Resources.CreateScope("stop observer");
-            var loaded = scope.LoadAsync<TextAsset>("ownership/message");
+            var loaded = scope.LoadAssetAsync<TextAsset>("ownership/message");
             yield return Wait(loaded);
             loaded.TakeResult();
             var system = startup.Resources;
@@ -319,9 +401,9 @@ namespace YLFramework.Tests.Resource
             var start = startup.StartAsync();
             yield return Wait(start);
             start.TakeResult();
-            var missing = startup.Resources.AcquireAsync<TextAsset>("ownership/missing");
-            var ambiguous = startup.Resources.AcquireAsync<TextAsset>("ownership/ambiguous");
-            using var exact = startup.Resources.AcquireAsync<TextAsset>("ownership/aliased");
+            var missing = startup.Resources.AcquireAssetAsync<TextAsset>("ownership/missing");
+            var ambiguous = startup.Resources.AcquireAssetAsync<TextAsset>("ownership/ambiguous");
+            using var exact = startup.Resources.AcquireAssetAsync<TextAsset>("ownership/aliased");
             yield return Wait(missing);
             yield return Wait(ambiguous);
             yield return Wait(exact);
@@ -603,8 +685,8 @@ namespace YLFramework.Tests.Resource
             using var start = startup.StartAsync();
             yield return Wait(start);
             var resources = start.TakeResult().Resources;
-            using var first = resources.AcquireAsync<TextAsset>("ownership/message");
-            using var independent = resources.AcquireAsync<TextAsset>("ownership/message");
+            using var first = resources.AcquireAssetAsync<TextAsset>("ownership/message");
+            using var independent = resources.AcquireAssetAsync<TextAsset>("ownership/message");
             var observed = false;
             LogAssert.Expect(LogType.Exception, "InvalidOperationException: resource-owner-observer");
             first.Completed += request =>
@@ -721,223 +803,6 @@ namespace YLFramework.Tests.Resource
             using var stop = startup.StopAsync();
             yield return stop;
             Assert.That(stop.TakeResult(), Is.True);
-        }
-    }
-
-    public static class ResourceAddressablesTestContent
-    {
-        public const string Root = "Assets/YLAddressablesOwnershipContent";
-
-        public static void Build(bool includeImages = false)
-        {
-            BuildContent(includeImages, true);
-        }
-
-        internal static void BuildFastMode()
-        {
-            BuildContent(false, true, fastMode: true);
-        }
-
-        public static void BuildForConsumers()
-        {
-            BuildContent(false, false);
-        }
-
-        public static void BuildForSessions()
-        {
-            BuildContent(true, true, restoreSessionAnchor: true);
-        }
-
-        private static void BuildContent(bool includeImages, bool includeAmbiguous, bool restoreSessionAnchor = false, bool fastMode = false)
-        {
-            const string PreparationScene = "Assets/YLTestingProfile/Empty.unity";
-            string project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string owner = Path.Combine(project, ".yl-owner.json");
-            if (!File.Exists(owner) || (string)JObject.Parse(File.ReadAllText(owner))["kind"] != "Host")
-                throw new InvalidOperationException("Addressables test content may only be built in a tool-owned host.");
-            for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
-                if (UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).isDirty)
-                    throw new InvalidOperationException("Preserve the dirty owned-host scene rather than saving it implicitly.");
-            var prepared = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(PreparationScene);
-            var restorePreparation = (!includeAmbiguous || restoreSessionAnchor) && prepared.IsValid() && prepared.isLoaded && prepared.rootCount == 0;
-            if (AssetDatabase.IsValidFolder(Root))
-            {
-                if (!File.Exists(Root + "/.yl-owned"))
-                {
-                    throw new InvalidOperationException("Preserve the unknown fixture output.");
-                }
-                // 连续运行时上一轮的 Settings 和分组可能仍在导入队列中。先等隔离宿主导入完成再重建夹具。
-                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-                if (!AssetDatabase.DeleteAsset(Root))
-                {
-                    throw new IOException("Could not retire the owned Addressables test fixture.");
-                }
-            }
-            AssetDatabase.CreateFolder("Assets", "YLAddressablesOwnershipContent");
-            File.WriteAllText(Root + "/.yl-owned", "YL.Resource.Addressables.NativeContent");
-            var bootstrap = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            string bootstrapPath = Root + "/Bootstrap.unity";
-            EditorSceneManager.SaveScene(bootstrap, bootstrapPath);
-            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(bootstrapPath, true) };
-            var settings = AddressableAssetSettings.Create(Root, "Settings", true, true);
-            settings.DisableCatalogUpdateOnStartup = true;
-            settings.BuildAddressablesWithPlayerBuild = AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
-            if (!AssetDatabase.IsValidFolder("Assets/AddressableAssetsData"))
-                AssetDatabase.CreateFolder("Assets", "AddressableAssetsData");
-            AddressableAssetSettingsDefaultObject.Settings = settings;
-            Add(settings, "Message", "ownership/message", "official addressables content");
-            Add(settings, "BatchSecond", "ownership/batch-second", "second required entry");
-            settings.AddLabel("ownership/batch-texts");
-            foreach (var name in new[] { "Message", "BatchSecond" })
-                settings.FindAssetEntry(AssetDatabase.AssetPathToGUID(Root + "/" + name + ".txt")).SetLabel("ownership/batch-texts", true);
-            if (includeAmbiguous)
-            {
-                Add(settings, "One", "ownership/ambiguous", "one");
-                Add(settings, "Two", "ownership/ambiguous", "two");
-                Add(settings, "Aliased", "ownership/aliased", "same entry uses both key roles");
-                settings.FindAssetEntry(AssetDatabase.AssetPathToGUID(Root + "/Aliased.txt"))
-                    .SetLabel("ownership/aliased", true, true);
-            }
-            var prefab = new GameObject("OwnershipPrefab");
-            prefab.SetActive(false);
-            prefab.AddComponent<YLFramework.Tests.InstanceLifecycleProbe>();
-            var equipmentProbe = AppDomain.CurrentDomain.GetAssemblies()
-                .Select(assembly => assembly.GetType("YLFramework.Tests.Extensions.Domain.AddressablesEquipmentConsumerProbe", false))
-                .SingleOrDefault(type => type != null);
-            if (equipmentProbe != null) prefab.AddComponent(equipmentProbe);
-            prefab.SetActive(true);
-            string prefabPath = Root + "/Ownership.prefab";
-            PrefabUtility.SaveAsPrefabAsset(prefab, prefabPath);
-            UnityEngine.Object.DestroyImmediate(prefab);
-            settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(prefabPath), settings.DefaultGroup).SetAddress("ownership/prefab");
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-            string scenePath = Root + "/OwnedScene.unity";
-            EditorSceneManager.SaveScene(scene, scenePath);
-            EditorSceneManager.CloseScene(scene, true);
-            settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(scenePath), settings.DefaultGroup).SetAddress("ownership/scene");
-            string audioPath = Root + "/Sample.wav";
-            using (var file = File.Create(audioPath))
-            using (var writer = new BinaryWriter(file))
-            {
-                const int samples = 2205;
-                writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); writer.Write(36 + samples * 2);
-                writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt ")); writer.Write(16);
-                writer.Write((short)1); writer.Write((short)1); writer.Write(22050); writer.Write(44100);
-                writer.Write((short)2); writer.Write((short)16); writer.Write(System.Text.Encoding.ASCII.GetBytes("data"));
-                writer.Write(samples * 2);
-                for (int i = 0; i < samples; i++) writer.Write((short)0);
-            }
-            AssetDatabase.ImportAsset(audioPath);
-            settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(audioPath), settings.DefaultGroup).SetAddress("ownership/audio");
-            if (includeImages)
-            {
-                AddAnimatedPrefab(settings);
-                EditorSettings.spritePackerMode = SpritePackerMode.SpriteAtlasV2;
-                AddAtlas(settings, "Manual", "ownership/atlas", AddAtlasSprite("Pixels", Color.cyan));
-                AddAtlas(settings, "Colors", "ownership/color-atlas", AddAtlasSprite("Red", Color.red), AddAtlasSprite("Blue", Color.blue));
-            }
-            if (bootstrap.rootCount != 0) throw new InvalidOperationException("The generated bootstrap was unexpectedly modified.");
-            EditorSceneManager.SaveScene(bootstrap, bootstrapPath);
-            if (fastMode)
-            {
-                settings.ActivePlayModeDataBuilderIndex = settings.DataBuilders.IndexOf(settings.DataBuilders.OfType<BuildScriptFastMode>().Single());
-            }
-            else
-            {
-#if YL_ADDRESSABLES_5
-                var builder = settings.DataBuilders.OfType<BuildScriptSchemaDriven>().Single();
-#else
-                var builder = settings.DataBuilders.OfType<BuildScriptPackedMode>().Single();
-#endif
-                settings.ActivePlayerDataBuilderIndex = settings.DataBuilders.IndexOf(builder);
-                var result = builder.BuildData<AddressablesPlayerBuildResult>(new AddressablesDataBuilderInput(settings));
-                if (!string.IsNullOrEmpty(result.Error)) throw new InvalidOperationException(result.Error);
-                settings.ActivePlayModeDataBuilderIndex = settings.DataBuilders.FindIndex(value => value is BuildScriptPackedPlayMode);
-            }
-            EditorUtility.SetDirty(settings);
-            AssetDatabase.SaveAssetIfDirty(settings);
-            if (restorePreparation)
-            {
-                var active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-                if (UnityEngine.SceneManagement.SceneManager.sceneCount != 1 || active.path != bootstrapPath || active.isDirty || active.rootCount != 0)
-                    throw new InvalidOperationException("Do not replace an unexpected scene after the fixture build.");
-                var restored = EditorSceneManager.OpenScene(PreparationScene, OpenSceneMode.Single);
-                if (restored.isDirty || restored.rootCount != 0)
-                    throw new InvalidOperationException("The restored owned preparation scene is not empty and clean.");
-            }
-        }
-
-        private static void AddAnimatedPrefab(AddressableAssetSettings settings)
-        {
-            const string Parameter = "OwnershipReady";
-            var controllerPath = Root + "/OwnershipAnimator.controller";
-            var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath(controllerPath);
-            controller.AddParameter(Parameter, AnimatorControllerParameterType.Bool);
-            controller.layers[0].stateMachine.AddState("Idle");
-            AssetDatabase.SaveAssetIfDirty(controller);
-            var source = new GameObject("AnimatedPrefab");
-            var path = Root + "/Animated.prefab";
-            try
-            {
-                source.AddComponent<Animator>().runtimeAnimatorController = controller;
-                PrefabUtility.SaveAsPrefabAsset(source, path);
-            }
-            finally { UnityEngine.Object.DestroyImmediate(source); }
-            settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(controllerPath), settings.DefaultGroup).SetAddress("ownership/animator");
-            settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(path), settings.DefaultGroup).SetAddress("ownership/animated-prefab");
-        }
-
-        private static void Add(AddressableAssetSettings settings, string file, string key, string value)
-        {
-            string path = Root + "/" + file + ".txt";
-            File.WriteAllText(path, value);
-            AssetDatabase.ImportAsset(path);
-            settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(path), settings.DefaultGroup).SetAddress(key);
-        }
-
-        private static Texture2D AddAtlasSprite(string name, Color color)
-        {
-            var path = Root + "/" + name + ".png";
-            var pixels = new Texture2D(8, 8, TextureFormat.RGBA32, false);
-            try
-            {
-                pixels.SetPixels(Enumerable.Repeat(color, 64).ToArray());
-                pixels.Apply();
-                File.WriteAllBytes(path, pixels.EncodeToPNG());
-            }
-            finally { UnityEngine.Object.DestroyImmediate(pixels); }
-            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
-            importer.textureType = TextureImporterType.Sprite;
-            importer.spriteImportMode = SpriteImportMode.Single;
-            importer.textureCompression = TextureImporterCompression.Uncompressed;
-            importer.SaveAndReimport();
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-        }
-
-        private static void AddAtlas(AddressableAssetSettings settings, string name, string address, params Texture2D[] sources)
-        {
-            var path = Root + "/" + name + ".spriteatlasv2";
-            var authoring = new SpriteAtlasAsset();
-            try
-            {
-                authoring.Add(sources);
-                var platform = authoring.GetPlatformSettings("Standalone");
-                platform.overridden = true;
-                platform.format = TextureImporterFormat.RGBA32;
-                platform.textureCompression = TextureImporterCompression.Uncompressed;
-                platform.crunchedCompression = false;
-                authoring.SetPlatformSettings(platform);
-                SpriteAtlasAsset.Save(authoring, path);
-            }
-            finally { UnityEngine.Object.DestroyImmediate(authoring); }
-            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-            var importer = (SpriteAtlasImporter)AssetImporter.GetAtPath(path);
-            importer.includeInBuild = false;
-            importer.SaveAndReimport();
-            var atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
-            if (!atlas || atlas.IsIncludeInBuild() || atlas.spriteCount != sources.Length) throw new InvalidDataException("The official Atlas importer did not pack every fixture sprite: " + path);
-            settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(path), settings.DefaultGroup).SetAddress(address);
         }
     }
 }

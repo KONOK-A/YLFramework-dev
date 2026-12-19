@@ -2,27 +2,40 @@
 
 > [音频播放](../Audio.md) · [命名资源与素材库](Resources.md) · [Action](../Action.md) · [Timing](../Timing.md) · [文档首页](../../README.md)
 
-本页按控制任务介绍通道、借源、包络、音乐过渡、空间/随机、接纳预算、Mixer 与组件。普通播放、Options 快照、句柄和分类设置见[音频播放](../Audio.md)；所有操作仍在 Unity 主线程。
+在[基础播放](../Audio.md)之上，用独立通道管理环境音，用包络、空间定位、并发预算和 Mixer 控制播放效果。
+
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` 已声明 `com.unity.modules.audio` 等[必需依赖](../../Installation.md#环境与依赖)。Mixer、Action 桥按需使用，均无需选装包。 |
+| 程序集 | 业务 asmdef 引用 `YLFramework.Runtime`。音频诊断窗口属于仅编辑器使用的 `YLFramework.Editor`。 |
+| 命名空间 | 各片段默认导入 `UnityEngine`、`YLFramework.Audio`。Mixer 类型另用 `UnityEngine.Audio`，动作扩展另用 `YLFramework.Actions`。 |
+| 初始化 | Unity 主线程首次播放或登记通道时按需创建宿主。写入 Mixer 参数从 `Start` 或之后开始。 |
+| 生命周期与释放 | 调用方保活 Clip、借出的 Source 和 Mixer，退出时停止自己的请求、释放通道。应用关闭音频会话时调用 `AudioKit.Shutdown()`。 |
 
 ## 命名通道与借源
 
-命名通道是同一 AudioManager 内的请求归属，不是素材组选曲或第二个播放器。一个 owner 显式登记并负责 Dispose：
+命名通道在同一 AudioManager 内管理各自的请求。登记通道的所有者负责释放它。
+
+**API 示意** 用三个 `AudioClip` 变量 `windClip`、`rainClip`、`bgmClip` 分别播放风声、雨声和背景音乐。下列各组对应不同事件，实际组件将通道和背景音乐句柄保存在字段中。登记中途失败也要释放已取得的通道。
 
 ```csharp
-using YLFramework.Audio;
-
+// 进入场景
 var wind = AudioKit.RegisterChannel("environment/wind");
 var rain = AudioKit.RegisterChannel("environment/rain",
     persistenceId: "audio/environment/rain");
 wind.Play(windClip, AudioSoundOptions.MusicDefaults);
 rain.Play(rainClip, AudioSoundOptions.MusicDefaults);
-AudioKit.PlayMusic(bgmClip); // 缺省 Music 双声部预算独立。
+var bgm = AudioKit.PlayMusic(bgmClip); // 缺省 Music 双声部预算独立。
 
+// 随环境变化单独调整风声
 wind.Volume = 0.4f;
 wind.IsMuted = true;
 wind.Pause();
 wind.Resume();
 wind.Stop();
+
+// 退出场景
+bgm.Stop();
 wind.Dispose();
 rain.Dispose();
 ```
@@ -51,6 +64,8 @@ Dispose、Shutdown 或原宿主失效后 IsValid=false。旧通道 Stop/Pause/Re
 
 ### 受控借源
 
+**API 示意** 调用方提供 `AudioSource callerSource` 和 `AudioClip machineClip`。借用前让渡控制，播放期间按需操作句柄，结束时释放通道。若 `PlayBorrowed` 抛错，也应释放本次登记。
+
 ```csharp
 callerSource.Stop(); // 明确结束 caller 的播放/暂停历史并让渡控制。
 var channel = AudioKit.RegisterChannel("machine", AudioCategory.Sound);
@@ -72,22 +87,28 @@ channel.Dispose(); // Source 和 GameObject 仍归 caller。
 
 ### 局部自动暂停
 
+**方法片段** 在组件的 `OnEnable` 中播放预先绑定的 `AudioClip loopClip`，保存到 `AudioHandle _loop` 字段，`OnDisable` 中调用 `_loop.Stop()`。
+
 ```csharp
 var options = new AudioSoundOptions { Loop = true, AutoPauseWhenTimeScaleZero = true };
-var handle = AudioKit.PlaySound(loopClip, options);
+_loop = AudioKit.PlaySound(loopClip, options);
 ```
 
 只对捕获该选项的请求响应 `Time.timeScale==0f`，由现有 Tick 驱动；零 timeScale 提交的请求等待恢复才首次开始。条件解除只清自动原因，手动/通道暂停仍在时不续播。IsPaused 包含任一原因，进度、fade 和参与的缺省 Music crossfade 都冻结，不操作 AudioListener.pause。Music 过渡只继承手动暂停，不把自动原因变为永久手动暂停。
 
 ## 单请求淡变
 
+**API 示意** 使用 `AudioClip soundClip` 和 `AudioClip musicClip`。音效启播时淡入，在后续事件中淡出。同帧连续调用会直接替换前一次调度。
+
 ```csharp
 var sound = AudioKit.PlaySound(soundClip);
 sound.FadeIn(0.25f);
-sound.FadeOut(0.5f, stopWhenDone: true, ignoreTimeScale: true);
-
-AudioKit.PlayMusic(musicClip,
+var music = AudioKit.PlayMusic(musicClip,
     onStarted: (clip, handle) => handle.FadeIn(0.5f));
+
+// 之后收到结束事件
+sound.FadeOut(0.5f, stopWhenDone: true, ignoreTimeScale: true);
+music.Stop();
 ```
 
 签名为 `FadeIn(float duration, bool ignoreTimeScale=true)` 与 `FadeOut(float duration, bool stopWhenDone=true, bool ignoreTimeScale=true)`。包络 gain 独立于分类/局部音量、Options.Volume 和 SetVolumeScale，与 Music transitionGain 相乘，不回写 Settings/存档。
@@ -100,6 +121,8 @@ AudioKit.PlayMusic(musicClip,
 淡变使用 AudioManager.Update，不是 DSP/采样级调度。同帧调用或开始回调不保证首采样已静音，也不保证采样级无缝交接；无需另建 Tween/Timer 宿主。
 
 ## 音乐交叉淡变
+
+**API 示意** 由同一个音乐管理器提供 `AudioClip menuMusic` 和 `AudioClip battleMusic`，分别在进入菜单、进入战斗、暂停、恢复与退出时调用对应入口。
 
 ```csharp
 AudioKit.PlayMusic(menuMusic);
@@ -139,16 +162,17 @@ EqualPower 适合强度接近且不相关素材，不保证等响度；相关/�
 
 `AudioAutoFade` 是可序列化 struct，字段为 FadeInSeconds/FadeOutSeconds；构造仅赋值，播放入口校验。default/两项 0 关闭，时长按**Clip 时间**而非现实等待秒数。
 
+**方法片段** 在[最小播放](../Audio.md#最小播放)的 `SceneAudio.OnEnable` 中替换原方法体，沿用三个 Clip 和句柄字段。音乐需要提前结束时，在后续事件里调用 `_music.FadeOut(0.5f)` 接管自动淡变并停止。
+
 ```csharp
 var options = AudioSoundOptions.Defaults;
 options.AutoFade = new AudioAutoFade(2f, 3f);
-AudioKit.PlaySound(soundClip, options);
-AudioKit.PlayVoiceWithOptions(voiceClip, options);
+_sound = AudioKit.PlaySound(soundClip, options);
+_voice = AudioKit.PlayVoiceWithOptions(voiceClip, options);
 
 options.Loop = true;
 options.AutoFade = new AudioAutoFade(1f, 0f); // 循环不允许自动尾淡出。
-var music = AudioKit.PlayMusicWithOptions(musicClip, options);
-music.FadeOut(0.5f); // 手动接管，按 unscaled 秒淡出并停止。
+_music = AudioKit.PlayMusicWithOptions(musicClip, options);
 ```
 
 自动时钟使用 `AudioSource.timeSamples/(double)clip.frequency`，长度为 samples/frequency；Pitch=2 时现实耗时减半，运行中改 Pitch 只改变位置推进，不重新计时。Time.timeScale 不参与，也没有自动包络 ignoreTimeScale 参数，不改变公开 Handle.Time/Duration/Progress 的合同。
@@ -171,6 +195,8 @@ gain = Min(gainIn, gainOut)
 
 ## 随机与空间播放
 
+**API 示意** 各入口按场景选用。调用方提供 `AudioClip[] clips`、两个 `AudioClip`（`soundClip`、`voiceClip`）、`Vector3 worldPosition` 和两个 `Transform`（`target`、`character`）。两个 Voice 入口会互相替换。
+
 ```csharp
 var options = new AudioSoundOptions
 {
@@ -192,6 +218,8 @@ Following 不把 Source 重挂到业务 Transform，而是更新世界位置；�
 
 ### 加权选择
 
+**方法片段** 在播放方法中沿用上节的 `options` 和 `character`，另传入 `AudioClip commonClip` 和 `AudioClip rareClip`。音效播放和人声选曲各抽一次。
+
 ```csharp
 var weighted = new[]
 {
@@ -200,12 +228,16 @@ var weighted = new[]
 };
 AudioKit.PlayWeightedRandomSound(weighted, options);
 if (AudioKit.TrySelectWeightedRandomClip(weighted, out var selected))
+{
     AudioKit.PlayVoiceFollowing(selected, character, options);
+}
 ```
 
 AudioWeightedClip 的字段为 `clip/weight`，默认构造参数 weight=1。API 接受 `IReadOnlyList<AudioWeightedClip>`。所有项权重都必须有限且非负，包括 null/已销毁 Clip 项；非法权重抛 ArgumentOutOfRangeException。仅有效 Clip 且 weight>0 参与，double 累计，只抽一次。null/空/全零返回无请求；纯选择返回 false/out=null，且不初始化 Settings/宿主。拒播不重抽，连续同 Clip 合法，不提供防重复随机。需要可共享具名组时用[AudioClipLibrary](Resources.md#素材库)。
 
 ## 去重与并发
+
+**方法片段** 在应用配置音效预算的方法中传入三个 `AudioClip`（`explosionClip`、`uiClip`、`importantClip`）。示例最后发起一次高优先级播放。卸载前对前两个 Clip 分别调用 `AudioKit.RemoveClipSoundLimit`。
 
 ```csharp
 AudioKit.PlaySoundMode = AudioKit.PlaySoundModes.IgnoreSameSoundInGlobalFrames;
@@ -241,6 +273,8 @@ SoundConcurrency 是 struct 整体读写属性，Limit/DefaultClipLimit 为 0 �
 
 SetClipSoundLimit/RemoveClipSoundLimit/ClearClipSoundLimits 设置、恢复默认或清覆盖；GetEffectiveClipSoundLimit/GetSoundCount 被动查询，无效 Clip 返回 0。按 Clip 实例而非名称/路径合并计数，同一 Clip 各调用者、2D/3D/路由共用；显式覆盖 0 与无覆盖不同。Set 要求存活 Clip/limit>=0，规则变严立即裁剪；规则借用 Clip，不拥有资产，卸载前由调用方移除，Shutdown 清空。
 
+**方法片段** 在应用预热方法中设置闲置音源预算，再按目标数量补齐。使用页首默认导入，无需传入 Clip。
+
 ```csharp
 AudioKit.SoundCacheCapacity = 24;
 int added = AudioKit.PrewarmSounds(24);
@@ -272,13 +306,15 @@ SoundStats 返回不复制集合的 readonly AudioSoundStats，读取/ResetSound
 
 AudioOutputRoute 是 struct，字段 Mode/Group，模式为 Inherit/MixerGroup/Direct。default=Inherit；分类组 null 时 Direct，ToMixer(group) 可使用另一个 Mixer 的组。未知模式、MixerGroup 空/销毁组、Inherit/Direct 携非空 Group 都在替换/分配/去重前拒绝。
 
+**方法片段** 在[最小播放](../Audio.md#最小播放)的 `SceneAudio.OnEnable` 中替换原方法体。另导入 `UnityEngine.Audio`，绑定四个 `AudioMixerGroup` 字段 `musicGroup`、`voiceGroup`、`soundGroup`、`uiGroup`。分类路由对全局生效，释放资源前由应用清除。
+
 ```csharp
 AudioKit.Settings.MusicOutputGroup.Value = musicGroup;
 AudioKit.Settings.VoiceOutputGroup.Value = voiceGroup;
 AudioKit.Settings.SoundOutputGroup.Value = soundGroup;
-AudioKit.PlayMusic(musicClip);
-AudioKit.PlayVoice(voiceClip, outputRoute: AudioOutputRoute.Direct);
-AudioKit.PlaySound(soundClip, new AudioSoundOptions
+_music = AudioKit.PlayMusic(musicClip);
+_voice = AudioKit.PlayVoice(voiceClip, outputRoute: AudioOutputRoute.Direct);
+_sound = AudioKit.PlaySound(soundClip, new AudioSoundOptions
 {
     OutputRoute = AudioOutputRoute.ToMixer(uiGroup)
 });
@@ -292,7 +328,9 @@ Mixer/Group/Snapshot/配置资产归应用；释放前清分类路由、结束�
 
 ### 参数与快照
 
-AudioMixerControl 独立接收原生 Mixer/Snapshot，不初始化 AudioKit 或计时宿主。主线程使用，TrySetFloat/TrySetVolume 在 Start 或之后，不在 Awake/OnEnable/AfterSceneLoad 初始化回调：
+AudioMixerControl 独立接收原生 Mixer/Snapshot，不初始化 AudioKit 或计时宿主。避免在 Awake、OnEnable 和 AfterSceneLoad 初始化回调里设置参数。
+
+**API 示意** 导入 `UnityEngine.Audio`，准备 `AudioMixer mixer`、`AudioMixerSnapshot snapshot`、`AudioMixerSnapshot[] snapshots` 和 `float[] weights`。先暴露 MusicVolume 与 Gain，逐项检查 Try 方法返回值。单个快照和混合快照按需二选一。
 
 ```csharp
 bool set = AudioMixerControl.TrySetVolume(mixer, "MusicVolume", 0.5f);
@@ -300,6 +338,7 @@ bool read = AudioMixerControl.TryGetVolume(mixer, "MusicVolume", out float volum
 bool raw = AudioMixerControl.TrySetFloat(mixer, "Gain", 3f);
 bool got = AudioMixerControl.TryGetFloat(mixer, "Gain", out float value);
 bool released = AudioMixerControl.TryClearFloat(mixer, "MusicVolume");
+bool gainReleased = AudioMixerControl.TryClearFloat(mixer, "Gain");
 float db = AudioMixerControl.LinearVolumeToDecibels(0.5f);
 float linear = AudioMixerControl.DecibelsToLinearVolume(db);
 AudioMixerControl.TransitionToSnapshot(snapshot, 0.25f);
@@ -334,10 +373,9 @@ UnityEvent 可绑 Apply/ClearRouting/ClearParameter/TransitionToSnapshot/Transit
 
 ### 音效动作桥
 
-```csharp
-using YLFramework.Actions;
-using YLFramework.Audio;
+**方法片段** 在组件的播放方法中另导入 `YLFramework.Actions`，传入 `AudioClip soundClip` 与 `MonoBehaviour host`。动作随宿主 GameObject 销毁而取消。若需在停用时取消，改用 `StartHandle(host)`，保存返回值并在 `OnDisable` 调用其 `Cancel()`。
 
+```csharp
 var options = new AudioSoundOptions
 {
     Priority = 10, AutoFade = new AudioAutoFade(0.25f, 0.5f)

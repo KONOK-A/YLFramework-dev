@@ -21,6 +21,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Common/Process.ps1')
 . (Join-Path $PSScriptRoot 'Common/Results.ps1')
 . (Join-Path $PSScriptRoot 'Common/Packages.ps1')
+$suiteClock = New-YLTestClock
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $summary = [ordered]@{
     schemaVersion = 1; action = $Action; suite = $Suite; module = $Module; profile = $null
@@ -35,7 +36,7 @@ $cacheLease = $null
 $workspace = $null
 $script:processStep = 0
 
-function Invoke-TestingProcess([string] $Exe, [string[]] $Arguments, [switch] $CleanupOwnedUnityHub) {
+function Invoke-TestingProcess([string] $Exe, [string[]] $Arguments, [switch] $CleanupOwnedUnityHub, [scriptblock] $OnPoll) {
     $script:processStep++
     $start = [Diagnostics.ProcessStartInfo]::new($Exe)
     $start.UseShellExecute = $false
@@ -48,22 +49,20 @@ function Invoke-TestingProcess([string] $Exe, [string[]] $Arguments, [switch] $C
         foreach ($name in $definition.outputEnvironment) { $start.Environment[$name] = $run.path }
     }
     foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
-    # Core UI and ResourceUpdates import native assets. Unity can exit while its import workers are still shutting down.
-    $importsAssets = $Module -ceq 'Core' -or ($Suite -ceq 'Special' -and $Module -ceq 'ResourceUpdates')
+    # 合并发现与首模式时，首次导入和用例写入的资产都可能留下正在正常退出的导入进程。
+    $importsAssets = $null -ne $OnPoll -or $Module -ceq 'Core' -or ($Suite -ceq 'Special' -and $Module -ceq 'ResourceUpdates')
     $grace = if ($importsAssets -and '-batchmode' -cin $Arguments) { 45000 } else { 2000 }
     $fact = Invoke-YLTestProcess -StartInfo $start -Log (Join-Path $run.path "process-$script:processStep.log") `
-        -TimeoutMilliseconds ($TimeoutSeconds * 1000) -DescendantGraceMilliseconds $grace -CleanupOwnedUnityHub:$CleanupOwnedUnityHub
+        -TimeoutMilliseconds ($TimeoutSeconds * 1000) -DescendantGraceMilliseconds $grace -CleanupOwnedUnityHub:$CleanupOwnedUnityHub -OnPoll $OnPoll
     $summary.processes += $fact
     Assert-YLTestProcessSucceeded $fact -AllowOwnedUnityHubCleanup:$CleanupOwnedUnityHub
     return $fact
 }
 
-function Get-SelectedSources([switch] $Native, [object] $EditorProfile) {
+function Get-SelectedSources([switch] $Native, [object] $EditorProfile, [string] $NativeSuite) {
     $tests = [Collections.Generic.List[string]]::new()
-    $folders = @($definition.editTests)
+    $roots = Get-YLTestSourceRoots $definition -Native:$Native
     $runtimeSources = @($definition.runtimeSources)
-    $assets = @($definition.runtimeSources) + @($definition.assemblyMetadata)
-    if ($Native) { $folders += $definition.playTests; $assets += $definition.nativeSources }
     $runtime = [Collections.Generic.List[string]]::new()
     foreach ($relative in $runtimeSources) {
         $path = Get-YLTestPath (Join-Path $repository $relative)
@@ -77,30 +76,18 @@ function Get-SelectedSources([switch] $Native, [object] $EditorProfile) {
             }
         }
     }
-    foreach ($folder in $folders) {
+    foreach ($folder in $roots.tests) {
         $path = Get-YLTestPath (Join-Path $repository $folder)
         foreach ($file in @(Get-YLTestTreeFiles $path)) {
             if ($file.EndsWith('.cs', [StringComparison]::OrdinalIgnoreCase)) { $tests.Add([IO.Path]::GetRelativePath($repository, $file).Replace('\', '/')) }
         }
     }
     $inputs = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $assetSources = $assets + $folders
-    if (-not $Native -and 'testSupport' -cin $definition.PSObject.Properties.Name) {
-        $assetSources += @($definition.testSupport)
-        foreach ($relative in $definition.testSupport) { $tests.Add($relative) }
-    }
-    if (-not $Native) {
-        $pathSupport = 'Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs';
-        $assetSources += $pathSupport
-        $tests.Add($pathSupport)
-    }
+    $assetSources = $roots.assets + $roots.tests + $roots.support
+    foreach ($relative in $roots.support) { $tests.Add($relative) }
     if ($Native) {
         $ids = if ('packageInputs' -cin $definition.PSObject.Properties.Name) { @($definition.packageInputs) } else { @('com.kano.ylframework') }
         $assetSources += @(Get-YLUpmPackages -Repository $repository -Ids $ids | ForEach-Object relative)
-        $assetSources += @('Assets/Tests/YLFramework/Infrastructure/Editor/YLTestEntry.cs',
-            'Assets/Tests/YLFramework/Infrastructure/Editor/YLFramework.Tests.Infrastructure.Editor.asmdef')
-        $assetSources += if ('nativeFixtureInputs' -cin $definition.PSObject.Properties.Name) { @($definition.nativeFixtureInputs) }
-            else { @('Assets/Tests/YLFramework/Fixtures/Shared') }
     }
     foreach ($relative in $assetSources) {
         $path = Get-YLTestPath (Join-Path $repository $relative)
@@ -124,12 +111,32 @@ function Get-SelectedSources([switch] $Native, [object] $EditorProfile) {
     }
     if ($Native) {
         $null = $inputs.Add('Tools/Testing/UnityHost.ps1')
+        if ('sourceInputs' -cin $definition.PSObject.Properties.Name) {
+            foreach ($relative in $definition.sourceInputs) {
+                $path = Get-YLTestPath (Join-Path $repository $relative)
+                if (-not [IO.Path]::Exists($path)) {
+                    throw "PrerequisiteNotMet: missing author input $relative. Run Tools/YLFramework.Analyzers/build.ps1 -VerifyDeployment."
+                }
+                foreach ($file in Get-YLTestTreeFiles $path) {
+                    $null = $inputs.Add([IO.Path]::GetRelativePath($repository, $file).Replace('\', '/'))
+                }
+            }
+        }
         if ($definition.nativeLayout -ceq 'Framework') {
             foreach ($relative in @(Get-YLUnityPackageInputs -EditorProfile $EditorProfile)) { $null = $inputs.Add($relative) }
         }
     }
     else { $null = $inputs.Add('Tools/Testing/NUnitHost.cs'); $null = $inputs.Add('Tools/YLFramework.Analyzers/global.json') }
-    return [pscustomobject]@{ tests = $tests.ToArray(); runtime = $runtime.ToArray(); inputs = @($inputs) }
+    $projection = if ($Native -and $NativeSuite -and 'executionInputs' -cin $definition.PSObject.Properties.Name) {
+        Select-YLUnityInputs -Repository $repository -Definition $definition -EditorProfile $EditorProfile `
+            -Suite $NativeSuite -Inputs $inputs -Tests $tests
+    }
+    $selected = @($inputs)
+    return [pscustomobject]@{
+        tests = $tests.ToArray(); runtime = $runtime.ToArray(); inputs = $selected
+        hostInputs = $(if ($projection) { $projection.hostInputs } else { $selected })
+        configurationHash = $(if ($projection) { $projection.configurationHash } else { '' })
+    }
 }
 
 function Compile-OfflineAssembly([string] $Output, [string[]] $Sources, [string[]] $References, [switch] $Executable) {
@@ -209,28 +216,11 @@ try {
             $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Unity)
             $editor = Get-YLTestEditorProfile -Editors $configuration.editors -VersionInfo $version
             $dotnetProfile = 'offlineRuntime' -cin $definition.PSObject.Properties.Name -and $definition.offlineRuntime.kind -ceq 'DotNet'
-            if ($Suite -ceq 'Daily' -and 'nativeAssemblies' -cin $definition.PSObject.Properties.Name) {
-                $definition.category = ''
-                $definition.assemblies = @($definition.nativeAssemblies)
-            }
-            if ($Suite -ceq 'Special' -and -not $dotnetProfile) {
-                if ('specialCategory' -cin $definition.PSObject.Properties.Name -and -not [string]::IsNullOrWhiteSpace($definition.specialCategory)) {
-                    $definition.category = $definition.specialCategory
-                    $definition.assemblies = @()
-                    $definition.excludedCategories = @()
-                } else {
-                    $assemblies = @($definition.assemblies)
-                    $emptyCategory = [string]::IsNullOrWhiteSpace($definition.category)
-                    if (@($definition.suites).Count -ne 1 -or $emptyCategory -eq ($assemblies.Count -eq 0) -or
-                        @($assemblies | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count) {
-                        throw 'A native Special module requires exactly one selector: a category or a dedicated assembly list.'
-                    }
-                }
-            }
             if ($Suite -ceq 'Daily' -or ($Suite -ceq 'Special' -and -not $dotnetProfile)) {
                 . (Join-Path $PSScriptRoot 'UnityHost.ps1')
+                $definition = Resolve-YLUnityDefinition $definition $Suite
                 Invoke-YLUnitySuite -Repository $repository -Definition $definition -EditorProfile $editor -Unity $Unity -WorkspaceRoot $root `
-                    -Action $Action -Suite $Suite -Module $Module -TimeoutSeconds $TimeoutSeconds -Selection $Selection -DOTweenArchive $DOTweenArchive -KeepArtifacts ([bool]$KeepArtifacts) -Summary $summary
+                    -Action $Action -Suite $Suite -Module $Module -TimeoutSeconds $TimeoutSeconds -Selection $Selection -DOTweenArchive $DOTweenArchive -KeepArtifacts ([bool]$KeepArtifacts) -Summary $summary -SuiteClock $suiteClock
                 $exitCode = 0
             } else {
             $Dotnet = Get-YLTestPath -Path $Dotnet -ReadOnly
@@ -292,7 +282,15 @@ try {
             $summary.unity = [ordered]@{ executable = $Unity; requestedVersion = $editor.version; reportedFileVersion = $version.FileVersion; execution = $(if ($dotnetProfile) { '.NET BCL only, not Unity native acceptance' } else { 'Mono only, not Unity native acceptance' }) }
             $compileDefines = @('UNITY_5_3_OR_NEWER', 'UNITY_2020_1_OR_NEWER')
             if ($version.FileMajorPart -ge 6000) { $compileDefines += 'UNITY_6000_0_OR_NEWER' }
+            # 离线 csc 不解析 asmdef 的 versionDefines，按实际引用的 Addressables 包版本选用同一套 API。
+            if ('offlineReferences' -cin $definition.PSObject.Properties.Name -and
+                $definition.offlineReferences -ccontains 'Library/ScriptAssemblies/Unity.Addressables.dll') {
+                $packageLock = Read-YLPackageEvidenceJson (Join-Path $repository 'Packages/packages-lock.json')
+                $addressables = $packageLock.dependencies['com.unity.addressables']
+                if ($addressables.version -cmatch '^5\.') { $compileDefines += 'YL_ADDRESSABLES_5' }
+            }
             $summary.toolchain = [ordered]@{ sdk = $sdk; compiler = $compiler; executor = $offlineRunner; nunit = $NUnitAssembly; defines = $compileDefines; runtimeConfig = $runtimeConfig }
+            Set-YLTestPhase $suiteClock 'Inputs'
             $sources = Get-SelectedSources
             $baseIdentity = Get-YLTestInputIdentity -Repository $repository -Paths $sources.inputs -Toolchain $toolFiles -Profile $profile
             $workspace = Initialize-YLTestWorkspace -WorkspaceRoot $root -Repository $repository
@@ -307,7 +305,10 @@ try {
             $cache = New-YLTestDirectory -Workspace $workspace -Kind Cache -Key ('Offline-' + $baseIdentity.sha256.Substring(0, 32))
             $cacheLease = Lock-YLTestDirectory -Workspace $workspace -Path $cache.path
             $build = Join-Path $cache.path 'Build'
-            if (-not [IO.Path]::Exists($build)) {
+            $cacheHit = [IO.Path]::Exists($build)
+            $summary['cacheHit'] = $cacheHit
+            if (-not $cacheHit) {
+                Set-YLTestPhase $suiteClock 'Compile'
                 $staging = Join-Path $run.path 'Build'
                 $null = [IO.Directory]::CreateDirectory($staging)
                 $runtimeName = if ('offlineAssemblyName' -cin $definition.PSObject.Properties.Name) { $definition.offlineAssemblyName } else { 'YLFramework.Runtime' }
@@ -325,6 +326,7 @@ try {
                 if ($recheck.sha256 -cne $baseIdentity.sha256) { throw 'Source inputs drifted during compilation; refusing to publish the cache.' }
                 [IO.Directory]::Move($staging, $build)
             }
+            Set-YLTestPhase $suiteClock 'VerifyCache'
             $null = @(Get-YLTestTreeFiles $build)
             $manifest = [IO.File]::ReadAllText((Join-Path $build 'build.json')) | ConvertFrom-Json -DateKind String
             $runtimeName = if ('offlineAssemblyName' -cin $definition.PSObject.Properties.Name) { $definition.offlineAssemblyName } else { 'YLFramework.Runtime' }
@@ -341,7 +343,9 @@ try {
             $identity = Get-YLTestInputIdentity -Repository $repository -Paths $sources.inputs -Toolchain ($toolFiles + $binaries) -Profile $profile
             $summary.inputIdentity = $identity
             $executable = Join-Path $build 'YLFramework.Tests.EditMode.exe'
+            Set-YLTestPhase $suiteClock 'Discover'
             $actualSelection = Get-OfflineSelection -Executable $executable -InputIdentity $identity
+            Set-YLTestPhase $suiteClock 'VerifySelection'
             if ($Selection) {
                 $saved = [IO.File]::ReadAllText((Get-YLTestPath $Selection)) | ConvertFrom-Json -DateKind String
                 Assert-YLTestSelection -Selection $saved -InputIdentity $identity
@@ -353,6 +357,7 @@ try {
             $summary.selection = Join-Path $run.path 'selection.json'
             Write-YLTestJson -Path $summary.selection -Value $actualSelection
             if ($Action -ceq 'Run') {
+                Set-YLTestPhase $suiteClock 'RunOffline'
                 $filter = Join-Path $run.path 'filter.xml'
                 $settings = [Xml.XmlWriterSettings]::new()
                 $settings.OmitXmlDeclaration = $true
@@ -363,6 +368,7 @@ try {
                     $writer.WriteEndElement(); $writer.WriteEndElement()
                 } finally { $writer.Dispose() }
                 $fact = Invoke-TestingProcess -Exe $offlineRunner -Arguments @($executable, '--yl-run', $filter, $run.path)
+                Set-YLTestPhase $suiteClock 'VerifyOffline'
                 $xml = Join-Path $run.path 'results.xml'
                 $summary.xml = @($xml)
                 $fresh = Get-SelectedSources
@@ -379,6 +385,9 @@ try {
     if ($summary.status -ceq 'Failed') { $exitCode = 1 }
     [Console]::Error.WriteLine($_.Exception.Message)
 } finally {
+    if ($Action -cin @('Run', 'Discover') -and -not $summary.Contains('timings')) {
+        $summary['timings'] = Complete-YLTestClock $suiteClock
+    }
     if ($null -ne $run) {
         $summary.endUtc = [DateTime]::UtcNow.ToString('o')
         try { Write-YLTestJson -Path $summary.summary -Value $summary }

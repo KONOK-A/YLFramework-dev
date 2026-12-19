@@ -1,7 +1,7 @@
 {
     "name": "YLFramework.Tests.Fixtures.Editor",
     "rootNamespace": "YLFramework.Testing.EditorFixtures",
-    "references": ["YLFramework.Runtime", "YLFramework.Editor", "YLFramework.Tests.Fixtures", "Unity.Addressables", "Unity.Addressables.Editor", "Unity.ResourceManager"],
+    "references": ["YLFramework.Runtime", "YLFramework.Editor", "YLFramework.Tests.Fixtures", "YLFramework.Tests.Infrastructure.Editor", "Unity.Addressables", "Unity.Addressables.Editor", "Unity.ResourceManager"],
     "includePlatforms": ["Editor"],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

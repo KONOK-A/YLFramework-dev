@@ -1,7 +1,4 @@
 using System.Collections.Generic;
-using System.Text;
-#if UNITY_EDITOR
-#endif
 using UnityEngine;
 
 namespace YLFramework.StateMachine
@@ -55,7 +52,10 @@ namespace YLFramework.StateMachine
 
         private Dictionary<string, FsmStateNode> _currentStates = new Dictionary<string, FsmStateNode>();
 
-        private List<FsmStateNode> _currentStatesArray = new List<FsmStateNode>();
+        private readonly Stack<List<FsmStateNode>> _stateSnapshots = new();
+        private readonly Stack<List<int>> _triggerSnapshots = new();
+        private int _transitionVersion;
+        private int _exitDepth;
 
         /// <summary>最近一次切换流程记录的过渡；默认进入或关闭后可为空，不表示持续中的混合过程。</summary>
         public FsmTransition CurrentTransition { get; private set; } = null;
@@ -80,8 +80,6 @@ namespace YLFramework.StateMachine
         /// 记录Trigger触发的次数
         /// </summary>
         private readonly FsmTriggerQueue _triggerQueue = new FsmTriggerQueue();
-
-        private List<int> _triggerKeys = new List<int>();
 
         /// <summary>是否已启动且尚未关闭；不等同于源配置或宿主的初始化状态。</summary>
         public bool HasStarted { get; private set; } = false;
@@ -137,7 +135,7 @@ namespace YLFramework.StateMachine
 
                     data.nameHash = nameHash;
 
-                    data.ValueChanged = null;
+                    data.ClearValueChangedHandlers();
                     Parameters.Add(nameHash, data);
                     ParameterDefaults.Add(nameHash, data.Value);
                 }
@@ -179,10 +177,13 @@ namespace YLFramework.StateMachine
         }
 
 
+        // 嵌套 Close 已恢复默认值时，外层仍有子节点在退出。保留正常启动前的参数设置。
+        private bool CanChangeParameters => !IsDisposed && !_isClosing && (HasStarted || _exitDepth == 0);
+
         /// <summary>启动未释放且未运行的实例，从基础层默认节点进入并检查连锁过渡。</summary>
         public void StartUp()
         {
-            if (IsDisposed || HasStarted || _isClosing)
+            if (IsDisposed || HasStarted || _isClosing || _exitDepth != 0)
             {
                 return;
             }
@@ -210,7 +211,6 @@ namespace YLFramework.StateMachine
             {
                 _currentStates.Clear();
                 _triggerQueue.Clear();
-                _triggerKeys.Clear();
                 _transitionBudget.Clear();
                 _loopErrorFrame = -1;
                 CurrentTransition = null;
@@ -236,7 +236,7 @@ namespace YLFramework.StateMachine
             {
                 foreach (var parameter in Parameters.Values)
                 {
-                    parameter.ValueChanged = null;
+                    parameter.ClearValueChangedHandlers();
                 }
 
                 Parameters.Clear();
@@ -267,6 +267,11 @@ namespace YLFramework.StateMachine
                 return;
             }
 
+            if (state != null && !HasActiveAncestors(state.Data))
+            {
+                return;
+            }
+
             if (state != null && !_transitionBudget.TryEnter(Time.frameCount, state.Data.name))
             {
                 if (_loopErrorFrame != Time.frameCount)
@@ -279,10 +284,16 @@ namespace YLFramework.StateMachine
 
             string parent = state != null ? state.Data.Parent : string.Empty;
 
+            // 子状态退出时也可能同步切走父层。旧栈不能进入失去父层的节点或覆盖新过渡。
+            int version = ++_transitionVersion;
             ExitState(parent, state);
-            EnterState(state);
+            if (version != _transitionVersion || !HasStarted || IsDisposed)
+            {
+                return;
+            }
 
-            if (!HasStarted || IsDisposed)
+            EnterState(state, version);
+            if (version != _transitionVersion || !HasStarted || IsDisposed)
             {
                 return;
             }
@@ -292,6 +303,27 @@ namespace YLFramework.StateMachine
             CheckConditionAndSwitch();
         }
 
+
+        // 父层先摘除当前节点，再执行退出回调。此时更深层的节点可能仍标记为运行中。
+        internal bool HasActiveAncestors(FsmStateNodeData state)
+        {
+            if (state.parents == null)
+            {
+                return true;
+            }
+
+            string parent = string.Empty;
+            foreach (string name in state.parents)
+            {
+                if (!_currentStates.TryGetValue(parent, out var current) || !current.IsRunning ||
+                    current.Data.name != name)
+                {
+                    return false;
+                }
+                parent = name;
+            }
+            return true;
+        }
 
         /// <summary>按配置过渡顺序主动扫描，首个条件满足的过渡发出切换请求后停止本轮扫描。</summary>
         private void CheckConditionAndSwitch()
@@ -309,7 +341,7 @@ namespace YLFramework.StateMachine
             }
         }
 
-        /// <summary>先摘除父层当前节点再执行退出，容器先于活动子节点退出；保留首个异常直到递归退出完成。</summary>
+        /// <summary>回调前摘下完整活动子树，按父到子顺序退出，最后传播首个错误。</summary>
         private void ExitState(string parent, FsmStateNode nextState)
         {
             if (!_currentStates.ContainsKey(parent))
@@ -317,58 +349,59 @@ namespace YLFramework.StateMachine
                 return;
             }
 
-            if (_currentStates[parent] == null)
-            {
-                return;
-            }
-
-            FsmStateNode currentState = _currentStates[parent];
-
-            if (nextState != null)
-            {
-                currentState.NextState = nextState.Data.name;
-            }
-
-            if (nextState != null && nextState.Data.CompareParent(currentState.Data))
-            {
-                nextState.LastState = currentState.Data.name;
-            }
-
-            if (nextState != null)
-            {
-                nextState.NextState = string.Empty;
-            }
-            // 在用户退出回调前摘除记录，避免回调重入时仍将旧节点视为该层当前状态。
-            _currentStates.Remove(parent);
-            System.Exception firstError = null;
+            // Close 和 Dispose 可在任意退出回调中清空活动表。本轮退出责任不再依赖该表。
+            var exitingStates = _stateSnapshots.Count > 0 ? _stateSnapshots.Pop() : new List<FsmStateNode>();
+            _exitDepth++;
             try
             {
-                currentState.OnExit();
-            }
-            catch (System.Exception error)
-            {
-                firstError = error;
-            }
+                while (_currentStates.TryGetValue(parent, out var current))
+                {
+                    _currentStates.Remove(parent);
+                    exitingStates.Add(current);
+                    if (!current.Data.isSubStateMachine)
+                    {
+                        break;
+                    }
+                    parent = current.Data.name;
+                }
 
-            if (currentState.Data.isSubStateMachine)
-            {
-                try
+                System.Exception firstError = null;
+                foreach (var current in exitingStates)
                 {
-                    ExitState(currentState.Data.name, nextState);
+                    if (nextState != null)
+                    {
+                        current.NextState = nextState.Data.name;
+                        if (nextState.Data.CompareParent(current.Data))
+                        {
+                            nextState.LastState = current.Data.name;
+                        }
+                        nextState.NextState = string.Empty;
+                    }
+
+                    try
+                    {
+                        current.OnExit();
+                    }
+                    catch (System.Exception error)
+                    {
+                        firstError ??= error;
+                    }
                 }
-                catch (System.Exception error)
+                if (firstError != null)
                 {
-                    firstError ??= error;
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstError).Throw();
                 }
             }
-            if (firstError != null)
+            finally
             {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstError).Throw();
+                _exitDepth--;
+                exitingStates.Clear();
+                _stateSnapshots.Push(exitingStates);
             }
         }
 
         /// <summary>先登记当前节点，再进入脚本并通知宿主；回调后仍有效时才递归进入子层默认节点。</summary>
-        private void EnterState(FsmStateNode state)
+        private void EnterState(FsmStateNode state, int version)
         {
             if (state == null || !HasStarted || IsDisposed || _isClosing)
             {
@@ -377,22 +410,17 @@ namespace YLFramework.StateMachine
 
             string parent = state.Data.Parent;
 
-            if (_currentStates.ContainsKey(parent))
-            {
-                _currentStates[parent] = state;
-            }
-            else
-            {
-                _currentStates.Add(parent, state);
-            }
+            _currentStates[parent] = state;
 
-            state?.OnEnter();
-            if (!HasStarted || IsDisposed || !state.IsRunning || GetCurrentState(parent) != state)
+            state.OnEnter();
+            if (version != _transitionVersion || !HasStarted || IsDisposed ||
+                !state.IsRunning || GetCurrentState(parent) != state)
             {
                 return;
             }
-            FsmController.StateChanged?.Invoke(RuntimeFsmController.name, state.Data.name);
-            if (!HasStarted || IsDisposed || GetCurrentState(parent) != state)
+
+            FsmController.NotifyStateChanged(RuntimeFsmController, state);
+            if (version != _transitionVersion || !HasStarted || IsDisposed || GetCurrentState(parent) != state)
             {
                 return;
             }
@@ -402,7 +430,7 @@ namespace YLFramework.StateMachine
                 FsmStateNodeData data = RuntimeFsmController.GetDefaultStateNodeData(state.Data.name);
                 if (data != null && States.ContainsKey(data.name))
                 {
-                    EnterState(States[data.name]);
+                    EnterState(States[data.name], version);
                 }
             }
 
@@ -438,6 +466,10 @@ namespace YLFramework.StateMachine
         /// <param name="name">Trigger 参数名称哈希。</param>
         public void SetTrigger(int name)
         {
+            if (!CanChangeParameters)
+            {
+                return;
+            }
             FsmParameterData parameter;
             if (Parameters.TryGetValue(name, out parameter))
             {
@@ -467,11 +499,6 @@ namespace YLFramework.StateMachine
             SetParamter(name, 0, ParameterType.Trigger);
         }
 
-        //public void ResetTrigger(string name)
-        //{
-        //    ResetTrigger(FSMController.StringToHash(name));
-        //}
-
         /// <summary>丢弃指定 Trigger 的排队次数并清除当前值。</summary>
         /// <param name="name">Trigger 参数名称哈希。</param>
         public void ResetTrigger(int name)
@@ -483,7 +510,7 @@ namespace YLFramework.StateMachine
         /// <summary>仅向存活实例中类型匹配的参数提交新值，由参数同步发出变化通知。</summary>
         private void SetParamter(int name, float v, ParameterType type)
         {
-            if (IsDisposed || _isClosing)
+            if (!CanChangeParameters)
             {
                 return;
             }
@@ -498,11 +525,6 @@ namespace YLFramework.StateMachine
             }
         }
 
-
-        //internal float GetParamter(string name)
-        //{
-        //    return GetParamter(FSMController.StringToHash(name));
-        //}
 
         /// <summary>读取本层参数底层值，缺失时返回零，不检查参数语义类型。</summary>
         /// <param name="name">参数名称哈希。</param>
@@ -540,126 +562,75 @@ namespace YLFramework.StateMachine
         /// <remarks>过渡主要由参数通知及进入后的检查触发，此处不逐帧无条件扫描全部过渡。</remarks>
         public void Update()
         {
-            if (!HasStarted || IsDisposed)
+            Tick(static state => state.OnUpdate());
+            if (HasStarted && !IsDisposed && _triggerQueue.HasPending)
             {
-                return;
+                UpdateTrigger();
             }
-
-            _currentStatesArray.Clear();
-
-            foreach (var item in _currentStates.Keys)
-            {
-                if (_currentStates[item] == null)
-                {
-                    continue;
-                }
-
-                _currentStatesArray.Add(_currentStates[item]);
-            }
-
-            foreach (var item in _currentStatesArray)
-            {
-                if (!HasStarted || IsDisposed)
-                {
-                    break;
-                }
-
-                if (!item.IsRunning)
-                {
-                    continue;
-                }
-
-                item.OnUpdate();
-            }
-
-            UpdateTrigger();
         }
 
         /// <summary>对当前节点快照转发后置更新，不推进 Trigger 队列。</summary>
-        public void LateUpdate()
-        {
-            if (!HasStarted || IsDisposed)
-            {
-                return;
-            }
-
-            _currentStatesArray.Clear();
-
-            foreach (var item in _currentStates.Keys)
-            {
-                if (_currentStates[item] == null)
-                {
-                    continue;
-                }
-
-                _currentStatesArray.Add(_currentStates[item]);
-            }
-
-            foreach (var item in _currentStatesArray)
-            {
-                if (!HasStarted || IsDisposed)
-                {
-                    break;
-                }
-
-                if (!item.IsRunning)
-                {
-                    continue;
-                }
-
-                item.OnLateUpdate();
-            }
-        }
+        public void LateUpdate() => Tick(static state => state.OnLateUpdate());
 
         /// <summary>对当前节点快照转发固定步长更新，不推进 Trigger 队列。</summary>
-        public void FixedUpdate()
+        public void FixedUpdate() => Tick(static state => state.OnFixedUpdate());
+
+        private void Tick(System.Action<FsmStateNode> update)
         {
             if (!HasStarted || IsDisposed)
             {
                 return;
             }
 
-            _currentStatesArray.Clear();
-
-            foreach (var item in _currentStates.Keys)
+            // 每次调用独占一份快照，回调嵌套推进其他阶段时不能改写外层正在枚举的列表。
+            var snapshot = _stateSnapshots.Count > 0 ? _stateSnapshots.Pop() : new List<FsmStateNode>();
+            try
             {
-                if (_currentStates[item] == null)
+                snapshot.AddRange(_currentStates.Values);
+                foreach (var state in snapshot)
                 {
-                    continue;
-                }
+                    if (!HasStarted || IsDisposed)
+                    {
+                        break;
+                    }
 
-                _currentStatesArray.Add(_currentStates[item]);
+                    if (state.IsRunning)
+                    {
+                        update(state);
+                    }
+                }
             }
-
-            foreach (var item in _currentStatesArray)
+            finally
             {
-                if (!HasStarted || IsDisposed)
-                {
-                    break;
-                }
-
-                if (!item.IsRunning)
-                {
-                    continue;
-                }
-
-                item.OnFixedUpdate();
+                snapshot.Clear();
+                _stateSnapshots.Push(snapshot);
             }
         }
-
-
 
         /// <summary>遍历待触发哈希快照，每个已清零参数最多取出一次并重新置位。</summary>
         private void UpdateTrigger()
         {
-            _triggerQueue.CopyKeysTo(_triggerKeys);
-            for (int i = 0; i < _triggerKeys.Count && HasStarted && !IsDisposed; i++)
+            var keys = _triggerSnapshots.Count > 0 ? _triggerSnapshots.Pop() : new List<int>();
+            try
             {
-                int item = _triggerKeys[i];
-                if (_triggerQueue.TryTake(item, GetParamter(item) == 0))
+                _triggerQueue.CopyKeysTo(keys);
+                foreach (int key in keys)
                 {
-                    SetParamter(item, 1, ParameterType.Trigger);
+                    if (!HasStarted || IsDisposed)
+                    {
+                        break;
+                    }
+
+                    if (_triggerQueue.TryTake(key, GetParamter(key) == 0))
+                    {
+                        SetParamter(key, 1, ParameterType.Trigger);
+                    }
                 }
+            }
+            finally
+            {
+                keys.Clear();
+                _triggerSnapshots.Push(keys);
             }
         }
 
@@ -668,13 +639,8 @@ namespace YLFramework.StateMachine
         /// <returns>该层当前节点；尚未进入或已退出时为 null。</returns>
         public FsmStateNode GetCurrentState(string parent)
         {
-
-            if (_currentStates.ContainsKey(parent))
-            {
-                return _currentStates[parent];
-            }
-
-            return null;
+            _currentStates.TryGetValue(parent, out var current);
+            return current;
         }
         /// <summary>直接恢复构造时保存的参数默认值，不触发变化通知或条件切换。</summary>
         internal void ResetParamter()

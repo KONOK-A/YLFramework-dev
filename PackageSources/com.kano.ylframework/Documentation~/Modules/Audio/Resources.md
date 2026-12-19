@@ -2,25 +2,74 @@
 
 > [音频播放](../Audio.md) · [高级播放与诊断](Advanced.md) · [资源管理](../Resource.md) · [文档首页](../../README.md)
 
-本页用于按地址播放、复用素材组及管理 Clip 保活。直接 Clip 播放不需要 Provider；只有命名入口才取得资源租约。Provider 不等于控制通道，AudioClipLibrary 也不是另一个播放器。
+用 Provider 按地址取得音频，借助 `AudioClipLibrary` 从素材组中选曲，再由播放请求和显式租约分别保活 Clip。
+
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework` 已依赖 `com.unity.modules.audio` 和 `com.unity.addressables`，内建资源桥无需选装包。也可提供自定义 `IAudioClipProvider`。 |
+| 程序集 | 业务 asmdef 引用 `YLFramework.Runtime`。直接使用官方 `AssetReference` 等类型时另引用 `Unity.Addressables`。 |
+| 命名空间 | `YLFramework.Audio`、`UnityEngine`。内建资源服务使用 `YLFramework.Resource`。 |
+| 初始化 | 在 Unity 主线程使用。内建 Provider 须等应用的 `ResourceStartup.StartAsync()` 成功后再取得。直接 Clip 不需要 Provider。 |
+| 生命周期与释放 | 调用方取消自有请求、释放通道和显式租约。应用退出时先 `AudioKit.Shutdown()`，归还剩余租约，再等待原 `ResourceStartup.StopAsync()`。 |
 
 ## 命名播放
 
-先由应用显式启动并持有 `ResourceStartup`，再借用其 `Resources` 取得 Provider。见资源的[最小接入](../Resource.md#最小接入)和[停止顺序](../Resource.md#停止与诊断)，Audio 不隐式初始化或关闭 Resource。Provider 项目只是地址命名空间：下例的官方地址分别为 `game-audio/ui/click` 与 `game-audio/music/theme`，它们须已配置在官方 Addressables 内容中。
+按资源的[最小接入](../Resource.md#最小接入)启动服务，在 Addressables 内容中配置 `game-audio/ui/click` 和 `game-audio/music/theme`。项目名 `game-audio` 只是地址前缀。
 
-以下是主线程方法体片段，asmdef 引用 `YLFramework.Runtime`，文件导入 `YLFramework.Audio` 和 `YLFramework.Resource`。`resources` 是应用启动后提供的 `ResourceSystem`；播放成功时可听到提示音，音乐起播后音量缩放为 0.8。
+**完整示例** 将 `MenuAudio.cs` 挂到菜单对象。应用打开菜单时调用一次 `Play(startup.Resources)`，音乐起播后音量缩放为 0.8。关闭菜单时停用该对象。
 
-```csharp
-var provider = resources.GetAudioClipProvider("game-audio");
-var click = new AudioClipAddress(provider, "ui/click");
-AudioPlayRequest clickRequest = AudioKit.PlaySoundAsync(click); // 冷资源正常走异步。
+```csharp refs=YLFramework.Runtime
+using System.Collections;
+using UnityEngine;
+using YLFramework.Audio;
+using YLFramework.Resource;
 
-var music = new AudioClipAddress(provider, "music/theme");
-AudioPlayRequest request = AudioKit.PlayMusicAsync(music,
-    onStarted: (clip, originalHandle) => originalHandle.SetVolumeScale(0.8f));
+public sealed class MenuAudio : MonoBehaviour
+{
+    private AudioPlayRequest _click;
+    private AudioPlayRequest _music;
+
+    public void Play(ResourceSystem resources)
+    {
+        if (!isActiveAndEnabled)
+        {
+            return;
+        }
+
+        var provider = resources.GetAudioClipProvider("game-audio");
+        _click?.Cancel();
+        _music?.Cancel();
+        _click = AudioKit.PlaySoundAsync(new AudioClipAddress(provider, "ui/click"));
+        StartCoroutine(Observe(_click));
+        _music = AudioKit.PlayMusicAsync(new AudioClipAddress(provider, "music/theme"),
+            onStarted: (clip, handle) => handle.SetVolumeScale(0.8f));
+        StartCoroutine(Observe(_music));
+    }
+
+    private static IEnumerator Observe(AudioPlayRequest request)
+    {
+        yield return new WaitUntil(() => request.IsDone);
+        if (request.Error != null)
+        {
+            Debug.LogException(request.Error);
+        }
+        else if (request.EndReason == AudioPlayEnd.Rejected)
+        {
+            Debug.LogWarning($"音频请求未获接纳：{request.Address.Key}");
+        }
+    }
+
+    private void OnDisable()
+    {
+        _click?.Cancel();
+        _music?.Cancel();
+        _click = null;
+        _music = null;
+    }
+}
 ```
 
-调用方持有本次请求，在自身退出或撤销时再调用对应的 `Cancel()`，不要紧跟在播放调用后。应用关闭整个 Audio 会话的顺序见[生命周期与关闭](../Audio.md#生命周期与关闭)。
+菜单只取消自己的请求。应用关闭整个 Audio 会话的顺序见[生命周期与关闭](../Audio.md#生命周期与关闭)。
 
 | 用途 | 同步资产取得 | 异步资产取得 |
 |---|---|---|
@@ -62,15 +111,21 @@ AudioPlayRequest request = AudioKit.PlayMusicAsync(music,
 | Started / HasStarted | 曾提交原 Source.Play，不是首采样、DSP 或实际可听见保证 |
 | Ended / IsDone | 恰一次终结；EndReason、Error、原 Handle 和开始证据保留，不复活为新请求 |
 
-它不是 `CustomYieldInstruction`，不能直接 `yield return request` 等待；也没有 `Wait()`。协程按业务目的轮询：
+它不是 `CustomYieldInstruction`，不能直接 `yield return request` 等待，也没有 `Wait()`。
+
+**方法片段** 用以下代码替换上例 `Observe` 中的第一条等待语句。协程先检查是否启播，再等终态，后续错误处理保持不变。
 
 ```csharp
-// 位于 Unity 协程中，文件顶部引用 UnityEngine。
 yield return new WaitUntil(() => request.HasStarted || request.IsDone);
-// 失败也可能直接终结，不能只等待 HasStarted。
-
-yield return new WaitUntil(() => request.IsDone);
-// 再区分 EndReason.Completed 与取消、拒播或失败。
+if (request.HasStarted)
+{
+    Debug.Log($"已提交播放：{request.Address.Key}");
+    yield return new WaitUntil(() => request.IsDone);
+}
+if (request.EndReason == AudioPlayEnd.Completed)
+{
+    Debug.Log("自然播放结束");
+}
 ```
 
 循环请求不会自然完成，owner 退出时必须取消。[YL0010](../Attributes.md#yl0010) 会对非泛型 IEnumerator 协程直接 yield 静态类型为 AudioPlayRequest 的表达式给出 Warning；不追踪 object 擦除，不为业务选择等待开始还是结束。特殊调度器如确有其他协议，可局部抑制。配置入口为 `Project Settings > YLFramework > 分析器规则`。
@@ -93,25 +148,31 @@ Exclusive 的最新有效命名请求撤销同拓扑旧 pending，旧播放保�
 | Source 闲置池 | 不持有 Clip；与资产缓存是两套预算 |
 | Resource 后端 | 只归还自己持有的官方句柄引用；其他 YL / 外部 Addressables owner 的责任不受 Audio 关闭影响，也不保证立刻卸载原生内容 |
 
+**方法片段** 在应用组合根的主线程 `async Task<AudioHandle>` 方法中传入已启动的 `ResourceSystem resources`，导入 `System.Threading.Tasks` 和页首命名空间。调用方等待返回值，处理加载异常并在退出时停止有效句柄。
+
 ```csharp
 AudioKit.ClipCacheCapacity = 4;
 AudioKit.ClipCacheIdleSeconds = 15;
-// 在主线程 async 方法中先取得冷 Clip；music 来自前面的 Provider/key。
-using (var warm = await resources.AcquireAsync<UnityEngine.AudioClip>("game-audio/music/theme"))
+var music = new AudioClipAddress(resources.GetAudioClipProvider("game-audio"), "music/theme");
+AudioHandle handle;
+using (var warm = await resources.AcquireAssetAsync<AudioClip>("game-audio/music/theme"))
 {
     using (var preload = AudioKit.AcquireClip(music)) // 已热，只增加显式 Audio 保活责任。
     {
-        AudioKit.PlayMusicNamed(music); // 播放取得自己的责任，不借用 preload 的生命周期。
+        handle = AudioKit.PlayMusicNamed(music); // 播放取得自己的责任，不借用 preload 的生命周期。
     }
 }
 AudioKit.ClearClipCache(); // 不影响活跃 Music。
+return handle;
 ```
 
 `AcquireClip` 是同步增持显式保活租约，不是内建 Resource 冷加载入口，由调用方 Dispose；没有 `AcquireClipAsync`。无需显式保活时直接用 `PlayMusicAsync` 等异步播放即可。上例 `warm` 归还后，播放或缓存仍以自己的后端租约保活。ClipCacheCapacity 只限**闲置条目数**，ClipCacheIdleSeconds 使用 unscaled 时钟，两项都大于 0 才缓存。缩容、到期和 ClearClipCache 只释放当下闲置，不卸载活跃责任；淘汰释放重入后重新检查是否已被取得。Shutdown 释放 idle。
 
 显式租约可以跨 Audio Shutdown 继续保活，关闭缓存不再收回它作 idle，最终 Dispose 才归还 owner。单个业务 owner 退出只取消自己的请求、Stop 自己的句柄或 Dispose 自己的通道，不随意全局 Shutdown。
 
-应用级关闭先 `AudioKit.Shutdown()`，使播放、尾轨、pending 与 idle 缓存收尾，再 Dispose 应用仍持有的显式 Clip 租约，最后等待所属 `ResourceStartup.StopAsync()`。Audio 的关闭本身不调用 Resource 停止入口，也不替其他业务清 registry；Resource Scope 不能代替这些 Audio owner 的释放。仍有这些或其他独立责任时 Resource 返回可恢复 `ResourceError.Busy`，找到实际 owner 归还后重试，不强制销毁 Clip。Audio Shutdown 后的迟到 Resource 结果只归还原责任；原生工作继续按 Resource 协议排空，不投递到新 Audio 会话。
+应用级关闭先调用 `AudioKit.Shutdown()`，使播放、尾轨、pending 与 idle 缓存收尾，再释放应用仍持有的显式 Clip 租约，最后执行 `await startup.StopAsync()`。关闭 Audio 不会停止 Resource 或清除其他业务的登记，关闭 Resource Scope 也不能代替释放独立租约。
+
+若仍有独立租约，等待停止会抛出 `Kind == ResourceError.Busy` 的 `ResourceException`。由实际持有人归还后用原 `ResourceStartup` [重试停止](../Resource.md#停止与诊断)，不要强制销毁 Clip。Audio Shutdown 后的迟到 Resource 结果只归还原责任，原生工作继续按 Resource 协议排空，不投递到新 Audio 会话。
 
 ## 素材库
 
@@ -129,13 +190,23 @@ AudioKit.ClearClipCache(); // 不影响活跃 Music。
 
 Uniform 在有效条目中均匀选择，忽略存储 weight；Weighted 仅正权重参与，0 排除，任一负数/NaN/Infinity 权重使整组失败。空 Clip、空 key、不能定位的候选不参与；缺组、重名组、空/全坏组或非法 selection 返回 false。播放 Options 非法仍由正式 API 抛错，不由 Library 修复。
 
+**方法片段** 在上例 `MenuAudio` 的新方法 `void PlayAmbience(AudioClipLibrary library, AudioChannel channel)` 中复用 `Observe`。传入含 Clip 或 Resource 条目的素材库和已登记的独占通道。通道所有者退出时调用 `channel.Dispose()`，同时结束循环与待处理请求。
+
 ```csharp
-// library 与 channel 由 owner 提供；退出时 Dispose 自己的通道。
-if (library.TrySelect("ambience", out var selected))
+if (!library.TrySelect("ambience", out var selected))
 {
-    var options = AudioSoundOptions.MusicDefaults;
-    if (selected.IsNamed) channel.PlayAsync(selected.Address, options);
-    else channel.Play(selected.Clip, options);
+    Debug.LogWarning("ambience 组没有可用素材");
+    return;
+}
+
+var options = AudioSoundOptions.MusicDefaults;
+if (selected.IsNamed)
+{
+    StartCoroutine(Observe(channel.PlayAsync(selected.Address, options)));
+}
+else if (!channel.Play(selected.Clip, options).IsValid)
+{
+    Debug.LogWarning("环境音播放请求无效");
 }
 ```
 

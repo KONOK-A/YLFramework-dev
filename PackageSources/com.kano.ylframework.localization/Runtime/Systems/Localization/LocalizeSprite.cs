@@ -35,19 +35,24 @@ namespace YLFramework.Localization
             _original = _target.sprite;
             Own(session.BindAsset(_spriteReference, value =>
             {
-                if (!this || !isActiveAndEnabled || !_target)
+                if (!this || !isActiveAndEnabled || !_target || !IsBoundTo(session))
+                {
                     return;
-                _target.sprite = _last = value;
+                }
                 _wroteValue = true;
+                _target.sprite = _last = value;
             }));
         }
 
         /// <inheritdoc/>
         protected override void RestoreValues()
         {
-            if (_target && _wroteValue && _target.sprite == _last)
-                _target.sprite = _original;
+            bool restore = _wroteValue && _target && _target.sprite == _last;
             _wroteValue = false;
+            if (restore)
+            {
+                _target.sprite = _original;
+            }
         }
     }
 }

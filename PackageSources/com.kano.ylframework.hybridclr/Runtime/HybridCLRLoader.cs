@@ -283,7 +283,7 @@ namespace YLFramework.Integrations.HybridCLR
             UpdatePendingRegistration();
             try
             {
-                var pending = _resources.AcquireAsync<TextAsset>(HybridCLRManifest.ResourceKey(manifestAddress.ProjectId, manifestAddress.Path));
+                var pending = _resources.AcquireAssetAsync<TextAsset>(manifestAddress);
                 job.Pending = pending;
                 pending.Completed += r => ReadManifest(job, r);
                 if (!request.IsDone)
@@ -384,7 +384,8 @@ namespace YLFramework.Integrations.HybridCLR
                     var payload = job.Payloads[job.Index];
                     job.Request.AssemblyName = payload.Name;
                     job.Request.ReportProgress(0.1f + 0.6f * job.Index / job.Payloads.Length);
-                    var pending = _resources.AcquireAsync<TextAsset>(HybridCLRManifest.ResourceKey(job.Manifest.ProjectId, payload.Address));
+                    var pending = _resources.AcquireAssetAsync<TextAsset>(
+                        new ResourceAddress(job.Manifest.ProjectId, payload.Address));
                     job.Pending = pending;
                     if (pending.IsDone)
                     {

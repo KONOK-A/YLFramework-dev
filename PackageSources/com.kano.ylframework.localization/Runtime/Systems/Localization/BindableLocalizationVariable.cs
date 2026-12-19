@@ -12,8 +12,6 @@ namespace YLFramework.Localization
         {
             get;
         }
-        void Suspend();
-        void Resume();
     }
 
     internal sealed class BindableLocalizationVariable<T> : IBoundLocalizationVariable, IVariableValueChanged
@@ -23,7 +21,6 @@ namespace YLFramework.Localization
         private readonly Action<Exception> _onError;
         private IUnregister _registration;
         private T _value;
-        private bool _isSuspended;
 
         public bool IsDisposed
         {
@@ -37,21 +34,25 @@ namespace YLFramework.Localization
             _checkThread = checkThread;
             _onError = onError;
             _value = source.Value;
-            Resume();
+            _registration = _source.Register(HandleChanged);
         }
 
         public object GetSourceValue(ISelectorInfo selector)
         {
             _checkThread();
-            if (!IsDisposed && !_isSuspended)
+            if (!IsDisposed)
+            {
                 _value = _source.Value;
+            }
             return _value;
         }
 
         private void HandleChanged(T value)
         {
-            if (IsDisposed || _isSuspended)
+            if (IsDisposed)
+            {
                 return;
+            }
             _checkThread();
             _value = value;
             try
@@ -61,30 +62,15 @@ namespace YLFramework.Localization
             catch (Exception error) { _onError(error); }
         }
 
-        public void Suspend()
-        {
-            _isSuspended = true;
-            // 注销异常时保留句柄，后续 Dispose 仍可重试，而不丢掉清理所有权。
-            _registration?.Unregister();
-            _registration = null;
-        }
-
-        public void Resume()
-        {
-            if (IsDisposed)
-                return;
-            _isSuspended = false;
-            if (_registration == null)
-                _registration = _source.Register(HandleChanged);
-        }
-
         public void Dispose()
         {
             _checkThread();
             IsDisposed = true;
             _source = null;
             ValueChanged = null;
-            Suspend();
+            // 注销异常时保留句柄，后续 Dispose 仍可重试。
+            _registration?.Unregister();
+            _registration = null;
         }
     }
 }

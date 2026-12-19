@@ -152,7 +152,11 @@ namespace YLFramework.Resource
         }
 
         /// <summary>按官方 Union 下载依赖，显式归还本方 Handle，不取得业务资产 Lease。</summary>
-        /// <remarks>取消仅退出本消费者等待；已经启动的官方操作仍排空，不能承诺网络请求中止。</remarks>
+        /// <remarks>
+        /// 签名会话要求依赖已验证落盘，缺失时请求以 ResourceError.SourceUnavailable 失败。
+        /// 使用 ResourceContentUpdates.PrepareActiveAsync 按制品路由准备文件。
+        /// 取消仅退出本消费者等待，已经启动的官方操作仍排空，不能承诺网络请求中止。
+        /// </remarks>
         public ResourceRequest<bool> DownloadDependenciesAsync(IEnumerable<string> keys, CancellationToken cancellation = default)
         {
             CheckThread();
@@ -179,7 +183,10 @@ namespace YLFramework.Resource
         }
 
         /// <summary>串行执行本方官方 Catalog 检查，交付只读 ID 快照，不要求启用 Apply。</summary>
-        /// <remarks>官方检查尝试读取的远端 Hash 缺失时报错，不当作无更新。外部 Addressables 控制操作仍须由应用协调。</remarks>
+        /// <remarks>
+        /// 签名会话中此请求以 ResourceError.Unsupported 失败，请使用 ResourceContentUpdates.CheckAsync。
+        /// 官方检查尝试读取的远端 Hash 缺失时报错，不当作无更新。外部 Addressables 控制操作仍须由应用协调。
+        /// </remarks>
         public ResourceRequest<IReadOnlyList<string>> CheckForCatalogUpdatesAsync(CancellationToken cancellation = default)
         {
             CheckThread();
@@ -204,6 +211,7 @@ namespace YLFramework.Resource
         /// <returns>至少一个官方 Catalog 的登记 Hash 改变或自定义 Locator 被替换时为 true；无变化时为 false。</returns>
         /// <remarks>
         /// 须显式启用并在官方 Init 前验证自动检查已禁用；仅业务首载前可执行。
+        /// 签名会话通过 ResourceContentUpdates.PrepareAsync 准备新版本，留到下次冷启动选用。
         /// 远端 Hash 缺失或与官方登记版本不符时报错；不验证下载字节，也不撤销 Addressables 已完成的变更。
         /// </remarks>
         public ResourceRequest<bool> ApplyCatalogUpdatesAsync(IEnumerable<string> catalogIds, CancellationToken cancellation = default)

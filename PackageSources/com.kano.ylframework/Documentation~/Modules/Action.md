@@ -4,12 +4,19 @@
 
 本页导航：[最小用法](#最小用法) · [核心概念](#核心概念) · [运行流程](#运行流程) · [安全匿名启动](#安全匿名启动) · [命名执行](#命名执行) · [扩展方式](#扩展方式) · [DOTween 适配](#dotween-适配) · [生命周期与资源](#生命周期与资源) · [屏幕过渡](#屏幕过渡)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`，基础动作无需选装包或 UniRx。可选 [DOTween 适配](#dotween-前置)需要外置 SDK 和 `DOTWEEN` 宏。 |
+| 程序集 | 业务 asmdef 引用 `YLFramework.Runtime`。使用适配时另引 `YLFramework.Actions.DOTween`，直接调用 Tween API 时还需能访问 `DOTween.dll`。 |
+| 命名空间 | `YLFramework.Actions`，可选适配使用 `YLFramework.Integrations.DOTween`。 |
+| 初始化 | Play 期间在主线程启动动作即可按需初始化，也可显式调用 `ActionKit.Initialize()`。无需预先放置 Root 或启动 Module。全局宿主和延迟回收驱动会按需取得或创建 `YLFrameworkRoot`。 |
+| 生命周期与释放 | 选择对象、场景或全局宿主。业务提前结束时调用所持 `ActionHandle.Cancel()`，应用统一停用动作系统时调用 `ActionKit.Shutdown()`。 |
+
 ## 模块定位
 
 ActionKit 是 Unity 动作编排模块：把回调、等待、条件、插值等步骤组合成可启动的动作链（Sequence / Parallel / Repeat / Delay / Lerp / Coroutine / Task 等），并绑定到对象、当前场景或跨场景全局宿主执行。
 
 - 主要能力：动作创建与组合、逐帧推进、暂停/取消、池化复用、屏幕过渡、全局 Unity 消息转发、内建 BCL Observable，以及可选 DOTween 扩展。
-- 运行时位于 `Runtime/Systems/Action/`，namespace 为 `YLFramework.Actions`，入口为 `ActionKit`，属于 `YLFramework.Runtime`。
 - 不负责业务资源管线、依赖注入或统一对象生命周期；状态机使用独立的 [FSM 模块](FSM.md)。动作统一使用 `IAction` 契约。
 - API 浏览请打开 `YLFramework/帮助` 并选择 ActionKit。 [帮助系统](Help.md)
 
@@ -18,13 +25,15 @@ ActionKit 是 Unity 动作编排模块：把回调、等待、条件、插值等
 | 逐帧插值、条件、顺序/并行流程 | ActionKit | 默认 Scaled，首次只执行 OnStart，保留各节点推进语义 |
 | 秒/渲染帧到期、周期回调、冻结剩余时间 | [Timing](Timing.md) | 默认 Unscaled，登记不 inline，在后续合法帧派发 |
 
-两者不共用句柄或范围，不把 Action.Delay 改成 Timer 包装，不用一方的 Shutdown 清理另一方。
+动作和计时器分别管理句柄与作用域，退出时各自调用 `Shutdown()`。
+
+`EaseUtility.InOutBounce(start, end, pos)` 使用固定的弹跳曲线。
 
 ## 最小用法
 
-完成[主包安装](../Installation.md)后，业务 asmdef 引用 `YLFramework.Runtime`。将以下组件挂到场景 GameObject，进入 Play 后等待并输出日志；无需 Root、Module 或额外的 Action 包。
+**完整示例** 将 `ActionExample.cs` 挂到场景 GameObject。进入 Play 后，序列等待一秒再输出日志。
 
-```csharp
+```csharp refs=YLFramework.Runtime
 using UnityEngine;
 using YLFramework.Actions;
 
@@ -119,21 +128,24 @@ DOTween 适配使用 `YLFramework.Integrations.DOTween`，消费方 asmdef 显�
 
 ### 参数与组合边界
 
-- 必需的 Condition、Task/Coroutine、动态 Delay 工厂和组合/Custom 配置委托不能为 null；在分配前抛 `ArgumentNullException`。原本可选的成功通知及 null Callback 空操作不变。
+- Condition、Task/Coroutine、动态 Delay 工厂和组合/Custom 配置所必需的委托传入 null 时，在分配前抛出 `ArgumentNullException`。完成通知可省略，`Callback(null)` 不执行回调。
 - Delay、Lerp、Fade 时长及动态 Delay 每次启动的工厂结果必须有限，NaN/正负 Infinity 抛 `ArgumentOutOfRangeException`。有限的零和负时长保留各节点原完成时点，不照搬 Timer 的负值拒绝规则。
 - 内置组合的 Append 拒绝 null、自身、已 Deinit 的父/子、已在执行器中运行的根子项及同组重复对象；拒绝前不接管新子项。配置扩展在失败或父 Append 拒绝时清理本次新建责任，保留原始异常，清理异常附加在 `Exception.Data["ActionKit.CleanupException"]`。
 - 守卫不是完整动作图所有权系统：不要跨组合共享子项、构造间接循环或在池复用后继续操作原始引用。重复逻辑应分别构造子动作，或用合法 Repeat，不重复 Append 同一池对象。
-- 若旧代码用 Repeat(-2) 或非有限秒数永久阻塞，应改用明确的 `ActionKit.Condition(() => false)` 并由所有者取消。空 Parallel 的不自动完成行为本轮保留。
+- 需要等待到主动取消时，使用 `ActionKit.Condition(() => false)`，由创建者保存句柄并取消。
 
 ## 安全匿名启动
 
 | 入口 | 所有权范围 |
 | --- | --- |
 | `StartHandle(owner, Action onFinish = null)` | owner 所在 GameObject |
-| `StartHandleCurrentScene(Action onFinish = null)` | 现有当前场景宿主；切换 activeScene 不迁移它 |
+| `StartHandleCurrentScene(Action onFinish = null)` | 复用可用的场景宿主。找不到时在当前活动场景创建。切换活动场景不会移动已有宿主，卸载宿主所在场景会取消动作 |
 | `StartHandleGlobal(Action onFinish = null)` | 跨场景全局宿主 |
 
-三个入口返回现有 `ActionHandle`，不创建伪名字或名字索引，只接受可选无参正常完成通知。同步完成时返回已失效句柄，不提供永久保存的完成结果；取消不通知成功。原 Start 系列与控制器回调重载仍保留，无需批量迁移已有有效用法。
+三个匿名入口都返回 `ActionHandle`，可传无参的正常完成通知。若动作同步完成，返回时句柄已失效。取消不会触发成功通知。
+
+- 需要暂停、取消或切换时间源时，用 `var handle = action.StartHandle(owner, onFinish)`。非缩放时间可通过 `handle.SetUpdateMode(ActionUpdateModes.UnscaledDeltaTime)` 设置。
+- 完成通知需要控制器时，用 `action.Start(owner, onFinish)`，其中 `onFinish` 为 `Action<IActionController>`。控制器由执行器创建和回收。
 
 句柄的 `IsActive` / `Pause` / `Resume` / `Cancel` / `SetUpdateMode` 每次复核原租约。完成、取消、异常、宿主销毁或 Shutdown 后失效，池复用不使其重新有效；失效操作返回 false，不建立宿主。活跃执行只接受 ScaledDeltaTime / UnscaledDeltaTime，非法模式抛 `ArgumentOutOfRangeException` 且不改原模式；失效句柄先返回 false。无效动作或 null/已销毁 owner 在接管前拒绝；场景/全局宿主不可用时抛 `InvalidOperationException`，不返回假运行任务。
 
@@ -141,12 +153,9 @@ DOTween 适配使用 `YLFramework.Integrations.DOTween`，消费方 asmdef 显�
 
 ## 命名执行
 
-在 MonoBehaviour 的方法内启动；`this` 只提供所在 GameObject 的执行作用域。
+**方法片段** 在 `MonoBehaviour` 的实例方法中执行，沿用最小示例的两个 using。确保此 GameObject 中的 `opening` 名称尚未占用，最后一次启动的动作由该对象托管至完成或销毁。
 
 ```csharp
-using UnityEngine;
-using YLFramework.Actions;
-
 var handle = ActionKit.Sequence()
     .Delay(1f)
     .Callback(() => Debug.Log("流程结束"))
@@ -170,14 +179,21 @@ ActionKit.Delay(2f, null).ReplaceNamed(this, "opening");
 - 作用域为组件所属 GameObject，而非单个组件；其他对象、场景/全局执行器及 Timer 可以使用相同名字，索引彼此独立。沿用现有场景宿主行为，不因 activeScene 切换自动取消或新建作用域。
 - 首次同步推进前登记；同步完成不留名。根完成通知中可以用新动作启动同名执行，旧收尾不删新登记；子节点回调和 Repeat 每轮回调仍属于活跃根执行，不提前释放名字。
 - `ActionHandle.IsActive`、`Pause()`、`Resume()`、`Cancel()`、`SetUpdateMode(mode)` 每次核验原租约。默认值、正常完成、取消、异常、宿主销毁、Shutdown 后返回 `false`，控制器/动作池复用不使旧句柄重新有效；ActionId 为 0 也可有效。活跃动作 Reset 仅重置进度，不改变句柄租约。
-- 对象停用只暂停自动 Update，组件停用不停止执行器；对象销毁取消所属任务。命名接口只增加查询和控制身份，不改变 Delay、Lerp、Repeat 的时钟与重复算法。
+- 对象停用只暂停自动 Update，组件停用不停止执行器。对象销毁取消所属任务。首次激活前启动的动作仍立即执行首次推进，若激活前销毁，在下一次共享 Update 检查或更早的 Shutdown 中取消。清理回调可以取消同一执行器的其他任务，最外层清理会继续回收这些任务。命名接口只增加查询和控制身份，不改变 Delay、Lerp、Repeat 的时钟与重复算法。
 
-全局任务不依附调用方对象；需要调用方退出时取消，应显式保存安全句柄并清理：
+**完整示例** 全局任务独立于调用方对象运行。`GlobalActionExample.cs` 保存句柄，在组件停用时取消自己启动的任务。
 
-```csharp
-private ActionHandle _background;
-private void Start() => _background = ActionKit.Delay(10f, null).StartHandleGlobal();
-private void OnDisable() => _background.Cancel();
+```csharp refs=YLFramework.Runtime
+using UnityEngine;
+using YLFramework.Actions;
+
+public sealed class GlobalActionExample : MonoBehaviour
+{
+    private ActionHandle _background;
+
+    private void OnEnable() => _background = ActionKit.Delay(10f, null).StartHandleGlobal();
+    private void OnDisable() => _background.Cancel();
+}
 ```
 
 ## 扩展方式
@@ -201,7 +217,7 @@ private void OnDisable() => _background.Cancel();
 
 ## DOTween 适配
 
-完成 [DOTween 前置](#dotween-前置)后，使用工厂为每次启动创建新的独占根 Tween。以下组件仅适用于已启用适配程序集的工程：
+**完整示例** 完成 [DOTween 前置](#dotween-前置)后，将 `TweenActionExample.cs` 挂到待移动的对象。每次启用时，工厂为动作创建新的独占根 Tween。
 
 ```csharp
 using DG.Tweening;
@@ -248,30 +264,29 @@ public sealed class TweenActionExample : MonoBehaviour
 - 七个属性返回模块自有 `EasyEvent` / `EasyEvent<bool>`；Action 监听采用 fail-fast，抛异常会停止该消息的后续监听，公共源仍继续其他公共消费者并报告异常。借用事件不应自行 Dispose/归池；本方监听用 token 退订，Shutdown 不清理公共源的其他订阅。
 - 初始化补丁中取得宿主不会提前连接，成功提交后刷新已有宿主；初始化失败期间不自动广播。失败会清除本轮模块实例并传播异常，但不提供完整的补丁事务回滚。初始化配置期间调用 Shutdown 会抛错；执行回调内 Shutdown 先停止后续回调，最外层执行退出后再释放。Shutdown/重建终结旧消息代次，旧 token 不进入新宿主。
 - GUI/Focus/Pause/Quit 与 Action 协程仍由全局宿主处理；Quit 通知前设置共享会话退出屏障，监听中 Shutdown 后无法重建宿主或启动 Foundation 协程。需要注销的事件或句柄应提前保存，不在退出后重新访问创建式属性。
-- 对象执行器与延迟回收驱动仍独立推进；全局消息、执行器和回收之间不保证执行全序。公共宿主被外部销毁或停用时不自动恢复既有工作；共享更新源不构成性能提升结论。
-- 对象执行器、当前场景宿主、跨场景全局宿主保留独立生命周期；不能用 TimerScope 清理 Action，也不将 Action Delay 改成 Timer 包装。
-- internal `ActionPool<T>` 无缓存数量上限，模块外不可配置，组合 YL 池并以 LIFO 复用；回收队列、回收标记与租约由 Action 管理。同一动作不能同时交给两个执行器；归还后不能继续使用原始动作或控制器引用。
-- [`ScreenTransitionCanvas.prefab`](../../Runtime/Systems/Action/Resources/ActionKit/ScreenTransitionCanvas.prefab) 是主包内正式资产，Resources key 为 `ActionKit/ScreenTransitionCanvas`，不依赖导入样例。消费方不运行产品资源重建命令、不写入只读包目录；自定义资源由使用工程明确持有。不新增 ResourceSystem 或外部资源后端的 Loader。
-
-## Player 验收
-
-模块功能改动结项必须包含真实 IL2CPP Player 构建与运行，不能用 Editor、Mono 或无 Unity 的 CI 替代。维护入口为 `Tools/Testing/Invoke-YLTests.ps1 -Action Run -Suite Special -Module ActionTimingIL2CPP`；它复用工具自有宿主，验证 Windows x64 Release、Medium 裁剪及两个独立进程的公共 API 场景。该入口不安装或代表可选 SDK；其他平台和适配器须按实际改动补相应验收。具体前置、超时与结果合同以 `Tools/Testing/README.md` 为准。
+- 对象宿主、场景宿主和全局宿主分别管理生命周期。全局消息、动作推进与延迟回收之间没有固定的先后顺序。停用执行器所在的 GameObject 会暂停逐帧推进，重新激活后继续。销毁该对象会取消其动作，新建宿主不会恢复这些动作。
+- 动作池按 LIFO 复用，缓存数量不限，模块外不可配置。同一动作不能同时交给两个执行器。归还后不要继续使用原动作或控制器引用。
+- [屏幕过渡 Prefab](../../Runtime/Systems/Action/Resources/ActionKit/ScreenTransitionCanvas.prefab) 随主包提供，Resources 键为 `ActionKit/ScreenTransitionCanvas`，无需导入样例或启动 ResourceSystem。自定义资源请放在自己的工程中。
 
 ## 屏幕过渡
 
 `FadeInOut(onInFinish = null)` 顺序拥有默认一秒 `FadeIn`、同步中段回调和默认一秒 `FadeOut`。调用方选择 `Start(owner)`、场景或全局宿主；父序列统一等待、暂停、取消和释放子动作，回调异常沿所选执行器的普通序列错误路径处理。需要自定义颜色、时长或步骤时，显式组合独立 FadeIn/FadeOut。
 
+**API 示意** 在 `MonoBehaviour` 实例方法中沿用最小示例的两个 using，以下两种写法只选一种。日志输出时遮罩刚淡入，实际覆盖效果需在目标设备上确认。
+
 ```csharp
-// MonoBehaviour 方法中；完成通知表示动作时序，不代表已经验证视觉覆盖。
+// 默认时长
 ActionKit.ScreenTransition.FadeInOut(() => Debug.Log("遮罩已淡入")).Start(this);
+
+// 自定义时长
 ActionKit.Sequence().Append(ActionKit.ScreenTransition.FadeIn().Duration(0.3f))
     .Callback(() => Debug.Log("处理中段逻辑"))
     .Append(ActionKit.ScreenTransition.FadeOut().Duration(0.3f)).Start(this);
 ```
 
-所有过渡共享一个 Image，重叠执行会相互覆盖；取消不会复原显示状态。有限 duration <= 0 在启动后的首次执行完成，不进行零除或向 Image 写 NaN；正时长推进顺序不变。Fade 的 `Reset` 保留本轮配置用于重复执行，回收后恢复黑色、透明度 0 到 0、一秒时长和零进度，归还后的引用不能再操作。
+所有过渡共享一个 Image，重叠执行会相互覆盖。取消不会恢复显示状态。有限的 `duration <= 0` 在启动后的首次执行完成。`Reset` 保留本次 Fade 配置，便于重复执行。回收后恢复默认配置，调用方不能再操作已归还的引用。
 
-正式 Prefab 使用 ScreenSpaceOverlay，运行时会驱动根 RectTransform；不能仅凭序列化零缩放断言不可见，也不能仅凭 alpha 或动作完成宣称覆盖正确。当前开发版本已在 Unity 6000.3.27f1、Direct3D12、1920×1080 的真实 Game View 中验证背景校准、全屏黑色遮罩及退场恢复，运行时根缩放为 `(1,1,1)`，因此不改资源布局或 GUID。此结果不代替其他分辨率、管线或 Player 验收。资源没有 GraphicRaycaster，不承诺阻挡输入；可见性和交互须分别验证。维护仓库的显式人工视觉入口与结果合同见 `Tools/Testing/README.md`，不混入 Daily/Special 自动通过数量。
+过渡 Prefab 使用 ScreenSpaceOverlay，根 RectTransform 在运行时由 Canvas 驱动。请在目标分辨率和渲染管线下检查遮罩是否覆盖全屏、退场后画面是否恢复。Prefab 没有 GraphicRaycaster，需要阻挡输入时请另外处理。
 
 ## 编辑器帮助
 

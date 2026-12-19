@@ -37,11 +37,36 @@ foreach ($required in @('Assets/Scenes/YLFrameworkDev.unity', 'Assets/Scenes/YLF
 }
 if (@($inputs | Where-Object { $_ -match '^(?:Assets/(?:Plugins|Resources|YLFrameworkData|Editor)|Library|UserSettings)/|(?:Mcp|ReflectorNet|\.kilo)' }).Count -ne 0) { throw 'Commercial/MCP/user data must not be staged or read as source payload.' }; $checks++
 if (@($inputs | Where-Object { $_ -like '*NamespaceMigration/ProductMoves.json*' }).Count -ne 0) { throw 'The current author host must not stage a retired movement ledger.' }; $checks++
-$structure = [IO.File]::ReadAllText((Join-Path $repository 'Assets/Tests/YLFramework/EditMode/Editor/Distribution/FrameworkStructureTests.cs'))
-if ($structure.Contains('ProductMoves.json') -or -not $structure.Contains('Runtime/Detection/OverlapDetector2D.cs') -or
-    -not $structure.Contains('Absent optional assets must not remain in the main package.') -or $structure.Contains('Root + move.From')) { throw 'The source guard must bind current package scripts and actual optional-package absence, not replay a historical movement ledger.' }; $checks++
-$boundary = [IO.File]::ReadAllText((Join-Path $repository 'Assets/Tests/YLFramework/EditMode/Editor/Distribution/DevelopmentHostBoundaryTests.cs'))
-$approved = [Collections.Generic.HashSet[string]]::new([string[]]@([regex]::Matches($boundary, '"((?:com\.|extensions\.)[^"\s]+)"') | ForEach-Object { $_.Groups[1].Value }), [StringComparer]::Ordinal)
+# 从真实包路径与元数据验证可选脚本的归属，英文断言提示不属于契约。
+$main = @(Get-YLUpmPackages -Repository $repository -Ids @('com.kano.ylframework'))
+$optional = 'PackageSources/com.kano.ylframework.overlap/Runtime/Detection/OverlapDetector2D.cs'
+if ($main.Count -ne 1 -or $main[0].id -cne 'com.kano.ylframework' -or $optional -cin $inputs -or
+    ($optional + '.meta') -cin $inputs -or [IO.Path]::Exists((Join-Path $main[0].root 'Runtime/Detection/OverlapDetector2D.cs'))) {
+    throw 'The optional Overlap script must belong to its own package and stay out of the main-only closure.'
+}
+$guid = '78540f8a7d3054b47a96a10cbefaae8b'
+$owners = @(foreach ($package in Get-YLUpmPackages -Repository $repository -Ids @('com.kano.ylframework.overlap')) {
+    foreach ($path in Get-YLTestTreeFiles $package.root) {
+        if ($path.EndsWith('.cs.meta', [StringComparison]::Ordinal) -and [IO.File]::ReadAllText($path) -cmatch "(?m)^guid: $guid\r?$") {
+            [IO.Path]::GetRelativePath($repository, $path).Replace('\', '/')
+        }
+    }
+})
+if ($owners.Count -ne 1 -or $owners[0] -cne ($optional + '.meta')) { throw 'Unexpected Overlap script GUID ownership.' }
+$checks++
+
+$boundary = Join-Path $repository 'Assets/Tests/YLFramework/EditMode/Editor/Distribution/DevelopmentHostBoundaryTests.cs'
+$syntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($boundary)).GetRoot()
+$approved = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach ($field in [Linq.Enumerable]::OfType[Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]($syntax.DescendantNodes())) {
+    foreach ($variable in $field.Declaration.Variables) {
+        if ($variable.Initializer -and $variable.Initializer.Value -is [Microsoft.CodeAnalysis.CSharp.Syntax.InitializerExpressionSyntax]) {
+            foreach ($item in $variable.Initializer.Value.Expressions) {
+                if ($item -is [Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax]) { $null = $approved.Add($item.Token.ValueText) }
+            }
+        }
+    }
+}
 foreach ($relative in @('Packages/manifest.json', 'Packages/packages-lock.json')) {
     $manifest = [IO.File]::ReadAllText((Join-Path $repository $relative)) | ConvertFrom-Json -AsHashtable -DateKind String
     foreach ($name in $manifest['dependencies'].Keys) { if (-not $approved.Contains($name)) { throw "An actual source dependency is not explicitly approved: $name" } }
@@ -50,5 +75,9 @@ foreach ($relative in @('Packages/manifest.json', 'Packages/packages-lock.json')
 foreach ($id in @('com.kano.ylframework', 'com.kano.ylframework.data-assets', 'com.kano.ylframework.localization', 'com.kano.ylframework.save', 'com.kano.ylframework.state-machine', 'com.kano.ylframework.movement2d', 'com.kano.ylframework.overlap', 'com.kano.ylframework.gameplay', 'com.kano.ylframework.reddot', 'com.kano.ylframework.excel', 'com.kano.ylframework.hybridclr', 'com.kano.ylframework.resource-encryption')) {
     if (-not $approved.Contains($id)) { throw "An owned package is not explicitly approved: $id" }; $checks++
 }
-if ($boundary.Contains('PackageTestPaths.Physical("Packages/manifest.json")') -or $boundary.Contains('path.StartsWith("Assets/YLFramework/"')) { throw 'The project manifest or scene still uses the obsolete package boundary.' }; $checks++
+$boundary = Get-YLDevelopmentHostBoundary -Repository $repository
+if ($boundary.packageDirectories.Count -or $boundary.forbiddenLocations.Values -contains $true) {
+    throw 'Embedded package overrides or retired host paths remain in the source project.'
+}
+$checks++
 "DevelopmentHost NoUnity source guards: $checks passed. NOT Unity compilation, GUID, Prefab or UTF execution."

@@ -66,6 +66,11 @@ namespace YLFramework.Tests.DomainAcceptance
             public string status;
             public string error;
             public string unityVersion;
+#if ENABLE_IL2CPP
+            public string scriptingBackend = "IL2CPP";
+#elif ENABLE_MONO
+            public string scriptingBackend = "Mono2x";
+#endif
             public string platform;
             public bool isEditor;
             public string runtimeAssembly;
@@ -116,7 +121,18 @@ namespace YLFramework.Tests.DomainAcceptance
         public Dictionary<int, SkillBase> Skills { get; } = new Dictionary<int, SkillBase>();
         public List<BuffBase> Buffs { get; } = new List<BuffBase>();
         public List<IEquipment> Equipments { get; } = new List<IEquipment>();
-        public bool CanRelease() => true;
+        private bool _shouldReplaceSkill;
+
+        public bool CanRelease()
+        {
+            if (_shouldReplaceSkill)
+            {
+                _shouldReplaceSkill = false;
+                SkillManager.RemoveSkills(this, 101);
+                SkillManager.AddSkills(this, 101);
+            }
+            return true;
+        }
         public bool CanAdd(int id) => true;
         public bool CanEquip(IEquipment equipment) => true;
 
@@ -264,7 +280,7 @@ namespace YLFramework.Tests.DomainAcceptance
                 Require(initialized.Status == ResourceRequestStatus.Succeeded, initialized.Error?.ToString() ?? "Resource startup timed out.");
                 _resources = initialized.TakeResult().Resources;
             }
-            using var independentRequest = _resources.AcquireAsync<SkillsConfig>(projectId + "/skills");
+            using var independentRequest = _resources.AcquireAssetAsync<SkillsConfig>(projectId + "/skills");
             double loadDeadline = Time.realtimeSinceStartupAsDouble + 15;
             while (!independentRequest.IsDone && Time.realtimeSinceStartupAsDouble < loadDeadline)
                 yield return null;
@@ -336,6 +352,10 @@ namespace YLFramework.Tests.DomainAcceptance
             var pooledSkill = SkillManager.AddSkills(this, 101);
             Require(ReferenceEquals(skill, pooledSkill) && pooledSkill.IsCooldown && !pooledSkill.IsReleasing && pooledSkill.ReleasedTimer == 0 &&
                 pooledSkill.ReleaseCompleted == null && pooledSkill.Interrupted == null && pooledSkill.SkillData.description == contentToken, "Skill pooling retained state, callbacks or mutated definition data.");
+            _shouldReplaceSkill = true;
+            Require(pooledSkill.Release() == ReleaseSkillStatus.ReleaserCannotRelease && !_shouldReplaceSkill &&
+                ReferenceEquals(Skills[101], pooledSkill) && pooledSkill.IsCooldown && !pooledSkill.IsReleasing,
+                "An old release request started a skill re-equipped during the host check.");
             _report.skillLifecycle = true;
 
             var first = BuffManager.AddBuff(this, 201);

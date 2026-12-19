@@ -50,59 +50,30 @@ namespace YLFramework.Overlap
         // This records the committed policy, not a second source of current configuration.
         private OverlapFilter2D _committedFilter;
         private bool _hasCommittedFilter;
-        private double _elapsed;
-        private long _generation;
-        private int _serializedNotificationDepth;
-        private OverlapExitReason? _deferredRelease;
-        private bool _clearObserversAfterNotification;
+        private OverlapSamplingState _sampling;
         private int _sceneHandle;
         private bool _filterChanged;
         private bool _configurationChanged;
-        private Action<OverlapContact<Collider2D>> _entered;
-        private Action<OverlapContact<Collider2D>> _stayed;
-        private Action<OverlapContact<Collider2D>, OverlapExitReason> _exited;
-        private Delegate[] _enterObservers = Array.Empty<Delegate>();
-        private Delegate[] _stayObservers = Array.Empty<Delegate>();
-        private Delegate[] _exitObservers = Array.Empty<Delegate>();
+        private OverlapObservers<Action<OverlapContact<Collider2D>>> _enterObservers;
+        private OverlapObservers<Action<OverlapContact<Collider2D>>> _stayObservers;
+        private OverlapObservers<Action<OverlapContact<Collider2D>, OverlapExitReason>> _exitObservers;
 
         public event Action<OverlapContact<Collider2D>> Entered
         {
-            add
-            {
-                _entered += value;
-                _enterObservers = _entered?.GetInvocationList() ?? Array.Empty<Delegate>();
-            }
-            remove
-            {
-                _entered -= value;
-                _enterObservers = _entered?.GetInvocationList() ?? Array.Empty<Delegate>();
-            }
+            add => _enterObservers.Add(value);
+            remove => _enterObservers.Remove(value);
         }
+
         public event Action<OverlapContact<Collider2D>> Stayed
         {
-            add
-            {
-                _stayed += value;
-                _stayObservers = _stayed?.GetInvocationList() ?? Array.Empty<Delegate>();
-            }
-            remove
-            {
-                _stayed -= value;
-                _stayObservers = _stayed?.GetInvocationList() ?? Array.Empty<Delegate>();
-            }
+            add => _stayObservers.Add(value);
+            remove => _stayObservers.Remove(value);
         }
+
         public event Action<OverlapContact<Collider2D>, OverlapExitReason> Exited
         {
-            add
-            {
-                _exited += value;
-                _exitObservers = _exited?.GetInvocationList() ?? Array.Empty<Delegate>();
-            }
-            remove
-            {
-                _exited -= value;
-                _exitObservers = _exited?.GetInvocationList() ?? Array.Empty<Delegate>();
-            }
+            add => _exitObservers.Add(value);
+            remove => _exitObservers.Remove(value);
         }
 
         /// <summary>同一已提交 Enter 的序列化适配，先于 CLR 监听。一次 UnityEvent 通知是不可拆分的监听者批次。</summary>
@@ -121,7 +92,7 @@ namespace YLFramework.Overlap
                 areaPositions = Array.Empty<Vector3>();
                 areaTransforms = Array.Empty<Transform>();
                 _configurationChanged = true;
-                _generation++;
+                _sampling.Invalidate();
             }
         }
         public OverlapFilter2D Filter
@@ -136,7 +107,7 @@ namespace YLFramework.Overlap
                 groupByRigidbody = value.GroupByRigidbody;
                 sortByDistance = value.SortByDistance;
                 _filterChanged = true;
-                _generation++;
+                _sampling.Invalidate();
             }
         }
 
@@ -147,7 +118,7 @@ namespace YLFramework.Overlap
             areaTransforms = Array.Empty<Transform>();
             areaSource = AreaSource.Positions;
             _configurationChanged = true;
-            _generation++;
+            _sampling.Invalidate();
         }
 
         /// <summary>借用节点 Transform 的实时世界坐标，相邻对含缺失节点时跳过；不接管其生命周期。</summary>
@@ -157,7 +128,7 @@ namespace YLFramework.Overlap
             areaPositions = Array.Empty<Vector3>();
             areaSource = AreaSource.Transforms;
             _configurationChanged = true;
-            _generation++;
+            _sampling.Invalidate();
         }
 
         internal bool UsesArea => areaSource != AreaSource.Composite;
@@ -232,8 +203,7 @@ namespace YLFramework.Overlap
             {
                 OverlapDetectionGeometry.ValidateMode(value);
                 samplingMode = value;
-                _elapsed = 0;
-                _generation++;
+                _sampling.Restart();
             }
         }
         public float Frequency
@@ -243,8 +213,7 @@ namespace YLFramework.Overlap
             {
                 OverlapDetectionGeometry.ValidateFrequency(value);
                 frequency = value;
-                _elapsed = 0;
-                _generation++;
+                _sampling.Restart();
             }
         }
         public bool IsRunning
@@ -278,7 +247,7 @@ namespace YLFramework.Overlap
                 Array.Clear(_buffer, 0, _buffer.Length);
             }
             _buffer = null;
-            _generation++;
+            _sampling.Invalidate();
         }
 
         public void ConfigureGeometryWorkspace(int maxShapesPerCollider = 256, int maxVerticesPerShape = 4096,
@@ -291,7 +260,7 @@ namespace YLFramework.Overlap
             _workspace?.Dispose();
             _workspace = null;
             _configurationChanged = true;
-            _generation++;
+            _sampling.Invalidate();
         }
 
         public void StartDetection()
@@ -301,8 +270,7 @@ namespace YLFramework.Overlap
                 throw new InvalidOperationException("Enable the detector before starting detection.");
             }
             IsRunning = true;
-            _elapsed = 0;
-            _generation++;
+            _sampling.Restart();
         }
 
         /// <summary>停止后续采样并释放联系人；若在 UnityEvent 内调用，释放/Exit 延后到当前监听者批次末尾。</summary>
@@ -337,16 +305,16 @@ namespace YLFramework.Overlap
             }
             finally
             {
-                if (_serializedNotificationDepth != 0)
-                    _clearObserversAfterNotification = true;
-                else
+                if (!_sampling.DeferObserverClear())
+                {
                     ClearObservers();
+                }
             }
         }
 
         private void OnValidate()
         {
-            _generation++;
+            _sampling.Invalidate();
             _configurationChanged = true;
         }
 
@@ -356,20 +324,8 @@ namespace YLFramework.Overlap
 
         private void Tick(OverlapSamplingMode mode, float delta)
         {
-            if (!IsRunning || samplingMode != mode)
+            if (IsRunning && samplingMode == mode && _sampling.IsDue(frequency, delta))
             {
-                return;
-            }
-            if (!OverlapShape2D.IsFinite(frequency) || frequency <= 0)
-            {
-                Sample();
-                return;
-            }
-            double interval = 1d / frequency;
-            _elapsed += delta;
-            if (_elapsed >= interval)
-            {
-                _elapsed %= interval;
                 Sample();
             }
         }
@@ -379,7 +335,7 @@ namespace YLFramework.Overlap
         {
             if (IsSampling)
             {
-                _generation++;
+                _sampling.Invalidate();
                 return false;
             }
             if (!IsRunning || !isActiveAndEnabled)
@@ -392,10 +348,10 @@ namespace YLFramework.Overlap
                 if (_sceneHandle != gameObject.scene.handle)
                 {
                     _sceneHandle = gameObject.scene.handle;
-                    Release(OverlapExitReason.SceneChanged);
-                    // Exit callbacks have returned; finish retirement before a new commit can release again.
+                    bool uninterrupted = Release(OverlapExitReason.SceneChanged);
+                    // 先结清旧快照。退出回调若改变代次或再次迁场，本轮不能继续提交。
                     _tracker.End();
-                    if (!IsRunning || !isActiveAndEnabled)
+                    if (!uninterrupted || !IsRunning || !isActiveAndEnabled || _sceneHandle != gameObject.scene.handle)
                     {
                         return false;
                     }
@@ -404,7 +360,7 @@ namespace YLFramework.Overlap
                 {
                     return false;
                 }
-                long generation = _generation;
+                long generation = _sampling.Generation;
                 var filter = Filter;
                 var scene = gameObject.scene.GetPhysicsScene2D();
                 Vector2 reference = transform.position;
@@ -456,9 +412,9 @@ namespace YLFramework.Overlap
                 _filterChanged = _configurationChanged = false;
                 _tracker.Commit();
                 DispatchExits(_tracker.Exits, reason, generation, true);
-                Dispatch(_tracker.Enters, enteredEvent, _enterObservers, generation);
-                Dispatch(_tracker.Stays, stayedEvent, _stayObservers, generation);
-                return _generation == generation;
+                Dispatch(_tracker.Enters, enteredEvent, _enterObservers.Snapshot, generation);
+                Dispatch(_tracker.Stays, stayedEvent, _stayObservers.Snapshot, generation);
+                return _sampling.Generation == generation;
             }
             finally
             {
@@ -530,16 +486,19 @@ namespace YLFramework.Overlap
 
         private void Dispatch(List<OverlapContact<Collider2D>> contacts, UnityEvent<OverlapContact<Collider2D>> serialized, Delegate[] observers, long generation)
         {
-            for (int i = 0; i < contacts.Count && generation == _generation; i++)
+            for (int i = 0; i < contacts.Count && generation == _sampling.Generation; i++)
             {
                 var contact = contacts[i];
-                _serializedNotificationDepth++;
+                _sampling.BeginNotification();
                 try
                 {
                     serialized.Invoke(contact);
                 }
-                finally { EndSerializedNotification(); }
-                for (int j = 0; j < observers.Length && generation == _generation; j++)
+                finally
+                {
+                    EndSerializedNotification();
+                }
+                for (int j = 0; j < observers.Length && generation == _sampling.Generation; j++)
                 {
                     ((Action<OverlapContact<Collider2D>>)observers[j])(contact);
                 }
@@ -549,8 +508,8 @@ namespace YLFramework.Overlap
         private void DispatchExits(List<OverlapContact<Collider2D>> contacts, OverlapExitReason reason,
             long generation, bool inspectTarget)
         {
-            var observers = _exitObservers;
-            for (int i = 0; i < contacts.Count && generation == _generation; i++)
+            var observers = _exitObservers.Snapshot;
+            for (int i = 0; i < contacts.Count && generation == _sampling.Generation; i++)
             {
                 var contact = contacts[i];
                 var actual = reason;
@@ -566,13 +525,16 @@ namespace YLFramework.Overlap
                         actual = OverlapExitReason.TargetDisabled;
                     }
                 }
-                _serializedNotificationDepth++;
+                _sampling.BeginNotification();
                 try
                 {
                     exitedEvent.Invoke(contact, actual);
                 }
-                finally { EndSerializedNotification(); }
-                for (int j = 0; j < observers.Length && generation == _generation; j++)
+                finally
+                {
+                    EndSerializedNotification();
+                }
+                for (int j = 0; j < observers.Length && generation == _sampling.Generation; j++)
                 {
                     ((Action<OverlapContact<Collider2D>, OverlapExitReason>)observers[j])(contact, actual);
                 }
@@ -581,57 +543,52 @@ namespace YLFramework.Overlap
 
         private void EndSerializedNotification()
         {
-            if (--_serializedNotificationDepth != 0)
-                return;
-            var reason = _deferredRelease;
-            _deferredRelease = null;
-            bool clear = _clearObserversAfterNotification;
-            _clearObserversAfterNotification = false;
+            var pending = _sampling.EndNotification();
             try
             {
-                if (reason.HasValue)
-                    Release(reason.Value);
+                if (pending.Reason.HasValue)
+                {
+                    Release(pending.Reason.Value);
+                }
             }
             finally
             {
-                if (clear)
+                if (pending.ClearObservers)
+                {
                     ClearObservers();
+                }
             }
         }
 
         private void ClearObservers()
         {
-            _entered = null;
-            _stayed = null;
-            _exited = null;
-            _enterObservers = _stayObservers = _exitObservers = Array.Empty<Delegate>();
+            _enterObservers = default;
+            _stayObservers = default;
+            _exitObservers = default;
         }
 
-        private void Release(OverlapExitReason reason)
+        // 迁场时只允许本次释放自身改变代次，回调中的额外失效须由外层 Sample 观察到。
+        private bool Release(OverlapExitReason reason)
         {
-            _generation++;
-            if (_serializedNotificationDepth != 0)
+            if (!_sampling.TryBeginRelease(reason, out long generation))
             {
-                // UnityEvent cannot interrupt its internal invocation list. Keep its snapshot atomic before Exit.
-                _deferredRelease ??= reason;
-                return;
+                return false;
             }
             _workspace?.Dispose();
             _workspace = null;
-            _elapsed = 0;
             _committedFilter = default;
             _hasCommittedFilter = false;
             LastQuery = new OverlapQueryResult2D(0, 0, OverlapQueryStatus.Invalidated);
             if (_tracker.View.Count == 0)
             {
-                return;
+                return generation == _sampling.Generation;
             }
             bool wasSampling = IsSampling;
             IsSampling = true;
             _tracker.Release(_released);
             try
             {
-                DispatchExits(_released, reason, _generation, false);
+                DispatchExits(_released, reason, generation, false);
             }
             finally
             {
@@ -646,6 +603,7 @@ namespace YLFramework.Overlap
                 }
                 IsSampling = wasSampling;
             }
+            return generation == _sampling.Generation;
         }
     }
 }

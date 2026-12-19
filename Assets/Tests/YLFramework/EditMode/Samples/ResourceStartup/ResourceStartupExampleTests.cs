@@ -503,7 +503,7 @@ namespace YLFramework.Tests.ResourceBuild
             AssertCold();
 
             using var scope = resources.CreateScope("exact Audio warmup");
-            using var warming = scope.LoadAsync<AudioClip>(key);
+            using var warming = scope.LoadAssetAsync<AudioClip>(key);
             yield return warming;
             var clip = warming.TakeResult();
             Assert.That(clip, Is.SameAs(batch.Assets[0]));
@@ -1086,7 +1086,7 @@ namespace YLFramework.Tests.ResourceBuild
                 yield return Wait(() => gate.Pending.HasValue, "preview before unrelated failure");
                 var resources = example.Startup.Resources;
                 var scope = resources.CreateScope("sibling");
-                using var load = scope.LoadAsync<TextAsset>(siblingKey);
+                using var load = scope.LoadAssetAsync<TextAsset>(siblingKey);
                 yield return Wait(() => load.IsDone, "sibling gets its unique live asset");
                 Assert.That(load.TakeResult(), Is.SameAs(sibling.Asset));
                 using var close = scope.CloseAsync();
@@ -1181,7 +1181,7 @@ namespace YLFramework.Tests.ResourceBuild
                 var owner = example.Startup;
                 var system = owner.Resources;
                 Assert.That(system.GetDiagnostics().Leases.Any(lease => lease.Key == example.message.AssetGUID), Is.True);
-                using var acquire = system.AcquireAsync<TextAsset>(example.message.AssetGUID);
+                using var acquire = system.AcquireAssetAsync<TextAsset>(example.message.AssetGUID);
                 yield return Wait(() => acquire.IsDone, "another consumer takes its own message");
                 external = acquire.TakeResult();
                 LogAssert.Expect(LogType.Error, new Regex("sample-required-data"));
@@ -1405,7 +1405,7 @@ namespace YLFramework.Tests.ResourceBuild
             yield return Wait(() => run.IsCompleted, "sample running before owner destruction");
             run.GetAwaiter().GetResult();
             _lastSystem = example.Startup.Resources;
-            using var acquired = _lastSystem.AcquireAsync<TextAsset>(example.message.AssetGUID);
+            using var acquired = _lastSystem.AcquireAssetAsync<TextAsset>(example.message.AssetGUID);
             yield return Wait(() => acquired.IsDone, "independent real sample consumer");
             using var temporary = acquired.TakeResult();
             using var retained = temporary.Retain("ResourceStartupExampleTests/external-owner");

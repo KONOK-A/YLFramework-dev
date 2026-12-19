@@ -2,22 +2,27 @@
 
 > [文档首页](../README.md) · [安装](../Installation.md) · [可序列化字典](Serialization.md)
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | 主包 `com.kano.ylframework`。由 UPM 解析 Json.NET。存档示例另装 `com.kano.ylframework.save`。 |
+| 程序集 | Unity 转换器引用 `YLFramework.Runtime`，存档示例另引 `YLFramework.Save`。启用 `overrideReferences` 时显式添加 `Newtonsoft.Json.dll`。 |
+| 命名空间 | `Newtonsoft.Json`、`Newtonsoft.Json.Linq`，Unity 转换器使用 `YLFramework.Serialization`。 |
+| 初始化 | 按需要向自己的 `JsonSerializerSettings.Converters` 添加 `UnityValueJsonConverter`。 |
+| 生命周期与释放 | 设置可复用，使用期间避免并发修改。自建 `SaveStore` 用 `using` 释放。 |
+
 ## 使用 Json.NET
 
-JSON 树直接使用主包已经声明的 Newtonsoft.Json 依赖：对象用 `JObject`，数组用 `JArray`，任意节点用 `JToken`。不需要框架包装器、全局 JSON Manager 或 Core Module。强类型对象仍使用 `JsonConvert`；Save 和 HTTP 分别拥有存档及传输合同。
+操作 JSON 树时，对象用 `JObject`，数组用 `JArray`，任意节点用 `JToken`。强类型对象使用 `JsonConvert`。
+
+**方法片段** 在文件顶部引入 `Newtonsoft.Json` 与 `Newtonsoft.Json.Linq`。普通方法中修改内存中的对象和数组，最后取得紧凑的 JSON 字符串。
 
 ```csharp
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-
 var data = JObject.Parse("{\"score\":10,\"items\":[]}");
 data["score"] = data.Value<int>("score") + 1;
 data["name"] = "player";
 ((JArray)data["items"]).Add(true);
 string json = data.ToString(Formatting.None);
 ```
-
-业务程序集按实际配置引用 Newtonsoft.Json；若使用 `overrideReferences`，显式保留 `Newtonsoft.Json.dll` 引用。框架不重新导出这套第三方 API，也不升级项目的 Unity 包解析版本。
 
 ## 读取与修改
 
@@ -33,7 +38,9 @@ string json = data.ToString(Formatting.None);
 | 结构等价 | `JToken.DeepEquals(left, right)` |
 | 输出 | `node.ToString(Formatting.None)` 或 `Formatting.Indented` |
 
-默认重复属性采用最后一个值。不能接受重复字段的外部协议须明确指定策略，并保留异常诊断：
+重复属性默认采用最后一个值。需要拒绝重复字段时，显式指定策略并保留解析错误。
+
+**方法片段** 引入 `Newtonsoft.Json.Linq`，在方法中解析调用方提供的 `string json`。含重复字段时解析会抛出异常。
 
 ```csharp
 var data = JObject.Parse(json, new JsonLoadSettings
@@ -62,13 +69,11 @@ Json.NET 解析不是业务 schema 校验。字段集合、必填项、类型、
 | `Bounds` | `center`、`extents`，均为上述完整 `Vector3` 对象 |
 | `BoundsInt` | `position`、`size`，均为上述完整 `Vector3Int` 对象 |
 
-显式加入调用方自己的 settings；不修改 `JsonConvert.DefaultSettings`，不自动扫描或全局注册，也不要求 Root、Module 或服务管理器：
+只向本次使用的设置实例添加转换器。无需修改 `JsonConvert.DefaultSettings` 或注册全局服务。
+
+**方法片段** 引入 `Newtonsoft.Json`、`UnityEngine` 和 `YLFramework.Serialization`。普通方法中将 `Vector3` 写入 JSON 并读回。
 
 ```csharp
-using Newtonsoft.Json;
-using UnityEngine;
-using YLFramework.Serialization;
-
 var settings = new JsonSerializerSettings();
 settings.Converters.Add(new UnityValueJsonConverter());
 
@@ -92,7 +97,7 @@ Vector3 value = JsonConvert.DeserializeObject<Vector3>(json, settings);
 
 校验基于 reader 已提供的数字 token，不重新解析原文或提供任意精度数值协议。普通舍入、Json.NET 已丢失的精度及调用方 reader 的范围限制不能由转换器恢复；例如 `FloatParseHandling.Decimal` 会先限制可读数字范围。若先使用默认 `JObject.Parse` 合并了重复属性，再交给转换器，也无法恢复已丢弃的重复项；需拒绝原文重复时应直接用配置后的 serializer 读取，或在原树解析时显式拒绝重复。
 
-整型与区域类型使用示例（沿用同一份显式 settings）：
+**方法片段** 接上例，在同一方法里沿用已添加转换器的 `settings`，验证整型、颜色与区域的字段和精度。
 
 ```csharp
 string cell = JsonConvert.SerializeObject(new Vector2Int(16777217, -1), settings);
@@ -112,13 +117,12 @@ string grid = JsonConvert.SerializeObject(
 
 ### 与 Save 组合
 
-转换器属于主包，独立 Save 包只依赖 Json.NET。以下示例要求业务同时安装两个包并引用 `YLFramework.Runtime` 与 `YLFramework.Save`；存档接入、槽位及恢复流程见 [Save 包手册（源码仓库当前文档）](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.save/Documentation~/README.md)。转换器通过公开 settings 组合，不改变存档索引或其他内部协议：
+以下示例需要同时安装主包和 Save，并引用 `YLFramework.Runtime` 与 `YLFramework.Save`。文件与备份处理见 [Save 包手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.save/Documentation~/README.md)。转换器只作用于使用对应设置的业务数据。
 
-```csharp
-using Newtonsoft.Json;
+**完整示例** 保存为 `PlayerSnapshot.cs`。这是下一段存档代码使用的普通数据类，无需挂载。
+
+```csharp refs=YLFramework.Runtime
 using UnityEngine;
-using YLFramework.Save;
-using YLFramework.Serialization;
 
 public sealed class PlayerSnapshot
 {
@@ -128,29 +132,32 @@ public sealed class PlayerSnapshot
 }
 ```
 
-业务方法内显式创建 Store，`rootPath` 由业务选择并拥有：
+本例实际写入文件。请提供空的、可写且由本例独占的测试目录，每次调用会创建一个新槽。文件在关闭 Store 后仍会保留。
+
+**方法片段** 在普通方法中接收 `string rootPath`。文件顶部引入 `Newtonsoft.Json`、`UnityEngine`、`YLFramework.Serialization` 和 `YLFramework.Save`。使用上面的 `PlayerSnapshot`。读写失败时异常向调用方传播，`using` 保证释放 Store。
 
 ```csharp
 var settings = new JsonSerializerSettings();
 settings.Converters.Add(new UnityValueJsonConverter());
 
-using (var store = new SaveStore(rootPath, settings))
+using var store = new SaveStore(rootPath, settings);
+var slot = store.CreateSaveItem();
+store.SaveObject(new PlayerSnapshot
 {
-    var slot = store.CreateSaveItem(7);
-    store.SaveObject(new PlayerSnapshot
-    {
-        Position = new Vector3(1, 0, -2),
-        Rotation = new Quaternion(1, 2, 3, 4),
-        Tint = new Color(1, 0.5f, 0, 0)
-    }, "player", slot.SaveId);
+    Position = new Vector3(1, 0, -2),
+    Rotation = new Quaternion(1, 2, 3, 4),
+    Tint = new Color(1, 0.5f, 0, 0)
+}, "player", slot.SaveId);
 
-    store.ClearCache(); // 强制读盘，避免仅命中原对象缓存。
-    var result = store.ReadObject<PlayerSnapshot>("player", slot.SaveId);
-    if (result.Status == SaveReadStatus.Success)
-    {
-        PlayerSnapshot restored = result.Value;
-    }
-    // RecoveredFromBackup 等状态按业务恢复策略处理，不当作主件读取成功。
+store.ClearCache();
+var result = store.ReadObject<PlayerSnapshot>("player", slot.SaveId);
+if (result.Status == SaveReadStatus.Success)
+{
+    Debug.Log(result.Value.Position);
+}
+else
+{
+    Debug.LogWarning($"读取状态为 {result.Status}，请检查主文件和备份。");
 }
 ```
 

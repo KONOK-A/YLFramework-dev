@@ -8,7 +8,9 @@ using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
+using UnityEditor.Build;
 using UnityEngine;
+using UnityEngine.AddressableAssets;
 using UnityEngine.SceneManagement;
 using YLFramework.Buff;
 using YLFramework.Editor.Resource;
@@ -17,6 +19,7 @@ using YLFramework.Mission;
 using YLFramework.Resource;
 using YLFramework.Skill;
 using YLFramework.Testing.EditorFixtures;
+using YLFramework.Tests.Resource;
 
 namespace YLFramework.Tests.DomainAcceptance
 {
@@ -26,6 +29,7 @@ namespace YLFramework.Tests.DomainAcceptance
     [Category("YL.Package.GameplayStandalone")]
     public sealed class GameplayResourceAcceptanceTests
     {
+        private const string ProjectId = "gp-gameplay";
         private const string ProbeAssembly = "YLFramework.Tests.Domain.Probes";
         private const string ReceiverNamespace = "YLFramework.Tests.DomainAcceptance.";
         private static readonly string[] _frameworkAssemblies =
@@ -56,7 +60,14 @@ namespace YLFramework.Tests.DomainAcceptance
         }
 
         [Test]
-        public void NewFourDomainPublicationRejectsOldAssemblyTuplesAndRunsInTwoOwnedMonoPlayers()
+        public void NewFourDomainPublicationRejectsOldAssemblyTuplesAndRunsInTwoOwnedMonoPlayers() =>
+            VerifyPublication(ScriptingImplementation.Mono2x);
+
+        [Test]
+        public void NewFourDomainPublicationRunsInTwoOwnedIL2CPPPlayers() =>
+            VerifyPublication(ScriptingImplementation.IL2CPP);
+
+        private void VerifyPublication(ScriptingImplementation backend)
         {
             Assert.That(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode, Is.True);
             Assert.That(EditorApplication.isCompiling || EditorApplication.isUpdating, Is.False);
@@ -75,6 +86,12 @@ namespace YLFramework.Tests.DomainAcceptance
             Assert.That(settings, Is.Not.Null, "Prepare existing official default settings; never replace unknown authoring settings here.");
             Assert.That(settings.BuildAddressablesWithPlayerBuild, Is.EqualTo(AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer));
             ResourceEditorOperations.ValidateBuild(settings);
+            CollectionAssert.AreEquivalent(new[]
+            {
+                "ownership/message", "ownership/batch-second", "ownership/prefab", "ownership/scene", "ownership/audio"
+            }, settings.DefaultGroup.entries.Select(entry => entry.address), "The prepared consumer group must be complete.");
+            Assert.That(settings.DefaultGroup.GetSchema<BundledAssetGroupSchema>().BundleNaming,
+                Is.EqualTo(BundledAssetGroupSchema.BundleNamingStyle.NoHash), "The local consumer bundle paths must be stable.");
             _settingsGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(settings));
             Assert.That(_settingsGuid, Is.Not.Empty);
             Assert.That(ResourceSystem.Current, Is.Null, "Do not take over another Resource authority.");
@@ -93,6 +110,13 @@ namespace YLFramework.Tests.DomainAcceptance
                 Assert.That(scene.rootCount, Is.Zero);
                 Assert.That(string.IsNullOrEmpty(scene.path) || scene.path == "Assets/YLTestingProfile/Empty.unity", Is.True);
             }
+            bool il2Cpp = backend == ScriptingImplementation.IL2CPP;
+            if (il2Cpp)
+            {
+                output = Path.Combine(output, "IL2CPP");
+                Assert.That(Directory.Exists(output) || File.Exists(output), Is.False);
+                Directory.CreateDirectory(output);
+            }
             foreach (string name in new[] { "standalone-player-location.txt", "StandalonePlayer-1.json", "StandalonePlayer-2.json" })
             {
                 Assert.That(File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name)), Is.False);
@@ -107,10 +131,19 @@ namespace YLFramework.Tests.DomainAcceptance
             _folderGuid = folderGuid;
             Assert.That(AssetDatabase.CreateFolder(folder, "Content"), Is.Not.Empty);
             CreateContent(token);
-            string projectId = "gp-" + token.Substring(0, 8);
-            RegisterEntries(projectId);
+            // 资源地址和包名跨轮次稳定，临时资产目录和四域数据继续使用本次发布的唯一标识。
+            RegisterEntries(ProjectId);
             var built = ResourceEditorOperations.BuildContent(Settings(), Path.Combine(output, "gameplay-content-state.bin"));
             string contentHash = StandaloneFixturePlayer.ContentHash(built);
+            // 核对实际部署输入，防止分组重建或内容更新改变文件名，或漏打默认组的场景。
+            var localBundles = Directory.EnumerateFiles(Addressables.BuildPath, "*.bundle", SearchOption.AllDirectories)
+                .Select(Path.GetFileName)
+                .Where(name => name.StartsWith("gp-", StringComparison.Ordinal) ||
+                    name.StartsWith("defaultlocalgroup_", StringComparison.Ordinal));
+            CollectionAssert.AreEquivalent(new[]
+            {
+                "defaultlocalgroup_assets_all.bundle", "defaultlocalgroup_scenes_all.bundle", "gp-gameplay_assets_all.bundle"
+            }, localBundles);
             var roots = new[] { ("Skills", typeof(SkillsConfig)), ("Buffs", typeof(BuffsConfig)), ("Missions", typeof(MissionsConfig)), ("Equipment", typeof(EquipmentsConfig)) };
             foreach (var root in roots)
             {
@@ -142,7 +175,7 @@ namespace YLFramework.Tests.DomainAcceptance
                 .SelectMany(path => new[] { path, path + ".meta" }).ToDictionary(path => path, File.ReadAllBytes);
 
             // Keep only addresses and value tokens across BuildAndRun's scene switches, never native asset handles.
-            StandaloneFixturePlayer.BuildAndRun(output, folder, "YLFramework.Skill", built, scene =>
+            void Populate(Scene scene)
             {
                 var type = Type.GetType(ReceiverNamespace + "GameplayResourcePlayerProbe, " + ProbeAssembly, true);
                 var host = new GameObject("GameplayResourceStandaloneProbe");
@@ -150,16 +183,44 @@ namespace YLFramework.Tests.DomainAcceptance
                 SceneManager.MoveGameObjectToScene(host, scene);
                 using (var serialized = new SerializedObject(host.AddComponent(type)))
                 {
-                    serialized.FindProperty("projectId").stringValue = projectId;
+                    serialized.FindProperty("projectId").stringValue = ProjectId;
                     serialized.FindProperty("contentHash").stringValue = contentHash;
                     serialized.FindProperty("contentToken").stringValue = token;
                     serialized.ApplyModifiedPropertiesWithoutUndo();
                 }
                 host.SetActive(true);
-            }, new[] { "YL_DOMAIN_ACCEPTANCE" });
+            }
+
+            var target = NamedBuildTarget.Standalone;
+            var stripping = PlayerSettings.GetManagedStrippingLevel(target);
+            var configuration = PlayerSettings.GetIl2CppCompilerConfiguration(target);
+            try
+            {
+                if (il2Cpp)
+                {
+                    PlayerSettings.SetManagedStrippingLevel(target, ManagedStrippingLevel.Medium);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(target, Il2CppCompilerConfiguration.Release);
+                    Assert.That(PlayerSettings.GetManagedStrippingLevel(target), Is.EqualTo(ManagedStrippingLevel.Medium));
+                    Assert.That(PlayerSettings.GetIl2CppCompilerConfiguration(target), Is.EqualTo(Il2CppCompilerConfiguration.Release));
+                }
+                StandaloneFixturePlayer.BuildAndRun(output, folder, "YLFramework.Skill", built, Populate,
+                    new[] { "YL_DOMAIN_ACCEPTANCE" }, scriptingBackend: backend, developmentBuild: !il2Cpp);
+            }
+            finally
+            {
+                if (il2Cpp)
+                {
+                    PlayerSettings.SetManagedStrippingLevel(target, stripping);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(target, configuration);
+                }
+            }
             string player = File.ReadAllText(Path.Combine(output, "standalone-player-location.txt"));
-            CollectionAssert.AreEquivalent(_frameworkAssemblies.Select(name => name + ".dll"),
-                Directory.GetFiles(Path.Combine(player, "P_Data/Managed"), "YLFramework*.dll").Select(Path.GetFileName), "No other feature or Editor assembly may enter the real Player.");
+            if (!il2Cpp)
+            {
+                CollectionAssert.AreEquivalent(_frameworkAssemblies.Select(name => name + ".dll"),
+                    Directory.GetFiles(Path.Combine(player, "P_Data/Managed"), "YLFramework*.dll").Select(Path.GetFileName),
+                    "No other feature or Editor assembly may enter the real Player.");
+            }
             for (int run = 1; run <= 2; run++)
             {
                 var report = JObject.Parse(File.ReadAllText(Path.Combine(output, "StandalonePlayer-" + run + ".json")));
@@ -168,6 +229,7 @@ namespace YLFramework.Tests.DomainAcceptance
                 {
                     Assert.That((string)report[expected.Item1], Is.EqualTo(expected.Item2));
                 }
+                Assert.That((string)report["scriptingBackend"], Is.EqualTo(backend.ToString()));
                 CollectionAssert.AreEquivalent(_frameworkAssemblies, report["frameworkAssemblies"].ToObject<string[]>());
                 Assert.That((string)report["contentToken"], Is.EqualTo(token));
                 Assert.That((int)report["schemaVersion"], Is.EqualTo(2));
@@ -296,6 +358,7 @@ namespace YLFramework.Tests.DomainAcceptance
             var bundled = group.GetSchema<BundledAssetGroupSchema>();
             bundled.BuildPath.SetVariableByName(settings, AddressableAssetSettings.kLocalBuildPath);
             bundled.LoadPath.SetVariableByName(settings, AddressableAssetSettings.kLocalLoadPath);
+            ResourceAddressablesTestContent.UseStableLocalBundleNames(bundled);
             bundled.BundleMode = BundledAssetGroupSchema.BundlePackingMode.PackTogether;
             bundled.IncludeInBuild = bundled.IncludeAddressInCatalog = bundled.IncludeGUIDInCatalog = true;
             group.GetSchema<ContentUpdateGroupSchema>().StaticContent = false;

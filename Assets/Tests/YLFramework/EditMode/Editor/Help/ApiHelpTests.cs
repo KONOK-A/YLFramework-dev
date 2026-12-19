@@ -40,7 +40,6 @@ namespace YLFramework.Tests.Actions
             "YLFramework.Actions.IActionExtensions", "YLFramework.Actions.IAction`1", "YLFramework.Actions.ICustomApi`1",
             "YLFramework.Actions.IParallel", "YLFramework.Actions.IRepeat",
             "YLFramework.Actions.ISequence", "YLFramework.Actions.Lerp", "YLFramework.Actions.LerpExtension",
-            "YLFramework.Actions.MonoUpdateActionExecutorExtension",
             "YLFramework.Actions.ParallelExtension", "YLFramework.Actions.Repeat", "YLFramework.Actions.RepeatExtension",
             "YLFramework.Actions.ScreenTransitionFade", "YLFramework.Actions.SequenceExtension",
             "YLFramework.Actions.TaskAction", "YLFramework.Actions.TaskExtension",
@@ -60,16 +59,16 @@ namespace YLFramework.Tests.Actions
                 optional.GetType("YLFramework.Integrations.DOTween.ActionKitDOTweenExtension", true)
             }).ToArray();
             CollectionAssert.AreEquivalent(expected, index.Select(entry => entry.Type));
-            Assert.That(core.Length, Is.EqualTo(43));
+            Assert.That(core.Length, Is.EqualTo(42));
             CollectionAssert.IsSubsetOf(core, index.Select(entry => entry.Type).ToArray());
             Assert.That(index.Select(entry => entry.Type).Distinct().Count(), Is.EqualTo(index.Length));
             Assert.That(index.All(entry => entry.Type.IsVisible), Is.True);
             Assert.That(index.All(entry => entry.Type.Assembly == typeof(ActionKit).Assembly ||
                 entry.Type.Assembly.GetName().Name == "YLFramework.Actions.DOTween"), Is.True);
-            Assert.That(core.Sum(type => ActionKitApiHelpContent.GetDeclaredApi(type).Count()), Is.EqualTo(300));
+            Assert.That(core.Sum(type => ActionKitApiHelpContent.GetDeclaredApi(type).Count()), Is.EqualTo(299));
             var providerCount = ActionKitApiHelpContent.ApiAssemblies().Count() - 1;
-            Assert.That(index.Length, Is.EqualTo(43 + 2 * providerCount));
-            Assert.That(index.Sum(entry => entry.Members.Length), Is.EqualTo(300 + 12 * providerCount));
+            Assert.That(index.Length, Is.EqualTo(42 + 2 * providerCount));
+            Assert.That(index.Sum(entry => entry.Members.Length), Is.EqualTo(299 + 12 * providerCount));
             Assert.That(typeof(ActionKit).Assembly.GetName().Name, Is.EqualTo("YLFramework.Runtime"));
             Assert.That(index.All(entry => entry.Type.Namespace == "YLFramework.Actions" ||
                 entry.Type.Namespace.StartsWith("YLFramework.Actions.", StringComparison.Ordinal) ||
@@ -268,8 +267,8 @@ namespace YLFramework.Tests.Actions
         {
             var allocate = typeof(AbstractAction<>).GetMethod("Allocate");
             Assert.That(allocate, Is.Not.Null);
-            var execute = typeof(MonoUpdateActionExecutorExtension).GetMethod("ExecuteByUpdate");
-            StringAssert.Contains("where T : UnityEngine.MonoBehaviour", ActionKitApiHelpContent.FormatSignature(execute));
+            var addComponent = typeof(GameObject).GetMethod(nameof(GameObject.AddComponent), Type.EmptyTypes);
+            StringAssert.Contains("where T : UnityEngine.Component", ActionKitApiHelpContent.FormatSignature(addComponent));
             StringAssert.Contains("params string[] shortNamespaces", Signature(typeof(HelpApiFormatter), "FormatType"));
             StringAssert.Contains("where T : struct", ActionKitApiHelpContent.FormatDeclaration(typeof(Nullable<>)));
             StringAssert.Contains("new()", ActionKitApiHelpContent.FormatDeclaration(typeof(AbstractAction<>)));
@@ -976,6 +975,7 @@ namespace YLFramework.Tests.Actions
             }
         }
 
+        [Category("YL.Help.ReferencePaths")]
         [TestCase("System.Game.dll")]
         [TestCase("UnityEngine.Game.dll")]
         [TestCase("UnityEngine.TestRunner.dll")]
@@ -993,6 +993,7 @@ namespace YLFramework.Tests.Actions
                 typeof(UnityEngine.UI.Image).Assembly.Location), Is.False);
         }
 
+        [Category("YL.Help.ReferencePaths")]
         [Test]
         public void ReferenceFilterRejectsTestAndModuleAssembliesButAcceptsEngineAndExactUiAndYl()
         {
@@ -1008,6 +1009,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(IsEngineOrFrameworkReference(typeof(ApiHelpTests).Assembly.Location, contents, ui), Is.False);
         }
 
+        [Category("YL.Help.ReferencePaths")]
         [Test]
         public void ReferenceFilterSupportsTheInstalledStandardAndFrameworkProfilesWithoutPrefixEscape()
         {
@@ -1018,6 +1020,7 @@ namespace YLFramework.Tests.Actions
             Assert.That(IsEngineOrFrameworkReference(Path.Combine(contents, "UnityReferenceAssemblies-Fake/System.Game.dll"), contents, ui), Is.False);
         }
 
+        [Category("YL.Help.ReferencePaths")]
         [TestCase("Managed/UnityEngine.dll", true)]
         [TestCase("PlaybackEngines/windowsstandalonesupport/Variations/mono/Managed/UnityEngine.CoreModule.dll", true)]
         [TestCase("PlaybackEngines/windowsstandalonesupport/Variations/il2cpp/Managed/UnityEngine.AudioModule.dll", true)]

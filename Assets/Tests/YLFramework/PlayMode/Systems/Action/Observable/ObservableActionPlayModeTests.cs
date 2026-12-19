@@ -22,6 +22,7 @@ namespace YLFramework.Tests.Actions
         private readonly List<GameObject> _roots = new List<GameObject>();
         private ObservableActionTestHost _caller;
         private ActionRecycleDriver _previousRecycle;
+        private YLFramework.Update.UpdateManager _previousUpdateHost;
         private SynchronizationContext _previousContext;
         private int _mainThread;
         private bool _ownsEnvironment;
@@ -107,6 +108,7 @@ namespace YLFramework.Tests.Actions
             _ownsActionSession = canOwnActionSession;
             ActionQueue.Drain();
             _previousRecycle = Object.FindObjectOfType<ActionRecycleDriver>(true);
+            _previousUpdateHost = Object.FindObjectOfType<YLFramework.Update.UpdateManager>(true);
             var root = new GameObject("ActionKit.Observable.TestCaller");
             _roots.Add(root);
             _caller = root.AddComponent<ObservableActionTestHost>();
@@ -161,6 +163,7 @@ namespace YLFramework.Tests.Actions
                     _ownsActionSession = false;
                 }
             }
+            ActionFixtureSession.ReleaseIdleUpdateHost(_previousUpdateHost);
             yield return null;
         }
 
@@ -303,6 +306,52 @@ namespace YLFramework.Tests.Actions
             source.Observers[0].OnError(new InvalidOperationException("destroyed host observer"));
             Assert.That(action.Status, Is.EqualTo(cancelledStatus));
             Assert.That(source.SourceDisposals, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator DestroyBeforeFirstActivationReleasesTheActionAndItsSubscription()
+        {
+            var root = new GameObject("ActionKit.NeverActivated");
+            _roots.Add(root);
+            root.SetActive(false);
+            var host = root.AddComponent<ObservableActionTestHost>();
+            var source = new ObservableProbe();
+            var action = Action(source);
+            int completed = 0;
+            var handle = action.StartHandle(host, () => completed++);
+            Assert.That(handle.IsActive, Is.True);
+            Assert.That(source.Tokens.Count, Is.EqualTo(1));
+            yield return null;
+            Assert.That(source.Tokens[0].Disposals, Is.Zero);
+
+            Object.Destroy(root);
+            yield return null;
+            yield return null;
+
+            Assert.That(handle.IsActive, Is.False);
+            Assert.That(action.IsDeinitialized, Is.True);
+            Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
+            Assert.That(source.Tokens[0].DisposeThread, Is.EqualTo(_mainThread));
+            Assert.That(source.SourceDisposals, Is.Zero);
+            Assert.That(completed, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator ShutdownReleasesNeverActivatedHostsBeforeTheNextUpdate()
+        {
+            var root = new GameObject("ActionKit.InactiveShutdown");
+            _roots.Add(root);
+            root.SetActive(false);
+            var host = root.AddComponent<ObservableActionTestHost>();
+            var source = new ObservableProbe();
+            var action = Action(source);
+            var controller = action.Start(host);
+            Object.DestroyImmediate(root);
+            ActionKit.Shutdown();
+            Assert.That(controller.Action, Is.Null);
+            Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
+            yield return null;
+            Assert.That(source.Tokens[0].Disposals, Is.EqualTo(1));
         }
 
         [UnityTest]

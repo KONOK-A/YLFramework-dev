@@ -78,7 +78,7 @@ namespace YLFramework.Tests.Resource
             var provider = system.BindCoreResourceProvider();
             Assert.That(provider, Is.Not.Null);
             Assert.That(CoreResourceAccess.Provider, Is.SameAs(provider));
-            using var loading = system.AcquireAsync<TextAsset>(ResourceSessionTests.MessageKey);
+            using var loading = system.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
             yield return ResourceSessionTests.Wait(() => loading.IsDone, "independent text owner");
             Assert.That(loading.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), loading.Error?.ToString());
             using var independent = loading.TakeResult();

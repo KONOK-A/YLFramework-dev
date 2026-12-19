@@ -22,7 +22,6 @@ namespace YLFramework.Localization
             get;
         }
         void Refresh(Locale locale);
-        void Suspend();
         void Commit();
     }
 }

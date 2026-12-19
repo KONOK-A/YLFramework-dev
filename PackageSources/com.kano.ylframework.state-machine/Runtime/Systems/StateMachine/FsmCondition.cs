@@ -25,7 +25,7 @@ namespace YLFramework.StateMachine
         private FsmParameterData _parameter;
 
         /// <summary>重新求值为满足时同步调用的通知，不保证只在不满足变为满足时触发。</summary>
-        public Action ConditionMet;
+        public event Action ConditionMet;
 
         private static Dictionary<CompareType, IParameterComparer> _compares = null;
 
@@ -130,7 +130,7 @@ namespace YLFramework.StateMachine
         private List<FsmCondition> _conditions = new List<FsmCondition>();
 
         /// <summary>成员条件通知后，整组重新求值为满足时同步调用。</summary>
-        public Action ConditionMet;
+        public event Action ConditionMet;
 
         /// <summary>所有成员均满足时为 true；空组仅在整条过渡无条件且启用自动切换时满足。</summary>
         public bool IsMet

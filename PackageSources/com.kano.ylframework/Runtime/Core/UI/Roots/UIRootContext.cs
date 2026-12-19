@@ -120,8 +120,6 @@ namespace YLFramework.Core
 
             return uiLayers[index].root;
         }
-        internal bool HasMask(int index) => uiLayers != null && index >= 0 && index < uiLayers.Length &&
-            IsValidLayer(uiLayers[index]) && uiLayers[index].enableMask;
 
         internal bool IsMask(GameObject target)
         {

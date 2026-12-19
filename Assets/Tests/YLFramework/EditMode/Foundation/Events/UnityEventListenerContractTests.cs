@@ -16,6 +16,34 @@ namespace YLFramework.Tests
     public class UnityEventListenerContractTests
     {
         [Test]
+        public void RemovingOneEventTypePreservesOtherListenersUntilExplicitClear()
+        {
+            var root = new GameObject();
+            try
+            {
+                int clicks = 0;
+                int enters = 0;
+                root.transform.OnClick(_ => clicks++);
+                root.transform.OnMouseEnter(_ => enters++);
+                var listener = root.GetComponent<EventListener>();
+                root.transform.UnregisterEvent(EventType.OnClick);
+                listener.OnPointerClick(null);
+                listener.OnPointerEnter(null);
+                Assert.That(clicks, Is.Zero);
+                Assert.That(enters, Is.EqualTo(1));
+                root.transform.RemoveAllEvent();
+                listener.OnPointerEnter(null);
+                Assert.That(enters, Is.EqualTo(1));
+                Assert.That(typeof(EventListenerExtension).GetMethod("RemoveAllEvent",
+                    new[] { typeof(Component), typeof(EventType) }), Is.Null);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
         public void NativePayloadSchemaMatchesAllTwentyUnityMessages()
         {
             var root = new GameObject("Events.Listener.SchemaTest");

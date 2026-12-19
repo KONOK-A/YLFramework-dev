@@ -518,9 +518,9 @@ namespace YLFramework.Testing
                 CheckAsset(official);
                 using var first = system.CreateScope("first");
                 using var second = system.CreateScope("second");
-                using var a = first.LoadAsync<TextAsset>(ProtectedKey);
-                using var b = second.LoadAsync<TextAsset>(ProtectedTwinKey);
-                using var independent = system.AcquireAsync<TextAsset>(ProtectedTwinKey);
+                using var a = first.LoadAssetAsync<TextAsset>(ProtectedKey);
+                using var b = second.LoadAssetAsync<TextAsset>(ProtectedTwinKey);
+                using var independent = system.AcquireAssetAsync<TextAsset>(ProtectedTwinKey);
                 yield return Until(() => a.IsDone && b.IsDone && independent.IsDone);
                 Require(a.TakeResult().text == _token && b.TakeResult().text == _token, "Scope sentinel differs.");
                 independent.TakeResult().Dispose();
@@ -582,7 +582,7 @@ namespace YLFramework.Testing
             else
             {
                 using var scope = system.CreateScope("offline/warm");
-                using var loading = scope.LoadAsync<TextAsset>(ProtectedTwinKey);
+                using var loading = scope.LoadAssetAsync<TextAsset>(ProtectedTwinKey);
                 yield return Until(() => loading.IsDone);
                 _row.sentinel = loading.TakeResult().text == _token;
                 Require(_row.sentinel, "YL warm sentinel differs.");

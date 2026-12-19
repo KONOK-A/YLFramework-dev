@@ -63,10 +63,9 @@
       "prepareSessionScene": true,
       "suites": ["Daily"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
-      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared/InstanceLifecycleProbe.cs"],
+      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared/InstanceLifecycleProbe.cs", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"],
       "nativeFixtureInputs": ["Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs", "Assets/Tests/YLFramework/Fixtures/Shared/InstanceLifecycleProbe.cs"],
       "editTests": [
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Resource/CoreResourceProviderTests.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceSessionTests.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceStartupTests.cs",
@@ -92,9 +91,9 @@
       "description": "Fresh-host official Localization and native Addressables initialization, Locale/asset ownership and YL shutdown coexistence.",
       "suites": ["Daily"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
-      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared/InstanceLifecycleProbe.cs"],
+      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared/InstanceLifecycleProbe.cs", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"],
       "nativeFixtureInputs": ["Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs", "Assets/Tests/YLFramework/Fixtures/Shared/InstanceLifecycleProbe.cs"],
-      "editTests": ["Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceLocalizationFixture.cs"],
+      "editTests": ["Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceLocalizationFixture.cs"],
       "playTests": ["Assets/Tests/YLFramework/PlayMode/Systems/Resource/ResourceLocalizationCoexistenceTests.cs"],
       "assemblyMetadata": ["Assets/Tests/YLFramework/EditMode/YLFramework.Tests.EditMode.asmdef", "Assets/Tests/YLFramework/PlayMode/YLFramework.Tests.PlayMode.asmdef", "Assets/Tests/YLFramework/Fixtures/Shared/YLFramework.Tests.Fixtures.asmdef"],
       "packageInputs": ["com.kano.ylframework.localization"],
@@ -116,7 +115,8 @@
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
       "nativeSources": [
         "Assets/Tests/YLFramework/Fixtures/Shared/InstanceLifecycleProbe.cs",
-        "Assets/Tests/YLFramework/Fixtures/Shared/AddressablesEquipmentConsumerProbe.cs"
+        "Assets/Tests/YLFramework/Fixtures/Shared/AddressablesEquipmentConsumerProbe.cs",
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"
       ],
       "nativeFixtureInputs": [
         "Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs",
@@ -124,7 +124,6 @@
         "Assets/Tests/YLFramework/Fixtures/Shared/AddressablesEquipmentConsumerProbe.cs"
       ],
       "editTests": [
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Equipment/EquipmentAddressablesAuthoringTests.cs"
       ],
       "playTests": ["Assets/Tests/YLFramework/PlayMode/Systems/Domain/AddressablesConsumerMigrationTests.cs"],
@@ -179,13 +178,14 @@
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
       "nativeSources": [
         "Assets/Tests/YLFramework/Fixtures/Shared/InstanceLifecycleProbe.cs",
-        "Assets/Tests/YLFramework/Fixtures/CommonSystem/Scenes/CommonNeutral.unity"
+        "Assets/Tests/YLFramework/Fixtures/CommonSystem/Scenes/CommonNeutral.unity",
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"
       ],
       "nativeFixtureInputs": [
         "Assets/Tests/YLFramework/Fixtures/Shared/InstanceLifecycleProbe.cs",
         "Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs"
       ],
-      "editTests": ["Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs"],
+      "editTests": [],
       "playTests": [
         "Assets/Tests/YLFramework/PlayMode/Systems/Resource/ResourceAddressablesInstanceTests.cs",
         "Assets/Tests/YLFramework/PlayMode/Systems/Resource/ResourceAddressablesSceneTests.cs",
@@ -222,7 +222,8 @@
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
       "nativeSources": [
         "Assets/Tests/YLFramework/Fixtures/Shared/InstanceLifecycleProbe.cs",
-        "Assets/Tests/YLFramework/Fixtures/CommonSystem/Scenes/CommonNeutral.unity"
+        "Assets/Tests/YLFramework/Fixtures/CommonSystem/Scenes/CommonNeutral.unity",
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"
       ],
       "editTests": [
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceAddressablesAuthoringTests.cs",
@@ -581,6 +582,7 @@
       "editTests": [
         "Assets/Tests/YLFramework/EditMode/Foundation",
         "Assets/Tests/YLFramework/EditMode/Utilities/Excel/ExcelFieldContractTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Utilities/ZipTool",
         "Assets/Tests/YLFramework/EditMode/Editor/Events",
         "Assets/Tests/YLFramework/EditMode/Editor/Foundation",
         "Assets/Tests/YLFramework/EditMode/Systems/Logging"
@@ -604,6 +606,32 @@
     },
     {
       "name": "Core",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets",
+        "includePackageFiles": [
+          "PackageSources/com.kano.ylframework/Documentation~/README.md"
+        ],
+        "dailyOnly": [
+          "Assets/Tests/YLFramework/EditMode/Core/CoreArchitectureBoundaryTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Core/CoreLoadViewArgsTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Core/CoreTemporaryCollectionTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Core/PanelConfigurationTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Core/UIAdaptationTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Core/UIDisplayLayoutTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Core/UIRootConfigurationTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Editor/Core/AnalyzerRuleSetFileTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Editor/Core/UIPanelAssetValidatorTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Core/CoreCoexistencePlayModeTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Core/CoreModulePlayModeTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Core/CorePanelRequestPlayModeTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Core/CoreResourcePlayModeTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Core/UIDisplayReentrancyTests.cs"
+        ],
+        "specialOnly": [
+          "Assets/Tests/YLFramework/EditMode/Core/CoreUISessionTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Systems/Http/HttpSessionTests.cs"
+        ]
+      },
       "shortHostKey": true,
       "prepareAddressablesConsumerContent": true,
       "prepareCoreContent": true,
@@ -648,14 +676,14 @@
         "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptanceEntry.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/UIInputAcceptance.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/UIPanelReconcileBenchmark.cs",
-        "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptance.unity"
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptance.unity",
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"
       ],
       "editTests": [
         "Assets/Tests/YLFramework/EditMode/Core",
         "Assets/Tests/YLFramework/EditMode/Editor/Core",
         "Assets/Tests/YLFramework/EditMode/Editor/Distribution/FrameworkAssemblyIndependenceTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Distribution/TestDependencyGuard.cs",
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Http/HttpRequestTests.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Http/HttpSessionTests.cs"
       ],
@@ -672,8 +700,7 @@
         "Assets/Tests/YLFramework/Acceptance/Core/YLFramework.UI.Acceptance.asmdef"
       ],
       "packageInputs": [
-        "com.kano.ylframework",
-        "com.kano.ylframework.excel"
+        "com.kano.ylframework"
       ],
       "sampleInputs": []
     },
@@ -720,7 +747,7 @@
         "Assets/Tests/YLFramework/Fixtures/Authoring/YLFramework.Tests.Tools.Editor.asmdef",
         "Assets/Tests/YLFramework/EditMode/Editor/Domain",
         "Assets/Tests/YLFramework/EditMode/Editor/Equipment",
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Utilities/TreeViews/E0ReorderableTestWindow.cs",
         "Assets/Editor/YLFrameworkDev"
       ],
@@ -765,6 +792,31 @@
     },
     {
       "name": "Gameplay",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets",
+        "dailyOnly": [
+          "Assets/Tests/YLFramework/EditMode/Editor/Domain/GameplayPackageTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Systems/Buff/BuffLifecycleTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Systems/Mission/MissionConditionTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Systems/Mission/MissionParameterCopyTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Systems/Mission/MissionPoolReuseTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Systems/Skill/SkillBatchReentryTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Systems/Skill/SkillLifecycleTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Systems/Buff/BuffOwnerTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Systems/Domain/DomainHostSceneTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Systems/Domain/DomainResourceLeaseTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Systems/Domain/DomainReviewExitTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Systems/Equipment/EquipmentResourceTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Systems/Mission/MissionOwnerTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Systems/Skill/SkillOwnerTests.cs"
+        ],
+        "specialOnly": [
+          "Assets/Tests/YLFramework/EditMode/Editor/Domain/DomainTwoPlayTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Editor/Domain/GameplayResourceAcceptanceTests.cs",
+          "Assets/Tests/YLFramework/Fixtures/Extensions/Domain/GameplayResourcePlayerProbe.cs",
+          "Assets/Tests/YLFramework/Fixtures/Extensions/Domain/GameplayResourceReceivers.cs"
+        ]
+      },
       "shortHostKey": true,
       "prepareAddressablesConsumerContent": true,
       "sortingLayer": "",
@@ -776,7 +828,7 @@
       "description": "Daily owner of Skill/Buff/Mission/Equipment behavior and pure Gameplay authoring in main+Gameplay only; Special retains its own two-Play and current four-domain publication/Player evidence.",
       "suites": ["Daily", "Special"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime", "PackageSources/com.kano.ylframework.gameplay/Runtime"],
-      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/Fixtures/Extensions/Domain", "Assets/Tests/YLFramework/Fixtures/Extensions/Equipment", "Assets/Tests/YLFramework/Fixtures/Authoring/Equipment", "Assets/Tests/YLFramework/Fixtures/Authoring/YLFramework.Tests.Tools.Editor.asmdef", "Assets/Tests/YLFramework/EditMode/Editor/Utilities/TreeViews/E0ReorderableTestWindow.cs", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs", "Assets/Editor/YLFrameworkDev"],
+      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/Fixtures/Extensions/Domain", "Assets/Tests/YLFramework/Fixtures/Extensions/Equipment", "Assets/Tests/YLFramework/Fixtures/Authoring/Equipment", "Assets/Tests/YLFramework/Fixtures/Authoring/YLFramework.Tests.Tools.Editor.asmdef", "Assets/Tests/YLFramework/EditMode/Editor/Utilities/TreeViews/E0ReorderableTestWindow.cs", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs", "Assets/Editor/YLFrameworkDev"],
       "editTests": ["Assets/Tests/YLFramework/EditMode/Systems/Skill", "Assets/Tests/YLFramework/EditMode/Systems/Buff", "Assets/Tests/YLFramework/EditMode/Systems/Mission", "Assets/Tests/YLFramework/EditMode/Systems/Equipment", "Assets/Tests/YLFramework/EditMode/Editor/Domain", "Assets/Tests/YLFramework/EditMode/Editor/Equipment"],
       "playTests": [
         "Assets/Tests/YLFramework/PlayMode/Systems/Skill",
@@ -812,7 +864,7 @@
       "description": "Independent Equipment two-Play exit-hook and settings-admission evidence in main+Gameplay; ordinary behavior and authoring execute in Gameplay Daily.",
       "suites": ["Special"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime", "PackageSources/com.kano.ylframework.gameplay/Runtime"],
-      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/Fixtures/Extensions/Equipment", "Assets/Tests/YLFramework/Fixtures/Authoring/Equipment", "Assets/Tests/YLFramework/Fixtures/Authoring/YLFramework.Tests.Tools.Editor.asmdef", "Assets/Tests/YLFramework/EditMode/Systems/Equipment/EquipmentLifecycleTests.cs", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs"],
+      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/Fixtures/Extensions/Equipment", "Assets/Tests/YLFramework/Fixtures/Authoring/Equipment", "Assets/Tests/YLFramework/Fixtures/Authoring/YLFramework.Tests.Tools.Editor.asmdef", "Assets/Tests/YLFramework/EditMode/Systems/Equipment/EquipmentLifecycleTests.cs", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"],
       "editTests": ["Assets/Tests/YLFramework/EditMode/Editor/Equipment/EquipmentTwoPlayTests.cs", "Assets/Tests/YLFramework/EditMode/Editor/Equipment/EquipmentSettingsAdmissionTests.cs"],
       "playTests": [],
       "excludedCategories": ["YL.Special.EquipmentSession"],
@@ -828,6 +880,23 @@
     },
     {
       "name": "Movement2D",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets",
+        "dailyOnly": [
+          "Assets/Tests/YLFramework/EditMode/Editor/Movement2D/Movement2DAuthoringTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Editor/Movement2D/Movement2DVisibilityTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Utilities/CharacterController2D/CharacterMotorOfflineTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Utilities/MoveablePlatform/MovingPlatformOfflineTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Utilities/CharacterController2D/CharacterMotor2DTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Utilities/MoveablePlatform/MovingPlatformTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Utilities/Movement2D/Movement2DPhysicsBoundaryTests.cs"
+        ],
+        "specialOnly": [
+          "Assets/Tests/YLFramework/EditMode/Editor/Movement2D/Movement2DPlayerAcceptanceTests.cs",
+          "Assets/Tests/YLFramework/Fixtures/Movement2D/Runtime/Movement2DEventReceiver.cs",
+          "Assets/Tests/YLFramework/Fixtures/Movement2D/Runtime/Movement2DPlayerProbe.cs"
+        ]
+      },
       "shortHostKey": true,
       "sortingLayer": "",
       "category": "YL.Module.Movement2D",
@@ -852,6 +921,60 @@
       "sampleInputs": []
     },
     {
+      "name": "Utilities",
+      "category": "",
+      "assemblies": ["YLFramework.Tests.EditMode", "YLFramework.Core.Tests.EditMode", "YLFramework.Tests.PlayMode"],
+      "nativeLayout": "Framework",
+      "graphics": true,
+      "shortHostKey": true,
+      "sortingLayer": "",
+      "excludedCategories": [],
+      "description": "Extensions, native physics, ColorSelector rendering and Editor tree views with the main package.",
+      "suites": ["Daily"],
+      "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
+      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Extensions/Shared"],
+      "editTests": [
+        "Assets/Tests/YLFramework/EditMode/Utilities/Extensions",
+        "Assets/Tests/YLFramework/EditMode/Utilities/UI",
+        "Assets/Tests/YLFramework/EditMode/Editor/Utilities/TreeViews"
+      ],
+      "playTests": ["Assets/Tests/YLFramework/PlayMode/Utilities/Extensions"],
+      "assemblyMetadata": [
+        "Assets/Tests/YLFramework/EditMode/YLFramework.Tests.EditMode.asmdef",
+        "Assets/Tests/YLFramework/EditMode/Core/YLFramework.Core.Tests.EditMode.asmdef",
+        "Assets/Tests/YLFramework/PlayMode/YLFramework.Tests.PlayMode.asmdef"
+      ],
+      "packageInputs": ["com.kano.ylframework"],
+      "sampleInputs": []
+    },
+    {
+      "name": "AnalyzerSource",
+      "category": "YL.Author.SourceGate",
+      "assemblies": [],
+      "nativeLayout": "Framework",
+      "specialModes": ["EditMode"],
+      "graphics": false,
+      "shortHostKey": true,
+      "sortingLayer": "",
+      "excludedCategories": [],
+      "description": "Author-only verification of source fingerprints and the deployed Analyzer against a verified build receipt.",
+      "suites": ["Special"],
+      "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
+      "nativeSources": [],
+      "sourceInputs": [
+        "Tools/YLFramework.Analyzers/global.json",
+        "Tools/YLFramework.Analyzers/Directory.Build.props",
+        "Tools/YLFramework.Analyzers/build.ps1",
+        "Tools/YLFramework.Analyzers/Analyzer",
+        "Temp/YLFramework.Analyzers/build-info.json"
+      ],
+      "editTests": ["Assets/Tests/YLFramework/EditMode/Editor/Distribution/AnalyzerSourceDistributionTests.cs"],
+      "playTests": [],
+      "assemblyMetadata": ["Assets/Tests/YLFramework/EditMode/YLFramework.Tests.EditMode.asmdef"],
+      "packageInputs": ["com.kano.ylframework"],
+      "sampleInputs": []
+    },
+    {
       "name": "StateMachine",
       "shortHostKey": true,
       "sortingLayer": "",
@@ -865,8 +988,12 @@
       "prepareSessionScene": true,
       "suites": ["Daily", "Special"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime", "PackageSources/com.kano.ylframework.state-machine/Runtime"],
-      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/Fixtures/StateMachine"],
-      "editTests": ["Assets/Tests/YLFramework/EditMode/Editor/StateMachine"],
+      "nativeSources": [
+        "Assets/Tests/YLFramework/Fixtures/Shared",
+        "Assets/Tests/YLFramework/Fixtures/StateMachine",
+        "Assets/Tests/YLFramework/EditMode/Editor/Utilities/TreeViews/E0ReorderableTestWindow.cs"
+      ],
+      "editTests": ["Assets/Tests/YLFramework/EditMode/Editor/StateMachine", "Assets/Tests/YLFramework/EditMode/Editor/FrameworkVisibilityTests.cs"],
       "playTests": ["Assets/Tests/YLFramework/PlayMode/Systems/StateMachine"],
       "excludedCategories": ["YL.Special.StateMachinePackage"],
       "specialBackend": "SessionNative",
@@ -1141,6 +1268,7 @@
     },
     {
       "name": "DataAssets",
+      "requiredDailyCategories": ["YL.Contract.DataAssets.ZeroAndEmpty"],
       "prepareSceneTemplates": true,
       "prepareSessionScene": true,
       "prepareAddressablesConsumerContent": true,
@@ -1156,7 +1284,7 @@
       "description": "Current DataAssets author-generated roots/rows, identity, resources, formal publication and session contracts; no frozen assembly input or Excel/Localization/Save feature inputs.",
       "suites": ["Daily", "Special"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime", "PackageSources/com.kano.ylframework.data-assets/Runtime"],
-      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/Fixtures/DataAssets/Runtime", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs", "Assets/Tests/YLFramework/PlayMode/Systems/Domain/AddressablesDomainResourceFixture.cs", "Assets/Editor/YLFrameworkDev"],
+      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/Fixtures/DataAssets/Runtime", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs", "Assets/Tests/YLFramework/PlayMode/Systems/Domain/AddressablesDomainResourceFixture.cs", "Assets/Editor/YLFrameworkDev"],
       "editTests": ["Assets/Tests/YLFramework/EditMode/Systems/DataAssets", "Assets/Tests/YLFramework/EditMode/Editor/DataAssets"],
       "playTests": ["Assets/Tests/YLFramework/PlayMode/Systems/DataAssets"],
       "assemblyMetadata": ["PackageSources/com.kano.ylframework/Runtime/YLFramework.Runtime.asmdef", "PackageSources/com.kano.ylframework.data-assets/Runtime/YLFramework.DataAssets.asmdef", "PackageSources/com.kano.ylframework.data-assets/Editor/YLFramework.DataAssets.Editor.asmdef", "Assets/Tests/YLFramework/EditMode/YLFramework.Tests.EditMode.asmdef", "Assets/Tests/YLFramework/EditMode/Foundation/YLFramework.Foundation.Tests.EditMode.asmdef", "Assets/Tests/YLFramework/PlayMode/YLFramework.Tests.PlayMode.asmdef"],
@@ -1165,6 +1293,21 @@
     },
     {
       "name": "Localization",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets",
+        "dailyOnly": [
+          "Assets/Tests/YLFramework/EditMode/Editor/Localization/LocalizationAuthoringTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Systems/Localization/LocalizationReferenceProtocolTests.cs",
+          "Assets/Tests/YLFramework/EditMode/Systems/Localization/UnityLocalizationIntegrationTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Systems/Localization/LocalizationBindingTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Systems/Localization/LocalizationPresentationTests.cs",
+          "Assets/Tests/YLFramework/PlayMode/Systems/Localization/LocalizationVariableTests.cs"
+        ],
+        "specialOnly": [
+          "Assets/Tests/YLFramework/EditMode/Editor/Localization/LocalizationSessionAndPublicationTests.cs",
+          "Assets/Tests/YLFramework/Fixtures/Localization/Runtime/LocalizationPlayerProbe.cs"
+        ]
+      },
       "category": "",
       "assemblies": ["YLFramework.Tests.EditMode", "YLFramework.Tests.PlayMode"],
       "nativeLayout": "Framework",
@@ -1188,6 +1331,7 @@
     },
     {
       "name": "Data",
+      "requiredDailyCategories": ["YL.Contract.Data.ColdReadToSave"],
       "prepareSceneTemplates": true,
       "prepareSessionScene": true,
       "prepareAddressablesConsumerContent": true,
@@ -1229,7 +1373,7 @@
         "Assets/Tests/YLFramework/EditMode/Systems/DataAssets",
         "Assets/Tests/YLFramework/EditMode/Editor/Localization",
         "Assets/Tests/YLFramework/EditMode/Editor/DataAssets",
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs",
         "Assets/Tests/YLFramework/PlayMode/Systems/Domain/AddressablesDomainResourceFixture.cs",
         "Assets/Tests/YLFramework/PlayMode/Systems/Localization",
         "Assets/Tests/YLFramework/PlayMode/Systems/DataAssets"
@@ -1253,6 +1397,9 @@
     },
     {
       "name": "Excel",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets"
+      },
       "category": "YL.Module.Excel",
       "assemblies": [],
       "modes": [
@@ -1288,13 +1435,15 @@
       ],
       "packageInputs": [
         "com.kano.ylframework",
-        "com.kano.ylframework.excel",
-        "com.kano.ylframework.localization"
+        "com.kano.ylframework.excel"
       ],
       "sampleInputs": []
     },
     {
       "name": "ExcelGameplay",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets"
+      },
       "category": "YL.Module.ExcelGameplay",
       "assemblies": [],
       "specialModes": ["EditMode"],
@@ -1323,8 +1472,7 @@
       ],
       "packageInputs": [
         "com.kano.ylframework.excel",
-        "com.kano.ylframework.gameplay",
-        "com.kano.ylframework.localization"
+        "com.kano.ylframework.gameplay"
       ],
       "sampleInputs": []
     },
@@ -1442,7 +1590,7 @@
       "graphics": true,
       "outputEnvironment": ["BEE_CACHE_DIRECTORY"],
       "sortingLayer": "",
-      "excludedCategories": [],
+      "excludedCategories": ["YL.Help.ReferencePaths"],
       "description": "Original DOTween Action API, actual optional Help XML consumer and true PlayMode ownership, cancellation, pooling and Unity synchronization-context contracts with an explicitly approved external Standard SDK.",
       "suites": ["Special"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
@@ -1596,7 +1744,7 @@
         "Assets/Tests/YLFramework/Fixtures/Audio",
         "Assets/Tests/YLFramework/Acceptance/Core/AudioAcceptanceEntry.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Distribution/TestDependencyGuard.cs",
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceSessionTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Utilities/TreeViews/E0ReorderableTestWindow.cs",
         "Assets/Tests/YLFramework/PlayMode/Systems/Action/ActionFixtureSession.cs",
@@ -1648,7 +1796,7 @@
       ],
       "nativeSources": [
         "Assets/Tests/YLFramework/Fixtures/Shared",
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs"
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"
       ],
       "editTests": [
         "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceCatalogTests.cs",
@@ -1690,7 +1838,7 @@
         "Assets/Tests/YLFramework/Fixtures/Audio",
         "Assets/Tests/YLFramework/Acceptance/Core/AudioAcceptanceEntry.cs",
         "Assets/Tests/YLFramework/EditMode/Systems/Audio/AudioCoreTests.cs",
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs"
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"
       ],
       "nativeFixtureInputs": ["Assets/Tests/YLFramework/Fixtures/Shared"],
       "editTests": [
@@ -1729,7 +1877,7 @@
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
       "nativeSources": [
         "Assets/Tests/YLFramework/Fixtures/Shared",
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs"
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"
       ],
       "nativeFixtureInputs": ["Assets/Tests/YLFramework/Fixtures/Shared"],
       "editTests": [
@@ -1768,7 +1916,7 @@
       "nativeSources": [
         "Assets/Tests/YLFramework/Fixtures/Shared",
         "Assets/Tests/YLFramework/Fixtures/ResourceCurrent",
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs"
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"
       ],
       "nativeFixtureInputs": [
         "Assets/Tests/YLFramework/Fixtures/Shared",
@@ -1838,10 +1986,9 @@
       "description": "Core and Resource generation, compilation, output ownership and package/Player assembly boundaries.",
       "suites": ["Daily"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
-      "nativeSources": ["Assets/Editor/YLFrameworkDev", "Assets/Tests/YLFramework/Fixtures/Core", "Assets/Tests/YLFramework/Fixtures/ResourceCurrent"],
+      "nativeSources": ["Assets/Editor/YLFrameworkDev", "Assets/Tests/YLFramework/Fixtures/Core", "Assets/Tests/YLFramework/Fixtures/ResourceCurrent", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"],
       "nativeFixtureInputs": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/Fixtures/ResourceCurrent"],
       "editTests": [
-        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceAddressablesGeneratorFixture.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceGeneratorTestWait.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceCodeGenerationTests.cs",
@@ -1874,7 +2021,7 @@
       "description": "Approved Git SDK, explicitly imported HybridCLR Module sample and both original test assemblies in an owned host. Editor simulation and compilation are not native Player acceptance.",
       "suites": ["Special"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime", "PackageSources/com.kano.ylframework.hybridclr/Runtime"],
-      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs"],
+      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"],
       "editTests": ["Assets/Tests/YLFramework/Integrations/HybridCLR/EditMode"],
       "playTests": ["Assets/Tests/YLFramework/Integrations/HybridCLR/PlayMode"],
       "assemblyMetadata": [
@@ -1904,7 +2051,7 @@
       "description": "Explicitly imported official Addressables sample, serialized references, no implicit native startup and safe Editor guard.",
       "suites": ["Daily"],
       "runtimeSources": ["PackageSources/com.kano.ylframework/Runtime"],
-      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesOwnershipTests.cs"],
+      "nativeSources": ["Assets/Tests/YLFramework/Fixtures/Shared", "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"],
       "nativeFixtureInputs": ["Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs"],
       "editTests": ["Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceStartupSampleTests.cs", "Assets/Tests/YLFramework/EditMode/Samples/ResourceStartup"],
       "playTests": [],

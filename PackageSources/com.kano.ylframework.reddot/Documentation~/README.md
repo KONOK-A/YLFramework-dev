@@ -4,17 +4,25 @@
 
 红点由业务来源、逐层聚合的路径树和独立 UI 订阅组成。`ReddotManager` 维护当前会话的数值，`ReddotReadState` 保存调用方自己的已读记录，`Reddot` 只控制表现，不取得来源的修改权。
 
+| 接入项 | 说明 |
+| --- | --- |
+| 所属包与依赖 | `com.kano.ylframework.reddot` 依赖主包 `com.kano.ylframework`。用 Save 持久化已读快照时另装 `com.kano.ylframework.save`。 |
+| 程序集 | 运行时代码引用 `YLFramework.RedDots`，调用存档扩展时另引用 `YLFramework.RedDots.Save` 和 `YLFramework.Save`。诊断窗口位于 `YLFramework.RedDots.Editor`。 |
+| 命名空间 | 红点与快照扩展使用 `YLFramework.RedDots`，`SaveStore` 使用 `YLFramework.Save`。 |
+| 初始化 | 在 Unity 主线程直接调用 `ReddotManager.RegisterSource` 登记业务来源，UI 调用 `Subscribe` 或启用 `Reddot` 组件，无需创建 Root。 |
+| 生命周期与释放 | 业务方释放自己的来源和已读状态，UI 释放自己的订阅。`Reddot` 组件在停用或销毁时自动退订。 |
+
 ## 前置与程序集
 
-安装主包与 `com.kano.ylframework.reddot`，Runtime 消费方 asmdef 引用 `YLFramework.RedDots`，namespace 同名。Editor 诊断窗口属于 `YLFramework.RedDots.Editor`。核心不依赖 Save、Gameplay、Excel，也不额外要求字体或 UI 包。
+核心程序集引用主包的 `YLFramework.Runtime`，不依赖 Save、Gameplay、Excel，也不额外要求字体或 UI 包。
 
 所有 Manager、来源凭据、已读状态与绑定的操作均须在 Unity 主线程串行使用。包来源与自有依赖配置见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
 
 ## 最小数值用法
 
-把以下脚本挂到活动物体。没有其他来源贡献到示例路径时，进入 Play Mode 后订阅先打印 3，Batch 结束后只打印最终值 4。方法退出即释放订阅与来源；长期业务应把两者保存在各自 owner 的字段中，在退出时释放。
+**完整示例** 将 `ReddotExample.cs` 挂到活动物体。使用默认求和规则且 `Mail` 下没有其他来源时，进入 Play Mode 后订阅先打印 3，Batch 结束后只打印最终值 4。`Start` 返回时先退订，再释放来源。
 
-```csharp
+```csharp refs=YLFramework.RedDots
 using UnityEngine;
 using YLFramework.RedDots;
 
@@ -35,7 +43,7 @@ public sealed class ReddotExample : MonoBehaviour
 }
 ```
 
-`sourceId` 是业务分配的真实标识，不是 UI 实例名。规范路径与 `sourceId` 的组合必须唯一，不能让多个 UI 重复登记同一个业务来源。
+需要持续观察时，把订阅和来源分别保存在各自持有者的字段中，退出时释放。`sourceId` 由业务分配，不使用 UI 实例名。规范路径与 `sourceId` 的组合必须唯一，不能让多个 UI 重复登记同一个业务来源。
 
 ## 路径与来源
 
@@ -122,7 +130,14 @@ public sealed class ReddotExample : MonoBehaviour
 
 `ReadReddotSnapshotAsync` / `SaveReddotSnapshotAsync` 扩展现有的调用方自有 `SaveStore`，使用显式 `name`、`id` 与 cancellation token。使用工程先 Export，再把 DTO 交给 Save；读取成功后自己决定何时在主线程 Import。
 
-读取不会导入状态、修改计数、创建 Store 或选择槽位。Missing、备份来源、损坏、IO 失败与取消遵循 Save 原合同，不自动修复或补写默认数据。安装 Save 不会启用 PlayerPrefs、后台持久化或全局已读 Store。
+`ReadReddotSnapshotAsync` 分两步读取，文件恢复与快照校验各有自己的失败条件。
+
+1. `SaveStore.ReadObjectAsync<ReddotReadSnapshot>` 先查缓存，必要时读盘并按 Save 规则选择主文件或备份。`Missing` 直接返回。成功读取的对象会连同来源一起缓存。
+2. 红点扩展对选中的快照调用 `Validate()`。若版本不受支持、字段缺失或记录重复，会抛出 `InvalidDataException`。再次读取仍可能命中同一份缓存。
+
+**主文件校验失败**时，红点扩展不会再尝试 `.bak`，也不会触发 Save 的备份回退写保护。**已回退到备份后校验失败**时，Save 已设置的写保护仍然生效。`RestoreObjectBackup<ReddotReadSnapshot>` 只按目标类型复核反序列化，不能替代 `Validate()`。显式恢复前先确认备份能通过快照校验，避免将无效快照写回主文件。
+
+遇到校验错误时先保留文件并排查原因，不要把它当作 `Missing` 补写默认值。读取不会自动导入状态、修改计数、创建 Store 或选择槽位。安装 Save 不会启用 PlayerPrefs、后台持久化或全局已读 Store。
 
 具体 Store 生命周期与错误处理见[Save 手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.save/Documentation~/README.md)，该链接指向源码仓库当前文档。
 

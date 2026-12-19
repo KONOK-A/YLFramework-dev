@@ -21,23 +21,9 @@ namespace YLFramework.Editor.StateMachine
         /// <summary>上下文保存的过渡选择记录。</summary>
         public FsmTransitionData SelectTransition;
 
-        /// <summary>上下文中的过渡预览标记，与 GraphView 自身的连线交互状态分开保存。</summary>
-        public bool IsPreviewingTransition = false;
-        /// <summary>上下文记录的连线来源节点。</summary>
-        public FsmStateNodeData FromState = null;
-        /// <summary>上下文记录的悬停节点。</summary>
-        public FsmStateNodeData HoverState = null;
-
         private FsmController _fsmController;
 
-        //private LayoutMatrix4x4Info _matrixInfo;
-
         private static Context _instance;
-
-        //private List<FSMStateNodeData> current_show_state_node_data = new List<FSMStateNodeData>();
-        //private List<FSMTransitionData> current_show_transition_data = new List<FSMTransitionData>();
-
-
 
         #endregion
 

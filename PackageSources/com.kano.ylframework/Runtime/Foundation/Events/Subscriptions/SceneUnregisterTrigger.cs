@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using YLFramework.DependencyInjection;
 using YLFramework.Singletons;
 
 namespace YLFramework.Events
@@ -49,7 +50,8 @@ namespace YLFramework.Events
             }
             if (!_sceneSubscriptions.TryGetValue(scene.handle, out var subscriptions))
             {
-                _sceneSubscriptions.Add(scene.handle, subscriptions = new SubscriptionSet<IUnregister>());
+                subscriptions = new SubscriptionSet<IUnregister>(ObjectReferenceComparer.Instance);
+                _sceneSubscriptions.Add(scene.handle, subscriptions);
             }
 
             subscriptions.Add(subscription);

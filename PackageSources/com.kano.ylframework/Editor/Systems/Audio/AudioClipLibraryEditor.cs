@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 using YLFramework.Audio;
+using YLFramework.Editor.Common;
 using YLFramework.Resource;
 
 namespace YLFramework.Editor.Audio
@@ -151,7 +151,8 @@ namespace YLFramework.Editor.Audio
                 GUI.Label(countRect, count, _groupCount);
                 if (Event.current.type == EventType.Repaint)
                 {
-                    FitGroupTitle(title, Mathf.Max(0f, titleRect.width - foldoutStyle.padding.horizontal));
+                    ImGuiText.FitLabel(title, EditorStyles.label,
+                        Mathf.Max(0f, titleRect.width - foldoutStyle.padding.horizontal));
                 }
             }
 
@@ -176,36 +177,6 @@ namespace YLFramework.Editor.Audio
             {
                 EditorGUIUtility.labelWidth = labelWidth;
             }
-        }
-
-        private static void FitGroupTitle(GUIContent content, float width)
-        {
-            if (EditorStyles.label.CalcSize(content).x <= width)
-            {
-                return;
-            }
-
-            string title = content.text;
-            var starts = StringInfo.ParseCombiningCharacters(title);
-            int low = 1;
-            int high = starts.Length - 1;
-            string fitted = "…";
-            while (low <= high)
-            {
-                int middle = (low + high) / 2;
-                content.text = title.Substring(0, starts[middle]) + "…";
-                if (EditorStyles.label.CalcSize(content).x <= width)
-                {
-                    fitted = content.text;
-                    low = middle + 1;
-                }
-                else
-                {
-                    high = middle - 1;
-                }
-            }
-
-            content.text = fitted;
         }
 
         /// <summary>在各库自己的列表末尾追加空的均匀选择组，提交后刷新多对象视图。</summary>
