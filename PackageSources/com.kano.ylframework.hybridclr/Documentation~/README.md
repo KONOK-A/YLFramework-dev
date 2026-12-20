@@ -16,7 +16,7 @@
 
 从源码使用时，为主包、本适配和 SDK 明确提供来源。
 
-公共本地 UPM / Git 配置见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。本手册所有跨包链接均指向源码仓库当前文档。
+公共本地 UPM / Git 配置见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。本手册所有跨包链接均指向其他包的对应手册。
 
 若构建脚本直接调用主包资源发布 API，还需引用 `YLFramework.Editor` 并导入 `YLFramework.Editor.Resource`。适配包运行时引用 `HybridCLR.Runtime`，Editor 引用本包运行时、`HybridCLR.Editor` 和主包 Runtime / Editor。
 

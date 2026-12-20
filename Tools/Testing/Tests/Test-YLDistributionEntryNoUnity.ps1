@@ -464,11 +464,11 @@ namespace UnityEditor.SceneManagement
     $sourceBytes = [IO.File]::ReadAllBytes((Join-Path $packageRoot $meta))
     $expectedBytes = Get-YLUnity2022ScriptMeta $sourceBytes
     if ($projection.sha256 -ceq $digest -or $expectedBytes.Length -le $sourceBytes.Length -or
-        -not [Linq.Enumerable]::SequenceEqual[byte]($projection.scriptMetadata[$meta], $expectedBytes)) {
+        -not [Linq.Enumerable]::SequenceEqual[byte]($projection.stagedFiles[$meta], $expectedBytes)) {
         throw '2022 File copy must predict the exact imported script metadata.'
     }
     $checks++
-    if ($content.scriptMetadata.Count -or $projection.scriptMetadata.ContainsKey('Runtime/YLFramework.Runtime.asmdef.meta') -or
+    if ($content.stagedFiles.Count -or $projection.stagedFiles.ContainsKey('Runtime/YLFramework.Runtime.asmdef.meta') -or
         (Get-DistributionPackageContent -Root $packageRoot).sha256 -cne $digest) {
         throw '2022 File copy changed source inventory or unrelated metadata.'
     }
@@ -477,8 +477,8 @@ namespace UnityEditor.SceneManagement
     foreach ($file in $projection.files) {
         $target = Join-Path $stageRoot $file.path
         $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
-        if ($projection.scriptMetadata.ContainsKey($file.path)) {
-            [IO.File]::WriteAllBytes($target, $projection.scriptMetadata[$file.path])
+        if ($projection.stagedFiles.ContainsKey($file.path)) {
+            [IO.File]::WriteAllBytes($target, $projection.stagedFiles[$file.path])
         } else {
             [IO.File]::Copy((Join-Path $packageRoot $file.path), $target)
         }
@@ -565,7 +565,7 @@ namespace UnityEditor.SceneManagement
     }
     $fileRequest = $valid
     $gitRevision = 'a' * 40
-    $gitLocator = 'https://example.invalid/yl.git?path=/PackageSources/com.kano.ylframework#' + $gitRevision
+    $gitLocator = 'https://example.invalid/yl.git?path=/Packages/com.kano.ylframework#' + $gitRevision
     $valid = $valid.Clone(); $valid.packageOrigin = 'GitRemote'; $valid.gitRevision = $gitRevision; $valid.gitRepository = 'https://example.invalid/yl.git'
     [IO.File]::WriteAllText($manifest, (ConvertTo-Json -InputObject @{ dependencies = @{ 'com.kano.ylframework' = $gitLocator } }))
     $valid.manifestSha256 = (Get-FileHash -LiteralPath $manifest).Hash
@@ -947,7 +947,7 @@ namespace UnityEditor.SceneManagement
             $package.source = [UnityEditor.PackageManager.PackageSource]::Local; $package.packageId = $package.name + '@' + $declaration
             if ($origin -cne 'File') {
                 $script:valid.gitRevision = $gitRevision; $script:valid.gitRepository = $(if ($origin -ceq 'GitFixture') { 'git+file:///owned-fixture.git' } else { 'https://example.invalid/yl.git' })
-                $declaration = $script:valid.gitRepository + '?path=/PackageSources/com.kano.ylframework#' + $gitRevision
+                $declaration = $script:valid.gitRepository + '?path=/Packages/com.kano.ylframework#' + $gitRevision
                 $package.source = [UnityEditor.PackageManager.PackageSource]::Git; $package.packageId = $package.name + '@' + $declaration
                 Save (Join-Path $hostRecord.path 'Packages/packages-lock.json') @{ dependencies = @{ 'com.kano.ylframework' = @{ source = 'git'; version = $declaration; hash = $gitRevision } } }
             }

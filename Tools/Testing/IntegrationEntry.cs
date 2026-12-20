@@ -717,7 +717,7 @@ namespace YLFramework.Testing
                 if (matches.Length != 1) { throw new InvalidOperationException("A required registered package is missing or duplicated: " + name); }
                 var package = matches[0];
                 string root = Path.GetFullPath(package.resolvedPath).TrimEnd('\\', '/');
-                string locator = git ? Text(request, "gitRepository") + "?path=/PackageSources/" + name + "#" + Text(request, "gitRevision") : "file:../PackageSources/" + name;
+                string locator = git ? Text(request, "gitRepository") + "?path=/Packages/" + name + "#" + Text(request, "gitRevision") : "file:../PackageSources/" + name;
                 if (package.source != (git ? PackageSource.Git : PackageSource.Local) || package.version != Text(expected, "version") || package.assetPath != "Packages/" + name ||
                     Text((JObject)manifest["dependencies"], name) != locator ||
                     (git ? (!Inside(root, Path.Combine(Project(), "Library", "PackageCache")) && !Inside(root, Text(request, "cacheRoot"))) || Directory.Exists(Path.Combine(Project(), "PackageSources")) :

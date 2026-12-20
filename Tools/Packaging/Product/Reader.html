@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>YLFramework 文档中心</title>
+<style>
+:root{--ink:#192e34;--muted:#53696e;--teal:#006b5d;--line:#dce6e4;--wash:#f5f8f7;--mint:#e0f5ed}
+*{box-sizing:border-box}body{margin:0;font:15px/1.75 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--ink);background:white}
+a{color:var(--teal);text-decoration:none}a:hover{text-decoration:underline}button,input{font:inherit;color:inherit}
+header{height:68px;display:flex;align-items:center;gap:30px;border-bottom:1px solid var(--line);padding:0 3vw;background:#fff}
+.brand{display:flex;align-items:center;gap:11px;color:var(--ink);font-size:20px;font-weight:700;letter-spacing:-.6px}.brand:hover{text-decoration:none}
+.brand b{font-size:17px;line-height:34px;width:36px;border-radius:10px 10px 10px 3px;text-align:center;background:var(--teal);color:white}
+header>a:not(.brand){color:var(--muted);font-weight:500;font-size:14px}header small{margin-left:auto;background:var(--wash);padding:3px 10px;border-radius:6px;color:var(--muted)}
+#layout{display:grid;grid-template-columns:266px minmax(0,1fr);height:calc(100dvh - 68px);max-width:1660px;margin:auto}
+aside{border-right:1px solid var(--line);background:var(--wash);display:flex;flex-direction:column;padding:24px 16px 0;min-height:0}
+#search{width:100%;padding:9px 13px;font-size:14px;border-radius:8px;border:1px solid #c8d8d6;outline-color:var(--teal)}
+nav{overflow:auto;padding-bottom:36px;margin:12px -5px 0 0;scrollbar-width:thin}nav a,summary{display:block;padding:6px 11px;border-radius:6px;font-size:14px;cursor:pointer;color:#385259;overflow-wrap:anywhere}
+nav a:hover,summary:hover,nav a.current{color:var(--teal);background:var(--mint);text-decoration:none}
+nav a.current{font-weight:600}summary:before{content:"›";display:inline-block;width:16px;font-weight:600}details[open]>summary:before{transform:rotate(90deg);transform-origin:25% 50%}
+details a{margin-left:14px}nav h4,aside small{color:var(--muted);font-size:12px;letter-spacing:1px;margin:14px 11px 5px}
+nav a span{color:var(--muted);display:block;font:12px/1.6 Consolas,monospace;margin-top:3px}
+main{overflow:auto;scroll-padding:24px;overflow-wrap:anywhere;min-width:0}
+#body{max-width:1180px;margin:auto;display:grid;grid-template-columns:minmax(0,1fr) 188px;gap:36px;padding:32px clamp(26px,3.5vw,68px) 90px}
+article{min-width:0}#toc{position:sticky;top:32px;align-self:start;max-height:76vh;overflow:auto;border-left:1px solid var(--line);padding-left:16px;font-size:13px;scrollbar-width:thin}
+#toc a{display:block;color:var(--muted);padding:4px 0}#toc b{display:block;margin:0 0 8px}
+#crumb{color:var(--muted);font-size:13px;margin-bottom:16px}
+h1,h2,h3{line-height:1.4;letter-spacing:-.4px}h1{font-size:30px;margin:14px 0 18px}h2{margin:34px 0 12px;padding-top:16px;border-top:1px solid var(--line);font-size:20px}h3{font-size:17px;margin:24px 0 10px}
+h2 a,h3 a{visibility:hidden;padding-left:10px;font-size:15px}h2:hover a,h3:hover a{visibility:visible}.target{color:var(--teal);text-decoration:underline;text-decoration-color:#62d5ad;text-underline-offset:6px}
+p{margin:12px 0}blockquote{padding:5px 16px;margin:18px 0;border-left:3px solid #44b695;background:#effaf6}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;padding:10px 13px;border-bottom:1px solid var(--line);vertical-align:top}th{background:var(--wash);color:var(--muted);white-space:nowrap}
+td:first-child{min-width:92px}code{font: .94em/1.65 Consolas,monospace;color:#046050;background:var(--wash);padding:2px 3px;border-radius:4px}
+pre{position:relative;background:#142f37;color:#eefaf5;padding:17px 60px 17px 18px;border-radius:9px;white-space:pre-wrap;word-break:break-word}pre code{color:inherit;background:none;padding:0;font-size:14px}pre button{position:absolute;top:12px;right:10px;cursor:pointer;font-size:12px;background:#28484e;color:white;border:none;border-radius:4px;padding:4px 8px}
+#intro{background:#103c40;color:white;position:relative;isolation:isolate;overflow:hidden;border-radius:16px;padding:30px 34px;margin-bottom:22px}
+#intro:after{content:"";position:absolute;z-index:-1;right:-68px;top:-148px;width:300px;height:300px;transform:rotate(27deg);border:1px solid #4ca48d;box-shadow:0 0 0 25px #164a46,0 0 0 26px #34756b,0 0 0 52px #133f41,0 0 0 53px #2d695e;border-radius:66px}
+#intro b{letter-spacing:2px;color:#90e4c8;font-size:12px}#intro h1{font-size:36px;margin:12px 0 6px}#intro p{margin:6px 0 22px;color:#c9e4df}
+#intro a{display:inline-block;border-radius:7px;background:#9df1cf;padding:7px 16px;font-weight:600;font-size:14px;color:#10443e}#intro a+a{background:#23575b;color:white;margin-left:10px}
+#layout.landing #body{display:block;max-width:1040px}#layout.landing #toc,#layout.landing #crumb{display:none}
+#menu{display:none}
+@media(max-width:1120px){#body{display:block}#toc{display:none}}
+@media(max-width:760px){header{height:58px;gap:15px}header>a:not(.brand),header small{display:none}#menu{display:block;background:var(--wash);font-size:14px;border:1px solid var(--line);padding:5px 10px;border-radius:5px;margin-left:auto}#layout{height:calc(100dvh - 58px);display:flex}aside{display:none}aside.open{display:flex;position:absolute;inset:58px 0 0;z-index:3}main{width:100%}#body{padding:18px 16px 65px}#intro{padding:22px}#intro h1{font-size:28px}#intro:after{opacity:.3}table{display:block;overflow:auto}td,th{min-width:124px;padding:7px}pre{padding-right:48px}article h1{font-size:25px}}
+</style>
+</head>
+<body>
+<header><a class="brand" href="#Documentation/README.md"><b>YL</b>YLFramework</a>
+<a href="#Documentation/GettingStarted/QuickStart.md">快速开始</a><a href="#Documentation/Manual/README.md">使用手册</a><a href="#Documentation/API/README.md">API 参考</a><a href="#Documentation/Samples/README.md">示例</a>
+<small>{{version}}　·　本地预览</small><button id="menu">目录与搜索</button></header>
+<div id="layout"><aside><input type="search" id="search" aria-label="搜索文档" placeholder="搜索类型、方法、中文说明　/"><nav></nav></aside>
+<main><div id="body"><article><div id="crumb"></div><div id="content"></div></article><div id="toc"></div></div></main></div>
+<script>
+const pages=/*PAGES*/;
+const $=s=>document.querySelector(s),nav=$('nav'),search=$('#search'),main=$('main'),content=$('#content');
+const home='Documentation/README.md',api='Documentation/API/',guide='Documentation/Manual/';
+const paths=Object.keys(pages), types=paths.filter(p=>p.startsWith(api)&&!p.endsWith('/README.md'));
+const esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const plain=s=>s.replace(/<[^>]*>/g,' ').replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&').replace(/\s+/g,' ').trim();
+const href=(p,a='')=>'#'+p+(a?'#'+encodeURIComponent(a):'');
+const link=(p,label,a='',note='')=>'<a href="'+esc(href(p,a))+'">'+esc(label)+(note?'<span>'+esc(note)+'</span>':'')+'</a>';
+const groups={Core:'业务与窗口',Foundation:'基础机制',Systems:'系统',Utilities:'通用工具',Editor:'编辑器',Extensions:'选装包'};
+const key=(p)=>p.slice(p.lastIndexOf('/')+1,-3);
+let current='',index=null;
+function sidebar(){
+ const start='Documentation/GettingStarted/';
+ nav.innerHTML='<h4>开始</h4>'+link(home,'文档中心')+link(start+'Installation.md','安装与依赖')+link(start+'QuickStart.md','快速开始')+link('Documentation/Architecture/README.md','架构与装配')+link('Documentation/Samples/README.md','示例')+
+ '<h4>使用手册</h4>'+link(guide+'README.md','模块导航')+Object.entries(groups).map(([folder,name])=>{
+   const prefix=guide+folder+'/';
+   return '<details'+(current.startsWith(prefix)?' open':'')+'><summary>'+name+'</summary>'+paths.filter(p=>p.startsWith(prefix)).map(p=>link(p,pages[p].title)).join('')+'</details>'
+ }).join('')+'<h4>API 参考</h4>'+link(api+'README.md','全部程序集 · {{types}} 个类型')+
+ ['Core.ModuleManager','Events.EventBus','Resource.ResourceScope'].map(t=>link(api+'YLFramework.Runtime/YLFramework.'+t+'.md',t.split('.').pop())).join('')+'<h4>产品</h4>'+link('CHANGELOG.md','版本记录');
+ for(const a of nav.querySelectorAll('a'))if(a.hash===href(current))a.className='current'
+}
+function buildIndex(){
+ const rows=[];
+ for(const p of paths){
+    if(!p.startsWith('Documentation/'))continue;
+    const doc=pages[p],type=types.includes(p);
+    const parts=doc.html.split(/<h[23] id="([^"]+)">/);
+    const name=type?key(p):doc.title;
+    rows.push({p,a:'',title:name,note:type?'API · '+p.split('/')[2]:'使用指南',body:plain(parts[0]).toLowerCase()});
+    for(let i=1;i<parts.length;i+=2){
+       const section=parts[i+1],heading=plain(section.split(/<\/h[23]>/)[0]);
+       const code=section.match(/<pre><code[^>]*>(.*?)<\/code>/s);
+       rows.push({p,a:parts[i],title:(type?doc.title+'.':'')+heading,note:type&&code?plain(code[1]):doc.title,body:plain(section).toLowerCase()})
+    }
+ }
+ return rows
+}
+function query(){
+ const q=search.value.trim().toLowerCase();
+ if(!q){sidebar();return}
+ index??=buildIndex();
+ const words=q.split(/\s+/),hits=[];
+ for(const item of index){
+   const t=item.title.toLowerCase();
+   if(!words.every(w=>t.includes(w)||item.body.includes(w)))continue;
+   const rank=t===q?0:t.endsWith('.'+q)?1:t.startsWith(q)?2:t.includes(q)?3:4;
+   hits.push({...item,rank})
+ }
+ hits.sort((a,b)=>a.rank-b.rank);
+ nav.innerHTML='<h4>'+hits.length+' 项匹配'+(hits.length>100?' · 前 100 项':'')+'</h4>'+hits.slice(0,100).map(v=>link(v.p,v.title,v.a,v.note)).join('');
+ nav.scrollTop=0
+}
+function render(){
+ let [,path,fragment]=location.hash.split('#');
+ if(!Object.hasOwn(pages,path))path=home;
+ const doc=pages[path];current=path;
+ document.title=doc.title+' · YLFramework';
+ $('#layout').classList.toggle('landing',path===home);
+ $('#crumb').innerHTML=link(home,'文档中心')+'　/　'+esc(path.startsWith(api)?'API 参考':doc.title);
+ content.innerHTML=doc.html;
+ if(path===home){
+   content.querySelector('h1').remove();
+   content.querySelector('p').remove();
+   content.insertAdjacentHTML('afterbegin','<div id="intro"><b>UNITY　/　C#　·　{{version}}</b><h1>YLFramework 文档中心</h1><p>{{packages}} 个安装包，{{samples}} 组示例，{{types}} 个 API 类型。按需选择，逐步接入。</p><a href="#Documentation/GettingStarted/QuickStart.md">快速开始　→</a><a href="#Documentation/API/README.md">浏览 API</a></div>')
+ }
+ for(const a of content.querySelectorAll('a[href]')){
+   const raw=a.getAttribute('href');if(/^[a-z]+:/i.test(raw)||raw.startsWith('#Documentation/'))continue;
+   const dest=new URL(raw,'https://local.invalid/'+path),p=decodeURIComponent(dest.pathname.slice(1));
+   if(p==='Documentation/index.html')a.href=href(home);
+   else if(Object.hasOwn(pages,p))a.href=href(p,decodeURIComponent(dest.hash.slice(1)));
+   else a.href='../'+p+dest.hash
+ }
+ for(const pre of content.querySelectorAll('pre')){
+   const b=document.createElement('button');b.textContent='复制';b.onclick=async()=>{
+     try{await navigator.clipboard.writeText(pre.querySelector('code').textContent);b.textContent='已复制'}
+     catch{const range=document.createRange();range.selectNodeContents(pre.querySelector('code'));getSelection().removeAllRanges();getSelection().addRange(range);b.textContent='已选中'}
+     setTimeout(()=>b.textContent='复制',1400)
+   };pre.append(b)
+ }
+ const headers=Array.from(content.querySelectorAll('h2[id],h3[id]'));
+ const repeated=new Set(headers.filter((h,i)=>headers.findIndex(s=>s.innerText===h.innerText)!==i).map(h=>h.innerText));
+ $('#toc').innerHTML=headers.length?'<b>本页目录</b>'+headers.map(h=>{
+   let label=h.innerText;
+   if(path.startsWith(api)&&repeated.has(label)){
+     const sig=h.nextElementSibling?.querySelector('code')?.textContent||'';
+     const pos=sig.indexOf('(');
+     if(pos>0)label+=sig.slice(pos,sig.lastIndexOf(')')+1).replace(/ = default\([^)]*\)/g,'');
+   }
+   return link(path,label,h.id)
+ }).join(''):'';
+ for(const h of headers) h.insertAdjacentHTML('beforeend',link(path,'#',h.id));
+ main.scrollTop=0;
+ const el=fragment&&document.getElementById(decodeURIComponent(fragment));
+ if(el&&content.contains(el)){el.classList.add('target');el.scrollIntoView({block:'start'})}
+ if(!search.value.trim())sidebar()
+}
+$('body').addEventListener('click',e=>{
+ const a=e.target.closest('a');if(!a)return;
+ $('aside').classList.remove('open');
+ if(a.hash&&a.hash===location.hash)render()
+});
+search.oninput=query;$('#menu').onclick=()=>$('aside').classList.toggle('open');
+window.addEventListener('keydown',e=>{
+ if(e.key==='/'&&document.activeElement!==search){e.preventDefault();$('aside').classList.add('open');search.focus();search.select()}
+ if(e.key==='Escape'){search.value='';sidebar();$('aside').classList.remove('open');search.blur()}
+});
+window.onhashchange=render;render()
+</script>
+</body>
+</html>

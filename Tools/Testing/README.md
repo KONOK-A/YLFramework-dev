@@ -168,7 +168,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Clean -Suite Daily
 
 ### Analyzer 源码校验
 
-只在完整源码仓库运行。先按[Analyzer 重建说明](../../PackageSources/com.kano.ylframework/Documentation~/Modules/Attributes.md#重建与验证)准备对应 SDK 和仓库 `Temp` 父目录，再从仓库根依次执行。
+只在完整源码仓库运行。先按[Analyzer 重建说明](../Packaging/README.md#重建与验证)准备对应 SDK 和仓库 `Temp` 父目录，再从仓库根依次执行。
 
 ```powershell
 pwsh -NoLogo -NoProfile -NonInteractive -File Tools/YLFramework.Analyzers/build.ps1 -VerifyDeployment
@@ -254,9 +254,11 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/ResourceUpdates/Invo
 
 ## 工具自检
 
-测试工具合同见 [Test-YLTesting.ps1](Tests/Test-YLTesting.ps1)，格式和分析器见[代码规范](../../PackageSources/com.kano.ylframework/Documentation~/CodingStyle.md#格式工具)。
+测试工具合同见 [Test-YLTesting.ps1](Tests/Test-YLTesting.ps1)，排版约定见[代码规范](../../PackageSources/com.kano.ylframework/Documentation~/CodingStyle.md)。[格式工具](../Packaging/README.md#格式工具)和[分析器重建](../Packaging/README.md#重建与验证)仅适用于开发仓库。
 
 ### 离线文档检查
+
+编写手册和源码 XML 时遵循[文档编写规范](../Documentation/README.md)。[手册模板](../Documentation/ManualTemplate.md)中的完整示例参与下述检查。[API 模板](../Documentation/ApiTemplate.md)演示的 XML 注释需结合实际声明核对。
 
 从仓库根目录运行 [Test-YLDocumentationNoUnity.ps1](Tests/Test-YLDocumentationNoUnity.ps1)。两种检查都不启动 Unity、不执行示例、不写出程序集。
 

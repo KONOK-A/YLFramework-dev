@@ -109,4 +109,4 @@ SO / List / JSON 的提交和恢复边界分别由[通用 Excel 手册](README.m
 - [Gameplay 使用手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.gameplay/Documentation~/README.md)
 - [适配源码与许可入口](../Editor/Gameplay/README.md)
 
-跨包链接指向源码仓库当前文档。
+跨包资料按包 ID 和包内路径定位。

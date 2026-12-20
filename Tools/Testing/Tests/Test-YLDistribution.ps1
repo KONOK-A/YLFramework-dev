@@ -57,13 +57,18 @@ if ($HybridCLR -and ($Backend -cne 'IL2CPP' -or -not $RunPlayer -or -not $Native
 if ($artifact -and $HybridCLR) { throw 'Registry/LocalTarball distribution covers the ordinary main package. Use Integration HybridCLR for SDK compilation; native acceptance remains a separate File/Git workflow.' }
 
 function Get-DistributionPackageContent([string] $Root, [switch] $AllowManagedFingerprint,
-    [ValidateSet('Git', 'Registry', 'LocalTarball')][string] $FingerprintSource = 'Git', [switch] $Unity2022FileCopy) {
+    [ValidateSet('Git', 'Registry', 'LocalTarball')][string] $FingerprintSource = 'Git', [switch] $Unity2022FileCopy, [switch] $ProductSource) {
     $Root = Get-YLTestPath $Root
     if (-not [IO.File]::Exists((Join-Path $Root 'LICENSE.md')) -or [IO.FileInfo]::new((Join-Path $Root 'LICENSE.md')).Length -eq 0) { throw 'Package LICENSE.md is required.' }
-    $scriptMetadata = [Collections.Generic.Dictionary[string, byte[]]]::new([StringComparer]::Ordinal)
+    if ($ProductSource) {
+        . (Join-Path $repository 'Tools/Packaging/Product/Links.ps1')
+        $pipeline = New-YLProductMarkdownPipeline
+    }
+    $stagedFiles = [Collections.Generic.Dictionary[string, byte[]]]::new([StringComparer]::Ordinal)
     $files = [Collections.Generic.SortedDictionary[string, object]]::new([StringComparer]::Ordinal)
     foreach ($file in @(Get-YLTestTreeFiles $Root)) {
         $relative = [IO.Path]::GetRelativePath($Root, $file).Replace('\', '/')
+        if ($ProductSource -and $relative -ceq '.gitattributes') { continue }
         if ($relative -match '^(?:Assets|Packages|ProjectSettings|Library|Temp|obj|bin|Tests|Tools|Settings|\.git|\.kilo|\.kilocode|\.opencode)(?:/|$)' -or
             $relative -match '(?:^|/)(?:AGENTS\.md|\.yl-[^/]+|[^/]+\.(?:csproj|sln|slnx))$') { throw "Unauthorized package content: $relative" }
         $stream = [IO.File]::OpenRead($file)
@@ -75,12 +80,19 @@ function Get-DistributionPackageContent([string] $Root, [switch] $AllowManagedFi
             $stream.Position = 0
             $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
         } finally { $stream.Dispose() }
+        if ($ProductSource -and $relative.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase)) {
+            $key = "Packages/$([IO.Path]::GetFileName($Root))/$relative"
+            $text = Convert-YLProductLinks $key $key ([IO.File]::ReadAllText($file)) @{} $pipeline
+            $bytes = [Text.Encoding]::UTF8.GetBytes($text)
+            $stagedFiles.Add($relative, $bytes)
+            $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+        }
         # 仅 File 验收的自有副本需要模拟 2022 的首次导入。原始字节仍独立计入 inputIdentity。
         if ($Unity2022FileCopy -and $relative.EndsWith('.cs.meta', [StringComparison]::Ordinal)) {
             $bytes = [IO.File]::ReadAllBytes($file)
             $expanded = Get-YLUnity2022ScriptMeta $bytes
             if (-not [object]::ReferenceEquals($bytes, $expanded)) {
-                $scriptMetadata.Add($relative, $expanded)
+                $stagedFiles.Add($relative, $expanded)
                 $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($expanded)).ToLowerInvariant()
             }
         }
@@ -107,7 +119,7 @@ function Get-DistributionPackageContent([string] $Root, [switch] $AllowManagedFi
     if (-not $files.ContainsKey('package.json')) { throw 'The package manifest is missing.' }
     $text = [Text.StringBuilder]::new()
     foreach ($entry in $files.GetEnumerator()) { $null = $text.Append($entry.Key).Append([char]0).Append($entry.Value.sha256).Append("`n") }
-    return [pscustomobject]@{ sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text.ToString()))).ToLowerInvariant(); files = @($files.Values); scriptMetadata = $scriptMetadata }
+    return [pscustomobject]@{ sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text.ToString()))).ToLowerInvariant(); files = @($files.Values); stagedFiles = $stagedFiles }
 }
 
 function Get-DistributionHostPackages([string] $Repository, [object] $EditorProfile, [bool] $HybridCLR) {
@@ -351,13 +363,14 @@ try {
     } elseif ($packageOrigin -cne 'GitRemote') {
         $products = $templates
         foreach ($package in $products) {
-            $inventories[$package.id] = Get-DistributionPackageContent -Root $package.root -Unity2022FileCopy:$expandScriptMeta
+            $inventories[$package.id] = Get-DistributionPackageContent -Root $package.root -Unity2022FileCopy:$expandScriptMeta -ProductSource:($packageOrigin -ceq 'GitFixture')
         }
     }
     $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($relative in @('Tools/Testing/DistributionEntry.cs', 'Tools/Testing/PackageCatalogContract.cs', 'Tools/Packaging/PackageCatalog.json', 'Tools/Testing/Tests/Test-YLDistribution.ps1', 'Tools/Testing/Common/Workspace.ps1',
         'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Results.ps1', 'Tools/Testing/Common/Packages.ps1', 'Tools/Testing/UnityHost.ps1', 'Tools/Testing/TestSuites.json') + $hostPackages.inputs) { $null = $paths.Add($relative) }
     if ($artifact) { $null = $paths.Add('Tools/Packaging/Build-YLRegistryPackages.ps1') }
+    if ($artifact -or $packageOrigin -ceq 'GitFixture') { $null = $paths.Add('Tools/Packaging/Product/Links.ps1') }
     if ($artifact) { foreach ($relative in @('Tools/Testing/RegistryAuthoringEntry.cs', 'Tools/Testing/Common/RegistryAuthoring.ps1')) { $null = $paths.Add($relative) } }
     if ($PackageSource -ceq 'Registry') { foreach ($relative in @('Tools/Testing/RegistryLifecycleEntry.cs', 'Tools/Testing/Common/RegistryLifecycle.ps1')) { $null = $paths.Add($relative) } }
     if (-not $artifact) { foreach ($package in $products) { foreach ($file in $inventories[$package.id].files) { $null = $paths.Add($package.relative + '/' + $file.path) } } }
@@ -366,15 +379,16 @@ try {
     $cache = New-YLTestDirectory -Workspace $workspace -Kind Cache -Key ("D-$($run.id)")
     $hostLeases.Add((Lock-YLTestDirectory -Workspace $workspace -Path $cache.path))
     $stage = Join-Path $cache.path 'Source.git'
+    $stageFolder = if ($packageOrigin -ceq 'GitFixture') { 'Packages' } else { 'PackageSources' }
     if (-not $artifact) {
     $null = [IO.Directory]::CreateDirectory($stage)
     foreach ($package in $products) {
         foreach ($file in $inventories[$package.id].files) {
-            $destination = Join-Path $stage ($package.relative + '/' + $file.path)
+            $destination = Join-Path $stage "$stageFolder/$($package.id)/$($file.path)"
             $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
-            if ($inventories[$package.id].scriptMetadata.ContainsKey($file.path)) {
+            if ($inventories[$package.id].stagedFiles.ContainsKey($file.path)) {
                 $stream = [IO.File]::Open($destination, 'CreateNew', 'Write', 'None')
-                try { $stream.Write($inventories[$package.id].scriptMetadata[$file.path]) } finally { $stream.Dispose() }
+                try { $stream.Write($inventories[$package.id].stagedFiles[$file.path]) } finally { $stream.Dispose() }
             } else {
                 [IO.File]::Copy((Join-Path $package.root $file.path), $destination, $false)
             }
@@ -384,7 +398,7 @@ try {
     if ($packageOrigin -ceq 'GitFixture') {
         $git = (Get-Command git -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
         $commands = @(@('init', '--quiet', $stage), @('-C', $stage, 'rev-parse', '--show-toplevel', '--absolute-git-dir', '--path-format=absolute', '--git-path', 'index'),
-            @('-C', $stage, '-c', 'core.autocrlf=false', 'add', '--', 'PackageSources'),
+            @('-C', $stage, '-c', 'core.autocrlf=false', 'add', '--', 'Packages'),
             @('-C', $stage, '-c', 'user.name=YL Distribution Fixture', '-c', 'user.email=yl-fixture@invalid.local', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Owned UPM fixture'), @('-C', $stage, 'rev-parse', 'HEAD'))
         for ($i = 0; $i -lt $commands.Count; $i++) {
             $start = [Diagnostics.ProcessStartInfo]::new($git); $start.UseShellExecute = $false; $start.WorkingDirectory = $cache.path
@@ -421,8 +435,8 @@ try {
         })
     } else {
     $expectedPackages = @(foreach ($id in $ids) {
-        $root = Join-Path $stage "PackageSources/$id"
-        $dependencies[$id] = if ($PackageSource -ceq 'File') { 'file:' + $root.Replace('\', '/') } else { "$GitRepository`?path=/PackageSources/$id#$GitRevision" }
+        $root = Join-Path $stage "$stageFolder/$id"
+        $dependencies[$id] = if ($PackageSource -ceq 'File') { 'file:' + $root.Replace('\', '/') } else { "$GitRepository`?path=/Packages/$id#$GitRevision" }
         @{ name = $id; version = $versions[$id]; root = $(if ($packageOrigin -ceq 'File') { $root } else { $null }); contentSha256 = $(if ($inventories.ContainsKey($id)) { $inventories[$id].sha256 } else { $null }) }
     })
     $manifestObject = @{ dependencies = $dependencies }
@@ -542,7 +556,7 @@ try {
     }
     $current = Get-YLTestInputIdentity -Repository $repository -Paths @($paths) -Toolchain $toolchain.ToArray() -Profile $profile
     if ($current.sha256 -cne $identity.sha256) { throw 'Distribution source inputs changed during verification.' }
-    foreach ($package in $products) { if ((Get-DistributionPackageContent -Root $package.root -Unity2022FileCopy:$expandScriptMeta).sha256 -cne $inventories[$package.id].sha256) { throw 'Distribution source package inputs changed.' } }
+    foreach ($package in $products) { if ((Get-DistributionPackageContent -Root $package.root -Unity2022FileCopy:$expandScriptMeta -ProductSource:($packageOrigin -ceq 'GitFixture')).sha256 -cne $inventories[$package.id].sha256) { throw 'Distribution source package inputs changed.' } }
     foreach ($package in $summary.packages) {
         $fingerprintSource = if ($package['source'] -ceq 'LocalTarball') { 'LocalTarball' } elseif ($package['source'] -ceq 'Registry') { 'Registry' } else { 'Git' }
         if ((Get-DistributionPackageContent -Root $package['resolvedPath'] -AllowManagedFingerprint:($package['source'] -cin @('Git', 'Registry', 'LocalTarball')) -FingerprintSource $fingerprintSource).sha256 -cne $package['contentSha256']) { throw 'Distribution installed package inputs changed.' }

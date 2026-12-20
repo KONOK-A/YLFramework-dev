@@ -118,7 +118,7 @@ try {
         'Tools/Testing/Common/IntegrationPackageContent.ps1', 'Tools/Testing/Common/Workspace.ps1', 'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Results.ps1',
         'Tools/Testing/Common/Packages.ps1', 'Tools/Testing/UnityHost.ps1', 'Tools/Testing/TestSuites.json', 'Tools/Testing/PackageCatalogContract.cs',
         'Tools/Testing/Common/ResourceAddressablesPlayer.ps1', 'Tools/Testing/Common/ResourceAddressablesHeldExperiment.ps1',
-        'Tools/Packaging/PackageCatalog.json', 'Tools/Packaging/Build-YLRegistryPackages.ps1')
+        'Tools/Packaging/PackageCatalog.json', 'Tools/Packaging/Build-YLRegistryPackages.ps1', 'Tools/Packaging/Product/Links.ps1')
     if (-not $finalArchive) { $helpers += 'Assets/Tests/YLFramework/Acceptance/ResourceAddressables/P0NativeInterop.cs' }
     $identity = Get-YLTestInputIdentity -Repository $source -Paths (@($projection.Keys) + $helpers + $profilePins) `
         -Toolchain (@($Unity) + $module + $packSourcePath + @($packages.path)) -Profile "P0C-$Profile-$Backend-$packHash"

@@ -163,7 +163,7 @@ foreach (var issue in report.Issues)
 
 启动加密会话后再开放 Addressables 与 YL 消费者。纯随包或混合布局可用本地密钥离线读取随包章节；混合布局用 `PrepareRemoteAsync` 显式准备远端，之前保护远端项只报告保守下载量。退出前先归还业务及官方句柄。已按签名协议发行的 Player 可以通过主包事务更新和回滚加密内容。固定交付的应用仍按扩展原入口启动。v1 加密包不能直接读取；停用时恢复官方 Provider 和路径，重新构建，勿在旧密文 URL 发布明文。
 
-先按[安装指南](../../Installation.md#选装远端资源加密)安装，需要组配置、密钥、示例和支持范围时打开扩展自带的 `Documentation~/README.md`，或阅读源码仓库当前的[远端资源加密手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.resource-encryption/Documentation~/README.md)。
+先按[安装指南](../../Installation.md#选装远端资源加密)安装，需要组配置、密钥、示例和支持范围时打开扩展自带的 `Documentation~/README.md`，或阅读[远端资源加密手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.resource-encryption/Documentation~/README.md)。
 
 ## 验收
 

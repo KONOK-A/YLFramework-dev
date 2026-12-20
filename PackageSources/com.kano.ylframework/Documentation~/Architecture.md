@@ -15,15 +15,16 @@
 | `Documentation~` / `Samples~` | 随包手册与可导入样例 |
 | 选装包 | 见[选装能力与包 ID](README.md#选装能力)；程序集依赖见下表 |
 | `Plugins/BouncyCastle/SOURCE.txt` | 仅保留第三方来源记录，不包含运行时 DLL |
-| `Assets/Tests/YLFramework` / `Tools` | 源码仓库的测试和工具，不进入产品包 |
 | `Assets/YLFrameworkData` | 使用工程自己的配置与生成内容，不属于框架包输入 |
 
-`YLFrameworkDev` 场景和宿主 ProjectSettings 用于开发验证。个人编辑器插件按需在本机安装，公开宿主默认依赖只包含项目共享内容。框架包、Resource 发布内容与 HybridCLR 基座是不同交付物，不能相互覆盖或混为一份安装输入。
+框架包、Resource 发布内容与 HybridCLR 基座是不同交付物，不能相互覆盖或混为一份安装输入。
 
 ## 目录与程序集
 
+产品仓库按以下目录分发。开发工程中的包源目录名为 `PackageSources`。
+
 ```text
-PackageSources/
+Packages/
   com.kano.ylframework/
     Runtime/  Foundation/  Core/  Systems/  Utilities/
     Editor/   Foundation/  Core/  Systems/  Common/  Tools/  Help/
@@ -151,6 +152,4 @@ Help 按显式类型与真实编译器 XML 构建索引。`Runtime/csc.rsp` 生�
 
 HybridCLR 复用唯一 ResourceSystem。构建流程完成生成、剥离、metadata、资源发布/部署与 Player 后冻结基线；补丁只读基线，不重新剥离或修改基座。SDK、native、裁剪与基座组成实际执行前置，不是普通包更新就能替换的输入。
 
-运行时先关闭 loader 启动的 Module，再 Dispose loader，最后关闭应用拥有的资源系统。Dispose 不卸载程序集，部分不可逆失败或同进程内容冲突要求重启。Native、EditorSimulation、EditorFast 是不同执行模式，详细用法见源码当前的 [HybridCLR 手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.hybridclr/Documentation~/README.md)。
-
-分层检查、Unity 编译、生命周期、独立安装与 Player 的验证范围见源码仓库的[测试工具说明](https://github.com/KONOK-A/YLFramework-dev/blob/main/Tools/Testing/README.md)。
+运行时先关闭 loader 启动的 Module，再 Dispose loader，最后关闭应用拥有的资源系统。Dispose 不卸载程序集，部分不可逆失败或同进程内容冲突要求重启。Native、EditorSimulation、EditorFast 是不同执行模式，详细用法见[HybridCLR 手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.hybridclr/Documentation~/README.md)。

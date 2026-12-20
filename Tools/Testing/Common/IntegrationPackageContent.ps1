@@ -14,16 +14,27 @@ function Read-YLIntegrationJson([string] $Path) {
     } finally { $reader.Dispose() }
 }
 
-function Get-YLIntegrationPackageContent([string] $Root, [string] $PackageId, [switch] $NormalizeManifest, [switch] $AllowManagedFingerprint,
+function Get-YLIntegrationPackageContent([string] $Root, [string] $PackageId, [switch] $NormalizeManifest, [switch] $AllowManagedFingerprint, [switch] $ProductSource,
     [ValidateSet('Git', 'Registry', 'LocalTarball')][string] $FingerprintSource = 'Git') {
     $Root = Get-YLTestPath $Root
+    if ($ProductSource) {
+        . (Join-Path $PSScriptRoot '../../Packaging/Product/Links.ps1')
+        $pipeline = New-YLProductMarkdownPipeline
+    }
     $metadata = Read-YLIntegrationJson (Join-Path $Root 'package.json')
     if ($null -eq $metadata['name'] -or $metadata['name'].Type -ne [Newtonsoft.Json.Linq.JTokenType]::String -or [string]$metadata['name'] -cne $PackageId -or
         $null -eq $metadata['version'] -or $metadata['version'].Type -ne [Newtonsoft.Json.Linq.JTokenType]::String -or [string]$metadata['version'] -cnotmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Invalid integration package manifest identity.' }
     $files = [Collections.Generic.SortedDictionary[string, object]]::new([StringComparer]::Ordinal)
     foreach ($relative in @(Get-YLIntegrationPackageFiles -Repository $Root -Packages @(@{ id = $PackageId; root = $Root; version = [string]$metadata['version'] }))) {
+        if ($ProductSource -and $relative -ceq '.gitattributes') { continue }
         $path = Join-Path $Root $relative
-        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($ProductSource -and $relative.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase)) {
+            $key = "Packages/$PackageId/$relative"
+            $text = Convert-YLProductLinks $key $key ([IO.File]::ReadAllText($path)) @{} $pipeline
+            $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))).ToLowerInvariant()
+        } else {
+            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
         if ($relative -ceq 'package.json') {
             $manifest = Read-YLIntegrationJson $path
             $fingerprint = $manifest.Property('_fingerprint')

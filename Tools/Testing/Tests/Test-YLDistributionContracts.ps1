@@ -43,7 +43,7 @@ function Invoke-UpmDistributionFixture {
     $fixtureRepository = Join-Path $root 'Repository'
     $null = [IO.Directory]::CreateDirectory($fixtureRepository)
     foreach ($relative in @('DistributionEntry.cs', 'PackageCatalogContract.cs', 'PlayerSmoke.cs', 'HybridCLREntry.cs', 'HybridCLRSmoke.cs', 'UnityHost.ps1', 'TestSuites.json',
-        'Common/Workspace.ps1', 'Common/Process.ps1', 'Common/Results.ps1', 'Common/Packages.ps1', 'Tests/Test-YLDistribution.ps1')) {
+        'Common/Workspace.ps1', 'Common/Process.ps1', 'Common/Results.ps1', 'Common/Packages.ps1', 'Tests/Test-YLDistribution.ps1', '../Packaging/Product/Links.ps1')) {
         $target = Join-Path $fixtureRepository "Tools/Testing/$relative"
         $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
         [IO.File]::Copy((Join-Path $PSScriptRoot "../$relative"), $target)
@@ -149,8 +149,8 @@ function Invoke-UpmDistributionFixture {
                     if ($request.packageOrigin -ceq 'GitFixture') {
                         $uri = [Uri]($locator.Substring(4).Split('?')[0])
                         [IO.Directory]::CreateDirectory($resolvedPath) | Out-Null
-                        foreach ($file in @(Get-YLTestTreeFiles (Join-Path $uri.LocalPath "PackageSources/$id"))) {
-                            $destination = Join-Path $resolvedPath ([IO.Path]::GetRelativePath((Join-Path $uri.LocalPath "PackageSources/$id"), $file))
+                        foreach ($file in @(Get-YLTestTreeFiles (Join-Path $uri.LocalPath "Packages/$id"))) {
+                            $destination = Join-Path $resolvedPath ([IO.Path]::GetRelativePath((Join-Path $uri.LocalPath "Packages/$id"), $file))
                             $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)); [IO.File]::Copy($file, $destination)
                         }
                     } else {
@@ -329,10 +329,10 @@ Test-Case 'UPM Distribution defaults to an owned Git fixture containing only app
     $fixture = Invoke-UpmDistributionFixture -PackageSource Git
     Assert-That ($fixture.summary.packageOrigin -ceq 'GitFixture' -and $fixture.summary.packages[0].source -ceq 'Git' -and $fixture.summary.packages[0].revision -cmatch '^[0-9a-f]{40}$') 'The Git fixture did not bind a full commit.'
     $locator = $fixture.calls[0].manifest.dependencies['com.kano.ylframework']
-    Assert-That ($locator -cmatch '^git\+file:///.+\?path=/PackageSources/com\.kano\.ylframework#[0-9a-f]{40}$') 'The fixture was not installed as a pinned UPM Git subdirectory.'
+    Assert-That ($locator -cmatch '^git\+file:///.+\?path=/Packages/com\.kano\.ylframework#[0-9a-f]{40}$') 'The fixture was not installed as a pinned UPM Git subdirectory.'
     $fixtureRoot = ([Uri]$locator.Substring(4).Split('?')[0]).LocalPath
     $entries = @([IO.Directory]::EnumerateFileSystemEntries($fixtureRoot) | ForEach-Object { [IO.Path]::GetFileName($_) })
-    Assert-That ($entries.Count -eq 2 -and $entries -ccontains '.git' -and $entries -ccontains 'PackageSources') 'The fixture includes host/SDK/MCP inputs.'
+    Assert-That ($entries.Count -eq 2 -and $entries -ccontains '.git' -and $entries -ccontains 'Packages') 'The fixture includes host/SDK/MCP inputs.'
 }
 
 Test-Case 'HybridCLR schema2 receipt distinguishes v2 from repeated v1 and binds actual assembly SHA observations' {
@@ -391,7 +391,7 @@ Test-Case 'HybridCLR schema2 receipt distinguishes v2 from repeated v1 and binds
 Test-Case 'UPM remote Git requests keep their URL and full SHA and cannot substitute local sources' {
     $fixture = Invoke-UpmDistributionFixture -PackageSource Git -Options @{ GitRepository = 'https://example.invalid/yl.git'; GitRevision = ('a' * 40) }
     Assert-That ($fixture.summary.packageOrigin -ceq 'GitRemote' -and $fixture.summary.packages[0].revision -ceq ('a' * 40)) 'A remote request became local fixture evidence.'
-    Assert-That ($fixture.calls[0].manifest.dependencies['com.kano.ylframework'] -ceq ('https://example.invalid/yl.git?path=/PackageSources/com.kano.ylframework#' + ('a' * 40))) 'Remote locator changed or lost the requested SHA.'
+    Assert-That ($fixture.calls[0].manifest.dependencies['com.kano.ylframework'] -ceq ('https://example.invalid/yl.git?path=/Packages/com.kano.ylframework#' + ('a' * 40))) 'Remote locator changed or lost the requested SHA.'
     Assert-That (@($fixture.summary.inputIdentity.files.path | Where-Object { $_.StartsWith('PackageSources/') }).Count -eq 0) 'Remote verification used local product source as its identity.'
     Assert-That ($fixture.calls[0].environment['UPM_CACHE_ROOT'].StartsWith($fixture.root) -and $fixture.calls[0].environment['UPM_GIT_LFS_CACHE_PATH'].StartsWith($fixture.root)) 'A cold remote run inherited the user UPM/LFS cache.'
 }

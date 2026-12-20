@@ -74,7 +74,7 @@
 
 六个 marker 位于 [`Runtime/Core/Attributes/`](../../Runtime/Core/Attributes/)，namespace `YLFramework.Core.RoslynAnalyzers`、程序集 `YLFramework.Runtime`，只提供编译元数据，不执行运行时权限检查。
 
-分析器实现和 SDK 测试位于**源码仓库根**的 `Tools/YLFramework.Analyzers/`，不随 UPM 产品包分发。规则目录源文件 [`Editor/Core/Analyzers/AnalyzerRuleCatalog.cs`](../../Editor/Core/Analyzers/AnalyzerRuleCatalog.cs) 随 Editor 交付，并由 SDK 项目链接编译，供诊断实现与设置/帮助共享规则元数据。包内唯一编译器 DLL 为 [`Runtime/Core/Analyzers/YLFramework.Analyzers.dll`](../../Runtime/Core/Analyzers/YLFramework.Analyzers.dll)。十一项规则默认启用且均为 **Warning**，项目可按 ID 配置严重级别；分析器不依赖 Unity / Core / Workspaces，默认不分析生成代码，缓存仅限当前 compilation。当前不提供 CodeFix，不通过自动修改所有权、生命周期或不可变设计来消除诊断。
+规则目录源文件 [`Editor/Core/Analyzers/AnalyzerRuleCatalog.cs`](../../Editor/Core/Analyzers/AnalyzerRuleCatalog.cs) 随 Editor 交付，并由 SDK 项目链接编译，供诊断实现与设置/帮助共享规则元数据。包内唯一编译器 DLL 为 [`Runtime/Core/Analyzers/YLFramework.Analyzers.dll`](../../Runtime/Core/Analyzers/YLFramework.Analyzers.dll)。十一项规则默认启用且均为 **Warning**，项目可按 ID 配置严重级别；分析器不依赖 Unity / Core / Workspaces，默认不分析生成代码，缓存仅限当前 compilation。当前不提供 CodeFix，不通过自动修改所有权、生命周期或不可变设计来消除诊断。
 
 | ID | 契约与典型修复 |
 |---|---|
@@ -261,17 +261,4 @@ private readonly HashSet<LoadViewArgs> borrowed = new();
 
 ### 重建与验证
 
-以下命令仅适用于包含 `Tools/YLFramework.Analyzers/` 的**完整源码仓库**，从仓库根执行。默认分发包只有 Analyzer DLL 与导入配置，缺少 Tools 时不能在包内运行重建命令，应取得对应版本源码。
-
-要求已安装 PowerShell 与 .NET SDK `10.0.404`；工具内 `global.json` 设置 `rollForward: disable`，脚本也核对精确 SDK 版本。Roslyn 固定 `3.8.0`，Analyzer 目标为 `netstandard2.0`，独立测试目标为 `net10.0`。脚本还要求仓库已有 `Temp/` 父目录。
-
-```powershell
-pwsh -NoLogo -NoProfile -NonInteractive -File "Tools/YLFramework.Analyzers/build.ps1"
-pwsh -NoLogo -NoProfile -NonInteractive -File "Tools/YLFramework.Analyzers/build.ps1" -Deploy
-```
-
-默认执行锁定依赖还原、Release 构建和诊断测试，任一步失败即停止。显式传入 `-Deploy` 才会替换源码仓库的 `PackageSources/com.kano.ylframework/Runtime/Core/Analyzers/YLFramework.Analyzers.dll`，保留原 `.meta`。脚本会核对 GUID、标签、显式引用与平台设置，元数据缺失或不匹配时拒绝部署。部署期间请勿用其他工具写入该 DLL。
-
-构建产物、测试结果与输入指纹放在 `Temp/YLFramework.Analyzers/`。不要向 `Assets` 复制 Roslyn、Immutable 或测试宿主 DLL，也不要直接修改包缓存。部署后还要核对包内 DLL 和哈希、Unity 实际编译诊断及 Player 引用隔离。SDK 测试不能验证 PlayMode 生命周期或目标平台裁剪结果。
-
-分析器随主包接入，无需另装 IDE 插件。仓库验证入口见[测试工具说明](https://github.com/KONOK-A/YLFramework-dev/blob/main/Tools/Testing/README.md)。
+主包已经包含分析器 DLL。使用工程可通过上方的诊断示例验证接入，无需安装 IDE 插件或重建 DLL。重建步骤见开发仓库 `Tools/Packaging` 下的维护说明。

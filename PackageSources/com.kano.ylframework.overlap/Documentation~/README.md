@@ -18,7 +18,7 @@ Overlap 提供同步、调用方缓冲的二维/三维 Query 与 Cast，以及�
 
 Unity 自动加载[内置 Inspector 与场景预览](Detectors.md)。`YLFramework.Overlap.Editor` 中的 Inspector 类型为 `internal`，使用工程无需引用这个程序集。
 
-本包 Runtime 只依赖 Unity 和基础类库，Editor 依赖本包 Runtime 与主包 `YLFramework.Editor`。本地 UPM 与 Git 自有依赖来源见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
+本包 Runtime 只依赖 Unity 和基础类库，Editor 依赖本包 Runtime 与主包 `YLFramework.Editor`。本地 UPM 与 Git 自有依赖来源见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，对应资料随该包提供。
 
 ## 选择入口
 

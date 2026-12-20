@@ -2,6 +2,31 @@
 
 本目录维护 UPM 产品清单、固定提交制品构建和后续发行准备。框架尚未正式发布；存在构建工具和 OpenUPM 模板不表示 Registry 已有可安装版本。日常源码接入见[安装指南](../../PackageSources/com.kano.ylframework/Documentation~/Installation.md)，测试隔离与结果约定见[测试工具说明](../Testing/README.md)。
 
+## 本地产品仓库原型
+
+[Export-YLProduct.ps1](Export-YLProduct.ps1) 把开发工作区的产品内容投影为独立目录。开发仓库是唯一维护源，预览目录供浏览、从磁盘安装和复核。工具不创建 Git 历史、不推送、不打 Tag，也不调用外部包源。
+
+| 目标 | 来源及导出规则 |
+| --- | --- |
+| `CHANGELOG.md`、`LICENSE` | [版本记录](Product/Changes.md)使用同批版本。根许可证逐字节复制。导出器不生成产品根目录的 `README.md`。 |
+| `Packages/<包 ID>/` | 以 [PackageCatalog.json](PackageCatalog.json) 和各包 `files` 为边界，沿用包清单、同版依赖、DLL、GUID 和样例校验。导出真实 DLL，保留源码、资产、`.meta`、第三方声明及 `Samples~/`。根属性防止换行转换，省去包内开发用 LFS 规则。 |
+| `package.json` 和包内 Markdown | 清单直接声明目标仓库 `KONOK-A/YLFramework` 和 `Packages/<包 ID>`。预览和打包都保留同包链接，跨包引用在独立包里标明目标包 ID 和文件位置。目标仓库尚未发布。 |
+| `Documentation/` | 从同一批手册生成入门、架构、主包及选装能力目录。[示例索引](Product/Samples.md)指向包内原件。[文档首页](Product/Home.md)连接使用指南和 API。跨包链接在汇总页内指向对应手册和章节。 |
+| `Documentation/API/` 与 `Documentation/index.html` | Roslyn 按已解析的 Windows 开发宿主配置，从审核过的相同源码编译 Runtime 和 Editor。按程序集和类型生成 Markdown，标出缺失摘要，排除样例程序集、编译器合成成员与第三方 SharpZipLib 源码。HTML 内嵌手册、API 和搜索，源码及样例链接需要保留完整目录。 |
+
+在开发工程根目录使用 PowerShell Core 7.6+，传入已完成包解析和编译的当前 Unity 6 Editor 路径。全量 API 需要 Windows Standalone 支持、HybridCLR 9.0.3、DOTween SDK 与对应宏。先校验输入、产品内链接和标题锚点，全部成功后才写出。单独运行 `-CheckOnly` 可在内存中预检。`-OutputRoot` 须指向开发仓库外、父目录存在的新目录。已有输出一律拒绝，重新预览请选新路径。
+
+```powershell
+$unity = 'G:/Unity Editor/6000.3.27f1/Editor/Unity.exe'
+$export = 'Tools/Packaging/Export-YLProduct.ps1'
+pwsh -NoLogo -NoProfile -NonInteractive -File $export -Unity $unity -CheckOnly
+pwsh -NoLogo -NoProfile -NonInteractive -File $export -Unity $unity -OutputRoot 'G:/Unity/Projects/YLFramework'
+```
+
+**交付规则**　开发目录 `PackageSources/<包 ID>` 仅作来源。[共享打包入口](Build-YLRegistryPackages.ps1) 的 `New-YLProductPackageSet` 审核输入后产生产品文件集合。预览直接读取这份集合，固定提交构建先把它写入隔离的 `Packages/<包 ID>`，再由 npm 打包。Git 依赖使用 `?path=/Packages/<包 ID>#<产品提交>`。来源提交和 CI 生产者仍归开发仓库。工作区预览可能包含未提交修改，不作为正式候选。
+
+使用说明在所属包手册中维护。[链接处理](Product/Links.ps1)按 Markdown 链接节点及其源码位置转换。外部网址、代码示例和普通正文保持原样。开发工程的构建、测试和工具维护操作放在本页，避免导出时按标题删除段落。
+
 ## 清单与包内容
 
 [PackageCatalog.json](PackageCatalog.json) 定义自有包 ID、程序集归属、显式门控和特殊负载；版本、直接依赖及文件白名单读取各包 `package.json`。
@@ -39,7 +64,7 @@ $packageWorkspace = $env:YL_PACKAGE_WORKSPACE
 pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Packaging/Build-YLRegistryPackages.ps1 -Repository $repository -SourceCommit $commit -OutputRoot $packageWorkspace
 ```
 
-源提交须为真实完整 SHA，已有未知目录不会被领养。工具在独立 checkout 中取得该提交并物化 LFS，以隔离的 npm 配置和缓存各打包两次。两次均使用 `npm pack --ignore-scripts --offline`，核对来源包的内容摘要及 npm 报告的 SHA-512 integrity，并验证打包前后来源文件的原始字节保持一致。
+源提交须为真实完整 SHA，已有未知目录不会被领养。工具在独立 checkout 中取得该提交并物化 LFS，以隔离的 npm 配置和缓存各打包两次。两次均使用 `npm pack --ignore-scripts --offline`，核对交付包的内容摘要及 npm 报告的 SHA-512 integrity，并验证打包前后来源和暂存文件的原始字节。
 
 输出 `artifacts/` 包含各包 `<包ID>-<manifest版本>.tgz` 和 `release-manifest.json`。同批版本和自有依赖精确一致，回执记录：
 
@@ -101,6 +126,40 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLDistrib
 - 在新宿主中调用正式生成、Strip AOT、桥接、资源发布/部署和 Player 构建，之后冻结 baseline；不接管主工程配置、Library 或已有基座。
 - Player 使用真实图形设备，两次独立进程复用同一冻结产物。先关闭业务 Module/实例，再释放 loader 与资源；Dispose 不表示程序集已卸载。
 - 缺 Editor 模块、C++ 工具链、已核实原生源、设备或任何阶段失败均不是通过；不能外推移动平台、其他裁剪、任意 AOT 泛型或完整游戏发布。
+
+## 维护开发工程
+
+### 获取源码
+
+在准备放置源码的父目录执行以下命令。
+
+```powershell
+git clone https://github.com/KONOK-A/YLFramework-dev.git YLFrameworkDev
+git -C YLFrameworkDev lfs pull
+```
+
+如果已克隆仓库，先确认 LFS 下载完成。产品包位于 `YLFrameworkDev/PackageSources/`，不需要为了使用框架而打开完整开发宿主。
+
+### 格式工具
+
+在源码仓库根用 PowerShell Core `7.6+` 运行 `pwsh -NoLogo -NoProfile -NonInteractive -File Tools/CodeStyle/Format-YL.ps1 -Mode Check`。Apply 必须用 `-Paths` 限定本任务的仓库相对路径（多路径用空格分隔）。产品包不含 `Tools`。
+
+Check 只查编码和排版，排除第三方实现、生成代码及 HybridCLR 本机测试输入。范围和 SDK 以脚本及版本锁为准。命名、结构、外部契约和可读性需另行审查，行为需测试。Analyzer 的构建与验证见 [Attributes](#重建与验证)。
+
+### 重建与验证
+
+以下命令仅适用于包含 `Tools/YLFramework.Analyzers/` 的**完整源码仓库**，从仓库根执行。默认分发包只有 Analyzer DLL 与导入配置，缺少 Tools 时不能在包内运行重建命令，应取得对应版本源码。
+
+要求已安装 PowerShell 与 .NET SDK `10.0.404`。工具内 `global.json` 设置 `rollForward: disable`，脚本也核对精确 SDK 版本。Roslyn 固定 `3.8.0`，Analyzer 目标为 `netstandard2.0`，独立测试目标为 `net10.0`。脚本还要求仓库已有 `Temp/` 父目录。
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File "Tools/YLFramework.Analyzers/build.ps1"
+pwsh -NoLogo -NoProfile -NonInteractive -File "Tools/YLFramework.Analyzers/build.ps1" -Deploy
+```
+
+默认执行锁定依赖还原、Release 构建和诊断测试，任一步失败即停止。显式传入 `-Deploy` 才会替换源码仓库的 `PackageSources/com.kano.ylframework/Runtime/Core/Analyzers/YLFramework.Analyzers.dll`，保留原 `.meta`。脚本会核对 GUID、标签、显式引用与平台设置，元数据缺失或不匹配时拒绝部署。部署期间请勿用其他工具写入该 DLL。
+
+构建产物、测试结果与输入指纹放在 `Temp/YLFramework.Analyzers/`。不要向 `Assets` 复制 Roslyn、Immutable 或测试宿主 DLL，也不要直接修改包缓存。部署后还要核对包内 DLL 和哈希、Unity 实际编译诊断及 Player 引用隔离。SDK 测试不能验证 PlayMode 生命周期或目标平台裁剪结果。
 
 ## 未来发行步骤
 

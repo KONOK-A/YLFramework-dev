@@ -279,4 +279,4 @@ ProjectSettings/YLFramework/Core/YLFramework.Editor.Buff.BuffSystemSettings.asse
 - [独立 Save 手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.save/Documentation~/README.md)：应用自行选择 DTO 和持久化时机，不自动保存领域运行实例。
 - [公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)与[框架快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)
 
-跨包链接指向源码仓库当前文档。
+跨包资料按包 ID 和包内路径定位。

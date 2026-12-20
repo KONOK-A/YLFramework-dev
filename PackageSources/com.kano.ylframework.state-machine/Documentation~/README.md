@@ -14,7 +14,7 @@
 
 ## 前置与程序集
 
-本地 UPM 与 Git 接入都要为主包和本包指定来源，见源码仓库当前的[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。
+本地 UPM 与 Git 接入都要为主包和本包指定来源，见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。
 
 Runtime 依赖主包 `YLFramework.Runtime`；Editor 依赖本包 Runtime 与主包 `YLFramework.Editor`。在自有 asmdef 下生成的状态脚本也必须引用本包 Runtime，生成器不会替使用工程修改 asmdef。使用 `Assembly-CSharp` 时采用 Runtime 的正常自动引用。
 

@@ -111,7 +111,7 @@ try {
         $root = Join-Path $sandbox ([Guid]::NewGuid().ToString('N'))
         $fixtureRepository = Join-Path $root 'Repository'; $null = [IO.Directory]::CreateDirectory($fixtureRepository)
         foreach ($relative in @('Tests/Test-YLIntegrationPackages.ps1', 'IntegrationEntry.cs', 'PackageCatalogContract.cs', 'Common/Packages.ps1',
-            'Common/IntegrationPackageContent.ps1', 'Common/Workspace.ps1', 'Common/Process.ps1', 'Common/Results.ps1', 'UnityHost.ps1', 'TestSuites.json')) {
+            'Common/IntegrationPackageContent.ps1', '../Packaging/Product/Links.ps1', 'Common/Workspace.ps1', 'Common/Process.ps1', 'Common/Results.ps1', 'UnityHost.ps1', 'TestSuites.json')) {
             $target = Join-Path $fixtureRepository "Tools/Testing/$relative"
             $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
             [IO.File]::Copy((Join-Path $PSScriptRoot "../$relative"), $target)
@@ -252,7 +252,7 @@ try {
             $manifest = [IO.File]::ReadAllText((Join-Path $fixture.state.project 'Packages/manifest.json')) | ConvertFrom-Json -AsHashtable
             $lock = [IO.File]::ReadAllText((Join-Path $fixture.state.project 'Packages/packages-lock.json')) | ConvertFrom-Json -AsHashtable
             foreach ($id in @('com.kano.ylframework', 'com.kano.ylframework.data-assets', 'com.kano.ylframework.excel', 'com.kano.ylframework.gameplay')) {
-                Check ($manifest.dependencies[$id] -ceq ('https://example.invalid/product.git?path=/PackageSources/' + $id + '#' + $sha) -and
+                Check ($manifest.dependencies[$id] -ceq ('https://example.invalid/product.git?path=/Packages/' + $id + '#' + $sha) -and
                     $lock.dependencies[$id].depth -eq 0) 'Git must directly declare every package in the complete closure at depth zero.'
             }
             Check ((@($lock.dependencies['com.kano.ylframework.excel'].dependencies.Keys | Sort-Object) -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.data-assets' -and
@@ -313,7 +313,7 @@ try {
             -not $red.state.request.Contains('dotweenSdkMode') -and $red.summary.playerBuild -ceq 'NotRun' -and $red.summary.playerRuntime -ceq 'NotRun') 'ReddotSave is a package-gated compile graph, not SDK or Player acceptance.'
         $m = Read-YLPackageEvidenceJson (Join-Path $red.state.project 'Packages/manifest.json')
         foreach ($id in @('com.kano.ylframework', 'com.kano.ylframework.reddot', 'com.kano.ylframework.save')) {
-            $locator = if ($origin -ceq 'File') { 'file:../PackageSources/' + $id } else { 'https://example.invalid/product.git?path=/PackageSources/' + $id + '#' + $sha }
+            $locator = if ($origin -ceq 'File') { 'file:../PackageSources/' + $id } else { 'https://example.invalid/product.git?path=/Packages/' + $id + '#' + $sha }
             Check ($m.dependencies[$id] -ceq $locator) 'ReddotSave File/Git must declare its entire exact same-commit closure.'
         }
         foreach ($fault in @('missing-entry-packages', 'scalar-entry-packages', 'typed-entry-packages', 'single-entry-packages', 'reversed-entry-packages', 'joined-entry-packages', 'cache-owner-drift')) {

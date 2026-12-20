@@ -37,7 +37,7 @@ function Fixture([string] $Id) {
     $contents = [Collections.Generic.Dictionary[string, byte[]]]::new([StringComparer]::Ordinal)
     $manifest = @{ name = $Id; version = '0.1.0-preview.1'; displayName = 'Catalog Probe'; description = 'Test-only optional package';
         unity = '2022.3'; unityRelease = '62f3'; license = 'MIT'; author = @{ name = 'Fixture' };
-        repository = @{ type = 'git'; url = 'https://github.com/KONOK-A/YLFramework-dev.git'; directory = "PackageSources/$Id" };
+        repository = @{ type = 'git'; url = 'https://github.com/KONOK-A/YLFramework.git'; directory = "Packages/$Id" };
         files = @('package.json', 'package.json.meta', 'README.md', 'README.md.meta', 'LICENSE.md', 'LICENSE.md.meta', 'Runtime', 'Runtime.meta');
         dependencies = @{ 'com.kano.ylframework' = '0.1.0-preview.1' } }
     Asset $contents 'package.json' (ConvertTo-Json -InputObject $manifest -Depth 15)

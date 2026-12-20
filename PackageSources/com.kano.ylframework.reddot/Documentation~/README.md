@@ -16,7 +16,7 @@
 
 核心程序集引用主包的 `YLFramework.Runtime`，不依赖 Save、Gameplay、Excel，也不额外要求字体或 UI 包。
 
-所有 Manager、来源凭据、已读状态与绑定的操作均须在 Unity 主线程串行使用。包来源与自有依赖配置见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
+所有 Manager、来源凭据、已读状态与绑定的操作均须在 Unity 主线程串行使用。包来源与自有依赖配置见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，对应资料随该包提供。
 
 ## 最小数值用法
 
@@ -142,7 +142,7 @@ public sealed class ReddotExample : MonoBehaviour
 
 遇到校验错误时先保留文件并排查原因，不要把它当作 `Missing` 补写默认值。读取不会自动导入状态、修改计数、创建 Store 或选择槽位。安装 Save 不会启用 PlayerPrefs、后台持久化或全局已读 Store。
 
-具体 Store 生命周期与错误处理见[Save 手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.save/Documentation~/README.md)，该链接指向源码仓库当前文档。
+具体 Store 生命周期与错误处理见[Save 手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.save/Documentation~/README.md)，对应资料随该包提供。
 
 ## 只读诊断
 

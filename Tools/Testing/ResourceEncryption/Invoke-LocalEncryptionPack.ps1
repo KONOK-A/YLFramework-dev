@@ -39,7 +39,8 @@ function Read-Contents([string]$root) {
 try {
     $catalogPath = Join-Path $Source 'Tools/Packaging/PackageCatalog.json'
     $catalog = Read-YLPackageCatalog -Path $catalogPath
-    $profiles = @((Get-YLRegistryPackageSet -Root $sourceRoot -Catalog $catalog) | Where-Object id -CIn @($base,$extension))
+    $raw = @(Get-YLRegistryPackageSet -Root $sourceRoot -Catalog $catalog)
+    $profiles = @(New-YLProductPackageSet -Sources $raw -Catalog $catalog -Destination (Join-Path $out 'Packages') | Where-Object id -CIn @($base,$extension))
     if ($profiles.Count -ne 2) { throw 'The main and optional package inputs are required.' }
     $native = 'Runtime/Plugins/Win64/ylresource_tink.dll'
     $importer = "$native.meta"

@@ -2,12 +2,12 @@
 
 > [文档首页](README.md) · [快速开始](QuickStart.md) · [架构](Architecture.md)
 
-框架尚未正式发布，当前以源码和本地 UPM 包接入为主。使用自己的 Unity 工程，不复制开发宿主的设置和插件。
+框架尚未正式发布，当前以源码和本地 UPM 包接入为主。请在自己的 Unity 工程里安装。
 
 ## 环境与依赖
 
 - 包声明的 Unity 基线为 `2022.3.62f3`，开发宿主为 `6000.3.27f1`；源码按 C# 9 维护。声明基线不等于所有补丁、平台与后端均已验证。
-- 获取源码需要 Git 与 Git LFS。Analyzer 和 Excel 后端等 DLL 必须是真实二进制，不能是 LFS 指针。
+- Analyzer 和 Excel 后端等 DLL 必须是真实二进制，不能是 LFS 指针。
 - 主包声明 Addressables、UGUI、Json.NET 及所用内置 Unity 模块，Registry 依赖由 UPM 解析。不要拷贝同名替身 DLL；实际解析版本以使用工程的 `Packages/packages-lock.json` 为准。
 - DOTween 和 HybridCLR 是显式选择的集成，按对应手册准备 SDK。普通主包接入不要求 MCP、Odin、MiniExcel 或 HybridCLR。
 
@@ -24,21 +24,14 @@ Scriptable Build Pipeline 由 Addressables 引入。安装后在工程锁文件�
 
 ## 获取源码
 
-在准备放置源码的父目录执行：
-
-```powershell
-git clone https://github.com/KONOK-A/YLFramework-dev.git YLFrameworkDev
-git -C YLFrameworkDev lfs pull
-```
-
-如果已克隆仓库，先确认 LFS 下载完成。产品包位于 `YLFrameworkDev/PackageSources/`，不需要为了使用框架而打开完整开发宿主。
+使用产品目录时，将 `YLFramework` 与游戏工程并排放置，以下示例从产品的 `Packages/` 目录安装。若使用开发工程源码，包位于 `PackageSources` 目录，须先取得完整的 Git LFS 文件。只安装单个包时，直接从该包选择 `package.json`。
 
 ## 本地 UPM 接入
 
 ### 最小主包
 
 1. Unity 6 先安装 `com.unity.addressables@5.0.0`。打开自己的 Unity 工程，在 `Window > Package Manager` 中选择 `Add package from disk...`（Unity 版本不同，可能显示为 `Install package from disk...`）。
-2. 选择源码中的 `PackageSources/com.kano.ylframework/package.json`，等待依赖解析和 Unity 编译。
+2. 选择源码中的 `Packages/com.kano.ylframework/package.json`，等待依赖解析和 Unity 编译。
 3. 若业务使用 asmdef，显式引用 `YLFramework.Runtime`；仅 Editor 扩展引用 `YLFramework.Editor`。
 4. 在 Package Manager 的 YLFramework → Samples 导入 [Basic Panels](../Samples~/BasicPanels/README.md) 试用窗口。实例事件入门见[快速开始](QuickStart.md)。
 
@@ -46,7 +39,7 @@ git -C YLFrameworkDev lfs pull
 
 ```text
 Workspace/
-  YLFrameworkDev/PackageSources/...
+  YLFramework/Packages/...
   MyGame/Packages/manifest.json
 ```
 
@@ -56,7 +49,7 @@ Unity 6 将以下两项合并到现有 `dependencies` 中。Unity 2022.3 将示�
 {
   "dependencies": {
     "com.unity.addressables": "5.0.0",
-    "com.kano.ylframework": "file:../../YLFrameworkDev/PackageSources/com.kano.ylframework"
+    "com.kano.ylframework": "file:../../YLFramework/Packages/com.kano.ylframework"
   }
 }
 ```
@@ -91,9 +84,9 @@ Unity 6 将以下两项合并到现有 `dependencies` 中。Unity 2022.3 将示�
 ```json
 {
   "dependencies": {
-    "com.kano.ylframework": "file:../../YLFrameworkDev/PackageSources/com.kano.ylframework",
-    "com.kano.ylframework.data-assets": "file:../../YLFrameworkDev/PackageSources/com.kano.ylframework.data-assets",
-    "com.kano.ylframework.excel": "file:../../YLFrameworkDev/PackageSources/com.kano.ylframework.excel"
+    "com.kano.ylframework": "file:../../YLFramework/Packages/com.kano.ylframework",
+    "com.kano.ylframework.data-assets": "file:../../YLFramework/Packages/com.kano.ylframework.data-assets",
+    "com.kano.ylframework.excel": "file:../../YLFramework/Packages/com.kano.ylframework.excel"
   }
 }
 ```
@@ -103,11 +96,11 @@ Unity 6 将以下两项合并到现有 `dependencies` 中。Unity 2022.3 将示�
 - Excel + Gameplay：同装两者启用 Excel 包内 `YLFramework.Domain.Excel.Editor`，无需全局宏。
 - RedDots + Save：同装两者启用红点包内 `YLFramework.RedDots.Save`；RedDots 核心不强装 Save。
 - DOTween：适配源码在主包中，外置 Standard SDK 和 `DOTWEEN` 都成立后才启用 `YLFramework.Actions.DOTween`，业务 asmdef 需显式引用它。
-- HybridCLR：准备官方 SDK `9.0.3` 与匹配 native 后端；SDK、native 与基座的要求见源码仓库当前的 [HybridCLR 手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.hybridclr/Documentation~/README.md)。主包不自带 SDK。
+- HybridCLR：准备官方 SDK `9.0.3` 与匹配 native 后端；SDK、native 与基座的要求见 [HybridCLR 手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.hybridclr/Documentation~/README.md)。主包不自带 SDK。
 
 ### 选装远端资源加密
 
-普通 Addressables 项目只装主包，不需要加密扩展、加密程序集或原生 DLL。有明确的远端 Bundle 加密需求时，先提供同一批次的主包，再在 Package Manager 选择 `PackageSources/com.kano.ylframework.resource-encryption/package.json`。使用已取得的本地 `.tgz` 时，从同一批次依次安装主包和扩展包，两者均用 `Add package from tarball...`。
+普通 Addressables 项目只装主包，不需要加密扩展、加密程序集或原生 DLL。有明确的远端 Bundle 加密需求时，先提供同一批次的主包，再在 Package Manager 选择 `Packages/com.kano.ylframework.resource-encryption/package.json`。使用已取得的本地 `.tgz` 时，从同一批次依次安装主包和扩展包，两者均用 `Add package from tarball...`。
 
 安装不会启用加密。要使用它，须显式配置随包或 HTTPS 加密组，构建配套 Player 和密文内容，并在应用启动时提供密钥。先读[加密与普通交付的区别](Modules/Resource/Delivery.md#可选的-bundle-加密)，详细步骤见加密包所带的 `Documentation~/README.md`。
 
@@ -115,20 +108,7 @@ Unity 6 将以下两项合并到现有 `dependencies` 中。Unity 2022.3 将示�
 
 适合需要固定远端源码修订而不直接编辑包的工程。Unity 只支持在工程 manifest 中声明 Git 来源，不会通过包内 SemVer 声明自动查找兄弟 Git 包，见 [Unity Git dependencies](https://docs.unity3d.com/2022.3/Documentation/Manual/upm-git.html)。
 
-从源码父目录读取一个**已经存在于远端**的完整提交，生成所需包 URL。例如 Excel 闭包：
-
-```powershell
-$revision = (git -C ./YLFrameworkDev rev-parse --verify HEAD).Trim()
-if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') {
-    throw '需要有效的完整提交 SHA。'
-}
-$packageIds = @('com.kano.ylframework', 'com.kano.ylframework.data-assets', 'com.kano.ylframework.excel')
-foreach ($id in $packageIds) {
-    '"{0}": "https://github.com/KONOK-A/YLFramework-dev.git?path=/PackageSources/{0}#{1}"' -f $id, $revision
-}
-```
-
-将输出作为各条目的值合并到使用工程 `dependencies`，条目之间补 JSON 逗号。各自有包固定同一修订，`?path=` 在 `#` 之前。不要使用短 SHA，Git URL 也无法取得尚未提交或未推送的本地修改。生成 URL 仅确认修订和格式，不代表该提交已完成你的工程与目标平台验证。
+本地预览使用上文的磁盘安装。产品仓库发布后，在工程 manifest 中为每个必需的自有包分别指定同一产品提交。Git 地址格式为 `<产品仓库的 .git 地址>?path=/Packages/<包 ID>#<完整提交 SHA>`，请勿填写开发工程的提交号。以 Excel 为例，需要同时指定主包、DataAssets 和 Excel 三个来源。
 
 HybridCLR 的官方 SDK 还需独立来源。原生构建校验要求使用 Git URL `https://gitee.com/focus-creative-games/hybridclr_unity.git#v9.0.3` 及其锁定提交。即使版本号相同，换用其他来源也无法通过校验。详见该包 `Dependencies.json` 与使用手册。
 
@@ -144,7 +124,7 @@ HybridCLR 的官方 SDK 还需独立来源。原生构建校验要求使用 Git 
 | 现象 | 检查 |
 | --- | --- |
 | 找不到自有依赖包 | 是否为闭包中的每个自有包提供本地/Git 来源，而不是让 UPM 查未发布的版本 |
-| DLL 无法导入或内容像文本 | 检查 Git LFS 是否下载完成，不复制缓存 DLL 代替源码声明 |
+| DLL 无法导入或内容像文本 | 检查产品文件完整性，使用开发仓库时确认 Git LFS 已下载，不复制缓存 DLL 代替源码声明 |
 | 找不到类型或命名空间 | 查看真实 Unity 编译错误，确认业务 asmdef 引用了所属 Runtime；Editor 类型只在 Editor 程序集使用 |
 | 出现重复脚本/程序集 | 是否同时导入了多份源码、Sample 副本或 SDK；只移除已确认的重复输入，保留项目自有修改 |
 | 找不到 Markdown | `Documentation~` 不进入 AssetDatabase，需从包实际磁盘路径打开 |

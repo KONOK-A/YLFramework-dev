@@ -413,4 +413,3 @@ named/direct 解析到同一 Prefab 可共享 Single，但成功实例的租约�
 - 请求完成先检查 `Status/Exception`，不要用 `Progress == 1` 或非空 Panel 引用推断会话仍存活。
 - 自定义输入处理器、业务 ActionMap 与物理输入不自动受标准 UGUI 门禁管理；根据 Panel 状态建立自己的输入边界。
 - Input System / UGUI 私有布局与裁剪变化需在对应 Editor/Player 验证，编译成功不证明实际手势取消或布局行为正确。
-- 源码仓库的自动化与原生输入检查统一见[测试工具说明](https://github.com/KONOK-A/YLFramework-dev/blob/main/Tools/Testing/README.md)，本页不记录阶段结果。

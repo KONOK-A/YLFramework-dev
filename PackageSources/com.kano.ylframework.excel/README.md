@@ -6,7 +6,7 @@
 
 依赖主包、`com.kano.ylframework.data-assets` 与 `com.unity.nuget.newtonsoft-json`。当前从源码以本地 UPM 接入，显式提供全部自有包来源；Git 接入也不能靠 SemVer 声明取得未发布的兄弟包。
 
-安装方式见[公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，基础入门见[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。这些链接指向源码仓库当前文档。
+安装方式见[公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，基础入门见[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。
 
 ## 开始使用
 
