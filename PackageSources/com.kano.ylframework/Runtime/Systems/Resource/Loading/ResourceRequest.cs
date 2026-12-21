@@ -56,10 +56,10 @@ namespace YLFramework.Resource
         private Action _invalidationDetach;
         private ResourceException _reservedAwaitError;
         private bool _isClaimed;
-        private bool _awaitReserved;
-        private bool _awaitContinuationRegistered;
+        private bool _isAwaitReserved;
+        private bool _hasAwaitContinuation;
         private float _progress;
-        private bool _readingProgress;
+        private bool _isReadingProgress;
         internal Action OwnershipEnded;
         internal Action Terminal;
         internal Action ValidateBeforeTake;
@@ -116,7 +116,7 @@ namespace YLFramework.Resource
                     FreezeProgress();
                     return _progress;
                 }
-                SampleProgress(_progressReader, false);
+                SampleProgress(_progressReader, terminalSample: false);
                 return _progress;
             }
         }
@@ -177,7 +177,9 @@ namespace YLFramework.Resource
         {
             CheckThread();
             if (!IsDone)
+            {
                 _progressReader = progress;
+            }
         }
 
         /// <summary>暂存成功结果；请求已结束时立即归还迟到结果，不覆盖原终态。</summary>
@@ -226,23 +228,27 @@ namespace YLFramework.Resource
         {
             var read = _progressReader;
             _progressReader = null;
-            SampleProgress(read, true);
+            SampleProgress(read, terminalSample: true);
         }
 
         private void SampleProgress(Func<float> read, bool terminalSample)
         {
-            if (read == null || _readingProgress)
+            if (read == null || _isReadingProgress)
+            {
                 return;
-            _readingProgress = true;
+            }
+            _isReadingProgress = true;
             try
             {
                 float value = read();
                 if (terminalSample || !IsDone)
+                {
                     _progress = float.IsNaN(value) ? 0 : Mathf.Clamp01(value);
+                }
             }
             finally
             {
-                _readingProgress = false;
+                _isReadingProgress = false;
             }
         }
 
@@ -266,7 +272,9 @@ namespace YLFramework.Resource
             try
             {
                 if (IsDone)
+                {
                     FreezeProgress();
+                }
             }
             finally
             {
@@ -309,7 +317,7 @@ namespace YLFramework.Resource
         public T TakeResult()
         {
             CheckThread();
-            if (_awaitReserved)
+            if (_isAwaitReserved)
             {
                 throw new InvalidOperationException("The result is reserved by this request's single awaiter.");
             }
@@ -327,11 +335,11 @@ namespace YLFramework.Resource
             {
                 throw new ObjectDisposedException(nameof(ResourceRequest<T>));
             }
-            if (_awaitReserved || _isClaimed)
+            if (_isAwaitReserved || _isClaimed)
             {
                 throw new InvalidOperationException("A resource request can transfer its result only once.");
             }
-            _awaitReserved = true;
+            _isAwaitReserved = true;
             return new Awaiter(this);
         }
 
@@ -364,11 +372,11 @@ namespace YLFramework.Resource
                 {
                     throw new ArgumentNullException(nameof(continuation));
                 }
-                if (_request._awaitContinuationRegistered)
+                if (_request._hasAwaitContinuation)
                 {
                     throw new InvalidOperationException("The resource await continuation was already registered.");
                 }
-                _request._awaitContinuationRegistered = true;
+                _request._hasAwaitContinuation = true;
                 _request.Completed += _ => continuation();
             }
 
@@ -486,7 +494,7 @@ namespace YLFramework.Resource
                 _invalidationDetach = _cancel;
                 SetTerminal(ResourceRequestStatus.Invalidated, new ResourceException(ResourceError.SessionUnavailable, "The resource session ended."));
             }
-            else if (_awaitReserved && !_isClaimed)
+            else if (_isAwaitReserved && !_isClaimed)
             {
                 // 生产终态不变；更早的观察者可能在已预约的续体领取前结束会话。
                 if (Status == ResourceRequestStatus.Succeeded)

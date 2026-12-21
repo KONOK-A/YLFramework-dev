@@ -22,7 +22,7 @@ namespace YLFramework.Editor.Skill
         private SkillConfigData _detail;
         private int _selectedCount;
         private int? _pendingSelection;
-        private bool _refresh = true;
+        private bool _isRefreshPending = true;
         /// <summary>发现详情选择变化后等待 Layout 的事件计数，绑定新详情或释放列表时归零。</summary>
         public int idChangeCount;
 
@@ -52,12 +52,12 @@ namespace YLFramework.Editor.Skill
         {
             titleContent = new GUIContent("YL 技能配置", "技能配置窗口");
             minSize = new Vector2(300, 240);
-            _refresh = true;
+            _isRefreshPending = true;
         }
 
         private void OnProjectChange()
         {
-            _refresh = true;
+            _isRefreshPending = true;
             Repaint();
         }
 
@@ -70,7 +70,7 @@ namespace YLFramework.Editor.Skill
         {
             if (SkillListTree != null)
             {
-                SkillListTree.OpenDetails -= ShowDetails;
+                SkillListTree.DetailsRequested -= ShowDetails;
                 SkillListTree.Dispose();
                 SkillListTree = null;
                 SkillConfigDataInspector.Instance.ReleaseSelection();
@@ -109,10 +109,10 @@ namespace YLFramework.Editor.Skill
                 }
                 var state = treeViewStateGroup.Get(item.GetHashCode());
                 SkillListTree = new SkillListTree(state, item);
-                SkillListTree.OpenDetails += ShowDetails;
+                SkillListTree.DetailsRequested += ShowDetails;
                 SkillListTree.Reload();
             }
-            _refresh = false;
+            _isRefreshPending = false;
             Repaint();
         }
 
@@ -131,7 +131,7 @@ namespace YLFramework.Editor.Skill
             {
                 SkillListTree.Reload();
             }
-            _refresh = false;
+            _isRefreshPending = false;
         }
 
         /// <summary>支持从 Inspector 打开后立即定位技能，以及修改技能 ID 后重新选中原条目。</summary>
@@ -141,7 +141,7 @@ namespace YLFramework.Editor.Skill
             if (SkillListTree == null)
             {
                 _pendingSelection = id;
-                _refresh = true;
+                _isRefreshPending = true;
                 Repaint();
                 return;
             }
@@ -160,7 +160,7 @@ namespace YLFramework.Editor.Skill
         /// <summary>在布局阶段刷新技能列表及详情绑定，绘制配表工具栏和当前页面。</summary>
         protected override void OnGUI()
         {
-            if (Event.current.type == EventType.Layout && _refresh)
+            if (Event.current.type == EventType.Layout && _isRefreshPending)
             {
                 RefreshTree();
             }

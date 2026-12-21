@@ -60,8 +60,8 @@ namespace YLFramework.Editor.Buff
                 {
                     if (name[i] == '(')
                     {
-                        string c = name.Substring(i + 1, name.Length - i - 2);
-                        count = int.Parse(c);
+                        string suffix = name.Substring(i + 1, name.Length - i - 2);
+                        count = int.Parse(suffix);
 
                         name = name.Substring(0, i);
                         break;
@@ -71,20 +71,20 @@ namespace YLFramework.Editor.Buff
 
             name = name.TrimEnd();
 
-            string tempName = name;
+            string candidate = name;
 
-            while (IsContainEffectName(tempName))
+            while (IsEffectNameTaken(candidate))
             {
                 count++;
-                tempName = string.Format("{0} ({1})", name, count);
+                candidate = string.Format("{0} ({1})", name, count);
             }
 
-            return tempName;
+            return candidate;
         }
 
 
         /// <summary>检查项目设置登记的效果是否已使用指定显示名。</summary>
-        private static bool IsContainEffectName(string name)
+        private static bool IsEffectNameTaken(string name)
         {
             foreach (var item in BuffSystemSettings.Instance.AllEffectDatas)
             {

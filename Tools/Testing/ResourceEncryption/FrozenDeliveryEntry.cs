@@ -750,8 +750,8 @@ namespace YLFramework.Testing
             schema.ForceUniqueProvider = false;
             SetProvider(schema, typeof(EncryptedAssetBundleProvider));
             var fields = new SerializedObject(group.GetSchema<EncryptedBundleGroupSchema>());
-            fields.FindProperty("_keyId").stringValue = keyId;
-            fields.FindProperty("_deliveryMode").enumValueIndex = embedded ? 1 : 0;
+            fields.FindProperty("keyId").stringValue = keyId;
+            fields.FindProperty("deliveryMode").enumValueIndex = embedded ? 1 : 0;
             fields.ApplyModifiedPropertiesWithoutUndo();
             return group;
         }
@@ -802,7 +802,7 @@ namespace YLFramework.Testing
         private static void PublicDependencies(AddressableAssetGroup group, params string[] guids)
         {
             var schema = new SerializedObject(group.GetSchema<EncryptedBundleGroupSchema>());
-            var values = schema.FindProperty("_publicDependencyGuids");
+            var values = schema.FindProperty("publicDependencyGuids");
             values.arraySize = guids.Length;
             for (int i = 0; i < guids.Length; i++) values.GetArrayElementAtIndex(i).stringValue = guids[i];
             schema.ApplyModifiedPropertiesWithoutUndo();

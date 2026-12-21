@@ -44,10 +44,10 @@ namespace YLFramework.Core
             private bool _isRunning;
             private bool _isCommitting;
             private bool _isFailing;
-            private bool _waitingForOwner;
-            private bool _hostInvalidated;
-            private bool _released;
-            private bool _published;
+            private bool _isWaitingForOwner;
+            private bool _isHostInvalidated;
+            private bool _hasReleasedInputs;
+            private bool _hasPublished;
             internal bool IsBatching;
             internal Action<float> ProgressChanged;
             internal Action BeforeCommit;
@@ -61,7 +61,8 @@ namespace YLFramework.Core
             }
             internal bool IsPending => Status == PanelOpenStatus.Pending;
             internal bool CanCommitThisFrame => !IsAsync || Time.frameCount != _acceptedFrame;
-            private bool CanSettle => !IsPending && !_isResolving && !IsBatching && !_waitingForOwner && !_published;
+            private bool CanSettle => !IsPending && !_isResolving && !IsBatching &&
+                !_isWaitingForOwner && !_hasPublished;
 
             static PanelOperation()
             {
@@ -118,7 +119,7 @@ namespace YLFramework.Core
                     }
 
                     operation.Invalidate(message);
-                    operation._hostInvalidated = true;
+                    operation._isHostInvalidated = true;
                     _hasUnsettledHostInvalidation = true;
                 }
                 if (_hasUnsettledHostInvalidation)
@@ -445,13 +446,13 @@ namespace YLFramework.Core
 
             void IPendingViewRequest.MarkOwnerClosed()
             {
-                _waitingForOwner = true;
+                _isWaitingForOwner = true;
                 Invalidate("Panel owner 生命周期已结束。");
             }
 
             void IPendingViewRequest.ReleaseInvalidatedInputs()
             {
-                if (!_isResolving && !IsBatching && !_hostInvalidated)
+                if (!_isResolving && !IsBatching && !_isHostInvalidated)
                 {
                     ReleaseInputs();
                 }
@@ -459,7 +460,7 @@ namespace YLFramework.Core
 
             void IPendingViewRequest.PublishInvalidation()
             {
-                _waitingForOwner = false;
+                _isWaitingForOwner = false;
                 CompleteIfInterrupted();
             }
 
@@ -492,7 +493,7 @@ namespace YLFramework.Core
                 _hasUnsettledHostInvalidation = false;
                 foreach (var operation in _observedHosts)
                 {
-                    if (!operation._hostInvalidated || operation._published || operations.Contains(operation))
+                    if (!operation._isHostInvalidated || operation._hasPublished || operations.Contains(operation))
                     {
                         continue;
                     }
@@ -538,9 +539,9 @@ namespace YLFramework.Core
                     released = false;
                     foreach (var operation in operations)
                     {
-                        if (!operation.IsPending && !operation._released && !operation._isResolving)
+                        if (!operation.IsPending && !operation._hasReleasedInputs && !operation._isResolving)
                         {
-                            if (operation._hostInvalidated && busyHosts?.Contains(operation._host) == true)
+                            if (operation._isHostInvalidated && busyHosts?.Contains(operation._host) == true)
                             {
                                 _hasUnsettledHostInvalidation = true;
                                 continue;
@@ -560,11 +561,11 @@ namespace YLFramework.Core
                 foreach (var operation in operations)
                 {
                     operation.IsBatching = false;
-                    if (operation._hostInvalidated && busyHosts?.Contains(operation._host) == true)
+                    if (operation._isHostInvalidated && busyHosts?.Contains(operation._host) == true)
                     {
                         _hasUnsettledHostInvalidation = true;
                     }
-                    else if (operation._released && operation.CanSettle)
+                    else if (operation._hasReleasedInputs && operation.CanSettle)
                     {
                         operation.Publish();
                     }
@@ -573,11 +574,11 @@ namespace YLFramework.Core
 
             private void ReleaseInputs()
             {
-                if (_released)
+                if (_hasReleasedInputs)
                 {
                     return;
                 }
-                _released = true;
+                _hasReleasedInputs = true;
                 Owner?.PendingViews.Remove(this);
                 var coroutine = _coroutine;
                 var source = _source;
@@ -621,7 +622,7 @@ namespace YLFramework.Core
 
             private void Publish()
             {
-                _published = true;
+                _hasPublished = true;
                 if (Status == PanelOpenStatus.Succeeded)
                 {
                     try

@@ -42,7 +42,7 @@ namespace YLFramework.Editor.StateMachine
                     return;
                 }
 
-                if (gameObj.activeInHierarchy == false)
+                if (!gameObj.activeInHierarchy)
                 {
                     string path = AssetDatabase.GetAssetPath(gameObj);
                     if (string.IsNullOrEmpty(path)) // 路径不为空说明是预制体

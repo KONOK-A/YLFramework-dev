@@ -30,7 +30,8 @@ namespace YLFramework.Timing
         /// <summary>绑定明确的手动实例；实例关闭后不切换到默认或其他实例。</summary>
         /// <param name="scheduler">由调用方负责推进和释放的手动调度器。</param>
         /// <exception cref="ArgumentNullException">调度器为 null。</exception>
-        public TimerScope(TimerScheduler scheduler) => _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
+        public TimerScope(TimerScheduler scheduler) =>
+            _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
 
         /// <summary>作用域是否已永久关闭。关闭后登记任务会抛出 ObjectDisposedException。</summary>
         public bool IsDisposed
@@ -82,8 +83,8 @@ namespace YLFramework.Timing
         /// <exception cref="ObjectDisposedException">作用域或绑定的调度器已关闭。</exception>
         /// <exception cref="OverflowException">本次截止时间或登记序号溢出。</exception>
         /// <exception cref="ArgumentOutOfRangeException">秒数或秒时钟无效。</exception>
-        public TimerHandle PostNamed(string name, double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
-            Action<TimerCancellationReason> onCancelled = null)
+        public TimerHandle PostNamed(string name, double delay, Action callback = null,
+            TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
             return Schedule(TimerRequest.Delay(delay, callback, clock, onCancelled), name);
@@ -104,7 +105,8 @@ namespace YLFramework.Timing
         /// <exception cref="OverflowException">本次截止时间或登记序号溢出。</exception>
         /// <exception cref="ArgumentOutOfRangeException">首次等待、间隔、次数或秒时钟无效。</exception>
         public TimerHandle PostNamed(string name, double firstDelay, double interval, Action<long> callback = null,
-            int? count = null, TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null)
+            int? count = null, TimerClock clock = TimerClock.Unscaled,
+            Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
             return Schedule(TimerRequest.Repeat(firstDelay, interval, callback, count, clock, onCancelled),
@@ -155,8 +157,8 @@ namespace YLFramework.Timing
         /// <inheritdoc cref="PostNamed(string, double, Action, TimerClock, Action{TimerCancellationReason})"/>
         /// <returns>新任务的句柄。取消通知中若成功登记过同名任务，外层返回默认无效句柄，即使内层任务随后已取消。</returns>
         /// <exception cref="InvalidOperationException">默认执行会话已更换、宿主不可用或帧时钟已耗尽。</exception>
-        public TimerHandle ReplaceNamed(string name, double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
-            Action<TimerCancellationReason> onCancelled = null)
+        public TimerHandle ReplaceNamed(string name, double delay, Action callback = null,
+            TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
             return Schedule(TimerRequest.Delay(delay, callback, clock, onCancelled), name, replace: true);
@@ -168,7 +170,8 @@ namespace YLFramework.Timing
         /// <returns>新任务的句柄。取消通知中若成功登记过同名任务，外层返回默认无效句柄，即使内层任务随后已取消。</returns>
         /// <exception cref="InvalidOperationException">默认执行会话已更换、宿主不可用或帧时钟已耗尽。</exception>
         public TimerHandle ReplaceNamed(string name, double firstDelay, double interval, Action<long> callback = null,
-            int? count = null, TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null)
+            int? count = null, TimerClock clock = TimerClock.Unscaled,
+            Action<TimerCancellationReason> onCancelled = null)
         {
             ValidateName(name);
             return Schedule(TimerRequest.Repeat(firstDelay, interval, callback, count, clock, onCancelled),
@@ -207,10 +210,11 @@ namespace YLFramework.Timing
                 throw new InvalidOperationException("Timer name already exists in this scope: " + name);
             }
 
-            var version = replace ? checked(++_version) : 0;
+            ulong version = 0;
             ulong previousVersion = 0;
             if (replace)
             {
+                version = checked(++_version);
                 _replacements.TryGetValue(name, out previousVersion);
                 _replacements[name] = version;
             }
@@ -221,22 +225,23 @@ namespace YLFramework.Timing
                 {
                     (_scheduler ?? Timer.GetScheduler()).GetDeadline(request);
                     ThrowIfUnavailable();
-                    if (!_replacements.TryGetValue(name, out var validated) || validated != version)
+                    if (!IsCurrentReplacement(name, version))
                     {
                         return default;
                     }
 
                     Cancel(name);
                     ThrowIfUnavailable();
-                    if (!_replacements.TryGetValue(name, out var current) || current != version)
+                    if (!IsCurrentReplacement(name, version))
                     {
                         return default;
                     }
                 }
+
                 var scheduler = _scheduler ?? Timer.GetScheduler();
                 // 取得调度器时可能清理旧宿主，取消通知可重入登记同名任务，返回后必须再次核对版本。
                 ThrowIfUnavailable();
-                if (replace && (!_replacements.TryGetValue(name, out var latest) || latest != version))
+                if (replace && !IsCurrentReplacement(name, version))
                 {
                     return default;
                 }
@@ -260,7 +265,7 @@ namespace YLFramework.Timing
             }
             finally
             {
-                if (replace && _replacements.TryGetValue(name, out var current) && current == version)
+                if (replace && IsCurrentReplacement(name, version))
                 {
                     // 嵌套替换在登记前失败时，保留外层仍合法的投递。成功登记会摘除版本，不能恢复。
                     if (previousVersion != 0)
@@ -274,6 +279,10 @@ namespace YLFramework.Timing
                 }
             }
         }
+
+        /// <summary>取消回调可以重入替换同名任务，只有本次替换仍有效时才能提交或恢复外层版本。</summary>
+        private bool IsCurrentReplacement(string name, ulong version) =>
+            _replacements.TryGetValue(name, out var current) && current == version;
 
         /// <summary>查询本作用域是否仍在管理指定名称的任务，不创建默认宿主。</summary>
         /// <param name="name">本作用域内区分大小写的任务名，不能为 null、空串或纯空白。</param>

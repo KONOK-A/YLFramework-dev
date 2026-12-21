@@ -304,12 +304,12 @@ namespace YLFramework.Editor.Resource
             AddSection("requests", "请求", report.Requests, row =>
                 ($"#{row.Id} {row.Operation} | {row.Key} | {row.Owner} | {row.Status}", row.Error));
             AddSection("scopes", "资源作用域", report.Scopes, row =>
-                ($"{row.Owner} | 租约 {row.LeaseCount} | {(row.Closing ? "正在关闭" : "使用中")}", row.Error));
+                ($"{row.Owner} | 租约 {row.LeaseCount} | {(row.IsClosing ? "正在关闭" : "使用中")}", row.Error));
             AddSection("leases", "资源租约", report.Leases, row =>
-                ($"#{row.Id} {row.Kind} | {row.Key} | {row.Owner} | {(row.Internal ? "内部" : "外部")} · " +
-                (row.Settled ? "已归还" : row.Disposed ? "归还中" : "持有中"), null));
+                ($"#{row.Id} {row.Kind} | {row.Key} | {row.Owner} | {(row.IsInternal ? "内部" : "外部")} · " +
+                (row.IsSettled ? "已归还" : row.IsDisposed ? "归还中" : "持有中"), null));
             AddSection("pools", "预制体池", report.Pools, row =>
-                ($"{row.Key} | {row.Policy} | {row.Scene} | {(row.Retired ? "已停用" : "使用中")} | " +
+                ($"{row.Key} | {row.Policy} | {row.Scene} | {(row.IsRetired ? "已停用" : "使用中")} | " +
                  $"空闲 {row.IdleCount} · 活跃 {row.ActiveCount} · 清理 {row.CleanupCount} · 转换 {row.Transitions}", null));
             AddSection("scenes", "场景操作", report.Scenes, row =>
                 ($"#{row.Sequence} {row.Key} | {row.Owner} | {row.Scene} | {row.State}", row.Error));
@@ -695,16 +695,32 @@ namespace YLFramework.Editor.Resource
 
             private void RefreshStatus()
             {
-                string message = NeedsScan ? "正在筛选…" : Count == 0 ? "暂无记录。" :
-                    MatchCount == 0 ? "没有匹配的记录。" :
-                    _rows.childCount == Limit && MatchCount > Limit
-                        ? $"已显示前 {Limit} 条匹配记录（共 {MatchCount} 条）。"
-                        : "";
+                string message = GetStatusMessage();
                 if (_status.text != message)
                 {
                     _status.text = message;
                     _status.style.display = message.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
                 }
+            }
+
+            private string GetStatusMessage()
+            {
+                if (NeedsScan)
+                {
+                    return "正在筛选…";
+                }
+                if (Count == 0)
+                {
+                    return "暂无记录。";
+                }
+                if (MatchCount == 0)
+                {
+                    return "没有匹配的记录。";
+                }
+
+                return _rows.childCount == Limit && MatchCount > Limit
+                    ? $"已显示前 {Limit} 条匹配记录（共 {MatchCount} 条）。"
+                    : "";
             }
 
             private static bool Contains(string text, string filter) =>

@@ -226,24 +226,23 @@ namespace YLFramework.Editor.StateMachine
 
             StateNodes.Clear();
 
-            List<FsmStateNodeData> datas = Context.Instance.GetCurrentShowStateNodeData();
+            var states = Context.Instance.GetCurrentShowStateNodeData();
 
-            if (datas == null || datas.Count == 0)
+            if (states == null || states.Count == 0)
             {
                 Transition.OnTransitionSelection(null);
                 return;
             }
 
-
-            foreach (var item in datas)
+            foreach (var state in states)
             {
-                if (item == null || string.IsNullOrEmpty(item.name) || StateNodes.ContainsKey(item.name))
+                if (state == null || string.IsNullOrEmpty(state.name) || StateNodes.ContainsKey(state.name))
                 {
                     continue;
                 }
 
-                var node = AddNode(item);
-                if (GetPrefsSelection(item.name))
+                var node = AddNode(state);
+                if (GetPrefsSelection(state.name))
                 {
                     AddToSelection(node);
                 }
@@ -646,7 +645,7 @@ namespace YLFramework.Editor.StateMachine
         {
             Vector2 mousePosition = (Vector2)(action.userData);
             Vector2 position = contentViewContainer.WorldToLocal(mousePosition);
-            CreateState(false, position);
+            CreateState(isSubStateMachine: false, position);
         }
 
         /// <summary>将菜单鼠标位置转换到内容坐标，创建子状态机容器及内部导航节点。</summary>
@@ -655,7 +654,7 @@ namespace YLFramework.Editor.StateMachine
         {
             Vector2 mousePosition = (Vector2)(action.userData);
             Vector2 position = contentViewContainer.WorldToLocal(mousePosition);
-            CreateState(true, position);
+            CreateState(isSubStateMachine: true, position);
         }
 
         internal void CreateAtViewCenter(bool isSubStateMachine)
@@ -692,37 +691,36 @@ namespace YLFramework.Editor.StateMachine
 
             if (states != null)
             {
-                bool isAllBuildIn = true;
+                bool hasOnlyBuiltInStates = true;
                 foreach (var item in states)
                 {
                     if (!item.isBuiltInState)
                     {
-                        isAllBuildIn = false;
+                        hasOnlyBuiltInStates = false;
                         break;
                     }
                 }
-                if (isAllBuildIn)
+                if (hasOnlyBuiltInStates)
                 {
                     isDefaultState = true;
                 }
             }
 
-
-            List<string> parents = new List<string>();
+            var parents = new List<string>();
             parents.AddRange(Context.Instance.Layers);
 
-            FsmStateNodeData state = FsmStateNodeFactory.CreateStateNode(controller, rect, isDefaultState, isSubStateMachine, parents);
+            var state = FsmStateNodeFactory.CreateStateNode(controller, rect, isDefaultState,
+                isSubStateMachine, parents);
 
             if (isSubStateMachine)
             {
-                Rect r = new Rect(0, 300, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
-                CreateSubState(controller, FsmConst.EntryState, state, parents, r, FsmConst.EntryState);
-                r = new Rect(0, 100, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
-                CreateSubState(controller, FsmConst.AnyState, state, parents, r, FsmConst.AnyState);
-                r = new Rect(600, 300, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
-                CreateSubState(controller, FsmConst.Up, state, parents, r, FsmConst.Up);
+                var entryRect = new Rect(0, 300, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
+                CreateBuiltInNode(controller, state, parents, FsmConst.EntryState, entryRect);
+                var anyStateRect = new Rect(0, 100, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
+                CreateBuiltInNode(controller, state, parents, FsmConst.AnyState, anyStateRect);
+                var upRect = new Rect(600, 300, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
+                CreateBuiltInNode(controller, state, parents, FsmConst.Up, upRect);
             }
-
 
             RefreshNodes();
         }
@@ -752,23 +750,24 @@ namespace YLFramework.Editor.StateMachine
             }
         }
 
-        /// <summary>复制并追加新容器的祖先链，以完整路径命名并创建一个内部内置节点。</summary>
-        private void CreateSubState(RuntimeFsmController controller, string name, FsmStateNodeData state, List<string> parents, Rect rect, string buildInName)
+        /// <summary>每个内置节点独立持有祖先链，以完整路径作为配置内唯一的节点名。</summary>
+        private static void CreateBuiltInNode(RuntimeFsmController controller, FsmStateNodeData container,
+            List<string> parents, string builtInName, Rect rect)
         {
-            List<string> parentsTemp = new List<string>();
-            parentsTemp.AddRange(parents);
-            parentsTemp.Add(state.name);
+            var childParents = new List<string>();
+            childParents.AddRange(parents);
+            childParents.Add(container.name);
 
-            StringBuilder stringBuilder = new StringBuilder();
-            for (int i = 0; i < parentsTemp.Count; i++)
+            var nodePath = new StringBuilder();
+            for (int i = 0; i < childParents.Count; i++)
             {
-                stringBuilder.Append(parentsTemp[i]);
-                stringBuilder.Append("/");
+                nodePath.Append(childParents[i]);
+                nodePath.Append("/");
             }
-            stringBuilder.Append(name);
-            FsmStateNodeFactory.CreateStateNode(controller, stringBuilder.ToString(), rect, false, false, parentsTemp, true, buildInName);
+            nodePath.Append(builtInName);
+            FsmStateNodeFactory.CreateStateNode(controller, nodePath.ToString(), rect, defaultState: false,
+                parent: childParents, isBuiltInState: true, builtInStateName: builtInName);
         }
-
 
         /// <summary>登记连线来源并进入预览模式，不立即创建过渡数据。</summary>
         /// <param name="node">当前浏览层内的有效来源视图，允许 Any State。忽略 Entry、Up、失效节点和播放期间的请求。</param>
@@ -867,13 +866,13 @@ namespace YLFramework.Editor.StateMachine
                 return false;
             }
 
-            bool v = EditorPrefs.GetBool(key, false);
-            if (v)
+            bool shouldSelect = EditorPrefs.GetBool(key, false);
+            if (shouldSelect)
             {
                 EditorPrefs.DeleteKey(key);
             }
 
-            return v;
+            return shouldSelect;
         }
 
         /// <summary>记录下一次图重建需要恢复的节点选择，供脚本编译重载后继续检查。</summary>

@@ -15,11 +15,16 @@ namespace YLFramework.Editor.Help
         private const string WindowTitle = "YL 框架帮助";
         private const string SearchControl = "ProjectHelpSearch";
         private const string MemberSearchControl = "ProjectHelpMemberSearch";
+        private const double CopyFeedbackDurationSeconds = 1.6;
         private const float SplitterWidthPoints = 6f;
         private const float MinReaderWidthPoints = 480f;
         private const float MinSidebarWidthPoints = 160f;
         private const float MaxSidebarWidthPoints = 360f;
         private const float ReaderInsetPoints = 8f;
+        // 页签索引随窗口状态序列化，与下方的标题和搜索提示保持同序。
+        private const int GuideTab = 0;
+        private const int ApiTab = 1;
+        private const int AboutTab = 2;
         private static readonly string[] _tabs = { "使用指南", "API 参考", "关于" };
         private static readonly string[] _memberGroups = { "构造函数", "属性", "事件", "字段与常量", "枚举值", "方法", "扩展方法" };
         private static readonly GUIContent[] _searchHints =
@@ -125,7 +130,7 @@ namespace YLFramework.Editor.Help
         private readonly Dictionary<string, Vector2> _codeScroll = new Dictionary<string, Vector2>();
         private readonly Stack<Navigation> _history = new Stack<Navigation>();
         private string _copiedKey;
-        private double _copyUntil;
+        private double _copyFeedbackUntilSeconds;
         private bool _revealInNav;
         private float _navViewportHeight;
 
@@ -181,7 +186,7 @@ namespace YLFramework.Editor.Help
             _visibleTypes = Array.Empty<HelpApiType>();
             _memberFiltered = Array.Empty<HelpApiMember>();
             search = guideId = apiId = aboutId = "";
-            tab = 0;
+            tab = GuideTab;
             _isDirectoryVisible = false;
             _navScroll = _readerScroll = Vector2.zero;
             collapsedGroups.Clear();
@@ -282,7 +287,7 @@ namespace YLFramework.Editor.Help
             _apiSections.Clear();
             _apiSummaryExpanded.Clear();
             _highlights.Clear();
-            tab = Mathf.Clamp(tab, 0, 2);
+            tab = Mathf.Clamp(tab, GuideTab, AboutTab);
             if (!hasInitializedGroups)
             {
                 collapsedGroups.AddRange((_module?.CollapsedGuideGroups ?? Array.Empty<string>()).Select(group => "guide:" + group));
@@ -335,6 +340,18 @@ namespace YLFramework.Editor.Help
 
         private void OnLostFocus() => ReleaseSplitter();
 
+        private bool IsCopyFeedbackVisible(string key) =>
+            _copiedKey == key && EditorApplication.timeSinceStartup < _copyFeedbackUntilSeconds;
+
+        private void CopyToClipboard(string text, string key, string confirmation)
+        {
+            EditorGUIUtility.systemCopyBuffer = text;
+            _copiedKey = key;
+            _copyFeedbackUntilSeconds = EditorApplication.timeSinceStartup + CopyFeedbackDurationSeconds;
+            ShowNotification(new GUIContent(confirmation));
+            Repaint();
+        }
+
         /// <summary>在复制提示有效期间驱动重绘，到期后清除按钮反馈。</summary>
         private void OnInspectorUpdate()
         {
@@ -343,7 +360,7 @@ namespace YLFramework.Editor.Help
                 return;
             }
 
-            if (EditorApplication.timeSinceStartup >= _copyUntil)
+            if (EditorApplication.timeSinceStartup >= _copyFeedbackUntilSeconds)
             {
                 _copiedKey = null;
             }

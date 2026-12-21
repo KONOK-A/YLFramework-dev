@@ -202,7 +202,7 @@ namespace YLFramework.Skill
         }
 
         /// <summary>是否允许通过 <see cref="Cancel"/> 主动取消。强制中断不受此开关限制。</summary>
-        public bool ActiveCancellation
+        public bool AllowCancellation
         {
             get
             {
@@ -456,7 +456,7 @@ namespace YLFramework.Skill
         /// <summary>允许主动取消且正在施放时调用 <see cref="Interrupt"/>，否则无操作。</summary>
         public void Cancel()
         {
-            if (ActiveCancellation && IsReleasing)
+            if (AllowCancellation && IsReleasing)
             {
                 Interrupt();
             }
@@ -552,7 +552,7 @@ namespace YLFramework.Skill
         /// <summary>从当前配置副本恢复主动取消开关。</summary>
         public void ResetActiveCancellation()
         {
-            ActiveCancellation = SkillData.allowCancellation;
+            AllowCancellation = SkillData.allowCancellation;
         }
 
         /// <summary>从配置副本重建运行设置，清空全部基类回调与计时，并开启新的挂接版本。</summary>

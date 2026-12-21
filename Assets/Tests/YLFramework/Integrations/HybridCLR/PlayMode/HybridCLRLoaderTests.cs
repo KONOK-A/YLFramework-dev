@@ -633,7 +633,7 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             Assert.That(ledger.LeaseCount, Is.EqualTo(1));
             var lease = ledger.Leases.Single();
             Assert.That(lease.Key, Is.EqualTo(ManifestKey));
-            Assert.That(lease.Internal || lease.Disposed || lease.Settled, Is.False);
+            Assert.That(lease.IsInternal || lease.IsDisposed || lease.IsSettled, Is.False);
         }
 
         // Only completion timing is substituted. The locator, operations, handles and DLL bytes are real.

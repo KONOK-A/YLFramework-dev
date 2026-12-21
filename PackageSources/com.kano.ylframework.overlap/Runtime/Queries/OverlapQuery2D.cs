@@ -80,29 +80,32 @@ namespace YLFramework.Overlap
         private static OverlapQueryResult2D QueryCore(PhysicsScene2D scene, in OverlapShape2D shape,
             in OverlapFilter2D filter, Collider2D[] results, OverlapQueryWorkspace2D workspace)
         {
-            bool sector = shape.Kind == OverlapShapeKind2D.Sector;
-            if (sector && workspace == null)
+            bool isSector = shape.Kind == OverlapShapeKind2D.Sector;
+            if (isSector && workspace == null)
             {
                 Array.Clear(results, 0, results.Length);
                 return new OverlapQueryResult2D(0, 0, OverlapQueryStatus.Invalidated,
                     OverlapQueryInvalidationReason.WorkspaceRequired);
             }
-            bool validScene = scene.IsValid();
-            if (!validScene || (filter.ContactFilter.useTriggers && !Physics2D.queriesHitTriggers))
+            bool isSceneValid = scene.IsValid();
+            if (!isSceneValid || (filter.ContactFilter.useTriggers && !Physics2D.queriesHitTriggers))
             {
                 Array.Clear(results, 0, results.Length);
                 return new OverlapQueryResult2D(0, 0, OverlapQueryStatus.Invalidated,
-                    validScene ? OverlapQueryInvalidationReason.TriggerQueriesDisabled : OverlapQueryInvalidationReason.InvalidScene);
+                    isSceneValid
+                        ? OverlapQueryInvalidationReason.TriggerQueriesDisabled
+                        : OverlapQueryInvalidationReason.InvalidScene);
             }
             float broadRadius = 0;
-            if (sector && !workspace.TryBroadRadius(shape.OuterRadius, out broadRadius))
+            if (isSector && !workspace.TryBroadRadius(shape.OuterRadius, out broadRadius))
             {
                 Array.Clear(results, 0, results.Length);
                 return new OverlapQueryResult2D(0, 0, OverlapQueryStatus.Invalidated,
                     OverlapQueryInvalidationReason.InvalidGeometry);
             }
-            int rawCount = sector ? RawCircle(scene, shape.Center, broadRadius, filter.ContactFilter, results) :
-                QueryRaw(scene, shape, filter.ContactFilter, results);
+            int rawCount = isSector
+                ? RawCircle(scene, shape.Center, broadRadius, filter.ContactFilter, results)
+                : QueryRaw(scene, shape, filter.ContactFilter, results);
             // 完整性取决于原生候选是否饱和。即使随后剔除了环内孔中的全部对象，也不能断言没有漏项。
             var status = rawCount == results.Length ? OverlapQueryStatus.MayBeTruncated : OverlapQueryStatus.Complete;
             int count = 0;
@@ -110,7 +113,7 @@ namespace YLFramework.Overlap
             {
                 if (filter.Allows(results[i]))
                 {
-                    if (sector)
+                    if (isSector)
                     {
                         var reason = workspace.Intersects(results[i], shape, out bool hit);
                         if (reason != OverlapQueryInvalidationReason.None)
@@ -129,23 +132,23 @@ namespace YLFramework.Overlap
             // 单形状重叠按碰撞体返回。按刚体分组时先按身份、距离、实例 ID 排序，每组首项就是要保留的代表。
             if (filter.GroupByRigidbody)
             {
-                OverlapQuerySorter.Sort(results, count, new ColliderComparer(shape.Center, true));
-                int unique = 0;
-                int previous = 0;
+                OverlapQuerySorter.Sort(results, count, new ColliderComparer(shape.Center, byIdentity: true));
+                int uniqueCount = 0;
+                int previousIdentity = 0;
                 for (int i = 0; i < count; i++)
                 {
                     int identity = Identity(results[i]);
-                    if (unique == 0 || identity != previous)
+                    if (uniqueCount == 0 || identity != previousIdentity)
                     {
-                        results[unique++] = results[i];
-                        previous = identity;
+                        results[uniqueCount++] = results[i];
+                        previousIdentity = identity;
                     }
                 }
-                count = unique;
+                count = uniqueCount;
             }
             if (filter.SortByDistance)
             {
-                OverlapQuerySorter.Sort(results, count, new ColliderComparer(shape.Center, false));
+                OverlapQuerySorter.Sort(results, count, new ColliderComparer(shape.Center, byIdentity: false));
             }
             Array.Clear(results, count, results.Length - count);
             return new OverlapQueryResult2D(count, rawCount, status);
@@ -189,12 +192,14 @@ namespace YLFramework.Overlap
                 return new OverlapQueryResult2D(0, 0, OverlapQueryStatus.Invalidated,
                     OverlapQueryInvalidationReason.UnsupportedCast);
             }
-            bool validScene = scene.IsValid();
-            if (!validScene || (filter.ContactFilter.useTriggers && !Physics2D.queriesHitTriggers))
+            bool isSceneValid = scene.IsValid();
+            if (!isSceneValid || (filter.ContactFilter.useTriggers && !Physics2D.queriesHitTriggers))
             {
                 Array.Clear(results, 0, results.Length);
                 return new OverlapQueryResult2D(0, 0, OverlapQueryStatus.Invalidated,
-                    validScene ? OverlapQueryInvalidationReason.TriggerQueriesDisabled : OverlapQueryInvalidationReason.InvalidScene);
+                    isSceneValid
+                        ? OverlapQueryInvalidationReason.TriggerQueriesDisabled
+                        : OverlapQueryInvalidationReason.InvalidScene);
             }
             int rawCount = CastRaw(scene, shape, direction, distance, filter.ContactFilter, results);
             var status = rawCount == results.Length ? OverlapQueryStatus.MayBeTruncated : OverlapQueryStatus.Complete;
@@ -208,23 +213,23 @@ namespace YLFramework.Overlap
             }
             if (filter.GroupByRigidbody)
             {
-                OverlapQuerySorter.Sort(results, count, new HitComparer(true));
-                int unique = 0;
-                int previous = 0;
+                OverlapQuerySorter.Sort(results, count, new HitComparer(byIdentity: true));
+                int uniqueCount = 0;
+                int previousIdentity = 0;
                 for (int i = 0; i < count; i++)
                 {
                     int identity = Identity(results[i].collider);
-                    if (unique == 0 || identity != previous)
+                    if (uniqueCount == 0 || identity != previousIdentity)
                     {
-                        results[unique++] = results[i];
-                        previous = identity;
+                        results[uniqueCount++] = results[i];
+                        previousIdentity = identity;
                     }
                 }
-                count = unique;
+                count = uniqueCount;
             }
             if (filter.SortByDistance)
             {
-                OverlapQuerySorter.Sort(results, count, new HitComparer(false));
+                OverlapQuerySorter.Sort(results, count, new HitComparer(byIdentity: false));
             }
             Array.Clear(results, count, results.Length - count);
             return new OverlapQueryResult2D(count, rawCount, status);
@@ -334,18 +339,24 @@ namespace YLFramework.Overlap
             {
                 if (_byIdentity)
                 {
-                    int identity = Identity(left).CompareTo(Identity(right));
-                    if (identity != 0)
+                    int identityComparison = Identity(left).CompareTo(Identity(right));
+                    if (identityComparison != 0)
                     {
-                        return identity;
+                        return identityComparison;
                     }
                 }
                 if (!left || !right)
                 {
                     return (left ? 1 : 0).CompareTo(right ? 1 : 0);
                 }
-                int distance = DistanceSquared(left.bounds.ClosestPoint(_center)).CompareTo(DistanceSquared(right.bounds.ClosestPoint(_center)));
-                return distance != 0 ? distance : left.GetInstanceID().CompareTo(right.GetInstanceID());
+                int distanceComparison = DistanceSquared(left.bounds.ClosestPoint(_center))
+                    .CompareTo(DistanceSquared(right.bounds.ClosestPoint(_center)));
+                if (distanceComparison != 0)
+                {
+                    return distanceComparison;
+                }
+
+                return left.GetInstanceID().CompareTo(right.GetInstanceID());
             }
 
             private double DistanceSquared(Vector2 point)
@@ -364,18 +375,25 @@ namespace YLFramework.Overlap
 
             public int Compare(RaycastHit2D left, RaycastHit2D right)
             {
-                var a = left.collider;
-                var b = right.collider;
+                var leftCollider = left.collider;
+                var rightCollider = right.collider;
                 if (_byIdentity)
                 {
-                    int identity = Identity(a).CompareTo(Identity(b));
-                    if (identity != 0)
+                    int identityComparison = Identity(leftCollider).CompareTo(Identity(rightCollider));
+                    if (identityComparison != 0)
                     {
-                        return identity;
+                        return identityComparison;
                     }
                 }
-                int distance = left.distance.CompareTo(right.distance);
-                return distance != 0 ? distance : (a ? a.GetInstanceID() : 0).CompareTo(b ? b.GetInstanceID() : 0);
+                int distanceComparison = left.distance.CompareTo(right.distance);
+                if (distanceComparison != 0)
+                {
+                    return distanceComparison;
+                }
+
+                int leftId = leftCollider ? leftCollider.GetInstanceID() : 0;
+                int rightId = rightCollider ? rightCollider.GetInstanceID() : 0;
+                return leftId.CompareTo(rightId);
             }
         }
     }

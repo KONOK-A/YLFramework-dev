@@ -12,7 +12,7 @@ namespace YLFramework.Analyzers
         {
             context.CancellationToken.ThrowIfCancellationRequested();
             var type = context.Operation.Type;
-            var marker = symbols.Marked(type, 3, context.CancellationToken);
+            var marker = symbols.Marked(type, AnalyzerSymbols.DisableNewMarker, context.CancellationToken);
             if (marker.attribute == null)
             {
                 return;
@@ -29,7 +29,7 @@ namespace YLFramework.Analyzers
                 }
             }
 
-            context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.Rules[3], context.Operation.Syntax.GetLocation(),
+            context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.DisableNewRule, context.Operation.Syntax.GetLocation(),
                 "类型 '" + AnalyzerSymbols.Display(type) + "' 的构造受 '" + AnalyzerSymbols.Display(marker.type) +
                 "' 约束；请使用正式静态工厂，不要在外部直接 new，也不要以派生类型绕过生命周期。" + symbols.Reason(marker.attribute)));
         }
@@ -96,7 +96,7 @@ namespace YLFramework.Analyzers
                 return null;
             }
 
-            return Diagnostic.Create(CoreUsageAnalyzer.Rules[4], location,
+            return Diagnostic.Create(CoreUsageAnalyzer.MethodLocalOnlyRule, location,
                 "成员 '" + AnalyzerSymbols.Display(member) + "' 持有仅限方法借用的类型。存储路径：" +
                 AnalyzerSymbols.Display(member) + " → " + witness + "。请仅在方法借用窗口使用，不保存到字段或属性，回收后不再使用旧引用。");
         }

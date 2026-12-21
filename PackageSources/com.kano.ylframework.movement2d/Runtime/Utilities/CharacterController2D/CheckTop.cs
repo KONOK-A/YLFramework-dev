@@ -1,6 +1,3 @@
-using System.Collections;
-using System.Collections.Generic;
-using System.Reflection;
 using UnityEngine;
 
 namespace YLFramework.Character2D
@@ -21,7 +18,7 @@ namespace YLFramework.Character2D
 
         private float _timeInterval = 1.0f / 10.0f; // 每秒最多检测10次
 
-        private int _contactsCount;
+        private int _contactCount;
 
         /// <summary>最近一次接触数组的触顶判定，不要求公开的顶部投射检测已开启。</summary>
         public bool IsTopByContact
@@ -31,19 +28,19 @@ namespace YLFramework.Character2D
 
         /// <summary>借用接触数组更新触顶判断，启用顶部检测时按需复核投射信息。</summary>
         /// <param name="contacts">角色复用的接触缓冲区，不复制其内容。</param>
-        /// <param name="characher">接收触顶状态和命中信息的角色。</param>
+        /// <param name="character">接收触顶状态和命中信息的角色。</param>
         /// <param name="count">本次有效接触数量。</param>
         /// <param name="topAngle">法线相对世界向下的夹角阈值。</param>
-        internal void Check(ContactPoint2D[] contacts, CharacterController2D characher, int count, float topAngle)
+        internal void Check(ContactPoint2D[] contacts, CharacterController2D character, int count, float topAngle)
         {
-            this._contacts = contacts;
-            this._character = characher;
-            this._topAngle = topAngle;
-            this._contactsCount = count;
+            _contacts = contacts;
+            _character = character;
+            _topAngle = topAngle;
+            _contactCount = count;
             // 即使关闭顶部投射，移动提交后仍要靠接触法线截停上升。
             IsTopByContact = IsTopByContacts(count);
 
-            if (IsTopByContact != characher.IsTouchingCeiling)
+            if (IsTopByContact != character.IsTouchingCeiling)
             {
                 CheckTopInfo();
             }
@@ -91,12 +88,12 @@ namespace YLFramework.Character2D
                 count = _character.Raycast(_character.Top as CapsuleCollider2D, dir);
             }
 
-            CalculateIsTop(count);
+            ApplyCeilingHits(count);
         }
 
         /// <summary>下落时取消触顶，否则排除自身层级与触发器，采用首个角度合格的投射命中。</summary>
         /// <param name="count">角色 Hits 缓冲区中本次有效命中的数量。</param>
-        private void CalculateIsTop(int count)
+        private void ApplyCeilingHits(int count)
         {
             if (_character.SpeedVertical < 0)
             {
@@ -141,7 +138,6 @@ namespace YLFramework.Character2D
         /// <param name="count">接触缓冲区中有效元素的数量。</param>
         private bool IsTopByContacts(int count)
         {
-            bool isTop = false;
 
             float minAngle = 90;
 
@@ -176,12 +172,7 @@ namespace YLFramework.Character2D
                 }
             }
 
-            if (minAngle < _topAngle)
-            {
-                isTop = true;
-            }
-
-            return isTop;
+            return minAngle < _topAngle;
         }
 
         /// <summary>触顶接触点或法线已明显变化时，按刷新间隔请求重新投射。</summary>
@@ -197,12 +188,12 @@ namespace YLFramework.Character2D
                 return;
             }
 
-            for (int i = 0; i < _contactsCount; i++)
+            for (int i = 0; i < _contactCount; i++)
             {
                 // 任一接触点的位置和法线都接近缓存时，继续保留原命中信息。
-                bool d = Vector3.Distance(_contacts[i].point, _character.TopInfo.point) < 0.1f;
-                bool a = Vector3.Angle(_contacts[i].normal, _character.TopInfo.normal) < 3;
-                if (d && a)
+                bool isPointClose = Vector3.Distance(_contacts[i].point, _character.TopInfo.point) < 0.1f;
+                bool isNormalClose = Vector3.Angle(_contacts[i].normal, _character.TopInfo.normal) < 3;
+                if (isPointClose && isNormalClose)
                 {
                     return;
                 }

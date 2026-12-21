@@ -71,7 +71,7 @@ namespace YLFramework.Pooling
         /// <param name="capacity">期望的最小容量。</param>
         /// <exception cref="ArgumentOutOfRangeException">capacity 为负数。</exception>
         /// <returns>最小容量得到保证的空列表，用完后由调用方归还本池。</returns>
-        public static List<T> Allocate(int capacity) => Allocate(capacity, false, out _);
+        public static List<T> Allocate(int capacity) => Allocate(capacity, scoped: false, out _);
 
         /// <summary>作用域借用并保证最小容量，必须通过返回的租约结束，不能裸引用归还。</summary>
         /// <param name="list">本次可用的空列表。租约结束后不得再持有或使用。</param>
@@ -80,7 +80,7 @@ namespace YLFramework.Pooling
         /// <exception cref="ArgumentOutOfRangeException">最小容量为负数。</exception>
         public static PoolLease<List<T>> Rent(out List<T> list, int capacity = 8)
         {
-            list = Allocate(capacity, true, out var rental);
+            list = Allocate(capacity, scoped: true, out var rental);
             return rental;
         }
 
@@ -124,7 +124,10 @@ namespace YLFramework.Pooling
                         _pool.Discard(list);
                     }
                 }
-                catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
+                catch (Exception cleanup)
+                {
+                    throw new AggregateException(error, cleanup);
+                }
                 throw;
             }
         }

@@ -30,7 +30,7 @@ namespace YLFramework.Resource
         /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public ResourceRequest<InstanceLease> InstantiateAsync(string key, Transform parent = null,
             Scene scene = default, CancellationToken cancellation = default)
-            => CreateInstanceAsync(key, parent, scene, cancellation, false);
+            => CreateInstanceAsync(key, parent, scene, cancellation, reusable: false);
 
         /// <summary>异步取得官方 Prefab，明确复用空闲实例，不足时才创建。</summary>
         /// <param name="key">唯一指向 GameObject 预制体的精确键。</param>
@@ -41,7 +41,7 @@ namespace YLFramework.Resource
         /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public ResourceRequest<InstanceLease> RentAsync(string key, Transform parent = null,
             Scene scene = default, CancellationToken cancellation = default)
-            => CreateInstanceAsync(key, parent, scene, cancellation, true);
+            => CreateInstanceAsync(key, parent, scene, cancellation, reusable: true);
 
         /// <summary>仅用本系统已持有的 Prefab 新建；不加载、不等 IO，原 Lease 仍由调用者持有。</summary>
         /// <param name="prefab">本服务的有效预制体租约，调用后仍由原持有者归还。</param>
@@ -52,7 +52,7 @@ namespace YLFramework.Resource
         /// <exception cref="ObjectDisposedException">租约已归还或缓存已退休。</exception>
         /// <exception cref="ResourceException">服务、预制体或实例在交付前失效。</exception>
         public InstanceLease Instantiate(AssetLease<GameObject> prefab, Transform parent = null, Scene scene = default)
-            => CreateInstance(prefab, parent, scene, false);
+            => CreateInstance(prefab, parent, scene, reusable: false);
 
         /// <summary>仅用本系统已持有的 Prefab 复用或新建；不会自动重置业务状态。</summary>
         /// <param name="prefab">本服务的有效预制体租约，调用后仍由原持有者归还。</param>
@@ -63,7 +63,7 @@ namespace YLFramework.Resource
         /// <exception cref="ObjectDisposedException">租约已归还或缓存已退休。</exception>
         /// <exception cref="ResourceException">服务、预制体或实例在交付前失效。</exception>
         public InstanceLease Rent(AssetLease<GameObject> prefab, Transform parent = null, Scene scene = default)
-            => CreateInstance(prefab, parent, scene, true);
+            => CreateInstance(prefab, parent, scene, reusable: true);
 
         internal InstanceLease CreateInstance(AssetLease<GameObject> prefab, Transform parent, Scene scene, bool reusable,
             Action<GameObject> beforeActivation = null)
@@ -71,7 +71,8 @@ namespace YLFramework.Resource
             RequireAvailable();
             scene = InstanceCache.TargetScene(parent, scene);
             var cache = GetOrCreateInstanceCacheCore(prefab, InstanceCachePolicy.SceneScoped, scene);
-            using var reservation = cache.Reserve(reusable, parent, scene, null, beforeActivation: beforeActivation);
+            using var reservation = cache.Reserve(reusable, parent, scene, canDeliver: null,
+                beforeActivation: beforeActivation);
             return reservation.Deliver();
         }
 
@@ -95,7 +96,7 @@ namespace YLFramework.Resource
             Track(request, key, operation: reusable ? nameof(RentAsync) : nameof(InstantiateAsync));
             _pendingInstanceRequests.Add(request, 1);
             onAdmitted?.Invoke(request);
-            _businessStarted = true;
+            _hasStartedBusiness = true;
             try
             {
                 BindCancellation(request, cancellation);
@@ -170,7 +171,7 @@ namespace YLFramework.Resource
                     }
                     var cache = GetOrCreateInstanceCacheCore(prefab, InstanceCachePolicy.SceneScoped, scene);
                     reservation = cache.Reserve(reusable, parent, scene,
-                        () => !request.IsDone && !cancellation.IsCancellationRequested, request);
+                        canDeliver: () => !request.IsDone && !cancellation.IsCancellationRequested, request: request);
                     prefab.Dispose();
                     prefab = null;
                 }
@@ -369,45 +370,46 @@ namespace YLFramework.Resource
             _instanceOperations != 0 || _instanceCaches.Count != 0;
         internal long InstanceCleanupEpoch => _instanceCleanupEpoch;
 
-        internal bool HasPendingInstanceRequest(ResourceRequest<InstanceLease> input)
+        internal bool HasPendingInstanceRequest(ResourceRequest<InstanceLease> request)
         {
             CheckThread();
-            return input != null && _pendingInstanceRequests.ContainsKey(input);
+            return request != null && _pendingInstanceRequests.ContainsKey(request);
         }
 
-        internal void TrackPendingInstanceEntry(ResourceRequest<InstanceLease> input, InstanceCache.Entry entry)
+        internal void TrackPendingInstanceEntry(ResourceRequest<InstanceLease> request, InstanceCache.Entry entry)
         {
-            if (input == null || entry.PendingRequest != null || !_pendingInstanceRequests.TryGetValue(input, out var count))
+            if (request == null || entry.PendingRequest != null ||
+                !_pendingInstanceRequests.TryGetValue(request, out var count))
             {
                 return;
             }
-            entry.PendingRequest = input;
-            _pendingInstanceRequests[input] = count + 1;
+            entry.PendingRequest = request;
+            _pendingInstanceRequests[request] = count + 1;
         }
 
         internal void SettlePendingInstanceEntry(InstanceCache.Entry entry)
         {
-            var input = entry.PendingRequest;
+            var request = entry.PendingRequest;
             entry.PendingRequest = null;
-            if (input != null)
+            if (request != null)
             {
-                ReleasePendingInstanceRequest(input);
+                ReleasePendingInstanceRequest(request);
             }
         }
 
-        private void ReleasePendingInstanceRequest(ResourceRequest<InstanceLease> input)
+        private void ReleasePendingInstanceRequest(ResourceRequest<InstanceLease> request)
         {
-            if (!_pendingInstanceRequests.TryGetValue(input, out var count))
+            if (!_pendingInstanceRequests.TryGetValue(request, out var count))
             {
                 return;
             }
             if (count == 1)
             {
-                _pendingInstanceRequests.Remove(input);
+                _pendingInstanceRequests.Remove(request);
             }
             else
             {
-                _pendingInstanceRequests[input] = count - 1;
+                _pendingInstanceRequests[request] = count - 1;
             }
         }
 

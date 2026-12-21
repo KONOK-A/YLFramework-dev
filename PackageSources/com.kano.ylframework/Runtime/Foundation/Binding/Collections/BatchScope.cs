@@ -7,7 +7,7 @@ namespace YLFramework.Binding
     {
         private int _depth;
         private int _startCount;
-        private bool _dirty;
+        private bool _hasDeferredChanges;
 
         internal bool IsActive => _depth > 0;
 
@@ -26,7 +26,7 @@ namespace YLFramework.Binding
             {
                 return false;
             }
-            _dirty = true;
+            _hasDeferredChanges = true;
             return true;
         }
 
@@ -40,11 +40,11 @@ namespace YLFramework.Binding
 
             startCount = _startCount;
             _depth--;
-            if (IsActive || !_dirty)
+            if (IsActive || !_hasDeferredChanges)
             {
                 return false;
             }
-            _dirty = false;
+            _hasDeferredChanges = false;
             return true;
         }
     }

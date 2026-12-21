@@ -57,6 +57,41 @@ namespace YLFramework.Tests.Help
             new XAttribute("name", HelpXmlDocumentation.MemberId(member)), tags);
 
         [Test]
+        public void BadgesPreserveModifierOrderAndOnlyAppendMatchesForMemberTerms()
+        {
+            var api = HelpApiIndex.Build(Module(_fixture)).Single();
+            string[] Badges(string name, string search = "")
+            {
+                var entry = api.Entries.Single(item => item.Name == name);
+                return HelpMemberPresentation.MemberBadges(api, entry, search);
+            }
+
+            Assert.That(Badges("Readonly", "Readonly"), Is.EqualTo(new[] { "static", "readonly", "匹配" }));
+            Assert.That(Badges("Constant"), Is.EqualTo(new[] { "static", "const" }));
+            Assert.That(Badges("ProtectedInternal", "ProtectedInternal"), Is.EqualTo(new[] { "protected internal", "匹配" }));
+            Assert.That(Badges("Value"), Is.Empty);
+            Assert.That(Badges("Changed"), Is.Empty);
+
+            var enumType = HelpApiIndex.Build(Module(typeof(Fixtures.FixtureEnum))).Single();
+            var value = enumType.Entries.Single(item => item.Name == "Two");
+            Assert.That(HelpMemberPresentation.MemberBadges(enumType, value, "Two"), Is.EqualTo(new[] { "匹配" }));
+        }
+
+        [Test]
+        public void ByRefDirectionsAgreeAcrossSignaturesAndParameterDetails()
+        {
+            var type = HelpApiIndex.Build(Module(_fixture)).Single();
+            var entry = type.Entries.Single(item => item.Name == "ByRef");
+            const string parameters = "(ref int value, out string result, in int input)";
+
+            Assert.That(entry.Signature, Is.EqualTo("public void ByRef" + parameters + ";"));
+            Assert.That(entry.NavigationLabel, Is.EqualTo(type.Name + ".ByRef" + parameters));
+            Assert.That(HelpMemberPresentation.DescribeBrief(entry.Member, _shortNamespaces), Is.EqualTo(parameters));
+            Assert.That(HelpMemberPresentation.ParameterType(entry.Member, "input", _shortNamespaces),
+                Is.EqualTo("in int"));
+        }
+
+        [Test]
         public void FormatterPreservesVisibilityAndDeclaredOnlyMemberCategories()
         {
             var members = HelpApiFormatter.GetDeclaredApi(_fixture).ToArray();

@@ -131,10 +131,10 @@ namespace YLFramework.Events
         /// <exception cref="ArgumentException">键未初始化。</exception>
         /// <exception cref="InvalidOperationException">该键已绑定其他参数签名。</exception>
         /// <exception cref="ObjectDisposedException">总线已关闭。</exception>
-        public IUnregister Register(EventKey key, Action callback) => RegisterCore(key, callback, false);
+        public IUnregister Register(EventKey key, Action callback) => RegisterCore(key, callback, once: false);
         /// <summary>追加无参监听，回调前即注销本次注册，嵌套发送不会重复触发。</summary>
         /// <inheritdoc cref="Register(EventKey, Action)"/>
-        public IUnregister RegisterOnce(EventKey key, Action callback) => RegisterCore(key, callback, true);
+        public IUnregister RegisterOnce(EventKey key, Action callback) => RegisterCore(key, callback, once: true);
 
         private IUnregister RegisterCore(EventKey key, Action callback, bool once)
         {
@@ -146,7 +146,8 @@ namespace YLFramework.Events
 
             if (channel == null)
             {
-                _channels.Add(key, channel = new EventChannel());
+                channel = new EventChannel();
+                _channels.Add(key, channel);
             }
 
             return once ? channel.RegisterOnce(callback) : channel.Register(callback);
@@ -187,10 +188,12 @@ namespace YLFramework.Events
         /// <exception cref="ArgumentException">键未初始化。</exception>
         /// <exception cref="InvalidOperationException">该键已绑定其他参数签名。</exception>
         /// <exception cref="ObjectDisposedException">总线已关闭。</exception>
-        public IUnregister Register<T1>(EventKey key, Action<T1> callback) => RegisterCore(key, callback, false);
+        public IUnregister Register<T1>(EventKey key, Action<T1> callback) =>
+            RegisterCore(key, callback, once: false);
         /// <summary>追加只接收一次消息的单参监听，回调内再次发送也不会重复触发。</summary>
         /// <inheritdoc cref="Register{T1}(EventKey, Action{T1})"/>
-        public IUnregister RegisterOnce<T1>(EventKey key, Action<T1> callback) => RegisterCore(key, callback, true);
+        public IUnregister RegisterOnce<T1>(EventKey key, Action<T1> callback) =>
+            RegisterCore(key, callback, once: true);
 
         private IUnregister RegisterCore<T1>(EventKey key, Action<T1> callback, bool once)
         {
@@ -202,7 +205,8 @@ namespace YLFramework.Events
 
             if (channel == null)
             {
-                _channels.Add(key, channel = new EventChannel<T1>());
+                channel = new EventChannel<T1>();
+                _channels.Add(key, channel);
             }
 
             return once ? channel.RegisterOnce(callback) : channel.Register(callback);
@@ -242,10 +246,12 @@ namespace YLFramework.Events
         /// <typeparam name="T1">第一个参数的声明类型。</typeparam>
         /// <typeparam name="T2">第二个参数的声明类型。</typeparam>
         /// <inheritdoc cref="Register(EventKey, Action)"/>
-        public IUnregister Register<T1, T2>(EventKey key, Action<T1, T2> callback) => RegisterCore(key, callback, false);
+        public IUnregister Register<T1, T2>(EventKey key, Action<T1, T2> callback) =>
+            RegisterCore(key, callback, once: false);
         /// <summary>追加一次性双参监听，在进入回调前注销，回调抛错也不重试。</summary>
         /// <inheritdoc cref="Register{T1,T2}(EventKey, Action{T1,T2})"/>
-        public IUnregister RegisterOnce<T1, T2>(EventKey key, Action<T1, T2> callback) => RegisterCore(key, callback, true);
+        public IUnregister RegisterOnce<T1, T2>(EventKey key, Action<T1, T2> callback) =>
+            RegisterCore(key, callback, once: true);
 
         private IUnregister RegisterCore<T1, T2>(EventKey key, Action<T1, T2> callback, bool once)
         {
@@ -257,7 +263,8 @@ namespace YLFramework.Events
 
             if (channel == null)
             {
-                _channels.Add(key, channel = new EventChannel<T1, T2>());
+                channel = new EventChannel<T1, T2>();
+                _channels.Add(key, channel);
             }
 
             return once ? channel.RegisterOnce(callback) : channel.Register(callback);
@@ -287,21 +294,25 @@ namespace YLFramework.Events
         /// <exception cref="ArgumentException">键未初始化。</exception>
         /// <exception cref="InvalidOperationException">该键已绑定其他参数签名。</exception>
         /// <exception cref="ObjectDisposedException">总线已关闭。</exception>
-        public void Send<T1, T2>(EventKey key, T1 p1, T2 p2) => GetExisting<EventChannel<T1, T2>>(key)?.Trigger(p1, p2);
+        public void Send<T1, T2>(EventKey key, T1 p1, T2 p2) =>
+            GetExisting<EventChannel<T1, T2>>(key)?.Trigger(p1, p2);
         /// <summary>向双参监听逐个传值，出错后继续分发。仅一次失败时最后重抛原异常。</summary>
         /// <inheritdoc cref="Send{T1,T2}(EventKey, T1, T2)"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void SendAll<T1, T2>(EventKey key, T1 p1, T2 p2) => GetExisting<EventChannel<T1, T2>>(key)?.TriggerAll(p1, p2);
+        public void SendAll<T1, T2>(EventKey key, T1 p1, T2 p2) =>
+            GetExisting<EventChannel<T1, T2>>(key)?.TriggerAll(p1, p2);
 
         /// <summary>按三个参数的声明类型和顺序追加同步监听。</summary>
         /// <typeparam name="T1">第一个参数的声明类型。</typeparam>
         /// <typeparam name="T2">第二个参数的声明类型。</typeparam>
         /// <typeparam name="T3">第三个参数的声明类型。</typeparam>
         /// <inheritdoc cref="Register(EventKey, Action)"/>
-        public IUnregister Register<T1, T2, T3>(EventKey key, Action<T1, T2, T3> callback) => RegisterCore(key, callback, false);
+        public IUnregister Register<T1, T2, T3>(EventKey key, Action<T1, T2, T3> callback) =>
+            RegisterCore(key, callback, once: false);
         /// <summary>追加一次性三参监听，回调前即注销本次注册。</summary>
         /// <inheritdoc cref="Register{T1,T2,T3}(EventKey, Action{T1,T2,T3})"/>
-        public IUnregister RegisterOnce<T1, T2, T3>(EventKey key, Action<T1, T2, T3> callback) => RegisterCore(key, callback, true);
+        public IUnregister RegisterOnce<T1, T2, T3>(EventKey key, Action<T1, T2, T3> callback) =>
+            RegisterCore(key, callback, once: true);
 
         private IUnregister RegisterCore<T1, T2, T3>(EventKey key, Action<T1, T2, T3> callback, bool once)
         {
@@ -313,7 +324,8 @@ namespace YLFramework.Events
 
             if (channel == null)
             {
-                _channels.Add(key, channel = new EventChannel<T1, T2, T3>());
+                channel = new EventChannel<T1, T2, T3>();
+                _channels.Add(key, channel);
             }
 
             return once ? channel.RegisterOnce(callback) : channel.Register(callback);
@@ -346,11 +358,13 @@ namespace YLFramework.Events
         /// <exception cref="ArgumentException">键未初始化。</exception>
         /// <exception cref="InvalidOperationException">该键已绑定其他参数签名。</exception>
         /// <exception cref="ObjectDisposedException">总线已关闭。</exception>
-        public void Send<T1, T2, T3>(EventKey key, T1 p1, T2 p2, T3 p3) => GetExisting<EventChannel<T1, T2, T3>>(key)?.Trigger(p1, p2, p3);
+        public void Send<T1, T2, T3>(EventKey key, T1 p1, T2 p2, T3 p3) =>
+            GetExisting<EventChannel<T1, T2, T3>>(key)?.Trigger(p1, p2, p3);
         /// <summary>逐个通知三参监听，出错后继续。仅一次失败时最后重抛原异常。</summary>
         /// <inheritdoc cref="Send{T1,T2,T3}(EventKey, T1, T2, T3)"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void SendAll<T1, T2, T3>(EventKey key, T1 p1, T2 p2, T3 p3) => GetExisting<EventChannel<T1, T2, T3>>(key)?.TriggerAll(p1, p2, p3);
+        public void SendAll<T1, T2, T3>(EventKey key, T1 p1, T2 p2, T3 p3) =>
+            GetExisting<EventChannel<T1, T2, T3>>(key)?.TriggerAll(p1, p2, p3);
 
         /// <summary>按四个参数的声明类型和顺序追加同步监听。</summary>
         /// <typeparam name="T1">第一个参数的声明类型。</typeparam>
@@ -358,10 +372,12 @@ namespace YLFramework.Events
         /// <typeparam name="T3">第三个参数的声明类型。</typeparam>
         /// <typeparam name="T4">第四个参数的声明类型。</typeparam>
         /// <inheritdoc cref="Register(EventKey, Action)"/>
-        public IUnregister Register<T1, T2, T3, T4>(EventKey key, Action<T1, T2, T3, T4> callback) => RegisterCore(key, callback, false);
+        public IUnregister Register<T1, T2, T3, T4>(EventKey key, Action<T1, T2, T3, T4> callback) =>
+            RegisterCore(key, callback, once: false);
         /// <summary>追加一次性四参监听，回调前即注销本次注册。</summary>
         /// <inheritdoc cref="Register{T1,T2,T3,T4}(EventKey, Action{T1,T2,T3,T4})"/>
-        public IUnregister RegisterOnce<T1, T2, T3, T4>(EventKey key, Action<T1, T2, T3, T4> callback) => RegisterCore(key, callback, true);
+        public IUnregister RegisterOnce<T1, T2, T3, T4>(EventKey key, Action<T1, T2, T3, T4> callback) =>
+            RegisterCore(key, callback, once: true);
 
         private IUnregister RegisterCore<T1, T2, T3, T4>(EventKey key, Action<T1, T2, T3, T4> callback, bool once)
         {
@@ -373,7 +389,8 @@ namespace YLFramework.Events
 
             if (channel == null)
             {
-                _channels.Add(key, channel = new EventChannel<T1, T2, T3, T4>());
+                channel = new EventChannel<T1, T2, T3, T4>();
+                _channels.Add(key, channel);
             }
 
             return once ? channel.RegisterOnce(callback) : channel.Register(callback);
@@ -409,11 +426,13 @@ namespace YLFramework.Events
         /// <exception cref="ArgumentException">键未初始化。</exception>
         /// <exception cref="InvalidOperationException">该键已绑定其他参数签名。</exception>
         /// <exception cref="ObjectDisposedException">总线已关闭。</exception>
-        public void Send<T1, T2, T3, T4>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4) => GetExisting<EventChannel<T1, T2, T3, T4>>(key)?.Trigger(p1, p2, p3, p4);
+        public void Send<T1, T2, T3, T4>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4) =>
+            GetExisting<EventChannel<T1, T2, T3, T4>>(key)?.Trigger(p1, p2, p3, p4);
         /// <summary>逐个通知四参监听，出错后继续。仅一次失败时最后重抛原异常。</summary>
         /// <inheritdoc cref="Send{T1,T2,T3,T4}(EventKey, T1, T2, T3, T4)"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void SendAll<T1, T2, T3, T4>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4) => GetExisting<EventChannel<T1, T2, T3, T4>>(key)?.TriggerAll(p1, p2, p3, p4);
+        public void SendAll<T1, T2, T3, T4>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4) =>
+            GetExisting<EventChannel<T1, T2, T3, T4>>(key)?.TriggerAll(p1, p2, p3, p4);
 
         /// <summary>按五个参数的声明类型和顺序追加同步监听。</summary>
         /// <typeparam name="T1">第一个参数的声明类型。</typeparam>
@@ -422,12 +441,15 @@ namespace YLFramework.Events
         /// <typeparam name="T4">第四个参数的声明类型。</typeparam>
         /// <typeparam name="T5">第五个参数的声明类型。</typeparam>
         /// <inheritdoc cref="Register(EventKey, Action)"/>
-        public IUnregister Register<T1, T2, T3, T4, T5>(EventKey key, Action<T1, T2, T3, T4, T5> callback) => RegisterCore(key, callback, false);
+        public IUnregister Register<T1, T2, T3, T4, T5>(EventKey key, Action<T1, T2, T3, T4, T5> callback) =>
+            RegisterCore(key, callback, once: false);
         /// <summary>追加一次性五参监听，回调前即注销本次注册。</summary>
         /// <inheritdoc cref="Register{T1,T2,T3,T4,T5}(EventKey, Action{T1,T2,T3,T4,T5})"/>
-        public IUnregister RegisterOnce<T1, T2, T3, T4, T5>(EventKey key, Action<T1, T2, T3, T4, T5> callback) => RegisterCore(key, callback, true);
+        public IUnregister RegisterOnce<T1, T2, T3, T4, T5>(EventKey key, Action<T1, T2, T3, T4, T5> callback) =>
+            RegisterCore(key, callback, once: true);
 
-        private IUnregister RegisterCore<T1, T2, T3, T4, T5>(EventKey key, Action<T1, T2, T3, T4, T5> callback, bool once)
+        private IUnregister RegisterCore<T1, T2, T3, T4, T5>(EventKey key,
+            Action<T1, T2, T3, T4, T5> callback, bool once)
         {
             var channel = GetExisting<EventChannel<T1, T2, T3, T4, T5>>(key);
             if (callback == null)
@@ -437,7 +459,8 @@ namespace YLFramework.Events
 
             if (channel == null)
             {
-                _channels.Add(key, channel = new EventChannel<T1, T2, T3, T4, T5>());
+                channel = new EventChannel<T1, T2, T3, T4, T5>();
+                _channels.Add(key, channel);
             }
 
             return once ? channel.RegisterOnce(callback) : channel.Register(callback);
@@ -476,11 +499,13 @@ namespace YLFramework.Events
         /// <exception cref="ArgumentException">键未初始化。</exception>
         /// <exception cref="InvalidOperationException">该键已绑定其他参数签名。</exception>
         /// <exception cref="ObjectDisposedException">总线已关闭。</exception>
-        public void Send<T1, T2, T3, T4, T5>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5) => GetExisting<EventChannel<T1, T2, T3, T4, T5>>(key)?.Trigger(p1, p2, p3, p4, p5);
+        public void Send<T1, T2, T3, T4, T5>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5) =>
+            GetExisting<EventChannel<T1, T2, T3, T4, T5>>(key)?.Trigger(p1, p2, p3, p4, p5);
         /// <summary>逐个通知五参监听，出错后继续。仅一次失败时最后重抛原异常。</summary>
         /// <inheritdoc cref="Send{T1,T2,T3,T4,T5}(EventKey, T1, T2, T3, T4, T5)"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void SendAll<T1, T2, T3, T4, T5>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5) => GetExisting<EventChannel<T1, T2, T3, T4, T5>>(key)?.TriggerAll(p1, p2, p3, p4, p5);
+        public void SendAll<T1, T2, T3, T4, T5>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5) =>
+            GetExisting<EventChannel<T1, T2, T3, T4, T5>>(key)?.TriggerAll(p1, p2, p3, p4, p5);
 
         /// <summary>按六个参数的声明类型和顺序追加同步监听。</summary>
         /// <typeparam name="T1">第一个参数的声明类型。</typeparam>
@@ -490,12 +515,17 @@ namespace YLFramework.Events
         /// <typeparam name="T5">第五个参数的声明类型。</typeparam>
         /// <typeparam name="T6">第六个参数的声明类型。</typeparam>
         /// <inheritdoc cref="Register(EventKey, Action)"/>
-        public IUnregister Register<T1, T2, T3, T4, T5, T6>(EventKey key, Action<T1, T2, T3, T4, T5, T6> callback) => RegisterCore(key, callback, false);
+        public IUnregister Register<T1, T2, T3, T4, T5, T6>(EventKey key,
+            Action<T1, T2, T3, T4, T5, T6> callback) =>
+            RegisterCore(key, callback, once: false);
         /// <summary>追加一次性六参监听，回调前即注销本次注册。</summary>
         /// <inheritdoc cref="Register{T1,T2,T3,T4,T5,T6}(EventKey, Action{T1,T2,T3,T4,T5,T6})"/>
-        public IUnregister RegisterOnce<T1, T2, T3, T4, T5, T6>(EventKey key, Action<T1, T2, T3, T4, T5, T6> callback) => RegisterCore(key, callback, true);
+        public IUnregister RegisterOnce<T1, T2, T3, T4, T5, T6>(EventKey key,
+            Action<T1, T2, T3, T4, T5, T6> callback) =>
+            RegisterCore(key, callback, once: true);
 
-        private IUnregister RegisterCore<T1, T2, T3, T4, T5, T6>(EventKey key, Action<T1, T2, T3, T4, T5, T6> callback, bool once)
+        private IUnregister RegisterCore<T1, T2, T3, T4, T5, T6>(EventKey key,
+            Action<T1, T2, T3, T4, T5, T6> callback, bool once)
         {
             var channel = GetExisting<EventChannel<T1, T2, T3, T4, T5, T6>>(key);
             if (callback == null)
@@ -505,7 +535,8 @@ namespace YLFramework.Events
 
             if (channel == null)
             {
-                _channels.Add(key, channel = new EventChannel<T1, T2, T3, T4, T5, T6>());
+                channel = new EventChannel<T1, T2, T3, T4, T5, T6>();
+                _channels.Add(key, channel);
             }
 
             return once ? channel.RegisterOnce(callback) : channel.Register(callback);
@@ -547,11 +578,13 @@ namespace YLFramework.Events
         /// <exception cref="ArgumentException">键未初始化。</exception>
         /// <exception cref="InvalidOperationException">该键已绑定其他参数签名。</exception>
         /// <exception cref="ObjectDisposedException">总线已关闭。</exception>
-        public void Send<T1, T2, T3, T4, T5, T6>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6) => GetExisting<EventChannel<T1, T2, T3, T4, T5, T6>>(key)?.Trigger(p1, p2, p3, p4, p5, p6);
+        public void Send<T1, T2, T3, T4, T5, T6>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6) =>
+            GetExisting<EventChannel<T1, T2, T3, T4, T5, T6>>(key)?.Trigger(p1, p2, p3, p4, p5, p6);
         /// <summary>逐个通知六参监听，出错后继续。仅一次失败时最后重抛原异常。</summary>
         /// <inheritdoc cref="Send{T1,T2,T3,T4,T5,T6}(EventKey, T1, T2, T3, T4, T5, T6)"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void SendAll<T1, T2, T3, T4, T5, T6>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6) => GetExisting<EventChannel<T1, T2, T3, T4, T5, T6>>(key)?.TriggerAll(p1, p2, p3, p4, p5, p6);
+        public void SendAll<T1, T2, T3, T4, T5, T6>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6) =>
+            GetExisting<EventChannel<T1, T2, T3, T4, T5, T6>>(key)?.TriggerAll(p1, p2, p3, p4, p5, p6);
 
         /// <summary>按七个参数的声明类型和顺序追加同步监听。</summary>
         /// <typeparam name="T1">第一个参数的声明类型。</typeparam>
@@ -562,12 +595,17 @@ namespace YLFramework.Events
         /// <typeparam name="T6">第六个参数的声明类型。</typeparam>
         /// <typeparam name="T7">第七个参数的声明类型。</typeparam>
         /// <inheritdoc cref="Register(EventKey, Action)"/>
-        public IUnregister Register<T1, T2, T3, T4, T5, T6, T7>(EventKey key, Action<T1, T2, T3, T4, T5, T6, T7> callback) => RegisterCore(key, callback, false);
+        public IUnregister Register<T1, T2, T3, T4, T5, T6, T7>(EventKey key,
+            Action<T1, T2, T3, T4, T5, T6, T7> callback) =>
+            RegisterCore(key, callback, once: false);
         /// <summary>追加一次性七参监听，回调前即注销本次注册。</summary>
         /// <inheritdoc cref="Register{T1,T2,T3,T4,T5,T6,T7}(EventKey, Action{T1,T2,T3,T4,T5,T6,T7})"/>
-        public IUnregister RegisterOnce<T1, T2, T3, T4, T5, T6, T7>(EventKey key, Action<T1, T2, T3, T4, T5, T6, T7> callback) => RegisterCore(key, callback, true);
+        public IUnregister RegisterOnce<T1, T2, T3, T4, T5, T6, T7>(EventKey key,
+            Action<T1, T2, T3, T4, T5, T6, T7> callback) =>
+            RegisterCore(key, callback, once: true);
 
-        private IUnregister RegisterCore<T1, T2, T3, T4, T5, T6, T7>(EventKey key, Action<T1, T2, T3, T4, T5, T6, T7> callback, bool once)
+        private IUnregister RegisterCore<T1, T2, T3, T4, T5, T6, T7>(EventKey key,
+            Action<T1, T2, T3, T4, T5, T6, T7> callback, bool once)
         {
             var channel = GetExisting<EventChannel<T1, T2, T3, T4, T5, T6, T7>>(key);
             if (callback == null)
@@ -577,7 +615,8 @@ namespace YLFramework.Events
 
             if (channel == null)
             {
-                _channels.Add(key, channel = new EventChannel<T1, T2, T3, T4, T5, T6, T7>());
+                channel = new EventChannel<T1, T2, T3, T4, T5, T6, T7>();
+                _channels.Add(key, channel);
             }
 
             return once ? channel.RegisterOnce(callback) : channel.Register(callback);
@@ -622,11 +661,13 @@ namespace YLFramework.Events
         /// <exception cref="ArgumentException">键未初始化。</exception>
         /// <exception cref="InvalidOperationException">该键已绑定其他参数签名。</exception>
         /// <exception cref="ObjectDisposedException">总线已关闭。</exception>
-        public void Send<T1, T2, T3, T4, T5, T6, T7>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7) => GetExisting<EventChannel<T1, T2, T3, T4, T5, T6, T7>>(key)?.Trigger(p1, p2, p3, p4, p5, p6, p7);
+        public void Send<T1, T2, T3, T4, T5, T6, T7>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7) =>
+            GetExisting<EventChannel<T1, T2, T3, T4, T5, T6, T7>>(key)?.Trigger(p1, p2, p3, p4, p5, p6, p7);
         /// <summary>逐个通知七参监听，出错后继续。仅一次失败时最后重抛原异常。</summary>
         /// <inheritdoc cref="Send{T1,T2,T3,T4,T5,T6,T7}(EventKey, T1, T2, T3, T4, T5, T6, T7)"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void SendAll<T1, T2, T3, T4, T5, T6, T7>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7) => GetExisting<EventChannel<T1, T2, T3, T4, T5, T6, T7>>(key)?.TriggerAll(p1, p2, p3, p4, p5, p6, p7);
+        public void SendAll<T1, T2, T3, T4, T5, T6, T7>(EventKey key, T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7) =>
+            GetExisting<EventChannel<T1, T2, T3, T4, T5, T6, T7>>(key)?.TriggerAll(p1, p2, p3, p4, p5, p6, p7);
 
         /// <summary>用消息的声明类型作为键，注册接收该类型消息的监听。</summary>
         /// <typeparam name="T">匹配 <c>SendMessage&lt;T&gt;</c> 的类型，也可用同一类型键和单参签名发送。</typeparam>
@@ -654,7 +695,8 @@ namespace YLFramework.Events
         /// <remarks>清空监听后仍保留通道，此时仍会构造消息。</remarks>
         /// <exception cref="InvalidOperationException">该类型键已被按键接口绑定为其他签名。</exception>
         /// <exception cref="ObjectDisposedException">总线已关闭。</exception>
-        public void SendMessage<T>() where T : new() => GetExisting<EventChannel<T>>(EventKey.ForType<T>())?.Trigger(new T());
+        public void SendMessage<T>() where T : new() =>
+            GetExisting<EventChannel<T>>(EventKey.ForType<T>())?.Trigger(new T());
         /// <summary>按声明类型逐个通知监听，出错后继续。仅一次失败时最后重抛原异常。</summary>
         /// <inheritdoc cref="SendMessage{T}(T)"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>

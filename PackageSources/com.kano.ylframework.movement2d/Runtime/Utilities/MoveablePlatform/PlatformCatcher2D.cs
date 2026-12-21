@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using UnityEngine;
 using YLFramework.Extensions;
 
-
 namespace YLFramework.Platform2D
 {
     /// <summary>用平台局部坐标定义一条乘客检测线段。</summary>
@@ -40,22 +39,19 @@ namespace YLFramework.Platform2D
 
         private int _layer;
 
-        private List<ContactPoint2D> _contacts = new List<ContactPoint2D>();
+        private List<ContactPoint2D> _previousContacts = new List<ContactPoint2D>();
 
-        private readonly ContactPoint2D[] _contactsTemp = new ContactPoint2D[20];
+        private readonly ContactPoint2D[] _contactBuffer = new ContactPoint2D[20];
 
-        private List<ContactPoint2D> _allContacts = new List<ContactPoint2D>();
+        private List<ContactPoint2D> _currentContacts = new List<ContactPoint2D>();
 
-        private float _timer = 0;
+        private float _contactPollSeconds = 0;
 
-        private Collider2D[] _collider2d;
+        private Collider2D[] _colliders;
 
-
-
-        private float _checkTimer = 0;
+        private float _passengerCheckSeconds = 0;
 
         #endregion
-
 
         #region 生命周期
 
@@ -64,24 +60,24 @@ namespace YLFramework.Platform2D
         {
             _layer = gameObject.layer;
             _layerMask.Physics2DSetting(gameObject.layer);
-            _collider2d = GetComponentsInChildren<Collider2D>();
+            _colliders = GetComponentsInChildren<Collider2D>();
         }
 
         /// <summary>重新缓存子层级碰撞体并清零检测计时，不立即执行线段查询。</summary>
         private void OnEnable()
         {
-            _collider2d = GetComponentsInChildren<Collider2D>();
-            _timer = _checkTimer = 0;
+            _colliders = GetComponentsInChildren<Collider2D>();
+            _contactPollSeconds = _passengerCheckSeconds = 0;
         }
 
         /// <summary>清除乘客、接触和查询缓冲区，避免停用后继续携带旧候选。</summary>
         private void OnDisable()
         {
             Contacts.Clear();
-            _contacts.Clear();
-            _allContacts.Clear();
+            _previousContacts.Clear();
+            _currentContacts.Clear();
             Array.Clear(_hits, 0, _hits.Length);
-            Array.Clear(_contactsTemp, 0, _contactsTemp.Length);
+            Array.Clear(_contactBuffer, 0, _contactBuffer.Length);
         }
 
         /// <summary>立即重建层掩码和碰撞体缓存并检测乘客；组件未启用时仅清空结果。</summary>
@@ -94,10 +90,9 @@ namespace YLFramework.Platform2D
             }
             _layer = gameObject.layer;
             _layerMask.Physics2DSetting(_layer);
-            _collider2d = GetComponentsInChildren<Collider2D>();
-            Check();
+            _colliders = GetComponentsInChildren<Collider2D>();
+            RefreshPassengers();
         }
-
 
         /// <summary>存在同对象 BoxCollider2D 时，在其世界包围盒顶部上方生成默认局部检测线段。</summary>
         private void Reset()
@@ -125,76 +120,72 @@ namespace YLFramework.Platform2D
                 _layerMask.Physics2DSetting(gameObject.layer);
             }
 
-            CheckWithTimer();
+            PollContactChanges();
 
             if (Contacts.Count > 0)
             {
-                _checkTimer += Time.deltaTime;
-                if (_checkTimer >= 0.1f)
+                _passengerCheckSeconds += Time.deltaTime;
+                if (_passengerCheckSeconds >= 0.1f)
                 {
-                    Check();
-                    _checkTimer = 0;
+                    RefreshPassengers();
+                    _passengerCheckSeconds = 0;
                 }
             }
 
         }
-
 
         #endregion
 
         #region 方法
 
-
         /// <summary>按约每秒 30 次的上限收集碰撞体接触，仅在接触集合变化时重查乘客。</summary>
-        private void CheckWithTimer()
+        private void PollContactChanges()
         {
-            _timer += Time.deltaTime;
+            _contactPollSeconds += Time.deltaTime;
 
-            if (_timer <= 1.0f / 30.0f)
+            if (_contactPollSeconds <= 1.0f / 30.0f)
             {
                 return;
             }
 
-            _timer = 0;
+            _contactPollSeconds = 0;
 
-            if (_collider2d == null || _collider2d.Length == 0)
+            if (_colliders == null || _colliders.Length == 0)
             {
                 return;
             }
 
-            _allContacts.Clear();
+            _currentContacts.Clear();
 
-            for (int i = 0; i < _collider2d.Length; i++)
+            for (int i = 0; i < _colliders.Length; i++)
             {
-                Collider2D collider = _collider2d[i];
+                Collider2D collider = _colliders[i];
                 if (!collider)
                 {
                     continue;
                 }
 
-                int contactsCount = collider.GetContacts(_contactsTemp);
+                int contactsCount = collider.GetContacts(_contactBuffer);
 
                 for (int j = 0; j < contactsCount; j++)
                 {
-                    _allContacts.Add(_contactsTemp[j]);
+                    _currentContacts.Add(_contactBuffer[j]);
                 }
             }
 
-
             // 接触变化只决定何时重查。实际乘客由配置线段的命中决定，不能把接触点直接当作乘客。
-            if (!CompareTheSame())
+            if (!MatchesPreviousContacts())
             {
-                Check();
+                RefreshPassengers();
 
-                _contacts.Clear();
-                _contacts.AddRange(_allContacts);
+                _previousContacts.Clear();
+                _previousContacts.AddRange(_currentContacts);
             }
-
 
         }
 
         /// <summary>将局部线段变换到世界坐标并查询，排除触发器及平台自身层级后重填乘客列表。</summary>
-        private void Check()
+        private void RefreshPassengers()
         {
             Contacts.Clear();
             if (areas == null || areas.Length == 0)
@@ -208,12 +199,14 @@ namespace YLFramework.Platform2D
                 Vector3 from = transform.localToWorldMatrix.MultiplyPoint(area.from);
                 Vector3 to = transform.localToWorldMatrix.MultiplyPoint(area.to);
 
-                ContactFilter2D contactFilter = CreateLegacyFilter(_layerMask.value, float.NegativeInfinity, float.PositiveInfinity);
+                ContactFilter2D contactFilter = CreateLegacyFilter(_layerMask.value,
+                    float.NegativeInfinity, float.PositiveInfinity);
                 int count = Physics2D.defaultPhysicsScene.Linecast(from, to, contactFilter, _hits);
 
                 for (int i = 0; i < count; i++)
                 {
-                    if (!_hits[i].collider || _hits[i].collider.isTrigger || _hits[i].transform == transform || _hits[i].transform.IsChildOf(transform))
+                    if (!_hits[i].collider || _hits[i].collider.isTrigger ||
+                        _hits[i].transform == transform || _hits[i].transform.IsChildOf(transform))
                     {
                         continue;
                     }
@@ -224,19 +217,19 @@ namespace YLFramework.Platform2D
             Array.Clear(_hits, 0, _hits.Length);
         }
 
-
         /// <summary>比较接触数量及碰撞体 Transform 是否仍出现在旧集合中，不比较接触点与法线。</summary>
-        private bool CompareTheSame()
+        private bool MatchesPreviousContacts()
         {
 
-            if (_allContacts.Count != _contacts.Count)
+            if (_currentContacts.Count != _previousContacts.Count)
             {
                 return false;
             }
 
-            for (int i = 0; i < _allContacts.Count; i++)
+            for (int i = 0; i < _currentContacts.Count; i++)
             {
-                if (!_allContacts[i].collider || !ContainsTransform(_allContacts[i].collider.transform))
+                if (!_currentContacts[i].collider ||
+                    !HadContactWith(_currentContacts[i].collider.transform))
                 {
                     return false;
                 }
@@ -246,13 +239,13 @@ namespace YLFramework.Platform2D
         }
 
         /// <summary>判断旧接触列表中是否仍有存活碰撞体使用指定 Transform。</summary>
-        /// <param name="trans">待查找的碰撞体变换。</param>
-        private bool ContainsTransform(Transform trans)
+        /// <param name="candidate">待查找的碰撞体变换。</param>
+        private bool HadContactWith(Transform candidate)
         {
 
-            foreach (var item in _contacts)
+            foreach (var item in _previousContacts)
             {
-                if (item.collider && item.collider.transform == trans)
+                if (item.collider && item.collider.transform == candidate)
                 {
                     return true;
                 }
@@ -274,12 +267,7 @@ namespace YLFramework.Platform2D
             return result;
         }
 
-
         #endregion
-
-
-
-
 
     }
 

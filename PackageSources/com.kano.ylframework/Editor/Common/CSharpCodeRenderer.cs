@@ -139,7 +139,7 @@ namespace YLFramework.Editor.Common
                 var run = visible.Runs[index];
                 var style = run.Kind.HasValue ? _colored[run.Kind.Value] : _plain;
                 var area = new Rect(run.Position, rect.size - run.Position);
-                style.Draw(area, run.Content, false, false, false, false);
+                style.Draw(area, run.Content, isHover: false, isActive: false, on: false, hasKeyboardFocus: false);
             }
             GUI.EndClip();
         }

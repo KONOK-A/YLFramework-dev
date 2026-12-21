@@ -38,6 +38,62 @@ namespace YLFramework.Tests.Extensions
             }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void PositionSettersReturnOriginalComponentAndKeepDepthInTheRequestedSpace(bool useVector)
+        {
+            var parent = new GameObject("Parent");
+            try
+            {
+                parent.transform.position = new Vector3(10, 20, 30);
+                var child = new GameObject("Child");
+                child.transform.SetParent(parent.transform, false);
+                var component = child.AddComponent<BoxCollider>();
+
+                Assert.That(component.LocalPosition(new Vector3(1, 2, 3)), Is.SameAs(component));
+                Assert.That(child.transform.position, Is.EqualTo(new Vector3(11, 22, 33)));
+
+                var result = useVector ? component.Position2D(new Vector2(4, 5)) : component.Position2D(4, 5);
+                Assert.That(result, Is.SameAs(component));
+                Assert.That(child.transform.position, Is.EqualTo(new Vector3(4, 5, 33)));
+
+                Assert.That(component.LocalPosition2D(6, 7), Is.SameAs(component));
+                Assert.That(child.transform.localPosition, Is.EqualTo(new Vector3(6, 7, 3)));
+                Assert.That(child.transform.position, Is.EqualTo(new Vector3(16, 27, 33)));
+
+                Assert.That(component.Position(new Vector3(8, 9, 10)), Is.SameAs(component));
+                Assert.That(child.transform.position, Is.EqualTo(new Vector3(8, 9, 10)));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AddChildPlacesTheChildAtTheRequestedEndAndReturnsTheParent(bool placeLast)
+        {
+            var parent = new GameObject("Parent");
+            var child = new GameObject("Child");
+            try
+            {
+                new GameObject("Sibling").transform.SetParent(parent.transform, false);
+                var component = parent.transform;
+                Assert.That(parent.AddChild(child.transform, placeLast: placeLast), Is.SameAs(parent));
+                Assert.That(child.transform.parent, Is.SameAs(component));
+                Assert.That(child.transform.GetSiblingIndex(), Is.EqualTo(placeLast ? 1 : 0));
+
+                Assert.That(component.AddChild(child.transform, placeLast: !placeLast), Is.SameAs(component));
+                Assert.That(child.transform.GetSiblingIndex(), Is.EqualTo(placeLast ? 0 : 1));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(child);
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
         [Test]
         public void RecursiveLayerSettingKeepsActiveDescendantScopeDistinctFromSingleObjectLayer()
         {
@@ -184,6 +240,16 @@ namespace YLFramework.Tests.Extensions
         }
 
         [Test]
+        public void RadianDirectionsMeasureSignedAnglesFromPositiveX()
+        {
+            var up = (Mathf.PI / 2f).RadiansToDirection2D();
+            Assert.That(up.x, Is.EqualTo(0f).Within(1e-6f));
+            Assert.That(up.y, Is.EqualTo(1f).Within(1e-6f));
+            Assert.That((-2).RadiansToDirection2D().ToRadians(), Is.EqualTo(-2f).Within(1e-6f));
+            Assert.That(Vector2.zero.ToRadians(), Is.Zero);
+        }
+
+        [Test]
         public void SkewLineDistanceIsNonnegativeAndSymmetric()
         {
             var a = new Ray(Vector3.zero, Vector3.right);
@@ -302,6 +368,22 @@ namespace YLFramework.Tests.Extensions
         {
             Assert.Throws<InvalidOperationException>(() => QuaternionExtensions.InverseLerp(Quaternion.identity,
                 new Quaternion(float.Epsilon, 0, 0, 1), new Quaternion(1, 0, 0, 0)));
+        }
+
+        [Test]
+        public void DictionaryExtensionsVisitTheMergedPairsAndOnlyOverwriteOnRequest()
+        {
+            var counts = new Dictionary<string, int> { ["apple"] = 1 };
+            var incoming = new Dictionary<string, int> { ["apple"] = 2, ["pear"] = 3 };
+            counts.AddRange<string, int>(incoming);
+
+            var visited = new Dictionary<string, int>();
+            counts.ForEach<string, int>(visited.Add);
+            Assert.That(visited, Is.EquivalentTo(new Dictionary<string, int> { ["apple"] = 1, ["pear"] = 3 }));
+
+            counts.AddRange(incoming, isOverride: true);
+            counts.AddRange(counts, isOverride: true);
+            Assert.That(counts, Is.EquivalentTo(incoming));
         }
 
         [Test]

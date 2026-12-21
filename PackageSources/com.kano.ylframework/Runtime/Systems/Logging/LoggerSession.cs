@@ -129,7 +129,8 @@ namespace YLFramework.Logging
         /// <summary>把五类日志的过滤开关复制为固定数组，避免输出期间读取外部可变字典。</summary>
         private static bool[] Snapshot(Dictionary<LogType, bool> filter)
         {
-            var result = new bool[5];
+            const int LogTypeSlotCount = 5;
+            var result = new bool[LogTypeSlotCount];
             for (var i = 0; i < result.Length; i++)
             {
                 result[i] = filter == null || filter.TryGetValue((LogType)i, out var enabled) && enabled;
@@ -180,7 +181,10 @@ namespace YLFramework.Logging
                     string message;
                     try
                     {
-                        message = exception != null ? exception.ToString() : string.Format(CultureInfo.CurrentCulture, format ?? string.Empty, args ?? Array.Empty<object>());
+                        message = exception != null
+                            ? exception.ToString()
+                            : string.Format(CultureInfo.CurrentCulture, format ?? string.Empty,
+                                args ?? Array.Empty<object>());
                     }
                     catch (FormatException error)
                     {
@@ -188,9 +192,9 @@ namespace YLFramework.Logging
                         message = (format ?? string.Empty) + " [Logger: invalid format]";
                     }
                     var index = (int)type;
-                    var knownType = index >= 0 && index < _console.Length;
+                    var isKnownType = index >= 0 && index < _console.Length;
                     // 后续处理器可能仍串联本对象。关闭后只透明转发，不重开文件或事件。
-                    if (_isDisposed || knownType && _console[index])
+                    if (_isDisposed || isKnownType && _console[index])
                     {
                         try
                         {
@@ -213,38 +217,44 @@ namespace YLFramework.Logging
                         return;
                     }
 
-                    if (knownType && _writeToFile && _file[index] && !_hasFileFailure)
+                    if (isKnownType && _writeToFile && _file[index] && !_hasFileFailure)
                     {
                         WriteToFile(type, message);
                     }
 
-                    var listeners = _onLog;
-                    if (listeners == null)
-                    {
-                        return;
-                    }
-
-                    foreach (Action<LogType, string> listener in listeners.GetInvocationList())
-                    {
-                        if (_isDisposed)
-                        {
-                            break;
-                        }
-
-                        try
-                        {
-                            listener(type, message);
-                        }
-                        catch (Exception error)
-                        {
-                            _lastError = error;
-                        }
-                    }
+                    NotifyListeners(type, message);
                 }
             }
             finally
             {
                 active.Remove(this);
+            }
+        }
+
+        /// <summary>在分发锁和重入保护内通知订阅者，回调关闭会话后停止投递剩余快照。</summary>
+        private void NotifyListeners(LogType type, string message)
+        {
+            var listeners = _onLog;
+            if (listeners == null)
+            {
+                return;
+            }
+
+            foreach (Action<LogType, string> listener in listeners.GetInvocationList())
+            {
+                if (_isDisposed)
+                {
+                    break;
+                }
+
+                try
+                {
+                    listener(type, message);
+                }
+                catch (Exception error)
+                {
+                    _lastError = error;
+                }
             }
         }
 
@@ -256,14 +266,19 @@ namespace YLFramework.Logging
                 if (_writer == null)
                 {
                     System.IO.Directory.CreateDirectory(_directory);
-                    var path = Path.Combine(_directory, "player_log_" + DateTime.UtcNow.ToString("yyyy-MM-dd-HH-mm-ss-fffffff", CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N") + ".txt");
-                    _writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read), new UTF8Encoding(false));
+                    var path = Path.Combine(_directory, "player_log_" +
+                        DateTime.UtcNow.ToString("yyyy-MM-dd-HH-mm-ss-fffffff", CultureInfo.InvariantCulture) +
+                        "_" + Guid.NewGuid().ToString("N") + ".txt");
+                    _writer = new StreamWriter(
+                        new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read),
+                        new UTF8Encoding(false));
                     _logFilePath = path;
                 }
                 _writer.WriteLine("[{0:O}]\t[{1}]\t{2}", DateTime.UtcNow, type, message);
                 _writer.Flush();
             }
-            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ArgumentException || error is NotSupportedException)
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
+                error is ArgumentException || error is NotSupportedException)
             {
                 _lastError = error;
                 _hasFileFailure = true;

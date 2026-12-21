@@ -52,7 +52,10 @@ namespace YLFramework.Resource.Encryption
             {
                 return source.OpenReadKey(keyId);
             }
-            catch (Exception) { throw new EncryptedBundleKeySourceException("Encrypted Bundle key source could not open key " + keyId + "."); }
+            catch (Exception)
+            {
+                throw new EncryptedBundleKeySourceException("Encrypted Bundle key source could not open key " + keyId + ".");
+            }
         }
 
         /// <summary>先清除内部副本，再调用归还回调。重复释放无效，即使回调抛错也不再调用。</summary>
@@ -75,7 +78,10 @@ namespace YLFramework.Resource.Encryption
             {
                 onReturn?.Invoke();
             }
-            catch (Exception) { throw new EncryptedBundleKeySourceException("Encrypted Bundle key return callback failed after clearing the lease."); }
+            catch (Exception)
+            {
+                throw new EncryptedBundleKeySourceException("Encrypted Bundle key return callback failed after clearing the lease.");
+            }
         }
     }
 
@@ -91,10 +97,14 @@ namespace YLFramework.Resource.Encryption
             {
                 CheckOpen();
                 if (_keys.ContainsKey(keyId))
+                {
                     return true;
+                }
                 var lease = EncryptedBundleKeyLease.Rent(source, keyId);
                 if (lease == null)
+                {
                     return false;
+                }
                 try
                 {
                     onRent?.Invoke();
@@ -129,9 +139,13 @@ namespace YLFramework.Resource.Encryption
             lock (_gate)
             {
                 if (_keys == null)
+                {
                     return;
+                }
                 foreach (var lease in _keys.Values)
+                {
                     lease.Dispose();
+                }
                 _keys = null;
             }
         }
@@ -139,7 +153,9 @@ namespace YLFramework.Resource.Encryption
         private void CheckOpen()
         {
             if (_keys == null)
+            {
                 throw new ObjectDisposedException(nameof(EncryptedBundleKeySnapshot));
+            }
         }
 
         private static EncryptedBundleKeyLease Copy(EncryptedBundleKeyLease lease) => lease.Use(key => new EncryptedBundleKeyLease(key));

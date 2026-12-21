@@ -11,7 +11,8 @@ namespace YLFramework.Resource
     public sealed partial class ResourceContentManifest
     {
         private const int MaximumArtifacts = 32768;
-        private static readonly UTF8Encoding _utf8 = new UTF8Encoding(false, true);
+        private static readonly UTF8Encoding _utf8 =
+            new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
         private static readonly string[] _manifestFields =
         {
             "protocolVersion", "application", "channel", "platform", "compatibility", "releaseId", "sequence",

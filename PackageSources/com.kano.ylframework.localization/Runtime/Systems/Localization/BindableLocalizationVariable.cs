@@ -60,7 +60,10 @@ namespace YLFramework.Localization
             {
                 ValueChanged?.Invoke(this);
             }
-            catch (Exception error) { _onError(error); }
+            catch (Exception error)
+            {
+                _onError(error);
+            }
         }
 
         public void Dispose()

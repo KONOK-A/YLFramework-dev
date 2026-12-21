@@ -135,9 +135,9 @@ namespace YLFramework.Mission
 
                         return Mathf.Clamp01(Param.Value / target);
                     case MissionParamType.Bool:
-                        int p = (int)Param.Value;
-                        int t = (int)target;
-                        return p == t ? 1 : 0;
+                        int currentValue = (int)Param.Value;
+                        int targetValue = (int)target;
+                        return currentValue == targetValue ? 1 : 0;
                 }
 
                 return 0;
@@ -199,75 +199,75 @@ namespace YLFramework.Mission
 
 
         /// <summary>按参数类型重算满足状态。先通知进度，仅在条件由未满足变为满足且本次更新仍有效时通知 Met。</summary>
-        internal void UpdateState(MissionParameter p)
+        internal void UpdateState(MissionParameter parameter)
         {
             var version = _version;
-            var parameterVersion = p.Version;
-            var wasMeet = _isMet;
-            switch (p.type)
+            var parameterVersion = parameter.Version;
+            var wasMet = _isMet;
+            switch (parameter.type)
             {
                 case MissionParamType.Float:
 
                     switch (compareType)
                     {
                         case CompareType.Greater:
-                            _isMet = p.Value > target;
+                            _isMet = parameter.Value > target;
                             break;
                         case CompareType.Less:
-                            _isMet = p.Value < target;
+                            _isMet = parameter.Value < target;
                             break;
                         case CompareType.GreaterEqual:
-                            _isMet = p.Value >= target;
+                            _isMet = parameter.Value >= target;
                             break;
                         case CompareType.LessEqual:
-                            _isMet = p.Value <= target;
+                            _isMet = parameter.Value <= target;
                             break;
                         case CompareType.Equals:
-                            _isMet = p.Value == target;
+                            _isMet = parameter.Value == target;
                             break;
                         case CompareType.NotEquals:
-                            _isMet = p.Value != target;
+                            _isMet = parameter.Value != target;
                             break;
                     }
 
                     break;
                 case MissionParamType.Int:
 
-                    float v = Mathf.RoundToInt(p.Value);
-                    float t = Mathf.RoundToInt(target);
+                    float roundedValue = Mathf.RoundToInt(parameter.Value);
+                    float roundedTarget = Mathf.RoundToInt(target);
 
                     switch (compareType)
                     {
                         case CompareType.Greater:
-                            _isMet = v > t;
+                            _isMet = roundedValue > roundedTarget;
                             break;
                         case CompareType.Less:
-                            _isMet = v < t;
+                            _isMet = roundedValue < roundedTarget;
                             break;
                         case CompareType.Equals:
-                            _isMet = v == t;
+                            _isMet = roundedValue == roundedTarget;
                             break;
                         case CompareType.NotEquals:
-                            _isMet = v != t;
+                            _isMet = roundedValue != roundedTarget;
                             break;
 
                         case CompareType.GreaterEqual:
-                            _isMet = v >= t;
+                            _isMet = roundedValue >= roundedTarget;
                             break;
 
                         case CompareType.LessEqual:
-                            _isMet = v <= t;
+                            _isMet = roundedValue <= roundedTarget;
                             break;
                     }
 
                     break;
                 case MissionParamType.Bool:
-                    _isMet = Mathf.RoundToInt(p.Value) == Mathf.RoundToInt(target);
+                    _isMet = Mathf.RoundToInt(parameter.Value) == Mathf.RoundToInt(target);
                     break;
             }
             // 先写满足状态供进度回调读取；回调重绑条件或改写参数后不再发送旧值的满足通知。
             ProgressValueChanged?.Invoke(this);
-            if (version == _version && parameterVersion == p.Version && _isMet && !wasMeet)
+            if (version == _version && parameterVersion == parameter.Version && _isMet && !wasMet)
             {
                 Met?.Invoke();
             }

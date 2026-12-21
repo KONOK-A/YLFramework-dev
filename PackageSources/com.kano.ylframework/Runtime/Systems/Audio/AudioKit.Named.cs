@@ -96,13 +96,14 @@ namespace YLFramework.Audio
         {
             address.Validate();
             channel?.RequireValid();
-            var snapshot = AudioPlaybackOptions.Capture(options, channel == null && category == AudioCategory.Music);
+            var snapshot = AudioPlaybackOptions.Capture(options,
+                music: channel == null && category == AudioCategory.Music);
             if (category != AudioCategory.Sound)
             {
                 snapshot.Priority = 0;
                 snapshot.PlaySoundMode = null;
             }
-            snapshot.Validate(false);
+            snapshot.Validate(spatial: false);
             var host = channel?.Owner ?? AudioManager.Instance;
             if (borrowed)
             {
@@ -113,7 +114,8 @@ namespace YLFramework.Audio
 
                 host.ValidateBorrowedSource(source);
             }
-            var request = new AudioPlayRequest(host, address, category, channel, snapshot, started, finished, asynchronous, transition, source, borrowed);
+            var request = new AudioPlayRequest(host, address, category, channel, snapshot, started, finished,
+                waitForData: asynchronous, transition, source, borrowed);
             host.AddPending(request);
             request.Load(asynchronous);
             return request;
@@ -128,7 +130,7 @@ namespace YLFramework.Audio
         /// <exception cref="InvalidOperationException">会话不可用或同一资源尚在加载，无法同步取得。</exception>
         public static AudioHandle PlayMusicNamed(AudioClipAddress address, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished, false).Handle;
+            PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished, asynchronous: false).Handle;
         /// <summary>异步等待音乐数据就绪再替换原曲。新请求取代旧等待，加载失败不会提前停止原曲。</summary>
         /// <param name="address">显式 Provider 与完整资源键。</param>
         /// <param name="options">入口捕获的 2D 配置，null 使用 MusicDefaults。</param>
@@ -139,7 +141,7 @@ namespace YLFramework.Audio
         /// <exception cref="InvalidOperationException">当前音频会话不可用。</exception>
         public static AudioPlayRequest PlayMusicAsync(AudioClipAddress address, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished, true);
+            PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished, asynchronous: true);
         /// <summary>同步取得默认语音，省略播放选项时不循环。请求结束时归还资源，包括停止和替换。</summary>
         /// <param name="address">显式 Provider 与完整资源键。</param>
         /// <param name="options">捕获的 2D 配置，null 使用 Defaults。</param>
@@ -150,7 +152,7 @@ namespace YLFramework.Audio
         /// <exception cref="InvalidOperationException">会话不可用或同一资源尚在加载，无法同步取得。</exception>
         public static AudioHandle PlayVoiceNamed(AudioClipAddress address, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            PlayNamed(address, AudioCategory.Voice, null, options, onStarted, onFinished, false).Handle;
+            PlayNamed(address, AudioCategory.Voice, null, options, onStarted, onFinished, asynchronous: false).Handle;
         /// <summary>等命名语音的数据就绪后替换默认语音，取消等待不会停止共享加载。</summary>
         /// <param name="address">显式 Provider 与完整资源键。</param>
         /// <param name="options">入口捕获的 2D 配置，null 使用 Defaults。</param>
@@ -161,7 +163,7 @@ namespace YLFramework.Audio
         /// <exception cref="InvalidOperationException">当前音频会话不可用。</exception>
         public static AudioPlayRequest PlayVoiceAsync(AudioClipAddress address, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            PlayNamed(address, AudioCategory.Voice, null, options, onStarted, onFinished, true);
+            PlayNamed(address, AudioCategory.Voice, null, options, onStarted, onFinished, asynchronous: true);
         /// <summary>同步取得 Sound，沿用 Sound 去重/容量/优先级接纳，不将 Clip 缓存混作 Source 预算。</summary>
         /// <param name="address">显式 Provider 与完整资源键。</param>
         /// <param name="options">捕获的 2D Sound 配置，null 使用 Defaults。</param>
@@ -172,7 +174,7 @@ namespace YLFramework.Audio
         /// <exception cref="InvalidOperationException">会话不可用或同一资源尚在加载，无法同步取得。</exception>
         public static AudioHandle PlaySoundNamed(AudioClipAddress address, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            PlayNamed(address, AudioCategory.Sound, null, options, onStarted, onFinished, false).Handle;
+            PlayNamed(address, AudioCategory.Sound, null, options, onStarted, onFinished, asynchronous: false).Handle;
         /// <summary>异步加载同一后端同一键的音效时共享在途加载。各请求独立播放和取消。</summary>
         /// <param name="address">显式 Provider 与完整资源键。</param>
         /// <param name="options">入口捕获的 2D Sound 配置，null 使用 Defaults。</param>
@@ -183,7 +185,7 @@ namespace YLFramework.Audio
         /// <exception cref="InvalidOperationException">当前音频会话不可用。</exception>
         public static AudioPlayRequest PlaySoundAsync(AudioClipAddress address, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            PlayNamed(address, AudioCategory.Sound, null, options, onStarted, onFinished, true);
+            PlayNamed(address, AudioCategory.Sound, null, options, onStarted, onFinished, asynchronous: true);
         /// <summary>同步取得目标音乐并开始交叉淡变。尾轨保留自己的租约直到退出。</summary>
         /// <param name="address">目标曲目的显式 Provider 与完整资源键。</param>
         /// <param name="transition">随本次请求保存的时长、时钟和增益曲线。</param>
@@ -196,7 +198,8 @@ namespace YLFramework.Audio
         public static AudioHandle CrossFadeMusicNamed(AudioClipAddress address, MusicTransition transition, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null)
         {
-            return PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished, false, transition).Handle;
+            return PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished,
+                asynchronous: false, transition).Handle;
         }
         /// <summary>目标曲目就绪后才开始交叉淡变，加载期间保留原曲和尾轨。</summary>
         /// <param name="address">目标曲目的显式 Provider 与完整资源键。</param>
@@ -210,13 +213,15 @@ namespace YLFramework.Audio
         public static AudioPlayRequest CrossFadeMusicAsync(AudioClipAddress address, MusicTransition transition, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null)
         {
-            return PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished, true, transition);
+            return PlayNamed(address, AudioCategory.Music, null, options, onStarted, onFinished,
+                asynchronous: true, transition);
         }
         /// <summary>将通道分类、借源选项和回调汇入统一命名加载路径。</summary>
         internal static AudioPlayRequest PlayChannelNamed(AudioChannel channel, AudioClipAddress address, AudioSoundOptions options,
             Action<AudioClip, AudioHandle> started, Action<AudioClip, AudioHandle> finished, bool asynchronous,
             AudioSource source = null, bool borrowed = false) =>
-            PlayNamed(address, channel.Category, channel, options, started, finished, asynchronous, source: source, borrowed: borrowed);
+            PlayNamed(address, channel.Category, channel, options, started, finished, asynchronous,
+                source: source, borrowed: borrowed);
     }
 
     public sealed partial class AudioChannel
@@ -231,7 +236,7 @@ namespace YLFramework.Audio
         /// <exception cref="InvalidOperationException">会话不可用或同一资源尚在加载，无法同步取得。</exception>
         public AudioHandle PlayNamed(AudioClipAddress address, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            AudioKit.PlayChannelNamed(this, address, options, onStarted, onFinished, false).Handle;
+            AudioKit.PlayChannelNamed(this, address, options, onStarted, onFinished, asynchronous: false).Handle;
         /// <summary>异步命名播放；Exclusive 以最新有效请求提交，Overlap 保留各自等待者。</summary>
         /// <param name="address">显式 Provider 与完整资源键。</param>
         /// <param name="options">入口捕获的配置，null 使用非循环 Defaults。</param>
@@ -242,7 +247,7 @@ namespace YLFramework.Audio
         /// <exception cref="InvalidOperationException">当前音频会话不可用。</exception>
         public AudioPlayRequest PlayAsync(AudioClipAddress address, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            AudioKit.PlayChannelNamed(this, address, options, onStarted, onFinished, true);
+            AudioKit.PlayChannelNamed(this, address, options, onStarted, onFinished, asynchronous: true);
         /// <summary>同步取得命名 Clip 后借用 Source；仅 Exclusive，省略 options 为非循环 Defaults。加载或替换前校验失败不停止旧请求。</summary>
         /// <remarks>主线程调用。入口要求 Source 有效、启用、已停止且未被借用；提交前再次校验，不抢占旧播放。
         /// 原请求结束时归还资源。字段恢复和控制限制与 PlayBorrowed 相同，不恢复先前播放历史。
@@ -258,7 +263,8 @@ namespace YLFramework.Audio
         /// <exception cref="InvalidOperationException">通道过期或非独占、音源已被占用或同一资源仍在加载。</exception>
         public AudioHandle PlayBorrowedNamed(AudioSource source, AudioClipAddress address, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            AudioKit.PlayChannelNamed(this, address, options, onStarted, onFinished, false, source, true).Handle;
+            AudioKit.PlayChannelNamed(this, address, options, onStarted, onFinished,
+                asynchronous: false, source: source, borrowed: true).Handle;
         /// <summary>异步取得命名 Clip 后借用 Source；仅 Exclusive。加载期间不占用、停止或修改 Source。</summary>
         /// <remarks>入口须满足 PlayBorrowed 的源校验；加载就绪时再次校验，占用冲突以 Failed/Error 结束而不抢占。
         /// 等待中的源失活或销毁由原请求 Tick 结束为 Unavailable；取消只撤销自身等待者/播放，迟到结果成对归还。</remarks>
@@ -273,6 +279,7 @@ namespace YLFramework.Audio
         /// <exception cref="InvalidOperationException">通道过期或非独占，或入口检查时音源已被占用。</exception>
         public AudioPlayRequest PlayBorrowedAsync(AudioSource source, AudioClipAddress address, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            AudioKit.PlayChannelNamed(this, address, options, onStarted, onFinished, true, source, true);
+            AudioKit.PlayChannelNamed(this, address, options, onStarted, onFinished,
+                asynchronous: true, source: source, borrowed: true);
     }
 }

@@ -139,13 +139,17 @@ namespace YLFramework.Editor.Overlap
         private void ReleaseUnselectedWorkspace()
         {
             if (!target || !Selection.Contains(Detector.gameObject))
+            {
                 ReleaseWorkspace3D();
+            }
         }
 
         private void PlayModeChanged(PlayModeStateChange state)
         {
             if (state == PlayModeStateChange.ExitingPlayMode)
+            {
                 ReleaseWorkspace3D();
+            }
         }
 
         internal static Diagnostics ReadDiagnostics(Component detector)
@@ -1025,112 +1029,11 @@ namespace YLFramework.Editor.Overlap
                 }
                 if (TwoD)
                 {
-                    var detector = (OverlapDetector2D)target;
-                    if (detector.InputShapeCount == 0 || _child >= 0 && _child < detector.InputShapeCount &&
-                        !detector.TryGetWorldShape(_child, out _))
-                    {
-                        _previewStatus = "Complete · 空结果。当前输入无几何，或区域节点对缺失或退化。";
-                        return;
-                    }
-                    var shape = World2D(detector, _child);
-                    var filter = detector.Filter;
-                    if (_raw2D == null || _raw2D.Length != _previewCapacity)
-                    {
-                        _raw2D = new Collider2D[_previewCapacity];
-                        _accepted2D = new Collider2D[_previewCapacity];
-                        _hits2D = new RaycastHit2D[_previewCapacity];
-                    }
-                    var scene = detector.gameObject.scene.GetPhysicsScene2D();
-                    var broad = shape;
-                    if (shape.Kind == OverlapShapeKind2D.Sector)
-                    {
-                        if (_workspace2D != null && (_workspace2D.MaxShapesPerCollider != detector.MaxShapesPerCollider ||
-                            _workspace2D.MaxVerticesPerShape != detector.MaxVerticesPerShape || _workspace2D.GeometryTolerance != detector.GeometryTolerance))
-                        {
-                            _workspace2D.Dispose();
-                            _workspace2D = null;
-                        }
-                        if (_workspace2D == null)
-                        {
-                            _workspace2D = new OverlapQueryWorkspace2D(detector.MaxShapesPerCollider,
-                                detector.MaxVerticesPerShape, detector.GeometryTolerance);
-                        }
-                        if (!_workspace2D.TryBroadRadius(shape.OuterRadius, out float radius))
-                        {
-                            SetPreviewError("InvalidGeometry · 粗筛半径非有限。");
-                            return;
-                        }
-                        broad = OverlapShape2D.Circle(shape.Center, radius);
-                    }
-                    // 原始候选保留原生接触过滤，另一次查询才执行扇区求交、忽略与分组，便于分辨被剔除的对象。
-                    var raw = OverlapQuery2D.Query(scene, broad, new OverlapFilter2D(filter.ContactFilter), _raw2D);
-                    var accepted = OverlapQuery2D.Query(scene, shape, filter, _accepted2D, _workspace2D);
-                    _rawCount = raw.Count;
-                    _acceptedCount = accepted.Count;
-                    RecordPreviewQuery("重叠", accepted.Status, accepted.InvalidationReason, accepted.Count, accepted.RawCount);
-                    if (_cast)
-                    {
-                        var cast = OverlapQuery2D.Cast(scene, shape, _direction, _distance, filter, _hits2D);
-                        _hitCount = cast.Count;
-                        RecordPreviewQuery("Cast", cast.Status, cast.InvalidationReason, cast.Count, cast.RawCount);
-                    }
+                    SamplePreview2D();
                 }
                 else
                 {
-                    var detector = (OverlapDetector3D)target;
-                    var shape = World3D(detector, _child);
-                    var filter = detector.Filter;
-                    if (shape.NeedsWorkspace && !Application.isPlaying)
-                    {
-                        ReleaseWorkspace3D();
-                        SetPreviewError(DescribeReason(OverlapQueryInvalidationReason.RequiresPlayMode));
-                        return;
-                    }
-                    if (_raw3D == null || _raw3D.Length != _previewCapacity)
-                    {
-                        _raw3D = new Collider[_previewCapacity];
-                        _accepted3D = new Collider[_previewCapacity];
-                        _hits3D = new RaycastHit[_previewCapacity];
-                    }
-                    var scene = detector.gameObject.scene.GetPhysicsScene();
-                    var broad = shape;
-                    if (shape.NeedsWorkspace)
-                    {
-                        if (_workspace3D != null && (_workspace3D.RequestedBoundaryError != detector.RequestedBoundaryError ||
-                            _workspace3D.MaxSegments != detector.MaxSegments || _workspace3D.MaxParts != detector.MaxParts ||
-                            _workspace3D.MaxHierarchyDepth != detector.MaxHierarchyDepth))
-                        {
-                            ReleaseWorkspace3D();
-                        }
-                        if (_workspace3D == null)
-                        {
-                            _workspace3D = new OverlapQueryWorkspace3D(detector.RequestedBoundaryError,
-                                detector.MaxSegments, detector.MaxParts, detector.MaxHierarchyDepth);
-                        }
-                        var reason = _workspace3D.Prepare(shape);
-                        if (reason != OverlapQueryInvalidationReason.None)
-                        {
-                            SetPreviewError(DescribeReason(reason));
-                            if (_workspace3D.CookingError.Length > 0)
-                            {
-                                _previewStatus += "\n" + _workspace3D.CookingError;
-                            }
-                            return;
-                        }
-                        broad = _workspace3D.BroadShape;
-                    }
-                    // 曲面查询先对包围盒取候选。预览中单独保留这些原对象，用来与凸部件筛选后的结果对照。
-                    var raw = OverlapQuery3D.Query(scene, broad, new OverlapFilter3D(filter.LayerMask, filter.TriggerInteraction), _raw3D);
-                    var accepted = OverlapQuery3D.Query(scene, shape, filter, _accepted3D, _workspace3D);
-                    _rawCount = raw.Count;
-                    _acceptedCount = accepted.Count;
-                    RecordPreviewQuery("重叠", accepted.Status, accepted.InvalidationReason, accepted.Count, accepted.RawCount);
-                    if (_cast)
-                    {
-                        var cast = OverlapQuery3D.Cast(scene, shape, _direction, _distance, filter, _hits3D);
-                        _hitCount = cast.Count;
-                        RecordPreviewQuery("Cast", cast.Status, cast.InvalidationReason, cast.Count, cast.RawCount);
-                    }
+                    SamplePreview3D();
                 }
             }
             catch (ArgumentException failure)
@@ -1140,6 +1043,128 @@ namespace YLFramework.Editor.Overlap
             catch (IndexOutOfRangeException)
             {
                 SetPreviewError("Invalidated · 请选择一个现有的子形状或区域节点对。");
+            }
+        }
+
+        private void SamplePreview2D()
+        {
+            var detector = (OverlapDetector2D)target;
+            if (detector.InputShapeCount == 0 || _child >= 0 && _child < detector.InputShapeCount &&
+                !detector.TryGetWorldShape(_child, out _))
+            {
+                _previewStatus = "Complete · 空结果。当前输入无几何，或区域节点对缺失或退化。";
+                return;
+            }
+
+            var shape = World2D(detector, _child);
+            var filter = detector.Filter;
+            if (_raw2D == null || _raw2D.Length != _previewCapacity)
+            {
+                _raw2D = new Collider2D[_previewCapacity];
+                _accepted2D = new Collider2D[_previewCapacity];
+                _hits2D = new RaycastHit2D[_previewCapacity];
+            }
+
+            var scene = detector.gameObject.scene.GetPhysicsScene2D();
+            var broad = shape;
+            if (shape.Kind == OverlapShapeKind2D.Sector)
+            {
+                if (_workspace2D != null && (_workspace2D.MaxShapesPerCollider != detector.MaxShapesPerCollider ||
+                    _workspace2D.MaxVerticesPerShape != detector.MaxVerticesPerShape ||
+                    _workspace2D.GeometryTolerance != detector.GeometryTolerance))
+                {
+                    _workspace2D.Dispose();
+                    _workspace2D = null;
+                }
+                if (_workspace2D == null)
+                {
+                    _workspace2D = new OverlapQueryWorkspace2D(detector.MaxShapesPerCollider,
+                        detector.MaxVerticesPerShape, detector.GeometryTolerance);
+                }
+                if (!_workspace2D.TryBroadRadius(shape.OuterRadius, out float radius))
+                {
+                    SetPreviewError("InvalidGeometry · 粗筛半径非有限。");
+                    return;
+                }
+                broad = OverlapShape2D.Circle(shape.Center, radius);
+            }
+
+            // 原始候选保留原生接触过滤，另一次查询才执行扇区求交、忽略与分组，便于分辨被剔除的对象。
+            var raw = OverlapQuery2D.Query(scene, broad, new OverlapFilter2D(filter.ContactFilter), _raw2D);
+            var accepted = OverlapQuery2D.Query(scene, shape, filter, _accepted2D, _workspace2D);
+            _rawCount = raw.Count;
+            _acceptedCount = accepted.Count;
+            RecordPreviewQuery("重叠", accepted.Status, accepted.InvalidationReason, accepted.Count, accepted.RawCount);
+
+            if (_cast)
+            {
+                var cast = OverlapQuery2D.Cast(scene, shape, _direction, _distance, filter, _hits2D);
+                _hitCount = cast.Count;
+                RecordPreviewQuery("Cast", cast.Status, cast.InvalidationReason, cast.Count, cast.RawCount);
+            }
+        }
+
+        private void SamplePreview3D()
+        {
+            var detector = (OverlapDetector3D)target;
+            var shape = World3D(detector, _child);
+            var filter = detector.Filter;
+            if (shape.NeedsWorkspace && !Application.isPlaying)
+            {
+                ReleaseWorkspace3D();
+                SetPreviewError(DescribeReason(OverlapQueryInvalidationReason.RequiresPlayMode));
+                return;
+            }
+
+            if (_raw3D == null || _raw3D.Length != _previewCapacity)
+            {
+                _raw3D = new Collider[_previewCapacity];
+                _accepted3D = new Collider[_previewCapacity];
+                _hits3D = new RaycastHit[_previewCapacity];
+            }
+
+            var scene = detector.gameObject.scene.GetPhysicsScene();
+            var broad = shape;
+            if (shape.NeedsWorkspace)
+            {
+                if (_workspace3D != null && (_workspace3D.RequestedBoundaryError != detector.RequestedBoundaryError ||
+                    _workspace3D.MaxSegments != detector.MaxSegments ||
+                    _workspace3D.MaxParts != detector.MaxParts ||
+                    _workspace3D.MaxHierarchyDepth != detector.MaxHierarchyDepth))
+                {
+                    ReleaseWorkspace3D();
+                }
+                if (_workspace3D == null)
+                {
+                    _workspace3D = new OverlapQueryWorkspace3D(detector.RequestedBoundaryError,
+                        detector.MaxSegments, detector.MaxParts, detector.MaxHierarchyDepth);
+                }
+                var reason = _workspace3D.Prepare(shape);
+                if (reason != OverlapQueryInvalidationReason.None)
+                {
+                    SetPreviewError(DescribeReason(reason));
+                    if (_workspace3D.CookingError.Length > 0)
+                    {
+                        _previewStatus += "\n" + _workspace3D.CookingError;
+                    }
+                    return;
+                }
+                broad = _workspace3D.BroadShape;
+            }
+
+            // 曲面查询先对包围盒取候选。预览中单独保留这些原对象，用来与凸部件筛选后的结果对照。
+            var raw = OverlapQuery3D.Query(scene, broad,
+                new OverlapFilter3D(filter.LayerMask, filter.TriggerInteraction), _raw3D);
+            var accepted = OverlapQuery3D.Query(scene, shape, filter, _accepted3D, _workspace3D);
+            _rawCount = raw.Count;
+            _acceptedCount = accepted.Count;
+            RecordPreviewQuery("重叠", accepted.Status, accepted.InvalidationReason, accepted.Count, accepted.RawCount);
+
+            if (_cast)
+            {
+                var cast = OverlapQuery3D.Cast(scene, shape, _direction, _distance, filter, _hits3D);
+                _hitCount = cast.Count;
+                RecordPreviewQuery("Cast", cast.Status, cast.InvalidationReason, cast.Count, cast.RawCount);
             }
         }
 
@@ -1170,7 +1195,9 @@ namespace YLFramework.Editor.Overlap
             foreach (var array in new Array[] { _raw2D, _accepted2D, _hits2D, _raw3D, _accepted3D, _hits3D })
             {
                 if (array != null)
+                {
                     Array.Clear(array, 0, array.Length);
+                }
             }
             _previewStatus = null;
             _previewMessageType = MessageType.Info;
@@ -1186,7 +1213,9 @@ namespace YLFramework.Editor.Overlap
             if (detector is OverlapDetector2D two)
             {
                 if (two.UsesArea)
+                {
                     throw new InvalidOperationException("请通过位置或 Transform 引用编辑区域节点。");
+                }
                 if (!TryLocalCenter2D(detector.transform.localToWorldMatrix, world, out var projected))
                 {
                     throw new InvalidOperationException(ProjectionError);
@@ -1228,14 +1257,22 @@ namespace YLFramework.Editor.Overlap
             float angleDegrees, float height)
         {
             if (EditorUtility.IsPersistent(detector))
+            {
                 throw new InvalidOperationException("共享 Prefab 资产无法通过 Scene 手柄编辑。");
+            }
             var old = detector.Composite.GetShape(index);
             if (old.Kind == OverlapShapeKind3D.Sector)
+            {
                 _ = OverlapShape3D.Sector(old.Center, old.Orientation, radius, angleDegrees, height, innerRadius);
+            }
             else if (old.Kind == OverlapShapeKind3D.Cone)
+            {
                 _ = OverlapShape3D.Cone(old.Center, old.Orientation, height, radius);
+            }
             else
+            {
                 throw new InvalidOperationException("所选子形状不是三维曲面区域。");
+            }
             using var data = new SerializedObject(detector);
             data.Update();
             var child = data.FindProperty("composite.shapes").GetArrayElementAtIndex(index);
@@ -1253,7 +1290,9 @@ namespace YLFramework.Editor.Overlap
             Vector3? heightPoint, Vector3? innerPoint, Vector3? aperturePoint)
         {
             if (!radiusPoint.HasValue && !heightPoint.HasValue && !innerPoint.HasValue && !aperturePoint.HasValue)
+            {
                 return false;
+            }
             var old = detector.Composite.GetShape(index);
             var shape = World3D(detector, index);
             Vector3 forward = shape.Orientation * Vector3.forward, up = shape.Orientation * Vector3.up;
@@ -1267,7 +1306,9 @@ namespace YLFramework.Editor.Overlap
             float height = heightPoint.HasValue ? Vector3.Dot(heightPoint.Value - shape.Center, heightAxis) / (heightFactor * scale) : old.Height;
             float inner = old.InnerRadius, angle = old.AngleDegrees;
             if (shape.Kind == OverlapShapeKind3D.Sector && innerPoint.HasValue)
+            {
                 inner = Vector3.Dot(innerPoint.Value - shape.Center, radial) / scale;
+            }
             if (shape.Kind == OverlapShapeKind3D.Sector && aperturePoint.HasValue)
             {
                 var local = Quaternion.Inverse(shape.Orientation) * (aperturePoint.Value - shape.Center);
@@ -1276,7 +1317,9 @@ namespace YLFramework.Editor.Overlap
             if (!OverlapShape3D.IsFinite(radius) || radius <= 0 || !OverlapShape3D.IsFinite(height) || height <= 0 ||
                 shape.Kind == OverlapShapeKind3D.Sector && (!OverlapShape3D.IsFinite(inner) || inner < 0 || inner >= radius ||
                     !OverlapShape3D.IsFinite(angle) || angle <= 0 || angle > 360))
+            {
                 return false;
+            }
             SetRoundDimensions(detector, index, radius, inner, angle, height);
             return true;
         }
@@ -1289,8 +1332,8 @@ namespace YLFramework.Editor.Overlap
             double norm = Math.Max(Math.Abs(a) + Math.Abs(b), Math.Abs(c) + Math.Abs(d));
             double adjugateNorm = Math.Max(Math.Abs(d) + Math.Abs(b), Math.Abs(c) + Math.Abs(a));
             // 按矩阵相对条件判断逆变换是否可靠。只看行列式绝对值会把均匀缩小和接近共线混在一起。
-            const double tolerance = 8d * 1.1920928955078125e-7d;
-            if (!(Math.Abs(determinant) > tolerance * norm * adjugateNorm))
+            const double DeterminantTolerance = 8d * 1.1920928955078125e-7d;
+            if (!(Math.Abs(determinant) > DeterminantTolerance * norm * adjugateNorm))
             {
                 return false;
             }
@@ -1307,10 +1350,14 @@ namespace YLFramework.Editor.Overlap
                 return;
             }
             if (TwoD && ((OverlapDetector2D)target).UsesArea)
+            {
                 return;
+            }
             int count = TwoD ? ((OverlapDetector2D)target).InputShapeCount : ((OverlapDetector3D)target).Composite.Count;
             if (_child < 0 || _child >= count)
+            {
                 return;
+            }
             Vector3 center = TwoD ? (Vector3)World2D((OverlapDetector2D)target, _child).Center : World3D((OverlapDetector3D)target, _child).Center;
             if (TwoD && !TryLocalCenter2D(Detector.transform.localToWorldMatrix, center, out _))
             {
@@ -1350,13 +1397,17 @@ namespace YLFramework.Editor.Overlap
                         EditorGUI.BeginChangeCheck();
                         var movedInner = Handles.Slider(shape.Center + radial * shape.InnerRadius, radial);
                         if (EditorGUI.EndChangeCheck())
+                        {
                             innerPoint = movedInner;
+                        }
                         Vector3 edge = Quaternion.Euler(0, shape.AngleDegrees * 0.5f, 0) * Vector3.forward;
                         Vector3 tangent = shape.Orientation * Vector3.Cross(Vector3.up, edge);
                         EditorGUI.BeginChangeCheck();
                         var movedAperture = Handles.Slider(shape.Center + shape.Orientation * edge * shape.Radius, tangent);
                         if (EditorGUI.EndChangeCheck())
+                        {
                             aperturePoint = movedAperture;
+                        }
                     }
                     if (ApplyRoundHandlePoints(detector, _child, radiusChanged ? radiusPoint : (Vector3?)null,
                         heightChanged ? heightPoint : (Vector3?)null, innerPoint, aperturePoint))
@@ -1373,9 +1424,13 @@ namespace YLFramework.Editor.Overlap
                 Vector3 offset = direction.normalized * _distance;
                 Handles.DrawDottedLine(center, center + offset, 4);
                 if (TwoD)
+                {
                     Draw(World2D((OverlapDetector2D)target, _child), offset);
+                }
                 else
+                {
                     Draw(World3D((OverlapDetector3D)target, _child), offset);
+                }
                 Handles.Label(center + offset, "所选子形状的扫掠终点");
             }
             for (int i = 0; i < _hitCount; i++)
@@ -1395,9 +1450,13 @@ namespace YLFramework.Editor.Overlap
                 }
                 using var color = new Handles.DrawingScope(accepted ? Color.green : new Color(1, 0.5f, 0));
                 if (TwoD && _raw2D[i])
+                {
                     Handles.DrawWireCube(_raw2D[i].bounds.center, _raw2D[i].bounds.size);
+                }
                 else if (!TwoD && _raw3D[i])
+                {
                     Handles.DrawWireCube(_raw3D[i].bounds.center, _raw3D[i].bounds.size);
+                }
             }
         }
 
@@ -1419,14 +1478,20 @@ namespace YLFramework.Editor.Overlap
             if (detector is OverlapDetector2D two)
             {
                 for (int i = 0; i < two.InputShapeCount; i++)
+                {
                     if (two.TryGetWorldShape(i, out var shape))
+                    {
                         Draw(shape, Vector3.zero);
+                    }
+                }
             }
             else
             {
                 var three = (OverlapDetector3D)detector;
                 for (int i = 0; i < three.Composite.Count; i++)
+                {
                     Draw(World3D(three, i), Vector3.zero, three.RequestedBoundaryError);
+                }
             }
         }
 
@@ -1484,9 +1549,13 @@ namespace YLFramework.Editor.Overlap
                     Handles.DrawWireDisc(center, Vector3.forward, shape.Radius);
                     Handles.DrawDottedLine(Vector3.zero, center, 4);
                     foreach (var radial in new[] { Vector3.up, Vector3.down, Vector3.left, Vector3.right })
+                    {
                         Handles.DrawLine(Vector3.zero, center + radial * shape.Radius);
+                    }
                     if (requestedError > 0)
+                    {
                         Handles.DrawWireDisc(center, Vector3.forward, shape.Radius + requestedError);
+                    }
                 }
                 else
                 {
@@ -1497,12 +1566,16 @@ namespace YLFramework.Editor.Overlap
                         var center = Vector3.up * y;
                         Handles.DrawWireArc(center, Vector3.up, firstEdge, shape.AngleDegrees, shape.Radius);
                         if (shape.InnerRadius > 0)
+                        {
                             Handles.DrawWireArc(center, Vector3.up, firstEdge, shape.AngleDegrees, shape.InnerRadius);
+                        }
                         if (requestedError > 0)
                         {
                             Handles.DrawWireArc(center, Vector3.up, firstEdge, shape.AngleDegrees, shape.Radius + requestedError);
                             if (shape.InnerRadius > requestedError)
+                            {
                                 Handles.DrawWireArc(center, Vector3.up, firstEdge, shape.AngleDegrees, shape.InnerRadius - requestedError);
+                            }
                         }
                         if (shape.AngleDegrees < 360)
                         {
@@ -1514,7 +1587,9 @@ namespace YLFramework.Editor.Overlap
                     {
                         Handles.DrawLine(radial * shape.Radius - Vector3.up * (shape.Height * 0.5f), radial * shape.Radius + Vector3.up * (shape.Height * 0.5f));
                         if (shape.InnerRadius > 0)
+                        {
                             Handles.DrawLine(radial * shape.InnerRadius - Vector3.up * (shape.Height * 0.5f), radial * shape.InnerRadius + Vector3.up * (shape.Height * 0.5f));
+                        }
                     }
                 }
                 Handles.Label(Vector3.zero, "理想曲面与预期细分包络，实际接触面由 Unity 原生烘焙生成");

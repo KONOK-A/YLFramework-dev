@@ -113,8 +113,8 @@ namespace YLFramework.Editor.Mission
                 int hash = missionsConfig.GetHashCode();
                 MissionListTree = new MissionListTree(treeViewStateGroup.Get(hash), missionsConfig);
                 ParamListTree = new ParamListTree(treeViewStateGroupParam.Get(hash), missionsConfig);
-                MissionListTree.OpenDetails += ShowDetailPage;
-                ParamListTree.OpenDetails += ShowDetailPage;
+                MissionListTree.DetailsRequested += ShowDetailPage;
+                ParamListTree.DetailsRequested += ShowDetailPage;
                 MissionListTree.Reload();
                 ParamListTree.Reload();
             }

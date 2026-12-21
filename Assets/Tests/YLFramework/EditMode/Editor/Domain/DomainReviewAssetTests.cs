@@ -237,6 +237,42 @@ namespace YLFramework.Tests.Extensions.Domain
         }
 
         [Test]
+        public void BindingCustomFieldsKeepsOnlyTheCurrentSelectionAndReleasesOnDisable()
+        {
+            var inspector = ScriptableObject.CreateInstance<SkillConfigDataInspector>();
+            var custom = ScriptableObject.CreateInstance<SkillWithCustomField>();
+            var ordinary = ScriptableObject.CreateInstance<SkillConfigData>();
+            try
+            {
+                var field = typeof(SkillConfigDataInspector).GetField("_customFields",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                var properties = (List<SerializedProperty>)field.GetValue(inspector);
+                inspector.BindSelection(custom);
+                var extra = properties.Single(item => item.name == nameof(custom.extraId));
+                Assert.That(extra.serializedObject.targetObject, Is.SameAs(custom));
+
+                inspector.BindSelection(custom);
+                Assert.That(properties.Single(item => item.name == nameof(custom.extraId)), Is.SameAs(extra));
+                inspector.BindSelection(ordinary);
+                Assert.That(properties.Any(item => item.name == nameof(custom.extraId)), Is.False);
+
+                inspector.BindSelection(custom);
+                Assert.That(properties, Is.Not.Empty);
+                Object.DestroyImmediate(inspector);
+                Assert.That(properties, Is.Empty);
+            }
+            finally
+            {
+                if (inspector)
+                {
+                    Object.DestroyImmediate(inspector);
+                }
+                Object.DestroyImmediate(ordinary);
+                Object.DestroyImmediate(custom);
+            }
+        }
+
+        [Test]
         public void FieldAttributeOverridesBuiltInDrawerAndKeepsStateOnlyForItsSelection()
         {
             var skill = ScriptableObject.CreateInstance<SkillWithCustomField>();
@@ -416,7 +452,7 @@ namespace YLFramework.Tests.Extensions.Domain
             tree.searchString = "火球";
 
             int opened = 0;
-            tree.OpenDetails += () => opened++;
+            tree.DetailsRequested += () => opened++;
             tree.Duplicate(new[] { first });
             Assert.That(opened, Is.EqualTo(1));
             Assert.That(tree.searchString, Is.Empty);
@@ -510,7 +546,7 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(tree.MatchCount, Is.EqualTo(1));
 
             int opened = 0;
-            tree.OpenDetails += () => opened++;
+            tree.DetailsRequested += () => opened++;
             tree.Duplicate(new[] { original });
             Assert.That(tree.searchString, Is.Empty);
             Assert.That(tree.TotalCount, Is.EqualTo(3));

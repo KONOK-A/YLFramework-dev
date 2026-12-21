@@ -18,8 +18,9 @@ namespace YLFramework.Resource
         internal const string StateFile = "state";
         internal const string JournalFile = "journal";
         internal const string WriterFile = "writer.lock";
-        private static readonly UTF8Encoding Utf8 = new(false, true);
-        private static readonly bool IsWindows = Path.DirectorySeparatorChar == '\\';
+        private static readonly UTF8Encoding _utf8 =
+            new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        private static readonly bool _isWindows = Path.DirectorySeparatorChar == '\\';
         private readonly string _ownerRoot;
         private readonly string _application;
         private readonly string _channel;
@@ -37,7 +38,7 @@ namespace YLFramework.Resource
             _channel = channel;
             _ownerRoot = Path.Combine(Path.GetFullPath(storageRoot), "YLResourceContent");
             using var identity = new MemoryStream();
-            using var writer = new BinaryWriter(identity, Utf8, leaveOpen: true);
+            using var writer = new BinaryWriter(identity, _utf8, leaveOpen: true);
             writer.Write(application);
             writer.Write(channel);
             writer.Flush();
@@ -101,7 +102,7 @@ namespace YLFramework.Resource
             try
             {
                 stream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                if (!IsWindows)
+                if (!_isWindows)
                 {
                     // Unix Mono 的 FileShare 只在进程内生效，另持有系统字节范围锁。
                     stream.Lock(0, 1);
@@ -168,7 +169,7 @@ namespace YLFramework.Resource
 
         private T ReadRecord<T>(FileStream file, string record, Func<BinaryReader, T> readPayload) where T : class
         {
-            using var input = new BinaryReader(file, Utf8, leaveOpen: true);
+            using var input = new BinaryReader(file, _utf8, leaveOpen: true);
             long length = file.Length;
             if (length <= DigestLength || length > MaxRecordBytes)
             {
@@ -183,7 +184,7 @@ namespace YLFramework.Resource
             }
 
             using var data = new MemoryStream(payload, writable: false);
-            using var reader = new BinaryReader(data, Utf8, leaveOpen: true);
+            using var reader = new BinaryReader(data, _utf8, leaveOpen: true);
             try
             {
                 if (reader.ReadInt32() != FormatVersion || reader.ReadString() != record ||
@@ -211,8 +212,10 @@ namespace YLFramework.Resource
         {
             try
             {
-                if (IsWindows)
+                if (_isWindows)
+                {
                     return ResourceContentFileIO.OpenReadControlRecord(path);
+                }
 
                 return IsRegularFile(path) ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete) : null;
             }
@@ -230,7 +233,7 @@ namespace YLFramework.Resource
             CancellationToken cancellationToken, Action<bool> commitBoundary)
         {
             using var data = new MemoryStream();
-            using var writer = new BinaryWriter(data, Utf8, leaveOpen: true);
+            using var writer = new BinaryWriter(data, _utf8, leaveOpen: true);
             writer.Write(FormatVersion);
             writer.Write(record);
             writer.Write(_application);
@@ -270,7 +273,7 @@ namespace YLFramework.Resource
 
         internal static void ReplaceRecord(string temporary, string destination, bool replace)
         {
-            if (IsWindows)
+            if (_isWindows)
             {
                 // 不允许跨卷复制。ReplaceFileW 的部分失败模式会丢失原路径，改用同卷重命名。
                 uint flags = MoveWriteThrough | (replace ? MoveReplaceExisting : 0);
@@ -323,7 +326,7 @@ namespace YLFramework.Resource
         private int CleanupTemporaryRecords(CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
-            using var directory = ResourceContentFileIO.PinDirectory(Root, false);
+            using var directory = ResourceContentFileIO.PinDirectory(Root, create: false);
             int removed = 0;
             foreach (string path in Directory.EnumerateFiles(Root))
             {
@@ -341,16 +344,16 @@ namespace YLFramework.Resource
 
         private static bool IsTemporaryRecordName(string name, string record)
         {
-            const string suffix = ".tmp";
-            const int guidLength = 32;
+            const string Suffix = ".tmp";
+            const int GuidLength = 32;
             string prefix = $".{record}-";
-            if (name.Length != prefix.Length + guidLength + suffix.Length ||
-                !name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith(suffix, StringComparison.Ordinal))
+            if (name.Length != prefix.Length + GuidLength + Suffix.Length ||
+                !name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith(Suffix, StringComparison.Ordinal))
             {
                 return false;
             }
 
-            string identifier = name.Substring(prefix.Length, guidLength);
+            string identifier = name.Substring(prefix.Length, GuidLength);
             return Guid.TryParseExact(identifier, "N", out var guid) && guid.ToString("N") == identifier;
         }
 
@@ -363,7 +366,9 @@ namespace YLFramework.Resource
             {
                 // 暂存控制记录的校验和、类型、应用与渠道和提交记录使用同一格式。
                 if (IsTemporaryRecordName(name, StateFile))
+                {
                     return ReadRecord(file, StateFile, ReadStatePayload) != null;
+                }
                 return IsTemporaryRecordName(name, JournalFile) && ReadRecord(file, JournalFile, ReadJournalPayload) != null;
             }
             catch (InvalidDataException)
@@ -392,7 +397,7 @@ namespace YLFramework.Resource
         private static bool IsLockContention(IOException error)
         {
             int code = error.HResult & 0xffff;
-            return code == 32 || code == 33 || (!IsWindows && (code == 11 || code == 13 || code == 35));
+            return code == 32 || code == 33 || (!_isWindows && (code == 11 || code == 13 || code == 35));
         }
 
         private static bool EnsureOwnedDirectory(string path, bool create)
@@ -443,7 +448,7 @@ namespace YLFramework.Resource
 
         private static void ValidateIdentity(string identity, string parameter)
         {
-            if (string.IsNullOrWhiteSpace(identity) || Utf8.GetByteCount(identity) > 128)
+            if (string.IsNullOrWhiteSpace(identity) || _utf8.GetByteCount(identity) > 128)
             {
                 throw new ArgumentException("A content storage identity is required (maximum 128 bytes).", parameter);
             }

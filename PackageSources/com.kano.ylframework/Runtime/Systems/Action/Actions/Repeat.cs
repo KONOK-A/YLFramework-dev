@@ -59,7 +59,9 @@ namespace YLFramework.Actions
         public static Repeat Allocate(int repeatCount = -1)
         {
             if (repeatCount < -1)
+            {
                 throw new ArgumentOutOfRangeException(nameof(repeatCount));
+            }
             var repeat = _pool.Allocate();
             repeat._repeatCount = repeatCount;
             return repeat;
@@ -179,9 +181,13 @@ namespace YLFramework.Actions
         public ISequence Append(IAction action)
         {
             if (IsDeinitialized)
+            {
                 throw new InvalidOperationException("Cannot append to a deinitialized action.");
+            }
             if (ReferenceEquals(action, this))
+            {
                 throw new InvalidOperationException("An action cannot contain itself.");
+            }
             _sequence.Append(action);
             return this;
         }
@@ -237,7 +243,9 @@ namespace YLFramework.Actions
         public static ISequence Repeat(this ISequence self, Action<IRepeat> repeatSetting)
         {
             if (repeatSetting == null)
+            {
                 throw new ArgumentNullException(nameof(repeatSetting));
+            }
             var repeat = global::YLFramework.Actions.Repeat.Allocate();
             try
             {
@@ -263,7 +271,9 @@ namespace YLFramework.Actions
         public static ISequence Repeat(this ISequence self, int repeatCount, Action<IRepeat> repeatSetting)
         {
             if (repeatSetting == null)
+            {
                 throw new ArgumentNullException(nameof(repeatSetting));
+            }
             var repeat = global::YLFramework.Actions.Repeat.Allocate(repeatCount);
             try
             {

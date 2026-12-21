@@ -29,7 +29,9 @@ namespace YLFramework.Resource
                 _diagnosticHistory ??= new Queue<ResourceDiagnosticsReport>();
                 _diagnosticHistory.Enqueue(report);
                 while (_diagnosticHistory.Count > Configuration.DiagnosticHistoryCapacity)
+                {
                     _diagnosticHistory.Dequeue();
+                }
             }
             return report;
         }

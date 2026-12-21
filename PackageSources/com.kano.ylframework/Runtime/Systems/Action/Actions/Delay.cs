@@ -41,15 +41,15 @@ namespace YLFramework.Actions
         public static Delay Allocate(float delayTime, System.Action onDelayFinish = null)
         {
             ActionKit.ValidateDuration(delayTime, nameof(delayTime));
-            var retNode = _pool.Allocate();
-            retNode.ActionId = ActionKit.IdGenerator++;
-            retNode.IsDeinitialized = false;
-            retNode.Reset();
-            retNode.DelayTime = delayTime;
-            retNode.DelayTimeFactory = null;
-            retNode.OnDelayFinish = onDelayFinish;
-            retNode.CurrentSeconds = 0.0f;
-            return retNode;
+            var delay = _pool.Allocate();
+            delay.ActionId = ActionKit.IdGenerator++;
+            delay.IsDeinitialized = false;
+            delay.Reset();
+            delay.DelayTime = delayTime;
+            delay.DelayTimeFactory = null;
+            delay.OnDelayFinish = onDelayFinish;
+            delay.CurrentSeconds = 0.0f;
+            return delay;
         }
 
         /// <summary>分配动态时长的等待动作，时长在每次启动时求值。</summary>
@@ -58,15 +58,18 @@ namespace YLFramework.Actions
         public static Delay Allocate(Func<float> delayTimeFactory, System.Action onDelayFinish = null)
         {
             if (delayTimeFactory == null)
+            {
                 throw new ArgumentNullException(nameof(delayTimeFactory));
-            var retNode = _pool.Allocate();
-            retNode.ActionId = ActionKit.IdGenerator++;
-            retNode.IsDeinitialized = false;
-            retNode.Reset();
-            retNode.DelayTimeFactory = delayTimeFactory;
-            retNode.OnDelayFinish = onDelayFinish;
-            retNode.CurrentSeconds = 0.0f;
-            return retNode;
+            }
+
+            var delay = _pool.Allocate();
+            delay.ActionId = ActionKit.IdGenerator++;
+            delay.IsDeinitialized = false;
+            delay.Reset();
+            delay.DelayTimeFactory = delayTimeFactory;
+            delay.OnDelayFinish = onDelayFinish;
+            delay.CurrentSeconds = 0.0f;
+            return delay;
         }
 
         /// <inheritdoc />

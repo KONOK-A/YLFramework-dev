@@ -219,7 +219,7 @@ namespace YLFramework.StateMachine
                 _transitionBudget.Clear();
                 _loopErrorFrame = -1;
                 CurrentTransition = null;
-                ResetParamter();
+                ResetParameters();
                 _isClosing = false;
             }
         }
@@ -444,7 +444,7 @@ namespace YLFramework.StateMachine
         /// <param name="v">布尔值，以零或一保存。</param>
         public void SetBool(int nameHash, bool v)
         {
-            SetParamter(nameHash, v ? 1 : 0, ParameterType.Bool);
+            SetParameter(nameHash, v ? 1 : 0, ParameterType.Bool);
         }
 
         /// <summary>按哈希写入本层浮点参数，变化通知可同步触发过渡。</summary>
@@ -452,7 +452,7 @@ namespace YLFramework.StateMachine
         /// <param name="v">新浮点值。</param>
         public void SetFloat(int nameHash, float v)
         {
-            SetParamter(nameHash, v, ParameterType.Float);
+            SetParameter(nameHash, v, ParameterType.Float);
         }
 
 
@@ -461,7 +461,7 @@ namespace YLFramework.StateMachine
         /// <param name="v">新整数值。</param>
         public void SetInt(int nameHash, int v)
         {
-            SetParamter(nameHash, v, ParameterType.Int);
+            SetParameter(nameHash, v, ParameterType.Int);
         }
 
 
@@ -473,23 +473,19 @@ namespace YLFramework.StateMachine
             {
                 return;
             }
-            FsmParameterData parameter;
-            if (Parameters.TryGetValue(name, out parameter))
+
+            if (!Parameters.TryGetValue(name, out var parameter) || parameter.parameterType != ParameterType.Trigger)
             {
-                if (parameter.parameterType != ParameterType.Trigger)
-                {
-                    return;
-                }
+                return;
+            }
 
-                if (parameter.value == 1)
-                {
-                    _triggerQueue.Enqueue(name);
-                }
-                else
-                {
-                    SetParamter(name, 1, ParameterType.Trigger);
-                }
-
+            if (parameter.value == 1)
+            {
+                _triggerQueue.Enqueue(name);
+            }
+            else
+            {
+                SetParameter(name, 1, ParameterType.Trigger);
             }
         }
 
@@ -499,7 +495,7 @@ namespace YLFramework.StateMachine
         /// <param name="name">Trigger 参数名称哈希。</param>
         internal void ClearTrigger(int name)
         {
-            SetParamter(name, 0, ParameterType.Trigger);
+            SetParameter(name, 0, ParameterType.Trigger);
         }
 
         /// <summary>丢弃指定 Trigger 的排队次数并清除当前值。</summary>
@@ -511,37 +507,24 @@ namespace YLFramework.StateMachine
         }
 
         /// <summary>仅向存活实例中类型匹配的参数提交新值，由参数同步发出变化通知。</summary>
-        private void SetParamter(int name, float v, ParameterType type)
+        private void SetParameter(int nameHash, float value, ParameterType type)
         {
             if (!CanChangeParameters)
             {
                 return;
             }
 
-            FsmParameterData parameter;
-            if (Parameters.TryGetValue(name, out parameter))
+            if (Parameters.TryGetValue(nameHash, out var parameter) && parameter.parameterType == type)
             {
-                if (parameter.parameterType == type)
-                {
-                    parameter.Value = v;
-                }
+                parameter.Value = value;
             }
         }
-
 
         /// <summary>读取本层参数底层值，缺失时返回零，不检查参数语义类型。</summary>
-        /// <param name="name">参数名称哈希。</param>
+        /// <param name="nameHash">参数名称哈希。</param>
         /// <returns>参数当前值或零。</returns>
-        internal float GetParamter(int name)
-        {
-            FsmParameterData parameter;
-            if (Parameters.TryGetValue(name, out parameter))
-            {
-                return parameter.value;
-            }
-
-            return 0;
-        }
+        internal float GetParameter(int nameHash) =>
+            Parameters.TryGetValue(nameHash, out var parameter) ? parameter.value : 0;
 
         /// <summary>按名称读取 Trigger 的排队次数，不含当前置位值。</summary>
         /// <param name="name">Trigger 参数名称。</param>
@@ -624,9 +607,9 @@ namespace YLFramework.StateMachine
                         break;
                     }
 
-                    if (_triggerQueue.TryTake(key, GetParamter(key) == 0))
+                    if (_triggerQueue.TryTake(key, GetParameter(key) == 0))
                     {
-                        SetParamter(key, 1, ParameterType.Trigger);
+                        SetParameter(key, 1, ParameterType.Trigger);
                     }
                 }
             }
@@ -647,7 +630,7 @@ namespace YLFramework.StateMachine
             return current;
         }
         /// <summary>直接恢复构造时保存的参数默认值，不触发变化通知或条件切换。</summary>
-        internal void ResetParamter()
+        internal void ResetParameters()
         {
             foreach (var item in ParameterDefaults.Keys)
             {

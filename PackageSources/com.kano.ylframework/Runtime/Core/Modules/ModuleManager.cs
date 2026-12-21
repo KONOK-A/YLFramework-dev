@@ -231,7 +231,7 @@ namespace YLFramework.Core
 
         internal static void CloseModule(Module module)
         {
-            Instance.CloseModule(module, false);
+            Instance.CloseModule(module, allowBaseModule: false);
         }
 
         /// <summary>在关闭发生任何状态变更前，拒绝启动中模块及未结束的对象事务。</summary>
@@ -364,30 +364,8 @@ namespace YLFramework.Core
 
             // 先核对全部模块，避免关到一半才发现某个模块仍在执行不能打断的生命周期回调。
             var order = new List<Module>();
-            for (int group = 0; group < 2; group++)
-            {
-                for (int i = Instance._registrationOrder.Count - 1; i >= 0; i--)
-                {
-                    var module = Instance._registrationOrder[i];
-                    if (!ReferenceEquals(GetModule(module.ModuleName), module))
-                    {
-                        continue;
-                    }
-
-                    if (Instance._baseModules.ContainsKey(module.ModuleName) != (group == 1))
-                    {
-                        continue;
-                    }
-
-                    if (module.State == ModuleState.Closing)
-                    {
-                        throw new InvalidOperationException("Cannot begin Shutdown during Module close.");
-                    }
-
-                    ValidateClose(module);
-                    order.Add(module);
-                }
-            }
+            CollectShutdownGroup(order, baseModules: false);
+            CollectShutdownGroup(order, baseModules: true);
 
             var errors = new List<Exception>();
             Instance._isShuttingDown = true;
@@ -397,7 +375,7 @@ namespace YLFramework.Core
                 {
                     try
                     {
-                        Instance.CloseModule(module, true);
+                        Instance.CloseModule(module, allowBaseModule: true);
                     }
                     catch (Exception error)
                     {
@@ -412,6 +390,31 @@ namespace YLFramework.Core
             if (errors.Count != 0)
             {
                 throw new AggregateException("Module Shutdown cleanup failed.", errors).Flatten();
+            }
+        }
+
+        private static void CollectShutdownGroup(List<Module> order, bool baseModules)
+        {
+            for (int i = Instance._registrationOrder.Count - 1; i >= 0; i--)
+            {
+                var module = Instance._registrationOrder[i];
+                if (!ReferenceEquals(GetModule(module.ModuleName), module))
+                {
+                    continue;
+                }
+
+                if (Instance._baseModules.ContainsKey(module.ModuleName) != baseModules)
+                {
+                    continue;
+                }
+
+                if (module.State == ModuleState.Closing)
+                {
+                    throw new InvalidOperationException("Cannot begin Shutdown during Module close.");
+                }
+
+                ValidateClose(module);
+                order.Add(module);
             }
         }
 
@@ -551,7 +554,7 @@ namespace YLFramework.Core
                     module.State = ModuleState.StartFailed;
                     try
                     {
-                        CloseModule(module, true, deferredNotifications);
+                        CloseModule(module, allowBaseModule: true, deferredNotifications);
                     }
                     catch (Exception cleanupError)
                     {
@@ -604,7 +607,7 @@ namespace YLFramework.Core
         /// <exception cref="MissingMethodException">需要新建实例，但没有公开无参构造函数。</exception>
         /// <exception cref="System.Reflection.TargetInvocationException">模块构造函数抛出异常。</exception>
         /// <exception cref="InvalidOperationException">同名登记冲突、在构造中重入，或模块及当前会话的状态不允许启动。</exception>
-        public static StartUpModuleRequest StartUpModule(Type moduleType) => StartByType(moduleType, false);
+        public static StartUpModuleRequest StartUpModule(Type moduleType) => StartByType(moduleType, synchronous: false);
 
         private static StartUpModuleRequest StartByType(Type moduleType, bool synchronous)
         {
@@ -672,7 +675,7 @@ namespace YLFramework.Core
         /// <exception cref="InvalidOperationException">模块正在启动、新启动需要资源、状态不允许启动或交付前本轮登记已经结束。</exception>
         /// <exception cref="System.Reflection.TargetInvocationException">新建模块时构造函数抛出异常。</exception>
         public static T Start<T>() where T : Module, new() =>
-            RequireRunning<T>(StartByType(typeof(T), true));
+            RequireRunning<T>(StartByType(typeof(T), synchronous: true));
 
         /// <summary>发起或加入本轮启动，等待配置、注册、默认场景和启动钩子完成后交付运行实例。</summary>
         /// <typeparam name="T">有公开无参构造函数的具体模块类型。</typeparam>

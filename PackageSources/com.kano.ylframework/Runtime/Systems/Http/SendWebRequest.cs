@@ -74,7 +74,7 @@ namespace YLFramework.Http
         private readonly HashSet<IDisposable> _handlers = new();
         private readonly object _session = SingletonSessionState.ExecutionSession;
         private readonly int _threadId = Thread.CurrentThread.ManagedThreadId;
-        private readonly double _startedAt = Time.realtimeSinceStartupAsDouble;
+        private readonly double _startedAtSeconds = Time.realtimeSinceStartupAsDouble;
 
         /// <summary>捕获接受线程与执行会话，并登记在途身份，便于退出时统一收尾。</summary>
         internal SendWebRequest() => HttpManager.Register(this);
@@ -123,19 +123,31 @@ namespace YLFramework.Http
         }
 
         /// <summary>本请求是否仍属于可接受工作的当前执行会话。</summary>
-        private bool IsCurrent => ReferenceEquals(_session, SingletonSessionState.ExecutionSession) && HttpManager.CanRun;
+        private bool IsCurrent =>
+            ReferenceEquals(_session, SingletonSessionState.ExecutionSession) && HttpManager.CanRun;
+
+        // 外部回调既可能终止请求，也可能结束整个会话。只有仍挂起的旧请求需要在这里失效。
+        private bool TryContinueRequest()
+        {
+            if (Status != HttpRequestStatus.Pending)
+            {
+                return false;
+            }
+
+            if (IsCurrent)
+            {
+                return true;
+            }
+
+            Invalidate();
+            return false;
+        }
 
         /// <summary>在当前会话同步配置并发送。正常响应依赖原生完成通知，不需要协程宿主。</summary>
         internal void Start()
         {
-            if (Status != HttpRequestStatus.Pending)
+            if (!TryContinueRequest())
             {
-                return;
-            }
-
-            if (!IsCurrent)
-            {
-                Invalidate();
                 return;
             }
             try
@@ -164,14 +176,8 @@ namespace YLFramework.Http
                     }
                 }
 
-                if (Status != HttpRequestStatus.Pending)
+                if (!TryContinueRequest())
                 {
-                    return;
-                }
-
-                if (!IsCurrent)
-                {
-                    Invalidate();
                     return;
                 }
 
@@ -188,14 +194,8 @@ namespace YLFramework.Http
         /// <summary>读取原生结果到局部快照，确认未被重入取消后再一次提交响应与终态。</summary>
         private void OnNativeCompleted(AsyncOperation operation)
         {
-            if (Status != HttpRequestStatus.Pending)
+            if (!TryContinueRequest())
             {
-                return;
-            }
-
-            if (!IsCurrent)
-            {
-                Invalidate();
                 return;
             }
             try
@@ -214,25 +214,13 @@ namespace YLFramework.Http
                 {
                     // 自定义 Handler 的虚方法可同步取消/退出，不能边读取边写入可观察结果。
                     text = handler.text;
-                    if (Status != HttpRequestStatus.Pending)
+                    if (!TryContinueRequest())
                     {
-                        return;
-                    }
-
-                    if (!IsCurrent)
-                    {
-                        Invalidate();
                         return;
                     }
                     data = handler.data;
-                    if (Status != HttpRequestStatus.Pending)
+                    if (!TryContinueRequest())
                     {
-                        return;
-                    }
-
-                    if (!IsCurrent)
-                    {
-                        Invalidate();
                         return;
                     }
                     if (data != null)
@@ -245,8 +233,10 @@ namespace YLFramework.Http
                 ResponseHeaders = headers;
                 Text = text;
                 Data = data;
-                Finish(result == UnityWebRequest.Result.Success ? HttpRequestStatus.Succeeded : HttpRequestStatus.Failed,
-                    nativeError, null, true);
+                var status = result == UnityWebRequest.Result.Success
+                    ? HttpRequestStatus.Succeeded
+                    : HttpRequestStatus.Failed;
+                Finish(status, nativeError, null, notifyPostWebRequest: true);
             }
             catch (Exception exception)
             {
@@ -263,10 +253,12 @@ namespace YLFramework.Http
             }
 
             string message = FormatFailure(exception, out _);
-            Finish(HttpRequestStatus.Failed, message, exception, false);
+            Finish(HttpRequestStatus.Failed, message, exception, notifyPostWebRequest: false);
         }
         /// <summary>结束不再属于有效执行会话的请求，跳过原生完成后的观察钩子。</summary>
-        internal void Invalidate() => Finish(HttpRequestStatus.Invalidated, "HTTP execution session is unavailable.", null, false);
+        internal void Invalidate() =>
+            Finish(HttpRequestStatus.Invalidated, "HTTP execution session is unavailable.", null,
+                notifyPostWebRequest: false);
 
         /// <summary>只取消自己拥有的 HTTP 传输；不保证撤销服务器已执行的副作用。</summary>
         /// <remarks>必须在创建请求的接受线程调用，包括请求已结束时；同线程重复取消不改写既有终态。</remarks>
@@ -278,11 +270,11 @@ namespace YLFramework.Http
                 throw new InvalidOperationException("HTTP Abort must run on its accepting thread.");
             }
 
-            Finish(HttpRequestStatus.Canceled, "request abort!", null, false);
+            Finish(HttpRequestStatus.Canceled, "request abort!", null, notifyPostWebRequest: false);
         }
 
         /// <summary>仅首次提交终态并撤销在途身份，按需借读观察后释放原生资源，最后通知基类完成。</summary>
-        private void Finish(HttpRequestStatus status, string error, Exception exception, bool observe)
+        private void Finish(HttpRequestStatus status, string error, Exception exception, bool notifyPostWebRequest)
         {
             if (Status != HttpRequestStatus.Pending)
             {
@@ -292,7 +284,7 @@ namespace YLFramework.Http
             // 后置观察可重入 Abort 或发起新请求。先固定结果并撤销登记，再开放原生对象的最后一次借读。
             Status = status;
             Exception = exception;
-            ElapsedSeconds = (float)(Time.realtimeSinceStartupAsDouble - _startedAt);
+            ElapsedSeconds = (float)(Time.realtimeSinceStartupAsDouble - _startedAtSeconds);
             try
             {
                 try
@@ -316,7 +308,7 @@ namespace YLFramework.Http
                     Debug.LogException(cleanupError);
                 }
 
-                if (observe)
+                if (notifyPostWebRequest)
                 {
                     var after = HttpManager.After;
                     if (after != null)

@@ -271,14 +271,10 @@ namespace YLFramework.Editor.Help
             var head = GUILayoutUtility.GetRect(inner, Mathf.Max(20f, _small.lineHeight), GUILayout.Width(inner));
             GUI.Label(new Rect(head.x, head.y, Mathf.Max(0, head.width - 60), head.height), "C# 签名", _small);
             var copyKey = type.Id + "\n" + entry.Signature + ":copy";
-            var copied = _copiedKey == copyKey && EditorApplication.timeSinceStartup < _copyUntil;
-            if (GUI.Button(new Rect(head.xMax - 52, head.y, 52, Mathf.Max(20f, head.height)), copied ? "已复制" : "复制", _button))
+            var copyLabel = IsCopyFeedbackVisible(copyKey) ? "已复制" : "复制";
+            if (GUI.Button(new Rect(head.xMax - 52, head.y, 52, Mathf.Max(20f, head.height)), copyLabel, _button))
             {
-                EditorGUIUtility.systemCopyBuffer = entry.Signature;
-                _copiedKey = copyKey;
-                _copyUntil = EditorApplication.timeSinceStartup + 1.6;
-                ShowNotification(new GUIContent("已复制签名"));
-                Repaint();
+                CopyToClipboard(entry.Signature, copyKey, "已复制签名");
             }
             var codeInner = Mathf.Max(40f, inner - 18);
             var signatureHeight = Mathf.Max(_codeWrap.lineHeight, _codeWrap.CalcHeight(new GUIContent(entry.Signature), codeInner));

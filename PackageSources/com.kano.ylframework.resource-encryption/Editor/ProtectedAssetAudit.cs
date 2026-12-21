@@ -35,7 +35,9 @@ namespace YLFramework.Resource.Encryption.Editor
                     .Select(guid => EncryptedBundleBinding.Hex(guid, 32, "public asset GUID")).ToArray();
                 var exclusions = new HashSet<string>(publicGuids, StringComparer.Ordinal);
                 if (exclusions.Count != publicGuids.Length || exclusions.Overlaps(explicitGuids) || group.entries.Count == 0)
+                {
                     throw new InvalidDataException("Select explicit non-scene assets; protected entries cannot be public exceptions in any group.");
+                }
                 _publicByGroup.Add(group.Guid, publicGuids);
                 var remaining = new HashSet<string>(exclusions, StringComparer.Ordinal);
                 foreach (var entry in group.entries)
@@ -44,36 +46,56 @@ namespace YLFramework.Resource.Encryption.Editor
                     if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal) ||
                         AssetDatabase.IsValidFolder(path) || path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) ||
                         AssetDatabase.GetMainAssetTypeAtPath(path) == typeof(MonoScript) || AssetDatabase.AssetPathToGUID(path) != entry.guid)
+                    {
                         throw new InvalidDataException("Select explicit non-scene project assets with stable GUIDs: " + path);
+                    }
                     var closure = new HashSet<string>(StringComparer.Ordinal);
                     foreach (string dependency in AssetDatabase.GetDependencies(path, true).Append(path))
                     {
                         // 脚本属于可执行代码，不按序列化的项目资产追踪放置位置。
                         if (!IsProjectAsset(dependency) || AssetDatabase.GetMainAssetTypeAtPath(dependency) == typeof(MonoScript))
+                        {
                             continue;
+                        }
                         string guid = EncryptedBundleBinding.Hex(AssetDatabase.AssetPathToGUID(dependency), 32, "protected asset GUID");
                         closure.Add(guid);
                         if (exclusions.Contains(guid))
+                        {
                             remaining.Remove(guid);
+                        }
                         else if (_protected.TryAdd(guid, dependency))
+                        {
                             _placement.Add(guid, new HashSet<string>(StringComparer.Ordinal));
+                        }
                     }
                     string[] labels = entry.labels.OrderBy(label => label, StringComparer.Ordinal).ToArray();
                     var keys = new List<string>();
                     if (packed.IncludeAddressInCatalog)
+                    {
                         keys.Add(entry.address);
+                    }
                     if (packed.IncludeGUIDInCatalog)
+                    {
                         keys.Add(entry.guid);
+                    }
                     if (packed.IncludeLabelsInCatalog)
+                    {
                         keys.AddRange(labels);
+                    }
                     if (keys.Count == 0 || labels.Except(group.Settings.GetLabels(), StringComparer.Ordinal).Any() ||
                         !_explicit.TryAdd(entry.guid, new ExpectedAsset(group.Guid, path, entry.address, labels, keys.ToArray(), closure, packed.IncludeAddressInCatalog)))
+                    {
                         throw new InvalidDataException("Ambiguous explicit protected entry or Catalog keys: " + path);
+                    }
                     foreach (string key in keys)
+                    {
                         FrozenAddressablesRoutes.CheckAlias(key, -1);
+                    }
                 }
                 if (remaining.Count != 0)
+                {
                     throw new InvalidDataException("A configured public exception is not a dependency of its protected group: " + group.Name);
+                }
             }
 
             var resources = AssetDatabase.GetAllAssetPaths().Where(path => IsProjectAsset(path) &&
@@ -87,7 +109,9 @@ namespace YLFramework.Resource.Encryption.Editor
         internal void AuditLayout(BuildLayout layout, EncryptedContentBuilder builder)
         {
             if (layout == null || layout.BuildTarget != BuildTarget.StandaloneWindows64 || !string.IsNullOrEmpty(layout.BuildError))
+            {
                 throw new InvalidDataException("The current official Addressables Build Layout is missing or invalid.");
+            }
             var inventory = layout.Groups.SelectMany(group => group.Bundles.Select(bundle => (bundle, owner: group.Guid, shared: false)))
                 .Concat(layout.BuiltInBundles.Select(bundle => (bundle, owner: bundle.Group?.Guid, shared: true))).ToArray();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -101,12 +125,16 @@ namespace YLFramework.Resource.Encryption.Editor
                     packed.GroupGuid != owner || bundle.Group?.Guid != owner || bundle.InternalName != packed.InternalName ||
                     bundle.Files == null || bundle.Files.Count == 0 ||
                     (packed.Binding != null && bundle.Compression != "Lz4HC" && bundle.Compression != "Lz4"))
+                {
                     throw new InvalidDataException("The official report contains an ambiguous Bundle placement: " + bundle.Name);
+                }
                 // Build Layout 按 BundleName 查找目录项，记录的是改名后的实际路由。
                 if (bundle.Provider != packed.ProviderId || FrozenAddressablesRoutes.CanonicalId(bundle.LoadPath ?? "", Addressables.RuntimePath) != packed.ReportSourceId)
+                {
                     throw new InvalidDataException("Build Layout Bundle route differs from official packing: " + bundle.Name);
-                CheckLayoutEdges(bundle.Name, bundle.Dependencies, packed.Immediate, byKey);
-                CheckLayoutEdges(bundle.Name, bundle.ExpandedDependencies, packed.Expanded, byKey);
+                }
+                CheckLayoutEdges(bundle.Name, bundle.Dependencies, packed.DirectDependencyKeys, byKey);
+                CheckLayoutEdges(bundle.Name, bundle.ExpandedDependencies, packed.ExpandedDependencyKeys, byKey);
                 foreach (var file in bundle.Files)
                 {
                     foreach (var item in file.Assets)
@@ -114,7 +142,9 @@ namespace YLFramework.Resource.Encryption.Editor
                         Record(item.Guid, item.AssetPath, "bundle " + bundle.Name + "/" + file.Name, packed.Binding != null);
                         AddSite(places, item.Guid, packed.OriginalKey);
                         if (_explicit.ContainsKey(item.Guid) && !explicitSites.TryAdd(item.Guid, (item, packed)))
+                        {
                             throw new InvalidDataException("An explicitly protected GUID has more than one Layout owner: " + item.Guid);
+                        }
                     }
                     foreach (var item in file.OtherAssets)
                     {
@@ -124,7 +154,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 }
             }
             if (byFile.Count != seen.Count)
+            {
                 throw new InvalidDataException("Official Bundle outputs and actual Layout inventory do not match.");
+            }
             Check();
 
             var aliasOwners = new Dictionary<object, HashSet<string>>();
@@ -133,7 +165,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 foreach (object key in pair.Value.SelectMany(route => route.Keys))
                 {
                     if (!aliasOwners.TryGetValue(key, out var owners))
+                    {
                         aliasOwners.Add(key, owners = new HashSet<string>(StringComparer.Ordinal));
+                    }
                     owners.Add(pair.Key);
                 }
             }
@@ -146,21 +180,34 @@ namespace YLFramework.Resource.Encryption.Editor
                     site.Asset.AssetPath != expected.Path || site.Asset.AddressableName != expected.Address ||
                     !(site.Asset.Labels ?? Array.Empty<string>()).OrderBy(label => label, StringComparer.Ordinal).SequenceEqual(expected.Labels) ||
                     !builder.Assets.TryGetValue(guid, out var routes) || routes.Length == 0)
+                {
                     throw new InvalidDataException("Explicit protected asset GUID/group differs from authoring and official Catalog: " + expected.Path);
+                }
                 if (expected.HasAddress && (!aliasOwners.TryGetValue(expected.Address, out var owners) || owners.Count != 1))
+                {
                     throw new InvalidDataException("An explicit protected address is ambiguous: " + expected.Address);
+                }
 
                 var closure = BundleClosure(site.Bundle, byKey);
-                if (!closure.SetEquals(site.Bundle.Immediate.Concat(site.Bundle.Expanded).Append(site.Bundle.OriginalKey)))
+                var catalogKeys = site.Bundle.DirectDependencyKeys
+                    .Concat(site.Bundle.ExpandedDependencyKeys)
+                    .Append(site.Bundle.OriginalKey);
+                if (!closure.SetEquals(catalogKeys))
+                {
                     throw new InvalidDataException("The official direct and expanded Bundle graphs disagree: " + expected.Path);
+                }
                 foreach (var route in routes)
                 {
                     if (route.InternalId != site.Asset.InternalId || !new HashSet<object>(route.Keys).SetEquals(expected.Keys) ||
                         !closure.SetEquals(route.Dependencies))
+                    {
                         throw new InvalidDataException("Official Catalog keys, asset identity or Bundle closure differ from authoring and Layout: " + expected.Path);
+                    }
                 }
                 if (expected.Closure.Any(dependency => !places.TryGetValue(dependency, out var sites) || !sites.Overlaps(closure)))
+                {
                     throw new InvalidDataException("Cannot prove all authored dependencies in the shipped Bundle closure: " + expected.Path);
+                }
             }
 
             // 从已核对的直接依赖向下追踪，项目中其他无关的远端组不影响本资产的交付判断。
@@ -171,7 +218,9 @@ namespace YLFramework.Resource.Encryption.Editor
                     var dependency = byKey[key];
                     if (dependency.Binding != null ? dependency.Binding.Mode != EncryptedBundleDeliveryMode.Embedded :
                         !FrozenAddressablesRoutes.IsStockLocalBundle(dependency.SourceId, dependency.ProviderId))
+                    {
                         throw new InvalidDataException("Embedded Bundle closure contains a remote dependency: " + root.FileName + " -> " + dependency.SourceId);
+                    }
                 }
             }
         }
@@ -182,7 +231,9 @@ namespace YLFramework.Resource.Encryption.Editor
             var seen = new HashSet<string>(StringComparer.Ordinal);
             if ((layout != null && layout.Any(dependency => dependency == null || !seen.Add(dependency.Name))) ||
                 !seen.SetEquals(sbp.Select(key => byKey[key].FileName)))
+            {
                 throw new InvalidDataException("Build Layout and SBP Bundle dependencies disagree: " + bundle);
+            }
         }
 
         private static HashSet<string> BundleClosure(EncryptedContentBuilder.PackedBundle root,
@@ -195,11 +246,17 @@ namespace YLFramework.Resource.Encryption.Editor
             {
                 string key = pending.Pop();
                 if (!seen.Add(key))
+                {
                     continue;
+                }
                 if (!byKey.TryGetValue(key, out var dependency))
+                {
                     throw new InvalidDataException("A Bundle dependency has no attributed output: " + key);
-                foreach (string next in dependency.Immediate)
+                }
+                foreach (string next in dependency.DirectDependencyKeys)
+                {
                     pending.Push(next);
+                }
             }
             return seen;
         }
@@ -207,16 +264,22 @@ namespace YLFramework.Resource.Encryption.Editor
         private static void AddSite(Dictionary<string, HashSet<string>> places, string guid, string key)
         {
             if (!HasGuid(guid))
+            {
                 return;
+            }
             if (!places.TryGetValue(guid, out var sites))
+            {
                 places.Add(guid, sites = new HashSet<string>(StringComparer.Ordinal));
+            }
             sites.Add(key);
         }
 
         internal void AuditPlayer(BuildReport build, string streamingRoot, IReadOnlyDictionary<string, string> allowed)
         {
             if (build.packedAssets == null || build.packedAssets.Length == 0)
+            {
                 throw new InvalidDataException("A detailed Player packed-assets report is required.");
+            }
             int identified = 0;
             foreach (var packed in build.packedAssets)
             {
@@ -225,30 +288,42 @@ namespace YLFramework.Resource.Encryption.Editor
                     string guid = asset.sourceAssetGUID.ToString();
                     string path = asset.sourceAssetPath;
                     if (!string.IsNullOrEmpty(path) && path.StartsWith("Assets/", StringComparison.Ordinal))
+                    {
                         identified++;
+                    }
                     if (IsGeneratedPlayerMetadata(guid, path, packed.shortPath, asset.type))
+                    {
                         continue;
+                    }
                     Record(guid, path, "Player packed " + packed.shortPath, false);
                 }
             }
             if (identified == 0)
+            {
                 throw new InvalidDataException("The detailed Player report does not identify project assets.");
+            }
             AuditInstalledDependencies();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (string path in EnumerateOwnedFiles(streamingRoot))
             {
                 string relative = Relative(streamingRoot, path);
                 if (!seen.Add(relative) || !allowed.TryGetValue(relative, out string expected) || DigestFile(path) != expected)
+                {
                     throw new InvalidDataException("Cannot account for a file in actual StreamingAssets: " + relative);
+                }
             }
             if (allowed.Count != seen.Count)
+            {
                 throw new InvalidDataException("Actual StreamingAssets missed expected official outputs.");
+            }
         }
 
         internal void AuditInstalledDependencies()
         {
             foreach (var (path, placement) in _builtInDependencies)
+            {
                 Record(AssetDatabase.AssetPathToGUID(path), path, placement, false);
+            }
             Check();
         }
 
@@ -260,10 +335,14 @@ namespace YLFramework.Resource.Encryption.Editor
         private static bool IsGeneratedPlayerMetadata(string guid, string path, string packedPath, Type assetType)
         {
             if (HasGuid(guid))
+            {
                 return false;
+            }
             // 这些引擎生成项没有项目 GUID，只识别已知条目，不能按生成路径或任意 Unity 类型整体放行。
             if (string.IsNullOrEmpty(path) && assetType?.FullName == "UnityEngine.PreloadData")
+            {
                 return true;
+            }
             return (packedPath == "globalgamemanagers.assets" || packedPath == "globalgamemanagers.assets.resS") &&
                 ((path == "Built-in Texture2D: Splash Screen Unity Logo" && assetType == typeof(UnityEngine.Texture2D)) ||
                  (path == "Built-in Sprite: " && assetType == typeof(UnityEngine.Sprite)));
@@ -272,19 +351,27 @@ namespace YLFramework.Resource.Encryption.Editor
         private void Record(string guid, string path, string placement, bool isProtected)
         {
             if (string.IsNullOrEmpty(path) && HasGuid(guid))
+            {
                 path = AssetDatabase.GUIDToAssetPath(guid);
+            }
             if (IsProjectAsset(path))
             {
                 string resolved = AssetDatabase.AssetPathToGUID(path);
                 if (!HasGuid(resolved) || (HasGuid(guid) && !string.Equals(resolved, guid, StringComparison.OrdinalIgnoreCase)))
+                {
                     throw new InvalidDataException("Conflicting or unresolved asset identity in " + placement + ": " + path + " [" + guid + "].");
+                }
                 if (_placement.TryGetValue(resolved, out var entries))
+                {
                     entries.Add((isProtected ? "protected " : "plaintext ") + placement);
+                }
                 return;
             }
             if (guid == BuiltInExtra && path == "Resources/unity_builtin_extra" || guid == DefaultResources &&
                 (path == "Resources/unity default resources" || path == "Library/unity default resources"))
+            {
                 return;
+            }
             throw new InvalidDataException("Build report contains an unattributed asset in " + placement + ": " + path + " [" + guid + "].");
         }
 
@@ -294,7 +381,9 @@ namespace YLFramework.Resource.Encryption.Editor
             {
                 var sites = _placement[asset.Key].OrderBy(value => value, StringComparer.Ordinal).ToArray();
                 if (!sites.Any(value => value.StartsWith("protected ", StringComparison.Ordinal)) || sites.Any(value => value.StartsWith("plaintext ", StringComparison.Ordinal)))
+                {
                     throw new EncryptedBundleAuditException(asset.Key, asset.Value, sites);
+                }
             }
         }
 
@@ -365,7 +454,9 @@ namespace YLFramework.Resource.Encryption.Editor
                         ushort characteristics = header.ReadUInt16();
                         if ((characteristics & Dll) != 0 && optionalBytes >= sizeof(ushort) &&
                             optionalBytes <= input.Length - input.Position && header.ReadUInt16() == 0x20b)
+                        {
                             return;
+                        }
                     }
                 }
             }
@@ -377,7 +468,9 @@ namespace YLFramework.Resource.Encryption.Editor
             string prefix = Path.GetFullPath(parent).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
             string file = Path.GetFullPath(child);
             if (!file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
                 throw new InvalidDataException("Output does not belong to its declared root: " + file);
+            }
             return file.Substring(prefix.Length).Replace('\\', '/');
         }
 
@@ -387,7 +480,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 leaf.EndsWith(" ", StringComparison.Ordinal) || leaf.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 Regex.IsMatch(leaf, @"\A(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[.]|\z)",
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            {
                 throw new InvalidDataException("Unsupported Windows output name: " + leaf);
+            }
         }
 
         internal static IEnumerable<string> EnumerateOwnedFiles(string root)
@@ -403,15 +498,25 @@ namespace YLFramework.Resource.Encryption.Editor
             {
                 var attributes = File.GetAttributes(path);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
                     throw new InvalidDataException("Unowned link in build output: " + path);
+                }
                 CheckWindowsLeaf(Path.GetFileName(path));
                 if (include != null && !include(path))
+                {
                     continue;
+                }
                 if ((attributes & FileAttributes.Directory) == 0)
+                {
                     yield return path;
+                }
                 else
+                {
                     foreach (string file in EnumerateTree(path, include))
+                    {
                         yield return file;
+                    }
+                }
             }
         }
     }

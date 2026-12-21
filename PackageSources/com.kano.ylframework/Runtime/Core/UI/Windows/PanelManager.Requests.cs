@@ -169,7 +169,7 @@ namespace YLFramework.Core
                 throw new InvalidOperationException("同范围 Single 异步首开仍在途，同步 OpenPanel 不接管其生产或意图。");
             }
 
-            var eligible = ValidateCandidates(origin, candidates, candidates, existing);
+            var eligible = ValidateCandidates(origin, examined: candidates, batch: candidates, existing);
             if (!eligible.Contains(origin))
             {
                 return;
@@ -473,7 +473,7 @@ namespace YLFramework.Core
                     return default;
                 }
                 existing.IntentSequence = winner.Sequence;
-                if (!CommitDisplay(existing, winner.Settings, true, winner.Sequence))
+                if (!CommitDisplay(existing, winner.Settings, visible: true, sequence: winner.Sequence))
                 {
                     winner.Invalidate("切层回调结束了原 Panel 会话。");
                     winner.Validate();

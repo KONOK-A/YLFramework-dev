@@ -219,8 +219,9 @@ namespace YLFramework.Binding
         /// <inheritdoc />
         IUnregister IEventSource.Register(Action eventAction)
         {
-            return eventAction == null ? EmptyUnregister.Instance : Register(Action);
-            void Action(T _) => eventAction();
+            return eventAction == null ? EmptyUnregister.Instance : Register(NotifyWithoutValue);
+
+            void NotifyWithoutValue(T _) => eventAction();
         }
 
         /// <summary>

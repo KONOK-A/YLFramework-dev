@@ -347,9 +347,18 @@ namespace YLFramework.Editor.Resource
 
                 bool isActivelyRecording = isPlaying && controls.IsRecording && controls.HasService;
                 bool isWaiting = controls.IsWaiting || (isPlaying && controls.IsRecording && !controls.HasService);
-                _status.text = isPlaying
-                    ? (isActivelyRecording ? "录制中" : isWaiting ? "本轮等待资源会话" : "已停止")
-                    : (controls.IsArmed ? "已预约录制" : "未预约");
+                if (!isPlaying)
+                {
+                    _status.text = controls.IsArmed ? "已预约录制" : "未预约";
+                }
+                else if (isActivelyRecording)
+                {
+                    _status.text = "录制中";
+                }
+                else
+                {
+                    _status.text = isWaiting ? "本轮等待资源会话" : "已停止";
+                }
                 ApplyStatus(_status, isSuccess: isActivelyRecording, isWarning: controls.IsArmed || isWaiting);
             }
 

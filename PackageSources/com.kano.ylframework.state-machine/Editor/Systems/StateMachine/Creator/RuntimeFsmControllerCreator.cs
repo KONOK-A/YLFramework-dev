@@ -19,13 +19,13 @@ namespace YLFramework.Editor.StateMachine
             AssetDatabase.CreateAsset(runtimeFsm, pathName);
             Selection.activeObject = runtimeFsm;
 
-
-            Rect rect = new Rect(0, 100, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
-            FsmStateNodeFactory.CreateStateNode(runtimeFsm, FsmConst.AnyState, rect, false, false, null, true, FsmConst.AnyState);
-            rect = new Rect(0, 300, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
-            FsmStateNodeFactory.CreateStateNode(runtimeFsm, FsmConst.EntryState, rect, false, false, null, true, FsmConst.EntryState);
+            var anyStateRect = new Rect(0, 100, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
+            FsmStateNodeFactory.CreateStateNode(runtimeFsm, FsmConst.AnyState, anyStateRect,
+                defaultState: false, isBuiltInState: true, builtInStateName: FsmConst.AnyState);
+            var entryRect = new Rect(0, 300, FsmConst.StateNodeWith, FsmConst.StateNodeHeight);
+            FsmStateNodeFactory.CreateStateNode(runtimeFsm, FsmConst.EntryState, entryRect,
+                defaultState: false, isBuiltInState: true, builtInStateName: FsmConst.EntryState);
             AssetDatabase.SaveAssetIfDirty(runtimeFsm);
         }
     }
-
 }

@@ -25,9 +25,11 @@ namespace YLFramework.Editor.Help
                 _highlights.ClearGeometry();
             }
             GUILayout.BeginArea(area);
-            _readerScroll = EditorGUILayout.BeginScrollView(_readerScroll, false, false, GUIStyle.none, scrollbar, GUIStyle.none);
+            _readerScroll = EditorGUILayout.BeginScrollView(_readerScroll,
+                alwaysShowHorizontal: false, alwaysShowVertical: false,
+                horizontalScrollbar: GUIStyle.none, verticalScrollbar: scrollbar, background: GUIStyle.none);
             _readerViewport = new Rect(_readerScroll, area.size);
-            if (tab == 0)
+            if (tab == GuideTab)
             {
                 var topic = _visibleTopics.FirstOrDefault(entry => entry.Id == guideId);
                 if (topic != null)
@@ -39,7 +41,7 @@ namespace YLFramework.Editor.Help
                     DrawEmpty();
                 }
             }
-            else if (tab == 1)
+            else if (tab == ApiTab)
             {
                 var type = _visibleTypes.FirstOrDefault(entry => entry.Id == apiId);
                 if (type != null)
@@ -64,9 +66,10 @@ namespace YLFramework.Editor.Help
                 }
             }
             GUILayout.Space(20);
-            if (tab != 2 && _module != null && _module.About.Length != 0 && DrawLink("关于", "查看模块信息", false))
+            if (tab != AboutTab && _module != null && _module.About.Length != 0 &&
+                DrawLink("关于", "查看模块信息", highlight: false))
             {
-                Navigate(2, _module.About[0].Id, true);
+                Navigate(AboutTab, _module.About[0].Id, clearSearch: true);
             }
 
             EditorGUILayout.EndScrollView();
@@ -82,7 +85,7 @@ namespace YLFramework.Editor.Help
                 DrawText("模块提供方注册内容后即可在这里查阅。", _body, false);
                 return;
             }
-            if (tab == 2 && _module.About.Length == 0)
+            if (tab == AboutTab && _module.About.Length == 0)
             {
                 DrawText("该模块未提供关于信息", _title, false);
                 return;
@@ -94,7 +97,7 @@ namespace YLFramework.Editor.Help
         /// <summary>按内容块顺序绘制静态页面与精选 API；链接只在用户点击后打开。</summary>
         private void DrawPage(HelpPage page)
         {
-            DrawText(tab == 0 ? "使用指南  ›  " + page.Group : "关于", _small);
+            DrawText(tab == GuideTab ? "使用指南  ›  " + page.Group : "关于", _small);
             DrawText(page.Title, _title);
             DrawText(page.Summary, _body);
             if (!string.IsNullOrWhiteSpace(page.Summary))
@@ -145,7 +148,7 @@ namespace YLFramework.Editor.Help
             {
                 if (DrawLink(type.Name, type.Summary))
                 {
-                    Navigate(1, type.Id, true);
+                    Navigate(ApiTab, type.Id, clearSearch: true);
                 }
             }
         }
@@ -230,14 +233,10 @@ namespace YLFramework.Editor.Help
             var tagRect = new Rect(block.x + 10, block.y + 3, tagSize.x + 10, 20);
             EditorGUI.DrawRect(tagRect, _palette.CodeTagBg);
             GUI.Label(tagRect, tag, _tag);
-            var copied = _copiedKey == key && EditorApplication.timeSinceStartup < _copyUntil;
-            if (GUI.Button(new Rect(block.xMax - 66, block.y + 2, 56, 22), copied ? "已复制" : "复制", _button))
+            var copyLabel = IsCopyFeedbackVisible(key) ? "已复制" : "复制";
+            if (GUI.Button(new Rect(block.xMax - 66, block.y + 2, 56, 22), copyLabel, _button))
             {
-                EditorGUIUtility.systemCopyBuffer = text;
-                _copiedKey = key;
-                _copyUntil = EditorApplication.timeSinceStartup + 1.6;
-                ShowNotification(new GUIContent("已复制到剪贴板"));
-                Repaint();
+                CopyToClipboard(text, key, "已复制到剪贴板");
             }
             var view = new Rect(block.x + 10, header.yMax + 8, inner, textHeight);
             DrawCodeText(view, text);
@@ -293,7 +292,7 @@ namespace YLFramework.Editor.Help
                 }
                 else if (DrawLink(name, entry.Summary))
                 {
-                    Navigate(1, entry.Id, true);
+                    Navigate(ApiTab, entry.Id, clearSearch: true);
                 }
             }
         }
@@ -343,7 +342,7 @@ namespace YLFramework.Editor.Help
             {
                 if (DrawLink(topic.Title, topic.Summary))
                 {
-                    Navigate(0, topic.Id, true);
+                    Navigate(GuideTab, topic.Id, clearSearch: true);
                 }
             }
         }

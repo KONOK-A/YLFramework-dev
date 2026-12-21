@@ -53,7 +53,7 @@ namespace YLFramework.Core
             _pruneOwners.Clear();
         }
 
-        #region 添加 
+        #region 添加
         internal static void AddView(Module module, View view)
         {
             EnsureOwner(module);
@@ -155,7 +155,7 @@ namespace YLFramework.Core
             module?.BeginPresentationInput();
             try
             {
-                RemoveViewCore(module, view, session, destroyed, false, false);
+                RemoveViewCore(module, view, session, destroyed, preserveInstance: false, rollback: false);
             }
             finally
             {
@@ -164,11 +164,11 @@ namespace YLFramework.Core
         }
 
         /// <summary>按精确会话清理视图；实例移除事件在解绑前通知，全局移除事件与关闭钩子在撤销索引后通知，清理错误逐项汇总。</summary>
-        private static void RemoveViewCore(Module module, View view, object session, bool destroyed, bool preserveInstance, bool rollback)
+        private static void RemoveViewCore(Module module, View view, object session,
+            bool destroyed, bool preserveInstance, bool rollback)
         {
-            if (module == null || ReferenceEquals(view, null) || session == null ||
-                !ReferenceEquals(view.Module, module) || !ReferenceEquals(view.Session, session) ||
-                !module.OwnedViews.TryGetValue(view.RegisteredId, out var registered) || !ReferenceEquals(registered, view))
+            // Unity 对象销毁后仍要按包装引用和原会话清理登记。
+            if (module == null || ReferenceEquals(view, null) || !HasRegistration(module, view, session))
             {
                 return;
             }
@@ -192,23 +192,33 @@ namespace YLFramework.Core
                 PanelManager.MarkRequestsBeforeClose(closingPanel, session);
             }
 
-            bool notify = view.IsSessionLoaded;
+            bool shouldNotify = view.IsSessionLoaded;
             view.IsRemoving = true;
             view.IsSessionLoaded = false;
             module.ViewTransactions++;
             var errors = new List<Exception>();
-            bool damaged = view.DiscardOnExit || (view is PanelBase policy && !policy.EffectiveSettings.cacheOnClose);
-            bool backend = view.UsesBackend;
-            GameObject instance = backend ? view.BackendInstance : (!destroyed && view ? view.gameObject : null);
-            var instanceLease = view.BackendLease;
-            // 卸载中的场景实例可能尚未变为 fake-null，但已不能归还缓存。
-            if (backend && (destroyed || (instance && (!instance.scene.IsValid() || !instance.scene.isLoaded))))
+            bool shouldDiscard = view.DiscardOnExit ||
+                (view is PanelBase policy && !policy.EffectiveSettings.cacheOnClose);
+            bool usesBackend = view.UsesBackend;
+            GameObject instance = null;
+            if (usesBackend)
             {
-                damaged = true;
+                instance = view.BackendInstance;
+            }
+            else if (!destroyed && view)
+            {
+                instance = view.gameObject;
             }
 
-            if (backend)
+            var instanceLease = view.BackendLease;
+            if (usesBackend)
             {
+                // 卸载中的场景实例可能尚未变为 fake-null，但已不能归还缓存。
+                if (destroyed || (instance && (!instance.scene.IsValid() || !instance.scene.isLoaded)))
+                {
+                    shouldDiscard = true;
+                }
+
                 RetireBackendChildren(view, session, rollback, errors);
             }
 
@@ -219,9 +229,9 @@ namespace YLFramework.Core
             catch (Exception error)
             {
                 errors.Add(error);
-                damaged = true;
+                shouldDiscard = true;
             }
-            if (notify)
+            if (shouldNotify)
             {
                 view.NotifyRemoved(errors);
             }
@@ -233,7 +243,7 @@ namespace YLFramework.Core
             catch (Exception error)
             {
                 errors.Add(error);
-                damaged = true;
+                shouldDiscard = true;
             }
             try
             {
@@ -242,7 +252,7 @@ namespace YLFramework.Core
             catch (Exception error)
             {
                 errors.Add(error);
-                damaged = true;
+                shouldDiscard = true;
             }
             List<CorePrefabLease> panelSources = null;
             try
@@ -252,44 +262,45 @@ namespace YLFramework.Core
             catch (Exception error)
             {
                 errors.Add(error);
-                damaged = true;
+                shouldDiscard = true;
             }
-            if (backend && view)
+            if (usesBackend && view)
             {
                 // 用户钩子或原生回调可能把另一会话移入，归还前再按当前层级结算。
                 RetireBackendChildren(view, session, rollback, errors);
-                damaged |= MissingTemplateView(view);
+                shouldDiscard |= MissingTemplateView(view);
             }
 
-            damaged |= view.DiscardOnExit;
+            shouldDiscard |= view.DiscardOnExit;
             var currentBackend = GetRetiringBackend(view);
-            bool nestedBackend = backend && !ReferenceEquals(currentBackend, null);
-            if (damaged && !backend && !ReferenceEquals(currentBackend, null))
+            bool isNestedBackend = usesBackend && !ReferenceEquals(currentBackend, null);
+            if (shouldDiscard && !usesBackend && !ReferenceEquals(currentBackend, null))
             {
                 currentBackend.DiscardOnExit = true;
             }
 
-            var borrowedPanel = !backend && instance ? view as PanelBase : null;
-            bool detachBorrowed = !backend && instance && currentBackend &&
+            var borrowedPanel = !usesBackend && instance ? view as PanelBase : null;
+            bool shouldDetachBorrowed = !usesBackend && instance && currentBackend &&
                 IsBorrowedRoot(view, currentBackend, currentBackend.transform);
-            bool suspendTypedChild = borrowedPanel && currentBackend && borrowedPanel.OpenArgsType != null && !rollback;
+            bool shouldSuspendTypedChild = borrowedPanel && currentBackend &&
+                borrowedPanel.OpenArgsType != null && !rollback;
             var panelRoot = borrowedPanel ? borrowedPanel.Root : null;
             int panelLayer = borrowedPanel ? borrowedPanel.EffectiveSettings.layer : 0;
-            if (detachBorrowed && !rollback)
+            if (shouldDetachBorrowed && !rollback)
             {
                 // 借用子树自己的退出钩子也可能移入其他仍登记的 View。
-                RetireBackendChildren(currentBackend, currentBackend.Session, false, errors, view);
+                RetireBackendChildren(currentBackend, currentBackend.Session, rollback: false, errors, subtree: view);
             }
 
             // 撤销当前会话后仍保持Removing，直到实例处理结束，禁止OnDisable重入复活。
             DetachIndexes(module, view, session);
-            if (detachBorrowed && !rollback)
+            if (shouldDetachBorrowed && !rollback)
             {
                 RetireBorrowedView(view, panelRoot, panelLayer, errors);
             }
-            else if (!preserveInstance || suspendTypedChild)
+            else if (!preserveInstance || shouldSuspendTypedChild)
             {
-                ReleaseInstance(instance, instanceLease, backend, nestedBackend, damaged, errors);
+                ReleaseInstance(instance, instanceLease, usesBackend, isNestedBackend, shouldDiscard, errors);
             }
             try
             {
@@ -301,7 +312,7 @@ namespace YLFramework.Core
             }
             view.IsRemoving = false;
             module.EndViewTransaction();
-            if (notify)
+            if (shouldNotify)
             {
                 try
                 {
@@ -426,7 +437,8 @@ namespace YLFramework.Core
                     owner?.BeginPresentationInput();
                     try
                     {
-                        RemoveViewCore(owner, child, childSession, !child, !child.UsesBackend, rollback);
+                        RemoveViewCore(owner, child, childSession, destroyed: !child,
+                            preserveInstance: !child.UsesBackend, rollback: rollback);
                     }
                     finally
                     {
@@ -515,11 +527,11 @@ namespace YLFramework.Core
             }
         }
 
-        private static void ReleaseInstance(GameObject instance, CoreInstanceLease lease, bool backend, bool nestedBackend,
-            bool damaged, List<Exception> errors)
+        private static void ReleaseInstance(GameObject instance, CoreInstanceLease lease, bool usesBackend,
+            bool isNestedBackend, bool shouldDiscard, List<Exception> errors)
         {
             // 独立取得的实例需要脱离外层缓存子树，即使脱离失败也要结算本次实例责任。
-            if (nestedBackend && instance)
+            if (isNestedBackend && instance)
             {
                 try
                 {
@@ -528,11 +540,11 @@ namespace YLFramework.Core
                 catch (Exception error)
                 {
                     errors.Add(error);
-                    damaged = true;
+                    shouldDiscard = true;
                 }
             }
 
-            if (lease != null && !damaged)
+            if (lease != null && !shouldDiscard)
             {
                 try
                 {
@@ -554,7 +566,7 @@ namespace YLFramework.Core
                 }
                 else if (instance)
                 {
-                    if (backend && damaged)
+                    if (usesBackend && shouldDiscard)
                     {
                         DiscardInstance(instance);
                     }
@@ -732,7 +744,7 @@ namespace YLFramework.Core
             {
                 try
                 {
-                    RemoveView(module, session.Key, session.Value, !session.Key);
+                    RemoveView(module, session.Key, session.Value, destroyed: !session.Key);
                 }
                 catch (Exception error)
                 {

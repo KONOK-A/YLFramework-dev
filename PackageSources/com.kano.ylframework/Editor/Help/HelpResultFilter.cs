@@ -48,7 +48,7 @@ namespace YLFramework.Editor.Help
             {
                 // 类型名、限定名与声明能覆盖的词不再作为成员结果，避免纯类型查询刷出全部成员。
                 context.Clear();
-                type.AppendSearchFields(context, false, false);
+                type.AppendSearchFields(context, includeMembers: false, includeDocumentation: false);
                 var memberTerms = new List<string>();
                 foreach (var term in terms)
                 {

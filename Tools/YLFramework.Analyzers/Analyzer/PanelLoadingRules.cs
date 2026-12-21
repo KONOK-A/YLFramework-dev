@@ -35,7 +35,7 @@ namespace YLFramework.Analyzers
                 }
 
                 var guidance = method.Name == "AttachView" ? "原位挂载使用实际祖先 UI 根。" : "打开窗口时可显式选择 UI 根。";
-                context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.Rules[8], invocation.Syntax.GetLocation(),
+                context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.PanelLoadingRule, invocation.Syntax.GetLocation(),
                     $"{AnalyzerSymbols.Display(method.TypeArguments[0])} 是窗口，请使用 Module.{replacement}。{guidance}"));
                 return;
             }

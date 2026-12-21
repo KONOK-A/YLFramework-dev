@@ -110,7 +110,7 @@ namespace YLFramework.Extensions
         /// <exception cref="ArgumentException">距离无法表示为有限 float。</exception>
         public static float Distance(this Ray ray, Vector3 point)
         {
-            return PointDistance(ray, point, false);
+            return PointDistance(ray, point, halfLine: false);
         }
 
         /// <summary>计算点到射线半轴的最短距离。</summary>
@@ -120,7 +120,7 @@ namespace YLFramework.Extensions
         /// <exception cref="ArgumentException">距离无法表示为有限 float。</exception>
         public static float DistanceToRay(this Ray ray, Vector3 point)
         {
-            return PointDistance(ray, point, true);
+            return PointDistance(ray, point, halfLine: true);
         }
 
         /// <summary>按直线或半轴投影计算点距，零方向退化为到原点的距离。</summary>

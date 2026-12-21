@@ -42,12 +42,12 @@ namespace YLFramework.Editor.Common
                     size.Set(size.y, size.y);
                 }
 
-                Handles.DrawWireArc(new Vector3(-(size.x - size.y) / 2, 0) + center, -Vector3.forward, Vector3.down, 180, size.y / 2);
-
-                Handles.DrawLine(new Vector3(-(size.x - size.y) / 2, -size.y / 2) + center, center + new Vector3((size.x - size.y) / 2, -size.y / 2));
-                Handles.DrawLine(new Vector3(-(size.x - size.y) / 2, size.y / 2) + center, center + new Vector3((size.x - size.y) / 2, size.y / 2));
-
-                Handles.DrawWireArc(new Vector3((size.x - size.y) / 2, 0) + center, Vector3.forward, Vector3.down, 180, size.y / 2);
+                float radius = size.y / 2;
+                float offset = (size.x - size.y) / 2;
+                Handles.DrawWireArc(new Vector3(-offset, 0) + center, -Vector3.forward, Vector3.down, 180, radius);
+                Handles.DrawLine(new Vector3(-offset, -radius) + center, center + new Vector3(offset, -radius));
+                Handles.DrawLine(new Vector3(-offset, radius) + center, center + new Vector3(offset, radius));
+                Handles.DrawWireArc(new Vector3(offset, 0) + center, Vector3.forward, Vector3.down, 180, radius);
             }
         }
 

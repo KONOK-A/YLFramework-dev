@@ -155,6 +155,22 @@ namespace YLFramework.Tests.Extensions.Domain
         }
 
         [Test]
+        public void DisposingInsideListenerStopsTheCurrentNotification()
+        {
+            var session = Create(new Sink(), false);
+            var logEvent = SessionType.GetEvent("OnLogEvent");
+            var laterCalls = 0;
+            Action<LogType, string> close = (_, __) => ((IDisposable)session).Dispose();
+            Action<LogType, string> later = (_, __) => laterCalls++;
+            logEvent.AddEventHandler(session, close);
+            logEvent.AddEventHandler(session, later);
+
+            session.LogFormat(LogType.Log, null, "close");
+            Assert.That(Read(session, "IsDisposed"), Is.True);
+            Assert.That(laterCalls, Is.Zero);
+        }
+
+        [Test]
         public void ParallelLoggingWritesCompleteRecordsAndDisposedChainStillForwards()
         {
             var sink = new Sink();

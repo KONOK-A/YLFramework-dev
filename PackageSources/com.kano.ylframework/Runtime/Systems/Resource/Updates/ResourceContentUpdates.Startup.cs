@@ -62,7 +62,7 @@ namespace YLFramework.Resource
 
     public sealed partial class ResourceContentUpdates
     {
-        private static bool _officialStartupClaimed;
+        private static bool _hasClaimedOfficialStartup;
 
         /// <summary>启动完成后报告本次所选内容。失败回退可以与资源服务正常就绪同时发生。</summary>
         public ResourceContentStartupResult LastStartup
@@ -70,7 +70,7 @@ namespace YLFramework.Resource
             get; private set;
         }
 
-        internal static bool IsOfficialStartupClaimed => _officialStartupClaimed;
+        internal static bool IsOfficialStartupClaimed => _hasClaimedOfficialStartup;
         internal void RequireFrozenRouting() => RequireServing().CheckUnchanged();
 
         internal async Task<Boot> BeginStartupAsync(CancellationToken cancellation)
@@ -80,8 +80,8 @@ namespace YLFramework.Resource
             var boot = new Boot(this);
             try
             {
-                boot.InstallDir = ResourceContentFileIO.PinDirectory(_installRoot, false);
-                boot.StoreDir = ResourceContentFileIO.PinDirectory(_store.Root, true);
+                boot.InstallDir = ResourceContentFileIO.PinDirectory(_installRoot, create: false);
+                boot.StoreDir = ResourceContentFileIO.PinDirectory(_store.Root, create: true);
                 boot.Writer = AcquireWriter();
                 boot.Original = boot.Writer.ReadState();
                 var journal = boot.Writer.ReadJournal();
@@ -95,40 +95,54 @@ namespace YLFramework.Resource
                 var installedVersion = VersionOf(_installed);
                 if (state != null && _installed.Sequence > state.HighestSequence ||
                     state != null && installedVersion.Sequence == state.HighestSequence && !installedVersion.Equals(state.Highest))
+                {
                     throw new InvalidDataException("The installed baseline differs from the recorded application content history. " +
                         "A Player shipping a new signed baseline must select its own content storage directory at startup.");
+                }
 
                 // 先核对尝试记录对应的提交代次。若上次只写了尝试就退出，保留候选但先回到活动版，避免每次启动都重复失败。
                 if (journal.Attempt != null)
                 {
                     bool interrupted = journal.Attempt.Intent.Matches(state);
                     if (interrupted)
+                    {
                         boot.Status = ResourceContentStartupStatus.Interrupted;
+                    }
                     Version ready = journal.Ready;
                     if (ready != null && state != null && ready.Sequence <= state.HighestSequence)
+                    {
                         ready = null;
-                    journal = new ResourceContentStore.Journal(ready, null, null, null);
+                    }
+                    journal = new ResourceContentStore.Journal(ready, activation: null, rollback: null, attempt: null);
                     boot.Writer.WriteJournal(journal, cancellation);
                 }
 
-                var rollback = state != null && journal.Rollback?.Matches(state) == true &&
+                var isRollback = state != null && journal.Rollback?.Matches(state) == true &&
                     journal.Rollback.Target.Equals(state.Previous);
-                var intent = rollback ? journal.Rollback : journal.Activation;
+                var intent = isRollback ? journal.Rollback : journal.Activation;
                 if (intent != null && intent.Matches(state))
                 {
                     // 先落盘本次意图，再进入可能中断的预检。只有官方初始化和路由复核都成功，Commit 才推进活动版。
-                    var attempting = new ResourceContentStore.Attempt(intent, rollback);
-                    boot.Writer.WriteJournal(new ResourceContentStore.Journal(journal.Ready, journal.Activation, journal.Rollback, attempting), cancellation);
+                    var attempt = new ResourceContentStore.Attempt(intent, isRollback);
+                    boot.Writer.WriteJournal(new ResourceContentStore.Journal(journal.Ready,
+                        journal.Activation, journal.Rollback, attempt), cancellation);
                     try
                     {
                         var candidate = ReadVersion(intent.Target);
-                        if (!rollback && candidate.CompareSequence(state.HighestSequence, state.HighestDigest) != ResourceContentSequenceComparison.New)
+                        if (!isRollback && candidate.CompareSequence(state.HighestSequence, state.HighestDigest) !=
+                            ResourceContentSequenceComparison.New)
+                        {
                             throw new ResourceException(ResourceError.StaleBase, "The pending release can no longer advance this installation.");
+                        }
                         await boot.PreflightAsync(candidate, cancellation);
-                        boot.Status = rollback ? ResourceContentStartupStatus.RolledBack : ResourceContentStartupStatus.Activated;
-                        boot.Next = rollback
-                            ? new ResourceContentStore.State(checked(state.Generation + 1), intent.Target, null, state.Highest)
-                            : new ResourceContentStore.State(checked(state.Generation + 1), intent.Target, state.Active, intent.Target);
+                        boot.Status = isRollback
+                            ? ResourceContentStartupStatus.RolledBack
+                            : ResourceContentStartupStatus.Activated;
+                        boot.Next = isRollback
+                            ? new ResourceContentStore.State(checked(state.Generation + 1), intent.Target,
+                                previous: null, highest: state.Highest)
+                            : new ResourceContentStore.State(checked(state.Generation + 1), intent.Target,
+                                previous: state.Active, highest: intent.Target);
                         return boot;
                     }
                     catch (Exception error) when (IsCandidateRejection(error))
@@ -136,11 +150,15 @@ namespace YLFramework.Resource
                         cancellation.ThrowIfCancellationRequested();
                         boot.ReleaseSelection();
                         // 内容密钥或认证问题可能在下次启动前得到修正。只为这两类激活失败保留自动重试意图。
-                        bool retry = !rollback && error is ResourceException resourceError &&
-                            (resourceError.Kind == ResourceError.ContentKeyUnavailable || resourceError.Kind == ResourceError.ContentAuthenticationFailed);
-                        var activation = retry ? intent : null;
-                        boot.Writer.WriteJournal(new ResourceContentStore.Journal(journal.Ready, activation, null, null), cancellation);
-                        boot.Status = rollback ? ResourceContentStartupStatus.RollbackRejected : ResourceContentStartupStatus.ActivationRejected;
+                        bool shouldRetryActivation = !isRollback && error is ResourceException resourceError &&
+                            (resourceError.Kind == ResourceError.ContentKeyUnavailable ||
+                                resourceError.Kind == ResourceError.ContentAuthenticationFailed);
+                        var activation = shouldRetryActivation ? intent : null;
+                        boot.Writer.WriteJournal(new ResourceContentStore.Journal(journal.Ready, activation,
+                            rollback: null, attempt: null), cancellation);
+                        boot.Status = isRollback
+                            ? ResourceContentStartupStatus.RollbackRejected
+                            : ResourceContentStartupStatus.ActivationRejected;
                         boot.Rejection = error;
                     }
                 }
@@ -150,7 +168,8 @@ namespace YLFramework.Resource
                 if (state == null)
                 {
                     boot.Status = ResourceContentStartupStatus.Baseline;
-                    boot.Next = new ResourceContentStore.State(1, installedVersion, null, installedVersion);
+                    boot.Next = new ResourceContentStore.State(1, installedVersion,
+                        previous: null, highest: installedVersion);
                 }
                 return boot;
             }
@@ -165,7 +184,9 @@ namespace YLFramework.Resource
         {
             if (settings.Length > 1024 * 1024 ||
                 ResourceContentFileIO.Hash(settings, cancellation) != _trust.SettingsSha256)
+            {
                 throw new InvalidDataException("The installed Addressables settings differ from the Player trust configuration.");
+            }
             settings.Position = 0;
             using var payload = ResourceContentFileIO.OpenRead(Path.Combine(_installRoot, BaselineManifest));
             using var signature = ResourceContentFileIO.OpenRead(Path.Combine(_installRoot, BaselineSignature));
@@ -173,25 +194,31 @@ namespace YLFramework.Resource
                 ReadBounded(signature, ResourceContentManifest.MaximumSignatureEnvelopeBytes), _trust);
             var catalog = manifest.Artifacts[manifest.CatalogRoute];
             if (catalog.Source != InstalledPrefix + ResourceContentCatalog.CatalogName || catalog.OriginReleaseId != manifest.ReleaseId)
+            {
                 throw new InvalidDataException("The sealed Player baseline must contain its original Catalog.");
+            }
             return manifest;
         }
 
         private ResourceContentManifest ReadVersion(Version target)
         {
             if (VersionOf(_installed).Equals(target))
+            {
                 return _installed;
+            }
 
             return ReadDownloadedVersion(target);
         }
 
         private ResourceContentManifest ReadDownloadedVersion(Version target)
         {
-            using var directory = ResourceContentFileIO.PinDirectory(VersionsRoot, false);
+            using var directory = ResourceContentFileIO.PinDirectory(VersionsRoot, create: false);
             using var file = ResourceContentFileIO.OpenRead(AnnouncementPath(target.Digest));
             var manifest = ReadAnnouncement(ReadBounded(file, MaximumAnnouncementBytes));
             if (!VersionOf(manifest).Equals(target))
+            {
                 throw new InvalidDataException("The signed local manifest differs from its committed identity.");
+            }
             return manifest;
         }
 
@@ -201,10 +228,13 @@ namespace YLFramework.Resource
 
         private static void RequireUnstartedOfficial()
         {
-            if (_officialStartupClaimed || Addressables.InternalIdTransformFunc != null || Addressables.WebRequestOverride != null ||
-                Addressables.ResourceLocators.Any() || Addressables.ResourceManager.ResourceProviders.Count != 0)
+            if (_hasClaimedOfficialStartup || Addressables.InternalIdTransformFunc != null ||
+                Addressables.WebRequestOverride != null || Addressables.ResourceLocators.Any() ||
+                Addressables.ResourceManager.ResourceProviders.Count != 0)
+            {
                 throw new ResourceException(ResourceError.ConfigurationConflict,
                     "A signed content session must own the first Addressables initialization in this process.");
+            }
         }
 
         /// <summary>清理可确认归属的暂存文件及无引用缓存，返回实际移除的文件数。</summary>
@@ -215,15 +245,19 @@ namespace YLFramework.Resource
         public Task<int> CleanupAsync(CancellationToken cancellation = default) => Task.Run(() =>
         {
             var serving = RequireServing();
-            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, false);
+            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, create: false);
             using var writer = AcquireWriter();
             var state = RequireState(writer);
             var journal = writer.ReadJournal();
             var retain = new HashSet<Version> { state.Active, VersionOf(serving.Manifest) };
             if (state.Previous != null)
+            {
                 retain.Add(state.Previous);
+            }
             if (journal.Ready != null && journal.Ready.Sequence > state.HighestSequence)
+            {
                 retain.Add(journal.Ready);
+            }
 
             var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var version in retain)
@@ -232,36 +266,49 @@ namespace YLFramework.Resource
                 referenced.Add(AnnouncementPath(version.Digest));
                 foreach (var artifact in manifest.Artifacts.Values.Where(artifact =>
                              !artifact.Source.StartsWith(InstalledPrefix, StringComparison.Ordinal)))
+                {
                     referenced.Add(ObjectPath(artifact));
+                }
             }
 
-            return Clean(ObjectsRoot, false) + Clean(VersionsRoot, true) + writer.CleanupTemporaryRecords(cancellation);
+            return Clean(ObjectsRoot, versions: false) + Clean(VersionsRoot, versions: true) +
+                writer.CleanupTemporaryRecords(cancellation);
 
             int Clean(string root, bool versions)
             {
                 if (!Directory.Exists(root))
+                {
                     return 0;
-                using var pinned = ResourceContentFileIO.PinDirectory(root, false);
+                }
+                using var pinned = ResourceContentFileIO.PinDirectory(root, create: false);
                 int removed = 0;
                 foreach (string path in Directory.EnumerateFiles(root))
                 {
                     cancellation.ThrowIfCancellationRequested();
                     if (referenced.Contains(path))
+                    {
                         continue;
+                    }
                     string name = Path.GetFileName(path);
                     if (!TryClassifyPatchFile(name, versions, out var kind))
+                    {
                         continue;
+                    }
                     if (kind == ResourceCacheFileKind.Temporary)
                     {
                         // 只回收有记录绑定文件身份的断点。普通 .stage-* 名称无法证明归属。
                         if (!versions && IsResumeFileName(name) && Path.GetExtension(path) == MarkSuffix)
+                        {
                             removed += CleanupAbandonedCheckpoint(ResumeObjectPath(path), cancellation);
+                        }
                         continue;
                     }
                     string digest = Path.GetFileNameWithoutExtension(path);
                     if (ResourceContentFileIO.TryRemoveOwnedFile(path,
                             input => IsOwned(input, digest, versions, cancellation), cancellation))
+                    {
                         removed++;
+                    }
                 }
                 return removed;
             }
@@ -270,7 +317,9 @@ namespace YLFramework.Resource
         private bool IsOwned(FileStream input, string digest, bool version, CancellationToken cancellation)
         {
             if (!version)
+            {
                 return ResourceContentFileIO.Hash(input, cancellation) == digest;
+            }
             try
             {
                 return ReadAnnouncement(ReadBounded(input, MaximumAnnouncementBytes)).Digest == digest;
@@ -287,8 +336,8 @@ namespace YLFramework.Resource
             private ResourceContentCatalog _catalog;
             private IResourceContentExtensionSession _extensionSession;
             private Func<IResourceLocation, string> _transform;
-            private bool _committed;
-            private bool _selectedCatalogRead;
+            private bool _isCommitted;
+            private bool _hasReadSelectedCatalog;
             private IResourceLocator[] _registeredLocators;
             private IResourceProvider[] _registeredProviders;
 
@@ -335,7 +384,7 @@ namespace YLFramework.Resource
                 get; private set;
             }
             internal string SettingsPath => Path.Combine(_owner._installRoot, SettingsName);
-            internal bool IsCommitted => _committed;
+            internal bool IsCommitted => _isCommitted;
 
             internal async Task PreflightAsync(ResourceContentManifest manifest, CancellationToken cancellation)
             {
@@ -369,8 +418,10 @@ namespace YLFramework.Resource
                         }
                     }
                     if (!isBaseline)
+                    {
                         ResourceContentFileIO.RequireIdentity(baselinePin, installed.Artifacts[installed.CatalogRoute].Length,
                             installed.Artifacts[installed.CatalogRoute].Sha256, cancellation);
+                    }
                 }, cancellation);
                 cancellation.ThrowIfCancellationRequested();
 
@@ -379,7 +430,9 @@ namespace YLFramework.Resource
                 {
                     _extensionSession = await _owner._extension.VerifyStartupAsync(manifest, Files, _catalog.Locator, cancellation);
                     if (_extensionSession == null)
+                    {
                         throw new InvalidDataException("The content extension did not verify the selected release.");
+                    }
                 }
 
                 _catalog.Inspect(_owner._installRoot, ExtensionRoute);
@@ -398,18 +451,22 @@ namespace YLFramework.Resource
                 ResourceSystem.CheckStartupThread();
                 RequireUnstartedOfficial();
                 if (!SamePath(Addressables.RuntimePath, _owner._installRoot))
+                {
                     throw new ResourceException(ResourceError.ConfigurationConflict, "Addressables does not point at the installed startup configuration.");
+                }
                 // 一旦向官方安装路由，即使后续初始化失败，本进程也不能再尝试第二份目录。
                 _transform = Transform;
                 Addressables.InternalIdTransformFunc = _transform;
-                _officialStartupClaimed = true;
+                _hasClaimedOfficialStartup = true;
             }
 
             internal void ValidateOfficial(IResourceLocator locator)
             {
                 CheckUnchanged();
-                if (!_selectedCatalogRead)
+                if (!_hasReadSelectedCatalog)
+                {
                     throw new InvalidDataException("Official initialization did not read the verified Catalog entry.");
+                }
                 _catalog.RequireOfficialLocator(locator, _owner._installRoot, ExtensionRoute);
                 _registeredLocators = Addressables.ResourceLocators.ToArray();
                 _extensionSession?.Attach(locator, CheckUnchanged);
@@ -421,9 +478,11 @@ namespace YLFramework.Resource
                 CheckUnchanged();
                 _registeredProviders = Addressables.ResourceManager.ResourceProviders.ToArray();
                 if (Next != null && !Writer.TryCommit(Original?.Generation ?? 0, Next, cancellation))
+                {
                     throw new ResourceException(ResourceError.StaleBase, "The committed content state changed during startup.");
+                }
 
-                _committed = true;
+                _isCommitted = true;
                 _owner.LastStartup = new ResourceContentStartupResult(Status, Manifest, Rejection);
                 Volatile.Write(ref _owner._serving, this);
                 Writer.Dispose();
@@ -438,7 +497,9 @@ namespace YLFramework.Resource
                 {
                     var artifact = Manifest.Artifacts[route];
                     if (!artifact.Source.StartsWith(InstalledPrefix, StringComparison.Ordinal) && counted.Add(_owner.ObjectPath(artifact)))
+                    {
                         bytes = checked(bytes + artifact.Length);
+                    }
                 }
                 return bytes;
             }
@@ -446,7 +507,9 @@ namespace YLFramework.Resource
             internal void RequirePreparedDependencies(IEnumerable<string> keys)
             {
                 foreach (var route in GetArtifactRoutes(keys))
+                {
                     Files.GetPath(route);
+                }
             }
 
             private HashSet<string> GetArtifactRoutes(IEnumerable<string> keys)
@@ -458,13 +521,19 @@ namespace YLFramework.Resource
                     foreach (var locator in _registeredLocators)
                     {
                         if (!locator.Locate(key, typeof(object), out var locations) || locations.Count == 0)
+                        {
                             continue;
+                        }
                         found = true;
                         foreach (var location in locations)
+                        {
                             pending.Push(location);
+                        }
                     }
                     if (!found)
+                    {
                         throw new ResourceException(ResourceError.AddressNotFound, "No signed resource location exists for: " + key);
+                    }
                 }
 
                 var visited = new HashSet<IResourceLocation>();
@@ -473,27 +542,41 @@ namespace YLFramework.Resource
                 {
                     var location = pending.Pop();
                     if (!visited.Add(location))
+                    {
                         continue;
+                    }
                     var route = ExtensionRoute(location);
                     if (route == null && location.ResourceType == typeof(IAssetBundleResource) &&
                         ResourceContentCatalog.IsStockId(location.ProviderId, typeof(AssetBundleProvider)))
+                    {
                         route = ResourceContentCatalog.CanonicalId(location.InternalId, _owner._installRoot);
+                    }
                     if (route != null)
+                    {
                         roots.Add(route);
+                    }
                     if (location.HasDependencies)
+                    {
                         foreach (var dependency in location.Dependencies)
+                        {
                             pending.Push(dependency);
+                        }
+                    }
                 }
                 return ExpandArtifactRoutes(Manifest, roots);
             }
 
             private string Transform(IResourceLocation location)
             {
-                if (_committed)
+                if (_isCommitted)
+                {
                     CheckUnchanged();
+                }
                 if (location.ResourceType == typeof(ResourceManagerRuntimeData) &&
                     location.ProviderId == typeof(JsonAssetProvider).FullName && SamePath(location.InternalId, SettingsPath))
+                {
                     return SettingsPath;
+                }
 
                 if (typeof(ContentCatalogData).IsAssignableFrom(location.ResourceType))
                 {
@@ -503,38 +586,50 @@ namespace YLFramework.Resource
                         location.PrimaryKey == ResourceContentCatalog.CatalogId &&
                         ResourceContentCatalog.CanonicalId(location.InternalId, _owner._installRoot) == Manifest.CatalogRoute)
                     {
-                        _selectedCatalogRead = true;
+                        _hasReadSelectedCatalog = true;
                         return catalogPath;
                     }
-                    if (_selectedCatalogRead && location.ResourceType == ResourceContentCatalog.CatalogDataType &&
+                    if (_hasReadSelectedCatalog && location.ResourceType == ResourceContentCatalog.CatalogDataType &&
                         location.ProviderId == ResourceContentCatalog.CatalogPayloadProviderId &&
                         SamePath(location.InternalId, catalogPath))
+                    {
                         return catalogPath;
+                    }
                     throw new InvalidDataException("A Catalog read attempted to leave the frozen signed route.");
                 }
 
                 if (_extensionSession != null && _extensionSession.TryTransform(location, out var extended))
+                {
                     return extended;
+                }
 
                 if (location.ResourceType == typeof(IAssetBundleResource) &&
                     ResourceContentCatalog.IsStockId(location.ProviderId, typeof(AssetBundleProvider)))
                 {
                     var route = ResourceContentCatalog.CanonicalId(location.InternalId, _owner._installRoot);
                     if (!Manifest.Artifacts.TryGetValue(route, out var artifact) || artifact.Kind != ResourceContentArtifactKind.Bundle)
+                    {
                         throw new InvalidDataException("An ordinary Bundle route is absent from the signed content manifest.");
+                    }
                     // 官方在启动依赖之前已登记父操作。空路径让缺少本地文件的操作正常失败并释放缓存键。
                     return Files.TryGetPath(route, out var verified) ? verified : string.Empty;
                 }
 
                 if (location.ResourceType == typeof(SceneInstance))
+                {
                     return _catalog.GetScenePath(location, _owner._installRoot);
+                }
 
                 if (location.ProviderId == typeof(AtlasSpriteProvider).FullName)
+                {
                     return _catalog.GetAtlasSpriteId(location, _owner._installRoot, Addressables.ResourceManager);
+                }
 
                 if (ResourceContentCatalog.IsStockId(location.ProviderId, typeof(BundledAssetProvider)) ||
                     location.ProviderId == "UnityEngine.ResourceManagement.ResourceProviders.LegacyResourcesProvider")
+                {
                     return location.InternalId;
+                }
 
                 throw new InvalidDataException("A provider attempted to resolve a route outside the frozen content session.");
             }
@@ -542,7 +637,9 @@ namespace YLFramework.Resource
             private static bool SamePath(string candidate, string path)
             {
                 if (string.IsNullOrEmpty(candidate) || !Path.IsPathRooted(candidate))
+                {
                     return false;
+                }
                 return string.Equals(Path.GetFullPath(candidate).TrimEnd(Path.DirectorySeparatorChar),
                     Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
             }
@@ -552,7 +649,9 @@ namespace YLFramework.Resource
                 if (!ReferenceEquals(Addressables.InternalIdTransformFunc, _transform) || Addressables.WebRequestOverride != null ||
                     (_registeredLocators != null && !Addressables.ResourceLocators.SequenceEqual(_registeredLocators)) ||
                     (_registeredProviders != null && !Addressables.ResourceManager.ResourceProviders.SequenceEqual(_registeredProviders)))
+                {
                     throw new ResourceException(ResourceError.ConfigurationConflict, "Another Addressables owner changed the frozen content session.");
+                }
             }
 
             internal void ReleaseSelection()
@@ -573,11 +672,15 @@ namespace YLFramework.Resource
 
             public void Dispose()
             {
-                if (_committed)
+                if (_isCommitted)
+                {
                     return;
+                }
                 if (_transform != null && ReferenceEquals(Addressables.InternalIdTransformFunc, _transform))
+                {
                     Addressables.InternalIdTransformFunc = _ => throw new ResourceException(ResourceError.SessionUnavailable,
                         "Signed content initialization failed. Relaunch before opening a resource session.");
+                }
                 try
                 {
                     ReleaseSelection();

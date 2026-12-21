@@ -282,7 +282,7 @@ namespace YLFramework.Audio
             if (Channel != null)
             {
                 result = Channel.PlayWithSnapshot(clip, _options, started, _finished, _resource,
-                source: _borrowedSource, borrowed: _isBorrowed, namedCommit: true);
+                    source: _borrowedSource, borrowed: _isBorrowed, namedCommit: true);
             }
             else if (Category == AudioCategory.Sound)
             {

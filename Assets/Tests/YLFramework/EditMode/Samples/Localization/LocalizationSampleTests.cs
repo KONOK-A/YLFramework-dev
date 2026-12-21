@@ -1,11 +1,14 @@
 using System;
-using System.IO;
 using System.Collections.Generic;
+using System.IO;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+using YLFramework.Localization;
+using LocalizationGroup = YLFramework.Localization.LocalizationGroup;
 
 namespace YLFramework.Tests.Localization.Samples
 {
@@ -54,17 +57,45 @@ namespace YLFramework.Tests.Localization.Samples
                 var scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
                 try
                 {
-                    var groups = scene.GetRootGameObjects()[0].GetComponentsInChildren<YLFramework.Localization.LocalizationGroup>(true);
+                    var canvas = scene.GetRootGameObjects()[0];
+                    var groups = canvas.GetComponentsInChildren<LocalizationGroup>(true);
                     Assert.That(groups.Length, Is.EqualTo(1));
                     Assert.That(groups[0].Content.transform, Is.Not.EqualTo(groups[0].transform));
-                    Assert.That(groups[0].GetComponentsInChildren<YLFramework.Localization.LocalizeSprite>(true).Length, Is.EqualTo(1));
-                    Assert.That(groups[0].GetComponentsInChildren<YLFramework.Localization.LocalizeText>(true).Length, Is.GreaterThanOrEqualTo(2));
+                    Assert.That(groups[0].LoadingRoot, Is.Not.Null);
+                    Assert.That(groups[0].FailureRoot, Is.Not.Null);
+                    var icons = groups[0].GetComponentsInChildren<LocalizeSprite>(true);
+                    Assert.That(icons.Length, Is.EqualTo(1));
+                    Assert.That(icons[0].SpriteReference.IsEmpty, Is.False);
+                    Assert.That(groups[0].GetComponentsInChildren<LocalizeText>(true).Length, Is.GreaterThanOrEqualTo(2));
+
+                    using var example = new SerializedObject(canvas.GetComponent("LocalizationUIExample"));
+                    AssertCounterBindings(example, groups[0]);
+                    Assert.That(example.FindProperty("status").objectReferenceValue,
+                        Is.EqualTo(canvas.transform.Find("Content status").GetComponent<Text>()));
                 }
-                finally { EditorSceneManager.CloseScene(scene, true); }
+                finally
+                {
+                    EditorSceneManager.CloseScene(scene, true);
+                }
+
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(folder + "/LocalizedCounterPanel.prefab");
+                Assert.That(prefab, Is.Not.Null);
+                using var panel = new SerializedObject(prefab.GetComponent("LocalizedCounterPanel"));
+                AssertCounterBindings(panel, prefab.GetComponent<LocalizationGroup>());
                 var error = Assert.Throws<System.Reflection.TargetInvocationException>(() => type.GetMethod("Create").Invoke(null, new object[] { folder, null, null }));
                 Assert.That(error.InnerException, Is.TypeOf<InvalidOperationException>());
             }
             finally { AssetDatabase.DeleteAsset(folder); }
+        }
+
+        private static void AssertCounterBindings(SerializedObject owner, LocalizationGroup group)
+        {
+            Assert.That(group.AutoStart, Is.False);
+            Assert.That(owner.FindProperty("group").objectReferenceValue, Is.EqualTo(group));
+            var counter = owner.FindProperty("counter").objectReferenceValue as LocalizeText;
+            Assert.That(counter, Is.Not.Null);
+            Assert.That(counter.transform.IsChildOf(group.Content.transform), Is.True);
+            Assert.That(counter.StringReference.TableEntryReference.Key, Is.EqualTo("count"));
         }
 
         [Test]

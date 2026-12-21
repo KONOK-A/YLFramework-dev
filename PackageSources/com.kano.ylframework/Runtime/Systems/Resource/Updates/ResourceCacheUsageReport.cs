@@ -78,8 +78,14 @@ namespace YLFramework.Resource
     {
         internal ResourceCacheByteCount(long bytes, bool complete)
         {
-            Certainty = complete ? ResourceCacheCertainty.Exact :
-                bytes > 0 ? ResourceCacheCertainty.ObservedLowerBound : ResourceCacheCertainty.Unknown;
+            if (complete)
+            {
+                Certainty = ResourceCacheCertainty.Exact;
+            }
+            else
+            {
+                Certainty = bytes > 0 ? ResourceCacheCertainty.ObservedLowerBound : ResourceCacheCertainty.Unknown;
+            }
             Bytes = Certainty == ResourceCacheCertainty.Unknown ? null : bytes;
         }
 
@@ -104,7 +110,7 @@ namespace YLFramework.Resource
             RelativePath = relativePath;
             Kind = kind;
             Bytes = bytes;
-            OwnershipConfirmed = ownershipConfirmed;
+            IsOwnershipConfirmed = ownershipConfirmed;
             Disposition = disposition;
             Retention = retention;
         }
@@ -125,7 +131,7 @@ namespace YLFramework.Resource
             get;
         }
         /// <summary>是否能确认文件属于本次盘点范围。未确认的条目不计入字节汇总。</summary>
-        public bool OwnershipConfirmed
+        public bool IsOwnershipConfirmed
         {
             get;
         }
@@ -232,9 +238,20 @@ namespace YLFramework.Resource
             {
                 Owned = owned;
                 Retention = retention;
-                Disposition = !owned ? ResourceCacheDisposition.Undetermined :
-                    retention != ResourceCacheRetention.None ? ResourceCacheDisposition.Retained :
-                    canRemove ? ResourceCacheDisposition.CleanupCandidate : ResourceCacheDisposition.Undetermined;
+                if (!owned)
+                {
+                    Disposition = ResourceCacheDisposition.Undetermined;
+                }
+                else if (retention != ResourceCacheRetention.None)
+                {
+                    Disposition = ResourceCacheDisposition.Retained;
+                }
+                else
+                {
+                    Disposition = canRemove
+                        ? ResourceCacheDisposition.CleanupCandidate
+                        : ResourceCacheDisposition.Undetermined;
+                }
             }
 
             internal bool Owned
@@ -256,7 +273,7 @@ namespace YLFramework.Resource
         private readonly List<IDisposable> _pins = new();
         private readonly List<string> _issues = new();
         private readonly List<(ResourceCacheFileUsage Usage, Func<bool> Unchanged)> _files = new();
-        private bool _inventoryIncomplete;
+        private bool _isInventoryIncomplete;
 
         internal ResourceCacheUsageScan(string root, CancellationToken cancellation)
         {
@@ -269,10 +286,13 @@ namespace YLFramework.Resource
             _cancellation.ThrowIfCancellationRequested();
             try
             {
-                _pins.Add(ResourceContentFileIO.PinDirectory(directory, false));
+                _pins.Add(ResourceContentFileIO.PinDirectory(directory, create: false));
                 return true;
             }
-            catch (FileNotFoundException) { return false; }
+            catch (FileNotFoundException)
+            {
+                return false;
+            }
             catch (Exception error) when (IsObservationFailure(error))
             {
                 Issue(directory, error.Message, inventory: true);
@@ -283,7 +303,7 @@ namespace YLFramework.Resource
         internal void Issue(string path, string detail, bool inventory = false)
         {
             _issues.Add($"{Relative(path)}: {detail}");
-            _inventoryIncomplete |= inventory;
+            _isInventoryIncomplete |= inventory;
         }
 
         internal void ReadFiles(string directory, Func<string, ResourceCacheFileKind?> getKind,
@@ -296,7 +316,9 @@ namespace YLFramework.Resource
                     _cancellation.ThrowIfCancellationRequested();
                     var kind = getKind(Path.GetFileName(path));
                     if (kind.HasValue)
+                    {
                         InspectFile(path, kind.Value, classify);
+                    }
                 }
             }
             catch (Exception error) when (IsObservationFailure(error))
@@ -333,9 +355,14 @@ namespace YLFramework.Resource
             // 以两轮文件状态读取之间的时间作为共同观察点，复核时已变化的条目不能沿用旧长度或去留判断。
             var observedAt = DateTimeOffset.UtcNow;
             var files = new List<ResourceCacheFileUsage>(_files.Count);
-            long owned = 0, retained = 0, candidates = 0, undetermined = 0;
-            bool ownedComplete = !_inventoryIncomplete;
-            bool retainedComplete = ownedComplete, candidatesComplete = ownedComplete, undeterminedComplete = ownedComplete;
+            long owned = 0;
+            long retained = 0;
+            long candidates = 0;
+            long undetermined = 0;
+            bool ownedComplete = !_isInventoryIncomplete;
+            bool retainedComplete = ownedComplete;
+            bool candidatesComplete = ownedComplete;
+            bool undeterminedComplete = ownedComplete;
             foreach (var (observed, unchanged) in _files)
             {
                 _cancellation.ThrowIfCancellationRequested();
@@ -343,14 +370,18 @@ namespace YLFramework.Resource
                 bool control = observed.Kind == ResourceCacheFileKind.ControlRecord;
                 var usage = fileUnchanged && (stableReferences || control) ? observed :
                     new ResourceCacheFileUsage(observed.RelativePath, observed.Kind,
-                        fileUnchanged ? observed.Bytes : null, fileUnchanged && observed.OwnershipConfirmed,
+                        fileUnchanged ? observed.Bytes : null, fileUnchanged && observed.IsOwnershipConfirmed,
                         ResourceCacheDisposition.Undetermined, ResourceCacheRetention.None);
                 files.Add(usage);
-                if (!usage.OwnershipConfirmed || !usage.Bytes.HasValue)
+                if (!usage.IsOwnershipConfirmed || !usage.Bytes.HasValue)
                 {
-                    ownedComplete = retainedComplete = false;
+                    retainedComplete = false;
+                    ownedComplete = false;
                     if (!control)
-                        candidatesComplete = undeterminedComplete = false;
+                    {
+                        undeterminedComplete = false;
+                        candidatesComplete = false;
+                    }
                     continue;
                 }
 
@@ -366,7 +397,8 @@ namespace YLFramework.Resource
                         break;
                     default:
                         undetermined = checked(undetermined + bytes);
-                        candidatesComplete = retainedComplete = false;
+                        retainedComplete = false;
+                        candidatesComplete = false;
                         break;
                 }
             }
@@ -382,7 +414,9 @@ namespace YLFramework.Resource
             try
             {
                 if (unchanged())
+                {
                     return true;
+                }
                 _issues.Add($"{usage.RelativePath}: The file changed during inspection.");
             }
             catch (Exception error) when (IsObservationFailure(error))
@@ -400,7 +434,9 @@ namespace YLFramework.Resource
         public void Dispose()
         {
             for (int index = _pins.Count - 1; index >= 0; index--)
+            {
                 _pins[index].Dispose();
+            }
         }
     }
 }

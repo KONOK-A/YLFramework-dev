@@ -63,7 +63,10 @@ namespace YLFramework.Editor.Core.Analyzers
             get; set;
         }
         /// <summary>从已有目标检测的编码；新文件默认严格 UTF-8 无 BOM。</summary>
-        internal Encoding Encoding { get; set; } = new UTF8Encoding(false, true);
+        internal Encoding Encoding
+        {
+            get; set;
+        } = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
         /// <summary>目标是否为 Unity 支持的预定义程序集，而非业务 asmdef。</summary>
         internal bool IsPredefined
         {
@@ -344,7 +347,9 @@ namespace YLFramework.Editor.Core.Analyzers
             preview.ObservedFiles[path] = HashBytes(bytes);
             string text;
             using (var stream = new MemoryStream(bytes))
-            using (var reader = new StreamReader(stream, new UTF8Encoding(false, true), true))
+            using (var reader = new StreamReader(stream,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
+                detectEncodingFromByteOrderMarks: true))
             {
                 text = reader.ReadToEnd();
                 if (PathComparer.Equals(path, preview.TargetPath))

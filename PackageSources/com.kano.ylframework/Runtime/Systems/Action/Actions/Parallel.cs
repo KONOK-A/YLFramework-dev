@@ -263,7 +263,9 @@ namespace YLFramework.Actions
         public static ISequence Parallel(this ISequence self, Action<ISequence> parallelSetting)
         {
             if (parallelSetting == null)
+            {
                 throw new ArgumentNullException(nameof(parallelSetting));
+            }
             var parallel = global::YLFramework.Actions.Parallel.Allocate();
             try
             {

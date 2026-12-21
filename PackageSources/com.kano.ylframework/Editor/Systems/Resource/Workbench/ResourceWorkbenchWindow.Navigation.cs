@@ -69,11 +69,11 @@ namespace YLFramework.Editor.Resource
             var strip = new VisualElement();
             strip.AddToClassList("yl-tab-strip");
 #endif
-            for (var i = 0; i < PageNames.Length; i++)
+            for (var i = 0; i < _pageNames.Length; i++)
             {
                 var page = (Page)i;
 #if UNITY_6000_0_OR_NEWER
-                var tab = new Tab(PageNames[i]) { name = TabName(page) };
+                var tab = new Tab(_pageNames[i]) { name = TabName(page) };
                 _tabs.Add(tab);
                 var header = tab.tabHeader;
                 // Unity 6 在 PointerDown 上选中原生 Tab，先挡住它未过滤的非主键。
@@ -88,7 +88,7 @@ namespace YLFramework.Editor.Resource
                 // Unity 2022 给 Button 添加子节点会移除原生文字测量，底线与按钮使用同一容器。
                 var item = new VisualElement { pickingMode = PickingMode.Ignore };
                 item.AddToClassList("yl-tab-item");
-                var header = new Button(() => Navigate(page)) { name = TabName(page), text = PageNames[i] };
+                var header = new Button(() => Navigate(page)) { name = TabName(page), text = _pageNames[i] };
                 var underline = new VisualElement { pickingMode = PickingMode.Ignore };
                 underline.AddToClassList("yl-tab-underline");
                 item.Add(header);

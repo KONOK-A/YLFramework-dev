@@ -181,8 +181,8 @@ namespace YLFramework.Editor.Resource
             private AddressableAssetSettings _displaySettings;
             private int? _liveIndex;
             private int? _displayIndex;
-            private bool _defaultSettings;
-            private bool _saveUnconfirmed;
+            private bool _isProjectDefault;
+            private bool _isSaveUnconfirmed;
 
             internal ModeControl(Func<AddressableAssetSettings> settings)
             {
@@ -229,7 +229,7 @@ namespace YLFramework.Editor.Resource
                 {
                     // 官方在偏好保存后才发送此事件。
                     _liveIndex = null;
-                    _saveUnconfirmed = false;
+                    _isSaveUnconfirmed = false;
                     Refresh();
                 }
                 else if (change == AddressableAssetSettings.ModificationEvent.DataBuilderAdded ||
@@ -239,7 +239,7 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-            private void RefreshAvailability() => Button.SetEnabled(_defaultSettings && EditorIsReady);
+            private void RefreshAvailability() => Button.SetEnabled(_isProjectDefault && EditorIsReady);
 
             internal void Refresh()
             {
@@ -248,20 +248,20 @@ namespace YLFramework.Editor.Resource
                 {
                     _displaySettings = settings;
                     _liveIndex = null;
-                    _saveUnconfirmed = false;
+                    _isSaveUnconfirmed = false;
                 }
 
-                _defaultSettings = IsProjectDefault(settings);
+                _isProjectDefault = IsProjectDefault(settings);
                 _displayIndex = null;
                 RefreshAvailability();
-                if (!_defaultSettings)
+                if (!_isProjectDefault)
                 {
                     Button.text = "Play Mode Script";
                     Button.tooltip = "在项目默认 Addressables Settings 中查看和切换 Play Mode Script。";
                     return;
                 }
 
-                if (_saveUnconfirmed)
+                if (_isSaveUnconfirmed)
                 {
                     Button.text = "Play Mode · 保存待确认";
                     Button.tooltip = "尚未确认 Play Mode Script 已保存。可重新选择要保存的选项。";
@@ -305,7 +305,7 @@ namespace YLFramework.Editor.Resource
 
                 Refresh();
                 var menu = new ResourceWorkbenchMenu();
-                if (!_displayIndex.HasValue && !_saveUnconfirmed)
+                if (!_displayIndex.HasValue && !_isSaveUnconfirmed)
                 {
                     menu.Add("读取当前选项…", () => ReadOfficial(settings));
                     menu.AddSeparator();
@@ -390,7 +390,7 @@ namespace YLFramework.Editor.Resource
                 if (result != SwitchResult.Rejected)
                 {
                     _liveIndex = null;
-                    _saveUnconfirmed = result == SwitchResult.SaveUnconfirmed;
+                    _isSaveUnconfirmed = result == SwitchResult.SaveUnconfirmed;
                 }
 
                 Refresh();

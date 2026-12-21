@@ -71,7 +71,7 @@ namespace YLFramework.Editor.Buff
             EditorApplication.projectChanged -= QueueRefresh;
             if (EffectListTree != null)
             {
-                EffectListTree.OpenDetails -= ShowDetails;
+                EffectListTree.DetailsRequested -= ShowDetails;
                 EffectListTree.Dispose();
                 EffectListTree = null;
                 EffectDataInspector.Instance.ReleaseSelection();
@@ -103,7 +103,7 @@ namespace YLFramework.Editor.Buff
             {
                 effectListState ??= new EffectTreeState();
                 EffectListTree = new EffectListTree(effectListState, EffectListTree.CreateDefaultMultiColumnHeaderState());
-                EffectListTree.OpenDetails += ShowDetails;
+                EffectListTree.DetailsRequested += ShowDetails;
                 EffectListTree.Reload();
                 if (!_pendingReveal && effectListState.selectedIDs.Count == 0)
                 {

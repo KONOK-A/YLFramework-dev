@@ -364,6 +364,30 @@ namespace YLFramework.Tests.Extensions.Equipment
         }
 
         [Test]
+        public void ReentrantReturnsKeepUnloadOrderAndDiscardFailedObjects()
+        {
+            var first = Create();
+            var second = Create();
+            var firstError = new InvalidOperationException("first");
+            var secondError = new InvalidOperationException("second");
+            first.Unloading = () =>
+            {
+                Destroy(second);
+                Assert.That(second.Unloads, Is.Zero);
+                throw firstError;
+            };
+            second.Unloading = () => throw secondError;
+
+            var error = Assert.Throws<AggregateException>(() => Destroy(first));
+            Assert.That(error.InnerExceptions, Is.EqualTo(new[] { firstError, secondError }));
+            Assert.That(first.Unloads, Is.EqualTo(1));
+            Assert.That(second.Unloads, Is.EqualTo(1));
+            var next = Create();
+            Assert.That(next, Is.Not.SameAs(first));
+            Assert.That(next, Is.Not.SameAs(second));
+        }
+
+        [Test]
         public void FailedLoadedObjectIsDiscardedRatherThanReused()
         {
             Probe failed = null;

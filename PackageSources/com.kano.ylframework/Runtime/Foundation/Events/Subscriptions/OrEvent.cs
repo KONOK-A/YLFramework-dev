@@ -85,6 +85,9 @@ namespace YLFramework.Events
             /// <summary>本连接是否仍允许通知转发，不代表底层句柄一定已成功取消。</summary>
             public bool IsActive => _isActive;
 
+            private bool IsCurrent => _isActive && Source.IsActive && _round.IsActive &&
+                ReferenceEquals(_owner._round, _round) && !_owner._isDisposed;
+
             /// <summary>记录组合事件、连接轮次和源描述，等待源注册完成后接收句柄。</summary>
             public Connection(OrEvent owner, ConnectionRound round, Source source)
             {
@@ -97,7 +100,7 @@ namespace YLFramework.Events
             public void Notify()
             {
                 // source 的旧快照不能转发到重连后的新轮次；普通 listener 取消不截断 channel 快照。
-                if (_isActive && Source.IsActive && _round.IsActive && ReferenceEquals(_owner._round, _round) && !_owner._isDisposed)
+                if (IsCurrent)
                 {
                     _owner._listeners.Trigger();
                 }
@@ -109,7 +112,7 @@ namespace YLFramework.Events
                 _token = token ?? EmptyUnregister.Instance;
                 _owner.UnregisterList.Add(this);
                 // Register 可同步通知并重入关闭；迟到句柄只取消原来的连接。
-                if (!_isActive || !Source.IsActive || !_round.IsActive || !ReferenceEquals(_owner._round, _round) || _owner._isDisposed)
+                if (!IsCurrent)
                 {
                     Unregister();
                 }

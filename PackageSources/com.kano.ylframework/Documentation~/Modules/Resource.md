@@ -250,6 +250,11 @@ catch (ResourceException error) when (error.Kind == ResourceError.Busy)
 
 在 **运行诊断 → 资源持有快照** 中点 **采集快照** 查看活动服务持有的资源和待归还句柄，或调用 `GetDiagnostics()`。采集只读取当前记录，包含原始 owner、key、排空信息和错误详情，分享前请自行脱敏。搜索持有者、作用域、资源键或错误时，工作台分帧检查全部七个分区。折叠标题显示命中数，点 **定位首个匹配** 可直接查看。每区最多展示前 100 条，计数覆盖全部命中。**复制当前快照摘要** 仅包含采集时间、服务状态和计数。
 
+从[快照](../../Runtime/Systems/Resource/Diagnostics/ResourceDiagnosticsReport.cs)排查关闭进度时，按采集时的状态判断。
+
+- `Scopes` 中的 `IsClosing` 表示作用域已拒绝新请求。`Leases` 中的 `IsInternal` 表示服务内部持有，`IsDisposed` 表示已发起归还，`IsSettled` 才表示清理结束。
+- `Pools` 中的 `IsRetired` 表示缓存已停止借出，仍可能有实例在使用。`Scenes` 中的 `IsLoaded` 只反映 Unity 场景的加载状态，不能据此判断租约能否交付。
+
 当前窗口切页、停服或回到编辑态后仍可浏览已采集的快照。配置非零 `DiagnosticHistoryCapacity` 后，显式采集才加入服务的内存历史，可在工作台选择记录，或用 `GetDiagnosticsHistory()` 和 `ClearDiagnosticsHistory()` 读取和清除。容量为零时仍可显示刚采集的快照。打开、切页、重绘、切换历史或复制摘要均不会采集。
 
 缺失 key 检查官方 Entry/类型；歧义明确修配置；`ConfigurationConflict` 检查唯一 Startup 与外部绑定；`Busy` 找真实持有者；`SessionUnavailable` 结算旧会话而不是把旧请求挂新会话。性能以相同内容、分包、平台与正确生命周期测量，不能由包装层代码量推断优于裸 Addressables。

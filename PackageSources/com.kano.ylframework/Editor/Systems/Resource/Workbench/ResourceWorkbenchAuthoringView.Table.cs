@@ -280,7 +280,12 @@ namespace YLFramework.Editor.Resource
         private static Texture GetAssetIcon(ResourceWorkbenchQuery.Row row)
         {
             var icon = string.IsNullOrEmpty(row.Path) ? null : AssetDatabase.GetCachedIcon(row.Path);
-            return icon ? icon : EditorGUIUtility.IconContent(row.Folder ? "Folder Icon" : "DefaultAsset Icon").image;
+            if (icon)
+            {
+                return icon;
+            }
+
+            return EditorGUIUtility.IconContent(row.IsFolder ? "Folder Icon" : "DefaultAsset Icon").image;
         }
 
         private void RefreshRows()

@@ -7,7 +7,7 @@ namespace YLFramework.Character2D
     {
         private ContactPoint2D[] _contacts = null;
 
-        private int _contactsCount;
+        private int _contactCount;
 
         private CharacterController2D _character;
 
@@ -28,20 +28,20 @@ namespace YLFramework.Character2D
 
         /// <summary>借用接触数组的有效前缀更新地面判断，并按需复核投射信息。</summary>
         /// <param name="contacts">角色复用的接触缓冲区，不复制其内容。</param>
-        /// <param name="characher">接收落地状态和命中信息的角色。</param>
+        /// <param name="character">接收落地状态和命中信息的角色。</param>
         /// <param name="count">本次有效接触数量。</param>
         /// <param name="groundAngle">法线相对世界向上的夹角阈值。</param>
-        internal void Check(ContactPoint2D[] contacts, CharacterController2D characher, int count, float groundAngle)
+        internal void Check(ContactPoint2D[] contacts, CharacterController2D character, int count, float groundAngle)
         {
-            this._contacts = contacts;
-            this._character = characher;
-            _contactsCount = count;
-            this._groundAngle = groundAngle;
+            _contacts = contacts;
+            _character = character;
+            _contactCount = count;
+            _groundAngle = groundAngle;
 
             // 竖直积分需要本步接触结果，落地通知和坡面方向则沿用限频投射的结果。两者可能暂时不同。
             IsGroundedByContacts = HasGroundContacts(count);
 
-            if (IsGroundedByContacts != characher.IsGrounded)
+            if (IsGroundedByContacts != character.IsGrounded)
             {
                 CheckGrounded();
             }
@@ -56,7 +56,6 @@ namespace YLFramework.Character2D
         /// <param name="count">接触缓冲区中有效元素的数量。</param>
         private bool HasGroundContacts(int count)
         {
-            bool isGrounded = false;
 
             float minAngle = 90;
 
@@ -83,12 +82,7 @@ namespace YLFramework.Character2D
                     minAngle = angle;
                 }
             }
-            if (minAngle < _groundAngle)
-            {
-                isGrounded = true;
-            }
-
-            return isGrounded;
+            return minAngle < _groundAngle;
         }
 
         /// <summary>地面检测开启且满足检测间隔时，沿底部碰撞体局部向下方向投射其形状。</summary>
@@ -128,12 +122,12 @@ namespace YLFramework.Character2D
                 count = _character.Raycast(_character.Bottom as CapsuleCollider2D, dir);
             }
 
-            CaculateIsGrounded(count);
+            ApplyGroundHits(count);
         }
 
         /// <summary>上升时取消落地，否则排除自身层级与触发器，选取首个角度合格的投射命中。</summary>
         /// <param name="count">角色 Hits 缓冲区中本次有效命中的数量。</param>
-        private void CaculateIsGrounded(int count)
+        private void ApplyGroundHits(int count)
         {
             if (_character.SpeedVertical > 0)
             {
@@ -186,12 +180,12 @@ namespace YLFramework.Character2D
                 return;
             }
 
-            for (int i = 0; i < _contactsCount; i++)
+            for (int i = 0; i < _contactCount; i++)
             {
                 // 任一接触点的位置和法线都接近缓存时，继续保留原命中信息。
-                bool d = Vector3.Distance(_contacts[i].point, _character.GroundInfo.point) < 0.06f;
-                bool a = Vector3.Angle(_contacts[i].normal, _character.GroundInfo.normal) < 3;
-                if (d && a)
+                bool isPointClose = Vector3.Distance(_contacts[i].point, _character.GroundInfo.point) < 0.06f;
+                bool isNormalClose = Vector3.Angle(_contacts[i].normal, _character.GroundInfo.normal) < 3;
+                if (isPointClose && isNormalClose)
                 {
                     return;
                 }

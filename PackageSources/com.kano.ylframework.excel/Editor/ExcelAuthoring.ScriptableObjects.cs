@@ -15,6 +15,8 @@ namespace YLFramework.Integrations.Excel.Editor
 {
     public static partial class ExcelAuthoring
     {
+        private const int RollbackWaitBudgetMs = 150;
+
         /// <summary>导出包含具体类型列的资产工作簿，逐行检查 ID 文本非空且不重复。</summary>
         /// <typeparam name="T">允许导出的 ScriptableObject 基类型。</typeparam>
         /// <param name="values">与绑定兼容的行资产，无数据时仍可生成表头。</param>
@@ -41,8 +43,8 @@ namespace YLFramework.Integrations.Excel.Editor
                 throw new InvalidOperationException("条目与绑定的数据类型不匹配：" + dataType.FullName);
             }
 
-            Snapshots(rows, true);
-            Export(rows, dataType, path, sheetName, true);
+            Snapshots(rows, requireId: true);
+            Export(rows, dataType, path, sheetName, includeType: true);
         }
 
         /// <summary>按稳定 ID 预览资产更新、创建和删除，支持在字段转换前初始化暂存行。</summary>
@@ -84,17 +86,8 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             var plan = new ExcelImportPlan();
             var staged = new List<T>();
-            // 预检可能提前返回。先让计划接管已创建的暂存对象，直到准备提交时再替换清理回调。
-            plan.Prepare(null, () =>
-            {
-                foreach (var item in staged)
-                {
-                    if (item != null)
-                    {
-                        Object.DestroyImmediate(item);
-                    }
-                }
-            });
+            // 预检可能提前返回。计划从这里开始负责释放本次创建的暂存行。
+            plan.Prepare(null, ReleaseStagedRows);
             try
             {
                 if (EditorApplication.isPlayingOrWillChangePlaymode)
@@ -123,7 +116,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 }
 
                 ValidateOwnedAssets(owner, ownerPath, previous, folder);
-                var before = Snapshots(previous.Cast<object>(), true);
+                var before = Snapshots(previous.Cast<object>(), requireId: true);
                 string ownerState = EditorJsonUtility.ToJson(owner);
                 var originalStates = previous.ToDictionary(item => item, item => EditorJsonUtility.ToJson(item));
                 var files = CaptureAssetFiles(previous.Select(AssetDatabase.GetAssetPath).Concat(new[] { ownerPath }));
@@ -133,27 +126,33 @@ namespace YLFramework.Integrations.Excel.Editor
                     return plan;
                 }
 
-                var existing = previous.ToDictionary(item => ExcelValues.Key(item, 0, true));
+                var existing = previous.ToDictionary(item => ExcelValues.Key(item, 0, requireId: true));
                 var importedKeys = new HashSet<string>(StringComparer.Ordinal);
                 var typeColumn = table.Columns.FirstOrDefault(c => c.Name == DataTypeColumn);
                 // 空表或单一类型表按绑定类型校验。多态行可显式指定不同于基类约定的 ID。
                 var boundIdentity = typeColumn == null || table.Rows.Count == 0
-                    ? ImportIdentity(table, dataType, true)
+                    ? ImportIdentity(table, dataType, requireId: true)
                     : default;
-                var allowedTypes = TypeCache.GetTypesDerivedFrom<T>().Concat(new[] { typeof(T) }).Where(t => dataType.IsAssignableFrom(t) && !t.IsAbstract && !t.ContainsGenericParameters).ToArray();
+                var allowedTypes = TypeCache.GetTypesDerivedFrom<T>().Concat(new[] { typeof(T) })
+                    .Where(type => dataType.IsAssignableFrom(type) && !type.IsAbstract && !type.ContainsGenericParameters)
+                    .ToArray();
                 foreach (var row in table.Rows)
                 {
                     try
                     {
-                        string typeName = typeColumn == null ? dataType.FullName : ExcelTable.Text(table.Value(row.Value, typeColumn));
-                        var candidates = allowedTypes.Where(t => t.FullName == typeName || t.AssemblyQualifiedName == typeName).ToArray();
+                        string typeName = typeColumn == null
+                            ? dataType.FullName
+                            : ExcelTable.Text(table.Value(row.Value, typeColumn));
+                        var candidates = allowedTypes
+                            .Where(candidate => candidate.FullName == typeName || candidate.AssemblyQualifiedName == typeName)
+                            .ToArray();
                         if (candidates.Length != 1)
                         {
                             throw new InvalidOperationException("ScriptableObject 类型缺失、重名或不兼容：" + typeName);
                         }
 
                         var type = candidates[0];
-                        var identity = typeColumn == null ? boundIdentity : ImportIdentity(table, type, true);
+                        var identity = typeColumn == null ? boundIdentity : ImportIdentity(table, type, requireId: true);
                         string key = RawIdentity(table.Value(row.Value, identity.Column), identity.Field);
                         if (!importedKeys.Add(key))
                         {
@@ -161,7 +160,9 @@ namespace YLFramework.Integrations.Excel.Editor
                         }
 
                         // 同类型副本保留工作簿未覆盖的原字段。换型时从新类型默认值开始，旧资产随后按移除项处理。
-                        T target = existing.TryGetValue(key, out var old) && old.GetType() == type ? Object.Instantiate(old) : (T)ScriptableObject.CreateInstance(type);
+                        T target = existing.TryGetValue(key, out var old) && old.GetType() == type
+                            ? Object.Instantiate(old)
+                            : (T)ScriptableObject.CreateInstance(type);
                         staged.Add(target);
                         if (old != null && old.GetType() == type)
                         {
@@ -172,7 +173,7 @@ namespace YLFramework.Integrations.Excel.Editor
                         initialize?.Invoke(target);
                         ImportRow(table, row, target, plan);
                         afterImport?.Invoke(target);
-                        if (ExcelValues.Key(target, 0, true) != key)
+                        if (ExcelValues.Key(target, 0, requireId: true) != key)
                         {
                             throw new InvalidOperationException("转换器改变了原 ID：" + key);
                         }
@@ -183,15 +184,18 @@ namespace YLFramework.Integrations.Excel.Editor
                     }
                 }
                 // 删除或换型都会让旧资产引用失效。提交前先检查暂存行的直接引用字段，包括未导入的字段。
-                var removed = previous.Where(old => !staged.Any(item => item.GetType() == old.GetType() && ExcelValues.Key(item, 0, true) == ExcelValues.Key(old, 0, true))).ToArray();
+                var removed = previous.Where(old => !staged.Any(item =>
+                    item.GetType() == old.GetType() &&
+                    ExcelValues.Key(item, 0, requireId: true) == ExcelValues.Key(old, 0, requireId: true))).ToArray();
                 foreach (var item in staged)
                 {
-                    foreach (var field in ExcelValues.Fields(item.GetType(), true).Where(f => typeof(Object).IsAssignableFrom(f.FieldType)))
+                    foreach (var field in ExcelValues.Fields(item.GetType(), includeIgnored: true)
+                        .Where(candidate => typeof(Object).IsAssignableFrom(candidate.FieldType)))
                     {
                         var reference = field.GetValue(item) as T;
                         if (reference != null && removed.Contains(reference))
                         {
-                            plan.Error($"{table.Source} 中 ID 为 {ExcelValues.Key(item, 0, true)} 的条目，" +
+                            plan.Error($"{table.Source} 中 ID 为 {ExcelValues.Key(item, 0, requireId: true)} 的条目，" +
                                 $"字段 {field.Name} 引用了待删除的资产。");
                         }
                     }
@@ -199,23 +203,26 @@ namespace YLFramework.Integrations.Excel.Editor
 
                 if (plan.Errors.Count == 0)
                 {
-                    plan.Diff(before, Snapshots(staged.Cast<object>(), true));
+                    plan.Diff(before, Snapshots(staged.Cast<object>(), requireId: true));
                 }
 
                 var stagedStates = staged.Select(item => ExcelValues.State(item)).ToArray();
                 var destinations = new Dictionary<string, string>();
                 foreach (var item in staged)
                 {
-                    string key = ExcelValues.Key(item, 0, true);
-                    string suffix = existing.TryGetValue(key, out var old) && old.GetType() != item.GetType() ? "-" + item.GetType().Name : string.Empty;
+                    string key = ExcelValues.Key(item, 0, requireId: true);
+                    string suffix = existing.TryGetValue(key, out var old) && old.GetType() != item.GetType()
+                        ? "-" + item.GetType().Name
+                        : string.Empty;
                     destinations.Add(key, folder == null ? ownerPath : folder + "/" + SafeAssetName(key + suffix) + ".asset");
                 }
                 ValidateDestinations(staged, existing, destinations, folder);
                 plan.Prepare(() =>
                 {
                     table.AssertUnchanged();
-                    if (owner == null || !ReferenceEquals(listField.GetValue(owner), values) || !values.SequenceEqual(previous)
-                        || ownerState != EditorJsonUtility.ToJson(owner) || previous.Any(item => item == null || originalStates[item] != EditorJsonUtility.ToJson(item)))
+                    if (owner == null || !ReferenceEquals(listField.GetValue(owner), values) ||
+                        !values.SequenceEqual(previous) || ownerState != EditorJsonUtility.ToJson(owner) ||
+                        previous.Any(item => item == null || originalStates[item] != EditorJsonUtility.ToJson(item)))
                     {
                         throw new InvalidOperationException("资产在预览后已变更。请重新生成预览。");
                     }
@@ -229,22 +236,24 @@ namespace YLFramework.Integrations.Excel.Editor
                     AssertAssetFilesUnchanged(files);
                     ValidateDestinations(staged, existing, destinations, folder);
                     ApplyAssets(values, owner, listField, previous, staged, existing, destinations, files, folder);
-                }, () =>
-                {
-                    foreach (var item in staged)
-                    {
-                        if (item != null)
-                        {
-                            Object.DestroyImmediate(item);
-                        }
-                    }
-                });
+                }, ReleaseStagedRows);
             }
             catch (Exception e)
             {
                 plan.Error(path + ": " + e.Message);
             }
             return plan;
+
+            void ReleaseStagedRows()
+            {
+                foreach (var item in staged)
+                {
+                    if (item != null)
+                    {
+                        Object.DestroyImmediate(item);
+                    }
+                }
+            }
         }
 
         // 解析默认绑定类型并拒绝不兼容或包含未闭合泛型参数的类型。
@@ -334,7 +343,7 @@ namespace YLFramework.Integrations.Excel.Editor
                         values.AddRange(previous);
                         field.SetValue(owner, values);
                         invalidate();
-                        int remainingWaitMs = 150;
+                        int remainingWaitMs = RollbackWaitBudgetMs;
                         RestoreAssetFile(ownerPath, files[ownerPath], ref remainingWaitMs);
                         EditorUtility.ClearDirty(owner);
                     }
@@ -452,7 +461,7 @@ namespace YLFramework.Integrations.Excel.Editor
             var newPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in staged)
             {
-                string key = ExcelValues.Key(item, 0, true);
+                string key = ExcelValues.Key(item, 0, requireId: true);
                 if (existing.TryGetValue(key, out var old) && old.GetType() == item.GetType())
                 {
                     continue;
@@ -503,7 +512,8 @@ namespace YLFramework.Integrations.Excel.Editor
             var detached = new List<T>();
             var current = new List<T>();
             var createdFolders = new List<string>();
-            var originalObjects = previous.Cast<ScriptableObject>().Append(owner).Distinct().ToDictionary(item => item, item => EditorJsonUtility.ToJson(item));
+            var originalObjects = previous.Cast<ScriptableObject>().Append(owner).Distinct()
+                .ToDictionary(item => item, item => EditorJsonUtility.ToJson(item));
             // 磁盘备份用于恢复 GUID 和子资产身份，内存快照用于恢复 Unity 仍持有的对象。两者都准备好后才能开始写入。
             string recovery = CreateRecovery(files);
             bool keepRecovery = false;
@@ -516,7 +526,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
                 foreach (var item in staged)
                 {
-                    string key = ExcelValues.Key(item, 0, true);
+                    string key = ExcelValues.Key(item, 0, requireId: true);
                     T target;
                     if (existing.TryGetValue(key, out var old) && old.GetType() == item.GetType())
                     {
@@ -580,104 +590,27 @@ namespace YLFramework.Integrations.Excel.Editor
             catch (Exception failure)
             {
                 var rollbackErrors = new List<Exception> { failure };
-                // 先清理本次新增对象，再恢复旧文件和内存状态。记录每一步失败，避免第一处异常中断其余恢复。
+                // 先移除本次新增的资产，再恢复原文件和内存状态。单项失败时继续处理其余资产。
                 foreach (var item in created)
                 {
                     try
                     {
-                        if (item == null)
-                        {
-                            continue;
-                        }
+                        RemoveCreatedAsset(item);
+                    }
+                    catch (Exception error)
+                    {
+                        rollbackErrors.Add(error);
+                    }
+                }
 
-                        if (AssetDatabase.IsSubAsset(item))
-                        {
-                            AssetDatabase.RemoveObjectFromAsset(item);
-                            Object.DestroyImmediate(item);
-                        }
-                        else if (!string.IsNullOrEmpty(AssetDatabase.GetAssetPath(item)) && !AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(item)))
-                        {
-                            throw new IOException("无法移除本次创建的资产。");
-                        }
-                        else if (item != null && !AssetDatabase.Contains(item))
-                        {
-                            Object.DestroyImmediate(item);
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        rollbackErrors.Add(e);
-                    }
-                }
-                int remainingWaitMs = 150;
-                var unrestored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var file in files)
-                {
-                    try
-                    {
-                        RestoreAssetFile(file.Key, file.Value, ref remainingWaitMs);
-                    }
-                    catch (Exception e)
-                    {
-                        unrestored.Add(file.Key);
-                        rollbackErrors.Add(new IOException("无法恢复资产文件：" + file.Key, e));
-                    }
-                }
-                // 文件可能尚未写过，仅重导入无法覆盖 Unity 仍缓存的脏对象，须先恢复原始内存状态。
-                foreach (var original in originalObjects)
-                {
-                    try
-                    {
-                        if (original.Key == null)
-                        {
-                            continue;
-                        }
+                var unrestored = RestoreAssetFiles(files, rollbackErrors);
+                RestoreObjectSnapshots(originalObjects, rollbackErrors);
+                ReimportRestoredAssets(files.Keys, unrestored, rollbackErrors);
+                RemoveCreatedFolders(createdFolders, rollbackErrors);
 
-                        EditorJsonUtility.FromJsonOverwrite(original.Value, original.Key);
-                        EditorUtility.ClearDirty(original.Key);
-                    }
-                    catch (Exception e)
-                    {
-                        rollbackErrors.Add(e);
-                    }
-                }
-                foreach (var path in files.Keys.Where(p => !p.EndsWith(".meta", StringComparison.Ordinal)))
-                {
-                    // 不将冲突文件或未恢复的 GUID 再导入刚恢复的内存对象。
-                    if (unrestored.Contains(path) || unrestored.Contains(path + ".meta"))
-                    {
-                        continue;
-                    }
-                    try
-                    {
-                        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-                    }
-                    catch (Exception e)
-                    {
-                        rollbackErrors.Add(e);
-                    }
-                }
-                foreach (var directory in createdFolders.AsEnumerable().Reverse())
-                {
-                    try
-                    {
-                        if (Directory.GetFileSystemEntries(directory).Length == 0 && !AssetDatabase.DeleteAsset(directory))
-                        {
-                            throw new IOException("无法移除本次创建的目录：" + directory);
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        rollbackErrors.Add(e);
-                    }
-                }
                 try
                 {
-                    // 重导入后对象引用可能改变。使用重新解析的条目重填原列表，保持调用方手中的列表引用有效。
-                    var restored = ((IEnumerable)listField.GetValue(owner)).Cast<T>().ToArray();
-                    values.Clear();
-                    values.AddRange(restored);
-                    listField.SetValue(owner, values);
+                    RebindRestoredRows(owner, listField, values);
                     AssertAssetFilesUnchanged(files);
                     foreach (var item in detached)
                     {
@@ -704,7 +637,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 {
                     try
                     {
-                        Directory.Delete(recovery, true);
+                        Directory.Delete(recovery, recursive: true);
                     }
                     catch (IOException e)
                     {
@@ -723,6 +656,131 @@ namespace YLFramework.Integrations.Excel.Editor
                     Object.DestroyImmediate(item);
                 }
             }
+        }
+
+        private static void RemoveCreatedAsset(ScriptableObject item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+            if (AssetDatabase.IsSubAsset(item))
+            {
+                AssetDatabase.RemoveObjectFromAsset(item);
+                Object.DestroyImmediate(item);
+                return;
+            }
+
+            string path = AssetDatabase.GetAssetPath(item);
+            if (!string.IsNullOrEmpty(path))
+            {
+                bool deleted = AssetDatabase.DeleteAsset(path);
+                if (!deleted)
+                {
+                    throw new IOException("无法移除本次创建的资产。");
+                }
+            }
+
+            // 创建失败可能只留下临时对象，删除文件也可能已销毁对象。仅清理仍存活且未持久化的实例。
+            if (item != null && !AssetDatabase.Contains(item))
+            {
+                Object.DestroyImmediate(item);
+            }
+        }
+
+        private static HashSet<string> RestoreAssetFiles(IDictionary<string, byte[]> files, List<Exception> errors)
+        {
+            int remainingWaitMs = RollbackWaitBudgetMs;
+            var unrestored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in files)
+            {
+                try
+                {
+                    RestoreAssetFile(file.Key, file.Value, ref remainingWaitMs);
+                }
+                catch (Exception e)
+                {
+                    unrestored.Add(file.Key);
+                    errors.Add(new IOException("无法恢复资产文件：" + file.Key, e));
+                }
+            }
+            return unrestored;
+        }
+
+        // 文件可能尚未写过，仅重导入无法覆盖 Unity 仍缓存的脏对象，须先恢复原始内存状态。
+        private static void RestoreObjectSnapshots(Dictionary<ScriptableObject, string> originalObjects,
+            List<Exception> errors)
+        {
+            foreach (var original in originalObjects)
+            {
+                try
+                {
+                    if (original.Key == null)
+                    {
+                        continue;
+                    }
+
+                    EditorJsonUtility.FromJsonOverwrite(original.Value, original.Key);
+                    EditorUtility.ClearDirty(original.Key);
+                }
+                catch (Exception e)
+                {
+                    errors.Add(e);
+                }
+            }
+        }
+
+        private static void ReimportRestoredAssets(IEnumerable<string> paths, HashSet<string> unrestored,
+            List<Exception> errors)
+        {
+            foreach (var path in paths.Where(p => !p.EndsWith(".meta", StringComparison.Ordinal)))
+            {
+                // 不将冲突文件或未恢复的 GUID 再导入刚恢复的内存对象。
+                if (unrestored.Contains(path) || unrestored.Contains(path + ".meta"))
+                {
+                    continue;
+                }
+                try
+                {
+                    AssetDatabase.ImportAsset(path,
+                        ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                }
+                catch (Exception e)
+                {
+                    errors.Add(e);
+                }
+            }
+        }
+
+        private static void RemoveCreatedFolders(List<string> createdFolders, List<Exception> errors)
+        {
+            foreach (var directory in createdFolders.AsEnumerable().Reverse())
+            {
+                try
+                {
+                    if (Directory.GetFileSystemEntries(directory).Length != 0)
+                    {
+                        continue;
+                    }
+                    if (!AssetDatabase.DeleteAsset(directory))
+                    {
+                        throw new IOException("无法移除本次创建的目录：" + directory);
+                    }
+                }
+                catch (Exception error)
+                {
+                    errors.Add(error);
+                }
+            }
+        }
+
+        // 重导入后对象引用可能改变。重填原列表，保持调用方手中的列表引用有效。
+        private static void RebindRestoredRows<T>(ScriptableObject owner, FieldInfo listField, List<T> values)
+        {
+            var restored = ((IEnumerable)listField.GetValue(owner)).Cast<T>().ToArray();
+            values.Clear();
+            values.AddRange(restored);
+            listField.SetValue(owner, values);
         }
 
         // 刚保存的条目可能仍被读者占用。仅共享冲突可重试，整批共用等待预算。

@@ -91,7 +91,12 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             Owner owner;
             try
             {
-                owner = HybridCLRBuildBaseline.ReadObject(File.ReadAllText(path)).ToObject<Owner>(JsonSerializer.Create(new JsonSerializerSettings { MissingMemberHandling = MissingMemberHandling.Error }));
+                var data = HybridCLRBuildBaseline.ReadObject(File.ReadAllText(path));
+                var serializer = JsonSerializer.Create(new JsonSerializerSettings
+                {
+                    MissingMemberHandling = MissingMemberHandling.Error
+                });
+                owner = data.ToObject<Owner>(serializer);
             }
             catch (JsonException exception)
             {

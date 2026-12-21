@@ -29,7 +29,13 @@ namespace YLFramework.Analyzers
                 return;
             }
 
-            var hook = method.Name == "OnEnable" ? "OnViewEnabled" : method.Name == "OnDisable" ? "OnViewDisabled" : method.Name == "OnDestroy" ? "OnClosed" : null;
+            var hook = method.Name switch
+            {
+                "OnEnable" => "OnViewEnabled",
+                "OnDisable" => "OnViewDisabled",
+                "OnDestroy" => "OnClosed",
+                _ => null
+            };
             if (hook == null || SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition, symbols.View))
             {
                 return;
@@ -51,7 +57,7 @@ namespace YLFramework.Analyzers
                 return;
             }
 
-            context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.Rules[6], location,
+            context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.ViewLifecycleRule, location,
                 "声明 '" + AnalyzerSymbols.Display(method) + "' 竞争 View 框架的私有 Unity 消息 '" + method.Name +
                 "'，可能绕过正式事件轮次或及时关闭。请覆写 " + hook + "()，不要声明同名 Unity 消息；框架兜底清理不替代原生生命周期。"));
         }

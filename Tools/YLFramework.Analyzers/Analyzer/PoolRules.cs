@@ -25,7 +25,7 @@ namespace YLFramework.Analyzers
                 value.Parent is ISimpleAssignmentOperation assignment && assignment.Value == value && assignment.Target is IDiscardOperation;
             if (discarded)
             {
-                context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.Rules[10], call.Syntax.GetLocation(),
+                context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.DiscardedPoolLeaseRule, call.Syntax.GetLocation(),
                     "调用 '" + AnalyzerSymbols.Display(call.TargetMethod) +
                     "' 丢弃了 PoolLease 租约；请用 using 保存，或在明确生命周期结束时 Dispose/Discard。仅保留 out 对象不能按租约合同归还。"));
             }

@@ -72,7 +72,9 @@ namespace YLFramework.Actions
         public static CoroutineAction Allocate(Func<IEnumerator> coroutineGetter)
         {
             if (coroutineGetter == null)
+            {
                 throw new ArgumentNullException(nameof(coroutineGetter));
+            }
             var coroutineAction = _pool.Allocate();
             coroutineAction._coroutineGetter = coroutineGetter;
             return coroutineAction;
@@ -172,7 +174,9 @@ namespace YLFramework.Actions
                 }
 
                 if (routine == null)
+                {
                     throw new InvalidOperationException("The coroutine factory returned null.");
+                }
                 var coroutine = host.StartActionCoroutine(routine, completion.Finish);
                 if (completion.Target != null)
                 {

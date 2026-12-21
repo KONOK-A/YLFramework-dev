@@ -148,16 +148,16 @@ namespace YLFramework.Singletons
                 as MonoSingletonPathAttribute;
             return pathAttribute == null
                 ? null
-                : CreateGameObjectOfMonoSingletonByPath<T>(pathAttribute.HierarchyPath, pathAttribute.IsDontDestroy, isExcluded);
+                : GetOrCreateComponentAtPath<T>(pathAttribute.HierarchyPath, pathAttribute.IsDontDestroy, isExcluded);
         }
 
         /// <summary>
         /// 沿路径取得或创建承载节点；已有组件被排除时，在同级替换节点上添加新组件。
         /// </summary>
-        private static T CreateGameObjectOfMonoSingletonByPath<T>(string path, bool dontDestroy,
+        private static T GetOrCreateComponentAtPath<T>(string path, bool dontDestroy,
             Predicate<T> isExcluded) where T : class
         {
-            var obj = FindGameObject(path, true, dontDestroy);
+            var obj = FindOrCreatePath(path, dontDestroy);
             if (obj == null)
             {
                 obj = new GameObject($"{typeof(T).Name} Singleton");
@@ -187,77 +187,61 @@ namespace YLFramework.Singletons
             return obj.AddComponent(typeof(T)) as T;
         }
 
-        #region 根据路径找/创建 某个物体
-
-        /// <summary>拆分非空层级路径并启动逐级查找，可选补建缺失节点。</summary>
-        private static GameObject FindGameObject(string path, bool build, bool dontDestroy)
+        /// <summary>逐级查找并补建缺失的节点，仅对新建的路径根应用常驻设置。</summary>
+        private static GameObject FindOrCreatePath(string path, bool dontDestroy)
         {
             if (string.IsNullOrEmpty(path))
             {
                 return null;
             }
 
-            var subPath = path.Split('/');
-            if (subPath == null || subPath.Length == 0)
+            var segments = path.Split('/');
+            if (segments == null || segments.Length == 0)
             {
                 return null;
             }
 
-            return FindGameObject(null, subPath, 0, build, dontDestroy);
-        }
-
-        /// <summary>
-        /// 从指定层级逐级查找目标节点；允许补建时仅对新建的路径根节点应用常驻设置。
-        /// </summary>
-        /// <returns>目标物体</returns>
-        private static GameObject FindGameObject(GameObject root, string[] subPath, int index, bool build,
-            bool dontDestroy)
-        {
-            while (true)
+            GameObject parent = null;
+            for (var index = 0; index < segments.Length; index++)
             {
-                GameObject client = null;
+                GameObject node = null;
 
-                if (root == null)
+                if (parent == null)
                 {
-                    client = GameObject.Find(subPath[index]);
+                    node = GameObject.Find(segments[index]);
                 }
                 else
                 {
-                    var child = root.transform.Find(subPath[index]);
+                    var child = parent.transform.Find(segments[index]);
                     if (child != null)
                     {
-                        client = child.gameObject;
+                        node = child.gameObject;
                     }
                 }
 
-                if (client == null && build)
+                if (node == null)
                 {
-                    client = new GameObject(subPath[index]);
-                    if (root != null)
+                    node = new GameObject(segments[index]);
+                    if (parent != null)
                     {
-                        client.transform.SetParent(root.transform);
+                        node.transform.SetParent(parent.transform);
                     }
 
                     if (dontDestroy && index == 0)
                     {
-                        Object.DontDestroyOnLoad(client);
+                        Object.DontDestroyOnLoad(node);
                     }
                 }
 
-                if (client == null)
+                if (node == null)
                 {
                     return null;
                 }
 
-                if (++index == subPath.Length)
-                {
-                    return client;
-                }
-
-                root = client;
+                parent = node;
             }
-        }
 
-        #endregion
+            return parent;
+        }
     }
 }

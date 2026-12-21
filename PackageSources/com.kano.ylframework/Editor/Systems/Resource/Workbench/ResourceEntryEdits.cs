@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+#if YL_ADDRESSABLES_5
+using System.Reflection;
+#endif
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 #if YL_ADDRESSABLES_5
-using System.Reflection;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using UnityEngine.ResourceManagement.Util;
 #endif
@@ -569,7 +571,8 @@ namespace YLFramework.Editor.Resource
 
         private static void InvalidateLookups(AddressableAssetSettings settings, IEnumerable<Object> owners)
         {
-            const AddressableAssetSettings.ModificationEvent change = AddressableAssetSettings.ModificationEvent.BatchModification;
+            const AddressableAssetSettings.ModificationEvent Change =
+                AddressableAssetSettings.ModificationEvent.BatchModification;
             bool labelsChanged = false;
             foreach (var owner in owners)
             {
@@ -579,12 +582,12 @@ namespace YLFramework.Editor.Resource
                 }
                 else if (owner is AddressableAssetGroup group && group && ResourceGroupPolicyEdits.ReadGroupSettings(group) == settings)
                 {
-                    group.SetDirty(change, null, postEvent: false, groupModified: false);
+                    group.SetDirty(Change, null, postEvent: false, groupModified: false);
                 }
             }
             // 撤销后新反序列化的条目可能与已脱离分组的缓存对象哈希相同，必须显式清除旧引用。
             ResourceGroupsWindowRefresh.ClearLookup(settings, resetLabels: labelsChanged);
-            settings.SetDirty(change, null, postEvent: false, settingsModified: labelsChanged);
+            settings.SetDirty(Change, null, postEvent: false, settingsModified: labelsChanged);
         }
 
         private static void RememberUndo(int undoGroup, AddressableAssetSettings settings, List<Object> owners, string providers)
@@ -1009,4 +1012,3 @@ namespace YLFramework.Editor.Resource
         }
     }
 }
-

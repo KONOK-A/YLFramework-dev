@@ -26,7 +26,8 @@ namespace YLFramework.Character2D
         // GetContacts 会复用此数组，检测器持有的引用不是独立接触快照。
         internal readonly ContactPoint2D[] Contacts = new ContactPoint2D[10];
         private bool _isColliderReady;
-        private bool HasValidColliders => _isColliderReady && IsUsable(Top) && IsUsable(Bottom) && IsUsable(Left) && IsUsable(Right);
+        private bool HasValidColliders =>
+            _isColliderReady && IsUsable(Top) && IsUsable(Bottom) && IsUsable(Left) && IsUsable(Right);
         /// <summary>停用、碰撞体失效或显式刷新时递增的物理处理版本。</summary>
         internal int PhysicsVersion
         {
@@ -35,10 +36,12 @@ namespace YLFramework.Character2D
         /// <summary>确认回调后角色仍存活、启用且处于同一轮有效物理状态。</summary>
         /// <param name="version">进入当前处理流程时记录的版本。</param>
         /// <returns>是否可以继续使用本轮状态。</returns>
-        internal bool IsPhysicsCurrent(int version) => this && isActiveAndEnabled && HasValidColliders && version == PhysicsVersion;
+        internal bool IsPhysicsCurrent(int version) =>
+            this && isActiveAndEnabled && HasValidColliders && version == PhysicsVersion;
         /// <summary>判断碰撞体是否存活、启用、非触发器且位于激活层级中。</summary>
         /// <param name="collider">待检查的附属碰撞体。</param>
-        private static bool IsUsable(Collider2D collider) => collider && collider.enabled && !collider.isTrigger && collider.gameObject.activeInHierarchy;
+        private static bool IsUsable(Collider2D collider) =>
+            collider && collider.enabled && !collider.isTrigger && collider.gameObject.activeInHierarchy;
 
         /// <summary>检查已选碰撞体，失效时归还刚体重力并丢弃旧状态。</summary>
         private bool EnsureColliders()
@@ -304,7 +307,7 @@ namespace YLFramework.Character2D
             set
             {
                 isCheckWall = value;
-                if (isCheckWall == false)
+                if (!isCheckWall)
                 {
                     IsTouchingWall = false;
                 }
@@ -321,7 +324,7 @@ namespace YLFramework.Character2D
             set
             {
                 isCheckTop = value;
-                if (isCheckTop == false)
+                if (!isCheckTop)
                 {
                     IsTouchingCeiling = false;
                 }
@@ -538,7 +541,7 @@ namespace YLFramework.Character2D
                 _horizontalSpeed = 0;
             }
             _moveDelta = Vector2.zero;
-            if (delta.x != 0 && IsIgnoreMoveX(delta))
+            if (delta.x != 0 && ShouldBlockHorizontalMovement(delta))
             {
                 delta.x = 0;
             }
@@ -741,7 +744,8 @@ namespace YLFramework.Character2D
                     }
                 }
 
-                SpeedVertical = CharacterMotorMath.IntegrateGravity(SpeedVertical, Physics2D.gravity.y, gravityScale, Time.fixedDeltaTime, maxFallingVelocity);
+                SpeedVertical = CharacterMotorMath.IntegrateGravity(SpeedVertical, Physics2D.gravity.y,
+                    gravityScale, Time.fixedDeltaTime, maxFallingVelocity);
 
                 Move(Vector2.up * SpeedVertical * Time.fixedDeltaTime);
             }
@@ -766,64 +770,27 @@ namespace YLFramework.Character2D
                     continue;
                 }
 
-                bool iscollider2d = !(collider is BoxCollider2D);
-                bool iscirclecollider2d = !(collider is CircleCollider2D);
-                bool iscapsulecollider2d = !(collider is CapsuleCollider2D);
-
-                if (iscollider2d && iscirclecollider2d && iscapsulecollider2d)
+                if (collider is not (BoxCollider2D or CircleCollider2D or CapsuleCollider2D))
                 {
                     continue;
                 }
 
-                if (Top == null)
+                if (Top == null || collider.bounds.max.y > Top.bounds.max.y)
                 {
                     Top = collider;
                 }
-                else
-                {
-                    if (collider.bounds.max.y > Top.bounds.max.y)
-                    {
-                        Top = collider;
-                    }
-                }
-
-                if (Bottom == null)
+                if (Bottom == null || collider.bounds.min.y < Bottom.bounds.min.y)
                 {
                     Bottom = collider;
                 }
-                else
-                {
-                    if (collider.bounds.min.y < Bottom.bounds.min.y)
-                    {
-                        Bottom = collider;
-                    }
-                }
-
-                if (Right == null)
+                if (Right == null || collider.bounds.max.x > Right.bounds.max.x)
                 {
                     Right = collider;
                 }
-                else
-                {
-                    if (collider.bounds.max.x > Right.bounds.max.x)
-                    {
-                        Right = collider;
-                    }
-                }
-
-                if (Left == null)
+                if (Left == null || collider.bounds.min.x < Left.bounds.min.x)
                 {
                     Left = collider;
                 }
-                else
-                {
-                    if (collider.bounds.min.x < Left.bounds.min.x)
-                    {
-                        Left = collider;
-                    }
-                }
-
-
             }
 
             _isColliderReady = Left && Right && Bottom && Top;
@@ -924,10 +891,12 @@ namespace YLFramework.Character2D
 
             Vector2 point = circle.bounds.center;
 
-            float r = circle.radius * Mathf.Max(Mathf.Abs(circle.transform.lossyScale.x), Mathf.Abs(circle.transform.lossyScale.y));
+            float radius = circle.radius * Mathf.Max(
+                Mathf.Abs(circle.transform.lossyScale.x), Mathf.Abs(circle.transform.lossyScale.y));
 
-            ContactFilter2D contactFilter = CreateLegacyFilter(CheckLayerMask.value, float.NegativeInfinity, float.PositiveInfinity);
-            return Physics2D.defaultPhysicsScene.CircleCast(point, r, dir, Distance, contactFilter, Hits);
+            ContactFilter2D contactFilter = CreateLegacyFilter(CheckLayerMask.value,
+                float.NegativeInfinity, float.PositiveInfinity);
+            return Physics2D.defaultPhysicsScene.CircleCast(point, radius, dir, Distance, contactFilter, Hits);
         }
 
         /// <summary>沿指定方向投射缩放和旋转后的矩形，不使用旋转后的包围盒尺寸。</summary>
@@ -940,7 +909,8 @@ namespace YLFramework.Character2D
             Vector2 size = CharacterMotorMath.ScaledColliderSize(box.size, box.transform.lossyScale);
             float angle = GetColliderCastAngle(box);
 
-            ContactFilter2D contactFilter = CreateLegacyFilter(CheckLayerMask.value, float.NegativeInfinity, float.PositiveInfinity);
+            ContactFilter2D contactFilter = CreateLegacyFilter(CheckLayerMask.value,
+                float.NegativeInfinity, float.PositiveInfinity);
             return Physics2D.defaultPhysicsScene.BoxCast(point, size, angle, dir, Distance, contactFilter, Hits);
 
         }
@@ -954,10 +924,12 @@ namespace YLFramework.Character2D
             Vector2 point = capsule.bounds.center;
             Vector2 size = CharacterMotorMath.ScaledColliderSize(capsule.size, capsule.transform.lossyScale);
             float angle = GetColliderCastAngle(capsule);
-            CapsuleDirection2D d = capsule.direction;
+            CapsuleDirection2D axis = capsule.direction;
 
-            ContactFilter2D contactFilter = CreateLegacyFilter(CheckLayerMask.value, float.NegativeInfinity, float.PositiveInfinity);
-            return Physics2D.defaultPhysicsScene.CapsuleCast(point, size, d, angle, dir, Distance, contactFilter, Hits);
+            ContactFilter2D contactFilter = CreateLegacyFilter(CheckLayerMask.value,
+                float.NegativeInfinity, float.PositiveInfinity);
+            return Physics2D.defaultPhysicsScene.CapsuleCast(point, size, axis, angle, dir, Distance,
+                contactFilter, Hits);
         }
 
         /// <summary>取得包含刚体物理旋转差值和子碰撞体相对旋转的投射角度。</summary>
@@ -1005,7 +977,7 @@ namespace YLFramework.Character2D
 
         /// <summary>同时启用地面和墙面检测时，判断空中水平位移是否与墙面或接触法线反向。</summary>
         /// <param name="delta">待提交的世界坐标位移，仅检查水平分量。</param>
-        private bool IsIgnoreMoveX(Vector2 delta)
+        private bool ShouldBlockHorizontalMovement(Vector2 delta)
         {
             if (!ChecksWalls)
             {

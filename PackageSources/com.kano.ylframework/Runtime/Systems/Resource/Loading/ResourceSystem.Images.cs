@@ -18,7 +18,7 @@ namespace YLFramework.Resource
             internal string Key;
             internal int Leases;
             internal long Bytes;
-            internal double IdleSince;
+            internal double IdleSinceSeconds;
             internal LinkedListNode<ImageHold> IdleNode;
         }
 
@@ -28,7 +28,7 @@ namespace YLFramework.Resource
         private AddressablesImageProvider.Context _imageContext;
         private IDisposable _imageCacheTick;
         private long _idleImageBytes;
-        private bool _imagesRetired;
+        private bool _isImageCacheRetired;
 
         /// <summary>当前由缓存保活的闲置图片数，不含仍有业务租约的图片。</summary>
         public int CachedImageCount
@@ -99,7 +99,7 @@ namespace YLFramework.Resource
                 InitializeImageProvider();
                 var resourceLocation = AddressablesImageProvider.CreateLocation(location, _imageContext);
                 TrimImageCache();
-                _businessStarted = true;
+                _hasStartedBusiness = true;
                 Track(request, resourceLocation.PrimaryKey);
                 BindCancellation(request, cancellation);
                 if (!request.IsDone)
@@ -130,7 +130,8 @@ namespace YLFramework.Resource
             // 未调用 ProvideResource 就没有官方 operation；预期取消无需发送 IO 或制造 SDK 失败。
             while (!request.IsDone)
             {
-                if (_imageHolds.TryGetValue(key, out var hold) && hold.Handle.IsValid() || _imageProvider.CanStart(key, _imageContext))
+                bool hasLiveHandle = _imageHolds.TryGetValue(key, out var hold) && hold.Handle.IsValid();
+                if (hasLiveHandle || _imageProvider.CanStart(key, _imageContext))
                 {
                     RequireAvailable();
                     yield return AcquireLocationRoutine(location, key, request);
@@ -169,14 +170,15 @@ namespace YLFramework.Resource
                 return;
             }
             var hold = _imageHolds[location.InternalId];
-            if (--hold.Leases != 0)
+            hold.Leases--;
+            if (hold.Leases != 0)
             {
                 return;
             }
             var options = Configuration.Images;
             var texture = hold.Handle.IsValid() ? hold.Handle.Result as Texture2D : null;
             var bytes = texture ? (long)texture.width * texture.height * 4 : 0;
-            if (_imagesRetired || !IsAvailable || !texture || options.IdleCapacity == 0 ||
+            if (_isImageCacheRetired || !IsAvailable || !texture || options.IdleCapacity == 0 ||
                 options.IdleCapacityBytes < bytes || options.IdleTimeToLive == TimeSpan.Zero)
             {
                 _imageHolds.Remove(hold.Key);
@@ -185,7 +187,7 @@ namespace YLFramework.Resource
             // 此钩子先于最后一份业务 Handle 的 Release，先明确 Acquire 才能延续官方 operation。
             Addressables.ResourceManager.Acquire(hold.Handle);
             hold.Bytes = bytes;
-            hold.IdleSince = Time.realtimeSinceStartupAsDouble;
+            hold.IdleSinceSeconds = Time.realtimeSinceStartupAsDouble;
             hold.IdleNode = _idleImages.AddLast(hold);
             _idleImageBytes += bytes;
             _imageCacheTick ??= AddTick(TrimImageCache);
@@ -207,13 +209,14 @@ namespace YLFramework.Resource
         private void TrimImageCache()
         {
             var options = Configuration.Images;
-            var now = Time.realtimeSinceStartupAsDouble;
+            var nowSeconds = Time.realtimeSinceStartupAsDouble;
             while (_idleImages.First != null)
             {
                 var hold = _idleImages.First.Value;
-                if (!_imagesRetired && hold.Handle.IsValid() && hold.Handle.Result is Texture2D texture && texture &&
+                if (!_isImageCacheRetired && hold.Handle.IsValid() &&
+                    hold.Handle.Result is Texture2D texture && texture &&
                     _idleImages.Count <= options.IdleCapacity && _idleImageBytes <= options.IdleCapacityBytes &&
-                    now - hold.IdleSince < options.IdleTimeToLive.TotalSeconds)
+                    nowSeconds - hold.IdleSinceSeconds < options.IdleTimeToLive.TotalSeconds)
                 {
                     break;
                 }
@@ -251,7 +254,7 @@ namespace YLFramework.Resource
 
         private void RetireImages()
         {
-            _imagesRetired = true;
+            _isImageCacheRetired = true;
             ClearIdleImageCache();
         }
 

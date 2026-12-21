@@ -428,9 +428,9 @@ namespace YLFramework.Resource.Encryption.Tests
             string keyId, params string[] exemptions)
         {
             using var data = new SerializedObject(schema);
-            data.FindProperty("_keyId").stringValue = keyId;
-            data.FindProperty("_deliveryMode").intValue = (int)mode;
-            var guids = data.FindProperty("_publicDependencyGuids");
+            data.FindProperty("keyId").stringValue = keyId;
+            data.FindProperty("deliveryMode").intValue = (int)mode;
+            var guids = data.FindProperty("publicDependencyGuids");
             guids.arraySize = exemptions.Length;
             for (var i = 0; i < exemptions.Length; i++)
             {

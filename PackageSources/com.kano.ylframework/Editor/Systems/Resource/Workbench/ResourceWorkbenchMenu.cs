@@ -54,9 +54,9 @@ namespace YLFramework.Editor.Resource
                 });
             }
 
-            internal IReadOnlyList<T> choices => _choices;
+            internal IReadOnlyList<T> Choices => _choices;
 
-            internal int index
+            internal int Index
             {
                 get => _choices.IndexOf(value);
                 set => this.value = _choices[value];

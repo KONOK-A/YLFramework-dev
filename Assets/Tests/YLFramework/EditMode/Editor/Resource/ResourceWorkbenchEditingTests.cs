@@ -1238,7 +1238,7 @@ namespace YLFramework.Tests.Resource
                 yield return WaitForDialogLayout(() => target.layout.width > 0 && dialog.layout.width > 380, "restore add form");
                 target.value = _destination.Name;
                 var addressMode = dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-add-address-mode");
-                addressMode.index = 1;
+                addressMode.Index = 1;
                 var keepExtension = dialog.Q<Toggle>("workbench-keep-extension");
                 Assert.That(keepExtension.text, Is.EqualTo("保留扩展名"));
                 Assert.That(keepExtension.label, Is.Empty);
@@ -1966,4 +1966,3 @@ namespace YLFramework.Tests.Resource
             pairs.ToDictionary(pair => pair.Guid, pair => pair.Address, StringComparer.Ordinal);
     }
 }
-

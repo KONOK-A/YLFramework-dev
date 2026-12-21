@@ -91,6 +91,8 @@ public sealed class ItemMenuModule : Module
 
 `Module` 拥有业务窗口和在途请求。`PanelBase : View` 复用 Core 的 Model、事件和实例归还机制；`PanelManager` 协调同源打开、排序与输入。窗口使用 UGUI，直接 Prefab 入口无需资源 Provider。普通 View 使用 `LoadView / AttachView`，动态参数按需传入；场景窗口使用 `AttachPanel`。开窗、显示和句柄操作均在 Unity 主线程执行。 [Module 窗口入口](../../Runtime/Core/Modules/Module.Panels.cs) · [窗口基类](../../Runtime/Core/UI/Windows/PanelBase.cs) · [View](../../Runtime/Core/MVC/Views/View.cs)
 
+需要按时关闭普通 View 时，将 [CloseView](../../Runtime/Core/MVC/Views/Components/CloseView.cs) 挂在同一个 GameObject 上。每次启用都会按 `duration`（秒）重新计时，到期调用 `View.Close()`。默认计时随 `Time.timeScale` 暂停。暂停时仍需计时，勾选“忽略时间缩放”或设置 `ignoreTimeScale = true`。
+
 ## Module 与 MVC
 
 最小项目只需一个 `Module` 派生类。使用 `ModuleManager.Start<T>()` 时，无资源模块同步完成且不创建协程宿主。已运行的同类型实例会直接返回。若模块仍在启动，或新启动需要等待预载表或场景，同步入口会在发起新加载前拒绝。使用 `await ModuleManager.StartAsync<T>()` 等待本轮结果，原始失败会抛给调用方。两者只返回本轮有效且已 Running 的实例。`GetModule<T>()` 只查登记，可能看到 Starting。

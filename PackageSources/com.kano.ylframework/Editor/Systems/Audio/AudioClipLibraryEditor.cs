@@ -321,7 +321,7 @@ namespace YLFramework.Editor.Audio
                     warnings.Add(label + "抽选方式未知，无法选用。");
                 }
 
-                var candidate = false;
+                bool hasCandidate = false;
                 if (group.entries != null)
                 {
                     foreach (var entry in group.entries)
@@ -331,52 +331,16 @@ namespace YLFramework.Editor.Audio
                             continue;
                         }
 
-                        var weighted = group.selection == AudioClipSelectionMode.Weighted;
-                        if (weighted && (!AudioSoundOptions.IsFinite(entry.weight) || entry.weight < 0f))
+                        // 找到可选条目后仍需检查后续条目，按原顺序报告每项问题。
+                        bool isWeighted = group.selection == AudioClipSelectionMode.Weighted;
+                        if (CheckEntry(entry, isWeighted, label, warnings))
                         {
-                            warnings.Add(label + "所有权重均须为有限的非负数，包括被排除的条目。");
+                            hasCandidate = true;
                         }
-                        if (entry.source != AudioClipSource.Clip && entry.source != AudioClipSource.ExternalProvider && entry.source != AudioClipSource.Resource)
-                        {
-                            warnings.Add(label + "含有不支持的来源，整个素材组无法选用。已弃用或未知的来源需要手动修正。");
-                            continue;
-                        }
-
-                        var selectable = false;
-                        if (entry.source == AudioClipSource.Clip)
-                        {
-                            selectable = entry.clip;
-                        }
-                        else if (!string.IsNullOrWhiteSpace(entry.key))
-                        {
-                            if (entry.source == AudioClipSource.Resource)
-                            {
-                                try
-                                {
-                                    _ = new ResourceAddress(entry.projectId, entry.key);
-                                    selectable = true;
-                                }
-                                catch (ArgumentException) { }
-                                if (!selectable)
-                                {
-                                    warnings.Add(label + "需填写有效的 ProjectId 和逻辑地址。");
-                                }
-                            }
-                            else
-                            {
-                                selectable = true;
-                            }
-                        }
-                        if (!selectable)
-                        {
-                            warnings.Add(label + "条目缺少有效的音频片段或地址，将被跳过。");
-                        }
-
-                        candidate |= selectable && (!weighted || AudioSoundOptions.IsFinite(entry.weight) && entry.weight > 0f);
                     }
                 }
 
-                if (!candidate)
+                if (!hasCandidate)
                 {
                     string problem = group.selection == AudioClipSelectionMode.Weighted
                         ? "没有权重大于 0 的可选条目。" : "没有可选条目。";
@@ -393,6 +357,51 @@ namespace YLFramework.Editor.Audio
             }
 
             return warnings;
+        }
+
+        private static bool CheckEntry(AudioClipEntry entry, bool isWeighted, string label, List<string> warnings)
+        {
+            if (isWeighted && (!AudioSoundOptions.IsFinite(entry.weight) || entry.weight < 0f))
+            {
+                warnings.Add(label + "所有权重均须为有限的非负数，包括被排除的条目。");
+            }
+
+            bool isSelectable;
+            switch (entry.source)
+            {
+                case AudioClipSource.Clip:
+                    isSelectable = entry.clip;
+                    break;
+                case AudioClipSource.ExternalProvider:
+                    isSelectable = !string.IsNullOrWhiteSpace(entry.key);
+                    break;
+                case AudioClipSource.Resource:
+                    isSelectable = !string.IsNullOrWhiteSpace(entry.key);
+                    if (isSelectable)
+                    {
+                        try
+                        {
+                            _ = new ResourceAddress(entry.projectId, entry.key);
+                        }
+                        catch (ArgumentException)
+                        {
+                            warnings.Add(label + "需填写有效的 ProjectId 和逻辑地址。");
+                            isSelectable = false;
+                        }
+                    }
+                    break;
+                default:
+                    warnings.Add(label + "含有不支持的来源，整个素材组无法选用。已弃用或未知的来源需要手动修正。");
+                    return false;
+            }
+
+            if (!isSelectable)
+            {
+                warnings.Add(label + "条目缺少有效的音频片段或地址，将被跳过。");
+                return false;
+            }
+
+            return !isWeighted || AudioSoundOptions.IsFinite(entry.weight) && entry.weight > 0f;
         }
     }
 }

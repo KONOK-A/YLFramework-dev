@@ -43,7 +43,8 @@ namespace YLFramework.Timing.Internal
                 }
                 else if (!host.IsCurrent || !host.isActiveAndEnabled)
                 {
-                    throw new InvalidOperationException("Timer driver is disabled or released; shut it down before restarting.");
+                    throw new InvalidOperationException(
+                        "Timer driver is disabled or released; shut it down before restarting.");
                 }
             }
             if (!_instance)
@@ -92,9 +93,9 @@ namespace YLFramework.Timing.Internal
         }
 
         /// <summary>为登记或句柄操作刷新合法样本，不直接派发到期任务。</summary>
-        private void Synchronize() => Synchronize(false);
+        private void Synchronize() => Synchronize(isUpdate: false);
         /// <summary>核对执行权限后同步渲染帧和可用秒样本；宿主失效则结束其调度责任。</summary>
-        private void Synchronize(bool update)
+        private void Synchronize(bool isUpdate)
         {
             if (!IsCurrent || !SingletonSessionState.CanRunExecution || !this || !isActiveAndEnabled)
             {
@@ -102,33 +103,33 @@ namespace YLFramework.Timing.Internal
                 return;
             }
             // 首个 Update 之前不读取 Awake 中未定义的时间/帧；Fixed 步只更新已知帧身份。
-            if (!_isReady && !update)
+            if (!_isReady && !isUpdate)
             {
                 return;
             }
 
             var unityFrame = Time.frameCount;
-            var newFrame = !_isReady || unityFrame != _unityFrame;
-            if (newFrame)
+            if (!_isReady || unityFrame != _unityFrame)
             {
                 _frame = checked(_frame + 1);
                 _unityFrame = unityFrame;
             }
-            var validSeconds = update || !Time.inFixedTimeStep;
-            if (validSeconds && _secondsFrame != _frame)
+
+            var canSampleSeconds = isUpdate || !Time.inFixedTimeStep;
+            if (canSampleSeconds && _secondsFrame != _frame)
             {
                 _scaled = Time.timeAsDouble;
                 _unscaled = Time.unscaledTimeAsDouble;
                 _secondsFrame = _frame;
             }
             _isReady = true;
-            _scheduler.Sample(_scaled, _unscaled, _frame, validSeconds);
+            _scheduler.Sample(_scaled, _unscaled, _frame, canSampleSeconds);
         }
 
         /// <summary>采集本次 Update 的合法渲染样本，再由自动内核推进一次到期派发。</summary>
         private void Update()
         {
-            Synchronize(true);
+            Synchronize(isUpdate: true);
             if (_isReleased)
             {
                 return;

@@ -78,8 +78,20 @@ namespace YLFramework.Core
             }
         }
 
-        private static NativePopup For(Selectable control) => !control ? null :
-            control is Dropdown ? _ugui : _tmpType != null && _tmpType.IsInstanceOfType(control) ? _tmp : null;
+        private static NativePopup For(Selectable control)
+        {
+            if (!control)
+            {
+                return null;
+            }
+
+            if (control is Dropdown)
+            {
+                return _ugui;
+            }
+
+            return _tmpType != null && _tmpType.IsInstanceOfType(control) ? _tmp : null;
+        }
 
         private sealed class NativePopup
         {

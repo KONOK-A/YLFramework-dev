@@ -53,7 +53,7 @@ namespace YLFramework.StateMachine
         #endregion
 
 
-        #region 静态字段
+        #region 实例字段
 
         private Dictionary<string, FsmController> _fsms = new Dictionary<string, FsmController>();
 

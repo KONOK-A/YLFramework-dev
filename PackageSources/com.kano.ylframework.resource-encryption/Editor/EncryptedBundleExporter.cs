@@ -51,7 +51,8 @@ namespace YLFramework.Resource.Encryption.Editor
         public static void Build(AddressableAssetSettings settings, IReadOnlyList<AddressableAssetGroup> groups,
             BuildPlayerOptions player, string applicationNamespace, string privateRoot, string releaseRoot, IEncryptedBundleKeySource keys)
         {
-            BuildCore(settings, groups, player, applicationNamespace, privateRoot, releaseRoot, keys, false);
+            BuildCore(settings, groups, player, applicationNamespace, privateRoot, releaseRoot,
+                keys, allowLoopback: false);
         }
 
         internal static EncryptedBundleDescription BuildCore(AddressableAssetSettings settings, IReadOnlyList<AddressableAssetGroup> groups,
@@ -75,7 +76,9 @@ namespace YLFramework.Resource.Encryption.Editor
             string exe = Path.GetFileName(player.locationPathName);
             if (!exe.EndsWith(".exe", StringComparison.Ordinal) || exe.Length == 4 ||
                 !SamePath(Path.GetDirectoryName(player.locationPathName), Path.Combine(releaseRoot, "Player")))
+            {
                 throw new InvalidDataException("Player output must be <releaseRoot>/Player/<name>.exe.");
+            }
             string releaseId = EncryptedBundleBinding.Token(Path.GetFileName(releaseRoot), "releaseId");
             EncryptedBundleBinding.Token(application, "application");
 
@@ -86,60 +89,85 @@ namespace YLFramework.Resource.Encryption.Editor
             string scratch = Path.Combine(project, "Temp", "com.unity.addressables", "AssetBundles");
             if (!SamePath(Addressables.LibraryPath, library) || !SamePath(Addressables.BuildReportPath, buildReports) ||
                 !SamePath(settings.buildSettings.bundleBuildPath, scratch) || !StrictlyBelow(buildPath, Path.Combine(library, "aa")))
+            {
                 throw new InvalidDataException("Official Addressables output path is not the project's fixed Library/Temp layout.");
+            }
             string[] reserved = { Application.dataPath, Path.Combine(project, "Packages"), Path.Combine(project, "PackageSources"),
                 Path.Combine(project, "ProjectSettings"), Path.Combine(project, "Library"), Path.Combine(project, "Temp") };
             using var paths = new BuildOutputPaths();
             string[] officialRoots = { library, buildReports, buildPath, scratch };
             foreach (string root in officialRoots)
+            {
                 paths.Identity(root);
+            }
             foreach (string root in new[] { privateRoot, releaseRoot })
             {
                 if (reserved.Any(forbidden => paths.Overlap(root, forbidden)))
+                {
                     throw new InvalidDataException("Encrypted output physically intersects project input or intermediate data: " + root);
+                }
                 RequireAbsent(root);
             }
             string physicalRelease = paths.Identity(releaseRoot);
             if (paths.Overlap(privateRoot, releaseRoot) || Volume(paths.Identity(privateRoot)) != Volume(physicalRelease))
+            {
                 throw new InvalidDataException("Use disjoint fresh private and release directories on one physical local volume.");
-            using var privateParent = OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(privateRoot), false);
-            using var releaseParent = OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(releaseRoot), false);
+            }
+            using var privateParent = OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(privateRoot), create: false);
+            using var releaseParent = OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(releaseRoot), create: false);
 
             string stateFolder = LocalPath(settings.profileSettings.EvaluateString(settings.activeProfileId, settings.ContentStateBuildPath));
             if (!StrictlyBelow(stateFolder, privateRoot) || !StrictlyBelow(paths.Identity(stateFolder), paths.Identity(privateRoot)))
+            {
                 throw new InvalidDataException("Official content state must physically belong to the private root.");
+            }
             var plans = PlanGroups(settings, groups, paths, privateRoot, releaseRoot, stateFolder, buildPath, reserved,
-                application, releaseId, allowLoopback, out string prefix);
+                application, releaseId, allowLoopback, out string releasePrefix);
             string officialCatalogRoot = versioned == null ? null : CheckOfficialCatalogRoot(settings, paths, privateRoot, stateFolder, plans, allowLoopback);
             string[] groupOrder = groups.Select(group => group.Guid).ToArray();
             var audit = new ProtectedAssetAudit(groups, player.scenes);
             foreach (string root in new[] { library, scratch })
             {
                 if (!Directory.Exists(root))
+                {
                     continue;
+                }
                 foreach (string file in ProtectedAssetAudit.EnumerateOwnedFiles(root))
+                {
                     using (OwnedWindowsFiles.OpenRead(file))
                     {
                     }
+                }
             }
 
             // 所有配置和物理路径检查通过后才写入，不接管已存在的私有目录或远端暂存目录。
             paths.CreateFresh(privateRoot);
             foreach (string root in plans.Values.Where(plan => plan.IsOrdinaryRemote).Select(plan => plan.Root).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
                 paths.CreateFresh(root);
+            }
             foreach (string root in officialRoots.Append(stateFolder).Concat(plans.Values.Select(plan => plan.Root)))
+            {
                 paths.Prepare(root);
+            }
             if (officialCatalogRoot != null)
+            {
                 paths.Prepare(officialCatalogRoot);
-            string state = Path.GetFullPath(ContentUpdateScript.GetContentStateDataPath(false, settings));
-            if (!SamePath(state, Path.Combine(stateFolder, StateName)))
+            }
+            string contentStatePath = Path.GetFullPath(ContentUpdateScript.GetContentStateDataPath(false, settings));
+            if (!SamePath(contentStatePath, Path.Combine(stateFolder, StateName)))
+            {
                 throw new InvalidDataException("Official content state resolved to an unsupported path.");
+            }
 
             string layoutPath = Path.Combine(library, LayoutName);
             string previousLayout = File.Exists(layoutPath) ? ProtectedAssetAudit.DigestFile(layoutPath) : null;
             string catalogName;
             string routesHash;
-            var sources = new Dictionary<string, FrozenFile>(StringComparer.OrdinalIgnoreCase) { [nativePlugin.Path] = nativePlugin };
+            var frozenInputs = new Dictionary<string, FrozenFile>(StringComparer.OrdinalIgnoreCase)
+            {
+                [nativePlugin.Path] = nativePlugin
+            };
             var streaming = new Dictionary<string, FrozenFile>(StringComparer.Ordinal);
             List<BundleSource> bundles;
             var builder = ScriptableObject.CreateInstance<EncryptedContentBuilder>();
@@ -148,14 +176,17 @@ namespace YLFramework.Resource.Encryption.Editor
                 builder.ProtectedGroups = groups;
                 builder.ApplicationNamespace = application;
                 builder.ReleaseId = releaseId;
-                builder.ReleasePrefix = prefix;
+                builder.ReleasePrefix = releasePrefix;
                 builder.Loopback = allowLoopback;
                 builder.Versioned = versioned != null;
                 builder.PlayerScenes = player.scenes;
                 var output = BuildEncryptedContent(settings, builder);
                 if (output == null || !string.IsNullOrEmpty(output.Error) || output.IsUpdateContentBuild ||
-                    !File.Exists(layoutPath) || ProtectedAssetAudit.DigestFile(layoutPath) == previousLayout || !File.Exists(state))
+                    !File.Exists(layoutPath) || ProtectedAssetAudit.DigestFile(layoutPath) == previousLayout ||
+                    !File.Exists(contentStatePath))
+                {
                     throw new InvalidDataException("Official Addressables builder did not produce current Bundle, content state and Build Layout outputs: " + output?.Error);
+                }
 
                 catalogName = builder.CatalogName;
                 routesHash = builder.RoutesSha256;
@@ -163,42 +194,54 @@ namespace YLFramework.Resource.Encryption.Editor
                 string settingsPath = Path.Combine(buildPath, SettingsName);
                 if (versioned != null)
                 {
-                    var official = ContentUpdateScript.LoadContentState(state);
+                    var official = ContentUpdateScript.LoadContentState(contentStatePath);
                     VerifyOfficialCatalog(settings, official, officialCatalogRoot, catalogPath, catalogName);
                     string archiveRoot = Path.Combine(privateRoot, ".yl-state-archive");
                     paths.CreateFresh(archiveRoot);
                     string archivePath = Path.Combine(archiveRoot, StateName);
                     using (var archive = OwnedWindowsFiles.CreateTemporaryPinned(archivePath))
-                        CopyVerified(ReadFile(state), archive);
+                    {
+                        CopyVerified(ReadFile(contentStatePath), archive);
+                    }
                     versioned.Baseline = YLFramework.Editor.Resource.ResourceContentUpdateAuthoring.PrepareBaseline(
                         settings, settingsPath, catalogPath, archivePath);
                     versioned.Metadata = new JObject { ["playerBuilds"] = 1, ["scenes"] = new JArray(player.scenes) };
                     foreach (string archive in new[] { versioned.Baseline.ReceiptPath, versioned.Baseline.StartupSettingsPath, versioned.Baseline.CatalogPath })
-                        sources.Add(archive, ReadFile(archive));
+                    {
+                        frozenInputs.Add(archive, ReadFile(archive));
+                    }
                 }
                 using (var input = OwnedWindowsFiles.OpenRead(settingsPath))
                 {
-                    sources.Add(settingsPath, new FrozenFile(settingsPath, input.Length, AuthenticatedBundleStream.Hash(input, default)));
+                    frozenInputs.Add(settingsPath, new FrozenFile(settingsPath, input.Length,
+                        AuthenticatedBundleStream.Hash(input, default)));
                     input.Position = 0;
                     FrozenAddressablesRoutes.CheckRuntimeSettings(EncryptedDeliverySession.ReadText(input), catalogName);
                 }
-                foreach (string path in new[] { state, catalogPath, Path.Combine(buildPath, LocalLink) })
-                    sources.Add(path, ReadFile(path));
-                streaming.Add("aa/" + SettingsName, sources[settingsPath]);
+                foreach (string path in new[] { contentStatePath, catalogPath, Path.Combine(buildPath, LocalLink) })
+                {
+                    frozenInputs.Add(path, ReadFile(path));
+                }
+                streaming.Add("aa/" + SettingsName, frozenInputs[settingsPath]);
                 foreach (string relative in new[] { catalogName, LocalLink })
-                    streaming.Add("aa/" + relative, sources[Path.Combine(buildPath, relative)]);
+                {
+                    streaming.Add("aa/" + relative, frozenInputs[Path.Combine(buildPath, relative)]);
+                }
 
                 using (var input = OwnedWindowsFiles.OpenRead(layoutPath))
                 {
-                    sources.Add(layoutPath, new FrozenFile(layoutPath, input.Length, AuthenticatedBundleStream.Hash(input, default)));
+                    frozenInputs.Add(layoutPath, new FrozenFile(layoutPath, input.Length,
+                        AuthenticatedBundleStream.Hash(input, default)));
                     input.Position = 0;
-                    using var text = new StreamReader(input, new UTF8Encoding(false, true));
+                    using var text = new StreamReader(input,
+                        new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true));
                     var layout = new BuildLayout();
                     // 复用 BuildLayout.ReadFull 所用的反序列化器，避免其默认的 File.Open 为只读核对请求写权限。
                     EditorJsonUtility.FromJsonOverwrite(text.ReadToEnd(), layout);
                     audit.AuditLayout(layout, builder);
                 }
-                bundles = FreezeBundles(output, builder, plans, player.scenes, buildPath, catalogPath, streaming, sources, allowLoopback);
+                bundles = FreezeBundles(output, builder, plans, player.scenes, buildPath, catalogPath,
+                    streaming, frozenInputs, allowLoopback);
                 CheckLooseRoots(plans.Values, bundles);
             }
             finally
@@ -209,33 +252,37 @@ namespace YLFramework.Resource.Encryption.Editor
             string rawPlayer = Path.Combine(privateRoot, ".yl-player-" + Guid.NewGuid().ToString("N"));
             string shippingLibrary = Path.Combine(privateRoot, ".yl-aa-" + Guid.NewGuid().ToString("N"));
             if (plans.Values.Select(plan => plan.Root).Append(stateFolder).Any(root => paths.Overlap(root, rawPlayer) || paths.Overlap(root, shippingLibrary)))
+            {
                 throw new InvalidDataException("Private Player staging overlaps an authoring output.");
+            }
             paths.CreateFresh(rawPlayer);
             paths.CreateFresh(shippingLibrary);
             player.locationPathName = Path.Combine(rawPlayer, exe);
             string data = Path.GetFileNameWithoutExtension(exe) + "_Data";
-            string stage = Path.Combine(privateRoot, ".yl-release-" + Guid.NewGuid().ToString("N"));
-            using var ownedStage = OwnedWindowsFiles.CreatePublicationDirectory(stage);
-            using var candidate = new CandidateFiles(stage);
-            string aa = "Player/" + data + "/StreamingAssets/aa/";
-            var expected = new Dictionary<string, FrozenFile>(StringComparer.Ordinal);
+            string stagingRoot = Path.Combine(privateRoot, ".yl-release-" + Guid.NewGuid().ToString("N"));
+            using var ownedStage = OwnedWindowsFiles.CreatePublicationDirectory(stagingRoot);
+            using var candidate = new CandidateFiles(stagingRoot);
+            string installedPrefix = "Player/" + data + "/StreamingAssets/aa/";
+            var expectedFiles = new Dictionary<string, FrozenFile>(StringComparer.Ordinal);
             var uploads = new List<Upload>();
-            string descriptionPath = aa + EncryptedBundleDescription.FileName;
+            string descriptionPath = installedPrefix + EncryptedBundleDescription.FileName;
             EncryptedBundleDescription description = null;
+            // 版本化交付要先暂存内容，供应用生成随 Player 安装的清单。固定交付在构建 Player 后再暂存。
             if (versioned != null)
             {
                 foreach (var file in streaming)
                 {
-                    string relative = aa + file.Key.Substring("aa/".Length);
-                    expected.Add(relative, candidate.Copy(relative, file.Value));
+                    string relative = installedPrefix + file.Key.Substring("aa/".Length);
+                    expectedFiles.Add(relative, candidate.Copy(relative, file.Value));
                 }
                 StageContent();
-                versioned.Result = DescribeContent(releaseRoot, description, aa + catalogName, descriptionPath,
-                    aa + SettingsName, "ContentState/" + StateName, "ContentState/" + LayoutName, bundles, aa, expected,
-                    Path.Combine(buildPath, catalogName), allowLoopback);
+                versioned.Result = DescribeContent(releaseRoot, description,
+                    installedPrefix + catalogName, descriptionPath, installedPrefix + SettingsName,
+                    "ContentState/" + StateName, "ContentState/" + LayoutName, bundles, installedPrefix,
+                    expectedFiles, Path.Combine(buildPath, catalogName), allowLoopback);
                 if (versioned.ConfigurePlayer != null)
                 {
-                    versioned.Result.VerifyStaged = () => candidate.Verify(expected);
+                    versioned.Result.VerifyStaged = () => candidate.Verify(expectedFiles);
                     try
                     {
                         var (payload, signature) = versioned.ConfigurePlayer(versioned.Result);
@@ -255,38 +302,49 @@ namespace YLFramework.Resource.Encryption.Editor
             foreach (var file in playerFiles)
             {
                 string relative = "Player/" + file.Key;
-                if (expected.TryGetValue(relative, out var staged))
+                if (expectedFiles.TryGetValue(relative, out var staged))
                 {
                     if (staged.Bytes != file.Value.Bytes || staged.Sha256 != file.Value.Sha256)
+                    {
                         throw new InvalidDataException("The built Player asset differs from the sealed content: " + relative);
+                    }
                 }
                 else
                 {
-                    expected.Add(relative, candidate.Copy(relative, file.Value));
+                    expectedFiles.Add(relative, candidate.Copy(relative, file.Value));
                 }
             }
             if (versioned == null)
+            {
                 StageContent();
+            }
             else
+            {
                 versioned.Result.PlayerReport = report;
+            }
 
             // 应用回调必须在此结束。按之前冻结的摘要复核输入和输出，此时重算基线会掩盖回调造成的变化。
             foreach (var bundle in bundles)
+            {
                 RequireFile(bundle.File, bundle.Binding != null ? "Audited plaintext Bundle changed" : "Audited ordinary Bundle changed");
-            foreach (var file in sources.Values.Concat(playerFiles.Values))
+            }
+            foreach (var file in frozenInputs.Values.Concat(playerFiles.Values))
+            {
                 RequireFile(file, "Audited delivery source changed");
+            }
             CheckLooseRoots(plans.Values, bundles);
             CheckUploadUrls(uploads);
 
-            string receipt = EncodeReceipt(application, releaseId, prefix, description, expected[descriptionPath].Sha256, expected, uploads,
+            string receipt = EncodeReceipt(application, releaseId, releasePrefix, description,
+                expectedFiles[descriptionPath].Sha256, expectedFiles, uploads,
                 versioned == null ? null : versioned.Metadata);
-            expected.Add(ReceiptName, WriteFile(candidate.Create(ReceiptName), receipt));
+            expectedFiles.Add(ReceiptName, WriteFile(candidate.Create(ReceiptName), receipt));
             using (var auditFile = OwnedWindowsFiles.CreateTemporaryPinned(Path.Combine(privateRoot, "audit.json")))
             {
                 WriteFile(auditFile, new JObject
                 {
-                    ["layoutSha256"] = sources[layoutPath].Sha256,
-                    ["contentStateSha256"] = sources[state].Sha256,
+                    ["layoutSha256"] = frozenInputs[layoutPath].Sha256,
+                    ["contentStateSha256"] = frozenInputs[contentStatePath].Sha256,
                     ["catalogSha256"] = description.CatalogSha256,
                     ["settingsSha256"] = description.SettingsSha256,
                     ["routesSha256"] = routesHash,
@@ -297,7 +355,7 @@ namespace YLFramework.Resource.Encryption.Editor
                     ["authorGroups"] = audit.Authors()
                 }.ToString(Formatting.Indented));
             }
-            candidate.Verify(expected);
+            candidate.Verify(expectedFiles);
             // Windows 目录改名前要关闭子项句柄，仍保留发布者专用权限和两侧父目录的句柄。
             candidate.Dispose();
             OwnedWindowsFiles.Publish(ownedStage, physicalRelease);
@@ -305,32 +363,36 @@ namespace YLFramework.Resource.Encryption.Editor
 
             void StageContent()
             {
-                expected.Add("ContentState/" + LayoutName, candidate.Copy("ContentState/" + LayoutName, sources[layoutPath]));
-                expected.Add("ContentState/" + StateName, candidate.Copy("ContentState/" + StateName, sources[state]));
+                expectedFiles.Add("ContentState/" + LayoutName,
+                    candidate.Copy("ContentState/" + LayoutName, frozenInputs[layoutPath]));
+                expectedFiles.Add("ContentState/" + StateName,
+                    candidate.Copy("ContentState/" + StateName, frozenInputs[contentStatePath]));
                 if (versioned != null)
                 {
                     foreach (string archive in new[] { versioned.Baseline.ReceiptPath, versioned.Baseline.StartupSettingsPath, versioned.Baseline.CatalogPath })
                     {
                         string relative = "ContentState/" + Path.GetFileName(archive);
-                        expected.Add(relative, candidate.Copy(relative, sources[archive]));
+                        expectedFiles.Add(relative, candidate.Copy(relative, frozenInputs[archive]));
                     }
                 }
                 foreach (var bundle in bundles.Where(bundle => bundle.Plan.IsOrdinaryRemote))
                 {
-                    expected.Add(bundle.Relative, candidate.Copy(bundle.Relative, bundle.File));
+                    expectedFiles.Add(bundle.Relative, candidate.Copy(bundle.Relative, bundle.File));
                     uploads.Add(new Upload(bundle.Relative, bundle.Url, OrdinaryCategory));
                 }
                 var descriptionOutput = candidate.Create(descriptionPath);
-                var rows = SealGroups(groupOrder, bundles, keys, candidate, aa, expected, uploads);
+                var rows = SealGroups(groupOrder, bundles, keys, candidate, installedPrefix, expectedFiles, uploads);
                 description = new EncryptedBundleDescription(catalogName, streaming["aa/" + catalogName].Sha256,
                     streaming["aa/" + SettingsName].Sha256, routesHash, rows);
-                expected.Add(descriptionPath, WriteFile(descriptionOutput, description.Encode()));
+                expectedFiles.Add(descriptionPath, WriteFile(descriptionOutput, description.Encode()));
             }
 
             void AddPlayerManifestFile(string name, byte[] bytes, int maximum)
             {
                 if (bytes == null || bytes.Length == 0 || bytes.Length > maximum)
+                {
                     throw new InvalidDataException("The signed installation manifest file has an unsupported length: " + name);
+                }
                 string path = Path.Combine(privateRoot, name);
                 using (var output = OwnedWindowsFiles.CreateTemporaryPinned(path))
                 {
@@ -338,7 +400,7 @@ namespace YLFramework.Resource.Encryption.Editor
                     output.Flush(true);
                     var file = new FrozenFile(path, bytes.Length, AuthenticatedBundleStream.Hash(output, default));
                     streaming.Add("aa/" + name, file);
-                    sources.Add(path, file);
+                    frozenInputs.Add(path, file);
                 }
             }
         }
@@ -350,7 +412,9 @@ namespace YLFramework.Resource.Encryption.Editor
             EncryptedContentBuilder.ValidateBuildSettings(settings);
             if (groups.Any(group => !group || group.Settings != settings || !settings.groups.Contains(group) || !group.HasSchema<EncryptedBundleGroupSchema>()) ||
                 groups.Distinct().Count() != groups.Length || groups.Contains(settings.DefaultGroup))
+            {
                 throw new InvalidDataException("Select distinct protected groups in this project; the shared default group must remain ordinary.");
+            }
             releasePrefix = null;
             var allNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var plans = new Dictionary<string, GroupPlan>(StringComparer.Ordinal);
@@ -360,18 +424,26 @@ namespace YLFramework.Resource.Encryption.Editor
                 var auth = group.GetSchema<EncryptedBundleGroupSchema>();
                 bool protect = groups.Contains(group);
                 if ((auth != null) != protect || (schema?.AssetBundleProviderType.Value == typeof(EncryptedAssetBundleProvider)) != protect)
+                {
                     throw new InvalidDataException("All and only encrypted-provider groups must be selected: " + group.Name);
+                }
                 if (!EncryptedContentBuilder.IsIncludedInBuild(group, schema))
                 {
                     if (protect)
+                    {
                         throw new InvalidDataException("A protected group is excluded from the build: " + group.Name);
+                    }
                     continue;
                 }
                 string name = group.Name.Replace(" ", "").Replace('\\', '/').Replace("//", "/");
                 if (name.Length == 0 || !allNames.Add(name))
+                {
                     throw new InvalidDataException("Groups have an ambiguous normalized official Bundle name: " + group.Name);
+                }
                 if (schema.BundledAssetProviderType.Value != typeof(BundledAssetProvider))
+                {
                     throw new InvalidDataException("Encrypted delivery requires official asset providers: " + group.Name);
+                }
                 string guid = EncryptedBundleBinding.Hex(group.Guid, 32, "groupGuid");
                 string build = schema.BuildPath.GetValue(settings);
                 string root = LocalPath(Path.GetFullPath(build));
@@ -394,62 +466,86 @@ namespace YLFramework.Resource.Encryption.Editor
                         || schema.StripDownloadOptions
 #endif
                         )
+                    {
                         throw new InvalidDataException("Protected groups require LZ4, one encrypted provider, requested-asset loading, and uncached download options.");
+                    }
                     if (!SamePath(root, LocalPath(build)) || !StrictlyBelow(root, privateRoot) ||
                         !StrictlyBelow(paths.Identity(root), paths.Identity(privateRoot)) || paths.Overlap(root, stateFolder))
+                    {
                         throw new InvalidDataException("Each protected BuildPath must be a distinct private plaintext staging directory: " + group.Name);
+                    }
                     if (mode == EncryptedBundleDeliveryMode.RemoteHttps)
                     {
                         CheckRemoteUrl(load, allowLoopback);
                         if (releasePrefix != null && load != releasePrefix)
+                        {
                             throw new InvalidDataException("Protected remote groups must use one immutable LoadPath prefix.");
+                        }
                         releasePrefix = load;
                     }
                     else if (mode != EncryptedBundleDeliveryMode.Embedded || load != FrozenAddressablesRoutes.EmbeddedPrefix)
+                    {
                         throw new InvalidDataException("An embedded group must use the canonical yl-encrypted LoadPath.");
+                    }
                     EncryptedBundleBinding.Token(auth.KeyId, "keyId");
                 }
                 else
                 {
                     if (schema.AssetBundleProviderType.Value != typeof(AssetBundleProvider))
+                    {
                         throw new InvalidDataException("An ordinary group must use the stock Bundle provider: " + group.Name);
+                    }
                     local = BelowOrEqual(root, buildPath) && BelowOrEqual(paths.Identity(root), paths.Identity(buildPath));
                     if (((!local || !privateLocal) && paths.Overlap(root, privateRoot)) || paths.Overlap(root, releaseRoot) ||
                         (!local && reserved.Any(forbidden => paths.Overlap(root, forbidden))))
+                    {
                         throw new InvalidDataException("Ordinary Bundle build path overlaps protected, Player or non-owned output: " + group.Name);
+                    }
                     if (local)
                     {
                         string subfolder = SamePath(buildPath, root) ? "" : ProtectedAssetAudit.Relative(buildPath, root) + "/";
                         if (load != FrozenAddressablesRoutes.RuntimeToken + "/" + subfolder || load.StartsWith(FrozenAddressablesRoutes.EmbeddedPrefix, StringComparison.OrdinalIgnoreCase))
+                        {
                             throw new InvalidDataException("A stock local Bundle path must match its official installed aa path: " + group.Name);
+                        }
                     }
                     else
                     {
                         if (!SamePath(root, LocalPath(build)))
+                        {
                             throw new InvalidDataException("Use an absolute ordinary remote output root: " + group.Name);
+                        }
                         RequireAbsent(root);
-                        using (OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(root), false))
+                        using (OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(root), create: false))
                         {
                         }
                         CheckRemoteUrl(load, allowLoopback);
                     }
                 }
                 if (!local && schema.BundleNaming == BundledAssetGroupSchema.BundleNamingStyle.NoHash)
+                {
                     throw new InvalidDataException("Protected and ordinary remote groups require hashed Bundle filenames: " + group.Name);
+                }
                 var plan = new GroupPlan(guid, root, load, schema.GetBundleCachedProviderId(), mode, auth?.KeyId, local);
                 foreach (var prior in plans.Values.Where(prior => paths.Overlap(prior.Root, root)))
                 {
                     bool sharedOrdinary = prior.Mode == null && mode == null && prior.IsOrdinaryLocal == local &&
                         (local || SamePath(prior.Root, root));
                     if (!sharedOrdinary)
+                    {
                         throw new InvalidDataException("Ambiguous Bundle staging roots: " + group.Name);
+                    }
                 }
                 if (!plans.TryAdd(guid, plan))
+                {
                     throw new InvalidDataException("Duplicate authoring group GUID: " + guid);
+                }
             }
             foreach (var plan in plans.Values.Where(plan => plan.Mode.HasValue))
+            {
                 _ = new EncryptedBundleBinding(application, releaseId, releasePrefix, plan.Mode.Value, plan.Guid, "validate", new string('0', 32),
                     plan.ProviderId, "validate.bundle", plan.KeyId, 1, new string('0', 64), allowLoopback);
+            }
             return plans;
         }
 
@@ -457,25 +553,47 @@ namespace YLFramework.Resource.Encryption.Editor
         {
             var serialized = new SerializedObject(settings);
             var backend = PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone);
-            bool x64 = player.target == BuildTarget.StandaloneWindows64;
+            bool isWindowsX64 = player.target == BuildTarget.StandaloneWindows64;
 #if UNITY_6000_3_OR_NEWER
-            x64 &= UnityEditor.WindowsStandalone.UserBuildSettings.architecture == OSArchitecture.x64;
+            isWindowsX64 &= UnityEditor.WindowsStandalone.UserBuildSettings.architecture == OSArchitecture.x64;
 #endif
-            const BuildOptions Forbidden = BuildOptions.Development | BuildOptions.AutoRunPlayer | BuildOptions.BuildScriptsOnly |
-                BuildOptions.AcceptExternalModificationsToPlayer | BuildOptions.AllowDebugging;
-            if (AddressableAssetSettingsDefaultObject.Settings != settings || settings.BuildRemoteCatalog != versioned || !settings.DisableCatalogUpdateOnStartup ||
-                settings.InitializationObjects.Count != 0 || serialized.FindProperty("m_ExtractTypeTreeData")?.boolValue == true ||
+            const BuildOptions Forbidden = BuildOptions.Development | BuildOptions.AutoRunPlayer |
+                BuildOptions.BuildScriptsOnly | BuildOptions.AcceptExternalModificationsToPlayer |
+                BuildOptions.AllowDebugging;
+
+            bool hasInvalidCatalogSettings = AddressableAssetSettingsDefaultObject.Settings != settings ||
+                settings.BuildRemoteCatalog != versioned || !settings.DisableCatalogUpdateOnStartup ||
+                settings.InitializationObjects.Count != 0 ||
+                serialized.FindProperty("m_ExtractTypeTreeData")?.boolValue == true ||
                 serialized.FindProperty("m_BundleLocalCatalog")?.boolValue == true ||
-                settings.BuildAddressablesWithPlayerBuild != AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer ||
-                EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneWindows64 || !x64 || player.subtarget == (int)StandaloneBuildSubtarget.Server ||
-                (backend != ScriptingImplementation.IL2CPP && backend != ScriptingImplementation.Mono2x) || (player.options & Forbidden) != 0 ||
-                player.scenes == null || player.scenes.Length == 0 || player.scenes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != player.scenes.Length ||
-                player.scenes.Any(scene => string.IsNullOrEmpty(scene) || AssetDatabase.GetMainAssetTypeAtPath(scene) != typeof(SceneAsset)))
+                settings.BuildAddressablesWithPlayerBuild !=
+                    AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
+
+            if (hasInvalidCatalogSettings || EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneWindows64 ||
+                !isWindowsX64 || player.subtarget == (int)StandaloneBuildSubtarget.Server ||
+                (backend != ScriptingImplementation.IL2CPP && backend != ScriptingImplementation.Mono2x) ||
+                (player.options & Forbidden) != 0 || !HasValidBuildScenes(player.scenes))
+            {
                 throw new InvalidDataException("Encrypted release requires the selected Catalog build mode and a Windows x64 Release Player without startup hooks or Player content rebuild.");
+            }
             if (Enumerable.Range(0, UnityEngine.SceneManagement.SceneManager.sceneCount)
                 .Any(index => UnityEngine.SceneManagement.SceneManager.GetSceneAt(index).isDirty))
+            {
                 throw new InvalidOperationException("Save the selected build scenes before the encrypted build.");
+            }
             return backend;
+        }
+
+        private static bool HasValidBuildScenes(string[] scenes)
+        {
+            if (scenes == null || scenes.Length == 0 ||
+                scenes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != scenes.Length)
+            {
+                return false;
+            }
+
+            return !scenes.Any(scene => string.IsNullOrEmpty(scene) ||
+                AssetDatabase.GetMainAssetTypeAtPath(scene) != typeof(SceneAsset));
         }
 
         private static AddressablesPlayerBuildResult BuildEncryptedContent(AddressableAssetSettings settings,
@@ -513,22 +631,30 @@ namespace YLFramework.Resource.Encryption.Editor
                 if (!result.SourceAssetGroup || !plans.TryGetValue(result.SourceAssetGroup.Guid, out var plan) ||
                     !seen.Add(result.InternalBundleName) || !builder.Bundles.TryGetValue(result.InternalBundleName, out var packed) ||
                     packed.InternalName != result.InternalBundleName || packed.GroupGuid != plan.Guid || packed.Hash != result.Hash || packed.ProviderId != plan.ProviderId)
+                {
                     throw new InvalidDataException("Actual BuildResult Bundle does not match its attributed SBP group/name/hash.");
+                }
                 string path = LocalPath(Path.GetFullPath(result.FilePath));
                 if (ProtectedAssetAudit.Relative(plan.Root, path) != packed.FileName || packed.SourceId != plan.LoadPrefix +
                     (plan.Mode.HasValue ? plan.Guid + "/" : "") + packed.FileName)
+                {
                     throw new InvalidDataException("Actual BuildResult path or serialized route differs from the frozen group: " + packed.FileName);
+                }
                 if (packed.RetainedOrdinaryRoute != null)
                 {
                     if (!plan.IsOrdinaryRemote || retainedOrdinary == null ||
                         !retainedOrdinary.TryGetValue(packed.RetainedOrdinaryRoute, out var retained))
+                    {
                         throw new InvalidDataException("The retained ordinary Bundle is missing its audited A artifact: " + packed.RetainedOrdinaryRoute);
+                    }
                     string stagedPath = null;
                     if (File.Exists(path))
                     {
                         var staged = ReadFile(path);
                         if (staged.Bytes != retained.File.Bytes || staged.Sha256 != retained.File.Sha256)
+                        {
                             throw new InvalidDataException("Ordinary Bundle build output differs at an immutable A route: " + packed.RetainedOrdinaryRoute);
+                        }
                         sources.Add(path, staged);
                         stagedPath = path;
                     }
@@ -539,7 +665,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 var file = ReadFile(path);
                 sources.Add(path, file);
                 if (packed.Retained != null && (file.Bytes != packed.Retained.Binding.PlainLength || file.Sha256 != packed.Retained.Binding.PlainSha256))
+                {
                     throw new InvalidDataException("Official update retained a protected route whose original plaintext digest differs from the audited SBP bytes: " + packed.SourceId);
+                }
                 var options = (AssetBundleRequestOptions)actual[packed.DeliverySourceId].Data;
                 EncryptedBundleBinding binding = null;
                 string relative = null;
@@ -548,7 +676,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 {
                     var planned = packed.Binding;
                     if (planned.Mode != plan.Mode || planned.KeyId != plan.KeyId || planned.PlainLength != file.Bytes)
+                    {
                         throw new InvalidDataException("Actual protected source length or group schema differs from its authoring identity.");
+                    }
                     binding = new EncryptedBundleBinding(planned.Application, planned.ReleaseId, planned.ReleasePrefix, planned.Mode, planned.GroupGuid,
                         planned.BundleName, planned.BundleHash, planned.ProviderId, planned.RelativePath, planned.KeyId, file.Bytes, file.Sha256, loopback);
                     if (binding.Mode == EncryptedBundleDeliveryMode.RemoteHttps)
@@ -560,7 +690,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 else if (plan.IsOrdinaryLocal)
                 {
                     if (options.BundleSize != 0 && options.BundleSize != file.Bytes)
+                    {
                         throw new InvalidDataException("Stock local Bundle byte count differs from the official result: " + packed.SourceId);
+                    }
                     streaming.Add("aa/" + ProtectedAssetAudit.Relative(buildPath, path), file);
                 }
                 else
@@ -568,12 +700,16 @@ namespace YLFramework.Resource.Encryption.Editor
                     url = CheckRemoteUrl(packed.SourceId, loopback);
                     relative = "Upload/ordinary/" + packed.FileName;
                     if (options.BundleSize != file.Bytes)
+                    {
                         throw new InvalidDataException("Ordinary remote Catalog Bundle byte count differs from its physical source: " + url);
+                    }
                 }
                 bundles.Add(new BundleSource(plan, file, binding, relative, url, packed));
             }
             if (seen.Count != builder.Bundles.Count)
+            {
                 throw new InvalidDataException("Official physical and serialized Bundle inventories differ.");
+            }
             return bundles;
         }
 
@@ -586,11 +722,13 @@ namespace YLFramework.Resource.Encryption.Editor
                 Addressables.LibraryPath = shippingLibrary + Path.DirectorySeparatorChar;
                 string aa = Path.GetFullPath(Addressables.BuildPath);
                 if (!StrictlyBelow(aa, shippingLibrary))
+                {
                     throw new InvalidDataException("Stock Player processor did not resolve the private Addressables input.");
+                }
                 foreach (var file in streaming)
                 {
                     string path = Path.Combine(aa, file.Key.Substring("aa/".Length));
-                    using var pin = OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(path), true);
+                    using var pin = OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(path), create: true);
                     using var output = OwnedWindowsFiles.CreateTemporaryPinned(path);
                     CopyVerified(file.Value, output);
                 }
@@ -603,7 +741,9 @@ namespace YLFramework.Resource.Encryption.Editor
             }
             if (report == null || report.summary.result != BuildResult.Succeeded || report.summary.totalErrors != 0 ||
                 !SamePath(report.summary.outputPath, player.locationPathName))
+            {
                 throw new InvalidDataException("The audited Windows x64 Player failed to build.");
+            }
             return report;
         }
 
@@ -611,7 +751,9 @@ namespace YLFramework.Resource.Encryption.Editor
         {
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(EncryptedDeliverySession).Assembly);
             if (package?.name != "com.kano.ylframework.resource-encryption" || string.IsNullOrEmpty(package.resolvedPath))
+            {
                 throw new InvalidDataException("Cannot resolve the installed encrypted delivery package.");
+            }
             string path = Path.Combine(package.resolvedPath, "Runtime/Plugins/Win64", NativePluginName);
             using var input = OwnedWindowsFiles.OpenRead(path);
             ProtectedAssetAudit.RequireWin64NativePlugin(input);
@@ -629,48 +771,74 @@ namespace YLFramework.Resource.Encryption.Editor
             {
                 string file = Path.GetFullPath(item.path);
                 if (!StrictlyBelow(file, root))
+                {
                     continue;
+                }
                 string relative = ProtectedAssetAudit.Relative(root, file);
                 if (relative.Split('/').Any(component => IsNonShipping(component, outputName)))
+                {
                     continue;
+                }
                 if (reported.TryGetValue(relative, out ulong size) && size != item.size)
+                {
                     throw new InvalidDataException("The audited Player report gives conflicting sizes: " + relative);
+                }
                 reported[relative] = item.size;
             }
             var files = new Dictionary<string, FrozenFile>(StringComparer.Ordinal);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            using var pin = OwnedWindowsFiles.PinDirectory(root, false);
+            using var pin = OwnedWindowsFiles.PinDirectory(root, create: false);
             foreach (string file in ProtectedAssetAudit.EnumerateTree(root, path => !IsNonShipping(ProtectedAssetAudit.Relative(root, path), outputName)))
             {
                 string path = ProtectedAssetAudit.Relative(root, file);
                 if (Path.GetFileName(file).Equals(NativePluginName, StringComparison.OrdinalIgnoreCase) && path != nativePath)
+                {
                     throw new InvalidDataException("Player contains a native encryption plugin outside its canonical path: " + path);
+                }
                 if (!names.Add(path) || !IsPlayerFile(file, path, exe, data, backend, reported.ContainsKey(path), streaming))
+                {
                     throw new InvalidDataException("Unrecognized file outside the Win64 Player release allowlist: " + path);
+                }
                 var frozen = ReadFile(file);
                 if (reported.TryGetValue(path, out ulong size) && size != (ulong)frozen.Bytes)
+                {
                     throw new InvalidDataException("The audited Player file size differs from the official build report: " + path);
+                }
                 files.Add(path, frozen);
             }
             if (!files.TryGetValue(nativePath, out var actualPlugin) || actualPlugin.Bytes != nativePlugin.Bytes ||
                 actualPlugin.Sha256 != nativePlugin.Sha256)
+            {
                 throw new InvalidDataException("Player native plugin is missing or differs from the frozen installed Win64 plugin: " + nativePath);
+            }
             var backendFiles = backend == ScriptingImplementation.IL2CPP
                 ? new[] { "GameAssembly.dll", "baselib.dll", data + "/il2cpp_data/Metadata/global-metadata.dat" }
                 : new[] { "MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll", data + "/Managed/mscorlib.dll",
                     data + "/Managed/" + typeof(EncryptedDeliverySession).Assembly.GetName().Name + ".dll" };
             foreach (string path in backendFiles)
+            {
                 if (!files.TryGetValue(path, out var file) || file.Bytes <= 0)
+                {
                     throw new InvalidDataException("The audited Player missed a required backend file: " + path);
+                }
+            }
             foreach (string path in reported.Keys.Concat(new[] { exe, "UnityPlayer.dll", data + "/boot.config" })
                 .Concat(streaming.Keys.Select(path => data + Streaming + path)))
+            {
                 if (!files.ContainsKey(path))
+                {
                     throw new InvalidDataException("The audited Player missed an expected official file: " + path);
+                }
+            }
             if (!files.ContainsKey(data + "/globalgamemanagers") && !files.ContainsKey(data + "/data.unity3d"))
+            {
                 throw new InvalidDataException("The audited Player missed its generated boot data.");
+            }
             if (files.Any(file => file.Key.StartsWith(data + Streaming, StringComparison.Ordinal) &&
                 file.Value.Sha256 != streaming[file.Key.Substring(data.Length + Streaming.Length)].Sha256))
+            {
                 throw new InvalidDataException("Actual Player StreamingAssets bytes differ from the frozen inputs.");
+            }
             return files;
         }
 
@@ -685,24 +853,38 @@ namespace YLFramework.Resource.Encryption.Editor
         {
             string streamingPrefix = data + "/StreamingAssets/";
             if (path.StartsWith(streamingPrefix, StringComparison.Ordinal))
+            {
                 return streaming.ContainsKey(path.Substring(streamingPrefix.Length));
+            }
             if (path == "baselib.dll")
+            {
                 return backend == ScriptingImplementation.IL2CPP && MatchesRuntimeTemplate(file, path, "il2cpp");
+            }
             if (path == exe || path == "UnityPlayer.dll" || path == "UnityCrashHandler64.exe" || path == "GameAssembly.dll" ||
                 path == "D3D12/D3D12Core.dll")
+            {
                 return true;
+            }
             if (path.StartsWith("MonoBleedingEdge/EmbedRuntime/", StringComparison.Ordinal) || path.StartsWith("MonoBleedingEdge/etc/mono/", StringComparison.Ordinal))
+            {
                 return backend == ScriptingImplementation.Mono2x && MatchesRuntimeTemplate(file, path, "mono");
+            }
             if (!path.StartsWith(data + "/", StringComparison.Ordinal))
+            {
                 return false;
+            }
             string relative = path.Substring(data.Length + 1);
             if (relative == "app.info" || relative == "boot.config" || relative == "RuntimeInitializeOnLoads.json" || relative == "ScriptingAssemblies.json" ||
                 relative == "globalgamemanagers" || relative == "data.unity3d" || relative == "il2cpp_data/Metadata/global-metadata.dat" ||
                 relative == "Resources/unity default resources" || relative == "Resources/unity_builtin_extra")
+            {
                 return true;
+            }
             if ((relative.StartsWith("Managed/", StringComparison.Ordinal) || relative.StartsWith("Plugins/", StringComparison.Ordinal)) &&
                 path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            {
                 return reported;
+            }
             return reported && Regex.IsMatch(relative,
                 @"\A(?:level\d+|(?:globalgamemanagers|resources|sharedassets\d+)\.assets|.+\.(?:resS|resource)|il2cpp_data/Resources/[A-Za-z0-9_.-]+\.dat)\z",
                 RegexOptions.CultureInvariant);
@@ -713,7 +895,9 @@ namespace YLFramework.Resource.Encryption.Editor
             string template = Path.Combine(EditorApplication.applicationContentsPath,
                 "PlaybackEngines/WindowsStandaloneSupport/Variations/win64_player_nondevelopment_" + backend, relative);
             if (!File.Exists(template))
+            {
                 return false;
+            }
             using var input = File.OpenRead(template);
             return ProtectedAssetAudit.DigestFile(file) == AuthenticatedBundleStream.Hash(input, default);
         }
@@ -750,7 +934,9 @@ namespace YLFramework.Resource.Encryption.Editor
                     rows.Add(row);
                     expected.Add(relative, new FrozenFile(null, row.CipherLength, row.CipherSha256));
                     if (bundle.Url != null)
+                    {
                         uploads.Add(new Upload(relative, bundle.Url, ProtectedCategory));
+                    }
                 }
             }
             return rows;
@@ -764,7 +950,9 @@ namespace YLFramework.Resource.Encryption.Editor
                     .Select(bundle => bundle.StagedPath),
                     StringComparer.Ordinal);
                 if (ProtectedAssetAudit.EnumerateOwnedFiles(group.Key).Any(file => !expected.Remove(file)) || expected.Count != 0)
+                {
                     throw new InvalidDataException("Loose Bundle roots contain missing or unowned output: " + group.Key);
+                }
             }
         }
 
@@ -774,7 +962,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 (uri.Scheme != Uri.UriSchemeHttps && !(allowLoopback && uri.Scheme == Uri.UriSchemeHttp && uri.Host == "127.0.0.1")) ||
                 uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 || uri.Query.Length != 0 || uri.Host.Length == 0 ||
                 (value.IndexOf('%') >= 0) || (uri.AbsolutePath.Length > 1 && uri.AbsolutePath.Substring(1).TrimEnd('/').Split('/').Any(part => part.Length == 0)))
+            {
                 throw new InvalidDataException("Ordinary or protected Bundle route is not a canonical immutable HTTPS URL: " + value);
+            }
             return value;
         }
 
@@ -783,7 +973,9 @@ namespace YLFramework.Resource.Encryption.Editor
             var urls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (uploads.Any(row => !urls.Add(row.Url) || !files.Add(row.Relative)))
+            {
                 throw new InvalidDataException("Upload files or exact target URLs are not unique.");
+            }
         }
 
         private static string EncodeReceipt(string application, string releaseId, string releasePrefix, EncryptedBundleDescription description,
@@ -811,7 +1003,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 }))
             };
             if (versioned != null)
+            {
                 receipt.Add("contentUpdate", versioned);
+            }
             return receipt.ToString(Formatting.Indented);
         }
 
@@ -832,9 +1026,13 @@ namespace YLFramework.Resource.Encryption.Editor
             {
                 _root = root;
                 if (includePlayer)
+                {
                     _dirs.Add("Player");
+                }
                 foreach (string dir in _dirs)
+                {
                     Directory.CreateDirectory(Path.Combine(_root, dir));
+                }
             }
 
             internal FrozenFile Copy(string relative, FrozenFile source)
@@ -850,7 +1048,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 {
                     string dir = relative.Substring(0, slash);
                     if (_dirs.Add(dir))
+                    {
                         Directory.CreateDirectory(Path.Combine(_root, dir));
+                    }
                     slash = dir.LastIndexOf('/');
                 }
                 var file = OwnedWindowsFiles.CreateTemporaryPinned(Path.Combine(_root, relative));
@@ -868,7 +1068,9 @@ namespace YLFramework.Resource.Encryption.Editor
                     {
                         string relative = ProtectedAssetAudit.Relative(_root, path);
                         if (!_dirs.Contains(relative) || !seenDirs.Add(relative))
+                        {
                             throw new InvalidDataException("Staged delivery inventory contains an unexpected directory: " + relative);
+                        }
                     }
                     return true;
                 }))
@@ -876,18 +1078,24 @@ namespace YLFramework.Resource.Encryption.Editor
                     string relative = ProtectedAssetAudit.Relative(_root, file);
                     if (!seenFiles.Add(relative) || !expectedFiles.TryGetValue(relative, out var expected) ||
                         !_files.TryGetValue(relative, out var input))
+                    {
                         throw new InvalidDataException("Staged delivery inventory contains an unexpected file: " + relative);
+                    }
                     OwnedWindowsFiles.CheckPublicationFile(input);
                     CheckBytes(input, expected, "Staged delivery inventory bytes changed: " + relative);
                 }
                 if (seenFiles.Count != expectedFiles.Count || seenDirs.Count != _dirs.Count)
+                {
                     throw new InvalidDataException("Staged delivery inventory missed a frozen output.");
+                }
             }
 
             public void Dispose()
             {
                 foreach (var file in _files.Values)
+                {
                     file.Dispose();
+                }
                 _files.Clear();
             }
         }
@@ -923,7 +1131,9 @@ namespace YLFramework.Resource.Encryption.Editor
         private static void CheckBytes(Stream input, FrozenFile file, string error)
         {
             if (input.Length != file.Bytes || AuthenticatedBundleStream.Hash(input, default) != file.Sha256)
+            {
                 throw new InvalidDataException(error);
+            }
         }
 
         private static void RequireAbsent(string path)
@@ -947,9 +1157,13 @@ namespace YLFramework.Resource.Encryption.Editor
         {
             string full = OwnedWindowsFiles.LocalAbsolute(path).TrimEnd('\\', '/');
             if (full.Length <= 2)
+            {
                 throw new InvalidDataException("A volume root cannot be a delivery output.");
+            }
             foreach (string part in full.Substring(3).Split('\\'))
+            {
                 ProtectedAssetAudit.CheckWindowsLeaf(part);
+            }
             return full;
         }
 
@@ -968,7 +1182,9 @@ namespace YLFramework.Resource.Encryption.Editor
             internal string Identity(string path)
             {
                 if (_identities.TryGetValue(path, out string physical))
+                {
                     return physical;
+                }
                 _owned.Add(OwnedWindowsFiles.InspectDirectory(path, out physical));
                 _identities.Add(path, physical);
                 return physical;
@@ -987,16 +1203,20 @@ namespace YLFramework.Resource.Encryption.Editor
             internal void Prepare(string path)
             {
                 string expected = Identity(path);
-                _owned.Add(OwnedWindowsFiles.PinDirectory(path, true));
+                _owned.Add(OwnedWindowsFiles.PinDirectory(path, create: true));
                 using var pin = OwnedWindowsFiles.InspectDirectory(path, out string actual);
                 if (!WithSeparator(expected).Equals(WithSeparator(actual), StringComparison.OrdinalIgnoreCase))
+                {
                     throw new InvalidDataException("A build output moved outside its audited physical identity: " + path);
+                }
             }
 
             public void Dispose()
             {
                 for (int i = _owned.Count - 1; i >= 0; i--)
+                {
                     _owned[i].Dispose();
+                }
                 _owned.Clear();
             }
         }

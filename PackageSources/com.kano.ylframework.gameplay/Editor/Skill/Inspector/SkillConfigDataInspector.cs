@@ -193,12 +193,11 @@ namespace YLFramework.Editor.Skill
             _currentSerializedObject = new SerializedObject(data);
             foreach (var property in _currentSerializedObject.GetAllSerializedProperty())
             {
-                if (property.GetAttribute<HideInInspector>() != null)
+                if (!DomainInspectorFields.TryCollectVisibleField(property, _fields))
                 {
-                    property.Dispose();
                     continue;
                 }
-                _fields.Add(property.name, property);
+
                 if (Array.IndexOf(_basicFields, property.name) < 0 &&
                     Array.IndexOf(_parameterFields, property.name) < 0 &&
                     Array.IndexOf(_bindingFields, property.name) < 0 &&
@@ -213,12 +212,7 @@ namespace YLFramework.Editor.Skill
         /// <summary>释放当前 SerializedObject，清除选择、属性特性和领域绘制器缓存。</summary>
         internal void ReleaseSelection()
         {
-            foreach (var field in _fields.Values)
-            {
-                field.Dispose();
-            }
-            _fields.Clear();
-            _customFields.Clear();
+            DomainInspectorFields.ReleaseFields(_fields, _customFields);
             _currentSerializedObject?.Dispose();
             _currentSerializedObject = null;
             _currentSkillConfigData = null;

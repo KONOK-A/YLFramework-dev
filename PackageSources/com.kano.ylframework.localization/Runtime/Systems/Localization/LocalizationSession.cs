@@ -25,10 +25,10 @@ namespace YLFramework.Localization
         private readonly List<LocalizedString> _retiredReferences = new List<LocalizedString>();
         private AsyncOperationHandle<LocalizationSettings> _initialization;
         private bool _isInitialized;
-        private bool _isPosted;
         private int _configurationDepth;
-        private bool _localeRefreshPending;
-        private bool _retirementPosted;
+        private bool _isLocaleRefreshPending;
+        private bool _isChangeNotificationPosted;
+        private bool _isReferenceCleanupPosted;
         private Locale _locale;
         private Exception _error;
 
@@ -37,6 +37,7 @@ namespace YLFramework.Localization
             get; set;
         }
         internal bool IsConfiguring => _configurationDepth != 0;
+        private bool CanRefreshNewBinding => _isInitialized && !_isLocaleRefreshPending && !IsConfiguring;
         internal event Action Changed;
 
         /// <summary>是否已开始释放。为 true 时拒绝新绑定，旧引用的延迟清理可能尚未结束。</summary>
@@ -51,10 +52,16 @@ namespace YLFramework.Localization
             get
             {
                 if (_error != null)
+                {
                     return _error;
+                }
                 foreach (var binding in _bindings)
+                {
                     if (!binding.IsDisposed && binding.Error != null)
+                    {
                         return binding.Error;
+                    }
+                }
                 return null;
             }
         }
@@ -64,13 +71,17 @@ namespace YLFramework.Localization
         {
             get
             {
-                if (IsDisposed || _localeRefreshPending || !_isInitialized || Error != null)
+                if (IsDisposed || _isLocaleRefreshPending || !_isInitialized || Error != null)
                 {
                     return false;
                 }
                 foreach (var binding in _bindings)
+                {
                     if (!binding.IsDisposed && !binding.IsReady)
+                    {
                         return false;
+                    }
+                }
                 return true;
             }
         }
@@ -83,7 +94,9 @@ namespace YLFramework.Localization
             EditorApplication.playModeStateChanged += state =>
             {
                 if (state == PlayModeStateChange.ExitingPlayMode || state == PlayModeStateChange.ExitingEditMode)
+                {
                     CloseSessions();
+                }
             };
 #endif
         }
@@ -94,21 +107,29 @@ namespace YLFramework.Localization
         public LocalizationSession()
         {
             if (_isClosing || SingletonSessionState.IsApplicationQuitting)
+            {
                 throw new InvalidOperationException("Localization sessions are closing.");
+            }
             _context = SynchronizationContext.Current
                 ?? throw new InvalidOperationException("Create localization sessions on the Unity main thread.");
             _threadId = Thread.CurrentThread.ManagedThreadId;
             if (!LocalizationSettings.HasSettings)
+            {
                 throw new InvalidOperationException("Configure Unity Localization Settings before creating a session.");
+            }
             _sessions.Add(this);
             LocalizationSettings.SelectedLocaleChanged += HandleLocaleChanged;
             try
             {
                 _initialization = LocalizationSettings.InitializationOperation;
                 if (_initialization.IsDone)
+                {
                     HandleInitialized(_initialization);
+                }
                 else
+                {
                     _initialization.Completed += HandleInitialized;
+                }
             }
             catch
             {
@@ -136,7 +157,7 @@ namespace YLFramework.Localization
             {
                 configure?.Invoke(binding);
                 CheckActive();
-                if (_isInitialized && !_localeRefreshPending && _configurationDepth == 0)
+                if (CanRefreshNewBinding)
                 {
                     binding.Refresh(_locale);
                 }
@@ -164,7 +185,7 @@ namespace YLFramework.Localization
             CheckActive();
             var binding = new LocalizedAssetBinding<T>(this, reference, apply);
             _bindings.Add(binding);
-            if (_isInitialized && !_localeRefreshPending && _configurationDepth == 0)
+            if (CanRefreshNewBinding)
             {
                 binding.Refresh(_locale);
             }
@@ -177,14 +198,18 @@ namespace YLFramework.Localization
         public void Refresh()
         {
             CheckActive();
-            if (!_isInitialized || _configurationDepth != 0)
+            if (!_isInitialized || IsConfiguring)
             {
                 return;
             }
             _error = null;
             foreach (var binding in _bindings.ToArray())
+            {
                 if (!binding.IsDisposed)
+                {
                     binding.Refresh(_locale);
+                }
+            }
             NotifyChanged();
         }
 
@@ -198,34 +223,42 @@ namespace YLFramework.Localization
         {
             CheckActive();
             if (_configurationDepth == 0)
+            {
                 throw new InvalidOperationException("No localization configuration is active.");
+            }
             _configurationDepth--;
             if (_configurationDepth == 0)
+            {
                 Refresh();
+            }
         }
 
         internal void NotifyChanged()
         {
-            if (IsDisposed || _isPosted)
+            if (IsDisposed || _isChangeNotificationPosted)
+            {
                 return;
-            _isPosted = true;
+            }
+            _isChangeNotificationPosted = true;
             // 官方 CallbackArray 正在派发时退订存在延迟；退出该栈后才向消费者交付。
             _context.Post(_ =>
             {
-                _isPosted = false;
+                _isChangeNotificationPosted = false;
                 if (IsDisposed)
                 {
                     return;
                 }
                 Changed?.Invoke();
                 if (!DeferDelivery)
+                {
                     Commit();
+                }
             }, null);
         }
 
         internal void Commit()
         {
-            if (IsDisposed || _localeRefreshPending)
+            if (IsDisposed || _isLocaleRefreshPending)
             {
                 return;
             }
@@ -239,28 +272,32 @@ namespace YLFramework.Localization
                     break;
                 }
                 if (!binding.IsDisposed && binding.IsReady)
+                {
                     binding.Commit();
+                }
             }
         }
 
         internal void Remove(ILocalizationBinding binding)
         {
             _bindings.Remove(binding);
-            RemoveClosedOwner();
+            UnregisterIfCleanupComplete();
             NotifyChanged();
         }
 
         internal void RetireReference(LocalizedString reference)
         {
             _retiredReferences.Add(reference);
-            PostRetirement();
+            PostReferenceCleanup();
         }
 
-        private void PostRetirement()
+        private void PostReferenceCleanup()
         {
-            if (_retirementPosted || _retiredReferences.Count == 0)
+            if (_isReferenceCleanupPosted || _retiredReferences.Count == 0)
+            {
                 return;
-            _retirementPosted = true;
+            }
+            _isReferenceCleanupPosted = true;
             // 官方 locale CallbackArray 的退订延后生效；在派发退出后做最终 Dispose，仍保留失败项的所有权。
             _context.Post(_ =>
             {
@@ -279,7 +316,7 @@ namespace YLFramework.Localization
 
         private void DrainRetiredReferences()
         {
-            _retirementPosted = false;
+            _isReferenceCleanupPosted = false;
             List<Exception> errors = null;
             foreach (var reference in _retiredReferences.ToArray())
             {
@@ -288,36 +325,49 @@ namespace YLFramework.Localization
                     ((IDisposable)reference).Dispose();
                     _retiredReferences.Remove(reference);
                 }
-                catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
+                catch (Exception error)
+                {
+                    (errors ??= new List<Exception>()).Add(error);
+                }
             }
-            RemoveClosedOwner();
+            UnregisterIfCleanupComplete();
             if (errors != null)
+            {
                 throw new AggregateException(errors);
+            }
         }
 
-        private void RemoveClosedOwner()
+        private void UnregisterIfCleanupComplete()
         {
             if (IsDisposed && _bindings.Count == 0 && _retiredReferences.Count == 0)
+            {
                 _sessions.Remove(this);
+            }
         }
 
         internal void CheckActive()
         {
             CheckThread();
             if (IsDisposed)
+            {
                 throw new ObjectDisposedException(nameof(LocalizationSession));
+            }
         }
 
         internal void CheckThread()
         {
             if (Thread.CurrentThread.ManagedThreadId != _threadId)
+            {
                 throw new InvalidOperationException("Localization bindings must be used on the Unity main thread.");
+            }
         }
 
         private void HandleInitialized(AsyncOperationHandle<LocalizationSettings> operation)
         {
             if (IsDisposed)
+            {
                 return;
+            }
             if (operation.Status != AsyncOperationStatus.Succeeded)
             {
                 _error = operation.OperationException ?? new InvalidOperationException("Localization initialization failed.");
@@ -338,7 +388,9 @@ namespace YLFramework.Localization
         private void HandleLocaleChanged(Locale locale)
         {
             if (IsDisposed)
+            {
                 return;
+            }
             // 连续切换语言共用一次延迟刷新，但每次先更新目标语言，避免任务执行时仍读取首次切换的值。
             _locale = locale;
             if (!_locale)
@@ -347,21 +399,21 @@ namespace YLFramework.Localization
                 NotifyChanged();
                 return;
             }
-            if (_isInitialized)
+            if (!_isInitialized || _isLocaleRefreshPending)
             {
-                if (_localeRefreshPending)
-                    return;
-                _localeRefreshPending = true;
-                NotifyChanged();
-                _context.Post(_ =>
-                {
-                    _localeRefreshPending = false;
-                    if (!IsDisposed)
-                    {
-                        Refresh();
-                    }
-                }, null);
+                return;
             }
+
+            _isLocaleRefreshPending = true;
+            NotifyChanged();
+            _context.Post(_ =>
+            {
+                _isLocaleRefreshPending = false;
+                if (!IsDisposed)
+                {
+                    Refresh();
+                }
+            }, null);
         }
 
         /// <summary>结束本会话，解除语言监听并逐个释放绑定。失败的清理可再次调用此方法重试。</summary>
@@ -371,12 +423,16 @@ namespace YLFramework.Localization
         public void Dispose()
         {
             if (IsDisposed && _bindings.Count == 0 && _retiredReferences.Count == 0)
+            {
                 return;
+            }
             CheckThread();
             IsDisposed = true;
             LocalizationSettings.SelectedLocaleChanged -= HandleLocaleChanged;
             if (_initialization.IsValid())
+            {
                 _initialization.Completed -= HandleInitialized;
+            }
             Changed = null;
             List<Exception> errors = null;
             foreach (var binding in _bindings.ToArray())
@@ -385,18 +441,25 @@ namespace YLFramework.Localization
                 {
                     binding.Dispose();
                 }
-                catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
+                catch (Exception error)
+                {
+                    (errors ??= new List<Exception>()).Add(error);
+                }
             }
-            PostRetirement();
-            RemoveClosedOwner();
+            PostReferenceCleanup();
+            UnregisterIfCleanupComplete();
             if (errors != null)
+            {
                 throw new AggregateException(errors);
+            }
         }
 
         private static void CloseSessions()
         {
             if (_isClosing)
+            {
                 return;
+            }
             _isClosing = true;
             List<Exception> errors = null;
             try
@@ -407,18 +470,29 @@ namespace YLFramework.Localization
                     {
                         session.Dispose();
                     }
-                    catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
-                    // 生命周期 reset 不在官方 locale 派发中；旧上下文消失前必须同步清空本方退休队列。
+                    catch (Exception error)
+                    {
+                        (errors ??= new List<Exception>()).Add(error);
+                    }
+                    // 重置会话时已退出语言事件派发。即使上一步失败，也要在旧上下文消失前同步释放待清理的引用。
                     try
                     {
                         session.DrainRetiredReferences();
                     }
-                    catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
+                    catch (Exception error)
+                    {
+                        (errors ??= new List<Exception>()).Add(error);
+                    }
                 }
             }
-            finally { _isClosing = false; }
+            finally
+            {
+                _isClosing = false;
+            }
             if (errors != null)
+            {
                 throw new AggregateException(errors);
+            }
         }
     }
 }

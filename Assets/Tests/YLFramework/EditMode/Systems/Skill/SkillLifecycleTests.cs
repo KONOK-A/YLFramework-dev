@@ -246,7 +246,7 @@ namespace YLFramework.Tests.Extensions.Domain
         [Test]
         public void CancellationKeepsCooldownAndInterruptCompletesExactlyOnce()
         {
-            var skill = new Probe { Releaser = new Host(), Duration = 5, CoolingTime = 2, ActiveCancellation = true };
+            var skill = new Probe { Releaser = new Host(), Duration = 5, CoolingTime = 2, AllowCancellation = false };
             var interrupted = 0;
             skill.Interrupted = current =>
             {
@@ -255,6 +255,13 @@ namespace YLFramework.Tests.Extensions.Domain
             };
             skill.Release();
             skill.Cancel();
+            Assert.That(skill.IsReleasing, Is.True);
+            Assert.That(interrupted, Is.Zero);
+
+            skill.AllowCancellation = true;
+            skill.Cancel();
+            Assert.That(skill.IsReleasing, Is.False);
+            Assert.That(interrupted, Is.EqualTo(1));
             skill.Interrupt();
             Assert.That(skill.IsReleasing, Is.False);
             Assert.That(skill.IsCooldown, Is.False);

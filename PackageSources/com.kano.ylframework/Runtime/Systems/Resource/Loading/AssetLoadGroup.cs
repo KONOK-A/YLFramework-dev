@@ -7,7 +7,7 @@ namespace YLFramework.Resource
     /// <summary>同一使用方的一组独立资产请求。登记回调返回 true 时才接管本次租约。</summary>
     internal sealed class AssetLoadGroup<T> where T : UnityEngine.Object
     {
-        private readonly HashSet<ResourceRequest<AssetLease<T>>> _pending = new();
+        private readonly HashSet<ResourceRequest<AssetLease<T>>> _pendingRequests = new();
         private readonly Func<AssetLease<T>, bool> _tryRegister;
         private readonly string _cancellationMessage;
 
@@ -43,14 +43,14 @@ namespace YLFramework.Resource
             using var request = resources.AcquireAssetAsync<T>(address);
             // 请求创建期间若发生关闭，它尚未进入取消快照，由本次 using 结算。
             RequireCurrent(generation);
-            _pending.Add(request);
+            _pendingRequests.Add(request);
             try
             {
                 return Register(await request, generation);
             }
             finally
             {
-                _pending.Remove(request);
+                _pendingRequests.Remove(request);
             }
         }
 
@@ -86,14 +86,14 @@ namespace YLFramework.Resource
         internal void CancelAll(List<Exception> errors)
         {
             Generation++;
-            if (_pending.Count == 0)
+            if (_pendingRequests.Count == 0)
             {
                 return;
             }
 
             // 取消会同步执行等待续体。先摘下旧批次，避免再次进入时影响新请求。
-            var snapshot = new List<ResourceRequest<AssetLease<T>>>(_pending);
-            _pending.Clear();
+            var snapshot = new List<ResourceRequest<AssetLease<T>>>(_pendingRequests);
+            _pendingRequests.Clear();
             foreach (var request in snapshot)
             {
                 try

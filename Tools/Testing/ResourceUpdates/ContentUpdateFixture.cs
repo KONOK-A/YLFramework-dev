@@ -894,9 +894,9 @@ namespace YLFramework.Testing
             setter.Invoke(schema, new object[] { provider });
 #endif
             var fields = new SerializedObject(encryption);
-            fields.FindProperty("_keyId").stringValue = key;
-            fields.FindProperty("_deliveryMode").enumValueIndex = (int)EncryptedBundleDeliveryMode.Embedded;
-            var allowed = fields.FindProperty("_publicDependencyGuids");
+            fields.FindProperty("keyId").stringValue = key;
+            fields.FindProperty("deliveryMode").enumValueIndex = (int)EncryptedBundleDeliveryMode.Embedded;
+            var allowed = fields.FindProperty("publicDependencyGuids");
             allowed.arraySize = ordinary.Length;
             for (int i = 0; i < ordinary.Length; i++)
             {

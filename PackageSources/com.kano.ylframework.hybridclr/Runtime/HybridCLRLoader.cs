@@ -61,10 +61,10 @@ namespace YLFramework.Integrations.HybridCLR
         private readonly HybridCLRRuntimeCalls _calls;
         private readonly HybridCLRProcessState _process;
         private readonly int _session;
-        private readonly Dictionary<ResourceAddress, Session> _sessions = new Dictionary<ResourceAddress, Session>();
-        private readonly Dictionary<(ResourceAddress, string, string), HybridCLRModuleRequest> _moduleRequests = new Dictionary<(ResourceAddress, string, string), HybridCLRModuleRequest>();
+        private readonly Dictionary<ResourceAddress, Session> _sessions = new();
+        private readonly Dictionary<(ResourceAddress, string, string), HybridCLRModuleRequest> _moduleRequests = new();
 #if UNITY_EDITOR
-        private readonly Dictionary<(ResourceAddress, string, string), HybridCLRModuleRequest> _editorModuleRequests = new Dictionary<(ResourceAddress, string, string), HybridCLRModuleRequest>();
+        private readonly Dictionary<(ResourceAddress, string, string), HybridCLRModuleRequest> _editorModuleRequests = new();
 #endif
         private readonly List<StartUpModuleRequest> _modules = new();
         private Job _active;
@@ -367,7 +367,8 @@ namespace YLFramework.Integrations.HybridCLR
                     throw new InvalidDataException("Manifest byte budget exceeded.");
                 }
 
-                job.Manifest = HybridCLRManifest.Parse(new UTF8Encoding(false, true).GetString(bytes));
+                var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                job.Manifest = HybridCLRManifest.Parse(utf8.GetString(bytes));
                 job.Manifest.Validate(job.Address.ProjectId, _compatibilityId, Application.unityVersion, Debug.isDebugBuild);
                 job.Payloads = job.Manifest.AotMetadata.Concat(job.Manifest.HotUpdateAssemblies).ToArray();
                 pending.Dispose();
@@ -472,13 +473,16 @@ namespace YLFramework.Integrations.HybridCLR
                 if (_process.Assemblies.TryGetValue(payload.Name, out var record))
                 {
                     if (record.Identity != payload.Identity || record.Hash != payload.Sha256 || record.Mvid != payload.Mvid ||
-                        record.IsMetadata != manifest.AotMetadata.Contains(payload) || !record.IsMetadata && record.Assembly == null)
+                        record.IsMetadata != manifest.AotMetadata.Contains(payload) ||
+                        !record.IsMetadata && record.Assembly == null)
                     {
                         job.RequiresRestart = true;
                         throw new InvalidOperationException("A different or incomplete assembly is already registered: " + payload.Name);
                     }
                 }
-                else if (!_calls.IsSimulation && manifest.HotUpdateAssemblies.Contains(payload) && domain.Any(a => string.Equals(a.GetName().Name, payload.Name, StringComparison.OrdinalIgnoreCase)))
+                else if (!_calls.IsSimulation && manifest.HotUpdateAssemblies.Contains(payload) &&
+                    domain.Any(assembly => string.Equals(assembly.GetName().Name, payload.Name,
+                        StringComparison.OrdinalIgnoreCase)))
                 {
                     job.RequiresRestart = true;
                     throw new InvalidOperationException("An untracked hot-update assembly was already loaded by another owner: " + payload.Name);
@@ -518,7 +522,7 @@ namespace YLFramework.Integrations.HybridCLR
                             job.Request.NativeErrorCode = code;
                             throw new InvalidOperationException("LoadMetadataForAOTAssembly failed for " + payload.Name + ": " + code + ". Unknown-owner already-loaded codes are not success.");
                         }
-                        _process.Assemblies.Add(payload.Name, Record(payload, true, null));
+                        _process.Assemblies.Add(payload.Name, Record(payload, metadata: true, assembly: null));
                     }
                     job.Request.ReportProgress(0.7f + 0.3f * ++completedCount / job.Payloads.Length);
                 }
@@ -540,7 +544,7 @@ namespace YLFramework.Integrations.HybridCLR
                             throw new InvalidDataException("Loaded assembly identity did not match its checked PE/manifest: " + payload.Name);
                         }
 
-                        _process.Assemblies.Add(payload.Name, Record(payload, false, assembly));
+                        _process.Assemblies.Add(payload.Name, Record(payload, metadata: false, assembly));
                         loaded.Add(payload.Name, assembly);
                     }
                     job.Request.ReportProgress(0.7f + 0.3f * ++completedCount / job.Payloads.Length);
@@ -615,7 +619,8 @@ namespace YLFramework.Integrations.HybridCLR
         {
             RequireAvailable(manifestAddress);
             RequireModuleArguments(entryAssemblyName, moduleTypeFullName);
-            return StartModuleRequest(_moduleRequests, manifestAddress, entryAssemblyName, moduleTypeFullName, false);
+            return StartModuleRequest(_moduleRequests, manifestAddress, entryAssemblyName, moduleTypeFullName,
+                editorFast: false);
         }
 
 #if UNITY_EDITOR
@@ -639,7 +644,8 @@ namespace YLFramework.Integrations.HybridCLR
                 throw new InvalidOperationException("Bind the Core resource provider before starting an EditorFast Module.");
             }
 
-            return StartModuleRequest(_editorModuleRequests, address, entryAssemblyName, moduleTypeFullName, true);
+            return StartModuleRequest(_editorModuleRequests, address, entryAssemblyName, moduleTypeFullName,
+                editorFast: true);
         }
 #endif
 
@@ -791,7 +797,7 @@ namespace YLFramework.Integrations.HybridCLR
                 throw new TypeLoadException("Entry assembly is not registered in this code package: " + entryAssemblyName);
             }
 
-            var type = entry.GetType(moduleTypeFullName, true, false);
+            var type = entry.GetType(moduleTypeFullName, throwOnError: true, ignoreCase: false);
             if (type.Assembly != entry || !typeof(Module).IsAssignableFrom(type) || type.IsAbstract || type.ContainsGenericParameters)
             {
                 throw new TypeLoadException("A concrete YL Module type in the exact entry assembly is required: " + moduleTypeFullName);

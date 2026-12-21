@@ -149,6 +149,7 @@ foreach (var issue in report.Issues)
 ~~~
 
 `Exact` 表示确数，`ObservedLowerBound` 表示仅观测下界，`Unknown` 时 `Bytes` 为空。
+`report.Files` 中仅当 `file.IsOwnershipConfirmed` 为 `true` 且 `file.Bytes` 有值时，该文件才计入字节汇总。
 保留原因区分活动版、回退版、已就绪候选、冻结会话、正在打开的文件、本会话在途准备与可续传暂存。
 另一进程正在准备时，尚未登记的文件可能已经发布，查询会保守判断去留。查询已有的写者锁只使用只读句柄，扫描稳定快照时其他写入可能报告忙碌。
 缺少归属凭据的 `.stage-*` 暂存计为去留未明，显式清理会保留原文件。暂存控制记录需核对类型、应用、渠道及校验和。

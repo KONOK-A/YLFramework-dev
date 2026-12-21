@@ -25,7 +25,8 @@ namespace YLFramework.Save
         public const string TempSuffix = ".tmp";
         private const string CorruptSuffix = ".corrupt-";
         private const int MaxFileNameLength = 200;
-        private static readonly UTF8Encoding _utf8NoBom = new UTF8Encoding(false, true);
+        private static readonly UTF8Encoding _utf8NoBom = new UTF8Encoding(
+            encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
         // Windows 保留设备名（不区分大小写，带扩展名同样保留）
         private static readonly HashSet<string> _reservedDeviceNames = new HashSet<string>(StringComparer.Ordinal)
@@ -259,7 +260,7 @@ namespace YLFramework.Save
                 preserved = path + CorruptSuffix + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N");
                 File.Copy(path, preserved, false);
             }
-            WriteTextAtomic(path, json, cancellationToken, true, false);
+            WriteTextAtomic(path, json, cancellationToken, overwrite: true, keepBackup: false);
             return preserved;
         }
 
@@ -282,16 +283,15 @@ namespace YLFramework.Save
                 using (var writer = new StreamWriter(stream, _utf8NoBom))
                 {
                     var buffer = new char[4096];
-                    for (var offset = 0; offset < content.Length; offset += 4096)
+                    for (var offset = 0; offset < content.Length; offset += buffer.Length)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        var count = Math.Min(4096, content.Length - offset);
+                        var count = Math.Min(buffer.Length, content.Length - offset);
                         content.CopyTo(offset, buffer, 0, count);
                         writer.Write(buffer, 0, count);
                     }
                     writer.Flush();
-                    // 参数 true 表示 flush 到磁盘，降低掉电 / 崩溃导致临时文件内容不完整的概率
-                    stream.Flush(true);
+                    stream.Flush(flushToDisk: true);
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();

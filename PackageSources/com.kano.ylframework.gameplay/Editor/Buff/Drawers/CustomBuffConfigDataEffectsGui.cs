@@ -21,7 +21,8 @@ namespace YLFramework.Editor.Buff
             if (_effects != effectsProperty)
             {
                 _effects = effectsProperty;
-                _list = new ReorderableList(_effects.serializedObject, _effects, true, false, false, false)
+                _list = new ReorderableList(_effects.serializedObject, _effects,
+                    draggable: true, displayHeader: false, displayAddButton: false, displayRemoveButton: false)
                 {
                     headerHeight = 1,
                     footerHeight = 0,

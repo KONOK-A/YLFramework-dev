@@ -25,7 +25,7 @@ namespace YLFramework.Compression
         /// <exception cref="DirectoryNotFoundException">源目录或输出文件的父目录不存在。</exception>
         public static void ZipFolder(string folderPathToZip, string outputZipFileName)
         {
-            ZipFolder(folderPathToZip, outputZipFileName, true, string.Empty);
+            ZipFolder(folderPathToZip, outputZipFileName, recurse: true, fileFilter: string.Empty);
         }
 
         /// <summary>按目录和文件过滤规则打包文件，不生成目录条目。</summary>
@@ -41,7 +41,8 @@ namespace YLFramework.Compression
         /// </remarks>
         /// <exception cref="ArgumentNullException">任一路径为 null。</exception>
         /// <exception cref="DirectoryNotFoundException">源目录或输出文件的父目录不存在。</exception>
-        public static void ZipFolder(string folderPathToZip, string outputZipFileName, bool recurse, string fileFilter, string directoryFilter = null, Deflater.CompressionLevel? compressionLevel = null)
+        public static void ZipFolder(string folderPathToZip, string outputZipFileName, bool recurse,
+            string fileFilter, string directoryFilter = null, Deflater.CompressionLevel? compressionLevel = null)
         {
             if (folderPathToZip == null)
             {
@@ -99,7 +100,8 @@ namespace YLFramework.Compression
         /// <remarks>正常完成时最后一次进度为 1，空包也通知一次。逐文件先写临时文件再删旧文件并改名，失败后不回滚。</remarks>
         /// <exception cref="ArgumentNullException">归档或目标路径为 null。</exception>
         /// <exception cref="InvalidDataException">条目路径无效或越出目标目录。</exception>
-        public static int UnzipToDirectory(string zipFilePath, string destDirectory, bool overwrite = true, Action<float> onProgress = null, int? nameCodePage = null)
+        public static int UnzipToDirectory(string zipFilePath, string destDirectory, bool overwrite = true,
+            Action<float> onProgress = null, int? nameCodePage = null)
         {
             using (var reader = new ZipArchiveReader(zipFilePath, nameCodePage))
             {
@@ -119,7 +121,8 @@ namespace YLFramework.Compression
         /// <exception cref="ArgumentNullException">归档或目标路径为 null。</exception>
         /// <exception cref="ArgumentOutOfRangeException">任一配额为负数。</exception>
         /// <exception cref="InvalidDataException">条目路径无效、越出目标目录或超出配额。</exception>
-        public static int UnzipToDirectory(string zipFilePath, string destDirectory, UnzipOptions options, bool overwrite = true, Action<float> onProgress = null, int? nameCodePage = null)
+        public static int UnzipToDirectory(string zipFilePath, string destDirectory, UnzipOptions options,
+            bool overwrite = true, Action<float> onProgress = null, int? nameCodePage = null)
         {
             using (var reader = new ZipArchiveReader(zipFilePath, nameCodePage))
             {
@@ -136,7 +139,8 @@ namespace YLFramework.Compression
         /// <returns>写出文件时为 true，条目缺失、为目录或跳过已有文件时为 false。</returns>
         /// <remarks>请自行确认目标路径及链接。先写同目录临时文件，再删旧文件并改名，改名失败可能已失去旧文件。</remarks>
         /// <exception cref="ArgumentNullException">归档路径为 null。</exception>
-        public static bool ExtractEntry(string zipFilePath, string entryName, string destFilePath, bool overwrite = true, int? nameCodePage = null)
+        public static bool ExtractEntry(string zipFilePath, string entryName, string destFilePath,
+            bool overwrite = true, int? nameCodePage = null)
         {
             using (var reader = new ZipArchiveReader(zipFilePath, nameCodePage))
             {

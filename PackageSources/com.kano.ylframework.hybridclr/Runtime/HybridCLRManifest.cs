@@ -155,7 +155,7 @@ namespace YLFramework.Integrations.HybridCLR
                 }
 
                 var manifest = token.ToObject<HybridCLRManifest>(JsonSerializer.Create(Settings()));
-                manifest.ValidateStructure(true);
+                manifest.ValidateStructure(ordered: true);
                 manifest.ValidatePackageId();
                 return manifest;
             }
@@ -174,7 +174,7 @@ namespace YLFramework.Integrations.HybridCLR
         /// <exception cref="InvalidDataException">描述不规范、超过预算或热更依赖存在环。</exception>
         public void Seal()
         {
-            ValidateStructure(false);
+            ValidateStructure(ordered: false);
             foreach (var payload in HotUpdateAssemblies.Concat(AotMetadata))
             {
                 payload.Dependencies = payload.Dependencies.OrderBy(n => n, StringComparer.Ordinal).ToArray();
@@ -193,7 +193,7 @@ namespace YLFramework.Integrations.HybridCLR
         /// <exception cref="InvalidDataException">结构、依赖、代码包摘要无效，或任一运行条件与清单不匹配。</exception>
         public void Validate(string projectId, string appContentCompatibilityId, string unityVersion, bool development)
         {
-            ValidateStructure(true);
+            ValidateStructure(ordered: true);
             if (ProjectId != projectId || AppContentCompatibilityId != appContentCompatibilityId ||
                 UnityVersion != unityVersion || Development != development)
             {
@@ -343,7 +343,7 @@ namespace YLFramework.Integrations.HybridCLR
             var hot = HotUpdateAssemblies.ToDictionary(p => p.Name, StringComparer.Ordinal);
             foreach (var payload in HotUpdateAssemblies)
             {
-                if (payload.Address != PayloadAddress(payload.Name, false))
+                if (payload.Address != PayloadAddress(payload.Name, aot: false))
                 {
                     throw new InvalidDataException("HybridCLR assembly address escaped its owned project path: " + payload.Name);
                 }
@@ -366,7 +366,7 @@ namespace YLFramework.Integrations.HybridCLR
             }
             foreach (var payload in AotMetadata)
             {
-                if (payload.Address != PayloadAddress(payload.Name, true) || payload.Dependencies.Length != 0 ||
+                if (payload.Address != PayloadAddress(payload.Name, aot: true) || payload.Dependencies.Length != 0 ||
                     payload.References.Any(r => hot.ContainsKey(ReadIdentity(r).Name)))
                 {
                     throw new InvalidDataException("Invalid AOT address or AOT-to-hot-update reference: " + payload.Name);

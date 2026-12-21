@@ -107,19 +107,19 @@ namespace YLFramework.Editor.Audio
         {
             var warnings = new List<string>();
             var library = serialized.FindProperty("library").objectReferenceValue as AudioClipLibrary;
-            var name = serialized.FindProperty("groupName").stringValue;
+            var groupName = serialized.FindProperty("groupName").stringValue;
             if (!library)
             {
                 warnings.Add("请选择有效的音频库。缺少素材时会保留现有播放。");
             }
 
-            if (string.IsNullOrWhiteSpace(name))
+            if (string.IsNullOrWhiteSpace(groupName))
             {
                 warnings.Add("素材组名称不能为空或全为空白。");
             }
             else if (library)
             {
-                warnings.AddRange(AudioClipLibraryEditor.GetWarnings(library, name));
+                warnings.AddRange(AudioClipLibraryEditor.GetWarnings(library, groupName));
             }
 
             try
@@ -183,27 +183,32 @@ namespace YLFramework.Editor.Audio
                 warnings.Add("未知的自动播放模式。");
             }
 
-            var value = serialized.FindProperty("options");
-            var route = value.FindPropertyRelative("OutputRoute");
-            var group = route.FindPropertyRelative("Group");
+            var optionFields = serialized.FindProperty("options");
+            var route = optionFields.FindPropertyRelative("OutputRoute");
+            var outputGroup = route.FindPropertyRelative("Group");
             if (AudioInspectorUtility.HasMissingOutputGroup(route))
             {
                 warnings.Add("输出组引用已丢失。请在「输出路由」中重新指定或清除。");
             }
 
-            var fade = value.FindPropertyRelative("AutoFade");
+            var fade = optionFields.FindPropertyRelative("AutoFade");
             var options = new AudioSoundOptions
             {
-                Loop = value.FindPropertyRelative("Loop").boolValue,
-                Volume = value.FindPropertyRelative("Volume").floatValue,
-                Pitch = value.FindPropertyRelative("Pitch").floatValue,
-                Priority = category == AudioCategory.Sound ? value.FindPropertyRelative("Priority").intValue : 0,
-                OutputRoute = new AudioOutputRoute { Mode = (AudioOutputRoute.RouteMode)route.FindPropertyRelative("Mode").intValue, Group = group.objectReferenceValue as AudioMixerGroup },
-                AutoFade = new AudioAutoFade(fade.FindPropertyRelative("FadeInSeconds").floatValue, fade.FindPropertyRelative("FadeOutSeconds").floatValue)
+                Loop = optionFields.FindPropertyRelative("Loop").boolValue,
+                Volume = optionFields.FindPropertyRelative("Volume").floatValue,
+                Pitch = optionFields.FindPropertyRelative("Pitch").floatValue,
+                Priority = category == AudioCategory.Sound ? optionFields.FindPropertyRelative("Priority").intValue : 0,
+                OutputRoute = new AudioOutputRoute
+                {
+                    Mode = (AudioOutputRoute.RouteMode)route.FindPropertyRelative("Mode").intValue,
+                    Group = outputGroup.objectReferenceValue as AudioMixerGroup
+                },
+                AutoFade = new AudioAutoFade(fade.FindPropertyRelative("FadeInSeconds").floatValue,
+                    fade.FindPropertyRelative("FadeOutSeconds").floatValue)
             };
             try
             {
-                options.Validate(false);
+                options.Validate(spatial: false);
             }
             catch (ArgumentException exception)
             {
@@ -211,17 +216,17 @@ namespace YLFramework.Editor.Audio
             }
             if (library && library.groups != null)
             {
-                foreach (var material in library.groups)
+                foreach (var group in library.groups)
                 {
-                    if (material == null || material.name != name || material.entries == null)
+                    if (group == null || group.name != groupName || group.entries == null)
                     {
                         continue;
                     }
 
-                    foreach (var entry in material.entries)
+                    foreach (var entry in group.entries)
                     {
                         if (entry == null || entry.source != AudioClipSource.Clip || !entry.clip ||
-                            material.selection == AudioClipSelectionMode.Weighted && entry.weight <= 0f)
+                            group.selection == AudioClipSelectionMode.Weighted && entry.weight <= 0f)
                         {
                             continue;
                         }

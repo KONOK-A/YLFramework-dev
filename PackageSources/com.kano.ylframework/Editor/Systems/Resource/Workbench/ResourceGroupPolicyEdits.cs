@@ -232,12 +232,23 @@ namespace YLFramework.Editor.Resource
                 (string Variable, string Value) Describe(string id)
                 {
                     string variable = variables.Find(item => item.Id == id).Name;
-                    var raw = variable != null && hasProfile ? profiles.GetValueById(_profileId, id) :
-                        variable == null && !Guid.TryParse(id, out _) ? id : null;
-                    var value = string.IsNullOrWhiteSpace(raw) || raw == AddressableAssetProfileSettings.undefinedEntryValue
-                        ? "未配置"
-                        : evaluate && hasProfile ? profiles.EvaluateString(_profileId, raw) : raw;
-                    return (variable, value);
+                    string raw = null;
+                    if (variable != null && hasProfile)
+                    {
+                        raw = profiles.GetValueById(_profileId, id);
+                    }
+                    else if (variable == null && !Guid.TryParse(id, out _))
+                    {
+                        // 自定义路径可能直接存放文本。无法解析的变量 GUID 不作为路径显示。
+                        raw = id;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(raw) || raw == AddressableAssetProfileSettings.undefinedEntryValue)
+                    {
+                        return (variable, "未配置");
+                    }
+
+                    return (variable, evaluate && hasProfile ? profiles.EvaluateString(_profileId, raw) : raw);
                 }
             }
 

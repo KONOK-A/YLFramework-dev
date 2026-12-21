@@ -38,7 +38,7 @@ namespace YLFramework.Editor.Resource
             internal readonly string Name;
             internal readonly bool CanEdit;
             internal readonly bool HasOwner;
-            internal readonly bool Excluded;
+            internal readonly bool IsExcludedFromBuild;
             internal readonly string DefaultLabel;
 
             internal Group(AddressableAssetGroup asset, bool hasOwner, (AddressableAssetGroup Group, bool IsFallback) defaultGroup)
@@ -52,9 +52,9 @@ namespace YLFramework.Editor.Resource
                 CanEdit = hasOwner && !asset.ReadOnly && !string.IsNullOrEmpty(Guid);
                 var schema = asset.GetSchema<BundledAssetGroupSchema>();
 #if YL_ADDRESSABLES_5
-                Excluded = !ResourceAddressablesAuthoring.IsGroupIncludedInBuild(asset, schema);
+                IsExcludedFromBuild = !ResourceAddressablesAuthoring.IsGroupIncludedInBuild(asset, schema);
 #else
-                Excluded = schema && !ResourceAddressablesAuthoring.IsGroupIncludedInBuild(asset, schema);
+                IsExcludedFromBuild = schema && !ResourceAddressablesAuthoring.IsGroupIncludedInBuild(asset, schema);
 #endif
             }
         }
@@ -70,10 +70,10 @@ namespace YLFramework.Editor.Resource
             internal readonly System.Type AssetType;
             internal readonly string[] Labels;
             internal readonly string LabelText;
-            internal readonly bool Folder;
+            internal readonly bool IsFolder;
             internal readonly bool IsCollection;
             internal readonly bool IsMissingAsset;
-            internal bool IsContainer => Folder || IsCollection;
+            internal bool IsContainer => IsFolder || IsCollection;
             internal readonly bool CanEdit;
             internal bool IsInherited => SourceGuid != null;
             internal (AddressableAssetGroup Group, string Guid, string Source) Identity => (Group.Asset, AssetGuid, SourceGuid);
@@ -88,18 +88,25 @@ namespace YLFramework.Editor.Resource
                     System.Guid.TryParseExact(AssetGuid, "N", out _);
                 Path = hasAssetGuid ? AssetDatabase.GUIDToAssetPath(AssetGuid) : entry.AssetPath;
                 Address = entry.address;
-                Folder = !string.IsNullOrEmpty(Path) && AssetDatabase.IsValidFolder(Path);
-                var type = Folder || string.IsNullOrEmpty(Path) ? null : AssetDatabase.GetMainAssetTypeAtPath(Path);
+                IsFolder = !string.IsNullOrEmpty(Path) && AssetDatabase.IsValidFolder(Path);
+                var type = IsFolder || string.IsNullOrEmpty(Path) ? null : AssetDatabase.GetMainAssetTypeAtPath(Path);
                 AssetType = type;
-                IsMissingAsset = hasAssetGuid && type == null && !Folder &&
+                IsMissingAsset = hasAssetGuid && type == null && !IsFolder &&
                     (string.IsNullOrEmpty(Path) ||
                         string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(Path, AssetPathToGUIDOptions.OnlyExistingAssets)));
-                if (IsMissingAsset)
+                if (IsFolder)
+                {
+                    Type = "文件夹";
+                }
+                else if (IsMissingAsset)
                 {
                     Path = null;
+                    Type = "资产丢失";
                 }
-                Type = Folder ? "文件夹" : IsMissingAsset ? "资产丢失" :
-                    type?.Name ?? "未知";
+                else
+                {
+                    Type = type?.Name ?? "未知";
+                }
 #if !YL_ADDRESSABLES_5
                 IsCollection = ResourceEntryCollection.IsCollection(Path);
 #else
@@ -347,7 +354,7 @@ namespace YLFramework.Editor.Resource
             // 1.29 优先从官方集合解析；随后才按路径前缀枚举候选文件夹。
             var collection = _explicit.FirstOrDefault(row => row.IsCollection && (!group || row.Group.Asset == group) &&
                 FindChild(row, assetGuid) != null);
-            return collection ?? _explicit.Where(row => row.Folder && (!group || row.Group.Asset == group) &&
+            return collection ?? _explicit.Where(row => row.IsFolder && (!group || row.Group.Asset == group) &&
                     path.StartsWith(row.Path + "/", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(row => row.Path.Length)
                 .FirstOrDefault(row => FindChild(row, assetGuid) != null);

@@ -20,12 +20,16 @@ namespace YLFramework.Resource
         {
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (publishesManifest)
+            {
                 paths.Add(AnnouncementPath(manifest.Digest));
+            }
             foreach (string route in routes)
             {
                 var artifact = manifest.Artifacts[route];
                 if (artifact.Source.StartsWith(InstalledPrefix, StringComparison.Ordinal))
+                {
                     continue;
+                }
                 string path = ObjectPath(artifact);
                 paths.Add(path);
             }
@@ -78,7 +82,9 @@ namespace YLFramework.Resource
             internal bool StagesUnchanged(long revision)
             {
                 lock (_gate)
+                {
                     return _stageRevision == revision;
+                }
             }
 
             public void Dispose() => Interlocked.CompareExchange(ref _owner._cachePreparation, null, this);
@@ -94,7 +100,9 @@ namespace YLFramework.Resource
         {
             using var scan = new ResourceCacheUsageScan(_store.Root, cancellation);
             if (!scan.PinDirectory(_store.Root))
+            {
                 return scan.Complete(ResourceCacheOwner.SignedContent, _trust.Application, _trust.Channel);
+            }
 
             string lockPath = Path.Combine(_store.Root, ResourceContentStore.WriterFile);
             using var writerObservation = ObserveWriter(scan, lockPath, out bool idle);
@@ -107,9 +115,15 @@ namespace YLFramework.Resource
             var references = ReadCacheReferences(scan, idle && controls.HasValue, preparation, cancellation, out bool complete);
             scan.ReadFiles(_store.Root, ControlKind, Classify);
             if (objectsPresent)
-                scan.ReadFiles(ObjectsRoot, name => TryClassifyPatchFile(name, false, out var kind) ? kind : null, Classify);
+            {
+                scan.ReadFiles(ObjectsRoot,
+                    name => TryClassifyPatchFile(name, versions: false, out var kind) ? kind : null, Classify);
+            }
             if (versionsPresent)
-                scan.ReadFiles(VersionsRoot, name => TryClassifyPatchFile(name, true, out var kind) ? kind : null, Classify);
+            {
+                scan.ReadFiles(VersionsRoot,
+                    name => TryClassifyPatchFile(name, versions: true, out var kind) ? kind : null, Classify);
+            }
 
             // 初次盘点后复核写入者、控制记录和暂存路径。引用若已变化，仍可报告文件长度，但不能沿用去留判断。
             bool stable = true;
@@ -118,7 +132,9 @@ namespace YLFramework.Resource
                 using var current = ObserveWriter(scan, lockPath, out bool stillIdle);
                 stable = stillIdle && current == null;
                 if (!stable)
+                {
                     scan.Issue(lockPath, "A writer appeared during inspection.", inventory: true);
+                }
             }
             if (idle && controls.HasValue && !controls.Equals(ObserveControlRecords(scan)))
             {
@@ -135,17 +151,23 @@ namespace YLFramework.Resource
             Classification Classify(string path, ResourceCacheFileKind kind)
             {
                 if (kind == ResourceCacheFileKind.ControlRecord)
+                {
                     return new Classification(true, ResourceCacheRetention.ControlRecord);
+                }
 
                 if (stages != null && stages.TryGetValue(path, out var stage) &&
                     ResourceContentFileIO.ReadFileIdentity(path) == stage)
+                {
                     return new Classification(true, ResourceCacheRetention.Preparation);
+                }
 
                 string name = Path.GetFileName(path);
                 if (kind == ResourceCacheFileKind.Temporary)
                 {
                     if (IsResumeFileName(name))
+                    {
                         return ClassifyCheckpoint(path);
+                    }
                     if (!ResourceContentStore.IsTemporaryRecordName(name))
                     {
                         scan.Issue(path, "The staging file has no confirmed transfer owner.");
@@ -158,7 +180,9 @@ namespace YLFramework.Resource
                 try
                 {
                     if (idle && HasOpenCacheHandle(path))
+                    {
                         reasons |= ResourceCacheRetention.OpenHandle;
+                    }
 
                     using var input = ResourceContentFileIO.OpenRead(path);
                     bool owned = (!reference.Length.HasValue || input.Length == reference.Length.Value) &&
@@ -167,8 +191,10 @@ namespace YLFramework.Resource
                             : IsOwned(input, Path.GetFileNameWithoutExtension(name),
                                 kind == ResourceCacheFileKind.VersionManifest, cancellation));
                     if (!owned)
+                    {
                         scan.Issue(path, "The file does not match a confirmed cache identity.");
-                    return new Classification(owned, reasons, complete);
+                    }
+                    return new Classification(owned, reasons, canRemove: complete);
                 }
                 catch (Exception error) when (ResourceCacheUsageScan.IsObservationFailure(error))
                 {
@@ -195,8 +221,10 @@ namespace YLFramework.Resource
                             var retention = usable && idle ? ResourceCacheRetention.Resumable : ResourceCacheRetention.None;
                             if (idle && (HasOpenCacheHandle(path) ||
                                 (ownedPart && HasOpenCacheHandle(marker ? partPath : ResumePath(destination, MarkSuffix)))))
+                            {
                                 retention |= ResourceCacheRetention.OpenHandle;
-                            return new Classification(true, retention, complete && !usable);
+                            }
+                            return new Classification(owned: true, retention, canRemove: complete && !usable);
                         }
                     }
                 }
@@ -264,7 +292,10 @@ namespace YLFramework.Resource
                 {
                     return ResourceContentFileIO.ReadFileStamp(Path.Combine(_store.Root, name));
                 }
-                catch (FileNotFoundException) { return null; }
+                catch (FileNotFoundException)
+                {
+                    return null;
+                }
             }
         }
 
@@ -278,13 +309,21 @@ namespace YLFramework.Resource
             {
                 AddManifest(serving.Manifest, ResourceCacheRetention.FrozenSession);
                 foreach (string path in serving.Files.SnapshotVerifiedPaths())
+                {
                     if (IsWithin(path, ObjectsRoot))
+                    {
                         Add(path, ResourceCacheRetention.OpenHandle);
+                    }
+                }
             }
 
             if (preparation != null)
+            {
                 foreach (string path in preparation.Paths)
+                {
                     Add(path, ResourceCacheRetention.Preparation);
+                }
+            }
 
             bool resolved = idle;
             if (!idle)
@@ -312,7 +351,9 @@ namespace YLFramework.Resource
                 {
                     var journal = _store.ReadJournal();
                     if (journal.Ready != null && journal.Ready.Sequence > state.HighestSequence)
+                    {
                         AddVersion(journal.Ready, ResourceCacheRetention.ReadyVersion);
+                    }
                 }
                 catch (Exception error) when (IsUnresolvedReference(error))
                 {
@@ -334,7 +375,9 @@ namespace YLFramework.Resource
             void AddVersion(Version target, ResourceCacheRetention reason)
             {
                 if (target == null)
+                {
                     return;
+                }
                 cancellation.ThrowIfCancellationRequested();
                 try
                 {
@@ -349,7 +392,9 @@ namespace YLFramework.Resource
             ResourceContentManifest ResolveVersion(Version target)
             {
                 if (installed != null && VersionOf(installed).Equals(target))
+                {
                     return installed;
+                }
 
                 try
                 {
@@ -357,11 +402,13 @@ namespace YLFramework.Resource
                 }
                 catch (FileNotFoundException)
                 {
-                    using var directory = ResourceContentFileIO.PinDirectory(_installRoot, false);
+                    using var directory = ResourceContentFileIO.PinDirectory(_installRoot, create: false);
                     using var settings = ResourceContentFileIO.OpenRead(Path.Combine(_installRoot, SettingsName));
                     installed ??= ReadInstalled(settings, cancellation);
                     if (!VersionOf(installed).Equals(target))
+                    {
                         throw new InvalidDataException("A referenced signed version manifest is missing.");
+                    }
                     return installed;
                 }
             }
@@ -374,7 +421,9 @@ namespace YLFramework.Resource
                 {
                     cancellation.ThrowIfCancellationRequested();
                     if (!artifact.Source.StartsWith(InstalledPrefix, StringComparison.Ordinal))
+                    {
                         Add(ObjectPath(artifact), reason, artifact.Length);
+                    }
                 }
             }
 
@@ -394,10 +443,10 @@ namespace YLFramework.Resource
 
         private static bool TryClassifyPatchFile(string name, bool versions, out ResourceCacheFileKind kind)
         {
-            const string stagingPrefix = ".stage-";
+            const string StagingPrefix = ".stage-";
             if ((!versions && IsResumeFileName(name)) ||
-                (name.StartsWith(stagingPrefix, StringComparison.Ordinal) &&
-                 Guid.TryParseExact(name.Substring(stagingPrefix.Length), "N", out _)))
+                (name.StartsWith(StagingPrefix, StringComparison.Ordinal) &&
+                 Guid.TryParseExact(name.Substring(StagingPrefix.Length), "N", out _)))
             {
                 kind = ResourceCacheFileKind.Temporary;
                 return true;

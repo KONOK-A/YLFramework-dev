@@ -51,7 +51,8 @@ namespace YLFramework.Editor.Skill
                 throw new InvalidOperationException($"配表不允许创建该类型: {type}");
             }
 
-            return Append(root, 1, _ => (SkillConfigData)ScriptableObject.CreateInstance(type), false, script)[0];
+            return Append(root, 1, _ => (SkillConfigData)ScriptableObject.CreateInstance(type),
+                copy: false, script: script)[0];
         }
 
         /// <summary>接收尚未保存的独立定义，写入本根的目录并保存。禁止借用已持久化的条目。</summary>
@@ -63,10 +64,10 @@ namespace YLFramework.Editor.Skill
         /// <exception cref="System.IO.IOException">目录、条目创建或配表保存失败。</exception>
         /// <exception cref="AggregateException">创建失败且部分新文件无法安全清理。</exception>
         public static int CreateSkillConfigData(SkillConfigData skillConfigData, SkillsConfig skillsConfig) =>
-            skillsConfig ? Append(skillsConfig, 1, _ => skillConfigData, false, default)[0] : -1;
+            skillsConfig ? Append(skillsConfig, 1, _ => skillConfigData, copy: false, script: default)[0] : -1;
 
         internal static int[] Copy(SkillsConfig root, IReadOnlyList<SkillConfigData> sources) =>
-            Append(root, sources.Count, i => UnityEngine.Object.Instantiate(sources[i]), true, default);
+            Append(root, sources.Count, i => UnityEngine.Object.Instantiate(sources[i]), copy: true, script: default);
 
         private static int[] Append(SkillsConfig root, int count, Func<int, SkillConfigData> create, bool copy,
             (string Guid, string FullName) script)
@@ -116,7 +117,8 @@ namespace YLFramework.Editor.Skill
         /// <param name="skillsConfig">用于排除已占名称的目标配表。</param>
         /// <returns>带括号编号的新名称。此调用不占用名称。</returns>
         public static string GetCopyName(string skillName, SkillsConfig skillsConfig) =>
-            DomainAssetOwnership.CopyName(skillName, skillsConfig.skills.Where(row => row).Select(row => row.skillName).ToHashSet());
+            DomainAssetOwnership.CopyName(skillName,
+                skillsConfig.skills.Where(row => row).Select(row => row.skillName).ToHashSet());
 
         /// <summary>在指定目录创建并选中独立资产，使用类型名生成不重复的文件名。</summary>
         /// <param name="scriptableObject">尚未持久化的对象。</param>
@@ -126,6 +128,6 @@ namespace YLFramework.Editor.Skill
         /// <exception cref="ArgumentException">目录不在 Assets 下或包含非法层级。</exception>
         /// <exception cref="System.IO.IOException">目录无法创建或目标已被占用。</exception>
         public static void CreateAsset(ScriptableObject scriptableObject, string path, bool ping = true) =>
-            DomainAssetOwnership.CreateAsset(scriptableObject, path, ping, true);
+            DomainAssetOwnership.CreateAsset(scriptableObject, path, ping, select: true);
     }
 }

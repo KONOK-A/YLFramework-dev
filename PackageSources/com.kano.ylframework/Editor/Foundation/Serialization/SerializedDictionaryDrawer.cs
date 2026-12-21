@@ -300,6 +300,93 @@ namespace YLFramework.Editor.Foundation
                 return row;
             }
 
+            void RefreshIssueRows(SerializedProperty rows, Diagnostics report)
+            {
+                if (!view.AreIssuesOpen)
+                {
+                    ClearIssueRows();
+                    return;
+                }
+
+                if (report == null || (report.HasSameMessages(previous) &&
+                    diagnostics.contentContainer.childCount != 0 && renderedHash == rows?.contentHash))
+                {
+                    return;
+                }
+
+                ClearIssueRows();
+                renderedHash = rows?.contentHash;
+                foreach (var line in report.Lines())
+                {
+                    var canSelect = !serialized.isEditingMultipleObjects && CanOpenIssueRow(rows, line.Index);
+                    var issueRow = canSelect
+                        ? CreateIssueRowButton(line.Index, line.Details)
+                        : new VisualElement { tooltip = line.Details };
+                    var rowStyle = issueRow.style;
+                    rowStyle.minHeight = EditorGUIUtility.singleLineHeight + Spacing * 2 + IssueFrameBorder;
+                    rowStyle.justifyContent = Justify.Center;
+                    rowStyle.paddingTop = Spacing;
+                    rowStyle.paddingBottom = Spacing;
+                    rowStyle.paddingLeft = canSelect ? IssueRowPadding - IssueRowHoverWidth : IssueRowPadding;
+                    rowStyle.paddingRight = IssueRowPadding;
+                    rowStyle.borderBottomWidth = IssueFrameBorder;
+                    rowStyle.borderBottomColor = IssueFrameOutline;
+                    var text = new Label(line.Text) { pickingMode = PickingMode.Ignore };
+                    text.style.whiteSpace = WhiteSpace.Normal;
+                    issueRow.Add(text);
+                    diagnostics.Add(issueRow);
+                }
+            }
+
+            void RefreshIssueBinding()
+            {
+                bool canBind = view.OpenIndex >= 0 && issueEditor.panel != null && !serialized.hasModifiedProperties;
+                if (previousOpenIndex == view.OpenIndex && canBind == (issueBinding != null))
+                {
+                    return;
+                }
+
+                ReleaseIssueBinding();
+                if (view.OpenIndex < 0)
+                {
+                    return;
+                }
+
+                issueEditor.Add(new Label(DictionaryItemDrawer.RowTitle(view.OpenIndex)));
+                if (!canBind)
+                {
+                    var pending = new Label(PendingIssueEdit) { name = "dictionary-issue-pending" };
+                    pending.style.whiteSpace = WhiteSpace.Normal;
+                    issueEditor.Add(pending);
+                    return;
+                }
+
+                // 原生 PropertyField 的 IMGUI 回退会自行 Update/Apply，必须使用独立快照。
+                issueBinding = new SerializedObject(serialized.targetObject);
+                try
+                {
+                    using var ownedProperty = issueBinding.FindProperty(path);
+                    using var ownedRows = ownedProperty?.FindPropertyRelative("datas");
+                    if (!view.MatchesAnchor(ownedRows))
+                    {
+                        ReleaseIssueBinding();
+                        view.CloseRow();
+                        ScheduleRefresh();
+                        return;
+                    }
+
+                    using var row = ownedRows.GetArrayElementAtIndex(view.OpenIndex);
+                    DictionaryItemDrawer.AddFields(issueEditor, row);
+                    issueEditor.Bind(issueBinding);
+                    GuardFallbacks();
+                }
+                catch
+                {
+                    ReleaseIssueBinding();
+                    throw;
+                }
+            }
+
             void Refresh()
             {
                 using var current = FindCurrent();
@@ -319,80 +406,8 @@ namespace YLFramework.Editor.Foundation
                     toggle.text = report.ToggleLabel(view.AreIssuesOpen);
                 }
 
-                if (!view.AreIssuesOpen)
-                {
-                    ClearIssueRows();
-                }
-                else if (report != null && (!report.HasSameMessages(previous) ||
-                    diagnostics.contentContainer.childCount == 0 || renderedHash != rows?.contentHash))
-                {
-                    ClearIssueRows();
-                    renderedHash = rows?.contentHash;
-                    foreach (var line in report.Lines())
-                    {
-                        var canSelect = !serialized.isEditingMultipleObjects && CanOpenIssueRow(rows, line.Index);
-                        var issueRow = canSelect
-                            ? CreateIssueRowButton(line.Index, line.Details)
-                            : new VisualElement { tooltip = line.Details };
-                        var rowStyle = issueRow.style;
-                        rowStyle.minHeight = EditorGUIUtility.singleLineHeight + Spacing * 2 + IssueFrameBorder;
-                        rowStyle.justifyContent = Justify.Center;
-                        rowStyle.paddingTop = Spacing;
-                        rowStyle.paddingBottom = Spacing;
-                        rowStyle.paddingLeft = canSelect ? IssueRowPadding - IssueRowHoverWidth : IssueRowPadding;
-                        rowStyle.paddingRight = IssueRowPadding;
-                        rowStyle.borderBottomWidth = IssueFrameBorder;
-                        rowStyle.borderBottomColor = IssueFrameOutline;
-                        var text = new Label(line.Text) { pickingMode = PickingMode.Ignore };
-                        text.style.whiteSpace = WhiteSpace.Normal;
-                        issueRow.Add(text);
-                        diagnostics.Add(issueRow);
-                    }
-                }
-
-                var canBindIssue = view.OpenIndex >= 0 && issueEditor.panel != null && !serialized.hasModifiedProperties;
-                if (previousOpenIndex != view.OpenIndex || canBindIssue != (issueBinding != null))
-                {
-                    ReleaseIssueBinding();
-                    if (view.OpenIndex >= 0)
-                    {
-                        issueEditor.Add(new Label(DictionaryItemDrawer.RowTitle(view.OpenIndex)));
-                        if (canBindIssue)
-                        {
-                            // 原生 PropertyField 的 IMGUI 回退会自行 Update/Apply，必须使用独立快照。
-                            issueBinding = new SerializedObject(serialized.targetObject);
-                            try
-                            {
-                                using var ownedProperty = issueBinding.FindProperty(path);
-                                using var ownedRows = ownedProperty?.FindPropertyRelative("datas");
-                                if (!view.MatchesAnchor(ownedRows))
-                                {
-                                    ReleaseIssueBinding();
-                                    view.CloseRow();
-                                    ScheduleRefresh();
-                                }
-                                else
-                                {
-                                    using var row = ownedRows.GetArrayElementAtIndex(view.OpenIndex);
-                                    DictionaryItemDrawer.AddFields(issueEditor, row);
-                                    issueEditor.Bind(issueBinding);
-                                    GuardFallbacks();
-                                }
-                            }
-                            catch
-                            {
-                                ReleaseIssueBinding();
-                                throw;
-                            }
-                        }
-                        else
-                        {
-                            var pending = new Label(PendingIssueEdit) { name = "dictionary-issue-pending" };
-                            pending.style.whiteSpace = WhiteSpace.Normal;
-                            issueEditor.Add(pending);
-                        }
-                    }
-                }
+                RefreshIssueRows(rows, report);
+                RefreshIssueBinding();
 
                 if (view.OpenIndex >= 0 && previousOpenIndex < 0)
                 {

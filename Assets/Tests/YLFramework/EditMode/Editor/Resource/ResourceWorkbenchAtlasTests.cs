@@ -436,7 +436,7 @@ namespace YLFramework.Tests.Resource
                 var path = dialog.Q<TextField>("workbench-atlas-path");
                 Assert.That(path.value, Is.EqualTo(_root + "/" + ResourceAtlasGenerator.DefaultFileName));
                 Assert.That(submit.enabledSelf, Is.True);
-                group.index = 0;
+                group.Index = 0;
                 Assert.That(submit.enabledSelf, Is.False);
                 group.value = _group.Name;
                 Assert.That(submit.enabledSelf, Is.True);

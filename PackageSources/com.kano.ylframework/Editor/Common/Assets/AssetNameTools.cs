@@ -53,33 +53,30 @@ namespace YLFramework.Editor.Common
                 return name;
             }
 
-            string tempName = name;
-
-            int count = 0;
-
-            while (IsContainName(tempName, forder))
+            string candidate = name;
+            int suffix = 0;
+            while (ContainsAssetName(candidate, forder))
             {
-                count++;
-                tempName = string.Format("{0} ({1})", name, count);
+                suffix++;
+                candidate = string.Format("{0} ({1})", name, suffix);
             }
 
-            return tempName;
+            return candidate;
         }
 
         /// <summary>在搜索结果中精确比较不含扩展名的文件名，排除仅部分匹配的结果。</summary>
-        private static bool IsContainName(string name, string forder)
+        private static bool ContainsAssetName(string name, string folder)
         {
-            string[] matchs = AssetDatabase.FindAssets(name, new string[] { forder });
-
-            foreach (var item in matchs)
+            string[] matchingGuids = AssetDatabase.FindAssets(name, new[] { folder });
+            foreach (var guid in matchingGuids)
             {
-                string assetPath = AssetDatabase.GUIDToAssetPath(item);
+                string assetPath = AssetDatabase.GUIDToAssetPath(guid);
                 if (string.IsNullOrEmpty(assetPath))
                 {
                     continue;
                 }
 
-                if (System.IO.Path.GetFileNameWithoutExtension(assetPath) == name)
+                if (Path.GetFileNameWithoutExtension(assetPath) == name)
                 {
                     return true;
                 }
@@ -87,7 +84,6 @@ namespace YLFramework.Editor.Common
 
             return false;
         }
-
 
     }
 

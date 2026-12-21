@@ -51,7 +51,7 @@ namespace YLFramework.FSM
             MachineState == MachineState.NotStart ? null : GetState(PreviousStateId);
 
         /// <summary>已注册状态数量。</summary>
-        public int StateCount => _stateDict.Count;
+        public int StateCount => _statesById.Count;
 
         /// <summary>是否处于运行中（MachineState == Running）。</summary>
         public bool IsRunning => MachineState == MachineState.Running;
@@ -83,7 +83,7 @@ namespace YLFramework.FSM
             get; set;
         }
 
-        private readonly Dictionary<TStateId, IState<TStateId>> _stateDict = new();
+        private readonly Dictionary<TStateId, IState<TStateId>> _statesById = new();
 
         // 状态初始化或切换期间不能重入启动、切换、暂停或恢复。
         private bool _isTransitioning;
@@ -106,7 +106,7 @@ namespace YLFramework.FSM
         {
             ThrowIfClosed();
             Owner = owner;
-            foreach (var pair in _stateDict)
+            foreach (var pair in _statesById)
             {
                 InitializeState(pair.Value, pair.Key);
             }
@@ -199,7 +199,7 @@ namespace YLFramework.FSM
                 throw new ArgumentNullException(nameof(state),
                     $"[FSM<{typeof(TStateId).Name}>] AddState 的 state 不能为 null。");
             }
-            if (!_stateDict.TryAdd(id, state))
+            if (!_statesById.TryAdd(id, state))
             {
                 return false;
             }
@@ -210,7 +210,7 @@ namespace YLFramework.FSM
             catch
             {
                 // 初始化失败时不保留未就绪的状态
-                _stateDict.Remove(id);
+                _statesById.Remove(id);
                 throw;
             }
             return true;
@@ -241,7 +241,7 @@ namespace YLFramework.FSM
         /// <exception cref="ArgumentNullException">查表时状态标识为 null。</exception>
         public bool HasState(TStateId stateId)
         {
-            return _stateDict.ContainsKey(stateId);
+            return _statesById.ContainsKey(stateId);
         }
 
         /// <summary>尝试获取状态，不创建、不转换。</summary>
@@ -251,7 +251,7 @@ namespace YLFramework.FSM
         /// <exception cref="ArgumentNullException">状态标识为 null。</exception>
         public bool TryGetState(TStateId stateId, out IState<TStateId> state)
         {
-            return _stateDict.TryGetValue(stateId, out state);
+            return _statesById.TryGetValue(stateId, out state);
         }
 
         /// <summary>驱动当前状态的 FixedUpdate；仅 Running 时生效。回调内切换状态会立即生效。</summary>
@@ -384,7 +384,7 @@ namespace YLFramework.FSM
             try
             {
                 // Pause 已完成旧状态的 Exit，这次只提交目标并进入。
-                CommitTransition(nextState, stateId, false);
+                CommitTransition(nextState, stateId, exitCurrentState: false);
             }
             finally
             {
@@ -430,7 +430,7 @@ namespace YLFramework.FSM
             _isTransitioning = true;
             try
             {
-                CommitTransition(nextState, newStateId, true);
+                CommitTransition(nextState, newStateId, exitCurrentState: true);
             }
             finally
             {
@@ -479,11 +479,11 @@ namespace YLFramework.FSM
             {
                 throw new InvalidOperationException("[FSM] 池借用须归还原池或结束对应租约。");
             }
-            ClearStates(true);
+            ClearStates(dispose: true);
         }
 
         // 原池已接管归还。退出或清理失败时由池隔离该实例，业务仍需处理未释放的外部资源。
-        void IOfPool.OnRecycle() => ClearStates(false);
+        void IOfPool.OnRecycle() => ClearStates(dispose: false);
 
         /// <summary>普通释放和归还共用同一清理顺序，只有普通实例需要永久关闭。</summary>
         private void ClearStates(bool dispose)
@@ -500,13 +500,13 @@ namespace YLFramework.FSM
 
                 // 先摘除所有状态，再执行用户回调，避免某个 DeInit 抛错后状态机还挂着一部分旧引用。
                 _recycleBuffer.Clear();
-                foreach (var pair in _stateDict)
+                foreach (var pair in _statesById)
                 {
                     _recycleBuffer.Add(pair.Value);
                 }
                 Owner = null;
                 CurrentState = null;
-                _stateDict.Clear();
+                _statesById.Clear();
                 CurrentStateId = default;
                 PreviousStateId = default;
                 OnStateChanged = null;
@@ -614,7 +614,7 @@ namespace YLFramework.FSM
         /// <summary>按 ID 查询已注册状态，不存在时返回 null，不创建状态。</summary>
         private IState<TStateId> GetState(TStateId stateType)
         {
-            return _stateDict.GetValueOrDefault(stateType);
+            return _statesById.GetValueOrDefault(stateType);
         }
     }
 }

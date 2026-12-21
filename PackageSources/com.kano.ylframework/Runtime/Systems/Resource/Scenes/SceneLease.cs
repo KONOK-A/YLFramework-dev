@@ -28,8 +28,8 @@ namespace YLFramework.Resource
         private ResourceEventTrace _locateWork;
         private ResourceEventTrace _loadWork;
         private ResourceEventTrace _unloadWork;
-        private bool _loadWaitEnded;
-        private bool _loadObservedLate;
+        private bool _hasStoppedWaitingForLoad;
+        private bool _isLoadObservationLate;
         private AsyncOperationHandle<IList<IResourceLocation>> _locations;
         private AsyncOperationHandle<SceneInstance> _loadHandle;
         private IDisposable _tick;
@@ -38,21 +38,21 @@ namespace YLFramework.Resource
         private AsyncOperation _unload;
         private bool _ownsLocations;
         private bool _ownsLoadHandle;
-        private bool _nativeStarted;
-        private bool _loadReady;
+        private bool _hasStartedNativeLoad;
+        private bool _isLoadReady;
         private bool _hasScene;
-        private bool _activationRequested;
-        private bool _activationStarted;
-        private bool _activated;
-        private bool _closeRequested;
-        private bool _roundFailed;
-        private bool _unloadSubmitting;
-        private bool _releasedLoadHandle;
-        private bool _releaseFailed;
-        private bool _pumping;
+        private bool _isActivationRequested;
+        private bool _hasStartedActivation;
+        private bool _isActivated;
+        private bool _isCloseRequested;
+        private bool _hasRoundFailure;
+        private bool _isSubmittingUnload;
+        private bool _hasReleasedLoadHandle;
+        private bool _hasReleaseFailure;
+        private bool _isPumping;
         private int _unloadedFrame = -1;
         private int _unloadCompletedFrame = -1;
-        private float _activationDeadline;
+        private float _activationDeadlineSeconds;
 
         internal ResourceSystem System
         {
@@ -105,8 +105,8 @@ namespace YLFramework.Resource
             get
             {
                 System.CheckThread();
-                return !IsDisposed && !IsSettled && System.IsSessionActive && _loadReady && _hasScene &&
-                    _unloadedFrame < 0 && _scene.IsValid() && (!_activated || _scene.isLoaded);
+                return !IsDisposed && !IsSettled && System.IsSessionActive && _isLoadReady && _hasScene &&
+                    _unloadedFrame < 0 && _scene.IsValid() && (!_isActivated || _scene.isLoaded);
             }
         }
 
@@ -119,48 +119,83 @@ namespace YLFramework.Resource
             {
                 System.CheckThread();
                 if (IsDisposed)
+                {
                     throw new ObjectDisposedException(nameof(SceneLease));
+                }
                 if (!System.IsSessionActive)
+                {
                     throw Error(ResourceError.SessionUnavailable, "The scene belongs to an ended resource session.");
+                }
                 if (!IsValid)
+                {
                     throw Error(ResourceError.SceneUnloaded, "The leased scene identity is no longer available.");
+                }
                 return _scene;
             }
         }
 
-        internal bool HasActivationGate => _nativeStarted && !_activateOnLoad && !_activationStarted && !IsSettled && _unloadedFrame < 0;
-        internal bool HasPendingUnload => _unloadSubmitting || _unload != null;
+        internal bool HasActivationGate => _hasStartedNativeLoad && !_activateOnLoad &&
+            !_hasStartedActivation && !IsSettled && _unloadedFrame < 0;
+        internal bool HasPendingUnload => _isSubmittingUnload || _unload != null;
         internal bool Matches(Scene scene) => _hasScene && _unloadedFrame < 0 && _scene == scene;
-        internal ResourceException CleanupError => _roundFailed ? LastError : null;
+        internal ResourceException CleanupError => _hasRoundFailure ? LastError : null;
         internal bool IsLoadingRequest(ResourceRequest<SceneLease> request) => _loadRequest != null && ReferenceEquals(_loadRequest, request);
 
         internal void ReleaseActivationGateForCleanup()
         {
             if (!HasActivationGate)
-                return;
-            if (_roundFailed)
             {
-                _roundFailed = false;
+                return;
+            }
+            if (_hasRoundFailure)
+            {
+                _hasRoundFailure = false;
                 LastError = null;
             }
-            _activationRequested = true;
+            _isActivationRequested = true;
         }
 
         internal ResourceSceneDiagnostics CaptureDiagnostics()
         {
             var loaded = _hasScene && _scene.IsValid() && _scene.isLoaded;
-            var status = IsSettled ? "Settled" : LastError != null ? "Failed" : _closeRequested ? "Closing" :
-                loaded && _activated ? "Loaded" : _activationStarted ? "Activating" : _loadReady ? "Awaiting activation" : "Loading";
+            var status = GetDiagnosticState(loaded);
             return new ResourceSceneDiagnostics(LoadSequence, Key, Scope?.OwnerLabel, status,
                 _hasScene && _scene.IsValid() ? _scene.name : null, loaded, LastError?.ToString());
+        }
+
+        private string GetDiagnosticState(bool loaded)
+        {
+            if (IsSettled)
+            {
+                return "Settled";
+            }
+            if (LastError != null)
+            {
+                return "Failed";
+            }
+            if (_isCloseRequested)
+            {
+                return "Closing";
+            }
+            if (loaded && _isActivated)
+            {
+                return "Loaded";
+            }
+            if (_hasStartedActivation)
+            {
+                return "Activating";
+            }
+            return _isLoadReady ? "Awaiting activation" : "Loading";
         }
 
         internal void RetryCleanup()
         {
             System.CheckThread();
-            if (!_roundFailed || _releaseFailed || IsSettled)
+            if (!_hasRoundFailure || _hasReleaseFailure || IsSettled)
+            {
                 return;
-            _roundFailed = false;
+            }
+            _hasRoundFailure = false;
             LastError = null;
             BeginClose();
         }
@@ -176,7 +211,7 @@ namespace YLFramework.Resource
             Mode = mode;
             LoadSequence = sequence;
             _activateOnLoad = activateOnLoad;
-            _activationRequested = activateOnLoad;
+            _isActivationRequested = activateOnLoad;
             _priority = priority;
             _activationTimeoutSeconds = activationTimeoutSeconds;
             _cancellation = cancellation;
@@ -195,7 +230,8 @@ namespace YLFramework.Resource
             }
             catch (Exception error)
             {
-                _locateWork.Record(ResourceEventKind.Work, ResourceRequestStatus.Failed, ResourceError.LoadFailed, _loadWaitEnded);
+                _locateWork.Record(ResourceEventKind.Work, ResourceRequestStatus.Failed,
+                    ResourceError.LoadFailed, _hasStoppedWaitingForLoad);
                 BeginClose();
                 FailLoad(Error(ResourceError.LoadFailed, "Scene location lookup could not start.", error));
                 Settle();
@@ -210,21 +246,27 @@ namespace YLFramework.Resource
             System.CheckThread();
             var request = new ResourceRequest<bool> { EventTrace = System.BeginEvent(ResourceEventSource.SceneActivate, Key, Scope?.OwnerLabel).WithLoad(_trace.LoadId) };
             if (IsDisposed)
+            {
                 return ResourceSystem.Fail(request, new ObjectDisposedException(nameof(SceneLease)));
+            }
             if (!System.IsSessionActive)
+            {
                 return ResourceSystem.Fail(request, Error(ResourceError.SessionUnavailable, "The scene session ended."));
+            }
             if (_unloadedFrame >= 0)
+            {
                 return ResourceSystem.Fail(request, Error(ResourceError.SceneUnloaded, "The scene has been unloaded."));
-            if (_activated)
+            }
+            if (_isActivated)
             {
                 request.SetSuccess(true);
                 return request;
             }
-            _roundFailed = false;
+            _hasRoundFailure = false;
             LastError = null;
             _activationWaiters.Add(request);
             request.Attach(() => _activationWaiters.Remove(request), () => _activation?.progress ?? 0);
-            _activationRequested = true;
+            _isActivationRequested = true;
             return request;
         }
 
@@ -236,12 +278,16 @@ namespace YLFramework.Resource
         {
             System.CheckThread();
             if (IsSettled)
-                return ResourceSystem.Success(true);
-            if (_releaseFailed)
-                return ResourceSystem.Failure<bool>(LastError);
-            if (_roundFailed)
             {
-                _roundFailed = false;
+                return ResourceSystem.Success(true);
+            }
+            if (_hasReleaseFailure)
+            {
+                return ResourceSystem.Failure<bool>(LastError);
+            }
+            if (_hasRoundFailure)
+            {
+                _hasRoundFailure = false;
                 LastError = null;
             }
             var request = new ResourceRequest<bool>();
@@ -262,17 +308,26 @@ namespace YLFramework.Resource
 
         private void BeginClose()
         {
-            if (IsSettled || _closeRequested)
+            if (IsSettled || _isCloseRequested)
+            {
                 return;
-            _loadWaitEnded |= _loadRequest?.IsDone == true;
+            }
+            _hasStoppedWaitingForLoad |= _loadRequest?.IsDone == true;
             IsDisposed = true;
-            _closeRequested = true;
-            _activationRequested = true;
+            _isCloseRequested = true;
+            _isActivationRequested = true;
             System.MakeInternal(this);
         }
 
-        private float ReadLoadProgress() => _ownsLoadHandle ? _loadHandle.PercentComplete :
-            _ownsLocations ? _locations.PercentComplete * 0.1f : 0;
+        private float ReadLoadProgress()
+        {
+            if (_ownsLoadHandle)
+            {
+                return _loadHandle.PercentComplete;
+            }
+
+            return _ownsLocations ? _locations.PercentComplete * 0.1f : 0;
+        }
 
 #if UNITY_EDITOR
         // 切换期间常规排空暂停。及时归还已结束的定位，避免官方在进入编辑模式时先清理它。
@@ -323,9 +378,11 @@ namespace YLFramework.Resource
         private void Pump()
         {
             System.CheckThread();
-            if (IsSettled || _pumping)
+            if (IsSettled || _isPumping)
+            {
                 return;
-            _pumping = true;
+            }
+            _isPumping = true;
             try
             {
                 if (!System.IsSessionActive)
@@ -349,28 +406,38 @@ namespace YLFramework.Resource
                 if (_ownsLocations)
                 {
                     if (!_locations.IsDone)
+                    {
                         return;
+                    }
                     ResolveAndStart();
                     if (IsSettled)
+                    {
                         return;
+                    }
                 }
                 if (!_ownsLoadHandle)
+                {
                     return;
+                }
 
-                if (!_activationRequested && Time.realtimeSinceStartup >= _activationDeadline)
+                if (!_isActivationRequested && Time.realtimeSinceStartup >= _activationDeadlineSeconds)
                 {
                     BeginClose();
                     LastError = Error(ResourceError.ActivationTimedOut,
                         "Deferred scene activation timed out. Activation will be released and drained; Single replacement cannot be rolled back.");
                     FailLoad(LastError);
                 }
-                if (!_loadReady)
+                if (!_isLoadReady)
                 {
                     if (!_loadHandle.IsDone)
+                    {
                         return;
+                    }
                     ObserveLoad();
                     if (IsSettled)
+                    {
                         return;
+                    }
                 }
 
                 bool hasUnloadEvidence = _unloadedFrame >= 0;
@@ -387,29 +454,33 @@ namespace YLFramework.Resource
                     }
                     return;
                 }
-                if (_roundFailed || _releaseFailed)
+                if (_hasRoundFailure || _hasReleaseFailure)
+                {
                     return;
-                if (_activationRequested && !_activated)
+                }
+                if (_isActivationRequested && !_isActivated)
                 {
                     AdvanceActivation();
-                    if (!_activated || _roundFailed)
+                    if (!_isActivated || _hasRoundFailure)
+                    {
                         return;
+                    }
                 }
-                if (_closeRequested && _activated)
+                if (_isCloseRequested && _isActivated)
                 {
                     AdvanceUnload();
                 }
             }
             finally
             {
-                _pumping = false;
+                _isPumping = false;
             }
         }
 
         private void ResolveAndStart()
         {
             var locations = _locations;
-            var locateObservedLate = _loadWaitEnded;
+            var locateObservedLate = _hasStoppedWaitingForLoad;
             _locations = default;
             _ownsLocations = false;
             try
@@ -420,7 +491,7 @@ namespace YLFramework.Resource
                     _locateWork.Record(ResourceEventKind.Work, succeeded ? ResourceRequestStatus.Succeeded : ResourceRequestStatus.Failed,
                         succeeded ? (ResourceError?)null : ResourceError.LoadFailed, locateObservedLate);
                 }
-                if (_closeRequested)
+                if (_isCloseRequested)
                 {
                     return;
                 }
@@ -448,18 +519,23 @@ namespace YLFramework.Resource
                     throw Error(ResourceError.Unsupported, "The scene requires official default scene/bundled asset data providers.");
                 }
                 // 提交时可能同步收到卸载事件，须先标记这次原生加载，等取到具体场景后再匹配事件。
-                _nativeStarted = true;
-                _activationDeadline = Time.realtimeSinceStartup + _activationTimeoutSeconds;
+                _hasStartedNativeLoad = true;
+                _activationDeadlineSeconds = Time.realtimeSinceStartup + _activationTimeoutSeconds;
                 _loadWork = _trace.StartWork(ResourceEventPhase.SceneLoad);
                 _loadHandle = System.ProvideResourceScene(location, Mode, _activateOnLoad, _priority);
                 if (!_loadHandle.IsValid())
+                {
                     throw new InvalidOperationException("SceneProvider returned an invalid scene load handle.");
+                }
                 _ownsLoadHandle = true;
             }
             catch (Exception error)
             {
-                if (_nativeStarted)
-                    _loadWork.Record(ResourceEventKind.Work, ResourceRequestStatus.Failed, ResourceError.LoadFailed, _loadWaitEnded);
+                if (_hasStartedNativeLoad)
+                {
+                    _loadWork.Record(ResourceEventKind.Work, ResourceRequestStatus.Failed,
+                        ResourceError.LoadFailed, _hasStoppedWaitingForLoad);
+                }
                 BeginClose();
                 FailLoad(error as ResourceException ?? Error(ResourceError.LoadFailed, "Scene loading could not start.", error));
             }
@@ -467,13 +543,15 @@ namespace YLFramework.Resource
             {
                 ReleaseSceneHandle(locations, _locateWork, locateObservedLate);
                 if (!_ownsLoadHandle)
+                {
                     Settle();
+                }
             }
         }
 
         private void ObserveLoad()
         {
-            _loadReady = true;
+            _isLoadReady = true;
             _scene = _loadHandle.Result.Scene;
             _hasScene = _scene != default;
             foreach (var unloaded in _earlyUnloadEvents)
@@ -486,16 +564,18 @@ namespace YLFramework.Resource
             }
             _earlyUnloadEvents.Clear();
 
-            _loadObservedLate = _loadWaitEnded;
+            _isLoadObservationLate = _hasStoppedWaitingForLoad;
             var succeeded = _loadHandle.Status == AsyncOperationStatus.Succeeded;
             _loadWork.Record(ResourceEventKind.Work, succeeded ? ResourceRequestStatus.Succeeded : ResourceRequestStatus.Failed,
-                succeeded ? (ResourceError?)null : ResourceError.LoadFailed, _loadObservedLate);
+                succeeded ? (ResourceError?)null : ResourceError.LoadFailed, _isLoadObservationLate);
             if (!succeeded)
             {
                 BeginClose();
                 FailLoad(Error(ResourceError.LoadFailed, "Scene loading failed.", _loadHandle.OperationException));
                 if (!_hasScene)
+                {
                     Settle();
+                }
                 return;
             }
             if (!_hasScene || !_scene.IsValid() || _unloadedFrame >= 0 || (_activateOnLoad && !_scene.isLoaded))
@@ -503,12 +583,14 @@ namespace YLFramework.Resource
                 BeginClose();
                 FailLoad(Error(ResourceError.SceneUnloaded, "The completed scene did not survive until delivery."));
                 if (!_hasScene)
+                {
                     Settle();
+                }
                 return;
             }
 
-            _activated = _activateOnLoad && _scene.isLoaded;
-            if (!_closeRequested && _loadRequest != null && System.IsAvailable)
+            _isActivated = _activateOnLoad && _scene.isLoaded;
+            if (!_isCloseRequested && _loadRequest != null && System.IsAvailable)
             {
                 var request = _loadRequest;
                 _loadRequest = null;
@@ -528,11 +610,11 @@ namespace YLFramework.Resource
 
         private bool TryStartActivation()
         {
-            if (_activationStarted)
+            if (_hasStartedActivation)
             {
                 return true;
             }
-            _activationStarted = true;
+            _hasStartedActivation = true;
             try
             {
                 var instance = _loadHandle.Result;
@@ -545,7 +627,7 @@ namespace YLFramework.Resource
             }
             catch (Exception error)
             {
-                _activationStarted = false;
+                _hasStartedActivation = false;
                 FailActivation(Error(ResourceError.LoadFailed, "Scene activation failed; ownership is retained.", error));
                 return false;
             }
@@ -563,21 +645,21 @@ namespace YLFramework.Resource
                 {
                     // 已完成的操作无法再次激活仍有效的场景，重试必须重新提交。
                     _activation = null;
-                    _activationStarted = false;
+                    _hasStartedActivation = false;
                 }
                 FailActivation(Error(ResourceError.SceneUnloaded, "Native activation ended without a loaded scene; ownership is retained until its unload event."));
                 return;
             }
-            _activated = true;
+            _isActivated = true;
             CompleteWaiters(_activationWaiters, null);
         }
 
         private void FailActivation(ResourceException error)
         {
-            if (_closeRequested)
+            if (_isCloseRequested)
             {
                 _trace.StartWork(ResourceEventPhase.SceneCleanup).Record(ResourceEventKind.Work,
-                    ResourceRequestStatus.Failed, error.Kind, _loadWaitEnded);
+                    ResourceRequestStatus.Failed, error.Kind, _hasStoppedWaitingForLoad);
             }
             FailRound(error);
         }
@@ -587,14 +669,18 @@ namespace YLFramework.Resource
             if (_unload != null)
             {
                 if (!_unload.isDone)
+                {
                     return;
+                }
                 if (_unloadCompletedFrame < 0)
                 {
                     _unloadCompletedFrame = Time.frameCount;
                     return;
                 }
                 if (Application.isPlaying && Time.frameCount <= _unloadCompletedFrame)
+                {
                     return;
+                }
                 if (_scene.IsValid() && _scene.isLoaded)
                 {
                     _unload = null;
@@ -617,13 +703,13 @@ namespace YLFramework.Resource
                 if (failure != null)
                 {
                     _trace.StartWork(ResourceEventPhase.SceneCleanup).Record(ResourceEventKind.Work,
-                        ResourceRequestStatus.Failed, failure.Kind, _loadWaitEnded);
+                        ResourceRequestStatus.Failed, failure.Kind, _hasStoppedWaitingForLoad);
                     FailRound(failure);
                 }
                 return;
             }
             _unloadWork = _trace.StartWork(ResourceEventPhase.SceneUnload);
-            _unloadSubmitting = true;
+            _isSubmittingUnload = true;
             try
             {
                 _unload = System.SubmitResourceSceneUnload(_scene);
@@ -638,15 +724,17 @@ namespace YLFramework.Resource
             }
             finally
             {
-                _unloadSubmitting = false;
+                _isSubmittingUnload = false;
             }
         }
 
         private void OnSceneUnloaded(Scene scene)
         {
-            if (IsSettled || !_nativeStarted)
+            if (IsSettled || !_hasStartedNativeLoad)
+            {
                 return;
-            if (!_loadReady)
+            }
+            if (!_isLoadReady)
             {
                 _earlyUnloadEvents.Add((scene, Time.frameCount));
             }
@@ -660,11 +748,13 @@ namespace YLFramework.Resource
         private void FailLoad(ResourceException error, ResourceRequestStatus status = ResourceRequestStatus.Failed)
         {
             LastError = error;
-            _loadWaitEnded = true;
+            _hasStoppedWaitingForLoad = true;
             var request = _loadRequest;
             _loadRequest = null;
             if (request == null || request.IsDone)
+            {
                 return;
+            }
             request.SetFailure(status, error);
             request.NotifyCompletion();
         }
@@ -673,11 +763,12 @@ namespace YLFramework.Resource
         {
             if (_unloadWork.Id != 0)
             {
-                _unloadWork.Record(ResourceEventKind.Work, ResourceRequestStatus.Failed, error.Kind, _loadWaitEnded);
+                _unloadWork.Record(ResourceEventKind.Work, ResourceRequestStatus.Failed,
+                    error.Kind, _hasStoppedWaitingForLoad);
                 _unloadWork = default;
             }
             LastError = error;
-            _roundFailed = true;
+            _hasRoundFailure = true;
             var activation = _activationWaiters.ToArray();
             var unload = _unloadWaiters.ToArray();
             _activationWaiters.Clear();
@@ -685,32 +776,40 @@ namespace YLFramework.Resource
             SetWaiters(activation, error);
             SetWaiters(unload, error);
             foreach (var request in activation)
+            {
                 request.NotifyCompletion();
+            }
             foreach (var request in unload)
+            {
                 request.NotifyCompletion();
+            }
         }
 
         private void Settle()
         {
-            if (IsSettled || _releaseFailed)
+            if (IsSettled || _hasReleaseFailure)
+            {
                 return;
-            _unloadWork.Record(ResourceEventKind.Work, ResourceRequestStatus.Succeeded, late: _loadWaitEnded);
+            }
+            _unloadWork.Record(ResourceEventKind.Work, ResourceRequestStatus.Succeeded,
+                late: _hasStoppedWaitingForLoad);
             _unloadWork = default;
             var cleanup = _trace.StartWork(ResourceEventPhase.SceneCleanup);
-            if (_ownsLoadHandle && !_releasedLoadHandle)
+            if (_ownsLoadHandle && !_hasReleasedLoadHandle)
             {
-                _releasedLoadHandle = true;
+                _hasReleasedLoadHandle = true;
                 try
                 {
                     // 原生卸载完成后归还加载产生的唯一引用。
-                    ReleaseSceneHandle(_loadHandle, _loadWork, _loadObservedLate);
+                    ReleaseSceneHandle(_loadHandle, _loadWork, _isLoadObservationLate);
                     _ownsLoadHandle = false;
                     _loadHandle = default;
                 }
                 catch (Exception error)
                 {
-                    cleanup.Record(ResourceEventKind.Work, ResourceRequestStatus.Failed, ResourceError.LoadFailed, _loadWaitEnded);
-                    _releaseFailed = true;
+                    cleanup.Record(ResourceEventKind.Work, ResourceRequestStatus.Failed,
+                        ResourceError.LoadFailed, _hasStoppedWaitingForLoad);
+                    _hasReleaseFailure = true;
                     FailRound(Error(ResourceError.LoadFailed, "Returning the scene load handle failed; its owner is retained for diagnosis.", error));
                     return;
                 }
@@ -722,7 +821,7 @@ namespace YLFramework.Resource
             _tick = null;
             _earlyUnloadEvents.Clear();
             System.ForgetResourceScene(this);
-            cleanup.Record(ResourceEventKind.Work, ResourceRequestStatus.Succeeded, late: _loadWaitEnded);
+            cleanup.Record(ResourceEventKind.Work, ResourceRequestStatus.Succeeded, late: _hasStoppedWaitingForLoad);
             CompleteWaiters(_activationWaiters, Error(ResourceError.SceneUnloaded, "The scene ended before activation could be observed."));
             CompleteWaiters(_unloadWaiters, null);
         }
@@ -748,7 +847,9 @@ namespace YLFramework.Resource
             waiters.Clear();
             SetWaiters(snapshot, error);
             foreach (var request in snapshot)
+            {
                 request.NotifyCompletion();
+            }
         }
 
         private static void SetWaiters(ResourceRequest<bool>[] requests, ResourceException error)
@@ -756,9 +857,13 @@ namespace YLFramework.Resource
             foreach (var request in requests)
             {
                 if (error == null)
+                {
                     request.SetSuccess(true);
+                }
                 else
+                {
                     request.SetFailure(ResourceRequestStatus.Failed, error);
+                }
             }
         }
 

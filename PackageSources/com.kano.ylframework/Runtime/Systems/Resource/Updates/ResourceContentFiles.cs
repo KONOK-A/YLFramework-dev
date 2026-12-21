@@ -52,7 +52,7 @@ namespace YLFramework.Resource
         private readonly object _gate = new();
         private readonly Dictionary<string, (string Path, FileStream Pin)> _files = new(StringComparer.Ordinal);
         private readonly Dictionary<string, IDisposable> _directories = new(StringComparer.OrdinalIgnoreCase);
-        private bool _closed;
+        private bool _isClosed;
 
         internal ResourceContentFiles(string settingsPath)
         {
@@ -73,7 +73,9 @@ namespace YLFramework.Resource
         public string GetPath(string route)
         {
             if (!TryGetPath(route, out var path))
+            {
                 throw new ResourceException(ResourceError.SourceUnavailable, "The signed route has no verified local file: " + route);
+            }
             return path;
         }
 
@@ -86,7 +88,7 @@ namespace YLFramework.Resource
         {
             lock (_gate)
             {
-                if (!_closed && _files.TryGetValue(route, out var entry))
+                if (!_isClosed && _files.TryGetValue(route, out var entry))
                 {
                     path = entry.Path;
                     return true;
@@ -102,7 +104,9 @@ namespace YLFramework.Resource
             {
                 var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var entry in _files.Values)
+                {
                     paths.Add(entry.Path);
+                }
                 return paths;
             }
         }
@@ -115,20 +119,28 @@ namespace YLFramework.Resource
         public FileStream OpenRead(string route)
         {
             lock (_gate)
+            {
                 return ResourceContentFileIO.OpenRead(GetPath(route));
+            }
         }
 
         internal void Pin(ResourceContentArtifact artifact, string path, CancellationToken cancellation)
         {
             lock (_gate)
             {
-                if (_closed)
+                if (_isClosed)
+                {
                     throw new ObjectDisposedException(nameof(ResourceContentFiles));
+                }
                 if (_files.ContainsKey(artifact.Route))
+                {
                     return;
+                }
                 string directory = Path.GetDirectoryName(path);
                 if (!_directories.ContainsKey(directory))
+                {
                     _directories.Add(directory, ResourceContentFileIO.PinDirectory(directory, false));
+                }
             }
 
             var stream = ResourceContentFileIO.OpenRead(path);
@@ -137,10 +149,14 @@ namespace YLFramework.Resource
                 ResourceContentFileIO.RequireIdentity(stream, artifact.Length, artifact.Sha256, cancellation);
                 lock (_gate)
                 {
-                    if (_closed)
+                    if (_isClosed)
+                    {
                         throw new ObjectDisposedException(nameof(ResourceContentFiles));
+                    }
                     if (_files.ContainsKey(artifact.Route))
+                    {
                         return;
+                    }
                     _files.Add(artifact.Route, (path, stream));
                     stream = null;
                 }
@@ -155,14 +171,20 @@ namespace YLFramework.Resource
         {
             lock (_gate)
             {
-                if (_closed)
+                if (_isClosed)
+                {
                     return;
-                _closed = true;
+                }
+                _isClosed = true;
                 foreach (var file in _files.Values)
+                {
                     file.Pin.Dispose();
+                }
                 _files.Clear();
                 foreach (var directory in _directories.Values)
+                {
                     directory.Dispose();
+                }
                 _directories.Clear();
             }
         }
@@ -189,8 +211,19 @@ namespace YLFramework.Resource
         [StructLayout(LayoutKind.Sequential)]
         private struct FileInformation
         {
-            internal uint Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
-            internal uint VolumeSerial, SizeHigh, SizeLow, Links, FileIndexHigh, FileIndexLow;
+            internal uint Attributes;
+            internal uint CreationLow;
+            internal uint CreationHigh;
+            internal uint AccessLow;
+            internal uint AccessHigh;
+            internal uint WriteLow;
+            internal uint WriteHigh;
+            internal uint VolumeSerial;
+            internal uint SizeHigh;
+            internal uint SizeLow;
+            internal uint Links;
+            internal uint FileIndexHigh;
+            internal uint FileIndexLow;
         }
 
         [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
@@ -212,11 +245,15 @@ namespace YLFramework.Resource
         internal static IDisposable PinDirectory(string path, bool create)
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT || IntPtr.Size != 8)
+            {
                 throw new PlatformNotSupportedException("Resource content updates require local Win64 file storage.");
+            }
             var full = Path.GetFullPath(path);
             var volume = Path.GetPathRoot(full);
             if (volume.Length != 3 || volume[1] != ':')
+            {
                 throw new InvalidDataException("Resource content storage must use a local drive.");
+            }
 
             var pins = new DirectoryPins();
             try
@@ -227,7 +264,9 @@ namespace YLFramework.Resource
                 {
                     current = Path.Combine(current, part);
                     if (create && !Directory.Exists(current))
+                    {
                         Directory.CreateDirectory(current);
+                    }
                     pins.Handles.Add(OpenChecked(current, true));
                 }
                 return pins;
@@ -259,7 +298,9 @@ namespace YLFramework.Resource
         {
             using var file = AsStream(OpenChecked(stage, false, GenericRead | DeleteAccess, 0), FileAccess.Read);
             if (expectedStage.HasValue && ReadFileIdentity(file) != expectedStage.Value)
+            {
                 throw new InvalidDataException("The identity of the staged content changed before publication.");
+            }
             RequireIdentity(file, length, sha256, cancellation);
             cancellation.ThrowIfCancellationRequested();
             RenameOpenedStage(file, destination, replace: true);
@@ -270,7 +311,9 @@ namespace YLFramework.Resource
         {
             using var file = AsStream(OpenChecked(stage, false, GenericRead | DeleteAccess, 0), FileAccess.Read);
             if (ReadFileIdentity(file) != expectedStage)
+            {
                 throw new InvalidDataException("The identity of the staged record changed before publication.");
+            }
             RenameOpenedStage(file, destination, replace: false);
             return ReadFileStamp(file);
         }
@@ -285,7 +328,9 @@ namespace YLFramework.Resource
             Buffer.BlockCopy(name, 0, information, 20, name.Length);
 
             if (!SetFileRenameInformation(file.SafeFileHandle, FileRenameInfo, information, (uint)information.Length))
+            {
                 throw new IOException("Could not publish the verified staged file.", new Win32Exception(Marshal.GetLastWin32Error()));
+            }
         }
 
         private static FileStream AsStream(SafeFileHandle file, FileAccess access)
@@ -326,7 +371,9 @@ namespace YLFramework.Resource
         private static (long Length, ulong File, uint Volume, ulong Created, ulong Written) ReadFileStamp(SafeFileHandle file)
         {
             if (!GetFileInformationByHandle(file, out var info) || !HasSafeIdentity(info, false))
+            {
                 throw new IOException("A content file changed identity during inspection.");
+            }
             return (checked((long)Combine(info.SizeHigh, info.SizeLow)), Combine(info.FileIndexHigh, info.FileIndexLow),
                 info.VolumeSerial, Combine(info.CreationHigh, info.CreationLow), Combine(info.WriteHigh, info.WriteLow));
         }
@@ -342,7 +389,9 @@ namespace YLFramework.Resource
             {
                 using var file = AsStream(OpenChecked(path, false, GenericRead | DeleteAccess, 0), FileAccess.Read);
                 if (!ownsFile(file))
+                {
                     return false;
+                }
                 cancellation.ThrowIfCancellationRequested();
                 byte delete = 1;
                 return SetFileInformationByHandle(file.SafeFileHandle, FileDispositionInfo, ref delete, sizeof(byte)) ||
@@ -376,7 +425,9 @@ namespace YLFramework.Resource
                 var code = Marshal.GetLastWin32Error();
                 file.Dispose();
                 if (code == 2 || code == 3)
+                {
                     throw new FileNotFoundException("A required content path is missing.", path);
+                }
                 throw new IOException("Could not lock a resource content path.", new Win32Exception(code));
             }
             if (!GetFileInformationByHandle(file, out var information) || !HasSafeIdentity(information, directory))
@@ -399,7 +450,9 @@ namespace YLFramework.Resource
         internal static void RequireIdentity(FileStream stream, long length, string sha256, CancellationToken cancellation)
         {
             if (stream.Length != length || Hash(stream, cancellation) != sha256)
+            {
                 throw new InvalidDataException("A content file differs from its signed length or SHA-256.");
+            }
             stream.Position = 0;
         }
 
@@ -444,7 +497,9 @@ namespace YLFramework.Resource
                 finally
                 {
                     if (disposing)
+                    {
                         _owned.Dispose();
+                    }
                 }
             }
         }
@@ -456,7 +511,9 @@ namespace YLFramework.Resource
             public void Dispose()
             {
                 for (var index = Handles.Count - 1; index >= 0; index--)
+                {
                     Handles[index].Dispose();
+                }
                 Handles.Clear();
             }
         }

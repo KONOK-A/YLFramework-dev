@@ -79,7 +79,9 @@ namespace YLFramework.Pooling
             foreach (var instance in _queue)
             {
                 if (instance)
+                {
                     count++;
+                }
             }
             return count;
         }

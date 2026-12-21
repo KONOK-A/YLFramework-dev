@@ -39,7 +39,7 @@ namespace YLFramework.Extensions
                 transform.rotation = Quaternion.identity;
                 transform.localScale = Vector3.one;
             }
-            return self as T;
+            return self;
         }
 
         #endregion
@@ -52,21 +52,21 @@ namespace YLFramework.Extensions
         /// <returns>原组件。</returns>
         public static T Position<T>(this T self, Vector3 position) where T : Component
         {
-            Transform t = self.transform;
-            if (t != null)
+            var transform = self.transform;
+            if (transform != null)
             {
-                t.position = position;
+                transform.position = position;
             }
 
-            return self as T;
+            return self;
         }
         /// <summary>读取组件所在对象的世界位置。</summary>
         /// <param name="self">提供变换的组件。</param>
         /// <returns>世界坐标，取得的 Transform 无效时为零向量。</returns>
         public static Vector3 Position(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.position : Vector3.zero;
+            var transform = self.transform;
+            return transform != null ? transform.position : Vector3.zero;
         }
         /// <summary>按三个分量设置世界位置。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -88,8 +88,8 @@ namespace YLFramework.Extensions
         /// <returns>世界位置的 x、y 分量，取得的 Transform 无效时为零向量。</returns>
         public static Vector2 Position2D(this Component self)
         {
-            var t = self.transform;
-            return t != null ? new Vector2(self.PositionX(), self.PositionY()) : Vector2.zero;
+            var transform = self.transform;
+            return transform != null ? new Vector2(self.PositionX(), self.PositionY()) : Vector2.zero;
         }
         /// <summary>以二维向量设置世界位置，保持世界 z。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -115,13 +115,13 @@ namespace YLFramework.Extensions
         /// <returns>原组件。</returns>
         public static T Position2D<T>(this T self, float x, float y) where T : Component
         {
-            Transform t = self.transform;
-            if (t != null)
+            var transform = self.transform;
+            if (transform != null)
             {
-                var currentPosition = t.position;
+                var currentPosition = transform.position;
                 currentPosition.x = x;
                 currentPosition.y = y;
-                t.position = currentPosition;
+                transform.position = currentPosition;
             }
             return self;
         }
@@ -132,15 +132,15 @@ namespace YLFramework.Extensions
         /// <returns>原组件。</returns>
         public static T PositionX<T>(this T self, float x) where T : Component
         {
-            var t = self.transform;
-            if (t != null)
+            var transform = self.transform;
+            if (transform != null)
             {
-                var position = t.position;
+                var position = transform.position;
                 position.x = x;
-                t.position = position;
+                transform.position = position;
             }
 
-            return self as T;
+            return self;
         }
         /// <summary>用当前世界 x 计算新值，再写回调用前读取的位置。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -162,8 +162,8 @@ namespace YLFramework.Extensions
         /// <returns>世界 X 坐标，取得的 Transform 无效时为 0。</returns>
         public static float PositionX(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.position.x : 0;
+            var transform = self.transform;
+            return transform != null ? transform.position.x : 0;
         }
         /// <summary>只修改世界位置的 y 分量。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -172,14 +172,14 @@ namespace YLFramework.Extensions
         /// <returns>原组件。</returns>
         public static T PositionY<T>(this T self, float y) where T : Component
         {
-            var t = self.transform;
-            if (t != null)
+            var transform = self.transform;
+            if (transform != null)
             {
-                var position = t.position;
+                var position = transform.position;
                 position.y = y;
-                t.position = position;
+                transform.position = position;
             }
-            return self as T;
+            return self;
         }
         /// <summary>用当前世界 y 计算新值，再写回调用前读取的位置。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -201,8 +201,8 @@ namespace YLFramework.Extensions
         /// <returns>世界 Y 坐标，取得的 Transform 无效时为 0。</returns>
         public static float PositionY(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.position.y : 0;
+            var transform = self.transform;
+            return transform != null ? transform.position.y : 0;
         }
         /// <summary>只修改世界位置的 z 分量。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -211,14 +211,14 @@ namespace YLFramework.Extensions
         /// <returns>原组件。</returns>
         public static T PositionZ<T>(this T self, float z) where T : Component
         {
-            var t = self.transform;
-            if (t != null)
+            var transform = self.transform;
+            if (transform != null)
             {
-                var position = t.position;
+                var position = transform.position;
                 position.z = z;
-                t.position = position;
+                transform.position = position;
             }
-            return self as T;
+            return self;
         }
         /// <summary>仅当组件存活时计算并写回新的世界 z。</summary>
         /// <typeparam name="T">调用扩展的组件类型。</typeparam>
@@ -240,8 +240,8 @@ namespace YLFramework.Extensions
         /// <returns>世界 Z 坐标，取得的 Transform 无效时为 0。</returns>
         public static float PositionZ(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.position.z : 0;
+            var transform = self.transform;
+            return transform != null ? transform.position.z : 0;
         }
         /// <summary>以三维向量设置相对父级的位置。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -250,12 +250,12 @@ namespace YLFramework.Extensions
         /// <returns>原组件。</returns>
         public static T LocalPosition<T>(this T self, Vector3 localPosition) where T : Component
         {
-            var t = self.transform;
-            if (t != null)
+            var transform = self.transform;
+            if (transform != null)
             {
-                t.localPosition = localPosition;
+                transform.localPosition = localPosition;
             }
-            return self as T;
+            return self;
         }
         /// <summary>按三个分量设置相对父级的位置。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -277,16 +277,16 @@ namespace YLFramework.Extensions
         /// <returns>局部坐标，取得的 Transform 无效时为零向量。</returns>
         public static Vector3 LocalPosition(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.localPosition : Vector3.zero;
+            var transform = self.transform;
+            return transform != null ? transform.localPosition : Vector3.zero;
         }
         /// <summary>读取相对父级的平面位置。</summary>
         /// <param name="self">提供变换的组件。</param>
         /// <returns>局部位置的 x、y 分量，取得的 Transform 无效时为零向量。</returns>
         public static Vector2 LocalPosition2D(this Component self)
         {
-            Transform t = self.transform;
-            return t != null ? new Vector2(t.localPosition.x, t.localPosition.y) : Vector2.zero;
+            var transform = self.transform;
+            return transform != null ? new Vector2(transform.localPosition.x, transform.localPosition.y) : Vector2.zero;
         }
         /// <summary>设置局部位置的 x、y，保持局部 z。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -296,13 +296,13 @@ namespace YLFramework.Extensions
         /// <returns>原组件。</returns>
         public static T LocalPosition2D<T>(this T self, float x, float y) where T : Component
         {
-            Transform t = self.transform;
-            if (t != null)
+            var transform = self.transform;
+            if (transform != null)
             {
-                var currentLocalPosition = t.localPosition;
+                var currentLocalPosition = transform.localPosition;
                 currentLocalPosition.x = x;
                 currentLocalPosition.y = y;
-                t.localPosition = currentLocalPosition;
+                transform.localPosition = currentLocalPosition;
             }
             return self;
         }
@@ -313,22 +313,22 @@ namespace YLFramework.Extensions
         /// <returns>原组件。</returns>
         public static T LocalPositionX<T>(this T self, float x) where T : Component
         {
-            var t = self.transform;
-            if (t != null)
+            var transform = self.transform;
+            if (transform != null)
             {
-                var localPosition = t.localPosition;
+                var localPosition = transform.localPosition;
                 localPosition.x = x;
-                t.localPosition = localPosition;
+                transform.localPosition = localPosition;
             }
-            return self as T;
+            return self;
         }
         /// <summary>读取相对父级的横坐标。</summary>
         /// <param name="self">提供变换的组件。</param>
         /// <returns>局部 X 坐标，取得的 Transform 无效时为 0。</returns>
         public static float LocalPositionX(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.localPosition.x : 0;
+            var transform = self.transform;
+            return transform != null ? transform.localPosition.x : 0;
         }
         /// <summary>只修改局部位置的 y 分量。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -337,22 +337,22 @@ namespace YLFramework.Extensions
         /// <returns>原组件。</returns>
         public static T LocalPositionY<T>(this T self, float y) where T : Component
         {
-            var t = self.transform;
-            if (t != null)
+            var transform = self.transform;
+            if (transform != null)
             {
-                var localPosition = t.localPosition;
+                var localPosition = transform.localPosition;
                 localPosition.y = y;
-                t.localPosition = localPosition;
+                transform.localPosition = localPosition;
             }
-            return self as T;
+            return self;
         }
         /// <summary>读取相对父级的纵坐标。</summary>
         /// <param name="self">提供变换的组件。</param>
         /// <returns>局部 Y 坐标，取得的 Transform 无效时为 0。</returns>
         public static float LocalPositionY(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.localPosition.y : 0;
+            var transform = self.transform;
+            return transform != null ? transform.localPosition.y : 0;
         }
         /// <summary>只修改局部位置的 z 分量。</summary>
         /// <typeparam name="T">随对象移动的组件类型。</typeparam>
@@ -361,22 +361,22 @@ namespace YLFramework.Extensions
         /// <returns>原组件。</returns>
         public static T LocalPositionZ<T>(this T self, float z) where T : Component
         {
-            var t = self.transform;
-            if (t != null)
+            var transform = self.transform;
+            if (transform != null)
             {
-                var localPosition = t.localPosition;
+                var localPosition = transform.localPosition;
                 localPosition.z = z;
-                t.localPosition = localPosition;
+                transform.localPosition = localPosition;
             }
-            return self as T;
+            return self;
         }
         /// <summary>读取局部位置的 z 分量。</summary>
         /// <param name="self">提供变换的组件。</param>
         /// <returns>局部 Z 坐标，取得的 Transform 无效时为 0。</returns>
         public static float LocalPositionZ(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.localPosition.z : 0;
+            var transform = self.transform;
+            return transform != null ? transform.localPosition.z : 0;
         }
 
 
@@ -463,8 +463,8 @@ namespace YLFramework.Extensions
         /// <returns>世界 X 轴角度，单位为度，取得的 Transform 无效时为 0。</returns>
         public static float EulerAnglesX(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.eulerAngles.x : 0;
+            var transform = self.transform;
+            return transform != null ? transform.eulerAngles.x : 0;
         }
 
 
@@ -484,8 +484,8 @@ namespace YLFramework.Extensions
         /// <returns>世界 Y 轴角度，单位为度，取得的 Transform 无效时为 0。</returns>
         public static float EulerAnglesY(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.eulerAngles.y : 0;
+            var transform = self.transform;
+            return transform != null ? transform.eulerAngles.y : 0;
         }
 
         /// <summary>替换世界欧拉角的 z 分量后写回旋转。</summary>
@@ -504,8 +504,8 @@ namespace YLFramework.Extensions
         /// <returns>世界 Z 轴角度，单位为度，取得的 Transform 无效时为 0。</returns>
         public static float EulerAnglesZ(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.eulerAngles.z : 0;
+            var transform = self.transform;
+            return transform != null ? transform.eulerAngles.z : 0;
         }
 
         /// <summary>以欧拉角读取相对父级的旋转。</summary>
@@ -546,8 +546,8 @@ namespace YLFramework.Extensions
         /// <returns>局部 Z 轴角度，单位为度，取得的 Transform 无效时为 0。</returns>
         public static float LocalEulerAnglesZ(this Component self)
         {
-            var t = self.transform;
-            return t != null ? t.localEulerAngles.z : 0;
+            var transform = self.transform;
+            return transform != null ? transform.localEulerAngles.z : 0;
         }
 
         #endregion
@@ -945,14 +945,14 @@ namespace YLFramework.Extensions
         /// <typeparam name="T">父对象上的组件类型。</typeparam>
         /// <param name="self">提供新父变换的组件。</param>
         /// <param name="child">要改挂到组件所在对象下的子对象。</param>
-        /// <param name="isLastOrFirstSibling">true 放在末尾，false 放在开头。</param>
+        /// <param name="placeLast">true 放在末尾，false 放在开头。</param>
         /// <returns>原组件。</returns>
-        public static T AddChild<T>(this T self, Transform child, bool isLastOrFirstSibling) where T : Component
+        public static T AddChild<T>(this T self, Transform child, bool placeLast) where T : Component
         {
             if (self.transform != null)
             {
                 child.parent = self.transform;
-                if (isLastOrFirstSibling)
+                if (placeLast)
                 {
                     child.SetAsLastSibling();
                 }

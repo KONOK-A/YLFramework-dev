@@ -24,7 +24,7 @@ namespace YLFramework.Overlap
         }
         private PhysicsShapeGroup2D _group;
         private Point[] _vertices;
-        private bool _inUse;
+        private bool _isInUse;
         private const double Roundoff = 2.2204460492503131e-16;
 
         /// <summary>为连续多次扇区查询预留单个原生形状槽和顶点存储。</summary>
@@ -63,7 +63,7 @@ namespace YLFramework.Overlap
         /// <exception cref="InvalidOperationException">工作区仍在查询中。</exception>
         public void Dispose()
         {
-            if (_inUse)
+            if (_isInUse)
             {
                 throw new InvalidOperationException("Cannot dispose a workspace during its query.");
             }
@@ -77,17 +77,17 @@ namespace YLFramework.Overlap
             {
                 throw new ObjectDisposedException(nameof(OverlapQueryWorkspace2D));
             }
-            if (_inUse)
+            if (_isInUse)
             {
                 throw new InvalidOperationException("A workspace cannot be shared by reentrant queries.");
             }
-            _inUse = true;
+            _isInUse = true;
         }
 
         internal void End()
         {
             _group.Clear();
-            _inUse = false;
+            _isInUse = false;
         }
 
         internal bool TryBroadRadius(float outerRadius, out float radius)
@@ -157,9 +157,9 @@ namespace YLFramework.Overlap
                 return OverlapQueryInvalidationReason.GeometryBudgetExceeded;
             }
             var region = new Region(sector, GeometryTolerance);
-            double rotation = (sector.RotationDegrees % 360d) * (Math.PI / 180d);
-            double cosine = Math.Cos(rotation);
-            double sine = Math.Sin(rotation);
+            double rotationRadians = (sector.RotationDegrees % 360d) * (Math.PI / 180d);
+            double cosine = Math.Cos(rotationRadians);
+            double sine = Math.Sin(rotationRadians);
             for (int i = 0; i < shapeCount; i++)
             {
                 int read;
@@ -243,30 +243,31 @@ namespace YLFramework.Overlap
                 double squaredMargin = margin * margin;
                 if (shape.shapeType == PhysicsShapeType2D.Circle)
                 {
-                    double distance = region.PointDistanceSquared(_vertices[0]);
-                    if (double.IsNaN(distance) || double.IsInfinity(distance))
+                    double distanceSquared = region.PointDistanceSquared(_vertices[0]);
+                    if (double.IsNaN(distanceSquared) || double.IsInfinity(distanceSquared))
                     {
                         return OverlapQueryInvalidationReason.InvalidGeometry;
                     }
-                    hit |= distance <= squaredMargin;
+                    hit |= distanceSquared <= squaredMargin;
                 }
                 else
                 {
                     int segments = shape.shapeType == PhysicsShapeType2D.Polygon ? count : count - 1;
                     for (int j = 0; j < segments; j++)
                     {
-                        double distance = region.SegmentDistanceSquared(_vertices[j], _vertices[(j + 1) % count]);
-                        if (double.IsNaN(distance) || double.IsInfinity(distance))
+                        double distanceSquared = region.SegmentDistanceSquared(
+                            _vertices[j], _vertices[(j + 1) % count]);
+                        if (double.IsNaN(distanceSquared) || double.IsInfinity(distanceSquared))
                         {
                             return OverlapQueryInvalidationReason.InvalidGeometry;
                         }
-                        hit |= distance <= squaredMargin;
+                        hit |= distanceSquared <= squaredMargin;
                     }
                     if (shape.shapeType == PhysicsShapeType2D.Polygon)
                     {
                         double area = 0;
-                        bool positive = false;
-                        bool negative = false;
+                        bool hasPositiveSide = false;
+                        bool hasNegativeSide = false;
                         var representative = new Point(((double)sector.InnerRadius + sector.OuterRadius) * 0.5d, 0);
                         for (int j = 0; j < count; j++)
                         {
@@ -274,15 +275,15 @@ namespace YLFramework.Overlap
                             var b = _vertices[(j + 1) % count];
                             area += Point.Cross(a, b);
                             double side = Point.Cross(b - a, representative - a);
-                            positive |= side > 0;
-                            negative |= side < 0;
+                            hasPositiveSide |= side > 0;
+                            hasNegativeSide |= side < 0;
                         }
                         if (area == 0)
                         {
                             return OverlapQueryInvalidationReason.InvalidGeometry;
                         }
                         // 凸多边形可能完全包住扇区而边界互不相交。再检查扇区中线上的代表点是否位于各边同一侧。
-                        hit |= !(positive && negative);
+                        hit |= !(hasPositiveSide && hasNegativeSide);
                     }
                 }
             }
@@ -333,8 +334,8 @@ namespace YLFramework.Overlap
             // 无法在容差预算内判定的消去误差或区间关系用 NaN 传回。上层将整次查询标为失效，不能当成未命中。
             private readonly double _outer;
             private readonly double _inner;
-            private readonly double _halfAngle;
-            private readonly bool _full;
+            private readonly double _halfAngleRadians;
+            private readonly bool _isFullCircle;
             private readonly Point _start;
             private readonly Point _end;
             private readonly double _precisionBudget;
@@ -343,14 +344,15 @@ namespace YLFramework.Overlap
             {
                 _outer = sector.OuterRadius;
                 _inner = sector.InnerRadius;
-                _halfAngle = sector.AngleDegrees * (Math.PI / 360d);
-                _full = sector.AngleDegrees == 360;
-                _start = new Point(Math.Cos(_halfAngle), -Math.Sin(_halfAngle));
+                _halfAngleRadians = sector.AngleDegrees * (Math.PI / 360d);
+                _isFullCircle = sector.AngleDegrees == 360;
+                _start = new Point(Math.Cos(_halfAngleRadians), -Math.Sin(_halfAngleRadians));
                 _end = new Point(_start.X, -_start.Y);
                 _precisionBudget = tolerance / 16d;
             }
 
-            private bool InAngle(Point point) => _full || Math.Abs(Math.Atan2(point.Y, point.X)) <= _halfAngle;
+            private bool InAngle(Point point) =>
+                _isFullCircle || Math.Abs(Math.Atan2(point.Y, point.X)) <= _halfAngleRadians;
 
             internal double PointDistanceSquared(Point point)
             {
@@ -364,7 +366,7 @@ namespace YLFramework.Overlap
                 {
                     distance = Math.Min(distance, PointArcDistanceSquared(point, _inner));
                 }
-                if (!_full)
+                if (!_isFullCircle)
                 {
                     distance = Math.Min(distance, PointSegmentDistanceSquared(point, _start * _inner, _start * _outer));
                     distance = Math.Min(distance, PointSegmentDistanceSquared(point, _end * _inner, _end * _outer));
@@ -403,7 +405,7 @@ namespace YLFramework.Overlap
                         return 0;
                     }
                 }
-                if (!_full)
+                if (!_isFullCircle)
                 {
                     distance = Math.Min(distance, SegmentSegmentDistanceSquared(a, b, _start * _inner, _start * _outer));
                     if (distance == 0)

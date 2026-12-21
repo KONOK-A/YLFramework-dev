@@ -91,12 +91,12 @@ namespace YLFramework.Core
                 manager.ReleaseOwnedInput();
                 foreach (var state in new List<PanelState>(manager._states.Values))
                 {
-                    state.Input.Restore(true);
+                    state.Input.Restore(endSession: true);
                 }
                 manager._states.Clear();
                 foreach (var input in manager._backgrounds.Values)
                 {
-                    input.Restore(true);
+                    input.Restore(endSession: true);
                 }
                 manager._backgrounds.Clear();
                 manager._registeredRoots.Clear();

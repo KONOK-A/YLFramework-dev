@@ -33,7 +33,7 @@ namespace YLFramework.Audio
             internal bool IsDone;
             internal int Users;
             internal float Progress;
-            internal double IdleAt;
+            internal double IdleSinceSeconds;
             internal readonly List<Waiter> Waiters = new List<Waiter>();
         }
         /// <summary>已交付 Clip 租约对应的一份缓存使用责任。</summary>
@@ -272,7 +272,7 @@ namespace YLFramework.Audio
             entry.Users--;
             if (entry.Users == 0)
             {
-                entry.IdleAt = Time.realtimeSinceStartupAsDouble;
+                entry.IdleSinceSeconds = Time.realtimeSinceStartupAsDouble;
                 if (entry.IsDone)
                 {
                     RetireOrCache(entry);
@@ -307,45 +307,45 @@ namespace YLFramework.Audio
             entry.Resource?.ReleaseSafely();
         }
         /// <summary>按闲置时长和容量淘汰最早闲置的条目，不淘汰仍有等待者或使用者的资源。</summary>
-        internal void Tick(double now)
+        internal void Tick(double nowSeconds)
         {
             if (_isClosed || _entries.Count == 0)
             {
                 return;
             }
 
-            var count = 0;
-            var expired = false;
+            var idleCount = 0;
+            var hasExpiredEntries = false;
             foreach (var entry in _entries.Values)
             {
                 if (entry.IsDone && entry.Users == 0)
                 {
-                    count++;
-                    expired |= now - entry.IdleAt >= AudioKit.ClipCacheIdleSeconds;
+                    idleCount++;
+                    hasExpiredEntries |= nowSeconds - entry.IdleSinceSeconds >= AudioKit.ClipCacheIdleSeconds;
                 }
             }
 
-            if (!expired && count <= AudioKit.ClipCacheCapacity)
+            if (!hasExpiredEntries && idleCount <= AudioKit.ClipCacheCapacity)
             {
                 return;
             }
 
-            var idle = new List<Entry>();
+            var idleEntries = new List<Entry>();
             foreach (var entry in _entries.Values)
             {
                 if (entry.IsDone && entry.Users == 0)
                 {
-                    idle.Add(entry);
+                    idleEntries.Add(entry);
                 }
             }
 
-            idle.Sort((a, b) => a.IdleAt.CompareTo(b.IdleAt));
-            var excess = idle.Count - AudioKit.ClipCacheCapacity;
-            for (var i = 0; i < idle.Count; i++)
+            idleEntries.Sort((a, b) => a.IdleSinceSeconds.CompareTo(b.IdleSinceSeconds));
+            var excess = idleEntries.Count - AudioKit.ClipCacheCapacity;
+            for (var i = 0; i < idleEntries.Count; i++)
             {
-                if (i < excess || now - idle[i].IdleAt >= AudioKit.ClipCacheIdleSeconds)
+                if (i < excess || nowSeconds - idleEntries[i].IdleSinceSeconds >= AudioKit.ClipCacheIdleSeconds)
                 {
-                    Remove(idle[i]);
+                    Remove(idleEntries[i]);
                 }
             }
         }

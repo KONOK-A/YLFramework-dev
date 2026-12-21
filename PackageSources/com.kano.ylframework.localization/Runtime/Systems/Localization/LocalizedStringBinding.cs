@@ -22,9 +22,9 @@ namespace YLFramework.Localization
         private Action<AsyncOperationHandle<LocalizedStringDatabase.TableEntryResult>> _completed;
         private int _generation;
         private string _value;
-        private bool _isPending;
+        private bool _hasPendingValue;
         private Locale _locale;
-        private bool _cleanupComplete;
+        private bool _isCleanupComplete;
 
         /// <summary>当前语言的字符串已完成加载和格式化。官方缺译策略允许的空输出也可就绪。</summary>
         public bool IsReady
@@ -106,18 +106,30 @@ namespace YLFramework.Localization
         {
             _session.CheckActive();
             if (IsDisposed)
+            {
                 throw new ObjectDisposedException(nameof(LocalizedStringBinding));
+            }
             if (source == null)
+            {
                 throw new ArgumentNullException(nameof(source));
+            }
             if (string.IsNullOrWhiteSpace(name))
+            {
                 throw new ArgumentException("A variable needs a name.", nameof(name));
+            }
             foreach (var character in name)
+            {
                 if (char.IsWhiteSpace(character))
+                {
                     throw new ArgumentException("Variable names cannot contain whitespace.", nameof(name));
+                }
+            }
             if (_template.ContainsKey(name))
             {
                 if (!_variables.TryGetValue(name, out var existing) || !existing.IsDisposed)
+                {
                     throw new ArgumentException("The local variable already exists: " + name, nameof(name));
+                }
                 existing.Dispose();
                 _template.Remove(name);
             }
@@ -127,7 +139,9 @@ namespace YLFramework.Localization
                 _template.Add(name, variable);
                 _variables[name] = variable;
                 if (_reference != null)
+                {
                     Refresh(_locale);
+                }
                 return variable;
             }
             catch
@@ -152,7 +166,9 @@ namespace YLFramework.Localization
             };
             // 参数列表独立复制，已有变量仍借用原实例，确保共享变量后续变化仍能参与官方格式化。
             foreach (var variable in (IEnumerable<KeyValuePair<string, IVariable>>)source)
+            {
                 result.Add(variable.Key, variable.Value);
+            }
             return result;
         }
 
@@ -161,12 +177,14 @@ namespace YLFramework.Localization
         internal void Refresh(Locale locale)
         {
             if (IsDisposed)
+            {
                 return;
+            }
             _locale = locale;
             ClearReference();
             IsReady = false;
             Error = null;
-            _isPending = false;
+            _hasPendingValue = false;
             var generation = ++_generation;
             _session.NotifyChanged();
             try
@@ -175,11 +193,13 @@ namespace YLFramework.Localization
                 _changed = value =>
                 {
                     if (IsDisposed || generation != _generation)
+                    {
                         return;
+                    }
                     _value = value;
                     Error = null;
                     IsReady = true;
-                    _isPending = true;
+                    _hasPendingValue = true;
                     _session.NotifyChanged();
                 };
                 // 缺译时官方策略可能正常交付空串，加载失败时则可能没有变化通知。分别跟踪交付标记和加载句柄的终态。
@@ -188,45 +208,65 @@ namespace YLFramework.Localization
                 if (!operation.IsValid())
                 {
                     if (!IsReady)
+                    {
                         Fail(new InvalidOperationException("The String Table entry could not be loaded."));
+                    }
                     return;
                 }
                 _monitor = Addressables.ResourceManager.Acquire(operation);
                 _completed = result =>
                 {
                     if (IsDisposed || generation != _generation)
+                    {
                         return;
+                    }
                     if (result.Status != AsyncOperationStatus.Succeeded)
+                    {
                         Fail(result.OperationException ?? new InvalidOperationException("String Table loading failed."));
+                    }
                     else if (!IsReady)
+                    {
                         Fail(new FormatException("The String Table entry did not produce a localized value."));
+                    }
                 };
                 if (_monitor.IsDone)
+                {
                     _completed(_monitor);
+                }
                 else
+                {
                     _monitor.Completed += _completed;
+                }
             }
-            catch (Exception error) { Fail(error); }
+            catch (Exception error)
+            {
+                Fail(error);
+            }
         }
 
         private void Fail(Exception error)
         {
             Error = error;
             IsReady = false;
-            _isPending = false;
+            _hasPendingValue = false;
             _session.NotifyChanged();
         }
 
         void ILocalizationBinding.Commit()
         {
-            if (IsDisposed || !IsReady || !_isPending)
+            if (IsDisposed || !IsReady || !_hasPendingValue)
+            {
                 return;
-            _isPending = false;
+            }
+            _hasPendingValue = false;
             try
             {
                 _apply(_value);
             }
-            catch (Exception error) { Fail(error); }
+            catch (Exception error)
+            {
+                Fail(error);
+            }
         }
 
         private void ClearReference()
@@ -254,8 +294,10 @@ namespace YLFramework.Localization
         /// <exception cref="AggregateException">至少一项清理失败。</exception>
         public void Dispose()
         {
-            if (_cleanupComplete)
+            if (_isCleanupComplete)
+            {
                 return;
+            }
             _session.CheckThread();
             IsDisposed = true;
             ++_generation;
@@ -264,24 +306,35 @@ namespace YLFramework.Localization
             {
                 ClearReference();
             }
-            catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
+            catch (Exception error)
+            {
+                (errors ??= new List<Exception>()).Add(error);
+            }
             foreach (var variable in _variables.Values)
             {
                 try
                 {
                     variable.Dispose();
                 }
-                catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
+                catch (Exception error)
+                {
+                    (errors ??= new List<Exception>()).Add(error);
+                }
             }
             try
             {
                 ((IDisposable)_template).Dispose();
             }
-            catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
+            catch (Exception error)
+            {
+                (errors ??= new List<Exception>()).Add(error);
+            }
             IsReady = false;
             if (errors != null)
+            {
                 throw new AggregateException(errors);
-            _cleanupComplete = true;
+            }
+            _isCleanupComplete = true;
             _session.Remove(this);
         }
     }

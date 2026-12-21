@@ -196,7 +196,7 @@ namespace YLFramework.Tests.Resource
                 yield return Wait(() => system.GetDiagnostics().DrainingHandles.Any(row => row.Key == producer.Key));
                 Assert.That(pending.IsDisposed, Is.True);
                 Assert.That(close.Status, Is.EqualTo(ResourceRequestStatus.Pending));
-                Assert.That(system.GetDiagnostics().Scopes.Single().Closing, Is.True);
+                Assert.That(system.GetDiagnostics().Scopes.Single().IsClosing, Is.True);
                 producer.Complete();
                 yield return Wait(close);
                 Assert.That(close.TakeResult(), Is.True);

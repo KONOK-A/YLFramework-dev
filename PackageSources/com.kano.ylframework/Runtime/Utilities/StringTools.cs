@@ -1,6 +1,5 @@
 using UnityEngine;
 
-
 namespace YLFramework.Utilities
 {
     /// <summary>
@@ -8,12 +7,10 @@ namespace YLFramework.Utilities
     /// </summary>
     public class StringTools
     {
-
         private const int Kilobyte = 1024;
         private const int Megabyte = Kilobyte * 1024;
         private const int Gigabyte = Megabyte * 1024;
         private const long Terabyte = Gigabyte * (long)1024;
-
 
         /// <summary>按当前区域设置和 1024 进制生成字节数显示文本。</summary>
         /// <param name="length">带符号的字节数，负值始终按字节显示。</param>
@@ -24,23 +21,21 @@ namespace YLFramework.Utilities
             {
                 return string.Format("{0}b", length);
             }
-            else if (length >= Kilobyte && length < Megabyte)
+            else if (length < Megabyte)
             {
                 return string.Format("{0:N2}kb", length / (double)Kilobyte);
             }
-            else if (length >= Megabyte && length < Gigabyte)
+            else if (length < Gigabyte)
             {
                 return string.Format("{0:N2}mb", length / (double)Megabyte);
             }
-            else if (length >= Gigabyte && length < Terabyte)
+            else if (length < Terabyte)
             {
                 return string.Format("{0:N2}gb", length / (double)Gigabyte);
             }
 
             return string.Format("{0:N2}tb", length / (double)Terabyte);
         }
-
-
 
         /// <summary>
         /// 通过 Mathf.Lerp 将进度换算为百分数字符串，有限的区间外数值按 0 或 100 处理。
@@ -52,7 +47,5 @@ namespace YLFramework.Utilities
         {
             return string.Format("{0}%", Mathf.Lerp(0, 100, progress));
         }
-
     }
-
 }

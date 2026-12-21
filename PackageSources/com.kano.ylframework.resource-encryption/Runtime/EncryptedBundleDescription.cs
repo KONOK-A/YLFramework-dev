@@ -43,12 +43,16 @@ namespace YLFramework.Resource.Encryption
             Application = Token(application, "application");
             ReleaseId = ValidateLeaf(releaseId);
             if (mode != EncryptedBundleDeliveryMode.RemoteHttps && mode != EncryptedBundleDeliveryMode.Embedded)
+            {
                 throw new InvalidDataException("Unknown protected Bundle delivery mode.");
+            }
             if (mode == EncryptedBundleDeliveryMode.RemoteHttps || releasePrefix != null)
             {
                 ReleasePrefix = ValidatePrefix(releasePrefix, allowLoopback);
                 if (!ReleasePrefix.EndsWith("/" + ReleaseId + "/", StringComparison.Ordinal))
+                {
                     throw new InvalidDataException("Protected release prefix does not end in the release identity.");
+                }
             }
             Mode = mode;
             GroupGuid = Hex(groupGuid, 32, "groupGuid");
@@ -170,7 +174,9 @@ namespace YLFramework.Resource.Encryption
                 throw new InvalidDataException("Expected a canonical HTTPS immutable release directory.");
             }
             foreach (var segment in uri.AbsolutePath.Substring(1, uri.AbsolutePath.Length - 2).Split('/'))
+            {
                 ValidateLeaf(segment);
+            }
             return value;
         }
 
@@ -179,7 +185,9 @@ namespace YLFramework.Resource.Encryption
             Token(name, "path");
             if (name.Length > 255 || name.EndsWith(".", StringComparison.Ordinal) || Regex.IsMatch(name,
                 "\\A(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:[.]|\\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            {
                 throw new InvalidDataException("Invalid delivery path component.");
+            }
             return name;
         }
     }
@@ -250,7 +258,9 @@ namespace YLFramework.Resource.Encryption
                 groups[binding.GroupGuid] = binding;
             }
             if (!items.Any(row => row.Binding.Mode == EncryptedBundleDeliveryMode.RemoteHttps) && first.ReleasePrefix != null)
+            {
                 throw new InvalidDataException("An embedded-only delivery cannot declare a remote protected prefix.");
+            }
             Bundles = Array.AsReadOnly(items);
         }
 

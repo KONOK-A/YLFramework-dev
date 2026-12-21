@@ -77,7 +77,7 @@ namespace YLFramework.Editor.Equipment
         {
             if (EquipmentListTree != null)
             {
-                EquipmentListTree.OpenDetails -= OpenDetails;
+                EquipmentListTree.DetailsRequested -= OpenDetails;
                 EquipmentListTree.Dispose();
                 EquipmentListTree = null;
             }
@@ -116,7 +116,7 @@ namespace YLFramework.Editor.Equipment
                     EditorUserSettings.SetConfigValue(SelectionKey, guid);
                 }
                 EquipmentListTree = new EquipmentListTree(state, root);
-                EquipmentListTree.OpenDetails += OpenDetails;
+                EquipmentListTree.DetailsRequested += OpenDetails;
             }
             _restoreTable = false;
             Repaint();

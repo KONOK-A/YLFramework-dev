@@ -432,29 +432,36 @@ namespace YLFramework.Editor.DataAssets
             }
 
             var sorted = root.configs.Select((item, index) => new { item, index }).ToList();
-            sorted.Sort((a, b) =>
+            sorted.Sort((left, right) =>
             {
-                if (!a.item || !b.item)
+                // 缺失引用始终排在有效条目之后，两个缺失项仍按原槽位排序。
+                if (!left.item || !right.item)
                 {
-                    return a.item ? -1 : b.item ? 1 : a.index.CompareTo(b.index);
+                    if (left.item)
+                    {
+                        return -1;
+                    }
+                    return right.item ? 1 : left.index.CompareTo(right.index);
                 }
 
-                var value = field == DataAssetSort.Id ? a.item.id.CompareTo(b.item.id) : StringComparer.Ordinal.Compare(a.item.configName, b.item.configName);
+                int comparison = field == DataAssetSort.Id
+                    ? left.item.id.CompareTo(right.item.id)
+                    : StringComparer.Ordinal.Compare(left.item.configName, right.item.configName);
                 if (!ascending)
                 {
-                    value = -value;
+                    comparison = -comparison;
                 }
 
-                return value == 0 ? a.index.CompareTo(b.index) : value;
+                return comparison == 0 ? left.index.CompareTo(right.index) : comparison;
             });
-            if (sorted.Select(item => item.item).SequenceEqual(root.configs))
+            if (sorted.Select(row => row.item).SequenceEqual(root.configs))
             {
                 return;
             }
 
             Undo.IncrementCurrentGroup();
             Undo.RegisterCompleteObjectUndo(root, "排序通用数据条目");
-            root.configs = sorted.Select(item => item.item).ToList();
+            root.configs = sorted.Select(row => row.item).ToList();
             root.ClearCache();
             EditorUtility.SetDirty(root);
         }

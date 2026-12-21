@@ -31,9 +31,9 @@ namespace YLFramework.Resource
         private readonly List<ResourceRequest<bool>> _closeWaiters = new();
         private IDisposable _destroyBinding;
         private GameObject _boundObject;
-        private bool _bound;
-        private bool _closing;
-        private bool _settled;
+        private bool _isBound;
+        private bool _isClosing;
+        private bool _isSettled;
 
         /// <summary>创建作用域时指定的业务名称，用于在资源诊断中定位持有者。</summary>
         public string OwnerLabel
@@ -81,7 +81,9 @@ namespace YLFramework.Resource
             CheckAvailable();
             var trace = _system.BeginEvent(ResourceEventSource.ScopeLoad, key, OwnerLabel);
             if (string.IsNullOrWhiteSpace(key))
+            {
                 return ResourceSystem.Fail(new ResourceRequest<T> { EventTrace = trace }, new ArgumentException("An exact key is required."));
+            }
             var entryKey = (key, typeof(T));
             if (!_entries.TryGetValue(entryKey, out var value))
             {
@@ -93,7 +95,9 @@ namespace YLFramework.Resource
             }
             var existing = (Entry<T>)value;
             if (existing.CanReuse)
+            {
                 return existing.Wait(cancellation, trace);
+            }
             existing.ReleaseStale();
             var replacement = new Entry<T>(this, key);
             _entries[entryKey] = replacement;
@@ -201,9 +205,13 @@ namespace YLFramework.Resource
         {
             CheckAvailable();
             if (lease == null)
+            {
                 throw new ArgumentNullException(nameof(lease));
+            }
             if (!ReferenceEquals(lease.System, _system) || lease.Scope != null || lease.IsDisposed)
+            {
                 throw new InvalidOperationException("The lease is not an independent live responsibility of this service.");
+            }
             lease.Scope = this;
             _leases.Add(lease);
         }
@@ -224,7 +232,7 @@ namespace YLFramework.Resource
         /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
         /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public ResourceRequest<GameObject> InstantiateAsync(string key, Transform parent = null, Scene scene = default, CancellationToken cancellation = default) =>
-            BorrowInstanceAsync(key, parent, scene, cancellation, false);
+            BorrowInstanceAsync(key, parent, scene, cancellation, reusable: false);
 
         /// <summary>优先借出空闲实例，没有可用实例时新建，关闭作用域时归还本次借用。</summary>
         /// <param name="key">预制体的精确资源键。</param>
@@ -237,7 +245,7 @@ namespace YLFramework.Resource
         /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
         /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public ResourceRequest<GameObject> RentAsync(string key, Transform parent = null, Scene scene = default, CancellationToken cancellation = default) =>
-            BorrowInstanceAsync(key, parent, scene, cancellation, true);
+            BorrowInstanceAsync(key, parent, scene, cancellation, reusable: true);
 
         private ResourceRequest<GameObject> BorrowInstanceAsync(string key, Transform parent, Scene scene,
             CancellationToken cancellation, bool reusable)
@@ -255,7 +263,9 @@ namespace YLFramework.Resource
             });
             borrowRequest.EventTrace = borrowRequest.EventTrace.WithLoad(leaseRequest.EventTrace.Id);
             if (borrowRequest.IsDone)
+            {
                 return borrowRequest;
+            }
             leaseRequest.Completed += completed =>
             {
                 try
@@ -267,7 +277,9 @@ namespace YLFramework.Resource
                     if (completed.Status != ResourceRequestStatus.Succeeded)
                     {
                         if (completed.Status == ResourceRequestStatus.Canceled && completed.Cancellation.IsCancellationRequested)
+                        {
                             borrowRequest.EventTrace = borrowRequest.EventTrace.WithRole(ResourceEventRole.Caller);
+                        }
                         borrowRequest.SetFailure(completed.Status, completed.Error);
                         return;
                     }
@@ -317,7 +329,8 @@ namespace YLFramework.Resource
         {
             CheckAvailable();
             var borrowRequest = new ResourceRequest<Scene> { EventTrace = _system.BeginEvent(ResourceEventSource.ScopeScene, key, OwnerLabel) };
-            var leaseRequest = _system.LoadSceneCore(key, mode, true, 100, cancellation, 30, admitted =>
+            var leaseRequest = _system.LoadSceneCore(key, mode, activateOnLoad: true, priority: 100,
+                cancellation, activationTimeoutSeconds: 30, onAdmitted: admitted =>
             {
                 Track(borrowRequest, key, nameof(LoadSceneAsync));
                 borrowRequest.EventTrace = borrowRequest.EventTrace.WithLoad(admitted.EventTrace.Id);
@@ -325,11 +338,15 @@ namespace YLFramework.Resource
                 // 原生加载可能比业务等待更长。提交时就接管场景，关闭时才能等到迟到的场景卸载。
                 var pendingLease = _system.GetPendingSceneLease(admitted);
                 if (pendingLease != null)
+                {
                     Own(pendingLease);
+                }
             });
             borrowRequest.EventTrace = borrowRequest.EventTrace.WithLoad(leaseRequest.EventTrace.Id);
             if (borrowRequest.IsDone)
+            {
                 return borrowRequest;
+            }
             leaseRequest.Completed += completed =>
             {
                 try
@@ -341,7 +358,9 @@ namespace YLFramework.Resource
                     if (completed.Status != ResourceRequestStatus.Succeeded)
                     {
                         if (completed.Status == ResourceRequestStatus.Canceled && completed.Cancellation.IsCancellationRequested)
+                        {
                             borrowRequest.EventTrace = borrowRequest.EventTrace.WithRole(ResourceEventRole.Caller);
+                        }
                         borrowRequest.SetFailure(completed.Status, completed.Error);
                         return;
                     }
@@ -402,12 +421,18 @@ namespace YLFramework.Resource
                 return this;
             }
             if (!owner.scene.IsValid())
+            {
                 throw new ArgumentException("Bind only to a scene object, not a prefab asset.", nameof(owner));
-            if (_bound && !ReferenceEquals(_boundObject, owner))
+            }
+            if (_isBound && !ReferenceEquals(_boundObject, owner))
+            {
                 throw new InvalidOperationException("A scope is already bound to another object.");
-            if (_bound)
+            }
+            if (_isBound)
+            {
                 return this;
-            _bound = true;
+            }
+            _isBound = true;
             _boundObject = owner;
             // 从未激活过的对象可能收不到 OnDestroy，改由资源系统在更新时检查 Unity 对象是否仍存活。
             _destroyBinding = _system.AddTick(() =>
@@ -430,14 +455,18 @@ namespace YLFramework.Resource
         public ResourceRequest<bool> CloseAsync()
         {
             _system.CheckThread();
-            if (_settled)
+            if (_isSettled)
+            {
                 return ResourceSystem.Success(true);
+            }
             var request = new ResourceRequest<bool>();
             _closeWaiters.Add(request);
             request.Attach(() => _closeWaiters.Remove(request), null);
-            if (_closing)
+            if (_isClosing)
+            {
                 return request;
-            _closing = true;
+            }
+            _isClosing = true;
             IsDisposed = true;
             CloseError = null;
             _destroyBinding?.Dispose();
@@ -449,7 +478,9 @@ namespace YLFramework.Resource
             var pending = _requests.ToArray();
             _requests.Clear();
             foreach (var waiting in pending)
+            {
                 waiting.DisposeFromScope();
+            }
             _system.Run(CloseRoutine(), FinishClose);
             return request;
         }
@@ -465,27 +496,42 @@ namespace YLFramework.Resource
         private IEnumerator CloseRoutine()
         {
             // 请求取消时实例可能仍在创建或等待销毁。先等这些操作收尾，再释放场景和它们引用的资产。
-            while (_pendingInstances.Any(input => _system.HasPendingInstanceRequest(input)))
+            while (_pendingInstances.Any(request => _system.HasPendingInstanceRequest(request)))
+            {
                 yield return null;
+            }
             _pendingInstances.Clear();
-            var ordered = _leases.OrderBy(lease => lease is InstanceLease ? 0 : lease is SceneLease ? 1 : 2).ToArray();
+            var ordered = _leases.OrderBy(lease => lease switch
+            {
+                InstanceLease => 0,
+                SceneLease => 1,
+                _ => 2
+            }).ToArray();
             var gates = ordered.OfType<SceneLease>().Where(scene => scene.HasActivationGate).ToArray();
             bool gatesOpened = gates.Length == 0;
             foreach (var lease in ordered)
             {
                 if (lease.IsSettled)
+                {
                     continue;
+                }
                 if (!gatesOpened && lease is SceneLease)
                 {
                     // Unity 的激活门会阻塞同一原生队列中的其他卸载；只解除本 Scope 的门。
                     foreach (var scene in gates)
+                    {
                         scene.ReleaseActivationGateForCleanup();
+                    }
                     foreach (var scene in gates)
                     {
                         while (scene.HasActivationGate && scene.CleanupError == null)
+                        {
                             yield return null;
+                        }
                         if (scene.CleanupError != null)
+                        {
                             throw scene.CleanupError;
+                        }
                     }
                     gatesOpened = true;
                 }
@@ -534,7 +580,9 @@ namespace YLFramework.Resource
                 }
             }
             while (_pendingAssetWork != 0)
+            {
                 yield return null;
+            }
             if (_assetCleanupError != null)
             {
                 var error = _assetCleanupError;
@@ -543,23 +591,25 @@ namespace YLFramework.Resource
             }
             _leases.Clear();
             _entries.Clear();
-            _settled = true;
+            _isSettled = true;
             _system.ScopeSettled(this);
             FinishClose(null);
         }
 
         private void PrunePendingInstances()
         {
-            _pendingInstances.RemoveWhere(input => !_system.HasPendingInstanceRequest(input));
+            _pendingInstances.RemoveWhere(request => !_system.HasPendingInstanceRequest(request));
             if (_pendingInstances.Count != 0)
+            {
                 return;
+            }
             _pendingInstanceSweep?.Dispose();
             _pendingInstanceSweep = null;
         }
 
         private void FinishClose(Exception error)
         {
-            _closing = false;
+            _isClosing = false;
             var cause = error == null ? null : ResourceSystem.Wrap(error);
             CloseError = cause;
             // 先给本轮所有观察者写入同一结果，再通知。首个回调可能立即重试，下一轮不能覆盖这次失败。
@@ -568,12 +618,18 @@ namespace YLFramework.Resource
             foreach (var request in waiters)
             {
                 if (cause == null)
+                {
                     request.SetSuccess(true);
+                }
                 else
+                {
                     request.SetFailure(ResourceRequestStatus.Failed, cause);
+                }
             }
             foreach (var request in waiters)
+            {
                 request.NotifyCompletion();
+            }
         }
 
         private ResourceRequest<T> Track<T>(ResourceRequest<T> request, string key, string operation)
@@ -589,15 +645,19 @@ namespace YLFramework.Resource
         {
             _system.CheckThread();
             if (IsDisposed)
+            {
                 throw new ObjectDisposedException(nameof(ResourceScope));
+            }
             _system.RequireAvailable();
         }
 
         private void CheckBorrowAvailable()
         {
             CheckAvailable();
-            if (_bound && !_boundObject)
+            if (_isBound && !_boundObject)
+            {
                 throw new ResourceException(ResourceError.SessionUnavailable, "The scoped borrow owner has been destroyed.");
+            }
         }
 
         private sealed class Entry<T> where T : UnityEngine.Object
@@ -605,10 +665,10 @@ namespace YLFramework.Resource
             private readonly ResourceScope _scope;
             private readonly string _key;
             private readonly HashSet<ResourceRequest<T>> _waiting = new();
-            private ResourceRequest<AssetLease<T>> _input;
+            private ResourceRequest<AssetLease<T>> _loadRequest;
             private AssetLease<T> _lease;
             internal bool Ready => _lease != null && _lease.IsValid;
-            internal bool CanReuse => Ready || (_input != null && !_input.IsDone);
+            internal bool CanReuse => Ready || (_loadRequest != null && !_loadRequest.IsDone);
             internal T Value => _lease.Asset;
             internal Entry(ResourceScope scope, string key)
             {
@@ -634,7 +694,10 @@ namespace YLFramework.Resource
 
             internal ResourceRequest<T> Wait(CancellationToken token, ResourceEventTrace trace)
             {
-                var request = _scope.Track(new ResourceRequest<T> { EventTrace = trace.WithLoad(_input?.EventTrace.Id ?? 0) }, _key, nameof(LoadAssetAsync));
+                var request = _scope.Track(new ResourceRequest<T>
+                {
+                    EventTrace = trace.WithLoad(_loadRequest?.EventTrace.Id ?? 0)
+                }, _key, nameof(LoadAssetAsync));
                 request.ValidateBeforeTake = CheckBorrow;
                 if (Ready)
                 {
@@ -654,9 +717,10 @@ namespace YLFramework.Resource
                     if (_waiting.Count == 0 && !Ready)
                     {
                         Remove();
-                        _input?.Dispose(_scope.IsDisposed ? ResourceEventRole.ScopeClose : ResourceEventRole.Caller);
+                        _loadRequest?.Dispose(_scope.IsDisposed
+                            ? ResourceEventRole.ScopeClose : ResourceEventRole.Caller);
                     }
-                }, () => _input?.Progress ?? 0);
+                }, () => _loadRequest?.Progress ?? 0);
                 _scope._system.BindCancellation(request, token);
                 return request;
             }
@@ -671,14 +735,18 @@ namespace YLFramework.Resource
                 var load = _scope._system.BeginEvent(ResourceEventSource.ScopeAcquire, _key, _scope.OwnerLabel);
                 load = load.WithLoad(load.Id);
                 foreach (var request in _waiting)
+                {
                     request.EventTrace = request.EventTrace.WithLoad(load.Id);
-                _input = _scope._system.AcquireAssetAsync<T>(_key, default, _scope, load);
-                _input.Completed += done =>
+                }
+                _loadRequest = _scope._system.AcquireAssetAsync<T>(_key, default, _scope, load);
+                _loadRequest.Completed += done =>
                 {
                     try
                     {
                         if (_scope.IsDisposed || _waiting.Count == 0)
+                        {
                             return;
+                        }
                         if (done.Status != ResourceRequestStatus.Succeeded)
                         {
                             Remove();
@@ -713,7 +781,9 @@ namespace YLFramework.Resource
                         foreach (var request in _waiting.ToArray())
                         {
                             if (_scope.IsDisposed || request.IsDone)
+                            {
                                 continue;
+                            }
                             request.SetSuccess(Value);
                             request.NotifyCompletion();
                         }
@@ -725,7 +795,9 @@ namespace YLFramework.Resource
                         var delivery = new ResourceException(cause.Kind, "The scoped asset could not be delivered.", cause,
                             cause.Address, cause.SourceId);
                         foreach (var request in _waiting.ToArray())
+                        {
                             ResourceSystem.Fail(request, delivery);
+                        }
                     }
                     finally
                     {
@@ -746,7 +818,9 @@ namespace YLFramework.Resource
             {
                 _scope.CheckBorrowAvailable();
                 if (!Ready)
+                {
                     throw new ResourceException(ResourceError.LoadFailed, "The scoped asset ended before delivery: " + _key);
+                }
             }
 
             private void Remove()
@@ -754,7 +828,9 @@ namespace YLFramework.Resource
                 var key = (_key, typeof(T));
                 // 同键重试可能已经安装新条目，旧请求的迟到回调只能移除自己。
                 if (_scope._entries.TryGetValue(key, out var entry) && ReferenceEquals(entry, this))
+                {
                     _scope._entries.Remove(key);
+                }
             }
         }
     }

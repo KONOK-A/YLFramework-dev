@@ -96,8 +96,8 @@ namespace YLFramework.Samples.Resource
             Key(message, nameof(message));
             Key(data, nameof(data));
             Key(prefab, nameof(prefab));
-            Key(scene, nameof(scene), true);
-            Key(preview, nameof(preview), true);
+            Key(scene, nameof(scene), optional: true);
+            Key(preview, nameof(preview), optional: true);
             ValidateNamedInputs();
         }
 
@@ -114,15 +114,15 @@ namespace YLFramework.Samples.Resource
             {
                 throw new InvalidOperationException("Run native initialization in Play Mode or a Player, not an Editor authoring command.");
             }
-            if (_session != null && !_session.Closed || _pendingShutdowns.Count != 0)
+            if (_session != null && !_session.IsClosed || _pendingShutdowns.Count != 0)
             {
                 throw new InvalidOperationException("Await the previous shutdown, or retry the retained pending shutdown owner first.");
             }
             var messageKey = Key(message, nameof(message));
             var dataKey = Key(data, nameof(data));
             var prefabKey = Key(prefab, nameof(prefab));
-            var sceneKey = Key(scene, nameof(scene), true);
-            var previewKey = Key(preview, nameof(preview), true);
+            var sceneKey = Key(scene, nameof(scene), optional: true);
+            var previewKey = Key(preview, nameof(preview), optional: true);
             var hasCue = ValidateNamedInputs();
             var cueLabel = string.IsNullOrEmpty(audioPreloadLabel) ? null : audioPreloadLabel;
             var projectId = string.IsNullOrEmpty(contentProjectId) ? null : contentProjectId;
@@ -143,7 +143,8 @@ namespace YLFramework.Samples.Resource
 
         /// <summary>请求停止当前样例。等待业务退出后先结束播放和借用，再停止本例拥有的资源服务。</summary>
         /// <returns>关闭中的调用共用任务。尚未启动或已关闭时任务直接完成。未能停止服务时保留原会话，可在归还外部租约后重试。</returns>
-        public Task StopExampleAsync() => _session == null || _session.Closed ? Task.CompletedTask : CloseSessionAsync(_session);
+        public Task StopExampleAsync() =>
+            _session == null || _session.IsClosed ? Task.CompletedTask : CloseSessionAsync(_session);
 
         /// <summary>重试已销毁组件留下的关闭工作，不代替其他使用者释放独立租约。</summary>
         /// <returns>等待调用时所有遗留会话结束的任务。仍失败的会话可通过 <see cref="PendingShutdownDetails"/> 排查。</returns>
@@ -151,14 +152,14 @@ namespace YLFramework.Samples.Resource
 
         /// <summary>从组件菜单发起启动，在 Inspector 查看结果。代码需要等待时请调用 <see cref="StartExampleAsync"/>。</summary>
         [ContextMenu("YLFramework/样例/启动资源示例（仅运行模式）")]
-        public void Begin() => Observe(StartExampleAsync(), _session);
+        public void Begin() => ObserveAsync(StartExampleAsync(), _session);
 
         /// <summary>从组件菜单发起或重试关闭。要确认关闭完成，请等待 <see cref="StopExampleAsync"/>。</summary>
         [ContextMenu("YLFramework/样例/停止示例或重试关闭")]
-        public void StopExample() => Observe(StopExampleAsync(), _session);
+        public void StopExample() => ObserveAsync(StopExampleAsync(), _session);
 
         [ContextMenu("YLFramework/样例/重试关闭待处理的资源会话")]
-        private void RetryShutdowns() => Observe(RetryPendingShutdownsAsync());
+        private void RetryShutdowns() => ObserveAsync(RetryPendingShutdownsAsync());
 
         private static async Task StartResourcesAsync(Session session, CancellationToken token)
         {
@@ -200,17 +201,21 @@ namespace YLFramework.Samples.Resource
             token.ThrowIfCancellationRequested();
             await StartResourcesAsync(session, token);
             token.ThrowIfCancellationRequested();
-            var resources = session.Resources = session.Startup.Resources;
+
+            // 常规加载只借用 Scope 持有的资源。重复加载同一键和类型会复用已有资产。
+            var resources = session.Startup.Resources;
+            session.Resources = resources;
             session.Scope = resources.CreateScope(session.Label).BindToDestroy(session.Owner);
-            var text = await session.Scope.LoadAssetAsync<TextAsset>(messageKey, token);
-            var sameText = await session.Scope.LoadAssetAsync<TextAsset>(messageKey, token);
-            if (!ReferenceEquals(text, sameText))
+            var messageAsset = await session.Scope.LoadAssetAsync<TextAsset>(messageKey, token);
+            var sameMessage = await session.Scope.LoadAssetAsync<TextAsset>(messageKey, token);
+            if (!ReferenceEquals(messageAsset, sameMessage))
             {
                 throw new InvalidOperationException("The example scope did not reuse its borrowed text.");
             }
             token.ThrowIfCancellationRequested();
             var configuration = await session.Scope.LoadAssetAsync<ResourceStartupExampleData>(dataKey, token);
             token.ThrowIfCancellationRequested();
+
             var destination = default(Scene);
             if (sceneKey != null)
             {
@@ -222,44 +227,50 @@ namespace YLFramework.Samples.Resource
                 : await session.Scope.InstantiateAsync(prefabKey, scene: destination, cancellation: token);
             token.ThrowIfCancellationRequested();
 
-            // 默认借用不需要租约。只有另一段独立业务需要越出当前借用时才 Acquire/Retain，并各自归还。
-            var locals = new List<IDisposable>();
+            // 独立读取需要自己的租约。先登记增持的那一份，再归还原租约，最后用增持的租约读取结果。
+            var localResources = new List<IDisposable>();
             string result;
             Exception failure = null;
             try
             {
-                var independent = await resources.AcquireAssetAsync<TextAsset>(messageKey, token);
-                locals.Add(independent);
-                var retained = independent.Retain(session.Label + "/independent-read");
-                locals.Add(retained);
-                locals.Remove(independent);
-                independent.Dispose();
+                var messageLease = await resources.AcquireAssetAsync<TextAsset>(messageKey, token);
+                localResources.Add(messageLease);
+                var retainedMessage = messageLease.Retain(session.Label + "/independent-read");
+                localResources.Add(retainedMessage);
+                localResources.Remove(messageLease);
+                messageLease.Dispose();
                 token.ThrowIfCancellationRequested();
-                var core = "off";
+
+                var coreResult = "off";
                 if (options.Project != null && session.Startup.CoreProvider != null)
                 {
-                    var read = session.Startup.CoreProvider.ReadTextAsync(options.Project, "message");
-                    locals.Add(read);
-                    while (read.keepWaiting)
+                    var coreRead = session.Startup.CoreProvider.ReadTextAsync(options.Project, "message");
+                    localResources.Add(coreRead);
+                    while (coreRead.keepWaiting)
                     {
                         token.ThrowIfCancellationRequested();
                         await Task.Yield();
                     }
-                    if (read.TakeResult() != text.text)
+
+                    if (coreRead.TakeResult() != messageAsset.text)
                     {
                         throw new InvalidOperationException("Core did not read the authored message.");
                     }
-                    core = "ok";
+                    coreResult = "ok";
                 }
                 token.ThrowIfCancellationRequested();
-                var image = "off";
+
+                var imageResult = "off";
                 if (options.Preview != null || options.Cue)
                 {
-                    image = await PresentAsync(session, options.Project, options.Preview, options.Cue, options.CueLabel, token);
+                    imageResult = await PresentAsync(session, options.Project, options.Preview,
+                        options.Cue, options.CueLabel, token);
                 }
                 token.ThrowIfCancellationRequested();
-                result = text.text + " / " + configuration.text + " / " + instance.name + " / retained=" + retained.Asset.text.Length +
-                    " / core=" + core + " / audio=" + (options.Cue ? "ok" : "off") + " / image=" + image +
+
+                result = messageAsset.text + " / " + configuration.text + " / " + instance.name +
+                    " / retained=" + retainedMessage.Asset.text.Length +
+                    " / core=" + coreResult + " / audio=" + (options.Cue ? "ok" : "off") + " / image=" + imageResult +
                     " / instance=" + (reuse ? "prewarmed, reset and reused" : "fresh") +
                     (options.CueLabel != null ? " / audio-preload=dependencies, batch, exact key" : "");
             }
@@ -270,8 +281,10 @@ namespace YLFramework.Samples.Resource
             }
             finally
             {
-                ReleaseLocals(locals, failure);
+                ReleaseLocals(localResources, failure);
             }
+
+            // 归还过程中可能触发外部回调，发布 Running 前再确认本轮业务和预览仍有效。
             CheckActive(session);
             if (options.Preview != null)
             {
@@ -281,41 +294,44 @@ namespace YLFramework.Samples.Resource
             return result;
         }
 
-        private static async Task<GameObject> RentPrewarmedAsync(Session session, string key, Scene destination, CancellationToken token)
+        private static async Task<GameObject> RentPrewarmedAsync(Session session, string key,
+            Scene destination, CancellationToken token)
         {
             var resources = session.Startup.Resources;
-            var locals = new List<IDisposable>();
+            var localResources = new List<IDisposable>();
             Exception failure = null;
             try
             {
                 var prefabLease = await resources.AcquireAssetAsync<GameObject>(key, token);
-                locals.Add(prefabLease);
+                localResources.Add(prefabLease);
                 token.ThrowIfCancellationRequested();
                 var pool = resources.GetOrCreateInstanceCache(prefabLease, scene: destination);
                 pool.Prewarm(1);
-                var first = pool.Rent();
-                locals.Add(first);
-                var previous = first.GameObject;
-                var name = previous.name;
+
+                var firstLease = pool.Rent();
+                localResources.Add(firstLease);
+                var firstInstance = firstLease.GameObject;
+                var originalName = firstInstance.name;
                 // 改名代表本轮新增的业务状态。归还前由借用方复位，下一位借用者才会看到原名。
-                previous.name = "Sample first checkout";
-                previous.name = name;
-                locals.Remove(first);
-                first.Dispose();
-                var next = pool.Rent();
+                firstInstance.name = "Sample first checkout";
+                firstInstance.name = originalName;
+                localResources.Remove(firstLease);
+                firstLease.Dispose();
+
+                var reusedLease = pool.Rent();
                 try
                 {
-                    if (next.GameObject != previous || next.GameObject.name != name)
+                    if (reusedLease.GameObject != firstInstance || reusedLease.GameObject.name != originalName)
                     {
                         throw new InvalidOperationException("Prewarmed instance was not reset and reused.");
                     }
-                    session.Scope.Own(next);
+                    session.Scope.Own(reusedLease);
                 }
                 catch (Exception error)
                 {
                     try
                     {
-                        next.Discard();
+                        reusedLease.Discard();
                     }
                     catch (Exception cleanup)
                     {
@@ -323,7 +339,7 @@ namespace YLFramework.Samples.Resource
                     }
                     throw;
                 }
-                return next.GameObject;
+                return reusedLease.GameObject;
             }
             catch (Exception error)
             {
@@ -332,7 +348,7 @@ namespace YLFramework.Samples.Resource
             }
             finally
             {
-                ReleaseLocals(locals, failure);
+                ReleaseLocals(localResources, failure);
             }
         }
 
@@ -341,20 +357,12 @@ namespace YLFramework.Samples.Resource
         {
             session.View = new GameObject("Resource Startup Preview");
             session.View.transform.SetParent(session.Owner.transform, false);
+
             var imageResult = "off";
             if (previewKey != null)
             {
-                var canvas = new GameObject("Preview Canvas", typeof(Canvas));
-                canvas.transform.SetParent(session.View.transform, false);
-                canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-                var image = new GameObject("Addressable Preview", typeof(RawImage));
-                image.transform.SetParent(canvas.transform, false);
-                var target = image.GetComponent<RawImage>();
-                target.raycastTarget = false;
-                target.rectTransform.sizeDelta = new Vector2(96, 96);
-                session.Image = target;
-                session.Previous = target.texture;
-                SetImage(session, Texture2D.whiteTexture);
+                CreatePreviewImage(session);
+
                 // 单独用一个作用域借用预览图。遇到可跳过的图片错误时只关闭预览作用域，保留消息和场景。
                 session.PreviewScope = session.Startup.Resources.CreateScope(session.Label + "/preview");
                 var request = session.PreviewScope.LoadAssetAsync<UnityEngine.Object>(previewKey, token);
@@ -368,6 +376,7 @@ namespace YLFramework.Samples.Resource
                 {
                     contentError = error;
                 }
+
                 CheckActive(session);
                 CheckDisplay(session);
                 if (contentError == null && !(asset is Texture))
@@ -395,6 +404,7 @@ namespace YLFramework.Samples.Resource
                     imageResult = "ok";
                 }
             }
+
             if (hasCue)
             {
                 var resources = session.Startup.Resources;
@@ -404,15 +414,17 @@ namespace YLFramework.Samples.Resource
                     // 下载只准备依赖文件，批量租约也不会登记单项结果。要让音频适配器同步取得素材，仍需按 cue 的精确键加载。
                     await resources.DownloadDependenciesAsync(labels, token);
                 }
-                var locals = new List<IDisposable>();
+
+                var localResources = new List<IDisposable>();
                 Exception failure = null;
                 try
                 {
                     var batch = labels == null ? null : await resources.AcquireBatchAsync<AudioClip>(labels, token);
                     if (batch != null)
                     {
-                        locals.Add(batch);
+                        localResources.Add(batch);
                     }
+
                     var cueKey = projectId + "/cue";
                     var clip = await session.Scope.LoadAssetAsync<AudioClip>(cueKey, token);
                     token.ThrowIfCancellationRequested();
@@ -420,16 +432,8 @@ namespace YLFramework.Samples.Resource
                     {
                         throw new InvalidOperationException($"The sample label '{cueLabel}' does not contain '{cueKey}'.");
                     }
-                    // 音频适配器在这次同步读取时取得独立租约。停止播放并清空音源后，再单独归还它。
-                    session.Cue = resources.GetAudioClipProvider(projectId).Load("cue");
-                    if (session.Cue.Clip != clip)
-                    {
-                        throw new InvalidOperationException("Audio did not borrow the warmed clip.");
-                    }
-                    var source = session.Audio = session.View.AddComponent<AudioSource>();
-                    source.playOnAwake = false;
-                    source.clip = session.Cue.Clip;
-                    source.Play();
+
+                    PlayWarmedCue(session, resources, projectId, clip);
                 }
                 catch (Exception error)
                 {
@@ -438,10 +442,41 @@ namespace YLFramework.Samples.Resource
                 }
                 finally
                 {
-                    ReleaseLocals(locals, failure);
+                    ReleaseLocals(localResources, failure);
                 }
             }
             return imageResult;
+        }
+
+        private static void CreatePreviewImage(Session session)
+        {
+            var canvas = new GameObject("Preview Canvas", typeof(Canvas));
+            canvas.transform.SetParent(session.View.transform, false);
+            canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+            var image = new GameObject("Addressable Preview", typeof(RawImage));
+            image.transform.SetParent(canvas.transform, false);
+            var target = image.GetComponent<RawImage>();
+            target.raycastTarget = false;
+            target.rectTransform.sizeDelta = new Vector2(96, 96);
+            session.Image = target;
+            session.Previous = target.texture;
+            SetImage(session, Texture2D.whiteTexture);
+        }
+
+        private static void PlayWarmedCue(Session session, ResourceSystem resources, string projectId, AudioClip clip)
+        {
+            // 音频适配器在这次同步读取时取得独立租约。停止播放并清空音源后，再单独归还它。
+            session.Cue = resources.GetAudioClipProvider(projectId).Load("cue");
+            if (session.Cue.Clip != clip)
+            {
+                throw new InvalidOperationException("Audio did not borrow the warmed clip.");
+            }
+
+            var source = session.View.AddComponent<AudioSource>();
+            session.Audio = source;
+            source.playOnAwake = false;
+            source.clip = session.Cue.Clip;
+            source.Play();
         }
 
         private static void SetImage(Session session, Texture texture)
@@ -467,8 +502,10 @@ namespace YLFramework.Samples.Resource
             session.CallerToken.ThrowIfCancellationRequested();
             session.Cancellation.Token.ThrowIfCancellationRequested();
             var resources = session.Resources;
-            if (session.Stopping || !session.Owner || resources == null || !ReferenceEquals(resources, ResourceSystem.Current) ||
-                !resources.IsSessionActive || resources.State != ResourceSystemState.Ready || session.Scope == null || session.Scope.IsDisposed)
+            if (session.IsStopping || !session.Owner || resources == null ||
+                !ReferenceEquals(resources, ResourceSystem.Current) ||
+                !resources.IsSessionActive || resources.State != ResourceSystemState.Ready ||
+                session.Scope == null || session.Scope.IsDisposed)
             {
                 throw new ResourceException(ResourceError.SessionUnavailable, "The original preview owner or resource session ended.");
             }
@@ -539,10 +576,11 @@ namespace YLFramework.Samples.Resource
 
         private static Task CloseSessionAsync(Session session)
         {
-            if (!session.Closed && (session.Shutdown == null || session.Shutdown.IsFaulted || session.Shutdown.IsCanceled))
+            if (!session.IsClosed &&
+                (session.Shutdown == null || session.Shutdown.IsFaulted || session.Shutdown.IsCanceled))
             {
                 // 取消回调可能同步请求停止。先保存关闭任务，重入时就能共用同一轮清理。
-                session.Stopping = true;
+                session.IsStopping = true;
                 session.Shutdown = CloseCoreAsync(session);
                 session.Cancellation.Cancel();
             }
@@ -622,7 +660,7 @@ namespace YLFramework.Samples.Resource
                     session.Resources = null;
                     session.PreviewScope = null;
                     session.Scope = null;
-                    session.Closed = true;
+                    session.IsClosed = true;
                     session.Cancellation.Dispose();
                     _pendingShutdowns.Remove(session);
                 }
@@ -636,7 +674,7 @@ namespace YLFramework.Samples.Resource
             catch (Exception error)
             {
                 session.CleanupError = error;
-                session.Result = (session.Closed ? "Stopped with cleanup errors.\n" :
+                session.Result = (session.IsClosed ? "Stopped with cleanup errors.\n" :
                     "Shutdown incomplete; retain this owner and retry after returning the listed responsibilities.\n") +
                     error + (session.BusinessError == null ? "" : "\nBusiness outcome: " + session.BusinessError) +
                     "\n" + Responsibilities(session.Startup.Resources);
@@ -654,8 +692,9 @@ namespace YLFramework.Samples.Resource
             return "YL state=" + report.State + ", requests=" + report.RequestCount + ", work=" + report.PendingWorkCount +
                 ", draining=" + report.DrainingHandleCount + "\n" +
                 string.Join("\n", report.Leases.Select(lease => lease.Kind + " key=" + lease.Key + " owner=" + lease.Owner +
-                    " internal=" + lease.Internal + " settled=" + lease.Settled)) + "\n" +
-                string.Join("\n", report.Scopes.Select(scope => "Scope owner=" + scope.Owner + " closing=" + scope.Closing + " error=" + scope.Error)) +
+                    " internal=" + lease.IsInternal + " settled=" + lease.IsSettled)) + "\n" +
+                string.Join("\n", report.Scopes.Select(scope =>
+                    "Scope owner=" + scope.Owner + " closing=" + scope.IsClosing + " error=" + scope.Error)) +
                 "\n" + string.Join("\n", report.Errors);
         }
 
@@ -678,7 +717,7 @@ namespace YLFramework.Samples.Resource
             {
                 _ = new ResourceAddress(project, "audio");
             }
-            var cue = Key(audioCue, nameof(audioCue), true);
+            var cue = Key(audioCue, nameof(audioCue), optional: true);
             if (!string.IsNullOrEmpty(audioPreloadLabel) && (cue == null || string.IsNullOrWhiteSpace(audioPreloadLabel)))
             {
                 throw new ArgumentException("音频预热需要指定音频资源和完整的非空标签。", nameof(audioPreloadLabel));
@@ -697,16 +736,16 @@ namespace YLFramework.Samples.Resource
         private void OnDestroy()
         {
             var session = _session;
-            if (session == null || session.Closed)
+            if (session == null || session.IsClosed)
             {
                 return;
             }
             // 组件销毁后不能再靠它的协程收尾。保留会话和关闭任务，失败后仍可从其他组件显式重试。
             _pendingShutdowns.Add(session);
-            Observe(CloseSessionAsync(session), session);
+            ObserveAsync(CloseSessionAsync(session), session);
         }
 
-        private static async void Observe(Task task, Session session = null)
+        private static async void ObserveAsync(Task task, Session session = null)
         {
             try
             {
@@ -735,7 +774,7 @@ namespace YLFramework.Samples.Resource
             public Texture Assigned;
             public ResourceScope PreviewScope;
             public CancellationToken CallerToken;
-            public bool Stopping;
+            public bool IsStopping;
             public AudioSource Audio;
             public AudioClipLease Cue;
             public CancellationTokenSource Cancellation;
@@ -747,7 +786,7 @@ namespace YLFramework.Samples.Resource
             public Exception CleanupError;
             public string Label;
             public string Result = "Starting";
-            public bool Closed;
+            public bool IsClosed;
         }
     }
 }

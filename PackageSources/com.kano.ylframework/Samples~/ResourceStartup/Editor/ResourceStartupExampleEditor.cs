@@ -311,7 +311,8 @@ namespace YLFramework.Samples.Resource.Editor
                 }
             }
             var id = "startup-example-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-            var group = settings.CreateGroup(id, false, false, false, null, typeof(BundledAssetGroupSchema), typeof(ContentUpdateGroupSchema));
+            var group = settings.CreateGroup(id, setAsDefaultGroup: false, readOnly: false, postEvent: false,
+                schemasToCopy: null, typeof(BundledAssetGroupSchema), typeof(ContentUpdateGroupSchema));
             var bundles = group.GetSchema<BundledAssetGroupSchema>();
             bundles.BuildPath.SetVariableByName(settings, AddressableAssetSettings.kLocalBuildPath);
             bundles.LoadPath.SetVariableByName(settings, AddressableAssetSettings.kLocalLoadPath);
@@ -328,12 +329,20 @@ namespace YLFramework.Samples.Resource.Editor
             // 先持久化官方标签表，避免保存分组及 Schema 引起的重新导入丢掉尚未保存的登记。
             settings.AddLabel(cueLabel);
             AssetDatabase.SaveAssetIfDirty(settings);
-            foreach (var item in new[] { (messagePath, "message"), (dataPath, "data"), (prefabPath, "prefab"), (businessPath, "scene"),
-                (previewPath, "preview"), (cuePath, "cue") })
+            var entries = new[]
             {
-                var entry = settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(item.Item1), group);
-                entry.SetAddress(id + "/" + item.Item2);
-                if (item.Item2 == "cue")
+                (messagePath, "message"),
+                (dataPath, "data"),
+                (prefabPath, "prefab"),
+                (businessPath, "scene"),
+                (previewPath, "preview"),
+                (cuePath, "cue")
+            };
+            foreach (var (assetPath, address) in entries)
+            {
+                var entry = settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(assetPath), group);
+                entry.SetAddress(id + "/" + address);
+                if (address == "cue")
                 {
                     entry.SetLabel(cueLabel, true);
                 }
@@ -387,7 +396,10 @@ namespace YLFramework.Samples.Resource.Editor
                 using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
                 output.Write(png, 0, png.Length);
             }
-            finally { DestroyImmediate(texture); }
+            finally
+            {
+                DestroyImmediate(texture);
+            }
         }
 
         private static void WriteCue(string path)

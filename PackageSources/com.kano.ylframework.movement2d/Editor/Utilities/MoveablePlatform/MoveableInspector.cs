@@ -253,7 +253,8 @@ namespace YLFramework.Editor.Platform2D
 
         private ReorderableList CreateWorldNodeList(SerializedProperty property)
         {
-            var list = new ReorderableList(serializedObject, property, true, false, true, true);
+            var list = new ReorderableList(serializedObject, property,
+                draggable: true, displayHeader: false, displayAddButton: true, displayRemoveButton: true);
             float line = EditorGUIUtility.singleLineHeight;
             float spacing = EditorGUIUtility.standardVerticalSpacing;
             list.elementHeight = line * 2 + spacing + 4;

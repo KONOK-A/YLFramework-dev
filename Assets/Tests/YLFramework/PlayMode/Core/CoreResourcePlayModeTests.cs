@@ -2987,7 +2987,8 @@ namespace YLFramework.Core.Tests
 
         // These assertions count consumer transfers, not the fixture's preloads or Resource's internal cache pins.
         // TearDown separately requires every lease, Scope, request and work item to settle.
-        private int ConsumerLeaseCount() => _resources.GetDiagnostics().Leases.Count(lease => !lease.Internal && lease.Owner != FixtureOwner);
+        private int ConsumerLeaseCount() =>
+            _resources.GetDiagnostics().Leases.Count(lease => !lease.IsInternal && lease.Owner != FixtureOwner);
 
         private UIRootContext PanelRoot(string name = "YLCoreSmoke.PanelRoot")
         {

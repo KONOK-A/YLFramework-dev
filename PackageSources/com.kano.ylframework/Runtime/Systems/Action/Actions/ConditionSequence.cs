@@ -47,9 +47,13 @@ namespace YLFramework.Actions
         public static ConditionSequence Allocate(Func<bool> condition, Action<ISequence> sequenceSetting)
         {
             if (condition == null)
+            {
                 throw new ArgumentNullException(nameof(condition));
+            }
             if (sequenceSetting == null)
+            {
                 throw new ArgumentNullException(nameof(sequenceSetting));
+            }
             var whenAction = _pool.Allocate();
             whenAction._condition = condition;
             whenAction._sequenceSetting = sequenceSetting;

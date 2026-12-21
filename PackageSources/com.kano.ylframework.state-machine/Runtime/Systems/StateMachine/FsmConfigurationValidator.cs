@@ -11,7 +11,8 @@ namespace YLFramework.StateMachine
         /// <param name="parameters">参数定义及默认值。</param>
         /// <param name="transitions">过渡及其所有条件组。</param>
         /// <returns>首个错误描述；结构有效时返回 null，脚本类型另行验证。</returns>
-        public static string Validate(IList<FsmStateNodeData> states, IList<FsmParameterData> parameters, IList<FsmTransitionData> transitions)
+        public static string Validate(IList<FsmStateNodeData> states, IList<FsmParameterData> parameters,
+            IList<FsmTransitionData> transitions)
         {
             if (states == null || parameters == null || transitions == null)
             {
@@ -43,7 +44,12 @@ namespace YLFramework.StateMachine
                     return $"状态「{state.name}」的脚本列表为空引用（stateScripts）。";
                 }
 
-                if (state.isDefaultState && !defaults.Add(state.Parent))
+                if (!state.isDefaultState)
+                {
+                    continue;
+                }
+
+                if (!defaults.Add(state.Parent))
                 {
                     return $"状态「{state.name}」与父层「{state.Parent}」中的另一默认状态重复。";
                 }
@@ -56,7 +62,11 @@ namespace YLFramework.StateMachine
                     for (int i = 0; i < state.parents.Count; i++)
                     {
                         string parent = state.parents[i];
-                        if (string.IsNullOrEmpty(parent) || parent == state.name || !visited.Add(parent) || !names.TryGetValue(parent, out var node) || !node.isSubStateMachine)
+                        if (string.IsNullOrEmpty(parent) ||
+                            parent == state.name ||
+                            !visited.Add(parent) ||
+                            !names.TryGetValue(parent, out var node) ||
+                            !node.isSubStateMachine)
                         {
                             return $"状态「{state.name}」的父层 parents[{i}]「{parent}」缺失、存在循环引用或并非子状态机。";
                         }
@@ -91,7 +101,8 @@ namespace YLFramework.StateMachine
                     return $"参数名称「{parameter.name}」重复。";
                 }
 
-                if (!Enum.IsDefined(typeof(ParameterType), parameter.parameterType) || float.IsNaN(parameter.Value) || float.IsInfinity(parameter.Value))
+                if (!Enum.IsDefined(typeof(ParameterType), parameter.parameterType) ||
+                    float.IsNaN(parameter.Value) || float.IsInfinity(parameter.Value))
                 {
                     return $"参数「{parameter.name}」的类型或值无效。";
                 }
@@ -155,7 +166,8 @@ namespace YLFramework.StateMachine
         }
 
         /// <summary>检查一组条件的参数引用、比较类型和有限目标值，保留所属过渡标识用于诊断。</summary>
-        private static string ValidateConditions(IList<FsmConditionData> conditions, string transition, Dictionary<string, FsmParameterData> parameters)
+        private static string ValidateConditions(IList<FsmConditionData> conditions, string transition,
+            Dictionary<string, FsmParameterData> parameters)
         {
             if (conditions == null)
             {
@@ -164,12 +176,14 @@ namespace YLFramework.StateMachine
 
             foreach (var condition in conditions)
             {
-                if (condition == null || condition.parameterName == null || !parameters.ContainsKey(condition.parameterName))
+                if (condition == null || condition.parameterName == null ||
+                    !parameters.ContainsKey(condition.parameterName))
                 {
                     return $"过渡「{transition}」存在缺失的条件或引用参数「{condition?.parameterName}」。";
                 }
 
-                if (!Enum.IsDefined(typeof(CompareType), condition.compareType) || float.IsNaN(condition.targetValue) || float.IsInfinity(condition.targetValue))
+                if (!Enum.IsDefined(typeof(CompareType), condition.compareType) ||
+                    float.IsNaN(condition.targetValue) || float.IsInfinity(condition.targetValue))
                 {
                     return $"过渡「{transition}」对参数「{condition.parameterName}」的比较方式或目标值无效。";
                 }

@@ -52,7 +52,7 @@ namespace YLFramework.Resource
         private static readonly long _synchronousCloseBudgetTicks = Math.Max(1, Stopwatch.Frequency / 1000);
         private static ResourceSystem _authority;
         private static int _mainThreadId;
-        private static bool _businessStarted;
+        private static bool _hasStartedBusiness;
         private static readonly List<ResourceSystem> _drainingSessions = new();
 #if UNITY_EDITOR
         private static bool _isEditorPlayTransition;
@@ -79,10 +79,10 @@ namespace YLFramework.Resource
         private readonly List<Exception> _cleanupErrors = new();
         private readonly ResourceStartup _startup;
         private IUnregister _update;
-        private bool _ended;
-        private bool _closingScopes;
-        private bool _checkingStop;
-        private bool _freezingRequests;
+        private bool _hasEnded;
+        private bool _isClosingScopes;
+        private bool _isCheckingStop;
+        private bool _isFreezingRequests;
         private CancellationTokenSource _contentStartupCancellation;
         private int _synchronousClosesThisTick;
         private long _synchronousCloseTicks;
@@ -98,9 +98,11 @@ namespace YLFramework.Resource
             get;
         }
         /// <summary>执行会话有效、初始化成功且未在应用目录更新或停止时为 true。</summary>
-        public bool IsAvailable => IsSessionActive && State == ResourceSystemState.Ready && !_catalogApplyInFlight;
+        public bool IsAvailable => IsSessionActive && State == ResourceSystemState.Ready &&
+            !_isCatalogApplyInFlight;
         /// <summary>服务是否仍属于有效的执行会话。正在停止时也可能为 true。</summary>
-        public bool IsSessionActive => !_ended && SingletonSessionState.CanRunExecution && ReferenceEquals(_executionSession, SingletonSessionState.ExecutionSession);
+        public bool IsSessionActive => !_hasEnded && SingletonSessionState.CanRunExecution &&
+            ReferenceEquals(_executionSession, SingletonSessionState.ExecutionSession);
         internal int ActiveLeaseCount => _leases.Count;
 #if UNITY_EDITOR
         internal Func<long> SynchronousCloseTimestamp { get; set; }
@@ -108,7 +110,7 @@ namespace YLFramework.Resource
 #if YL_RESOURCE_ADDRESSABLES_ACCEPTANCE
         internal long SynchronousCloseTicks => _synchronousCloseTicks;
 #endif
-        internal bool StartupUpdateWindowOpen => IsAvailable && !_businessStarted;
+        internal bool StartupUpdateWindowOpen => IsAvailable && !_hasStartedBusiness;
 
         static ResourceSystem()
         {
@@ -147,7 +149,7 @@ namespace YLFramework.Resource
         private static void InitializeThread()
         {
             _mainThreadId = Thread.CurrentThread.ManagedThreadId;
-            _businessStarted = false;
+            _hasStartedBusiness = false;
         }
 #if UNITY_EDITOR
         [InitializeOnLoadMethod]
@@ -168,31 +170,47 @@ namespace YLFramework.Resource
         {
             AssertThread();
             if (!SingletonSessionState.CanRunExecution)
+            {
                 return Failure<ResourceSystem>(new ResourceException(ResourceError.SessionUnavailable, "Resource startup requires an active Play/Player session."));
+            }
             if (_authority != null && !ReferenceEquals(_authority._startup, startup))
+            {
                 return Failure<ResourceSystem>(new ResourceException(ResourceError.ConfigurationConflict, "Another ResourceStartup owns this execution session."));
+            }
             if (_authority == null && ResourceContentUpdates.IsOfficialStartupClaimed)
+            {
                 return Failure<ResourceSystem>(new ResourceException(ResourceError.ConfigurationConflict,
                     "The signed Catalog selection belongs to this process until it exits."));
+            }
             if (_authority == null)
+            {
                 _authority = new ResourceSystem(configuration, startup);
+            }
             var system = _authority;
             if (system.IsAvailable)
+            {
                 return Success(system);
+            }
             if (system.State != ResourceSystemState.Initializing)
+            {
                 return Failure<ResourceSystem>(new ResourceException(ResourceError.Busy, "The resource service must finish closing before restart."));
+            }
             var request = new ResourceRequest<ResourceSystem>();
             system._starting.Add(request);
             request.Attach(() => system._starting.Remove(request), null);
             if (system._starting.Count == 1 && system._work.Count == 0)
+            {
                 system.Run(system.InitializeOfficial(), system.FailInitialization);
+            }
             return request;
         }
 
         private IEnumerator InitializeOfficial()
         {
             if (State != ResourceSystemState.Initializing)
+            {
                 throw new ResourceException(ResourceError.Canceled, "Startup was stopped before initialization began.");
+            }
             var manager = Addressables.ResourceManager;
 #if UNITY_EDITOR
             if (EditorSettings.enterPlayModeOptionsEnabled &&
@@ -214,21 +232,31 @@ namespace YLFramework.Resource
                     _contentStartupCancellation = new CancellationTokenSource();
                     var preflight = _startup.ContentUpdates.BeginStartupAsync(_contentStartupCancellation.Token);
                     while (!preflight.IsCompleted)
+                    {
                         yield return null;
+                    }
                     contentBoot = preflight.GetAwaiter().GetResult();
                 }
                 if (State != ResourceSystemState.Initializing || !IsSessionActive)
+                {
                     throw new ResourceException(ResourceError.Canceled, "Startup was stopped before official initialization began.");
+                }
                 // 签名内容要在首次初始化前固定路由。等官方返回实际目录并校验通过后，才提交版本并开放业务。
                 contentBoot?.InstallRouting();
                 var handle = Addressables.InitializeAsync(true);
                 pin = AddressablesHandleOwner<IResourceLocator>.AcquireReference(manager, handle);
                 while (!handle.IsDone)
+                {
                     yield return null;
+                }
                 if (handle.Status != AsyncOperationStatus.Succeeded)
+                {
                     throw handle.OperationException ?? new InvalidOperationException("Addressables initialization failed.");
-                if (State != ResourceSystemState.Initializing || _ended)
+                }
+                if (State != ResourceSystemState.Initializing || _hasEnded)
+                {
                     throw new ResourceException(ResourceError.Canceled, "Startup was stopped during initialization.");
+                }
                 if (_startup.StartupCatalogId != null)
                 {
                     // 等官方初始化的完成通知和自动释放结束，再发起目录操作。此时尚未开放业务入口。
@@ -258,7 +286,9 @@ namespace YLFramework.Resource
                     try
                     {
                         if (contentBoot != null && !contentBoot.IsCommitted && _imageContext != null)
+                        {
                             RetireImages();
+                        }
                     }
                     finally
                     {
@@ -280,7 +310,9 @@ namespace YLFramework.Resource
         private void FailInitialization(Exception error)
         {
             if (State == ResourceSystemState.Initializing)
+            {
                 State = ResourceSystemState.Failed;
+            }
             var waiters = _starting.ToArray();
             _starting.Clear();
             foreach (var request in waiters)
@@ -300,7 +332,9 @@ namespace YLFramework.Resource
         {
             RequireAvailable();
             if (string.IsNullOrWhiteSpace(ownerLabel))
+            {
                 throw new ArgumentException("A business owner label is required.", nameof(ownerLabel));
+            }
             var scope = new ResourceScope(this, ownerLabel);
             _scopes.Add(scope);
             return scope;
@@ -337,11 +371,15 @@ namespace YLFramework.Resource
             }
             var request = new ResourceRequest<AssetLease<T>>(lease => lease.Dispose()) { EventTrace = trace };
             if (!IsAvailable)
+            {
                 return Fail(request, AdmissionError());
+            }
             if (string.IsNullOrWhiteSpace(key))
+            {
                 return Fail(request, new ResourceException(ResourceError.InvalidAddress, "An exact Addressables key is required."));
+            }
             Track(request, key, operation: nameof(AcquireAssetAsync));
-            _businessStarted = true;
+            _hasStartedBusiness = true;
             BindCancellation(request, cancellation);
             if (!request.IsDone)
             {
@@ -369,19 +407,27 @@ namespace YLFramework.Resource
             try
             {
                 if (request.IsDone)
+                {
                     yield break;
+                }
                 _startup.ContentUpdates?.RequireFrozenRouting();
                 var work = request.EventTrace.StartWork(ResourceEventPhase.Locate);
                 var handle = Addressables.LoadResourceLocationsAsync(key, typeof(T));
                 owner = AddressablesHandleOwner<IList<IResourceLocation>>.TakeOwnership(Addressables.ResourceManager, handle);
                 owner.WorkTrace = work;
                 while (!handle.IsDone && !request.IsDone)
+                {
                     yield return null;
+                }
                 if (request.IsDone)
+                {
                     yield break;
-                owner.ObserveWork(false);
+                }
+                owner.ObserveWork(late: false);
                 if (handle.Status != AsyncOperationStatus.Succeeded)
+                {
                     throw handle.OperationException ?? new InvalidOperationException("Location resolution failed: " + key);
+                }
                 var locations = handle.Result;
                 if (!HasOneDistinctLocation(locations))
                 {
@@ -408,7 +454,9 @@ namespace YLFramework.Resource
             {
                 try
                 {
-                    DisposeOwner(owner, request.DiagnosticIdentity, scope, request.Status == ResourceRequestStatus.Canceled || request.Status == ResourceRequestStatus.Invalidated);
+                    DisposeOwner(owner, request.DiagnosticIdentity, scope,
+                        late: request.Status == ResourceRequestStatus.Canceled ||
+                            request.Status == ResourceRequestStatus.Invalidated);
                 }
                 finally
                 {
@@ -428,15 +476,21 @@ namespace YLFramework.Resource
                 var location = locations[i];
                 var type = location?.ResourceType;
                 if (type == null)
+                {
                     continue;
+                }
                 if (candidates.TryGetValue(type, out var first))
                 {
                     // 同一个 location 可以重复；仅把不同引用视为该类型下的多个候选。
                     if (first != null && !ReferenceEquals(first, location))
+                    {
                         candidates[type] = null;
+                    }
                 }
                 else if (candidates.Count < MaxTypes)
+                {
                     candidates.Add(type, location);
+                }
                 else
                 {
                     isTruncated = true;
@@ -453,7 +507,9 @@ namespace YLFramework.Resource
             string names = string.Join(", ", candidates.Keys.Select(type => type.FullName ?? type.Name)
                 .Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal));
             if (isTruncated)
+            {
                 names += ", ... (truncated)";
+            }
             string displayKey = key.Length <= MaxKeyLength ? key : key.Substring(0, MaxKeyLength) + "...";
             return new ResourceException(ResourceError.InvalidAddress,
                 $"Asset key '{displayKey}' does not resolve to exactly one location for requested type '{requestedType.FullName ?? requestedType.Name}'. " +
@@ -483,7 +539,9 @@ namespace YLFramework.Resource
             var manager = Addressables.ResourceManager;
             // 提交前先区分缺少 Provider 和普通内容失败，避免可选资源把配置错误当成可降级的加载失败。
             if (scope != null && manager.GetResourceProvider(typeof(T), location) == null)
+            {
                 throw new UnknownResourceProviderException(location);
+            }
             var work = request.EventTrace.StartWork(ResourceEventPhase.Provide);
             var handle = manager.ProvideResource<T>(location);
             var owner = AddressablesHandleOwner<T>.TakeOwnership(manager, handle);
@@ -492,10 +550,14 @@ namespace YLFramework.Resource
             {
                 request.SetProgressReader(() => handle.IsValid() ? handle.PercentComplete : 0);
                 while (!handle.IsDone && !request.IsDone)
+                {
                     yield return null;
+                }
                 if (request.IsDone)
+                {
                     yield break;
-                owner.ObserveWork(false);
+                }
+                owner.ObserveWork(late: false);
                 RequireAvailable();
                 if (handle.Status != AsyncOperationStatus.Succeeded)
                 {
@@ -512,7 +574,9 @@ namespace YLFramework.Resource
                     throw error;
                 }
                 if (!handle.Result)
+                {
                     throw new ResourceException(ResourceError.LoadFailed, "The loaded Unity object is missing: " + key);
+                }
                 var lease = new AssetLease<T>(this, key, owner, location);
                 owner = null;
                 request.SetSuccess(lease);
@@ -520,7 +584,9 @@ namespace YLFramework.Resource
             }
             finally
             {
-                DisposeOwner(owner, request.DiagnosticIdentity, scope, request.Status == ResourceRequestStatus.Canceled || request.Status == ResourceRequestStatus.Invalidated);
+                DisposeOwner(owner, request.DiagnosticIdentity, scope,
+                    late: request.Status == ResourceRequestStatus.Canceled ||
+                        request.Status == ResourceRequestStatus.Invalidated);
             }
         }
 
@@ -568,7 +634,9 @@ namespace YLFramework.Resource
             foreach (var candidate in candidates.Cast<AssetLease<T>>())
             {
                 if (candidate.Key != key || !candidate.IsValid)
+                {
                     continue;
+                }
                 lease = candidate.Retain();
                 return true;
             }
@@ -579,7 +647,9 @@ namespace YLFramework.Resource
         internal static string ReferenceKey(AssetReference reference)
         {
             if (reference == null || !reference.RuntimeKeyIsValid())
+            {
                 throw new ArgumentException("A valid AssetReference is required.");
+            }
             return reference.RuntimeKey as string ?? throw new ArgumentException("The AssetReference runtime key is not supported.");
         }
 
@@ -592,7 +662,9 @@ namespace YLFramework.Resource
                 return;
             }
             if (!token.CanBeCanceled)
+            {
                 return;
+            }
             var registration = token.Register(() => Post(() =>
             {
                 if (!request.IsDone)
@@ -603,13 +675,18 @@ namespace YLFramework.Resource
             request.Terminal += registration.Dispose;
         }
 
-        internal ResourceRequest<T> Track<T>(ResourceRequest<T> request, string key = null, string owner = null, [CallerMemberName] string operation = null)
+        internal ResourceRequest<T> Track<T>(ResourceRequest<T> request, string key = null, string owner = null,
+            [CallerMemberName] string operation = null)
         {
             CheckThread();
             if (State != ResourceSystemState.Ready || !IsSessionActive)
+            {
                 return request;
+            }
             if (!_requests.Add(request))
+            {
                 return request;
+            }
             request.DiagnosticId = ++_nextRequestId;
 #if UNITY_EDITOR
             request.EventTrace.DiagnosticId = request.DiagnosticId;
@@ -623,13 +700,17 @@ namespace YLFramework.Resource
         {
             CheckThread();
             if (!_leases.Add(lease))
+            {
                 return;
+            }
             _leaseInfo.Add(lease, (++_nextLeaseId, key, ownerLabel));
             if (lease is IResourceAssetLease asset)
             {
                 var indexKey = (asset.Key, asset.AssetType);
                 if (!_readyIndex.TryGetValue(indexKey, out var values))
+                {
                     _readyIndex.Add(indexKey, values = new HashSet<IResourceLease>());
+                }
                 values.Add(lease);
             }
         }
@@ -644,7 +725,9 @@ namespace YLFramework.Resource
             {
                 values.Remove(lease);
                 if (values.Count == 0)
+                {
                     _readyIndex.Remove((asset.Key, asset.AssetType));
+                }
             }
         }
         internal void MakeInternal(IResourceLease lease)
@@ -699,15 +782,19 @@ namespace YLFramework.Resource
         {
 #if UNITY_EDITOR
             if (SynchronousCloseTimestamp != null)
+            {
                 return SynchronousCloseTimestamp();
+            }
 #endif
             return Stopwatch.GetTimestamp();
         }
 
         private void Tick()
         {
-            if (!IsSessionActive && !_ended)
+            if (!IsSessionActive && !_hasEnded)
+            {
                 Invalidate();
+            }
             AdvanceCleanup();
             CheckStop();
 #if !UNITY_EDITOR
@@ -721,13 +808,17 @@ namespace YLFramework.Resource
             _synchronousCloseTicks = 0;
             int count = _posted.Count;
             while (count-- > 0 && _posted.TryDequeue(out var action))
+            {
                 InvokeCleanup(action);
+            }
             foreach (var job in _work.ToArray())
             {
                 try
                 {
                     if (job.MoveNext())
+                    {
                         continue;
+                    }
                 }
                 catch (Exception error)
                 {
@@ -749,7 +840,9 @@ namespace YLFramework.Resource
                 }
             }
             foreach (var tick in _ticks.ToArray())
+            {
                 InvokeCleanup(tick);
+            }
             _drains.RemoveAll(drain => !drain.Pending());
         }
 
@@ -775,7 +868,9 @@ namespace YLFramework.Resource
             (string Operation, string Key, string Owner) identity = default, ResourceScope scope = null, bool late = false)
         {
             if (owner == null)
+            {
                 return;
+            }
             owner.SetLate(late);
             try
             {
@@ -786,12 +881,16 @@ namespace YLFramework.Resource
                 // 请求可能已失效，不能依赖其失败回调替服务保留释放错误。
                 RecordCleanupError(error);
                 if (scope == null)
+                {
                     throw;
+                }
                 scope.RecordAssetCleanupError(error);
                 return;
             }
             if (!owner.IsDraining)
+            {
                 return;
+            }
             owner.DrainReleaseFailed = error =>
             {
                 scope?.RecordAssetCleanupError(error);
@@ -802,7 +901,9 @@ namespace YLFramework.Resource
             _drains.Add((() =>
             {
                 if (owner.IsDraining)
+                {
                     return true;
+                }
                 scope?.EndAssetWork();
                 return false;
             }, new ResourceDrainDiagnostics(identity.Operation ?? "Initialize", identity.Key, scope?.OwnerLabel ?? identity.Owner)));
@@ -812,11 +913,17 @@ namespace YLFramework.Resource
         {
             CheckThread();
             if (!ReferenceEquals(_startup, startup))
+            {
                 return Failure<bool>(new ResourceException(ResourceError.ConfigurationConflict, "Only the startup owner may stop this service."));
+            }
             if (State == ResourceSystemState.Closed)
+            {
                 return Success(true);
+            }
             if (!IsSessionActive)
+            {
                 return Failure<bool>(new ResourceException(ResourceError.SessionUnavailable, "The resource session ended."));
+            }
             var request = new ResourceRequest<bool>();
             _stopping.Add(request);
             if (State != ResourceSystemState.ShuttingDown)
@@ -831,9 +938,12 @@ namespace YLFramework.Resource
 
         private void CheckStop()
         {
-            if (_checkingStop || _freezingRequests || State != ResourceSystemState.ShuttingDown || _stopping.Count == 0)
+            if (_isCheckingStop || _isFreezingRequests ||
+                State != ResourceSystemState.ShuttingDown || _stopping.Count == 0)
+            {
                 return;
-            _checkingStop = true;
+            }
+            _isCheckingStop = true;
             try
             {
                 // 调用者仍在使用的独立租约不能代收。先报告阻塞项，保留关闭状态供原启动者重试。
@@ -846,50 +956,58 @@ namespace YLFramework.Resource
                         $"{external.Length} independent resource leases still belong to their callers: {string.Join("; ", blockers)}."));
                     return;
                 }
-                if (!_closingScopes)
+                if (!_isClosingScopes)
                 {
-                    _closingScopes = true;
+                    _isClosingScopes = true;
                     _stopOwnsSceneCleanup = true;
                     RetrySceneCleanup();
                     foreach (var scope in _scopes.ToArray())
+                    {
                         scope.Dispose();
+                    }
                     RetireInstanceCaches();
                     RetireImages();
                 }
                 var failure = _scopes.Select(scope => scope.CloseError).FirstOrDefault(error => error != null) ?? SceneCleanupError;
                 if (failure != null)
                 {
-                    _closingScopes = false;
+                    _isClosingScopes = false;
                     CompleteStops(failure);
                     return;
                 }
                 if (_leases.Count != 0 || _work.Count != 0 || _drains.Count != 0 || HasInstanceWork || HasImageWork)
+                {
                     return;
+                }
                 if (_cleanupErrors.Count != 0)
                 {
                     CompleteStops(new AggregateException("Resource cleanup failed.", _cleanupErrors));
                     return;
                 }
                 State = ResourceSystemState.Closed;
-                _ended = true;
+                _hasEnded = true;
                 UnbindCoreResourceProvider();
                 _update?.Unregister();
                 _update = null;
                 if (ReferenceEquals(_authority, this))
+                {
                     _authority = null;
+                }
                 _startup.WithdrawResources(this);
                 CompleteStops(null);
             }
             finally
             {
-                _checkingStop = false;
+                _isCheckingStop = false;
             }
         }
 
         private void CompleteStops(Exception error)
         {
             foreach (var request in SetStopResults(error))
+            {
                 request.NotifyCompletion();
+            }
         }
 
         private ResourceRequest<bool>[] SetStopResults(Exception error, ResourceRequestStatus status = ResourceRequestStatus.Failed)
@@ -900,18 +1018,24 @@ namespace YLFramework.Resource
             foreach (var request in requests)
             {
                 if (cause == null)
+                {
                     request.SetSuccess(true);
+                }
                 else
+                {
                     request.SetFailure(status, cause);
+                }
             }
             return requests;
         }
 
         private void FreezeRequests()
         {
-            if (_freezingRequests)
+            if (_isFreezingRequests)
+            {
                 return;
-            _freezingRequests = true;
+            }
+            _isFreezingRequests = true;
             try
             {
                 // 退出执行会话时连启动等待者也要立即失效，旧初始化任务仍持有官方引用直到排空。
@@ -920,23 +1044,31 @@ namespace YLFramework.Resource
                     ? _requests.Concat(_starting).ToArray()
                     : _requests.ToArray();
                 foreach (var request in requests)
+                {
                     request.PrepareInvalidation();
+                }
                 foreach (var request in requests)
+                {
                     InvokeCleanup(request.ReleaseInvalidatedResult);
+                }
                 foreach (var request in requests)
+                {
                     request.NotifyInvalidation();
+                }
             }
             finally
             {
-                _freezingRequests = false;
+                _isFreezingRequests = false;
             }
         }
 
         private void Invalidate()
         {
-            if (_ended)
+            if (_hasEnded)
+            {
                 return;
-            _ended = true;
+            }
+            _hasEnded = true;
             State = ResourceSystemState.Invalidated;
             _startup.WithdrawResources(this);
             _contentStartupCancellation?.Cancel();
@@ -944,10 +1076,16 @@ namespace YLFramework.Resource
                 ResourceRequestStatus.Invalidated);
             FreezeRequests();
             foreach (var scope in _scopes.ToArray())
+            {
                 scope.Dispose();
+            }
             foreach (var lease in _leases.ToArray())
+            {
                 if (!IsInstancePin(lease))
+                {
                     InvokeCleanup(lease.Dispose);
+                }
+            }
             RetireInstanceCaches();
             RetireImages();
             UnbindCoreResourceProvider();
@@ -958,15 +1096,19 @@ namespace YLFramework.Resource
                 _drainingSessions.Add(this);
             }
             if (ReferenceEquals(_authority, this))
+            {
                 _authority = null;
+            }
             foreach (var request in stopping)
+            {
                 request.NotifyCompletion();
+            }
         }
 
         private static void ResetSession()
         {
             EndSession();
-            _businessStarted = false;
+            _hasStartedBusiness = false;
         }
         private static void EndSession()
         {
@@ -1063,11 +1205,14 @@ namespace YLFramework.Resource
         {
             CheckThread();
             if (!IsAvailable)
+            {
                 throw AdmissionError();
+            }
             _startup.ContentUpdates?.RequireFrozenRouting();
         }
 
-        private ResourceException AdmissionError() => _catalogApplyInFlight && IsSessionActive && State == ResourceSystemState.Ready
+        private ResourceException AdmissionError() =>
+            _isCatalogApplyInFlight && IsSessionActive && State == ResourceSystemState.Ready
             ? new ResourceException(ResourceError.Busy, "The official startup catalog update has not settled.")
             : new ResourceException(ResourceError.SessionUnavailable, "ResourceSystem is not accepting new work.");
 
@@ -1092,7 +1237,9 @@ namespace YLFramework.Resource
         private static void AssertThread()
         {
             if (_mainThreadId == 0 || Thread.CurrentThread.ManagedThreadId != _mainThreadId)
+            {
                 throw new InvalidOperationException("Resource operations require the Unity main thread.");
+            }
         }
 
         internal static ResourceException Wrap(Exception error) => error as ResourceException ??
@@ -1150,9 +1297,13 @@ namespace YLFramework.Resource
                 try
                 {
                     if (_waiting is CustomYieldInstruction custom && custom.keepWaiting)
+                    {
                         return true;
+                    }
                     if (_waiting is AsyncOperation native && !native.isDone)
+                    {
                         return true;
+                    }
                     _waiting = null;
                     while (_stack.Count != 0)
                     {
@@ -1184,7 +1335,9 @@ namespace YLFramework.Resource
             {
                 Finished = true;
                 while (_stack.Count != 0)
+                {
                     (_stack.Pop() as IDisposable)?.Dispose();
+                }
             }
         }
     }

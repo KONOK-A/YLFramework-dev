@@ -12,9 +12,9 @@ namespace YLFramework.Localization
     public sealed class LocalizeTMPText : LocalizationBehaviour
     {
         [Tooltip("选择要显示的官方字符串表项。")]
-        [SerializeField] private LocalizedString _stringReference = new LocalizedString();
+        [SerializeField] private LocalizedString stringReference = new LocalizedString();
         [Tooltip("可选，留空时沿用原 TMP 字体。")]
-        [SerializeField] private LocalizedTmpFont _fontReference = new LocalizedTmpFont();
+        [SerializeField] private LocalizedTmpFont fontReference = new LocalizedTmpFont();
         private readonly TextBinding<TMP_Text, TMP_FontAsset> _binding = new(
             static label => label.text, static (label, value) => label.text = value,
             static label => label.font, static (label, value) => label.font = value);
@@ -22,15 +22,15 @@ namespace YLFramework.Localization
         /// <summary>必填字符串模板。赋予同一实例会保留当前绑定，更换实例时按所属会话重新绑定。</summary>
         public LocalizedString StringReference
         {
-            get => _stringReference;
-            set => SetTemplate(ref _stringReference, value);
+            get => stringReference;
+            set => SetTemplate(ref stringReference, value);
         }
 
         /// <summary>可选的 TMP 字体表项。留空沿用目标字体。自管或组会话会等字体与文本都就绪再交付。</summary>
         public LocalizedTmpFont FontReference
         {
-            get => _fontReference;
-            set => SetTemplate(ref _fontReference, value);
+            get => fontReference;
+            set => SetTemplate(ref fontReference, value);
         }
 
         /// <summary>当前文本绑定，可在组配置回调中添加业务变量。尚未绑定或已解除时为 null。</summary>
@@ -38,7 +38,7 @@ namespace YLFramework.Localization
 
         /// <inheritdoc/>
         protected override void CreateBindings(LocalizationSession session) =>
-            _binding.Bind(this, session, _stringReference, _fontReference);
+            _binding.Bind(this, session, stringReference, fontReference);
 
         /// <inheritdoc/>
         protected override void RebindConfigured(LocalizationSession session) => CreateBindings(session);

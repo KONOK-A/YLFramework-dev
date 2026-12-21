@@ -33,7 +33,7 @@ namespace YLFramework.Editor.Skill
             get; private set;
         }
         internal int MatchCount => GetRows().Count;
-        internal event Action OpenDetails;
+        internal event Action DetailsRequested;
 
         /// <summary>绑定配表及其当前技能列表，创建后由调用方重载。</summary>
         /// <param name="state">由调用窗口保存的树状态，供重建时恢复选择和滚动位置。</param>
@@ -90,7 +90,7 @@ namespace YLFramework.Editor.Skill
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id });
-            OpenDetails?.Invoke();
+            DetailsRequested?.Invoke();
         }
 
         // 搜索时保留树的原始选择，清空搜索后可回到原位置。详情与菜单只接受当前可见的行。
@@ -118,7 +118,7 @@ namespace YLFramework.Editor.Skill
             SetSelection(ids, TreeViewSelectionOptions.RevealAndFrame);
             if (ids.Count == 1)
             {
-                OpenDetails?.Invoke();
+                DetailsRequested?.Invoke();
             }
         }
 

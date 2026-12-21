@@ -16,9 +16,9 @@ namespace YLFramework.Localization
         private AsyncOperationHandle<T> _displayed;
         private Action<AsyncOperationHandle<T>> _completed;
         private T _value;
-        private bool _isPending;
+        private bool _hasPendingValue;
         private int _generation;
-        private bool _cleanupComplete;
+        private bool _isCleanupComplete;
 
         public bool IsReady
         {
@@ -37,9 +37,13 @@ namespace YLFramework.Localization
         internal LocalizedAssetBinding(LocalizationSession session, LocalizedAsset<T> reference, Action<T> apply)
         {
             if (reference == null)
+            {
                 throw new ArgumentNullException(nameof(reference));
+            }
             if (reference.IsEmpty)
+            {
                 throw new ArgumentException("Choose an Asset Table entry.", nameof(reference));
+            }
             _session = session;
             _apply = apply ?? throw new ArgumentNullException(nameof(apply));
             _reference = new LocalizedAsset<T>
@@ -55,12 +59,14 @@ namespace YLFramework.Localization
         public void Refresh(Locale locale)
         {
             if (IsDisposed)
+            {
                 return;
+            }
             // 切换语言只取消对旧加载结果的关注。保留当前显示资产的独立引用，直到新值交付或绑定释放。
             ClearLoading();
             IsReady = false;
             Error = null;
-            _isPending = false;
+            _hasPendingValue = false;
             var generation = ++_generation;
             _session.NotifyChanged();
             try
@@ -72,7 +78,9 @@ namespace YLFramework.Localization
                 _completed = result =>
                 {
                     if (IsDisposed || generation != _generation)
+                    {
                         return;
+                    }
                     if (result.Status != AsyncOperationStatus.Succeeded || !result.Result)
                     {
                         Fail(result.OperationException ?? new InvalidOperationException("The required localized asset is missing."));
@@ -80,22 +88,31 @@ namespace YLFramework.Localization
                     }
                     _value = result.Result;
                     IsReady = true;
-                    _isPending = true;
+                    _hasPendingValue = true;
                     _session.NotifyChanged();
                 };
                 if (_loading.IsDone)
+                {
                     _completed(_loading);
+                }
                 else
+                {
                     _loading.Completed += _completed;
+                }
             }
-            catch (Exception error) { Fail(error); }
+            catch (Exception error)
+            {
+                Fail(error);
+            }
         }
 
         public void Commit()
         {
-            if (IsDisposed || !IsReady || !_isPending)
+            if (IsDisposed || !IsReady || !_hasPendingValue)
+            {
                 return;
-            _isPending = false;
+            }
+            _hasPendingValue = false;
             // 写入目标可能同步触发重绑或关闭。先取得新显示引用，旧引用在回调返回后单独归还。
             var previous = _displayed;
             _displayed = Addressables.ResourceManager.Acquire(_loading);
@@ -103,11 +120,16 @@ namespace YLFramework.Localization
             {
                 _apply(_value);
             }
-            catch (Exception error) { Fail(error); }
+            catch (Exception error)
+            {
+                Fail(error);
+            }
             finally
             {
                 if (previous.IsValid())
+                {
                     Addressables.Release(previous);
+                }
             }
         }
 
@@ -115,7 +137,7 @@ namespace YLFramework.Localization
         {
             Error = error;
             IsReady = false;
-            _isPending = false;
+            _hasPendingValue = false;
             _session.NotifyChanged();
         }
 
@@ -132,7 +154,7 @@ namespace YLFramework.Localization
 
         public void Dispose()
         {
-            if (_cleanupComplete)
+            if (_isCleanupComplete)
             {
                 return;
             }
@@ -145,9 +167,9 @@ namespace YLFramework.Localization
                 Addressables.Release(_displayed);
             }
             _displayed = default;
-            _isPending = false;
+            _hasPendingValue = false;
             IsReady = false;
-            _cleanupComplete = true;
+            _isCleanupComplete = true;
             _session.Remove(this);
         }
     }

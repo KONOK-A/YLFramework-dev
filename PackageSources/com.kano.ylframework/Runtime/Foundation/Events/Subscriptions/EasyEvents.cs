@@ -45,7 +45,7 @@ namespace YLFramework.Events
         {
             try
             {
-                _globalEasyEvents.ClearListeners(true);
+                _globalEasyEvents.ClearListeners(resetOwners: true);
             }
             catch (Exception error)
             {
@@ -54,7 +54,7 @@ namespace YLFramework.Events
             }
         }
 
-        private readonly Dictionary<Type, IEasyEvent> _eventTypeDict = new();
+        private readonly Dictionary<Type, IEasyEvent> _eventsByType = new();
 
         /// <summary>
         /// 添加一个事件实例；同一类型已存在时忽略本次添加（不抛异常）。
@@ -63,9 +63,9 @@ namespace YLFramework.Events
         public void AddEvent<T>() where T : IEasyEvent, new()
         {
             var eventType = typeof(T);
-            if (!_eventTypeDict.ContainsKey(eventType))
+            if (!_eventsByType.ContainsKey(eventType))
             {
-                _eventTypeDict.Add(eventType, new T());
+                _eventsByType.Add(eventType, new T());
             }
         }
 
@@ -76,7 +76,7 @@ namespace YLFramework.Events
         /// <returns>本集合保存的事件，缺少映射时为该类型的默认值。</returns>
         public T GetEvent<T>() where T : IEasyEvent, new()
         {
-            return _eventTypeDict.TryGetValue(typeof(T), out var e) ? (T)e : default;
+            return _eventsByType.TryGetValue(typeof(T), out var e) ? (T)e : default;
         }
 
         /// <summary>
@@ -87,13 +87,13 @@ namespace YLFramework.Events
         public T GetOrAddEvent<T>() where T : IEasyEvent, new()
         {
             var eventType = typeof(T);
-            if (_eventTypeDict.TryGetValue(eventType, out var e))
+            if (_eventsByType.TryGetValue(eventType, out var e))
             {
                 return (T)e;
             }
 
             var instance = new T();
-            _eventTypeDict.Add(eventType, instance);
+            _eventsByType.Add(eventType, instance);
             return instance;
         }
 
@@ -104,7 +104,7 @@ namespace YLFramework.Events
         /// <returns>存在并被移除时返回 true。</returns>
         public bool Remove<T>() where T : IEasyEvent, new()
         {
-            return _eventTypeDict.Remove(typeof(T));
+            return _eventsByType.Remove(typeof(T));
         }
 
         /// <summary>
@@ -112,7 +112,7 @@ namespace YLFramework.Events
         /// </summary>
         public void Clear()
         {
-            _eventTypeDict.Clear();
+            _eventsByType.Clear();
         }
 
         /// <summary>
@@ -122,14 +122,14 @@ namespace YLFramework.Events
         /// <exception cref="AggregateException">多项清理失败。仅一项失败时直接抛出原异常。</exception>
         public void ClearListeners()
         {
-            ClearListeners(false);
+            ClearListeners(resetOwners: false);
         }
 
         /// <summary>先摘除本轮映射再逐事件清理，按需结束标准通道代次，并在全部尝试后统一报告异常。</summary>
         private void ClearListeners(bool resetOwners)
         {
-            var events = new List<IEasyEvent>(_eventTypeDict.Values);
-            _eventTypeDict.Clear();
+            var events = new List<IEasyEvent>(_eventsByType.Values);
+            _eventsByType.Clear();
             List<Exception> errors = null;
             foreach (var e in events)
             {

@@ -973,6 +973,20 @@ namespace YLFramework.Tests.Actions
         }
 
         [Test]
+        public void TickPropagatesCleanupFailureAfterRemovingTheFinishedAction()
+        {
+            var cleanup = new InvalidOperationException("cleanup");
+            var action = Own(CleanupProbe.Allocate());
+            action.Cleanup = () => throw cleanup;
+            action.Start(_executor);
+            action.Finish();
+
+            var error = Assert.Throws<AggregateException>(() => _executor.Tick(0, 0));
+            Assert.That(error.InnerExceptions, Is.EqualTo(new[] { cleanup }));
+            Assert.That(_executor.ScheduledCount, Is.Zero);
+        }
+
+        [Test]
         public void OriginalExecutionExceptionIsPreservedWhenCleanupAlsoFails()
         {
             var original = new InvalidOperationException("execution");

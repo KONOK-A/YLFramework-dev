@@ -671,9 +671,23 @@ namespace YLFramework.Tests.Resource
                 Assert.That(Mount(otherSettings, otherGroup).Q<Button>("group-policy-discard").enabledSelf, Is.False);
                 view = Mount(_settings, _group);
                 Assert.That(view.Q<Toggle>("group-policy-in-build").value, Is.EqualTo(!inBuild));
+                var path = view.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>(
+                    "group-policy-path");
+                var appliedLoadPath = _schema.LoadPath.Id;
+                path.value = ResourceGroupPolicyEdits.PathTemplate.Remote;
+                Assert.That(view.Q<Label>("group-policy-build-path-title").text,
+                    Does.Contain(AddressableAssetSettings.kRemoteBuildPath));
+                Assert.That(view.Q<Label>("group-policy-load-path-title").text,
+                    Does.Contain(AddressableAssetSettings.kRemoteLoadPath));
+                Assert.That(_schema.BuildPath.Id, Is.EqualTo(Variable(AddressableAssetSettings.kLocalBuildPath)));
+
                 _schema.BundleMode = PackingMode.PackSeparately;
                 ResourceGroupPolicyEdits.RefreshView(view);
                 Assert.That(view.Q<Label>("group-policy-pending").text, Does.Contain("环境已变化"));
+                var refreshedPath = view.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>(
+                    "group-policy-path");
+                Assert.That(refreshedPath.value, Is.EqualTo(ResourceGroupPolicyEdits.PathTemplate.Remote));
+                Assert.That(_schema.LoadPath.Id, Is.EqualTo(appliedLoadPath));
                 Assert.That(view.Q<Button>("group-policy-apply").enabledSelf, Is.False);
                 Assert.That(view.Q<Button>("group-policy-discard").text, Does.Contain("重新读取"));
                 Assert.That(view.Q<Toggle>("group-policy-in-build").value, Is.EqualTo(!inBuild));

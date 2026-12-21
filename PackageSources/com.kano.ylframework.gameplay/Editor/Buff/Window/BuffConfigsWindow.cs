@@ -23,7 +23,7 @@ namespace YLFramework.Editor.Buff
         private BuffConfigData _detail;
         private int _selectedCount;
         private int? _pendingSelection;
-        private bool _refresh = true;
+        private bool _isRefreshPending = true;
 
         /// <summary>选择变化后等待 Layout 切换详情的事件数，完成绑定或释放列表时归零。</summary>
         public int idChangeCount;
@@ -54,12 +54,12 @@ namespace YLFramework.Editor.Buff
         {
             titleContent = new GUIContent("YL Buff 配置", "Buff 配置窗口");
             minSize = new Vector2(300, 240);
-            _refresh = true;
+            _isRefreshPending = true;
         }
 
         private void OnProjectChange()
         {
-            _refresh = true;
+            _isRefreshPending = true;
             Repaint();
         }
 
@@ -72,7 +72,7 @@ namespace YLFramework.Editor.Buff
         {
             if (BuffListTree != null)
             {
-                BuffListTree.OpenDetails -= ShowDetails;
+                BuffListTree.DetailsRequested -= ShowDetails;
                 BuffListTree.Dispose();
                 BuffListTree = null;
                 BuffConfigDataInspector.Instance.ReleaseSelection();
@@ -111,10 +111,10 @@ namespace YLFramework.Editor.Buff
                 }
                 var state = treeViewStateGroup.Get(item.GetHashCode());
                 BuffListTree = new BuffListTree(state, item);
-                BuffListTree.OpenDetails += ShowDetails;
+                BuffListTree.DetailsRequested += ShowDetails;
                 BuffListTree.Reload();
             }
-            _refresh = false;
+            _isRefreshPending = false;
             Repaint();
         }
 
@@ -133,7 +133,7 @@ namespace YLFramework.Editor.Buff
             {
                 BuffListTree.Reload();
             }
-            _refresh = false;
+            _isRefreshPending = false;
         }
 
         /// <summary>清除搜索并定位指定的 Buff。列表尚未创建时暂存选择。</summary>
@@ -143,7 +143,7 @@ namespace YLFramework.Editor.Buff
             if (BuffListTree == null)
             {
                 _pendingSelection = id;
-                _refresh = true;
+                _isRefreshPending = true;
                 Repaint();
                 return;
             }
@@ -162,7 +162,7 @@ namespace YLFramework.Editor.Buff
         /// <summary>在布局阶段刷新列表和详情，绘制当前 Buff 配表的工具栏与编辑区域。</summary>
         protected override void OnGUI()
         {
-            if (Event.current.type == EventType.Layout && _refresh)
+            if (Event.current.type == EventType.Layout && _isRefreshPending)
             {
                 RefreshTree();
             }

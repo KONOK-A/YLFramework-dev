@@ -33,7 +33,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 throw new ArgumentNullException(nameof(values));
             }
 
-            Export(values.Cast<object>().ToList(), typeof(T), path, sheetName, false);
+            Export(values.Cast<object>().ToList(), typeof(T), path, sheetName, includeType: false);
         }
 
         /// <summary>将工作表转换为新行对象，预览确认后整体替换列表内容。</summary>
@@ -66,7 +66,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     return plan;
                 }
 
-                ImportIdentity(table, typeof(T), false);
+                ImportIdentity(table, typeof(T), requireId: false);
                 var previous = values.ToArray();
                 var previousStates = previous.Select(item => ExcelValues.State(item)).ToArray();
                 var before = Snapshots(previous.Cast<object>());
@@ -177,7 +177,10 @@ namespace YLFramework.Integrations.Excel.Editor
                     data.Add(item);
                 }
                 string json = JsonConvert.SerializeObject(data, Formatting.Indented);
-                plan.Diff(original == null ? new Dictionary<string, string>() : new Dictionary<string, string> { [jsonPath] = original }, new Dictionary<string, string> { [jsonPath] = json });
+                var before = original == null
+                    ? new Dictionary<string, string>()
+                    : new Dictionary<string, string> { [jsonPath] = original };
+                plan.Diff(before, new Dictionary<string, string> { [jsonPath] = json });
                 plan.Prepare(() =>
                 {
                     table.AssertUnchanged();
@@ -309,7 +312,10 @@ namespace YLFramework.Integrations.Excel.Editor
                 columns.Add(new ExcelColumn { Name = DataTypeColumn, Type = ExcelFieldsType.String, Notes = "ScriptableObject full type name" });
             }
 
-            foreach (var type in (includeType ? values.Select(v => v.GetType()).Concat(new[] { baseType }).Distinct() : new[] { baseType }))
+            var rowTypes = includeType
+                ? values.Select(row => row.GetType()).Concat(new[] { baseType }).Distinct()
+                : new[] { baseType };
+            foreach (var type in rowTypes)
             {
                 foreach (var field in ExcelValues.Fields(type))
                 {
@@ -340,7 +346,17 @@ namespace YLFramework.Integrations.Excel.Editor
                 var row = new Dictionary<string, object>();
                 foreach (var column in columns)
                 {
-                    row.Add(column.Name, column.Name == DataTypeColumn ? target.GetType().FullName : fields.TryGetValue(column.Name, out var field) ? ExcelValues.Export(target, field) : null);
+                    string name = column.Name;
+                    object cell = null;
+                    if (name == DataTypeColumn)
+                    {
+                        cell = target.GetType().FullName;
+                    }
+                    else if (fields.TryGetValue(name, out var field))
+                    {
+                        cell = ExcelValues.Export(target, field);
+                    }
+                    row.Add(name, cell);
                 }
 
                 data.Add(row);

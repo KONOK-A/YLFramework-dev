@@ -161,7 +161,8 @@ namespace YLFramework.Editor.Resource
     {
         private const string StartupSettingsName = "settings.json";
         private const string BaselineReceiptName = "resource-content-baseline.json";
-        private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+        private static readonly UTF8Encoding _strictUtf8 =
+            new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
         internal static void RecordBaselineInputs(AddressableAssetSettings settings, ResourceEditorBuildReport build, byte[] originalState)
         {
@@ -325,7 +326,7 @@ namespace YLFramework.Editor.Resource
             WriteFile(baseline.StartupSettingsPath, settingsBytes);
             WriteFile(baseline.CatalogPath, catalogBytes);
             WriteFile(builtSettingsPath, settingsBytes, replace: true);
-            WriteFile(receiptPath, StrictUtf8.GetBytes(new JObject
+            WriteFile(receiptPath, _strictUtf8.GetBytes(new JObject
             {
                 ["schemaVersion"] = 1,
                 ["contentStateName"] = Path.GetFileName(statePath),
@@ -371,7 +372,7 @@ namespace YLFramework.Editor.Resource
         {
             ResourcePathValidation.RejectLinks(receiptPath);
             var full = Path.GetFullPath(receiptPath);
-            var receipt = JObject.Parse(File.ReadAllText(full, StrictUtf8),
+            var receipt = JObject.Parse(File.ReadAllText(full, _strictUtf8),
                 new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             if ((int?)receipt["schemaVersion"] != 1 ||
                 !Enum.TryParse<BuildTarget>(Field("target"), out var target) ||
@@ -537,7 +538,7 @@ namespace YLFramework.Editor.Resource
             using var stream = File.OpenRead(path);
             var sha256 = includeHash ? ResourceContentFileIO.Hash(stream) : null;
             stream.Position = 0;
-            using var reader = new StreamReader(stream, StrictUtf8);
+            using var reader = new StreamReader(stream, _strictUtf8);
             var data = JsonUtility.FromJson<ResourceManagerRuntimeData>(reader.ReadToEnd()) ??
                 throw new InvalidDataException("Missing official Addressables runtime settings.");
             return (data, sha256);
@@ -587,7 +588,7 @@ namespace YLFramework.Editor.Resource
             data.CatalogLocations.Clear();
             data.CatalogLocations.Add(new ResourceLocationData(catalog.Keys, catalog.InternalId,
                 ResourceContentCatalog.CatalogProviderType, ResourceContentCatalog.CatalogDataType, Array.Empty<string>()));
-            var bytes = StrictUtf8.GetBytes(JsonUtility.ToJson(data, true));
+            var bytes = _strictUtf8.GetBytes(JsonUtility.ToJson(data, true));
             using var stream = new MemoryStream(bytes, writable: false);
             ResourceContentCatalog.RequireStartupSettings(stream, catalog.InternalId, data.BuildTarget);
             return bytes;

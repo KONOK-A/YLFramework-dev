@@ -68,7 +68,7 @@ namespace YLFramework.Core
                     {
                         try
                         {
-                            RemoveView(module, view, entry.Value, true);
+                            RemoveView(module, view, entry.Value, destroyed: true);
                         }
                         catch (Exception error)
                         {

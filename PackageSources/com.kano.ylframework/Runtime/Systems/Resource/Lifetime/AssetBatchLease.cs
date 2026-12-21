@@ -36,7 +36,9 @@ namespace YLFramework.Resource
                 foreach (var asset in _assets)
                 {
                     if (!asset)
+                    {
                         return false;
+                    }
                 }
                 return true;
             }
@@ -51,9 +53,13 @@ namespace YLFramework.Resource
             {
                 _system.CheckThread();
                 if (IsDisposed)
+                {
                     throw new ObjectDisposedException(nameof(AssetBatchLease<T>));
+                }
                 if (!IsValid)
+                {
                     throw new ResourceException(ResourceError.SessionUnavailable, "The required asset batch is no longer available.");
+                }
                 return _assets;
             }
         }
@@ -72,7 +78,9 @@ namespace YLFramework.Resource
             _system.CheckThread();
             var owner = _owner;
             if (owner == null)
+            {
                 return;
+            }
             _owner = null;
             _assets = null;
             try

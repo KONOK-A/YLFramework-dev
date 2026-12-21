@@ -291,7 +291,7 @@ namespace YLFramework.Tests.Resource
             var report = fixture.Inspect();
             var file = report.Files.Single(item => item.Kind == ResourceCacheFileKind.Artifact);
             Assert.That(file.Bytes, Is.EqualTo(128));
-            Assert.That(file.OwnershipConfirmed, Is.False);
+            Assert.That(file.IsOwnershipConfirmed, Is.False);
             Assert.That(file.Disposition, Is.EqualTo(ResourceCacheDisposition.Undetermined));
             Assert.That(report.Owned.Certainty, Is.EqualTo(ResourceCacheCertainty.ObservedLowerBound));
         }
@@ -335,7 +335,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(report.CleanupCandidates.Bytes, Is.EqualTo(117));
             Assert.That(report.CleanupCandidates.Certainty, Is.EqualTo(ResourceCacheCertainty.ObservedLowerBound));
             var blocked = report.Files.Single(file => file.RelativePath.EndsWith(Path.GetFileName(inaccessible)));
-            Assert.That(blocked.OwnershipConfirmed, Is.False);
+            Assert.That(blocked.IsOwnershipConfirmed, Is.False);
             Assert.That(blocked.Disposition, Is.EqualTo(ResourceCacheDisposition.Undetermined));
         }
 
@@ -358,7 +358,7 @@ namespace YLFramework.Tests.Resource
                 {
                     var report = fixture.Inspect();
                     var unowned = report.Files.Single(file => file.RelativePath.EndsWith(Path.GetFileName(stage)));
-                    Assert.That(unowned.OwnershipConfirmed, Is.False);
+                    Assert.That(unowned.IsOwnershipConfirmed, Is.False);
                     Assert.That(unowned.Disposition, Is.EqualTo(ResourceCacheDisposition.Undetermined));
                     Assert.That(unowned.Bytes, Is.EqualTo(new FileInfo(stage).Length));
                     Assert.That(report.Owned.Certainty, Is.EqualTo(ResourceCacheCertainty.ObservedLowerBound));
@@ -402,14 +402,14 @@ namespace YLFramework.Tests.Resource
 
             var report = fixture.Inspect();
             var owned = report.Files.Single(file => file.RelativePath == Path.GetFileName(valid));
-            Assert.That(owned.OwnershipConfirmed, Is.True);
+            Assert.That(owned.IsOwnershipConfirmed, Is.True);
             Assert.That(owned.Disposition, Is.EqualTo(ResourceCacheDisposition.CleanupCandidate));
             Assert.That(report.CleanupCandidates.Certainty, Is.EqualTo(ResourceCacheCertainty.ObservedLowerBound));
             Assert.That(report.CleanupCandidates.Bytes, Is.EqualTo(new FileInfo(valid).Length));
             foreach (string unproved in new[] { foreign, damaged })
             {
                 var row = report.Files.Single(file => file.RelativePath == Path.GetFileName(unproved));
-                Assert.That(row.OwnershipConfirmed, Is.False);
+                Assert.That(row.IsOwnershipConfirmed, Is.False);
                 Assert.That(row.Disposition, Is.EqualTo(ResourceCacheDisposition.Undetermined));
                 Assert.That(row.Bytes, Is.EqualTo(new FileInfo(unproved).Length));
             }
@@ -441,7 +441,7 @@ namespace YLFramework.Tests.Resource
                     var report = fixture.Inspect();
                     var file = report.Files.Single(item => item.RelativePath.EndsWith(Path.GetFileName(denied)));
                     Assert.That(file.Bytes, Is.EqualTo(243));
-                    Assert.That(file.OwnershipConfirmed, Is.False);
+                    Assert.That(file.IsOwnershipConfirmed, Is.False);
                     Assert.That(report.Owned.Certainty, Is.EqualTo(ResourceCacheCertainty.ObservedLowerBound));
                     Assert.That(report.Owned.Bytes, Is.EqualTo(117));
                     Assert.That(report.CleanupCandidates.Certainty, Is.EqualTo(ResourceCacheCertainty.ObservedLowerBound));
@@ -539,7 +539,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(report.Files.Single(file => file.RelativePath.EndsWith(Path.GetFileName(activeArtifact))).Retention,
                 Is.EqualTo(ResourceCacheRetention.ActiveVersion));
             var retainedUnknown = report.Files.Single(file => file.RelativePath.EndsWith(Path.GetFileName(previousArtifact)));
-            Assert.That(retainedUnknown.OwnershipConfirmed, Is.True);
+            Assert.That(retainedUnknown.IsOwnershipConfirmed, Is.True);
             Assert.That(retainedUnknown.Disposition, Is.EqualTo(ResourceCacheDisposition.Undetermined));
             Assert.That(report.CleanupCandidates.Certainty, Is.EqualTo(ResourceCacheCertainty.Unknown));
             Assert.That(report.CleanupCandidates.Bytes, Is.Null);
@@ -561,7 +561,7 @@ namespace YLFramework.Tests.Resource
             File.Move(complete, stem + ".part");
             var partial = fixture.Inspect();
             Assert.That(partial.Files.Single(file => file.RelativePath.EndsWith(".part", StringComparison.Ordinal))
-                .OwnershipConfirmed, Is.False);
+                .IsOwnershipConfirmed, Is.False);
 
             File.Delete(originalPart);
             WriteResumeFixture(stem, digest, length: 117);
@@ -578,7 +578,7 @@ namespace YLFramework.Tests.Resource
             File.WriteAllBytes(orphan, new byte[29]);
             var unknown = fixture.Inspect();
             Assert.That(unknown.Files.Count, Is.EqualTo(3));
-            Assert.That(unknown.Files.All(file => !file.OwnershipConfirmed &&
+            Assert.That(unknown.Files.All(file => !file.IsOwnershipConfirmed &&
                 file.Disposition == ResourceCacheDisposition.Undetermined), Is.True);
             Assert.That(unknown.CleanupCandidates.Certainty, Is.EqualTo(ResourceCacheCertainty.Unknown));
         }
@@ -606,7 +606,7 @@ namespace YLFramework.Tests.Resource
             var replaced = fixture.Inspect();
             var data = replaced.Files.Single(file => file.RelativePath.EndsWith(".part", StringComparison.Ordinal));
             Assert.That(data.Bytes, Is.EqualTo(117));
-            Assert.That(data.OwnershipConfirmed, Is.False);
+            Assert.That(data.IsOwnershipConfirmed, Is.False);
             Assert.That(data.Disposition, Is.EqualTo(ResourceCacheDisposition.Undetermined));
             Assert.That(replaced.CleanupCandidates.Bytes,
                 Is.EqualTo(replaced.Files.Single(file => file.RelativePath.EndsWith(".mark", StringComparison.Ordinal)).Bytes));

@@ -91,7 +91,7 @@ namespace YLFramework.Testing
             Require(ReadIsDenied(denied), "The denied-child fixture allowed its ciphertext body to be read.");
             yield return InspectCacheTwice(cache, "read-only-denied-and-unattributed", null, new[] { denied }, rounds, report =>
             {
-                Require(report.Files.Count == 3 && report.Files.All(file => !file.OwnershipConfirmed &&
+                Require(report.Files.Count == 3 && report.Files.All(file => !file.IsOwnershipConfirmed &&
                     file.Disposition == ResourceCacheDisposition.Undetermined) && report.Owned.Bytes == null &&
                     report.Owned.Certainty == ResourceCacheCertainty.Unknown && report.CleanupCandidates.Bytes == null &&
                     report.Files.Any(file => file.RelativePath == Path.GetFileName(legacy)),
@@ -129,9 +129,11 @@ namespace YLFramework.Testing
                 yield return InspectCacheTwice(cache, "in-flight", session, new[] { part, proof, owner }, rounds, report =>
                 {
                     var file = report.Files.SingleOrDefault(item => item.RelativePath == Path.GetFileName(part));
-                    Require(!prefetch.IsDone && file != null && file.OwnershipConfirmed && file.Bytes == prefix.bytes &&
-                        file.Retention.HasFlag(ResourceCacheRetention.Preparation) && file.Disposition == ResourceCacheDisposition.Retained &&
-                        report.Owned.Certainty == ResourceCacheCertainty.ObservedLowerBound && report.CleanupCandidates.Bytes == null,
+                    Require(!prefetch.IsDone && file != null && file.IsOwnershipConfirmed &&
+                        file.Bytes == prefix.bytes && file.Retention.HasFlag(ResourceCacheRetention.Preparation) &&
+                        file.Disposition == ResourceCacheDisposition.Retained &&
+                        report.Owned.Certainty == ResourceCacheCertainty.ObservedLowerBound &&
+                        report.CleanupCandidates.Bytes == null,
                         "The current session did not account conservatively for its held ciphertext prefix.");
                 });
 
@@ -145,7 +147,8 @@ namespace YLFramework.Testing
                 yield return InspectCacheTwice(cache, "warm", session, new[] { owner }, rounds, report =>
                 {
                     var file = report.Files.Single();
-                    Require(file.OwnershipConfirmed && file.RelativePath == Path.GetFileName(final) && file.Bytes == completed.bytes &&
+                    Require(file.IsOwnershipConfirmed && file.RelativePath == Path.GetFileName(final) &&
+                        file.Bytes == completed.bytes &&
                         file.Retention.HasFlag(ResourceCacheRetention.DeliveryDescription) &&
                         report.Owned.Bytes == completed.bytes && report.Owned.Certainty == ResourceCacheCertainty.Exact &&
                         report.Retained.Bytes == completed.bytes && report.CleanupCandidates.Bytes == 0,
@@ -266,7 +269,9 @@ namespace YLFramework.Testing
 
         private static CacheReportEvidence RecordCacheReport(ResourceCacheUsageReport report) => new CacheReportEvidence
         {
-            files = report.Files.Select(file => $"{file.RelativePath} {file.Kind} {file.Bytes} {file.OwnershipConfirmed} {file.Disposition} {file.Retention}").ToArray(),
+            files = report.Files.Select(file =>
+                $"{file.RelativePath} {file.Kind} {file.Bytes} {file.IsOwnershipConfirmed} {file.Disposition} {file.Retention}")
+                .ToArray(),
             issues = report.Issues.OrderBy(issue => issue, StringComparer.Ordinal).ToArray(),
             ownedCertainty = report.Owned.Certainty.ToString(),
             retainedCertainty = report.Retained.Certainty.ToString(),

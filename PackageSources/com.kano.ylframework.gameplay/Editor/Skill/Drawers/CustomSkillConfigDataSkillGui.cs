@@ -24,7 +24,8 @@ namespace YLFramework.Editor.Skill
             if (_property != simultaneousSkillIdsProperty)
             {
                 _property = simultaneousSkillIdsProperty;
-                _skillList = new ReorderableList(_property.serializedObject, _property, true, false, false, false)
+                _skillList = new ReorderableList(_property.serializedObject, _property,
+                    draggable: true, displayHeader: false, displayAddButton: false, displayRemoveButton: false)
                 {
                     headerHeight = 1,
                     footerHeight = 0,

@@ -16,8 +16,8 @@ namespace YLFramework.Timing
         private readonly TimerHeap _scaled = new(TimerClock.Scaled);
         private readonly TimerHeap _unscaled = new(TimerClock.Unscaled);
         private readonly TimerHeap _frames = new(TimerClock.RenderedFrame);
-        private readonly HashSet<TimerRun> _owned = new();
-        private readonly List<TimerRun> _pending = new();
+        private readonly HashSet<TimerRun> _ownedRuns = new();
+        private readonly List<TimerRun> _pendingRuns = new();
         private readonly Dictionary<TimerLifetimeListener, int> _bindingOwners = new();
         private double _scaledTime;
         private double _unscaledTime;
@@ -45,12 +45,12 @@ namespace YLFramework.Timing
         internal void Refresh() => _synchronize?.Invoke();
 
         /// <summary>接收自动宿主的帧身份和样本就绪状态，秒样本不可用时保留先前双时钟值。</summary>
-        internal void Sample(double scaledTime, double unscaledTime, long frame, bool secondsReady)
+        internal void Sample(double scaledTime, double unscaledTime, long frame, bool isSecondsReady)
         {
             _renderedFrame = frame;
             _isFrameReady = true;
-            _isSecondsReady = secondsReady;
-            if (!secondsReady)
+            _isSecondsReady = isSecondsReady;
+            if (!isSecondsReady)
             {
                 return;
             }
@@ -178,7 +178,7 @@ namespace YLFramework.Timing
             run.FrozenFrames = request.FrameDelay;
             run.NeedsAnchor = request.Clock == TimerClock.RenderedFrame ? !_isFrameReady : !_isSecondsReady;
             Queue(run);
-            _owned.Add(run);
+            _ownedRuns.Add(run);
             return new TimerHandle(run);
         }
 
@@ -229,11 +229,11 @@ namespace YLFramework.Timing
                 throw new ArgumentOutOfRangeException(nameof(renderedFrame));
             }
 
-            var newFrame = renderedFrame > _lastDispatchedFrame;
+            var isNewFrame = renderedFrame > _lastDispatchedFrame;
             _scaledTime = scaledTime;
             _unscaledTime = unscaledTime;
             _renderedFrame = renderedFrame;
-            if (!newFrame)
+            if (!isNewFrame)
             {
                 return;
             }
@@ -246,9 +246,9 @@ namespace YLFramework.Timing
             {
                 CheckBindings(ref errors);
                 // 在三个时钟域派发前统一转移任务，防止回调新建的任务在同一帧的下一个域提前执行。
-                for (var i = 0; i < _pending.Count;)
+                for (var i = 0; i < _pendingRuns.Count;)
                 {
-                    var run = _pending[i];
+                    var run = _pendingRuns[i];
                     if (run.NeedsAnchor)
                     {
                         try
@@ -289,7 +289,10 @@ namespace YLFramework.Timing
             while (!_isDisposed && heap.Count > 0)
             {
                 var run = heap.Top;
-                if (run.Clock == TimerClock.RenderedFrame ? _renderedFrame < run.DueFrame : ReadClock(run.Clock) < run.DueSeconds)
+                var isBeforeDeadline = run.Clock == TimerClock.RenderedFrame
+                    ? _renderedFrame < run.DueFrame
+                    : ReadClock(run.Clock) < run.DueSeconds;
+                if (isBeforeDeadline)
                 {
                     break;
                 }
@@ -300,13 +303,13 @@ namespace YLFramework.Timing
                 var tickCallback = run.TickCallback;
                 run.ExecutingGeneration = generation;
                 run.State = TimerState.Executing;
-                var last = run.RemainingCount == 1;
+                var isLastTick = run.RemainingCount == 1;
                 if (run.RemainingCount.HasValue)
                 {
                     run.RemainingCount--;
                 }
 
-                if (last)
+                if (isLastTick)
                 {
                     Detach(run); // 末轮完成责任已预留，Cancel/Dispose 不再接管它。
                 }
@@ -328,7 +331,7 @@ namespace YLFramework.Timing
                     if (run.Generation == generation)
                     {
                         run.ExecutingGeneration = 0;
-                        if (last)
+                        if (isLastTick)
                         {
                             Finish(run, failure == null ? TimerState.Completed : TimerState.Faulted);
                         }
@@ -456,21 +459,52 @@ namespace YLFramework.Timing
         }
 
         /// <summary>读取秒任务的当前或冻结剩余量；未锚定任务保留原等待量，其他状态返回零。</summary>
-        internal double RemainingSeconds(TimerRun run) => run.Clock == TimerClock.RenderedFrame ? 0 :
-            run.State == TimerState.Paused ? run.FrozenSeconds :
-            run.State == TimerState.Scheduled ? run.NeedsAnchor ? run.FrozenSeconds : Math.Max(0, run.DueSeconds - ReadClock(run.Clock)) : 0;
+        internal double RemainingSeconds(TimerRun run)
+        {
+            if (run.Clock == TimerClock.RenderedFrame)
+            {
+                return 0;
+            }
+
+            return run.State switch
+            {
+                TimerState.Paused => run.FrozenSeconds,
+                TimerState.Scheduled when run.NeedsAnchor => run.FrozenSeconds,
+                TimerState.Scheduled => Math.Max(0, run.DueSeconds - ReadClock(run.Clock)),
+                _ => 0
+            };
+        }
+
         /// <summary>读取帧任务的当前或冻结剩余量，不将秒域或执行中任务换算为帧数。</summary>
-        internal long RemainingFrames(TimerRun run) => run.Clock != TimerClock.RenderedFrame ? 0 :
-            run.State == TimerState.Paused ? run.FrozenFrames :
-            run.State == TimerState.Scheduled ? run.NeedsAnchor ? run.FrozenFrames : Math.Max(0, run.DueFrame - _renderedFrame) : 0;
+        internal long RemainingFrames(TimerRun run)
+        {
+            if (run.Clock != TimerClock.RenderedFrame)
+            {
+                return 0;
+            }
+
+            return run.State switch
+            {
+                TimerState.Paused => run.FrozenFrames,
+                TimerState.Scheduled when run.NeedsAnchor => run.FrozenFrames,
+                TimerState.Scheduled => Math.Max(0, run.DueFrame - _renderedFrame),
+                _ => 0
+            };
+        }
 
         /// <summary>同时核对调度归属和代次，拒绝终态任务及复用前的旧控制请求。</summary>
-        private bool Owns(TimerRun run, ulong generation) => ReferenceEquals(run.Owner, this) && run.Generation == generation;
+        private bool Owns(TimerRun run, ulong generation) =>
+            ReferenceEquals(run.Owner, this) && run.Generation == generation;
         /// <summary>取得指定秒域最近保存的样本，调用方负责排除帧域。</summary>
         private double ReadClock(TimerClock clock) => clock == TimerClock.Scaled ? _scaledTime : _unscaledTime;
         /// <summary>取得指定计时域独立维护的到期堆。</summary>
-        private TimerHeap Heap(TimerClock clock) => clock == TimerClock.RenderedFrame ? _frames :
-            clock == TimerClock.Scaled ? _scaled : _unscaled;
+        private TimerHeap Heap(TimerClock clock) => clock switch
+        {
+            TimerClock.RenderedFrame => _frames,
+            TimerClock.Scaled => _scaled,
+            _ => _unscaled
+        };
+
         /// <summary>以当前样本计算新的秒或帧期限，不以旧期限补发遗漏周期，并检查范围溢出。</summary>
         private void SetNextDeadline(TimerRun run, double seconds, long frames)
         {
@@ -489,8 +523,8 @@ namespace YLFramework.Timing
         {
             run.EarliestFrame = checked(_renderedFrame + 1);
             run.Order = checked(++_order);
-            run.PendingIndex = _pending.Count;
-            _pending.Add(run);
+            run.PendingIndex = _pendingRuns.Count;
+            _pendingRuns.Add(run);
         }
 
         /// <summary>解除任务的堆或待登记位置，待登记列表以尾项补位并维护反向索引。</summary>
@@ -503,11 +537,11 @@ namespace YLFramework.Timing
             }
 
             var index = run.PendingIndex;
-            var last = _pending[_pending.Count - 1];
-            _pending.RemoveAt(_pending.Count - 1);
-            if (index < _pending.Count)
+            var last = _pendingRuns[_pendingRuns.Count - 1];
+            _pendingRuns.RemoveAt(_pendingRuns.Count - 1);
+            if (index < _pendingRuns.Count)
             {
-                _pending[index] = last;
+                _pendingRuns[index] = last;
                 last.PendingIndex = index;
             }
             run.PendingIndex = -1;
@@ -517,7 +551,7 @@ namespace YLFramework.Timing
         private void Detach(TimerRun run)
         {
             RemoveQueued(run);
-            _owned.Remove(run);
+            _ownedRuns.Remove(run);
             run.Scope?.Detach(run);
             run.Binding?.Detach();
             run.Owner = null;
@@ -605,7 +639,7 @@ namespace YLFramework.Timing
             List<Exception> errors = null;
             try
             {
-                snapshot.AddRange(_owned);
+                snapshot.AddRange(_ownedRuns);
                 foreach (var run in snapshot)
                 {
                     if (!ReferenceEquals(run.Owner, this))
@@ -694,7 +728,8 @@ namespace YLFramework.Timing
             return due;
         }
         /// <summary>仅在首次失败时创建错误列表，保留本轮所有待报告异常。</summary>
-        private static void AddError(ref List<Exception> errors, Exception error) => (errors ??= new List<Exception>()).Add(error);
+        private static void AddError(ref List<Exception> errors, Exception error) =>
+            (errors ??= new List<Exception>()).Add(error);
         /// <summary>自动内核逐项记录异常；手动内核保留单个异常的原始栈，多异常以 AggregateException 抛出。</summary>
         private void ThrowErrors(List<Exception> errors)
         {

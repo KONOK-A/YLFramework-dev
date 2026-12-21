@@ -21,6 +21,10 @@ namespace YLFramework.Buff
     /// </remarks>
     public static class BuffManager
     {
+        private const int UpdatePhase = 0;
+        private const int FixedUpdatePhase = 1;
+        private const int LateUpdatePhase = 2;
+
         // 每次登记创建独立身份，即使回调撤销后登记了相同根和 ID，也不能继续交付旧实例。
         private sealed class Definition
         {
@@ -181,7 +185,11 @@ namespace YLFramework.Buff
         /// <exception cref="AggregateException">移除 Buff 或归还根租约时发生错误。</exception>
         public static void RemoveConfig(BuffsConfig config)
         {
-            if (!config || !_configs.Contains(config) && !_leases.ContainsKey(config) || !_removingConfigs.Add(config))
+            if (!config || (!_configs.Contains(config) && !_leases.ContainsKey(config)))
+            {
+                return;
+            }
+            if (!_removingConfigs.Add(config))
             {
                 return;
             }
@@ -717,9 +725,9 @@ namespace YLFramework.Buff
                 return;
             }
 
-            _update = UpdateManager.AddUpdateEvent(() => Dispatch(0));
-            _fixed = UpdateManager.AddFixedUpdateEvent(() => Dispatch(1));
-            _late = UpdateManager.AddLateUpdateEvent(() => Dispatch(2));
+            _update = UpdateManager.AddUpdateEvent(() => Dispatch(UpdatePhase));
+            _fixed = UpdateManager.AddFixedUpdateEvent(() => Dispatch(FixedUpdatePhase));
+            _late = UpdateManager.AddLateUpdateEvent(() => Dispatch(LateUpdatePhase));
         }
         /// <summary>逐个宿主按实例及版本快照派发，在 Update 后移除到期的 Buff。</summary>
         private static void Dispatch(int phase)
@@ -762,7 +770,7 @@ namespace YLFramework.Buff
                             continue;
                         }
 
-                        if (phase == 0)
+                        if (phase == UpdatePhase)
                         {
                             buff.Update();
                             if (entry.version == buff.Version && buff.Progress >= 1)
@@ -770,7 +778,7 @@ namespace YLFramework.Buff
                                 RemoveBuff(host, buff);
                             }
                         }
-                        else if (phase == 1)
+                        else if (phase == FixedUpdatePhase)
                         {
                             buff.FixedUpdate();
                         }

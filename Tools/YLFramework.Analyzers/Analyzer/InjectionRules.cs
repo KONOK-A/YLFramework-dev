@@ -53,7 +53,7 @@ namespace YLFramework.Analyzers
                 if (context.SemanticModel.GetDeclaredSymbol(variable, context.CancellationToken) is IEventSymbol member &&
                     member.Type.TypeKind != TypeKind.Error)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.Rules[7], variable.Identifier.GetLocation(),
+                    context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.InvalidInjectionRule, variable.Identifier.GetLocation(),
                         $"事件 {AnalyzerSymbols.Display(member)} 的 field-target Inject 不支持 static backing field；请显式 Resolve 或选择实例依赖，不要仅为消警改变事件生命周期。"));
                 }
             }
@@ -72,13 +72,23 @@ namespace YLFramework.Analyzers
             string reason = null;
             if (member is IFieldSymbol field && field.Type.TypeKind != TypeKind.Error)
             {
-                reason = field.IsConst ? "const 字段" : field.IsStatic ? "static 字段" :
-                    field.IsReadOnly ? "readonly 字段" : null;
+                reason = field switch
+                {
+                    { IsConst: true } => "const 字段",
+                    { IsStatic: true } => "static 字段",
+                    { IsReadOnly: true } => "readonly 字段",
+                    _ => null
+                };
             }
             else if (member is IPropertySymbol property && property.Type.TypeKind != TypeKind.Error)
             {
-                reason = property.IsStatic ? "static 属性" : property.IsIndexer ? "indexer 属性" :
-                    property.SetMethod == null ? "无 setter 属性" : null;
+                reason = property switch
+                {
+                    { IsStatic: true } => "static 属性",
+                    { IsIndexer: true } => "indexer 属性",
+                    { SetMethod: null } => "无 setter 属性",
+                    _ => null
+                };
             }
 
             if (reason == null)
@@ -88,7 +98,7 @@ namespace YLFramework.Analyzers
 
             var location = member.Locations.FirstOrDefault(candidate => candidate.IsInSource) ??
                 attribute.ApplicationSyntaxReference.GetSyntax(context.CancellationToken).GetLocation();
-            context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.Rules[7], location,
+            context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.InvalidInjectionRule, location,
                 $"成员 {AnalyzerSymbols.Display(member)} 的 Inject 不支持 {reason}；请显式 Resolve、使用构造注入或可写实例成员，不要仅为消警改变所有权设计。"));
         }
     }

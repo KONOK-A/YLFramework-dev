@@ -215,21 +215,25 @@ namespace YLFramework.Tests.Resource
             var handle = LoadHandle(lease);
             var bundle = SceneBundle(handle);
             Assert.That(scene.isLoaded, Is.False, "A deferred request must not silently activate.");
+            Assert.That(_system.GetDiagnostics().Scenes.Single().State, Is.EqualTo("Awaiting activation"));
             Assert.That(bundle, Is.Not.Null);
             using var activate = lease.ActivateAsync();
             yield return Wait(() => activate.IsDone);
             Assert.That(activate.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), activate.Error?.ToString());
             Assert.That(scene.isLoaded, Is.True);
+            Assert.That(_system.GetDiagnostics().Scenes.Single().State, Is.EqualTo("Loaded"));
             Assert.That(handle.IsValid(), Is.True);
             using var unload = lease.UnloadAsync();
             Assert.That(lease.IsDisposed, Is.True);
             Assert.That(lease.IsSettled, Is.False, "Requesting unload is not native completion.");
+            Assert.That(_system.GetDiagnostics().Scenes.Single().State, Is.EqualTo("Closing"));
             Assert.That(handle.IsValid(), Is.True);
             yield return Wait(() => unload.IsDone);
             Assert.That(unload.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), unload.Error?.ToString());
             Assert.That(scene.IsValid(), Is.False);
             Assert.That(handle.IsValid(), Is.False);
             Assert.That(lease.IsSettled, Is.True);
+            Assert.That(lease.CaptureDiagnostics().State, Is.EqualTo("Settled"));
             yield return Wait(() => bundle == null);
         }
 
@@ -471,6 +475,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(lease.LastError, Is.SameAs(rejected.Error));
             Assert.That(scene.isLoaded && handle.IsValid() && bundle != null, Is.True);
             Assert.That(lease.IsSettled, Is.False);
+            Assert.That(_system.GetDiagnostics().Scenes.Single().State, Is.EqualTo("Failed"));
 
             _neutralScenes.Add(SceneManager.CreateScene("YL.SceneTest.Retry"));
             using var retry = lease.UnloadAsync();

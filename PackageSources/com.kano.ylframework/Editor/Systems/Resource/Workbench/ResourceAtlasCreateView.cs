@@ -158,7 +158,7 @@ namespace YLFramework.Editor.Resource
             SourcesChanged();
         }
 
-        private AddressableAssetGroup TargetGroup => _group.index > 0 ? _groups[_group.index - 1] : null;
+        private AddressableAssetGroup TargetGroup => _group.Index > 0 ? _groups[_group.Index - 1] : null;
 
         private static Object[] DroppedSources()
         {
@@ -194,10 +194,18 @@ namespace YLFramework.Editor.Resource
             }
 
             int skipped = selection.Length - supported.Length;
-            string message = selection.Length == 0 ? "请先在 Project 中选择来源，或手动添加。" :
-                skipped > 0 ? $"已添加 {incoming.Length} 项，跳过 {skipped} 项不支持的选区。" :
-                incoming.Length == 0 ? "所选来源已在列表中。" : "";
-            ShowSourceNotice(message);
+            if (selection.Length == 0)
+            {
+                ShowSourceNotice("请先在 Project 中选择来源，或手动添加。");
+            }
+            else if (skipped > 0)
+            {
+                ShowSourceNotice($"已添加 {incoming.Length} 项，跳过 {skipped} 项不支持的选区。");
+            }
+            else
+            {
+                ShowSourceNotice(incoming.Length == 0 ? "所选来源已在列表中。" : "");
+            }
         }
 
         private void ShowSourceNotice(string message, bool isError = false)

@@ -339,7 +339,8 @@ namespace YLFramework.Editor.StateMachine
         private ReorderableList CreateConditionsList(RuntimeFsmController controller, FsmTransitionData transition,
             GroupCondition group, SerializedProperty property)
         {
-            var list = new ReorderableList(_controllerObject, property, true, true, true, true)
+            var list = new ReorderableList(_controllerObject, property,
+                draggable: true, displayHeader: true, displayAddButton: true, displayRemoveButton: true)
             {
                 headerHeight = EditorGUIUtility.singleLineHeight + 4f,
                 drawHeaderCallback = rect => DrawGroupHeader(rect, controller, transition, group),
@@ -352,10 +353,10 @@ namespace YLFramework.Editor.StateMachine
                         DrawCondition(rect, controller, conditions[index]);
                     }
                 },
-                onAddCallback = item => ChangeConditions(controller, transition, group, item, true),
+                onAddCallback = item => ChangeConditions(controller, transition, group, item, add: true),
                 onCanRemoveCallback = item => CanEdit(controller, transition, group) &&
                     GetSelectedIndex(item, (group?.conditions ?? transition.conditions).Count) >= 0,
-                onRemoveCallback = item => ChangeConditions(controller, transition, group, item, false),
+                onRemoveCallback = item => ChangeConditions(controller, transition, group, item, add: false),
                 onReorderCallback = _ => ApplyReorder(controller, transition, group)
             };
 

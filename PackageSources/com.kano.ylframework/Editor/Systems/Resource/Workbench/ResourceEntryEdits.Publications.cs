@@ -200,7 +200,7 @@ namespace YLFramework.Editor.Resource
                     if (!locationChecks.TryGetValue(entry, out var publishes))
                     {
                         publishes = ResourceAddressablesAuthoring.HasPlayerDataLocation(entry,
-                            false, queryType, locations, providerTypes);
+                            bundled: false, queryType, locations, providerTypes);
                         locationChecks.Add(entry, publishes);
                     }
                     if (publishes)
@@ -235,14 +235,14 @@ namespace YLFramework.Editor.Resource
                 for (var i = 0; i < matches.Count; i++)
                 {
                     var single = matches[i];
-                    if (single.IsLabel)
+                    if (single.IsShared)
                     {
                         continue;
                     }
                     for (var j = 0; j < matches.Count; j++)
                     {
                         var other = matches[j];
-                        if ((!other.IsLabel && j <= i) || !single.Owner.ConflictsWith(other.Owner))
+                        if ((!other.IsShared && j <= i) || !single.Owner.ConflictsWith(other.Owner))
                         {
                             continue;
                         }
@@ -261,21 +261,21 @@ namespace YLFramework.Editor.Resource
 
         private readonly struct PublishedKey
         {
-            internal PublishedKey(EntryState entry, bool isLabel, bool builtIn = false)
+            internal PublishedKey(EntryState entry, bool isShared, bool builtIn = false)
             {
                 Entry = entry;
-                IsLabel = isLabel;
+                IsShared = isShared;
                 BuiltIn = builtIn;
             }
 
             internal ResourceAddressablesAuthoring.KeyOwner Owner =>
-                new(Entry.Guid, Entry.IsScene, IsLabel, BuiltIn);
+                new(Entry.Guid, Entry.IsScene, IsShared, BuiltIn);
 
             internal EntryState Entry
             {
                 get;
             }
-            internal bool IsLabel
+            internal bool IsShared
             {
                 get;
             }
@@ -313,6 +313,4 @@ namespace YLFramework.Editor.Resource
                     : (Key, Second.Entry.Guid, First.Entry.Guid, First.BuiltIn || Second.BuiltIn);
         }
     }
-
 }
-

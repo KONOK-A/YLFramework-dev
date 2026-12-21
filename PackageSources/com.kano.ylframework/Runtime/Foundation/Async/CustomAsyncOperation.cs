@@ -18,7 +18,7 @@ namespace YLFramework.Async
     {
         private Action<T> _completed;
         private bool _isCompleted;
-        private bool _completionFinished;
+        private bool _isCompletionFinalized;
         private float _progress;
         private TaskCompletionSource<T> _completionSource;
         private string _error = string.Empty;
@@ -71,7 +71,7 @@ namespace YLFramework.Async
         public Task<T> AsTask()
         {
             _completionSource ??= new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (_completionFinished)
+            if (_isCompletionFinalized)
             {
                 _completionSource.TrySetResult(this as T);
             }
@@ -106,12 +106,12 @@ namespace YLFramework.Async
         /// <param name="error">原样保存的错误信息；省略时写入 null。</param>
         /// <remarks>仅首次提交生效；之后完成或取消均不改写结果、进度和钩子次数。</remarks>
         /// <exception cref="AggregateException">完成订阅和完成钩子均抛错。只有一处失败时抛出原异常。</exception>
-        protected void Complete(string error = null) => Complete(error, true, false);
+        protected void Complete(string error = null) => Complete(error, notify: true, aborted: false);
 
         /// <summary>保存结果并静默结束，跳过完成订阅，但仍调用 OnCompleted。</summary>
         /// <param name="error">原样保存的错误信息；省略时写入 null。</param>
         /// <remarks>断开已保存订阅；之后注册的迟到订阅仍立即执行，重复完成无副作用。</remarks>
-        protected void CompleteWithoutNotify(string error = null) => Complete(error, false, false);
+        protected void CompleteWithoutNotify(string error = null) => Complete(error, notify: false, aborted: false);
 
         private void Complete(string error, bool notify, bool aborted)
         {
@@ -166,7 +166,7 @@ namespace YLFramework.Async
                     finally
                     {
                         // IsDone 已提交，但通知内的重入 AsTask 仍须等全部钩子收束。
-                        _completionFinished = true;
+                        _isCompletionFinalized = true;
                         _completionSource?.TrySetResult(this as T);
                     }
                 }
@@ -214,7 +214,7 @@ namespace YLFramework.Async
         /// <param name="error">要保存的取消原因，允许为 null。</param>
         /// <remarks>先提交终态，再依次尝试完成通知、OnCompleted 和 OnAbort。重复提交不会再次调用钩子。</remarks>
         /// <exception cref="AggregateException">多处通知或钩子失败，按发生顺序汇总。单个异常原样传播。</exception>
-        protected void CompleteAborted(string error) => Complete(error, true, true);
+        protected void CompleteAborted(string error) => Complete(error, notify: true, aborted: true);
 
         /// <summary>首次提交取消时在 OnCompleted 之后调用。前序通知或钩子失败也会执行，基类默认为空。</summary>
         protected virtual void OnAbort()

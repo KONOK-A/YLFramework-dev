@@ -27,6 +27,11 @@ namespace YLFramework.Save
         public const int FormatVersion = 2;
         /// <summary>每槽主模型使用的固定文件基名，不包含 JSON 扩展名。</summary>
         public const string ModelFileName = "ArchiveModel";
+
+        // 合法槽号从 0 开始。全局设置和存储维护各用独立队列，不占用任何存档槽。
+        private const int GlobalSettingsScope = -1;
+        private const int StoreMaintenanceScope = -2;
+
         private readonly object _lifecycle = new object();
         private readonly object _metadata = new object();
         private readonly object _cacheLock = new object();
@@ -45,9 +50,9 @@ namespace YLFramework.Save
         private readonly FileStream _rootLock;
         private SaveIndex _index;
         private bool _requiresIndexRecovery;
-        private bool _isDisposed;
+        private bool _hasStartedDisposal;
         private bool _hasFinishedDisposal;
-        private int _active;
+        private int _activeOperationCount;
         /// <summary>经规范化的绝对根目录；索引与对象在 SaveData 下，全局设置在 Setting 下。</summary>
         public string StorageRoot
         {
@@ -123,7 +128,7 @@ namespace YLFramework.Save
         public int? CurrentSaveId
         {
             get => ReadIndex(index => index.CurrentSaveId);
-            set => Execute(-2, token =>
+            set => Execute(StoreMaintenanceScope, token =>
             {
                 lock (_metadata)
                 {
@@ -171,7 +176,7 @@ namespace YLFramework.Save
         /// <exception cref="IOException">槽号已登记，或磁盘上的同号路径已被占用。</exception>
         /// <exception cref="OperationCanceledException">调用时已请求取消，或排队、提交前观察到取消。</exception>
         public Task<SaveItem> CreateSaveItemAsync(int? id = null, CancellationToken cancellationToken = default)
-            => ExecuteAsync(-2, token => CreateSlot(id, null, null, token), cancellationToken);
+            => ExecuteAsync(StoreMaintenanceScope, token => CreateSlot(id, null, null, token), cancellationToken);
 
         /// <summary>分配槽号并提交索引，可先落地模型目录；索引失败时将已移动的模型目录移回暂存位置。</summary>
         private SaveItem CreateSlot(int? requestedId, object model, string json, CancellationToken token)
@@ -208,7 +213,8 @@ namespace YLFramework.Save
                     if (json != null)
                     {
                         staging = SafePath(Path.Combine(SaveDirectory, ".creating-" + Guid.NewGuid().ToString("N")));
-                        SaveFileIO.WriteTextAtomic(Path.Combine(staging, ModelFileName + ".json"), json, token, false);
+                        SaveFileIO.WriteTextAtomic(Path.Combine(staging, ModelFileName + ".json"), json, token,
+                            overwrite: false);
                         token.ThrowIfCancellationRequested();
                         Directory.Move(staging, SlotPath(id));
                         moved = true;
@@ -368,7 +374,7 @@ namespace YLFramework.Save
             var json = Serialize(value);
             return ExecuteAsync(id, token =>
             {
-                RequireSlot(id, true);
+                RequireSlot(id, writing: true);
                 var path = ObjectPath(id, name);
                 RequireWritableData(path, value.GetType());
                 var savedAt = DateTime.Now;
@@ -429,7 +435,7 @@ namespace YLFramework.Save
                 {
                     if (cached.Value is T typed)
                     {
-                        return new SaveReadResult<T>(typed, cached.Status, true);
+                        return new SaveReadResult<T>(typed, cached.Status, isCached: true);
                     }
 
                     throw new InvalidOperationException("Cached save type does not match requested type: " + name);
@@ -554,7 +560,7 @@ namespace YLFramework.Save
             ValidateName(name);
             cancellationToken.ThrowIfCancellationRequested();
             var json = Serialize(value);
-            return ExecuteAsync(-1, token =>
+            return ExecuteAsync(GlobalSettingsScope, token =>
             {
                 var path = SettingPath(name);
                 RequireWritableData(path, value.GetType());
@@ -573,7 +579,7 @@ namespace YLFramework.Save
         public T LoadGlobalSetting<T>(string name) where T : class, new()
         {
             ValidateName(name);
-            return Execute(-1, token =>
+            return Execute(GlobalSettingsScope, token =>
             {
                 var path = SettingPath(name);
                 var value = ReadValue<T>(path);
@@ -584,7 +590,7 @@ namespace YLFramework.Save
 
                 RequireWritableData(path, typeof(T));
                 value = new T();
-                SaveFileIO.WriteTextAtomic(path, Serialize(value), token, false);
+                SaveFileIO.WriteTextAtomic(path, Serialize(value), token, overwrite: false);
                 return value;
             });
         }
@@ -598,7 +604,7 @@ namespace YLFramework.Save
         public bool TryLoadGlobalSetting<T>(out T value, string name) where T : class
         {
             ValidateName(name);
-            value = Execute(-1, _ => ReadValue<T>(SettingPath(name)));
+            value = Execute(GlobalSettingsScope, _ => ReadValue<T>(SettingPath(name)));
             return value != null;
         }
         /// <summary>同步读取设置及主件或备份来源，不使用缓存，不创建默认值或自动修盘。</summary>
@@ -610,13 +616,13 @@ namespace YLFramework.Save
         public SaveReadResult<T> ReadGlobalSetting<T>(string name) where T : class
         {
             ValidateName(name);
-            return Execute(-1, _ => ReadFile<T>(SettingPath(name)));
+            return Execute(GlobalSettingsScope, _ => ReadFile<T>(SettingPath(name)));
         }
 
         /// <summary>将整个设置目录移到根目录下的独立软删除位置，不递归清理其中内容。</summary>
         public void DeleteAllSetting()
         {
-            Execute(-1, token =>
+            Execute(GlobalSettingsScope, token =>
             {
                 token.ThrowIfCancellationRequested();
                 if (Directory.Exists(SafePath(SettingDirectory)))
@@ -689,7 +695,7 @@ namespace YLFramework.Save
         private string RestoreSetting(string name, Type type)
         {
             ValidateName(name);
-            return Execute(-1, token => RestoreData(SettingPath(name), type, token));
+            return Execute(GlobalSettingsScope, token => RestoreData(SettingPath(name), type, token));
         }
 
         /// <summary>仅在备份索引读取模式下恢复索引，提交后替换内存索引、解除恢复限制并清空对象缓存。</summary>
@@ -699,7 +705,7 @@ namespace YLFramework.Save
         /// <exception cref="SaveVersionException">备份索引版本不受支持。</exception>
         public string RestoreIndexBackup()
         {
-            return Execute(-2, token =>
+            return Execute(StoreMaintenanceScope, token =>
             {
                 lock (_metadata)
                 {
@@ -866,7 +872,7 @@ namespace YLFramework.Save
         /// <summary>清除对象缓存，不改盘或解除备份恢复限制。其他槽的在途操作随后仍可重新填充缓存。</summary>
         public void ClearCache()
         {
-            Execute(-2, _ =>
+            Execute(StoreMaintenanceScope, _ =>
             {
                 lock (_cacheLock)
                 {
@@ -983,7 +989,7 @@ namespace YLFramework.Save
 
             lock (_lifecycle)
             {
-                if (_isDisposed)
+                if (_hasStartedDisposal)
                 {
                     throw new ObjectDisposedException(nameof(SaveStore));
                 }
@@ -1003,7 +1009,7 @@ namespace YLFramework.Save
         /// <summary>计入引擎活动操作后在元数据锁内读取索引，使释放过程等待本次读取退出。</summary>
         private T ReadIndex<T>(Func<SaveIndex, T> read)
         {
-            using (var operation = Begin(CancellationToken.None))
+            using (var operation = BeginOperation(CancellationToken.None))
             {
                 try
                 {
@@ -1014,7 +1020,7 @@ namespace YLFramework.Save
                 }
                 finally
                 {
-                    End();
+                    EndOperation();
                 }
             }
         }
@@ -1088,7 +1094,7 @@ namespace YLFramework.Save
         /// <summary>同步进入作用域串行闸门，在调用线程执行业务，并在所有退出路径归还闸门和活动计数。</summary>
         private T Execute<T>(int scope, Func<CancellationToken, T> action)
         {
-            using (var operation = Begin(CancellationToken.None))
+            using (var operation = BeginOperation(CancellationToken.None))
             {
                 var gate = _gates.GetOrAdd(scope, _ => new SemaphoreSlim(1, 1));
                 var entered = false;
@@ -1105,14 +1111,14 @@ namespace YLFramework.Save
                     {
                         gate.Release();
                     }
-                    End();
+                    EndOperation();
                 }
             }
         }
         /// <summary>异步等待作用域闸门，再在线程池执行同步 IO，活动计数覆盖排队至业务退出的整个阶段。</summary>
         private async Task<T> ExecuteAsync<T>(int scope, Func<CancellationToken, T> action, CancellationToken cancellationToken)
         {
-            using (var operation = Begin(cancellationToken))
+            using (var operation = BeginOperation(cancellationToken))
             {
                 var gate = _gates.GetOrAdd(scope, _ => new SemaphoreSlim(1, 1));
                 var entered = false;
@@ -1132,32 +1138,32 @@ namespace YLFramework.Save
                     {
                         gate.Release();
                     }
-                    End();
+                    EndOperation();
                 }
             }
         }
         /// <summary>拒绝关闭后的新操作，将调用方取消与引擎关闭信号链接并登记活动操作。</summary>
-        private CancellationTokenSource Begin(CancellationToken token)
+        private CancellationTokenSource BeginOperation(CancellationToken token)
         {
             lock (_lifecycle)
             {
-                if (_isDisposed)
+                if (_hasStartedDisposal)
                 {
                     throw new ObjectDisposedException(nameof(SaveStore));
                 }
 
                 token.ThrowIfCancellationRequested();
                 var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
-                _active++;
+                _activeOperationCount++;
                 return linked;
             }
         }
         /// <summary>减少活动操作计数并唤醒正在等待排空的释放调用。</summary>
-        private void End()
+        private void EndOperation()
         {
             lock (_lifecycle)
             {
-                _active--;
+                _activeOperationCount--;
                 Monitor.PulseAll(_lifecycle);
             }
         }
@@ -1168,7 +1174,7 @@ namespace YLFramework.Save
         {
             lock (_lifecycle)
             {
-                if (_isDisposed)
+                if (_hasStartedDisposal)
                 {
                     while (!_hasFinishedDisposal)
                     {
@@ -1176,14 +1182,14 @@ namespace YLFramework.Save
                     }
                     return;
                 }
-                _isDisposed = true;
+                _hasStartedDisposal = true;
             }
             try
             {
                 _shutdown.Cancel();
                 lock (_lifecycle)
                 {
-                    while (_active != 0)
+                    while (_activeOperationCount != 0)
                     {
                         Monitor.Wait(_lifecycle);
                     }

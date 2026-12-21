@@ -15,13 +15,13 @@ namespace YLFramework.Localization
     public sealed class LocalizationGroup : MonoBehaviour, ILocalizationGroupOwner
     {
         [Tooltip("请选择专属的子 CanvasGroup。")]
-        [SerializeField] private CanvasGroup _content;
+        [SerializeField] private CanvasGroup content;
         [Tooltip("可选，须位于业务内容之外。")]
-        [SerializeField] private GameObject _loadingRoot;
+        [SerializeField] private GameObject loadingRoot;
         [Tooltip("可选，须位于业务内容之外。")]
-        [SerializeField] private GameObject _failureRoot;
+        [SerializeField] private GameObject failureRoot;
         [Tooltip("普通 GameObject 可自动启动。Panel 通常在 OnOpen 调用 BeginSession。")]
-        [SerializeField] private bool _autoStart = true;
+        [SerializeField] private bool autoStart = true;
         private readonly List<LocalizationBehaviour> _members = new List<LocalizationBehaviour>();
         private HashSet<LocalizationBehaviour> _configurationChanges;
         private LocalizationSession _session;
@@ -30,43 +30,50 @@ namespace YLFramework.Localization
         private Action<LocalizationSession> _configure;
         private long _epoch;
         private bool _wantsSession;
-        private bool _rebindRequested;
+        private bool _isRebindRequested;
         private bool _isDirty;
-        private bool _captured;
-        private float _alpha;
-        private bool _interactable;
-        private bool _blocksRaycasts;
+        private bool _hasGateSnapshot;
+        private float _originalAlpha;
+        private bool _wasInteractable;
+        private bool _wasBlockingRaycasts;
 
         /// <summary>用于控制内容显隐和交互的独立子 CanvasGroup，不可指向组自身或 Panel 根。</summary>
         /// <exception cref="InvalidOperationException">仍持有会话时更换内容节点。</exception>
         public CanvasGroup Content
         {
-            get => _content;
+            get => content;
             set
             {
-                if (_content == value)
+                if (content == value)
+                {
                     return;
+                }
                 if (_session != null)
+                {
                     throw new InvalidOperationException("End the current localization session before replacing its content gate.");
+                }
                 RestoreGate();
-                _content = value;
-                _captured = false;
+                content = value;
+                _hasGateSnapshot = false;
             }
         }
         /// <summary>加载期间启用的可选子对象，应与业务内容和失败提示各自独立、互不包含。</summary>
         public GameObject LoadingRoot
         {
-            get => _loadingRoot; set => _loadingRoot = value;
+            get => loadingRoot;
+            set => loadingRoot = value;
         }
         /// <summary>失败时启用的可选子对象，应与业务内容和加载提示各自独立、互不包含。</summary>
         public GameObject FailureRoot
         {
-            get => _failureRoot; set => _failureRoot = value;
+            get => failureRoot;
+            set => failureRoot = value;
         }
         /// <summary>普通 GameObject 可自动开始；Panel 通常设为 false 并在 OnOpen 显式调用 BeginSession。</summary>
         public bool AutoStart
         {
-            get => _autoStart; set => _autoStart = value;
+            get => autoStart;
+            set => autoStart = value;
         }
         /// <summary>当前内容状态，与 Panel 是否被业务隐藏无关。</summary>
         public LocalizationGroupState State
@@ -84,20 +91,26 @@ namespace YLFramework.Localization
 
         private void Awake()
         {
-            if (_content)
+            if (content)
+            {
                 CaptureGate();
+            }
         }
 
         private void OnEnable()
         {
             if (_wantsSession)
-                _rebindRequested = true;
+            {
+                _isRebindRequested = true;
+            }
         }
 
         private void Start()
         {
-            if (_autoStart && !_wantsSession)
+            if (autoStart && !_wantsSession)
+            {
                 TryBegin(null, null);
+            }
         }
 
         /// <summary>每次调用建立新一轮会话，先绑定成员并同步配置变量，再激活加载。</summary>
@@ -110,18 +123,20 @@ namespace YLFramework.Localization
         public LocalizationSession BeginSession(View owner = null, Action<LocalizationSession> configure = null)
         {
             if (!ReferenceEquals(owner, null) && !owner)
+            {
                 throw new ArgumentException("The View owner was destroyed.", nameof(owner));
+            }
             var epoch = ++_epoch;
             SetOwner(owner);
             _configure = configure;
             _wantsSession = true;
-            _rebindRequested = false;
+            _isRebindRequested = false;
             Error = null;
             try
             {
                 CaptureGate();
-                ValidateStatusRoot(_loadingRoot);
-                ValidateStatusRoot(_failureRoot);
+                ValidateStatusRoot(loadingRoot);
+                ValidateStatusRoot(failureRoot);
                 // 先登记本轮，再通知观察者。回调重开时仅归还本次调用自己的旧会话。
                 var session = new LocalizationSession { DeferDelivery = true };
                 if (epoch != _epoch)
@@ -145,7 +160,9 @@ namespace YLFramework.Localization
                 foreach (var member in GetComponentsInChildren<LocalizationBehaviour>(false))
                 {
                     if (!member.isActiveAndEnabled || member.FindGroup() != this)
+                    {
                         continue;
+                    }
                     _members.Add(member);
                     member.Bind(session);
                     if (epoch != _epoch || session.IsDisposed)
@@ -177,7 +194,10 @@ namespace YLFramework.Localization
                     {
                         StopCurrent();
                     }
-                    catch (Exception cleanup) { error = new AggregateException(error, cleanup); }
+                    catch (Exception cleanup)
+                    {
+                        error = new AggregateException(error, cleanup);
+                    }
                     if (epoch == _epoch)
                     {
                         SetState(LocalizationGroupState.Failed, error);
@@ -229,7 +249,9 @@ namespace YLFramework.Localization
         public void Retry()
         {
             if (!_wantsSession)
+            {
                 throw new InvalidOperationException("There is no localization round to retry.");
+            }
             BeginSession(_owner, _configure);
         }
 
@@ -238,7 +260,7 @@ namespace YLFramework.Localization
         public void EndSession()
         {
             _wantsSession = false;
-            _rebindRequested = false;
+            _isRebindRequested = false;
             SetOwner(null);
             _configure = null;
             Deactivate();
@@ -263,7 +285,9 @@ namespace YLFramework.Localization
         void ILocalizationGroupOwner.RequestRebind(LocalizationBehaviour member)
         {
             if (!isActiveAndEnabled || !_wantsSession)
+            {
                 return;
+            }
             if (!member || !member.isActiveAndEnabled || member.FindGroup() != this)
             {
                 _members.Remove(member);
@@ -275,11 +299,12 @@ namespace YLFramework.Localization
                 (_configurationChanges ??= new HashSet<LocalizationBehaviour>()).Add(member);
                 return;
             }
-            _rebindRequested = true;
+            _isRebindRequested = true;
             _isDirty = true;
         }
 
-        bool ILocalizationGroupOwner.Owns(LocalizationBehaviour member) => HasOwnedGate && member && member.transform.IsChildOf(_content.transform);
+        bool ILocalizationGroupOwner.Owns(LocalizationBehaviour member) =>
+            HasOwnedGate && member && member.transform.IsChildOf(content.transform);
 
         private void HandleChanged() => _isDirty = true;
 
@@ -290,13 +315,15 @@ namespace YLFramework.Localization
                 EndSession();
                 return;
             }
-            if (_rebindRequested)
+            if (_isRebindRequested)
             {
-                _rebindRequested = false;
+                _isRebindRequested = false;
                 TryBegin(_owner, _configure);
             }
             if (!_isDirty || _session == null)
+            {
                 return;
+            }
             _isDirty = false;
             var session = _session;
             var epoch = _epoch;
@@ -311,7 +338,7 @@ namespace YLFramework.Localization
                 return;
             }
 
-            if (_content.transform is RectTransform layout)
+            if (content.transform is RectTransform layout)
             {
                 LayoutRebuilder.ForceRebuildLayoutImmediate(layout);
                 // 布局期间会同步执行用户组件，可能已经关闭本轮或换成另一轮。
@@ -325,7 +352,7 @@ namespace YLFramework.Localization
 
         private bool CanDeliver(LocalizationSession session, long epoch)
         {
-            if (epoch != _epoch || session.IsDisposed || _rebindRequested)
+            if (epoch != _epoch || session.IsDisposed || _isRebindRequested)
             {
                 return false;
             }
@@ -354,41 +381,53 @@ namespace YLFramework.Localization
             {
                 BeginSession(owner, configure);
             }
-            catch (Exception error) { Debug.LogException(error, this); }
+            catch (Exception error)
+            {
+                Debug.LogException(error, this);
+            }
         }
 
         private void CaptureGate()
         {
             if (!HasOwnedGate)
+            {
                 throw new InvalidOperationException("Assign a dedicated child CanvasGroup as localization content.");
-            if (_captured)
+            }
+            if (_hasGateSnapshot)
+            {
                 return;
-            _alpha = _content.alpha;
-            _interactable = _content.interactable;
-            _blocksRaycasts = _content.blocksRaycasts;
-            _captured = true;
-            _content.alpha = 0;
-            _content.interactable = false;
+            }
+            _originalAlpha = content.alpha;
+            _wasInteractable = content.interactable;
+            _wasBlockingRaycasts = content.blocksRaycasts;
+            _hasGateSnapshot = true;
+            content.alpha = 0;
+            content.interactable = false;
         }
 
         private void ValidateStatusRoot(GameObject root)
         {
             if (root && !IsOwnedStatusRoot(root))
+            {
                 throw new InvalidOperationException("Loading/error roots must be dedicated descendants outside the content gate.");
+            }
         }
 
-        private bool HasOwnedGate => _content && _content.transform != transform && _content.transform.IsChildOf(transform);
+        private bool HasOwnedGate => content && content.transform != transform && content.transform.IsChildOf(transform);
 
-        private bool IsOwnedStatusRoot(GameObject root) => root && root != gameObject &&
-            root.transform.IsChildOf(transform) && HasOwnedGate && !root.transform.IsChildOf(_content.transform) && !_content.transform.IsChildOf(root.transform);
+        private bool IsOwnedStatusRoot(GameObject root) =>
+            root && root != gameObject && root.transform.IsChildOf(transform) && HasOwnedGate &&
+            !root.transform.IsChildOf(content.transform) && !content.transform.IsChildOf(root.transform);
 
         private void RestoreGate()
         {
-            if (!_captured || !HasOwnedGate)
+            if (!_hasGateSnapshot || !HasOwnedGate)
+            {
                 return;
-            _content.alpha = _alpha;
-            _content.interactable = _interactable;
-            _content.blocksRaycasts = _blocksRaycasts;
+            }
+            content.alpha = _originalAlpha;
+            content.interactable = _wasInteractable;
+            content.blocksRaycasts = _wasBlockingRaycasts;
         }
 
         private void SetState(LocalizationGroupState state, Exception error = null)
@@ -398,29 +437,40 @@ namespace YLFramework.Localization
             State = state;
             Error = error;
             if (state == LocalizationGroupState.Ready || state == LocalizationGroupState.Inactive)
+            {
                 RestoreGate();
-            else if (_captured && HasOwnedGate)
-            {
-                _content.alpha = 0;
-                _content.interactable = false;
             }
-            if (IsOwnedStatusRoot(_loadingRoot))
-                _loadingRoot.SetActive(state == LocalizationGroupState.Loading);
-            if (epoch == _epoch && IsOwnedStatusRoot(_failureRoot))
+            else if (_hasGateSnapshot && HasOwnedGate)
             {
-                _failureRoot.SetActive(state == LocalizationGroupState.Failed);
+                content.alpha = 0;
+                content.interactable = false;
+            }
+            if (IsOwnedStatusRoot(loadingRoot))
+            {
+                loadingRoot.SetActive(state == LocalizationGroupState.Loading);
+            }
+            if (epoch == _epoch && IsOwnedStatusRoot(failureRoot))
+            {
+                failureRoot.SetActive(state == LocalizationGroupState.Failed);
             }
             if (!changed || StateChanged == null)
+            {
                 return;
+            }
             foreach (Action<LocalizationGroupState> callback in StateChanged.GetInvocationList())
             {
                 if (_epoch != epoch || State != state)
+                {
                     break;
+                }
                 try
                 {
                     callback(state);
                 }
-                catch (Exception notificationError) { Debug.LogException(notificationError, this); }
+                catch (Exception notificationError)
+                {
+                    Debug.LogException(notificationError, this);
+                }
             }
         }
 
@@ -447,15 +497,23 @@ namespace YLFramework.Localization
                         member.Unbind();
                     }
                 }
-                catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
+                catch (Exception error)
+                {
+                    (errors ??= new List<Exception>()).Add(error);
+                }
             }
             try
             {
                 session?.Dispose();
             }
-            catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
+            catch (Exception error)
+            {
+                (errors ??= new List<Exception>()).Add(error);
+            }
             if (errors != null)
+            {
                 throw new AggregateException(errors);
+            }
         }
 
         private void SetOwner(View owner)
@@ -490,7 +548,10 @@ namespace YLFramework.Localization
             {
                 EndSession();
             }
-            catch (Exception error) { Debug.LogException(error, this); }
+            catch (Exception error)
+            {
+                Debug.LogException(error, this);
+            }
         }
 
         private void OnDisable() => Deactivate();

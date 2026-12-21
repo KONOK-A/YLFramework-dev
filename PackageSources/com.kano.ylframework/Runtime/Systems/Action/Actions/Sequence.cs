@@ -280,7 +280,9 @@ namespace YLFramework.Actions
         public static ISequence Sequence(this ISequence self, Action<ISequence> sequenceSetting)
         {
             if (sequenceSetting == null)
+            {
                 throw new ArgumentNullException(nameof(sequenceSetting));
+            }
             var sequence = global::YLFramework.Actions.Sequence.Allocate();
             try
             {

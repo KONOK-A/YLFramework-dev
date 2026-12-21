@@ -27,7 +27,7 @@ namespace YLFramework.Core
             }
 
             CorePrefabLookup source = null;
-            bool transaction = false;
+            bool transactionStarted = false;
             module?.BeginPresentationInput();
             try
             {
@@ -40,7 +40,7 @@ namespace YLFramework.Core
                 FindBackendRoot(module, parent);
                 // 项目 getter 和 Provider 都能调用业务代码，必须在进入这些入口前保护本次登记。
                 module.ViewTransactions++;
-                transaction = true;
+                transactionStarted = true;
                 if (named)
                 {
                     if (string.IsNullOrWhiteSpace(assetName))
@@ -88,7 +88,7 @@ namespace YLFramework.Core
                 }
                 finally
                 {
-                    if (transaction)
+                    if (transactionStarted)
                     {
                         module.EndViewTransaction();
                     }
@@ -480,7 +480,7 @@ namespace YLFramework.Core
 
         /// <summary>为单个组件建立会话并执行加载钩子；失败只回滚本次会话，参数读取权限限于回调窗口。</summary>
         private static long InitializeView(Module module, View view, string prefabName, LoadViewArgs args,
-            View backendRoot, bool backend, Action validate, ref CoreInstanceLease instanceLease,
+            View backendRoot, bool isAcquiredRoot, Action validate, ref CoreInstanceLease instanceLease,
             PanelManager.PanelOperation hierarchyOperation, PanelOpenData openData)
         {
             if (!view)
@@ -495,18 +495,18 @@ namespace YLFramework.Core
 
             object session = null;
             GameObject instance = view.gameObject;
-            bool transaction = false;
+            bool transactionStarted = false;
             long openGeneration = 0;
-            var panelOperation = backend ? hierarchyOperation : null;
+            var panelOperation = isAcquiredRoot ? hierarchyOperation : null;
             try
             {
                 EnsureOwner(module);
                 view.AssetName = prefabName;
                 AddView(module, view);
                 session = view.Session;
-                view.UsesBackend = backend;
-                view.BackendInstance = backend ? instance : null;
-                if (backend)
+                view.UsesBackend = isAcquiredRoot;
+                view.BackendInstance = isAcquiredRoot ? instance : null;
+                if (isAcquiredRoot)
                 {
                     // 这之后由已登记的精确会话结算租约，即使初始化后续步骤失败。
                     view.BackendLease = instanceLease;
@@ -517,24 +517,34 @@ namespace YLFramework.Core
                 view.BackendRootSession = backendRoot != null ? backendRoot.Session : null;
                 view.IsInitializing = true;
                 module.ViewTransactions++;
-                transaction = true;
+                transactionStarted = true;
+
                 var panel = view as PanelBase;
                 if (panel)
                 {
                     panel.DefersEvents = true;
                     panel.InitialOpen = panelOperation;
-                    panel.Configure(panelOperation != null ? panelOperation.Root : PanelManager.RequireAttachedRoot(panel),
-                        panelOperation != null ? panelOperation.Settings : panel.Defaults);
+                    if (panelOperation != null)
+                    {
+                        panel.Configure(panelOperation.Root, panelOperation.Settings);
+                    }
+                    else
+                    {
+                        panel.Configure(PanelManager.RequireAttachedRoot(panel), panel.Defaults);
+                    }
                 }
+
                 view.BeforeOnLoaded();
                 validate?.Invoke();
                 ValidateInitialization(module, view, session);
+
                 // 从首个业务加载回调起，打开窗口的副作用已对外可见。先封住主动取消，再交给业务代码。
                 panelOperation?.BeginCommit();
                 view.InvokeLoaded(panel ? null : args);
                 validate?.Invoke();
                 ValidateInitialization(module, view, session);
                 view.IsSessionLoaded = true;
+
                 if (panel)
                 {
                     panel.Open(openData, panel.EffectiveSettings, out openGeneration);
@@ -542,6 +552,7 @@ namespace YLFramework.Core
                     ValidateInitialization(module, view, session);
                     panel.DefersEvents = false;
                 }
+
                 view.ResumeEvents();
                 validate?.Invoke();
                 ValidateInitialization(module, view, session);
@@ -561,7 +572,8 @@ namespace YLFramework.Core
                 {
                     if (session != null)
                     {
-                        RemoveViewCore(module, view, session, !view, !backend, true);
+                        RemoveViewCore(module, view, session, destroyed: !view,
+                            preserveInstance: !isAcquiredRoot, rollback: true);
                     }
                     else
                     {
@@ -582,7 +594,7 @@ namespace YLFramework.Core
                     completedPanel.DefersEvents = false;
                     completedPanel.InitialOpen = null;
                 }
-                if (transaction)
+                if (transactionStarted)
                 {
                     module.EndViewTransaction();
                 }
@@ -747,6 +759,33 @@ namespace YLFramework.Core
             return false;
         }
 
+        private static void ValidatePanelAttachment(PanelBase panel, PanelManager.PanelOperation opening,
+            PanelOpenData attachedOpenData)
+        {
+            if (panel.Session == null)
+            {
+                var openData = opening != null ? opening.OpenData : attachedOpenData ?? PanelOpenData.None;
+                panel.ValidateOpenData(openData);
+            }
+
+            var root = PanelManager.RequireAttachedRoot(panel);
+            int layer;
+            if (opening != null)
+            {
+                layer = opening.Settings.layer;
+            }
+            else if (panel.Session != null)
+            {
+                layer = panel.EffectiveSettings.layer;
+            }
+            else
+            {
+                layer = panel.Defaults.layer;
+            }
+
+            root.GetLayer(layer);
+        }
+
         /// <summary>挂载已有对象，使用相同的批次事务但不接管实例租约。</summary>
         private static void InitializeHierarchy(Module module, List<View> views, string assetName, LoadViewArgs args,
             PanelOpenData attachedOpenData = null, bool filterImplicitPanels = false)
@@ -762,24 +801,24 @@ namespace YLFramework.Core
             PanelManager.PanelOperation panelOperation = null, PanelOpenData attachedOpenData = null,
             bool filterImplicitPanels = false)
         {
-            var added = new List<KeyValuePair<View, object>>();
-            var roots = new Dictionary<View, View>();
-            List<(PanelBase Panel, long Generation)> opened = null;
-            View outerRoot = null;
-            bool guarded = false;
+            var addedSessions = new List<(View View, object Session)>();
+            var backendRoots = new Dictionary<View, View>();
+            List<(PanelBase Panel, long Generation)> pendingOpens = null;
+            View outerBackendRoot = null;
+            bool transactionStarted = false;
             try
             {
                 EnsureOwner(module);
                 if (acquiredRoot != null)
                 {
-                    outerRoot = FindBackendRoot(module, acquiredRoot.transform);
+                    outerBackendRoot = FindBackendRoot(module, acquiredRoot.transform);
                     if (acquiredRoot.Session != null)
                     {
                         // Instantiate / Rent 激活期间可能已经发生 Attach。外层租约尚未交付，
                         // 同一实例不能跳过参数和资源接管，按本次操作回滚临时挂接并丢弃该租约。
                         if (!acquiredRoot.UsesBackend && ReferenceEquals(acquiredRoot.Module, module))
                         {
-                            added.Add(new KeyValuePair<View, object>(acquiredRoot, acquiredRoot.Session));
+                            addedSessions.Add((acquiredRoot, acquiredRoot.Session));
                         }
                         throw new InvalidOperationException("The acquired root was attached during activation.");
                     }
@@ -814,17 +853,11 @@ namespace YLFramework.Core
                         throw new InvalidOperationException("Cannot attach during a View lifecycle transaction.");
                     }
 
-                    roots.Add(view, acquiredRoot != null ? acquiredRoot : FindBackendRoot(module, view.transform));
+                    backendRoots.Add(view, acquiredRoot != null ? acquiredRoot : FindBackendRoot(module, view.transform));
                     if (view is PanelBase panel)
                     {
-                        bool openingRoot = ReferenceEquals(view, acquiredRoot) && panelOperation != null;
-                        if (panel.Session == null)
-                        {
-                            panel.ValidateOpenData(openingRoot ? panelOperation.OpenData : attachedOpenData ?? PanelOpenData.None);
-                        }
-
-                        PanelManager.RequireAttachedRoot(panel).GetLayer(openingRoot ? panelOperation.Settings.layer :
-                            panel.Session != null ? panel.EffectiveSettings.layer : panel.Defaults.layer);
+                        var opening = ReferenceEquals(view, acquiredRoot) ? panelOperation : null;
+                        ValidatePanelAttachment(panel, opening, attachedOpenData);
                     }
 
                     if (view.Session != null || view.Module != null)
@@ -835,13 +868,14 @@ namespace YLFramework.Core
                         }
                     }
                 }
+
                 foreach (var view in views)
                 {
                     view.IsAttaching = true;
                 }
 
                 module.ViewTransactions++;
-                guarded = true;
+                transactionStarted = true;
                 foreach (var view in views)
                 {
                     if (view.Session != null)
@@ -849,27 +883,32 @@ namespace YLFramework.Core
                         continue;
                     }
 
-                    bool root = ReferenceEquals(view, acquiredRoot);
-                    long generation = InitializeView(module, view, root ? assetName : null,
-                        root || views.Count == 1 ? args : null,
-                        root ? outerRoot : roots[view], root, validate, ref instanceLease, panelOperation,
-                        (root ? panelOperation?.OpenData : attachedOpenData) ?? PanelOpenData.None);
-                    added.Add(new KeyValuePair<View, object>(view, view.Session));
+                    // 只有取得的根登记资源名并接管租约。显式挂接单个 View 时也可传入加载参数。
+                    bool isAcquiredRoot = ReferenceEquals(view, acquiredRoot);
+                    var viewAssetName = isAcquiredRoot ? assetName : null;
+                    var viewArgs = isAcquiredRoot || views.Count == 1 ? args : null;
+                    var backendRoot = isAcquiredRoot ? outerBackendRoot : backendRoots[view];
+                    var openData = (isAcquiredRoot ? panelOperation?.OpenData : attachedOpenData) ?? PanelOpenData.None;
+
+                    long generation = InitializeView(module, view, viewAssetName, viewArgs, backendRoot,
+                        isAcquiredRoot, validate, ref instanceLease, panelOperation, openData);
+                    addedSessions.Add((view, view.Session));
                     if (view is PanelBase panel)
                     {
-                        opened ??= new List<(PanelBase, long)>();
-                        opened.Add((panel, generation));
+                        pendingOpens ??= new List<(PanelBase, long)>();
+                        pendingOpens.Add((panel, generation));
                     }
                 }
-                foreach (var entry in added)
+
+                foreach (var entry in addedSessions)
                 {
-                    ValidateInitialization(module, entry.Key, entry.Value);
+                    ValidateInitialization(module, entry.View, entry.Session);
                 }
 
                 validate?.Invoke();
-                if (opened != null)
+                if (pendingOpens != null)
                 {
-                    foreach (var entry in opened)
+                    foreach (var entry in pendingOpens)
                     {
                         entry.Panel.CommitOpen(entry.Generation);
                     }
@@ -878,27 +917,28 @@ namespace YLFramework.Core
             catch (Exception error)
             {
                 panelOperation?.MarkFailing(error);
-                // 批次没有提交，不派发成功退出通知；已有绑定与activeSelf保持不变。
-                foreach (var entry in added)
+                // 未提交的会话不派发成功退出通知，已有绑定与 activeSelf 保持不变。
+                foreach (var entry in addedSessions)
                 {
-                    if (!ReferenceEquals(entry.Key.Session, entry.Value))
+                    if (!ReferenceEquals(entry.View.Session, entry.Session))
                     {
                         continue;
                     }
 
-                    entry.Key.IsSessionLoaded = false;
-                    if (ReferenceEquals(entry.Key, acquiredRoot))
+                    entry.View.IsSessionLoaded = false;
+                    if (ReferenceEquals(entry.View, acquiredRoot))
                     {
-                        entry.Key.DiscardOnExit = true;
+                        entry.View.DiscardOnExit = true;
                     }
                 }
 
-                for (int i = added.Count - 1; i >= 0; i--)
+                for (int i = addedSessions.Count - 1; i >= 0; i--)
                 {
-                    var entry = added[i];
+                    var entry = addedSessions[i];
                     try
                     {
-                        RemoveViewCore(module, entry.Key, entry.Value, !entry.Key, !entry.Key.UsesBackend, true);
+                        RemoveViewCore(module, entry.View, entry.Session, destroyed: !entry.View,
+                            preserveInstance: !entry.View.UsesBackend, rollback: true);
                     }
                     catch (Exception cleanupError)
                     {
@@ -909,7 +949,7 @@ namespace YLFramework.Core
             }
             finally
             {
-                if (guarded)
+                if (transactionStarted)
                 {
                     foreach (var view in views)
                     {
@@ -927,12 +967,12 @@ namespace YLFramework.Core
 
         internal static T LoadView<T>(Module module, string assetName, Transform parent = null, LoadViewArgs loadViewArgs = null) where T : View
         {
-            return LoadViewSync<T>(module, assetName, null, parent, loadViewArgs, true);
+            return LoadViewSync<T>(module, assetName, null, parent, loadViewArgs, named: true);
         }
 
         internal static T LoadView<T>(Module module, GameObject prefab, Transform parent = null, LoadViewArgs loadViewArgs = null) where T : View
         {
-            return LoadViewSync<T>(module, null, prefab, parent, loadViewArgs, false);
+            return LoadViewSync<T>(module, null, prefab, parent, loadViewArgs, named: false);
         }
 
         internal static LoadViewRequest<T> LoadViewAsync<T>(Module module, string assetName,

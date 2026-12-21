@@ -65,13 +65,15 @@ namespace YLFramework.Tests
                 Assert.That(DataAssetsWorkbookMemory.Remember(root, path), Is.True);
                 window = ScriptableObject.CreateInstance<DataAssetsWorkbookWindow>();
                 window.SetRoot(root);
-                var state = new SerializedObject(window);
-                Assert.That(state.FindProperty("_path").stringValue, Is.EqualTo(Path.GetFullPath(path)));
+                using var state = new SerializedObject(window);
+                Assert.That(state.FindProperty("configRoot").objectReferenceValue, Is.SameAs(root));
+                Assert.That(state.FindProperty("workbookPath").stringValue, Is.EqualTo(Path.GetFullPath(path)));
                 Assert.That(EditorUtility.IsDirty(root), Is.False);
                 CollectionAssert.AreEqual(before, File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(folder + "/Root.asset")));
                 window.SetRoot(null);
                 state.Update();
-                Assert.That(state.FindProperty("_path").stringValue, Is.Empty);
+                Assert.That(state.FindProperty("configRoot").objectReferenceValue, Is.Null);
+                Assert.That(state.FindProperty("workbookPath").stringValue, Is.Empty);
                 Assert.That(DataAssetsWorkbookMemory.TryGetPath(root, out var remembered), Is.True);
                 Assert.That(remembered, Is.EqualTo(Path.GetFullPath(path)), "Changing the panel selection must not erase a root preference.");
             }

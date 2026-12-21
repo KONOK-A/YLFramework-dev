@@ -37,8 +37,19 @@ namespace YLFramework.Resource.Encryption
         [StructLayout(LayoutKind.Sequential)]
         private struct FileInfoByHandle
         {
-            public uint Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh,
-                VolumeSerial, SizeHigh, SizeLow, Links, FileIndexHigh, FileIndexLow;
+            public uint Attributes;
+            public uint CreationLow;
+            public uint CreationHigh;
+            public uint AccessLow;
+            public uint AccessHigh;
+            public uint WriteLow;
+            public uint WriteHigh;
+            public uint VolumeSerial;
+            public uint SizeHigh;
+            public uint SizeLow;
+            public uint Links;
+            public uint FileIndexHigh;
+            public uint FileIndexLow;
         }
 
         [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
@@ -106,11 +117,11 @@ namespace YLFramework.Resource.Encryption
         }
 
         internal static IDisposable PinDirectory(string path, bool create)
-            => WalkDirectory(path, create, false, out _);
+            => WalkDirectory(path, create, inspect: false, out _);
 
         // 即使目标尚未创建也可解析其位置。检查期间只固定已存在的祖先目录，不在磁盘创建目标。
         internal static IDisposable InspectDirectory(string path, out string physicalPath)
-            => WalkDirectory(path, false, true, out physicalPath);
+            => WalkDirectory(path, create: false, inspect: true, out physicalPath);
 
         private static Pins WalkDirectory(string path, bool create, bool inspect, out string physicalPath)
         {
@@ -132,13 +143,17 @@ namespace YLFramework.Resource.Encryption
                         continue;
                     }
                     if (create && !Directory.Exists(current))
+                    {
                         Directory.CreateDirectory(current);
+                    }
                     try
                     {
                         var handle = OpenChecked(current, ListDirectory, DirectoryShare, OpenExisting, directory: true);
                         pins.Handles.Add(handle);
                         if (inspect)
+                        {
                             physicalPath = VolumePath(handle);
+                        }
                     }
                     catch (FileNotFoundException) when (inspect)
                     {
@@ -165,7 +180,9 @@ namespace YLFramework.Resource.Encryption
                 count = GetFinalPath(handle, name, (uint)name.Capacity, NormalizedVolumeGuid);
             }
             if (count == 0 || count >= name.Capacity || !name.ToString().StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
+            {
                 throw Failure("Resolve the physical encrypted Bundle storage volume");
+            }
             return name.ToString();
         }
 
@@ -183,23 +200,31 @@ namespace YLFramework.Resource.Encryption
         internal static SafeFileHandle CreatePublicationDirectory(string path)
         {
             path = LocalAbsolute(path);
-            using var pins = WalkDirectory(Path.GetDirectoryName(path), false, false, out _);
+            using var pins = WalkDirectory(Path.GetDirectoryName(path), create: false, inspect: false, out _);
             var parent = pins.Handles[pins.Handles.Count - 1];
             if (!GetVolumeInformation(parent, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out uint flags, IntPtr.Zero, 0))
+            {
                 throw Failure("Read encrypted delivery volume capabilities");
+            }
             if ((flags & PersistentAcls) == 0)
+            {
                 throw new IOException("Encrypted delivery requires a local volume with persistent access control lists.");
+            }
 
             // 创建时直接采用发布方专用的可继承访问控制，避免先继承父目录权限再修改留下空窗。
             string physical = Path.Combine(VolumePath(parent), Path.GetFileName(path));
             string sid = PublisherSid();
             if (!ConvertSecurityDescriptor("O:" + sid + "D:P(A;OICI;FA;;;" + sid + ")", 1, out IntPtr descriptor, IntPtr.Zero))
+            {
                 throw Failure("Create publisher-only directory security descriptor");
+            }
             try
             {
                 var security = new SecurityAttributes { Length = (uint)Marshal.SizeOf<SecurityAttributes>(), Descriptor = descriptor, InheritHandle = 0 };
                 if (!CreateDirectory(physical, ref security))
+                {
                     throw Failure("Create fresh encrypted delivery directory");
+                }
                 return OpenChecked(physical, ListDirectory | DeleteAccess, DirectoryShare, OpenExisting, directory: true);
             }
             finally
@@ -214,18 +239,24 @@ namespace YLFramework.Resource.Encryption
             const uint TokenQuery = 8;
             const int TokenUser = 1;
             if (!OpenProcessToken(new IntPtr(-1), TokenQuery, out var token)) // GetCurrentProcess pseudo-handle.
+            {
                 throw Failure("Open the encrypted delivery publisher token");
+            }
             using (token)
             {
                 GetTokenInformation(token, TokenUser, IntPtr.Zero, 0, out uint length);
                 if (length == 0)
+                {
                     throw Failure("Size the encrypted delivery publisher SID");
+                }
                 IntPtr user = Marshal.AllocHGlobal(checked((int)length));
                 try
                 {
                     if (!GetTokenInformation(token, TokenUser, user, length, out _) ||
                         !ConvertSidToString(Marshal.ReadIntPtr(user), out IntPtr text))
+                    {
                         throw Failure("Read the encrypted delivery publisher SID");
+                    }
                     try
                     {
                         return Marshal.PtrToStringUni(text);
@@ -282,7 +313,11 @@ namespace YLFramework.Resource.Encryption
             {
                 return new OwnedFileStream(handle, access);
             }
-            catch { handle.Dispose(); throw; }
+            catch
+            {
+                handle.Dispose();
+                throw;
+            }
         }
 
         private sealed class OwnedFileStream : FileStream
@@ -297,7 +332,13 @@ namespace YLFramework.Resource.Encryption
                 {
                     base.Dispose(disposing);
                 }
-                finally { if (disposing) _owned?.Dispose(); }
+                finally
+                {
+                    if (disposing)
+                    {
+                        _owned?.Dispose();
+                    }
+                }
             }
         }
 
@@ -309,7 +350,9 @@ namespace YLFramework.Resource.Encryption
                 int code = Marshal.GetLastWin32Error();
                 handle.Dispose();
                 if (code == 2 || code == 3)
+                {
                     throw new FileNotFoundException("Encrypted Bundle file or directory not found.");
+                }
                 throw new IOException("Encrypted Bundle storage open failed for " + Path.GetFileName(path) + " (Win32 " + code + ").");
             }
             try
@@ -317,15 +360,23 @@ namespace YLFramework.Resource.Encryption
                 CheckIdentity(handle, directory);
                 return handle;
             }
-            catch { handle.Dispose(); throw; }
+            catch
+            {
+                handle.Dispose();
+                throw;
+            }
         }
 
         private static FileInfoByHandle CheckIdentity(SafeFileHandle handle, bool directory)
         {
             if (!GetFileInformationByHandle(handle, out var info))
+            {
                 throw Failure("Encrypted Bundle storage identity");
+            }
             if ((info.Attributes & ReparsePoint) != 0 || ((info.Attributes & DirectoryBit) != 0) != directory || (!directory && info.Links != 1))
+            {
                 throw new EncryptedBundleIntegrityException("Encrypted Bundle storage refused a directory mismatch or link.");
+            }
             return info;
         }
 
@@ -341,7 +392,9 @@ namespace YLFramework.Resource.Encryption
             public void Dispose()
             {
                 for (int index = Handles.Count - 1; index >= 0; index--)
+                {
                     Handles[index].Dispose();
+                }
                 Handles.Clear();
             }
         }

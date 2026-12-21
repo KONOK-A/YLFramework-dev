@@ -59,12 +59,23 @@ namespace YLFramework.Editor.Mission
 
             MissionsConfig root = _mission.parent ? _mission.parent : Window?.CurrentMissionConfig;
             string name = paramName.stringValue;
-            var parameter = string.IsNullOrEmpty(name) || !root
-                ? null : root.parameters.Find(entry => entry != null && entry.name == name);
-            string text = parameter != null ? parameter.name :
-                string.IsNullOrEmpty(name) ? "选择条件参数" : $"缺失参数 · {name}";
-            string tooltip = parameter != null ? $"{parameter.name}\n{parameter.description}".TrimEnd() :
-                string.IsNullOrEmpty(name) ? "选择当前配表中的参数。" : $"当前配表中找不到参数「{name}」。";
+            bool hasName = !string.IsNullOrEmpty(name);
+            var parameter = hasName && root
+                ? root.parameters.Find(entry => entry != null && entry.name == name)
+                : null;
+            GUIContent parameterLabel;
+            if (parameter != null)
+            {
+                parameterLabel = new GUIContent(parameter.name, $"{parameter.name}\n{parameter.description}".TrimEnd());
+            }
+            else if (hasName)
+            {
+                parameterLabel = new GUIContent($"缺失参数 · {name}", $"当前配表中找不到参数「{name}」。");
+            }
+            else
+            {
+                parameterLabel = new GUIContent("选择条件参数", "选择当前配表中的参数。");
+            }
 
             float line = EditorGUIUtility.singleLineHeight;
             bool canLocate = parameter != null && Window;
@@ -73,7 +84,7 @@ namespace YLFramework.Editor.Mission
             _popupStyle ??= new GUIStyle(EditorStyles.popup) { fixedHeight = 0 };
             using (new EditorGUI.DisabledScope(!root))
             {
-                if (EditorGUI.DropdownButton(selector, new GUIContent(text, tooltip), FocusType.Keyboard, _popupStyle))
+                if (EditorGUI.DropdownButton(selector, parameterLabel, FocusType.Keyboard, _popupStyle))
                 {
                     PopupWindow.Show(selector, new SelectParamPopWindow(Mathf.Max(240, selector.width), root, condition));
                 }
@@ -87,7 +98,7 @@ namespace YLFramework.Editor.Mission
             var value = new Rect(rect.x, selector.yMax + 3, rect.width, line);
             if (parameter == null)
             {
-                string message = string.IsNullOrEmpty(name) ? "先选择参数，再设置比较方式和目标值" : "重新选择有效参数以修复此条件";
+                string message = hasName ? "重新选择有效参数以修复此条件" : "先选择参数，再设置比较方式和目标值";
                 _labelStyle ??= new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip };
                 GUI.Label(value, new GUIContent(message, message), _labelStyle);
                 return;

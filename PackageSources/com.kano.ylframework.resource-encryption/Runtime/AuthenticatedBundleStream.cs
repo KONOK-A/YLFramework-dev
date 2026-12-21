@@ -30,7 +30,7 @@ namespace YLFramework.Resource.Encryption
         {
             get; private set;
         }
-        private bool _failed;
+        private bool _hasFailed;
 
         [DllImport(Library, EntryPoint = "yl_seal", CallingConvention = CallingConvention.Cdecl)]
         private static extern int SealNative(SafeFileHandle plain, SafeFileHandle cipher, [In] byte[] key, [In] byte[] aad, int aadSize);
@@ -116,7 +116,10 @@ namespace YLFramework.Resource.Encryption
                         {
                             cipher.Dispose();
                         }
-                        finally { key?.Dispose(); }
+                        finally
+                        {
+                            key?.Dispose();
+                        }
                     }
                 }
                 catch (EncryptedBundleKeySourceException cleanup)
@@ -125,7 +128,10 @@ namespace YLFramework.Resource.Encryption
                 }
                 throw;
             }
-            finally { phase?.Invoke(0); }
+            finally
+            {
+                phase?.Invoke(0);
+            }
         }
 
         internal static long ValidateCipher(FileStream cipher, EncryptedBundleRecord record, CancellationToken token)
@@ -180,7 +186,9 @@ namespace YLFramework.Resource.Encryption
                             token.ThrowIfCancellationRequested();
                             int read = input.Read(buffer, 0, buffer.Length);
                             if (read == 0)
+                            {
                                 break;
+                            }
                             CheckSha(BCryptHashData(hash, bytes, read, 0));
                             bytesRead += read;
                         }
@@ -188,14 +196,22 @@ namespace YLFramework.Resource.Encryption
                         CheckSha(BCryptFinishHash(hash, digest, digest.Length, 0));
                         return Hex(digest);
                     }
-                    finally { pinned.Free(); }
+                    finally
+                    {
+                        pinned.Free();
+                    }
                 }
-                finally { BCryptDestroyHash(hash); }
+                finally
+                {
+                    BCryptDestroyHash(hash);
+                }
             }
             finally
             {
                 if (algorithm != IntPtr.Zero)
+                {
                     BCryptCloseAlgorithmProvider(algorithm, 0);
+                }
                 if (clearBuffer)
                 {
                     Array.Clear(buffer, 0, buffer.Length);
@@ -207,7 +223,9 @@ namespace YLFramework.Resource.Encryption
         private static void CheckSha(int status)
         {
             if (status < 0)
+            {
                 throw new CryptographicException("Windows SHA-256 failed: NTSTATUS 0x" + status.ToString("X8"));
+            }
         }
 
         [DllImport("bcrypt.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
@@ -281,9 +299,13 @@ namespace YLFramework.Resource.Encryption
         public override int Read(byte[] buffer, int offset, int count)
         {
             if (buffer == null)
+            {
                 throw new ArgumentNullException(nameof(buffer));
+            }
             if (offset < 0 || count < 0 || count > buffer.Length - offset)
+            {
                 throw new ArgumentOutOfRangeException(nameof(count));
+            }
             lock (_sync)
             {
                 CheckReadable();
@@ -303,7 +325,7 @@ namespace YLFramework.Resource.Encryption
                         int page = Math.Min(ReadLimit, size - done);
                         if (ReadNative(_reader, _position + done, IntPtr.Add(pin.AddrOfPinnedObject(), offset + done), page) != page)
                         {
-                            _failed = true;
+                            _hasFailed = true;
                             Array.Clear(buffer, offset, size);
                             throw new EncryptedBundleAuthenticationException();
                         }
@@ -323,9 +345,13 @@ namespace YLFramework.Resource.Encryption
         private void CheckReadable()
         {
             if (_reader == IntPtr.Zero)
+            {
                 throw new ObjectDisposedException(nameof(AuthenticatedBundleStream));
-            if (_failed)
+            }
+            if (_hasFailed)
+            {
                 throw new EncryptedBundleAuthenticationException();
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -346,7 +372,10 @@ namespace YLFramework.Resource.Encryption
                         {
                             _cipher.Dispose();
                         }
-                        finally { _key.Dispose(); }
+                        finally
+                        {
+                            _key.Dispose();
+                        }
                     }
                 }
             }

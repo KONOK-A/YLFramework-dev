@@ -106,7 +106,7 @@ namespace YLFramework.Editor.StateMachine
                 ReferenceEquals(_parameters?.list, controller.parameters) &&
                 controller.parameters.Contains(parameter) && parameter.name == before && draft != before)
             {
-                FsmParameterFactory.RenameParamter(controller, parameter, draft);
+                FsmParameterFactory.RenameParameter(controller, parameter, draft);
             }
         }
 
@@ -130,7 +130,8 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            _parameters = new ReorderableList(_controller.parameters, typeof(FsmParameterData), canEdit, true, true, true);
+            _parameters = new ReorderableList(_controller.parameters, typeof(FsmParameterData),
+                draggable: canEdit, displayHeader: true, displayAddButton: true, displayRemoveButton: true);
             _parameters.drawHeaderCallback = DrawHeader;
             _parameters.drawElementCallback = DrawParameter;
             _parameters.onCanAddCallback = _ => _canEdit;
@@ -156,7 +157,7 @@ namespace YLFramework.Editor.StateMachine
             }
 
             int count = list.count;
-            FsmParameterFactory.RemoveParamter(_controller, list.index);
+            FsmParameterFactory.RemoveParameter(_controller, list.index);
             if (list.count < count)
             {
                 list.ClearSelection();
@@ -175,7 +176,7 @@ namespace YLFramework.Editor.StateMachine
                     if (controller && controller == Context.Instance.RuntimeFsmController &&
                         !EditorApplication.isPlayingOrWillChangePlaymode)
                     {
-                        FsmParameterFactory.CreateParamter(controller, type);
+                        FsmParameterFactory.CreateParameter(controller, type);
                     }
                 });
             }

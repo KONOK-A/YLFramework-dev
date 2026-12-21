@@ -56,8 +56,8 @@ namespace YLFramework.Overlap
         private bool _hasCommittedFilter;
         private OverlapSamplingState _sampling;
         private int _sceneHandle;
-        private bool _filterChanged;
-        private bool _configurationChanged;
+        private bool _hasFilterChanged;
+        private bool _hasConfigurationChanged;
         private OverlapObservers<Action<OverlapContact<Collider2D>>> _enterObservers;
         private OverlapObservers<Action<OverlapContact<Collider2D>>> _stayObservers;
         private OverlapObservers<Action<OverlapContact<Collider2D>, OverlapExitReason>> _exitObservers;
@@ -101,7 +101,7 @@ namespace YLFramework.Overlap
                 areaSource = AreaSource.Composite;
                 areaPositions = Array.Empty<Vector3>();
                 areaTransforms = Array.Empty<Transform>();
-                _configurationChanged = true;
+                _hasConfigurationChanged = true;
                 _sampling.Invalidate();
             }
         }
@@ -118,7 +118,7 @@ namespace YLFramework.Overlap
                 ignoredRoot = value.IgnoredRoot;
                 groupByRigidbody = value.GroupByRigidbody;
                 sortByDistance = value.SortByDistance;
-                _filterChanged = true;
+                _hasFilterChanged = true;
                 _sampling.Invalidate();
             }
         }
@@ -132,7 +132,7 @@ namespace YLFramework.Overlap
             areaPositions = (Vector3[])(positions ?? throw new ArgumentNullException(nameof(positions))).Clone();
             areaTransforms = Array.Empty<Transform>();
             areaSource = AreaSource.Positions;
-            _configurationChanged = true;
+            _hasConfigurationChanged = true;
             _sampling.Invalidate();
         }
 
@@ -145,7 +145,7 @@ namespace YLFramework.Overlap
             areaTransforms = (Transform[])(transforms ?? throw new ArgumentNullException(nameof(transforms))).Clone();
             areaPositions = Array.Empty<Vector3>();
             areaSource = AreaSource.Transforms;
-            _configurationChanged = true;
+            _hasConfigurationChanged = true;
             _sampling.Invalidate();
         }
 
@@ -165,8 +165,12 @@ namespace YLFramework.Overlap
             else if (areaSource == AreaSource.Transforms)
             {
                 for (int i = 0; i < areaTransforms.Length; i++)
+                {
                     if (areaTransforms[i])
+                    {
                         OverlapShape3D.ValidateVector(areaTransforms[i].position, "Area world node");
+                    }
+                }
             }
         }
 
@@ -192,7 +196,9 @@ namespace YLFramework.Overlap
         internal bool TryGetWorldShape(int index, out OverlapShape2D shape)
         {
             if (index < 0 || index >= InputShapeCount)
+            {
                 throw new ArgumentOutOfRangeException(nameof(index));
+            }
             if (!UsesArea)
             {
                 shape = composite.ToWorld(index, transform.localToWorldMatrix);
@@ -200,16 +206,24 @@ namespace YLFramework.Overlap
             }
             shape = default;
             if (areaSource == AreaSource.Transforms && (!areaTransforms[index] || !areaTransforms[index + 1]))
+            {
                 return false;
+            }
             var matrix = transform.localToWorldMatrix;
-            var from = areaSource == AreaSource.Positions ? matrix.MultiplyPoint3x4(areaPositions[index]) : areaTransforms[index].position;
-            var to = areaSource == AreaSource.Positions ? matrix.MultiplyPoint3x4(areaPositions[index + 1]) : areaTransforms[index + 1].position;
+            var from = areaSource == AreaSource.Positions
+                ? matrix.MultiplyPoint3x4(areaPositions[index])
+                : areaTransforms[index].position;
+            var to = areaSource == AreaSource.Positions
+                ? matrix.MultiplyPoint3x4(areaPositions[index + 1])
+                : areaTransforms[index + 1].position;
             OverlapShape3D.ValidateVector(from, "Area start");
             OverlapShape3D.ValidateVector(to, "Area end");
             var size = new Vector2(Mathf.Abs(to.x - from.x), Mathf.Abs(to.y - from.y));
             OverlapShape3D.ValidateVector(size, "Area bounds");
             if (size.x == 0 || size.y == 0)
+            {
                 return false;
+            }
             shape = OverlapShape2D.Box(from * 0.5f + to * 0.5f, size);
             return true;
         }
@@ -299,7 +313,7 @@ namespace YLFramework.Overlap
             this.geometryTolerance = geometryTolerance;
             _workspace?.Dispose();
             _workspace = null;
-            _configurationChanged = true;
+            _hasConfigurationChanged = true;
             _sampling.Invalidate();
         }
 
@@ -358,11 +372,21 @@ namespace YLFramework.Overlap
         private void OnValidate()
         {
             _sampling.Invalidate();
-            _configurationChanged = true;
+            _hasConfigurationChanged = true;
         }
 
-        private void Update() => Tick(samplingMode == OverlapSamplingMode.UnscaledUpdate ? OverlapSamplingMode.UnscaledUpdate :
-            OverlapSamplingMode.Update, samplingMode == OverlapSamplingMode.UnscaledUpdate ? Time.unscaledDeltaTime : Time.deltaTime);
+        private void Update()
+        {
+            if (samplingMode == OverlapSamplingMode.UnscaledUpdate)
+            {
+                Tick(OverlapSamplingMode.UnscaledUpdate, Time.unscaledDeltaTime);
+            }
+            else
+            {
+                Tick(OverlapSamplingMode.Update, Time.deltaTime);
+            }
+        }
+
         private void FixedUpdate() => Tick(OverlapSamplingMode.FixedUpdate, Time.fixedDeltaTime);
 
         private void Tick(OverlapSamplingMode mode, float delta)
@@ -403,7 +427,8 @@ namespace YLFramework.Overlap
                 }
                 if (!Prepare())
                 {
-                    return new OverlapSampleResult<OverlapQueryResult2D>(OverlapSampleStatus.NotCommitted, false, LastQuery);
+                    return new OverlapSampleResult<OverlapQueryResult2D>(OverlapSampleStatus.NotCommitted,
+                        hasQuery: false, query: LastQuery);
                 }
                 long generation = _sampling.Generation;
                 var filter = Filter;
@@ -423,17 +448,21 @@ namespace YLFramework.Overlap
                         {
                             LastQuery = new OverlapQueryResult2D(0, rawCount, OverlapQueryStatus.Invalidated,
                                 query.InvalidationReason);
-                            return new OverlapSampleResult<OverlapQueryResult2D>(OverlapSampleStatus.NotCommitted, true, LastQuery);
+                            return new OverlapSampleResult<OverlapQueryResult2D>(OverlapSampleStatus.NotCommitted,
+                                hasQuery: true, query: LastQuery);
                         }
                         complete &= query.Status == OverlapQueryStatus.Complete;
                         for (int j = 0; j < query.Count; j++)
                         {
                             var collider = _buffer[j];
                             var body = collider.attachedRigidbody;
-                            UnityEngine.Object target = filter.GroupByRigidbody && body ? (UnityEngine.Object)body : collider;
+                            UnityEngine.Object target = filter.GroupByRigidbody && body
+                                ? (UnityEngine.Object)body
+                                : collider;
                             int identity = target.GetInstanceID();
-                            complete &= _tracker.Add(identity,
-                                new OverlapContact<Collider2D>(collider, target, identity, collider.GetInstanceID(), collider.ClosestPoint(reference)), _buffer.Length);
+                            var contact = new OverlapContact<Collider2D>(collider, target, identity,
+                                collider.GetInstanceID(), collider.ClosestPoint(reference));
+                            complete &= _tracker.Add(identity, contact, _buffer.Length);
                         }
                     }
                     LastQuery = new OverlapQueryResult2D(_tracker.Pending.Count, rawCount,
@@ -444,23 +473,34 @@ namespace YLFramework.Overlap
                     }
                     if (!growBuffer || _buffer.Length == maxCapacity)
                     {
-                        return new OverlapSampleResult<OverlapQueryResult2D>(OverlapSampleStatus.NotCommitted, true, LastQuery);
+                        return new OverlapSampleResult<OverlapQueryResult2D>(OverlapSampleStatus.NotCommitted,
+                            hasQuery: true, query: LastQuery);
                     }
                     int size = _buffer.Length <= maxCapacity / 2 ? _buffer.Length * 2 : maxCapacity;
                     Array.Clear(_buffer, 0, _buffer.Length);
                     _buffer = new Collider2D[size];
                 }
-                bool serializedFilterChanged = _configurationChanged && _hasCommittedFilter && !filter.Equals(_committedFilter);
-                var reason = _filterChanged || serializedFilterChanged ? OverlapExitReason.FilterChanged :
-                    _configurationChanged ? OverlapExitReason.Reconfigured : OverlapExitReason.Separated;
+
+                bool serializedFilterChanged = _hasConfigurationChanged && _hasCommittedFilter &&
+                    !filter.Equals(_committedFilter);
+                var reason = OverlapExitReason.Separated;
+                if (_hasFilterChanged || serializedFilterChanged)
+                {
+                    reason = OverlapExitReason.FilterChanged;
+                }
+                else if (_hasConfigurationChanged)
+                {
+                    reason = OverlapExitReason.Reconfigured;
+                }
+
                 _committedFilter = filter;
                 _hasCommittedFilter = true;
-                _filterChanged = _configurationChanged = false;
+                _hasFilterChanged = _hasConfigurationChanged = false;
                 // 回调中的 Stop 可能清空 LastQuery。先保存本轮结果，再提交完整接触供退出、进入和停留通知读取。
                 var querySnapshot = LastQuery;
                 bool hasQuery = _worldShapeCount > 0;
                 _tracker.Commit();
-                DispatchExits(_tracker.Exits, reason, generation, true);
+                DispatchExits(_tracker.Exits, reason, generation, inspectTarget: true);
                 Dispatch(_tracker.Enters, enteredEvent, _enterObservers.Snapshot, generation);
                 Dispatch(_tracker.Stays, stayedEvent, _stayObservers.Snapshot, generation);
                 var status = _sampling.Generation == generation
@@ -536,7 +576,8 @@ namespace YLFramework.Overlap
             return true;
         }
 
-        private void Dispatch(List<OverlapContact<Collider2D>> contacts, UnityEvent<OverlapContact<Collider2D>> serialized, Delegate[] observers, long generation)
+        private void Dispatch(List<OverlapContact<Collider2D>> contacts,
+            UnityEvent<OverlapContact<Collider2D>> serialized, Delegate[] observers, long generation)
         {
             for (int i = 0; i < contacts.Count && generation == _sampling.Generation; i++)
             {
@@ -640,7 +681,7 @@ namespace YLFramework.Overlap
             _tracker.Release(_released);
             try
             {
-                DispatchExits(_released, reason, generation, false);
+                DispatchExits(_released, reason, generation, inspectTarget: false);
             }
             finally
             {

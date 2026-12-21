@@ -285,11 +285,12 @@ namespace YLFramework.Actions
                 return end;
             }
 
-            var p = duration * elasticity;
-            var s = Mathf.Sign(distance) < -1 ? p * 0.25f : p / (2 * Mathf.PI) * Mathf.Asin(1);
-
-            return -(distance * Mathf.Pow(2, 10 * --pos) * Mathf.Sin((pos * duration - s) * (Mathf.PI * 2) / p)) +
-                   start;
+            var period = duration * elasticity;
+            // 相位偏移为四分之一周期，直接乘 0.25f 会改变部分周期的浮点舍入。
+            var quarterPeriod = period / (2 * Mathf.PI) * Mathf.Asin(1);
+            var progressFromEnd = pos - 1f;
+            return -(distance * Mathf.Pow(2, 10 * progressFromEnd) *
+                     Mathf.Sin((progressFromEnd * duration - quarterPeriod) * (Mathf.PI * 2) / period)) + start;
         }
 
         /// <summary>计算指数曲线的缓入缓出插值。</summary>

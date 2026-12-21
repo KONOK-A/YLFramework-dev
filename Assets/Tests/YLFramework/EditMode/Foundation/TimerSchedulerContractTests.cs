@@ -514,7 +514,7 @@ namespace YLFramework.Foundation.Tests
             {
                 Assert.That(run.GetType().GetField(field, Fields).GetValue(run), Is.Null, field);
             }
-            foreach (var field in new[] { "_owned", "_pending" })
+            foreach (var field in new[] { "_ownedRuns", "_pendingRuns" })
             {
                 var collection = typeof(TimerScheduler).GetField(field, Fields).GetValue(scheduler);
                 Assert.That(collection.GetType().GetProperty("Count").GetValue(collection), Is.EqualTo(0), field);

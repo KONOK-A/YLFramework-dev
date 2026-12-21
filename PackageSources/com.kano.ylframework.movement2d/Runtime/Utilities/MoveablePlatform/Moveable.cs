@@ -44,12 +44,12 @@ namespace YLFramework.Platform2D
         private bool _hasStarted;
         private int _pathVersion;
 
-        private float _timer;
+        private float _elapsedMoveSeconds;
 
         [SerializeField]
         [Tooltip("延迟时间")]
         private float delay = 0;
-        private float _delayTimer = 0;
+        private float _elapsedDelaySeconds = 0;
 
         [SerializeField]
         [Tooltip("是否自动运行?")]
@@ -96,12 +96,14 @@ namespace YLFramework.Platform2D
         /// <summary>下一次路径初始化采用的节点来源，修改后不自动重建运行快照。</summary>
         public PositionType PositionType
         {
-            get => positionType; set => positionType = value;
+            get => positionType;
+            set => positionType = value;
         }
         /// <summary>固定更新中累计移动和延迟时间时使用的时间步来源。</summary>
         public UpdateMode UpdateMode
         {
-            get => updateMode; set => updateMode = value;
+            get => updateMode;
+            set => updateMode = value;
         }
 
         /// <summary>移动前的等待秒数，须为有限非负值。暂停期间不累计，达到延迟后的下一个固定更新才推进路径。</summary>
@@ -195,7 +197,7 @@ namespace YLFramework.Platform2D
                 return;
             }
 
-            if (_delayTimer >= delay)
+            if (_elapsedDelaySeconds >= delay)
             {
                 Move();
             }
@@ -204,10 +206,10 @@ namespace YLFramework.Platform2D
                 switch (updateMode)
                 {
                     case UpdateMode.Normal:
-                        _delayTimer += UnityEngine.Time.fixedDeltaTime;
+                        _elapsedDelaySeconds += UnityEngine.Time.fixedDeltaTime;
                         break;
                     case UpdateMode.UnscaledTime:
-                        _delayTimer += UnityEngine.Time.fixedUnscaledDeltaTime;
+                        _elapsedDelaySeconds += UnityEngine.Time.fixedUnscaledDeltaTime;
                         break;
                 }
             }
@@ -276,7 +278,7 @@ namespace YLFramework.Platform2D
         }
 
         /// <summary>使旧路径流程失效并重建运行快照，失败时取消运行状态并记录诊断。</summary>
-        private bool Init()
+        private bool TryRebuildPath()
         {
             _pathVersion++;
             if (ValidatePath(out string error) && _path.TryBuild(_pathPoints, out error))
@@ -302,17 +304,16 @@ namespace YLFramework.Platform2D
             switch (updateMode)
             {
                 case UpdateMode.Normal:
-                    _timer += UnityEngine.Time.fixedDeltaTime;
+                    _elapsedMoveSeconds += UnityEngine.Time.fixedDeltaTime;
                     break;
                 case UpdateMode.UnscaledTime:
-                    _timer += UnityEngine.Time.fixedUnscaledDeltaTime;
+                    _elapsedMoveSeconds += UnityEngine.Time.fixedUnscaledDeltaTime;
                     break;
             }
 
             // 用累计时间换算整条路径的进度，再按各段长度插值。改变速度会同时改变此前累计时间对应的路程。
-            float t = MoveablePath.Progress(_timer, _path.Distance / speed, moveType);
-
-            Vector3 target = GetPosition(t);
+            float progress = MoveablePath.Progress(_elapsedMoveSeconds, _path.Distance / speed, moveType);
+            Vector3 target = _path.Evaluate(progress);
             int version = _pathVersion;
             onMove?.Invoke(target);
             // 监听者可能销毁、停用、停止或重建路径，不能继续提交旧版本的目标。
@@ -322,7 +323,7 @@ namespace YLFramework.Platform2D
             }
 
             Move(target);
-            if ((moveType == MoveType.Once && t >= 1) || _path.Distance == 0)
+            if ((moveType == MoveType.Once && progress >= 1) || _path.Distance == 0)
             {
                 Stop();
             }
@@ -344,7 +345,7 @@ namespace YLFramework.Platform2D
                 return;
             }
 
-            if (!Init())
+            if (!TryRebuildPath())
             {
                 return;
             }
@@ -416,8 +417,8 @@ namespace YLFramework.Platform2D
         private void StartPath()
         {
             _pathVersion++;
-            _timer = 0;
-            _delayTimer = 0;
+            _elapsedMoveSeconds = 0;
+            _elapsedDelaySeconds = 0;
             _hasStarted = true;
             _isRunning = true;
             onStartRun?.Invoke();
@@ -447,8 +448,8 @@ namespace YLFramework.Platform2D
             _pathVersion++;
             _hasStarted = false;
             _isRunning = false;
-            _delayTimer = 0;
-            _timer = 0;
+            _elapsedDelaySeconds = 0;
+            _elapsedMoveSeconds = 0;
             onStop?.Invoke();
         }
 
@@ -457,7 +458,7 @@ namespace YLFramework.Platform2D
         public void AddPosition(Vector3 position)
         {
             positions.Add(position);
-            Init();
+            TryRebuildPath();
         }
 
         /// <summary>向 Transform 路径源添加节点，并按当前节点来源重建运行快照，不清零已有计时。</summary>
@@ -465,7 +466,7 @@ namespace YLFramework.Platform2D
         public void AddPosition(Transform transform)
         {
             transforms.Add(transform);
-            Init();
+            TryRebuildPath();
         }
 
         /// <summary>移除当前路径源的指定节点并重建快照；索引越界时仍执行重建。</summary>
@@ -487,7 +488,7 @@ namespace YLFramework.Platform2D
                 }
             }
 
-            Init();
+            TryRebuildPath();
         }
 
         /// <summary>清空当前路径源并尝试重建；空路径校验失败会取消运行并记录诊断。</summary>
@@ -502,13 +503,8 @@ namespace YLFramework.Platform2D
                 transforms.Clear();
             }
 
-            Init();
+            TryRebuildPath();
         }
-
-        /// <summary>按累计路程占比从当前运行快照取得世界坐标。</summary>
-        /// <param name="t">路径进度，通常位于零到一之间。</param>
-        private Vector3 GetPosition(float t)
-            => _path.Evaluate(t);
 
         #endregion
 

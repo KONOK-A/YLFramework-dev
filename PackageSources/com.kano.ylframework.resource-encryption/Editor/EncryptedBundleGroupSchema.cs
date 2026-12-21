@@ -25,14 +25,14 @@ namespace YLFramework.Resource.Encryption.Editor
             (int)EncryptedBundleDeliveryMode.RemoteHttps
         };
 
-        [SerializeField] private string _keyId = "";
-        [SerializeField] private string[] _publicDependencyGuids = Array.Empty<string>();
-        [SerializeField] private EncryptedBundleDeliveryMode _deliveryMode = EncryptedBundleDeliveryMode.RemoteHttps;
+        [SerializeField] private string keyId = "";
+        [SerializeField] private string[] publicDependencyGuids = Array.Empty<string>();
+        [SerializeField] private EncryptedBundleDeliveryMode deliveryMode = EncryptedBundleDeliveryMode.RemoteHttps;
 
         /// <summary>该组在初始 Player 版本中采用的密文来源，默认从远端下载。</summary>
-        public EncryptedBundleDeliveryMode DeliveryMode => _deliveryMode;
-        internal string KeyId => _keyId;
-        internal string[] PublicDependencyGuids => _publicDependencyGuids;
+        public EncryptedBundleDeliveryMode DeliveryMode => deliveryMode;
+        internal string KeyId => keyId;
+        internal string[] PublicDependencyGuids => publicDependencyGuids;
 
         /// <summary>在 Addressables 分组中编辑交付配置，沿用序列化属性的撤销与数组编辑行为。</summary>
         public override void OnGUI()
@@ -74,16 +74,16 @@ namespace YLFramework.Resource.Encryption.Editor
                 EditorGUILayout.ObjectField(data.FindProperty("m_Group"), typeof(AddressableAssetGroup),
                     new GUIContent("所属分组"));
             }
-            var exemptions = data.FindProperty(nameof(_publicDependencyGuids));
+            var exemptions = data.FindProperty(nameof(publicDependencyGuids));
             using (new EditorGUI.DisabledScope(isReadOnly))
             {
 #if YL_ADDRESSABLES_5
                 EditorGUILayout.PropertyField(data.FindProperty("m_SchemaIsEnabled"),
                     new GUIContent("启用加密交付", "分组、BundledAssetGroupSchema 和此 Schema 启用后才参与加密构建。"));
 #endif
-                EditorGUILayout.IntPopup(data.FindProperty(nameof(_deliveryMode)), _deliveryLabels, _deliveryValues,
+                EditorGUILayout.IntPopup(data.FindProperty(nameof(deliveryMode)), _deliveryLabels, _deliveryValues,
                     new GUIContent("交付方式", "Embedded 随应用安装。RemoteHttps 从 HTTPS 发布目录下载到专用缓存。"));
-                EditorGUILayout.PropertyField(data.FindProperty(nameof(_keyId)),
+                EditorGUILayout.PropertyField(data.FindProperty(nameof(keyId)),
                     new GUIContent("keyId", "应用用此标识查找内容密钥。以英文字母或数字开头，可使用字母、数字、_、. 和 -，最长 256 字符。"));
 
                 EditorGUILayout.Space(6f);
@@ -136,7 +136,14 @@ namespace YLFramework.Resource.Encryption.Editor
                 {
                     EncryptedBundleBinding.Hex(guid, 32, "public asset GUID");
                     path = AssetDatabase.GUIDToAssetPath(guid);
-                    issue = !seen.Add(guid) ? "GUID 重复。" : string.IsNullOrEmpty(path) ? "无法定位资产。" : null;
+                    if (!seen.Add(guid))
+                    {
+                        issue = "GUID 重复。";
+                    }
+                    else
+                    {
+                        issue = string.IsNullOrEmpty(path) ? "无法定位资产。" : null;
+                    }
                 }
                 catch (InvalidDataException)
                 {

@@ -22,7 +22,7 @@ namespace YLFramework.Editor.Mission
 
         private bool _isContextClickItem;
 
-        internal event Action OpenDetails;
+        internal event Action DetailsRequested;
         internal int TotalCount
         {
             get; private set;
@@ -114,7 +114,7 @@ namespace YLFramework.Editor.Mission
             SetSelection(ids, TreeViewSelectionOptions.RevealAndFrame);
             if (ids.Count == 1)
             {
-                OpenDetails?.Invoke();
+                DetailsRequested?.Invoke();
             }
         }
 
@@ -133,7 +133,7 @@ namespace YLFramework.Editor.Mission
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id });
-            OpenDetails?.Invoke();
+            DetailsRequested?.Invoke();
         }
 
 #if UNITY_6000_2_OR_NEWER

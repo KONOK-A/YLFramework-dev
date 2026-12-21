@@ -487,7 +487,8 @@ namespace YLFramework.Audio
         /// <exception cref="ArgumentException">音量倍率或输出路由无效。</exception>
         public static AudioHandle PlayMusic(AudioClip clip, bool loop = true, float volume = 1f,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null,
-            AudioOutputRoute outputRoute = default) => PlaySlot(clip, true, loop, volume, onStarted, onFinished, outputRoute);
+            AudioOutputRoute outputRoute = default) =>
+            PlaySlot(clip, music: true, loop, volume, onStarted, onFinished, outputRoute);
         /// <summary>独立于音乐和音效替换缺省 Voice 请求。</summary>
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="loop">是否重复播放 Clip。</param>
@@ -499,7 +500,8 @@ namespace YLFramework.Audio
         /// <exception cref="ArgumentException">音量倍率或输出路由无效。</exception>
         public static AudioHandle PlayVoice(AudioClip clip, bool loop = false, float volume = 1f,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null,
-            AudioOutputRoute outputRoute = default) => PlaySlot(clip, false, loop, volume, onStarted, onFinished, outputRoute);
+            AudioOutputRoute outputRoute = default) =>
+            PlaySlot(clip, music: false, loop, volume, onStarted, onFinished, outputRoute);
         /// <summary>以完整 2D 请求选项替换音乐，支持音高和可选自动淡变。</summary>
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="options">复制的请求配置；null 使用 MusicDefaults，显式 Defaults 不循环；忽略 Sound 去重、Priority 及空间字段。</param>
@@ -509,7 +511,7 @@ namespace YLFramework.Audio
         /// <exception cref="ArgumentException">2D 播放选项或自动淡变所需的采样信息无效。</exception>
         public static AudioHandle PlayMusicWithOptions(AudioClip clip, AudioSoundOptions options,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            PlaySlotWithOptions(clip, true, options, onStarted, onFinished);
+            PlaySlotWithOptions(clip, music: true, options, onStarted, onFinished);
         /// <summary>以完整 2D 请求选项替换 Voice，支持音高和可选自动淡变。</summary>
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="options">复制的请求配置；null 使用 Defaults，忽略 Sound 去重、Priority 及空间字段。</param>
@@ -519,7 +521,7 @@ namespace YLFramework.Audio
         /// <exception cref="ArgumentException">2D 播放选项或自动淡变所需的采样信息无效。</exception>
         public static AudioHandle PlayVoiceWithOptions(AudioClip clip, AudioSoundOptions options,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            PlaySlotWithOptions(clip, false, options, onStarted, onFinished);
+            PlaySlotWithOptions(clip, music: false, options, onStarted, onFinished);
         /// <summary>捕获可变选项，再交给缺省 Music/Voice 快照入口提交。</summary>
         private static AudioHandle PlaySlotWithOptions(AudioClip clip, bool music, AudioSoundOptions options,
             Action<AudioClip, AudioHandle> started, Action<AudioClip, AudioHandle> finished) =>
@@ -538,7 +540,7 @@ namespace YLFramework.Audio
 
                 options.PlaySoundMode = null;
                 options.Priority = 0;
-                options.Validate(false);
+                options.Validate(spatial: false);
                 options.ValidateClip(clip);
                 if (!namedCommit && !InvalidateNamed(music ? AudioCategory.Music : AudioCategory.Voice))
                 {
@@ -603,14 +605,15 @@ namespace YLFramework.Audio
             var resolved = AudioPlaybackOptions.Capture(options);
             resolved.PlaySoundMode = null;
             resolved.Priority = 0;
-            resolved.Validate(true);
+            resolved.Validate(spatial: true);
             resolved.ValidateClip(clip);
             if (!InvalidateNamed(AudioCategory.Voice))
             {
                 return default;
             }
 
-            return AudioManager.Instance.PlaySlot(false, clip, in resolved, started, finished, true, position, target);
+            return AudioManager.Instance.PlaySlot(music: false, clip, in resolved, started, finished,
+                spatial: true, position, target);
         }
         /// <summary>把简化参数转为有效快照，校验后协调等待版本并替换缺省槽。</summary>
         private static AudioHandle PlaySlot(AudioClip clip, bool music, bool loop, float volume,
@@ -625,7 +628,7 @@ namespace YLFramework.Audio
             options.Loop = loop;
             options.Volume = volume;
             options.OutputRoute = outputRoute;
-            options.Validate(false);
+            options.Validate(spatial: false);
             if (!InvalidateNamed(music ? AudioCategory.Music : AudioCategory.Voice))
             {
                 return default;
@@ -645,7 +648,7 @@ namespace YLFramework.Audio
         /// <exception cref="ArgumentException">目标播放配置或自动淡变所需的采样信息无效。</exception>
         public static AudioHandle CrossFadeMusic(AudioClip clip, MusicTransition transition, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
-            CrossFadeMusicWithSnapshot(clip, transition, AudioPlaybackOptions.Capture(options, true),
+            CrossFadeMusicWithSnapshot(clip, transition, AudioPlaybackOptions.Capture(options, music: true),
                 onStarted: onStarted, onFinished: onFinished);
         /// <summary>校验过渡与音乐选项后提交双声部内核，未绑定的命名资源由入口负责归还。</summary>
         internal static AudioHandle CrossFadeMusicWithSnapshot(AudioClip clip, MusicTransition transition, AudioPlaybackOptions options,
@@ -662,7 +665,7 @@ namespace YLFramework.Audio
 
                 options.PlaySoundMode = null;
                 options.Priority = 0;
-                options.Validate(false);
+                options.Validate(spatial: false);
                 options.ValidateClip(clip);
                 if (!namedCommit && !InvalidateNamed(AudioCategory.Music))
                 {
@@ -749,7 +752,7 @@ namespace YLFramework.Audio
         /// <exception cref="ArgumentException">音效选项或自动淡变所需的采样信息无效。</exception>
         public static AudioHandle PlaySound(AudioClip clip, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
             Action<AudioClip, AudioHandle> onFinished = null) =>
-            PlaySoundInternal(clip, options, started: onStarted, finished: onFinished, false, Vector3.zero, null);
+            PlaySoundInternal(clip, options, onStarted, onFinished, spatial: false, position: Vector3.zero, target: null);
         /// <summary>在固定世界坐标播放 3D 音效。</summary>
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="position">固定的世界坐标。</param>
@@ -763,7 +766,7 @@ namespace YLFramework.Audio
             Action<AudioClip, AudioHandle> onFinished = null)
         {
             ValidatePosition(position);
-            return PlaySoundInternal(clip, options, started: onStarted, finished: onFinished, true, position, null);
+            return PlaySoundInternal(clip, options, onStarted, onFinished, spatial: true, position, target: null);
         }
         /// <summary>拒绝包含 NaN 或无穷大分量的空间播放位置。</summary>
         private static void ValidatePosition(Vector3 position)
@@ -792,12 +795,14 @@ namespace YLFramework.Audio
 
             var position = target.position;
             ValidatePosition(position);
-            return PlaySoundInternal(clip, options, started: onStarted, finished: onFinished, true, position, target);
+            return PlaySoundInternal(clip, options, onStarted, onFinished, spatial: true, position, target);
         }
         /// <summary>捕获单次 Sound 选项快照，将 2D、固定位置和跟随入口汇入同一接纳路径。</summary>
         private static AudioHandle PlaySoundInternal(AudioClip clip, AudioSoundOptions options,
-            Action<AudioClip, AudioHandle> started, Action<AudioClip, AudioHandle> finished, bool spatial, Vector3 position, Transform target) =>
-            PlaySoundWithSnapshot(clip, AudioPlaybackOptions.Capture(options), onStarted: started, onFinished: finished, spatial, position, target);
+            Action<AudioClip, AudioHandle> started, Action<AudioClip, AudioHandle> finished,
+            bool spatial, Vector3 position, Transform target) =>
+            PlaySoundWithSnapshot(clip, AudioPlaybackOptions.Capture(options), onStarted: started, onFinished: finished,
+                spatial, position, target);
         /// <summary>校验目标、Clip 和请求配置，经分类开关及帧去重筛选后交宿主做容量接纳。</summary>
         internal static AudioHandle PlaySoundWithSnapshot(AudioClip clip, AudioPlaybackOptions options,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null,
@@ -837,7 +842,8 @@ namespace YLFramework.Audio
                     _soundCounters.DedupRejectedCount++;
                     return default;
                 }
-                return AudioManager.Instance.PlaySound(clip, in options, mode, started: onStarted, finished: onFinished, spatial, position, target, resource);
+                return AudioManager.Instance.PlaySound(clip, in options, mode, started: onStarted, finished: onFinished,
+                    spatial, position, target, resource);
             }
             finally
             {

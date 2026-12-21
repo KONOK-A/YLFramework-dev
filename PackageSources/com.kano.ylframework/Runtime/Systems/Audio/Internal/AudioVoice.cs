@@ -296,9 +296,11 @@ namespace YLFramework.Audio
             }
         }
         /// <summary>以满增益为目标启动手动淡入，首次正时长淡入可从无声开始。</summary>
-        internal void FadeIn(float duration, bool ignoreTimeScale) => BeginFade(1f, duration, false, ignoreTimeScale, true);
+        internal void FadeIn(float duration, bool ignoreTimeScale) =>
+            BeginFade(1f, duration, stopWhenDone: false, ignoreTimeScale, fromSilence: true);
         /// <summary>以零增益为目标启动手动淡出，并保留是否停止原请求的选项。</summary>
-        internal void FadeOut(float duration, bool stopWhenDone, bool ignoreTimeScale) => BeginFade(0f, duration, stopWhenDone, ignoreTimeScale, false);
+        internal void FadeOut(float duration, bool stopWhenDone, bool ignoreTimeScale) =>
+            BeginFade(0f, duration, stopWhenDone, ignoreTimeScale, fromSilence: false);
         /// <summary>从当前增益接管自动或旧手动包络，零时长立即应用目标和可选停止。</summary>
         private void BeginFade(float target, float duration, bool stopWhenDone, bool ignoreTimeScale, bool fromSilence)
         {

@@ -162,12 +162,20 @@ namespace YLFramework.Audio
             // 新资源就绪后再由通道替换旧播放。加载回调也可能重入 PlayGroup，只有最新一次提交可以更新 LastRequest。
             if (selection.IsNamed)
             {
-                var request = loadAsync ? (borrowed ? _channel.PlayBorrowedAsync(borrowedSource, selection.Address, options, started) :
-                    _channel.PlayAsync(selection.Address, options, started)) : null;
+                AudioPlayRequest request = null;
+                if (loadAsync)
+                {
+                    request = borrowed
+                        ? _channel.PlayBorrowedAsync(borrowedSource, selection.Address, options, started)
+                        : _channel.PlayAsync(selection.Address, options, started);
+                }
+
+                // 异步入口也可能同步触发回调，保留提交后对当前加载选项的复核。
                 if (!loadAsync)
                 {
-                    var handle = borrowed ? _channel.PlayBorrowedNamed(borrowedSource, selection.Address, options, started) :
-                        _channel.PlayNamed(selection.Address, options, started);
+                    var handle = borrowed
+                        ? _channel.PlayBorrowedNamed(borrowedSource, selection.Address, options, started)
+                        : _channel.PlayNamed(selection.Address, options, started);
                     if (version != _version || _isDestroyed)
                     {
                         handle.Stop();
@@ -193,7 +201,8 @@ namespace YLFramework.Audio
             }
             else
             {
-                var handle = _channel.PlayWithSnapshot(selection.Clip, snapshot, started, source: borrowed ? borrowedSource : null, borrowed: borrowed);
+                var handle = _channel.PlayWithSnapshot(selection.Clip, snapshot, started,
+                    source: borrowed ? borrowedSource : null, borrowed: borrowed);
                 if (version != _version || _isDestroyed)
                 {
                     handle.Stop();

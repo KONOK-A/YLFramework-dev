@@ -151,7 +151,8 @@ namespace YLFramework.Tests.Audio
         private static void SetField(object target, string name, object value) => Field(target, name).SetValue(target, value);
         private static T GetField<T>(object target, string name) => (T)Field(target, name).GetValue(target);
         private static IList EmitterPlaybacks(AudioEmitter emitter) => GetField<IList>(emitter, "_playbacks");
-        private static List<AudioHandle> OwnedMusic(AudioMusicPlayer player) => GetField<List<AudioHandle>>(player, "_owned");
+        private static List<AudioHandle> OwnedMusic(AudioMusicPlayer player) =>
+            GetField<List<AudioHandle>>(player, "_ownedHandles");
 
         private static AudioHandle OnlySound()
         {
