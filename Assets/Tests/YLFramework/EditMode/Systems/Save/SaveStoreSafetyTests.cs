@@ -777,6 +777,40 @@ namespace YLFramework.Tests.Extensions.Data.Save
         }
 
         [Test]
+        public void BlockedGlobalSettingReadDoesNotBlockClearingTheSlotCache()
+        {
+            Run(root =>
+            {
+                var converter = new BlockingReadConverter();
+                var settings = new JsonSerializerSettings();
+                settings.Converters.Add(converter);
+                using var store = Open(root, settings);
+                store.CreateSaveItem(0);
+                store.SaveObject(new Payload { Number = 2 }, "player", 0);
+                store.SaveGlobalSetting(new Payload { Number = 1 }, "options");
+                Assert.That(store.ReadObject<Payload>("player", 0).IsCached, Is.True);
+
+                var blocked = Task.Run(() => store.ReadGlobalSetting<Payload>("options"));
+                Task clear = null;
+                try
+                {
+                    Assert.That(converter.Entered.Wait(3000), Is.True);
+                    clear = Task.Run(store.ClearCache);
+                    Assert.That(clear.Wait(2000), Is.True);
+                    Assert.That(blocked.IsCompleted, Is.False);
+                }
+                finally
+                {
+                    converter.Release.Set();
+                    Task.WaitAll(blocked, clear ?? Task.CompletedTask);
+                }
+
+                Assert.That(blocked.Result.Value.Number, Is.EqualTo(1));
+                Assert.That(store.ReadObject<Payload>("player", 0).IsCached, Is.False);
+            });
+        }
+
+        [Test]
         public void DisposeCancelsQueuedOperationsAndWaitsForActiveIoBeforeReleasingOwnership()
         {
             Run(root =>
