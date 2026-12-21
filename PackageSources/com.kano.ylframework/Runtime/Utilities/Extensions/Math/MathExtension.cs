@@ -179,8 +179,8 @@ namespace YLFramework.Extensions
             return new Vector2(self.CosAsDeg(), self.SinAsDeg());
         }
 
-        /// <inheritdoc cref="RadiusToDirection2D(float)"/>
-        public static Vector2 RadiusToDirection2D(this int self)
+        /// <inheritdoc cref="RadiansToDirection2D(float)"/>
+        public static Vector2 RadiansToDirection2D(this int self)
         {
             return new Vector2(self.CosAsRad(), self.SinAsRad());
         }
@@ -188,7 +188,7 @@ namespace YLFramework.Extensions
         /// <summary>按弧度求 XY 平面上的朝向。</summary>
         /// <param name="self">从正 X 轴向正 Y 轴为正的角度，单位为弧度。</param>
         /// <returns>以余弦为 x、正弦为 y 的单位方向。</returns>
-        public static Vector2 RadiusToDirection2D(this float self)
+        public static Vector2 RadiansToDirection2D(this float self)
         {
             return new Vector2(self.CosAsRad(), self.SinAsRad());
         }
@@ -204,7 +204,7 @@ namespace YLFramework.Extensions
         /// <summary>求向量相对正 X 轴的有符号弧度。</summary>
         /// <param name="self">无需归一化的二维方向。</param>
         /// <returns>从正 X 轴向正 Y 轴为正，范围为 -π 到 π 弧度，零向量返回 0。</returns>
-        public static float ToRadius(this Vector2 self)
+        public static float ToRadians(this Vector2 self)
         {
             return Mathf.Atan2(self.y, self.x);
         }

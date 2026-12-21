@@ -721,12 +721,12 @@ namespace YLFramework.Extensions
         /// <summary>接收子对象并将其置于同级开头或末尾。</summary>
         /// <param name="self">接收子对象的父级。</param>
         /// <param name="child">要改挂到当前对象下的子对象。</param>
-        /// <param name="isLastOrFirstSibling">true 放在末尾，false 放在开头。</param>
+        /// <param name="placeLast">true 放在末尾，false 放在开头。</param>
         /// <returns>作为父级的原对象。</returns>
-        public static GameObject AddChild(this GameObject self, Transform child, bool isLastOrFirstSibling)
+        public static GameObject AddChild(this GameObject self, Transform child, bool placeLast)
         {
             child.parent = self.transform;
-            if (isLastOrFirstSibling)
+            if (placeLast)
             {
                 child.SetAsLastSibling();
             }

@@ -8,7 +8,8 @@ namespace YLFramework.UI
     /// <summary>在 HSV 色轮上选择颜色，保留初始透明度并遵守所属 Panel 的输入限制。</summary>
     /// <remarks>独立使用时由调用方开始和结束会话。停用只释放指针，保留当前会话，销毁时自动结束会话。</remarks>
     [RequireComponent(typeof(ColorWheelGraphic))]
-    public sealed class ColorSelector : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IInitializePotentialDragHandler
+    public sealed class ColorSelector : MonoBehaviour, IPointerDownHandler, IDragHandler,
+        IPointerUpHandler, IInitializePotentialDragHandler
     {
         [SerializeField] private RectTransform outerCursor;
         [SerializeField] private RectTransform innerCursor;
@@ -87,7 +88,8 @@ namespace YLFramework.UI
             }
         }
 
-        private bool CanInput => _isSessionActive && isActiveAndEnabled && (!_inputPanel || _inputPanel.IsLoaded && !_inputPanel.IsInputBlocked);
+        private bool CanInput => _isSessionActive && isActiveAndEnabled
+            && (!_inputPanel || (_inputPanel.IsLoaded && !_inputPanel.IsInputBlocked));
 
         /// <summary>把屏幕指针换算为以色轮中心为原点、矩形短边半长为单位的局部坐标。</summary>
         private bool Normalize(PointerEventData data, out Vector2 point)
@@ -100,7 +102,8 @@ namespace YLFramework.UI
                 throw new InvalidOperationException("ColorSelector requires a non-degenerate RectTransform.");
             }
 
-            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_wheel.rectTransform, data.position, data.pressEventCamera, out var local))
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_wheel.rectTransform, data.position,
+                data.pressEventCamera, out var local))
             {
                 return false;
             }
@@ -117,21 +120,22 @@ namespace YLFramework.UI
         /// <exception cref="InvalidOperationException">换算位置时色轮短边半径不是有限正数。</exception>
         public void OnPointerDown(PointerEventData data)
         {
-            if (!CanInput || _pointerId.HasValue || data.button != PointerEventData.InputButton.Left || !Normalize(data, out var point))
+            if (!CanInput || _pointerId.HasValue || data.button != PointerEventData.InputButton.Left
+                || !Normalize(data, out var point))
             {
                 return;
             }
 
             float distance = point.magnitude;
             var weights = ColorWheelGraphic.Weights(point);
-            bool ring = distance >= ColorWheelGraphic.InnerRadius && distance <= 1;
-            if (!ring && (weights.x < 0 || weights.y < 0 || weights.z < 0))
+            bool isOnHueRing = distance >= ColorWheelGraphic.InnerRadius && distance <= 1;
+            if (!isOnHueRing && (weights.x < 0 || weights.y < 0 || weights.z < 0))
             {
                 return;
             }
 
             _pointerId = data.pointerId;
-            _isDraggingHue = ring;
+            _isDraggingHue = isOnHueRing;
             Select(point);
         }
 
@@ -202,7 +206,8 @@ namespace YLFramework.UI
             var center = _wheel.rectTransform.rect.center;
             if (outerCursor)
             {
-                outerCursor.localPosition = center + new Vector2(Mathf.Cos(_hue * Mathf.PI * 2), Mathf.Sin(_hue * Mathf.PI * 2)) * (radius * 0.88f);
+                outerCursor.localPosition = center
+                    + new Vector2(Mathf.Cos(_hue * Mathf.PI * 2), Mathf.Sin(_hue * Mathf.PI * 2)) * (radius * 0.88f);
             }
 
             if (innerCursor)

@@ -40,6 +40,8 @@ int count = "12".ToInt(defaultValue: 0);
 
 Unity 对象操作仍遵循原生主线程与生命周期规则；扩展方法不自动接入 Module，也不为调用方管理返回的对象或贴图。
 
+在 [GameObject](../../Runtime/Utilities/Extensions/Unity/GameObjectExtension.cs) 或 [Component](../../Runtime/Utilities/Extensions/Unity/ComponentExtension.cs) 上调用 `AddChild(child, placeLast: true)`，会把已有的 `Transform child` 挂到该对象下并排在同级末尾。传 `placeLast: false` 则排在开头。两种调用均保留子对象的世界变换，并返回调用方自身。
+
 ## 关键约定
 
 ### Unity 对象判空
@@ -65,7 +67,8 @@ Unity 对象操作仍遵循原生主线程与生命周期规则；扩展方法�
 ### 数学与向量
 
 - `float.Lerp(a, b)` 的 `self` 是插值系数 t，会被 clamp 到 0~1。
-- 零向量 `normalized` 返回零向量；`ToAngle / ToRadius` 对零向量返回 0。
+- [MathExtension](../../Runtime/Utilities/Extensions/Math/MathExtension.cs) 用 `RadiansToDirection2D` 把弧度转为 XY 平面单位方向，用 `ToRadians` 读取相对正 X 轴的有符号弧度（−π 到 π）。例如 `(Mathf.PI / 2f).RadiansToDirection2D()` 指向正 Y 轴。按度数计算时用 `AngleToDirection2D` 和 `ToAngle`。
+- 零向量 `normalized` 返回零向量，`ToAngle` 和 `ToRadians` 对零向量返回 0。
 - `Abs(int)` 的返回类型为 `float`，需要整型结果时不要假定它返回 int。
 
 ### 随机与层掩码
@@ -86,7 +89,8 @@ Unity 对象操作仍遵循原生主线程与生命周期规则；扩展方法�
 
 ### 集合与相机
 
-- `IEnumerable.ForEach` 先物化快照，数组输入直接复用原数组；字典 `ForEach` 是实时枚举，遵循字典自身的迭代修改限制和异常，不为统一语义添加快照分配。反向 List 与带索引遍历保持各自用途。
+- [SystemCollectionsExtension](../../Runtime/Utilities/Extensions/System/SystemCollectionsExtension.cs) 的 `IEnumerable.ForEach` 先物化快照，数组输入直接复用原数组。字典 `ForEach<TKey, TValue>` 实时枚举并依次传入键和值，回调须遵守字典的迭代修改限制。反向 List 与带索引遍历保持各自用途。
+- 字典 `AddRange<TKey, TValue>` 将条目写入接收字典，默认保留已有值。需要覆盖重复键时传 `isOverride: true`。
 - `CaptureCamera` 同步借用相机，恢复原 `targetTexture` 与 `RenderTexture.active` 并销毁自身临时 RenderTexture；返回 Texture2D 由调用方销毁。rect 须落在当前屏幕像素范围。
 
 ## 主要消费者

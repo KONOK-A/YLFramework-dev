@@ -1,10 +1,5 @@
 using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.Linq;
 using System.Text;
-using UnityEngine;
-
 
 namespace YLFramework.Extensions
 {
@@ -20,7 +15,6 @@ namespace YLFramework.Extensions
         /// <exception cref="ArgumentNullException">输入类型为 null。</exception>
         public static string GetDelegateDisplayName(this Type type, bool fullName = true)
         {
-
             if (type == null)
             {
                 throw new ArgumentNullException(nameof(type));
@@ -44,40 +38,20 @@ namespace YLFramework.Extensions
                     display.Append(name[i]);
                 }
             }
-            name = display.ToString();
-            Type[] args = type.IsGenericType ? type.GetGenericArguments() : Type.EmptyTypes;
-            if (args.Length > 0)
-            {
-                StringBuilder builder = new StringBuilder();
-                builder.Append(name);
-                builder.Append("(");
 
-                for (int i = 0; i < args.Length; i++)
+            Type[] arguments = type.IsGenericType ? type.GetGenericArguments() : Type.EmptyTypes;
+            display.Append('(');
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                if (i > 0)
                 {
-                    Type t = args[i];
-                    builder.Append(t.Name);
-                    if (i == args.Length - 1)
-                    {
-                        builder.Append(")");
-                    }
-                    else
-                    {
-                        builder.Append(",");
-                    }
+                    display.Append(',');
                 }
-
-                name = builder.ToString();
+                display.Append(arguments[i].Name);
             }
-            else
-            {
-                name = string.Format("{0}()", name);
-            }
+            display.Append(')');
 
-            return name;
+            return display.ToString();
         }
-
-
-
     }
-
 }

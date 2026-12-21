@@ -240,7 +240,8 @@ namespace YLFramework.Compression
         /// <exception cref="ArgumentOutOfRangeException">任一配额为负数。</exception>
         /// <exception cref="InvalidDataException">条目路径无效、越出目标目录或超出配额。</exception>
         /// <exception cref="ObjectDisposedException">读取器已关闭。</exception>
-        public int ExtractAll(string destDirectory, UnzipOptions options = null, bool overwrite = true, Action<float> onProgress = null)
+        public int ExtractAll(string destDirectory, UnzipOptions options = null,
+            bool overwrite = true, Action<float> onProgress = null)
         {
             ThrowIfDisposed();
 
@@ -254,36 +255,8 @@ namespace YLFramework.Compression
             string destRoot = Path.GetFullPath(destDirectory);
             string destRootWithSeparator = AppendDirectorySeparator(destRoot);
 
-            long totalBytes = 0;
-            long entryCount = 0;
-            // 目录也计入条目数。先检查整个归档，再创建目标目录，避免后面的非法路径导致前面的文件已落盘。
-            foreach (ZipEntry entry in _zipFile)
-            {
-                entryCount++;
-                if (options != null && options.MaxEntryCount > 0 && entryCount > options.MaxEntryCount)
-                {
-                    throw new InvalidDataException("zip 条目数超过限制：" + entryCount + " > " + options.MaxEntryCount + "。");
-                }
-
-                GetSafeTargetPath(destRoot, destRootWithSeparator, entry.Name);
-
-                if (!entry.IsFile || entry.Size <= 0)
-                {
-                    continue;
-                }
-
-                if (options != null && options.MaxEntryUncompressedBytes > 0 && entry.Size > options.MaxEntryUncompressedBytes)
-                {
-                    throw new InvalidDataException("zip 条目解压后大小超过限制：" + entry.Name + " " + entry.Size + " > " + options.MaxEntryUncompressedBytes + "。");
-                }
-
-                if (options != null && options.MaxTotalUncompressedBytes > 0 && entry.Size > options.MaxTotalUncompressedBytes - totalBytes)
-                {
-                    throw new InvalidDataException("zip 解压后总大小超过限制：" + (totalBytes + entry.Size) + " > " + options.MaxTotalUncompressedBytes + "。");
-                }
-
-                totalBytes += entry.Size;
-            }
+            // 整个归档预检通过后才创建目标目录，复制时再按实际字节复核配额。
+            long declaredBytes = ValidateArchiveEntries(destRoot, destRootWithSeparator, options);
 
             Directory.CreateDirectory(destRoot);
 
@@ -309,7 +282,7 @@ namespace YLFramework.Compression
                 if (!overwrite && File.Exists(targetPath))
                 {
                     processedBytes += Math.Max(entry.Size, 0);
-                    ReportProgress(onProgress, processedBytes, totalBytes);
+                    ReportProgress(onProgress, processedBytes, declaredBytes);
                     continue;
                 }
 
@@ -319,7 +292,7 @@ namespace YLFramework.Compression
                     Directory.CreateDirectory(parentDirectory);
                 }
 
-                long entryWritten = 0;
+                long entryBytesWritten = 0;
                 string tempPath = CreateTempPath(targetPath);
                 try
                 {
@@ -330,20 +303,22 @@ namespace YLFramework.Compression
                         while ((read = entryStream.Read(buffer, 0, buffer.Length)) > 0)
                         {
                             // 元数据可能低估实际大小，每次写入前再按剩余配额检查。累计量还包含按声明大小跳过的文件。
-                            if (options != null && options.MaxEntryUncompressedBytes > 0 && read > options.MaxEntryUncompressedBytes - entryWritten)
+                            if (options != null && options.MaxEntryUncompressedBytes > 0
+                                && read > options.MaxEntryUncompressedBytes - entryBytesWritten)
                             {
                                 throw new InvalidDataException("zip 条目实际解压大小超过限制：" + entry.Name + "。");
                             }
 
-                            if (options != null && options.MaxTotalUncompressedBytes > 0 && read > options.MaxTotalUncompressedBytes - processedBytes)
+                            if (options != null && options.MaxTotalUncompressedBytes > 0
+                                && read > options.MaxTotalUncompressedBytes - processedBytes)
                             {
                                 throw new InvalidDataException("zip 实际解压总量超过限制。");
                             }
 
-                            entryWritten += read;
+                            entryBytesWritten += read;
                             processedBytes += read;
                             outputStream.Write(buffer, 0, read);
-                            ReportProgress(onProgress, processedBytes, totalBytes);
+                            ReportProgress(onProgress, processedBytes, declaredBytes);
                         }
                     }
 
@@ -361,7 +336,7 @@ namespace YLFramework.Compression
             }
 
             // 空归档没有可用的分母，声明总量偏大时也可能未报满进度，两种情况都在全部提交后补报。
-            if (onProgress != null && (totalBytes == 0 || processedBytes < totalBytes))
+            if (onProgress != null && (declaredBytes == 0 || processedBytes < declaredBytes))
             {
                 onProgress(1f);
             }
@@ -409,6 +384,47 @@ namespace YLFramework.Compression
             return entry;
         }
 
+        /// <summary>校验所有条目路径、条目数和声明大小，返回文件声明的解压总字节数。</summary>
+        private long ValidateArchiveEntries(string destRoot, string destRootWithSeparator, UnzipOptions options)
+        {
+            long declaredBytes = 0;
+            long entryCount = 0;
+            // 目录也计入条目数，但只有文件的已知大小计入声明总量。
+            foreach (ZipEntry entry in _zipFile)
+            {
+                entryCount++;
+                if (options != null && options.MaxEntryCount > 0 && entryCount > options.MaxEntryCount)
+                {
+                    throw new InvalidDataException("zip 条目数超过限制：" + entryCount + " > " + options.MaxEntryCount + "。");
+                }
+
+                GetSafeTargetPath(destRoot, destRootWithSeparator, entry.Name);
+
+                if (!entry.IsFile || entry.Size <= 0)
+                {
+                    continue;
+                }
+
+                if (options != null && options.MaxEntryUncompressedBytes > 0
+                    && entry.Size > options.MaxEntryUncompressedBytes)
+                {
+                    throw new InvalidDataException("zip 条目解压后大小超过限制：" + entry.Name + " " + entry.Size
+                        + " > " + options.MaxEntryUncompressedBytes + "。");
+                }
+
+                if (options != null && options.MaxTotalUncompressedBytes > 0
+                    && entry.Size > options.MaxTotalUncompressedBytes - declaredBytes)
+                {
+                    throw new InvalidDataException("zip 解压后总大小超过限制：" + (declaredBytes + entry.Size)
+                        + " > " + options.MaxTotalUncompressedBytes + "。");
+                }
+
+                declaredBytes += entry.Size;
+            }
+
+            return declaredBytes;
+        }
+
         /// <summary>允许缺省配额，拒绝任一负数限制，保留 0 表示不限制的约定。</summary>
         private static void ValidateOptions(UnzipOptions options)
         {
@@ -419,17 +435,20 @@ namespace YLFramework.Compression
 
             if (options.MaxTotalUncompressedBytes < 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(options), options.MaxTotalUncompressedBytes, "MaxTotalUncompressedBytes 不能为负数，0 表示不限制。");
+                throw new ArgumentOutOfRangeException(nameof(options), options.MaxTotalUncompressedBytes,
+                    "MaxTotalUncompressedBytes 不能为负数，0 表示不限制。");
             }
 
             if (options.MaxEntryUncompressedBytes < 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(options), options.MaxEntryUncompressedBytes, "MaxEntryUncompressedBytes 不能为负数，0 表示不限制。");
+                throw new ArgumentOutOfRangeException(nameof(options), options.MaxEntryUncompressedBytes,
+                    "MaxEntryUncompressedBytes 不能为负数，0 表示不限制。");
             }
 
             if (options.MaxEntryCount < 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(options), options.MaxEntryCount, "MaxEntryCount 不能为负数，0 表示不限制。");
+                throw new ArgumentOutOfRangeException(nameof(options), options.MaxEntryCount,
+                    "MaxEntryCount 不能为负数，0 表示不限制。");
             }
         }
 

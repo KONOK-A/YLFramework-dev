@@ -20,14 +20,15 @@ namespace YLFramework.Extensions
         /// <exception cref="ArgumentNullException">序列为 null。</exception>
         public static IEnumerable<T> ForEach<T>(this IEnumerable<T> self, Action<T> action)
         {
-            var forEach = self as T[] ?? self.ToArray();
-            foreach (var item in forEach)
+            var items = self as T[] ?? self.ToArray();
+            foreach (var item in items)
             {
                 action(item);
             }
 
-            return forEach;
+            return items;
         }
+
         /// <summary>从初始末项开始按索引递减访问原列表。</summary>
         /// <typeparam name="T">集合中元素的类型。</typeparam>
         /// <param name="selfList">实时读取的列表，不建立快照。</param>
@@ -58,21 +59,21 @@ namespace YLFramework.Extensions
 
 
         /// <summary>直接枚举字典并同步处理各个键值对。</summary>
-        /// <typeparam name="K">字典键类型。</typeparam>
-        /// <typeparam name="V">对应的值类型。</typeparam>
+        /// <typeparam name="TKey">字典键类型。</typeparam>
+        /// <typeparam name="TValue">对应的值类型。</typeparam>
         /// <param name="dict">要枚举的字典，不建立快照。</param>
         /// <param name="action">依次接收键和值，须遵守字典在枚举期间的修改限制。</param>
-        public static void ForEach<K, V>(this Dictionary<K, V> dict, Action<K, V> action)
+        public static void ForEach<TKey, TValue>(this Dictionary<TKey, TValue> dict, Action<TKey, TValue> action)
         {
-            var dictE = dict.GetEnumerator();
+            var enumerator = dict.GetEnumerator();
 
-            while (dictE.MoveNext())
+            while (enumerator.MoveNext())
             {
-                var current = dictE.Current;
+                var current = enumerator.Current;
                 action(current.Key, current.Value);
             }
 
-            dictE.Dispose();
+            enumerator.Dispose();
         }
 
 
@@ -90,18 +91,18 @@ namespace YLFramework.Extensions
                 (current, dict) => dict.Union(current).ToDictionary(kv => kv.Key, kv => kv.Value));
         }
         /// <summary>将源字典的条目写入接收字典，默认保留已有值。</summary>
-        /// <typeparam name="K">字典键类型。</typeparam>
-        /// <typeparam name="V">对应的值类型。</typeparam>
+        /// <typeparam name="TKey">字典键类型。</typeparam>
+        /// <typeparam name="TValue">对应的值类型。</typeparam>
         /// <param name="dict">接收条目的字典，由其比较器判断键是否重复。</param>
         /// <param name="addInDict">提供条目的字典，允许与接收字典为同一实例。</param>
         /// <param name="isOverride">true 时用源值覆盖重复键对应的旧值。</param>
-        public static void AddRange<K, V>(this Dictionary<K, V> dict, Dictionary<K, V> addInDict,
-            bool isOverride = false)
+        public static void AddRange<TKey, TValue>(this Dictionary<TKey, TValue> dict,
+            Dictionary<TKey, TValue> addInDict, bool isOverride = false)
         {
             // 自合并时先复制源字典，避免覆盖写入使正在遍历的枚举器失效。
             if (ReferenceEquals(dict, addInDict))
             {
-                addInDict = new Dictionary<K, V>(addInDict);
+                addInDict = new Dictionary<TKey, TValue>(addInDict);
             }
 
             var enumerator = addInDict.GetEnumerator();
