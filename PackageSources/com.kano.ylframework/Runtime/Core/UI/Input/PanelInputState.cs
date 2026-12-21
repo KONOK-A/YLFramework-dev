@@ -18,7 +18,7 @@ namespace YLFramework.Core
         private readonly List<Graphic> _backgroundGraphics = new List<Graphic>();
         private readonly HashSet<GameObject> _presentations = new HashSet<GameObject>();
         private readonly HashSet<GameObject> _nativePopupContent = new HashSet<GameObject>();
-        private bool _ended;
+        private bool _hasEnded;
         private bool _isApplying;
         private bool _shouldCancelCaptures;
         private GameObject _pendingSelection;
@@ -43,7 +43,8 @@ namespace YLFramework.Core
         }
         internal PanelInputState(UIRootContext root) => _root = root;
         internal UIRootContext Root => _root;
-        internal bool HasIdentity => !_ended && (ReferenceEquals(_panel, null) ? _root : _panel && ReferenceEquals(_panel.Session, _session));
+        internal bool HasIdentity => !_hasEnded &&
+            (ReferenceEquals(_panel, null) ? _root : _panel && ReferenceEquals(_panel.Session, _session));
         private bool HasCurrentSession => HasIdentity && (ReferenceEquals(_panel, null) || (!_panel.IsRemoving &&
             _panel.Module != null && _panel.Module.State != ModuleState.Closing));
         internal bool IsCurrent => HasCurrentSession;
@@ -516,7 +517,7 @@ namespace YLFramework.Core
             }
 
             _gates.Clear();
-            _ended = true;
+            _hasEnded = true;
         }
 
         /// <summary>在新归属应用门禁前释放已移出本 Panel 的组件绑定，不追随业务对象到新父级。</summary>

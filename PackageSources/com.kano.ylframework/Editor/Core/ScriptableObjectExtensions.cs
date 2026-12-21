@@ -117,24 +117,19 @@ namespace YLFramework.Editor.Core
         /// <summary>按 ScriptableObject 搜索结果递增候选名称；最终文件及 .meta 占用由创建入口另行检查。</summary>
         private static string GetName(string name, string path)
         {
-            string tempName = name;
-
-
-            string[] matchs = AssetDatabase.FindAssets(string.Format("t:ScriptableObject {0}", tempName), new string[] { path });
-
-            int count = 0;
-
-            while (matchs != null && matchs.Length > 0)
+            string candidate = name;
+            int suffix = 0;
+            string[] matchingGuids = AssetDatabase.FindAssets(
+                string.Format("t:ScriptableObject {0}", candidate), new[] { path });
+            while (matchingGuids != null && matchingGuids.Length > 0)
             {
-                count++;
-
-
-                tempName = string.Format("{0} ({1})", name, count);
-                matchs = AssetDatabase.FindAssets(string.Format("t:ScriptableObject {0}", tempName), new string[] { path });
+                suffix++;
+                candidate = string.Format("{0} ({1})", name, suffix);
+                matchingGuids = AssetDatabase.FindAssets(
+                    string.Format("t:ScriptableObject {0}", candidate), new[] { path });
             }
 
-
-            return tempName;
+            return candidate;
         }
 
 #endif

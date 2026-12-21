@@ -13,7 +13,7 @@ namespace YLFramework.Core
             owner?.BeginPresentationInput();
             try
             {
-                operation = Accept(owner, name, prefab, data, root, overrides, typeof(T), false);
+                operation = Accept(owner, name, prefab, data, root, overrides, typeof(T), asynchronous: false);
                 operation.ResolveSync();
                 Instance.Execute(operation);
                 if (operation.Failure != null)
@@ -55,7 +55,7 @@ namespace YLFramework.Core
             owner?.BeginPresentationInput();
             try
             {
-                var operation = Accept(owner, name, prefab, data, root, overrides, typeof(T), true);
+                var operation = Accept(owner, name, prefab, data, root, overrides, typeof(T), asynchronous: true);
                 var request = new OpenPanelRequest<T>(operation);
                 try
                 {

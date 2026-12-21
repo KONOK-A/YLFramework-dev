@@ -19,14 +19,14 @@ namespace YLFramework.Core
         private readonly List<BaseInputModule> _inputModules = new List<BaseInputModule>();
         private List<UnityEngine.Object> _ownedInputResources;
         private EventSystem _servingSystem;
-        private bool _endingInput;
+        private bool _isEndingInput;
         private readonly Dictionary<UIRootContext, PanelInputState> _backgrounds = new Dictionary<UIRootContext, PanelInputState>();
         private UIRootContext _selectionRoot;
 
         /// <summary>对已有协调器执行一次 EventSystem 发现与借用检查。</summary>
         private static void RefreshEventSystem()
         {
-            _instance?.RefreshInput(true);
+            _instance?.RefreshInput(discover: true);
         }
 
         /// <summary>先放下自有系统引用，再停用并销毁该对象；不释放借用的外部 EventSystem。</summary>
@@ -63,7 +63,7 @@ namespace YLFramework.Core
         /// <summary>有可用根时优先借用外部 active 系统，否则按需创建自有系统；无需求时只撤销自有系统。</summary>
         private void RefreshInput(bool discover = false)
         {
-            if (_isReleased || _endingInput || !ApplicationTool.IsPlaying)
+            if (_isReleased || _isEndingInput || !ApplicationTool.IsPlaying)
             {
                 return;
             }
@@ -87,8 +87,13 @@ namespace YLFramework.Core
                 return;
             }
             var external = InputSystemBridge.FindExternalSystem(_eventSystem, _inputModules, out int externalCount);
-            var next = external ? external : _eventSystem ? _eventSystem.GetComponent<EventSystem>() : null;
-            if (_servingSystem && _servingSystem != next)
+            var nextSystem = external;
+            if (!external)
+            {
+                nextSystem = _eventSystem ? _eventSystem.GetComponent<EventSystem>() : null;
+            }
+
+            if (_servingSystem && _servingSystem != nextSystem)
             {
                 var previous = _servingSystem;
                 if (previous.alreadySelecting)
@@ -96,7 +101,7 @@ namespace YLFramework.Core
                     return;
                 }
 
-                _endingInput = true;
+                _isEndingInput = true;
                 try
                 {
                     foreach (var state in new List<PanelState>(_states.Values))
@@ -120,7 +125,7 @@ namespace YLFramework.Core
                 }
                 finally
                 {
-                    _endingInput = false;
+                    _isEndingInput = false;
                 }
                 // Deselect / EndEdit 可以改系统、设备及场景。重新选择，保留回调中新设的焦点。
                 _servingSystem = null;
@@ -199,22 +204,68 @@ namespace YLFramework.Core
         private void RefreshPanelInput(List<PanelState> snapshot)
         {
             var system = EventSystem.current;
-            if (_pendingSelectionRelease != null && system && !system.alreadySelecting)
+            FinishPendingSelectionRelease(system);
+
+            var revision = _displayRevision;
+            var previousSelection = system ? system.currentSelectedGameObject : null;
+            RestoreDepartedBindings(snapshot);
+            ApplyPanelInput(snapshot, system);
+            if (_isReleased || revision != _displayRevision)
             {
-                var ended = _pendingSelectionRelease;
-                var target = _releasedSelection;
-                var targetSystem = _releasedSelectionSystem;
-                _pendingSelectionRelease = null;
-                _releasedSelection = null;
-                _releasedSelectionSystem = null;
-                if (system == targetSystem && system.currentSelectedGameObject == target &&
-                    (!ended.Panel || ended.Panel.Session == null || ReferenceEquals(ended.Panel.Session, ended.Session)))
+                return;
+            }
+
+            foreach (var root in new List<UIRootContext>(_registeredRoots))
+            {
+                if (!root || !root.IsAvailable)
                 {
+                    continue;
+                }
+
+                if (!_backgrounds.TryGetValue(root, out var background))
+                {
+                    background = new PanelInputState(root);
+                    _backgrounds.Add(root, background);
+                }
+
+                bool blocked = ApplyBackgroundInput(snapshot, root, background, system, previousSelection);
+                if (_isReleased || revision != _displayRevision)
+                {
+                    return;
+                }
+
+                if (blocked && system && !system.alreadySelecting && background.Owns(system.currentSelectedGameObject))
+                {
+                    _selectionRoot = root;
                     system.SetSelectedGameObject(null);
                 }
             }
-            var revision = _displayRevision;
-            var selected = system ? system.currentSelectedGameObject : null;
+
+            RestoreSelection(snapshot, system);
+        }
+
+        private void FinishPendingSelectionRelease(EventSystem system)
+        {
+            if (_pendingSelectionRelease == null || !system || system.alreadySelecting)
+            {
+                return;
+            }
+
+            var ended = _pendingSelectionRelease;
+            var target = _releasedSelection;
+            var targetSystem = _releasedSelectionSystem;
+            _pendingSelectionRelease = null;
+            _releasedSelection = null;
+            _releasedSelectionSystem = null;
+            if (system == targetSystem && system.currentSelectedGameObject == target &&
+                (!ended.Panel || ended.Panel.Session == null || ReferenceEquals(ended.Panel.Session, ended.Session)))
+            {
+                system.SetSelectedGameObject(null);
+            }
+        }
+
+        private void RestoreDepartedBindings(List<PanelState> snapshot)
+        {
             // 移出原窗口的组件先解除旧门禁绑定，再由新窗口绑定；不能由枚举顺序决定归属。
             foreach (var state in snapshot)
             {
@@ -229,13 +280,17 @@ namespace YLFramework.Core
                 if (!pair.Key || !_registeredRoots.Contains(pair.Key))
                 {
                     _backgrounds.Remove(pair.Key);
-                    pair.Value.Restore(true);
+                    pair.Value.Restore(endSession: true);
                 }
                 else
                 {
                     pair.Value.RestoreDeparted();
                 }
             }
+        }
+
+        private void ApplyPanelInput(List<PanelState> snapshot, EventSystem system)
+        {
             foreach (var state in snapshot)
             {
                 if (!IsCurrent(state))
@@ -250,6 +305,7 @@ namespace YLFramework.Core
                     input.Selection = system.currentSelectedGameObject;
                     input.SelectionSystem = system;
                 }
+
                 try
                 {
                     input.Apply(state.IsBlocked);
@@ -269,51 +325,38 @@ namespace YLFramework.Core
                     }
                 }
             }
-            if (_isReleased || revision != _displayRevision)
+        }
+
+        private bool ApplyBackgroundInput(List<PanelState> snapshot, UIRootContext root,
+            PanelInputState background, EventSystem system, GameObject previousSelection)
+        {
+            background.ClearPresentations();
+            bool blocked = false;
+            foreach (var state in snapshot)
             {
-                return;
+                if (state.Root == root && IsCurrent(state))
+                {
+                    background.ExcludePresentationsOf(state.Input);
+                    blocked |= state.IsActive && state.WantsVisible && state.Panel.EffectiveSettings.modal;
+                }
             }
-            foreach (var root in new List<UIRootContext>(_registeredRoots))
+
+            if (blocked && !background.IsBlocked)
             {
-                if (!root || !root.IsAvailable)
-                {
-                    continue;
-                }
-                if (!_backgrounds.TryGetValue(root, out var background))
-                {
-                    background = new PanelInputState(root);
-                    _backgrounds.Add(root, background);
-                }
-                background.ClearPresentations();
-                bool blocked = false;
-                foreach (var state in snapshot)
-                {
-                    if (state.Root == root && IsCurrent(state))
-                    {
-                        background.ExcludePresentationsOf(state.Input);
-                        blocked |= state.IsActive && state.WantsVisible && state.Panel.EffectiveSettings.modal;
-                    }
-                }
-                if (blocked && !background.IsBlocked)
-                {
-                    background.Selection = system && background.Owns(selected) ? selected : null;
-                    background.SelectionSystem = system;
-                    if (background.Selection)
-                    {
-                        _selectionRoot = root;
-                    }
-                }
-                background.Apply(blocked);
-                if (_isReleased || revision != _displayRevision)
-                {
-                    return;
-                }
-                if (blocked && system && !system.alreadySelecting && background.Owns(system.currentSelectedGameObject))
+                background.Selection = system && background.Owns(previousSelection) ? previousSelection : null;
+                background.SelectionSystem = system;
+                if (background.Selection)
                 {
                     _selectionRoot = root;
-                    system.SetSelectedGameObject(null);
                 }
             }
+
+            background.Apply(blocked);
+            return blocked;
+        }
+
+        private void RestoreSelection(List<PanelState> snapshot, EventSystem system)
+        {
             if (!system || !system.isActiveAndEnabled || system.alreadySelecting)
             {
                 return;
@@ -327,6 +370,7 @@ namespace YLFramework.Core
                     break;
                 }
             }
+
             // Select/Deselect 可关闭、销毁或重开窗口。只允许仍匹配的会话恢复，且不覆盖外部或新选择。
             if (_isReleased || EventSystem.current != system)
             {
@@ -337,6 +381,7 @@ namespace YLFramework.Core
                 _selectionRoot = null;
                 return;
             }
+
             var preferredRoot = _selectionRoot;
             _selectionRoot = null;
 
@@ -351,8 +396,7 @@ namespace YLFramework.Core
 
                 var input = state.Input;
                 var selection = input.Selection;
-                if (selection && input.SelectionSystem == system && input.Owns(selection) && selection.activeInHierarchy &&
-                    selection.TryGetComponent<Selectable>(out var selectable) && selectable.isActiveAndEnabled && selectable.IsInteractable())
+                if (CanRestoreSelection(input, selection, system))
                 {
                     input.Selection = null;
                     system.SetSelectedGameObject(selection);
@@ -368,6 +412,7 @@ namespace YLFramework.Core
                     }
                 }
             }
+
             if (preferredRoot && _backgrounds.TryGetValue(preferredRoot, out var hud))
             {
                 if (hud.IsBlocked)
@@ -378,13 +423,17 @@ namespace YLFramework.Core
                 }
                 var target = hud.Selection;
                 hud.Selection = null;
-                if (target && hud.SelectionSystem == system && hud.Owns(target) && target.activeInHierarchy &&
-                    target.TryGetComponent<Selectable>(out var selectable) && selectable.isActiveAndEnabled && selectable.IsInteractable())
+                if (CanRestoreSelection(hud, target, system))
                 {
                     system.SetSelectedGameObject(target);
                 }
             }
         }
+
+        private static bool CanRestoreSelection(PanelInputState input, GameObject target, EventSystem system) =>
+            target && input.SelectionSystem == system && input.Owns(target) && target.activeInHierarchy &&
+            target.TryGetComponent<Selectable>(out var selectable) && selectable.isActiveAndEnabled &&
+            selectable.IsInteractable();
 
         /// <summary>在任何退出回调前固定本次 Single 关闭所影响的消费者，包括来源稍后才解析的别名。</summary>
         internal static void MarkRequestsBeforeClose(PanelBase panel, object session)
@@ -443,7 +492,7 @@ namespace YLFramework.Core
                         system.SetSelectedGameObject(null);
                     }
                 }
-                state.Input.Restore(true);
+                state.Input.Restore(endSession: true);
             }
             manager.Reconcile();
         }
@@ -452,8 +501,15 @@ namespace YLFramework.Core
             _instance._states.TryGetValue(panel, out var state) && _instance.IsActive(state) && state.IsVisible;
         internal static bool IsInputBlocked(PanelBase panel) => !IsVisible(panel) || _instance._states[panel].IsBlocked;
 
+        private enum PanelQuery
+        {
+            Top,
+            Modal,
+            Focused
+        }
+
         /// <summary>只在指定根的有效可见会话中，按模态、焦点或 Top 资格选取排序最高项。</summary>
-        private static PanelBase Query(UIRootContext root, bool modal, bool focus)
+        private static PanelBase Query(UIRootContext root, PanelQuery query)
         {
             var manager = _instance;
             if (manager == null || !root)
@@ -465,13 +521,19 @@ namespace YLFramework.Core
             foreach (var state in manager._states.Values)
             {
                 var settings = state.Panel.EffectiveSettings;
-                if (!manager.IsActive(state) || !state.IsVisible || state.Root != root ||
-                    (modal ? !settings.modal : focus ? state.IsBlocked || (!settings.participatesInTop && !settings.modal) : !settings.participatesInTop))
+                if (!manager.IsActive(state) || !state.IsVisible || state.Root != root)
                 {
                     continue;
                 }
 
-                if (top == null || Compare(state, top) > 0)
+                bool matches = query switch
+                {
+                    PanelQuery.Top => settings.participatesInTop,
+                    PanelQuery.Modal => settings.modal,
+                    PanelQuery.Focused => !state.IsBlocked && (settings.participatesInTop || settings.modal),
+                    _ => false
+                };
+                if (matches && (top == null || Compare(state, top) > 0))
                 {
                     top = state;
                 }
@@ -482,15 +544,15 @@ namespace YLFramework.Core
         /// <summary>指定实际根中参与 Top 的最高有效可见 Panel，可包含模态；不创建 Manager 或宿主。</summary>
         /// <param name="root">要查询的实际 UI 根，不自动回退到宿主默认根。</param>
         /// <returns>最高的可见参与者，即使被更高模态阻挡也可能返回。根无效或没有候选时为 null。</returns>
-        public static PanelBase GetTopPanel(UIRootContext root) => Query(root, false, false);
+        public static PanelBase GetTopPanel(UIRootContext root) => Query(root, PanelQuery.Top);
         /// <summary>指定根最高的有效可见模态 Panel，包含不参与 Top 的模态。</summary>
         /// <param name="root">要查询的实际 UI 根。</param>
         /// <returns>排序最高的可见模态窗口，根无效或没有可见模态窗口时为 null。</returns>
-        public static PanelBase GetModalPanel(UIRootContext root) => Query(root, true, false);
+        public static PanelBase GetModalPanel(UIRootContext root) => Query(root, PanelQuery.Modal);
         /// <summary>指定根当前的有效焦点候选，不创建根或 Manager。</summary>
         /// <param name="root">要查询的实际 UI 根。</param>
         /// <returns>未被阻挡且参与 Top 或声明模态的最高可见窗口。没有候选时返回 null，不代表原生控件选择。</returns>
-        public static PanelBase GetFocusedPanel(UIRootContext root) => Query(root, false, true);
+        public static PanelBase GetFocusedPanel(UIRootContext root) => Query(root, PanelQuery.Focused);
 
         /// <summary>取得指定层最高的有效可见模态，供该层遮罩使用，不受 Top 参与资格限制。</summary>
         internal static PanelBase GetLayerModal(UIRootContext root, int layer)

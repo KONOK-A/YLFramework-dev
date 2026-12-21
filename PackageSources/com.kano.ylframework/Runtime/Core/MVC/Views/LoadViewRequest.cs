@@ -72,7 +72,7 @@ namespace YLFramework.Core
         private bool _hasDirectPrefab;
         private bool _isExecuting;
         private bool _isClosingOwner;
-        private bool _ownerInvalidated;
+        private bool _isOwnerInvalidated;
         private bool _isTerminal;
         private Exception _interruption;
         private LoadViewStatus _interruptedStatus;
@@ -215,7 +215,7 @@ namespace YLFramework.Core
             }
 
             _isClosingOwner = true;
-            _ownerInvalidated = true;
+            _isOwnerInvalidated = true;
             _interruption ??= new InvalidOperationException("View owner lifecycle has ended.");
             _interruptedStatus = LoadViewStatus.Invalidated;
         }
@@ -385,7 +385,7 @@ namespace YLFramework.Core
             }
             if (!_isTerminal && !_isClosingOwner)
             {
-                if (_ownerInvalidated && failure != null && !ReferenceEquals(failure, _interruption))
+                if (_isOwnerInvalidated && failure != null && !ReferenceEquals(failure, _interruption))
                 {
                     RequestErrors.AttachCleanupError(_interruption, failure);
                     failure = _interruption;

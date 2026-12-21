@@ -1645,6 +1645,42 @@ namespace YLFramework.Core.Tests
         }
 
         [UnityTest]
+        public IEnumerator CloseViewHonorsThePrefabTimeScaleOptionWhilePaused()
+        {
+            yield return StartModule();
+            var scaledPrefab = Template<YLCoreSmokeView>("ScaledClose");
+            var unscaledPrefab = Template<YLCoreSmokeView>("UnscaledClose");
+            scaledPrefab.AddComponent<CloseView>().duration = 0.01f;
+            var close = unscaledPrefab.AddComponent<CloseView>();
+            close.duration = 0.01f;
+            close.ignoreTimeScale = true;
+
+            var previousScale = Time.timeScale;
+            try
+            {
+                Time.timeScale = 0;
+                yield return null;
+
+                var scaled = Track(_module.LoadView<YLCoreSmokeView>(scaledPrefab));
+                var unscaled = Track(_module.LoadView<YLCoreSmokeView>(unscaledPrefab));
+                Assert.That(scaled.IsLoaded && unscaled.IsLoaded, Is.True);
+                var deadline = Time.realtimeSinceStartup + 2f;
+                while (unscaled.IsLoaded && Time.realtimeSinceStartup < deadline)
+                {
+                    yield return null;
+                }
+
+                Assert.That(unscaled.IsLoaded, Is.False);
+                Assert.That(unscaled.RemovedCount, Is.EqualTo(1));
+                Assert.That(scaled.IsLoaded, Is.True);
+            }
+            finally
+            {
+                Time.timeScale = previousScale;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator DirectPrefabInitializesOncePerLoadAndCloseReturnsSameObjectToBackendCache()
         {
             yield return StartModule();
@@ -3844,6 +3880,32 @@ namespace YLFramework.Core.Tests
             Assert.That(panel.SortingOrder, Is.EqualTo(retired));
             Assert.That(panel.IsVisible, Is.False, "已结束会话不能复活缓存对象。");
             Assert.That(sibling.IsLoaded && sibling.IsVisible, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator ModalOutsideTopStillOwnsFocusUntilClosed()
+        {
+            yield return StartModule();
+            var root = PolicyRoot("YLPolicy.ModalOutsideTop");
+            var prefab = Template<YLCoreSmokePanel>("YLPolicy.Query", true).GetComponent<YLCoreSmokePanel>();
+            var content = Track(_module.OpenPanel(prefab, 0, root: root,
+                overrides: new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple }));
+            var modal = Track(_module.OpenPanel(prefab, 0, root: root, overrides: new PanelOverrides
+            {
+                InstanceMode = PanelInstanceMode.Multiple,
+                Modal = true,
+                ParticipatesInTop = false
+            }));
+
+            Assert.That(content.IsInputBlocked, Is.True);
+            Assert.That(PanelManager.GetTopPanel(root), Is.SameAs(content));
+            Assert.That(PanelManager.GetModalPanel(root), Is.SameAs(modal));
+            Assert.That(PanelManager.GetFocusedPanel(root), Is.SameAs(modal));
+
+            modal.Close();
+            Assert.That(PanelManager.GetTopPanel(root), Is.SameAs(content));
+            Assert.That(PanelManager.GetModalPanel(root), Is.Null);
+            Assert.That(PanelManager.GetFocusedPanel(root), Is.SameAs(content));
         }
 
         [UnityTest]

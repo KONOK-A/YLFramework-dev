@@ -104,7 +104,12 @@ namespace YLFramework.Core
                 return min < 0 ? coordinate / min : float.PositiveInfinity;
             }
 
-            return coordinate == 0 ? 0 : max > 0 ? coordinate / max : float.PositiveInfinity;
+            if (coordinate == 0)
+            {
+                return 0;
+            }
+
+            return max > 0 ? coordinate / max : float.PositiveInfinity;
         }
 
         private void OnEnable() => Refresh();

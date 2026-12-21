@@ -26,7 +26,7 @@ namespace YLFramework.Core
             }
         }
 
-        private readonly Dictionary<(string Project, string Address), PendingLoad> _pending = new();
+        private readonly Dictionary<(string Project, string Address), PendingLoad> _pendingLoads = new();
         private object _registration;
         private int _threadId;
 
@@ -94,26 +94,26 @@ namespace YLFramework.Core
             var entry = new PendingLoad(projectId, address, mode, owner);
             var provider = CoreResourceAccess.Provider ?? throw new CoreResourceException(CoreResourceError.Unavailable,
                 "Scene loading requires an explicitly bound resource provider. " + entry.Context);
-            if (_pending.TryGetValue(entry.Key, out var previous) && previous.Request != null &&
+            if (_pendingLoads.TryGetValue(entry.Key, out var previous) && previous.Request != null &&
                 (previous.Request.IsDisposed || previous.Request.Status != CoreResourceStatus.Pending))
             {
                 Detach(previous);
             }
 
             EnsureRegistration(stamp, owner);
-            if (_pending.ContainsKey(entry.Key))
+            if (_pendingLoads.ContainsKey(entry.Key))
             {
                 throw new CoreResourceException(CoreResourceError.InProgress, "A scene load is already pending. " + entry.Context);
             }
 
             // 后端和 Completed 订阅都可能同步重入：先占位，后附请求，再订阅。
-            _pending.Add(entry.Key, entry);
+            _pendingLoads.Add(entry.Key, entry);
             try
             {
                 entry.Request = provider.LoadSceneAsync(projectId, address, mode) ??
                     throw new InvalidOperationException("The scene provider returned null. " + entry.Context);
                 EnsureRegistration(stamp, owner);
-                if (!_pending.TryGetValue(entry.Key, out var current) || !ReferenceEquals(current, entry))
+                if (!_pendingLoads.TryGetValue(entry.Key, out var current) || !ReferenceEquals(current, entry))
                 {
                     throw new InvalidOperationException("The scene load reservation was canceled. " + entry.Context);
                 }
@@ -133,7 +133,7 @@ namespace YLFramework.Core
             {
                 error.Data["YLFramework.SceneController.Context"] = entry.Context;
                 var cleanup = new List<Exception>();
-                Release(entry, false, cleanup);
+                Release(entry, pendingOnly: false, cleanup);
                 if (cleanup.Count == 0)
                 {
                     throw;
@@ -150,17 +150,17 @@ namespace YLFramework.Core
         public void CancelPendingLoads()
         {
             CheckThread();
-            if (_pending.Count == 0)
+            if (_pendingLoads.Count == 0)
             {
                 return;
             }
 
-            var snapshot = new List<PendingLoad>(_pending.Values);
-            _pending.Clear();
+            var snapshot = new List<PendingLoad>(_pendingLoads.Values);
+            _pendingLoads.Clear();
             var errors = new List<Exception>();
             foreach (var entry in snapshot)
             {
-                Release(entry, true, errors);
+                Release(entry, pendingOnly: true, errors);
             }
 
             if (errors.Count != 0)
@@ -214,9 +214,9 @@ namespace YLFramework.Core
         /// <summary>仅移除匹配身份的占位并退订跟踪回调，不取消请求或消费结果。</summary>
         private void Detach(PendingLoad entry)
         {
-            if (_pending.TryGetValue(entry.Key, out var current) && ReferenceEquals(current, entry))
+            if (_pendingLoads.TryGetValue(entry.Key, out var current) && ReferenceEquals(current, entry))
             {
-                _pending.Remove(entry.Key);
+                _pendingLoads.Remove(entry.Key);
             }
 
             if (!entry.IsSubscribed)

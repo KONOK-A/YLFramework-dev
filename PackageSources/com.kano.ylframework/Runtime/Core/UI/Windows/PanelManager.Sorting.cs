@@ -12,28 +12,42 @@ namespace YLFramework.Core
         internal static ulong DisplayRevision => _instance?._displayRevision ?? 0;
 
         /// <summary>按根生成顺序预案并检查层与排序空间；可代入拟修改值，但不写回面板状态。</summary>
-        private List<KeyValuePair<PanelState, int>> BuildOrders(PanelBase changed = null, PanelConfig? settings = null, long? accepted = null)
+        private List<KeyValuePair<PanelState, int>> BuildOrders(PanelBase changed = null,
+            PanelConfig? settings = null, long? proposedSequence = null)
         {
-            var list = new List<PanelState>();
+            var panels = new List<PanelState>();
             foreach (var state in _states.Values)
             {
                 if (IsCurrent(state))
                 {
-                    list.Add(state);
+                    panels.Add(state);
                 }
             }
 
-            PanelConfig Settings(PanelState state) => state.Panel == changed && settings.HasValue ? settings.Value : state.Panel.EffectiveSettings;
-            long Sequence(PanelState state) => state.Panel == changed && accepted.HasValue ? accepted.Value : state.Sequence;
-            foreach (var state in list)
+            PanelConfig Settings(PanelState state) =>
+                state.Panel == changed && settings.HasValue ? settings.Value : state.Panel.EffectiveSettings;
+            long Sequence(PanelState state) =>
+                state.Panel == changed && proposedSequence.HasValue ? proposedSequence.Value : state.Sequence;
+
+            foreach (var state in panels)
             {
                 state.Root.GetLayer(Settings(state).layer);
             }
-            list.Sort((a, b) => a.Root != b.Root ? a.Root.GetInstanceID().CompareTo(b.Root.GetInstanceID()) : PanelConfig.Compare(Settings(a), Sequence(a), Settings(b), Sequence(b)));
-            var orders = new List<KeyValuePair<PanelState, int>>(list.Count);
+
+            panels.Sort((left, right) =>
+            {
+                if (left.Root != right.Root)
+                {
+                    return left.Root.GetInstanceID().CompareTo(right.Root.GetInstanceID());
+                }
+
+                return PanelConfig.Compare(Settings(left), Sequence(left), Settings(right), Sequence(right));
+            });
+
+            var orders = new List<KeyValuePair<PanelState, int>>(panels.Count);
             UIRootContext root = null;
             long order = 0;
-            foreach (var state in list)
+            foreach (var state in panels)
             {
                 if (state.Root != root)
                 {
@@ -137,10 +151,10 @@ namespace YLFramework.Core
                 return;
             }
 
-            long next = checked(manager._sequence + 1);
-            manager.BuildOrders(panel, accepted: next);
-            manager._sequence = next;
-            state.Sequence = next;
+            long proposedSequence = checked(manager._sequence + 1);
+            manager.BuildOrders(panel, proposedSequence: proposedSequence);
+            manager._sequence = proposedSequence;
+            state.Sequence = proposedSequence;
             manager.Reconcile(mutationTarget: panel);
         }
         /// <summary>校验五字段显示覆盖，预检通过后提交配置与可能的切层，不执行打开数据钩子。</summary>
@@ -155,7 +169,7 @@ namespace YLFramework.Core
 
             var settings = changes.ApplyTo(panel.EffectiveSettings);
             manager.BuildOrders(panel, settings);
-            if (!manager.CommitDisplay(state, settings, null, null))
+            if (!manager.CommitDisplay(state, settings, visible: null, sequence: null))
             {
                 return;
             }

@@ -67,7 +67,10 @@ namespace YLFramework.Core
             {
                 row.Overrides.Validate();
                 bool named = row.AssetName != null;
-                if (named ? string.IsNullOrWhiteSpace(row.AssetName) || !ReferenceEquals(row.Prefab, null) : ReferenceEquals(row.Prefab, null) || !row.Prefab)
+                bool invalidSource = named
+                    ? string.IsNullOrWhiteSpace(row.AssetName) || !ReferenceEquals(row.Prefab, null)
+                    : ReferenceEquals(row.Prefab, null) || !row.Prefab;
+                if (invalidSource)
                 {
                     throw new ArgumentException("PanelRule 必须指定与 OpenPanel 相同的项目内路径或存活 Prefab，且只能指定一种身份。");
                 }
@@ -100,8 +103,10 @@ namespace YLFramework.Core
             for (int i = 0; i < _rows.Length; i++)
             {
                 var row = _rows[i];
-                if (!(row.AssetName != null ? StringComparer.Ordinal.Equals(row.AssetName, assetName) :
-                    !ReferenceEquals(prefab, null) && ReferenceEquals(row.Prefab, prefab)))
+                bool matches = row.AssetName != null
+                    ? StringComparer.Ordinal.Equals(row.AssetName, assetName)
+                    : !ReferenceEquals(prefab, null) && ReferenceEquals(row.Prefab, prefab);
+                if (!matches)
                 {
                     continue;
                 }

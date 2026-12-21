@@ -227,7 +227,7 @@ namespace YLFramework.Core
 
             if (Module != null && Session != null)
             {
-                ViewManager.RemoveView(Module, this, Session, true);
+                ViewManager.RemoveView(Module, this, Session, destroyed: true);
             }
         }
 

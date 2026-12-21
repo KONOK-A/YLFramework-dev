@@ -256,7 +256,19 @@ namespace YLFramework.Editor.Core
             var generate = new Rect(footer.xMax - InsetPoints - ActionWidthPoints, y, ActionWidthPoints,
                 RowHeightPoints);
             var status = new Rect(InsetPoints, y, Mathf.Max(0f, generate.x - InsetPoints * 2), RowHeightPoints);
-            string statusText = _generationIssue != null ? "生成失败" : CanGenerate ? (_createAssembly ? "将生成 2 个文件" : "将生成 1 个文件") : "请先处理上方问题";
+            string statusText;
+            if (_generationIssue != null)
+            {
+                statusText = "生成失败";
+            }
+            else if (!CanGenerate)
+            {
+                statusText = "请先处理上方问题";
+            }
+            else
+            {
+                statusText = _createAssembly ? "将生成 2 个文件" : "将生成 1 个文件";
+            }
             GUI.Label(status, new GUIContent(statusText, statusText), EditorStyles.miniLabel);
             using var disabled = new EditorGUI.DisabledScope(!CanGenerate);
             if (GUI.Button(generate, "生成 Module"))
@@ -329,7 +341,7 @@ namespace YLFramework.Editor.Core
         private void SelectDirectory(string directory)
         {
             _outputDirectory = directory;
-            ValidateModuleOutput(true);
+            ValidateModuleOutput(suggestNamespace: true);
             Repaint();
         }
 
@@ -427,7 +439,8 @@ namespace YLFramework.Editor.Core
         }
 
         private static string GetNamespaceIssue(string namespaceName) =>
-            string.IsNullOrEmpty(namespaceName) || namespaceName.Split('.').Any(part => GetModuleNameIssue(part, false) != null)
+            string.IsNullOrEmpty(namespaceName) ||
+                namespaceName.Split('.').Any(part => GetModuleNameIssue(part, isClass: false) != null)
                 ? "命名空间须由点号分隔的有效 C# 标识符组成。"
                 : null;
 

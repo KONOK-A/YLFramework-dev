@@ -13,14 +13,12 @@ namespace YLFramework.Core
         [Tooltip("持续时间")]
         public float duration = 1;
 
-        /// <summary>为 true 时使用 unscaledDeltaTime，否则使用受 timeScale 影响的 deltaTime。</summary>
+        /// <summary>是否忽略时间缩放。默认关闭，开启后即使 <see cref="Time.timeScale"/> 为零也会继续计时。</summary>
         [Header("忽略时间缩放")]
         [Tooltip("忽略时间缩放")]
-        public bool ingoreTimeScale;
+        public bool ignoreTimeScale;
 
         private float _timer = 0;
-
-
         private View _view;
 
         private void Awake()
@@ -35,7 +33,7 @@ namespace YLFramework.Core
 
         private void Update()
         {
-            _timer += ingoreTimeScale ? Time.unscaledDeltaTime : Time.deltaTime;
+            _timer += ignoreTimeScale ? Time.unscaledDeltaTime : Time.deltaTime;
 
             if (_timer >= duration)
             {
