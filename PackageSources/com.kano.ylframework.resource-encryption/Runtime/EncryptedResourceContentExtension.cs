@@ -19,8 +19,9 @@ namespace YLFramework.Resource.Encryption
     /// 启动预检会归还应用租约，当前会话后续读取使用当时取得的副本。仅供可选内容的密钥缺失时可先启动，补齐后需重启。</remarks>
     public sealed class EncryptedResourceContentExtension : IResourceContentExtension, IResourceContentCiphertextTransfer
     {
-        private static readonly Lazy<HttpClient> SignedTransfers = new Lazy<HttpClient>(() => EncryptedBundleCache.CreateCiphertextHttpClient(useProxy: true));
-        private static readonly TimeSpan SignedInactivity = TimeSpan.FromMinutes(5);
+        private static readonly Lazy<HttpClient> _signedTransfers =
+            new(() => EncryptedBundleCache.CreateCiphertextHttpClient(useProxy: true));
+        private static readonly TimeSpan _signedInactivityTimeout = TimeSpan.FromMinutes(5);
         private readonly IEncryptedBundleKeySource _keys;
         private readonly bool _allowLoopback;
         private long _keyRents;
@@ -61,16 +62,20 @@ namespace YLFramework.Resource.Encryption
                 !Uri.TryCreate(artifact.Source, UriKind.Absolute, out var uri) ||
                 (uri.Scheme != Uri.UriSchemeHttps && !(_allowLoopback && uri.Scheme == Uri.UriSchemeHttp && uri.Host == "127.0.0.1")) ||
                 uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 || uri.AbsoluteUri != artifact.Source)
+            {
                 throw new ArgumentException("Expected a signed remote ciphertext artifact.", nameof(artifact));
+            }
             if (accept == null)
+            {
                 throw new ArgumentNullException(nameof(accept));
+            }
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            deadline.CancelAfter(SignedInactivity);
+            deadline.CancelAfter(_signedInactivityTimeout);
             try
             {
-                using var response = await EncryptedBundleCache.GetCompleteCiphertextAsync(SignedTransfers.Value, artifact.Source,
-                    artifact.Length, deadline.Token).ConfigureAwait(false);
+                using var response = await EncryptedBundleCache.GetCompleteCiphertextAsync(_signedTransfers.Value,
+                    artifact.Source, artifact.Length, deadline.Token).ConfigureAwait(false);
                 deadline.CancelAfter(Timeout.InfiniteTimeSpan);
                 using var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
                 var buffer = new byte[128 * 1024];
@@ -78,11 +83,16 @@ namespace YLFramework.Resource.Encryption
                 while (true)
                 {
                     int take = remaining >= buffer.Length ? buffer.Length : checked((int)remaining + 1);
-                    int count = await EncryptedBundleCache.ReadCiphertextAsync(input, buffer, take, deadline, SignedInactivity).ConfigureAwait(false);
+                    int count = await EncryptedBundleCache.ReadCiphertextAsync(input, buffer, take, deadline,
+                        _signedInactivityTimeout).ConfigureAwait(false);
                     if (count == 0 && remaining == 0)
+                    {
                         return;
+                    }
                     if (count == 0 || count > remaining)
+                    {
                         throw new InvalidDataException("Encrypted Bundle response differs from the signed ciphertext length.");
+                    }
                     cancellation.ThrowIfCancellationRequested();
                     await accept(buffer.AsMemory(0, count), cancellation).ConfigureAwait(false);
                     remaining -= count;
@@ -219,7 +229,7 @@ namespace YLFramework.Resource.Encryption
             private readonly Dictionary<string, EncryptedBundleRecord> _mounts;
             private EncryptedAssetBundleProvider _provider;
             private Action _checkUnchanged;
-            private bool _disposed;
+            private bool _isDisposed;
 
             internal Session(ResourceContentFiles files, EncryptedBundleDescription description, EncryptedBundleKeySnapshot keys,
                 Action onMountAttempt)
@@ -330,7 +340,7 @@ namespace YLFramework.Resource.Encryption
 
             public void Dispose()
             {
-                if (_disposed)
+                if (_isDisposed)
                 {
                     return;
                 }
@@ -343,13 +353,13 @@ namespace YLFramework.Resource.Encryption
                     _provider.Detach();
                     _provider = null;
                 }
-                _disposed = true;
+                _isDisposed = true;
                 _keys.Dispose();
             }
 
             private void CheckOpen()
             {
-                if (_disposed)
+                if (_isDisposed)
                 {
                     throw new ObjectDisposedException(nameof(Session));
                 }

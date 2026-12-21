@@ -93,7 +93,9 @@ namespace YLFramework.Resource.Encryption
         internal void Attach(IEncryptedBundleSession session, Action onMountAttempt = null)
         {
             if (_session != null)
+            {
                 throw new InvalidOperationException("The protected Addressables provider already has an owner.");
+            }
             _onMountAttempt = onMountAttempt;
             _session = session;
         }
@@ -166,7 +168,9 @@ namespace YLFramework.Resource.Encryption
                 CheckUnloadSucceeded();
                 var location = handle.Location;
                 if (handle.Type != typeof(IAssetBundleResource))
+                {
                     throw new InvalidDataException("Unsupported protected Bundle result type.");
+                }
                 if (location.ResourceType == typeof(IAssetBundleResource))
                 {
                     var record = owner.ResolveTransfer(location);
@@ -197,11 +201,13 @@ namespace YLFramework.Resource.Encryption
                         _onMountAttempt?.Invoke();
                         var request = AssetBundle.LoadFromStreamAsync(reader, 0, UnityReadBufferBytes);
                         createUnconfirmed = request != null;
-                        await NativeCompletion(request);
+                        await WaitForNativeCompletionAsync(request);
                         var bundle = request.assetBundle;
                         createUnconfirmed = false;
                         if (!bundle)
+                        {
                             throw new IOException("Unity rejected the authenticated Bundle stream.");
+                        }
                         mounted = new EncryptedMountedBundle(id, bundle, reader);
                         Mounted++;
                         owner.CheckUnchanged();
@@ -219,9 +225,13 @@ namespace YLFramework.Resource.Encryption
                         if (result == null && !createUnconfirmed)
                         {
                             if (mounted != null)
-                                await BeginUnload(mounted);
+                            {
+                                await BeginUnloadAsync(mounted);
+                            }
                             else
+                            {
                                 DisposeReader(reader);
+                            }
                         }
                     }
                 }
@@ -230,11 +240,19 @@ namespace YLFramework.Resource.Encryption
                     throw new InvalidDataException("Unsupported protected Bundle operation.");
                 }
             }
-            catch (Exception error) { failure = error; }
-            finally { Pending--; }
+            catch (Exception error)
+            {
+                failure = error;
+            }
+            finally
+            {
+                Pending--;
+            }
             // Complete 会移除回调。最后再提交一次进度，让从未被轮询的操作也能留下终态样本。
             if (progress != null)
+            {
                 handle.SetDownloadProgressCallbacks(ReadProgress);
+            }
             handle.Complete<IAssetBundleResource>(result, failure == null, failure);
         }
 
@@ -246,7 +264,7 @@ namespace YLFramework.Resource.Encryption
             if (asset is EncryptedMountedBundle mounted)
             {
                 _ownedMounts--;
-                _ = BeginUnload(mounted);
+                _ = BeginUnloadAsync(mounted);
             }
             else if (asset is CiphertextReceipt)
             {
@@ -263,10 +281,12 @@ namespace YLFramework.Resource.Encryption
         private void CheckUnloadSucceeded()
         {
             if (UnloadFailure != null)
+            {
                 throw new InvalidOperationException("A protected Bundle could not confirm native completion and release its stream.", UnloadFailure);
+            }
         }
 
-        private Task BeginUnload(EncryptedMountedBundle mounted)
+        private Task BeginUnloadAsync(EncryptedMountedBundle mounted)
         {
             var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _unloading.Add(mounted.Id, completion.Task);
@@ -279,8 +299,10 @@ namespace YLFramework.Resource.Encryption
             try
             {
                 if (!mounted.Bundle)
+                {
                     throw new InvalidOperationException("Unity no longer exposes the protected Bundle for native unload.");
-                await NativeCompletion(mounted.Bundle.UnloadAsync(true));
+                }
+                await WaitForNativeCompletionAsync(mounted.Bundle.UnloadAsync(true));
                 Mounted--;
                 Unloads++;
                 DisposeReader(mounted.Reader);
@@ -319,12 +341,16 @@ namespace YLFramework.Resource.Encryption
             }
         }
 
-        private static Task NativeCompletion(AsyncOperation operation)
+        private static Task WaitForNativeCompletionAsync(AsyncOperation operation)
         {
             if (operation == null)
+            {
                 throw new InvalidOperationException("Unity did not start the protected native Bundle operation.");
+            }
             if (operation.isDone)
+            {
                 return Task.CompletedTask;
+            }
             var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             operation.completed += _ => completion.TrySetResult(true);
             return completion.Task;

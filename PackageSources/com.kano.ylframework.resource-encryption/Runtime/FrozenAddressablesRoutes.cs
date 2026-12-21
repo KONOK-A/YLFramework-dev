@@ -35,7 +35,9 @@ namespace YLFramework.Resource.Encryption
         internal static string BuiltInSceneId(string path)
         {
             if (!path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+            {
                 throw new InvalidDataException("A built-in scene has no Unity asset path.");
+            }
             int start = path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) ? "Assets/".Length : 0;
             return path.Substring(start, path.Length - start - ".unity".Length);
         }
@@ -44,17 +46,22 @@ namespace YLFramework.Resource.Encryption
         {
             if ((key is string alias && alias.Length != 0 && !alias.StartsWith(MountPrefix, StringComparison.OrdinalIgnoreCase)) ||
                 (key is int index && sceneIndex >= 0 && index == sceneIndex))
+            {
                 return;
+            }
             throw new InvalidDataException("Unexpected Catalog alias or built-in scene index.");
         }
 
         internal static bool IsStockLocalBundle(string id, string provider)
         {
-            const string prefix = RuntimeToken + "/";
-            return IsStockBundleProvider(provider) && id.StartsWith(prefix, StringComparison.Ordinal) &&
-                !id.StartsWith(EmbeddedPrefix, StringComparison.OrdinalIgnoreCase) && id.EndsWith(".bundle", StringComparison.Ordinal) &&
-                id.Substring(prefix.Length).Split('/').All(part => part.Length != 0 && !part.EndsWith(".", StringComparison.Ordinal) &&
-                    !part.EndsWith(" ", StringComparison.Ordinal) && part.IndexOfAny(Path.GetInvalidFileNameChars()) < 0);
+            const string RuntimePrefix = RuntimeToken + "/";
+            return IsStockBundleProvider(provider) && id.StartsWith(RuntimePrefix, StringComparison.Ordinal) &&
+                !id.StartsWith(EmbeddedPrefix, StringComparison.OrdinalIgnoreCase) &&
+                id.EndsWith(".bundle", StringComparison.Ordinal) &&
+                id.Substring(RuntimePrefix.Length).Split('/').All(part =>
+                    part.Length != 0 && !part.EndsWith(".", StringComparison.Ordinal) &&
+                    !part.EndsWith(" ", StringComparison.Ordinal) &&
+                    part.IndexOfAny(Path.GetInvalidFileNameChars()) < 0);
         }
 
         internal static bool IsStockBundleProvider(string provider)
@@ -111,7 +118,9 @@ namespace YLFramework.Resource.Encryption
             if (type == typeof(IAssetBundleResource))
             {
                 if (!(data is AssetBundleRequestOptions bundle))
+                {
                     throw new InvalidDataException("An official bundle location has no request options.");
+                }
                 row.Add(new JArray(bundle.BundleName, NoUnityCacheVersion(bundle.Hash) ? "" : bundle.Hash,
                     bundle.BundleSize, bundle.Crc, bundle.UseUnityWebRequestForLocalBundles));
             }
@@ -148,7 +157,9 @@ namespace YLFramework.Resource.Encryption
             var manager = Addressables.ResourceManager;
             if (manager.ResourceProviders.Count(provider => provider.GetType() == CatalogProviderType) != 1 ||
                 manager.ResourceProviders.Count(provider => provider.GetType() == typeof(JsonAssetProvider)) != 1)
+            {
                 throw new InvalidDataException("The official metadata providers were not registered by default startup.");
+            }
 
             CheckCatalog(catalog, description, (location, expected) =>
             {
@@ -156,7 +167,9 @@ namespace YLFramework.Resource.Encryption
                     location)?.GetType();
                 if (expected != null ? actual != expected : actual == null || actual.FullName != location.ProviderId ||
                     actual.Assembly != typeof(BundledAssetProvider).Assembly)
+                {
                     throw new InvalidDataException("Catalog route did not select its expected provider: " + location.PrimaryKey);
+                }
             });
         }
 
@@ -196,7 +209,9 @@ namespace YLFramework.Resource.Encryption
 #if YL_ADDRESSABLES_5
                 // 使用官方去重规则检查不同路由是否会被合并。
                 if (officialIdentities.TryGetValue(location, out string previous) && previous != identity)
+                {
                     throw new InvalidDataException("Addressables conflates different frozen Catalog locations: " + location.PrimaryKey);
+                }
                 officialIdentities[location] = identity;
 #endif
             }
@@ -204,15 +219,23 @@ namespace YLFramework.Resource.Encryption
             string CheckBundle(IResourceLocation bundle)
             {
                 if (!IsBundle(bundle.ResourceType) || bundle.HasDependencies)
+                {
                     throw new InvalidDataException("Unsupported catalog dependency structure.");
+                }
                 string id = CanonicalId(bundle.InternalId, localRoot);
                 string node = Node(bundle.InternalId, bundle.ProviderId, bundle.ResourceType, bundle.Data, localRoot);
                 if (bundleNodes.TryGetValue(id, out string previous) && previous != node)
+                {
                     throw new InvalidDataException("Conflicting frozen Bundle route: " + id);
+                }
                 if (bundles.TryGetValue(id, out var existing) && existing.PrimaryKey != bundle.PrimaryKey)
+                {
                     throw new InvalidDataException("A frozen Bundle has conflicting Catalog keys: " + id);
+                }
                 if (!bundles.ContainsKey(id) && bundleNodes.ContainsKey(id))
+                {
                     throw new InvalidDataException("Windows-equivalent frozen Bundle routes: " + id);
+                }
                 bundles[id] = bundle;
                 bundleNodes[id] = node;
                 CheckEquality(bundle, node);
@@ -221,13 +244,17 @@ namespace YLFramework.Resource.Encryption
                     if (bundle.ResourceType == typeof(EncryptedBundleMount))
                     {
                         if (!mounts.ContainsKey(id) || bundle.PrimaryKey != id || bundle.Data != null)
+                        {
                             throw new InvalidDataException("Unrecognized protected mount: " + id);
+                        }
                     }
                     else if (!transfers.TryGetValue(id, out var item) || bundle.PrimaryKey != item.RelativePath ||
                         !(bundle.Data is AssetBundleRequestOptions stock) || stock.AssetLoadMode != AssetLoadMode.RequestedAssetAndDependencies ||
                         stock.BundleSize != EncryptedBundleBinding.GetCipherLength(item.PlainLength) || stock.BundleName != item.BundleName ||
                         !NoUnityCacheVersion(stock.Hash) || stock.UseUnityWebRequestForLocalBundles)
+                    {
                         throw new InvalidDataException("Protected transfer route does not match its frozen cipher identity: " + id);
+                    }
                     checkProvider?.Invoke(bundle, typeof(EncryptedAssetBundleProvider));
                 }
                 else
@@ -235,7 +262,9 @@ namespace YLFramework.Resource.Encryption
                     if (bundle.ResourceType != typeof(IAssetBundleResource) || !IsStockBundleProvider(bundle.ProviderId) ||
                         id.StartsWith(EmbeddedPrefix, StringComparison.OrdinalIgnoreCase) ||
                         id.StartsWith(MountPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
                         throw new InvalidDataException("An ordinary Bundle route uses a reserved source or unsupported provider: " + id);
+                    }
                     checkProvider?.Invoke(bundle, typeof(AssetBundleProvider));
                 }
                 return node;
@@ -244,11 +273,15 @@ namespace YLFramework.Resource.Encryption
             foreach (object key in catalog.Keys)
             {
                 if (!catalog.Locate(key, typeof(object), out var locations) || locations.Count == 0)
+                {
                     throw new InvalidDataException("An official Catalog key does not resolve: " + key);
+                }
                 if (locations.Any(location => IsBundle(location.ResourceType)))
                 {
                     foreach (var location in locations)
+                    {
                         CheckBundle(location);
+                    }
                     if (key is string bundleKey && locations.Count == 1 && locations[0].PrimaryKey == bundleKey)
                     {
                         bundleKeys.Add(bundleKey);
@@ -258,7 +291,9 @@ namespace YLFramework.Resource.Encryption
                     // JSON Catalog 使用数字键编码多个 Bundle 的依赖组合。
                     if (locations.Count >= 2 && key is string compact && int.TryParse(compact, out _) &&
                         compactBuckets.Add(DependencyKeys(locations)))
+                    {
                         continue;
+                    }
 #endif
                     throw new InvalidDataException("Unexpected or conflicting Catalog Bundle key: " + key);
                 }
@@ -270,7 +305,9 @@ namespace YLFramework.Resource.Encryption
                     {
                         int index = Array.IndexOf(scenes, location.InternalId);
                         if (index < 0)
+                        {
                             throw new InvalidDataException("A built-in scene route is absent from the actual Player scene list.");
+                        }
                         CheckAlias(key, index);
                         string scene = Node(location.InternalId, location.ProviderId, location.ResourceType, null, localRoot);
                         CheckEquality(location, scene);
@@ -291,26 +328,36 @@ namespace YLFramework.Resource.Encryption
                         nodes.Add(CheckBundle(dep));
                         // 每个保护包必须先列出传输节点，再紧跟对应挂载节点，预下载和资产加载才能识别同一份内容。
                         if (dep.ProviderId != encryptedProvider)
+                        {
                             continue;
+                        }
                         string id = CanonicalId(dep.InternalId, localRoot);
                         if (dep.ResourceType == typeof(EncryptedBundleMount))
                         {
                             if (i == 0 || CanonicalId(depends[i - 1].InternalId, localRoot) != mounts[id].SourceId)
+                            {
                                 throw new InvalidDataException("A protected mount lost its adjacent transfer: " + id);
+                            }
                             seenMounts.Add(id);
                         }
                         else
                         {
                             if (i + 1 == depends.Count || CanonicalId(depends[i + 1].InternalId, localRoot) != MountId(transfers[id]))
+                            {
                                 throw new InvalidDataException("A protected transfer lost its adjacent mount: " + id);
+                            }
                             seenTransfers.Add(id);
                         }
                     }
                     if (nodes.Distinct(StringComparer.Ordinal).Count() != nodes.Count)
+                    {
                         throw new InvalidDataException("A Catalog asset repeats a Bundle dependency: " + location.PrimaryKey);
+                    }
 #if !YL_ADDRESSABLES_5 && !ENABLE_BINARY_CATALOG
                     if (depends.Count >= 2)
+                    {
                         dependencySets.Add(DependencyKeys(depends));
+                    }
 #endif
                     CheckEquality(location, new JArray(asset, new JArray(nodes)).ToString(Formatting.None));
                     rows.Add(Row(key, candidateIndex++, asset, nodes));

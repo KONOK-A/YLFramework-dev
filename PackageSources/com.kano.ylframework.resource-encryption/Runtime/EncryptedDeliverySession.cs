@@ -19,7 +19,7 @@ namespace YLFramework.Resource.Encryption
     /// 先归还所有租约及直接取得的官方句柄，等待资源服务停止，再在 Unity 主线程调用 CloseAsync。</remarks>
     public sealed partial class EncryptedDeliverySession : IEncryptedBundleSession
     {
-        private static bool _attempted;
+        private static bool _hasAttemptedStartup;
         private readonly Dictionary<string, EncryptedBundleRecord> _transfers;
         private readonly Dictionary<string, EncryptedBundleRecord> _mounts;
         private readonly Func<IResourceLocation, string> _transform;
@@ -86,35 +86,51 @@ namespace YLFramework.Resource.Encryption
         /// <exception cref="InvalidOperationException">重复启动，或已存在冲突的 Addressables 配置或操作。</exception>
         /// <exception cref="InvalidDataException">安装内容、目录或提供者不符合固定交付描述。</exception>
         public static Task<EncryptedDeliverySession> StartAsync(string dedicatedCipherCache, IEncryptedBundleKeySource keys,
-            CancellationToken token = default) => StartCoreAsync(dedicatedCipherCache, keys, false, token);
+            CancellationToken token = default) =>
+            StartCoreAsync(dedicatedCipherCache, keys, allowLoopback: false, token);
 
         internal static async Task<EncryptedDeliverySession> StartCoreAsync(string dedicatedCipherCache, IEncryptedBundleKeySource keys,
             bool allowLoopback, CancellationToken token = default)
         {
             if (Application.platform != RuntimePlatform.WindowsPlayer || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
                 Debug.isDebugBuild || SynchronizationContext.Current == null)
+            {
                 throw new PlatformNotSupportedException("Encrypted delivery starts only in Win64 Release Player on the Unity thread.");
+            }
 #if !ENABLE_IL2CPP && !ENABLE_MONO
             throw new PlatformNotSupportedException("Encrypted delivery requires Mono or IL2CPP.");
 #else
-            if (keys == null) throw new ArgumentNullException(nameof(keys));
-            if (_attempted || Addressables.ResourceLocators.Any() || Addressables.InternalIdTransformFunc != null || Addressables.WebRequestOverride != null)
+            if (keys == null)
+            {
+                throw new ArgumentNullException(nameof(keys));
+            }
+            if (_hasAttemptedStartup || Addressables.ResourceLocators.Any() ||
+                Addressables.InternalIdTransformFunc != null || Addressables.WebRequestOverride != null)
+            {
                 throw new InvalidOperationException("The application must validate encrypted delivery before Addressables startup, without other Locators or transforms.");
+            }
             RequireUninitializedProviders();
-            _attempted = true;
+            _hasAttemptedStartup = true;
             string root = OwnedWindowsFiles.LocalAbsolute(Path.Combine(Application.streamingAssetsPath, "aa"));
-            if (!SameLocalPath(Addressables.RuntimePath, root)) throw new InvalidDataException("Addressables runtime path differs from the shipped directory.");
+            if (!SameLocalPath(Addressables.RuntimePath, root))
+            {
+                throw new InvalidDataException("Addressables runtime path differs from the shipped directory.");
+            }
             EncryptedBundleCache cache = null;
             try
             {
                 using var shipped = await Task.Run(() => ShippedFiles.Open(root, allowLoopback, token), token);
                 var description = shipped.Description;
                 if (Addressables.ResourceLocators.Any() || Addressables.InternalIdTransformFunc != null || Addressables.WebRequestOverride != null)
+                {
                     throw new InvalidOperationException("Addressables was used before startup validation finished.");
+                }
                 RequireUninitializedProviders();
                 string expectedCatalog = Path.Combine(root, description.CatalogName);
                 if (!SameLocalPath(Addressables.ResolveInternalId(FrozenAddressablesRoutes.RuntimeToken + "/" + description.CatalogName), expectedCatalog))
+                {
                     throw new InvalidDataException("The default catalog runtime token resolves outside the exact shipped catalog path.");
+                }
                 var handle = Addressables.InitializeAsync(false);
                 try
                 {
@@ -124,26 +140,38 @@ namespace YLFramework.Resource.Encryption
                     var providerId = description.ProviderId;
                     var candidates = Addressables.ResourceManager.ResourceProviders.Where(provider => provider.ProviderId == providerId).ToArray();
                     if (candidates.Length != 1 || !(candidates[0] is EncryptedAssetBundleProvider correct))
+                    {
                         throw new InvalidDataException("The expected protected Bundle Provider was not registered by the shipped catalog.");
+                    }
                     FrozenAddressablesRoutes.CheckResolved(locator, description);
                     var providers = Addressables.ResourceManager.ResourceProviders.ToArray();
                     if (description.Bundles.All(row => row.Binding.Mode == EncryptedBundleDeliveryMode.RemoteHttps))
+                    {
                         cache = await OpenRemoteAsync(dedicatedCipherCache, root, description, token);
+                    }
                     token.ThrowIfCancellationRequested();
                     if (Addressables.InternalIdTransformFunc != null || Addressables.WebRequestOverride != null ||
                         !Addressables.ResourceLocators.SequenceEqual(locators) || !Addressables.ResourceManager.ResourceProviders.SequenceEqual(providers) ||
                         !SameLocalPath(Addressables.ResolveInternalId(FrozenAddressablesRoutes.RuntimeToken + "/" + description.CatalogName), expectedCatalog))
+                    {
                         throw new InvalidDataException("Addressables settings changed during startup.");
+                    }
                     var session = new EncryptedDeliverySession(description, root, dedicatedCipherCache, cache, keys, correct, locators);
                     correct.Attach(session);
                     Addressables.InternalIdTransformFunc = session._transform;
                     return session;
                 }
-                finally { Addressables.Release(handle); }
+                finally
+                {
+                    Addressables.Release(handle);
+                }
             }
             catch
             {
-                if (cache != null) await cache.CloseAsync();
+                if (cache != null)
+                {
+                    await cache.CloseAsync();
+                }
                 throw;
             }
 #endif
@@ -160,16 +188,25 @@ namespace YLFramework.Resource.Encryption
         {
             CheckUnchanged();
             if (token.IsCancellationRequested)
+            {
                 return Task.FromCanceled(token);
+            }
             if (_remoteLifetime == null)
+            {
                 throw new InvalidOperationException("This content version does not configure protected remote Bundles.");
+            }
             if (Cache != null)
+            {
                 return Task.CompletedTask;
+            }
             if (_remotePreparation == null || _remotePreparation.IsCompleted)
             {
                 var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _remotePreparation = completion.Task;
-                _ = _remotePreparation.ContinueWith(done => { _ = done.Exception; }, CancellationToken.None,
+                _ = _remotePreparation.ContinueWith(done =>
+                {
+                    _ = done.Exception;
+                }, CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 _ = PrepareRemoteCoreAsync(completion, beforeCache);
             }
@@ -183,7 +220,9 @@ namespace YLFramework.Resource.Encryption
             {
                 var token = _remoteLifetime.Token;
                 if (beforeCache != null)
+                {
                     await EncryptedBundleCache.ObserveAsync(beforeCache, token);
+                }
                 candidate = await OpenRemoteAsync(_cacheRoot, _versionContentRoot, _description, token);
                 token.ThrowIfCancellationRequested();
                 CheckUnchanged();
@@ -195,9 +234,14 @@ namespace YLFramework.Resource.Encryption
                 try
                 {
                     if (candidate != null)
+                    {
                         await candidate.CloseAsync();
+                    }
                 }
-                catch (Exception cleanup) { error = new AggregateException("Remote cache preparation and release both failed.", error, cleanup); }
+                catch (Exception cleanup)
+                {
+                    error = new AggregateException("Remote cache preparation and release both failed.", error, cleanup);
+                }
                 completion.TrySetException(error);
             }
         }
@@ -206,7 +250,9 @@ namespace YLFramework.Resource.Encryption
             EncryptedBundleDescription description, CancellationToken token)
         {
             if (string.IsNullOrEmpty(cacheRoot))
+            {
                 throw new ArgumentException("Protected remote Bundles require a dedicated cipher cache path.", nameof(cacheRoot));
+            }
             return EncryptedBundleCache.OpenAsync(cacheRoot, description, token, excludedRoot: versionRoot);
         }
 
@@ -222,13 +268,17 @@ namespace YLFramework.Resource.Encryption
         private static void RequireUninitializedProviders()
         {
             if (Addressables.ResourceManager.ResourceProviders.Count != 0)
+            {
                 throw new InvalidOperationException("An Addressables provider already registered before the fixed startup gate.");
+            }
         }
 
         private sealed class ShippedFiles : IDisposable
         {
             private IDisposable _root;
-            private FileStream _description, _settings, _catalog;
+            private FileStream _description;
+            private FileStream _settings;
+            private FileStream _catalog;
             internal EncryptedBundleDescription Description
             {
                 get; private set;
@@ -239,20 +289,26 @@ namespace YLFramework.Resource.Encryption
                 var files = new ShippedFiles();
                 try
                 {
-                    files._root = OwnedWindowsFiles.PinDirectory(root, false);
+                    files._root = OwnedWindowsFiles.PinDirectory(root, create: false);
                     files._description = OwnedWindowsFiles.ReadPinned(Path.Combine(root, EncryptedBundleDescription.FileName));
                     var description = EncryptedBundleDescription.Parse(ReadText(files._description), allowLoopback);
                     files._settings = OwnedWindowsFiles.ReadPinned(Path.Combine(root, "settings.json"));
                     files._catalog = OwnedWindowsFiles.ReadPinned(Path.Combine(root, description.CatalogName));
                     if (AuthenticatedBundleStream.Hash(files._settings, token) != description.SettingsSha256 ||
                         AuthenticatedBundleStream.Hash(files._catalog, token) != description.CatalogSha256)
+                    {
                         throw new InvalidDataException("The shipped settings or Catalog differs from the frozen delivery description.");
+                    }
                     files._settings.Position = 0;
                     FrozenAddressablesRoutes.CheckRuntimeSettings(ReadText(files._settings), description.CatalogName);
                     files.Description = description;
                     return files;
                 }
-                catch { files.Dispose(); throw; }
+                catch
+                {
+                    files.Dispose();
+                    throw;
+                }
             }
 
             public void Dispose()
@@ -273,7 +329,10 @@ namespace YLFramework.Resource.Encryption
                         {
                             _description?.Dispose();
                         }
-                        finally { _root?.Dispose(); }
+                        finally
+                        {
+                            _root?.Dispose();
+                        }
                     }
                 }
             }
@@ -282,8 +341,12 @@ namespace YLFramework.Resource.Encryption
         internal static string ReadText(FileStream file)
         {
             if (file.Length > EncryptedBundleDescription.MaximumBytes)
+            {
                 throw new InvalidDataException("Local metadata exceeds the supported size.");
-            using var text = new StreamReader(file, new UTF8Encoding(false, true), false, 4096, true);
+            }
+            using var text = new StreamReader(file,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
+                detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
             return text.ReadToEnd();
         }
 
@@ -294,7 +357,9 @@ namespace YLFramework.Resource.Encryption
             if (Environment.CurrentManagedThreadId != _thread || _closing != null || Addressables.InternalIdTransformFunc != _transform ||
                 Addressables.WebRequestOverride != null || !Addressables.ResourceLocators.SequenceEqual(_locators) ||
                 !Addressables.ResourceManager.ResourceProviders.Where(candidate => _providerIds.Contains(candidate.ProviderId)).SequenceEqual(_providers))
+            {
                 throw new InvalidOperationException("The selected protected content and Addressables configuration must remain fixed throughout the session.");
+            }
         }
 
         private string ResolveSourceId(string source) => source.StartsWith(EncryptedBundleBinding.EmbeddedPrefix, StringComparison.Ordinal)
@@ -307,7 +372,9 @@ namespace YLFramework.Resource.Encryption
             if (location.ProviderId != _providerId || !_transfers.TryGetValue(ResolveSourceId(location.InternalId.Replace('\\', '/')), out var record) ||
                 !(location.Data is AssetBundleRequestOptions options) || options.BundleName != record.Binding.BundleName ||
                 options.BundleSize != record.CipherLength || !FrozenAddressablesRoutes.NoUnityCacheVersion(options.Hash))
+            {
                 throw new InvalidDataException("Unverified protected transfer route.");
+            }
             return record;
         }
 
@@ -319,11 +386,15 @@ namespace YLFramework.Resource.Encryption
         private string Transform(IResourceLocation location)
         {
             if (location.ProviderId != _providerId || location.ResourceType != typeof(IAssetBundleResource))
+            {
                 return location.InternalId;
+            }
             CheckUnchanged();
             var record = ResolveTransfer(location);
             if (record.Binding.Mode == EncryptedBundleDeliveryMode.Embedded)
+            {
                 return EmbeddedPath(record);
+            }
             return Cache != null && Cache.TryGetVerifiedPath(record, out string path) ? path : record.Binding.SourceId;
         }
 
@@ -336,7 +407,9 @@ namespace YLFramework.Resource.Encryption
         internal Task EnsureCiphertextAsync(EncryptedBundleRecord record, Action<EncryptedBundleCache.TransferProgress> progress)
         {
             if (record.Binding.Mode == EncryptedBundleDeliveryMode.RemoteHttps)
+            {
                 return RequireRemote().EnsureAsync(record, reportProgress: progress);
+            }
             progress(new EncryptedBundleCache.TransferProgress(0));
             return Task.Run(() =>
             {
@@ -352,7 +425,9 @@ namespace YLFramework.Resource.Encryption
             Action<EncryptedBundleCache.TransferProgress> progress)
         {
             if (record.Binding.Mode == EncryptedBundleDeliveryMode.RemoteHttps)
+            {
                 return RequireRemote().OpenAuthenticatedAsync(record, Keys, reportProgress: progress);
+            }
             progress(new EncryptedBundleCache.TransferProgress(0));
             return Task.Run(() => AuthenticatedBundleStream.OpenVerified(OpenEmbedded(record), record, Keys,
                 CancellationToken.None, RecordEmbeddedHash));
@@ -366,7 +441,10 @@ namespace YLFramework.Resource.Encryption
             {
                 return OwnedWindowsFiles.OpenRead(EmbeddedPath(record));
             }
-            catch (IOException error) { throw new EncryptedBundleIntegrityException("The installed protected Bundle is missing or unreadable.", error); }
+            catch (IOException error)
+            {
+                throw new EncryptedBundleIntegrityException("The installed protected Bundle is missing or unreadable.", error);
+            }
         }
 
         private EncryptedBundleCache RequireRemote() => Cache ?? throw new InvalidOperationException("The protected remote cache is not ready. Call PrepareRemoteAsync first.");
@@ -379,11 +457,17 @@ namespace YLFramework.Resource.Encryption
         public Task CloseAsync()
         {
             if (Environment.CurrentManagedThreadId != _thread)
+            {
                 throw new InvalidOperationException("Close encrypted delivery on the Unity thread.");
+            }
             if (_closing != null)
+            {
                 return _closing;
+            }
             if (Provider.Pending != 0 || Provider.HasOwners)
+            {
                 throw new InvalidOperationException("Release all protected handles and let outstanding provider work settle before closing delivery.");
+            }
 
             var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _closing = completion.Task;
@@ -402,14 +486,21 @@ namespace YLFramework.Resource.Encryption
                     {
                         await _remotePreparation;
                     }
-                    catch (Exception) { /* 准备失败由原任务报告，关闭仍要继续等待原生卸载。 */ }
+                    catch (Exception)
+                    {
+                        // 准备失败由原任务报告，关闭仍要继续等待原生卸载。
+                    }
                 }
                 await Provider.DrainUnloadsAsync();
                 if (Addressables.InternalIdTransformFunc == _transform)
+                {
                     Addressables.InternalIdTransformFunc = null;
+                }
                 Provider.Detach();
                 if (Cache != null)
+                {
                     await Cache.CloseAsync();
+                }
                 _remoteLifetime?.Dispose();
                 completion.TrySetResult(true);
             }

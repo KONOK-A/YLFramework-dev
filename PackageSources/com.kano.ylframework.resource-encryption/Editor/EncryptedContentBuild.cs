@@ -122,7 +122,9 @@ namespace YLFramework.Resource.Encryption.Editor
             string prefix = immutableReleaseUrl == null ? null :
                 EncryptedBundleBinding.ValidatePrefix(immutableReleaseUrl, _loopback);
             if (prefix != null && !prefix.EndsWith("/" + ReleaseId + "/", StringComparison.Ordinal))
+            {
                 throw new InvalidDataException("The immutable artifact directory must end in its release identity.");
+            }
             var verify = VerifyStaged;
             verify?.Invoke();
             var artifacts = new List<ResourceContentArtifact>(_files.Count);
@@ -134,13 +136,24 @@ namespace YLFramework.Resource.Encryption.Editor
                     // 复用旧版的制品保留基线绝对路径，须复核原文件，不能改查本次输出目录。
                     using var input = OwnedWindowsFiles.OpenRead(Path.Combine(ReleaseRoot, row.File));
                     if (input.Length != artifact.Length || AuthenticatedBundleStream.Hash(input, default) != artifact.Sha256)
+                    {
                         throw new InvalidDataException("Audited release artifact bytes changed: " + row.File);
+                    }
                 }
-                string source = artifact.Source ?? (row.InstalledPath != null
-                    ? "install:" + row.InstalledPath
-                    : prefix == null
-                        ? throw new InvalidDataException("Supply the immutable upload directory for " + row.File)
-                        : prefix + row.File.Substring("Upload/".Length));
+                string source = artifact.Source;
+                if (source == null && row.InstalledPath != null)
+                {
+                    source = "install:" + row.InstalledPath;
+                }
+                if (source == null)
+                {
+                    if (prefix == null)
+                    {
+                        throw new InvalidDataException("Supply the immutable upload directory for " + row.File);
+                    }
+                    source = prefix + row.File.Substring("Upload/".Length);
+                }
+
                 artifacts.Add(new ResourceContentArtifact(artifact.Route, artifact.OriginReleaseId, source,
                     artifact.Kind, artifact.Length, artifact.Sha256, artifact.Dependencies));
             }
@@ -170,8 +183,8 @@ namespace YLFramework.Resource.Encryption.Editor
             IReadOnlyList<AddressableAssetGroup> groups, BuildPlayerOptions player, string applicationNamespace,
             string privateRoot, string releaseRoot, IEncryptedBundleKeySource keys,
             Func<EncryptedContentBuild, (byte[] Payload, byte[] Signature)> configurePlayer) =>
-            BuildVersionedBaselineCore(settings, groups, player, applicationNamespace, privateRoot, releaseRoot, keys, false,
-                configurePlayer ?? throw new ArgumentNullException(nameof(configurePlayer)));
+            BuildVersionedBaselineCore(settings, groups, player, applicationNamespace, privateRoot, releaseRoot, keys,
+                allowLoopback: false, configurePlayer ?? throw new ArgumentNullException(nameof(configurePlayer)));
 
         internal static EncryptedContentBuild BuildVersionedBaselineCore(AddressableAssetSettings settings,
             IReadOnlyList<AddressableAssetGroup> groups, BuildPlayerOptions player, string applicationNamespace,
@@ -200,7 +213,8 @@ namespace YLFramework.Resource.Encryption.Editor
         public static EncryptedContentBuild BuildVersionedUpdate(AddressableAssetSettings settings,
             IReadOnlyList<AddressableAssetGroup> groups, string baselineReleaseRoot, string privateRoot,
             string releaseRoot, IEncryptedBundleKeySource keys, IEnumerable<Type> additionalPlayerAssetTypes = null) =>
-            BuildVersionedUpdateCore(settings, groups, baselineReleaseRoot, privateRoot, releaseRoot, keys, false, additionalPlayerAssetTypes);
+            BuildVersionedUpdateCore(settings, groups, baselineReleaseRoot, privateRoot, releaseRoot, keys,
+                allowLoopback: false, additionalPlayerAssetTypes);
 
         /// <summary>构建内容更新，并在沿用普通远端 Bundle 时按原基线签名核对来源和制品。</summary>
         /// <param name="settings">与原始 Player 基线匹配的 Addressables 设置，须启用远端目录。</param>
@@ -219,8 +233,9 @@ namespace YLFramework.Resource.Encryption.Editor
         public static EncryptedContentBuild BuildVersionedUpdate(AddressableAssetSettings settings,
             IReadOnlyList<AddressableAssetGroup> groups, ResourceContentManifestTrust baselineTrust, string baselineReleaseRoot,
             string privateRoot, string releaseRoot, IEncryptedBundleKeySource keys, IEnumerable<Type> additionalPlayerAssetTypes = null) =>
-            BuildVersionedUpdateCore(settings, groups, baselineReleaseRoot, privateRoot, releaseRoot, keys, false,
-                additionalPlayerAssetTypes, baselineTrust ?? throw new ArgumentNullException(nameof(baselineTrust)));
+            BuildVersionedUpdateCore(settings, groups, baselineReleaseRoot, privateRoot, releaseRoot, keys,
+                allowLoopback: false, additionalPlayerAssetTypes,
+                baselineTrust ?? throw new ArgumentNullException(nameof(baselineTrust)));
 
         internal static EncryptedContentBuild BuildVersionedUpdateCore(AddressableAssetSettings settings,
             IReadOnlyList<AddressableAssetGroup> groups, string baselineReleaseRoot, string privateRoot,
@@ -234,9 +249,13 @@ namespace YLFramework.Resource.Encryption.Editor
             IEncryptedBundleKeySource keys, Func<TResult> build)
         {
             if (!settings || groups == null || groups.Count == 0 || groups.Count > 4096 || keys == null)
+            {
                 throw new ArgumentException("Select the settings, protected groups and authoring key source.");
+            }
             if (_isBuilding)
+            {
                 throw new InvalidOperationException("Encrypted delivery does not allow nested builds.");
+            }
             _isBuilding = true;
             try
             {
@@ -263,64 +282,81 @@ namespace YLFramework.Resource.Encryption.Editor
             using var paths = new BuildOutputPaths();
             if (reserved.Any(root => paths.Overlap(root, privateRoot) || paths.Overlap(root, releaseRoot)) ||
                 paths.Overlap(privateRoot, releaseRoot) || Volume(paths.Identity(privateRoot)) != Volume(paths.Identity(releaseRoot)))
+            {
                 throw new InvalidDataException("Use fresh disjoint private and release roots on one local volume, outside the archived A and project inputs.");
+            }
             RequireAbsent(privateRoot);
             RequireAbsent(releaseRoot);
-            using var privateParent = OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(privateRoot), false);
-            using var releaseParent = OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(releaseRoot), false);
-            using var baselinePin = OwnedWindowsFiles.PinDirectory(baselineReleaseRoot, false);
+            using var privateParent = OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(privateRoot), create: false);
+            using var releaseParent = OwnedWindowsFiles.PinDirectory(Path.GetDirectoryName(releaseRoot), create: false);
+            using var baselinePin = OwnedWindowsFiles.PinDirectory(baselineReleaseRoot, create: false);
             string physicalRelease = paths.Identity(releaseRoot);
             string baselinePath = Path.Combine(baselineReleaseRoot, "ContentState", BaselineReceiptName);
             var baseline = ResourceContentUpdateAuthoring.ReadBaseline(baselinePath);
             using var receiptInput = OwnedWindowsFiles.OpenRead(Path.Combine(baselineReleaseRoot, ReceiptName));
-            var receipt = JObject.Parse(EncryptedDeliverySession.ReadText(receiptInput),
+            var baselineReceipt = JObject.Parse(EncryptedDeliverySession.ReadText(receiptInput),
                 new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             if (!settings.BuildRemoteCatalog || baseline.Target != EditorUserBuildSettings.activeBuildTarget ||
                 baseline.EditorVersion != Application.unityVersion || baseline.AddressablesVersion != UnityPackage.FindForAssembly(typeof(Addressables).Assembly)?.version ||
                 baseline.ProfileId != settings.activeProfileId || baseline.SettingsGuid != AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(settings)) ||
                 baseline.RemoteCatalogLoadPath != settings.RemoteCatalogLoadPath.GetValue(settings) ||
-                (int?)receipt["contentUpdate"]?["playerBuilds"] != 1 || (string)receipt["releaseId"] == releaseId ||
-                (string)receipt["settingsSha256"] != baseline.StartupSettingsSha256 || (string)receipt["catalogSha256"] != baseline.CatalogSha256)
+                (int?)baselineReceipt["contentUpdate"]?["playerBuilds"] != 1 ||
+                (string)baselineReceipt["releaseId"] == releaseId ||
+                (string)baselineReceipt["settingsSha256"] != baseline.StartupSettingsSha256 ||
+                (string)baselineReceipt["catalogSha256"] != baseline.CatalogSha256)
+            {
                 throw new InvalidDataException("Select the original versioned encrypted Player baseline for these settings, Profile, target, Editor and logical Catalog path.");
-            var scenes = ((JArray)receipt["contentUpdate"]["scenes"]).Values<string>().ToArray();
+            }
+            var scenes = ((JArray)baselineReceipt["contentUpdate"]["scenes"]).Values<string>().ToArray();
             string catalogName = Path.GetFileName(baseline.CatalogPath);
-            var descriptionRow = ((JArray)receipt["files"]).Single(row => ((string)row["path"]).EndsWith("/aa/" + EncryptedBundleDescription.FileName, StringComparison.Ordinal));
+            var descriptionRow = ((JArray)baselineReceipt["files"]).Single(row =>
+                ((string)row["path"]).EndsWith("/aa/" + EncryptedBundleDescription.FileName, StringComparison.Ordinal));
             string descriptionRelative = (string)descriptionRow["path"];
-            string installedAa = descriptionRelative.Substring(0, descriptionRelative.Length - EncryptedBundleDescription.FileName.Length);
-            if (!installedAa.StartsWith("Player/", StringComparison.Ordinal) || installedAa.Split('/').Any(segment => segment is "." or "..") ||
-                installedAa.IndexOf('\\') >= 0 || installedAa.IndexOf(':') >= 0)
+            string installedPrefix = descriptionRelative.Substring(0,
+                descriptionRelative.Length - EncryptedBundleDescription.FileName.Length);
+            if (!installedPrefix.StartsWith("Player/", StringComparison.Ordinal) ||
+                installedPrefix.Split('/').Any(segment => segment is "." or "..") ||
+                installedPrefix.IndexOf('\\') >= 0 || installedPrefix.IndexOf(':') >= 0)
+            {
                 throw new InvalidDataException("The archived descriptor is outside the Player installation.");
+            }
             string descriptionPath = Path.Combine(baselineReleaseRoot, descriptionRelative);
             EncryptedBundleDescription original;
             using (var source = OwnedWindowsFiles.OpenRead(descriptionPath))
             {
-                CheckBytes(source, new FrozenFile(descriptionPath, (long)descriptionRow["bytes"], (string)receipt["descriptionSha256"]),
+                CheckBytes(source, new FrozenFile(descriptionPath, (long)descriptionRow["bytes"],
+                    (string)baselineReceipt["descriptionSha256"]),
                     "The original encrypted descriptor changed.");
                 source.Position = 0;
                 original = EncryptedBundleDescription.Parse(EncryptedDeliverySession.ReadText(source), allowLoopback);
             }
-            string installedSettings = Path.Combine(baselineReleaseRoot, installedAa + SettingsName);
-            string installedCatalog = Path.Combine(baselineReleaseRoot, installedAa + catalogName);
+            string installedSettings = Path.Combine(baselineReleaseRoot, installedPrefix + SettingsName);
+            string installedCatalog = Path.Combine(baselineReleaseRoot, installedPrefix + catalogName);
             using var catalogPin = OwnedWindowsFiles.OpenRead(installedCatalog);
             if (ReadFile(installedSettings).Sha256 != baseline.StartupSettingsSha256 || ReadFile(installedCatalog).Sha256 != baseline.CatalogSha256 ||
                 original.CatalogName != catalogName || original.CatalogSha256 != baseline.CatalogSha256 ||
                 original.SettingsSha256 != baseline.StartupSettingsSha256 ||
-                original.ReleaseId != (string)receipt["releaseId"] || original.Application != (string)receipt["application"])
+                original.ReleaseId != (string)baselineReceipt["releaseId"] ||
+                original.Application != (string)baselineReceipt["application"])
+            {
                 throw new InvalidDataException("The original encrypted descriptor no longer matches the installed A Catalog and settings.");
+            }
 
             string library = Path.Combine(privateRoot, "Official");
             string relativeLibrary = Path.GetRelativePath(project, library);
             if (Path.IsPathRooted(relativeLibrary))
+            {
                 throw new InvalidDataException("Official content updates require private staging on the project's local volume.");
+            }
             string buildReports = Path.Combine(library, "BuildReports");
             string scratch = Path.Combine(privateRoot, "Sbp");
             string previousLibrary = Addressables.LibraryPath;
             string previousReports = Addressables.BuildReportPath;
             string previousScratch = settings.buildSettings.bundleBuildPath;
-            const string buildPathProperty = "UnityEngine.AddressableAssets.Addressables.BuildPath";
-            const string runtimePathProperty = "UnityEngine.AddressableAssets.Addressables.RuntimePath";
-            string previousBuildPath = AddressablesRuntimeProperties.EvaluateProperty(buildPathProperty);
-            string previousRuntimePath = AddressablesRuntimeProperties.EvaluateProperty(runtimePathProperty);
+            const string BuildPathProperty = "UnityEngine.AddressableAssets.Addressables.BuildPath";
+            const string RuntimePathProperty = "UnityEngine.AddressableAssets.Addressables.RuntimePath";
+            string previousBuildPath = AddressablesRuntimeProperties.EvaluateProperty(BuildPathProperty);
+            string previousRuntimePath = AddressablesRuntimeProperties.EvaluateProperty(RuntimePathProperty);
             var task = typeof(BuildLayoutGenerationTask);
             var layoutFilePath = RequireField(task, "m_LayoutFilePath", BindingFlags.Static);
             var reportsFilePath = RequireField(task, "m_ReportsFilePath", BindingFlags.Static);
@@ -332,17 +368,21 @@ namespace YLFramework.Resource.Encryption.Editor
                 // 使用相对工程根的 LibraryPath，并在写入前核对官方展开后的目录，避免更新文件写出私有根。
                 Addressables.LibraryPath = WithSeparator(relativeLibrary).Replace('\\', '/');
                 Addressables.BuildReportPath = WithSeparator(buildReports).Replace('\\', '/');
-                AddressablesRuntimeProperties.SetPropertyValue(buildPathProperty, Addressables.BuildPath);
-                AddressablesRuntimeProperties.SetPropertyValue(runtimePathProperty, Addressables.RuntimePath);
+                AddressablesRuntimeProperties.SetPropertyValue(BuildPathProperty, Addressables.BuildPath);
+                AddressablesRuntimeProperties.SetPropertyValue(RuntimePathProperty, Addressables.RuntimePath);
                 layoutFilePath.SetValue(null, Path.Combine(library, "buildlayout"));
                 reportsFilePath.SetValue(null, Path.Combine(buildReports, "buildlayout"));
                 scratchPath.SetValue(settings.buildSettings, scratch);
                 string buildPath = Path.GetFullPath(Addressables.BuildPath);
                 if (!StrictlyBelow(buildPath, library))
+                {
                     throw new InvalidDataException("The official Addressables output did not resolve to the private update root.");
+                }
                 string stateFolder = LocalPath(settings.profileSettings.EvaluateString(settings.activeProfileId, settings.ContentStateBuildPath));
                 if (!StrictlyBelow(stateFolder, privateRoot) || !StrictlyBelow(paths.Identity(stateFolder), paths.Identity(privateRoot)))
+                {
                     throw new InvalidDataException("Use a fresh content state build directory within the private update root.");
+                }
                 var plans = PlanGroups(settings, groups, paths, privateRoot, releaseRoot, stateFolder, buildPath, reserved,
                     original.Application, releaseId, allowLoopback, out string releasePrefix, privateLocal: true);
                 string officialCatalogRoot = CheckOfficialCatalogRoot(settings, paths, privateRoot, stateFolder, plans, allowLoopback);
@@ -350,7 +390,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 var privateIntermediateRoots = new[] { library, scratch, deliveryFolder };
                 if (privateIntermediateRoots.Any(root => paths.Overlap(root, stateFolder) || paths.Overlap(root, officialCatalogRoot) ||
                     plans.Values.Any(plan => !plan.IsOrdinaryLocal && paths.Overlap(root, plan.Root))))
+                {
                     throw new InvalidDataException("An authored B staging path intersects reserved official or delivery output.");
+                }
                 var removalDirectories = groups.Select(group =>
                 {
                     var schema = group.GetSchema<BundledAssetGroupSchema>();
@@ -363,7 +405,9 @@ namespace YLFramework.Resource.Encryption.Editor
                         privateIntermediateRoots.Append(stateFolder).Append(officialCatalogRoot).Any(root => paths.Overlap(root, directory)) ||
                         plans.Values.Any(other => other != plan && paths.Overlap(other.Root, directory)) ||
                         !RequireDistinctRemovalPath(directory, plan.Root, paths))
+                    {
                         throw new InvalidDataException("The protected group would resolve an ambiguous official update deletion path: " + group.Name);
+                    }
                     return directory;
                 }).ToArray();
                 string layoutPath = Path.Combine(library, LayoutName);
@@ -371,12 +415,16 @@ namespace YLFramework.Resource.Encryption.Editor
                 paths.CreateFresh(privateRoot);
                 paths.CreateFresh(deliveryFolder);
                 foreach (string root in plans.Values.Where(plan => plan.IsOrdinaryRemote).Select(plan => plan.Root).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
                     paths.CreateFresh(root);
+                }
                 foreach (string root in new[] { library, buildReports, scratch, buildPath, stateFolder, officialCatalogRoot }
                     .Concat(plans.Values.Select(plan => plan.Root)).Concat(removalDirectories))
+                {
                     paths.Prepare(root);
+                }
                 var builder = ScriptableObject.CreateInstance<EncryptedContentBuilder>();
-                var sources = new Dictionary<string, FrozenFile>(StringComparer.OrdinalIgnoreCase);
+                var frozenInputs = new Dictionary<string, FrozenFile>(StringComparer.OrdinalIgnoreCase);
                 List<BundleSource> bundles;
                 string versionedCatalog = Path.Combine(deliveryFolder, catalogName);
                 FrozenFile layoutFile;
@@ -396,21 +444,27 @@ namespace YLFramework.Resource.Encryption.Editor
                     var output = BuildEncryptedContent(settings, builder, baseline.ContentStatePath);
                     if (output == null || !output.IsUpdateContentBuild || !string.IsNullOrEmpty(output.Error) ||
                         builder.CatalogName != catalogName || !File.Exists(layoutPath) || !File.Exists(versionedCatalog))
+                    {
                         throw new InvalidDataException("Official update did not produce the expected Catalog and Build Layout.");
+                    }
                     var official = ContentUpdateScript.LoadContentState(baseline.ContentStatePath);
                     VerifyOfficialCatalog(settings, official, officialCatalogRoot, Path.Combine(buildPath, catalogName), catalogName);
                     layoutFile = ReadFile(layoutPath);
                     var layout = new BuildLayout();
                     using (var input = OwnedWindowsFiles.OpenRead(layoutPath))
-                    using (var text = new StreamReader(input, new UTF8Encoding(false, true)))
+                    using (var text = new StreamReader(input,
+                        new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)))
+                    {
                         EditorJsonUtility.FromJsonOverwrite(text.ReadToEnd(), layout);
+                    }
                     audit.AuditLayout(layout, builder);
                     audit.AuditInstalledDependencies();
                     var retained = builder.Bundles.Values.Where(bundle => bundle.RetainedOrdinaryRoute != null).ToArray();
                     var retainedOrdinary = retained.Length == 0 ? null : VerifyRetainedOrdinaryBundles(retained, baselineTrust,
-                        baselineReleaseRoot, installedAa, receipt, original, allowLoopback);
+                        baselineReleaseRoot, installedPrefix, baselineReceipt, original, allowLoopback);
                     bundles = FreezeBundles(output, builder, plans, scenes, buildPath, versionedCatalog,
-                        new Dictionary<string, FrozenFile>(StringComparer.Ordinal), sources, allowLoopback, retainedOrdinary);
+                        new Dictionary<string, FrozenFile>(StringComparer.Ordinal), frozenInputs, allowLoopback,
+                        retainedOrdinary);
                     CheckLooseRoots(plans.Values, bundles);
                     routesHash = builder.RoutesSha256;
                 }
@@ -419,13 +473,13 @@ namespace YLFramework.Resource.Encryption.Editor
                     UnityEngine.Object.DestroyImmediate(builder);
                 }
 
-                string stage = Path.Combine(privateRoot, ".yl-release-" + Guid.NewGuid().ToString("N"));
-                using var ownedStage = OwnedWindowsFiles.CreatePublicationDirectory(stage);
-                using var candidate = new CandidateFiles(stage, includePlayer: false);
+                string stagingRoot = Path.Combine(privateRoot, ".yl-release-" + Guid.NewGuid().ToString("N"));
+                using var ownedStage = OwnedWindowsFiles.CreatePublicationDirectory(stagingRoot);
+                using var candidate = new CandidateFiles(stagingRoot, includePlayer: false);
                 string catalogRelative = "Upload/" + catalogName;
                 string descriptorRelative = "Upload/" + EncryptedBundleDescription.FileName;
                 string layoutRelative = "ContentState/" + LayoutName;
-                var expected = new Dictionary<string, FrozenFile>(StringComparer.Ordinal)
+                var expectedFiles = new Dictionary<string, FrozenFile>(StringComparer.Ordinal)
                 {
                     [catalogRelative] = candidate.Copy(catalogRelative, ReadFile(versionedCatalog)),
                     [layoutRelative] = candidate.Copy(layoutRelative, layoutFile)
@@ -434,24 +488,31 @@ namespace YLFramework.Resource.Encryption.Editor
                 foreach (var bundle in bundles.Where(bundle => bundle.Binding == null && bundle.RetainedOrdinary == null))
                 {
                     string relative = VersionedBundlePath(bundle, "Upload/");
-                    expected.Add(relative, candidate.Copy(relative, bundle.File));
+                    expectedFiles.Add(relative, candidate.Copy(relative, bundle.File));
                     if (bundle.Url != null)
+                    {
                         uploads.Add(new Upload(relative, bundle.Url, OrdinaryCategory));
+                    }
                 }
                 using var descriptorOutput = candidate.Create(descriptorRelative);
-                var rows = SealGroups(groups.Select(group => group.Guid).ToArray(), bundles, keys, candidate, "Upload/", expected, uploads);
-                var description = new EncryptedBundleDescription(catalogName, expected[catalogRelative].Sha256,
+                var rows = SealGroups(groups.Select(group => group.Guid).ToArray(), bundles, keys, candidate,
+                    "Upload/", expectedFiles, uploads);
+                var description = new EncryptedBundleDescription(catalogName, expectedFiles[catalogRelative].Sha256,
                     baseline.StartupSettingsSha256, routesHash, rows);
-                expected.Add(descriptorRelative, WriteFile(descriptorOutput, description.Encode()));
+                expectedFiles.Add(descriptorRelative, WriteFile(descriptorOutput, description.Encode()));
                 ResourceContentUpdateAuthoring.RequireCompatibleCatalog(versionedCatalog, installedCatalog, Addressables.RuntimePath,
                     additionalPlayerAssetTypes, CatalogTransferRoutes(description), CatalogTransferRoutes(original));
-                foreach (var file in sources.Values.Append(layoutFile).Append(expected[catalogRelative]))
+                foreach (var file in frozenInputs.Values.Append(layoutFile).Append(expectedFiles[catalogRelative]))
+                {
                     RequireFile(file, "Audited update source changed");
+                }
                 CheckLooseRoots(plans.Values, bundles);
                 CheckUploadUrls(uploads);
                 ResourceContentUpdateAuthoring.ReadBaseline(baselinePath);
                 if (ReadFile(installedSettings).Sha256 != baseline.StartupSettingsSha256 || ReadFile(installedCatalog).Sha256 != baseline.CatalogSha256)
+                {
                     throw new InvalidDataException("The installed A settings or Catalog changed during the update.");
+                }
                 var metadata = new JObject
                 {
                     ["playerBuilds"] = 0,
@@ -462,11 +523,12 @@ namespace YLFramework.Resource.Encryption.Editor
                     ["protectedAssets"] = audit.Report()
                 };
                 var content = DescribeContent(releaseRoot, description, catalogRelative, descriptorRelative, null, null,
-                    layoutRelative, bundles, "Upload/", expected, versionedCatalog, allowLoopback);
-                string result = EncodeReceipt(original.Application, releaseId, releasePrefix, description, expected[descriptorRelative].Sha256,
-                    expected, uploads, metadata);
-                expected.Add(ReceiptName, WriteFile(candidate.Create(ReceiptName), result));
-                candidate.Verify(expected);
+                    layoutRelative, bundles, "Upload/", expectedFiles, versionedCatalog, allowLoopback);
+                string updateReceipt = EncodeReceipt(original.Application, releaseId, releasePrefix, description,
+                    expectedFiles[descriptorRelative].Sha256, expectedFiles, uploads, metadata);
+                expectedFiles.Add(ReceiptName, WriteFile(candidate.Create(ReceiptName), updateReceipt));
+                candidate.Verify(expectedFiles);
+                // 先关闭候选文件，目录句柄保留到发布完成。
                 candidate.Dispose();
                 OwnedWindowsFiles.Publish(ownedStage, physicalRelease);
                 return content;
@@ -478,8 +540,8 @@ namespace YLFramework.Resource.Encryption.Editor
                 layoutFilePath.SetValue(null, previousLayoutFile);
                 Addressables.BuildReportPath = previousReports;
                 Addressables.LibraryPath = previousLibrary;
-                AddressablesRuntimeProperties.SetPropertyValue(buildPathProperty, previousBuildPath);
-                AddressablesRuntimeProperties.SetPropertyValue(runtimePathProperty, previousRuntimePath);
+                AddressablesRuntimeProperties.SetPropertyValue(BuildPathProperty, previousBuildPath);
+                AddressablesRuntimeProperties.SetPropertyValue(RuntimePathProperty, previousRuntimePath);
             }
         }
 
@@ -516,7 +578,9 @@ namespace YLFramework.Resource.Encryption.Editor
             string baselineRoot, string installedAa, JObject receipt, EncryptedBundleDescription original, bool allowLoopback)
         {
             if (trust == null)
+            {
                 throw new InvalidDataException("Supply baselineTrust to verify signed A artifacts for retained ordinary remote Bundles.");
+            }
             string aa = Path.Combine(baselineRoot, installedAa);
             var manifest = ResourceContentManifest.Verify(
                 ReadManifestFile("yl-content-manifest.json", ResourceContentManifest.MaximumPayloadBytes),
@@ -526,12 +590,16 @@ namespace YLFramework.Resource.Encryption.Editor
                 manifest.Platform != EncryptedBundleBinding.Platform || manifest.SettingsSha256 != original.SettingsSha256 ||
                 manifest.CatalogRoute != FrozenAddressablesRoutes.RuntimeToken + "/" + original.CatalogName ||
                 manifest.DescriptionRoute != EncryptedBundleDescription.FileName)
+            {
                 throw new InvalidDataException("The signed manifest is not the original encrypted Player baseline.");
+            }
             RequireInstalledArtifact(manifest.CatalogRoute, original.CatalogName, original.CatalogSha256);
             RequireInstalledArtifact(manifest.DescriptionRoute, EncryptedBundleDescription.FileName, (string)receipt["descriptionSha256"]);
             var routes = ResourceContentUpdateAuthoring.InspectCatalog(catalogPath, Addressables.RuntimePath, CatalogTransferRoutes(original));
             if (receipt["uploads"] is not JArray uploadRows)
+            {
                 throw new InvalidDataException("The archived encrypted release is missing its upload inventory.");
+            }
             var uploads = uploadRows.Where(row => (string)row["category"] == OrdinaryCategory)
                 .ToLookup(row => (string)row["url"], StringComparer.Ordinal);
             var result = new Dictionary<string, (ResourceContentArtifact, FrozenFile)>(StringComparer.Ordinal);
@@ -551,7 +619,9 @@ namespace YLFramework.Resource.Encryption.Editor
                     (string)upload["sha256"] != artifact.Sha256 ||
                     !CheckRemoteUrl(artifact.Source, allowLoopback).EndsWith("/" + original.ReleaseId + "/" +
                         relative.Substring("Upload/".Length), StringComparison.Ordinal))
+                {
                     throw new InvalidDataException("The retained ordinary Bundle differs from the signed A artifact or audited SBP bytes: " + route);
+                }
                 string path = Path.Combine(baselineRoot, relative);
                 var file = new FrozenFile(path, artifact.Length, artifact.Sha256);
                 RequireFile(file, "Archived ordinary A Bundle changed");
@@ -563,7 +633,9 @@ namespace YLFramework.Resource.Encryption.Editor
             {
                 using var input = OwnedWindowsFiles.OpenRead(Path.Combine(aa, name));
                 if (input.Length <= 0 || input.Length > maximumBytes)
+                {
                     throw new InvalidDataException("The archived A manifest or signature is outside its size bound: " + name);
+                }
                 using var reader = new BinaryReader(input);
                 return reader.ReadBytes((int)input.Length);
             }
@@ -572,7 +644,9 @@ namespace YLFramework.Resource.Encryption.Editor
             {
                 var artifact = manifest.Artifacts[route];
                 if (artifact.OriginReleaseId != original.ReleaseId || artifact.Source != "install:" + name || artifact.Sha256 != sha256)
+                {
                     throw new InvalidDataException("The signed A manifest differs from the archived Player artifact: " + name);
+                }
                 RequireFile(new FrozenFile(Path.Combine(aa, name), artifact.Length, artifact.Sha256), "Archived A Player artifact changed");
             }
         }
@@ -583,7 +657,9 @@ namespace YLFramework.Resource.Encryption.Editor
             string root = LocalPath(settings.RemoteCatalogBuildPath.GetValue(settings));
             if (!StrictlyBelow(root, privateRoot) || !StrictlyBelow(paths.Identity(root), paths.Identity(privateRoot)) ||
                 paths.Overlap(root, stateFolder) || plans.Values.Any(plan => paths.Overlap(root, plan.Root)))
+            {
                 throw new InvalidDataException("The official Remote Catalog BuildPath must be a fresh private directory disjoint from the Bundle outputs and state.");
+            }
             CheckRemoteUrl(settings.RemoteCatalogLoadPath.GetValue(settings), allowLoopback);
             RequireAbsent(root);
             return root;
@@ -594,22 +670,32 @@ namespace YLFramework.Resource.Encryption.Editor
         {
             if (state == null || state.editorVersion != Application.unityVersion ||
                 state.remoteCatalogLoadPath != settings.RemoteCatalogLoadPath.GetValue(settings) || string.IsNullOrEmpty(state.playerVersion))
+            {
                 throw new InvalidDataException("The official state does not identify the original Player content version and logical Catalog path.");
+            }
             string name = settings.profileSettings.EvaluateString(settings.activeProfileId, "catalog_" + state.playerVersion);
             if (name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
                 throw new InvalidDataException("The official remote Catalog name is not a file within the private output.");
+            }
             var remote = ReadFile(Path.Combine(remoteRoot, name + Path.GetExtension(catalogName)));
             var local = ReadFile(localCatalog);
             if (remote.Bytes != local.Bytes || remote.Sha256 != local.Sha256 || ReadFile(Path.Combine(remoteRoot, name + ".hash")).Bytes == 0)
+            {
                 throw new InvalidDataException("The official remote and local Catalog outputs differ.");
+            }
         }
 
         private static string VersionedBundlePath(BundleSource bundle, string aa)
         {
             if (bundle.Relative != null)
+            {
                 return bundle.Relative;
+            }
             if (bundle.Binding != null)
+            {
                 return aa + EncryptedBundleBinding.EmbeddedFolder + "/" + bundle.Binding.GroupPath;
+            }
             string local = bundle.Packed.SourceId.Substring((FrozenAddressablesRoutes.RuntimeToken + "/").Length);
             return aa == "Upload/" ? aa + "ordinary-local/" + local : aa + local;
         }
@@ -623,7 +709,9 @@ namespace YLFramework.Resource.Encryption.Editor
             string descriptorRoute = EncryptedBundleDescription.FileName;
             var routes = ResourceContentUpdateAuthoring.InspectCatalog(catalogInput, Addressables.RuntimePath, CatalogTransferRoutes(description));
             if (routes.Count != bundles.Count)
+            {
                 throw new InvalidDataException("The release artifacts and audited Catalog Bundle routes differ.");
+            }
             Add(catalogRoute, catalogFile, ResourceContentArtifactKind.Catalog, description.ReleaseId, Array.Empty<string>());
             Add(descriptorRoute, descriptorFile, ResourceContentArtifactKind.EncryptedDescription, description.ReleaseId, Array.Empty<string>());
             foreach (var bundle in bundles)
@@ -631,7 +719,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 var packed = bundle.Packed;
                 string route = packed.DeliverySourceId;
                 if (!routes.TryGetValue(route, out var dependencies))
+                {
                     throw new InvalidDataException("The audited Catalog does not describe this Bundle: " + route);
+                }
                 if (bundle.RetainedOrdinary is ResourceContentArtifact retained)
                 {
                     files.Add((new ResourceContentArtifact(route, retained.OriginReleaseId, retained.Source, retained.Kind,
@@ -640,9 +730,13 @@ namespace YLFramework.Resource.Encryption.Editor
                 }
                 string relative = VersionedBundlePath(bundle, aa);
                 if (bundle.Binding == null)
+                {
                     Add(route, relative, ResourceContentArtifactKind.Bundle, description.ReleaseId, dependencies);
+                }
                 else
+                {
                     Add(route, relative, ResourceContentArtifactKind.Ciphertext, bundle.Binding.ReleaseId, dependencies);
+                }
             }
             return new EncryptedContentBuild(releaseRoot, description.ReleaseId, description.SettingsSha256, catalogRoute,
                 catalogFile, descriptorRoute, descriptorFile, settingsFile, stateFile, layoutFile, files, allowLoopback);
@@ -660,11 +754,15 @@ namespace YLFramework.Resource.Encryption.Editor
             var bindings = description.Bundles.Select(row => row.Binding).ToArray();
             var routes = bindings.ToDictionary(binding => binding.SourceId, binding => binding.SourceId, StringComparer.Ordinal);
             foreach (var binding in bindings)
+            {
                 routes.Add(FrozenAddressablesRoutes.MountId(binding), binding.SourceId);
+            }
             return location =>
             {
                 if (location.ProviderId != description.ProviderId)
+                {
                     return null;
+                }
                 string id = FrozenAddressablesRoutes.CanonicalId(location.InternalId, Addressables.RuntimePath);
                 return routes.TryGetValue(id, out string route) ? route :
                     throw new InvalidDataException("Catalog declared an unbound protected transfer or mount: " + id);

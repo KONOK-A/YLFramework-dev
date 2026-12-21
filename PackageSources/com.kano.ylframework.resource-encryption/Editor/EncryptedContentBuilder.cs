@@ -51,7 +51,7 @@ namespace YLFramework.Resource.Encryption.Editor
         private readonly Dictionary<string, PackedBundle> _bundles = new Dictionary<string, PackedBundle>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _filenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private AddressableAssetsBuildContext _context;
-        private Dictionary<string, (AddressableAssetGroup Group, ContentCatalogDataEntry Entry)> _original;
+        private Dictionary<string, (AddressableAssetGroup Group, ContentCatalogDataEntry Entry)> _originalEntries;
         private Dictionary<string, string> _originalKeys;
         private Dictionary<string, AssetRoute[]> _assets;
         private Dictionary<ContentCatalogDataEntry, ContentCatalogDataEntry[]> _dependencies;
@@ -80,7 +80,7 @@ namespace YLFramework.Resource.Encryption.Editor
                 {
                     foreach (var bundle in _owner._bundles.Values.Where(bundle => bundle.Binding != null))
                     {
-                        _owner.SplitTransferAndMount(_owner._original[bundle.OriginalKey].Entry, bundle.Binding);
+                        _owner.SplitTransferAndMount(_owner._originalEntries[bundle.OriginalKey].Entry, bundle.Binding);
                     }
                 }
                 return catalogs;
@@ -94,7 +94,9 @@ namespace YLFramework.Resource.Encryption.Editor
             var embedded = ProtectedGroups.Where(group => group.GetSchema<EncryptedBundleGroupSchema>().DeliveryMode == EncryptedBundleDeliveryMode.Embedded)
                 .Select(group => group.GetSchema<BundledAssetGroupSchema>()).ToArray();
             if (embedded.Length == 0)
+            {
                 return base.ProcessAllGroups(context);
+            }
 
             // 官方路径配对检查假设 RuntimePath 会将明文复制到 StreamingAssets。
             // 仅在处理分组时临时引用私有构建路径，在 SBP 读取前还原真实路由。这里使用只改内存引用的内部 setter，避免标脏配置。
@@ -108,7 +110,9 @@ namespace YLFramework.Resource.Encryption.Editor
                     if (NormalizeLoadPrefix(schema.LoadPath.GetValue(context.Settings)) != FrozenAddressablesRoutes.EmbeddedPrefix ||
                         !Path.IsPathRooted(schema.BuildPath.GetValue(context.Settings)) ||
                         string.IsNullOrEmpty(context.Settings.profileSettings.GetValueById(context.Settings.activeProfileId, schema.BuildPath.Id)))
+                    {
                         throw new InvalidDataException("Embedded packing requires the canonical authored LoadPath and a private BuildPath profile reference.");
+                    }
                     original.Add((schema.LoadPath, schema.LoadPath.Id));
                     setId.Invoke(schema.LoadPath, new object[] { schema.BuildPath.Id });
                 }
@@ -117,7 +121,9 @@ namespace YLFramework.Resource.Encryption.Editor
             finally
             {
                 foreach (var entry in original)
+                {
                     setId.Invoke(entry.Reference, new object[] { entry.Id });
+                }
             }
         }
 
@@ -125,8 +131,10 @@ namespace YLFramework.Resource.Encryption.Editor
         {
             if ((input.PreviousContentState != null) != (PreviousDelivery != null) ||
                 (PreviousDelivery != null && (string.IsNullOrEmpty(PreviousCatalogPath) || string.IsNullOrEmpty(DeliveryCatalogPath))) ||
-                ProtectedGroups == null || ProtectedGroups.Count == 0 || _original != null)
+                ProtectedGroups == null || ProtectedGroups.Count == 0 || _originalEntries != null)
+            {
                 throw new InvalidDataException("Expected one Addressables builder invocation for the selected delivery mode.");
+            }
             CatalogName = FrozenAddressablesRoutes.CatalogName;
 #if YL_ADDRESSABLES_5
             string expectedInputName = Path.GetFileNameWithoutExtension(CatalogName);
@@ -141,15 +149,21 @@ namespace YLFramework.Resource.Encryption.Editor
             try
             {
                 if (PreviousDelivery != null)
+                {
                     _previousCatalog = FrozenAddressablesRoutes.CreateLocator(ReadCatalog(PreviousCatalogPath));
+                }
                 TResult result = base.DoBuild<TResult>(input, context);
                 if (result is AddressablesPlayerBuildResult built && string.IsNullOrEmpty(built.Error))
                 {
-                    if (_original == null || _bundles.Count != _original.Count ||
+                    if (_originalEntries == null || _bundles.Count != _originalEntries.Count ||
                         ProtectedGroups.Any(group => !_bundles.Values.Any(bundle => bundle.Binding?.GroupGuid == group.Guid)))
+                    {
                         throw new InvalidDataException("Official Addressables builder did not produce the attributed protected and ordinary Bundle inventory.");
+                    }
                     if (PreviousDelivery != null)
+                    {
                         FinalizeUpdateCatalog();
+                    }
                     RoutesSha256 = FreezeRoutes();
                 }
                 return result;
@@ -163,8 +177,10 @@ namespace YLFramework.Resource.Encryption.Editor
         protected override string ConstructAssetBundleName(AddressableAssetGroup group, BundledAssetGroupSchema schema,
             BundleDetails info, string name)
         {
-            if (_original == null)
+            if (_originalEntries == null)
+            {
                 CaptureSbpRoutes();
+            }
 
             string filename = base.ConstructAssetBundleName(group, schema, info, name);
             if (Versioned && (filename.Length > 64 || filename.Any(character =>
@@ -177,16 +193,21 @@ namespace YLFramework.Resource.Encryption.Editor
                 filename = "yl-" + Hash128.Compute(logicalName) + suffix + ".bundle";
             }
             string internalName = Path.GetFileNameWithoutExtension(info.FileName);
-            if (!_originalKeys.TryGetValue(internalName, out string originalKey) || !_original.TryGetValue(originalKey, out var source) ||
+            if (!_originalKeys.TryGetValue(internalName, out string originalKey) ||
+                !_originalEntries.TryGetValue(originalKey, out var source) ||
                 (group != null && source.Group != group) || source.Group.GetSchema<BundledAssetGroupSchema>() != schema ||
                 !_filenames.Add(filename))
+            {
                 throw new InvalidDataException("Cannot uniquely attribute official Bundle " + filename + " to its SBP group and internal name.");
+            }
             CheckBundleLeaf(filename);
             var location = source.Entry;
             string normalizedId = location.InternalId.Replace('\\', '/');
             string loadPrefix = NormalizeLoadPrefix(schema.LoadPath.GetValue(source.Group.Settings));
             if (normalizedId != loadPrefix + originalKey || location.Provider != schema.GetBundleCachedProviderId())
+            {
                 throw new InvalidDataException("Bundle options or source route differ from the original SBP location: " + internalName);
+            }
 
             EncryptedBundleBinding binding = null;
             string hash = info.Hash.ToString();
@@ -197,11 +218,15 @@ namespace YLFramework.Resource.Encryption.Editor
                 string suffix = "_" + hash + ".bundle";
                 if (!filename.EndsWith(suffix, StringComparison.Ordinal) || ProtectedGroups.Contains(source.Group) ||
                     !FrozenAddressablesRoutes.IsStockLocalBundle(loadPrefix + filename, location.Provider))
+                {
                     throw new InvalidDataException("The ordinary local NoHash Bundle has an unexpected Addressables builder name: " + filename);
+                }
                 installedName = filename.Substring(0, filename.Length - suffix.Length) + ".bundle";
                 CheckBundleLeaf(installedName);
                 if (!_filenames.Add(installedName))
+                {
                     throw new InvalidDataException("The final ordinary local Bundle filename collides: " + installedName);
+                }
             }
             string expectedId = loadPrefix + installedName;
             if (ProtectedGroups.Contains(source.Group))
@@ -209,12 +234,16 @@ namespace YLFramework.Resource.Encryption.Editor
                 if (group == null || !(location.Data is AssetBundleRequestOptions options) || options.BundleName != internalName ||
                     options.BundleSize <= 0 || !FrozenAddressablesRoutes.NoUnityCacheVersion(options.Hash) ||
                     options.UseUnityWebRequestForLocalBundles)
+                {
                     throw new InvalidDataException("A protected Bundle needs official requested-asset options and a non-shared authoring group.");
+                }
                 var auth = group.GetSchema<EncryptedBundleGroupSchema>();
                 string expectedPrefix = auth.DeliveryMode == EncryptedBundleDeliveryMode.Embedded
                     ? FrozenAddressablesRoutes.EmbeddedPrefix : ReleasePrefix;
                 if (loadPrefix != expectedPrefix)
+                {
                     throw new InvalidDataException("Protected Bundle LoadPath changed before official packing: " + group.Name);
+                }
                 binding = new EncryptedBundleBinding(ApplicationNamespace, ReleaseId, ReleasePrefix, auth.DeliveryMode, group.Guid,
                     internalName, hash, location.Provider, filename, auth.KeyId, options.BundleSize, new string('0', 64), Loopback);
                 expectedId = binding.SourceId;
@@ -223,7 +252,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 options.BundleSize = checked((uint)EncryptedBundleBinding.GetCipherLength(binding.PlainLength));
 #if !YL_ADDRESSABLES_5
                 if (PreviousDelivery == null)
+                {
                     SplitTransferAndMount(location, binding);
+                }
 #endif
             }
             else
@@ -231,10 +262,14 @@ namespace YLFramework.Resource.Encryption.Editor
 #if YL_ADDRESSABLES_5
                 // 混合下载时官方在跳过本地项前也会先检查请求选项。
                 if (location.Data == null && FrozenAddressablesRoutes.IsStockLocalBundle(expectedId, location.Provider))
+                {
                     location.Data = new AssetBundleRequestOptions { BundleName = internalName };
+                }
 #endif
                 if (!(location.Data is AssetBundleRequestOptions ordinary) || ordinary.BundleName != internalName)
+                {
                     throw new InvalidDataException("A stock Bundle has no attributable official options: " + filename);
+                }
             }
 
             var packed = new PackedBundle(source.Group.Guid, group == null, originalKey, installedName, filename, hash,
@@ -254,7 +289,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 packed.SbpSha256 = AuthenticatedBundleStream.Hash(bytes, default);
             }
             if (!_bundles.TryAdd(internalName, packed))
+            {
                 throw new InvalidDataException("Duplicate official internal Bundle name: " + internalName);
+            }
             return filename;
         }
 
@@ -276,11 +313,13 @@ namespace YLFramework.Resource.Encryption.Editor
             }
             foreach (var packed in _bundles.Values)
             {
-                var location = _original[packed.OriginalKey].Entry;
+                var location = _originalEntries[packed.OriginalKey].Entry;
                 string id = FrozenAddressablesRoutes.CanonicalId(location.InternalId, Addressables.RuntimePath);
                 if (!(location.Data is AssetBundleRequestOptions options) || options.BundleName != packed.InternalName ||
                     location.Provider != packed.ProviderId || !Equals(location.Keys[0], packed.CatalogKey))
+                {
                     throw new InvalidDataException("Official update retained Bundle metadata that differs from the audited SBP inventory: " + id);
+                }
                 location.Keys.RemoveRange(1, location.Keys.Count - 1);
                 if (packed.Binding == null)
                 {
@@ -292,26 +331,36 @@ namespace YLFramework.Resource.Encryption.Editor
                         string previousNode = FrozenAddressablesRoutes.Node(previous.InternalId, previous.ProviderId,
                             previous.ResourceType, previous.Data, Addressables.RuntimePath);
                         if (previousNode != Node(location))
+                        {
                             throw new InvalidDataException("Official update changed ordinary Bundle metadata at an immutable A route: " + id);
+                        }
                         packed.RetainedOrdinaryRoute = id;
                         packed.ReportSourceId = id;
                     }
                     else if (id != packed.SourceId)
+                    {
                         throw new InvalidDataException("Official update retained a different ordinary Bundle than the audited SBP result: " + id);
+                    }
                     continue;
                 }
                 var binding = packed.Binding;
                 if (options.BundleSize != EncryptedBundleBinding.GetCipherLength(binding.PlainLength))
+                {
                     throw new InvalidDataException("Official update changed the protected Bundle length: " + id);
+                }
                 if (priorByGroupPath.TryGetValue(binding.GroupPath, out var original) && original.Binding.BundleHash == binding.BundleHash)
+                {
                     packed.Retained = original;
+                }
                 if (id != packed.SourceId)
                 {
                     if (!prior.TryGetValue(id, out var retained) || retained.Binding.GroupGuid != binding.GroupGuid ||
                         retained.Binding.BundleName != binding.BundleName || retained.Binding.BundleHash != binding.BundleHash ||
                         retained.Binding.RelativePath != binding.RelativePath || retained.Binding.Mode != binding.Mode ||
                         retained.Binding.PlainLength != binding.PlainLength)
+                    {
                         throw new InvalidDataException("Official update retained protected content that differs from the audited SBP result: " + id);
+                    }
                     packed.Retained = retained;
                 }
                 packed.ReportSourceId = id;
@@ -330,9 +379,13 @@ namespace YLFramework.Resource.Encryption.Editor
             foreach (object key in locator.Keys)
             {
                 if (!locator.Locate(key, typeof(object), out var locations) || locations.Count == 0)
+                {
                     throw new InvalidDataException("An official update Catalog alias has no location.");
+                }
                 if (locations.All(location => FrozenAddressablesRoutes.IsBundle(location.ResourceType)))
+                {
                     continue;
+                }
                 for (int index = 0; index < locations.Count; index++)
                 {
                     var asset = locations[index];
@@ -341,7 +394,9 @@ namespace YLFramework.Resource.Encryption.Editor
                 }
             }
             if (FrozenAddressablesRoutes.Digest(rows) != FreezeRoutes())
+            {
                 throw new InvalidDataException("Official update changed the audited SBP asset routes or dependency graph.");
+            }
 
             string LocationNode(IResourceLocation location) => FrozenAddressablesRoutes.Node(location.InternalId, location.ProviderId,
                 location.ResourceType, location.Data, Addressables.RuntimePath);
@@ -349,7 +404,8 @@ namespace YLFramework.Resource.Encryption.Editor
 
         private void CaptureSbpRoutes()
         {
-            _original = new Dictionary<string, (AddressableAssetGroup, ContentCatalogDataEntry)>(StringComparer.Ordinal);
+            _originalEntries =
+                new Dictionary<string, (AddressableAssetGroup, ContentCatalogDataEntry)>(StringComparer.Ordinal);
             _originalKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var owners = new Dictionary<string, AddressableAssetGroup>(StringComparer.Ordinal);
             foreach (var pair in _context.assetGroupToBundles)
@@ -357,18 +413,24 @@ namespace YLFramework.Resource.Encryption.Editor
                 foreach (string key in pair.Value)
                 {
                     if (!owners.TryAdd(key, pair.Key) || (_context.bundleToAssetGroup.TryGetValue(key, out string guid) && guid != pair.Key.Guid))
+                    {
                         throw new InvalidDataException("Conflicting official SBP Bundle group ownership: " + key);
+                    }
                 }
             }
             foreach (var entry in _context.locations.Where(entry => entry.ResourceType == typeof(IAssetBundleResource)))
             {
                 if (entry.Keys.Count != 1 || !(entry.Keys[0] is string key) || entry.Dependencies.Count != 0 ||
-                    !owners.TryGetValue(key, out var owner) || !_original.TryAdd(key, (owner, entry)) ||
+                    !owners.TryGetValue(key, out var owner) || !_originalEntries.TryAdd(key, (owner, entry)) ||
                     !_originalKeys.TryAdd(Path.GetFileNameWithoutExtension(key), key))
+                {
                     throw new InvalidDataException("Ambiguous or unattributed official SBP Bundle location.");
+                }
             }
-            if (_original.Count != owners.Count)
+            if (_originalEntries.Count != owners.Count)
+            {
                 throw new InvalidDataException("SBP Bundle owners and Bundle locations do not agree.");
+            }
 
             _dependencies = new Dictionary<ContentCatalogDataEntry, ContentCatalogDataEntry[]>();
             _keys = new Dictionary<ContentCatalogDataEntry, object[]>();
@@ -380,21 +442,39 @@ namespace YLFramework.Resource.Encryption.Editor
                     var stock = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray();
                     if (PlayerScenes == null || !stock.SequenceEqual(PlayerScenes, StringComparer.Ordinal) ||
                         (sceneIndex = Array.FindIndex(stock, path => FrozenAddressablesRoutes.BuiltInSceneId(path) == entry.InternalId)) < 0)
+                    {
                         throw new InvalidDataException("Built-in scene aliases require the selected Player scenes in enabled Build Settings order.");
+                    }
                 }
                 else if (!FrozenAddressablesRoutes.IsSupportedAssetProvider(entry.Provider, entry.Dependencies.Count))
+                {
                     throw new InvalidDataException("An asset route uses an unsupported provider: " + entry.InternalId + " [" + entry.Provider + "].");
+                }
 
                 foreach (object key in entry.Keys)
+                {
                     FrozenAddressablesRoutes.CheckAlias(key, sceneIndex);
+                }
                 if (entry.Keys.Count != entry.Keys.Distinct().Count())
+                {
                     throw new InvalidDataException("Duplicate alias on official asset route: " + entry.InternalId);
+                }
                 _keys.Add(entry, entry.Keys.ToArray());
-                _dependencies.Add(entry, entry.Dependencies.Select(key => key is string bundle && _original.TryGetValue(bundle, out var dependency)
-                    ? dependency.Entry : throw new InvalidDataException("Only official flat Bundle dependencies are supported.")).ToArray());
+                var dependencies = entry.Dependencies.Select(key =>
+                {
+                    if (key is string bundle && _originalEntries.TryGetValue(bundle, out var dependency))
+                    {
+                        return dependency.Entry;
+                    }
+                    throw new InvalidDataException("Only official flat Bundle dependencies are supported.");
+                }).ToArray();
+                _dependencies.Add(entry, dependencies);
             }
-            _assets = _context.GuidToCatalogLocation.ToDictionary(pair => pair.Key.ToString(), pair => pair.Value.Select(entry =>
-                new AssetRoute(entry.InternalId, _keys[entry], entry.Dependencies.Cast<string>().ToArray())).ToArray(), StringComparer.Ordinal);
+            _assets = _context.GuidToCatalogLocation.ToDictionary(
+                pair => pair.Key.ToString(),
+                pair => pair.Value.Select(entry => new AssetRoute(entry.InternalId, _keys[entry],
+                    entry.Dependencies.Cast<string>().ToArray())).ToArray(),
+                StringComparer.Ordinal);
         }
 
         private static string[] ReadGraph(Dictionary<string, List<string>> graph, string key) => graph.TryGetValue(key, out var names)
@@ -410,16 +490,22 @@ namespace YLFramework.Resource.Encryption.Editor
                 var dependencies = _dependencies[asset];
                 int index = Array.IndexOf(dependencies, transfer);
                 if (index < 0)
+                {
                     continue;
+                }
                 int catalogIndex = asset.Dependencies.IndexOf(transfer.Keys[0]);
                 if (catalogIndex != index || Array.LastIndexOf(dependencies, transfer) != index)
+                {
                     throw new InvalidDataException("Cannot split the official protected Bundle dependency: " + binding.GroupPath);
+                }
                 asset.Dependencies.Insert(index + 1, id);
                 _dependencies[asset] = dependencies.Take(index + 1).Append(mount).Concat(dependencies.Skip(index + 1)).ToArray();
                 hasOwner = true;
             }
             if (!hasOwner)
+            {
                 throw new InvalidDataException("A protected Bundle has no supported asset route: " + binding.GroupPath);
+            }
             _context.locations.Add(mount);
         }
 
@@ -433,12 +519,16 @@ namespace YLFramework.Resource.Encryption.Editor
             {
                 string identity = Node(asset);
                 if (!uniqueAssets.Add(identity))
+                {
                     throw new InvalidDataException("Ambiguous official asset location identity: " + asset.InternalId);
+                }
                 string[] depends = _dependencies[asset].Select(Node).ToArray();
                 foreach (object key in _keys[asset])
                 {
                     if (key is string alias && bundleKeys.Contains(alias))
+                    {
                         throw new InvalidDataException("An asset key collides with an official Bundle key: " + alias);
+                    }
                     counts.TryGetValue(key, out int index);
                     rows.Add(FrozenAddressablesRoutes.Row(key, index, identity, depends));
                     counts[key] = index + 1;
@@ -471,13 +561,17 @@ namespace YLFramework.Resource.Encryption.Editor
             var actual = FrozenAddressablesRoutes.CheckCatalog(locator, _bundles.Values.Where(bundle => bundle.Binding != null)
                 .Select(bundle => bundle.Binding), RoutesSha256, scenes.Select(FrozenAddressablesRoutes.BuiltInSceneId).ToArray(), Addressables.RuntimePath);
             if (actual.Count != _bundles.Count + _bundles.Values.Count(bundle => bundle.Binding != null))
+            {
                 throw new InvalidDataException("The serialized Catalog and official Bundle inventory do not agree.");
+            }
             foreach (var bundle in _bundles.Values)
             {
                 if (!actual.TryGetValue(bundle.DeliverySourceId, out var location) || location.PrimaryKey != bundle.CatalogKey ||
                     location.ProviderId != bundle.ProviderId || !(location.Data is AssetBundleRequestOptions options) ||
                     options.BundleName != bundle.InternalName)
+                {
                     throw new InvalidDataException("A serialized Bundle route differs from its official result: " + bundle.DeliverySourceId);
+                }
             }
             return actual;
         }
@@ -508,7 +602,9 @@ namespace YLFramework.Resource.Encryption.Editor
         internal static void CheckBundleLeaf(string filename)
         {
             if (!filename.EndsWith(".bundle", StringComparison.Ordinal) || filename != Path.GetFileName(filename))
+            {
                 throw new InvalidDataException("Nested or invalid official Bundle filename: " + filename);
+            }
             EncryptedBundleBinding.Token(filename, "official Bundle filename");
             ProtectedAssetAudit.CheckWindowsLeaf(filename);
         }
@@ -527,8 +623,8 @@ namespace YLFramework.Resource.Encryption.Editor
             internal readonly string SourceId;
             internal readonly string ProviderId;
             internal readonly EncryptedBundleBinding Binding;
-            internal readonly string[] Immediate;
-            internal readonly string[] Expanded;
+            internal readonly string[] DirectDependencyKeys;
+            internal readonly string[] ExpandedDependencyKeys;
             internal string ReportSourceId;
             internal EncryptedBundleRecord Retained;
             internal IResourceLocation PreviousOrdinary;
@@ -539,7 +635,7 @@ namespace YLFramework.Resource.Encryption.Editor
             internal string DeliverySourceId => RetainedOrdinaryRoute ?? SourceId;
 
             internal PackedBundle(string groupGuid, bool isShared, string originalKey, string fileName, string catalogKey, string hash,
-                string sourceId, string providerId, EncryptedBundleBinding binding, string[] immediate, string[] expanded)
+                string sourceId, string providerId, EncryptedBundleBinding binding, string[] directDependencyKeys, string[] expandedDependencyKeys)
             {
                 GroupGuid = groupGuid;
                 IsShared = isShared;
@@ -551,8 +647,8 @@ namespace YLFramework.Resource.Encryption.Editor
                 ReportSourceId = sourceId;
                 ProviderId = providerId;
                 Binding = binding;
-                Immediate = immediate;
-                Expanded = expanded;
+                DirectDependencyKeys = directDependencyKeys;
+                ExpandedDependencyKeys = expandedDependencyKeys;
             }
         }
 

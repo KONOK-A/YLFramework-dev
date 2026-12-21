@@ -107,13 +107,17 @@ namespace YLFramework.Resource.Encryption
         private static IDisposable PinCacheRoot(string root, string excludedRoot)
         {
             if (excludedRoot == null)
+            {
                 return OwnedWindowsFiles.PinDirectory(root, create: true);
+            }
             using var installed = OwnedWindowsFiles.InspectDirectory(excludedRoot, out string installedPath);
             using var expected = OwnedWindowsFiles.InspectDirectory(root, out string expectedPath);
             static string Prefix(string path) => path.TrimEnd('\\') + "\\";
             if (Prefix(installedPath).StartsWith(Prefix(expectedPath), StringComparison.OrdinalIgnoreCase) ||
                 Prefix(expectedPath).StartsWith(Prefix(installedPath), StringComparison.OrdinalIgnoreCase))
+            {
                 throw new InvalidDataException("The protected cache must not overlap this version's installed content.");
+            }
             using var created = OwnedWindowsFiles.PinDirectory(root, create: true);
             var actual = OwnedWindowsFiles.InspectDirectory(root, out string actualPath);
             if (!string.Equals(expectedPath, actualPath, StringComparison.OrdinalIgnoreCase))
@@ -148,16 +152,20 @@ namespace YLFramework.Resource.Encryption
 
         internal static bool IsTemporaryName(string name)
         {
-            const string suffix = ".part";
-            return name.Length == TemporaryPrefix.Length + 32 + suffix.Length &&
-                name.StartsWith(TemporaryPrefix, StringComparison.Ordinal) && name.EndsWith(suffix, StringComparison.Ordinal) &&
+            const string TemporarySuffix = ".part";
+            return name.Length == TemporaryPrefix.Length + 32 + TemporarySuffix.Length &&
+                name.StartsWith(TemporaryPrefix, StringComparison.Ordinal) &&
+                    name.EndsWith(TemporarySuffix, StringComparison.Ordinal) &&
                 Guid.TryParseExact(name.Substring(TemporaryPrefix.Length, 32), "N", out _);
         }
 
         internal (Dictionary<string, FileIdentity> Parts, long Revision, bool IsOpen) SnapshotActiveParts()
         {
             lock (_gate)
-                return (new Dictionary<string, FileIdentity>(_activeParts, _activeParts.Comparer), _transferRevision, _closing == null);
+            {
+                return (new Dictionary<string, FileIdentity>(_activeParts, _activeParts.Comparer),
+                    _transferRevision, _closing == null);
+            }
         }
 
         private void Scan(CancellationToken token)
@@ -166,24 +174,35 @@ namespace YLFramework.Resource.Encryption
             {
                 token.ThrowIfCancellationRequested();
                 if (!proof.EndsWith(TransferProofSuffix, StringComparison.Ordinal))
+                {
                     continue;
+                }
                 string file = proof.Substring(0, proof.Length - TransferProofSuffix.Length);
                 if (IsTemporaryName(Path.GetFileName(file)))
+                {
                     ReclaimTransfer(file, proof, token);
+                }
             }
             foreach (var record in _description)
             {
                 token.ThrowIfCancellationRequested();
                 if (_entries.ContainsKey(record.CipherSha256))
+                {
                     continue;
+                }
                 var entry = new Entry { Path = Path.Combine(_root, record.CipherSha256 + ".bin") };
                 _entries.Add(record.CipherSha256, entry);
                 try
                 {
                     if (CheckExisting(entry.Path, record, token))
+                    {
                         entry.State = EntryState.Available;
+                    }
                 }
-                catch (EncryptedBundleIntegrityException) { entry.State = EntryState.Invalidated; }
+                catch (EncryptedBundleIntegrityException)
+                {
+                    entry.State = EntryState.Invalidated;
+                }
             }
         }
 
@@ -193,12 +212,16 @@ namespace YLFramework.Resource.Encryption
             {
                 using var proof = OwnedWindowsFiles.OpenRemovalPinned(proofPath);
                 if (ReadTransferProof(proof) is not FileIdentity identity)
+                {
                     return;
+                }
                 try
                 {
                     using var part = OwnedWindowsFiles.OpenRemovalPinned(file);
                     if (OwnedWindowsFiles.ReadFileIdentity(part) != identity)
+                    {
                         return;
+                    }
                     token.ThrowIfCancellationRequested();
                     OwnedWindowsFiles.DeleteOpen(part);
                 }
@@ -222,16 +245,23 @@ namespace YLFramework.Resource.Encryption
                 using var proof = OwnedWindowsFiles.ReadPinned(partPath + TransferProofSuffix);
                 return ReadTransferProof(proof);
             }
-            catch (FileNotFoundException) { return null; }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
         }
 
         private static FileIdentity? ReadTransferProof(FileStream proof)
         {
             if (proof.Length != TransferProofBytes)
+            {
                 return null;
+            }
             using var reader = new BinaryReader(proof, Encoding.UTF8, leaveOpen: true);
             if (reader.ReadUInt32() != TransferProofFormat)
+            {
                 return null;
+            }
             return (reader.ReadUInt64(), reader.ReadUInt32(), reader.ReadUInt64());
         }
 
@@ -256,8 +286,14 @@ namespace YLFramework.Resource.Encryption
                 {
                     OwnedWindowsFiles.DeleteOpen(proof);
                 }
-                catch (Exception cleanup) { throw new AggregateException("Transfer provenance write and cleanup both failed.", error, cleanup); }
-                finally { proof.Dispose(); }
+                catch (Exception cleanup)
+                {
+                    throw new AggregateException("Transfer provenance write and cleanup both failed.", error, cleanup);
+                }
+                finally
+                {
+                    proof.Dispose();
+                }
                 throw;
             }
         }
@@ -279,12 +315,16 @@ namespace YLFramework.Resource.Encryption
             Action<TransferProgress> reportProgress = null)
         {
             if (observer.IsCancellationRequested)
+            {
                 return Task.FromCanceled(observer);
+            }
             Attempt attempt;
             lock (_gate)
             {
                 if (_closing != null)
+                {
                     throw new ObjectDisposedException(nameof(EncryptedBundleCache));
+                }
                 var entry = GetEntry(record);
                 attempt = entry.Current;
                 if (attempt == null || attempt.Ready.Task.IsCompleted)
@@ -300,7 +340,10 @@ namespace YLFramework.Resource.Encryption
         private static Attempt NewAttempt(Entry entry, EncryptedBundleRecord record)
         {
             var attempt = entry.Current = new Attempt(entry, record);
-            _ = attempt.Ready.Task.ContinueWith(done => { _ = done.Exception; }, CancellationToken.None,
+            _ = attempt.Ready.Task.ContinueWith(done =>
+            {
+                _ = done.Exception;
+            }, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             return attempt;
         }
@@ -308,7 +351,9 @@ namespace YLFramework.Resource.Encryption
         private Entry GetEntry(EncryptedBundleRecord record)
         {
             if (!_description.Contains(record))
+            {
                 throw new InvalidOperationException("Bundle is not in the frozen description.");
+            }
             return _entries[record.CipherSha256];
         }
 
@@ -321,7 +366,9 @@ namespace YLFramework.Resource.Encryption
                     attempt.Progress.SetTotalBytes(0);
                 }
                 else
+                {
                     await DownloadMissingAsync(entry, record, attempt, token).ConfigureAwait(false);
+                }
                 PublishHit(entry, attempt);
             }
             catch (Exception error)
@@ -335,7 +382,9 @@ namespace YLFramework.Resource.Encryption
             lock (_gate)
             {
                 if (entry.Current == attempt)
+                {
                     entry.State = EntryState.Available;
+                }
             }
             attempt.Ready.TrySetResult(true);
         }
@@ -343,27 +392,38 @@ namespace YLFramework.Resource.Encryption
         private Exception ResolveFailure(Entry entry, EncryptedBundleRecord record, Attempt attempt, Exception error, CancellationToken token)
         {
             if (error is FileNotFoundException)
+            {
                 error = new EncryptedBundleIntegrityException("Ciphertext disappeared before authentication.", error);
+            }
             if (error is not EncryptedBundleIntegrityException)
+            {
                 return error;
+            }
             lock (_gate)
             {
                 if (entry.Current != attempt)
+                {
                     return error;
+                }
                 entry.State = EntryState.Invalidated;
             }
             try
             {
                 RemoveOnlyIfDamaged(entry.Path, record, token);
             }
-            catch (Exception cleanup) { return new AggregateException("Ciphertext validation and cache cleanup both failed.", error, cleanup); }
+            catch (Exception cleanup)
+            {
+                return new AggregateException("Ciphertext validation and cache cleanup both failed.", error, cleanup);
+            }
             return error;
         }
 
         private Task DownloadMissingAsync(Entry entry, EncryptedBundleRecord record, Attempt attempt, CancellationToken token)
         {
             if (attempt.HadHit)
+            {
                 throw new EncryptedBundleIntegrityException("A previously verified ciphertext disappeared.");
+            }
             attempt.Progress.SetTotalBytes(record.CipherLength);
             return DownloadAsync(entry.Path, record, attempt.Progress, token);
         }
@@ -372,27 +432,37 @@ namespace YLFramework.Resource.Encryption
             CancellationToken token = default, Action<TransferProgress> reportProgress = null)
         {
             if (token.IsCancellationRequested)
+            {
                 return Task.FromCanceled<AuthenticatedBundleStream>(token);
+            }
             Attempt attempt;
             Task<AuthenticatedBundleStream> work;
             lock (_gate)
             {
                 if (_closing != null)
+                {
                     throw new ObjectDisposedException(nameof(EncryptedBundleCache));
+                }
                 var entry = GetEntry(record);
                 attempt = entry.Current;
                 // 预下载与挂载共享同一轮文件准备，但每次挂载都需要独立的读取流，关闭时也必须等所有挂载工作结束。
-                bool begins = attempt == null || attempt.Ready.Task.IsCompleted;
-                if (begins)
+                bool startsPreparation = attempt == null || attempt.Ready.Task.IsCompleted;
+                if (startsPreparation)
+                {
                     attempt = NewAttempt(entry, record);
-                work = Task.Run(() => MountCoreAsync(entry, record, keys, attempt, begins, token));
-                if (begins)
+                }
+                work = Task.Run(() => MountCoreAsync(entry, record, keys, attempt, startsPreparation, token));
+                if (startsPreparation)
+                {
                     attempt.Work = work;
+                }
                 _mountWork.Add(work);
                 _ = work.ContinueWith(done =>
                 {
                     lock (_gate)
+                    {
                         _mountWork.Remove(done);
+                    }
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
             reportProgress?.Invoke(attempt.Progress);
@@ -400,12 +470,14 @@ namespace YLFramework.Resource.Encryption
         }
 
         private async Task<AuthenticatedBundleStream> MountCoreAsync(Entry entry, EncryptedBundleRecord record,
-            IEncryptedBundleKeySource keys, Attempt attempt, bool begins, CancellationToken observer)
+            IEncryptedBundleKeySource keys, Attempt attempt, bool startsPreparation, CancellationToken observer)
         {
             var lifetime = _lifetime.Token;
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(observer, lifetime);
-            if (!begins)
+            if (!startsPreparation)
+            {
                 await ObserveAsync(attempt.Ready.Task, linked.Token).ConfigureAwait(false);
+            }
             try
             {
                 FileStream file;
@@ -413,7 +485,7 @@ namespace YLFramework.Resource.Encryption
                 {
                     file = OwnedWindowsFiles.ReadPinned(entry.Path);
                 }
-                catch (FileNotFoundException) when (begins)
+                catch (FileNotFoundException) when (startsPreparation)
                 {
                     await DownloadMissingAsync(entry, record, attempt, lifetime).ConfigureAwait(false);
                     file = OwnedWindowsFiles.ReadPinned(entry.Path);
@@ -422,18 +494,24 @@ namespace YLFramework.Resource.Encryption
                 return AuthenticatedBundleStream.OpenVerified(file, record, keys, linked.Token, bytes =>
                 {
                     RecordVerifiedCipherHash(bytes);
-                    if (begins && attempt.Progress.DownloadedBytes == 0)
+                    if (startsPreparation && attempt.Progress.DownloadedBytes == 0)
+                    {
                         attempt.Progress.SetTotalBytes(0);
+                    }
                     PublishHit(entry, attempt);
-                }, begins ? lifetime : linked.Token);
+                }, startsPreparation ? lifetime : linked.Token);
             }
             catch (Exception error)
             {
                 var failure = ResolveFailure(entry, record, attempt, error, lifetime);
-                if (begins)
+                if (startsPreparation)
+                {
                     attempt.Ready.TrySetException(failure);
+                }
                 if (failure == error)
+                {
                     throw;
+                }
                 throw failure;
             }
         }
@@ -445,9 +523,14 @@ namespace YLFramework.Resource.Encryption
             {
                 open = OwnedWindowsFiles.ReadPinned(path);
             }
-            catch (FileNotFoundException) { return false; }
+            catch (FileNotFoundException)
+            {
+                return false;
+            }
             using (open)
+            {
                 RecordVerifiedCipherHash(AuthenticatedBundleStream.ValidateCipher(open, record, token));
+            }
             return true;
         }
 
@@ -460,14 +543,20 @@ namespace YLFramework.Resource.Encryption
             {
                 isolated = OwnedWindowsFiles.OpenRemovalPinned(path);
             }
-            catch (FileNotFoundException) { return; }
+            catch (FileNotFoundException)
+            {
+                return;
+            }
             using (isolated)
             {
                 try
                 {
                     AuthenticatedBundleStream.ValidateCipher(isolated, record, token);
                 }
-                catch (EncryptedBundleIntegrityException) { OwnedWindowsFiles.DeleteOpen(isolated); }
+                catch (EncryptedBundleIntegrityException)
+                {
+                    OwnedWindowsFiles.DeleteOpen(isolated);
+                }
             }
         }
 
@@ -496,7 +585,10 @@ namespace YLFramework.Resource.Encryption
                     {
                         OwnedWindowsFiles.DeleteOpen(part);
                     }
-                    catch (Exception cleanup) { throw new AggregateException("Transfer initialization and temporary cleanup both failed.", error, cleanup); }
+                    catch (Exception cleanup)
+                    {
+                        throw new AggregateException("Transfer initialization and temporary cleanup both failed.", error, cleanup);
+                    }
                     throw;
                 }
                 lock (_gate)
@@ -528,8 +620,12 @@ namespace YLFramework.Resource.Encryption
                     }
                 }
                 using (proof)
+                {
                     if (proof != null)
+                    {
                         RemoveProofForMissingPart(name, proof);
+                    }
+                }
             }
         }
 
@@ -541,7 +637,10 @@ namespace YLFramework.Resource.Encryption
                 {
                     File.GetAttributes(path);
                 }
-                catch (FileNotFoundException) { OwnedWindowsFiles.DeleteOpen(proof); }
+                catch (FileNotFoundException)
+                {
+                    OwnedWindowsFiles.DeleteOpen(proof);
+                }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -584,7 +683,10 @@ namespace YLFramework.Resource.Encryption
             {
                 return await input.ReadAsync(buffer, 0, take, deadline.Token).ConfigureAwait(false);
             }
-            finally { deadline.CancelAfter(Timeout.InfiniteTimeSpan); }
+            finally
+            {
+                deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+            }
         }
 
         internal static async Task<long> CommitCipherAsync(Stream input, FileStream part, string final, EncryptedBundleRecord row,
@@ -602,11 +704,15 @@ namespace YLFramework.Resource.Encryption
                         ? await input.ReadAsync(buffer, 0, take, transfer).ConfigureAwait(false)
                         : await ReadCiphertextAsync(input, buffer, take, readDeadline, _readInactivity).ConfigureAwait(false);
                     if (count == 0)
+                    {
                         break;
+                    }
                     received?.Invoke(part, count);
                     length += count;
                     if (length > row.CipherLength)
+                    {
                         throw new EncryptedBundleIntegrityException("Download exceeded the frozen ciphertext length.");
+                    }
                     part.Write(buffer, 0, count);
                     progress?.SetDownloadedBytes(length);
                 }
@@ -622,7 +728,10 @@ namespace YLFramework.Resource.Encryption
                 {
                     OwnedWindowsFiles.DeleteOpen(part);
                 }
-                catch (Exception cleanup) { throw new AggregateException("Ciphertext transfer and temporary cleanup both failed.", error, cleanup); }
+                catch (Exception cleanup)
+                {
+                    throw new AggregateException("Ciphertext transfer and temporary cleanup both failed.", error, cleanup);
+                }
                 throw;
             }
         }
@@ -659,7 +768,10 @@ namespace YLFramework.Resource.Encryption
             {
                 await Task.WhenAll(pending).ConfigureAwait(false);
             }
-            catch (Exception) { /* 共享操作各自保留错误，此处只等待全部结束再释放缓存。 */ }
+            catch (Exception)
+            {
+                // 共享操作各自保留错误，此处只等待全部结束再释放缓存。
+            }
             finally
             {
                 _http.Dispose();
