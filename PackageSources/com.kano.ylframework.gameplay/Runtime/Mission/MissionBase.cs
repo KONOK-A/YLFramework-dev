@@ -93,14 +93,14 @@ namespace YLFramework.Mission
                     return MissionConfig.conditions[0].Progress;
                 }
 
-                float p = MissionConfig.conditions[0].Progress;
+                float progress = MissionConfig.conditions[0].Progress;
 
                 for (int i = 1; i < MissionConfig.conditions.Count; i++)
                 {
-                    p *= MissionConfig.conditions[i].Progress;
+                    progress *= MissionConfig.conditions[i].Progress;
                 }
 
-                return p;
+                return progress;
             }
         }
 
@@ -253,7 +253,7 @@ namespace YLFramework.Mission
 
             foreach (var condition in MissionConfig.conditions)
             {
-                if (!ConditionIsCanReset(condition))
+                if (!CanResetParameter(condition))
                 {
                     continue;
                 }
@@ -271,9 +271,9 @@ namespace YLFramework.Mission
         }
 
         /// <summary>检查同配表中是否还有其他执行中任务引用该条件的参数。</summary>
-        private bool ConditionIsCanReset(MissionCondition condition)
+        private bool CanResetParameter(MissionCondition condition)
         {
-            List<MissionBase> missions = MissionManager.GetParamRefMission(ConfigNameHash, condition.ParamNameHash);
+            var missions = MissionManager.GetMissionsReferencingParameter(ConfigNameHash, condition.ParamNameHash);
 
             foreach (var mission in missions)
             {
@@ -303,7 +303,7 @@ namespace YLFramework.Mission
                 return;
             }
 
-            ChangeState(state, false);
+            ChangeState(state, triggerEvent: false);
         }
 
         /// <summary>提交状态、切换条件监听，并按需执行状态通知和进入执行中后的完成检查。</summary>

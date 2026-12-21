@@ -104,7 +104,8 @@ namespace YLFramework.Editor.Mission
             EditorGUILayout.EndFoldoutHeaderGroup();
             if (_showCustom)
             {
-                _customList ??= new ReorderableList(_serializedObject, _customData, true, false, true, true)
+                _customList ??= new ReorderableList(_serializedObject, _customData,
+                    draggable: true, displayHeader: false, displayAddButton: true, displayRemoveButton: true)
                 {
                     headerHeight = 0,
                     drawElementCallback = DrawCustomEntry

@@ -59,7 +59,7 @@ namespace YLFramework.Editor.Buff
         private int[] _expandedBeforeFilter;
         private GUIStyle _classificationPopup;
 
-        internal event Action OpenDetails;
+        internal event Action DetailsRequested;
 
         internal string Query => _query;
         internal int? Category => _category;
@@ -285,7 +285,7 @@ namespace YLFramework.Editor.Buff
             if (GetVisibleEffectData(id))
             {
                 SetSelection(new[] { id });
-                OpenDetails?.Invoke();
+                DetailsRequested?.Invoke();
             }
         }
 
@@ -536,7 +536,7 @@ namespace YLFramework.Editor.Buff
             SetSelection(effects.Select(effect => effect.id).ToArray(), TreeViewSelectionOptions.RevealAndFrame);
             if (effects.Count == 1)
             {
-                OpenDetails?.Invoke();
+                DetailsRequested?.Invoke();
             }
         }
 

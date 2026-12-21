@@ -221,7 +221,8 @@ namespace YLFramework.Editor.Buff
         {
             if (_reorderableListType == null)
             {
-                _reorderableListType = new ReorderableList(property.serializedObject, property, false, true, true, true)
+                _reorderableListType = new ReorderableList(property.serializedObject, property,
+                    draggable: false, displayHeader: true, displayAddButton: true, displayRemoveButton: true)
                 {
                     elementHeight = EditorGUIUtility.singleLineHeight + 4,
                     drawHeaderCallback = DrawCategoryHeader,
@@ -284,7 +285,7 @@ namespace YLFramework.Editor.Buff
             var categories = list.serializedProperty;
             try
             {
-                int nextId = NextCategoryId(ReadCategoryIds(categories), ReadEffectIds());
+                int nextId = NextCategoryId(ReadCategoryIds(categories), ReadUsedCategoryIds());
                 int index = categories.arraySize;
                 categories.InsertArrayElementAtIndex(index);
                 var category = categories.GetArrayElementAtIndex(index);
@@ -335,7 +336,7 @@ namespace YLFramework.Editor.Buff
             }
         }
 
-        private IEnumerable<int> ReadEffectIds()
+        private IEnumerable<int> ReadUsedCategoryIds()
         {
             foreach (var effect in ReadEffectReferences(_serializedObject.FindProperty("allEffectDatas")))
             {

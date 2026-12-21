@@ -49,7 +49,8 @@ namespace YLFramework.Editor.Buff
                 throw new InvalidOperationException($"配表不允许创建该类型: {type}");
             }
 
-            return Append(root, 1, _ => (BuffConfigData)ScriptableObject.CreateInstance(type), false, script)[0];
+            return Append(root, 1, _ => (BuffConfigData)ScriptableObject.CreateInstance(type),
+                copy: false, script: script)[0];
         }
 
         /// <summary>接收尚未保存的独立定义，写入本根的目录并保存。禁止借用已持久化的条目。</summary>
@@ -61,10 +62,10 @@ namespace YLFramework.Editor.Buff
         /// <exception cref="System.IO.IOException">目录、条目创建或配表保存失败。</exception>
         /// <exception cref="AggregateException">创建失败且部分新文件无法安全清理。</exception>
         public static int CreateBuffConfigData(BuffConfigData buff, BuffsConfig buffsConfig) =>
-            buffsConfig ? Append(buffsConfig, 1, _ => buff, false, default)[0] : -1;
+            buffsConfig ? Append(buffsConfig, 1, _ => buff, copy: false, script: default)[0] : -1;
 
         internal static int[] Copy(BuffsConfig root, IReadOnlyList<BuffConfigData> sources) =>
-            Append(root, sources.Count, i => UnityEngine.Object.Instantiate(sources[i]), true, default);
+            Append(root, sources.Count, i => UnityEngine.Object.Instantiate(sources[i]), copy: true, script: default);
 
         private static int[] Append(BuffsConfig root, int count, Func<int, BuffConfigData> create, bool copy,
             (string Guid, string FullName) script)
@@ -118,6 +119,6 @@ namespace YLFramework.Editor.Buff
         /// <exception cref="ArgumentException">目录不在 Assets 下或包含非法层级。</exception>
         /// <exception cref="System.IO.IOException">目录无法创建或目标已被占用。</exception>
         public static void CreateAsset(ScriptableObject scriptableObject, string path, bool ping = true) =>
-            DomainAssetOwnership.CreateAsset(scriptableObject, path, ping, true);
+            DomainAssetOwnership.CreateAsset(scriptableObject, path, ping, select: true);
     }
 }

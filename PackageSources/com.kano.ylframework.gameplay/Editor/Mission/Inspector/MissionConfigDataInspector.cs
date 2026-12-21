@@ -203,7 +203,8 @@ namespace YLFramework.Editor.Mission
         {
             if (_rewards == null)
             {
-                _rewards = new ReorderableList(_missionConfigSerializedObject, field, true, true, true, true)
+                _rewards = new ReorderableList(_missionConfigSerializedObject, field,
+                    draggable: true, displayHeader: true, displayAddButton: true, displayRemoveButton: true)
                 {
                     drawHeaderCallback = rect => GUI.Label(rect, "物品 ID 与数量"),
                     drawElementCallback = DrawReward
@@ -264,12 +265,11 @@ namespace YLFramework.Editor.Mission
             _missionConfigSerializedObject = new SerializedObject(data);
             foreach (var field in _missionConfigSerializedObject.GetAllSerializedProperty())
             {
-                if (field.GetAttribute<HideInInspector>() != null)
+                if (!DomainInspectorFields.TryCollectVisibleField(field, _fields))
                 {
-                    field.Dispose();
                     continue;
                 }
-                _fields.Add(field.name, field);
+
                 if (Array.IndexOf(_baseFields, field.name) < 0)
                 {
                     _customFields.Add(field);
@@ -281,12 +281,7 @@ namespace YLFramework.Editor.Mission
         internal void ReleaseSelection()
         {
             _rewards = null;
-            foreach (var field in _fields.Values)
-            {
-                field.Dispose();
-            }
-            _fields.Clear();
-            _customFields.Clear();
+            DomainInspectorFields.ReleaseFields(_fields, _customFields);
             _attributes.Clear();
             _drawers.Clear();
             _missionConfigSerializedObject?.Dispose();

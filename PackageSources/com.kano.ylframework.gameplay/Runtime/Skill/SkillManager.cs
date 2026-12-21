@@ -20,6 +20,10 @@ namespace YLFramework.Skill
     /// </remarks>
     public static class SkillManager
     {
+        private const int UpdatePhase = 0;
+        private const int FixedUpdatePhase = 1;
+        private const int LateUpdatePhase = 2;
+
         // 每次登记创建独立身份，即使回调撤销后登记了相同根和 ID，也不能继续交付旧实例。
         private sealed class Definition
         {
@@ -189,7 +193,11 @@ namespace YLFramework.Skill
                 }
             }
 
-            if (key == null && !_leases.ContainsKey(config) || !_removingConfigs.Add(config))
+            if (key == null && !_leases.ContainsKey(config))
+            {
+                return;
+            }
+            if (!_removingConfigs.Add(config))
             {
                 return;
             }
@@ -601,9 +609,9 @@ namespace YLFramework.Skill
                 return;
             }
 
-            _update = UpdateManager.AddUpdateEvent(() => Dispatch(0));
-            _fixed = UpdateManager.AddFixedUpdateEvent(() => Dispatch(1));
-            _late = UpdateManager.AddLateUpdateEvent(() => Dispatch(2));
+            _update = UpdateManager.AddUpdateEvent(() => Dispatch(UpdatePhase));
+            _fixed = UpdateManager.AddFixedUpdateEvent(() => Dispatch(FixedUpdatePhase));
+            _late = UpdateManager.AddLateUpdateEvent(() => Dispatch(LateUpdatePhase));
         }
 
         /// <summary>分阶段驱动技能，清理已销毁的宿主，跳过不再属于本轮的实例。</summary>
@@ -646,11 +654,11 @@ namespace YLFramework.Skill
                             continue;
                         }
 
-                        if (phase == 0)
+                        if (phase == UpdatePhase)
                         {
                             entry.skill.Update();
                         }
-                        else if (entry.skill.IsReleasing && phase == 1)
+                        else if (entry.skill.IsReleasing && phase == FixedUpdatePhase)
                         {
                             entry.skill.FixedUpdate();
                         }

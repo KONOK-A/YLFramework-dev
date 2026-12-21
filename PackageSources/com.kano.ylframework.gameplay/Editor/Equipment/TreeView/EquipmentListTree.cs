@@ -29,7 +29,7 @@ namespace YLFramework.Editor.Equipment
         private int[] _businessIds = Array.Empty<int>();
         private string[] _names = Array.Empty<string>();
         private bool[] _alive = Array.Empty<bool>();
-        internal event Action OpenDetails;
+        internal event Action DetailsRequested;
         internal int MatchCount => GetRows().Count;
 
         private bool CanWrite => !EditorApplication.isPlayingOrWillChangePlaymode && EquipmentsConfig;
@@ -57,28 +57,28 @@ namespace YLFramework.Editor.Equipment
             _names = new string[datas.Count];
             _alive = new bool[datas.Count];
             // 行标识不用可编辑的业务 ID；空槽或重复引用另分配保留值，使这些槽位仍能独立显示和重排。
-            var reserved = new HashSet<int>(datas.Where(data => data).Select(data => data.GetInstanceID()));
-            var fallback = int.MinValue;
+            var reservedRowIds = new HashSet<int>(datas.Where(data => data).Select(data => data.GetInstanceID()));
+            var fallbackRowId = int.MinValue;
             for (var i = 0; i < datas.Count; i++)
             {
                 var data = datas[i];
-                var id = data ? data.GetInstanceID() : 0;
-                if (id == 0 || _indices.ContainsKey(id))
+                var rowId = data ? data.GetInstanceID() : 0;
+                if (rowId == 0 || _indices.ContainsKey(rowId))
                 {
-                    while (reserved.Contains(fallback) || _indices.ContainsKey(fallback))
+                    while (reservedRowIds.Contains(fallbackRowId) || _indices.ContainsKey(fallbackRowId))
                     {
-                        fallback++;
+                        fallbackRowId++;
                     }
 
-                    id = fallback++;
+                    rowId = fallbackRowId++;
                 }
-                _indices[id] = i;
-                _targets[id] = data;
-                _rowIds[i] = id;
+                _indices[rowId] = i;
+                _targets[rowId] = data;
+                _rowIds[i] = rowId;
                 _alive[i] = data;
                 _businessIds[i] = data ? data.id : 0;
                 _names[i] = data ? data.equipmentName : null;
-                root.AddChild(new TreeViewItem(id, 0, data ? data.id + "  " + data.equipmentName : "（缺失）"));
+                root.AddChild(new TreeViewItem(rowId, 0, data ? data.id + "  " + data.equipmentName : "（缺失）"));
             }
         }
         /// <summary>刷新条目名称、标识和存活状态后绘制装备树。</summary>
@@ -141,7 +141,7 @@ namespace YLFramework.Editor.Equipment
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id });
-            OpenDetails?.Invoke();
+            DetailsRequested?.Invoke();
         }
 
         /// <summary>检查当前选择和行映射能否用于装备重排。</summary>
@@ -175,12 +175,12 @@ namespace YLFramework.Editor.Equipment
         protected override void ContextClickedItem(int id)
         {
             var menu = new GenericMenu();
-            var ids = GetVisibleSelection().ToArray();
-            if (!ids.Contains(id))
+            var rowIds = GetVisibleSelection().ToArray();
+            if (!rowIds.Contains(id))
             {
-                ids = new[] { id };
+                rowIds = new[] { id };
             }
-            var targets = ids.Select(GetDefinition).Where(data => data).ToArray();
+            var targets = rowIds.Select(GetDefinition).Where(data => data).ToArray();
             AddCreationItems(menu, "新建装备/");
             if (targets.Length != 0)
             {
@@ -231,8 +231,9 @@ namespace YLFramework.Editor.Equipment
                 string label = selectedType == typeof(EquipmentConfigData) ? "基础配置" : selectedType.FullName;
                 menu.AddItem(new GUIContent(prefix + label), false, () => RunMutation(() =>
                 {
-                    var id = EquipmentsConfigController.CreateEquipmentConfigData(selectedType, EquipmentsConfig);
-                    SelectAndReveal(new[] { id });
+                    var businessId = EquipmentsConfigController.CreateEquipmentConfigData(
+                        selectedType, EquipmentsConfig);
+                    SelectAndReveal(new[] { businessId });
                 }));
             }
         }
@@ -264,12 +265,12 @@ namespace YLFramework.Editor.Equipment
             {
                 return;
             }
-            var copies = new List<int>();
+            var copiedBusinessIds = new List<int>();
             foreach (var data in targets)
             {
-                copies.Add(EquipmentsConfigController.CopyEquipmentConfigData(data, EquipmentsConfig));
+                copiedBusinessIds.Add(EquipmentsConfigController.CopyEquipmentConfigData(data, EquipmentsConfig));
             }
-            SelectAndReveal(copies);
+            SelectAndReveal(copiedBusinessIds);
         }
 
         internal void ConfirmDelete(EquipmentConfigData[] targets, Func<string, string, string, string, bool> confirm)
@@ -300,24 +301,28 @@ namespace YLFramework.Editor.Equipment
             SetSelection(Array.Empty<int>());
         }
 
-        private void SelectAndReveal(IList<int> ids)
+        private void SelectAndReveal(IList<int> businessIds)
         {
             searchString = string.Empty;
             Reload();
-            var selected = new HashSet<int>(ids);
-            var rows = GetRows().Where(row => _targets[row.id] && selected.Contains(_targets[row.id].id))
-                .Select(row => row.id).ToArray();
-            SetSelection(rows, TreeViewSelectionOptions.RevealAndFrame);
-            if (rows.Length == 1)
+            var selectedBusinessIds = new HashSet<int>(businessIds);
+            var rowIds = GetRows()
+                .Where(row => _targets[row.id] && selectedBusinessIds.Contains(_targets[row.id].id))
+                .Select(row => row.id)
+                .ToArray();
+            SetSelection(rowIds, TreeViewSelectionOptions.RevealAndFrame);
+            if (rowIds.Length == 1)
             {
-                OpenDetails?.Invoke();
+                DetailsRequested?.Invoke();
             }
         }
         /// <summary>取得符合指定配置基类的非抽象、非开放泛型类型，去重后按类型全名排序。</summary>
         /// <param name="parent">配表要求的装备配置基类。</param>
         /// <returns>符合限制的具体配置类型新列表，基类自身可实例化时也包含在内。</returns>
-        public static List<Type> GetAllEquipmentConfigTypes(Type parent) => TypeCache.GetTypesDerivedFrom<EquipmentConfigData>().Append(parent)
-            .Where(t => DomainTypeRules.IsConcrete(parent, t)).Distinct().OrderBy(t => t.FullName).ToList();
+        public static List<Type> GetAllEquipmentConfigTypes(Type parent) =>
+            TypeCache.GetTypesDerivedFrom<EquipmentConfigData>().Append(parent)
+                .Where(type => DomainTypeRules.IsConcrete(parent, type))
+                .Distinct().OrderBy(type => type.FullName).ToList();
         /// <summary>按业务 ID 选择首个匹配槽位，未找到时清空选择。</summary>
         /// <param name="id">装备定义的业务 ID，不是树行标识。</param>
         public void SelectEquipment(int id)
@@ -327,6 +332,10 @@ namespace YLFramework.Editor.Equipment
             SetSelection(index < 0 ? Array.Empty<int>() : new[] { _rowIds[index] }, TreeViewSelectionOptions.RevealAndFrame);
         }
         /// <summary>首个所选行中仍有效且仍被配表引用的定义；没有这样的首行时返回 null。</summary>
-        public EquipmentConfigData Selected => GetSelection().Count != 0 && _targets.TryGetValue(GetSelection()[0], out var data) && data && EquipmentsConfig.Equipments.Any(item => ReferenceEquals(item, data)) ? data : null;
+        public EquipmentConfigData Selected =>
+            GetSelection().Count != 0 &&
+            _targets.TryGetValue(GetSelection()[0], out var data) &&
+            data && EquipmentsConfig.Equipments.Any(item => ReferenceEquals(item, data))
+                ? data : null;
     }
 }

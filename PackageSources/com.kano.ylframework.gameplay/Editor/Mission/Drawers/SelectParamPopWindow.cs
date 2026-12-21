@@ -131,9 +131,11 @@ namespace YLFramework.Editor.Mission
             _sourceWindow = EditorWindow.focusedWindow;
             // 数组重排后同一路径可能指向另一条条件。记下原对象，绘制和提交前都要核对。
             string path = condition.propertyPath;
-            const string prefix = "conditions.Array.data[";
-            if (path.StartsWith(prefix, StringComparison.Ordinal) && path.EndsWith("]", StringComparison.Ordinal) &&
-                int.TryParse(path.Substring(prefix.Length, path.Length - prefix.Length - 1), out int index) &&
+            const string ConditionPathPrefix = "conditions.Array.data[";
+            if (path.StartsWith(ConditionPathPrefix, StringComparison.Ordinal) &&
+                path.EndsWith("]", StringComparison.Ordinal) &&
+                int.TryParse(path.Substring(ConditionPathPrefix.Length,
+                    path.Length - ConditionPathPrefix.Length - 1), out int index) &&
                 index >= 0 && index < _mission.conditions.Count)
             {
                 _conditionIndex = index;

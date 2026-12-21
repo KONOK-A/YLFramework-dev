@@ -56,7 +56,7 @@ namespace YLFramework.Editor.Mission
         private readonly Dictionary<string, MissionParameter> _runtimeByName = new(StringComparer.Ordinal);
         private GUIStyle _headerStyle;
 
-        internal event Action OpenDetails;
+        internal event Action DetailsRequested;
         internal int TotalCount
         {
             get; private set;
@@ -215,7 +215,7 @@ namespace YLFramework.Editor.Mission
             SetSelection(ids, TreeViewSelectionOptions.RevealAndFrame);
             if (ids.Count == 1)
             {
-                OpenDetails?.Invoke();
+                DetailsRequested?.Invoke();
             }
         }
 
@@ -224,7 +224,7 @@ namespace YLFramework.Editor.Mission
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id });
-            OpenDetails?.Invoke();
+            DetailsRequested?.Invoke();
         }
 
 #if UNITY_6000_2_OR_NEWER
@@ -358,7 +358,7 @@ namespace YLFramework.Editor.Mission
 
             int count = 1;
 
-            while (IsContainParamName(string.Format("{0} {1}", name, count)))
+            while (IsParameterNameTaken(string.Format("{0} {1}", name, count)))
             {
                 count++;
             }
@@ -367,20 +367,12 @@ namespace YLFramework.Editor.Mission
         }
 
         /// <summary>通过配表查找缓存判断参数名称是否已存在。</summary>
-        private bool IsContainParamName(string paramName)
-        {
-            if (_missionsConfig.GetMissionParam(paramName) != null)
-            {
-                return true;
-            }
-
-            return false;
-        }
+        private bool IsParameterNameTaken(string paramName) => _missionsConfig.GetMissionParam(paramName) != null;
 
         /// <summary>保留未占用名称，否则调整括号数字后缀以得到可用副本名。</summary>
         private string GetCopyParamName(string paramName)
         {
-            if (!IsContainParamName(paramName))
+            if (!IsParameterNameTaken(paramName))
             {
                 return paramName;
             }
@@ -393,8 +385,8 @@ namespace YLFramework.Editor.Mission
                 {
                     if (paramName[i] == '(')
                     {
-                        string c = paramName.Substring(i + 1, paramName.Length - i - 2);
-                        count = int.Parse(c);
+                        string suffix = paramName.Substring(i + 1, paramName.Length - i - 2);
+                        count = int.Parse(suffix);
 
                         paramName = paramName.Substring(0, i);
                         break;
@@ -410,7 +402,7 @@ namespace YLFramework.Editor.Mission
             {
                 name = string.Format("{0} ({1})", paramName, count);
                 count++;
-            } while (IsContainParamName(name));
+            } while (IsParameterNameTaken(name));
 
             return name;
         }
@@ -499,7 +491,7 @@ namespace YLFramework.Editor.Mission
         /// <remarks>拒绝空白或已占用名称；仅更新当前源配表，不迁移已登记的运行参数。</remarks>
         public void RenameParam(string originalName, string newName)
         {
-            if (IsContainParamName(newName))
+            if (IsParameterNameTaken(newName))
             {
                 EditorWindow.focusedWindow?.ShowNotification(new GUIContent($"参数名称「{newName}」已被占用。"));
                 return;

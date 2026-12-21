@@ -1,5 +1,3 @@
-using YLFramework.Foundation;
-using YLFramework.Attributes;
 #if UNITY_EDITOR
 
 using System;
@@ -8,7 +6,9 @@ using System.Reflection;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
+using YLFramework.Attributes;
 using YLFramework.Buff;
+using YLFramework.Foundation;
 
 
 namespace YLFramework.Editor.Buff
@@ -362,14 +362,18 @@ namespace YLFramework.Editor.Buff
         /// <param name="property">要写入的效果引用字段。传入 null 时把选择交给弹窗回调。</param>
         /// <param name="editorWindow">接收选择并负责关闭的弹窗。</param>
         /// <param name="multiColumnHeaderState">效果列表的列配置。</param>
-        public SelectEffectDataListTree(TreeViewState<int> state, SerializedProperty property, SelectEffectPopWindow editorWindow, MultiColumnHeaderState multiColumnHeaderState) : base(state, new MultiColumnHeader(multiColumnHeaderState))
+        public SelectEffectDataListTree(TreeViewState<int> state, SerializedProperty property,
+            SelectEffectPopWindow editorWindow, MultiColumnHeaderState multiColumnHeaderState)
+            : base(state, new MultiColumnHeader(multiColumnHeaderState))
 #else
         /// <summary>绑定选择状态、目标字段、所属弹窗和多列表头。</summary>
         /// <param name="state">弹窗保存的选择和滚动状态。</param>
         /// <param name="property">要写入的效果引用字段。传入 null 时把选择交给弹窗回调。</param>
         /// <param name="editorWindow">接收选择并负责关闭的弹窗。</param>
         /// <param name="multiColumnHeaderState">效果列表的列配置。</param>
-        public SelectEffectDataListTree(TreeViewState state, SerializedProperty property, SelectEffectPopWindow editorWindow, MultiColumnHeaderState multiColumnHeaderState) : base(state, new MultiColumnHeader(multiColumnHeaderState))
+        public SelectEffectDataListTree(TreeViewState state, SerializedProperty property,
+            SelectEffectPopWindow editorWindow, MultiColumnHeaderState multiColumnHeaderState)
+            : base(state, new MultiColumnHeader(multiColumnHeaderState))
 #endif
 
         {

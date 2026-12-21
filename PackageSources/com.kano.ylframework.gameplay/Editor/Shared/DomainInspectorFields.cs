@@ -14,10 +14,36 @@ using YLFramework.Skill;
 
 namespace YLFramework.Editor.Domain
 {
-    /// <summary>统一领域配表自有字段的显示文案，未知派生字段沿用 Unity 和业务定义。</summary>
+    /// <summary>统一领域配表的字段收集、释放和绘制，派生字段沿用 Unity 和业务定义。</summary>
     internal static class DomainInspectorFields
     {
         private static GUIStyle _descriptionStyle;
+
+        /// <summary>登记可见字段。隐藏字段的副本立即释放，不再交给 Inspector 分类。</summary>
+        internal static bool TryCollectVisibleField(SerializedProperty field,
+            Dictionary<string, SerializedProperty> fields)
+        {
+            if (field.GetAttribute<HideInInspector>() != null)
+            {
+                field.Dispose();
+                return false;
+            }
+
+            fields.Add(field.name, field);
+            return true;
+        }
+
+        internal static void ReleaseFields(Dictionary<string, SerializedProperty> fields,
+            List<SerializedProperty> customFields)
+        {
+            // customFields 只借用 fields 中的属性，按原顺序绘制，不单独释放。
+            foreach (var field in fields.Values)
+            {
+                field.Dispose();
+            }
+            fields.Clear();
+            customFields.Clear();
+        }
 
         internal static bool DrawSection(ref bool expanded, string title)
         {

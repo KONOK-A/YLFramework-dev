@@ -70,7 +70,8 @@ namespace YLFramework.Editor.Domain
             DrawAssetInfo(serialized, root, refresh != null);
 
             bool bindingChanged = binding.stringValue != originalGuid;
-            if (serialized.ApplyModifiedProperties() && bindingChanged)
+            bool hasChanges = serialized.ApplyModifiedProperties();
+            if (hasChanges && bindingChanged)
             {
                 AssetDatabase.SaveAssetIfDirty(root);
             }
@@ -122,9 +123,27 @@ namespace YLFramework.Editor.Domain
             string path = PathForGuid(binding.stringValue);
             var script = AssetDatabase.LoadAssetAtPath<MonoScript>(path);
             bool hasBinding = !string.IsNullOrEmpty(binding.stringValue);
-            var type = hasBinding ? script ? script.GetClass() : null : baseType;
+            var type = baseType;
+            if (hasBinding)
+            {
+                type = script ? script.GetClass() : null;
+            }
+
             bool isValid = DomainTypeRules.IsConcrete(baseType, type);
-            string name = !isValid ? "绑定失效" : hasBinding ? type.Name : $"默认 · {baseType.Name}";
+            string name;
+            if (!isValid)
+            {
+                name = "绑定失效";
+            }
+            else if (hasBinding)
+            {
+                name = type.Name;
+            }
+            else
+            {
+                name = $"默认 · {baseType.Name}";
+            }
+
             string hint = $"默认允许 {baseType.Name} 及其可用派生类型。"
                 + "选择脚本后，新建条目限于所绑定的类型及其可用派生类型。已有条目保留原类型。";
             if (isValid)
@@ -155,7 +174,9 @@ namespace YLFramework.Editor.Domain
                     {
                         if (!selected || DomainTypeRules.IsConcrete(baseType, selected.GetClass()))
                         {
-                            binding.stringValue = selected ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(selected)) : "";
+                            binding.stringValue = selected
+                                ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(selected))
+                                : "";
                         }
                         else
                         {

@@ -406,12 +406,12 @@ namespace YLFramework.Equipment
                     if (IsCurrent(record) && DependsOn(record, config))
                     {
                         record.IsEquipCancelled = true;
-                        UnequipCore(record, true);
+                        UnequipCore(record, destroy: true);
                     }
                 });
             }
 
-            ThrowErrors(errors, true);
+            ThrowErrors(errors, aggregate: true);
         });
 
         /// <summary>检查 Asset 地址格式或 Script 构造条件，不预先加载 Prefab 检查组件。</summary>
@@ -450,7 +450,8 @@ namespace YLFramework.Equipment
         /// <exception cref="ResourceException">Prefab 加载或实例取得失败。</exception>
         /// <exception cref="InvalidOperationException">定义失效、管理器关闭中、资源系统未启动、Prefab 根组件数量不符，或初始化中实例失效。</exception>
         /// <exception cref="AggregateException">多个操作或清理步骤同时失败。</exception>
-        public static Task<IEquipment> CreateEquipmentAsync(int equipmentId) => CreateAsync(equipmentId, null, false);
+        public static Task<IEquipment> CreateEquipmentAsync(int equipmentId) =>
+            CreateAsync(equipmentId, host: null, equip: false);
 
         /// <summary>先校验宿主，再创建并尝试挂接。Asset 模式可等待尚未加载的 Prefab。</summary>
         /// <param name="equipper">接收装备的有效宿主，须持有已初始化的稳定列表。</param>
@@ -461,7 +462,8 @@ namespace YLFramework.Equipment
         /// <exception cref="ResourceException">Prefab 加载或实例取得失败。</exception>
         /// <exception cref="InvalidOperationException">宿主或装备域正在关闭、定义无效、创建条件不符或挂接时违反生命周期约束。</exception>
         /// <exception cref="AggregateException">多个操作或清理步骤同时失败。</exception>
-        public static Task<IEquipment> CreateAndEquipAsync(IEquippable equipper, int equipmentId) => CreateAsync(equipmentId, equipper, true);
+        public static Task<IEquipment> CreateAndEquipAsync(IEquippable equipper, int equipmentId) =>
+            CreateAsync(equipmentId, equipper, equip: true);
 
         private static async Task<IEquipment> CreateAsync(int equipmentId, IEquippable host, bool equip)
         {
@@ -469,15 +471,23 @@ namespace YLFramework.Equipment
             if (equip)
             {
                 if (!IsAlive(host) || host.Equipments == null)
+                {
                     throw new ArgumentException("A live equipment host with an initialized list is required.", nameof(host));
+                }
                 if (_closingHosts.Contains(host))
+                {
                     throw new InvalidOperationException("Equipment host is closing.");
+                }
             }
             var data = Find(equipmentId, out var config);
             if (!data)
+            {
                 throw new InvalidOperationException($"Equipment definition not found: {equipmentId}");
+            }
             if (data.equipmentType == EquipmentType.Script)
+            {
                 return equip ? CreateAndEquip(host, equipmentId) : CreateEquipment(equipmentId);
+            }
 
             var resources = ResourceSystem.Current ??
                 throw new InvalidOperationException("Initialize ResourceSystem before creating Asset equipment.");
@@ -492,7 +502,9 @@ namespace YLFramework.Equipment
                 return Run(() =>
                 {
                     if (config.IsClosing || !ReferenceEquals(Find(equipmentId, out var current), data) || !ReferenceEquals(current, config))
+                    {
                         throw new OperationCanceledException("Equipment creation was cancelled by config closure.");
+                    }
                     var equipment = CreateEquipmentCore(equipmentId, prefab, host);
                     return equip ? EquipCreated(host, equipment) : equipment;
                 });
@@ -592,7 +604,7 @@ namespace YLFramework.Equipment
                 if (record.Value != null)
                 {
                     record.ShouldDiscard = true;
-                    Attempt(errors, () => UnequipCore(record, true));
+                    Attempt(errors, () => UnequipCore(record, destroy: true));
                 }
                 else if (record.Lease != null)
                 {
@@ -710,7 +722,7 @@ namespace YLFramework.Equipment
             {
                 record.ShouldDiscard = true;
                 var errors = new List<Exception> { error };
-                Attempt(errors, () => UnequipCore(record, false));
+                Attempt(errors, () => UnequipCore(record, destroy: false));
                 ThrowErrors(errors);
                 throw;
             }
@@ -851,7 +863,7 @@ namespace YLFramework.Equipment
 
             if (_records.TryGetValue(equipment, out var record) && record.IsOwned)
             {
-                UnequipCore(record, true);
+                UnequipCore(record, destroy: true);
                 return;
             }
 
@@ -896,7 +908,7 @@ namespace YLFramework.Equipment
                 equipper.Equipments?.RemoveAll(value => !IsAlive(value));
             }
 
-            ThrowErrors(errors, true);
+            ThrowErrors(errors, aggregate: true);
         });
 
         /// <summary>取消宿主正在进行的装备请求并卸下当前装备，在本轮延迟收尾结束前拒绝再次向它装备。</summary>
@@ -935,7 +947,7 @@ namespace YLFramework.Equipment
                 record.IsEquipCancelled = true;
                 if (record.IsAttached || record.IsUnequipping)
                 {
-                    Attempt(errors, () => UnequipCore(record, true));
+                    Attempt(errors, () => UnequipCore(record, destroy: true));
                 }
             }
 
@@ -944,7 +956,7 @@ namespace YLFramework.Equipment
                 equipper.Equipments?.RemoveAll(value => !IsAlive(value));
             }
 
-            ThrowErrors(errors, true);
+            ThrowErrors(errors, aggregate: true);
         });
 
         /// <summary>撤销全部配表并收尾装备、对象池及所持租约；逐项清理后汇总错误，不回滚业务副作用。</summary>
@@ -976,7 +988,7 @@ namespace YLFramework.Equipment
             foreach (var record in _records.Values.ToArray())
             {
                 record.IsEquipCancelled = true;
-                Attempt(errors, () => UnequipCore(record, true));
+                Attempt(errors, () => UnequipCore(record, destroy: true));
             }
 
             foreach (var pool in _pools.Values)
@@ -985,7 +997,7 @@ namespace YLFramework.Equipment
             }
 
             _pools.Clear();
-            ThrowErrors(errors, true);
+            ThrowErrors(errors, aggregate: true);
         });
 
         /// <summary>所有外层回调退出后才真正归还，防止旧回调继续访问已被下一次创建复用的实例。</summary>
@@ -1002,61 +1014,7 @@ namespace YLFramework.Equipment
                 {
                     while (_pendingReturns.Count != 0)
                     {
-                        var record = _pendingReturns.Dequeue();
-                        if (record.IsReturning)
-                        {
-                            continue;
-                        }
-
-                        record.IsReturning = true;
-                        var cleanup = new List<Exception>();
-                        if (record.IsLoaded && IsAlive(record.Value))
-                        {
-                            Attempt(cleanup, record.Value.OnUnloaded);
-                        }
-
-                        if (IsAlive(record.Value))
-                        {
-                            Attempt(cleanup, () => record.Value.Equipper = null);
-                            Attempt(cleanup, () => record.Value.EquipmentData = null);
-                        }
-
-                        _records.Remove(record.Value);
-                        _returnedEquipment.Remove(record.Value);
-                        _returnedEquipment.Add(record.Value, _returnedMarker);
-                        // 清理抛错的对象可能还带着上次穿戴的业务状态，丢弃它，避免下一次创建时被复用。
-                        var shouldDiscard = record.ShouldDiscard || cleanup.Count != 0;
-                        if (record.Lease != null)
-                        {
-                            Attempt(cleanup, () =>
-                            {
-                                if (shouldDiscard)
-                                {
-                                    record.Lease.Discard();
-                                }
-                                else
-                                {
-                                    record.Lease.Return();
-                                }
-                            });
-                        }
-
-                        if (record.Pool != null)
-                        {
-                            Attempt(cleanup, () =>
-                            {
-                                if (shouldDiscard)
-                                {
-                                    record.Pool.Discard(record.Value);
-                                }
-                                else
-                                {
-                                    record.Pool.Recycle(record.Value);
-                                }
-                            });
-                        }
-
-                        errors.AddRange(cleanup);
+                        ReturnEquipment(_pendingReturns.Dequeue(), errors);
                     }
 
                     if (_retiredConfigs.Count != 0)
@@ -1088,6 +1046,64 @@ namespace YLFramework.Equipment
             }
 
             ThrowErrors(errors, aggregate);
+        }
+
+        private static void ReturnEquipment(Record record, List<Exception> errors)
+        {
+            if (record.IsReturning)
+            {
+                return;
+            }
+
+            record.IsReturning = true;
+            var cleanupErrors = new List<Exception>();
+            if (record.IsLoaded && IsAlive(record.Value))
+            {
+                Attempt(cleanupErrors, record.Value.OnUnloaded);
+            }
+
+            if (IsAlive(record.Value))
+            {
+                Attempt(cleanupErrors, () => record.Value.Equipper = null);
+                Attempt(cleanupErrors, () => record.Value.EquipmentData = null);
+            }
+
+            _records.Remove(record.Value);
+            _returnedEquipment.Remove(record.Value);
+            _returnedEquipment.Add(record.Value, _returnedMarker);
+            // 清理抛错的对象可能还带着上次穿戴的业务状态，丢弃它，避免下一次创建时被复用。
+            var shouldDiscard = record.ShouldDiscard || cleanupErrors.Count != 0;
+            if (record.Lease != null)
+            {
+                Attempt(cleanupErrors, () =>
+                {
+                    if (shouldDiscard)
+                    {
+                        record.Lease.Discard();
+                    }
+                    else
+                    {
+                        record.Lease.Return();
+                    }
+                });
+            }
+
+            if (record.Pool != null)
+            {
+                Attempt(cleanupErrors, () =>
+                {
+                    if (shouldDiscard)
+                    {
+                        record.Pool.Discard(record.Value);
+                    }
+                    else
+                    {
+                        record.Pool.Recycle(record.Value);
+                    }
+                });
+            }
+
+            errors.AddRange(cleanupErrors);
         }
     }
 }
