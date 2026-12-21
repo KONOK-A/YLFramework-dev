@@ -39,13 +39,16 @@ namespace YLFramework.Actions
         public static TaskAction Allocate(Func<Task> taskGetter)
         {
             if (taskGetter == null)
+            {
                 throw new ArgumentNullException(nameof(taskGetter));
-            var coroutineAction = _pool.Allocate();
-            coroutineAction.ActionId = ActionKit.IdGenerator++;
-            coroutineAction.IsDeinitialized = false;
-            coroutineAction.Reset();
-            coroutineAction._taskGetter = taskGetter;
-            return coroutineAction;
+            }
+
+            var taskAction = _pool.Allocate();
+            taskAction.ActionId = ActionKit.IdGenerator++;
+            taskAction.IsDeinitialized = false;
+            taskAction.Reset();
+            taskAction._taskGetter = taskGetter;
+            return taskAction;
         }
 
         /// <inheritdoc />
@@ -108,19 +111,14 @@ namespace YLFramework.Actions
         /// <remarks>应在 Unity 主线程启动，使异步完成通知回到 Unity 的同步上下文。</remarks>
         public void OnStart()
         {
-            StartTask();
-        }
-
-        /// <summary>为本轮启动建立独立完成槽，再异步观察工厂返回的任务。</summary>
-        void StartTask()
-        {
+            // 先绑定本轮完成槽，任务工厂可能同步完成或重入重置。
             var completion = new CompletionSlot { Target = this };
             _completion = completion;
-            ObserveTask(_taskGetter, completion);
+            ObserveTaskAsync(_taskGetter, completion);
         }
 
         /// <summary>等待任务并更新仍绑定的动作；任务失败或取消按清理处理，不通知正常完成。</summary>
-        private static async void ObserveTask(Func<Task> taskGetter, CompletionSlot completion)
+        private static async void ObserveTaskAsync(Func<Task> taskGetter, CompletionSlot completion)
         {
             // 任务可能在 Reset 后才返回。只处理与本轮绑定的结果，已取消的任务无需再作为异常记录。
             Task task = null;

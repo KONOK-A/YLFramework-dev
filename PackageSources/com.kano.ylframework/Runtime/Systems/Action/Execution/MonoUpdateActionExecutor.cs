@@ -303,19 +303,7 @@ namespace YLFramework.Actions
             }
             finally
             {
-                try
-                {
-                    ExitExecution(deferRecycle ? task : null);
-                }
-                catch (Exception cleanupError)
-                {
-                    if (executionError == null)
-                    {
-                        throw;
-                    }
-
-                    AddDiagnostic(executionError, "ActionKit.CleanupException", cleanupError);
-                }
+                ExitExecutionPreservingError(executionError, deferRecycle ? task : null);
             }
         }
 
@@ -404,7 +392,9 @@ namespace YLFramework.Actions
                 _namedTasks.Add(flag, task);
             }
             if (createHandle)
+            {
                 handle = new ActionHandle(this, task);
+            }
             _executionDepth++;
             EnterExecutionScope();
             Exception executionError = null;
@@ -433,19 +423,7 @@ namespace YLFramework.Actions
             }
             finally
             {
-                try
-                {
-                    ExitExecution();
-                }
-                catch (Exception cleanupError)
-                {
-                    if (executionError == null)
-                    {
-                        throw;
-                    }
-
-                    AddDiagnostic(executionError, "ActionKit.CleanupException", cleanupError);
-                }
+                ExitExecutionPreservingError(executionError);
             }
             return handle;
         }
@@ -554,19 +532,7 @@ namespace YLFramework.Actions
             }
             finally
             {
-                try
-                {
-                    ExitExecution();
-                }
-                catch (Exception cleanupError)
-                {
-                    if (executionError == null)
-                    {
-                        throw;
-                    }
-
-                    AddDiagnostic(executionError, "ActionKit.CleanupException", cleanupError);
-                }
+                ExitExecutionPreservingError(executionError);
             }
         }
 
@@ -629,6 +595,24 @@ namespace YLFramework.Actions
             if (_executionDepth == 0)
             {
                 ReleaseFinished();
+            }
+        }
+
+        /// <summary>执行失败时保留原异常并附上清理诊断，只有清理失败时直接传播清理异常。</summary>
+        private void ExitExecutionPreservingError(Exception executionError, ActionTask deferredTask = null)
+        {
+            try
+            {
+                ExitExecution(deferredTask);
+            }
+            catch (Exception cleanupError)
+            {
+                if (executionError == null)
+                {
+                    throw;
+                }
+
+                AddDiagnostic(executionError, "ActionKit.CleanupException", cleanupError);
             }
         }
 

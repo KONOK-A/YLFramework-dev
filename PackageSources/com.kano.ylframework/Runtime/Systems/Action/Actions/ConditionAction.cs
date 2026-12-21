@@ -32,7 +32,9 @@ namespace YLFramework.Actions
         public static ConditionAction Allocate(Func<bool> condition, Action onCondition = null)
         {
             if (condition == null)
+            {
                 throw new ArgumentNullException(nameof(condition));
+            }
             var conditionAction = _pool.Allocate();
             conditionAction.ActionId = ActionKit.IdGenerator++;
             conditionAction.IsDeinitialized = false;

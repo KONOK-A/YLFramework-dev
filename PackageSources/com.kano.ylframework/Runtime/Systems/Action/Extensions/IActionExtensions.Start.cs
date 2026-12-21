@@ -54,7 +54,9 @@ namespace YLFramework.Actions
             MonoUpdateActionExecutor.ValidateAction(action);
             MonoBehaviour host = global ? (MonoBehaviour)ActionGlobalHost.Instance : ActionKitCurrentScene.SceneComponent;
             if (!host)
+            {
                 throw new InvalidOperationException("ActionKit start host is unavailable.");
+            }
             return host;
         }
 

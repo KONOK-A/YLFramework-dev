@@ -94,8 +94,8 @@ DOTween 适配使用 `YLFramework.Integrations.DOTween`，消费方 asmdef 显�
 按阅读顺序：
 
 1. [`Core/IAction.cs`](../../Runtime/Systems/Action/Core/IAction.cs)：动作契约与池化基类。
-2. [`Core/ActionKit.cs`](../../Runtime/Systems/Action/Core/ActionKit.cs)：工厂与全局消息；生命周期见同目录 `ActionKitLifecycle.cs`。
-3. [`Extensions/ActionStartExtensions.cs`](../../Runtime/Systems/Action/Extensions/ActionStartExtensions.cs)、[`ActionNamedExtensions.cs`](../../Runtime/Systems/Action/Extensions/ActionNamedExtensions.cs)：匿名与命名执行。
+2. [`Core/ActionKit.cs`](../../Runtime/Systems/Action/Core/ActionKit.cs)：工厂与全局消息；生命周期见同目录 [`ActionKit.Lifecycle.cs`](../../Runtime/Systems/Action/Core/ActionKit.Lifecycle.cs)。
+3. [`Extensions/IActionExtensions.Start.cs`](../../Runtime/Systems/Action/Extensions/IActionExtensions.Start.cs)、[`IActionExtensions.Named.cs`](../../Runtime/Systems/Action/Extensions/IActionExtensions.Named.cs)：匿名与命名执行。
 4. [`Execution/MonoUpdateActionExecutor.cs`](../../Runtime/Systems/Action/Execution/MonoUpdateActionExecutor.cs)、[`ActionHandle.cs`](../../Runtime/Systems/Action/Execution/ActionHandle.cs)：推进、回收与租约。
 5. [`Actions/Sequence.cs`](../../Runtime/Systems/Action/Actions/Sequence.cs)：组合实现范式；Delay / Task 同目录。
 6. [`Editor/Systems/Action/Help/ActionKitHelpProvider.cs`](../../Editor/Systems/Action/Help/ActionKitHelpProvider.cs)：注册与内容组装。

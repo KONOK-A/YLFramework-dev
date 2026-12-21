@@ -23,7 +23,7 @@ namespace YLFramework.Actions
                     throw new InvalidOperationException("ActionKit is shutting down.");
                 }
 
-                return GetInstance(true, CreateCanvas, false);
+                return GetInstance(allowEditMode: true, createGameObject: CreateCanvas, includeInactive: false);
             }
         }
 
@@ -55,7 +55,7 @@ namespace YLFramework.Actions
             // 只销毁模块自行实例化的画布，保留场景中用户提供的对象。
             foreach (var canvas in FindObjectsByType<ScreenTransitionCanvas>(FindObjectsInactive.Include, FindObjectsSortMode.InstanceID))
             {
-                canvas.ReleaseHost(true);
+                canvas.ReleaseHost(keepBorrowedComponent: true);
             }
 
             ResetHostReference();

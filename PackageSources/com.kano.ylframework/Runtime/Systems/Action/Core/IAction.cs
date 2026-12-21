@@ -164,7 +164,9 @@ namespace YLFramework.Actions
             try
             {
                 if (parent == null)
+                {
                     throw new System.ArgumentNullException(nameof(parent));
+                }
                 return parent.Append(child);
             }
             catch (System.Exception original)
@@ -177,14 +179,20 @@ namespace YLFramework.Actions
         internal static void ValidateAppend(IAction parent, IAction action, System.Collections.Generic.List<ActionLease> children)
         {
             if (parent.IsDeinitialized)
+            {
                 throw new System.InvalidOperationException("Cannot append to a deinitialized action.");
+            }
             if (ReferenceEquals(parent, action))
+            {
                 throw new System.InvalidOperationException("An action cannot contain itself.");
+            }
             MonoUpdateActionExecutor.ValidateAction(action);
             foreach (var child in children)
             {
                 if (ReferenceEquals(child.Action, action))
+                {
                     throw new System.InvalidOperationException("The same child instance cannot be appended twice.");
+                }
             }
         }
     }

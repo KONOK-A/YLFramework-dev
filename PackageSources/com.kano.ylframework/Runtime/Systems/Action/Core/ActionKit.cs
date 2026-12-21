@@ -22,13 +22,17 @@ namespace YLFramework.Actions
         internal static void ValidateDuration(float value, string parameter)
         {
             if (float.IsNaN(value) || float.IsInfinity(value))
+            {
                 throw new ArgumentOutOfRangeException(parameter, value, "Action duration must be finite.");
+            }
         }
 
         internal static void ValidateUpdateMode(ActionUpdateModes mode)
         {
             if (mode != ActionUpdateModes.ScaledDeltaTime && mode != ActionUpdateModes.UnscaledDeltaTime)
+            {
                 throw new ArgumentOutOfRangeException(nameof(IActionController.UpdateMode), mode, "Unsupported action update mode.");
+            }
         }
 
         internal static void CleanupFailedConfiguration(IAction action, Exception original)
@@ -132,7 +136,9 @@ namespace YLFramework.Actions
         public static IAction Custom(Action<ICustomApi<object>> customSetting)
         {
             if (customSetting == null)
+            {
                 throw new ArgumentNullException(nameof(customSetting));
+            }
             var custom = global::YLFramework.Actions.Custom.Allocate();
             try
             {
@@ -154,7 +160,9 @@ namespace YLFramework.Actions
         public static IAction Custom<TData>(Action<ICustomApi<TData>> customSetting)
         {
             if (customSetting == null)
+            {
                 throw new ArgumentNullException(nameof(customSetting));
+            }
             var custom = global::YLFramework.Actions.Custom<TData>.Allocate();
             try
             {

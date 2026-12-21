@@ -167,6 +167,15 @@ namespace YLFramework.Tests.Actions
             Assert.That(EaseUtility.InQuad(start, end, position), Is.EqualTo(expected));
         }
 
+        [TestCase(1f, 5f, 0.875f)]
+        [TestCase(5f, 1f, 5.125f)]
+        public void ElasticInOvershootsTheStartInBothDirections(float start, float end, float expected)
+        {
+            // 周期等于时长时，中点向起点外侧偏移总距离的 1/32。
+            var value = EaseUtility.InElastic(start, end, 0.5f, elasticity: 1f, duration: 2f);
+            Assert.That(value, Is.EqualTo(expected).Within(Tolerance));
+        }
+
         [Test]
         public void ExplicitBackAndElasticParametersReachTheirAlgorithms()
         {

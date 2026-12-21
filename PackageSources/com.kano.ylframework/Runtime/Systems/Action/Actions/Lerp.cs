@@ -44,16 +44,16 @@ namespace YLFramework.Actions
         public static Lerp Allocate(float a, float b, float duration, Action<float> onLerp = null, Action onLerpFinish = null)
         {
             ActionKit.ValidateDuration(duration, nameof(duration));
-            var retNode = _pool.Allocate();
-            retNode.ActionId = ActionKit.IdGenerator++;
-            retNode.IsDeinitialized = false;
-            retNode.Reset();
-            retNode.A = a;
-            retNode.B = b;
-            retNode.Duration = duration;
-            retNode.OnLerp = onLerp;
-            retNode.OnLerpFinish = onLerpFinish;
-            return retNode;
+            var lerp = _pool.Allocate();
+            lerp.ActionId = ActionKit.IdGenerator++;
+            lerp.IsDeinitialized = false;
+            lerp.Reset();
+            lerp.A = a;
+            lerp.B = b;
+            lerp.Duration = duration;
+            lerp.OnLerp = onLerp;
+            lerp.OnLerpFinish = onLerpFinish;
+            return lerp;
         }
 
         /// <inheritdoc />
