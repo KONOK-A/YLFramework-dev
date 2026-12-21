@@ -70,7 +70,7 @@ namespace YLFramework.Actions
         /// <summary>切换原执行后续 Update 使用的时间增量，不改变执行租约或更新频率。</summary>
         /// <param name="mode">缩放或非缩放的时间增量模式。</param>
         /// <returns>租约仍有效时为 true；失效句柄不修改复用的控制器。</returns>
-        /// <remarks>活跃租约收到非法模式时抛 ArgumentOutOfRangeException 且保留原模式；失效租约先返回 false。</remarks>
+        /// <exception cref="System.ArgumentOutOfRangeException">活跃租约收到非法模式，原设置保持不变。失效租约优先返回 false。</exception>
         public bool SetUpdateMode(ActionUpdateModes mode)
         {
             if (!IsActive)

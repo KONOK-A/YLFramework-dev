@@ -214,6 +214,7 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
+            // 方向键只移动键盘焦点。用户确认后才切换实际页面，避免浏览页签时反复重建内容。
             switch (evt.keyCode)
             {
                 case KeyCode.LeftArrow:

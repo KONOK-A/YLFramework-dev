@@ -26,6 +26,10 @@ namespace YLFramework.Editor.Mission
             _ => "无效类型"
         };
 
+        /// <summary>编辑源参数和自定义数据。运行期间额外显示已登记副本的值，改名由列表同步任务条件。</summary>
+        /// <param name="missionsConfig">当前参数所属的源配表。</param>
+        /// <param name="missionParameter">选中的参数定义。为空或不在表中时不绘制。</param>
+        /// <param name="paramListTree">同一配表的参数树，用于查询运行值并处理改名和搜索刷新。</param>
         public static void OnInspectorGUI(MissionsConfig missionsConfig, MissionParameter missionParameter, ParamListTree paramListTree)
         {
             if (!missionsConfig || missionParameter == null)

@@ -6,35 +6,70 @@ using System.Threading;
 
 namespace YLFramework.Resource
 {
+    /// <summary>标识本次报告所盘点的缓存归属。</summary>
     public enum ResourceCacheOwner
     {
-        SignedContent, FixedEncryptedDelivery
+        /// <summary>按应用和渠道管理的签名内容缓存。</summary>
+        SignedContent,
+        /// <summary>固定加密交付使用的独立本地缓存。</summary>
+        FixedEncryptedDelivery
     }
+    /// <summary>根据存放位置和文件用途划分的缓存条目种类。</summary>
     public enum ResourceCacheFileKind
     {
-        Artifact, VersionManifest, ControlRecord, Temporary
+        /// <summary>下载或交付的内容制品。</summary>
+        Artifact,
+        /// <summary>描述一个内容版本的清单。</summary>
+        VersionManifest,
+        /// <summary>选择版本、跟踪事务或恢复状态所用的记录。</summary>
+        ControlRecord,
+        /// <summary>准备中的中间文件，包括可续传的下载片段。</summary>
+        Temporary
     }
+    /// <summary>本次观察对文件去留的判断，不授予删除权限。</summary>
     public enum ResourceCacheDisposition
     {
-        Retained, CleanupCandidate, Undetermined
+        /// <summary>至少存在一种已确认的保留原因。</summary>
+        Retained,
+        /// <summary>本轮观察符合清理条件，尚未执行删除。</summary>
+        CleanupCandidate,
+        /// <summary>证据不足，无法确认归属或决定去留。</summary>
+        Undetermined
     }
+    /// <summary>说明字节数是完整统计、已确认的下限还是无法确定。</summary>
     public enum ResourceCacheCertainty
     {
-        Unknown, ObservedLowerBound, Exact
+        /// <summary>无法确认完整总量，也没有可报告的正下限。</summary>
+        Unknown,
+        /// <summary>已确认部分文件的字节数，总量可能更大。</summary>
+        ObservedLowerBound,
+        /// <summary>本次观察范围内已完整统计，可为零。</summary>
+        Exact
     }
 
+    /// <summary>缓存文件需要保留的原因。多个原因可以按位组合。</summary>
     [Flags]
     public enum ResourceCacheRetention
     {
+        /// <summary>未确认保留原因。是否可清理仍要查看 Disposition。</summary>
         None = 0,
+        /// <summary>记录版本选择、准备或恢复状态的控制文件。</summary>
         ControlRecord = 1,
+        /// <summary>当前生效版本引用了该文件。</summary>
         ActiveVersion = 2,
+        /// <summary>用于恢复的上一版本仍引用该文件。</summary>
         PreviousVersion = 4,
+        /// <summary>已经准备好、待启动选用的版本仍需该文件。</summary>
         ReadyVersion = 8,
+        /// <summary>进程已固定使用的内容会话依赖该文件。</summary>
         FrozenSession = 16,
+        /// <summary>文件仍被打开或占用。</summary>
         OpenHandle = 32,
+        /// <summary>正在准备的内容仍需使用该路径。</summary>
         Preparation = 64,
+        /// <summary>固定加密交付的描述文件仍列出该制品。</summary>
         DeliveryDescription = 128,
+        /// <summary>已下载部分满足继续下载的条件。</summary>
         Resumable = 256
     }
 
@@ -48,10 +83,12 @@ namespace YLFramework.Resource
             Bytes = Certainty == ResourceCacheCertainty.Unknown ? null : bytes;
         }
 
+        /// <summary>已确认的逻辑字节数。无法确定时为 null，不能按零处理。</summary>
         public long? Bytes
         {
             get;
         }
+        /// <summary>该计数的完整程度，决定能否当作总量使用。</summary>
         public ResourceCacheCertainty Certainty
         {
             get;
@@ -72,26 +109,32 @@ namespace YLFramework.Resource
             Retention = retention;
         }
 
+        /// <summary>相对于报告缓存根的路径。</summary>
         public string RelativePath
         {
             get;
         }
+        /// <summary>按文件在缓存中的用途划分的类别。</summary>
         public ResourceCacheFileKind Kind
         {
             get;
         }
+        /// <summary>文件逻辑长度，单位为字节。无法读取或观察期间发生变化时可为 null。</summary>
         public long? Bytes
         {
             get;
         }
+        /// <summary>是否能确认文件属于本次盘点范围。未确认的条目不计入字节汇总。</summary>
         public bool OwnershipConfirmed
         {
             get;
         }
+        /// <summary>采样时的保留、候选清理或无法判断状态。</summary>
         public ResourceCacheDisposition Disposition
         {
             get;
         }
+        /// <summary>本次确定的保留原因，可同时包含多个标记。</summary>
         public ResourceCacheRetention Retention
         {
             get;
@@ -119,26 +162,32 @@ namespace YLFramework.Resource
             Undetermined = undetermined;
         }
 
+        /// <summary>本次统计覆盖的缓存类型。</summary>
         public ResourceCacheOwner Owner
         {
             get;
         }
+        /// <summary>被盘点的本地缓存根目录。</summary>
         public string Root
         {
             get;
         }
+        /// <summary>签名内容的应用标识，固定加密交付未指定时为 null。</summary>
         public string Application
         {
             get;
         }
+        /// <summary>签名内容的发布渠道，固定加密交付未指定时为 null。</summary>
         public string Channel
         {
             get;
         }
+        /// <summary>完成初次读取、开始复核文件变化时的 UTC 时间。</summary>
         public DateTimeOffset ObservedAtUtc
         {
             get;
         }
+        /// <summary>按相对路径排序的文件明细，含归属未确认的条目。</summary>
         public IReadOnlyList<ResourceCacheFileUsage> Files
         {
             get;
@@ -148,24 +197,28 @@ namespace YLFramework.Resource
         {
             get;
         }
+        /// <summary>归属已确认的文件逻辑字节数，包含去留未定的文件。</summary>
         public ResourceCacheByteCount Owned
         {
             get;
         }
+        /// <summary>确认需要保留的文件逻辑字节数。</summary>
         public ResourceCacheByteCount Retained
         {
             get;
         }
+        /// <summary>观察时符合清理条件的文件逻辑字节数，实际清理前仍须重新判断。</summary>
         public ResourceCacheByteCount CleanupCandidates
         {
             get;
         }
+        /// <summary>归属已确认但尚不能判断去留的文件逻辑字节数。</summary>
         public ResourceCacheByteCount Undetermined
         {
             get;
         }
 
-        /// <summary>两种缓存报告均只统计其根内负责的文件逻辑长度。</summary>
+        /// <summary>说明统计范围之外的安装内容、外部文件和官方缓存等数据。</summary>
         public string Exclusions => Owner == ResourceCacheOwner.SignedContent
             ? "Installed content, external files and the official Unity cache."
             : "Installed content, signed content storage, external files and the official Unity cache.";
@@ -277,7 +330,7 @@ namespace YLFramework.Resource
         internal ResourceCacheUsageReport Complete(ResourceCacheOwner owner, string application = null, string channel = null,
             bool stableReferences = true)
         {
-            // The initial and final stamp reads bracket a common point for every retained observation.
+            // 以两轮文件状态读取之间的时间作为共同观察点，复核时已变化的条目不能沿用旧长度或去留判断。
             var observedAt = DateTimeOffset.UtcNow;
             var files = new List<ResourceCacheFileUsage>(_files.Count);
             long owned = 0, retained = 0, candidates = 0, undetermined = 0;

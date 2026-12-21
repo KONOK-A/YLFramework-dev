@@ -8,7 +8,8 @@ namespace YLFramework.Actions
     {
         /// <summary>当前模块实例，由 Initialize 创建、Shutdown 释放。</summary>
         protected static ActionKit Architecture;
-        /// <summary>每个新模块实例完成 Init 后执行的补充配置回调；回调中不能调用 Shutdown。</summary>
+        /// <summary>新实例完成 Init 后、提交 IsInitialized 前同步调用的补充配置，参数为本轮实例。</summary>
+        /// <remarks>回调中不能 Shutdown。抛错会中断后续回调并使本轮初始化失败。该委托跨 Shutdown 保留，订阅者须自行退订。</remarks>
         public static Action<ActionKit> OnRegisterPatch = _ => { };
         /// <summary>本轮模块初始化及补充配置是否已成功完成。</summary>
         public static bool IsInitialized
@@ -68,7 +69,7 @@ namespace YLFramework.Actions
                 Architecture.Init();
                 OnRegisterPatch?.Invoke(Architecture);
                 IsInitialized = true;
-                // 不创建宿主；连接补丁期间已取得的宿主，失败时由桥接回滚本轮 token。
+                // 补充配置回调可能已取得全局宿主。只在初始化提交后为它连接更新源，连接失败时由宿主撤销本轮订阅。
                 if (ActionGlobalHost.TryGetInstance(out var host))
                 {
                     host.RefreshUpdateBridge();
@@ -86,17 +87,19 @@ namespace YLFramework.Actions
             }
         }
 
-        /// <summary>模块实例的初始化钩子，在 OnRegisterPatch 之前调用。</summary>
+        /// <summary>创建模块实例后、执行 OnRegisterPatch 前调用。基类实现为空，当前 Initialize 固定构造 ActionKit。</summary>
         protected virtual void Init()
         {
         }
 
-        /// <summary>模块实例的清理钩子，在宿主和模块资源释放前调用。</summary>
+        /// <summary>在执行器和宿主清理前调用。基类实现为空，抛错后仍会尝试剩余清理。</summary>
         protected virtual void OnDeinit()
         {
         }
 
         /// <summary>仅当当前对象是模块实例时请求 Shutdown。</summary>
+        /// <exception cref="InvalidOperationException">当前实例仍在初始化。</exception>
+        /// <exception cref="AggregateException">关闭步骤发生错误。</exception>
         public void Deinit()
         {
             if (ReferenceEquals(Architecture, this))

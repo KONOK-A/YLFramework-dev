@@ -66,7 +66,6 @@ namespace YLFramework.Integrations.Excel.Editor
 
         private void DrawToolbar(float width)
         {
-            // 背景铺满顶栏，把控件留在底部分隔线以上。
             GUI.Box(new Rect(0, 0, width, ToolbarHeight), GUIContent.none, _toolbarStyle);
             const float LabelWidth = 48;
             const float BrowseWidth = 54;
@@ -227,6 +226,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 Repaint();
             }
 
+            // 菜单选择可能晚于工作簿切换，回调只应改变打开菜单时对应的工作簿设置。
             string workbook = _workbook;
             var menu = new GenericMenu { allowDuplicateNames = true };
             menu.AddItem(new GUIContent("默认首张"), _sheet.Length == 0, () => ChooseSheet(string.Empty));

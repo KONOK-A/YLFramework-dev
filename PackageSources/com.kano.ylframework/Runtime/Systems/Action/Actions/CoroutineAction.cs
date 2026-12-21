@@ -215,6 +215,7 @@ namespace YLFramework.Actions
         /// <param name="self">要追加协程动作的父组合。</param>
         /// <param name="coroutineGetter">每次启动时调用的协程工厂。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合或协程工厂为 null。</exception>
         public static ISequence Coroutine(this ISequence self, Func<IEnumerator> coroutineGetter)
         {
             return ActionLease.AppendOwned(self, CoroutineAction.Allocate(coroutineGetter));
@@ -223,7 +224,7 @@ namespace YLFramework.Actions
         /// <summary>
         /// 包装已有枚举器，不创建新枚举器；Reset 不会使枚举器回到起点。
         /// </summary>
-        /// <param name="self">被包装的原枚举器。</param>
+        /// <param name="self">需要保持可用的原枚举器。传入 null 时，动作会在启动并取到空枚举器时失败。</param>
         /// <returns>使用原枚举器的协程动作。</returns>
         public static IAction ToAction(this IEnumerator self)
         {

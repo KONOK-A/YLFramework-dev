@@ -11,7 +11,14 @@ using YLFramework.Update;
 
 namespace YLFramework.Buff
 {
-    /// <summary>保留Single/Additive、时长与效果查询。宿主拥有Buff集合，退出显式CloseHost。</summary>
+    /// <summary>在 Unity 主线程按宿主添加、更新和移除 Buff，查询仍在生效的效果。</summary>
+    /// <remarks>
+    /// 宿主退出时调用 <see cref="CloseHost"/>，配表由首次登记者移除。登记期间保持源定义及条目顺序不变。
+    /// 通过加载接口首次登记的根由管理器持有独立租约，重复加载不会接管已有登记的保活责任。
+    /// <para>组件宿主所在的 GameObject 在层级中未激活时跳过更新。只禁用组件本身不会暂停 Buff。</para>
+    /// <para>添加和移除回调同步执行。添加通知抛错时管理器撤销本次挂接，业务负责清理外部副作用。
+    /// 查询时使用独立的结果列表，运行效果仅可在所属 Buff 存续期间借用。</para>
+    /// </remarks>
     public static class BuffManager
     {
         // 每次登记创建独立身份，即使回调撤销后登记了相同根和 ID，也不能继续交付旧实例。
@@ -60,6 +67,9 @@ namespace YLFramework.Buff
         /// <summary>校验并登记配表，不创建 Buff；直接登记的资产由调用方保持有效。</summary>
         /// <param name="config">定义、效果引用及 Buff 类型均有效，且 ID 不与其他已登记项重复的配表。</param>
         /// <returns>首次登记返回 true，由本次登记者负责移除。重复登记返回 false。</returns>
+        /// <exception cref="ArgumentNullException">配表为空或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">正在关闭、条目或效果缺失、Buff ID 重复或运行类型无效。</exception>
+        /// <exception cref="OperationCanceledException">登记期间 Buff 管理器关闭，本次登记失效。</exception>
         public static bool AddConfig(BuffsConfig config)
         {
             if (!config)
@@ -116,17 +126,28 @@ namespace YLFramework.Buff
             return true;
         }
 
-        /// <summary>只同步登记已加载配表，冷资源明确抛 InProgress；根租约保留到配表或管理器关闭。</summary>
-        /// <param name="resources">提供配表资产的资源系统。</param>
-        /// <param name="address">Buff 配表的正式资源地址。</param>
+        /// <summary>同步登记已有有效单项租约的 Buff 配表，不启动加载。</summary>
+        /// <param name="resources">应用启动并持有的资源系统。</param>
+        /// <param name="address">已就绪的 BuffsConfig 资产的精确项目地址。</param>
+        /// <returns>登记期间可借读的配表根。</returns>
+        /// <exception cref="ArgumentNullException">资源系统为空。</exception>
+        /// <exception cref="ResourceException">地址或会话无效。未就绪报 InProgress，可改用 <see cref="LoadConfigAsync"/>。</exception>
+        /// <exception cref="InvalidOperationException">不在主线程或登记未通过 <see cref="AddConfig"/> 的校验。</exception>
+        /// <exception cref="OperationCanceledException">取得租约或登记期间 Buff 会话已结束。</exception>
         public static BuffsConfig LoadConfig(ResourceSystem resources, ResourceAddress address)
         {
             return _configLoads.Load(resources, address,
                 "The Buff config is not loaded. Use LoadConfigAsync: ");
         }
 
-        /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
-        /// <returns>实际登记的配表根。重复取得同一根时不增加登记或移除责任。</returns>
+        /// <summary>异步取得并登记 Buff 配表。关闭本域时仅取消本域等待。</summary>
+        /// <param name="resources">由应用保活到配表移除之后的资源系统。</param>
+        /// <param name="address">Buff 配表根的精确项目地址。</param>
+        /// <returns>等待成功后得到已登记的配表。登记失败时归还本次租约，等待任务会抛出异常。</returns>
+        /// <exception cref="ArgumentNullException">传入的资源系统为空，等待任务时抛出。</exception>
+        /// <exception cref="InvalidOperationException">调用线程无效、管理器正在关闭或配表登记被拒绝。</exception>
+        /// <exception cref="ResourceException">地址、资源会话或配表加载失败。</exception>
+        /// <exception cref="OperationCanceledException">等待或登记期间本域会话已结束。</exception>
         public static async Task<BuffsConfig> LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             if (resources == null)
@@ -150,10 +171,14 @@ namespace YLFramework.Buff
             return true;
         }
 
-        /// <summary>按资产名称查找已登记配表，未找到时返回 null。</summary>
+        /// <summary>按当前资产名称查找已登记的 Buff 配表。</summary>
+        /// <param name="name">区分大小写的资产名称，不使用显示名。</param>
+        /// <returns>登记顺序中第一个匹配的有效源根，未找到时为 null。</returns>
         public static BuffsConfig GetConfig(string name) => _configs.Find(config => config && config.name == name);
         /// <summary>撤销配表并移除依赖它的运行实例，最后释放本管理器持有的租约。</summary>
+        /// <param name="config">要移除的配表实例。为空、未登记或正在移除时无操作。</param>
         /// <remarks>逐宿主收集移除异常后汇总抛出；不恢复已经移除的 Buff 或回调产生的业务变化。</remarks>
+        /// <exception cref="AggregateException">移除 Buff 或归还根租约时发生错误。</exception>
         public static void RemoveConfig(BuffsConfig config)
         {
             if (!config || !_configs.Contains(config) && !_leases.ContainsKey(config) || !_removingConfigs.Add(config))
@@ -241,6 +266,8 @@ namespace YLFramework.Buff
         /// <param name="id">已登记的 Buff ID。</param>
         /// <param name="userData">传给本次实例的业务数据，管理器不负责释放。</param>
         /// <returns>完成添加且回调后仍有效的实例；许可拒绝、宿主无效或添加中被移除时返回 null。</returns>
+        /// <exception cref="ArgumentException">宿主未初始化 Buff 列表。</exception>
+        /// <exception cref="InvalidOperationException">定义未登记或已改变、宿主或本域正在关闭，或同一宿主正在添加相同 ID。</exception>
         public static BuffBase AddBuff(IAddableBuff host, int id, object userData = null)
         {
             return AddBuffCore(host, id, null, userData);
@@ -251,6 +278,8 @@ namespace YLFramework.Buff
         /// <param name="duration">本次持续秒数；小于等于零时不按时间自动移除。</param>
         /// <param name="userData">传给本次实例的业务数据，管理器不负责释放。</param>
         /// <returns>回调后仍挂接的实例；被拒绝或中途失效时返回 null，异常继续向调用方传播。</returns>
+        /// <exception cref="ArgumentException">宿主未初始化 Buff 列表。</exception>
+        /// <exception cref="InvalidOperationException">定义未登记或已改变、宿主或本域正在关闭，或同一宿主正在添加相同 ID。</exception>
         public static BuffBase AddBuff(IAddableBuff host, int id, float duration, object userData = null) =>
             AddBuffCore(host, id, duration, userData);
 
@@ -333,6 +362,7 @@ namespace YLFramework.Buff
                     _pending.Add((buff, pool));
                     return null;
                 }
+                // 通过两次许可检查后才替换旧实例。旧实例的移除钩子仍可能关闭宿主或撤销配表，挂接前要再核对。
                 if (definition.mode == BuffMode.Single)
                 {
                     RemoveBuff(host, id);
@@ -385,6 +415,10 @@ namespace YLFramework.Buff
         /// <param name="host">接收 Buff 的宿主。</param>
         /// <param name="ids">要添加的 ID 列表，按原顺序处理并保留重复项。</param>
         /// <param name="userData">各次添加共用的业务数据引用。</param>
+        /// <remarks>宿主为 null 时不处理。单项被拒绝会继续，发生异常则停止，已生效的添加不会回滚。</remarks>
+        /// <exception cref="ArgumentNullException">宿主非空但 ID 列表为空引用。</exception>
+        /// <exception cref="ArgumentException">宿主未初始化 Buff 列表。</exception>
+        /// <exception cref="InvalidOperationException">定义未登记或已改变、宿主或本域正在关闭，或同一宿主正在添加相同 ID。</exception>
         public static void AddBuff(IAddableBuff host, IList<int> ids, object userData = null)
         {
             AddBatch(host, ids, id => AddBuff(host, id, userData));
@@ -392,8 +426,12 @@ namespace YLFramework.Buff
         /// <summary>按 ID 快照依次以统一时长添加；关闭宿主会停止本批余下的添加。</summary>
         /// <param name="host">接收 Buff 的宿主。</param>
         /// <param name="ids">要添加的 ID 列表，按原顺序处理并保留重复项。</param>
-        /// <param name="duration">每个实例的持续秒数。</param>
+        /// <param name="duration">每个实例共用的持续秒数。非正值表示不按时间自动移除。</param>
         /// <param name="userData">各次添加共用的业务数据引用。</param>
+        /// <remarks>宿主为 null 时不处理。单项被拒绝会继续，发生异常则停止，已生效的添加不会回滚。</remarks>
+        /// <exception cref="ArgumentNullException">宿主非空但 ID 列表为空引用。</exception>
+        /// <exception cref="ArgumentException">宿主未初始化 Buff 列表。</exception>
+        /// <exception cref="InvalidOperationException">定义未登记或已改变、宿主或本域正在关闭，或同一宿主正在添加相同 ID。</exception>
         public static void AddBuff(IAddableBuff host, IList<int> ids, float duration, object userData = null)
         {
             AddBatch(host, ids, id => AddBuff(host, id, duration, userData));
@@ -452,6 +490,7 @@ namespace YLFramework.Buff
         /// <summary>移除属于该宿主的指定实例并发送移除通知，无效或已移除的实例不重复处理。</summary>
         /// <param name="host">实例当前所属的宿主。</param>
         /// <param name="buff">要移除的运行实例，不是配表定义。</param>
+        /// <remarks>先调用实例的 OnRemove，再尝试宿主的 OnRemoveBuff。通知抛错也会安排归还，异常向调用方传播。</remarks>
         public static void RemoveBuff(IAddableBuff host, BuffBase buff)
         {
             if (host?.Buffs == null || buff == null || !ReferenceEquals(buff.Owner, host) || !host.Buffs.Remove(buff))
@@ -484,17 +523,27 @@ namespace YLFramework.Buff
             }
         }
         /// <summary>按给定实例引用集合移除匹配项；逐项收集异常后汇总抛出。</summary>
+        /// <param name="host">仅处理仍属于此宿主的实例。</param>
+        /// <param name="buffs">按引用选取的运行实例，允许直接传入宿主列表。</param>
+        /// <exception cref="ArgumentNullException">实例列表为空引用。</exception>
+        /// <exception cref="AggregateException">移除回调抛错，遍历结束后汇总报告。</exception>
         public static void RemoveBuff(IAddableBuff host, IList<BuffBase> buffs)
         {
             var selected = new List<BuffBase>(buffs);
             RemoveMatching(host, buff => selected.Exists(value => ReferenceEquals(value, buff)));
         }
         /// <summary>移除宿主当前快照内所有同 ID 实例，而不是只减一层。</summary>
+        /// <param name="host">持有目标实例的宿主。</param>
+        /// <param name="id">要结束的 Buff ID，包含独立计时的所有叠加实例。</param>
+        /// <exception cref="AggregateException">移除回调抛错，遍历结束后汇总报告。</exception>
         public static void RemoveBuff(IAddableBuff host, int id)
         {
             RemoveMatching(host, buff => buff.BuffData && buff.BuffData.id == id);
         }
         /// <summary>移除运行类型与指定类型完全相同的实例，不包含派生类型。</summary>
+        /// <param name="host">持有目标实例的宿主。</param>
+        /// <param name="type">要精确匹配的运行类型。传入 null 时不匹配任何实例。</param>
+        /// <exception cref="AggregateException">移除回调抛错，遍历结束后汇总报告。</exception>
         public static void RemoveBuff(IAddableBuff host, Type type)
         {
             RemoveMatching(host, buff => buff.GetType() == type);
@@ -502,6 +551,7 @@ namespace YLFramework.Buff
         /// <summary>移除可赋值为指定 Buff 类型的实例，包含派生类型。</summary>
         /// <typeparam name="T">要移除的 Buff 类型。</typeparam>
         /// <param name="host">待处理的宿主。</param>
+        /// <exception cref="AggregateException">移除回调抛错，遍历结束后汇总报告。</exception>
         public static void RemoveBuff<T>(IAddableBuff host) where T : BuffBase
         {
             RemoveMatching(host, buff => buff is T);
@@ -558,6 +608,9 @@ namespace YLFramework.Buff
             }
         }
         /// <summary>移除宿主的全部 Buff、取消进行中的添加并撤销索引；宿主结束时由业务显式调用。</summary>
+        /// <param name="host">要退出的宿主。为空或已在关闭时无操作。</param>
+        /// <remarks>待关闭和被取消的添加流程均结束后，可再次为该宿主添加 Buff。</remarks>
+        /// <exception cref="AggregateException">移除回调抛错，遍历结束后汇总报告。</exception>
         public static void CloseHost(IAddableBuff host)
         {
             if (host == null || !_closing.Add(host))
@@ -584,23 +637,29 @@ namespace YLFramework.Buff
         }
 
         /// <summary>查询宿主的效果 ID 索引是否包含指定效果；多个实例的相同效果只记存在性。</summary>
+        /// <param name="host">要查询的宿主。</param>
+        /// <param name="id">效果定义的 ID，不是 Buff ID 或分类编号。</param>
+        /// <returns>索引中存在该 ID 时为 true。宿主为空或没有索引时为 false。</returns>
         public static bool ContainsEffect(IAddableBuff host, int id) => host != null && _effects.TryGetValue(host, out var effects) && effects.Contains(id);
         /// <summary>先清空结果列表，再收集指定 C# 类型的运行效果引用，不去重或复制。</summary>
         /// <typeparam name="T">效果配置类型，包含其派生类型。</typeparam>
         /// <param name="host">要查询的宿主。</param>
         /// <param name="results">接收运行效果的非 null 列表；引用只在所属 Buff 有效期间使用。</param>
+        /// <exception cref="ArgumentNullException">结果列表为空引用。</exception>
         public static void GetEffects<T>(IAddableBuff host, List<T> results) where T : EffectData => QueryEffects(host, results, null, null);
         /// <summary>先清空结果列表，再收集同时匹配 C# 类型与效果 ID 的运行效果引用。</summary>
         /// <typeparam name="T">效果配置类型，包含其派生类型。</typeparam>
         /// <param name="host">要查询的宿主。</param>
         /// <param name="results">接收运行效果的非 null 列表，不去重或复制。</param>
         /// <param name="id">要匹配的效果 ID。</param>
+        /// <exception cref="ArgumentNullException">结果列表为空引用。</exception>
         public static void GetEffects<T>(IAddableBuff host, List<T> results, int id) where T : EffectData => QueryEffects(host, results, id, null);
         /// <summary>先清空结果列表，再收集匹配 C# 类型与业务分类编号的运行效果引用。</summary>
         /// <typeparam name="T">效果配置类型，包含其派生类型。</typeparam>
         /// <param name="host">要查询的宿主。</param>
         /// <param name="results">接收运行效果的非 null 列表，不去重或复制。</param>
         /// <param name="type">EffectData.type 的业务分类编号，不是 C# 类型。</param>
+        /// <exception cref="ArgumentNullException">结果列表为空引用。</exception>
         public static void GetEffectsByType<T>(IAddableBuff host, List<T> results, int type) where T : EffectData => QueryEffects(host, results, null, type);
         /// <summary>遍历宿主当前 Buff 的效果副本，按可选 ID 与分类过滤后写入结果列表。</summary>
         private static void QueryEffects<T>(IAddableBuff host, List<T> results, int? id, int? type) where T : EffectData
@@ -662,7 +721,7 @@ namespace YLFramework.Buff
             _fixed = UpdateManager.AddFixedUpdateEvent(() => Dispatch(1));
             _late = UpdateManager.AddLateUpdateEvent(() => Dispatch(2));
         }
-        /// <summary>按宿主与实例版本快照分发更新，跳过停用宿主并在 Update 后移除到期实例。</summary>
+        /// <summary>逐个宿主按实例及版本快照派发，在 Update 后移除到期的 Buff。</summary>
         private static void Dispatch(int phase)
         {
             if (_isStopping)
@@ -673,6 +732,7 @@ namespace YLFramework.Buff
             _depth++;
             try
             {
+                // 宿主范围在本次派发开始时确定。轮到各宿主时才读取其 Buff，嵌套派发使用独立列表。
                 using var hostsRental = ListPool<IAddableBuff>.Rent(out var hosts, _hosts.Count);
                 hosts.AddRange(_hosts);
                 foreach (var host in hosts)
@@ -786,7 +846,8 @@ namespace YLFramework.Buff
             _update = _fixed = _late = null;
         }
         /// <summary>关闭全部宿主并释放对象池与所持配表租约；若在回调中调用，归还延迟到外层退出。</summary>
-        /// <remarks>宿主移除异常会汇总抛出，已执行的生命周期与业务副作用不会回滚。</remarks>
+        /// <remarks>取消本域尚在等待的配表加载，不停止其他领域。已执行的生命周期和业务副作用不会回滚。</remarks>
+        /// <exception cref="AggregateException">取消请求或关闭宿主时出现错误，已尝试清理其余宿主。</exception>
         public static void Shutdown()
         {
             if (_isStopping)

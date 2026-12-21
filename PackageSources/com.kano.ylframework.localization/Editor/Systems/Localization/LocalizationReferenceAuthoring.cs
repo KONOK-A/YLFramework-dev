@@ -11,10 +11,12 @@ using YLFramework.Localization;
 
 namespace YLFramework.Editor.Localization
 {
-    /// <summary>只解析官方集合与条目身份，不创建翻译、不要求每个 Locale 都有值。</summary>
+    /// <summary>在编辑器中校验和定位本地化表项，不创建译文，也不要求所有语言都已有翻译。</summary>
     public static class LocalizationReferenceAuthoring
     {
         /// <summary>检查直接序列化字段，诊断包含对象和字段上下文；不修改对象。</summary>
+        /// <param name="target">待检查的对象，包含其基类声明的可序列化引用字段，不递归检查嵌套对象。</param>
+        /// <returns>逐字段汇总的问题。对象缺失时返回缺失提示，无问题时为空。</returns>
         public static IReadOnlyList<string> ValidateObject(UnityEngine.Object target)
         {
             if (!target)
@@ -31,7 +33,10 @@ namespace YLFramework.Editor.Localization
             return errors;
         }
 
-        /// <summary>仅用于调用方拥有的暂存对象；将可读身份转换成官方 GUID/Key ID。</summary>
+        /// <summary>在调用方持有的暂存副本上，将表和条目名称转换为集合 GUID 和条目 ID。</summary>
+        /// <param name="staged">调用方持有的暂存副本。按字段原地更新，后续字段解析失败时不会回滚已处理字段。</param>
+        /// <exception cref="ArgumentNullException">暂存对象缺失或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">某字段的引用无法解析、资产类型不匹配或更新失败。</exception>
         public static void NormalizeObject(UnityEngine.Object staged)
         {
             if (!staged)
@@ -49,7 +54,11 @@ namespace YLFramework.Editor.Localization
             }
         }
 
-        /// <summary>复制已校验引用的稳定 Excel 文本，不改变原引用。</summary>
+        /// <summary>将官方表项引用转换为可粘贴到 Excel 的稳定 JSON 文本，不写剪贴板或修改原引用。</summary>
+        /// <param name="reference">已选择表和条目的官方字符串或类型化资产引用。</param>
+        /// <returns>含集合 GUID 和十进制字符串条目 ID 的 JSON 文本。</returns>
+        /// <exception cref="ArgumentException">引用为 null 或未选择表项。</exception>
+        /// <exception cref="InvalidOperationException">不能唯一确定集合、条目不存在或资产类型不匹配。</exception>
         public static string CopyReference(LocalizedReference reference)
         {
             if (reference == null || reference.IsEmpty)
@@ -59,7 +68,9 @@ namespace YLFramework.Editor.Localization
                 "\",\"entryId\":\"" + resolved.Key.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\"}";
         }
 
-        /// <summary>定位官方表集合，不打开或维护另一套翻译窗口。</summary>
+        /// <summary>选中并高亮表项所属的官方表集合。</summary>
+        /// <param name="reference">需要定位的字符串或类型化资产引用。</param>
+        /// <exception cref="InvalidOperationException">引用为空、不能唯一解析表项或资产类型不匹配。</exception>
         public static void PingReference(LocalizedReference reference)
         {
             var resolved = Resolve(reference, reference?.GetType(), false);
@@ -71,6 +82,7 @@ namespace YLFramework.Editor.Localization
 
         private static IEnumerable<FieldInfo> Fields(Type type)
         {
+            // 单次反射不会返回基类的私有序列化字段，逐层检查声明可避免漏掉这类引用。
             var hierarchy = new Stack<Type>();
             for (; type != null && type != typeof(UnityEngine.Object); type = type.BaseType)
                 hierarchy.Push(type);
@@ -81,6 +93,7 @@ namespace YLFramework.Editor.Localization
                         yield return field;
         }
 
+        // 普通官方字段允许暂未选项，标记了工作簿转换特性的字段才采用该特性的必填规则。
         private static bool AllowsEmpty(FieldInfo field) => field.GetCustomAttribute<LocalizedExcelReferenceAttribute>()?.AllowEmpty ?? true;
 
         private static (LocalizationTableCollection Collection, long Key) Resolve(LocalizedReference reference, Type type, bool allowEmpty)

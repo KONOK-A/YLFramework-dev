@@ -5,8 +5,8 @@ using YLFramework.Timing.Internal;
 namespace YLFramework.Timing
 {
     /// <summary>
-    /// 调用方持有的任务存储，不进入 ObjectPool。每次 Start 创建新 run 代次，旧句柄只呈现 Invalidated。
-    /// 活跃 run 必须先显式取消；单次/末轮 callback 内可重启，旧 finally 不写新 run。仅主线程使用。
+    /// 由调用方在主线程持有和释放的可复用计时器。每次成功启动后，旧句柄失效。
+    /// 活跃任务须先取消，单次或末轮回调中可直接重启。旧回调退出时不会覆盖新任务。
     /// </summary>
     public sealed class ReusableTimer : IDisposable
     {
@@ -17,29 +17,47 @@ namespace YLFramework.Timing
 
         /// <summary>绑定当前执行会话，但不创建默认宿主；同会话 Shutdown 后可显式重新 Start。</summary>
         public ReusableTimer() => _session = SingletonSessionState.ExecutionSession;
-        /// <summary>绑定显式手动内核，不读取 Unity 时间，不创建默认宿主。</summary>
+        /// <summary>使用指定的手动调度器计时，不读取 Unity 时间，也不创建默认宿主。</summary>
+        /// <param name="scheduler">由调用方推进和释放的手动调度器。</param>
+        /// <exception cref="ArgumentNullException">调度器为 null。</exception>
         public ReusableTimer(TimerScheduler scheduler) => _manual = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
         /// <summary>是否永久关闭；Dispose 后不能复活。</summary>
         public bool IsDisposed => _isDisposed;
-        /// <summary>当前代次的观察/控制句柄；尚未启动时为默认无效值。历史结果须在下次 Start 前自行复制。</summary>
+        /// <summary>最近一次启动的任务句柄，尚未启动时无效。若需保留历史结果，请在再次 Start 前读取并保存。</summary>
         public TimerHandle Current => _storage.Generation == 0 ? default : new TimerHandle(_storage);
 
-        /// <summary>新建一次秒等待，默认 Unscaled；拒绝活跃 run、已关闭槽或旧会话槽。</summary>
+        /// <summary>复用当前存储启动一次秒等待，默认忽略时间缩放。</summary>
+        /// <inheritdoc cref="TimerScheduler.Delay"/>
+        /// <exception cref="ObjectDisposedException">复用计时器或绑定的调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">当前任务仍活跃，或默认执行会话、宿主或帧时钟不可用。</exception>
+        /// <exception cref="OverflowException">任务代次、截止时间或登记序号溢出。</exception>
         public TimerHandle Start(double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
             Action<TimerCancellationReason> onCancelled = null) =>
             StartRun(TimerRequest.Delay(delay, callback, clock, onCancelled));
 
         /// <summary>新建秒周期，count 为含首轮总次数，null 为无限。</summary>
+        /// <inheritdoc cref="TimerScheduler.Repeat"/>
+        /// <exception cref="ObjectDisposedException">复用计时器或绑定的调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">当前任务仍活跃，或默认执行会话、宿主或帧时钟不可用。</exception>
+        /// <exception cref="OverflowException">任务代次、截止时间或登记序号溢出。</exception>
         public TimerHandle StartRepeat(double firstDelay, double interval, Action<long> callback = null, int? count = null,
             TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null) =>
             StartRun(TimerRequest.Repeat(firstDelay, interval, callback, count, clock, onCancelled));
 
-        /// <summary>新建一次 rendered frame 等待；零最早下一合法帧。</summary>
+        /// <summary>复用当前存储等待未来的渲染帧，零帧也不会当场执行。</summary>
+        /// <inheritdoc cref="TimerScheduler.DelayFrames"/>
+        /// <exception cref="ObjectDisposedException">复用计时器或绑定的调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">当前任务仍活跃，或默认执行会话、宿主或帧时钟不可用。</exception>
+        /// <exception cref="OverflowException">任务代次、截止时间或登记序号溢出。</exception>
         public TimerHandle StartFrames(long frameDelay, Action callback = null,
             Action<TimerCancellationReason> onCancelled = null) =>
             StartRun(TimerRequest.DelayFrames(frameDelay, callback, onCancelled));
 
         /// <summary>新建帧周期；首次 max(1, firstDelay)，interval 须大于零。</summary>
+        /// <inheritdoc cref="TimerScheduler.RepeatFrames"/>
+        /// <exception cref="ObjectDisposedException">复用计时器或绑定的调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">当前任务仍活跃，或默认执行会话、宿主或帧时钟不可用。</exception>
+        /// <exception cref="OverflowException">任务代次、截止时间或登记序号溢出。</exception>
         public TimerHandle StartRepeatFrames(long firstDelay, long interval, Action<long> callback = null, int? count = null,
             Action<TimerCancellationReason> onCancelled = null) =>
             StartRun(TimerRequest.RepeatFrames(firstDelay, interval, callback, count, onCancelled));
@@ -65,7 +83,7 @@ namespace YLFramework.Timing
             return (_manual ?? Timer.GetScheduler()).Schedule(request, _storage);
         }
 
-        /// <summary>永久关闭槽并取消当前责任；先关闭再通知，取消回调不能重启此槽。</summary>
+        /// <summary>永久关闭此计时器并取消当前任务。关闭在通知之前生效，取消回调无法再启动它。</summary>
         public void Dispose()
         {
             if (_isDisposed)

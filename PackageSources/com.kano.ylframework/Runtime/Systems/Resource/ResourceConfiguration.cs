@@ -2,7 +2,7 @@ using System;
 
 namespace YLFramework.Resource
 {
-    /// <summary>YL 所有权与图片策略；资源目录、依赖及内容版本由官方 Addressables 配置管理。</summary>
+    /// <summary>为 ResourceStartup 保存图片加载、诊断历史和启动时的目录更新策略。</summary>
     public sealed class ResourceConfiguration
     {
         /// <summary>动态图片的有界输入和闲置策略。</summary>
@@ -11,18 +11,23 @@ namespace YLFramework.Resource
             get;
         }
 
-        /// <summary>有界诊断历史容量，零表示不记录历史，不影响必要责任计数。</summary>
+        /// <summary>调用 ResourceSystem.GetDiagnostics 时保留的历史快照数上限。零表示不留历史，仍会跟踪当前资源使用情况。</summary>
         public int DiagnosticHistoryCapacity
         {
             get;
         }
-        /// <summary>允许手动应用目录更新。仅当 ResourceStartup 另行指定 Catalog ID 时才自动检查和应用。组合根承诺本方最先初始化且没有外部并发 Init/Check/Update；本选项不自动证明全进程顺序。</summary>
+        /// <summary>是否允许在业务加载前手动应用目录更新。自动检查与应用还需在 ResourceStartup 指定 Catalog ID。</summary>
+        /// <remarks>启用时应用须保证由本服务首先初始化 Addressables，且外部不会并发初始化、检查或更新目录。</remarks>
         public bool EnableStartupCatalogUpdates
         {
             get;
         }
 
         /// <summary>仅冻结行为选项，不初始化 Addressables 或创建宿主。</summary>
+        /// <param name="images">动态图片限制与缓存策略。null 使用 ResourceImageOptions 的默认值。</param>
+        /// <param name="diagnosticHistoryCapacity">手动查询产生的诊断快照保留上限，范围为 0 到 65536，默认不记录。</param>
+        /// <param name="enableStartupCatalogUpdates">是否允许在受控的首次启动中应用官方目录更新，默认关闭。</param>
+        /// <exception cref="ArgumentOutOfRangeException">历史容量超出允许范围。</exception>
         public ResourceConfiguration(ResourceImageOptions images = null, int diagnosticHistoryCapacity = 0, bool enableStartupCatalogUpdates = false)
         {
             if (diagnosticHistoryCapacity < 0 || diagnosticHistoryCapacity > 65536)

@@ -74,6 +74,7 @@ namespace YLFramework.Editor.Resource
             _pendingDeliveryBuild?.Cancel();
         }
 
+        // 已确认的构建由窗口持有，切页销毁交付视图时仍可执行。关闭窗口、重建界面或更换设置会取消尚未执行的任务。
         private sealed class PendingDeliveryBuild
         {
             private readonly ResourceWorkbenchWindow _window;
@@ -143,6 +144,7 @@ namespace YLFramework.Editor.Resource
             {
                 EditorApplication.delayCall -= WaitForRepaint;
                 EditorApplication.delayCall -= Run;
+                // 原页面可能已被销毁。结果按设置归档，只有原页面仍在显示时才允许恢复原控件的焦点。
                 if (_window._pendingDeliveryBuild == this)
                 {
                     _window._pendingDeliveryBuild = null;

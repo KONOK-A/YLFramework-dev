@@ -204,6 +204,7 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
+            // 退出动画期间仍要绘制抽屉，但应立即结束它的键盘操作和延迟聚焦，避免把焦点抢回已关闭的详情。
             _isDrawerOpen = false;
             _focusDrawer?.Pause();
             _focusInlineControl?.Pause();
@@ -315,6 +316,7 @@ namespace YLFramework.Editor.Resource
             bool isEscape = evt.keyCode == KeyCode.Escape;
             if (isEscape)
             {
+                // 新建标签时第一次 Esc 只取消输入，由文本框处理。再次按下才关闭抽屉。
                 if (_inlineLabelDraft is { IsOpen: true } draft && IsInside(draft.Input, focused))
                 {
                     return;

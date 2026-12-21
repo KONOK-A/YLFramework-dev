@@ -89,6 +89,7 @@ namespace YLFramework.Integrations.Excel.Editor
             }
             else
             {
+                // 分类列表按原差异索引递增保存。把原选中索引换算为筛选后的可见行，未命中才选首项。
                 selectedRow = filtered.BinarySearch(_selectedChange);
                 if (filtered.Count > 0 && selectedRow < 0)
                 {

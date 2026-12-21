@@ -20,13 +20,14 @@ namespace YLFramework.Logging
 
         /// <summary>是否仍登记着当前会话；不保证其他代码尚未替换 Unity 当前日志处理器。</summary>
         public static bool IsEnabled => _current != null;
-        /// <summary>借用已登记的日志会话供观察及订阅，读取不创建宿主；只有启用者负责关闭。</summary>
+        /// <summary>供观察者借用的已登记会话，未启用时为 null。读取不创建宿主，只有启用者负责关闭。</summary>
         public static LoggerSession Current => _current;
 
         /// <summary>在主线程显式安装日志处理器。启用者负责按本次会话身份关闭，观察者只借用 Current。</summary>
         /// <param name="session">新建的会话，未启用时为 null。</param>
-        /// <param name="options">本次会话配置，默认不写文件；未指定目录时使用持久化路径下的日志目录。</param>
-        /// <returns>安装成功时返回 true。已有会话或当前无法运行时返回 false，不替换已有处理器。</returns>
+        /// <param name="options">创建时复制的配置。默认不写文件。目录为 null 时使用应用持久化路径下的 YLFramework/Logs。</param>
+        /// <returns>成功安装时为 true。已有会话或无法运行时返回 false，不替换处理器。安装过程中发生的异常仍会向外传播。</returns>
+        /// <exception cref="ArgumentException">开启写盘却显式传入空字符串或纯空白目录。</exception>
         public static bool TryEnable(out LoggerSession session, LoggerOptions options = null)
         {
             session = null;
@@ -73,7 +74,7 @@ namespace YLFramework.Logging
 
         /// <summary>在主线程关闭本方会话并销毁本方宿主；仅当 Unity 仍使用本方处理器时恢复前一个处理器。</summary>
         /// <param name="session">本次启用成功时取得的会话。</param>
-        /// <returns>仅关闭匹配的当前会话。传入 null、旧会话或独立会话时返回 false。</returns>
+        /// <returns>已关闭本次登记时为 true。传入 null、旧会话或独立会话时返回 false，不影响当前登记。</returns>
         public static bool Disable(LoggerSession session)
         {
             if (session == null || !ReferenceEquals(_current, session))

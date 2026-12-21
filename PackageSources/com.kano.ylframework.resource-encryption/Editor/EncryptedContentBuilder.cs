@@ -96,9 +96,8 @@ namespace YLFramework.Resource.Encryption.Editor
             if (embedded.Length == 0)
                 return base.ProcessAllGroups(context);
 
-            // The official pair check assumes a RuntimePath route always copies plaintext into StreamingAssets.
-            // Present the private path only during group processing, then restore the real routes before SBP sees them.
-            // Both pinned versions' internal setter only changes the in-memory reference and does not dirty the asset.
+            // 官方路径配对检查假设 RuntimePath 会将明文复制到 StreamingAssets。
+            // 仅在处理分组时临时引用私有构建路径，在 SBP 读取前还原真实路由。这里使用只改内存引用的内部 setter，避免标脏配置。
             var setId = typeof(ProfileValueReference).GetProperty(nameof(ProfileValueReference.Id))?.GetSetMethod(true)
                 ?? throw new InvalidDataException("Embedded delivery requires the pinned Addressables profile reference API.");
             var original = new List<(ProfileValueReference Reference, string Id)>(embedded.Length);
@@ -171,8 +170,8 @@ namespace YLFramework.Resource.Encryption.Editor
             if (Versioned && (filename.Length > 64 || filename.Any(character =>
                 character is not (>= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '.' or '_' or '-'))))
             {
-                // PackSeparately can include the authored address, including separators in Addressables 1.x.
-                // Use a short deterministic leaf for the Windows publication tree.
+                // PackSeparately 可能把地址拼入文件名，在 Addressables 1.x 中还可能含路径分隔符。
+                // 对不适合发布目录的名称生成稳定的短文件名。
                 string suffix = schema.BundleNaming == BundledAssetGroupSchema.BundleNamingStyle.NoHash ? "_" + info.Hash : "";
                 string logicalName = filename.Substring(0, filename.Length - ".bundle".Length - suffix.Length);
                 filename = "yl-" + Hash128.Compute(logicalName) + suffix + ".bundle";
@@ -194,7 +193,7 @@ namespace YLFramework.Resource.Encryption.Editor
             string installedName = filename;
             if (schema.BundleNaming == BundledAssetGroupSchema.BundleNamingStyle.NoHash)
             {
-                // Both supported builders keep the temporary name as the Catalog key but strip the build hash from the file and route.
+                // NoHash 保留临时目录键，但官方会从文件名和加载路由中去掉构建摘要。
                 string suffix = "_" + hash + ".bundle";
                 if (!filename.EndsWith(suffix, StringComparison.Ordinal) || ProtectedGroups.Contains(source.Group) ||
                     !FrozenAddressablesRoutes.IsStockLocalBundle(loadPrefix + filename, location.Provider))
@@ -219,8 +218,7 @@ namespace YLFramework.Resource.Encryption.Editor
                 binding = new EncryptedBundleBinding(ApplicationNamespace, ReleaseId, ReleasePrefix, auth.DeliveryMode, group.Guid,
                     internalName, hash, location.Provider, filename, auth.KeyId, options.BundleSize, new string('0', 64), Loopback);
                 expectedId = binding.SourceId;
-                // The next Addressables builder step replaces exactly the old SBP key suffix, not the load prefix.
-                // Insert the GUID in the logical path only; official filenames/source paths remain unchanged.
+                // 官方下一步只替换路由末尾的旧 SBP 键。把组 GUID 加在逻辑路径中，保持源文件和后缀不变。
                 location.InternalId = loadPrefix + group.Guid + "/" + originalKey;
                 options.BundleSize = checked((uint)EncryptedBundleBinding.GetCipherLength(binding.PlainLength));
 #if !YL_ADDRESSABLES_5
@@ -231,7 +229,7 @@ namespace YLFramework.Resource.Encryption.Editor
             else
             {
 #if YL_ADDRESSABLES_5
-                // Stock prefetch checks the request options before its local no-op for a mixed Union.
+                // 混合下载时官方在跳过本地项前也会先检查请求选项。
                 if (location.Data == null && FrozenAddressablesRoutes.IsStockLocalBundle(expectedId, location.Provider))
                     location.Data = new AssetBundleRequestOptions { BundleName = internalName };
 #endif
@@ -249,7 +247,7 @@ namespace YLFramework.Resource.Encryption.Editor
                 !FrozenAddressablesRoutes.IsStockLocalBundle(
                     FrozenAddressablesRoutes.CanonicalId(locations[0].InternalId, Addressables.RuntimePath), locations[0].ProviderId))
             {
-                // Both official updaters can delete the new loose file when they restore A's route.
+                // 官方更新沿用旧路由时可能删掉新生成的文件，须提前从 SBP 输出保留比较依据。
                 string sbpPath = Path.GetFullPath(Path.Combine(source.Group.Settings.buildSettings.bundleBuildPath, originalKey));
                 using var bytes = OwnedWindowsFiles.OpenRead(sbpPath);
                 packed.PreviousOrdinary = locations[0];
@@ -262,8 +260,8 @@ namespace YLFramework.Resource.Encryption.Editor
 
         private void FinalizeUpdateCatalog()
         {
-            // The official updater can retain A's exact route and request options after PostProcessBundles.
-            // Take that decision before deriving B's encrypted transport and mount locations.
+            // PostProcessBundles 之后，官方更新仍可能保留旧版路由和请求选项。
+            // 先以最终官方目录为准，再推导新版的传输和挂载位置。
             // 官方 BuildPath 可以相对工程根目录。文件保护要求先明确本机绝对路径。
             string officialPath = Path.GetFullPath(Path.Combine(Addressables.BuildPath, CatalogName));
             ContentCatalogData official = ReadCatalog(officialPath);
@@ -272,8 +270,7 @@ namespace YLFramework.Resource.Encryption.Editor
             var priorByGroupPath = PreviousDelivery.Bundles.ToDictionary(row => row.Binding.GroupPath, StringComparer.Ordinal);
             foreach (var asset in _keys.Keys)
             {
-                // The legacy serializer replaces a multi-Bundle dependency list with one synthetic bucket key.
-                // Expand the previously verified graph before serializing the protected mount routes.
+                // 旧序列化器会把多包依赖合并成一个临时键，插入保护组挂载节点前须还原已核对的依赖图。
                 asset.Dependencies.Clear();
                 asset.Dependencies.AddRange(_dependencies[asset].Select(dependency => dependency.Keys[0]));
             }

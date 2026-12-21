@@ -54,6 +54,7 @@ namespace YLFramework.Actions
             get; set;
         }
         /// <inheritdoc />
+        /// <exception cref="System.ArgumentOutOfRangeException">赋值不是支持的时间增量模式，保留原值。</exception>
         public ActionUpdateModes UpdateMode
         {
             get => _updateMode;
@@ -70,7 +71,7 @@ namespace YLFramework.Actions
         {
             get; private set;
         }
-        // 有效绑定判定：控制器未回收、动作非空且动作标识与控制器记录一致。
+        // 回收动作和回收控制器是两个步骤。动作引用仍在时，也必须核对它是否已被重新分配。
         private bool HasCurrentAction => !_isRecycled && Action != null && Action.ActionId == ActionId;
 
         /// <inheritdoc />

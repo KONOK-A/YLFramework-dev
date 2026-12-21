@@ -6,6 +6,9 @@ using YLFramework.Core;
 
 namespace YLFramework.Samples.BasicPanels
 {
+    /// <summary>启动样例模块，在同一窗口先后展示记录 A 和 B，演示旧的关闭回调为什么不能关闭新内容。</summary>
+    /// <remarks>打开 BasicPanels.unity 并进入 Play，等启动完成后依次点击 Open A、Present B、Run A callback。
+    /// 预期看到 False，B 继续显示。两个窗口都直接引用预制体，无需启动资源服务。</remarks>
     public sealed class BasicPanelsDemo : MonoBehaviour
     {
         [SerializeField] private UIRootContext panelRoot;
@@ -46,6 +49,7 @@ namespace YLFramework.Samples.BasicPanels
                 yield break;
             }
 
+            // 等到请求完成时，模块可能已被其他回调关闭或重启。只给本轮启动仍有效的界面开放入口。
             if (!startup.IsCurrent)
             {
                 yield break;
@@ -55,6 +59,7 @@ namespace YLFramework.Samples.BasicPanels
             status.text = "Ready to open record A.";
         }
 
+        /// <summary>启动完成后由 Open A 按钮调用，显示记录 A 并保存仅能关闭本次展示的回调。</summary>
         public void OpenRecordA()
         {
             var record = _module.OpenPanel(recordPrefab, new RecordPanelArgs(
@@ -65,6 +70,7 @@ namespace YLFramework.Samples.BasicPanels
             _closeRecordA = handle.TryClose;
         }
 
+        /// <summary>启动完成后从同一模块打开无参的操作说明窗口。</summary>
         public void OpenGuide() => _module.OpenPanel(guidePrefab);
 
         internal void PresentRecordB() => _module.OpenPanel(recordPrefab, new RecordPanelArgs(

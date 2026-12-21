@@ -71,6 +71,7 @@ namespace YLFramework.Editor.Buff
 
 
         /// <summary>把效果引用追加到分组，不检查重复项或类型一致性。</summary>
+        /// <param name="data">加入组尾的效果资产引用。调用方负责保证与组内脚本类型一致。</param>
         public void Add(EffectData data)
         {
             effectDatas.Add(data);
@@ -78,6 +79,7 @@ namespace YLFramework.Editor.Buff
 
 
         /// <summary>判断分组内是否没有任何有效的效果资产。</summary>
+        /// <returns>列表为空或仅包含失效引用时为 true。</returns>
         public bool IsEmpty()
         {
             foreach (var item in effectDatas)
@@ -173,7 +175,6 @@ namespace YLFramework.Editor.Buff
 
                 if (allEffectDatas.Count == 0)
                 {
-                    // 尝试查询 同步一下
                     SyncEffectData();
                 }
 
@@ -201,7 +202,6 @@ namespace YLFramework.Editor.Buff
 
                 if (allEffectDataWithType.Count == 0)
                 {
-                    // 尝试同步
                     SyncEffectDataWithType();
                 }
 
@@ -318,7 +318,6 @@ namespace YLFramework.Editor.Buff
                 allEffectDatas.Add(config);
             }
 
-            //Save();
         }
 
         /// <summary>按效果实际 C# 类型重建分组列表，不按业务分类编号分组。</summary>
@@ -357,6 +356,7 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>登记尚未收录的效果引用，更新分组、保存设置并清除 ID 缓存。</summary>
+        /// <param name="effectData">要登记的有效效果资产。已收录同一引用时不重复添加。</param>
         public void AddEffectData(EffectData effectData)
         {
             if (AllEffectDatas.Contains(effectData))
@@ -373,6 +373,7 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>从登记列表移除效果引用并保存设置，不删除效果资产文件。</summary>
+        /// <param name="effectData">按资产引用移除。未登记时不修改列表。</param>
         public void RemoveEffectData(EffectData effectData)
         {
             if (!AllEffectDatas.Contains(effectData))
@@ -390,6 +391,8 @@ namespace YLFramework.Editor.Buff
 
 
         /// <summary>按 ID 查询登记的效果定义；重复 ID 记录错误并保留首项，未找到时返回 null。</summary>
+        /// <param name="id">需要定位的效果 ID，不是分类编号。</param>
+        /// <returns>按登记顺序建立的索引中的效果资产，找不到时为 null。</returns>
         public EffectData GetEffectDataById(int id)
         {
 

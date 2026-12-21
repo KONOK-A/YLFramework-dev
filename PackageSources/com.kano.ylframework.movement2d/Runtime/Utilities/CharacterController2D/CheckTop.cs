@@ -40,6 +40,7 @@ namespace YLFramework.Character2D
             this._character = characher;
             this._topAngle = topAngle;
             this._contactsCount = count;
+            // 即使关闭顶部投射，移动提交后仍要靠接触法线截停上升。
             IsTopByContact = IsTopByContacts(count);
 
             if (IsTopByContact != characher.IsTouchingCeiling)
@@ -143,7 +144,6 @@ namespace YLFramework.Character2D
             bool isTop = false;
 
             float minAngle = 90;
-            //int min_index = 0;
 
             for (int i = 0; i < count; i++)
             {

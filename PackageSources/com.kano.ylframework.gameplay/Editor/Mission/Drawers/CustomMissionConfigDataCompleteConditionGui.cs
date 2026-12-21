@@ -23,6 +23,8 @@ namespace YLFramework.Editor.Mission
 
         internal ConfigsWindow Window { get; set; }
 
+        /// <summary>绘制可重排的完成条件，按参数类型编辑目标值和比较方式。</summary>
+        /// <param name="conditionsProperty">当前任务定义的条件列表。绘制器缓存该列表，切换任务时应更换绘制器。</param>
         public override void OnPropertyGui(SerializedProperty conditionsProperty)
         {
             if (_conditions == null)
@@ -141,6 +143,7 @@ namespace YLFramework.Editor.Mission
                 return;
             }
 
+            // 新的浮点条件只提供大小比较。旧资产仍可能保存相等或不等，保留当前选项，避免仅查看就改写条件。
             var names = compareType.enumNames;
             var labels = compareType.enumDisplayNames;
             var indices = new List<int>();

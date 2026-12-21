@@ -6,14 +6,11 @@ using UnityEngine;
 
 namespace YLFramework.Core.RoslynAnalyzers
 {
-    // Fixed 编码
 
-    /// <summary>
-    /// 限制方法的直接调用者，YL0002 默认报告 Warning；不限制传入 callback 的声明本身。
-    /// 调用者可写方法名、Type.Method 或 Namespace.Outer.Type.Method，按声明类型及名称精确匹配。
-    /// Lambda/local 是独立调用体，不能借用外层或同名 local 的身份；标记按有效覆写链继承，不叠加实现接口。
-    /// </summary>
-    /// <remarks>允许名单由分析器从 Attribute 实参读取；构造器不保存名单，也不执行运行时调用检查。</remarks>
+    /// <summary>限定可以直接调用被标记方法的调用者。YL0002 默认对名单以外的直接调用发出警告。</summary>
+    /// <remarks>可写方法名、Type.Method 或 Namespace.Outer.Type.Method，按声明类型和名称精确匹配。
+    /// Lambda 和局部函数不能借用外层方法身份。标记沿重写链生效，不合并接口声明。
+    /// 分析器读取特性实参，构造函数不保存名单，也不执行运行时检查。</remarks>
     public class RestrictedCallAttribute : Attribute
     {
 
@@ -28,7 +25,7 @@ namespace YLFramework.Core.RoslynAnalyzers
         /// <summary>
         /// 配置允许的直接调用方法集合；null/空项被忽略，没有有效项时不允许直接调用。
         /// </summary>
-        /// <param name="callerMethods">允许调用的方法</param>
+        /// <param name="callerMethods">允许的方法选择器，与单个选择器使用相同的名称规则。</param>
         public RestrictedCallAttribute(string[] callerMethods)
         {
         }

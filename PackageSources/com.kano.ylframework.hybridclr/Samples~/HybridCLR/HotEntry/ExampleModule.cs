@@ -32,7 +32,8 @@ namespace YLFramework.Samples.HybridCLR.HotUpdate
         {
             { "sample/message.json", typeof(ExampleMessage[]) }
         };
-        /// <summary>验证 Core 已创建样例 Model，并调用 Support 中的泛型及 async 能力。</summary>
+        /// <summary>配置加载完成后读取 ID 为 1 的消息，将同步结果和异步任务交给宿主。基类钩子为空。</summary>
+        /// <exception cref="InvalidOperationException">预加载的模型中没有 ID 为 1 的消息。</exception>
         protected override void OnStart()
         {
             var message = GetModel<ExampleMessage>(1);

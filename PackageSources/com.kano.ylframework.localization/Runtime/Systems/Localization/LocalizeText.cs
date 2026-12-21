@@ -18,21 +18,21 @@ namespace YLFramework.Localization
             static label => label.text, static (label, value) => label.text = value,
             static label => label.font, static (label, value) => label.font = value);
 
-        /// <summary>官方字符串模板；替换时重建本组件绑定。</summary>
+        /// <summary>必填的官方字符串模板。赋予同一实例时保留当前绑定，更换实例时按所属会话重绑。</summary>
         public LocalizedString StringReference
         {
             get => _stringReference;
             set => SetTemplate(ref _stringReference, value);
         }
 
-        /// <summary>可选官方字体引用；为空则保留 Text 原字体。</summary>
+        /// <summary>可选的字体表项。留空沿用原字体。自管或组会话会等字体与文本都就绪再交付。</summary>
         public LocalizedFont FontReference
         {
             get => _fontReference;
             set => SetTemplate(ref _fontReference, value);
         }
 
-        /// <summary>本轮私有字符串绑定，用于配置业务局部变量。</summary>
+        /// <summary>当前文本绑定，可在组配置回调中添加业务变量。尚未绑定或已解除时为 null。</summary>
         public LocalizedStringBinding StringBinding => _binding.StringBinding;
 
         /// <inheritdoc/>

@@ -51,7 +51,6 @@ namespace YLFramework.Editor.StateMachine
 
             container.StretchToParentSize();
 
-            //image.name = "node-border";
             image.style.borderRightWidth = 0;
             image.style.borderLeftWidth = 0;
             image.style.borderTopWidth = 0;
@@ -64,7 +63,7 @@ namespace YLFramework.Editor.StateMachine
             RegisterCallback<DetachFromPanelEvent>(evt => EditorApplication.delayCall -= DelayCallSelection);
         }
 
-        /// <summary>将位置截断到二十像素网格并固定节点尺寸，数据变化时记录配置 Undo 并标脏。</summary>
+        /// <summary>编辑模式下将位置向零截断到 20 单位网格并固定尺寸。位置或尺寸变化时记录配置 Undo 并标脏。</summary>
         /// <param name="newPos">请求的新位置和尺寸，尺寸会替换为默认值。</param>
         public override void SetPosition(Rect newPos)
         {
@@ -216,7 +215,7 @@ namespace YLFramework.Editor.StateMachine
 
         }
 
-        /// <summary>选中后去重安排延迟 Inspector 绑定，避免当前图选择事件尚未完成时切换活动对象。</summary>
+        /// <summary>先执行基类选择。独立图延迟同步 Inspector，窗口内的图由窗口刷新详情。</summary>
         public override void OnSelected()
         {
             base.OnSelected();
@@ -244,7 +243,7 @@ namespace YLFramework.Editor.StateMachine
             FsmStateInspectorHelper.Instance.Inspect(Context.Instance.RuntimeFsmController, Data, _graphView);
         }
 
-        /// <summary>取消待执行的延迟选择，并清除节点检查代理中的目标。</summary>
+        /// <summary>取消待执行的选择并调用基类取消选中。独立图同时清除节点检查代理的目标。</summary>
         public override void OnUnselected()
         {
             EditorApplication.delayCall -= DelayCallSelection;
@@ -362,7 +361,7 @@ namespace YLFramework.Editor.StateMachine
         }
 
 
-        /// <summary>单击更新检查选择，双击容器进入其浏览层，双击 Up 节点返回上层。</summary>
+        /// <summary>响应未按 Alt 的左键单击和双击。独立图单击同步检查目标，双击容器或 Up 节点切换浏览层。</summary>
         /// <param name="evt">节点接收到的鼠标按下事件。</param>
         public void OnMouseDownEvent(MouseDownEvent evt)
         {

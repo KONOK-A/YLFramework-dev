@@ -24,9 +24,15 @@ namespace YLFramework.Editor.Buff
     /// <summary>效果定义行，关联资产及其脚本类型分组。</summary>
     public class EffectTreeViewItem : EffectNode
     {
+        /// <summary>此行绑定的共享效果定义。</summary>
         public EffectData EffectData;
+        /// <summary>此效果在项目设置中所属的脚本类型分组。</summary>
         public GroupEffectData GroupEffectData;
 
+        /// <summary>创建以效果 ID 标识的叶子行，不复制效果资产。</summary>
+        /// <param name="groupEffectData">用于组内重排的分组。</param>
+        /// <param name="data">提供行标识和显示名的有效效果定义。</param>
+        /// <param name="depth">树节点层级。分组为 0，其直接子行为 1。</param>
         public EffectTreeViewItem(GroupEffectData groupEffectData, EffectData data, int depth)
             : base(data.id, depth, data.effectName)
         {
@@ -63,6 +69,9 @@ namespace YLFramework.Editor.Buff
         internal int GroupCount => _groupCount;
 
         /// <summary>创建使用当前状态和列头的效果树。</summary>
+        /// <param name="state">由调用窗口保存的树状态，供重建时恢复选择和滚动位置。</param>
+        /// <param name="multiColumnHeaderState">决定列宽、可见列和排序的表头状态。</param>
+        /// <remarks>创建时订阅排序变化。宿主窗口释放列表时应调用 <see cref="Dispose"/>。</remarks>
         public EffectListTree(EffectTreeState state, MultiColumnHeaderState multiColumnHeaderState)
             : base(state, new MultiColumnHeader(multiColumnHeaderState))
         {
@@ -92,6 +101,7 @@ namespace YLFramework.Editor.Buff
             };
 
         /// <summary>宽栏展示描述列，窄栏优先保留名称、ID 和分类。</summary>
+        /// <param name="rect">效果树的显示区域。宽度决定可见的列。</param>
         public override void OnGUI(Rect rect)
         {
             bool compact = rect.width < DescriptionColumnWidthThreshold;
@@ -157,9 +167,12 @@ namespace YLFramework.Editor.Buff
             }
         }
 
+        /// <summary>重建效果树和 ID 查询索引。</summary>
+        /// <returns>根据当前筛选条件生成的隐藏根节点。</returns>
         protected override EffectNode BuildRoot() => CreateView();
 
-        /// <summary>保留已登记的类型分组，统一处理重复 ID 和可见行。</summary>
+        /// <summary>按项目设置重建全表索引和筛选视图，重复 ID 仅保留首次遇到的有效定义。</summary>
+        /// <returns>只包含有匹配项的分组及匹配效果行的根节点。</returns>
         public EffectNode CreateView()
         {
             var root = new EffectNode(0, -1) { children = new List<EffectNode>() };
@@ -168,6 +181,7 @@ namespace YLFramework.Editor.Buff
             _groupCount = 0;
 
             var settings = BuffSystemSettings.Instance;
+            // 分组和效果共用树节点 ID。先预留所有效果的编号，避免筛选变化后分组占用隐藏条目的选择。
             var groupIds = new HashSet<int>(settings.AllEffectDatas.Where(effect => effect).Select(effect => effect.id)) { root.id };
             string query = _query.Trim();
             foreach (var group in settings.AllEffectDataWithType)
@@ -259,8 +273,13 @@ namespace YLFramework.Editor.Buff
             return true;
         }
 
+        /// <summary>只允许对效果行多选。</summary>
+        /// <param name="item">要加入选择的节点。</param>
+        /// <returns>效果行返回 true，分组节点返回 false。</returns>
         protected override bool CanMultiSelect(EffectNode item) => item is EffectTreeViewItem;
 
+        /// <summary>选中双击的可见效果并请求显示详情，分组不触发编辑。</summary>
+        /// <param name="id">双击行的节点 ID。</param>
         protected override void DoubleClickedItem(int id)
         {
             if (GetVisibleEffectData(id))
@@ -271,11 +290,15 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>按 ID 查询整张效果表，查询结果不受编辑器筛选影响。</summary>
+        /// <param name="id">要查找的效果 ID。</param>
+        /// <returns>上次构建视图时收录的效果定义，未收录时为 null。</returns>
         public EffectData GetEffectData(int id) => _effectsById.TryGetValue(id, out var effect) ? effect : null;
 
         internal EffectData GetVisibleEffectData(int id) =>
             _visibleEffects.TryGetValue(id, out var item) ? item.EffectData : null;
 
+        /// <summary>绘制类型分组标题或效果的可见列，可在分类列修改可写资产的业务分类。</summary>
+        /// <param name="args">当前树节点、单元格范围和列信息。</param>
         protected override void RowGUI(RowGUIArgs args)
         {
             for (int i = 0; i < args.GetNumVisibleColumns(); i++)
@@ -387,6 +410,7 @@ namespace YLFramework.Editor.Buff
             onChanged();
         }
 
+        /// <summary>处理列表空白处的右击，避免重复弹出条目菜单。</summary>
         protected override void ContextClicked()
         {
             if (_isContextClickItem)
@@ -400,6 +424,8 @@ namespace YLFramework.Editor.Buff
             menu.ShowAsContext();
         }
 
+        /// <summary>按右击的节点与当前可见选择提供创建、复制和删除等可用操作。</summary>
+        /// <param name="id">右击行的节点 ID。</param>
         protected override void ContextClickedItem(int id)
         {
             _isContextClickItem = true;
@@ -577,6 +603,7 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>扫描 EffectData 的派生脚本类型。</summary>
+        /// <returns>扫描到的派生类型新列表，不含 EffectData 本身，可能包含抽象类型。</returns>
         public static List<Type> GetAllBuffTypes() =>
             DomainScriptIndex.DerivedTypes(typeof(EffectData));
 
@@ -652,6 +679,7 @@ namespace YLFramework.Editor.Buff
                 return null;
             }
 
+            // 同一脚本类型的效果在总表中可能不相邻。先定位其原始槽位，再同步改写总表和分组，才能在重建分组时保留顺序。
             var members = new HashSet<EffectData>(group.effectDatas);
             var slots = Enumerable.Range(0, all.Count).Where(index => members.Contains(all[index])).ToArray();
             if (slots.Length != order.Count || members.Count != order.Count || members.Any(effect => !effect))
@@ -698,6 +726,9 @@ namespace YLFramework.Editor.Buff
             internal EffectData[] Snapshot;
         }
 
+        /// <summary>检查当前选择能否在一个完整可见的脚本分组内重排。</summary>
+        /// <param name="args">拖动起始行和参与拖动的节点 ID。</param>
+        /// <returns>未启用筛选或搜索，且从已选效果发起、所有目标都在同一完整组内时返回 true。</returns>
         protected override bool CanStartDrag(CanStartDragArgs args)
         {
             if (IsFiltered || hasSearch || !(args.draggedItem is EffectTreeViewItem first) || !GetSelection().Contains(first.id))
@@ -711,6 +742,8 @@ namespace YLFramework.Editor.Buff
                     _visibleEffects.TryGetValue(id, out var item) && ReferenceEquals(item.GroupEffectData, first.GroupEffectData));
         }
 
+        /// <summary>记录源分组、原始索引和组内顺序，供放下时核对。</summary>
+        /// <param name="args">树视图本次准备拖动的行 ID。</param>
         protected override void SetupDragAndDrop(SetupDragAndDropArgs args)
         {
             var items = args.draggedItemIDs.Select(id =>
@@ -746,6 +779,9 @@ namespace YLFramework.Editor.Buff
             DragAndDrop.StartDrag("调整 Buff 效果顺序");
         }
 
+        /// <summary>只接受同一棵树中原分组内的移动。预览通过后，在实际放下时才提交排序。</summary>
+        /// <param name="args">目标分组、插入槽位和本次是否实际放下。</param>
+        /// <returns>允许放置时为 Move。筛选中、来源或目标不符、位置越界或分组顺序已变化时为 Rejected。</returns>
         protected override DragAndDropVisualMode HandleDragAndDrop(DragAndDropArgs args)
         {
             if (IsFiltered || hasSearch || !(DragAndDrop.GetGenericData(EffectDraggedDataKey) is EffectDrag drag) ||

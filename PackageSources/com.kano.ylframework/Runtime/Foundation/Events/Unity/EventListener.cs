@@ -63,16 +63,11 @@ namespace YLFramework.Events
     {
     }
 
-    /// <summary>
-    /// Unity GameObject 事件监听组件：把鼠标 / 拖拽 / 碰撞 / Trigger 回调转成共享 EventChannel 分发给代码注册，
-    /// 同时支持 Inspector 中配置 UnityEvent。
-    /// 每个 <see cref="EventType"/> 只持有一个参数类型确定的事件实例，
-    /// 注册时按 Unity 原生 payload 校验，错误类型或非法 EventType 在修改前抛出异常。
-    /// 组件拥有代码通道，销毁时永久关闭这些通道（不修改 Inspector 中的 UnityEvent）。
-    /// </summary>
+    /// <summary>将指针、拖拽、碰撞和触发器消息依次转发给代码监听者和 Inspector 中的 UnityEvent。</summary>
     /// <remarks>
-    /// 每条消息先同步分发代码通道，再调用对应 UnityEvent；代码回调抛异常时，后续代码监听和本次 UnityEvent 均不会执行。
-    /// 不提供跨监听异常隔离；销毁清理依赖 Unity 实际发送 OnDestroy，从未激活的宿主仍需调用方显式清理。
+    /// 每种 <see cref="EventType"/> 共用一个代码通道。物理消息会先按 <see cref="PhysicsLayerMask"/> 筛选对方所在层。
+    /// 代码回调同步执行，抛出异常时会中止后续回调和本次 UnityEvent。
+    /// <para>组件收到 OnDestroy 时关闭代码通道，保留 Inspector 的事件配置。从未激活的宿主需由调用方显式清理。</para>
     /// </remarks>
     public class EventListener : MonoBehaviour, IMouseEvent
     {
@@ -85,16 +80,16 @@ namespace YLFramework.Events
 
         #region 外部访问
 
-        /// <summary>
-        /// 注册一个指定 EventType 的事件监听，返回用于注销本次注册的句柄。
-        /// 参数声明类型必须精确匹配 Unity 原生 payload；空回调返回空句柄，不分配事件。
-        /// 不随 Disable 自动清理；需要该边界时显式绑定返回的句柄。
-        /// 重复委托独立注册，返回的句柄只取消本次注册。
-        /// </summary>
-        /// <typeparam name="T">事件参数类型。</typeparam>
-        /// <param name="eventType">事件类型。</param>
-        /// <param name="action">事件监听回调。</param>
-        /// <returns>用于精确注销本次注册的句柄。</returns>
+        /// <summary>为指定的 Unity 消息注册一个同步回调，重复注册同一委托会分别生效。</summary>
+        /// <typeparam name="T">须精确匹配消息类型。指针用 PointerEventData，碰撞用 Collision 或 Collision2D，
+        /// 触发器用 Collider 或 Collider2D。</typeparam>
+        /// <param name="eventType">要监听的原生消息。</param>
+        /// <param name="action">先于 Inspector 监听执行的回调。传入 null 仍校验消息类型。</param>
+        /// <returns>仅注销本次注册的句柄。回调为 null 时返回空句柄，不创建通道。</returns>
+        /// <remarks>停用组件不会注销监听。若只想监听到停用时，请为返回的句柄绑定对应的注销时机。</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">未定义的事件类型。</exception>
+        /// <exception cref="ArgumentException">泛型参数与原生消息的数据类型不匹配。</exception>
+        /// <exception cref="ObjectDisposedException">监听组件已销毁。</exception>
         public IUnregister Register<T>(EventType eventType, Action<T> action)
         {
             if (_isDestroyed || !this)
@@ -169,6 +164,8 @@ namespace YLFramework.Events
         /// <typeparam name="T">事件参数类型。</typeparam>
         /// <param name="eventType">事件类型。</param>
         /// <param name="action">要注销的监听回调。</param>
+        /// <exception cref="ArgumentOutOfRangeException">未定义的事件类型。</exception>
+        /// <exception cref="ArgumentException">泛型参数与原生消息的数据类型不匹配。</exception>
         public void Unregister<T>(EventType eventType, Action<T> action)
         {
             ValidatePayload<T>(eventType);
@@ -176,7 +173,6 @@ namespace YLFramework.Events
             {
                 return;
             }
-            // 有保存的事件则移除
             if (easyEvent is EventChannel<T> e)
             {
                 e.Unregister(action);
@@ -184,7 +180,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>
-        /// 永久关闭指定 EventType 的代码通道，终结旧 token 和旧在途快照；后续注册建立新通道。
+        /// 关闭指定事件类型的代码通道，使旧句柄失效并中止旧快照。后续注册会建立新通道。
         /// </summary>
         /// <param name="eventType">事件类型。</param>
         public void Unregister(EventType eventType)
@@ -193,18 +189,17 @@ namespace YLFramework.Events
             {
                 return;
             }
-            // 有保存的事件则移除
             easyEvent.Dispose();
             _eventInfoDict.Remove(eventType);
         }
 
         /// <summary>
-        /// 关闭并移除当前全部代码通道，截断其在途快照；清理全部尝试后再统一报告异常。
+        /// 关闭并移除全部代码通道，中止正在进行的通知。尝试清理全部通道后统一报告异常。
         /// </summary>
         /// <param name="clearUnityEvents">是否同时将 UnityEvent 字段置空；仅影响当前实例内存，不改写序列化资源。</param>
         public void UnregisterAll(bool clearUnityEvents = false)
         {
-            // 组件私有通道直接结束 owner，不把其寿命绑定到全局事件池。
+            // 代码通道由组件独占，清理不依赖全局事件池是否仍可用。
             List<Exception> errors = null;
             try
             {
@@ -345,6 +340,7 @@ namespace YLFramework.Events
         #region 鼠标事件
 
         /// <summary>指针进入时触发 OnMouseEnter 与 Inspector 事件。</summary>
+        /// <param name="eventData">EventSystem 传入的原始指针数据，同步交给代码和 Inspector 监听。</param>
         public void OnPointerEnter(PointerEventData eventData)
         {
             TriggerEvent(EventType.OnMouseEnter, eventData);
@@ -352,6 +348,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>指针离开时触发 OnMouseExit 与 Inspector 事件。</summary>
+        /// <inheritdoc cref="OnPointerEnter"/>
         public void OnPointerExit(PointerEventData eventData)
         {
             TriggerEvent(EventType.OnMouseExit, eventData);
@@ -359,6 +356,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>开始拖拽时触发 OnBeginDrag 与 Inspector 事件。</summary>
+        /// <inheritdoc cref="OnPointerEnter"/>
         public void OnBeginDrag(PointerEventData eventData)
         {
             TriggerEvent(EventType.OnBeginDrag, eventData);
@@ -366,6 +364,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>拖拽中触发 OnDrag 与 Inspector 事件。</summary>
+        /// <inheritdoc cref="OnPointerEnter"/>
         public void OnDrag(PointerEventData eventData)
         {
             TriggerEvent(EventType.OnDrag, eventData);
@@ -373,6 +372,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>结束拖拽时触发 OnEndDrag 与 Inspector 事件。</summary>
+        /// <inheritdoc cref="OnPointerEnter"/>
         public void OnEndDrag(PointerEventData eventData)
         {
             TriggerEvent(EventType.OnEndDrag, eventData);
@@ -380,6 +380,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>指针点击时触发 OnClick 与 Inspector 事件。</summary>
+        /// <inheritdoc cref="OnPointerEnter"/>
         public void OnPointerClick(PointerEventData eventData)
         {
             TriggerEvent(EventType.OnClick, eventData);
@@ -387,6 +388,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>指针按下时触发 OnClickDown 与 Inspector 事件。</summary>
+        /// <inheritdoc cref="OnPointerEnter"/>
         public void OnPointerDown(PointerEventData eventData)
         {
             TriggerEvent(EventType.OnClickDown, eventData);
@@ -394,6 +396,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>指针抬起时触发 OnClickUp 与 Inspector 事件。</summary>
+        /// <inheritdoc cref="OnPointerEnter"/>
         public void OnPointerUp(PointerEventData eventData)
         {
             TriggerEvent(EventType.OnClickUp, eventData);

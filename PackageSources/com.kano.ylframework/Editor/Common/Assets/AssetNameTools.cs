@@ -42,12 +42,10 @@ namespace YLFramework.Editor.Common
             }
         }
 
-        /// <summary>
-        /// 在指定目录及其子目录中避开同名资产；目录无效时原样返回预期名称。
-        /// </summary>
-        /// <param name="name">预期资源名称</param>
+        /// <summary>在目标目录及其子目录中查找同名资产，重名时从 <c> (1)</c> 开始追加递增序号。</summary>
+        /// <param name="name">期望的文件名，不含扩展名。匹配文件名时区分大小写。</param>
         /// <param name="forder">AssetDatabase 使用的项目相对目录。</param>
-        /// <returns>未命中同名文件的候选名称，不含扩展名。</returns>
+        /// <returns>未命中同名文件的候选名称。目录无效时原样返回 <paramref name="name"/>。</returns>
         public static string GetName(string name, string forder)
         {
             if (!AssetDatabase.IsValidFolder(forder))

@@ -57,7 +57,6 @@ namespace YLFramework.Editor.StateMachine
         /// <summary>保留图层变换更新位置，当前不执行矩阵计算。</summary>
         private void UpdateTransformationMatrix()
         {
-            //this.transormMatrix = Matrix4x4.TRS(position.center + this.Context.DragOffset  , Quaternion.identity,Vector3.one * this.Context.ZoomFactor);
         }
 
         /// <summary>失焦时清除图选择；鼠标转入 Inspector 时保留选择以便继续编辑。</summary>

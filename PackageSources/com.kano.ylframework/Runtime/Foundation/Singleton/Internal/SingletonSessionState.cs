@@ -7,11 +7,7 @@ using UnityEditor;
 
 namespace YLFramework.Singletons
 {
-    /// <summary>
-    /// Singleton 模块的运行期会话状态。
-    /// 每次进入 Play 时重置属于单次 Play Session 的静态缓存，
-    /// 保证 Domain Reload disabled 时与会重新加载域的行为一致。
-    /// </summary>
+    /// <summary>跟踪 Play 会话和退出状态。每次进入 Play 都重置已登记的静态缓存，避免禁用域重载时沿用上一轮状态。</summary>
     internal static class SingletonSessionState
     {
         private static readonly List<Action> _sessionResets = new();

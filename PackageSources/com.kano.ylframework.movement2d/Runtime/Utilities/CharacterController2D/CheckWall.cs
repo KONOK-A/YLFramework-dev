@@ -169,6 +169,7 @@ namespace YLFramework.Character2D
 
             CaculateIsWallTouch(count);
 
+            // 右侧未命中也可能触发离墙通知。回调若重置了角色，不能再用这轮结果继续查左侧。
             if (!_character.IsPhysicsCurrent(version))
             {
                 return;

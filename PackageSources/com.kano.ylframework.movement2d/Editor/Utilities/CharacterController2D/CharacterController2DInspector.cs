@@ -42,8 +42,11 @@ namespace YLFramework.Editor.Character2D
             _onJumpCountValueChange?.Dispose();
         }
 
+        /// <summary>请求持续刷新播放中的角色状态面板。</summary>
+        /// <returns>处于播放模式且已展开运行状态时返回 true。</returns>
         public override bool RequiresConstantRepaint() => EditorApplication.isPlaying && _showRuntime;
 
+        /// <summary>绘制运动和检测配置、事件及播放状态。播放期间关闭地面检测时立即归还刚体重力。</summary>
         public override void OnInspectorGUI()
         {
             if (!(target is CharacterController2D motor) || !motor)
@@ -87,6 +90,7 @@ namespace YLFramework.Editor.Character2D
 
             if (serializedObject.ApplyModifiedProperties())
             {
+                // 序列化字段绕过了属性的清理逻辑。收回控制权时不能等下个物理步才恢复重力。
                 if (Application.IsPlaying(motor) && checkedGround && !motor.ChecksGround)
                 {
                     motor.ChecksGround = false;

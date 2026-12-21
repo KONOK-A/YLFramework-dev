@@ -44,6 +44,8 @@ namespace YLFramework.RedDots
         }
 
         /// <summary>读取节点聚合值；空路径不是默认根，空路径或未登记节点返回零。</summary>
+        /// <param name="path">按斜杠分段的业务路径，允许 null。</param>
+        /// <returns>当前缓存的非负聚合值，批次中也能看到已完成的写入。</returns>
         public static long GetValue(string path)
         {
             path = NormalizePath(path);
@@ -51,6 +53,8 @@ namespace YLFramework.RedDots
         }
 
         /// <summary>读取仅含规范路径与当前聚合值的不可变快照，不构造整棵树的调试数据。</summary>
+        /// <param name="path">待查询的业务路径，可传 null 或空白。</param>
+        /// <returns>规范路径和当前值的副本。空路径或未登记时值为零。</returns>
         public static ReddotSnapshot GetSnapshot(string path)
         {
             path = NormalizePath(path);
@@ -59,6 +63,7 @@ namespace YLFramework.RedDots
 
         /// <summary>显式复制整棵树的只读诊断数据。仅本入口扫描，不刷新 Batch、不登记订阅或运行采样器。</summary>
         /// <remarks>主线程串行调用；包含已创建的零值节点，不创建空路径根。来源 ID 没有人为附加标签。</remarks>
+        /// <returns>含节点、来源和通知队列状态的独立副本，不随后续改动更新。</returns>
         public static ReddotDiagnosticSnapshot CaptureDiagnostics()
         {
             var ordered = new List<Node>(_nodes.Values);
@@ -79,7 +84,15 @@ namespace YLFramework.RedDots
                 _dirty.Count, _initial.Count, _isFlushing, nodes.AsReadOnly());
         }
 
-        /// <summary>登记唯一的 path + Ordinal sourceId；initialValue 非负，通知失败时回滚未交付的凭据。</summary>
+        /// <summary>登记可更新数值的独立来源。同一规范路径内的来源标识必须唯一。</summary>
+        /// <param name="path">至少包含一个非空段的业务路径。</param>
+        /// <param name="sourceId">非空白标识，按 Ordinal 比较，不裁剪空白。</param>
+        /// <param name="initialValue">非负初值，零值也占用来源标识。</param>
+        /// <returns>由登记者持有和释放的凭据，调用 SetValue 更新贡献。</returns>
+        /// <remarks>返回前若通知失败，撤销未交付的来源。延后到批次结束的通知失败不会撤销已交付的来源。</remarks>
+        /// <exception cref="ArgumentException">路径或标识为空白，或同路径下标识已被占用。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">初值为负。</exception>
+        /// <exception cref="OverflowException">节点来源总和或祖先聚合值将溢出。</exception>
         public static ReddotSource RegisterSource(string path, string sourceId, long initialValue = 0)
         {
             path = RequirePath(path);
@@ -123,6 +136,11 @@ namespace YLFramework.RedDots
 
         /// <summary>按路径订阅值变化；默认补一次当前快照，回调内订阅的补发排入下一轮而不递归。</summary>
         /// <remarks>空路径仅可收到一次零值初始快照。初始补发不受 Batch 延迟，失败时撤销未交付订阅。</remarks>
+        /// <param name="path">观察其聚合值的路径，不继承祖先的显示状态。</param>
+        /// <param name="callback">接收该轮冻结的快照。除首次补发外，只有聚合值变化才会通知。</param>
+        /// <param name="emitInitial">是否补发登记时的当前值，默认开启。回调内登记时在下轮取得快照。</param>
+        /// <returns>由订阅方释放的退订凭据。Reset 后继续有效，新会话清除旧订阅。</returns>
+        /// <exception cref="ArgumentNullException">回调为 null。</exception>
         public static IDisposable Subscribe(string path, Action<ReddotSnapshot> callback, bool emitInitial = true)
         {
             if (callback == null)
@@ -154,6 +172,7 @@ namespace YLFramework.RedDots
         }
 
         /// <summary>开始可嵌套的通知批次；最后一个本代际 Scope 释放时刷新，异常退出也保留已完成的合法写入。</summary>
+        /// <returns>须释放的批次凭据。期间值立即可读，初始订阅补发不受批次延迟。释放时可能传播观察者异常。</returns>
         public static IDisposable BeginBatch()
         {
             _batchDepth = checked(_batchDepth + 1);
@@ -161,6 +180,11 @@ namespace YLFramework.RedDots
         }
 
         /// <summary>仅改变指定节点本层规则；Reset 保留规则，新会话恢复默认 Sum。</summary>
+        /// <param name="path">至少有一个非空段的节点路径。</param>
+        /// <param name="rule">该节点合并自身来源总和与各直接子节点值的规则。</param>
+        /// <exception cref="ArgumentException">规范路径为空。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">聚合方式不受支持。</exception>
+        /// <exception cref="OverflowException">新规则会导致聚合溢出，规则与数值不改变。</exception>
         public static void SetAggregation(string path, ReddotAggregation rule)
         {
             path = RequirePath(path);
@@ -229,6 +253,7 @@ namespace YLFramework.RedDots
 
         /// <summary>加入普通路径集合，重复或空路径不改变状态，也不发通知。</summary>
         /// <param name="path">要登记的业务路径，将先规范化。</param>
+        /// <exception cref="OverflowException">新增的一点贡献将使数值溢出。</exception>
         public static void AddPath(string path)
         {
             path = NormalizePath(path);
@@ -248,8 +273,9 @@ namespace YLFramework.RedDots
             Publish(changes);
         }
 
-        /// <summary>批量加入普通路径集合，仅在至少一个路径实际新增时统一通知一次。</summary>
+        /// <summary>逐项加入普通路径集合，按批次合并值变化通知。中途失败时已完成的添加仍然生效。</summary>
         /// <param name="paths">要登记的路径列表；null 不执行任何操作。</param>
+        /// <exception cref="OverflowException">某一项使数值溢出，该项未加入。</exception>
         public static void AddPath(IList<string> paths)
         {
             if (paths == null)
@@ -279,10 +305,14 @@ namespace YLFramework.RedDots
             Publish(changes);
         }
 
-        /// <summary>同路径可以独立登记多次；所有者退出必须 Dispose，Reset 会使旧凭据失效。</summary>
+        /// <summary>向路径增加一份计数为 1 的独立来源。同一路径可登记多次，Reset 后旧凭据失效。</summary>
         /// <param name="path">至少包含一个非空段的业务路径。</param>
-        /// <returns>仅释放本次来源的幂等凭据；普通集合来源与其他凭据不受影响。</returns>
-        /// <remarks>登记通知失败时撤销本次来源并通知回滚；两次通知均失败时合并异常向外抛出。</remarks>
+        /// <returns>仅代表本次登记的凭据，由登记者退出时调用 Dispose。重复释放无影响。</returns>
+        /// <remarks>返回前若通知失败，会撤销尚未交付的来源。批量操作或回调重入时，通知可能延后，
+        /// 此时通知失败不会自动撤销已交付的来源，调用方仍须释放凭据。</remarks>
+        /// <exception cref="AggregateException">登记通知和回滚通知均失败，或同一轮中有多个通知失败。</exception>
+        /// <exception cref="ArgumentException">规范路径为空。</exception>
+        /// <exception cref="OverflowException">本次增加的贡献将使数值溢出。</exception>
         public static IDisposable RegisterPath(string path)
         {
             var node = GetOrCreateNode(RequirePath(path));
@@ -311,8 +341,9 @@ namespace YLFramework.RedDots
             return registration;
         }
 
-        /// <summary>查询路径自身或任一后代是否仍有普通或独立来源，不向下继承祖先状态。</summary>
+        /// <summary>按当前聚合值判断节点是否应显示，不向下继承祖先状态。</summary>
         /// <param name="path">要查询的业务路径；规范化后为空时固定返回 false。</param>
+        /// <returns>聚合值大于零时为 true。仅登记了零值来源时仍为 false。</returns>
         public static bool ShouldBeDisplayed(string path) => GetValue(path) > 0;
 
         /// <summary>清空来源并使旧来源及 Batch 失效，保留规则和路径订阅；只通知实际变化的路径。</summary>
@@ -437,6 +468,7 @@ namespace YLFramework.RedDots
 
         private static List<ValueChange> PrepareChange(Node node, long ownValue, ReddotAggregation aggregation)
         {
+            // 沿父链试算，把待修改子节点的新值代入上层。全链通过溢出检查才写入，某层聚合不变即可停止上溯。
             var changes = new List<ValueChange>();
             Node changedChild = null;
             long childValue = 0;
@@ -498,6 +530,7 @@ namespace YLFramework.RedDots
             _isFlushing = true;
             try
             {
+                // 初始补发可在批次中进行，值变化则等批次结束。回调中新增的请求由下一轮循环处理，避免递归通知。
                 while (_initial.Count != 0 || (_batchDepth == 0 && _dirty.Count != 0))
                 {
                     var generation = _generation;
@@ -918,7 +951,11 @@ namespace YLFramework.RedDots
             Generation = generation;
         }
 
-        /// <summary>写入非负来源值；失效凭据抛 ObjectDisposedException，溢出时整条写入不生效。</summary>
+        /// <summary>更新本来源贡献并同步重算有关节点。数值未变时跳过，观察者抛错不撤销已提交值。</summary>
+        /// <param name="value">替换原有贡献的非负数，设为零不释放来源标识。</param>
+        /// <exception cref="ObjectDisposedException">来源已释放或被重置。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">新值为负。</exception>
+        /// <exception cref="OverflowException">写入会使数值溢出，原值保留。</exception>
         public void SetValue(long value) => ReddotManager.SetSourceValue(this, value);
         /// <summary>仅释放本次来源，通知失败仍已释放；旧代际及重复释放不影响后来来源。</summary>
         public void Dispose() => ReddotManager.ReleaseSource(this);

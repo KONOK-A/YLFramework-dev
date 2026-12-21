@@ -369,7 +369,7 @@ namespace YLFramework.Audio
             }
 
             _isClosed = true;
-            // 在途 producer 不能被物理取消；迟到完成仍捕获原 Entry 并归还它自己的责任。
+            // 关闭缓存无法中止在途加载。完成回调仍持有原条目，只归还原条目取得的资源。
             foreach (var entry in new List<Entry>(_entries.Values))
             {
                 if (entry.IsDone && entry.Users == 0)

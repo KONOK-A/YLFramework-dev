@@ -14,8 +14,10 @@ namespace YLFramework.Editor.Common
     {
         private static T _instance;
 
-        /// <summary>取得本类型缓存的设置实例；尚未加载时读取配置，文件不存在则创建并保存默认实例。</summary>
+        /// <summary>取得本类型的缓存设置。首次加载时若文件不存在，会创建并保存默认实例。</summary>
         /// <remarks>只访问当前类型的精确路径，不扫描、迁移或删除其他设置文件。</remarks>
+        /// <exception cref="InvalidOperationException">类型全名不能安全用作文件名。</exception>
+        /// <exception cref="IOException">配置内容不兼容，或配置路径包含链接或文件与目录冲突。</exception>
         public static T Instance
         {
             get
@@ -27,8 +29,9 @@ namespace YLFramework.Editor.Common
                 return _instance;
             }
         }
-        /// <summary>重新读取现有配置，或创建并保存默认实例；不会先销毁原有的缓存实例。</summary>
-        /// <exception cref="IOException">当前配置不是唯一且类型完全匹配的对象。</exception>
+        /// <summary>重新读取配置或创建并保存默认值，替换缓存引用，不会销毁原有的缓存实例。</summary>
+        /// <exception cref="InvalidOperationException">类型全名不能安全用作文件名。</exception>
+        /// <exception cref="IOException">现有文件未包含唯一且类型匹配的设置对象，或配置路径不安全。</exception>
         public static void LoadOrCreate()
         {
             string filePath = GetFilePath();
@@ -46,7 +49,7 @@ namespace YLFramework.Editor.Common
         }
 
         /// <summary>将已加载的缓存实例写入本类型配置文件；不注册 Undo，也不提供原子替换或失败回滚。</summary>
-        /// <param name="saveAsText">是否使用 Unity 文本序列化格式。</param>
+        /// <param name="saveAsText">默认为 true，使用 Unity 文本格式。传入 false 则使用二进制格式。</param>
         /// <exception cref="InvalidOperationException">未加载有效实例，或类型全名不能安全用作文件名。</exception>
         /// <exception cref="IOException">既有当前文件类型不兼容，或目标路径不安全。</exception>
         public static void Save(bool saveAsText = true)
@@ -112,8 +115,10 @@ namespace YLFramework.Editor.Common
             throw new IOException("现有设置格式不兼容，已保留原文件。路径为 " + filePath);
         }
 
-        /// <summary>按当前类型全名构造精确项目设置路径，并检查现有路径各层是否可安全写入。</summary>
-        /// <returns>ProjectSettings/YLFramework/Core 下的 .asset 配置路径。</returns>
+        /// <summary>按类型全名计算项目设置路径，检查现有路径各层的链接和文件类型冲突。</summary>
+        /// <returns>ProjectSettings/YLFramework/Core 下的项目相对路径。查询本身不创建目录或文件。</returns>
+        /// <exception cref="InvalidOperationException">类型全名不能安全用作文件名。</exception>
+        /// <exception cref="IOException">路径包含链接或文件与目录冲突。</exception>
         protected static string GetFilePath()
         {
             return BuildFilePath(typeof(T).FullName);

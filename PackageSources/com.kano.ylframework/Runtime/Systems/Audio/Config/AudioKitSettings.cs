@@ -5,6 +5,7 @@ using YLFramework.Binding;
 namespace YLFramework.Audio
 {
     /// <summary>管理持久化分类开关与音量，以及仅运行时生效的静音和 Mixer 路由；沿用既有六个存储键。</summary>
+    /// <remarks>通过 AudioKit.Settings 借用，由 AudioKit.Shutdown 统一释放。业务只需撤销自己的监听。</remarks>
     public sealed class AudioKitSettings : IDisposable
     {
         /// <summary>持久化的 Sound 通道开关。关闭时停止所有有效声音并拒绝新请求，直到重新启用。</summary>
@@ -31,7 +32,7 @@ namespace YLFramework.Audio
         public BindableProperty<AudioMixerGroup> VoiceOutputGroup { get; } = new BindableProperty<AudioMixerGroup>().WithComparer((a, b) => a == b);
         /// <summary>Sound 默认路由；显式指定组和直接输出的请求不受其变化影响。</summary>
         public BindableProperty<AudioMixerGroup> SoundOutputGroup { get; } = new BindableProperty<AudioMixerGroup>().WithComparer((a, b) => a == b);
-        /// <summary>仅当三个通道开关都为 true 时为 true；赋值会同时修改三者。</summary>
+        /// <summary>三个分类开关全开时为 true。赋值时依次更新 Music、Voice、Sound，每次写入都可能触发监听。</summary>
         public bool IsOn
         {
             get => IsMusicOn.Value && IsVoiceOn.Value && IsSoundOn.Value;

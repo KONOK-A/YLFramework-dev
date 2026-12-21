@@ -64,6 +64,7 @@ namespace YLFramework.Editor.Resource
                     }
 
                     var path = ResourceEditorOperations.ValidateArchiveSelection(_settings, SelectedArchive(isUpdate), isUpdate);
+                    // 路径相同的归档也可能被替换。只有更新构建读取历史输入，需要把确认时的文件摘要一并交给执行入口。
                     var expectedArchiveHash = isUpdate ? ReadArchiveHash(path) : null;
                     var context = _preflight;
                     // 无事件的条目编辑也会改变 Addressables 内容，不能沿用旧确认。

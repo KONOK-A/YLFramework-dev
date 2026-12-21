@@ -21,6 +21,9 @@ namespace YLFramework.Core
         public bool? CacheOnClose;
 
         /// <summary>生成新的配置值，不修改输入。层是否存在由实际根的提交预校验负责。</summary>
+        /// <param name="defaults">未被指定的字段将沿用这份配置。</param>
+        /// <returns>合并后的独立配置副本。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">合并后的层为负数或实例模式无效。</exception>
         public PanelConfig ApplyTo(PanelConfig defaults)
         {
             var result = new PanelConfig

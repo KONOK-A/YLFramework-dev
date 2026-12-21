@@ -4,7 +4,7 @@ using YLFramework.Timing.Internal;
 
 namespace YLFramework.Timing
 {
-    /// <summary>GameObject 的计时取消边界；停用不是暂停，组件禁用不是 GameObject 停用。</summary>
+    /// <summary>决定计时任务在 GameObject 停用或销毁时是否取消。单独禁用业务组件不会停用整个对象。</summary>
     public enum TimerGameObjectLifetime
     {
         /// <summary>GameObject 停用或销毁时取消，重新启用不会恢复旧任务。</summary>
@@ -13,15 +13,19 @@ namespace YLFramework.Timing
         CancelOnDestroy
     }
 
-    /// <summary>为精确计时句柄附加 GameObject 生命周期取消责任，不改变任务所属调度器或名称域。</summary>
+    /// <summary>使计时任务随指定 GameObject 的生命周期取消，任务仍由原调度器和作用域管理。</summary>
     public static class TimerGameObjectExtensions
     {
-        /// <summary>
-        /// 将当前活跃 run 绑定到对象。重绑先解除旧对象；终态/旧代次返回 false。
-        /// 对象已销毁或停用策略下已 inactive 时取消当前 run 并返回 false，不执行成功回调。
-        /// paused run 仍受绑定约束；手动内核的存活兜底随 Advance 执行。
-        /// </summary>
-        /// <remarks>内部监听组件被销毁时同样按销毁边界处理；取消通知的异常遵循所属调度器的策略。</remarks>
+        /// <summary>将任务绑定到对象，重绑时先解除旧绑定。暂停中的任务也遵守此取消策略。</summary>
+        /// <remarks>
+        /// 绑定时若需立即取消，手动调度器的取消通知异常会传给调用方，已提交的取消不会回滚。
+        /// 销毁内部监听组件也会触发取消。生命周期通知的异常由监听组件记录，未收到销毁消息时由调度器在新渲染帧复查。
+        /// </remarks>
+        /// <param name="handle">仍可控制的任务，包括已暂停的任务。</param>
+        /// <param name="owner">提供生命周期通知的对象。传入 null 或已销毁对象会取消仍活跃的任务。</param>
+        /// <param name="lifetime">默认在停用时取消，绑定时已在层级中失活则立即取消。仅销毁时取消的策略允许绑定未激活对象。</param>
+        /// <returns>成功绑定返回 true，任务无效或因对象状态立即取消时返回 false。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">生命周期策略未定义。</exception>
         public static bool BindTo(this TimerHandle handle, GameObject owner,
             TimerGameObjectLifetime lifetime = TimerGameObjectLifetime.CancelOnDisable)
         {

@@ -18,7 +18,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         public bool HasSucceeded => Errors.Count == 0;
     }
 
-    /// <summary>只创建新版编排 Profile；官方配置由用户显式选择，不创建旧 Project/Recipe。</summary>
+    /// <summary>创建、检查构建配置或显式登记已有载荷，不自动选择官方设置。</summary>
     internal static class HybridCLRProfileTools
     {
         internal static HybridCLRBuildProfile Create(string assetPath)
@@ -95,6 +95,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             Check(() => HybridCLRBuildFingerprint.ResolveBaseProfile(profile));
             Check(() =>
             {
+                // 输入检查不触发编译。先用 Player 脚本引用图和显式外部 DLL 估算入口依赖，正式构建再核对实际产物。
                 var names = HybridCLRAssemblyCompiler.ConfiguredNames();
                 var graph = CompilationPipeline.GetAssemblies(AssembliesType.Player).ToDictionary(assembly => assembly.name, StringComparer.Ordinal);
                 var external = HybridCLRAssemblyCompiler.ExternalCandidates(names).ToDictionary(assembly => assembly.Name, StringComparer.Ordinal);

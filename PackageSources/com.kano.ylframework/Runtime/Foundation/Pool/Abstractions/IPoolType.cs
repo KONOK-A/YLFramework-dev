@@ -1,14 +1,12 @@
 namespace YLFramework.Pooling
 {
     /// <summary>
-    /// 让对象自己掌握回收入口的接口：实现方决定回收进哪个池（或不回收）。
-    /// 各实现语义不同，例如事件对象回收进 SafeObjectPool，
-    /// 而 MappedProperty 的 RecycleToCache 语义等价于 Dispose（并不入池）。
+    /// 提供由对象自身定位原池的归还入口。仅用于支持此方式的普通借用，租约借用必须由租约结束。
     /// </summary>
     public interface IPoolType
     {
         /// <summary>
-        /// 将当前对象回收（具体含义由实现方决定）。
+        /// 结束本次借用。归还后停止使用原引用，不能据此推断对象一定进入空闲缓存。
         /// </summary>
         void RecycleToCache();
     }

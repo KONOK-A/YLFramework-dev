@@ -10,7 +10,7 @@ namespace YLFramework.Editor.DataAssets
     [CustomEditor(typeof(ScriptableObjectConfigs), true)]
     public sealed class ScriptableObjectConfigsInspector : UnityEditor.Editor
     {
-        /// <summary>编辑根显示字段与类型约束，并提供显式保存入口；工作簿操作由可选Excel作者面板负责。</summary>
+        /// <summary>编辑配表显示字段与基类绑定，显示诊断和显式保存入口。</summary>
         public override void OnInspectorGUI()
         {
             var root = (ScriptableObjectConfigs)target;
@@ -92,7 +92,9 @@ namespace YLFramework.Editor.DataAssets
             }
         }
 
-        /// <summary>显示根诊断及条目定位按钮，解除引用须由作者明确点击并通过槽位快照校验。</summary>
+        /// <summary>显示配表诊断及定位操作，点击解除引用时重新核对原槽位。</summary>
+        /// <param name="root">待诊断的配表，只有可编辑的根才提供解除引用操作。</param>
+        /// <exception cref="InvalidOperationException">解除引用时根或槽位已失效。</exception>
         public static void DrawDiagnostics(ScriptableObjectConfigs root)
         {
             Action<DataAssetDiagnostic> unlink = null;

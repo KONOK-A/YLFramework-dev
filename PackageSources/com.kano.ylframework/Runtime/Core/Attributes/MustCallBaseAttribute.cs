@@ -3,12 +3,9 @@ using System;
 namespace YLFramework.Core.RoslynAnalyzers
 {
 
-    /// <summary>
-    /// 标记虚方法的 base 调用契约；重写链上的有效标记由 YL0001 检查并默认报告 Warning。
-    /// 当前方法本体需直接调用同一被覆写槽；Lambda、局部函数、方法组及同名 overload 不满足契约。
-    /// 仅证明调用存在，不证明所有控制流执行；抽象基类层级冲突需调整标记或覆写结构。
-    /// </summary>
-    /// <remarks>标记只供分析器读取，不会在运行时补调基类实现。</remarks>
+    /// <summary>要求后续重写在方法体中直接调用对应的基类实现。YL0001 默认对缺失调用发出警告。</summary>
+    /// <remarks>分析器沿重写链检查。调用同名重载、仅引用方法组或在 Lambda 和局部函数中调用均不满足要求。
+    /// 只检查是否存在调用，不验证每条执行路径，也不会在运行时补调。抽象层级冲突时须调整标记或重写结构。</remarks>
     public class MustCallBaseAttribute : Attribute
     {
 

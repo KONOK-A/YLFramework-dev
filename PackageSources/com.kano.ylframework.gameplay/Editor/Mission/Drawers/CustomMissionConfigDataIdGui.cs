@@ -21,6 +21,8 @@ namespace YLFramework.Editor.Mission
         {
         }
 
+        /// <summary>延迟提交任务 ID。此绘制器会跨表检查占用，运行时则只要求表内唯一。</summary>
+        /// <param name="serializedProperty">当前任务的整数 ID 字段，提交后同步所属资产名称。</param>
         public override void OnPropertyGui(SerializedProperty serializedProperty)
         {
             var rect = EditorGUILayout.GetControlRect();
@@ -66,6 +68,7 @@ namespace YLFramework.Editor.Mission
         }
 
         /// <summary>扫描并返回可加载的任务配表资产，结果使用新的列表保存。</summary>
+        /// <returns>供跨表 ID 校验使用的根资产新列表，后续扫描不会重填。</returns>
         public static List<MissionsConfig> GetAllConfigs() =>
             DomainAssetOwnership.FindConfigs(new List<MissionsConfig>());
 

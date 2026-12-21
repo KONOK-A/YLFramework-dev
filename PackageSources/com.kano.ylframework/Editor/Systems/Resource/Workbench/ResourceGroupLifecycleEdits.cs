@@ -667,6 +667,7 @@ namespace YLFramework.Editor.Resource
             }
 
             var settings = confirmed.Settings;
+            // 用户确认前资产仍可能变化。按当前状态重新预览，核对本次操作涉及的路径、身份和默认组等信息。
             var latest = confirmed.Kind switch
             {
                 Operation.Create => PreviewCreate(settings, confirmed.Name, confirmed.Template, confirmed.Packing),
@@ -694,6 +695,7 @@ namespace YLFramework.Editor.Resource
 
                 using var groups = ResourceGroupsWindowRefresh.Protect(settings);
                 using var imports = latest.Kind == Operation.SetDefault ? null : new AssetImports(settings, latest.AffectedPaths);
+                // Paths 首项是 Settings。删除前连同现有分组和 Schema 一起备份，创建则另记每个新资产的 GUID 供回滚。
                 var backups = (latest.Kind == Operation.Delete ? latest.Paths : latest.Paths.Take(1)).Select(path => new Backup(path)).ToArray();
                 var liveState = new LiveState(latest);
                 var created = new List<CreatedAsset>();
@@ -728,6 +730,7 @@ namespace YLFramework.Editor.Resource
                     throw;
                 }
 
+                // Settings 已经保存。与改名流程不同，这里的通知失败只影响工具同步，无需撤回已落盘的分组操作。
                 ResourceGroupsWindowRefresh.ClearLookup(settings);
                 try
                 {
@@ -781,6 +784,7 @@ namespace YLFramework.Editor.Resource
                 var type = _standardSchemas[index];
                 string path = preview.Paths[index + 2];
                 beforeSchema?.Invoke(type);
+                // AddSchema 可能触发全局保存。上一次导入回调也可能刚改脏其他资产，因此每次添加前都要复查。
                 VerifySaveScope();
                 if (IsOccupied(path))
                 {
@@ -866,6 +870,7 @@ namespace YLFramework.Editor.Resource
         private static void Recover(Preview preview, Backup[] backups, LiveState liveState, List<CreatedAsset> created, Exception failure)
         {
             var errors = new List<string>();
+            // 先移除本次创建的文件再移除父目录。路径被复用或目录新增内容时保留现场，不能按名称强行删除。
             foreach (var item in created.AsEnumerable().Reverse())
             {
                 try
@@ -896,6 +901,7 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
+            // 所有磁盘文件恢复后才能重建对象引用，否则内存登记可能指向已经缺失的资产。
             if (errors.Count == 0)
             {
                 try
@@ -1257,6 +1263,7 @@ namespace YLFramework.Editor.Resource
                 {
                     var imported = imports.Where(path => !_paths.Contains(path)).ToArray();
                     var deleted = deletes.Where(path => !_paths.Contains(path)).ToArray();
+                    // 新旧路径按下标配对，任一端属于本次操作都要整对过滤，避免向 SDK 传递错配的移动记录。
                     var keptMoves = Enumerable.Range(0, moves.Length)
                         .Where(index => !_paths.Contains(moves[index]) && !_paths.Contains(previous[index])).ToArray();
                     if (imported.Length != 0 || deleted.Length != 0 || keptMoves.Length != 0)
@@ -1280,6 +1287,7 @@ namespace YLFramework.Editor.Resource
                     }
                 }
 
+                // 尚未生效的注册可能在操作期间进入正式列表。安装和解除包装时都要检查两处，保留原调用顺序。
                 for (int index = 0; index < _queued.Count; ++index)
                 {
                     object entry = _queued[index];

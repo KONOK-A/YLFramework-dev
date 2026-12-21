@@ -17,7 +17,7 @@ namespace YLFramework.Localization
         private Sprite _last;
         private bool _wroteValue;
 
-        /// <summary>官方 Sprite 模板。</summary>
+        /// <summary>必填的 Sprite 表项。相同实例不会触发重绑，解除时仅在仍显示本方最后写入的图片时恢复原图。</summary>
         public LocalizedSprite SpriteReference
         {
             get => _spriteReference;

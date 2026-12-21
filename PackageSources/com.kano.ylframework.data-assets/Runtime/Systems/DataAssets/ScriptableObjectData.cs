@@ -16,9 +16,10 @@ namespace YLFramework.DataAssets
         [Tooltip("图标在当前 Project ID 下登记的 Addressables 逻辑路径，对应 ResourceAddress.Path。例如 ui/icons/sword.png。")]
         public string iconName;
 
-        /// <summary>将非空项目标识和图标地址组合为资源地址，不加载图标。</summary>
-        /// <param name="address">成功时为构造的地址，字段为空时为默认值。</param>
-        /// <returns>项目标识与图标地址均非空且地址构造成功时为真。</returns>
+        /// <summary>用项目标识与项目内路径构造地址，不加载图标。</summary>
+        /// <param name="address">成功时为图标资源地址，任一字段为空时为默认值。</param>
+        /// <returns>构造成功时为 true，任一字段为 null 或空串时为 false。</returns>
+        /// <exception cref="ArgumentException">两个字段均非空，但标识或路径不符合 ResourceAddress 格式。</exception>
         public bool TryGetAddress(out ResourceAddress address)
         {
             address = default;
@@ -49,7 +50,7 @@ namespace YLFramework.DataAssets
         [TextArea(3, 10)]
         [ExcelColumnName("des")] public string description;
 
-        /// <summary>编辑器校验条目时使父根索引失效，后续查询据当前数据重建。</summary>
+        /// <summary>校验条目时使有效父根的查询缓存失效，派生类更新字段后应调用基类实现。</summary>
         protected virtual void OnValidate()
         {
             if (parent)

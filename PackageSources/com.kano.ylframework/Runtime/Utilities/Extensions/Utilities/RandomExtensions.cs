@@ -12,12 +12,9 @@ namespace YLFramework.Extensions
     public static class RandomExtensions
     {
 
-        /// <summary>
-        /// 按概率返回 true；不大于 0 时恒为 false，不小于 1 时恒为 true。
-        /// 区间内先用 Mathf.RoundToInt 将概率换算为整数百分比，再与 1..100 的随机整数比较。
-        /// </summary>
-        /// <param name="probability">期望触发概率，通常为 0..1。</param>
-        /// <returns>本次随机判定是否触发。</returns>
+        /// <summary>按最接近的整数百分比判定，概率在端点或范围外时不消耗随机数。</summary>
+        /// <param name="probability">通常为 0 到 1，区间内用 Mathf.RoundToInt 换算为百分比。</param>
+        /// <returns>不大于 0 时为 false，不小于 1 时为 true，其余按离散概率判定。</returns>
         public static bool Random(float probability)
         {
             if (probability >= 1)

@@ -11,13 +11,15 @@ using RuntimeGroup = YLFramework.Localization.LocalizationGroup;
 
 namespace YLFramework.Editor.Localization
 {
-    /// <summary>为当前本地化组提供诊断，并为官方引用提供定位和稳定身份复制。</summary>
+    /// <summary>诊断本地化组中的配置问题，并提供定位表集合、复制稳定表项引用的编辑器操作。</summary>
     [InitializeOnLoad]
     public static class LocalizationSetup
     {
         static LocalizationSetup() => EditorApplication.contextualPropertyMenu += AddReferenceActions;
 
-        /// <summary>只读检查当前组、官方引用、字体和同目标重复写入，不扫描或修复全项目。</summary>
+        /// <summary>在编辑器检查本组内容层级、表项引用、UGUI 字体和重复文本写入，不修改配置。</summary>
+        /// <param name="group">要检查的组。包含停用成员，跳过归属嵌套组的成员。</param>
+        /// <returns>配置问题列表，组缺失时也返回诊断。空列表不保证每个语言都有译文。</returns>
         public static IReadOnlyList<string> ValidateGroup(RuntimeGroup group)
         {
             var errors = new List<string>();

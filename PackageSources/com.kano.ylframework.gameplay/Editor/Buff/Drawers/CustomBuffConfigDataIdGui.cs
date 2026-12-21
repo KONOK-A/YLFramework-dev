@@ -19,6 +19,7 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>延迟提交未占用的 ID，应用字段修改后请求资产改名并清空父配表查找缓存。</summary>
+        /// <param name="serializedProperty">当前 Buff 定义中的整数 ID 字段。</param>
         public override void OnPropertyGui(SerializedProperty serializedProperty)
         {
             var rect = EditorGUILayout.GetControlRect();
@@ -72,7 +73,8 @@ namespace YLFramework.Editor.Buff
         }
 
 
-        /// <summary>扫描并返回新的可加载Buff源配表列表，用于全局 ID 占用检查。</summary>
+        /// <summary>扫描可加载的 Buff 配表，供跨表 ID 占用检查。</summary>
+        /// <returns>本次扫描的新列表，不会被后续扫描清空。</returns>
         public static List<BuffsConfig> GetAllConfigs() =>
             DomainAssetOwnership.FindConfigs(new List<BuffsConfig>());
     }

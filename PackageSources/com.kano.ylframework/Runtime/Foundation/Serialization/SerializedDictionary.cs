@@ -18,15 +18,13 @@ namespace YLFramework.Serialization
         public TValue Value;
     }
 
-    /// <summary>
-    /// 以 datas 条目列表为事实源的可序列化字典；运行时使用默认键比较器，拒绝 CLR null 键。
-    /// Unity 原始无效行会保留，仅首个有效键参与查询、视图和枚举；不保证线程安全。
-    /// </summary>
+    /// <summary>以 Unity 序列化的条目列表存储键值对，每个键只取首个有效条目参与查询和枚举。</summary>
     /// <typeparam name="TKey">使用默认相等比较器的键类型；存入 Unity 资产时须满足其序列化支持范围。</typeparam>
     /// <typeparam name="TValue">值类型；存入 Unity 资产时须满足其序列化支持范围。</typeparam>
     /// <remarks>
-    /// Unity 使用 datas、Key、Value 字段布局；运行时修改直接写入原始行，不依靠序列化前回写。
-    /// 接收键的 API 对 CLR null 抛出 ArgumentNullException；Unity 已销毁对象的托管引用不按 CLR null 排除。
+    /// 保留无效行。修改直接写入 datas 列表中的 Key 和 Value，无需在序列化前回写。请串行访问。
+    /// <para>键使用默认相等比较器。传入 CLR null 键会抛出 <see cref="ArgumentNullException"/>。
+    /// 已销毁的 Unity 对象仍有托管引用，不按 CLR null 处理。</para>
     /// </remarks>
     [Serializable]
     public class SerializedDictionary<TKey, TValue> : IDictionary<TKey, TValue>,
@@ -90,6 +88,7 @@ namespace YLFramework.Serialization
         /// <summary>读取缺失键抛出 KeyNotFoundException；写入更新首个有效行或追加新行。</summary>
         /// <param name="key">要读取或写入的键，不能为 CLR null。</param>
         /// <exception cref="KeyNotFoundException">读取时没有对应的有效键。</exception>
+        /// <exception cref="ArgumentNullException">键为 CLR null。</exception>
         public TValue this[TKey key]
         {
             get
@@ -119,6 +118,8 @@ namespace YLFramework.Serialization
         /// <summary>向原始行列表追加键值对；键已存在时抛出 ArgumentException，不覆盖已有值。</summary>
         /// <param name="key">新增键，不能为 CLR null。</param>
         /// <param name="value">与键关联的值。</param>
+        /// <exception cref="ArgumentNullException">键为 CLR null。</exception>
+        /// <exception cref="ArgumentException">已有按默认比较器相等的键。</exception>
         public void Add(TKey key, TValue value)
         {
             if (!TryAdd(key, value))
@@ -127,7 +128,11 @@ namespace YLFramework.Serialization
             }
         }
 
-        /// <summary>合法新键写穿序列化列表；重复键返回 false，null 键抛出异常。</summary>
+        /// <summary>尝试追加序列化行，键已存在时保留旧值。</summary>
+        /// <param name="key">新行的键，按默认相等比较器判断重复。</param>
+        /// <param name="value">新行保存的值，允许 default。</param>
+        /// <returns>已追加返回 true，存在相等的键时返回 false。</returns>
+        /// <exception cref="ArgumentNullException">键为 CLR null。</exception>
         public bool TryAdd(TKey key, TValue value)
         {
             ValidateKey(key);
@@ -149,6 +154,9 @@ namespace YLFramework.Serialization
         }
 
         /// <summary>按默认键比较器查询有效投影中是否存在该键。</summary>
+        /// <param name="key">需要查找的键。</param>
+        /// <returns>有对应的有效行时返回 true。</returns>
+        /// <exception cref="ArgumentNullException">键为 CLR null。</exception>
         public bool ContainsKey(TKey key)
         {
             ValidateKey(key);
@@ -158,6 +166,8 @@ namespace YLFramework.Serialization
         /// <summary>读取首个有效行的值；键缺失时返回 false，并将 value 设为 default。</summary>
         /// <param name="key">待查询的键，不能为 CLR null。</param>
         /// <param name="value">找到的值；可能本身就是 default，是否存在须以返回值判断。</param>
+        /// <returns>找到有效行时返回 true，否则返回 false。</returns>
+        /// <exception cref="ArgumentNullException">键为 CLR null。</exception>
         public bool TryGetValue(TKey key, out TValue value)
         {
             ValidateKey(key);
@@ -171,6 +181,8 @@ namespace YLFramework.Serialization
         }
 
         /// <summary>以默认值比较器搜索有效行，不搜索隐藏重复行中的值。</summary>
+        /// <param name="value">用默认相等比较器匹配的值，可为 default。</param>
+        /// <returns>至少有一个有效行的值匹配时返回 true。</returns>
         public bool ContainsValue(TValue value)
         {
             foreach (var pair in this)
@@ -185,6 +197,8 @@ namespace YLFramework.Serialization
         }
 
         /// <summary>删除该键的全部原始行，防止隐藏的重复值重新成为有效值。</summary>
+        /// <param name="key">要从原始行中彻底删除的键。</param>
+        /// <exception cref="ArgumentNullException">键为 CLR null。</exception>
         /// <returns>存在有效键并完成删除时为 true；键缺失时为 false，不修改原始行。</returns>
         public bool Remove(TKey key)
         {
@@ -213,13 +227,22 @@ namespace YLFramework.Serialization
         }
 
         /// <summary>添加键值对，沿用按键新增的 null 键与重复键检查。</summary>
+        /// <param name="item">要追加的键值对，键不能为 CLR null。</param>
+        /// <exception cref="ArgumentNullException">键为 CLR null。</exception>
+        /// <exception cref="ArgumentException">已有按默认比较器相等的键。</exception>
         public void Add(KeyValuePair<TKey, TValue> item) => Add(item.Key, item.Value);
 
         /// <summary>检查有效键及其当前值是否同时匹配；值使用默认相等比较器。</summary>
+        /// <param name="item">将键和值都与首个有效行比较的键值对。</param>
+        /// <returns>存在该键且其当前值匹配时返回 true。</returns>
+        /// <exception cref="ArgumentNullException">键为 CLR null。</exception>
         public bool Contains(KeyValuePair<TKey, TValue> item) =>
             TryGetValue(item.Key, out var value) && EqualityComparer<TValue>.Default.Equals(value, item.Value);
 
         /// <summary>仅在有效键值对匹配时删除该键的全部原始行；不匹配时返回 false。</summary>
+        /// <param name="item">只有当前值仍与此值相等时才删除相应的键。</param>
+        /// <returns>删除成功返回 true，键缺失或当前值不同则返回 false。</returns>
+        /// <exception cref="ArgumentNullException">键为 CLR null。</exception>
         public bool Remove(KeyValuePair<TKey, TValue> item) => Contains(item) && Remove(item.Key);
 
         /// <summary>按有效序列化行的顺序复制键值对，不包含被忽略的原始行。</summary>
@@ -238,6 +261,7 @@ namespace YLFramework.Serialization
         }
 
         /// <summary>按有效原始行的顺序枚举；字典写入或反序列化后继续迭代会抛出 InvalidOperationException。</summary>
+        /// <returns>在创建时捕获字典版本的枚举器。写入后即使尚未开始或已经结束，也不能继续推进或重置。</returns>
         public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator() =>
             new DictionaryEnumerator<KeyValuePair<TKey, TValue>>(this, pair => pair);
 

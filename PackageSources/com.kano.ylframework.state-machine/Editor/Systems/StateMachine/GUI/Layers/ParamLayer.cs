@@ -225,6 +225,7 @@ namespace YLFramework.Editor.StateMachine
                     Undo.RecordObject(_controller, "修改状态机参数");
                 }
 
+                // 运行预览只改所选克隆的当前值，触发该层条件检查，不向其他层广播或写回源资产。
                 parameter.Value = next;
                 if (_canEdit)
                 {

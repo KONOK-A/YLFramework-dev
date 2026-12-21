@@ -102,7 +102,7 @@ namespace YLFramework.Editor.Audio
 
         /// <summary>只读检查素材组、通道身份、借源可观察状态与播放配置，不加载素材或写入持久设置。</summary>
         /// <param name="serialized">单个 AudioGroupPlayer 的序列化视图。</param>
-        /// <remarks>不查询运行时借用登记或通道占用表；音源未播放不代表可借用，通道名合法也不代表当前唯一。</remarks>
+        /// <returns>当前配置的警告列表。通过静态检查仍可能因通道占用或音源已被借用而无法播放。</returns>
         internal static List<string> GetWarnings(SerializedObject serialized)
         {
             var warnings = new List<string>();

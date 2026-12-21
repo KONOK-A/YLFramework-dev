@@ -7,19 +7,15 @@ using YLFramework.Singletons;
 
 namespace YLFramework.Events
 {
-    /// <summary>
-    /// 单例触发器：任意场景卸载时注销容器内的所有句柄。
-    /// 监听 <see cref="SceneManager.sceneUnloaded"/>，
-    /// 任何场景卸载都会触发，包括 additive 加载的场景；不区分 active scene，也不区分句柄注册时所在场景。
-    /// 实例常驻（DontDestroyOnLoad）并由 MonoSingletonProperty 管理；仅运行时可用。
-    /// 同时承接显式 Scene.handle 的订阅；场景宿主迁移不会改变已捕获的场景所有权。
-    /// </summary>
+    /// <summary>在场景卸载时清理订阅的常驻组件，默认响应任意场景的卸载，包括叠加场景。</summary>
+    /// <remarks>运行时通过 <see cref="Instance"/> 获取。指定场景的订阅只匹配登记时的场景。
+    /// 宿主销毁或显式调用 <see cref="UnregisterTriggerBase.Unregister"/> 时尝试清理全部订阅。</remarks>
     public class SceneUnregisterTrigger : UnregisterTriggerBase, ISingleton
     {
         private readonly Dictionary<int, SubscriptionSet<IUnregister>> _sceneSubscriptions = new();
         private bool _isCleaningScenes;
 
-        /// <summary>托管到指定已加载场景；无效或已卸载时立即尝试取消，失败责任交给基类保留并向外抛错。</summary>
+        /// <summary>将订阅绑定到已加载的场景。场景无效或已卸载时立即注销，失败则交给基类保留并向外抛错。</summary>
         /// <param name="subscription">待托管的注销句柄；为 null 时忽略。</param>
         /// <param name="scene">捕获卸载归属的场景，后续不随宿主迁移改变。</param>
         /// <returns>原句柄；自动取消不会创建新订阅。</returns>
@@ -59,6 +55,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>仅解除该宿主对句柄的全部托管（AnyScene 及指定 Scene），不会取消订阅。</summary>
+        /// <param name="subscription">要解除托管的句柄，按引用匹配。</param>
         public override void RemoveUnregister(IUnregister subscription)
         {
             base.RemoveUnregister(subscription);
@@ -107,7 +104,7 @@ namespace YLFramework.Events
             }
         }
 
-        /// <summary>显式清理及宿主销毁涵盖 AnyScene 与所有指定 Scene 的责任。</summary>
+        /// <summary>显式清理和宿主销毁时同时注销默认订阅与绑定到各个场景的订阅。</summary>
         protected override void TriggerUnregisters() => ReleaseSubscriptions(null);
 
         /// <summary>捕获指定场景的本轮责任并逐项清理，同时保留失败项和重入新增项。</summary>

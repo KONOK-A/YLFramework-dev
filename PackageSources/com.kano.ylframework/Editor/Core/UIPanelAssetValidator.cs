@@ -9,7 +9,7 @@ using YLFramework.UI;
 
 namespace YLFramework.Editor.Core
 {
-    /// <summary>只读核验项目选中的 UI 与正式 UPM 模板。</summary>
+    /// <summary>只读核对随包 UI 模板。另有编辑器菜单可检查项目中选定的 UI 对象。</summary>
     public static class UIPanelAssetValidator
     {
         /// <summary>默认 UI 根资产路径。</summary>
@@ -66,7 +66,9 @@ namespace YLFramework.Editor.Core
             return issues.ToArray();
         }
 
-        /// <summary>校验组件、层映射和提示身份，不写入包、场景或 Prefab。</summary>
+        /// <summary>检查随包的五个 UI 预制体，包括脚本、组件、层映射和提示预制体的来源。</summary>
+        /// <returns>通过时返回校验说明。此检查不运行场景，也不验证输入和 Player 行为。</returns>
+        /// <exception cref="InvalidOperationException">缺少必要资产、组件或检测到无效绑定。</exception>
         public static string ValidateAssets()
         {
             var basic = Required(BaseRootPath);
@@ -217,6 +219,7 @@ namespace YLFramework.Editor.Core
 
         private static bool IsLayerInRange(UIRootContext root, int layer)
         {
+            // 独立窗口预制体可能尚未放入 UI 根，只能先排除负层号。挂到具体根下才能核对上限。
             if (!root)
             {
                 return layer >= 0;

@@ -2,10 +2,8 @@ using System;
 
 namespace YLFramework.Events
 {
-    /// <summary>
-    /// 实例事件的生命周期。普通退订保留在途快照；ResetOwner 与 Dispose 截断旧 owner 的快照。
-    /// 事件与句柄不是线程安全的，应由所属上下文串行使用。
-    /// </summary>
+    /// <summary>管理单个事件通道的监听和生命周期。普通退订保留正在分发的快照，重置与关闭会中止旧快照。</summary>
+    /// <remarks>通道及其订阅句柄不支持并发访问，请由所属上下文串行使用。</remarks>
     public abstract class EventChannelBase : IDisposable
     {
         private object _incarnation = new();
@@ -15,7 +13,8 @@ namespace YLFramework.Events
         {
             get; private set;
         }
-        /// <summary>普通注册展开后的 target 数量；Once 的 multicast 回调作为一个监听。</summary>
+        /// <summary>下一轮的监听条数。直接注册的普通多播委托按目标计数，一次性多播整体计一条。</summary>
+        /// <remarks>带参通道通过 <see cref="IEventSource"/> 订阅的无参回调会被包装为一条监听，多播时也只计一条。</remarks>
         public abstract int ListenerCount
         {
             get;
@@ -23,7 +22,8 @@ namespace YLFramework.Events
         /// <summary>是否存在监听。</summary>
         public bool HasListener => ListenerCount != 0;
 
-        /// <summary>只清监听，不截断当前快照；旧 token 不会影响后续注册。</summary>
+        /// <summary>清空监听，保留正在分发的快照。旧句柄不影响后续注册。</summary>
+        /// <exception cref="ObjectDisposedException">通道已永久关闭。</exception>
         public void ClearListeners()
         {
             ThrowIfDisposed();
@@ -31,7 +31,8 @@ namespace YLFramework.Events
             OnListenersChanged();
         }
 
-        /// <summary>终结当前 owner 代次并清监听；同一实例仍可用于下一生命周期。</summary>
+        /// <summary>清空监听并中止旧快照，供同一通道开始下一轮使用。</summary>
+        /// <exception cref="ObjectDisposedException">通道已永久关闭。</exception>
         public void ResetOwner()
         {
             ThrowIfDisposed();
@@ -40,7 +41,7 @@ namespace YLFramework.Events
             OnListenersChanged();
         }
 
-        /// <summary>永久关闭，撤销所有身份并截断在途快照；重复调用为空操作。</summary>
+        /// <summary>永久关闭事件通道，清除所有监听并中止正在进行的通知。重复调用无影响。</summary>
         public void Dispose()
         {
             if (IsDisposed)
@@ -54,9 +55,11 @@ namespace YLFramework.Events
             OnListenersChanged();
         }
 
-        /// <summary>清除具体签名的注册记录。</summary>
+        /// <summary>清除当前签名的注册记录，并让旧注销句柄失效。</summary>
+        /// <remarks>清空、重置与关闭时均会调用。重写已有通道实现时，应保留基类清理，返回后由通道通知变更。</remarks>
         protected abstract void ClearListenersCore();
-        /// <summary>监听变更已提交后的组合适配钩子，不参与普通广播异常策略。</summary>
+        /// <summary>监听增删或清空后同步调用，供派生类调整上游订阅。</summary>
+        /// <remarks>此时变更已生效，再次修改监听可能重入此方法。基类默认不做处理。</remarks>
         protected virtual void OnListenersChanged()
         {
         }

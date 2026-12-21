@@ -4,16 +4,15 @@ using System.Collections.Generic;
 
 namespace YLFramework.Binding
 {
-    /// <summary>
-    /// 可监听变化的字典，包装内部 <see cref="Dictionary{TKey,TValue}"/>：
-    /// 索引器赋值、Add、Remove、Clear 等操作会触发对应事件，并支持批量合并通知（语义与 <see cref="BindableList{T}"/> 一致）。
-    /// 通过构造传入的字典会被直接使用（不复制），绕过本类修改它不会触发任何事件。
-    /// 非泛型 IDictionary 遵循 Dictionary 的缺失键和类型校验规则，写入与泛型操作共享通知逻辑。
-    /// 非线程安全；通知同步执行，回调异常中断后续通知，但不回滚已完成的数据修改。
-    /// 批量作用域只合并通知，不提供集合快照、事务回滚或重入隔离。
-    /// </summary>
-    /// <typeparam name="TKey">键类型。</typeparam>
-    /// <typeparam name="TValue">值类型。</typeparam>
+    /// <summary>提供增删、替换、清空和数量变化通知的字典，支持批量合并通知。</summary>
+    /// <typeparam name="TKey">字典按此类型及其比较器识别键。</typeparam>
+    /// <typeparam name="TValue">字典条目的值类型。</typeparam>
+    /// <remarks>
+    /// 传入现有字典时共享其存储，直接修改原字典不会触发通知。非泛型 IDictionary 沿用 Dictionary 的缺失键和类型检查规则。
+    /// <para>普通写入先通知具体操作，再按需通知数量，最后通知统一变化。回调重入时，数量取通知时的实际值。
+    /// 回调抛错会中断后续通知，已写入的数据不会回滚。</para>
+    /// <para>请串行访问。批量修改即时生效，最外层结束时合并通知，不隔离重入操作。</para>
+    /// </remarks>
     [Serializable]
     public class BindableDictionary<TKey, TValue> : IDictionary<TKey, TValue>,
         IReadOnlyDictionary<TKey, TValue>, IDictionary
@@ -28,7 +27,7 @@ namespace YLFramework.Binding
         /// <summary>
         /// 创建空字典并指定键比较器。
         /// </summary>
-        /// <param name="comparer">键相等比较器。</param>
+        /// <param name="comparer">用于判断键是否重复的比较器，传入 null 时使用默认比较器。</param>
         public BindableDictionary(IEqualityComparer<TKey> comparer) => _inner = new Dictionary<TKey, TValue>(comparer);
 
         /// <summary>
@@ -98,6 +97,7 @@ namespace YLFramework.Binding
         /// 数量变化则补发一次 OnCountChanged，随后补发一次 OnChanged(Reset)。
         /// </summary>
         /// <exception cref="InvalidOperationException">调用次数多于 BeginBatch（当前不在批量状态）。</exception>
+        /// <remarks>若数量监听抛错，不再发送本轮 Reset。此时已退出批量状态。</remarks>
         public void EndBatch()
         {
             if (!_batch.End(out int startCount))
@@ -126,14 +126,11 @@ namespace YLFramework.Binding
 
         #region 字典操作
 
-        /// <summary>
-        /// 按键读写值：写入时 key 不存在为新增（OnAdd + OnCountChanged），已存在为替换（OnReplace，数量不变）；
-        /// 读取时 key 不存在抛出 KeyNotFoundException（与 Dictionary 一致）。
-        /// </summary>
-        /// <param name="key">键。</param>
-        /// <exception cref="KeyNotFoundException">读取时 key 不存在。</exception>
-        /// <exception cref="ArgumentNullException">key 为 null。</exception>
-        /// <remarks>替换不比较新旧值，即使值相等也发送替换通知；批量期间按合并规则通知。</remarks>
+        /// <summary>按键读取或写入。写入新键时增加条目，写入已有键时替换原值，即使新旧值相等也通知替换。</summary>
+        /// <param name="key">按当前字典的键比较器匹配，不能为 null。</param>
+        /// <exception cref="KeyNotFoundException">读取时没有对应条目。</exception>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
+        /// <remarks>新增会引起数量变化，替换不会。批量修改期间按合并规则通知。</remarks>
         public TValue this[TKey key]
         {
             get => _inner[key];
@@ -170,8 +167,8 @@ namespace YLFramework.Binding
         /// <summary>
         /// 添加键值对，成功后触发 OnAdd/OnCountChanged/OnChanged。
         /// </summary>
-        /// <param name="key">键。</param>
-        /// <param name="value">值。</param>
+        /// <param name="key">尚未登记的键。</param>
+        /// <param name="value">新增后随 OnAdd 一同发出的值。</param>
         /// <exception cref="ArgumentException">key 已存在。</exception>
         /// <exception cref="ArgumentNullException">key 为 null。</exception>
         public void Add(TKey key, TValue value)
@@ -184,6 +181,10 @@ namespace YLFramework.Binding
         /// <summary>
         /// 仅在 key 不存在时添加，返回是否添加成功；key 已存在时不触发任何事件
         /// </summary>
+        /// <param name="key">要尝试新增的键。</param>
+        /// <param name="value">仅在缺少键时写入的值。</param>
+        /// <returns>新增成功返回 true，已存在时保留原值并返回 false。</returns>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
         public bool TryAdd(TKey key, TValue value)
         {
             if (_inner.ContainsKey(key))
@@ -198,6 +199,10 @@ namespace YLFramework.Binding
         /// <summary>
         /// key 不存在时添加（OnAdd），已存在时覆盖（OnReplace），返回是否为新增
         /// </summary>
+        /// <param name="key">决定新增或覆盖的键。</param>
+        /// <param name="value">要写入的值。已存在的键即使值相同也按替换处理。</param>
+        /// <returns>新增返回 true，覆盖返回 false。</returns>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
         public bool AddOrUpdate(TKey key, TValue value)
         {
             var isAdded = !_inner.ContainsKey(key);
@@ -220,6 +225,8 @@ namespace YLFramework.Binding
         /// 按键移除，返回是否移除成功（key 不存在时返回 false 且不触发事件）。
         /// </summary>
         /// <param name="key">键。</param>
+        /// <returns>找到键并移除时返回 true，缺少键时返回 false。</returns>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
         public bool Remove(TKey key) => Remove(key, out _);
 
         /// <summary>
@@ -227,6 +234,8 @@ namespace YLFramework.Binding
         /// </summary>
         /// <param name="key">键。</param>
         /// <param name="value">被移除的值；失败时为 default。</param>
+        /// <returns>找到键并移除时返回 true，缺少键时返回 false。</returns>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
         public bool Remove(TKey key, out TValue value)
         {
             if (_inner.TryGetValue(key, out value))
@@ -243,28 +252,43 @@ namespace YLFramework.Binding
         /// <summary>
         /// 按键取值；key 不存在时返回 default。
         /// </summary>
+        /// <param name="key">按当前字典的键比较器查找的键。</param>
+        /// <returns>命中时返回保存的值，否则返回值类型的默认值。</returns>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
         public TValue GetValueOrDefault(TKey key) =>
             _inner.TryGetValue(key, out var value) ? value : default;
 
         /// <summary>
         /// 按键取值；key 不存在时返回 <paramref name="defaultValue"/>。
         /// </summary>
+        /// <param name="key">按当前字典的键比较器查找的键。</param>
+        /// <param name="defaultValue">缺少键时提供的备用值，不会写入字典。</param>
+        /// <returns>命中时返回保存的值，否则返回备用值。</returns>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
         public TValue GetValueOrDefault(TKey key, TValue defaultValue) =>
             _inner.TryGetValue(key, out var value) ? value : defaultValue;
 
         /// <summary>
         /// 是否包含指定 key。
         /// </summary>
+        /// <param name="key">按当前字典的键比较器查找的键。</param>
+        /// <returns>键存在时返回 true，存储的值可以是默认值。</returns>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
         public bool ContainsKey(TKey key) => _inner.ContainsKey(key);
 
         /// <summary>
         /// 尝试按键取值；key 不存在时返回 false 且 value 为 default。
         /// </summary>
+        /// <param name="key">按当前字典的键比较器查找的键。</param>
+        /// <param name="value">命中时为保存的值，未命中时为 default。</param>
+        /// <returns>键存在时返回 true，可据此区分缺失和存储了默认值。</returns>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
         public bool TryGetValue(TKey key, out TValue value) => _inner.TryGetValue(key, out value);
 
         /// <summary>
         /// 返回内部字典的枚举器（实时枚举，非快照）。
         /// </summary>
+        /// <returns>遍历当前键值对的枚举器，遍历期间应避免修改字典。</returns>
         public Dictionary<TKey, TValue>.Enumerator GetEnumerator() => _inner.GetEnumerator();
 
         #endregion
@@ -475,7 +499,10 @@ namespace YLFramework.Binding
         /// <summary>
         /// 直接包装已有字典创建 BindableDictionary（不复制，内部使用同一个字典实例）。
         /// </summary>
-        /// <param name="self">要包装的字典。</param>
+        /// <typeparam name="TKey">原字典用来匹配键的类型。</typeparam>
+        /// <typeparam name="TValue">字典中保存的值类型。</typeparam>
+        /// <param name="self">要共享的字典，须非 null。</param>
+        /// <returns>复用原字典及其比较器的包装对象。直接修改原字典不会产生通知。</returns>
         public static BindableDictionary<TKey, TValue> ToBindableDictionary<TKey, TValue>(
             this Dictionary<TKey, TValue> self) =>
             new(self);

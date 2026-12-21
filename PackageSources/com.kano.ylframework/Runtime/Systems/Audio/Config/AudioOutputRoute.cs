@@ -33,6 +33,8 @@ namespace YLFramework.Audio
 
         /// <summary>创建独立于分类默认值的显式组路由，不接管资源所有权。</summary>
         /// <param name="group">由调用方保活的有效 Mixer 输出组。</param>
+        /// <returns>固定指向该组的路由，不跟随分类默认组的变化。</returns>
+        /// <exception cref="ArgumentException">指定组为空或已销毁。</exception>
         public static AudioOutputRoute ToMixer(AudioMixerGroup group)
         {
             var route = new AudioOutputRoute { Mode = RouteMode.MixerGroup, Group = group };

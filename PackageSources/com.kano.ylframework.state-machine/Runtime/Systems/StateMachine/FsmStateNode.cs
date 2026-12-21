@@ -19,9 +19,6 @@ namespace YLFramework.StateMachine
 
         internal string LastState;
         internal string NextState;
-        /// <summary>
-        /// 是否正在执行中
-        /// </summary>
         internal bool IsRunning = false;
 
         private readonly FsmCreationTracker _creation;
@@ -69,6 +66,7 @@ namespace YLFramework.StateMachine
         internal void OnEnter()
         {
             IsRunning = true;
+            // 回调可能切走又重新进入同一节点。此时 IsRunning 已恢复，仍须用版本号终止上一次进入。
             int version = ++_activationVersion;
             for (int i = 0; i < _states.Count; i++)
             {

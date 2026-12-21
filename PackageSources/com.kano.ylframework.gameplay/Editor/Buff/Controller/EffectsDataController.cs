@@ -15,9 +15,9 @@ namespace YLFramework.Editor.Buff
     public class EffectsDataController
     {
 
-        /// <summary>创建并选中效果资产，登记并保存设置；效果 ID 与显示名由外层创建流程赋值。</summary>
-        /// <param name="scriptableObject">待创建的 EffectData 数据实例。</param>
-        /// <param name="path">保存目录，不存在时创建。</param>
+        /// <summary>创建并选中效果资产，再登记到 Buff 设置。登记失败时不会自动删除已创建的文件。</summary>
+        /// <param name="scriptableObject">尚未持久化的 EffectData 实例，ID 和显示名由外层创建流程赋值。</param>
+        /// <param name="path">Assets 下的目标目录，缺失时创建并刷新资产数据库。</param>
         /// <param name="ping">是否在 Project 窗口中高亮。</param>
         /// <param name="preName">候选文件名；为空时使用实例类型名。</param>
         public static void CreateAsset(ScriptableObject scriptableObject, string path, bool ping = true, string preName = null)
@@ -35,7 +35,6 @@ namespace YLFramework.Editor.Buff
 
 
             EffectData currentEffectData = scriptableObject as EffectData;
-            // 保存
             BuffSystemSettings.Instance.AddEffectData(currentEffectData);
 
             if (ping)

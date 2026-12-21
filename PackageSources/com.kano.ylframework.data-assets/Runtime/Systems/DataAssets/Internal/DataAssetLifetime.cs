@@ -45,6 +45,7 @@ namespace YLFramework.DataAssets
                 return;
             }
 
+            // 先关闭登记入口并推进代次。即使释放回调重入同步加载，清理前取得的租约也不能重新发布。
             _isClearing = true;
             unchecked
             {
@@ -53,6 +54,7 @@ namespace YLFramework.DataAssets
             List<Exception> errors = null;
             try
             {
+                // 加载句柄与关联登记可能互相释放并退出跟踪，因此按快照清理，重复触达由各自的 Dispose 处理。
                 foreach (var owner in new List<IDisposable>(_owners))
                 {
                     try

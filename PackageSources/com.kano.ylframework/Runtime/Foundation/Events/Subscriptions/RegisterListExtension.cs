@@ -16,9 +16,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>
-        /// 注销集合内全部句柄并清空集合。
-        /// 采用“快照 + 先清空再执行”的方式：重复调用幂等，回调中增删句柄安全，
-        /// 回调中新增的句柄留到下一次调用处理。
+        /// 摘出当前全部句柄再按顺序注销，回调中新加入的句柄留给下一轮。
         /// 若某个句柄抛异常，异常立即向上传播，本次快照中剩余句柄不再注销；
         /// 集合已被清空，不会在下次调用时重复注销旧句柄。
         /// </summary>
@@ -40,8 +38,10 @@ namespace YLFramework.Events
 
         /// <summary>
         /// 尝试注销本轮全部句柄，保留失败项及回调中新加入项，最后统一报告异常。
-        /// 与旧 UnregisterAll 的 fail-fast 行为不同，供必要所有权清理显式使用。
+        /// 需要在某项失败后继续处理其他句柄时使用。
         /// </summary>
+        /// <param name="self">持有待注销句柄的对象，列表必须可清空和重新添加。</param>
+        /// <exception cref="System.AggregateException">多次注销失败。仅一次失败时抛出原异常。</exception>
         public static void UnregisterAllRetainingFailures(this IUnregisterList self)
         {
             SubscriptionCleanup.ReleaseAll(self.UnregisterList, token => token?.Unregister());

@@ -7,8 +7,8 @@ using YLFramework.Equipment;
 
 namespace YLFramework.Editor.Equipment
 {
-    /// <summary>用可撤销的内存记录把装备独立文件的删除接入 Unity Undo 与 Redo。</summary>
-    // Unity 的对象 Undo 不包含独立文件删除；用同组内存记录保留文件及 meta 原始身份。
+    /// <summary>通过内存记录把装备独立文件的删除接入 Unity Undo 与 Redo。</summary>
+    /// <remarks>对象 Undo 不会恢复文件，需在同一组保留文件和 .meta 的原始内容。</remarks>
     [InitializeOnLoad]
     internal static class EquipmentAssetDeletion
     {
@@ -152,6 +152,7 @@ namespace YLFramework.Editor.Equipment
                 }
                 finally
                 {
+                    // 即使遇到冲突也消费本次状态变化，避免无关的下一次 Undo 重试旧删除并影响同路径的新文件。
                     state.IsApplied = state.deleted;
                 }
             }

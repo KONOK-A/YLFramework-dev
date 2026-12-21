@@ -56,7 +56,7 @@ namespace YLFramework.Editor.Help
         private static string Access(MethodBase method) => method.IsPublic ? "public " : method.IsFamilyOrAssembly ? "protected internal " : "protected ";
 
         /// <summary>格式化类型名；指定的模块命名空间使用短名，其他外部类型保留限定名。</summary>
-        /// <param name="type">用于展示的实际类型，可包含嵌套类型、泛型或数组。</param>
+        /// <param name="type">非空的实际类型。按引用传递时仅格式化元素类型，ref、in 或 out 由签名格式化器补充。</param>
         /// <param name="shortNamespaces">允许省略的完整命名空间；System 与 System.Collections.Generic 始终使用短名。</param>
         /// <returns>C# 风格的类型显示名；泛型实参与嵌套关系一并展开。</returns>
         public static string FormatType(Type type, params string[] shortNamespaces)
@@ -118,6 +118,7 @@ namespace YLFramework.Editor.Help
 
             var name = type.Name.Split('`')[0];
             var arguments = type.IsGenericType ? type.GetGenericArguments() : Type.EmptyTypes;
+            // 反射给出的嵌套类型实参包含外层实参。只把新增部分写在内层名称后，前半段用于还原具体的外层类型。
             var inherited = type.IsNested && type.DeclaringType.IsGenericType ? type.DeclaringType.GetGenericArguments().Length : 0;
             if (arguments.Length > inherited)
             {
@@ -138,10 +139,10 @@ namespace YLFramework.Editor.Help
                    shortNamespaces != null && shortNamespaces.Contains(type.Namespace) ? name : type.Namespace + "." + name;
         }
 
-        /// <summary>格式化类型声明、基类、可见接口和泛型约束。</summary>
+        /// <summary>为公开类型生成帮助窗口使用的声明，委托按 Invoke 的参数和返回类型展示。</summary>
         /// <param name="type">要声明的实际类型；委托类型输出 delegate 声明。</param>
         /// <param name="shortNamespaces">允许省略的完整命名空间；System 与 System.Collections.Generic 始终使用短名。</param>
-        /// <returns>以 public 开头的 C# 声明文本，包含基类、接口与 where 约束。</returns>
+        /// <returns>以 public 开头的展示文本。普通类型按需列出基类、可见接口和约束，枚举列出非 int 的底层类型。</returns>
         public static string FormatDeclaration(Type type, params string[] shortNamespaces)
         {
             if (typeof(Delegate).IsAssignableFrom(type))
@@ -178,10 +179,10 @@ namespace YLFramework.Editor.Help
         }
 
         /// <summary>格式化一个 API 成员的声明签名，不读取字段或属性的运行时值。</summary>
-        /// <param name="member">要格式化的成员。</param>
+        /// <param name="member">由 <see cref="GetDeclaredApi"/> 筛选出的构造函数、方法、属性、字段或事件。</param>
         /// <param name="shortNamespaces">允许省略的完整命名空间；System 与 System.Collections.Generic 始终使用短名。</param>
-        /// <returns>以分号或属性访问器块结尾的 C# 声明文本。</returns>
-        /// <remarks>支持构造函数、方法、属性、字段和事件；常量值与可选参数默认值只读取编译元数据。</remarks>
+        /// <returns>供帮助页显示的声明。属性包含访问器，枚举值以逗号结尾，其他签名以分号结尾。</returns>
+        /// <remarks>常量值与可选参数默认值取自编译元数据。索引器也按属性访问器展示。</remarks>
         /// <exception cref="ArgumentException">member 不是受支持的成员种类（例如传入 Type）。</exception>
         public static string FormatSignature(MemberInfo member, params string[] shortNamespaces)
         {
@@ -370,7 +371,7 @@ namespace YLFramework.Editor.Help
             Help = help;
         }
 
-        /// <summary>签名、五类 XML 说明及其参数名组成的可搜索文本。</summary>
+        /// <summary>成员签名、摘要、返回值、备注，以及参数和泛型参数的名称与说明组成的检索文本。</summary>
         public string SearchText => Signature + "\n" + HelpApiIndex.DocumentationText(Help);
 
         /// <summary>把成员名、所属类型、说明与签名按权重加入评分字段。</summary>
@@ -421,7 +422,7 @@ namespace YLFramework.Editor.Help
         public readonly HelpDocumentation Help;
         /// <summary>RelatedTypes 明确关联到该实际 Type 的指南或关于页面。</summary>
         public readonly HelpPage[] RelatedPages;
-        /// <summary>跨程序集不冲突的类型身份。</summary>
+        /// <summary>程序集限定名，用于区分不同程序集内同名的类型。</summary>
         public string Id => Type.AssemblyQualifiedName;
 
         /// <summary>为明确选定的类型建立直接声明成员索引，合并真实文档并按实际 Type 关联页面。</summary>
@@ -507,7 +508,7 @@ namespace YLFramework.Editor.Help
         /// <summary>保持模块类型顺序，成员按签名排序；XML 缓存和警告仅属于本次构建。</summary>
         /// <param name="module">非 null 的模块内容，由提供方明确指定 API 类型和文档来源。</param>
         /// <returns>本次构建的新索引；类型身份和页面关联使用实际 Type，不按简单名称匹配。</returns>
-        /// <remarks>XML 缺失时仍保留声明；文档覆盖回调的异常直接交由调用方处理。</remarks>
+        /// <remarks>XML 缺失时保留声明。先用继承文档补全成员自己的说明，再按名称合并提供方的非空覆盖。覆盖回调的异常向调用方传播。</remarks>
         /// <exception cref="ArgumentNullException">module 为 null。</exception>
         public static HelpApiType[] Build(HelpModule module)
         {

@@ -5,13 +5,12 @@ using UnityEngine;
 namespace YLFramework.Async
 {
     /// <summary>
-    /// 借用 Coroutine 的窄观察句柄。仅主线程使用；Dispose 仅停止自己的观察 wrapper，不停止 producer。
+    /// 在主线程观察已有协程。Dispose 只停止用于观察的等待协程，不停止被观察的协程。
     /// </summary>
     /// <remarks>
-    /// callback 只表示 Unity 对 producer 的原生等待结束，不证明业务成功、未取消或资源已释放。
-    /// producer 被停止或其 owner 销毁时是否结束等待遵循 Unity 原生行为，不补造终态通知。
-    /// Unity 只允许同一 Coroutine 有一个等待者；已有等待者时观察可能未启动，须检查 IsStarted。
-    /// Starter 宿主失效时不恢复观察，也不保证 callback 执行；不提供统一异步结果协议。
+    /// 回调表示 Unity 原生等待结束，不保证业务成功、未取消或资源已释放。
+    /// 被观察协程停止或其宿主被销毁时，遵循 Unity 的原生等待行为。
+    /// 已有其他等待者时观察可能无法启动，须检查 IsStarted。观察宿主失效时不自动恢复或补发通知。
     /// </remarks>
     public sealed class CoroutineObservation : IDisposable
     {
@@ -34,6 +33,8 @@ namespace YLFramework.Async
         /// <summary>通过 CoroutineStarter 启动独立等待协程，不取得 producer 的所有权；参数无效时不创建宿主。</summary>
         /// <param name="producer">借用的协程句柄，不能为 null。</param>
         /// <param name="callback">原生等待结束后同步调用的回调，不能为 null；异常不在观察器内隔离。</param>
+        /// <returns>由调用方释放的观察器。即使未启动也会返回实例，此时 IsStarted 为 false。</returns>
+        /// <exception cref="ArgumentNullException">被观察的协程或回调为 null。</exception>
         public static CoroutineObservation Observe(Coroutine producer, Action callback)
         {
             if (producer == null)

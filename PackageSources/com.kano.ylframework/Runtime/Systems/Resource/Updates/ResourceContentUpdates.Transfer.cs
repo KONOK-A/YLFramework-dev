@@ -20,6 +20,10 @@ namespace YLFramework.Resource
     public interface IResourceContentCiphertextTransfer
     {
         /// <summary>接收清单所签的密文。按顺序等待每次写入，直至写入返回才可重用该段缓冲。</summary>
+        /// <param name="artifact">清单指定的完整密文制品，按其来源和字节顺序传输。</param>
+        /// <param name="accept">由主包提供的分段写入函数。实现方须逐段等待写入，并将写入错误传给本次任务。</param>
+        /// <param name="cancellation">用于中止传输和分段写入的取消信号。</param>
+        /// <returns>所有分段均写入后完成的任务。主包随后核对整份文件，成功后才发布。</returns>
         Task ReceiveCiphertextAsync(ResourceContentArtifact artifact, Func<ReadOnlyMemory<byte>, CancellationToken, Task> accept,
             CancellationToken cancellation);
     }
@@ -283,7 +287,7 @@ namespace YLFramework.Resource
                     }
                     if (response.StatusCode != HttpStatusCode.PartialContent && response.StatusCode != HttpStatusCode.RequestedRangeNotSatisfiable)
                         response.EnsureSuccessStatusCode();
-                    // A range proof failed. Retire its record before at most one full-body fallback.
+                    // 响应无法证明可以拼接到旧文件。先注销断点，再至多回退一次完整下载。
                     RetireCheckpoint(path, checkpoint, cancellation);
                     checkpoint = null;
                     RequirePreparationSpace(checked(otherBytesNeeded + artifact.Length + 2 * MaximumCheckpointRecordBytes));
@@ -446,6 +450,7 @@ namespace YLFramework.Resource
 
         private void FlushCheckpoint(FileStream output, string path, ResumeCheckpoint checkpoint, long offset)
         {
+            // 必须先让正文落盘，再公布可续传偏移，避免重启后跳过尚未写入的正文。
             output.Flush(flushToDisk: true);
             if (checkpoint.MarkerIdentity.HasValue)
             {
@@ -492,7 +497,7 @@ namespace YLFramework.Resource
             if (!MatchesResumeMarker(file, checkpoint))
                 throw new InvalidDataException("The checkpoint marker changed during reception.");
 
-            // Keep the identity header and the previous revision intact until the new slot is durable.
+            // 交替写入进度槽，保留身份头和上一版进度，直到新记录可靠落盘。
             long revision = checked(checkpoint.Revision + 1);
             var record = new byte[CheckpointSlotBytes];
             BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(), revision);
@@ -564,7 +569,7 @@ namespace YLFramework.Resource
                 string source = ReadCheckpointString(reader);
                 string sha = ReadCheckpointString(reader);
                 long length = reader.ReadInt64();
-                // The header starts at offset zero. Only the validated slots can advance it.
+                // 头部只证明文件身份，偏移量从零开始，只有通过校验的进度槽才能推进。
                 if (length <= 0 || reader.ReadInt64() != 0 ||
                     !ResourceContentStore.IsDigest(sha) ||
                     !EntityTagHeaderValue.TryParse(ReadCheckpointString(reader), out var tag) || !IsStrongTag(tag))
@@ -637,7 +642,7 @@ namespace YLFramework.Resource
 
         private static string ReadCheckpointString(BinaryReader reader)
         {
-            // BinaryWriter strings carry a 7-bit byte length. Bound it before reading any string.
+            // BinaryWriter 用七位编码保存字符串字节数。先检查长度上限，再读取正文。
             int length = 0;
             for (int shift = 0; shift <= 14; shift += 7)
             {
@@ -718,7 +723,7 @@ namespace YLFramework.Resource
             cancellation.ThrowIfCancellationRequested();
             var owned = checkpoint.PartIdentity;
 
-            // Flush retirement before trying to reclaim the part. A busy part keeps its ownership record.
+            // 先落盘断点停用标记，再回收分段文件。若文件被占用，仍需保留归属证据。
             if (checkpoint.Offset != RetiredCheckpointOffset)
                 WriteCheckpointOffset(path, checkpoint, RetiredCheckpointOffset);
 
@@ -736,7 +741,7 @@ namespace YLFramework.Resource
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                // The retired record still identifies the part if it becomes accessible later.
+                // 保留已停用的记录，待文件可访问后再核对身份并清理。
                 return removed;
             }
             return RemoveResumeMarker(path, checkpoint, CancellationToken.None) ? removed + 1 : removed;

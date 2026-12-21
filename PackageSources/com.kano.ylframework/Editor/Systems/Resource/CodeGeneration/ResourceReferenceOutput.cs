@@ -8,7 +8,7 @@ using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Resource
 {
-    /// <summary>项目生成物的窄承载契约，不为未知业务源码创建/改写程序集。</summary>
+    /// <summary>核对常量源码和程序集的归属，再将生成结果写入独占目录。</summary>
     internal static class ResourceReferenceOutput
     {
         internal const string DirectoryPath = "Assets/YLFrameworkData/Generated/ResourceReferences";
@@ -125,10 +125,8 @@ namespace YLFramework.Editor.Resource
             return (directory, existingContent);
         }
 
-        /// <summary>
-        /// 验证源码正文摘要、固定 asmdef 和目录闭包后写入受管常量；无变化返回 false。
-        /// 摘要用于识别既有生成正文是否改变，不是签名或任意目录的接管许可；两份文件不构成跨文件事务。
-        /// </summary>
+        /// <summary>检查既有生成正文、程序集定义和目录内容，无变化时不写入。</summary>
+        /// <remarks>正文摘要用于识别手工改动。程序集与源码分别写入，不能保证两份文件同时生效。</remarks>
         internal static bool Publish(string directory, string source) => PublishWithFingerprint(directory, source, null);
 
         internal static bool PublishWithFingerprint(string directory, string source, string expectedFingerprint)
@@ -136,6 +134,7 @@ namespace YLFramework.Editor.Resource
             var output = InspectOwnership(directory);
             directory = output.Directory;
             var existed = output.ExistingContent != null;
+            // null 表示直接生成，空串表示预览时还没有输出。后者须拒绝预览之后新出现的文件。
             if (expectedFingerprint != null && expectedFingerprint != (existed ? Fingerprint(directory) : string.Empty))
             {
                 throw new OutputChangedException(directory);

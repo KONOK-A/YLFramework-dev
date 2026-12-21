@@ -116,6 +116,7 @@ namespace YLFramework.Resource
         {
             ObserveWork(_late);
             var handle = _handle;
+            // Release 可能重入或抛错。先撤销本方的释放权，避免误把其他持有者的引用再归还一次。
             _released = true;
             _handle = default;
             handle.Completed -= Drain;

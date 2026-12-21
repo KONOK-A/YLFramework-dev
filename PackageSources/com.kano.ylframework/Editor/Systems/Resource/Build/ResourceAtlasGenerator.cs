@@ -11,13 +11,25 @@ using Object = UnityEngine.Object;
 
 namespace YLFramework.Editor.Resource
 {
-    /// <summary>显式创建 Unity SpriteAtlas 并登记官方 Entry；不维护旧 Project 规则或私有图集运行时。</summary>
+    /// <summary>创建 Sprite Atlas V2 资产，将图集按指定地址登记到 Addressables 分组。</summary>
     public static class ResourceAtlasGenerator
     {
         private const string AtlasExtension = ".spriteatlasv2";
         private const string DefaultAtlasName = "NewSpriteAtlas";
         internal const string DefaultFileName = DefaultAtlasName + AtlasExtension;
 
+        /// <summary>在编辑器空闲时创建并导入图集，关闭其 Include in Build 选项，再添加资源条目。</summary>
+        /// <param name="assetPath">已有 Assets 目录下未被占用的 .spriteatlasv2 路径，使用正斜杠，不得继承文件夹条目。</param>
+        /// <param name="sources">至少一个已保存的 Sprite、Texture2D 或项目文件夹。相同来源去重，不同 Sprite 不可同名。</param>
+        /// <param name="group">当前设置中可编辑的目标分组。按地址加载还需该组参与构建并发布地址。</param>
+        /// <param name="address">新图集的非空白地址，不能与已有发布键冲突。</param>
+        /// <returns>新导入的图集资产。Undo 可撤销条目登记，图集文件及其 GUID 会保留。</returns>
+        /// <remarks>需启用 Sprite Atlas V2。登记失败时仅尝试移除能确认仍属于本次操作的图集文件。</remarks>
+        /// <exception cref="ArgumentNullException">未提供来源集合。</exception>
+        /// <exception cref="ArgumentException">来源为空、包含不可打包的对象或地址格式无效。</exception>
+        /// <exception cref="IOException">目录不存在、文件名或扩展名不合要求、路径已被占用，或写入失败。</exception>
+        /// <exception cref="InvalidDataException">无法按要求导入 V2 图集。</exception>
+        /// <exception cref="InvalidOperationException">路径越出 Assets 或经过链接、编辑器状态或分组不允许创建、资源冲突或失败后无法安全清理。</exception>
         public static SpriteAtlas Create(string assetPath, IEnumerable<Object> sources, AddressableAssetGroup group, string address)
         {
             var packables = ValidateCreate(assetPath, sources, group, address);
@@ -178,6 +190,7 @@ namespace YLFramework.Editor.Resource
             {
                 return;
             }
+            // 导入回调也能写这个路径。先检查原始字节，再检查已导入资产的 GUID 和登记，不能只凭同名就删。
             if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(expectedBytes))
             {
                 throw new IOException("图集文件在创建期间发生了变化。");

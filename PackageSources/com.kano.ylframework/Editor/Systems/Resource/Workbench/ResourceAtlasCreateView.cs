@@ -300,6 +300,7 @@ namespace YLFramework.Editor.Resource
         private void SourcesChanged()
         {
             ShowSourceNotice("");
+            // 路径和地址分别记录手动修改。自动建议不能触发输入回调，否则第一次建议就会锁住后续更新。
             if (!_hasCustomPath)
             {
                 _path.SetValueWithoutNotify(ResourceAtlasGenerator.SuggestNewPath(_sources.Where(value => value).Take(1)));
@@ -374,6 +375,7 @@ namespace YLFramework.Editor.Resource
             string guid;
             try
             {
+                // 向导打开期间可能发生分组变更。这里重查目标归属，Create 再用当前来源和输出路径做完整校验。
                 if (!ResourceEntryEdits.IsAtlasTarget(_settings, group))
                 {
                     throw new InvalidOperationException("目标分组已变化，请重新检查。");

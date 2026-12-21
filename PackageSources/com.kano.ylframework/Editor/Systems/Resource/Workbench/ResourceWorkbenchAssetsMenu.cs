@@ -11,6 +11,8 @@ namespace YLFramework.Editor.Resource
         private const string MenuPath = "Assets/YLFramework/在资源工作台中定位";
         private const string AddMenuPath = "Assets/YLFramework/添加到资源工作台…";
 
+        /// <summary>按 Project 当前选区打开资源工作台，定位设置、分组或单个主资产所对应的登记。</summary>
+        /// <remarks>继承条目定位到来源登记。由代码调用且选区无法定位时，仍会打开工作台，不会自动添加条目。</remarks>
         [MenuItem(MenuPath, false, 2090)]
         public static void OpenWorkbench()
         {

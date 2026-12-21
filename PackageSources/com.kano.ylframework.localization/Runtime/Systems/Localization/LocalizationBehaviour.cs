@@ -11,7 +11,9 @@ namespace YLFramework.Localization
         bool Owns(LocalizationBehaviour member);
     }
 
-    /// <summary>类型化表现绑定的共同生命周期；独立使用时自管会话，组内则借用组会话。</summary>
+    /// <summary>在 Unity 主线程管理一个显示组件的本地化绑定。独立使用时自管会话，组内借用组会话。</summary>
+    /// <remarks>派生类通过 <see cref="CreateBindings"/> 建立本轮订阅，通过 <see cref="RestoreValues"/> 仅恢复仍由自己控制的值。
+    /// 显示属性的 setter 可能同步触发换绑或停用，写回后不要覆盖回调建立的新绑定。</remarks>
     public abstract class LocalizationBehaviour : MonoBehaviour
     {
         private readonly List<IDisposable> _bindings = new List<IDisposable>();
@@ -22,13 +24,18 @@ namespace YLFramework.Localization
         private MonoBehaviour _groupOwner;
         private Exception _error;
 
-        /// <summary>配置或当前加载的错误。</summary>
+        /// <summary>最近的绑定配置错误或当前会话错误，没有已知错误时为 null。</summary>
         public Exception Error => _error ?? _session?.Error;
 
-        /// <summary>当前所在消费者会话已就绪。</summary>
+        /// <summary>所绑定的会话是否已就绪。组内其他成员正在加载时也为 false，不表示布局已经刷新。</summary>
         public bool IsReady => _session != null && _session.IsReady;
 
         /// <summary>显式借用会话，替换本组件的旧绑定；不取得外部会话所有权。</summary>
+        /// <param name="session">由外部持有的有效会话。允许在组件启用前显式绑定。</param>
+        /// <remarks>先恢复旧显示并释放原绑定。若期间发生重绑或停用，旧调用不继续。创建失败时尝试清理本轮并传播异常。</remarks>
+        /// <exception cref="ArgumentNullException">会话为 null。</exception>
+        /// <exception cref="ObjectDisposedException">传入的会话已释放。</exception>
+        /// <exception cref="InvalidOperationException">未在会话创建线程调用。</exception>
         public void Bind(LocalizationSession session)
         {
             if (session == null)
@@ -78,6 +85,8 @@ namespace YLFramework.Localization
             version == _bindingVersion && IsBoundTo(session);
 
         /// <summary>归还本组件的绑定并恢复仍由本组件持有的显示值。</summary>
+        /// <remarks>先恢复显示值，再依次释放绑定和自管会话。外部会话仍由创建者释放，重复解除无操作。</remarks>
+        /// <exception cref="AggregateException">恢复或清理时发生错误，已尝试其余清理。</exception>
         public void Unbind()
         {
             if (_session == null && _standalone == null && _bindings.Count == 0)
@@ -131,10 +140,12 @@ namespace YLFramework.Localization
         }
 
         /// <summary>创建具体目标的绑定；通过 Own 登记返回的释放句柄。</summary>
+        /// <param name="session">本次已登记的会话。在其中创建绑定，记录原显示值，不要自行释放会话。</param>
         protected abstract void CreateBindings(LocalizationSession session);
-        /// <summary>仅恢复仍等于最后一次本方写入的值，不能覆盖业务后续修改。</summary>
+        /// <summary>在原会话已从组件解除、旧句柄尚未释放时恢复显示。仅恢复仍等于本方最后写入的值。</summary>
         protected abstract void RestoreValues();
         /// <summary>登记本轮绑定。创建期间发生重绑时，立即释放旧轮次迟到的句柄。</summary>
+        /// <param name="binding">由当前组件负责释放的非空句柄，不能传入借用的会话本身。</param>
         protected void Own(IDisposable binding) => TryOwn(binding, _creatingVersion);
 
         private bool TryOwn(IDisposable binding, int? version)
@@ -149,6 +160,9 @@ namespace YLFramework.Localization
         }
 
         /// <summary>替换模板引用。重复赋予同一实例时保留现有会话与变量。</summary>
+        /// <typeparam name="T">按对象身份比较的引用模板类型。</typeparam>
+        /// <param name="field">派生组件持有的模板字段。</param>
+        /// <param name="value">新的模板引用，必填项在建立绑定时校验。</param>
         protected void SetTemplate<T>(ref T field, T value) where T : class
         {
             if (ReferenceEquals(field, value))
@@ -160,9 +174,11 @@ namespace YLFramework.Localization
         }
 
         /// <summary>在本轮加载之前应用配置回调中的模板变动。持有业务变量的组件须保留已登记的变量。</summary>
+        /// <param name="session">正在配置且尚未激活加载的本轮会话。</param>
+        /// <remarks>基类调用 Bind 完整换绑。需要保留本轮变量时应自行替换模板，避免调用基类拆除已有订阅。</remarks>
         protected internal virtual void RebindConfigured(LocalizationSession session) => Bind(session);
 
-        /// <summary>引用通过属性被替换后，重新建立当前有效绑定。</summary>
+        /// <summary>在启用时请求所属组重绑，或重用显式借入的会话，独立组件则重建自管会话。</summary>
         protected void Rebind()
         {
             if (!isActiveAndEnabled)
@@ -222,7 +238,7 @@ namespace YLFramework.Localization
                 _standalone.Commit();
         }
 
-        /// <summary>启用独立绑定，或通知最近的表现组重新收集参与者。</summary>
+        /// <summary>启用时通知最近的所属组，未归组时尝试建立独立绑定。重写时先准备好目标和模板，再调用基类。</summary>
         protected virtual void OnEnable()
         {
             _groupOwner = FindGroup();
@@ -245,7 +261,7 @@ namespace YLFramework.Localization
             }
         }
 
-        /// <summary>停用后不保留本组件监听或资源引用。</summary>
+        /// <summary>解除绑定并通知原组移除此成员。重写时应调用基类，保留显示目标供恢复原值。</summary>
         protected virtual void OnDisable()
         {
             var previous = _groupOwner;
@@ -255,7 +271,7 @@ namespace YLFramework.Localization
                 group.RequestRebind(this);
         }
 
-        /// <summary>成员移出组时立即撤销旧所有权，不能让旧面板继续等待或写入新层级。</summary>
+        /// <summary>播放中父级变动时切换绑定归属。重写时调用基类，避免旧组继续等待已移出的组件。</summary>
         protected virtual void OnTransformParentChanged()
         {
             if (!Application.isPlaying || !isActiveAndEnabled)
@@ -290,6 +306,8 @@ namespace YLFramework.Localization
         }
 
         /// <summary>管理同一标签的文本、可选字体和恢复顺序，具体 UI 适配器只提供属性访问。</summary>
+        /// <typeparam name="TLabel">与本地化组件挂在同一对象上的文本组件类型。</typeparam>
+        /// <typeparam name="TFont">该文本组件使用的 Unity 字体资产类型。</typeparam>
         protected sealed class TextBinding<TLabel, TFont>
             where TLabel : Component
             where TFont : UnityEngine.Object
@@ -307,6 +325,11 @@ namespace YLFramework.Localization
             private bool _hasWrittenFont;
             private IDisposable _fontBinding;
 
+            /// <summary>为同一个显示目标保存文本与字体的访问方式。每个组件应持有独立实例。</summary>
+            /// <param name="readText">读取当前文本，用于记录初值和检查是否仍可恢复。</param>
+            /// <param name="writeText">写入译文或恢复原文。</param>
+            /// <param name="readFont">读取当前字体，用于记录初值和检测外部修改。</param>
+            /// <param name="writeFont">切换字体或恢复原字体。</param>
             public TextBinding(Func<TLabel, string> readText, Action<TLabel, string> writeText,
                 Func<TLabel, TFont> readFont, Action<TLabel, TFont> writeFont)
             {
@@ -316,11 +339,19 @@ namespace YLFramework.Localization
                 _writeFont = writeFont;
             }
 
+            /// <summary>本轮持有的字符串绑定，可用于登记局部变量。尚未建立或恢复后为 null。</summary>
             public LocalizedStringBinding StringBinding
             {
                 get; private set;
             }
 
+            /// <summary>为当前轮次建立文本与可选字体绑定。配置阶段更换模板时保留已登记的字符串变量。</summary>
+            /// <param name="owner">持有此辅助对象的本地化组件，须与目标标签位于同一对象。</param>
+            /// <param name="session">组件正在使用的会话，已失效的轮次不再接管新绑定。</param>
+            /// <param name="textReference">必须已选择字符串表项的模板。</param>
+            /// <param name="fontReference">可选的字体模板，null 或空引用沿用原字体。</param>
+            /// <exception cref="ArgumentNullException">文本模板为 null。</exception>
+            /// <exception cref="ArgumentException">文本模板为空或替换后的局部变量名冲突。</exception>
             public void Bind(LocalizationBehaviour owner, LocalizationSession session, LocalizedString textReference,
                 LocalizedAsset<TFont> fontReference)
             {
@@ -391,6 +422,7 @@ namespace YLFramework.Localization
                     owner && owner.isActiveAndEnabled && _target && owner.IsCurrentBinding(session, version);
             }
 
+            /// <summary>仅恢复仍由本轮写入的文本和字体。恢复文本期间若已重绑，保留新绑定，由组件释放旧句柄。</summary>
             public void Restore()
             {
                 // 两种标签的 setter 都会触发同步通知。写回后不能再清空回调建立的新绑定。

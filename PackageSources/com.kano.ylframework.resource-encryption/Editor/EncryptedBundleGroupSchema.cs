@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace YLFramework.Resource.Encryption.Editor
 {
-    /// <summary>配置分组的加密交付方式。这里只保存密钥标识。</summary>
+    /// <summary>为保护组配置交付方式、密钥标识和允许公开的依赖 GUID，不保存密钥内容。</summary>
     [DisplayName("加密资源包交付")]
     public sealed class EncryptedBundleGroupSchema : AddressableAssetGroupSchema
     {
@@ -29,7 +29,7 @@ namespace YLFramework.Resource.Encryption.Editor
         [SerializeField] private string[] _publicDependencyGuids = Array.Empty<string>();
         [SerializeField] private EncryptedBundleDeliveryMode _deliveryMode = EncryptedBundleDeliveryMode.RemoteHttps;
 
-        /// <summary>How this group's ciphertext is delivered in the fixed release.</summary>
+        /// <summary>该组在初始 Player 版本中采用的密文来源，默认从远端下载。</summary>
         public EncryptedBundleDeliveryMode DeliveryMode => _deliveryMode;
         internal string KeyId => _keyId;
         internal string[] PublicDependencyGuids => _publicDependencyGuids;
@@ -42,6 +42,7 @@ namespace YLFramework.Resource.Encryption.Editor
         }
 
         /// <summary>只编辑所选分组中已有的加密 Schema。</summary>
+        /// <param name="otherSchemas">其他选中分组的现有配置，仅合并同类有效实例。含只读项时整组选项仅供查看。</param>
         public override void OnGUIMultiple(List<AddressableAssetGroupSchema> otherSchemas)
         {
             var selected = otherSchemas.OfType<EncryptedBundleGroupSchema>()

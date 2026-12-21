@@ -134,6 +134,7 @@ namespace YLFramework.Editor.Resource
                 }
 
                 var key = ResourceReferenceOutput.NormalizeDirectory(directory);
+                // 首次可以直接生成。若同一目录已有预览，源码或输出文件变化时先显示最新预览，等待再次确认。
                 var reviewed = ReviewedCode(key);
                 if (reviewed != null && !SamePreview(reviewed, latest))
                 {

@@ -1,27 +1,27 @@
 namespace YLFramework.Excel
 {
-    /// <summary>沿用来源字段种类和数值；不表示已有xlsx读取后端。</summary>
+    /// <summary>表示工作表第二行声明的列类型，供 Excel 作者工具和自定义字段转换器解释单元格。</summary>
     public enum ExcelFieldsType
     {
-        /// <summary>未指定字段种类。</summary>
+        /// <summary>未指定类型，不能用作有效列类型。</summary>
         None,
-        /// <summary>32位整数。</summary>
+        /// <summary>整数列，支持有符号或无符号的 32 位及更小整数，赋值时受目标类型范围限制。</summary>
         Int,
-        /// <summary>单精度浮点数。</summary>
+        /// <summary>有限单精度浮点数。</summary>
         Float,
-        /// <summary>双精度浮点数。</summary>
+        /// <summary>有限双精度浮点数。</summary>
         Double,
-        /// <summary>文本。</summary>
+        /// <summary>按字符串读取的文本。</summary>
         String,
-        /// <summary>布尔值。</summary>
+        /// <summary>布尔值，空单元格按 false 解析。</summary>
         Bool,
-        /// <summary>64位整数。</summary>
+        /// <summary>有符号或无符号 64 位整数，导出为文本以保留精度。</summary>
         Long,
-        /// <summary>由作者工具解释的JSON值。</summary>
+        /// <summary>用 JSON 文本保存的结构化字段。</summary>
         Json,
-        /// <summary>由作者工具解析的资产引用。</summary>
+        /// <summary>按资产 GUID 和可选的本地文件标识保存的 Unity 对象引用。</summary>
         ObjectReference,
-        /// <summary>枚举值。</summary>
+        /// <summary>用枚举文本表示的值。</summary>
         Enum
     }
 }

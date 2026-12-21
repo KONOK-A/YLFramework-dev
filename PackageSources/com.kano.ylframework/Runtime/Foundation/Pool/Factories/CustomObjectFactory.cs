@@ -23,6 +23,7 @@ namespace YLFramework.Pooling
         /// <summary>
         /// 调用自定义委托创建对象；委托本身返回 null 时结果为 null。
         /// </summary>
+        /// <returns>创建委托的原始结果，不做判空或替换。</returns>
         public T Create()
         {
             return _factoryMethod();

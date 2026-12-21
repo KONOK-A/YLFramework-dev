@@ -29,13 +29,16 @@ namespace YLFramework.Editor.Buff
 
 
         /// <summary>以效果 ID 与显示名构造平面数据行。</summary>
+        /// <param name="effectData">要关联的有效效果资产，ID 作为行标识。</param>
         public SelectEffectDataTreeViewItem(EffectData effectData) : base(effectData.id, 0, effectData.effectName)
         {
             this.EffectData = effectData;
         }
 
 
-    /// <summary>按 ID 文本、名称或描述匹配。</summary>
+        /// <summary>按效果 ID 的文本、名称或描述查找匹配项。</summary>
+        /// <param name="search">搜索文本，不可为 null。</param>
+        /// <returns>ID 包含该文本，或名称、描述忽略大小写包含该文本时返回 true。</returns>
         public bool DoesItemMatchSearch(string search)
         {
 
@@ -61,16 +64,15 @@ namespace YLFramework.Editor.Buff
     }
 
 #if UNITY_6000_2_OR_NEWER
-    /// <summary>在弹窗中搜索效果定义，单击后把资产引用写入目标序列化字段。</summary>
+    /// <summary>按名称、ID 或描述搜索效果，单击后提交选择并关闭弹窗。</summary>
     public class SelectEffectDataListTree : TreeView<int>
 #else
-    /// <summary>在弹窗中搜索效果定义，单击后把资产引用写入目标序列化字段。</summary>
+    /// <summary>按名称、ID 或描述搜索效果，单击后提交选择并关闭弹窗。</summary>
     public class SelectEffectDataListTree : TreeView
 #endif
 
     {
 
-        // Fix编码
         #region 字段
 
         private SelectEffectPopWindow _editorWindow;
@@ -152,9 +154,15 @@ namespace YLFramework.Editor.Buff
 
 #if UNITY_6000_2_OR_NEWER
         /// <summary>仅对效果数据行执行其 ID、名称与描述匹配。</summary>
+        /// <param name="item">待筛选的树节点。</param>
+        /// <param name="search">非空引用的搜索词。</param>
+        /// <returns>仅效果行匹配 ID、名称或描述时为 true。</returns>
         protected override bool DoesItemMatchSearch(TreeViewItem<int> item, string search)
 #else
         /// <summary>仅对效果数据行执行其 ID、名称与描述匹配。</summary>
+        /// <param name="item">待筛选的树节点。</param>
+        /// <param name="search">非空引用的搜索词。</param>
+        /// <returns>仅效果行匹配 ID、名称或描述时为 true。</returns>
         protected override bool DoesItemMatchSearch(TreeViewItem item, string search)
 #endif
 
@@ -170,9 +178,11 @@ namespace YLFramework.Editor.Buff
 
 #if UNITY_6000_2_OR_NEWER
         /// <summary>按项目设置的效果列表建立平面树，跳过空引用。</summary>
+        /// <returns>以项目设置中的有效效果为子节点的隐藏根。</returns>
         protected override TreeViewItem<int> BuildRoot()
 #else
         /// <summary>按项目设置的效果列表建立平面树，跳过空引用。</summary>
+        /// <returns>以项目设置中的有效效果为子节点的隐藏根。</returns>
         protected override TreeViewItem BuildRoot()
 #endif
 
@@ -201,9 +211,13 @@ namespace YLFramework.Editor.Buff
 
 #if UNITY_6000_2_OR_NEWER
         /// <summary>沿用 TreeView 的行构建与搜索流程。</summary>
+        /// <param name="root">已建立的效果树根节点。</param>
+        /// <returns>按当前搜索条件和树状态构建的显示行。</returns>
         protected override IList<TreeViewItem<int>> BuildRows(TreeViewItem<int> root)
 #else
         /// <summary>沿用 TreeView 的行构建与搜索流程。</summary>
+        /// <param name="root">已建立的效果树根节点。</param>
+        /// <returns>按当前搜索条件和树状态构建的显示行。</returns>
         protected override IList<TreeViewItem> BuildRows(TreeViewItem root)
 #endif
 
@@ -211,7 +225,8 @@ namespace YLFramework.Editor.Buff
             return base.BuildRows(root);
         }
 
-        /// <summary>写入所点效果的共享资产引用，应用并保存后关闭弹窗，不复制效果资产。</summary>
+        /// <summary>单击有效行时写入并保存目标字段，未绑定字段时改由弹窗回调接收选择。</summary>
+        /// <param name="id">点击的效果 ID。找不到有效资产时不提交也不关闭。</param>
         protected override void SingleClickedItem(int id)
         {
             base.SingleClickedItem(id);
@@ -237,9 +252,9 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>绘制该行的所有可见列。只在点击选择时提交引用。</summary>
+        /// <param name="args">包含效果行和各可见列绘制范围的上下文。</param>
         protected override void RowGUI(RowGUIArgs args)
         {
-            //base.RowGUI(args);
 
             SelectEffectDataTreeViewItem item = args.item as SelectEffectDataTreeViewItem;
             if (item == null)
@@ -316,15 +331,20 @@ namespace YLFramework.Editor.Buff
 
 
         /// <summary>把选择变化交给 TreeView 基类处理，不在此提交效果引用。</summary>
+        /// <param name="selectedIds">当前选中行的 ID 列表。</param>
         protected override void SelectionChanged(IList<int> selectedIds)
         {
             base.SelectionChanged(selectedIds);
         }
 #if UNITY_6000_2_OR_NEWER
         /// <summary>限制效果选择器为单选，一次只替换一个字段引用。</summary>
+        /// <param name="item">当前点击的行。</param>
+        /// <returns>始终返回 false。</returns>
         protected override bool CanMultiSelect(TreeViewItem<int> item)
 #else
         /// <summary>限制效果选择器为单选，一次只替换一个字段引用。</summary>
+        /// <param name="item">当前点击的行。</param>
+        /// <returns>始终返回 false。</returns>
         protected override bool CanMultiSelect(TreeViewItem item)
 #endif
 
@@ -338,9 +358,17 @@ namespace YLFramework.Editor.Buff
 
 #if UNITY_6000_2_OR_NEWER
         /// <summary>绑定选择状态、目标字段、所属弹窗和多列表头。</summary>
+        /// <param name="state">弹窗保存的选择和滚动状态。</param>
+        /// <param name="property">要写入的效果引用字段。传入 null 时把选择交给弹窗回调。</param>
+        /// <param name="editorWindow">接收选择并负责关闭的弹窗。</param>
+        /// <param name="multiColumnHeaderState">效果列表的列配置。</param>
         public SelectEffectDataListTree(TreeViewState<int> state, SerializedProperty property, SelectEffectPopWindow editorWindow, MultiColumnHeaderState multiColumnHeaderState) : base(state, new MultiColumnHeader(multiColumnHeaderState))
 #else
         /// <summary>绑定选择状态、目标字段、所属弹窗和多列表头。</summary>
+        /// <param name="state">弹窗保存的选择和滚动状态。</param>
+        /// <param name="property">要写入的效果引用字段。传入 null 时把选择交给弹窗回调。</param>
+        /// <param name="editorWindow">接收选择并负责关闭的弹窗。</param>
+        /// <param name="multiColumnHeaderState">效果列表的列配置。</param>
         public SelectEffectDataListTree(TreeViewState state, SerializedProperty property, SelectEffectPopWindow editorWindow, MultiColumnHeaderState multiColumnHeaderState) : base(state, new MultiColumnHeader(multiColumnHeaderState))
 #endif
 
@@ -377,6 +405,7 @@ namespace YLFramework.Editor.Buff
         private string _searchStr;
 
         /// <summary>保留待写入效果引用的目标序列化属性。</summary>
+        /// <param name="property">交给选择树写入的效果引用字段。调用方须保证它在选择提交时仍有效。</param>
         public SelectEffectPopWindow(SerializedProperty property)
         {
             this._property = property;
@@ -390,6 +419,7 @@ namespace YLFramework.Editor.Buff
         internal void ApplySelection(EffectData effect) => _onSelection?.Invoke(effect);
 
         /// <summary>按需建立效果树，在搜索框下绘制效果列表。</summary>
+        /// <param name="rect">弹窗提供的内容绘制区域。</param>
         public override void OnGUI(Rect rect)
         {
             if (_state == null)
@@ -406,7 +436,7 @@ namespace YLFramework.Editor.Buff
             if (_listTree == null)
             {
 
-                var headerState = SelectEffectDataListTree.CreateDefaultMultiColumnHeaderState();// multiColumnTreeViewRect.width);
+                var headerState = SelectEffectDataListTree.CreateDefaultMultiColumnHeaderState();
                 if (MultiColumnHeaderState.CanOverwriteSerializedFields(_effectListMCHState, headerState))
                 {
                     MultiColumnHeaderState.OverwriteSerializedFields(_effectListMCHState, headerState);
@@ -474,7 +504,8 @@ namespace YLFramework.Editor.Buff
             }
         }
 
-        /// <summary>返回效果选择弹窗的固定尺寸 500 x 200。</summary>
+        /// <summary>为搜索栏和多列效果列表申请固定的弹窗大小。</summary>
+        /// <returns>宽 500、高 200 的 GUI 尺寸。</returns>
         public override Vector2 GetWindowSize()
         {
             return new Vector2(500, 200);

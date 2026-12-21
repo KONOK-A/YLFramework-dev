@@ -74,7 +74,7 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>接管参数、校验打开入口，并固定本次请求的 owner 代次、根与规则快照。</summary>
+        /// <summary>校验打开入口，固定本次请求的模块登记、实际根和规则快照。</summary>
         private static PanelOperation Accept(Module owner, string name, PanelBase prefab, PanelOpenData data, UIRootContext root,
             PanelOverrides overrides, Type expected, bool asynchronous)
         {
@@ -116,6 +116,9 @@ namespace YLFramework.Core
         }
 
         /// <summary>登记现有实际根，不抢占宿主默认角色、不改变场景或对象寿命。</summary>
+        /// <param name="root">已加载场景中具有 Canvas、GraphicRaycaster 和有效层配置的 UI 根。</param>
+        /// <exception cref="ArgumentNullException">根为空或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">根、层容器或遮罩结构无效。</exception>
         public static void RegisterRoot(UIRootContext root) => RegisterPanelRoot(root, null);
 
         private static void RegisterPanelRoot(UIRootContext root, int? layer)

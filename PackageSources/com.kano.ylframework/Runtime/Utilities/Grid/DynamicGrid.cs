@@ -3,11 +3,9 @@ using System.Collections.Generic;
 
 namespace YLFramework.Grids
 {
-    /// <summary>
-    /// 稀疏二维坐标容器：只存储实际写入过的格子，不预设尺寸，支持任意 int 坐标（含负数）。
-    /// 未存储坐标读取时返回 default(T)；显式写入 default(T) 的格子仍视为已存在。
-    /// </summary>
-    /// <typeparam name="T">容器存储的数据类型</typeparam>
+    /// <summary>只记录已写入格子的稀疏二维网格，坐标可取任意 int 值，包括负数。</summary>
+    /// <typeparam name="T">每个格子保存的值。</typeparam>
+    /// <remarks>未写入时索引器返回默认值。可用 <see cref="Contains"/> 或 <see cref="TryGet"/> 区分空位与显式写入的默认值。</remarks>
     public class DynamicGrid<T>
     {
         private readonly Dictionary<(int x, int y), T> _grid = new();
@@ -22,35 +20,28 @@ namespace YLFramework.Grids
         /// </summary>
         public bool IsEmpty => _grid.Count == 0;
 
-        /// <summary>
-        /// 判断坐标是否已被显式写入过（写入值为 default(T) 也返回 true）。
-        /// </summary>
-        /// <param name="x">x 坐标</param>
-        /// <param name="y">y 坐标</param>
-        /// <returns>已存储返回 true，否则返回 false</returns>
+        /// <summary>检查坐标是否仍有显式写入的条目。</summary>
+        /// <param name="x">横坐标，可为负数。</param>
+        /// <param name="y">纵坐标，可为负数。</param>
+        /// <returns>存在条目时为 true，包括写入 default(T) 的坐标。</returns>
         public bool Contains(int x, int y)
         {
             return _grid.ContainsKey((x, y));
         }
 
-        /// <summary>
-        /// 尝试读取指定坐标的值。
-        /// 已存储（包括值为 default(T)）返回 true；未存储返回 false 且 value 为 default(T)。
-        /// </summary>
-        /// <param name="x">x 坐标</param>
-        /// <param name="y">y 坐标</param>
-        /// <param name="value">读取到的值；未存储时为 default(T)</param>
-        /// <returns>坐标已存储返回 true，否则返回 false</returns>
+        /// <summary>区分未存储的坐标和显式写入默认值的坐标。</summary>
+        /// <param name="x">横坐标，可为负数。</param>
+        /// <param name="y">纵坐标，可为负数。</param>
+        /// <param name="value">已存储的值，缺失时为 default(T)。</param>
+        /// <returns>找到条目时为 true，不取决于值是否为默认值。</returns>
         public bool TryGet(int x, int y, out T value)
         {
             return _grid.TryGetValue((x, y), out value);
         }
 
-        /// <summary>
-        /// 遍历所有已存储的格子。顺序不承诺（取决于 Dictionary 枚举顺序）；
-        /// 遍历期间不要新增或移除坐标，否则会触发 Dictionary 的 InvalidOperationException。
-        /// </summary>
-        /// <param name="each">遍历回调，参数依次为 (x, y, value)；为 null 时不执行任何操作</param>
+        /// <summary>实时访问所有已存储格子的坐标和值，顺序不固定。</summary>
+        /// <param name="each">依次接收 x、y 和格子值，传 null 时不调用。</param>
+        /// <remarks>遍历时请勿增删坐标。修改限制与异常由底层字典决定。</remarks>
         public void ForEach(Action<int, int, T> each)
         {
             foreach (var item in _grid)
@@ -59,11 +50,9 @@ namespace YLFramework.Grids
             }
         }
 
-        /// <summary>
-        /// 遍历所有已存储的值。顺序不承诺（取决于 Dictionary 枚举顺序）；
-        /// 遍历期间不要新增或移除坐标，否则会触发 Dictionary 的 InvalidOperationException。
-        /// </summary>
-        /// <param name="each">遍历回调；为 null 时不执行任何操作</param>
+        /// <summary>实时访问已存储的格子值，不传坐标，顺序不固定。</summary>
+        /// <param name="each">接收每个条目的值，传 null 时不调用。</param>
+        /// <remarks>遍历时请勿增删坐标。修改限制与异常由底层字典决定。</remarks>
         public void ForEach(Action<T> each)
         {
             foreach (var item in _grid)
@@ -72,11 +61,9 @@ namespace YLFramework.Grids
             }
         }
 
-        /// <summary>
-        /// 按 (x, y) 读取或写入格子数据。读取未存储坐标返回 default(T)；写入即存储该坐标。
-        /// </summary>
-        /// <param name="indexX">x 坐标</param>
-        /// <param name="indexY">y 坐标</param>
+        /// <summary>读取缺失坐标返回默认值，写入任何值都会创建或更新条目。</summary>
+        /// <param name="indexX">横坐标，可为负数。</param>
+        /// <param name="indexY">纵坐标，可为负数。</param>
         public T this[int indexX, int indexY]
         {
             get
@@ -89,10 +76,9 @@ namespace YLFramework.Grids
             }
         }
 
-        /// <summary>
-        /// 移除所有已存储的格子，并对每个已存储项调用一次可选的清理回调。
-        /// </summary>
-        /// <param name="cleanupItem">可选的清理回调；回调抛异常时不会移除任何条目</param>
+        /// <summary>先处理全部已有条目，成功后再一次清空网格。</summary>
+        /// <param name="cleanupItem">可选清理函数，每个条目调用一次，回调期间请勿修改网格。</param>
+        /// <remarks>回调抛错时不会执行最后的清空，已完成的回调副作用保留。</remarks>
         public void Clear(Action<T> cleanupItem = null)
         {
             ForEach(cleanupItem);

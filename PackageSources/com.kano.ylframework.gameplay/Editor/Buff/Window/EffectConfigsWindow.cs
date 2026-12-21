@@ -31,7 +31,7 @@ namespace YLFramework.Editor.Buff
         private int _selectedCount;
         private GUIStyle _toolbarPopup;
 
-        /// <summary>保留公开字段，记录切换详情前尚待 Layout 提交的绘制次数。</summary>
+        /// <summary>选择变化后等待 Layout 切换效果详情的事件数。</summary>
         public int idChangeCount;
 
         [MenuItem("YLFramework/玩法/效果配置", false, 35)]
@@ -84,7 +84,7 @@ namespace YLFramework.Editor.Buff
             Repaint();
         }
 
-        /// <summary>刷新效果列表，并重新定位通过当前项字段指定的效果。</summary>
+        /// <summary>请求下一次布局时刷新列表。若有当前效果，会清除筛选并尝试重新定位。</summary>
         public void RefreshList()
         {
             _pendingReveal = CurrentEffectData;
@@ -148,6 +148,7 @@ namespace YLFramework.Editor.Buff
             Repaint();
         }
 
+        /// <summary>在布局阶段处理刷新和定位请求，绘制分组列表与效果详情。</summary>
         protected override void OnGUI()
         {
             if (Event.current.type == EventType.Layout && (_needsRefresh || EffectListTree == null))
@@ -186,6 +187,8 @@ namespace YLFramework.Editor.Buff
             }
         }
 
+        /// <summary>绘制文本搜索、分类筛选及按脚本类型分组的效果树。</summary>
+        /// <param name="rect">分配给效果列表的区域。</param>
         protected override void DrawGuiLeft(Rect rect)
         {
             var search = new Rect(rect.x + 8, rect.y + 8, rect.width - 16, 20);
@@ -277,6 +280,8 @@ namespace YLFramework.Editor.Buff
             EffectDataInspector.Instance.ReleaseSelection();
         }
 
+        /// <summary>绘制当前效果的可编辑字段，未选中单项时显示提示。</summary>
+        /// <param name="rect">分配给效果详情的区域。</param>
         protected override void DrawGuiRight(Rect rect)
         {
             if (!_detail)

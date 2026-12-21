@@ -22,24 +22,30 @@ using UnityEditor;
 
 namespace YLFramework.Resource
 {
-    /// <summary>明确的 YL 会话状态，不重置共享 Addressables。</summary>
+    /// <summary>描述当前 YL 资源会话的阶段。结束会话不会重置共享的 Addressables。</summary>
     public enum ResourceSystemState
     {
-        /// <summary>本方正在等待官方初始化。</summary>
+        /// <summary>正在准备内容和初始化 Addressables，暂不接收业务请求。</summary>
         Initializing,
-        /// <summary>接受新的业务责任。</summary>
+        /// <summary>初始化已完成。应用目录更新期间仍为此状态，接收请求前应检查 <see cref="ResourceSystem.IsAvailable"/>。</summary>
         Ready,
-        /// <summary>入口冻结，仍允许既有责任归还。</summary>
+        /// <summary>停止接收新请求，仍可归还已有租约。</summary>
         ShuttingDown,
-        /// <summary>本方责任已经排空并解除绑定。</summary>
+        /// <summary>本服务的工作和清理均已结束，关联的服务绑定已解除。</summary>
         Closed,
         /// <summary>初始化失败，仍需由启动所有者收尾。</summary>
         Failed,
-        /// <summary>执行会话结束，仅推进旧责任排空。</summary>
+        /// <summary>执行会话已结束，只继续处理原会话尚未完成的清理。</summary>
         Invalidated
     }
 
-    /// <summary>Addressables 上的业务所有权服务，不维护 Bundle 图、私有目录或第二个 ResourceManager。</summary>
+    /// <summary>通过 Addressables 为业务提供作用域借用和独立租约，由应用通过 <see cref="ResourceStartup"/> 启停。</summary>
+    /// <remarks>
+    /// 在 Unity 主线程调用并领取结果。一般业务用 <see cref="CreateScope"/> 统一管理使用期。
+    /// 独立租约由领取方归还，也可转交给作用域。停止时仍有独立租约会报告 Busy，归还后需用原启动者重试。
+    /// <para>请求只领取一次。await 时失败抛出 <see cref="ResourceException"/>，取消抛出 <see cref="OperationCanceledException"/>。
+    /// 取消本次等待不会强制中止 Addressables 的共享工作。</para>
+    /// </remarks>
     public sealed partial class ResourceSystem
     {
         private const int SynchronousClosesPerTick = 32;
@@ -81,19 +87,19 @@ namespace YLFramework.Resource
         private int _synchronousClosesThisTick;
         private long _synchronousCloseTicks;
 
-        /// <summary>只借读当前会话；读取本身不初始化。</summary>
+        /// <summary>借用处于 Ready 或 ShuttingDown 的服务，其他阶段返回 null。读取不会触发初始化。</summary>
         public static ResourceSystem Current => _authority != null &&
             (_authority.State == ResourceSystemState.Ready || _authority.State == ResourceSystemState.ShuttingDown) ? _authority : null;
-        /// <summary>本服务当前状态。</summary>
+        /// <summary>当前所处的启动、运行或关闭阶段。能否接收新请求请查 IsAvailable。</summary>
         public ResourceSystemState State { get; private set; } = ResourceSystemState.Initializing;
-        /// <summary>本方行为策略，资源事实仍以官方配置为准。</summary>
+        /// <summary>启动时选定的图片、诊断和目录更新策略。</summary>
         public ResourceConfiguration Configuration
         {
             get;
         }
-        /// <summary>是否接受新的业务请求。</summary>
+        /// <summary>执行会话有效、初始化成功且未在应用目录更新或停止时为 true。</summary>
         public bool IsAvailable => IsSessionActive && State == ResourceSystemState.Ready && !_catalogApplyInFlight;
-        /// <summary>原执行会话仍有效；不等同于服务正在接受新工作。</summary>
+        /// <summary>服务是否仍属于有效的执行会话。正在停止时也可能为 true。</summary>
         public bool IsSessionActive => !_ended && SingletonSessionState.CanRunExecution && ReferenceEquals(_executionSession, SingletonSessionState.ExecutionSession);
         internal int ActiveLeaseCount => _leases.Count;
 #if UNITY_EDITOR
@@ -213,6 +219,7 @@ namespace YLFramework.Resource
                 }
                 if (State != ResourceSystemState.Initializing || !IsSessionActive)
                     throw new ResourceException(ResourceError.Canceled, "Startup was stopped before official initialization began.");
+                // 签名内容要在首次初始化前固定路由。等官方返回实际目录并校验通过后，才提交版本并开放业务。
                 contentBoot?.InstallRouting();
                 var handle = Addressables.InitializeAsync(true);
                 pin = AddressablesHandleOwner<IResourceLocator>.AcquireReference(manager, handle);
@@ -284,6 +291,11 @@ namespace YLFramework.Resource
         }
 
         /// <summary>创建明确的业务 Scope，不加载资源。</summary>
+        /// <param name="ownerLabel">用于诊断的非空业务名称，可重复。</param>
+        /// <returns>新的作用域。创建者在业务结束时负责关闭。</returns>
+        /// <exception cref="ArgumentException">名称为 null、空串或纯空白。</exception>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
+        /// <exception cref="ResourceException">当前会话无法接受新请求。</exception>
         public ResourceScope CreateScope(string ownerLabel)
         {
             RequireAvailable();
@@ -295,10 +307,21 @@ namespace YLFramework.Resource
         }
 
         /// <summary>按精确键取得独立租约。业务程序集无需引用 AssetReference 所属程序集。</summary>
+        /// <typeparam name="T">用于筛选位置的 Unity 资产类型。</typeparam>
+        /// <param name="key">区分大小写的精确键。空白键、没有匹配项或匹配到多个不同位置时请求失败。</param>
+        /// <param name="cancellation">取消本次等待，默认不主动取消。</param>
+        /// <returns>会话不可用时返回失败请求。成功领取后须独立归还租约。</returns>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public ResourceRequest<AssetLease<T>> AcquireAssetAsync<T>(string key, CancellationToken cancellation = default)
             where T : UnityEngine.Object => AcquireAssetAsync<T>(key, cancellation, null, default);
 
-        /// <summary>按项目地址取得独立租约，取消只影响本次消费者。</summary>
+        /// <summary>按项目地址取得独立租约。取消只影响本次等待。</summary>
+        /// <typeparam name="T">在该地址下唯一匹配的 Unity 资产类型。</typeparam>
+        /// <param name="address">按原始大小写转换为精确键的项目地址。</param>
+        /// <param name="cancellation">取消本次等待，默认不主动取消。</param>
+        /// <returns>成功时交付独立租约。会话不可用或无法唯一定位时请求失败。</returns>
+        /// <exception cref="ResourceException">地址未初始化。</exception>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public ResourceRequest<AssetLease<T>> AcquireAssetAsync<T>(ResourceAddress address,
             CancellationToken cancellation = default) where T : UnityEngine.Object =>
             AcquireAssetAsync<T>(address.ToKey(), cancellation);
@@ -329,6 +352,12 @@ namespace YLFramework.Resource
         }
 
         /// <summary>冻结官方 AssetReference 的 RuntimeKey，不占用其单一操作槽。</summary>
+        /// <typeparam name="T">引用所指的 Unity 资产类型。</typeparam>
+        /// <param name="reference">带有效字符串运行时键的资产引用，调用时读取该键。</param>
+        /// <param name="cancellation">取消本次等待，默认不主动取消。</param>
+        /// <returns>成功时交付独立租约。会话不可用或无法唯一定位时请求失败。</returns>
+        /// <exception cref="ArgumentException">引用为空、运行时键无效或不是字符串。</exception>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public ResourceRequest<AssetLease<T>> AcquireAssetByReferenceAsync<T>(AssetReferenceT<T> reference,
             CancellationToken cancellation = default) where T : UnityEngine.Object =>
             AcquireAssetAsync<T>(ReferenceKey(reference), cancellation);
@@ -437,7 +466,7 @@ namespace YLFramework.Resource
             {
                 return false;
             }
-            // Packed catalogs can repeat the same location when an entry uses a key as both address and label.
+            // Packed 目录中，地址和标签同名时可能多次返回同一个位置。
             for (var index = 1; index < locations.Count; index++)
             {
                 if (!ReferenceEquals(locations[0], locations[index]))
@@ -452,7 +481,7 @@ namespace YLFramework.Resource
             ResourceScope scope = null) where T : UnityEngine.Object
         {
             var manager = Addressables.ResourceManager;
-            // Official typed ProvideResource can turn an unmatched provider into a failed operation with a null provider.
+            // 提交前先区分缺少 Provider 和普通内容失败，避免可选资源把配置错误当成可降级的加载失败。
             if (scope != null && manager.GetResourceProvider(typeof(T), location) == null)
                 throw new UnknownResourceProviderException(location);
             var work = request.EventTrace.StartWork(ResourceEventPhase.Provide);
@@ -512,10 +541,22 @@ namespace YLFramework.Resource
         }
 
         /// <summary>只增持项目地址对应的就绪资产，成功后调用方负责归还独立租约。</summary>
+        /// <typeparam name="T">已就绪租约登记时的资产类型。</typeparam>
+        /// <param name="address">要增持的项目地址。</param>
+        /// <param name="lease">成功时为新的独立租约，未命中时为 null。</param>
+        /// <returns>已有相同键和类型的有效资产租约时为 true，不会触发加载。</returns>
+        /// <exception cref="ResourceException">地址未初始化，或服务无法接受新请求。</exception>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public bool TryAcquireLoaded<T>(ResourceAddress address, out AssetLease<T> lease)
             where T : UnityEngine.Object => TryAcquireLoaded(address.ToKey(), out lease);
 
         /// <summary>只从 YL 已持有的就绪引用增持；不会阻塞、加载或查询官方私有缓存。</summary>
+        /// <typeparam name="T">必须与就绪租约登记的类型一致。</typeparam>
+        /// <param name="key">用于查找单项资产的精确键。仅有批量租约不算命中。</param>
+        /// <param name="lease">成功时由调用方负责归还的独立租约，未命中时为 null。</param>
+        /// <returns>找到有效租约并增持成功时为 true。</returns>
+        /// <exception cref="ResourceException">服务无法接受新请求。</exception>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public bool TryAcquireLoaded<T>(string key, out AssetLease<T> lease) where T : UnityEngine.Object
         {
             RequireAvailable();
@@ -640,7 +681,7 @@ namespace YLFramework.Resource
                 return false;
             }
 
-            // Book the slot before invoking a release, which can reenter user code.
+            // 归还可能重入用户代码，先占用本帧额度，避免嵌套关闭重复使用同一份预算。
             _synchronousClosesThisTick++;
             var started = ReadSynchronousCloseTimestamp();
             try
@@ -795,6 +836,7 @@ namespace YLFramework.Resource
             _checkingStop = true;
             try
             {
+                // 调用者仍在使用的独立租约不能代收。先报告阻塞项，保留关闭状态供原启动者重试。
                 var external = _leases.Where(lease => !lease.IsSettled && lease.Scope == null && !_internalLeases.Contains(lease)).ToArray();
                 if (external.Length != 0)
                 {
@@ -872,7 +914,8 @@ namespace YLFramework.Resource
             _freezingRequests = true;
             try
             {
-                // The retired initialization job keeps its official reference until it can drain.
+                // 退出执行会话时连启动等待者也要立即失效，旧初始化任务仍持有官方引用直到排空。
+                // 归还或通知可能重入，先让整批结果都无法再被领取。
                 var requests = State == ResourceSystemState.Invalidated
                     ? _requests.Concat(_starting).ToArray()
                     : _requests.ToArray();

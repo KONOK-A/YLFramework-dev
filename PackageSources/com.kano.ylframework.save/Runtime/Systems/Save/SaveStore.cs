@@ -11,17 +11,16 @@ using Newtonsoft.Json.Linq;
 
 namespace YLFramework.Save
 {
-    /// <summary>
-    /// 唯一的存档引擎。显式根目录、同根独占 owner，同槽串行、跨槽独立；不依赖 Unity。
-    /// </summary>
+    /// <summary>在显式根目录中独占管理存档槽、对象、主模型和全局设置。自建实例由创建者释放。</summary>
     /// <remarks>
-    /// 对象和设置保持裸 JSON，索引版本为 2。模型必须是普通 DTO；异步反序列化/Converter 在工作线程执行，
-    /// 不得调用 Unity API。同步读取保留调用线程；保存序列化在调用线程先捕获快照。
-    /// 缓存返回原实例，但调用方负责实例本身的并发修改。并发前配置 SerializerSettings，Converter 必须可并发且不得重入本 owner。
-    /// 禁止 TypeNameHandling。备份修复、删除和索引修改会保留失败原件；非全根多文件崩溃事务。
-    /// Dispose 取消未提交操作并等待已进入的操作退出；commit 后不将成功改报取消。
-    /// 本引擎没有内建加密、认证或密钥来源，也不读取用户密钥；文件备份及路径检查不构成安全加密保证。
-    /// </remarks>
+    /// 同一槽的对象读写在队列中串行执行，不同槽可并发，全局设置单独排队。保存对象和全局设置时，调用线程先将数据序列化为快照再排队。
+    /// 异步读取和排队后的文件写入在线程池执行。同步读取、修改索引和首次创建默认设置在调用线程执行。
+    /// 请使用普通数据对象，转换器须支持并发，不能依赖 Unity API 或重入同一存储实例。
+    /// <para>对象和设置保存为裸 JSON，文件名传不带扩展名的基名，最长 200 字符，不能包含路径或非法字符，不能以点或空白结尾。
+    /// 索引固定使用版本 2。对象缓存返回原实例，修改和并发访问由调用方负责。</para>
+    /// <para>读到备份不会修复主件。覆盖前请显式恢复，清空缓存不会解除写保护。非缺失类 IO 和权限错误直接传播。
+    /// 只保证单文件的原子提交，提交后不再将成功改报为取消。备份与路径检查不提供加密或认证。</para>
+    /// <para>关闭时拒绝新操作，取消排队并等待已登记的操作退出。关闭后再读写会抛出 <see cref="ObjectDisposedException"/>。</para></remarks>
     public sealed class SaveStore : IDisposable
     {
         /// <summary>唯一受支持的索引格式版本；历史与未来版本均拒绝自动转换。</summary>
@@ -54,7 +53,7 @@ namespace YLFramework.Save
         {
             get;
         }
-        /// <summary>对象与设置共用的序列化配置原引用，不用于索引；开始并发操作前应完成配置。</summary>
+        /// <summary>对象与设置共用的序列化配置原引用，不用于索引。并发前完成配置，TypeNameHandling 必须为 None。</summary>
         public JsonSerializerSettings SerializerSettings
         {
             get;
@@ -72,7 +71,12 @@ namespace YLFramework.Save
         /// <param name="rootPath">显式存储根目录，不能为文件系统根或穿越已有链接。</param>
         /// <param name="settings">对象与设置使用的配置；null 创建独立默认配置。</param>
         /// <param name="formatting">对象与设置写入时的 JSON 排版。</param>
-        /// <remarks>备份索引可用于读取，但显式恢复前禁止依赖索引的写操作；构造失败会释放已经取得的根锁。</remarks>
+        /// <remarks>主件缺失或无法反序列化时尝试备份。读到备份后需显式恢复再修改索引或保存槽对象。
+        /// 选定文件后才校验版本、槽号与当前选择，校验失败不再切换文件。构造失败会释放已取得的根锁。</remarks>
+        /// <exception cref="ArgumentException">路径为空白或指向文件系统根目录。</exception>
+        /// <exception cref="IOException">路径经过链接、根锁已被占用或发生其他文件访问错误。</exception>
+        /// <exception cref="InvalidDataException">没有有效索引却存在存档内容，或索引结构不合法。</exception>
+        /// <exception cref="SaveVersionException">索引版本与 <see cref="FormatVersion"/> 不一致。</exception>
         public SaveStore(string rootPath, JsonSerializerSettings settings = null, Formatting formatting = Formatting.Indented)
         {
             StorageRoot = SaveFileIO.NormalizeRoot(rootPath);
@@ -114,6 +118,8 @@ namespace YLFramework.Save
         }
 
         /// <summary>索引持久化的当前槽号；null 表示未选择，设置不存在的槽号会抛出异常。</summary>
+        /// <exception cref="KeyNotFoundException">指定槽号未登记。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">须先显式恢复索引。</exception>
         public int? CurrentSaveId
         {
             get => ReadIndex(index => index.CurrentSaveId);
@@ -135,23 +141,35 @@ namespace YLFramework.Save
         }
 
         /// <summary>取得各槽元数据的独立快照，未规定排序。</summary>
+        /// <returns>每个已登记槽的元数据副本组成的新列表。没有槽时返回空列表。</returns>
         public List<SaveItem> GetAllSaveItems() =>
             ReadIndex(index => index.SaveItemDict.Values.Select(item => item.Copy()).ToList());
         /// <summary>仅查询索引是否包含槽号，不检查槽目录或对象文件是否存在。</summary>
         /// <param name="id">待查询的槽号。</param>
+        /// <returns>索引中登记过该槽号时返回 true。</returns>
         public bool HasSaveItem(int id) => ReadIndex(index => index.SaveItemDict.ContainsKey(id));
         /// <summary>取得槽元数据的独立快照，不存在时返回 null。</summary>
         /// <param name="id">待查询的槽号。</param>
+        /// <returns>仅供读取或编辑草稿的副本，未登记时返回 null。</returns>
         public SaveItem GetSaveItem(int id) =>
             ReadIndex(index => index.SaveItemDict.TryGetValue(id, out var item) ? item.Copy() : null);
         /// <summary>当前索引是否来自备份，必须先显式恢复才能继续修改索引或保存对象。</summary>
         public bool IndexNeedsRecovery => ReadIndex(_ => _requiresIndexRecovery);
         /// <summary>阻塞等待新建空槽及索引提交，不创建主模型或自动选中该槽。</summary>
         /// <param name="id">指定的非负槽号；null 从 0 起选择索引与磁盘上都未占用的槽号。</param>
+        /// <returns>新槽元数据的独立副本。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">指定槽号为负。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">须先显式恢复索引。</exception>
+        /// <exception cref="IOException">槽号已登记，或磁盘上的同号路径已被占用。</exception>
         public SaveItem CreateSaveItem(int? id = null) => CreateSaveItemAsync(id).GetAwaiter().GetResult();
         /// <summary>串行提交新空槽元数据，拒绝覆盖已登记或磁盘上已有的同号路径。</summary>
         /// <param name="id">指定的非负槽号；null 自动选择未占用槽号。</param>
         /// <param name="cancellationToken">调用方取消信号，与引擎关闭信号共同限制提交前操作。</param>
+        /// <returns>完成后得到新槽元数据副本，不选中该槽，也不创建主模型。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">指定槽号为负。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">须先显式恢复索引。</exception>
+        /// <exception cref="IOException">槽号已登记，或磁盘上的同号路径已被占用。</exception>
+        /// <exception cref="OperationCanceledException">调用时已请求取消，或排队、提交前观察到取消。</exception>
         public Task<SaveItem> CreateSaveItemAsync(int? id = null, CancellationToken cancellationToken = default)
             => ExecuteAsync(-2, token => CreateSlot(id, null, null, token), cancellationToken);
 
@@ -219,10 +237,14 @@ namespace YLFramework.Save
         /// <summary>持久化槽显示名称，不存在时返回 false；写入失败向外抛出且不先改内存。</summary>
         /// <param name="id">待修改的槽号。</param>
         /// <param name="name">新的显示名称，允许为 null。</param>
+        /// <returns>索引已提交时为 true，未登记时为 false。先前取得的快照不会更新。</returns>
+        /// <exception cref="SaveRecoveryRequiredException">须先显式恢复索引。</exception>
         public bool RenameSaveItem(int id, string name) => ChangeItem(id, item => item.Rename(name));
         /// <summary>持久化槽备注，不存在时返回 false；写入失败向外抛出。</summary>
         /// <param name="id">待修改的槽号。</param>
         /// <param name="note">新的备注，允许为 null。</param>
+        /// <returns>备注已提交时为 true，未登记时为 false。先前取得的快照不会更新。</returns>
+        /// <exception cref="SaveRecoveryRequiredException">须先显式恢复索引。</exception>
         public bool SetSaveItemNote(int id, string note) => ChangeItem(id, item => item.SetNote(note));
         /// <summary>只替换目标条目的副本，索引成功写入后才发布。</summary>
         private bool ChangeItem(int id, Action<SaveItem> change)
@@ -248,10 +270,14 @@ namespace YLFramework.Save
 
         /// <summary>删除是显式软删除，目录留在 SaveData/.deleted-*；索引失败时回滚目录，不递归销毁未知内容。</summary>
         /// <param name="id">待删除的槽号；索引中不存在时不执行删除。</param>
+        /// <exception cref="SaveRecoveryRequiredException">须先显式恢复索引。</exception>
         public void DeleteSaveItem(int id) => DeleteSaveItemAsync(id).GetAwaiter().GetResult();
         /// <summary>先隔离槽目录再提交索引删除，成功后清除该槽缓存和匹配的当前选择。</summary>
         /// <param name="id">待删除的槽号；不存在时正常结束。</param>
         /// <param name="cancellationToken">提交索引前可请求取消；失败时尝试将目录移回原位置。</param>
+        /// <returns>已完成软删除或发现槽未登记时结束的任务。不会擦除被隔离的目录。</returns>
+        /// <exception cref="SaveRecoveryRequiredException">须先显式恢复索引。</exception>
+        /// <exception cref="OperationCanceledException">调用时已请求取消，或排队、提交前观察到取消。</exception>
         public Task DeleteSaveItemAsync(int id, CancellationToken cancellationToken = default)
         {
             return ExecuteAsync(id, token =>
@@ -315,6 +341,11 @@ namespace YLFramework.Save
         /// <param name="value">要保存的非 null 对象。</param>
         /// <param name="name">不含扩展名的合法文件名。</param>
         /// <param name="slotId">已登记的槽号；省略时使用当前槽，未选择则抛出异常。</param>
+        /// <exception cref="ArgumentNullException">保存对象为 null。</exception>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="InvalidOperationException">没有指定槽号，也没有选中当前槽。</exception>
+        /// <exception cref="KeyNotFoundException">指定槽号未登记。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">索引或目标对象需要显式恢复。</exception>
         public void SaveObject(object value, string name, int? slotId = null) =>
             SaveObjectAsync(value, name, slotId).GetAwaiter().GetResult();
         /// <summary>调用线程序列化后排入同槽 IO，拒绝覆盖需要恢复的主件，提交后才更新缓存与内存保存时间。</summary>
@@ -322,6 +353,13 @@ namespace YLFramework.Save
         /// <param name="name">不含扩展名的合法文件名。</param>
         /// <param name="slotId">已登记且允许写入的槽号；省略时在序列化和排队前确定当前槽。</param>
         /// <param name="cancellationToken">提交前取消信号，提交成功后不再改报取消。</param>
+        /// <returns>表示文件已提交且缓存已更新的任务。名称、预取消、选择和快照序列化错误会在返回任务前抛出，槽登记和写入失败通过任务报告。</returns>
+        /// <exception cref="ArgumentNullException">保存对象为 null。</exception>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="InvalidOperationException">没有指定槽号，也没有选中当前槽。</exception>
+        /// <exception cref="KeyNotFoundException">指定槽号未登记。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">索引或目标对象需要显式恢复。</exception>
+        /// <exception cref="OperationCanceledException">调用时已请求取消，或排队、提交前观察到取消。</exception>
         public Task SaveObjectAsync(object value, string name, int? slotId = null, CancellationToken cancellationToken = default)
         {
             ValidateName(name);
@@ -349,6 +387,11 @@ namespace YLFramework.Save
         /// <typeparam name="T">目标引用类型。</typeparam>
         /// <param name="name">不含扩展名的合法文件名。</param>
         /// <param name="slotId">已登记的槽号；省略时使用当前槽，未选择则抛出异常。</param>
+        /// <returns>同名缓存中的原实例或读盘结果，保留备份来源。主备均缺失时状态为 Missing，值为 null。</returns>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="KeyNotFoundException">指定槽号未登记。</exception>
+        /// <exception cref="InvalidOperationException">未指定槽号且没有当前槽，或缓存对象类型不匹配。</exception>
+        /// <exception cref="InvalidDataException">没有可用的主文件或备份，且至少一份内容无效。</exception>
         public SaveReadResult<T> ReadObject<T>(string name, int? slotId = null) where T : class
         {
             ValidateName(name);
@@ -360,6 +403,12 @@ namespace YLFramework.Save
         /// <param name="name">不含扩展名的合法文件名。</param>
         /// <param name="slotId">已登记的槽号；省略时使用当前槽，未选择则抛出异常。</param>
         /// <param name="cancellationToken">排队及读取前后检查的取消信号，不中断已进入的同步文件读取。</param>
+        /// <returns>完成后得到对象及来源，主备均缺失时值为 null。文件名及当前槽选择在返回任务前检查，未登记和读盘错误通过任务报告。</returns>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="KeyNotFoundException">指定槽号未登记。</exception>
+        /// <exception cref="InvalidOperationException">未指定槽号且没有当前槽，或缓存对象类型不匹配。</exception>
+        /// <exception cref="InvalidDataException">没有可用的主文件或备份，且至少一份内容无效。</exception>
+        /// <exception cref="OperationCanceledException">等待或读取期间观察到取消。</exception>
         public Task<SaveReadResult<T>> ReadObjectAsync<T>(string name, int? slotId = null,
             CancellationToken cancellationToken = default) where T : class
         {
@@ -399,6 +448,9 @@ namespace YLFramework.Save
         /// <summary>查询已登记槽中的主文件是否存在，不查缓存、备份或内容有效性。</summary>
         /// <param name="name">不含扩展名的合法文件名。</param>
         /// <param name="slotId">显式槽号或当前槽；未登记时返回 false。</param>
+        /// <returns>已登记且主文件存在时为 true。只有备份时也返回 false。</returns>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="InvalidOperationException">没有指定槽号，也没有选中当前槽。</exception>
         public bool HasObject(string name, int? slotId = null)
         {
             ValidateName(name);
@@ -407,6 +459,8 @@ namespace YLFramework.Save
         }
         /// <summary>按 Ordinal 排序列出槽目录下的 JSON 主文件基名，不包含备份与软删除文件。</summary>
         /// <param name="slotId">显式槽号或当前槽；槽或目录不存在时返回空列表。</param>
+        /// <returns>按名称排序的新列表。未登记或没有主文件时返回空列表。</returns>
+        /// <exception cref="InvalidOperationException">没有指定槽号，也没有选中当前槽。</exception>
         public List<string> GetObjectNames(int? slotId = null)
         {
             int id = ResolveSlot(slotId);
@@ -424,6 +478,8 @@ namespace YLFramework.Save
         /// <summary>软删除对象主件与备份并清除缓存，返回删除前主件是否存在；移动失败时尝试回滚已移动文件。</summary>
         /// <param name="name">不含扩展名的合法文件名。</param>
         /// <param name="id">所属槽号；未登记时返回 false。</param>
+        /// <returns>删除前主文件存在才返回 true。即使只有备份也会将其移走并返回 false。</returns>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
         public bool DeleteObject(string name, int id)
         {
             ValidateName(name);
@@ -480,11 +536,19 @@ namespace YLFramework.Save
         /// <summary>阻塞等待全局设置 JSON 提交，不使用对象槽或对象缓存。</summary>
         /// <param name="value">要保存的非 null 设置对象。</param>
         /// <param name="name">不含扩展名的合法设置文件名。</param>
+        /// <exception cref="ArgumentNullException">设置对象为 null。</exception>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">设置文件需要显式恢复。</exception>
         public void SaveGlobalSetting(object value, string name) => SaveGlobalSettingAsync(value, name).GetAwaiter().GetResult();
         /// <summary>在调用线程捕获设置 JSON 后串行写入设置目录，拒绝覆盖需要恢复的内容。</summary>
         /// <param name="value">要保存的非 null 设置对象。</param>
         /// <param name="name">不含扩展名的合法设置文件名。</param>
         /// <param name="cancellationToken">排队与提交前取消信号。</param>
+        /// <returns>表示设置文件提交完成的任务。名称、预取消和序列化错误在返回任务前抛出，磁盘写入失败通过任务报告。</returns>
+        /// <exception cref="ArgumentNullException">设置对象为 null。</exception>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">设置文件需要显式恢复。</exception>
+        /// <exception cref="OperationCanceledException">调用时已请求取消，或排队、提交前观察到取消。</exception>
         public Task SaveGlobalSettingAsync(object value, string name, CancellationToken cancellationToken = default)
         {
             ValidateName(name);
@@ -502,6 +566,10 @@ namespace YLFramework.Save
         /// <summary>同步读取设置，仅主备均缺失时创建并保存默认实例；损坏或 IO 失败不覆盖为默认值。</summary>
         /// <typeparam name="T">可无参创建的设置引用类型。</typeparam>
         /// <param name="name">不含扩展名的合法设置文件名。</param>
+        /// <returns>主文件或备份中的设置，或成功保存的新默认实例。需要区分来源时使用 <see cref="ReadGlobalSetting{T}"/>。</returns>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="InvalidDataException">没有可用的主文件或备份，且至少一份内容无效。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">生成默认值前发现此设置仍受恢复保护。</exception>
         public T LoadGlobalSetting<T>(string name) where T : class, new()
         {
             ValidateName(name);
@@ -524,6 +592,9 @@ namespace YLFramework.Save
         /// <typeparam name="T">目标设置引用类型。</typeparam>
         /// <param name="value">读取结果；缺失时为 null。</param>
         /// <param name="name">不含扩展名的合法设置文件名。</param>
+        /// <returns>成功读取主件或备份时为 true，仅在主备都缺失时为 false。</returns>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="InvalidDataException">没有可用的主文件或备份，且至少一份内容无效。</exception>
         public bool TryLoadGlobalSetting<T>(out T value, string name) where T : class
         {
             ValidateName(name);
@@ -533,6 +604,9 @@ namespace YLFramework.Save
         /// <summary>同步读取设置及主件或备份来源，不使用缓存，不创建默认值或自动修盘。</summary>
         /// <typeparam name="T">目标设置引用类型。</typeparam>
         /// <param name="name">不含扩展名的合法设置文件名。</param>
+        /// <returns>包含主件或备份来源的读盘结果。主备均缺失时状态为 Missing，值为 null。</returns>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="InvalidDataException">没有可用的主文件或备份，且至少一份内容无效。</exception>
         public SaveReadResult<T> ReadGlobalSetting<T>(string name) where T : class
         {
             ValidateName(name);
@@ -559,9 +633,21 @@ namespace YLFramework.Save
         /// <param name="name">不含扩展名的合法对象文件名。</param>
         /// <param name="id">必须已登记的槽号。</param>
         /// <returns>原主件保留路径；主件原本不存在时为 null。</returns>
+        /// <remarks>本实例曾回退到备份时沿用首次回退的读取类型，否则只校验 JSON 结构。要验证业务类型请用泛型重载。</remarks>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="KeyNotFoundException">指定槽号未登记。</exception>
+        /// <exception cref="InvalidDataException">备份缺失或未通过读取校验。</exception>
         public string RestoreObjectBackup(string name, int id) => RestoreObject(name, id, null);
 
         /// <summary>使用当前 Store 的序列化配置校验指定类型，成功后才恢复对象备份。</summary>
+        /// <typeparam name="T">期望反序列化的对象类型，须与本实例记录的首次回退类型相同。</typeparam>
+        /// <param name="name">不含扩展名的对象文件名。</param>
+        /// <param name="id">已登记的目标槽号。</param>
+        /// <returns>另存原主件的路径，原主件不存在时为 null。成功后清除该对象缓存并保留备份。</returns>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="KeyNotFoundException">指定槽号未登记。</exception>
+        /// <exception cref="InvalidDataException">备份缺失或未通过读取校验。</exception>
+        /// <exception cref="InvalidOperationException">指定类型与首次回退类型不同。</exception>
         public string RestoreObjectBackup<T>(string name, int id) where T : class =>
             RestoreObject(name, id, typeof(T));
 
@@ -586,9 +672,18 @@ namespace YLFramework.Save
         /// <summary>显式用有效备份替换设置主件，保留原备份及已有主件。</summary>
         /// <param name="name">不含扩展名的合法设置文件名。</param>
         /// <returns>原主件保留路径；主件原本不存在时为 null。</returns>
+        /// <remarks>存在回退记录时按首次回退的读取类型验证，否则只校验 JSON 结构。</remarks>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="InvalidDataException">备份缺失或未通过读取校验。</exception>
         public string RestoreSettingBackup(string name) => RestoreSetting(name, null);
 
         /// <summary>使用当前 Store 的序列化配置校验指定类型，成功后才恢复全局设置备份。</summary>
+        /// <typeparam name="T">用于验证备份的设置类型，须与本实例记录的首次回退类型相同。</typeparam>
+        /// <param name="name">不含扩展名的设置文件名。</param>
+        /// <returns>另存原主件的路径，主件不存在时为 null。原备份不变。</returns>
+        /// <exception cref="ArgumentException">文件名无效。</exception>
+        /// <exception cref="InvalidDataException">备份缺失或未通过读取校验。</exception>
+        /// <exception cref="InvalidOperationException">指定类型与首次回退类型不同。</exception>
         public string RestoreSettingBackup<T>(string name) where T : class => RestoreSetting(name, typeof(T));
 
         private string RestoreSetting(string name, Type type)
@@ -599,6 +694,9 @@ namespace YLFramework.Save
 
         /// <summary>仅在备份索引读取模式下恢复索引，提交后替换内存索引、解除恢复限制并清空对象缓存。</summary>
         /// <returns>原索引主件保留路径；主件原本不存在时为 null。</returns>
+        /// <exception cref="InvalidOperationException">当前索引未从备份读取，不能借此回滚健康索引。</exception>
+        /// <exception cref="InvalidDataException">备份缺失或未通过读取校验。</exception>
+        /// <exception cref="SaveVersionException">备份索引版本不受支持。</exception>
         public string RestoreIndexBackup()
         {
             return Execute(-2, token =>
@@ -637,11 +735,20 @@ namespace YLFramework.Save
         /// <summary>阻塞等待创建主模型及其新槽，拒绝覆盖已有槽，返回缓存持有的模型原实例。</summary>
         /// <typeparam name="T">可无参创建并能保留所赋 Id 的普通主模型类型。</typeparam>
         /// <param name="id">新模型与新槽共同使用的非负槽号。</param>
+        /// <returns>缓存持有的新模型实例，不自动改变当前槽。</returns>
+        /// <exception cref="ArgumentException">槽号为负，或模型未保留指定的 Id。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">须先显式恢复索引。</exception>
+        /// <exception cref="IOException">槽号已登记，或磁盘上的同号路径已被占用。</exception>
         public T CreateModel<T>(int id) where T : class, ISaveModel, new() => CreateModelAsync<T>(id).GetAwaiter().GetResult();
         /// <summary>在调用线程创建并序列化主模型，再异步提交模型目录及新槽索引。</summary>
         /// <typeparam name="T">可无参创建并能保留所赋 Id 的普通主模型类型。</typeparam>
         /// <param name="id">新模型与新槽共同使用的非负槽号。</param>
         /// <param name="cancellationToken">创建前及提交前检查的取消信号。</param>
+        /// <returns>提交完成后得到缓存持有的新模型。构造、Id 检查及序列化在返回任务前执行，槽冲突和磁盘错误通过任务报告。</returns>
+        /// <exception cref="ArgumentException">槽号为负，或模型未保留指定的 Id。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">须先显式恢复索引。</exception>
+        /// <exception cref="IOException">槽号已登记，或磁盘上的同号路径已被占用。</exception>
+        /// <exception cref="OperationCanceledException">调用时已请求取消，或排队、提交前观察到取消。</exception>
         public Task<T> CreateModelAsync<T>(int id, CancellationToken cancellationToken = default) where T : class, ISaveModel, new()
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -661,6 +768,9 @@ namespace YLFramework.Save
         /// <summary>按模型 Id 保存到既有槽的固定主模型文件，不隐式新建槽。</summary>
         /// <typeparam name="T">实现槽身份契约的主模型类型。</typeparam>
         /// <param name="model">待保存的非 null 主模型。</param>
+        /// <exception cref="ArgumentNullException">模型为 null。</exception>
+        /// <exception cref="KeyNotFoundException">模型 Id 对应的槽尚未登记。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">索引或主模型文件需要显式恢复。</exception>
         public void SaveModel<T>(T model) where T : class, ISaveModel
         {
             if (model == null)
@@ -673,6 +783,11 @@ namespace YLFramework.Save
         /// <typeparam name="T">实现槽身份契约的主模型类型。</typeparam>
         /// <param name="model">待保存的非 null 主模型。</param>
         /// <param name="cancellationToken">排队与提交前取消信号。</param>
+        /// <returns>主模型文件及同槽缓存更新完成的任务。空模型、预取消与快照序列化错误在返回任务前抛出。</returns>
+        /// <exception cref="ArgumentNullException">模型为 null。</exception>
+        /// <exception cref="KeyNotFoundException">模型 Id 对应的槽尚未登记。</exception>
+        /// <exception cref="SaveRecoveryRequiredException">索引或主模型文件需要显式恢复。</exception>
+        /// <exception cref="OperationCanceledException">调用时已请求取消，或排队、提交前观察到取消。</exception>
         public Task SaveModelAsync<T>(T model, CancellationToken cancellationToken = default) where T : class, ISaveModel
         {
             if (model == null)
@@ -682,14 +797,27 @@ namespace YLFramework.Save
             return SaveObjectAsync(model, ModelFileName, model.Id, cancellationToken);
         }
         /// <summary>读取主模型并校验槽号，保留对象读取的来源、缓存标记和缺失状态。</summary>
-        /// <param name="slotId">显式槽号；省略时使用当前槽，未选择则抛出异常。</param>
+        /// <typeparam name="T">实现槽身份契约的主模型类型。</typeparam>
+        /// <param name="slotId">显式槽号，省略时使用当前槽。</param>
+        /// <returns>模型与来源信息。已登记槽没有主模型和备份时为 Missing，缓存命中时也会校验 Id。</returns>
+        /// <exception cref="InvalidOperationException">未指定也未选中槽，或缓存实例的类型不匹配。</exception>
+        /// <exception cref="KeyNotFoundException">指定槽号未登记。</exception>
+        /// <exception cref="InvalidDataException">模型文件和备份均不可用且并非都缺失，或模型 Id 与槽号不同。</exception>
         public SaveReadResult<T> ReadModel<T>(int? slotId = null) where T : class, ISaveModel
         {
             int id = ResolveSlot(slotId);
             return ValidateModel(ReadObject<T>(ModelFileName, id), id);
         }
 
-        /// <summary>排队前确定槽号，异步读取主模型并校验身份。</summary>
+        /// <summary>在排队前确定存档槽号，异步读取主模型并校验其 Id 是否与槽号一致。</summary>
+        /// <typeparam name="T">实现槽身份契约的主模型类型。</typeparam>
+        /// <param name="slotId">目标槽号，省略时在调用开始时确定当前槽。</param>
+        /// <param name="cancellationToken">排队和读盘期间的取消信号，不强行中断已开始的文件读取。</param>
+        /// <returns>等待后得到主模型及读取来源。已登记的槽内同时缺少主文件和备份时为 Missing。</returns>
+        /// <exception cref="InvalidOperationException">未指定也未选中槽，或缓存实例的类型不匹配。</exception>
+        /// <exception cref="KeyNotFoundException">指定槽号未登记。</exception>
+        /// <exception cref="InvalidDataException">模型文件和备份均不可用且并非都缺失，或模型 Id 与槽号不同。</exception>
+        /// <exception cref="OperationCanceledException">等待或读取期间观察到取消。</exception>
         public async Task<SaveReadResult<T>> ReadModelAsync<T>(int? slotId = null,
             CancellationToken cancellationToken = default) where T : class, ISaveModel
         {
@@ -711,6 +839,14 @@ namespace YLFramework.Save
         }
 
         /// <summary>按槽号排序返回主模型读取结果。跳过未保存主模型的槽，读取失败不返回部分列表。</summary>
+        /// <typeparam name="T">所有已保存主模型共同使用的读取类型。</typeparam>
+        /// <param name="cancellationToken">遍历前、逐槽读取时检查的取消信号。</param>
+        /// <returns>按槽号升序排列的非缺失结果，保留读取来源。没有主模型时为空列表。</returns>
+        /// <remarks>先取得槽列表，再逐个读取。中途失败不返回部分列表，但已读取的模型可能已进入缓存。</remarks>
+        /// <exception cref="KeyNotFoundException">取得列表后，待读取的槽已被删除。</exception>
+        /// <exception cref="InvalidOperationException">某个缓存对象类型不匹配。</exception>
+        /// <exception cref="InvalidDataException">某个模型无法读取且并非缺失，或 Id 不匹配。</exception>
+        /// <exception cref="OperationCanceledException">遍历或读取期间观察到取消。</exception>
         public async Task<List<SaveReadResult<T>>> ReadAllModelsAsync<T>(
             CancellationToken cancellationToken = default) where T : class, ISaveModel
         {
@@ -727,7 +863,7 @@ namespace YLFramework.Save
             }
             return models;
         }
-        /// <summary>清空当前对象缓存而不改盘，不取消其他槽已在进行的读取或阻止它们随后重新填充缓存。</summary>
+        /// <summary>清除对象缓存，不改盘或解除备份恢复限制。其他槽的在途操作随后仍可重新填充缓存。</summary>
         public void ClearCache()
         {
             Execute(-2, _ =>
@@ -1025,8 +1161,9 @@ namespace YLFramework.Save
                 Monitor.PulseAll(_lifecycle);
             }
         }
-        /// <summary>禁止新操作、取消未提交工作并阻塞等待活动操作退出，再清空缓存和释放根锁及各闸门。</summary>
-        /// <remarks>重复或并发调用等待同一轮释放完成；不得从本引擎的 Converter 或内部操作中重入释放。</remarks>
+        /// <summary>拒绝新操作，发出取消信号并阻塞等待已登记操作退出，再清空缓存并释放根目录锁。</summary>
+        /// <remarks>重复或并发调用会等待同一轮释放。写入前在调用线程捕获快照的阶段尚未登记，不在等待范围内。
+        /// 释放不保存缓存修改。不得从本实例的转换器或内部操作重入释放，以免等待自身结束。</remarks>
         public void Dispose()
         {
             lock (_lifecycle)

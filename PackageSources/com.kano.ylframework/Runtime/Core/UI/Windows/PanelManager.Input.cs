@@ -480,10 +480,16 @@ namespace YLFramework.Core
         }
 
         /// <summary>指定实际根中参与 Top 的最高有效可见 Panel，可包含模态；不创建 Manager 或宿主。</summary>
+        /// <param name="root">要查询的实际 UI 根，不自动回退到宿主默认根。</param>
+        /// <returns>最高的可见参与者，即使被更高模态阻挡也可能返回。根无效或没有候选时为 null。</returns>
         public static PanelBase GetTopPanel(UIRootContext root) => Query(root, false, false);
         /// <summary>指定根最高的有效可见模态 Panel，包含不参与 Top 的模态。</summary>
+        /// <param name="root">要查询的实际 UI 根。</param>
+        /// <returns>排序最高的可见模态窗口，根无效或没有可见模态窗口时为 null。</returns>
         public static PanelBase GetModalPanel(UIRootContext root) => Query(root, true, false);
         /// <summary>指定根当前的有效焦点候选，不创建根或 Manager。</summary>
+        /// <param name="root">要查询的实际 UI 根。</param>
+        /// <returns>未被阻挡且参与 Top 或声明模态的最高可见窗口。没有候选时返回 null，不代表原生控件选择。</returns>
         public static PanelBase GetFocusedPanel(UIRootContext root) => Query(root, false, true);
 
         /// <summary>取得指定层最高的有效可见模态，供该层遮罩使用，不受 Top 参与资格限制。</summary>
@@ -508,6 +514,9 @@ namespace YLFramework.Core
         }
 
         /// <summary>清空并填充指定根的全部有效会话，包含隐藏和停用会话；不承诺枚举排序。</summary>
+        /// <param name="root">要查询的实际 UI 根，无效时只清空列表。</param>
+        /// <param name="results">调用方提供的可复用列表，原内容会被清除。</param>
+        /// <exception cref="ArgumentNullException">结果列表为 null。</exception>
         public static void GetAllPanels(UIRootContext root, List<PanelBase> results)
         {
             if (results == null)

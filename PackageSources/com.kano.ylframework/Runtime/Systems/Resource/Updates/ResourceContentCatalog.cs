@@ -316,7 +316,7 @@ namespace YLFramework.Resource
 
                 if (manager != null && !isBuiltInScene && location.ProviderId != ResourceSystem.OfficialSceneProviderId)
                 {
-                    // SceneProvider owns scene loading. The packed location's asset provider is only a Catalog identity.
+                    // 场景由 SceneProvider 实际加载，Packed 位置上的资产提供者只用于验证目录身份。
                     var provider = manager.GetResourceProvider(isScene ? null :
                         suppliedRoute == null ? location.ResourceType : typeof(IAssetBundleResource), location);
                     if (provider == null || provider.ProviderId != location.ProviderId ||
@@ -420,7 +420,7 @@ namespace YLFramework.Resource
 
         internal string GetAtlasSpriteId(IResourceLocation location, string runtimeRoot, ResourceManager manager)
         {
-            // Addressables creates these locations on demand as <alias>[<sprite>] with one SpriteAtlas dependency.
+            // 官方会按需为图集子图生成带别名的位置。通过唯一的 SpriteAtlas 依赖核对其来源。
             if (location.ResourceType != typeof(Sprite) || location.Data != null || location.Dependencies?.Count != 1 ||
                 manager.GetResourceProvider(typeof(Sprite), location)?.GetType() != typeof(AtlasSpriteProvider) ||
                 !ResourceManagerConfig.ExtractKeyAndSubKey(location.PrimaryKey, out var alias, out var sprite) ||

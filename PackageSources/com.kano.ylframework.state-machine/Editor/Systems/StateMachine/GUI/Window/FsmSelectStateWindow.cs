@@ -27,16 +27,13 @@ namespace YLFramework.Editor.StateMachine
 
         private readonly RuntimeFsmController _controller;
 
-        // 搜索框
         private SearchField _searchField;
         private Rect _searchRect;
         const float SearchHeight = 25f;
 
-        // 标签
         private Rect _labelRect;
         const float LabelHeight = 30f;
 
-        // 参数列表
         private FsmStateListTree _stateTree;
         private TreeViewState _stateState;
         private Rect _stateRect;
@@ -100,7 +97,6 @@ namespace YLFramework.Editor.StateMachine
                 _stateTree.Reload();
             }
 
-            // 搜索框
             if (_searchField == null)
             {
                 _searchField = new SearchField();
@@ -108,11 +104,9 @@ namespace YLFramework.Editor.StateMachine
             _searchRect.Set(rect.x + 5, rect.y + 5, rect.width - 5, SearchHeight);
             _stateTree.searchString = _searchField.OnGUI(_searchRect, _stateTree.searchString);
 
-            // 标签
             _labelRect.Set(rect.x, rect.y + SearchHeight, rect.width, LabelHeight);
             EditorGUI.LabelField(_labelRect, "状态脚本", GUI.skin.GetStyle("AC BoldHeader"));
 
-            // 参数列表
 
             _stateRect.Set(rect.x, rect.y + SearchHeight + LabelHeight - 5, rect.width, rect.height - SearchHeight - LabelHeight - 20);
             _stateTree.OnGUI(_stateRect);
@@ -131,7 +125,6 @@ namespace YLFramework.Editor.StateMachine
 
             EditorGUI.BeginDisabledGroup(true);
 
-            // 搜索框
             if (_searchField == null)
             {
                 _searchField = new SearchField();
@@ -141,7 +134,6 @@ namespace YLFramework.Editor.StateMachine
 
             EditorGUI.EndDisabledGroup();
 
-            // 标签
             _labelRect.Set(rect.x, rect.y + SearchHeight, rect.width, LabelHeight);
 
             if (GUI.Button(_labelRect, "新建脚本", "AC BoldHeader"))
@@ -153,7 +145,6 @@ namespace YLFramework.Editor.StateMachine
             _labelRect.y -= 3;
             GUI.Label(_labelRect, EditorGUIUtility.IconContent("ArrowNavigationLeft"));
 
-            // 参数列表
 
             _stateRect.Set(rect.x, rect.y + SearchHeight + LabelHeight - 5, rect.width, rect.height - SearchHeight - LabelHeight - 20);
 
@@ -189,6 +180,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
+            // 合并同一轮的提交请求。等当前绘制结束后再检查目标是否仍可写并创建文件。
             _requestedScriptName = _scriptName;
             EditorApplication.delayCall += CreateAndAddScript;
         }
@@ -222,7 +214,7 @@ namespace YLFramework.Editor.StateMachine
             EditorApplication.update += Update;
         }
 
-        /// <summary>弹窗关闭时解除编辑器更新订阅并取消尚未执行的创建请求。</summary>
+        /// <summary>关闭时取消尚未执行的文件创建请求。已写入会话的编译后绑定仍会继续。</summary>
         public override void OnClose()
         {
             base.OnClose();
@@ -230,7 +222,7 @@ namespace YLFramework.Editor.StateMachine
             CancelScriptCreation();
         }
 
-        /// <summary>解除编辑器订阅并关闭弹窗，随后终止当前 IMGUI 绘制流程。</summary>
+        /// <summary>取消尚未执行的创建请求并解除更新订阅。窗口仍存在时关闭它并终止本次 IMGUI 绘制。</summary>
         public void Close()
         {
             EditorApplication.update -= Update;

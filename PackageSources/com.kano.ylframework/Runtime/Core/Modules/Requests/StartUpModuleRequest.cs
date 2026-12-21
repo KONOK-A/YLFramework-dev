@@ -12,11 +12,17 @@ namespace YLFramework.Core
     /// <summary>本轮启动正在执行或最终停止的阶段。</summary>
     public enum ModuleStartupStep
     {
+        /// <summary>读取启动配置并检查本次启动是否需要资源。已运行模块的成功重取也保留此默认值。</summary>
         Prepare,
+        /// <summary>逐表读取文本并登记反序列化得到的 Model。</summary>
         PreloadConfigTables,
+        /// <summary>执行模块的 OnRegister，准备默认场景所需的业务依赖。</summary>
         OnRegister,
+        /// <summary>以 Single 模式加载默认场景并检查加载结果。</summary>
         LoadScene,
+        /// <summary>挂接实际加载场景中的表现组件并释放场景请求。</summary>
         AttachViews,
+        /// <summary>执行模块的 OnStart，等待启动结果提交。</summary>
         OnStart
     }
 
@@ -49,10 +55,8 @@ namespace YLFramework.Core
             get;
         }
 
-        /// <summary>
-        /// 首次导致启动失败的原始异常；额外清理错误附在Data["YLFramework.Core.CleanupException"]。
-        /// 成功结果为null，失败完成通知前已结束本次Core逻辑所有权。
-        /// </summary>
+        /// <summary>本轮启动的首个异常。请在完成后判断，成功时为 null，失败时本轮登记已回滚。</summary>
+        /// <remarks>附加的清理异常可从原异常的 <c>Data["YLFramework.Core.CleanupException"]</c> 读取。</remarks>
         public Exception Exception
         {
             get; private set;
@@ -412,7 +416,7 @@ namespace YLFramework.Core
                     }
 
                     currentCount++;
-                    Progress = currentCount / allCount * 0.5f; // 更新进度
+                    Progress = currentCount / allCount * 0.5f;
                 }
             }
 

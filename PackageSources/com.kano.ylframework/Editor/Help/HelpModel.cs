@@ -18,8 +18,8 @@ namespace YLFramework.Editor.Help
         /// <summary>程序集对应的 XML 文件；未指定或文件缺失时尝试 DLL 同名邻接文件。</summary>
         /// <remarks>使用实际 Assembly 作为键；已有文件无效或不可读时保留 API 声明，不继续回退。</remarks>
         public Dictionary<Assembly, string> XmlPaths = new Dictionary<Assembly, string>();
-        /// <summary>经模块核实的文档覆盖；空白字段由 XML 补足，不能根据名称猜测行为。</summary>
-        /// <remarks>回调可返回 null；参数与类型参数按名称合并，回调异常不会被读取器吞掉。</remarks>
+        /// <summary>构建索引时依次接收选定类型和它的直接成员，按字段覆盖合并后的 XML 说明。</summary>
+        /// <remarks>未设置、返回 null 或字段留空时沿用已有说明。参数和泛型参数按名称匹配，回调中的异常会中断索引构建。</remarks>
         public Func<MemberInfo, HelpDocumentation> Documentation;
         /// <summary>首次打开时折叠的指南组名。</summary>
         public string[] CollapsedGuideGroups = Array.Empty<string>();
@@ -68,7 +68,7 @@ namespace YLFramework.Editor.Help
             Blocks = blocks ?? Array.Empty<HelpBlock>();
         }
 
-        /// <summary>可搜索的标题、分组、正文、代码和关键词。</summary>
+        /// <summary>包含标题、分组、摘要、正文、代码上下文、链接和额外关键词的检索文本。</summary>
         public string SearchText => Title + "\n" + Group + "\n" + Summary + "\n" + string.Join("\n", Blocks.Select(block =>
             block.Title + "\n" + block.Content + "\n" + block.Context + "\n" + block.Url)) + "\n" + string.Join(" ", Keywords);
         /// <summary>按空白分词，同时匹配所有关键词。</summary>
@@ -236,7 +236,7 @@ namespace YLFramework.Editor.Help
     }
 
     /// <summary>帮助页面与 API 共用的简单搜索。</summary>
-    /// <remarks>匹配为大小写不敏感的字面子串；多词按空白分词后同时命中（AND），不引入模糊或拼音算法。</remarks>
+    /// <remarks>Contains 按空白拆词并忽略大小写做子串匹配。帮助窗口的排序还会按字段权重和限定名分段评分。</remarks>
     public static class HelpSearch
     {
         /// <summary>空查询匹配全部；空白分词不区分大小写，所有词均须匹配。</summary>

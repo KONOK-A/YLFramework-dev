@@ -16,39 +16,67 @@ using YLFramework.Resource;
 
 namespace YLFramework.Samples.Resource
 {
-    /// <summary>中立启动场景中的应用 owner；只在 Play/Player 显式启动，不在 Awake、属性或 Editor 工具中初始化。</summary>
-    /// <remarks>正常退出须先 await StopExampleAsync 再销毁 owner。OnDestroy 仅作异步兜底，不代表关闭完成。</remarks>
+    /// <summary>在独立的 Bootstrap 场景中演示启动资源服务、借用资源和关闭会话。</summary>
+    /// <remarks>在运行模式下从组件菜单启动，或在 Unity 主线程调用 <see cref="StartExampleAsync"/>。
+    /// 查看 <see cref="Result"/> 核对借用、实例和可选的图片与音频。正常退出时先等待 <see cref="StopExampleAsync"/>，再销毁组件。</remarks>
     public sealed class ResourceStartupExample : MonoBehaviour
     {
+        /// <summary>必填的消息文本。同一作用域连续加载两次，用来验证借用的是同一份资产。</summary>
         public AssetReferenceT<TextAsset> message;
+        /// <summary>必填的配置资产，启动成功后其文本会出现在结果中。</summary>
         public AssetReferenceT<ResourceStartupExampleData> data;
+        /// <summary>必填的预制体，实例由本次业务作用域负责归还。</summary>
         public AssetReferenceGameObject prefab;
+        /// <summary>可选预览图。加载期间显示白色占位图，确认属于可跳过的内容错误时保留占位图。</summary>
         public AssetReferenceT<Texture2D> preview;
+        /// <summary>可选音频引用。配置后按项目下的 cue 地址预热并播放，需与该地址指向同一素材。</summary>
         public AssetReferenceT<AudioClip> audioCue;
+        /// <summary>包含 cue 的已发布标签。填写后额外演示下载依赖和批量加载，留空仍按精确键预热音频。</summary>
         [Tooltip("包含示例音频的 Addressables 标签。留空时只按精确地址预热。")]
         public string audioPreloadLabel;
+        /// <summary>可选业务场景，以 Additive 模式加载。不要指回承载此组件的 Bootstrap 场景。</summary>
         [Tooltip("可选的业务场景；以 Additive 加载并自动激活，不替换中立启动场景。")]
         public AssetReference scene;
+        /// <summary>默认新建实例。开启后演示预热、归还前复位和再次借出同一实例。</summary>
         [Tooltip("勾选后预热实例，重置后复用。取消勾选则每次新建实例。")]
         public bool reusePrefab;
+        /// <summary>默认装配 Core 资源适配器。配有项目标识时还会按名读取消息并核对文本。</summary>
         public bool bindCoreResourceProvider = true;
+        /// <summary>命名消息和音频地址的项目标识。使用音频时必填，不使用两种命名加载时可留空。</summary>
         [Tooltip("消息和音频地址的共同前缀。无需命名加载时可留空。")]
         public string contentProjectId;
+        /// <summary>可选的启动目录标识。填写后由样例控制首次初始化和目录更新，要求关闭官方启动时自动检查。</summary>
         [Tooltip("可选的 Catalog ID。仅当此组件首先初始化 Addressables 且已禁用启动时自动检查时填写。")]
         public string startupCatalogId;
+        /// <summary>仅在启动前检查格式的项目标识列表，填写它不会预热音频。</summary>
         [Tooltip("启动前校验这些音频项目名，仅检查格式，不加载或预热音频。")]
         public string[] audioProjects = Array.Empty<string>();
 
         private static readonly HashSet<Session> _pendingShutdowns = new HashSet<Session>();
         private Session _session;
 
+        /// <summary>本轮使用的启动对象，首次启动前为 null。关闭后仍可取得原对象。</summary>
         public ResourceStartup Startup => _session?.Startup;
+        /// <summary>供 Inspector 展示的业务结果和会话状态。未能完成关闭时还会列出待处理的资源责任。</summary>
         public string Result => _session?.Result ?? "Not started";
+        /// <summary>优先返回启动与关闭的合并错误，其次为清理错误或业务错误。没有记录时为 null。</summary>
         public Exception LastFailure => _session?.StartFailure ?? _session?.CleanupError ?? _session?.BusinessError;
+        /// <summary>组件已销毁而资源服务仍待关闭的样例会话数。成功关闭后从集合中移除。</summary>
         public static int PendingShutdownCount => _pendingShutdowns.Count;
+        /// <summary>逐行汇总各待关闭会话的诊断文本。没有遗留会话时为空串。</summary>
         public static string PendingShutdownDetails => string.Join("\n", _pendingShutdowns.Select(session => session.Result));
 
-        /// <summary>在同一绝对存储根下为每条随包签名基线使用独立的 player-N 目录。</summary>
+        /// <summary>按随包基线分别配置签名更新的本地存储，演示如何避免新旧 Player 共用同一份版本记录。</summary>
+        /// <param name="trust">与安装基线匹配的信任配置。</param>
+        /// <param name="announcementUri">受信目录下的完整公告地址。</param>
+        /// <param name="storageRoot">独立于安装内容的绝对存储根目录。</param>
+        /// <param name="playerBaselineGeneration">随包基线代数，形成 player-N 子目录。重新封存基线时更换该值。</param>
+        /// <param name="extension">随 Player 安装的可选交付扩展。</param>
+        /// <returns>供启动流程使用的更新对象。此处不会替当前样例切换版本。</returns>
+        /// <exception cref="ArgumentException">存储根不是绝对路径，或存储目录与安装目录重叠。</exception>
+        /// <exception cref="ArgumentNullException">未提供信任配置。</exception>
+        /// <exception cref="InvalidDataException">公告地址不在受信范围内。</exception>
+        /// <exception cref="InvalidOperationException">未在 Unity 主线程创建。</exception>
         public static ResourceContentUpdates CreateSignedUpdates(ResourceContentManifestTrust trust, Uri announcementUri,
             string storageRoot, uint playerBaselineGeneration, IResourceContentExtension extension = null)
         {
@@ -61,7 +89,8 @@ namespace YLFramework.Samples.Resource
             return new ResourceContentUpdates(trust, announcementUri, storageDirectory, extension);
         }
 
-        /// <summary>只检查明确序列化的引用，不初始化、不加载、不修复官方配置。</summary>
+        /// <summary>检查必填引用、可选引用和命名输入的格式，不加载内容，也不验证 Catalog 中是否存在条目。</summary>
+        /// <exception cref="ArgumentException">引用无效、项目或目录标识格式错误，或设置了音频标签却未配置音频。</exception>
         public void ValidateReferences()
         {
             Key(message, nameof(message));
@@ -72,7 +101,13 @@ namespace YLFramework.Samples.Resource
             ValidateNamedInputs();
         }
 
-        /// <summary>冻结本轮官方 RuntimeKey 后启动；成功后内容仍由业务 Scope 持有，直到显式关闭。</summary>
+        /// <summary>固定本轮资源键和选项，显式启动服务并加载样例内容。成功后由业务作用域继续持有借用结果。</summary>
+        /// <param name="cancellation">默认不取消。取消启动中的等待会进入关闭流程，已启动的业务请显式停止。</param>
+        /// <returns>成功时返回业务结果文本。业务失败时先尝试收尾，若收尾也失败则任务报告两项错误。</returns>
+        /// <exception cref="InvalidOperationException">未进入运行模式、本组件的上轮会话尚未关闭或仍有待收尾的样例会话。</exception>
+        /// <exception cref="ArgumentException">启动前检查发现无效的资源引用或命名输入。</exception>
+        /// <exception cref="OperationCanceledException">等待期间取消且清理成功。</exception>
+        /// <exception cref="AggregateException">业务与清理均失败，或清理中有多项错误。</exception>
         public Task<string> StartExampleAsync(CancellationToken cancellation = default)
         {
             if (!Application.isPlaying)
@@ -106,15 +141,19 @@ namespace YLFramework.Samples.Resource
             return ObserveStartAsync(session);
         }
 
-        /// <summary>取消本例等待，先等业务结束和 Scope 真正关闭，再停止本例拥有的 Root 服务；失败可原 owner 重试。</summary>
+        /// <summary>请求停止当前样例。等待业务退出后先结束播放和借用，再停止本例拥有的资源服务。</summary>
+        /// <returns>关闭中的调用共用任务。尚未启动或已关闭时任务直接完成。未能停止服务时保留原会话，可在归还外部租约后重试。</returns>
         public Task StopExampleAsync() => _session == null || _session.Closed ? Task.CompletedTask : CloseSessionAsync(_session);
 
-        /// <summary>显式重试已销毁组件留下的真实关闭责任，不丢 owner、不强制释放外部租约。</summary>
+        /// <summary>重试已销毁组件留下的关闭工作，不代替其他使用者释放独立租约。</summary>
+        /// <returns>等待调用时所有遗留会话结束的任务。仍失败的会话可通过 <see cref="PendingShutdownDetails"/> 排查。</returns>
         public static Task RetryPendingShutdownsAsync() => Task.WhenAll(_pendingShutdowns.ToArray().Select(CloseSessionAsync));
 
+        /// <summary>从组件菜单发起启动，在 Inspector 查看结果。代码需要等待时请调用 <see cref="StartExampleAsync"/>。</summary>
         [ContextMenu("YLFramework/样例/启动资源示例（仅运行模式）")]
         public void Begin() => Observe(StartExampleAsync(), _session);
 
+        /// <summary>从组件菜单发起或重试关闭。要确认关闭完成，请等待 <see cref="StopExampleAsync"/>。</summary>
         [ContextMenu("YLFramework/样例/停止示例或重试关闭")]
         public void StopExample() => Observe(StopExampleAsync(), _session);
 
@@ -258,7 +297,7 @@ namespace YLFramework.Samples.Resource
                 locals.Add(first);
                 var previous = first.GameObject;
                 var name = previous.name;
-                // Application-owned per-borrow state is reset before the checkout returns to the pool.
+                // 改名代表本轮新增的业务状态。归还前由借用方复位，下一位借用者才会看到原名。
                 previous.name = "Sample first checkout";
                 previous.name = name;
                 locals.Remove(first);
@@ -316,6 +355,7 @@ namespace YLFramework.Samples.Resource
                 session.Image = target;
                 session.Previous = target.texture;
                 SetImage(session, Texture2D.whiteTexture);
+                // 单独用一个作用域借用预览图。遇到可跳过的图片错误时只关闭预览作用域，保留消息和场景。
                 session.PreviewScope = session.Startup.Resources.CreateScope(session.Label + "/preview");
                 var request = session.PreviewScope.LoadAssetAsync<UnityEngine.Object>(previewKey, token);
                 ResourceException contentError = null;
@@ -361,7 +401,7 @@ namespace YLFramework.Samples.Resource
                 var labels = cueLabel == null ? null : new[] { cueLabel };
                 if (labels != null)
                 {
-                    // Download prepares bundle bytes, not an AudioClip. A batch lease also does not publish a single-key entry.
+                    // 下载只准备依赖文件，批量租约也不会登记单项结果。要让音频适配器同步取得素材，仍需按 cue 的精确键加载。
                     await resources.DownloadDependenciesAsync(labels, token);
                 }
                 var locals = new List<IDisposable>();
@@ -380,7 +420,7 @@ namespace YLFramework.Samples.Resource
                     {
                         throw new InvalidOperationException($"The sample label '{cueLabel}' does not contain '{cueKey}'.");
                     }
-                    // The bridge owns its own lease after this synchronous read.
+                    // 音频适配器在这次同步读取时取得独立租约。停止播放并清空音源后，再单独归还它。
                     session.Cue = resources.GetAudioClipProvider(projectId).Load("cue");
                     if (session.Cue.Clip != clip)
                     {
@@ -406,7 +446,7 @@ namespace YLFramework.Samples.Resource
 
         private static void SetImage(Session session, Texture texture)
         {
-            // RawImage changes its texture before invoking dirty callbacks, which can throw or replace it.
+            // RawImage 先写纹理再通知界面刷新。回调可能抛错或换图，预先记录本次赋值才能在退出时只恢复自己改过的内容。
             session.Assigned = texture;
             session.Image.texture = texture;
             CheckDisplay(session);
@@ -501,6 +541,7 @@ namespace YLFramework.Samples.Resource
         {
             if (!session.Closed && (session.Shutdown == null || session.Shutdown.IsFaulted || session.Shutdown.IsCanceled))
             {
+                // 取消回调可能同步请求停止。先保存关闭任务，重入时就能共用同一轮清理。
                 session.Stopping = true;
                 session.Shutdown = CloseCoreAsync(session);
                 session.Cancellation.Cancel();
@@ -660,7 +701,7 @@ namespace YLFramework.Samples.Resource
             {
                 return;
             }
-            // 纯托管 owner 和 Task 不依赖已销毁组件的协程。失败时保留供下一位应用 owner 显式重试。
+            // 组件销毁后不能再靠它的协程收尾。保留会话和关闭任务，失败后仍可从其他组件显式重试。
             _pendingShutdowns.Add(session);
             Observe(CloseSessionAsync(session), session);
         }

@@ -35,6 +35,7 @@ namespace YLFramework.Actions
         /// </summary>
         /// <param name="taskGetter">每次启动时调用的 Task 工厂。</param>
         /// <returns>尚未启动且尚未调用任务工厂的动作。</returns>
+        /// <exception cref="ArgumentNullException">任务工厂为 null。</exception>
         public static TaskAction Allocate(Func<Task> taskGetter)
         {
             if (taskGetter == null)
@@ -121,8 +122,7 @@ namespace YLFramework.Actions
         /// <summary>等待任务并更新仍绑定的动作；任务失败或取消按清理处理，不通知正常完成。</summary>
         private static async void ObserveTask(Func<Task> taskGetter, CompletionSlot completion)
         {
-            // await 后的续体回到 Unity 主线程同步上下文（前提是动作在主线程启动）：
-            // 取消 → 清理动作；异常 → 清理动作并记录日志；成功 → 直接标记 Finished，等待执行器正常收尾。
+            // 任务可能在 Reset 后才返回。只处理与本轮绑定的结果，已取消的任务无需再作为异常记录。
             Task task = null;
             try
             {
@@ -179,6 +179,7 @@ namespace YLFramework.Actions
         /// <param name="self">要追加任务动作的父组合。</param>
         /// <param name="taskGetter">每次启动时调用的 Task 工厂。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合或任务工厂为 null。</exception>
         public static ISequence Task(this ISequence self, Func<Task> taskGetter)
         {
             return ActionLease.AppendOwned(self, TaskAction.Allocate(taskGetter));
@@ -187,7 +188,7 @@ namespace YLFramework.Actions
         /// <summary>
         /// 包装同一个 Task；Reset 仍观察原任务，不创建新任务。
         /// </summary>
-        /// <param name="self">被观察的原 Task。</param>
+        /// <param name="self">被观察的原任务。传入 null 时，启动后按任务工厂返回空值处理，记录错误并清理动作。</param>
         /// <returns>观察原任务完成的动作。</returns>
         public static IAction ToAction(this Task self)
         {

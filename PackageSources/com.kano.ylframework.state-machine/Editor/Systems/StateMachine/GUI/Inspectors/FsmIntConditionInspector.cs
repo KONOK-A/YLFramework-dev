@@ -12,7 +12,6 @@ namespace YLFramework.Editor.StateMachine
         private Rect _leftRect;
         private Rect _rightRect;
 
-        //private GUIContent tempContent = new GUIContent();
 
         /// <summary>绘制比较菜单与整数目标字段，通过条件工厂提交变化。</summary>
         /// <param name="rect">比较和目标输入的组合区域。</param>
@@ -23,7 +22,6 @@ namespace YLFramework.Editor.StateMachine
             _leftRect.Set(rect.x, rect.y, rect.width / 2, rect.height);
             _rightRect.Set(rect.x + rect.width / 2, rect.y, rect.width / 2, rect.height);
 
-            //tempContent.text = condition.compareType.ToString();
             if (EditorGUI.DropdownButton(_leftRect, new GUIContent(GetComparisonLabel(condition.compareType)), FocusType.Keyboard))
             {
 
@@ -33,9 +31,7 @@ namespace YLFramework.Editor.StateMachine
                 {
                     CompareType v = (CompareType)Enum.GetValues(typeof(CompareType)).GetValue(i);
 
-                    //if (v == CompareType.Equal || v == CompareType.NotEqual) continue;
 
-                    //tempContent.text = v.ToString();
                     menu.AddItem(new GUIContent(GetComparisonLabel(v)), condition.compareType == v, () =>
                     {
                         FsmConditionFactory.SetComparison(controller, condition, v);

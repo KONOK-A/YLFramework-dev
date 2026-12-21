@@ -393,6 +393,7 @@ namespace YLFramework.Editor.Resource
             _constantLookup = null;
             if (restoreState)
             {
+                // 切页重建后行对象已换新。先用分组 GUID 找回资产，再按来源和资产 GUID 恢复展开与选择。
                 var byGuid = _query.Groups.Where(group => !string.IsNullOrEmpty(group.Guid))
                     .ToLookup(group => group.Guid, StringComparer.Ordinal);
                 _activeGroup = byGuid[_state.GroupGuid].FirstOrDefault()?.Asset;
@@ -432,6 +433,7 @@ namespace YLFramework.Editor.Resource
 
             _expanded.RemoveWhere(key => !_query.ContainsIdentity(key.Group, key.Guid, null));
             _selection.RemoveWhere(key => !_query.ContainsIdentity(key.Group, key.Guid, key.Source));
+            // 被筛选隐藏的行仍有登记，可以保留草稿。已移除或改换来源的登记不能沿用旧地址草稿。
             foreach (var key in _state.AddressDrafts.Keys.Where(key => !_query.ContainsIdentity(key.Group, key.Guid, key.Source))
                 .ToArray())
             {
@@ -498,6 +500,7 @@ namespace YLFramework.Editor.Resource
             _scrollToEntry?.Pause();
             _scrollToEntry = _table.schedule.Execute(() =>
             {
+                // 调度期间列表可能被重新筛选或排序，滚动时再按身份查位置。
                 int index = _rows.FindIndex(row => row.Identity == identity);
                 if (index >= 0)
                 {

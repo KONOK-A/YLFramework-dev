@@ -269,6 +269,7 @@ namespace YLFramework.Resource
 
         private static Texture2D Decode(byte[] bytes, ResourceImageOptions options)
         {
+            // 先按文件头限制原生解码可能分配的空间，再核对实际纹理尺寸，失败的纹理由这里销毁。
             var (width, height) = Dimensions(bytes);
             if (width <= 0 || height <= 0 || width > SystemInfo.maxTextureSize || height > SystemInfo.maxTextureSize ||
                 (long)width * height > options.MaximumPixels)
@@ -322,6 +323,7 @@ namespace YLFramework.Resource
             }
             if (bytes.Length >= 4 && bytes[0] == 255 && bytes[1] == 216)
             {
+                // JPEG 的尺寸位于帧头。按段长跳过元数据，遇到扫描数据或文件尾仍找不到帧头就拒绝。
                 var offset = 2;
                 while (offset < bytes.Length)
                 {

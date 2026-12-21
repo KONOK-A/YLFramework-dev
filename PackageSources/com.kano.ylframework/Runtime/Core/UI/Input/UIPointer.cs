@@ -26,7 +26,10 @@ namespace YLFramework.Core
             });
         }
 
-        /// <summary>查询屏幕坐标是否命中任意 GraphicRaycaster；无 active EventSystem 时返回 false，射线中重入时报错。</summary>
+        /// <summary>查询屏幕上的点是否命中任意 GraphicRaycaster，包含可接收射线的模态遮罩。</summary>
+        /// <param name="position">以屏幕左下为原点的像素坐标。</param>
+        /// <returns>至少命中一个 UGUI 对象时为 true。无可用 EventSystem 或只有其他射线结果时为 false。</returns>
+        /// <exception cref="InvalidOperationException">在本次射线查询结束前再次进入同一查询。</exception>
         public static bool CheckPositionOnUI(Vector2 position)
         {
             if (_isQuerying)
@@ -69,7 +72,9 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>按当前输入模块和可用后端取得鼠标位置后查询 UI 命中；没有有效鼠标输入时返回 false。</summary>
+        /// <summary>按当前输入模块和可用输入后端取得鼠标位置后查询 UGUI 命中。</summary>
+        /// <returns>命中 UGUI 时为 true。无可用事件系统、无命中或 Input System 无法取得鼠标位置时为 false。</returns>
+        /// <exception cref="InvalidOperationException">在本次射线查询结束前再次进入位置查询。</exception>
         public static bool CheckMouseOnUI()
         {
 #if ENABLE_INPUT_SYSTEM

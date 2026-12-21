@@ -56,7 +56,8 @@ namespace YLFramework.Editor.DataAssets
     /// <summary>集中执行配置根的显式作者操作，按根身份和资产位置限制修改及物理删除范围。</summary>
     public static class ScriptableObjectConfigsController
     {
-        /// <summary>扫描 Assets 下的配置根，按资产路径进行 Ordinal 排序，不登记到运行时管理器。</summary>
+        /// <summary>扫描 Assets 下的配置根，不登记到运行时管理器。</summary>
+        /// <returns>按资产路径进行 Ordinal 排序的新列表，未找到根时为空。</returns>
         public static List<ScriptableObjectConfigs> GetAllConfigs()
         {
             var result = new List<ScriptableObjectConfigs>();
@@ -71,7 +72,11 @@ namespace YLFramework.Editor.DataAssets
             return result.OrderBy(root => AssetDatabase.GetAssetPath(root), StringComparer.Ordinal).ToList();
         }
 
-        /// <summary>解析根绑定的条目基类；未绑定时返回默认基类，失效或不合法绑定则报错。</summary>
+        /// <summary>解析配表允许使用的条目基类。</summary>
+        /// <param name="root">保存基类脚本 GUID 的配表根。</param>
+        /// <returns>绑定的类型，GUID 为空时返回 ScriptableObjectData。</returns>
+        /// <exception cref="ArgumentNullException">配表根为空或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">绑定的脚本无法解析、类型不兼容或仍有开放泛型参数。</exception>
         public static Type GetDataType(this ScriptableObjectConfigs root)
         {
             if (!root)
@@ -98,7 +103,11 @@ namespace YLFramework.Editor.DataAssets
             return type;
         }
 
-        /// <summary>取得兼容根绑定的可实例化条目类型，包含适用的基类并按完整类型名排序。</summary>
+        /// <summary>列出与当前基类兼容的可实例化条目类型。</summary>
+        /// <param name="root">决定候选范围的配表根。</param>
+        /// <returns>按完整类型名进行 Ordinal 排序的类型列表，基类本身可实例化时也会列入。</returns>
+        /// <exception cref="ArgumentNullException">配表根为空或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">绑定的脚本无法解析、类型不兼容或仍有开放泛型参数。</exception>
         public static IReadOnlyList<Type> GetDataTypes(ScriptableObjectConfigs root)
         {
             var parent = root.GetDataType();
@@ -115,6 +124,9 @@ namespace YLFramework.Editor.DataAssets
         /// <summary>更新条目基类绑定并记录 Undo；若会排除已有条目则拒绝，成功后标脏但不保存。</summary>
         /// <param name="root">已保存于 Assets 下的配置主资产。</param>
         /// <param name="script">条目基类脚本；空引用表示清除绑定并采用默认基类。</param>
+        /// <exception cref="ArgumentNullException">配表根为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">脚本不是已保存的有效条目基类，或含有未绑定的泛型参数。</exception>
+        /// <exception cref="InvalidOperationException">根未保存为 Assets 下的主资产，或新基类会排除已有条目。</exception>
         public static void SetDataType(ScriptableObjectConfigs root, MonoScript script)
         {
             RequireRoot(root);
@@ -143,8 +155,11 @@ namespace YLFramework.Editor.DataAssets
             EditorUtility.SetDirty(root);
         }
 
-        /// <summary>按已保存根的 GUID 计算独立条目目录，根移动或改名不会改变该目录身份。</summary>
-        /// <returns>条目目录路径；此方法不创建目录。</returns>
+        /// <summary>按根 GUID 计算条目目录，根移动或改名不改变该路径。</summary>
+        /// <param name="root">已保存的配表主资产。</param>
+        /// <returns>Assets/YLFrameworkData/DataAssets 下以根 GUID 命名的路径，不创建目录。</returns>
+        /// <exception cref="ArgumentNullException">配表根为空或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">根未保存为 Assets 下的主资产。</exception>
         public static string GetDataPath(ScriptableObjectConfigs root)
         {
             var path = RequireRoot(root);
@@ -154,6 +169,11 @@ namespace YLFramework.Editor.DataAssets
         /// <summary>创建兼容绑定的新条目，以未占用正 ID 持久化并加入根列表；不注册创建 Undo。</summary>
         /// <param name="type">非抽象、无开放泛型参数的具体条目类型。</param>
         /// <param name="root">接收新条目并拥有其资产的配置根。</param>
+        /// <returns>新建的独立条目资产，已加入根列表，根的修改仍需保存。</returns>
+        /// <exception cref="ArgumentNullException">配表根为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">条目类型为空、与绑定不兼容或不可实例化。</exception>
+        /// <exception cref="InvalidOperationException">根不可编辑、类型绑定失效、ID 重复或已无可用正 ID。</exception>
+        /// <exception cref="IOException">无法创建条目目录。</exception>
         public static ScriptableObjectData CreateData(Type type, ScriptableObjectConfigs root)
         {
             RequireType(root, type);
@@ -165,6 +185,11 @@ namespace YLFramework.Editor.DataAssets
         /// <summary>复制根列表中的条目，以新 ID 和不冲突的副本名称走新条目持久化流程。</summary>
         /// <param name="root">接收副本的配置根，源条目必须在其列表内。</param>
         /// <param name="source">要复制的条目，副本保留其具体类型及可复制数据。</param>
+        /// <returns>具有新 ID 和副本名称的独立资产，已追加到根列表，创建不支持 Undo。</returns>
+        /// <exception cref="ArgumentNullException">配表根为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">源条目无效、不在列表中或类型不兼容。</exception>
+        /// <exception cref="InvalidOperationException">根不可编辑、绑定失效、ID 重复或无法生成新 ID 或名称。</exception>
+        /// <exception cref="IOException">无法创建条目目录。</exception>
         public static ScriptableObjectData CopyData(ScriptableObjectConfigs root, ScriptableObjectData source)
         {
             RequireMember(root, source);
@@ -210,7 +235,11 @@ namespace YLFramework.Editor.DataAssets
             }
         }
 
-        /// <summary>去掉原名称末尾的数字副本后缀，再选择列表中尚未使用的最小正数后缀。</summary>
+        /// <summary>为副本选择尚未使用的最小正数后缀，不预留名称。</summary>
+        /// <param name="name">原名称，null 按空串处理，去掉末尾括号数字后缀和尾随空白。</param>
+        /// <param name="root">用于按 Ordinal 检查已有配置名称的配表根。</param>
+        /// <returns>名称主体后加空格和括号数字，从 (1) 开始尝试。</returns>
+        /// <exception cref="InvalidOperationException">没有可用的副本名称。</exception>
         public static string GetCopyName(string name, ScriptableObjectConfigs root)
         {
             var stem = Regex.Replace(name ?? string.Empty, @"\s*\([0-9]+\)$", string.Empty).TrimEnd();
@@ -230,6 +259,9 @@ namespace YLFramework.Editor.DataAssets
         /// <param name="data">需要修改且由根拥有的条目。</param>
         /// <param name="id">新的根内唯一 ID，重复时在修改前报错。</param>
         /// <param name="displayName">新的配置名称；变更记录 Undo 并标脏，不自动保存。</param>
+        /// <exception cref="ArgumentNullException">配表根为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">条目无效或已不在列表中。</exception>
+        /// <exception cref="InvalidOperationException">根不可编辑、条目不归该根所有或新 ID 与其他条目重复。</exception>
         public static void RenameData(ScriptableObjectConfigs root, ScriptableObjectData data, int id, string displayName)
         {
             RequireOwned(root, data);
@@ -251,8 +283,11 @@ namespace YLFramework.Editor.DataAssets
             EditorUtility.SetDirty(data);
         }
 
-        /// <summary>结合父根、列表成员身份和资产位置判断所有权，不依据其他资产是否也引用该条目。</summary>
-        /// <returns>属于根文件的非主对象，或根 GUID 目录直属的独立主资产时为真。</returns>
+        /// <summary>同时核对列表、声明的父根和资产位置，判断当前根能否管理条目。</summary>
+        /// <param name="root">待核对的配表主资产。</param>
+        /// <param name="data">目标条目，可为空或已销毁。</param>
+        /// <returns>条目声明此根且仍在列表中，并属于根文件中的非主对象或根 GUID 目录直属的独立主资产时为 true。</returns>
+        /// <remarks>不会扫描其他资产对该条目的引用，也不检查文件系统权限。</remarks>
         public static bool IsOwned(ScriptableObjectConfigs root, ScriptableObjectData data)
         {
             if (!root || !data || data.parent != root || root.configs == null || !root.configs.Contains(data))
@@ -267,7 +302,7 @@ namespace YLFramework.Editor.DataAssets
             }
 
             var path = AssetDatabase.GetAssetPath(data);
-            // AddObjectToAsset后、首次保存前IsSubAsset仍可能为false；同文件、真实持久成员且非主对象才归本根。
+            // AddObjectToAsset 后首次保存前 IsSubAsset 可能仍为 false，因此核对同一文件中的持久对象身份。
             if (path == rootPath)
             {
                 return AssetDatabase.Contains(data) && !AssetDatabase.IsMainAsset(data);
@@ -277,11 +312,16 @@ namespace YLFramework.Editor.DataAssets
                 StringComparer.Ordinal.Equals(Path.GetDirectoryName(path)?.Replace('\\', '/'), GetDataPath(root));
         }
 
-        /// <summary>取消无副作用；根拥有的独立主资产物理删除不可撤销，UI必须明确确认。根内子资产使用Undo销毁。</summary>
-        /// <param name="root">拥有目标条目的配置根。</param>
-        /// <param name="data">已验证所有权的待删条目，不允许物理删除外部引用资产。</param>
-        /// <param name="confirmed">是否已获得本次删除确认；为假时立即返回。</param>
-        /// <returns>已执行删除时为真；取消时为假，实际删除失败可能抛出异常。</returns>
+        /// <summary>确认后删除本根拥有的条目及列表中对它的所有引用。</summary>
+        /// <param name="root">拥有目标条目的配表主资产。</param>
+        /// <param name="data">根内子资产或独立条目主资产。</param>
+        /// <param name="confirmed">传 false 直接取消，不进行校验或修改。</param>
+        /// <returns>已删除返回 true，取消返回 false。</returns>
+        /// <remarks>子资产删除可以撤销，独立文件物理删除不可撤销。删除后将根标脏，不自动保存。</remarks>
+        /// <exception cref="ArgumentNullException">确认后发现根为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">条目无效或已不在列表中。</exception>
+        /// <exception cref="InvalidOperationException">根不可编辑、条目不归此根所有或独立文件包含其他对象。</exception>
+        /// <exception cref="IOException">独立条目文件删除失败。</exception>
         public static bool DeleteData(ScriptableObjectConfigs root, ScriptableObjectData data, bool confirmed)
         {
             if (!confirmed)
@@ -319,6 +359,8 @@ namespace YLFramework.Editor.DataAssets
         /// <param name="root">需要移除引用的配置根，修改记录 Undo 并标脏。</param>
         /// <param name="row">目标零基列表槽位。</param>
         /// <param name="expected">调用时预期的槽位对象引用，允许为缺失引用。</param>
+        /// <exception cref="ArgumentNullException">配表根为空或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">根不可编辑、列表缺失、槽位越界或当前引用与预期不一致。</exception>
         public static void RemoveReference(ScriptableObjectConfigs root, int row, ScriptableObjectData expected)
         {
             RequireRoot(root);
@@ -334,10 +376,14 @@ namespace YLFramework.Editor.DataAssets
             EditorUtility.SetDirty(root);
         }
 
-        /// <summary>确认后先校验删除范围，再删除根拥有的独立条目和根文件；物理删除不支持 Undo。</summary>
-        /// <param name="root">待删除的已保存配置根；存在非本根拥有的子资产时拒绝删除。</param>
-        /// <param name="confirmed">是否已获得删除确认，为假时不改动资产。</param>
-        /// <returns>根文件删除结果；按顺序执行，不提供失败后的事务回滚。</returns>
+        /// <summary>确认后依次删除独立自有条目、撤销根的全部登记并删除根文件。</summary>
+        /// <param name="root">待删除的配表主资产。列表中借用的其他独立资产不会被删除。</param>
+        /// <param name="confirmed">传 false 直接取消，物理删除不支持撤销。</param>
+        /// <returns>根文件删除成功时为 true，取消或根文件删除返回失败时为 false，已执行的步骤不回滚。</returns>
+        /// <remarks>归属按当前根、条目和资产位置判断。不会检查其他资产是否仍引用即将删除的自有条目。</remarks>
+        /// <exception cref="ArgumentNullException">确认后发现根为空或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">根不可编辑、根文件包含归属不明的子资产或独立条目文件含其他对象。</exception>
+        /// <exception cref="IOException">独立条目文件删除失败。</exception>
         public static bool DeleteRoot(ScriptableObjectConfigs root, bool confirmed)
         {
             if (!confirmed)
@@ -346,7 +392,7 @@ namespace YLFramework.Editor.DataAssets
             }
 
             var rootPath = RequireRoot(root);
-            // 不注册递归删除监听；仅显式命令处理已验证的本根条目，外部引用和目录内未知文件保留。
+            // 只处理列表中已确认归此根所有的独立文件，不能递归删除可能含有其他资产的目录。
             var owned = root.configs == null ? Array.Empty<ScriptableObjectData>() :
                 root.configs.Where(item => IsOwned(root, item) && AssetDatabase.IsMainAsset(item)).Distinct().ToArray();
             foreach (var item in AssetDatabase.LoadAllAssetsAtPath(rootPath))
@@ -375,6 +421,8 @@ namespace YLFramework.Editor.DataAssets
         /// <param name="root">需要排序的配置根。</param>
         /// <param name="field">按 ID 或配置名称排序。</param>
         /// <param name="ascending">是否升序；相同键和缺失项保持原相对顺序。</param>
+        /// <exception cref="ArgumentNullException">配表根为空或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">根未保存为 Assets 下的主资产。</exception>
         public static void Sort(ScriptableObjectConfigs root, DataAssetSort field, bool ascending)
         {
             RequireRoot(root);
@@ -411,8 +459,9 @@ namespace YLFramework.Editor.DataAssets
             EditorUtility.SetDirty(root);
         }
 
-        /// <summary>收集类型绑定、空引用、重复 ID、父根及条目类型问题，不修改列表或修复资产。</summary>
-        /// <returns>带原列表槽位的诊断；根为空时返回空集合，不代表存在有效根。</returns>
+        /// <summary>收集绑定、缺失引用、重复 ID、父根与类型问题，不修复数据。</summary>
+        /// <param name="root">待诊断的配表根。</param>
+        /// <returns>带原槽位的诊断列表。根为空或已销毁时也返回空列表，不能据此认定根有效。</returns>
         public static IReadOnlyList<DataAssetDiagnostic> Validate(ScriptableObjectConfigs root)
         {
             var errors = new List<DataAssetDiagnostic>();
@@ -467,7 +516,10 @@ namespace YLFramework.Editor.DataAssets
             return errors;
         }
 
-        /// <summary>只保存本根及本根拥有的条目，不触发全局SaveAssets。</summary>
+        /// <summary>仅对本根及自有条目调用 SaveAssetIfDirty，不触发全局保存。</summary>
+        /// <param name="root">要保存的配表主资产，外部引用不单独保存。</param>
+        /// <exception cref="ArgumentNullException">配表根为空或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">根未保存为 Assets 下的主资产。</exception>
         public static void Save(ScriptableObjectConfigs root)
         {
             RequireRoot(root);

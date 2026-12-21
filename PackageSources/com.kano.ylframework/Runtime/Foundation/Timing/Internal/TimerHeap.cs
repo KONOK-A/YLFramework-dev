@@ -69,6 +69,7 @@ namespace YLFramework.Timing.Internal
 
             _array[index] = last;
             last.HeapIndex = index;
+            // 尾项可能比新父节点更早到期。先比较父节点，向上或向下修复其中一条路径即可。
             var parent = index >> 1;
             if (parent > 0 && ComesBefore(last, _array[parent]))
             {

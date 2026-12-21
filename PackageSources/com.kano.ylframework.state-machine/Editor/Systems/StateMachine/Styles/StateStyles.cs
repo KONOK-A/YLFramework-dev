@@ -53,6 +53,7 @@ namespace YLFramework.Editor.StateMachine
             foreach (Style style in Enum.GetValues(typeof(Style)))
             {
                 int value = (int)style;
+                // 每七个枚举值共用一套颜色顺序，第二、四组表示选中，后两组使用六边形样式。
                 string name = $"flow node {(value >= 14 ? "hex " : string.Empty)}{value % 7}{((value / 7) % 2 == 1 ? " on" : string.Empty)}";
                 _styleDictionary.Add(style, new GUIStyle(Named(name, EditorStyles.helpBox)));
             }

@@ -10,63 +10,54 @@ namespace YLFramework.Extensions
     /// </summary>
     public static class LayerMaskExtensions
     {
-        /// <summary>
-        /// 打开或关闭某个层级；未定义层名抛 ArgumentOutOfRangeException，掩码不变。
-        /// </summary>
+        /// <summary>按名称修改掩码中的一位。</summary>
         /// <param name="layerMask">按引用修改的层掩码。</param>
-        /// <param name="layerName">层级名称</param>
-        /// <param name="open">true 表示置位，false 表示清除该位。</param>
+        /// <param name="layerName">项目中已定义的层名。</param>
+        /// <param name="open">设为 true 加入该层，设为 false 移除该层。</param>
+        /// <exception cref="ArgumentOutOfRangeException">层名未定义，原掩码不变。</exception>
         public static void Set(this ref LayerMask layerMask, string layerName, bool open)
         {
             layerMask.Set(LayerMask.NameToLayer(layerName), open);
         }
 
-        /// <summary>
-        /// 打开或关闭 0..31 的层级；非法层号抛 ArgumentOutOfRangeException，掩码不变。
-        /// </summary>
+        /// <summary>按层号修改掩码中的一位。</summary>
         /// <param name="layerMask">按引用修改的层掩码。</param>
-        /// <param name="layer">层级</param>
-        /// <param name="open">true 表示置位，false 表示清除该位。</param>
+        /// <param name="layer">要修改的层号，范围为 0 到 31。</param>
+        /// <param name="open">设为 true 加入该层，设为 false 移除该层。</param>
+        /// <exception cref="ArgumentOutOfRangeException">层号超出 0 到 31，原掩码不变。</exception>
         public static void Set(this ref LayerMask layerMask, int layer, bool open)
         {
             ValidateLayer(layer);
             if (open)
             {
-                // 打开某个层级
                 layerMask = layerMask.value | (1 << layer);
             }
             else
             {
-                // 关闭某个层级
                 layerMask = layerMask.value & ~(1 << layer);
             }
 
         }
 
-        /// <summary>
-        /// 遍历 32 层，用当前 Physics2D 设置中与 layer 可碰撞且已命名的层覆盖掩码。
-        /// 非法层号抛 ArgumentOutOfRangeException，原掩码不变；未命名的层不会纳入结果。
-        /// </summary>
-        /// <param name="layerMask">接收碰撞层集合的掩码，原有位不保留。</param>
-        /// <param name="layer">待查询碰撞关系的层号，范围为 0..31。</param>
+        /// <summary>用当前 2D 碰撞矩阵中可与指定层碰撞的已命名层覆盖掩码。</summary>
+        /// <param name="layerMask">接收结果的掩码，原有位不保留。</param>
+        /// <param name="layer">待查询的层号，范围为 0 到 31。</param>
+        /// <exception cref="ArgumentOutOfRangeException">层号超出 0 到 31，原掩码不变。</exception>
         public static void Physics2DSetting(this ref LayerMask layerMask, int layer)
         {
             ValidateLayer(layer);
 
             List<string> layers = new List<string>();
 
-            // 遍历所有层级
             for (int i = 0; i < 32; i++)
             {
                 string name = LayerMask.LayerToName(i);
-                // 跳过空的层级
                 if (string.IsNullOrEmpty(name))
                 {
                     continue;
                 }
 
                 bool ignore = Physics2D.GetIgnoreLayerCollision(layer, i);
-                // 跳过不能碰撞的层级
                 if (ignore)
                 {
                     continue;
@@ -78,30 +69,25 @@ namespace YLFramework.Extensions
             layerMask = LayerMask.GetMask(layers.ToArray());
         }
 
-        /// <summary>
-        /// 遍历 32 层，用当前 Physics 设置中与 layer 可碰撞且已命名的层覆盖掩码。
-        /// 非法层号抛 ArgumentOutOfRangeException，原掩码不变；未命名的层不会纳入结果。
-        /// </summary>
-        /// <param name="layerMask">接收碰撞层集合的掩码，原有位不保留。</param>
-        /// <param name="layer">待查询碰撞关系的层号，范围为 0..31。</param>
+        /// <summary>用当前 3D 碰撞矩阵中可与指定层碰撞的已命名层覆盖掩码。</summary>
+        /// <param name="layerMask">接收结果的掩码，原有位不保留。</param>
+        /// <param name="layer">待查询的层号，范围为 0 到 31。</param>
+        /// <exception cref="ArgumentOutOfRangeException">层号超出 0 到 31，原掩码不变。</exception>
         public static void PhysicsSetting(this ref LayerMask layerMask, int layer)
         {
             ValidateLayer(layer);
 
             List<string> layers = new List<string>();
 
-            // 遍历所有层级
             for (int i = 0; i < 32; i++)
             {
                 string name = LayerMask.LayerToName(i);
-                // 跳过空的层级
                 if (string.IsNullOrEmpty(name))
                 {
                     continue;
                 }
 
                 bool ignore = Physics.GetIgnoreLayerCollision(layer, i);
-                // 跳过不能碰撞的层级
                 if (ignore)
                 {
                     continue;
@@ -113,7 +99,7 @@ namespace YLFramework.Extensions
             layerMask = LayerMask.GetMask(layers.ToArray());
         }
 
-        /// <summary>在位运算或物理查询前校验层号属于 0..31，越界时抛出异常。</summary>
+        // 位移运算只取 int 移位量的低 5 位，必须先拒绝越界值以免误改其他层。
         private static void ValidateLayer(int layer)
         {
             if (layer < 0 || layer > 31)

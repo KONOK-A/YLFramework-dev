@@ -13,6 +13,13 @@ using YLFramework.Resource;
 namespace YLFramework.Equipment
 {
     /// <summary>主线程装备入口。创建结果由本域回收，直接 Equip 的外部对象只借用。</summary>
+    /// <remarks>
+    /// 配表登记期间保持资产和定义不变。首次通过加载入口登记时持有独立根租约，重复加载不改变登记责任。
+    /// Asset 装备需要当前资源会话，Script 装备使用普通对象池。自有实例归还后可能以同一引用再次交付，
+    /// 请在归还时停止使用旧引用。宿主退出调用 <see cref="CloseHost"/>，配表由首次登记者移除。
+    /// <para>生命周期回调同步执行。嵌套操作请求的归还在最外层操作结束时处理。
+    /// 业务异常会向调用方传播，清理不会自动还原背包或属性变化。</para>
+    /// </remarks>
     public static class EquipmentManager
     {
         /// <summary>以引用身份区分宿主或装备，避免业务实现的值相等改变归属判定。</summary>
@@ -207,7 +214,12 @@ namespace YLFramework.Equipment
             record.Config != null && record.Config.IsClosing || _retiredConfigs.Any(config => DependsOn(record, config));
 
         /// <summary>校验后登记共享配表；直接传入的资产由调用方保活，不转移资产所有权。</summary>
+        /// <param name="config">调用方持有的装备配表，根资产名称和装备 ID 在已登记配表中须唯一。</param>
         /// <returns>首次登记返回 true，由本次登记者负责移除。重复登记返回 false。</returns>
+        /// <exception cref="ArgumentNullException">配表为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">Asset 定义的资源项目或路径无效。</exception>
+        /// <exception cref="InvalidOperationException">正在关闭、名称或 ID 重复、条目缺失、来源模式或脚本类型无效。</exception>
+        /// <exception cref="OperationCanceledException">登记期间装备管理器关闭，本次登记失效。</exception>
         public static bool AddConfig(EquipmentsConfig config) => Run(() => AddConfigCore(config) != null);
 
         /// <summary>检查配表名称、全局 ID 与创建配置，全部通过后才发布登记。</summary>
@@ -270,9 +282,15 @@ namespace YLFramework.Equipment
             return registration;
         }
 
-        /// <summary>只同步登记已加载装备配表，冷资源明确抛 InProgress；根租约保留到配表及相关实例收尾。</summary>
-        /// <param name="resources">已初始化的资源系统。</param>
-        /// <param name="address">装备配表的正式资源地址。</param>
+        /// <summary>同步登记资源系统中已就绪的装备配表，不预加载装备 Prefab。</summary>
+        /// <param name="resources">应用启动并持有的资源系统。</param>
+        /// <param name="address">按 EquipmentsConfig 类型持有有效单项租约的项目地址。</param>
+        /// <returns>登记期间可借读的源根。首次登记的租约保留到相关实例收尾。</returns>
+        /// <exception cref="ArgumentNullException">资源系统为空。</exception>
+        /// <exception cref="ResourceException">地址或会话无效。未就绪报 InProgress，可改用 <see cref="LoadConfigAsync"/>。</exception>
+        /// <exception cref="InvalidOperationException">不在主线程或登记未通过 <see cref="AddConfig"/> 的校验。</exception>
+        /// <exception cref="ArgumentException">配表中的 Prefab 地址格式无效。</exception>
+        /// <exception cref="OperationCanceledException">取得租约或登记期间装备会话已结束。</exception>
         public static EquipmentsConfig LoadConfig(ResourceSystem resources, ResourceAddress address) => Run(() =>
         {
             Admit();
@@ -280,8 +298,15 @@ namespace YLFramework.Equipment
                 "The Equipment config is not loaded. Use LoadConfigAsync: ");
         });
 
-        /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
-        /// <returns>实际登记的配表根。重复取得同一根时不增加登记或移除责任。</returns>
+        /// <summary>加载并登记装备配表。关闭装备管理器会取消本域等待。</summary>
+        /// <param name="resources">由应用保活到相关装备和配表退出后的资源系统。</param>
+        /// <param name="address">目标装备配表的项目地址。</param>
+        /// <returns>成功后得到已登记的源根。加载或登记失败在等待时抛出异常，请求归还未接管的租约。</returns>
+        /// <exception cref="ArgumentNullException">传入的资源系统为空，等待任务时抛出。</exception>
+        /// <exception cref="InvalidOperationException">调用线程无效、管理器正在关闭或配表登记被拒绝。</exception>
+        /// <exception cref="ResourceException">地址、资源会话或配表加载失败。</exception>
+        /// <exception cref="OperationCanceledException">等待或登记期间本域会话已结束。</exception>
+        /// <exception cref="ArgumentException">配表中的 Prefab 地址格式无效。</exception>
         public static async Task<EquipmentsConfig> LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             Admit();
@@ -304,11 +329,15 @@ namespace YLFramework.Equipment
             return true;
         });
 
-        /// <summary>按登记时的资产名称查找配表，未命中或资产已销毁时返回 null。</summary>
+        /// <summary>按登记时的资产名称借读装备配表。</summary>
+        /// <param name="name">区分大小写的资产名称，不使用显示名。</param>
+        /// <returns>已登记的有效源根。名称为 null、未命中或根已销毁时返回 null。</returns>
         public static EquipmentsConfig GetConfig(string name) =>
             name != null && _configs.TryGetValue(name, out var config) && config.Root ? config.Root : null;
 
-        /// <summary>查询已登记配表中的共享装备定义，不创建实例；未找到时返回 null。</summary>
+        /// <summary>查询已登记的共享装备定义，不创建实例。</summary>
+        /// <param name="id">要查找的装备业务 ID。</param>
+        /// <returns>仍与登记槽位和创建参数相符的源定义。未找到、已失效或不再相符时返回 null。</returns>
         public static EquipmentConfigData GetEquipmentInfo(int id) => Find(id, out _);
 
         /// <summary>运行查询只核对登记时的槽位、ID 与创建参数，改变定义后须重新登记。</summary>
@@ -338,10 +367,14 @@ namespace YLFramework.Equipment
         }
 
         /// <summary>按登记名称撤销配表并收尾依赖装备，名称未命中时不处理。</summary>
+        /// <param name="name">登记时的资产名。根已销毁时无法按名称查到，仍持有原引用可用实例重载。</param>
+        /// <exception cref="AggregateException">取消创建、卸装或归还时出现错误。</exception>
         public static void RemoveConfig(string name) => RemoveConfig(GetConfig(name));
 
         /// <summary>撤销配表并卸下依赖实例，自有实例归还、外部实例仅解除挂接。</summary>
-        /// <remarks>清理错误汇总抛出，已执行的通知和业务变化不回滚。</remarks>
+        /// <param name="root">原登记根的引用。未登记时无操作。</param>
+        /// <remarks>同时取消依赖该根的 Prefab 等待。先撤销登记，再卸装，最后归还所持租约。</remarks>
+        /// <exception cref="AggregateException">取消创建或收尾时出现错误。已执行的通知和业务变化不会回滚。</exception>
         public static void RemoveConfig(EquipmentsConfig root) => Run(() =>
         {
             var config = _configs.Values.FirstOrDefault(candidate => ReferenceEquals(candidate.Root, root));
@@ -404,12 +437,30 @@ namespace YLFramework.Equipment
         /// <summary>取得未挂接的自有装备并调用 OnLoaded；Asset 模式只使用已加载 Prefab，冷资源明确抛 InProgress。</summary>
         /// <param name="equipmentId">已登记的装备定义 ID；Asset 冷资源使用 CreateEquipmentAsync，Script 模式不加载资源。</param>
         /// <returns>引用共享定义的运行实例；创建、组件检查或生命周期失败时抛出异常。</returns>
+        /// <remarks>使用后调用 <see cref="DestroyEquipment"/> 归还，或交由默认卸装流程归还。</remarks>
+        /// <exception cref="ResourceException">资源系统无法提供 Prefab。尚未就绪时错误类型为 InProgress。</exception>
+        /// <exception cref="InvalidOperationException">定义失效、管理器关闭中、资源系统未启动、Prefab 根组件数量不符，或初始化中实例失效。</exception>
+        /// <exception cref="AggregateException">多个操作或清理步骤同时失败。</exception>
         public static IEquipment CreateEquipment(int equipmentId) => Run(() => CreateEquipmentCore(equipmentId));
 
-        /// <summary>先异步取得 Prefab，再使用正式 Rent 复用路径；配表关闭取消本次等待，不返回静默 null。</summary>
+        /// <summary>创建自有装备并调用 OnLoaded。Asset 模式先异步取得 Prefab，Script 模式直接从池取得实例。</summary>
+        /// <param name="equipmentId">已登记且创建参数未改变的装备 ID。</param>
+        /// <returns>成功后取得自有实例，使用结束时调用 <see cref="DestroyEquipment"/>。创建失败在等待时抛出异常。</returns>
+        /// <exception cref="OperationCanceledException">等待 Prefab 时关闭本域、移除配表，或交付时原登记已被替换。</exception>
+        /// <exception cref="ResourceException">Prefab 加载或实例取得失败。</exception>
+        /// <exception cref="InvalidOperationException">定义失效、管理器关闭中、资源系统未启动、Prefab 根组件数量不符，或初始化中实例失效。</exception>
+        /// <exception cref="AggregateException">多个操作或清理步骤同时失败。</exception>
         public static Task<IEquipment> CreateEquipmentAsync(int equipmentId) => CreateAsync(equipmentId, null, false);
 
-        /// <summary>先异步取得 Prefab 再创建并挂接；宿主或配表关闭取消等待，许可拒绝仍按同步合同返回 null。</summary>
+        /// <summary>先校验宿主，再创建并尝试挂接。Asset 模式可等待尚未加载的 Prefab。</summary>
+        /// <param name="equipper">接收装备的有效宿主，须持有已初始化的稳定列表。</param>
+        /// <param name="equipmentId">已登记的装备定义 ID。</param>
+        /// <returns>挂接成功后交付实例。许可拒绝或挂接未成功时归还本次实例并返回 null。创建和回调异常由等待方接收。</returns>
+        /// <exception cref="ArgumentException">宿主无效或未初始化装备列表。</exception>
+        /// <exception cref="OperationCanceledException">等待 Prefab 时关闭本宿主或装备域、移除配表，或交付时原登记已被替换。</exception>
+        /// <exception cref="ResourceException">Prefab 加载或实例取得失败。</exception>
+        /// <exception cref="InvalidOperationException">宿主或装备域正在关闭、定义无效、创建条件不符或挂接时违反生命周期约束。</exception>
+        /// <exception cref="AggregateException">多个操作或清理步骤同时失败。</exception>
         public static Task<IEquipment> CreateAndEquipAsync(IEquippable equipper, int equipmentId) => CreateAsync(equipmentId, equipper, true);
 
         private static async Task<IEquipment> CreateAsync(int equipmentId, IEquippable host, bool equip)
@@ -430,6 +481,7 @@ namespace YLFramework.Equipment
 
             var resources = ResourceSystem.Current ??
                 throw new InvalidOperationException("Initialize ResourceSystem before creating Asset equipment.");
+            // 等待期间配表可能被移除。有根租约时先增持，返回后再核对原登记，避免把旧 Prefab 用在同 ID 的新定义上。
             using var configPin = config.Lease?.Retain("Equipment.PendingCreation");
             using var request = resources.AcquireAssetAsync<GameObject>(
                 new ResourceAddress(data.projectName, data.assetName));
@@ -555,7 +607,11 @@ namespace YLFramework.Equipment
         /// <summary>在宿主许可后挂接装备；外部传入且非本管理器创建的实例只借用，不触发加载或卸载钩子。</summary>
         /// <param name="equipper">有效且持有稳定、已初始化装备列表的宿主。</param>
         /// <param name="equipment">有效且未归还的装备实例；同一引用不能同时属于两个宿主。</param>
-        /// <returns>回调后仍有效的挂接结果；无效输入、过渡重入或回调异常会抛错，而非返回状态。</returns>
+        /// <returns>成功返回 Success，实例已挂接时为 AlreadyEquipped，宿主拒绝或挂接被取消时为 CannotEquip。</returns>
+        /// <remarks>按实例引用判断重复，同 ID 的不同实例可以同时装备。若仅因宿主拒绝而失败，自有实例仍由调用方保留或归还。</remarks>
+        /// <exception cref="ArgumentException">宿主或装备无效，或宿主列表未初始化。</exception>
+        /// <exception cref="InvalidOperationException">正在关闭、实例已归还或处于挂接或卸装流程，或宿主在许可检查中替换了列表。</exception>
+        /// <exception cref="AggregateException">多个操作或清理步骤同时失败。</exception>
         public static EquipState Equip(IEquippable equipper, IEquipment equipment) => Run(() =>
         {
             Admit();
@@ -615,6 +671,7 @@ namespace YLFramework.Equipment
             try
             {
                 var canEquip = equipper.CanEquip(equipment);
+                // 外部对象的许可回调可改用另一份定义。再次捕获实际依赖，防止把正在退出的配表挂到宿主上。
                 if (IsAlive(equipment))
                 {
                     CaptureDefinition(record);
@@ -669,6 +726,11 @@ namespace YLFramework.Equipment
         /// <param name="equipper">接收装备的宿主。</param>
         /// <param name="equipmentId">已登记的装备定义 ID。</param>
         /// <returns>成功挂接的实例；许可拒绝或回调取消时返回 null，异常在清理后继续抛出。</returns>
+        /// <remarks>先创建再校验挂接条件。需要等待 Prefab 时用 <see cref="CreateAndEquipAsync"/>。</remarks>
+        /// <exception cref="ArgumentException">宿主无效或装备列表未初始化。</exception>
+        /// <exception cref="ResourceException">资源系统无法提供 Prefab。尚未就绪时错误类型为 InProgress。</exception>
+        /// <exception cref="InvalidOperationException">定义或资源会话不可用、创建条件不符，或挂接时违反生命周期约束。</exception>
+        /// <exception cref="AggregateException">多个操作或清理步骤同时失败。</exception>
         public static IEquipment CreateAndEquip(IEquippable equipper, int equipmentId) => Run(() =>
         {
             var equipment = CreateEquipmentCore(equipmentId, pendingHost: equipper);
@@ -699,6 +761,8 @@ namespace YLFramework.Equipment
         /// <summary>卸下已登记实例，并按选项请求归还；未登记或 null 的实例不处理。</summary>
         /// <param name="equipment">要卸下的运行实例。</param>
         /// <param name="destroy">是否归还自有实例；false 保留它以便再次装备，外部借用实例始终只卸下。</param>
+        /// <remarks>默认归还，即使自有实例尚未穿戴也会归还。传入 false 时由调用方负责以后重装或显式归还。</remarks>
+        /// <exception cref="AggregateException">多个操作或清理步骤同时失败。</exception>
         public static void Unequip(IEquipment equipment, bool destroy = true) => Run(() =>
         {
             if (equipment != null && _records.TryGetValue(equipment, out var record))
@@ -774,6 +838,10 @@ namespace YLFramework.Equipment
         }
 
         /// <summary>卸下并归还本管理器创建的实例；已归还引用不重复处理，有效外部对象会被拒绝。</summary>
+        /// <param name="equipment">要归还的自有实例，可处于已卸下状态。传入 null 时无操作。</param>
+        /// <remarks>调用后立即停止使用该引用。若同一对象已被再次分配，旧引用无法区分两次使用。</remarks>
+        /// <exception cref="InvalidOperationException">传入仍然有效的外部装备。</exception>
+        /// <exception cref="AggregateException">多个操作或清理步骤同时失败。</exception>
         public static void DestroyEquipment(IEquipment equipment) => Run(() =>
         {
             if (equipment == null)
@@ -798,6 +866,8 @@ namespace YLFramework.Equipment
         /// <summary>按挂接版本快照卸下宿主的已登记装备，继续处理其余项后汇总异常。</summary>
         /// <param name="equipper">待处理的宿主，null 时不处理。</param>
         /// <param name="destroy">是否一并归还自有实例；外部借用实例只卸下。</param>
+        /// <remarks>此操作只处理快照中的挂接，不取消在途创建。宿主退出请使用 <see cref="CloseHost"/>。</remarks>
+        /// <exception cref="AggregateException">卸装或归还过程中发生错误。</exception>
         public static void UnequipAll(IEquippable equipper, bool destroy = true) => Run(() =>
         {
             if (equipper == null)
@@ -807,6 +877,7 @@ namespace YLFramework.Equipment
 
             _aggregateReturns = true;
             var errors = new List<Exception>();
+            // 较早的卸装回调可能转交或重新装备后面的实例。即使回到原宿主，也不能拆掉新一轮挂接。
             var records = _records.Values
                 .Where(record => ReferenceEquals(record.Host, equipper))
                 .Select(record => (Record: record, record.Revision))
@@ -829,7 +900,9 @@ namespace YLFramework.Equipment
         });
 
         /// <summary>取消宿主正在进行的装备请求并卸下当前装备，在本轮延迟收尾结束前拒绝再次向它装备。</summary>
-        /// <remarks>自有且已挂接的实例会安排归还，外部实例不转移销毁责任；本方法不会销毁宿主。</remarks>
+        /// <param name="equipper">正在退出的宿主。传入 null 或重入关闭同一宿主时无操作。</param>
+        /// <remarks>仅取消此宿主等待中的 Prefab 请求。已挂接的自有实例会归还，外部实例只卸下。先前卸下并保留的自有实例需另行归还。</remarks>
+        /// <exception cref="AggregateException">取消请求、卸装或归还出现错误。</exception>
         public static void CloseHost(IEquippable equipper) => Run(() =>
         {
             if (equipper == null || !_closingHosts.Add(equipper))
@@ -875,6 +948,8 @@ namespace YLFramework.Equipment
         });
 
         /// <summary>撤销全部配表并收尾装备、对象池及所持租约；逐项清理后汇总错误，不回滚业务副作用。</summary>
+        /// <remarks>取消本域内等待中的配表和 Prefab 请求。外部实例只卸下，已卸下并保留的自有实例也会归还。</remarks>
+        /// <exception cref="AggregateException">取消、卸装、清理对象池或归还租约时发生错误。</exception>
         public static void Shutdown() => Run(() =>
         {
             if (_isStopping)
@@ -922,6 +997,7 @@ namespace YLFramework.Equipment
             var aggregate = false;
             try
             {
+                // 卸载回调仍可读取共享定义，也可能追加其他归还请求。先清空实例队列，每释放一个根后再看是否又有实例等待处理。
                 while (_pendingReturns.Count != 0 || _retiredConfigs.Count != 0)
                 {
                     while (_pendingReturns.Count != 0)
@@ -948,6 +1024,7 @@ namespace YLFramework.Equipment
                         _records.Remove(record.Value);
                         _returnedEquipment.Remove(record.Value);
                         _returnedEquipment.Add(record.Value, _returnedMarker);
+                        // 清理抛错的对象可能还带着上次穿戴的业务状态，丢弃它，避免下一次创建时被复用。
                         var shouldDiscard = record.ShouldDiscard || cleanup.Count != 0;
                         if (record.Lease != null)
                         {

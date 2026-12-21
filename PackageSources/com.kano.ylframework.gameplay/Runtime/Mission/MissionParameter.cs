@@ -7,15 +7,13 @@ using YLFramework.Foundation;
 
 namespace YLFramework.Mission
 {
-    /// <summary>
-    /// 任务参数类型
-    /// </summary>
+    /// <summary>选择管理器读写入口和任务条件的比较规则。</summary>
     public enum MissionParamType
     {
         /// <summary>以浮点数参与比较的参数。</summary>
         [InspectorName(nameof(Float))]
         Float,
-        /// <summary>条件比较时四舍五入为整数的参数，底层仍使用浮点数保存。</summary>
+        /// <summary>底层以浮点数保存，条件比较前用 Mathf.RoundToInt 取整，中点取偶数。</summary>
         [InspectorName(nameof(Int))]
         Int,
         /// <summary>由管理器以 0 和 1 表达假、真的参数。</summary>
@@ -33,17 +31,13 @@ namespace YLFramework.Mission
 
         #region 字段
 
-        /// <summary>
-        /// 参数名称
-        /// </summary>
+        /// <summary>当前任务配表内唯一的参数名。条件按名称引用，登记期间保持不变。</summary>
         [Tooltip("参数名称")]
         [Header("参数名称")]
         [YLFramework.Excel.ExcelScriptableObjectId]
         public string name;
 
-        /// <summary>
-        /// 参数类型
-        /// </summary>
+        /// <summary>决定读写入口和比较规则。改变定义后须重新登记才能更新运行副本。</summary>
         [Tooltip("参数类型")]
         [Header("参数类型")]
         public MissionParamType type;
@@ -61,17 +55,13 @@ namespace YLFramework.Mission
         [Header("仅允许增大值")]
         [JsonProperty("only_can_set_larger"), global::YLFramework.Excel.ExcelColumnName("only_can_set_larger")] public bool onlySetLarger = false;
 
-        /// <summary>
-        /// 参数描述
-        /// </summary>
+        /// <summary>在参数列表和条件选择器中展示或搜索的说明。</summary>
         [Tooltip("参数描述")]
         [Header("参数描述")]
         [TextArea]
         [JsonProperty("des"), global::YLFramework.Excel.ExcelColumnName("des")] public string description;
 
-        /// <summary>
-        /// 自定义数据
-        /// </summary>
+        // 字符串条目随配置复制，任务运行值和订阅则另行初始化。
         [SerializeField]
         [Tooltip("自定义数据")]
         [Header("自定义数据")]
@@ -81,9 +71,6 @@ namespace YLFramework.Mission
 
         #region 事件
 
-        /// <summary>
-        /// 内部使用的事件
-        /// </summary>
         [NonSerialized] private EventChannel<MissionParameter> _changes;
         private int _version;
         /// <summary>用于识别参数更新或重置后旧通知的版本。</summary>
@@ -91,10 +78,8 @@ namespace YLFramework.Mission
         /// <summary>登记条件使用的内部通知，返回需由条件释放的订阅凭据。</summary>
         internal IUnregister RegisterChanged(Action<MissionParameter> callback) => (_changes ??= new EventChannel<MissionParameter>()).Register(callback);
 
-        /// <summary>
-        /// 值改变的事件
-        /// </summary>
-        /// <remarks>内部条件通知之后调用；若其间参数被再次写入或重置，则跳过旧版本的本次通知。</remarks>
+        /// <summary>内部条件通知返回后，以当前参数为实参同步通知业务监听者。</summary>
+        /// <remarks>若其间发生另一次会推进版本的写入或重置，则跳过旧通知。订阅方退出时应退订，重置时会清空委托。</remarks>
         [Tooltip("值改变的事件")]
         [JsonIgnore]
         public Action<MissionParameter> ValueChanged;
@@ -103,10 +88,8 @@ namespace YLFramework.Mission
 
         #region 属性
 
-        /// <summary>
-        /// 当前参数的值
-        /// </summary>
-        /// <remarks>相同值不通知；先更新值和版本，再同步通知条件与业务订阅，不限制类型、范围或写入策略。</remarks>
+        /// <summary>当前运行值。直接赋值绕过管理器的类型、任务状态和增量限制。</summary>
+        /// <remarks>值不变时不通知。值变化后先同步通知条件，再尝试通知业务监听者。</remarks>
         public float Value
         {
             get
@@ -147,6 +130,7 @@ namespace YLFramework.Mission
         }
 
         /// <summary>独立复制配置与自定义数据，不复制运行值、监听或通知状态。</summary>
+        /// <returns>保留名称、类型和写入约束的新参数。自定义字符串列表独立，运行值为零且无订阅。</returns>
         public MissionParameter CloneConfiguration()
         {
             var clone = (MissionParameter)MemberwiseClone();
@@ -158,11 +142,9 @@ namespace YLFramework.Mission
             return clone;
         }
 
-        /// <summary>
-        /// 是否包含自定义数据
-        /// </summary>
-        /// <param name="customData">自定义数据</param>
-        /// <returns>非空输入在自定义数据列表中存在时为 true。</returns>
+        /// <summary>在自定义字符串列表中检查完全匹配的条目。</summary>
+        /// <param name="customData">要查找的字符串，区分大小写。</param>
+        /// <returns>存在匹配时为 true。输入为 null、空字符串或列表缺失时为 false。</returns>
         public bool ContainsCustomData(string customData)
         {
             if (string.IsNullOrEmpty(customData))
@@ -181,6 +163,7 @@ namespace YLFramework.Mission
 
 
         /// <summary>直接保存运行值，不推进版本、不通知订阅，也不重算条件状态。</summary>
+        /// <param name="v">直接写入的浮点值，忽略参数类型和管理器的写入限制。</param>
         public void SetValueWithoutNotify(float v)
         {
             this._value = v;

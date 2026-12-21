@@ -23,7 +23,7 @@ namespace YLFramework.Integrations.HybridCLR
     /// <summary>代码加载结果；持有程序集引用不表示拥有可卸载的代码实例。</summary>
     public sealed class HybridCLRLoadResult
     {
-        /// <summary>本次入口对应的 Resource 项目身份。</summary>
+        /// <summary>本次加载结果所属的 Resource 项目标识。</summary>
         public string ProjectId
         {
             get; internal set;
@@ -48,6 +48,7 @@ namespace YLFramework.Integrations.HybridCLR
     }
 
     /// <summary>可供协程等待的代码加载请求；终态保留原始异常，不支持取消。</summary>
+    /// <remarks>同一加载器对同一地址并发调用时共享请求。公开完成通知先于内部 Module 续接，代码完成时模块可能尚未启动。</remarks>
     public sealed class HybridCLRLoadRequest : CustomAsyncOperation<HybridCLRLoadRequest>
     {
         private readonly List<Action<HybridCLRLoadRequest>> _continuations = new List<Action<HybridCLRLoadRequest>>();
@@ -67,7 +68,7 @@ namespace YLFramework.Integrations.HybridCLR
         {
             get; private set;
         }
-        /// <summary>请求显式指定的 Resource 项目身份。</summary>
+        /// <summary>发起代码加载时指定的 Resource 项目标识。</summary>
         public string ProjectId
         {
             get; internal set;
@@ -174,6 +175,7 @@ namespace YLFramework.Integrations.HybridCLR
     }
 
     /// <summary>串联代码加载与 Core Module 启动的协程请求，不支持中途取消。</summary>
+    /// <remarks>完成后仍会保留模块引用。若要关闭本轮模块，先核对 IsCurrent，避免误关外部重启的新一轮。</remarks>
     public sealed class HybridCLRModuleRequest : CustomAsyncOperation<HybridCLRModuleRequest>
     {
         internal Action Detach;
@@ -206,7 +208,7 @@ namespace YLFramework.Integrations.HybridCLR
         {
             get; private set;
         }
-        /// <summary>本启动入口所属的 Resource 项目身份。</summary>
+        /// <summary>启动此模块使用的 Resource 项目标识。</summary>
         public string ProjectId
         {
             get; internal set;

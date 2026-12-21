@@ -16,6 +16,11 @@ namespace YLFramework.Resource
     public sealed partial class ResourceSystem
     {
         /// <summary>异步加载显式地址或官方 Labels；每个 key 都须匹配类型，所有不同 location 都成功才交付。</summary>
+        /// <typeparam name="T">每个键必须匹配的 Unity 资产类型。</typeparam>
+        /// <param name="keys">至少一个非空白地址或标签。按位置合并命中项，不保证标签内部的顺序。</param>
+        /// <param name="cancellation">取消本次批量等待，默认不主动取消。</param>
+        /// <returns>成功时交付须整体归还的独立租约。输入无效、定位歧义或任一资产加载失败时请求失败。</returns>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         /// <remarks>批量输入在调用时冻结。不返回部分结果；取消只退出自己的等待，已开始的官方操作仍须排空。</remarks>
         public ResourceRequest<AssetBatchLease<T>> AcquireBatchAsync<T>(IEnumerable<string> keys, CancellationToken cancellation = default) where T : Object
         {
@@ -81,7 +86,7 @@ namespace YLFramework.Resource
                         if (identities.TryGetValue(identity, out var first))
                         {
 #if UNITY_EDITOR
-                            // Fast Mode creates plain AssetDatabase locations per lookup key. A custom ID transform can distinguish their references.
+                            // Fast Mode 可能按键创建等价的 AssetDatabase 位置。若有自定义 ID 转换，它能按引用区分这些位置，不能合并。
                             if (location.ProviderId == typeof(AssetDatabaseProvider).FullName &&
                                 first.GetType() == typeof(ResourceLocationBase) && location.GetType() == typeof(ResourceLocationBase) &&
                                 first.PrimaryKey == location.PrimaryKey && first.Data == null && location.Data == null &&

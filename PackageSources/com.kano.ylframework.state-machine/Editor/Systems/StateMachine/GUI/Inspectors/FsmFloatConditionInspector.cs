@@ -11,7 +11,6 @@ namespace YLFramework.Editor.StateMachine
         private Rect _leftRect;
         private Rect _rightRect;
 
-        //private GUIContent tempContent = new GUIContent();
 
         /// <summary>绘制浮点比较菜单和目标字段，通过条件工厂提交变化，不限制运行时已有比较类型。</summary>
         /// <param name="rect">比较和目标输入的组合区域。</param>
@@ -23,7 +22,6 @@ namespace YLFramework.Editor.StateMachine
             _leftRect.Set(rect.x, rect.y, rect.width / 2, rect.height);
             _rightRect.Set(rect.x + rect.width / 2, rect.y, rect.width / 2, rect.height);
 
-            //tempContent.text = condition.compareType.ToString();
             if (EditorGUI.DropdownButton(_leftRect, new GUIContent(GetComparisonLabel(condition.compareType)), FocusType.Keyboard))
             {
 

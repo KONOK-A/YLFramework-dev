@@ -5,8 +5,11 @@ using UnityEngine.UI;
 
 namespace YLFramework.Core
 {
-    /// <summary>Module 拥有的独立 UI 表现会话。复用 View/Model/事件/释放，不承担业务所有权。</summary>
-    /// <remarks>首次打开先执行 OnLoaded，再执行 OnOpen。有效 Single 重开复用原会话。</remarks>
+    /// <summary>由模块管理的窗口会话。实现无参窗口时继承 Panel，有展示数据时继承 Panel&lt;TArgs&gt;。</summary>
+    /// <remarks>
+    /// 首次打开先执行 OnLoaded，再执行 OnOpen。Single 重开只更新展示，展示参数预检失败时保留原展示。
+    /// 若重开时 OnOpen 抛错，框架会关闭仍由本次操作持有的原会话。Awake、排序和可见性钩子的基类实现均为空。
+    /// </remarks>
     public abstract class PanelBase : View
     {
         [SerializeField] private PanelConfig settings = PanelConfig.Default;
@@ -24,6 +27,7 @@ namespace YLFramework.Core
         /// <summary>当前有效配置的值副本；关闭后不能通过它修改旧会话。</summary>
         public PanelConfig EffectiveSettings => _effective;
         /// <summary>本次 OnOpen 的目标配置。首开包含 OnLoaded 的合法调整，重开时实际显示在钩子返回后提交。</summary>
+        /// <exception cref="InvalidOperationException">在 OnOpen 调用之外读取。</exception>
         protected PanelConfig OpeningSettings => _openingGeneration != 0 ? _openingSettings :
             throw new InvalidOperationException("OpeningSettings 只能在 OnOpen 数据钩子内读取。");
         /// <summary>当前会话固定的真实根；不会因 Module 重新绑定而迁移。</summary>
@@ -38,13 +42,14 @@ namespace YLFramework.Core
         }
         /// <summary>由根统一生成的只读顺序，不是业务 Priority。</summary>
         public int SortingOrder => Canvas ? Canvas.sortingOrder : 0;
-        /// <summary>当前有效会话实际可见；Hide、根暂停或完整覆盖时为 false。</summary>
+        /// <summary>当前会话是否可见。隐藏、根暂停或因完整覆盖而停绘时为 false。</summary>
         public bool IsVisible => PanelManager.IsVisible(this);
         /// <summary>标准 UGUI 输入是否被本会话的可见性或同根更高模态阻挡；不接管游戏 ActionMap。</summary>
         public bool IsInputBlocked => PanelManager.IsInputBlocked(this);
         /// <summary>有效导航焦点候选，不等于 EventSystem 的实际选择。</summary>
         public bool HasFocus => this && IsLoaded && Session != null && PanelManager.GetFocusedPanel(Root) == this;
         /// <summary>同根最高的有效可见且参与 Top 的 Panel；模态阻挡本身不排除 Top。</summary>
+        /// <returns>当前窗口是本根中排序最高的可见参与者时为 true。未加载或已关闭时为 false。</returns>
         public bool IsTop() => this && IsLoaded && Session != null && PanelManager.GetTopPanel(Root) == this;
 
         internal PanelConfig Defaults => settings;
@@ -109,6 +114,7 @@ namespace YLFramework.Core
         internal bool HasPendingOpen => _pendingOpenGenerations != null && _pendingOpenGenerations.Count != 0;
 
         /// <summary>捕获当前展示。Hide、Show 和显示设置变更保留该句柄，成功重开或关闭会使它失效。</summary>
+        /// <returns>在 OnOpen 中取得的是待提交的展示句柄，成功提交后才有效。没有当前展示时返回无效句柄。</returns>
         public PanelHandle CaptureHandle() => new PanelHandle(this, Session,
             _openingGeneration != 0 ? _openingGeneration : _openGeneration);
 
@@ -116,12 +122,19 @@ namespace YLFramework.Core
             session != null && ReferenceEquals(Session, session) && IsLoaded && Module != null && Module.State != ModuleState.Closing;
 
         /// <summary>保留会话和事件，仅撤销显示意图；不重新初始化、不触发 OnOpen。</summary>
+        /// <exception cref="InvalidOperationException">当前窗口正在执行 OnOpen。</exception>
         public void Hide() => PanelManager.SetVisible(this, false);
         /// <summary>恢复显示意图，仍受根、覆盖和模态规则约束；不能复活已结束会话。</summary>
+        /// <exception cref="InvalidOperationException">当前窗口正在执行 OnOpen。</exception>
         public void Show() => PanelManager.SetVisible(this, true);
         /// <summary>仅在同 Layer、Modal 分组和 Priority 内置顶。</summary>
+        /// <exception cref="InvalidOperationException">当前窗口正在执行 OnOpen。</exception>
         public void BringToFront() => PanelManager.BringToFront(this);
-        /// <summary>原子修改五个显示字段；不改变根、owner、来源、实例模式或缓存策略，不调用 OnOpen。</summary>
+        /// <summary>预检后更新当前会话的显示配置，切层时保留局部布局，不重新调用 OnOpen。</summary>
+        /// <param name="changes">只允许覆盖层、优先级、模态、完整覆盖和 Top 参与资格。未设置的字段保留当前值。</param>
+        /// <exception cref="ArgumentException">指定了实例模式或缓存策略。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">图层或生成的排序值超出可用范围。</exception>
+        /// <exception cref="InvalidOperationException">当前窗口正在执行 OnOpen，或根结构无效。</exception>
         public void UpdateDisplay(PanelOverrides changes) => PanelManager.UpdateDisplay(this, changes);
 
         /// <summary>拒绝 OnOpen 对当前会话追加显示命令，避免覆盖本次打开尚未提交的意图。</summary>
@@ -158,6 +171,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>生成顺序变化通知。自身准备阶段的异常使打开失败，其他会话的观察异常单独报告。</summary>
+        /// <param name="sortingOrder">当前 Canvas 的实际排序值，首次准备和之后排序变化时传入。</param>
         protected virtual void OnSortingOrderChange(int sortingOrder)
         {
         }

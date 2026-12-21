@@ -144,7 +144,7 @@ namespace YLFramework.Core
                 }
             }
 
-            /// <summary>复核 owner、根、来源和资源；在 lease 的外部 getter 重入后再检查中断记录。</summary>
+            /// <summary>复核模块、根、来源和资源。读取外部租约的属性可能引发重入，返回后须再检查中断记录。</summary>
             internal void Validate()
             {
                 RequirePending();
@@ -432,6 +432,7 @@ namespace YLFramework.Core
 
             internal void Invalidate(string message)
             {
+                // 展示可能已经提交但还没有交付。此时窗口一旦关闭，等待者就不能再收到成功句柄。
                 if (!IsPending && Status != PanelOpenStatus.Succeeded)
                 {
                     return;

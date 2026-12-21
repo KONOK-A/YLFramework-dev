@@ -10,9 +10,9 @@ namespace YLFramework.Actions
     /// </summary>
     /// <remarks>
     /// 创建动作不会自动执行，需调用 Start、StartCurrentScene 或 StartGlobal。
-    /// 标准执行器在动作完成或取消后负责清理回收，不应继续使用旧动作或控制器引用。
-    /// 仅创建或手动 Execute 的动作不由执行器接管，调用方仍需负责 Deinit。
-    /// 全局宿主及消息仅供运行时主线程使用。
+    /// 动作交给标准执行器后，由执行器在完成或取消时清理。需要稍后控制时请保存 ActionHandle。
+    /// 只创建或手动 Execute 的动作仍由调用方负责 Deinit。
+    /// 在 Unity 运行时主线程借用全局事件，以注册返回的句柄退订。监听抛错会中断该消息的后续监听，Shutdown 统一结束事件。
     /// </remarks>
     public partial class ActionKit
     {
@@ -45,16 +45,17 @@ namespace YLFramework.Actions
         }
 
         /// <summary>创建等待指定秒数后调用回调的动作。</summary>
-        /// <param name="seconds">等待时长，使用执行器传入的时间增量累计。</param>
-        /// <param name="callback">等待结束时调用的回调，取消时不调用。</param>
+        /// <param name="seconds">有限的等待秒数。每步先检查已有累计时间再累加，非正时在启动后的首次更新完成。</param>
+        /// <param name="callback">检测到等待结束时同步调用的可选回调，取消不触发。</param>
         /// <returns>未启动的延迟动作。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">时长为 NaN 或无穷大。</exception>
         public static IAction Delay(float seconds, Action callback)
         {
             return global::YLFramework.Actions.Delay.Allocate(seconds, callback);
         }
 
         /// <summary>创建按加入顺序执行子动作的组合；即时完成的子动作可在同次推进中连续执行。</summary>
-        /// <returns>可通过 Append 或组合扩展添加子动作的序列。</returns>
+        /// <returns>尚未启动的序列。空序列启动即完成，切换子动作时不传递剩余时间。</returns>
         public static ISequence Sequence()
         {
             return global::YLFramework.Actions.Sequence.Allocate();
@@ -71,6 +72,7 @@ namespace YLFramework.Actions
 
         /// <summary>创建等待 Unity 全局帧计数增加一帧后，在首次执行中调用回调的动作。</summary>
         /// <param name="onNextFrame">跨过一个 Unity 帧后、下一次执行动作时调用的回调。</param>
+        /// <returns>尚未启动的帧等待动作。暂停执行不会暂停 Unity 帧计数。</returns>
         public static IAction NextFrame(Action onNextFrame)
         {
             return global::YLFramework.Actions.DelayFrame.Allocate(1, onNextFrame);
@@ -79,16 +81,19 @@ namespace YLFramework.Actions
         /// <summary>创建在指定时长内从 a 线性插值到 b 的动作。</summary>
         /// <param name="a">起始值。</param>
         /// <param name="b">结束值。</param>
-        /// <param name="duration">插值时长，单位为秒。</param>
-        /// <param name="onLerp">接收启动和更新时的插值结果。</param>
-        /// <param name="onLerpFinish">正常插值结束时的回调。</param>
+        /// <param name="duration">有限的插值秒数。非正时先输出起点，启动后的首次更新再输出终点。</param>
+        /// <param name="onLerp">可选的插值回调，在启动时接收起点、更新时接收当前值。</param>
+        /// <param name="onLerpFinish">输出终点后仍属本轮执行才调用的可选回调。</param>
+        /// <returns>尚未启动的插值动作。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">时长为 NaN 或无穷大。</exception>
         public static IAction Lerp(float a, float b, float duration, Action<float> onLerp, Action onLerpFinish = null)
         {
             return global::YLFramework.Actions.Lerp.Allocate(a, b, duration, onLerp, onLerpFinish);
         }
 
         /// <summary>创建在 OnStart 中调用一次回调并立即完成的动作。</summary>
-        /// <param name="callback">启动时调用的回调。</param>
+        /// <param name="callback">启动时同步调用。传入 null 则直接完成。</param>
+        /// <returns>尚未执行回调的动作。交给标准执行器时可能在 Start 返回前就完成。</returns>
         public static IAction Callback(Action callback)
         {
             return CallbackAction.Allocate(callback);
@@ -97,21 +102,24 @@ namespace YLFramework.Actions
         /// <summary>创建在启动后的更新中检查条件、满足后完成的动作。</summary>
         /// <param name="condition">每次更新检查的条件；首次 OnStart 不检查。</param>
         /// <param name="onCondition">条件满足时调用的回调。</param>
+        /// <returns>尚未启动的条件等待动作。条件为 false 时继续等待下一次更新。</returns>
+        /// <exception cref="ArgumentNullException">条件委托为 null。</exception>
         public static IAction Condition(Func<bool> condition, Action onCondition = null)
         {
             return ConditionAction.Allocate(condition, onCondition);
         }
 
         /// <summary>创建重复执行子序列的组合。</summary>
-        /// <param name="repeatCount">正数表示总轮数，-1 和 0 表示无限重复；小于 -1 时抛 ArgumentOutOfRangeException。</param>
-        /// <returns>可添加子动作的重复组合。</returns>
+        /// <param name="repeatCount">正数表示总轮数，-1 和 0 均表示无限重复。</param>
+        /// <returns>可追加子动作的重复组合。每轮结束后等下一次推进再开始新一轮。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">总轮数小于 -1。</exception>
         public static IRepeat Repeat(int repeatCount = -1)
         {
             return global::YLFramework.Actions.Repeat.Allocate(repeatCount);
         }
 
         /// <summary>创建在同次推进中依次更新所有子动作的组合，全部完成后结束。</summary>
-        /// <returns>可添加子动作的并行组合；空组合保留现有不完成行为。</returns>
+        /// <returns>同一线程推进的并行组合。空组合不会自动完成，完成项交换位置后执行顺序可能改变。</returns>
         public static IParallel Parallel()
         {
             return global::YLFramework.Actions.Parallel.Allocate();
@@ -120,6 +128,7 @@ namespace YLFramework.Actions
         /// <summary>创建自定义动作，并立即配置它的生命周期回调。</summary>
         /// <param name="customSetting">配置回调，不代表动作已经启动。</param>
         /// <returns>配置完成、尚未启动的动作。</returns>
+        /// <exception cref="ArgumentNullException">配置委托为 null。</exception>
         public static IAction Custom(Action<ICustomApi<object>> customSetting)
         {
             if (customSetting == null)
@@ -141,6 +150,7 @@ namespace YLFramework.Actions
         /// <typeparam name="TData">自定义动作持有的数据类型。</typeparam>
         /// <param name="customSetting">设置数据和生命周期回调的配置函数。</param>
         /// <returns>配置完成、尚未启动的动作。</returns>
+        /// <exception cref="ArgumentNullException">配置委托为 null。</exception>
         public static IAction Custom<TData>(Action<ICustomApi<TData>> customSetting)
         {
             if (customSetting == null)
@@ -160,7 +170,9 @@ namespace YLFramework.Actions
 
         /// <summary>创建等待协程结束的动作；协程由模块全局宿主运行。</summary>
         /// <param name="coroutineGetter">每次动作启动时创建协程枚举器的函数。</param>
-        /// <remarks>仅在运行时主线程使用；取消动作会停止它持有的协程。</remarks>
+        /// <returns>尚未启动的协程动作。暂停动作不会暂停协程，取消或重置则会停止本轮协程。</returns>
+        /// <remarks>请在运行时主线程启动，每轮工厂须返回可用的枚举器。</remarks>
+        /// <exception cref="ArgumentNullException">协程工厂为 null。</exception>
         public static IAction Coroutine(Func<IEnumerator> coroutineGetter)
         {
             return CoroutineAction.Allocate(coroutineGetter);
@@ -169,6 +181,8 @@ namespace YLFramework.Actions
         /// <summary>创建等待 Task 成功完成的动作。</summary>
         /// <param name="taskGetter">每次动作启动时取得 Task 的函数。</param>
         /// <remarks>取消动作不取消外部 Task；任务取消或失败会清理动作而不正常完成，失败时记录异常。</remarks>
+        /// <returns>尚未调用任务工厂的观察动作。已完成的任务可在启动时同步标记完成。</returns>
+        /// <exception cref="ArgumentNullException">任务工厂为 null。</exception>
         public static IAction Task(Func<Task> taskGetter)
         {
             return TaskAction.Allocate(taskGetter);

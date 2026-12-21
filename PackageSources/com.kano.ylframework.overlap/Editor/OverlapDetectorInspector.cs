@@ -113,6 +113,7 @@ namespace YLFramework.Editor.Overlap
 
         private void OnEnable()
         {
+            // 预览独占工作区。取消选择或退出播放时，即使 Inspector 仍锁定此对象也应释放私有三维场景。
             EditorApplication.update += AutoSample;
             Selection.selectionChanged += ReleaseUnselectedWorkspace;
             EditorApplication.playModeStateChanged += PlayModeChanged;
@@ -1002,6 +1003,7 @@ namespace YLFramework.Editor.Overlap
 
         internal void SamplePreview()
         {
+            // 只查询选中的子形状，预览不调用检测器 Sample，以免修改已提交接触或触发业务事件。
             ClearPreview();
             if (targets.Length != 1 || !target || EditorUtility.IsPersistent(target) ||
                 !Selection.Contains(Detector.gameObject))
@@ -1060,6 +1062,7 @@ namespace YLFramework.Editor.Overlap
                         }
                         broad = OverlapShape2D.Circle(shape.Center, radius);
                     }
+                    // 原始候选保留原生接触过滤，另一次查询才执行扇区求交、忽略与分组，便于分辨被剔除的对象。
                     var raw = OverlapQuery2D.Query(scene, broad, new OverlapFilter2D(filter.ContactFilter), _raw2D);
                     var accepted = OverlapQuery2D.Query(scene, shape, filter, _accepted2D, _workspace2D);
                     _rawCount = raw.Count;
@@ -1116,6 +1119,7 @@ namespace YLFramework.Editor.Overlap
                         }
                         broad = _workspace3D.BroadShape;
                     }
+                    // 曲面查询先对包围盒取候选。预览中单独保留这些原对象，用来与凸部件筛选后的结果对照。
                     var raw = OverlapQuery3D.Query(scene, broad, new OverlapFilter3D(filter.LayerMask, filter.TriggerInteraction), _raw3D);
                     var accepted = OverlapQuery3D.Query(scene, shape, filter, _accepted3D, _workspace3D);
                     _rawCount = raw.Count;
@@ -1208,6 +1212,7 @@ namespace YLFramework.Editor.Overlap
             {
                 var first = shape.FindPropertyRelative("point1");
                 var second = shape.FindPropertyRelative("point2");
+                // 胶囊按两个球帽中心序列化，同时平移两端才能保留原有长度和轴向。
                 Vector3 delta = local - (first.vector3Value * 0.5f + second.vector3Value * 0.5f);
                 first.vector3Value += delta;
                 second.vector3Value += delta;
@@ -1257,6 +1262,7 @@ namespace YLFramework.Editor.Overlap
             Vector3 heightAxis = shape.Kind == OverlapShapeKind3D.Cone ? forward : up;
             float heightFactor = shape.Kind == OverlapShapeKind3D.Cone ? 1 : 0.5f;
             float scale = shape.Radius / old.Radius;
+            // 只反算被拖动的维度。未拖动的值若往返转换，薄环或接近整周的开口可能因浮点舍入而失效。
             float radius = radiusPoint.HasValue ? Vector3.Dot(radiusPoint.Value - baseCenter, radial) / scale : old.Radius;
             float height = heightPoint.HasValue ? Vector3.Dot(heightPoint.Value - shape.Center, heightAxis) / (heightFactor * scale) : old.Height;
             float inner = old.InnerRadius, angle = old.AngleDegrees;
@@ -1282,7 +1288,7 @@ namespace YLFramework.Editor.Overlap
             double determinant = a * d - b * c;
             double norm = Math.Max(Math.Abs(a) + Math.Abs(b), Math.Abs(c) + Math.Abs(d));
             double adjugateNorm = Math.Max(Math.Abs(d) + Math.Abs(b), Math.Abs(c) + Math.Abs(a));
-            // Relative inverse conditioning for float matrix inputs, independent of world scale.
+            // 按矩阵相对条件判断逆变换是否可靠。只看行列式绝对值会把均匀缩小和接近共线混在一起。
             const double tolerance = 8d * 1.1920928955078125e-7d;
             if (!(Math.Abs(determinant) > tolerance * norm * adjugateNorm))
             {

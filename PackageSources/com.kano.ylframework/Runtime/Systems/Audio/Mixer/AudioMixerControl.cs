@@ -17,6 +17,9 @@ namespace YLFramework.Audio
         /// <param name="mixer">由调用方保活的有效 Mixer。</param>
         /// <param name="parameterName">明确的非空白暴露参数名。</param>
         /// <param name="value">有限参数值，不做单位换算。</param>
+        /// <returns>Mixer 接受写入时为 true，原生接口拒绝写入时为 false。</returns>
+        /// <exception cref="ArgumentException">Mixer 不可用，或参数名为 null 或空白。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">参数值不是有限数。</exception>
         public static bool TrySetFloat(AudioMixer mixer, string parameterName, float value)
         {
             ValidateParameter(mixer, parameterName);
@@ -28,6 +31,8 @@ namespace YLFramework.Audio
         /// <param name="mixer">由调用方保活的有效 Mixer。</param>
         /// <param name="parameterName">明确的非空白暴露参数名。</param>
         /// <param name="value">读取的原生参数值；失败时为零。</param>
+        /// <returns>成功读取时为 true。失败时为 false，不能仅凭输出的零值判断。</returns>
+        /// <exception cref="ArgumentException">Mixer 不可用，或参数名为 null 或空白。</exception>
         public static bool TryGetFloat(AudioMixer mixer, string parameterName, out float value)
         {
             ValidateParameter(mixer, parameterName);
@@ -43,6 +48,8 @@ namespace YLFramework.Audio
         /// <summary>解除对暴露参数的显式控制，使其可重新受快照控制，不改变输出路由。</summary>
         /// <param name="mixer">由调用方保活的有效 Mixer。</param>
         /// <param name="parameterName">要清除显式覆盖的非空白暴露参数名。</param>
+        /// <returns>原生接口成功清除参数覆盖时为 true，否则为 false。</returns>
+        /// <exception cref="ArgumentException">Mixer 不可用，或参数名为 null 或空白。</exception>
         public static bool TryClearFloat(AudioMixer mixer, string parameterName)
         {
             ValidateParameter(mixer, parameterName);
@@ -53,6 +60,9 @@ namespace YLFramework.Audio
         /// <param name="mixer">由调用方保活的有效 Mixer。</param>
         /// <param name="parameterName">采用分贝单位的非空白暴露参数名。</param>
         /// <param name="linearVolume">有限的归一化线性音量，零映射至 -80 dB。</param>
+        /// <returns>分贝值写入成功时为 true，原生接口拒绝时为 false。</returns>
+        /// <exception cref="ArgumentException">Mixer 不可用，或参数名为 null 或空白。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">线性音量非有限或超出 0 到 1。</exception>
         public static bool TrySetVolume(AudioMixer mixer, string parameterName, float linearVolume)
         {
             return TrySetFloat(mixer, parameterName, LinearVolumeToDecibels(linearVolume));
@@ -62,6 +72,9 @@ namespace YLFramework.Audio
         /// <param name="mixer">由调用方保活的有效 Mixer。</param>
         /// <param name="parameterName">采用分贝单位的非空白暴露参数名。</param>
         /// <param name="linearVolume">换算后的 [0,1] 音量；失败时为零。</param>
+        /// <returns>成功读取分贝值并完成换算时为 true。读取失败时为 false，输出为零。</returns>
+        /// <exception cref="ArgumentException">Mixer 不可用，或参数名为 null 或空白。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">已读出的分贝值非有限。</exception>
         public static bool TryGetVolume(AudioMixer mixer, string parameterName, out float linearVolume)
         {
             linearVolume = 0f;
@@ -76,6 +89,8 @@ namespace YLFramework.Audio
 
         /// <summary>将有限的 [0,1] 音量换算为分贝，下限为 -80 dB；该下限不保证绝对静音。</summary>
         /// <param name="linearVolume">有限的归一化线性音量。</param>
+        /// <returns>换算后的分贝值，范围为 -80 到 0。零音量及低于下限的结果都返回 -80。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">音量非有限或超出 0 到 1。</exception>
         public static float LinearVolumeToDecibels(float linearVolume)
         {
             ValidateFinite(linearVolume, nameof(linearVolume));
@@ -89,6 +104,8 @@ namespace YLFramework.Audio
 
         /// <summary>将有限分贝值换算为 [0,1] 音量；不高于 -80 dB 的值映射为零。</summary>
         /// <param name="decibels">有限分贝值，正值换算后限幅至一。</param>
+        /// <returns>分贝值不高于 -80 时为零，不低于 0 时为一，中间按振幅比换算。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">分贝值为 NaN 或无穷大。</exception>
         public static float DecibelsToLinearVolume(float decibels)
         {
             ValidateFinite(decibels, nameof(decibels));
@@ -98,6 +115,8 @@ namespace YLFramework.Audio
         /// <summary>立即向快照所属原生 Mixer 提交过渡，不排队调度，也不解除参数覆盖。</summary>
         /// <param name="snapshot">由调用方保活且归属有效 Mixer 的快照。</param>
         /// <param name="duration">有限非负过渡秒数；零表示立即切换。</param>
+        /// <exception cref="ArgumentException">快照或所属 Mixer 不可用。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">过渡秒数为负数或非有限值。</exception>
         public static void TransitionToSnapshot(AudioMixerSnapshot snapshot, float duration)
         {
             if (!snapshot)
@@ -115,6 +134,9 @@ namespace YLFramework.Audio
         /// <param name="snapshots">至少一项且每项均有效的非空快照数组。</param>
         /// <param name="weights">与快照逐项对应的有限非负权重，总和须为正。</param>
         /// <param name="duration">有限非负过渡秒数；零表示立即切换。</param>
+        /// <exception cref="ArgumentNullException">快照或权重数组为 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">时长或任一权重为负数或非有限值。</exception>
+        /// <exception cref="ArgumentException">Mixer 或快照无效、快照归属不符、数组为空或长度不一致，或总权重为零。</exception>
         public static void TransitionToSnapshots(AudioMixer mixer, AudioMixerSnapshot[] snapshots, float[] weights, float duration)
         {
             ValidateMixer(mixer, nameof(mixer));

@@ -10,7 +10,7 @@ using YLFramework.Resource;
 
 namespace YLFramework.Samples.HybridCLR
 {
-    /// <summary>宿主与热更入口共用的样例通信状态，宿主无需静态引用热更类型。</summary>
+    /// <summary>宿主传入项目标识，热更模块回填结果。所有样例实例共享这份状态，应逐次运行。</summary>
     [Preserve]
     public static class HybridCLRExampleState
     {
@@ -31,7 +31,7 @@ namespace YLFramework.Samples.HybridCLR
         }
     }
 
-    /// <summary>显式、应用持有的样例入口。没有自动 Awake/Start，也没有 AOT 到热更类型的静态引用。</summary>
+    /// <summary>由应用持有的示例入口。先在协程中等待 Run，观察版本和预制体标记，退出时等待 CloseAsync。</summary>
     public sealed class HybridCLRExample
     {
         /// <summary>热更入口程序集的精确简单名称。</summary>
@@ -55,7 +55,7 @@ namespace YLFramework.Samples.HybridCLR
         }
         /// <summary>运行状态或组合验证结果，包含模拟标记、异步输出及热更 Prefab 标记。</summary>
         public string Result { get; private set; } = "Not started";
-        /// <summary>实例化后通过热更组件反射取得的标记，不能在 DLL 加载前读取。</summary>
+        /// <summary>最近一次从热更组件成功读取的标记。首次取得前为 null，新一轮加载时可能仍保留旧值。</summary>
         public string PrefabMarker
         {
             get; private set;
@@ -69,12 +69,15 @@ namespace YLFramework.Samples.HybridCLR
         private bool _isStarting;
 
         /// <summary>显式启动资源和热更 Module，等待异步示例后实例化并检查热更脚本 Prefab。</summary>
-        /// <param name="configuration">应用提供的资源配置，须包含所需代码和样例资源。</param>
+        /// <param name="configuration">资源服务策略。未指定目录更新时可传 null，采用默认策略。</param>
         /// <param name="projectId">本次代码及样例资源所在的项目身份。</param>
         /// <param name="compatibilityId">当前原生基座的内容兼容身份。</param>
         /// <param name="startupCatalogId">主动检查更新的官方 Catalog ID。省略时跳过样例的主动检查，初始化仍受 Addressables 设置和缓存影响。</param>
         /// <returns>由应用启动并等待的协程枚举器，不自动在 Awake 或 Start 执行。</returns>
-        /// <remarks>拒绝与本实例尚未关闭的职责重叠；发生异常后调用方仍负责关闭已创建的入口。</remarks>
+        /// <remarks>迭代器在协程首次推进时才执行检查。加载代码后再实例化预制体，才能解析它引用的热更组件。
+        /// 启动抛错时仍需关闭已创建的入口，不能用停止协程代替资源清理。</remarks>
+        /// <exception cref="ArgumentException">指定了空白目录标识或未启用所需的启动更新策略。</exception>
+        /// <exception cref="InvalidOperationException">上轮尚未关闭、热更模块未提供异步结果或预制体缺少预期组件。</exception>
         public IEnumerator Run(ResourceConfiguration configuration, string projectId, string compatibilityId, string startupCatalogId = null)
         {
             if (_isStarting || Startup?.OwnsResourceSystem == true || Loader != null)
@@ -117,6 +120,7 @@ namespace YLFramework.Samples.HybridCLR
                 using var prefab = Startup.Resources.InstantiateAsync(projectId + "/sample/hot-view");
                 yield return prefab;
                 _instance = prefab.TakeResult();
+                // 宿主不静态引用热更组件。按完整类型名从实例上读取版本标记，检查脚本是否确实挂接成功。
                 var behaviour = _instance.GameObject.GetComponents<Component>().SingleOrDefault(c => c && c.GetType().FullName == "YLFramework.Samples.HybridCLR.HotUpdate.ExampleBehaviour");
                 if (!behaviour)
                 {
@@ -136,6 +140,7 @@ namespace YLFramework.Samples.HybridCLR
         /// <remarks>
         /// 不取消启动、不卸载 DLL；实例的延迟销毁仍须排空，运行另一代码版本须重启进程。
         /// </remarks>
+        /// <exception cref="InvalidOperationException">仍在启动、尚未创建启动对象，或加载器还有不能释放的工作。</exception>
         public void CloseCode()
         {
             if (_isStarting || ModuleRequest != null && !ModuleRequest.IsDone)
@@ -148,6 +153,7 @@ namespace YLFramework.Samples.HybridCLR
                 throw new InvalidOperationException("The sample has not started.");
             }
 
+            // 外部可能已关闭并重启同一个模块对象。只有本次请求的登记仍有效时，样例才有权关闭它。
             if (ModuleRequest?.IsCurrent == true && ModuleRequest.Module.State == ModuleState.Running)
             {
                 ModuleRequest.Module.Close();
@@ -160,7 +166,8 @@ namespace YLFramework.Samples.HybridCLR
         }
 
         /// <summary>先关闭样例代码职责，再请求停止本样例拥有的 ResourceStartup。</summary>
-        /// <returns>需由应用等待并检查终态的资源关闭请求。</returns>
+        /// <returns>供应用等待的资源关闭请求。成功时结果为 true，若仍有外部租约，归还后再重试。</returns>
+        /// <exception cref="InvalidOperationException">尚未创建启动对象、启动未结束或加载器无法释放。</exception>
         public ResourceRequest<bool> CloseAsync()
         {
             CloseCode();

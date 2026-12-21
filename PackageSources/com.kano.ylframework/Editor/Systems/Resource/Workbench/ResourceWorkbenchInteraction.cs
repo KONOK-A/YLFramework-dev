@@ -73,6 +73,7 @@ namespace YLFramework.Editor.Resource
 
         internal static void BindPopup(VisualElement popup, VisualElement anchor)
         {
+            // 弹出菜单挂在面板根下，无法从锚点继承输入状态。先同步一次，随后在菜单内切换输入方式时一并更新原窗口。
             SetInput(popup, IsKeyboard(anchor), IsPointer(anchor));
             popup.EnableInClassList(Reduced, IsReduced(anchor));
             BindInput(popup, FindInputScope(anchor) ?? popup);
@@ -103,6 +104,7 @@ namespace YLFramework.Editor.Resource
                     pressed.RegisterCallback<PointerLeaveEvent>(OnTargetLeave);
                 }
             }, TrickleDown.TrickleDown);
+            // 拖出控件或失去指针捕获时未必收到松开事件。按压外观随捕获、焦点和控件生命周期一同结束。
             scope.RegisterCallback<PointerUpEvent>(_ => ClearPress(), TrickleDown.TrickleDown);
             scope.RegisterCallback<PointerCancelEvent>(_ => ClearPress(), TrickleDown.TrickleDown);
             scope.RegisterCallback<PointerCaptureOutEvent>(evt =>

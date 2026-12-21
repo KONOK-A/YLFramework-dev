@@ -25,13 +25,15 @@ namespace YLFramework.Pooling
     }
 
     /// <summary>
-    /// IOfPool 的类型化单例入口，缓存与真实所有权由统一内核负责。
-    /// IsRecycled 仅为领域可观察状态，不是池身份或租用代次。
+    /// 按对象类型共享的池，在借出和归还时分别调用 IOfPool 的准备和清理回调。
+    /// 仅凭 IsRecycled 无法判断对象来自哪个池，也不能区分同一对象的多次借用。
     /// </summary>
+    /// <typeparam name="T">支持借出与回收回调的引用类型，默认通过公开无参构造函数创建。</typeparam>
+    /// <remarks>请串行使用。直接借出的对象须归还原池，通过租约借出的对象须用原租约归还。</remarks>
     public sealed class SafeObjectPool<T> : IPool<T>, IDisposable, ISingleton where T : class, IOfPool, new()
     {
         private readonly ObjectPool<T> _pool;
-        /// <summary>后续冷创建使用的领域工厂；改动不会重新初始化已登记对象。</summary>
+        /// <summary>缓存不足时创建新对象的工厂，替换它不会重新初始化已有对象。</summary>
         private IObjectFactory<T> _objectFactory;
         private static WeakReference<SafeObjectPool<T>> _sessionPool;
 
@@ -59,7 +61,7 @@ namespace YLFramework.Pooling
         /// <summary>按需取得当前类型的池单例；旧池关闭后的新入口不接纳旧池的借出对象。</summary>
         public static SafeObjectPool<T> Instance => SingletonProperty<SafeObjectPool<T>>.Instance;
 
-        /// <summary>装配默认无参工厂与领域生命周期回调，缓存和借用身份交由普通对象池管理。</summary>
+        /// <summary>将 IOfPool 回调接入普通对象池，沿用其缓存和借还检查。</summary>
         private SafeObjectPool()
         {
             _objectFactory = new DefaultObjectFactory<T>();
@@ -69,13 +71,15 @@ namespace YLFramework.Pooling
         /// <summary>当前空闲数量，不包含借出及转换期对象。</summary>
         public int CurStoreCount => _pool.CurStoreCount;
 
-        /// <summary>空闲容量上限，默认20；-1不限、0禁缓存，其他负值非法；缩容不重复OnRecycle。</summary>
+        /// <summary>空闲对象数量上限，默认为 20。-1 表示不限，0 表示不缓存，缩容时不重复调用 OnRecycle。</summary>
+        /// <exception cref="ArgumentOutOfRangeException">容量小于 -1。</exception>
         public int MaxPoolSize
         {
             get => _pool.MaxPoolSize; set => _pool.MaxPoolSize = value;
         }
 
-        /// <summary>替换后续冷创建的工厂，不改变已借用对象的生命周期责任。</summary>
+        /// <summary>替换缓存不足时创建新对象的工厂。已借出的对象仍归还到本池。</summary>
+        /// <inheritdoc cref="ObjectPool{T}.SetObjectFactory"/>
         public void SetObjectFactory(IObjectFactory<T> factory)
         {
             _pool.SetFactoryMethod(Create);
@@ -83,6 +87,7 @@ namespace YLFramework.Pooling
         }
 
         /// <summary>使用委托配置后续冷创建。</summary>
+        /// <inheritdoc cref="ObjectPool{T}.SetFactoryMethod"/>
         public void SetFactoryMethod(Func<T> factoryMethod) => SetObjectFactory(new CustomObjectFactory<T>(factoryMethod));
 
         /// <summary>通过当前领域工厂冷创建对象；未配置工厂时抛出异常，不负责执行取得回调。</summary>
@@ -102,41 +107,56 @@ namespace YLFramework.Pooling
             return item;
         }
 
-        /// <summary>冷/热取得均执行 OnAllocate，成功后才交付对象。</summary>
+        /// <summary>借出新建或复用的对象，OnAllocate 成功后才交给调用方。</summary>
+        /// <inheritdoc cref="ObjectPool{T}.Allocate()"/>
         public T Allocate() => _pool.Allocate();
 
         /// <summary>工厂返回 null 时为 false，工厂及回调异常仍传播。</summary>
+        /// <inheritdoc cref="ObjectPool{T}.TryAllocate"/>
         public bool TryAllocate(out T item) => _pool.TryAllocate(out item);
 
-        /// <summary>以原内核的代次租约取得对象；结束时保留领域钩子及原池责任。</summary>
+        /// <summary>通过租约借出对象，本次归还时仍由原池调用 OnRecycle。</summary>
+        /// <inheritdoc cref="ObjectPool{T}.Rent"/>
         public PoolLease<T> Rent(out T item) => _pool.Rent(out item);
 
         /// <summary>
-        /// 只归还本池借出对象。false 仅表示未缓存，不代表可继续使用或重试；
-        /// 外来对象抛错，重复/转换期归还拒绝，失败对象永久隔离。
+        /// 只归还本池直接借出的对象。即使返回 false，也不能据此继续使用对象或重试。
+        /// 外来对象会引发异常。重复归还或在借还回调内再次归还同一对象会被拒绝，清理失败的对象不再复用。
         /// </summary>
+        /// <inheritdoc cref="ObjectPool{T}.Recycle"/>
         public bool Recycle(T item) => _pool.Recycle(item);
 
         /// <summary>结束借用并执行 OnRecycle，但不缓存；不重复清理已归还对象。</summary>
+        /// <inheritdoc cref="ObjectPool{T}.Discard"/>
         public void Discard(T item) => _pool.Discard(item);
 
         /// <summary>按目标空闲数量预热，默认执行 OnRecycle，返回实际新增缓存数。</summary>
         /// <param name="count">期望的空闲总数，不是本次创建数量；受非负上限裁剪，0容量不创建。</param>
         /// <returns>本次实际新增的缓存数。</returns>
+        /// <exception cref="InvalidOperationException">需要新建对象时没有工厂，或工厂重复提供已登记的引用。</exception>
+        /// <exception cref="ObjectDisposedException">池已关闭。</exception>
         public int Prewarm(int count) => _pool.Prewarm(count);
 
         /// <summary>Raw 只登记及标记空闲，不执行 OnAllocate/OnRecycle。</summary>
         /// <param name="count">期望的空闲总数，不是本次创建数量；受非负上限裁剪，0容量不创建。</param>
         /// <param name="mode">新对象入缓存前是否执行领域回收清理。</param>
         /// <returns>本次实际新增的缓存数。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">预热模式未定义。</exception>
+        /// <exception cref="InvalidOperationException">需要新建对象时没有工厂，或工厂重复提供已登记的引用。</exception>
+        /// <exception cref="ObjectDisposedException">池已关闭。</exception>
         public int Prewarm(int count, PoolPrewarmMode mode) => _pool.Prewarm(count, mode, PrepareRaw);
 
         /// <summary>摘除空闲快照后逐项清理；附加回调错误聚合报告，不触碰借出对象。</summary>
+        /// <param name="itemClearCallback">每个空闲对象永久退出缓存时的附加清理。为 null 时只执行池自身的清理。</param>
+        /// <exception cref="AggregateException">永久清理发生错误，全部尝试后汇总抛出。</exception>
         public void Clear(Action<T> itemClearCallback = null) => _pool.Clear(itemClearCallback);
 
         /// <summary>初始化空闲容量及目标数预热，不限制借出数量。</summary>
         /// <param name="maxSize">空闲缓存上限，-1不限、0禁缓存，其他负值非法。</param>
         /// <param name="initialCount">期望的空闲总数；已有缓存计入目标，非正数不补齐。</param>
+        /// <exception cref="ArgumentOutOfRangeException">容量小于 -1。</exception>
+        /// <exception cref="InvalidOperationException">需要新建对象时没有工厂，或工厂重复提供已登记的引用。</exception>
+        /// <exception cref="ObjectDisposedException">池已关闭。</exception>
         public void Init(int maxSize, int initialCount)
         {
             MaxPoolSize = maxSize;

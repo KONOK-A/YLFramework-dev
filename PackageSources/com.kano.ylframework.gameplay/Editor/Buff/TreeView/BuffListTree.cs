@@ -18,11 +18,12 @@ using BuffTreeState = UnityEditor.IMGUI.Controls.TreeViewState;
 
 namespace YLFramework.Editor.Buff
 {
-    /// <summary>以Buff ID 构建可搜索、重排的平面列表。资产操作仍由配表控制器和归属检查负责。</summary>
+    /// <summary>按 Buff ID 建立可搜索和重排的定义列表。资产操作由配表控制器和归属检查负责。</summary>
     public class BuffListTree : ReorderableTreeView<BuffConfigData>
     {
         private bool _isContextClickItem;
 
+        /// <summary>本列表读写的 Buff 配表。</summary>
         public BuffsConfig BuffsConfig
         {
             get;
@@ -34,7 +35,9 @@ namespace YLFramework.Editor.Buff
         internal int MatchCount => GetRows().Count;
         internal event Action OpenDetails;
 
-        /// <summary>绑定配表及其当前Buff列表，创建后由调用方重载。</summary>
+        /// <summary>绑定 Buff 配表，创建后由调用方重载。</summary>
+        /// <param name="state">由调用窗口保存的树状态，供重建时恢复选择和滚动位置。</param>
+        /// <param name="buffsConfig">提供条目和重排目标的配表。</param>
         public BuffListTree(BuffTreeState state, BuffsConfig buffsConfig)
             : base(buffsConfig, () => buffsConfig.buffs, state)
         {
@@ -43,6 +46,9 @@ namespace YLFramework.Editor.Buff
             showAlternatingRowBackgrounds = true;
         }
 
+        /// <summary>清除旧索引，为有效 Buff 建立可按名称和 ID 检索的行。</summary>
+        /// <param name="root">接收条目的隐藏根节点。</param>
+        /// <param name="datas">源配表中的 Buff 列表，跳过失效引用。</param>
         protected override void OnBuildRoot(BuffRow root, IList<BuffConfigData> datas)
         {
             BuffsConfig.ClearCache();
@@ -59,6 +65,8 @@ namespace YLFramework.Editor.Buff
             }
         }
 
+        /// <summary>按 Buff ID 查找并绘制图标、名称和说明。</summary>
+        /// <param name="args">行 ID、绘制范围和选中状态。</param>
         protected override void RowGUI(RowGUIArgs args)
         {
             var data = BuffsConfig.GetBuffData(args.item.id);
@@ -75,8 +83,13 @@ namespace YLFramework.Editor.Buff
         private static string DisplayName(BuffConfigData data) =>
             string.IsNullOrWhiteSpace(data.buffName) ? "（未命名 Buff）" : data.buffName;
 
+        /// <summary>允许在列表中同时选择多行。</summary>
+        /// <param name="item">当前参与选择的行。</param>
+        /// <returns>始终返回 true。</returns>
         protected override bool CanMultiSelect(BuffRow item) => true;
 
+        /// <summary>选中双击行并请求打开 Buff 详情。</summary>
+        /// <param name="id">双击的 Buff ID。</param>
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id });
@@ -112,6 +125,7 @@ namespace YLFramework.Editor.Buff
             }
         }
 
+        /// <summary>在列表空白处右击时打开创建菜单，条目已处理的右击会跳过。</summary>
         protected override void ContextClicked()
         {
             if (_isContextClickItem)
@@ -125,6 +139,8 @@ namespace YLFramework.Editor.Buff
             menu.ShowAsContext();
         }
 
+        /// <summary>为右击条目或包含它的可见选择提供创建副本和删除操作。</summary>
+        /// <param name="id">右击行的 Buff ID。仅单选时提供资产定位。</param>
         protected override void ContextClickedItem(int id)
         {
             _isContextClickItem = true;
@@ -221,6 +237,8 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>返回给定配置基类及扫描到的派生脚本类型，不过滤抽象类型。</summary>
+        /// <param name="parent">作为筛选起点的 Buff 配置基类。</param>
+        /// <returns>首项为传入基类，其后是扫描到的子类。</returns>
         public static List<Type> GetAllBuffTypes(Type parent)
         {
             var types = YLFramework.Editor.Domain.DomainScriptIndex.DerivedTypes(parent);
@@ -228,6 +246,9 @@ namespace YLFramework.Editor.Buff
             return types;
         }
 
+        /// <summary>将 Buff ID 转成原列表中的位置，供拖动重排。</summary>
+        /// <param name="id">要定位的 Buff ID。</param>
+        /// <returns>首个有效匹配项的零基索引，不存在时为 -1。</returns>
         protected override int GetItemIndex(int id) => BuffsConfig.buffs.FindIndex(data => data && data.id == id);
     }
 }

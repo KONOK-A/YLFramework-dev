@@ -35,6 +35,8 @@ namespace YLFramework.Editor.Equipment
         private bool CanWrite => !EditorApplication.isPlayingOrWillChangePlaymode && EquipmentsConfig;
 
         /// <summary>绑定配表当前列表并建立初始行；窗口停用或切表时须 Dispose 以解除基类订阅。</summary>
+        /// <param name="state">由调用窗口保存的树状态，供重建时恢复选择和滚动位置。</param>
+        /// <param name="root">提供装备条目并接收重排结果的源配表。</param>
         public EquipmentListTree(TreeViewState state, EquipmentsConfig root) : base(root, () => root.Equipments, state)
         {
             EquipmentsConfig = root;
@@ -44,6 +46,8 @@ namespace YLFramework.Editor.Equipment
         }
 
         /// <summary>按每个列表槽位建立树行，同时缓存其索引、定义引用与显示数据。</summary>
+        /// <param name="root">接收所有槽位行的隐藏根节点。</param>
+        /// <param name="datas">当前装备列表，空槽和重复引用各建一行。</param>
         protected override void OnBuildRoot(TreeViewItem root, IList<EquipmentConfigData> datas)
         {
             _indices.Clear();
@@ -78,6 +82,7 @@ namespace YLFramework.Editor.Equipment
             }
         }
         /// <summary>刷新条目名称、标识和存活状态后绘制装备树。</summary>
+        /// <param name="rect">装备列表的显示区域。</param>
         public override void OnGUI(Rect rect)
         {
             if (EquipmentsConfig)
@@ -104,9 +109,12 @@ namespace YLFramework.Editor.Equipment
                 Reload();
             }
         }
-        /// <summary>将树行标识映射为真实列表槽位，未知行返回 -1。</summary>
+        /// <summary>将树行标识映射回原始装备列表。</summary>
+        /// <param name="id">建树时分配的行标识，与可编辑的装备业务 ID 无关。</param>
+        /// <returns>所属槽位的零基下标，未知行返回 -1。</returns>
         protected override int GetItemIndex(int id) => _indices.TryGetValue(id, out var index) ? index : -1;
         /// <summary>绘制装备图标、显示文本和描述提示，失效条目沿用基类行展示。</summary>
+        /// <param name="args">当前行的节点、选择状态与绘制范围。</param>
         protected override void RowGUI(RowGUIArgs args)
         {
             _targets.TryGetValue(args.item.id, out var data);
@@ -128,14 +136,21 @@ namespace YLFramework.Editor.Equipment
         internal EquipmentConfigData GetDefinition(int rowId) =>
             _targets.TryGetValue(rowId, out var data) ? data : null;
 
+        /// <summary>将双击行设为唯一选择并请求展示装备详情。</summary>
+        /// <param name="id">双击的树行标识。</param>
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id });
             OpenDetails?.Invoke();
         }
 
-        // 运行中仍可选择并查看装备，拖动期间切换到运行模式则拒绝此次重排。
+        /// <summary>检查当前选择和行映射能否用于装备重排。</summary>
+        /// <param name="args">起拖节点和选中的行标识。</param>
+        /// <returns>配表有效、未播放或切换模式且通过基类拖动校验时为 true。</returns>
         protected override bool CanStartDrag(CanStartDragArgs args) => CanWrite && base.CanStartDrag(args);
+        /// <summary>放下前再次校验编辑状态，防止拖动中进入播放模式后修改配表。</summary>
+        /// <param name="args">目标位置、目标父节点和是否实际提交移动。</param>
+        /// <returns>有效移动为 Move，播放中、来源不符或快照过期时为 Rejected。</returns>
         protected override DragAndDropVisualMode HandleDragAndDrop(DragAndDropArgs args) =>
             CanWrite ? base.HandleDragAndDrop(args) : DragAndDropVisualMode.Rejected;
         /// <summary>先使配表查询缓存失效，再沿用基类的树重建流程。</summary>
@@ -155,7 +170,8 @@ namespace YLFramework.Editor.Equipment
             menu.ShowAsContext();
         }
 
-        /// <summary>在行上显示带当前选择复制与删除操作的菜单。</summary>
+        /// <summary>打开右击行或包含它的可见选择菜单。可写时提供复制和删除，单项可定位资产。</summary>
+        /// <param name="id">右击的树行标识。</param>
         protected override void ContextClickedItem(int id)
         {
             var menu = new GenericMenu();
@@ -298,9 +314,12 @@ namespace YLFramework.Editor.Equipment
             }
         }
         /// <summary>取得符合指定配置基类的非抽象、非开放泛型类型，去重后按类型全名排序。</summary>
+        /// <param name="parent">配表要求的装备配置基类。</param>
+        /// <returns>符合限制的具体配置类型新列表，基类自身可实例化时也包含在内。</returns>
         public static List<Type> GetAllEquipmentConfigTypes(Type parent) => TypeCache.GetTypesDerivedFrom<EquipmentConfigData>().Append(parent)
             .Where(t => DomainTypeRules.IsConcrete(parent, t)).Distinct().OrderBy(t => t.FullName).ToList();
         /// <summary>按业务 ID 选择首个匹配槽位，未找到时清空选择。</summary>
+        /// <param name="id">装备定义的业务 ID，不是树行标识。</param>
         public void SelectEquipment(int id)
         {
             RefreshRows();

@@ -8,13 +8,11 @@ namespace YLFramework.Events
     /// </summary>
     public static class UnregisterExtension
     {
-        /// <summary>
-        /// 当指定 GameObject 被销毁时自动注销；Unity 仅保证曾 active 的对象收到 OnDestroy。
-        /// 从未 active 的宿主须显式清理；已经销毁或为 null 的宿主立即取消。
-        /// </summary>
-        /// <param name="subscription">待托管的注销句柄。</param>
-        /// <param name="gameObject">生命周期宿主。</param>
+        /// <summary>在宿主 GameObject 收到 OnDestroy 时注销本次订阅。</summary>
+        /// <param name="subscription">待托管的注销句柄。为 null 时忽略。</param>
+        /// <param name="gameObject">传入 null 或已销毁的对象时立即注销。</param>
         /// <returns>传入的注销句柄。</returns>
+        /// <remarks>从未激活的宿主可能收不到 OnDestroy，调用方须自行清理。</remarks>
         public static IUnregister UnregisterWhenGameObjectDestroyed(this IUnregister subscription, GameObject gameObject)
         {
             if (subscription == null)
@@ -38,8 +36,9 @@ namespace YLFramework.Events
         /// <summary>
         /// 当指定组件的 GameObject 被销毁时自动注销。
         /// </summary>
+        /// <typeparam name="T">用来定位宿主 GameObject 的组件类型。</typeparam>
         /// <param name="subscription">待托管的注销句柄。</param>
-        /// <param name="component">生命周期宿主组件。</param>
+        /// <param name="component">仅销毁该组件不会触发注销。传入 null 或已销毁组件时立即注销。</param>
         /// <returns>传入的注销句柄。</returns>
         public static IUnregister UnregisterWhenGameObjectDestroyed<T>(this IUnregister subscription, T component)
             where T : Component
@@ -51,7 +50,7 @@ namespace YLFramework.Events
         /// 下一次实际 OnDisable 时注销，不在绑定 inactive 对象时立即取消，也不在 Enable 时自动重订。
         /// </summary>
         /// <param name="subscription">待托管的注销句柄。</param>
-        /// <param name="gameObject">生命周期宿主。</param>
+        /// <param name="gameObject">监听其停用消息的宿主。为 null 或已销毁时立即注销。</param>
         /// <returns>传入的注销句柄。</returns>
         public static IUnregister UnregisterWhenDisabled(this IUnregister subscription, GameObject gameObject)
         {
@@ -76,8 +75,9 @@ namespace YLFramework.Events
         /// <summary>
         /// 当指定组件的 GameObject 被禁用（OnDisable）时自动注销。
         /// </summary>
+        /// <typeparam name="T">用来定位宿主 GameObject 的组件类型。</typeparam>
         /// <param name="subscription">待托管的注销句柄。</param>
-        /// <param name="component">生命周期宿主组件。</param>
+        /// <param name="component">单独禁用此组件不会触发注销。传入 null 或已销毁组件时立即注销。</param>
         /// <returns>传入的注销句柄。</returns>
         public static IUnregister UnregisterWhenDisabled<T>(this IUnregister subscription, T component)
             where T : Component
@@ -101,10 +101,10 @@ namespace YLFramework.Events
             return SceneUnregisterTrigger.Instance.AddUnregister(subscription);
         }
 
-        /// <summary>
-        /// 仅在指定的已加载 Scene 卸载时注销，捕获其 handle，不随 active scene 或 GameObject 迁移改变。
-        /// 无效或已卸载的 Scene 立即取消；不创建场景宿主。
-        /// </summary>
+        /// <summary>将订阅绑定到指定的场景实例，仅在该场景卸载时自动注销。</summary>
+        /// <param name="subscription">需要随场景结束的注销句柄。为 null 时忽略。</param>
+        /// <param name="scene">按登记时的场景句柄匹配，不随活动场景切换或对象迁移而改变。</param>
+        /// <returns>原句柄。场景无效或未加载时直接尝试注销，无需创建宿主。注销失败时抛出原异常。</returns>
         public static IUnregister UnregisterWhenSceneUnloaded(this IUnregister subscription, Scene scene)
         {
             if (subscription == null)

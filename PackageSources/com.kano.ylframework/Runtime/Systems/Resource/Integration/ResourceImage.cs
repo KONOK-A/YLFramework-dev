@@ -6,12 +6,12 @@ using UnityEngine.U2D;
 
 namespace YLFramework.Resource
 {
-    /// <summary>Unity UI 图片消费者。只拥有自己的请求、Lease 与临时 Sprite，不拥有目标上原有的 Texture/Sprite。</summary>
+    /// <summary>将加载的图片显示在 Unity UI 上。组件只释放自身的请求、租约与临时 Sprite，不接管目标原有的纹理或 Sprite。</summary>
     [AddComponentMenu("YLFramework/资源/Resource Image")]
     [DisallowMultipleComponent]
     public sealed class ResourceImage : MonoBehaviour
     {
-        /// <summary>组件输入的解释方式，区分动态图片、官方资产与图集克隆；枚举值保留序列化身份。</summary>
+        /// <summary>指定组件按动态图片地址、目录资产或图集子图解释输入。</summary>
         public enum ImageSource
         {
             /// <summary>完整本地路径或 HTTP(S) URL，由图片来源解码为 Texture2D。</summary>
@@ -44,7 +44,7 @@ namespace YLFramework.Resource
         private int _generation;
         private bool _hasDisplay;
 
-        /// <summary>最近一次加载或显示检查的状态；状态成功不替代后续 Unity 对象存活检查。</summary>
+        /// <summary>最近一次加载或显示检查的状态。成功后若对象被外部销毁，状态仍可能变为失败。</summary>
         public ResourceRequestStatus Status { get; private set; } = ResourceRequestStatus.Canceled;
         /// <summary>最近一次加载或显示失败原因；刷新开始或清空后清除。</summary>
         public ResourceException Error
@@ -53,10 +53,13 @@ namespace YLFramework.Resource
         }
         /// <summary>当前是否仍持有尚未完成的图片或目录请求。</summary>
         public bool IsLoading => _pendingRequest is { IsDone: false };
-        /// <summary>当前加载或显示结果的通知；Clear 与停用不主动通知，观察者异常分别记录。</summary>
+        /// <summary>当前一轮加载或显示检查有结果时，按订阅顺序通知观察者。清空或停用不会主动通知。</summary>
+        /// <remarks>回调接收当前组件，可读取 Status 和 Error。观察者抛错会单独记录。
+        /// 刷新可能同步完成，请在设置输入前订阅，用原委托退订。回调中重新设置输入可能使后续观察者读到新一轮状态。</remarks>
         public event Action<ResourceImage> Completed;
 
-        /// <summary>目标 Image 或 RawImage；变更会先归还原显示责任并刷新，空值时刷新尝试同物体组件。</summary>
+        /// <summary>显示目标，支持 Image 或 RawImage。更换时先清理原显示再刷新。未指定时尝试同物体上的组件。</summary>
+        /// <exception cref="ArgumentException">指定了 Image 和 RawImage 以外的有效组件。</exception>
         public Graphic Target
         {
             get => target;
@@ -85,7 +88,8 @@ namespace YLFramework.Resource
         private bool HasInput => source == ImageSource.Location ? !string.IsNullOrEmpty(location) :
             !string.IsNullOrEmpty(address) || assetReference != null && assetReference.RuntimeKeyIsValid();
 
-        /// <summary>修改目标输入并发起新一代请求；停用时只记录输入，由 Load On Enable 或 Refresh 取得。</summary>
+        /// <summary>设置本地或网络图片并刷新。停用时只记录输入，启用后按 Load On Enable 配置或手动刷新。</summary>
+        /// <param name="imageLocation">PNG 或 JPEG 的完整本地路径或 HTTP(S) URL。null 或空串不启动请求。</param>
         public void SetImage(string imageLocation)
         {
             source = ImageSource.Location;
@@ -93,7 +97,9 @@ namespace YLFramework.Resource
             Refresh();
         }
 
-        /// <summary>官方 Texture2D 或 Sprite address；子对象使用官方 AssetReference，不拼接旧子资产键。</summary>
+        /// <summary>按官方地址显示图片。指定子对象时改用接受 AssetReference 的 SetImage 重载。</summary>
+        /// <param name="imageAddress">官方精确地址。Image 优先查询 Sprite，RawImage 查询 Texture。</param>
+        /// <exception cref="ArgumentException">地址为 null、空串或纯空白。</exception>
         public void SetAddress(string imageAddress)
         {
             if (string.IsNullOrWhiteSpace(imageAddress))
@@ -108,6 +114,8 @@ namespace YLFramework.Resource
         }
 
         /// <summary>读取官方 RuntimeKey，不使用 AssetReference 实例上的共享操作槽。</summary>
+        /// <param name="reference">带有效运行时键的图片引用。图集子图引用按 Sprite 查询。</param>
+        /// <exception cref="ArgumentException">引用为空或运行时键无效。</exception>
         public void SetImage(AssetReference reference)
         {
             if (reference == null || !reference.RuntimeKeyIsValid())
@@ -121,6 +129,9 @@ namespace YLFramework.Resource
         }
 
         /// <summary>按官方 Atlas address 取得本组件自有 Sprite 克隆，不订阅全局 atlasRequested。</summary>
+        /// <param name="atlasAddress">主 SpriteAtlas 的精确地址，显示目标须为 Image。</param>
+        /// <param name="name">图集中要显示的精确 Sprite 名称，不能为空白。</param>
+        /// <exception cref="ArgumentException">图集地址或名称为空白。</exception>
         public void SetAtlasSprite(string atlasAddress, string name)
         {
             if (string.IsNullOrWhiteSpace(atlasAddress))
@@ -140,6 +151,9 @@ namespace YLFramework.Resource
         }
 
         /// <summary>显式引用主 SpriteAtlas；只拥有 GetSprite 返回的克隆，不销毁借用的 Atlas。</summary>
+        /// <param name="reference">主图集引用，不指定子对象。显示目标须为 Image。</param>
+        /// <param name="name">图集中要显示的精确 Sprite 名称，不能为空白。</param>
+        /// <exception cref="ArgumentException">引用为空、无效、指定了子对象或名称为空白。</exception>
         public void SetAtlasSprite(AssetReference reference, string name)
         {
             if (reference == null || !reference.RuntimeKeyIsValid() || !string.IsNullOrEmpty(reference.SubObjectName))
@@ -157,7 +171,8 @@ namespace YLFramework.Resource
             Refresh();
         }
 
-        /// <summary>重新取得当前输入。远端内容换代使用不同版本 URL，不在组件内建立下载缓存或第二资源权威。</summary>
+        /// <summary>释放上一轮显示后，按当前输入重新加载。停用或无输入时只结束上一轮。</summary>
+        /// <remarks>不会启动资源服务。远端图片更新后请使用不同的版本 URL，避免复用旧图。</remarks>
         public void Refresh()
         {
             var accepted = _generation + 1;
@@ -225,7 +240,7 @@ namespace YLFramework.Resource
                         Observe(system.AcquireAssetAsync<SpriteAtlas>(key));
                     else if (assetReference is AssetReferenceAtlasedSprite)
                     {
-                        // Only a Sprite query selects AtlasSpriteProvider, which owns the returned Sprite clone.
+                        // 只有按 Sprite 查询才会选择 AtlasSpriteProvider，返回的克隆也由该 Provider 管理。
                         Observe(system.AcquireAssetAsync<Sprite>(key));
                     }
                     else if (acceptedTarget is RawImage)
@@ -255,7 +270,7 @@ namespace YLFramework.Resource
             }
         }
 
-        /// <summary>清空输入并归还当前请求、租约和自有 Sprite；仅在目标仍显示本组件内容时恢复旧值。</summary>
+        /// <summary>清空输入，释放当前请求和租约并销毁自有 Sprite。仅在目标仍显示本组件内容时恢复旧值。</summary>
         public void Clear()
         {
             location = null;
@@ -276,7 +291,7 @@ namespace YLFramework.Resource
             }
         }
 
-        /// <summary>只接受当前代且目标未变的完成结果，交割租约并应用图片；失配或失败时归还本次责任。</summary>
+        /// <summary>旧请求完成时目标可能已经更换。只领取当前轮且目标未变的结果，其余请求自行释放未领取的租约。</summary>
         private void Apply<T>(ResourceRequest<AssetLease<T>> request, int accepted, Graphic acceptedTarget,
             ImageSource acceptedSource, string acceptedSpriteName, Action onMissingLocation) where T : UnityEngine.Object
         {
@@ -527,7 +542,7 @@ namespace YLFramework.Resource
                 Refresh();
             }
         }
-        /// <summary>停用时归还组件当前责任，并把仍在等待的显示状态记为取消。</summary>
+        /// <summary>停用时释放当前显示所需的资源，仍在加载时将状态改为取消。</summary>
         private void OnDisable()
         {
             try
@@ -542,7 +557,7 @@ namespace YLFramework.Resource
                 }
             }
         }
-        /// <summary>销毁时再次结算自身显示责任，不销毁目标原有或外部替换的资产。</summary>
+        /// <summary>销毁时再次清理组件持有的显示资源，保留原始或外部替换的资产。</summary>
         private void OnDestroy() => ReleaseDisplay();
         /// <summary>检查已显示目标、借读资产与 Sprite 纹理的 Unity 存活状态，外部销毁时结束本代显示。</summary>
         private void LateUpdate()

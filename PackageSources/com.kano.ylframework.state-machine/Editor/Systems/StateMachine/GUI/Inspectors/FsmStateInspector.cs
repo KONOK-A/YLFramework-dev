@@ -32,6 +32,7 @@ namespace YLFramework.Editor.StateMachine
             DrawDetails();
         }
 
+        /// <summary>以状态图标和「状态」标题代替代理对象的默认 Inspector 标题。</summary>
         protected override void OnHeaderGUI()
         {
             var icon = EditorGUIUtility.IconContent("icons/processed/unityeditor/animations/animatorstate icon.asset");
@@ -83,6 +84,7 @@ namespace YLFramework.Editor.StateMachine
             }
 
             var helper = target as FsmStateInspectorHelper;
+            // 焦点转移、Undo 或切换节点都可能让草稿失去原目标。只向仍属于原配置的同一节点提交。
             bool canCommit = HasNameEditTarget(helper);
             var controller = _nameEditController;
             var node = _renaming;

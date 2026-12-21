@@ -3,7 +3,8 @@ using UnityEngine;
 
 namespace YLFramework.Overlap
 {
-    /// <summary>Serializable local Union geometry; never stores scene objects or query state.</summary>
+    /// <summary>为三维检测器保存可序列化的局部形状并集，不持有场景对象或采样数据。</summary>
+    /// <remarks>变换后的形状轴须正交。盒体允许沿轴非均匀缩放，球、胶囊、扇区和圆锥要求 XYZ 等比例缩放。</remarks>
     [Serializable]
     public sealed class OverlapComposite3D
     {
@@ -23,10 +24,17 @@ namespace YLFramework.Overlap
         }
 
         [SerializeField] private LocalShape[] shapes;
+        /// <summary>局部形状数量。显式传入空数组时为零。</summary>
+        /// <exception cref="InvalidOperationException">序列化的形状数组为 null。</exception>
         public int Count => shapes == null ? throw new InvalidOperationException("Local shapes cannot be null.") : shapes.Length;
 
+        /// <summary>在局部原点创建一个半径为 0.5 的球形检测区域。</summary>
         public OverlapComposite3D() : this(OverlapShape3D.Sphere(Vector3.zero, 0.5f)) { }
 
+        /// <summary>复制并校验三维局部形状，形状顺序决定跨子项重复命中时保留哪个代表。</summary>
+        /// <param name="localShapes">按检测顺序排列的局部形状，可传入空数组。</param>
+        /// <exception cref="ArgumentNullException">数组为 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">某个形状无效，例如默认的零半径球体。</exception>
         public OverlapComposite3D(params OverlapShape3D[] localShapes)
         {
             if (localShapes == null)
@@ -54,6 +62,11 @@ namespace YLFramework.Overlap
             }
         }
 
+        /// <summary>读取指定局部形状，不应用检测器的世界变换。</summary>
+        /// <param name="index">从零开始且小于 <see cref="Count"/> 的下标。</param>
+        /// <returns>用当前序列化数据重建的形状值。</returns>
+        /// <exception cref="IndexOutOfRangeException">下标越界。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">序列化的形状类型或几何参数无效。</exception>
         public OverlapShape3D GetShape(int index)
         {
             var shape = shapes[index];
@@ -90,7 +103,7 @@ namespace YLFramework.Overlap
             }
             if (shape.NeedsWorkspace)
             {
-                // X reflection is an exact symmetry of both ideal round regions; retain transformed forward/up.
+                // 扇区和圆锥对局部 X 轴反向都保持对称，镜像后用前向和上向恢复朝向即可。
                 var orientation = Quaternion.LookRotation(z, y);
                 var center = matrix.MultiplyPoint3x4(shape.Center);
                 return shape.Kind == OverlapShapeKind3D.Sector ?

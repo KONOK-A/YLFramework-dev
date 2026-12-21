@@ -13,18 +13,27 @@ using Version = YLFramework.Resource.ResourceContentStore.Version;
 
 namespace YLFramework.Resource
 {
+    /// <summary>对受信入口公告的检查结果，不代表任何版本已经切换。</summary>
     public enum ResourceContentCheckStatus
     {
+        /// <summary>公告通过检查且序号更高，可交给同一服务准备。</summary>
         Available,
+        /// <summary>公告与最高成功记录相同，回滚后也不会自动重新激活该版本。</summary>
         NoUpdate,
+        /// <summary>公告或传输未通过检查，详见结果中的拒绝类别。</summary>
         Rejected
     }
 
+    /// <summary>区分公告不被接纳的原因。</summary>
     public enum ResourceContentRejection
     {
+        /// <summary>公告序号低于本地最高成功激活序号。</summary>
         Replay,
+        /// <summary>公告沿用最高成功序号但清单摘要不同。</summary>
         SequenceConflict,
+        /// <summary>公告格式、签名、目标、扩展条件或新版本有效期不符合要求。</summary>
         InvalidAnnouncement,
+        /// <summary>公告传输超时或发生网络、读取错误。</summary>
         Transport
     }
 
@@ -43,18 +52,22 @@ namespace YLFramework.Resource
             Announcement = announcement;
         }
 
+        /// <summary>是否存在可准备的新公告，或本轮检查被拒绝。</summary>
         public ResourceContentCheckStatus Status
         {
             get;
         }
+        /// <summary>通过解析的清单。重放或序号冲突时仍可查看，其他拒绝情况可为 null。</summary>
         public ResourceContentManifest Manifest
         {
             get;
         }
+        /// <summary>被拒绝时的分类，未被拒绝时为 null。</summary>
         public ResourceContentRejection? Rejection
         {
             get;
         }
+        /// <summary>拒绝原因的诊断文本，未被拒绝时为 null。</summary>
         public string Detail
         {
             get;
@@ -83,37 +96,47 @@ namespace YLFramework.Resource
             HighestDigest = state.HighestDigest;
         }
 
+        /// <summary>持久记录的提交代次。回滚也会产生新代次。</summary>
         public long Generation
         {
             get;
         }
+        /// <summary>已提交的活动版本序号，可能与其他进程启动时选定的版本不同。</summary>
         public long ActiveSequence
         {
             get;
         }
+        /// <summary>已提交的活动版本清单摘要。</summary>
         public string ActiveDigest
         {
             get;
         }
+        /// <summary>可供回滚的上一版本序号，无回滚点时为 null。</summary>
         public long? PreviousSequence
         {
             get;
         }
+        /// <summary>上一版本的清单摘要，无回滚点时为 null。</summary>
         public string PreviousDigest
         {
             get;
         }
+        /// <summary>历史最高成功激活序号，准备候选不会推进，回滚不会降低。</summary>
         public long HighestSequence
         {
             get;
         }
+        /// <summary>历史最高成功激活序号对应的清单摘要。</summary>
         public string HighestDigest
         {
             get;
         }
     }
 
-    /// <summary>按签名发布检查、准备制品和排定下次启动的版本操作。</summary>
+    /// <summary>检查签名公告、准备制品并安排下次启动使用的版本。</summary>
+    /// <remarks>在 Unity 主线程创建并交给 ResourceStartup，在任何其他 Addressables 使用者之前启动。
+    /// 当前进程只选择一次目录。除 ReadState 和 InspectCacheAsync 外，版本操作都需要签名会话已启动。
+    /// 写入操作争用同一应用和渠道的记录时报告 Busy，取消只中断仍可取消的步骤，不撤销已完成的文件发布。</remarks>
     public sealed partial class ResourceContentUpdates
     {
         internal const string BaselineManifest = "yl-content-manifest.json";
@@ -142,8 +165,17 @@ namespace YLFramework.Resource
         private Boot _serving;
         private ResourceContentManifest _installed;
 
-        /// <summary>应用提供内置公钥、唯一发布入口、自有数据目录和已随 Player 安装的扩展。</summary>
+        /// <summary>按当前 Player 的信任配置、公告入口和应用自有存储目录创建版本服务。</summary>
         /// <remarks>当前版本使用本地 Win64 文件系统。可选 assetTypes 应为本应用已保留在 Player 中的资源类型。</remarks>
+        /// <param name="trust">与安装基线匹配的目标及受信来源配置。</param>
+        /// <param name="announcementUri">位于受信目录内的完整公告地址。</param>
+        /// <param name="storageDirectory">应用自有的本地存储根，与安装内容目录互不包含。重新封存的 Player 基线应选新目录。</param>
+        /// <param name="extension">随 Player 安装的内容扩展，普通内容可省略。</param>
+        /// <param name="assetTypes">补丁允许新增且 Player 已保留的 Unity 对象类型，null 不增加类型。</param>
+        /// <exception cref="ArgumentNullException">未提供信任配置。</exception>
+        /// <exception cref="InvalidDataException">公告地址不在受信来源内。</exception>
+        /// <exception cref="ArgumentException">存储目录不合要求或附加类型无效。</exception>
+        /// <exception cref="InvalidOperationException">未在 Unity 主线程创建。</exception>
         public ResourceContentUpdates(ResourceContentManifestTrust trust, Uri announcementUri, string storageDirectory,
             IResourceContentExtension extension = null, IEnumerable<Type> assetTypes = null)
         {
@@ -163,6 +195,7 @@ namespace YLFramework.Resource
         }
 
         /// <summary>读取当前持久记录。记录损坏时报告错误。</summary>
+        /// <returns>本应用和渠道已提交的持久记录。尚无记录时为 null，不包含未激活的候选。</returns>
         public ResourceContentStateSnapshot ReadState()
         {
             if (!Directory.Exists(_store.Root))
@@ -173,6 +206,10 @@ namespace YLFramework.Resource
         }
 
         /// <summary>检查唯一受信入口，读取一份新的完整签名候选。</summary>
+        /// <param name="cancellation">取消公告读取。调用方主动取消不会被当成传输拒绝。</param>
+        /// <returns>可准备、无更新或被拒绝的结果。被拒绝时检查 Rejection，不能只凭 Manifest 判断可用性。</returns>
+        /// <exception cref="ResourceException">签名会话未启动或已提交的版本记录丢失。</exception>
+        /// <exception cref="OperationCanceledException">调用方取消了检查。</exception>
         public async Task<ResourceContentCheckResult> CheckAsync(CancellationToken cancellation = default)
         {
             RequireServing();
@@ -241,7 +278,14 @@ namespace YLFramework.Resource
         private static ResourceContentCheckResult RejectAnnouncement(Exception error) =>
             new(ResourceContentCheckStatus.Rejected, rejection: ResourceContentRejection.InvalidAnnouncement, detail: error.Message);
 
-        /// <summary>下载并封存候选的启动闭包，排入下次启动。当前会话的版本保持冻结。</summary>
+        /// <summary>准备候选版本启动所需的制品及其依赖，供下次启动尝试。当前进程继续使用已选版本。</summary>
+        /// <param name="candidate">本服务 CheckAsync 返回的 Available 结果。准备时重新核对序号和有效期。</param>
+        /// <param name="cancellation">取消本次准备，不切换当前会话。</param>
+        /// <returns>写入激活计划后完成的任务。若候选已成为最高成功版本则直接完成。</returns>
+        /// <remarks>参数和准备错误由任务报告。已登记且仍匹配当前版本的回滚计划优先，不会被本次准备覆盖。</remarks>
+        /// <exception cref="ArgumentException">候选为空、不可准备或来自另一个服务。</exception>
+        /// <exception cref="InvalidDataException">新公告已过期或内容校验未通过。</exception>
+        /// <exception cref="ResourceException">会话未启动、写入冲突、版本基线过期或存储不足等准备错误。</exception>
         public Task PrepareAsync(ResourceContentCheckResult candidate, CancellationToken cancellation = default) =>
             Task.Run(() => PrepareCandidateAsync(candidate, cancellation), cancellation);
 
@@ -282,6 +326,12 @@ namespace YLFramework.Resource
         }
 
         /// <summary>为当前冻结版本补齐可选制品及其签名依赖。无需处理其它可选章节。</summary>
+        /// <param name="artifactRoutes">当前进程所选清单内的制品路由，调用时复制。不能传入业务地址或标签代替路由。</param>
+        /// <param name="cancellation">取消本轮准备，已就绪的内容仍可使用。</param>
+        /// <returns>所列制品及依赖均已验证并由当前会话持有时完成的任务。</returns>
+        /// <exception cref="ArgumentNullException">路由集合为 null，调用时立即抛出。</exception>
+        /// <exception cref="ArgumentException">任务处理到不属于所选清单的路由。</exception>
+        /// <exception cref="ResourceException">会话未启动、写入冲突、记录不可用或存储不足等准备错误。</exception>
         public Task PrepareActiveAsync(IEnumerable<string> artifactRoutes, CancellationToken cancellation = default)
         {
             if (artifactRoutes == null)
@@ -334,7 +384,11 @@ namespace YLFramework.Resource
             return routes;
         }
 
-        /// <summary>排定下次启动显式回滚到上一版。返回是否存在可排定的上一版。</summary>
+        /// <summary>请求下次启动时回滚到上一版，不改变当前进程的资源。</summary>
+        /// <param name="cancellation">在写入回滚计划前取消本次请求。</param>
+        /// <returns>已排定时为 true，没有上一版时为 false。回滚成功会消耗回滚点，保留最高成功序号。</returns>
+        /// <remarks>排定回滚会撤销待执行的激活计划，保留已准备的候选。下次启动时仍有效的回滚优先于候选激活。</remarks>
+        /// <exception cref="ResourceException">签名会话尚未就绪、其他写入者占用记录或本地状态不可用。</exception>
         public Task<bool> RequestRollbackAsync(CancellationToken cancellation = default) => Task.Run(() =>
         {
             RequireServing();
@@ -350,7 +404,10 @@ namespace YLFramework.Resource
             return true;
         }, cancellation);
 
-        /// <summary>保留同一候选并重新排定因强退或验证失败而中断的启动尝试。</summary>
+        /// <summary>为上次中断或验证失败后保留的候选重新安排激活，不会覆盖已有回滚计划。</summary>
+        /// <param name="cancellation">在重新写入激活计划前取消本次请求。</param>
+        /// <returns>已重新登记激活意图时为 true，不代表一定选用该版本。无候选或序号不高于最高成功记录时为 false。</returns>
+        /// <exception cref="ResourceException">签名会话尚未就绪、其他写入者占用记录或本地状态不可用。</exception>
         public Task<bool> RetryPreparedAsync(CancellationToken cancellation = default) => Task.Run(() =>
         {
             RequireServing();

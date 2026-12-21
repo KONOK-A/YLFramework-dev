@@ -18,13 +18,14 @@ namespace YLFramework.Editor.Audio
         private GUIStyle _groupFoldout;
         private GUIStyle _groupCount;
 
-        /// <summary>绘制素材组，提交字段修改后显示只读配置诊断。</summary>
+        /// <summary>编辑素材组和候选条目，支持逐库增删及 Undo。配置检查只报告问题，不加载资源或更改选择策略。</summary>
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
             AudioInspectorUtility.Script(serializedObject);
             if (AudioInspectorUtility.Section("素材组", ref _isLibraryOpen) && DrawGroups())
             {
+                // 增删操作已逐库提交并刷新序列化视图。本轮的行索引和属性游标不再可靠，等下一轮再绘制和诊断。
                 return;
             }
 
@@ -278,7 +279,7 @@ namespace YLFramework.Editor.Audio
             selection.Update();
         }
 
-        /// <summary>只读检查组名、候选、权重与地址形状，提示旧定位的修正要求。</summary>
+        /// <summary>只读检查组名、候选条目、权重和资源定位信息，标出不受支持的来源和缺少有效候选的组。</summary>
         /// <param name="library">待检查的素材库。</param>
         /// <param name="groupName">可选的精确组名；null 时检查整个库。</param>
         /// <remarks>不随机抽选、不加载素材，也不确认 Provider 或 ResourceSystem 的运行时就绪状态。</remarks>

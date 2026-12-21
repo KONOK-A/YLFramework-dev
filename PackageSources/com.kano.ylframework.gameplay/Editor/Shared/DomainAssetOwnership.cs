@@ -14,7 +14,7 @@ using YLFramework.Skill;
 
 namespace YLFramework.Editor.Domain
 {
-    /// <summary>领域作者工具共用的资产身份边界，不把文件路径当作subasset身份。</summary>
+    /// <summary>在四域作者工具中区分配表自有条目和外部借用资产。同一文件内的子资产仍须分别校验归属。</summary>
     internal static class DomainAssetOwnership
     {
         /// <summary>控制器传入共享列表，独立校验使用新列表，避免清空正在遍历的配表。</summary>
@@ -393,6 +393,7 @@ namespace YLFramework.Editor.Domain
 
             _pending[path] = () =>
             {
+                // Unity 报告的是路径。确认原根未移到别处、同名文件和目录未被替换后，才可处理旧条目。
                 if (File.Exists(path) || !string.IsNullOrEmpty(ExistingGuid(path)) ||
                     !string.IsNullOrEmpty(ExistingGuid(AssetDatabase.GUIDToAssetPath(guid))) ||
                     ExistingGuid(folder) != folderGuid)

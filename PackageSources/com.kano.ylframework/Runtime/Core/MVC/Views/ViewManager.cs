@@ -59,7 +59,7 @@ namespace YLFramework.Core
                 foreach (var entry in Snapshot(module))
                 {
                     var view = entry.Key;
-                    // 迁移及DDOL不改变owner；死对象只能使用保存的会话及实例身份。
+                    // 跨场景迁移和 DontDestroyOnLoad 不改变模块归属。已销毁的对象只能按保存的会话身份清理。
                     if (view)
                     {
                         view.SceneHandle = view.gameObject.scene.handle;

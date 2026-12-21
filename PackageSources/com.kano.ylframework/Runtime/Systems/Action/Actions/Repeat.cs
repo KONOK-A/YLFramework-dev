@@ -5,13 +5,13 @@ namespace YLFramework.Actions
     /// <summary>
     /// 按指定轮数重复执行子序列的组合接口。
     /// </summary>
-    /// <remarks>正数为总轮数；-1 和 0 均表示无限重复。</remarks>
+    /// <remarks>正数指定总轮数，-1 和 0 均表示无限重复。还有下一轮时才重置子序列，等下次推进再启动。</remarks>
     public interface IRepeat : ISequence
     {
     }
 
     /// <summary>
-    /// 重复执行内部顺序序列的池化动作，在仍需重复时重置已完成的子序列。
+    /// 重复执行内部顺序序列。组合负责释放本次取得的子序列。
     /// </summary>
     public class Repeat : IRepeat
     {
@@ -55,6 +55,7 @@ namespace YLFramework.Actions
         /// </summary>
         /// <param name="repeatCount">总轮数；-1 或 0 无限重复，小于 -1 时抛 ArgumentOutOfRangeException。</param>
         /// <returns>尚未启动的重复组合，子动作可通过 Append 添加。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">总轮数小于 -1。</exception>
         public static Repeat Allocate(int repeatCount = -1)
         {
             if (repeatCount < -1)
@@ -124,7 +125,6 @@ namespace YLFramework.Actions
                 {
                     return;
                 }
-                // -1 与 0 均无限重复；一轮结束后只重置，下一次执行才推进新一轮。
                 if (_repeatCount == -1 || _repeatCount == 0)
                 {
                     var finished = sequence.Execute(dt);
@@ -192,7 +192,6 @@ namespace YLFramework.Actions
             if (!IsDeinitialized)
             {
                 IsDeinitialized = true;
-                // 取消时释放内部序列并安排延迟回收，不标记正常完成。
                 var sequence = _sequence;
                 _sequence = null;
                 try
@@ -234,6 +233,7 @@ namespace YLFramework.Actions
         /// <param name="self">要追加重复子序列的父组合。</param>
         /// <param name="repeatSetting">追加前立即执行的重复子序列配置回调。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合或配置委托为 null。</exception>
         public static ISequence Repeat(this ISequence self, Action<IRepeat> repeatSetting)
         {
             if (repeatSetting == null)
@@ -258,6 +258,8 @@ namespace YLFramework.Actions
         /// <param name="repeatCount">总轮数；-1 或 0 无限重复，小于 -1 时抛 ArgumentOutOfRangeException。</param>
         /// <param name="repeatSetting">追加前立即执行的重复子序列配置回调。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合或配置委托为 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">总轮数小于 -1。</exception>
         public static ISequence Repeat(this ISequence self, int repeatCount, Action<IRepeat> repeatSetting)
         {
             if (repeatSetting == null)

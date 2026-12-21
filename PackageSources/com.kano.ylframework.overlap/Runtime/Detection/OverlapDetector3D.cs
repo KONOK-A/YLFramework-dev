@@ -7,7 +7,11 @@ using UnityEngine.SceneManagement;
 
 namespace YLFramework.Overlap
 {
-    /// <summary>Main-thread, owner-scene Union detector with complete-only contact diffs.</summary>
+    /// <summary>在主线程检测所属三维物理场景中的局部形状并集，只有完整结果才会更新接触。</summary>
+    /// <remarks>默认随启用启动，手动模式需调用 <see cref="Sample"/>。扇区和圆锥在播放模式按需创建私有物理场景。
+    /// <para>先提交完整集合，再依次通知退出、进入和停留。每个接触先执行 UnityEvent，再调用 C# 观察者。
+    /// 停止、重配或嵌套采样会使原流程后续通知失效，已经开始的 UnityEvent 批次不因这些操作拆分。</para>
+    /// <para>监听者抛错会中断通知并向外传播，已提交的结果不回滚。停止观察时应解除自己的 C# 订阅和运行时 UnityEvent 监听。</para></remarks>
     [DisallowMultipleComponent]
     public sealed class OverlapDetector3D : MonoBehaviour
     {
@@ -46,30 +50,36 @@ namespace YLFramework.Overlap
         private OverlapObservers<Action<OverlapContact<Collider>>> _stayObservers;
         private OverlapObservers<Action<OverlapContact<Collider>, OverlapExitReason>> _exitObservers;
 
+        /// <summary>完整提交后通知新增目标及其代表接触。新目标在本轮不会再触发 Stayed。</summary>
         public event Action<OverlapContact<Collider>> Entered
         {
             add => _enterObservers.Add(value);
             remove => _enterObservers.Remove(value);
         }
 
+        /// <summary>进入通知结束后，为上次和本次均存在的目标通知更新后的接触。</summary>
         public event Action<OverlapContact<Collider>> Stayed
         {
             add => _stayObservers.Add(value);
             remove => _stayObservers.Remove(value);
         }
 
+        /// <summary>接触消失或检测器清理接触时，通知上次提交的接触与退出原因。已销毁目标仍可通过缓存的实例 ID 辨认。</summary>
         public event Action<OverlapContact<Collider>, OverlapExitReason> Exited
         {
             add => _exitObservers.Add(value);
             remove => _exitObservers.Remove(value);
         }
 
-        /// <summary>同一已提交 Enter 的序列化适配，先于 CLR 监听。一次 UnityEvent 通知是不可拆分的监听者批次。</summary>
-        /// <remarks>批内停止/停用先更新运行意图，在批次结束后才清空快照和通知 Exit；旧代次的 CLR 监听与后续接触不再派发。</remarks>
+        /// <summary>进入接触的序列化事件，先于 <see cref="Entered"/> 调用，可在 Inspector 绑定。</summary>
         public UnityEvent<OverlapContact<Collider>> EnteredEvent => enteredEvent;
+        /// <summary>停留接触的序列化事件，先于 <see cref="Stayed"/> 调用。</summary>
         public UnityEvent<OverlapContact<Collider>> StayedEvent => stayedEvent;
+        /// <summary>退出接触的序列化事件，先于 <see cref="Exited"/> 传递上次接触及退出原因。</summary>
         public UnityEvent<OverlapContact<Collider>, OverlapExitReason> ExitedEvent => exitedEvent;
 
+        /// <summary>下次采样转换到世界空间的局部形状并集。赋值中断旧通知，保留已提交接触。</summary>
+        /// <exception cref="ArgumentNullException">赋值为 null。</exception>
         public OverlapComposite3D Composite
         {
             get => composite;
@@ -80,6 +90,8 @@ namespace YLFramework.Overlap
                 _sampling.Invalidate();
             }
         }
+        /// <summary>下次采样的层、Trigger 和分组等规则。赋值中断旧通知，保留已提交接触。</summary>
+        /// <exception cref="ArgumentOutOfRangeException">读取时序列化的触发器策略既非 Ignore 也非 Collide。</exception>
         public OverlapFilter3D Filter
         {
             get => new OverlapFilter3D(layerMask, triggerInteraction, ignoredCollider, ignoredRoot, groupByRigidbody, sortByDistance);
@@ -95,6 +107,7 @@ namespace YLFramework.Overlap
                 _sampling.Invalidate();
             }
         }
+        /// <inheritdoc cref="OverlapDetector2D.SamplingMode"/>
         public OverlapSamplingMode SamplingMode
         {
             get => samplingMode;
@@ -105,6 +118,7 @@ namespace YLFramework.Overlap
                 _sampling.Restart();
             }
         }
+        /// <inheritdoc cref="OverlapDetector2D.Frequency"/>
         public float Frequency
         {
             get => frequency;
@@ -115,31 +129,46 @@ namespace YLFramework.Overlap
                 _sampling.Restart();
             }
         }
+        /// <inheritdoc cref="OverlapDetector2D.IsRunning"/>
         public bool IsRunning
         {
             get; private set;
         }
+        /// <inheritdoc cref="OverlapDetector2D.IsSampling"/>
         public bool IsSampling
         {
             get; private set;
         }
+        /// <inheritdoc cref="OverlapDetector2D.BufferCapacity"/>
         public int BufferCapacity => _buffer == null ? 0 : _buffer.Length;
+        /// <summary>曲面细分时请求的边界误差上限，单位为世界单位。</summary>
         public float RequestedBoundaryError => requestedBoundaryError;
+        /// <summary>单个扇区或圆锥可用的角度分段上限。</summary>
         public int MaxSegments => maxSegments;
+        /// <summary>工作区内所有缓存曲面可保留的凸部件总数上限。</summary>
         public int MaxParts => maxParts;
+        /// <summary>曲面查询可复制的目标变换层数上限，包括碰撞体自身。</summary>
         public int MaxHierarchyDepth => maxHierarchyDepth;
+        /// <summary>是否持有曲面查询工作区。仅检测球、盒和胶囊时无需创建。</summary>
         public bool HasGeometryWorkspace => _workspace != null;
+        /// <summary>当前工作区所选曲面的凸部件数，不是并集总数。没有工作区时为零。</summary>
         public int GeometryPartCount => _workspace?.PartCount ?? 0;
+        /// <summary>当前工作区累计的烘焙尝试次数，释放后归零。</summary>
         public int GeometryCookCount => _workspace?.CookCount ?? 0;
+        /// <summary>当前所选曲面的细分误差估计，单位为世界单位。尚未生成或工作区已释放时为零。</summary>
         public float GeneratedBoundaryError => _workspace?.GeneratedBoundaryError ?? 0;
         internal OverlapQueryWorkspace3D GeometryWorkspace => _workspace;
+        /// <inheritdoc cref="OverlapDetector2D.ConfigurationError"/>
         public string ConfigurationError { get; private set; } = string.Empty;
+        /// <summary>最近一次采样尝试的计数与状态。清理会重置此值，需要保留本轮诊断时请读取 Sample 返回值。</summary>
         public OverlapQueryResult3D LastQuery
         {
             get; private set;
         }
+        /// <summary>最近完整提交的只读接触视图。不会暴露本轮部分结果，需长期保存时自行复制。</summary>
         public ReadOnlyCollection<OverlapContact<Collider>> LastComplete => _tracker.View;
 
+        /// <inheritdoc cref="OverlapDetector2D.ConfigureCapacity"/>
         public void ConfigureCapacity(int initialCapacity, int maxCapacity, bool growBuffer = false)
         {
             OverlapDetectionGeometry.ValidateCapacity(initialCapacity, maxCapacity);
@@ -154,6 +183,7 @@ namespace YLFramework.Overlap
             _sampling.Invalidate();
         }
 
+        /// <inheritdoc cref="OverlapDetector2D.StartDetection"/>
         public void StartDetection()
         {
             if (!isActiveAndEnabled)
@@ -164,6 +194,12 @@ namespace YLFramework.Overlap
             _sampling.Restart();
         }
 
+        /// <summary>更新曲面精度和预算，发起旧工作区的异步卸载，下次需要时重建。</summary>
+        /// <param name="requestedBoundaryError">有限正数，表示以世界单位计的细分误差上限。</param>
+        /// <param name="maxSegments">每个扇区或圆锥的最大分段数。</param>
+        /// <param name="maxParts">缓存凸部件总数上限，多个曲面共用。</param>
+        /// <param name="maxHierarchyDepth">允许复制的目标层级深度，含碰撞体自身。</param>
+        /// <exception cref="ArgumentOutOfRangeException">误差非有限或任一参数非正。</exception>
         public void ConfigureGeometryWorkspace(float requestedBoundaryError = 0.01f, int maxSegments = 128,
             int maxParts = 128, int maxHierarchyDepth = 64)
         {
@@ -178,7 +214,8 @@ namespace YLFramework.Overlap
             _sampling.Invalidate();
         }
 
-        /// <summary>停止后续采样并释放联系人；若在 UnityEvent 内调用，释放/Exit 延后到当前监听者批次末尾。</summary>
+        /// <summary>停止后续采样，以 Stopped 通知已提交接触退出，并发起自有曲面场景的异步卸载。</summary>
+        /// <remarks>在 UnityEvent 中调用时立即改变运行标记，释放延后到当前批次结束。停止后可用 <see cref="StartDetection"/> 重启。</remarks>
         public void Stop()
         {
             IsRunning = false;
@@ -234,6 +271,9 @@ namespace YLFramework.Overlap
             }
         }
 
+        /// <summary>立即采样并返回本轮独立结果。截断或失效不会将未见目标当作已离开。</summary>
+        /// <returns>查询诊断及提交状态。停用、未启动、重入或迁场清理被打断时返回 Skipped。空并集可完整提交。</returns>
+        /// <remarks>检测器所属 Unity 场景改变时先清理旧接触。回调内再次采样会中断外层通知。回调异常向调用方传播。</remarks>
         public OverlapSampleResult<OverlapQueryResult3D> Sample()
         {
             if (IsSampling)
@@ -264,6 +304,7 @@ namespace YLFramework.Overlap
                 {
                     return new OverlapSampleResult<OverlapQueryResult3D>(OverlapSampleStatus.NotCommitted, false, LastQuery);
                 }
+                // 准备曲面时可能创建私有场景。若此时的回调已改变检测状态，释放刚取得的工作区，不向旧流程交付。
                 if (generation != _sampling.Generation || !IsRunning || !isActiveAndEnabled)
                 {
                     _workspace?.Dispose();
@@ -274,6 +315,8 @@ namespace YLFramework.Overlap
                 var filter = Filter;
                 var scene = gameObject.scene.GetPhysicsScene();
                 Vector3 reference = transform.position;
+                // 原生结果恰好填满时也无法断定是否完整，合并多个子形状后还可能超出并集容量。
+                // 只有允许扩容且未达上限时才从第一个子形状重查，避免把漏掉的目标误报为离开。
                 while (true)
                 {
                     _tracker.Begin();
@@ -319,7 +362,7 @@ namespace YLFramework.Overlap
                 _committedFilter = filter;
                 _hasCommittedFilter = true;
                 _filterChanged = _configurationChanged = false;
-                // Stop 或重新配置可能在通知中清空 LastQuery，先保存本轮结果。
+                // 在本轮完整接触提交后才通知。即使回调中的 Stop 清空 LastQuery，返回值仍要保留本轮诊断。
                 var querySnapshot = LastQuery;
                 bool hasQuery = composite.Count > 0;
                 _tracker.Commit();

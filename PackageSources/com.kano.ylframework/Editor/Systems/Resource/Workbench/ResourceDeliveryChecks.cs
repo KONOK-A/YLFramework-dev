@@ -34,6 +34,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+        // 输入生成的源码相同，磁盘上的输出也可能已被外部修改。两者都匹配才能沿用上次预览。
         internal static bool SamePreview(ResourceCodeGenerator.ReferencePreview previous, ResourceCodeGenerator.ReferencePreview latest) =>
             previous.State != ResourceCodeGenerator.ReferenceState.Blocked &&
             previous.State == latest.State && previous.Source == latest.Source &&

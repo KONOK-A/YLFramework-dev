@@ -58,7 +58,8 @@ namespace YLFramework.Editor.Foundation
             _tab = Mathf.Clamp(SessionState.GetInt(TabKey, 0), 0, _tabs.Length - 1);
         }
 
-        /// <summary>按页签绘制事件及其余可见字段，通过 SerializedObject 更新和应用序列化修改。</summary>
+        /// <summary>按页签编辑回调和物理过滤，并显示派生组件的其他可见字段。绘制结束后统一应用序列化修改。</summary>
+        /// <remarks>折叠状态和当前页签在编辑器会话内共享，不写入组件。</remarks>
         public override void OnInspectorGUI()
         {
             serializedObject.Update();

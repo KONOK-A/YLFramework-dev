@@ -22,20 +22,46 @@ namespace YLFramework.Resource
         private bool _isPruningInstances;
 
         /// <summary>异步取得官方 Prefab，每次新建；取消或未领取的对象由请求丢弃。</summary>
+        /// <param name="key">唯一指向 GameObject 预制体的精确键。</param>
+        /// <param name="parent">实例父节点，不能位于缓存根下。指定时以父节点所在场景为准。</param>
+        /// <param name="scene">无父节点时的目标场景，默认取调用时的活动场景。</param>
+        /// <param name="cancellation">取消本次等待，已启动的加载或销毁仍由服务收尾。</param>
+        /// <returns>交付独立实例租约，归还时销毁。加载失败或目标场景失效时请求失败。</returns>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public ResourceRequest<InstanceLease> InstantiateAsync(string key, Transform parent = null,
             Scene scene = default, CancellationToken cancellation = default)
             => CreateInstanceAsync(key, parent, scene, cancellation, false);
 
         /// <summary>异步取得官方 Prefab，明确复用空闲实例，不足时才创建。</summary>
+        /// <param name="key">唯一指向 GameObject 预制体的精确键。</param>
+        /// <param name="parent">实例父节点，不能位于缓存根下。指定时以父节点所在场景为准。</param>
+        /// <param name="scene">无父节点时的目标场景，默认取调用时的活动场景。</param>
+        /// <param name="cancellation">取消本次等待，已启动的加载或销毁仍由服务收尾。</param>
+        /// <returns>交付可归池的独立租约。加载或交付失败不返回实例，未领取即释放请求会丢弃实例。</returns>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public ResourceRequest<InstanceLease> RentAsync(string key, Transform parent = null,
             Scene scene = default, CancellationToken cancellation = default)
             => CreateInstanceAsync(key, parent, scene, cancellation, true);
 
         /// <summary>仅用本系统已持有的 Prefab 新建；不加载、不等 IO，原 Lease 仍由调用者持有。</summary>
+        /// <param name="prefab">本服务的有效预制体租约，调用后仍由原持有者归还。</param>
+        /// <param name="parent">实例父节点，不能位于缓存根下。指定时以父节点所在场景为准。</param>
+        /// <param name="scene">无父节点时的目标场景，默认取调用时的活动场景。</param>
+        /// <returns>新实例的独立租约，归还时销毁。</returns>
+        /// <exception cref="ArgumentException">租约为空、来源或资产不符，或无法确定有效的目标场景和父节点。</exception>
+        /// <exception cref="ObjectDisposedException">租约已归还或缓存已退休。</exception>
+        /// <exception cref="ResourceException">服务、预制体或实例在交付前失效。</exception>
         public InstanceLease Instantiate(AssetLease<GameObject> prefab, Transform parent = null, Scene scene = default)
             => CreateInstance(prefab, parent, scene, false);
 
         /// <summary>仅用本系统已持有的 Prefab 复用或新建；不会自动重置业务状态。</summary>
+        /// <param name="prefab">本服务的有效预制体租约，调用后仍由原持有者归还。</param>
+        /// <param name="parent">实例父节点，不能位于缓存根下。指定时以父节点所在场景为准。</param>
+        /// <param name="scene">无父节点时的目标场景，默认取调用时的活动场景。</param>
+        /// <returns>本轮独立实例租约。归还前重置业务状态，损坏的对象用 Discard 丢弃。</returns>
+        /// <exception cref="ArgumentException">租约为空、来源或资产不符，或无法确定有效的目标场景和父节点。</exception>
+        /// <exception cref="ObjectDisposedException">租约已归还或缓存已退休。</exception>
+        /// <exception cref="ResourceException">服务、预制体或实例在交付前失效。</exception>
         public InstanceLease Rent(AssetLease<GameObject> prefab, Transform parent = null, Scene scene = default)
             => CreateInstance(prefab, parent, scene, true);
 
@@ -225,7 +251,14 @@ namespace YLFramework.Resource
                 new ResourceException(ResourceError.LoadFailed, "Prefab instance creation failed.", error));
         }
 
-        /// <summary>取得或创建共享实例缓存并保留空池；新缓存会独立增持 Prefab，不消费传入租约。</summary>
+        /// <summary>取得共享实例缓存，空缓存也会保留。新建缓存单独持有 Prefab 引用，传入的租约仍由原持有者归还。</summary>
+        /// <param name="prefab">本服务的有效预制体租约，以键和资产对象共同区分来源。</param>
+        /// <param name="policy">默认随场景退休。Persistent 允许跨场景复用闲置实例。</param>
+        /// <param name="scene">场景缓存绑定的已加载场景，默认取活动场景。Persistent 忽略此项。</param>
+        /// <returns>与其他相同配置的调用方共享的缓存。调整容量或退休会影响所有使用方。</returns>
+        /// <exception cref="ArgumentException">租约为空、来源或资产不符、策略无效或绑定场景未加载。</exception>
+        /// <exception cref="ObjectDisposedException">预制体租约已归还。</exception>
+        /// <exception cref="ResourceException">服务不可用或预制体失效。</exception>
         public InstanceCache GetOrCreateInstanceCache(AssetLease<GameObject> prefab,
             InstanceCachePolicy policy = InstanceCachePolicy.SceneScoped, Scene scene = default)
         {
@@ -310,6 +343,7 @@ namespace YLFramework.Resource
         }
 
         /// <summary>退休当前实例缓存并清除空闲实例；已借出的实例在归还时销毁。</summary>
+        /// <exception cref="AggregateException">尝试退休全部目标后，汇总其中发生的错误。</exception>
         public void RetireInstanceCaches()
         {
             CheckThread();

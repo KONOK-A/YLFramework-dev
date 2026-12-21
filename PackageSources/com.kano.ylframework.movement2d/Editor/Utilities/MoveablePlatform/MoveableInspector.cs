@@ -69,6 +69,7 @@ namespace YLFramework.Editor.Platform2D
             }
         }
 
+        /// <summary>编辑路径源、移动参数及事件。切换路径来源时结束当前 Scene 编辑，不重建已启动的路径快照。</summary>
         public override void OnInspectorGUI()
         {
             if (!Moveable)
@@ -331,6 +332,7 @@ namespace YLFramework.Editor.Platform2D
             }
 
             var nodes = _worldNodes.serializedProperty;
+            // 另一处 Inspector 可能已增删或重排路径。同一下标不一定仍指向选中点，确认数量和坐标后再交给手柄。
             if (nodes.arraySize != _sceneNodeCount)
             {
                 _sceneNodeCount = nodes.arraySize;

@@ -3,10 +3,9 @@ using UnityEngine.Events;
 
 namespace YLFramework.Timing
 {
-    /// <summary>
-    /// Inspector 计时组件，消费公共 Timing 服务；启用启动一轮，组件或 GameObject 停用取消本轮。
-    /// onCompleted 仅在正常到期时调用，onAborted 仅在取消或 owner 失效时调用，故障不视为中断。
-    /// </summary>
+    /// <summary>可在 Inspector 配置的计时组件，每次启用开始新一轮等待，停用组件或宿主时取消本轮。</summary>
+    /// <remarks>到期调用 <see cref="onCompleted"/>，取消或调度器失效时调用 <see cref="onAborted"/>。
+    /// 到期回调抛错不会再触发中断事件。</remarks>
     public class TimerObject : MonoBehaviour
     {
         /// <summary>每次启用时登记的等待秒数，须为有限非负值；修改不影响已经登记的本轮。</summary>
@@ -47,13 +46,11 @@ namespace YLFramework.Timing
             _current.BindTo(gameObject);
         }
 
-        /// <summary>将本轮到期通知同步转发给 Inspector 配置的完成事件。</summary>
         private void OnAction()
         {
             onCompleted?.Invoke();
         }
 
-        /// <summary>将取消或调度器失效通知统一转发给中断事件，不区分传入原因。</summary>
         private void OnCancelled(TimerCancellationReason reason)
         {
             onAborted?.Invoke();

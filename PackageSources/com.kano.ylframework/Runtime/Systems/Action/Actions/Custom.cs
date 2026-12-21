@@ -221,6 +221,7 @@ namespace YLFramework.Actions
         /// <param name="self">要追加自定义动作的父组合。</param>
         /// <param name="onCustomSetting">追加前立即执行的配置回调。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合或配置委托为 null。</exception>
         public static ISequence Custom(this ISequence self, Action<ICustomApi<object>> onCustomSetting)
         {
             var custom = ActionKit.Custom(onCustomSetting);
@@ -242,6 +243,7 @@ namespace YLFramework.Actions
         /// <param name="self">要追加自定义动作的父组合。</param>
         /// <param name="onCustomSetting">追加前立即执行的配置回调。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合或配置委托为 null。</exception>
         public static ISequence Custom<TData>(this ISequence self, Action<ICustomApi<TData>> onCustomSetting)
         {
             var custom = ActionKit.Custom(onCustomSetting);

@@ -5,7 +5,8 @@ using YLFramework.Core;
 
 namespace YLFramework.UI
 {
-    /// <summary>按需使用的 HSV 取色工具；遵守祖先 Panel 的输入策略，不拥有窗口生命周期。</summary>
+    /// <summary>在 HSV 色轮上选择颜色，保留初始透明度并遵守所属 Panel 的输入限制。</summary>
+    /// <remarks>独立使用时由调用方开始和结束会话。停用只释放指针，保留当前会话，销毁时自动结束会话。</remarks>
     [RequireComponent(typeof(ColorWheelGraphic))]
     public sealed class ColorSelector : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IInitializePotentialDragHandler
     {
@@ -27,14 +28,14 @@ namespace YLFramework.UI
             get; private set;
         }
 
-        /// <summary>替换 SDR 初值和调用方回调；RGB 必须在 [0,1] 内。灰色采用 Hue=0，不继承上一轮任意 Hue。</summary>
-        /// <param name="initial">有限的初始颜色；RGB 不接受 HDR 值，alpha 只检查有限性并在取色时原样保留。</param>
-        /// <param name="onChanged">颜色改变时同步调用的回调，可为 null；初始化本身不触发通知。</param>
+        /// <summary>开始或替换取色会话，灰色将色相重置为零，初始化不发送通知。</summary>
+        /// <param name="initial">RGB 分量必须在 0 到 1 之间，alpha 只需有限，取色时原样保留。</param>
+        /// <param name="onChanged">颜色变化且游标更新后同步调用，可为空。回调可以关闭窗口或开启新会话，异常直接传播。</param>
         /// <remarks>
-        /// 重新开始会替换旧回调并放开旧指针。按 Unity 的祖先查询规则缓存本次 Panel，之后不随层级变化重新查找；
-        /// 未找到 Panel 或缓存的 Panel 已销毁时，按独立控件处理输入，不再改查其他祖先。
+        /// <para>重新开始会替换旧回调并释放旧指针，调用 EndSession 可解除回调。</para>
+        /// <para>只在开始时查找所属 Panel。未找到或缓存的 Panel 已销毁时按独立控件处理，移动层级后不会重新查找。</para>
         /// </remarks>
-        /// <exception cref="ArgumentException">颜色分量不是有限数值，或 RGB 超出 [0,1]。</exception>
+        /// <exception cref="ArgumentException">分量非有限或 RGB 超出范围，原会话不受影响。</exception>
         public void BeginSession(Color initial, Action<Color> onChanged)
         {
             if (!IsFinite(initial.r) || !IsFinite(initial.g) || !IsFinite(initial.b) || !IsFinite(initial.a))
@@ -108,9 +109,12 @@ namespace YLFramework.UI
             return true;
         }
 
-        /// <summary>关闭本次潜在拖拽的距离阈值，使移动不必先越过 EventSystem 的拖拽门槛。</summary>
+        /// <summary>取消本次潜在拖拽的距离阈值。</summary>
+        /// <param name="data">由 EventSystem 提供并原地修改的指针事件。</param>
         public void OnInitializePotentialDrag(PointerEventData data) => data.useDragThreshold = false;
-        /// <summary>在允许输入时捕获首个左键指针，仅在色环或三角形内开始取色并固定拖拽区域。</summary>
+        /// <summary>允许输入时在色环或三角形内捕获首个左键指针并立即取色。</summary>
+        /// <param name="data">提供指针标识、屏幕位置和按下相机的事件。</param>
+        /// <exception cref="InvalidOperationException">换算位置时色轮短边半径不是有限正数。</exception>
         public void OnPointerDown(PointerEventData data)
         {
             if (!CanInput || _pointerId.HasValue || data.button != PointerEventData.InputButton.Left || !Normalize(data, out var point))
@@ -131,7 +135,9 @@ namespace YLFramework.UI
             Select(point);
         }
 
-        /// <summary>沿按下时选定的区域处理已捕获指针，输入失效时释放捕获，不结束取色会话。</summary>
+        /// <summary>沿按下时锁定的区域取色，输入被阻止时放开指针并保留会话。</summary>
+        /// <param name="data">拖拽事件，只有已捕获的指针能更新颜色。</param>
+        /// <exception cref="InvalidOperationException">换算位置时色轮短边半径不是有限正数。</exception>
         public void OnDrag(PointerEventData data)
         {
             if (!CanInput)
@@ -147,7 +153,8 @@ namespace YLFramework.UI
             Select(point);
         }
 
-        /// <summary>放开匹配的指针，不发送颜色通知或结束会话。</summary>
+        /// <summary>释放匹配的指针，不发送颜色通知或结束会话。</summary>
+        /// <param name="data">用来匹配按下时所记录指针标识的抬起事件。</param>
         public void OnPointerUp(PointerEventData data)
         {
             if (_pointerId == data.pointerId)

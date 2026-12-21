@@ -4,16 +4,15 @@ using System.Collections.ObjectModel;
 
 namespace YLFramework.Binding
 {
-    /// <summary>
-    /// 可监听变化的列表，基于 <see cref="Collection{T}"/>：所有增删改与 Move 都会先更新数据再触发事件。
-    /// 除按操作类型划分的事件外，还提供统一事件 <see cref="OnChanged"/>；
-    /// 批量作用域（<see cref="BeginBatch"/> / <see cref="BeginBatchScope"/>）内的变化被抑制，退出时最多补发
-    /// 一次 OnCountChanged 与一次 OnChanged(Reset)。
-    /// 通过构造传入的 List 会被直接包裹（不复制），绕过本类修改该 List 不会触发任何事件。
-    /// 非线程安全；通知同步执行，回调异常中断后续通知，但不回滚已完成的数据修改。
-    /// 批量作用域只合并通知，不提供集合快照、事务回滚或重入隔离。
-    /// </summary>
+    /// <summary>可订阅增删、替换和移动的列表，也可通过 <see cref="OnChanged"/> 统一接收变化。</summary>
     /// <typeparam name="T">列表元素类型。</typeparam>
+    /// <remarks>
+    /// List 构造重载直接使用传入列表，绕过本类修改它不会发出通知。IEnumerable 重载会复制元素。
+    /// 重写集合操作时应调用一次对应的基类实现。
+    /// <para>先修改数据，再同步通知具体操作、必要的数量变化和统一事件。回调重入时，数量取通知时的实际值。
+    /// 回调抛错会中断后续通知，已生效的修改不会回滚。</para>
+    /// <para>请串行访问。<see cref="BeginBatchScope"/> 只合并通知，不隔离重入。最外层批量操作结束时最多补发一次数量变化和一次 Reset。</para>
+    /// </remarks>
     public class BindableList<T> : Collection<T>
     {
         #region 构造函数
@@ -116,6 +115,7 @@ namespace YLFramework.Binding
         /// 数量变化则补发一次 OnCountChanged，随后补发一次 OnChanged(Reset)。
         /// </summary>
         /// <exception cref="InvalidOperationException">调用次数多于 BeginBatch（当前不在批量状态）。</exception>
+        /// <remarks>若数量监听抛错，不再发送本轮 Reset。此时已退出批量状态。</remarks>
         public void EndBatch()
         {
             if (!_batch.End(out int startCount))
@@ -204,6 +204,7 @@ namespace YLFramework.Binding
         /// </summary>
         /// <param name="index">元素下标。</param>
         /// <param name="value">取到的值；失败时为 default。</param>
+        /// <returns>下标在当前范围内时返回 true，负数或超出末尾时返回 false。</returns>
         public bool TryGet(int index, out T value)
         {
             if (index < 0 || index >= Count)
@@ -218,7 +219,7 @@ namespace YLFramework.Binding
 
         /// <summary>
         /// 把元素从 <paramref name="oldIndex"/> 移动到 <paramref name="newIndex"/>（目标下标必须已存在，不支持移动到末尾之后），
-        /// 触发一次 OnMove 与 OnChanged(Move)。
+        /// 非批量时即使新旧下标相同也通知 OnMove 和 OnChanged(Move)。
         /// </summary>
         /// <param name="oldIndex">移动前下标。</param>
         /// <param name="newIndex">目标下标。</param>
@@ -266,6 +267,8 @@ namespace YLFramework.Binding
         /// <summary>
         /// 在指定位置插入数据后触发 Add 通知。
         /// </summary>
+        /// <param name="index">从零开始的插入位置。等于当前数量时追加到末尾。</param>
+        /// <param name="item">要插入的元素，原位置及后续元素依次后移。</param>
         /// <exception cref="ArgumentOutOfRangeException">index 小于 0 或大于当前数量。</exception>
         protected override void InsertItem(int index, T item)
         {
@@ -276,6 +279,7 @@ namespace YLFramework.Binding
         /// <summary>
         /// 移除指定位置的数据后触发 Remove 通知。
         /// </summary>
+        /// <param name="index">从零开始的原位置。通知中保留此位置和移除前的元素。</param>
         /// <exception cref="ArgumentOutOfRangeException">index 不是已有元素的下标。</exception>
         protected override void RemoveItem(int index)
         {
@@ -287,6 +291,8 @@ namespace YLFramework.Binding
         /// <summary>
         /// 替换指定位置的数据后触发 Replace 通知，即使新旧值相等也不抑制通知（数量不变）。
         /// </summary>
+        /// <param name="index">要覆盖的已有位置，从零开始。</param>
+        /// <param name="newItem">要写入的元素，通知中会同时提供旧值和新值。</param>
         /// <exception cref="ArgumentOutOfRangeException">index 不是已有元素的下标。</exception>
         protected override void SetItem(int index, T newItem)
         {
@@ -372,8 +378,10 @@ namespace YLFramework.Binding
         /// <summary>
         /// 用序列元素创建 BindableList（逐个添加）。
         /// </summary>
+        /// <typeparam name="T">新列表保存的元素类型。</typeparam>
         /// <param name="self">初始元素序列。</param>
         /// <exception cref="ArgumentNullException">self 为 null。</exception>
+        /// <returns>独立的列表。即使源是 List，也只复制元素，不共享列表存储。</returns>
         public static BindableList<T> ToBindableList<T>(this IEnumerable<T> self) => new(self);
     }
 }

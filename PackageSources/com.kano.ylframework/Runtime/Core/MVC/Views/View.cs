@@ -70,17 +70,13 @@ namespace YLFramework.Core
         }
 
 
-        /// <summary>
-        /// 预制体名称
-        /// </summary>
+        // 只有按名取得或直接从模板取得的根组件才有名称索引。
         internal string AssetName
         {
             get; set;
         }
 
-        /// <summary>
-        /// 当前有效的主要Model绑定；解绑或Model注册身份失效后为null，不取得Model所有权。
-        /// </summary>
+        /// <summary>借用的主要 Model。解绑、原登记失效或对象开始退出后为 null，同一对象重新登记也不会恢复绑定。</summary>
         public Model Model => _boundModel != null &&
             ReferenceEquals(_boundModel.Module, _modelOwner) &&
             ReferenceEquals(_boundModel.Registration, _modelRegistration) &&
@@ -90,10 +86,13 @@ namespace YLFramework.Core
 
         internal bool HasValidModelBinding => _boundModel == null || Model != null;
 
-        /// <summary>当前表现会话已完成加载；退出期间为false。</summary>
+        /// <summary>当前会话已完成 OnLoaded。停用时仍可为 true，开始退出时为 false。</summary>
         public bool IsLoaded => IsSessionLoaded;
 
-        /// <summary>绑定已完成注册的Model，可以显式借用其他Module的数据，不自动注册或移除。</summary>
+        /// <summary>为当前会话借用一个已完成登记的 Model，允许显式借用其他模块的数据。</summary>
+        /// <param name="model">已完成初始化且尚未退出的实例。重复绑定同一次登记时无操作。</param>
+        /// <exception cref="ArgumentNullException">实例为 null。</exception>
+        /// <exception cref="InvalidOperationException">会话或登记无效、正在解绑，或尚未解除旧绑定。</exception>
         protected void BindModel(Model model)
         {
             if (model == null)
@@ -126,7 +125,8 @@ namespace YLFramework.Core
             _modelRegistration = model.Registration;
         }
 
-        /// <summary>先结束框架绑定，再尝试业务解绑；不改变Model生命周期。</summary>
+        /// <summary>先清空绑定再通知 OnModelUnbound，不移除 Model。未绑定或正在解绑时直接返回。</summary>
+        /// <remarks>业务解绑抛错时绑定仍已清空，本实例会标记为退出时丢弃。</remarks>
         protected void UnbindModel()
         {
             if (IsUnbinding || _boundModel == null)
@@ -164,7 +164,8 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>清理业务自己的Model监听；previousModel可能已退出。</summary>
+        /// <summary>在解除绑定后清理业务监听。基类实现为空。</summary>
+        /// <param name="previousModel">之前绑定的实例，其原登记可能已结束。</param>
         protected virtual void OnModelUnbound(Model previousModel)
         {
         }
@@ -173,7 +174,8 @@ namespace YLFramework.Core
 
         #region 事件
 
-        /// <summary>已加载会话移除时的实例内通知；发生在解绑及索引撤销前，退出后清空，不沿用到下一会话。</summary>
+        /// <summary>已加载会话停止表现事件后，在 OnRemove 和解绑前按订阅顺序同步通知。</summary>
+        /// <remarks>可用 -= 提前退订。派发按快照进行，递归关闭本会话无效。观察者异常并入清理错误，退出时清空订阅。</remarks>
         public event Action ViewRemoved;
 
         /// <summary>按移除时的订阅快照逐项通知，观察者异常并入本次会话的清理错误。</summary>
@@ -204,7 +206,7 @@ namespace YLFramework.Core
 
         #region 生命周期
 
-        /// <summary>保留派生类的 Unity 启动扩展点，不在此根据层级自动纳管 View。</summary>
+        /// <summary>保留 Unity 启动扩展点，重写时调用 base.Start()。会话初始化请使用 OnLoaded。</summary>
         [MustCallBase("在重写Start方法时,请通过 base.Start() 调用父类中的Start方法!")]
         protected virtual void Start()
         {
@@ -246,19 +248,20 @@ namespace YLFramework.Core
 
         #region 方法
 
-        /// <summary>Loaded且active时调用；首次激活可能早于加载，业务上下文应在此处使用。</summary>
+        /// <summary>会话已加载且组件启用时，在订阅表现事件后调用。重新启用时可再次调用，基类实现为空。</summary>
         protected virtual void OnViewEnabled()
         {
         }
 
-        /// <summary>暂停已开放的表现事件，不结束owner或Model绑定；与OnViewEnabled配对。</summary>
+        /// <summary>本轮表现事件退订后暂停业务监听。单纯停用不解除 Model 绑定，基类实现为空。</summary>
         protected virtual void OnViewDisabled()
         {
         }
 
-        /// <summary>
-        /// 结束当前表现会话，不移除Model；框架取得的健康实例归还缓存，其他实例仅隐藏。
-        /// </summary>
+        /// <summary>结束当前表现会话，不移除借用的 Model。无会话时直接返回。</summary>
+        /// <remarks>场景实例通常停用，框架借出的实例按租约归还或丢弃。对可能重开的窗口延迟关闭时请保存 PanelHandle。</remarks>
+        /// <exception cref="InvalidOperationException">初始化、挂载、解绑中，或会导致正在 OnOpen 的窗口退出。</exception>
+        /// <exception cref="AggregateException">多个步骤清理失败。单项失败时重抛原异常。</exception>
         public void Close()
         {
             if (this is PanelBase panel && panel.OpeningSession != null && ReferenceEquals(panel.OpeningSession, Session))
@@ -275,7 +278,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 会话和实例收尾已提交后调用，可开启新会话；若移除广播已复用该组件，旧完成钩子不再派发。
+        /// 全局移除通知后调用，允许开启新会话。若广播中已复用该组件，则跳过旧会话的钩子。基类实现为空。
         /// </summary>
         protected virtual void OnClosed()
         {
@@ -292,7 +295,7 @@ namespace YLFramework.Core
             get; private set;
         }
 
-        /// <summary>每次表现会话初始化一次。窗口每次展示的数据由 OnOpen 接收。</summary>
+        /// <summary>每个会话初始化一次，此时 Module 已可用。窗口随后通过 OnOpen 接收展示数据。基类实现为空。</summary>
         protected virtual void OnLoaded()
         {
         }
@@ -313,7 +316,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 正常退出或初始化失败回滚时执行的业务清理钩子；此时已停止表现事件，但归属尚未撤销。
+        /// 正常退出或初始化失败回滚时执行。此时已停止表现事件，但尚未自动解绑和撤销归属。基类实现为空。
         /// </summary>
         protected virtual void OnRemove()
         {
@@ -354,6 +357,11 @@ namespace YLFramework.Core
         /// <summary>
         /// 使用字符串、整数、枚举或类型键声明无参监听。仅在表现会话启用时订阅。
         /// </summary>
+        /// <param name="key">共享总线的事件键。同一键的所有声明须使用一致签名。</param>
+        /// <param name="callback">每次启用都重新订阅的回调。传入 null 只校验键，不保存声明。</param>
+        /// <remarks>在 Awake 中声明一次。停用或退出即退订，已进入分发快照的旧回调也会检查订阅轮次。</remarks>
+        /// <exception cref="ArgumentException">事件键未初始化。</exception>
+        /// <exception cref="InvalidOperationException">此组件已为同一键声明不同签名的监听。</exception>
         [RestrictedCall("Awake")]
         protected void RegisterEvent(EventKey key, Action callback)
         {
@@ -369,6 +377,8 @@ namespace YLFramework.Core
         /// <summary>
         /// 声明单参监听，参数类型须与该键的通道签名一致。
         /// </summary>
+        /// <typeparam name="T1">发送方声明的第一个参数类型。</typeparam>
+        /// <inheritdoc cref="RegisterEvent(EventKey, Action)"/>
         [RestrictedCall("Awake")]
         protected void RegisterEvent<T1>(EventKey key, Action<T1> callback)
         {
@@ -384,6 +394,9 @@ namespace YLFramework.Core
         /// <summary>
         /// 声明双参监听，参数类型及顺序共同确定签名。
         /// </summary>
+        /// <typeparam name="T1">发送方声明的第一个参数类型。</typeparam>
+        /// <typeparam name="T2">发送方声明的第二个参数类型。</typeparam>
+        /// <inheritdoc cref="RegisterEvent(EventKey, Action)"/>
         [RestrictedCall("Awake")]
         protected void RegisterEvent<T1, T2>(EventKey key, Action<T1, T2> callback)
         {
@@ -399,6 +412,10 @@ namespace YLFramework.Core
         /// <summary>
         /// 声明三参监听，参数类型及顺序共同确定签名。
         /// </summary>
+        /// <typeparam name="T1">发送方声明的第一个参数类型。</typeparam>
+        /// <typeparam name="T2">发送方声明的第二个参数类型。</typeparam>
+        /// <typeparam name="T3">发送方声明的第三个参数类型。</typeparam>
+        /// <inheritdoc cref="RegisterEvent(EventKey, Action)"/>
         [RestrictedCall("Awake")]
         protected void RegisterEvent<T1, T2, T3>(EventKey key, Action<T1, T2, T3> callback)
         {
@@ -414,6 +431,11 @@ namespace YLFramework.Core
         /// <summary>
         /// 声明四参监听，参数类型及顺序共同确定签名。
         /// </summary>
+        /// <typeparam name="T1">发送方声明的第一个参数类型。</typeparam>
+        /// <typeparam name="T2">发送方声明的第二个参数类型。</typeparam>
+        /// <typeparam name="T3">发送方声明的第三个参数类型。</typeparam>
+        /// <typeparam name="T4">发送方声明的第四个参数类型。</typeparam>
+        /// <inheritdoc cref="RegisterEvent(EventKey, Action)"/>
         [RestrictedCall("Awake")]
         protected void RegisterEvent<T1, T2, T3, T4>(EventKey key, Action<T1, T2, T3, T4> callback)
         {
@@ -429,6 +451,12 @@ namespace YLFramework.Core
         /// <summary>
         /// 声明五参监听，参数类型及顺序共同确定签名。
         /// </summary>
+        /// <typeparam name="T1">发送方声明的第一个参数类型。</typeparam>
+        /// <typeparam name="T2">发送方声明的第二个参数类型。</typeparam>
+        /// <typeparam name="T3">发送方声明的第三个参数类型。</typeparam>
+        /// <typeparam name="T4">发送方声明的第四个参数类型。</typeparam>
+        /// <typeparam name="T5">发送方声明的第五个参数类型。</typeparam>
+        /// <inheritdoc cref="RegisterEvent(EventKey, Action)"/>
         [RestrictedCall("Awake")]
         protected void RegisterEvent<T1, T2, T3, T4, T5>(EventKey key, Action<T1, T2, T3, T4, T5> callback)
         {
@@ -444,6 +472,13 @@ namespace YLFramework.Core
         /// <summary>
         /// 声明六参监听，参数类型及顺序共同确定签名。
         /// </summary>
+        /// <typeparam name="T1">发送方声明的第一个参数类型。</typeparam>
+        /// <typeparam name="T2">发送方声明的第二个参数类型。</typeparam>
+        /// <typeparam name="T3">发送方声明的第三个参数类型。</typeparam>
+        /// <typeparam name="T4">发送方声明的第四个参数类型。</typeparam>
+        /// <typeparam name="T5">发送方声明的第五个参数类型。</typeparam>
+        /// <typeparam name="T6">发送方声明的第六个参数类型。</typeparam>
+        /// <inheritdoc cref="RegisterEvent(EventKey, Action)"/>
         [RestrictedCall("Awake")]
         protected void RegisterEvent<T1, T2, T3, T4, T5, T6>(EventKey key, Action<T1, T2, T3, T4, T5, T6> callback)
         {
@@ -459,6 +494,14 @@ namespace YLFramework.Core
         /// <summary>
         /// 声明七参监听，参数类型及顺序共同确定签名。
         /// </summary>
+        /// <typeparam name="T1">发送方声明的第一个参数类型。</typeparam>
+        /// <typeparam name="T2">发送方声明的第二个参数类型。</typeparam>
+        /// <typeparam name="T3">发送方声明的第三个参数类型。</typeparam>
+        /// <typeparam name="T4">发送方声明的第四个参数类型。</typeparam>
+        /// <typeparam name="T5">发送方声明的第五个参数类型。</typeparam>
+        /// <typeparam name="T6">发送方声明的第六个参数类型。</typeparam>
+        /// <typeparam name="T7">发送方声明的第七个参数类型。</typeparam>
+        /// <inheritdoc cref="RegisterEvent(EventKey, Action)"/>
         [RestrictedCall("Awake")]
         protected void RegisterEvent<T1, T2, T3, T4, T5, T6, T7>(EventKey key, Action<T1, T2, T3, T4, T5, T6, T7> callback)
         {

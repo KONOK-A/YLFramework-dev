@@ -341,6 +341,7 @@ namespace YLFramework.Editor.Core
                 var definition = !_createAssembly || suggestNamespace ? FindDefinition(_outputDirectory) : null;
                 if (suggestNamespace)
                 {
+                    // 只有重新选择目录时才从程序集建议命名空间，窗口重新获得焦点时保留用户正在编辑的值。
                     var suggested = (string)definition?["rootNamespace"];
                     _namespaceName = string.IsNullOrWhiteSpace(suggested) ? "Game" : suggested;
                 }
@@ -511,8 +512,22 @@ namespace YLFramework.Editor.Core
             throw new IOException($"程序集 {definition["name"]} 缺少对 {Runtime} 的直接引用。请在业务 asmdef 中添加引用后重试。");
         }
 
-        /// <summary>在选定业务目录中生成源码。独立模式在新建同名子目录中同时生成程序集定义。</summary>
-        /// <remarks>只创建新文件，不刷新 AssetDatabase、不修改现有程序集、资源或场景。菜单成功后刷新。</remarks>
+        /// <summary>生成一个由应用显式启动的模块类，可选择同时创建独立的运行时程序集。</summary>
+        /// <param name="moduleName">类名和文件名主体。以英文字母或下划线开头，后续可含数字，不可与模板成员重名。</param>
+        /// <param name="outputDirectory">已有且可写的 Assets 相对目录，使用正斜杠，避开 Editor、StreamingAssets 和隐藏目录。</param>
+        /// <param name="namespaceName">类所属命名空间，由点号分隔的有效标识符组成。</param>
+        /// <param name="createAssembly">默认仅生成脚本。为 true 时新建同名子目录，写入脚本及引用运行时的 asmdef。</param>
+        /// <param name="projectName">资源项目标识。null 或空串沿用模块类名，仅含空白的名称会被拒绝。</param>
+        /// <param name="baseModule">默认为普通模块。为 true 时生成基础模块，随应用统一关闭。</param>
+        /// <param name="defaultStartUpScene">项目内的启动场景地址。非空时须装配 Core 资源服务并异步启动，null 或空串跳过加载。</param>
+        /// <remarks>
+        /// 复用业务 asmdef 时须已直接引用 YLFramework.Runtime。此方法只创建新文件，不改写既有程序集，不注册 Undo。
+        /// 代码调用方负责刷新 AssetDatabase，菜单入口会在成功后刷新。
+        /// </remarks>
+        /// <exception cref="ArgumentException">类名、命名空间或项目标识不符合生成要求。</exception>
+        /// <exception cref="InvalidOperationException">输出位置不属于允许的运行时目录，或目录存在链接等冲突。</exception>
+        /// <exception cref="IOException">程序集归属或引用不满足要求、目标已被占用，或文件写入失败。</exception>
+        /// <exception cref="Newtonsoft.Json.JsonException">无法解析已有的程序集定义或引用。</exception>
         public static void CreateModule(string moduleName, string outputDirectory, string namespaceName,
             bool createAssembly = false, string projectName = "", bool baseModule = false, string defaultStartUpScene = "")
         {

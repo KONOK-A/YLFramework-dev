@@ -3,13 +3,10 @@ using UnityEngine;
 
 namespace YLFramework.Binding
 {
-    /// <summary>
-    /// PlayerPrefs 持久化属性基类：构造时读取，Value 变化时立即写回。
-    /// 不会感知外部对 PlayerPrefs 的直接修改，需要同步时调用 Reload。
-    /// 写入调用 PlayerPrefs.SetX，不主动调用 PlayerPrefs.Save（由业务层在合适时机统一落盘）。
-    /// </summary>
-    /// <remarks>写回发生在通知入口；SetValueWithoutCallback 只改内存，ForceNotify 也会写回当前值。</remarks>
-    /// <typeparam name="T">属性值类型。</typeparam>
+    /// <summary>构造时读取 PlayerPrefs，值变化时先写回再通知的绑定属性。</summary>
+    /// <typeparam name="T">由派生类读写的偏好值类型。</typeparam>
+    /// <remarks>外部直接修改 PlayerPrefs 后需调用 Reload。SetValueWithoutCallback 仅改变内存，ForceNotify 也会写回当前值。
+    /// 本类不主动调用 PlayerPrefs.Save，持久化时机由应用决定。</remarks>
     public abstract class PlayerPrefsProperty<T> : BindableProperty<T>
     {
         private bool _skipNextSave;
@@ -54,7 +51,7 @@ namespace YLFramework.Binding
         public bool HasKey => PlayerPrefs.HasKey(Key);
 
         /// <summary>
-        /// 删除持久化键并把内存值重置为 DefaultValue；仅在比较结果为变化时通知，本次重置不会写回。
+        /// 删除 PlayerPrefs 中的键，并尝试把内存值恢复为默认值。相等时保留原值，变化时通知监听，不写回默认值。
         /// </summary>
         public void Delete()
         {
@@ -63,7 +60,7 @@ namespace YLFramework.Binding
         }
 
         /// <summary>
-        /// 重新从 PlayerPrefs 读取（外部直接改过 PlayerPrefs 时使用），变化时正常触发回调
+        /// 重新读取 PlayerPrefs 并按当前比较规则更新内存值，变化时通知监听。
         /// </summary>
         public void Reload() => SetValueFromStorage(Load(DefaultValue));
 

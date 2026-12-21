@@ -42,7 +42,8 @@ namespace YLFramework.Resource.Encryption
         public AssetBundle GetAssetBundle() => Bundle;
     }
 
-    /// <summary>Addressables Bundle Provider for the fixed protected Catalog. Assets still use BundledAssetProvider.</summary>
+    /// <summary>由 Addressables 目录注册，负责保护组的密文预下载与异步挂载。包内资产仍交给官方 BundledAssetProvider。</summary>
+    /// <remarks>固定交付或签名启动会话负责绑定此提供者。业务通过资源服务或官方异步 API 使用，不支持同步等待挂载或下载。</remarks>
     [Preserve]
     public sealed class EncryptedAssetBundleProvider : ResourceProviderBase
     {
@@ -103,22 +104,27 @@ namespace YLFramework.Resource.Encryption
             _onMountAttempt = null;
         }
 
-        /// <inheritdoc />
+        /// <summary>选择普通依赖加载时的默认结果类型，将传输描述与实际挂载分开。</summary>
+        /// <param name="location">目录中归此提供者处理的位置。</param>
+        /// <returns>传输位置默认返回 object 类型，挂载位置返回 IAssetBundleResource 类型。</returns>
         public override Type GetDefaultType(IResourceLocation location) => location.ResourceType == typeof(IAssetBundleResource)
             ? typeof(object) : typeof(IAssetBundleResource);
 
-        /// <inheritdoc />
+        /// <summary>判断请求的结果类型是否可由此提供者处理，不执行路由或文件校验。</summary>
+        /// <param name="type">Addressables 请求的结果类型。</param>
+        /// <param name="location">传输或挂载位置。</param>
+        /// <returns>显式请求 IAssetBundleResource，或以 object 查询传输位置时为 true。</returns>
         public override bool CanProvide(Type type, IResourceLocation location) => type == typeof(IAssetBundleResource) ||
             (type == typeof(object) && location.ResourceType == typeof(IAssetBundleResource));
 
-        /// <inheritdoc />
+        /// <summary>由 Addressables 提交依赖，按位置和请求类型处理描述、预下载或挂载。</summary>
+        /// <param name="handle">本次提供操作的句柄。完成结果或错误通过该句柄交还给 ResourceManager。</param>
         public override void Provide(ProvideHandle handle)
         {
-            // In both pinned Addressables versions, normal dependencies use the provider's default type. DownloadDependenciesAsync
-            // requests IAssetBundleResource explicitly, which also separates its cached operation from the metadata dependency.
+            // 普通加载使用默认类型，预下载显式请求 IAssetBundleResource。两种类型让官方缓存区分描述依赖和实际传输。
             if (handle.Location.ResourceType == typeof(IAssetBundleResource) && handle.Type == typeof(object))
             {
-                // The mount is the only data operation for an asset load. This sibling must not check, transfer or compete with it.
+                // 资产加载只由相邻的挂载节点执行实际读取，描述节点若也下载会与挂载争用同一制品。
                 handle.Complete<object>(null, true, null);
                 return;
             }
@@ -226,13 +232,15 @@ namespace YLFramework.Resource.Encryption
             }
             catch (Exception error) { failure = error; }
             finally { Pending--; }
-            // ProviderOperation keeps the last sample when Complete removes this callback, even if nobody polled in flight.
+            // Complete 会移除回调。最后再提交一次进度，让从未被轮询的操作也能留下终态样本。
             if (progress != null)
                 handle.SetDownloadProgressCallbacks(ReadProgress);
             handle.Complete<IAssetBundleResource>(result, failure == null, failure);
         }
 
-        /// <inheritdoc />
+        /// <summary>由 Addressables 归还传输回执或发起原生卸载。方法返回时流可能仍在使用。</summary>
+        /// <param name="location">产生该结果的目录位置。是否卸载由实际返回对象决定。</param>
+        /// <param name="asset">本次提供的回执或挂载对象。只在确认原生卸载结束后释放挂载持有的流。</param>
         public override void Release(IResourceLocation location, object asset)
         {
             if (asset is EncryptedMountedBundle mounted)
@@ -286,14 +294,14 @@ namespace YLFramework.Resource.Encryption
             finally
             {
                 _unloading.Remove(mounted.Id);
-                // A settled unload can permit awaiters to continue, but only CheckUnloadSucceeded can allow further use.
+                // 先唤醒等待此卸载的调用方，它们还须通过 CheckUnloadSucceeded 才能继续使用提供者。
                 completion.TrySetResult(true);
             }
         }
 
         private void RetainUnconfirmed(EncryptedMountedBundle mounted, Exception error)
         {
-            // Without confirmation, Unity could still read the stream. Keep a strong owner and prohibit replacement mounts.
+            // 未确认原生操作结束，Unity 可能仍在读取流。保留强引用并阻止新挂载。
             _unconfirmed.Add(mounted);
             UnloadFailure ??= error;
         }
@@ -306,7 +314,7 @@ namespace YLFramework.Resource.Encryption
             }
             catch (IOException error) when (error is EncryptedBundleKeySourceException)
             {
-                // The native reader and file are closed, and the lease cleared its material before invoking application code.
+                // 原生读取器和文件已经关闭，租约也在调用应用回调前清除了副本。只报告回调错误，不重复归还。
                 Debug.LogWarning(error.Message);
             }
         }

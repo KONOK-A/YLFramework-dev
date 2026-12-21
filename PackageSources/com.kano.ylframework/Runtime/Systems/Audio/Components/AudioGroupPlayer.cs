@@ -18,9 +18,9 @@ namespace YLFramework.Audio
         EveryEnable
     }
 
-    /// <summary>具名素材组播放所有者；自有音源为 2D，借源保留调用方空间配置，复用唯一内核与显式命名通道。</summary>
-    /// <remarks>素材组与控制通道是两种身份。失活取消 pending 并停止自有播放；不控制其他组件的通道。
-    /// 均匀/加权只抽选一次，坏组和加载失败不停止旧播放。自定义 Music 通道不占缺省双声部。</remarks>
+    /// <summary>从素材库抽选一次并通过独立的命名通道播放，借用外部音源时保留其空间配置。</summary>
+    /// <remarks>组名决定候选素材，通道名决定播放控制范围。未选到素材或加载失败不会提前停止已有播放。
+    /// 停用会取消等待并停止自己的播放，销毁时注销通道。自定义音乐通道不占用默认音乐的两个声部。</remarks>
     [AddComponentMenu("YLFramework/音频/Group Player")]
     public sealed class AudioGroupPlayer : MonoBehaviour
     {
@@ -45,19 +45,22 @@ namespace YLFramework.Audio
         private bool _hasStarted;
         private bool _isDestroyed;
 
-        /// <summary>已登记的原控制通道；未播放/已退出时为 null 或失效身份。</summary>
+        /// <summary>本组件登记的播放通道。尚未登记时为 null，使用前可通过 IsValid 检查通道是否仍有效。</summary>
         public AudioChannel Channel => _channel;
-        /// <summary>最近有效提交的命名请求；保留错误/终态供诊断，不代表当前一定在播放。</summary>
+        /// <summary>最近提交的异步命名请求，结束后仍可检查错误。</summary>
+        /// <remarks>后续直接播放或同步命名播放正常返回时，即使被拒播也会清空此值。未选中条目时保留原值。
+        /// 若播放回调再次发起播放，只有最新的提交会更新此属性。</remarks>
         public AudioPlayRequest LastRequest
         {
             get; private set;
         }
-        /// <summary>最近开始的原句柄；失效后不能控制复用代次。</summary>
+        /// <summary>最近一次开始播放时取得的句柄。音源被复用后，该句柄不会控制新的播放。</summary>
         public AudioHandle LastHandle
         {
             get; private set;
         }
         /// <summary>原句柄已归入本通道后触发；允许同步 Stop/失活/销毁。</summary>
+        /// <remarks>动态监听者退出时通过 RemoveListener 退订。回调抛错时原播放按启动失败处理。</remarks>
         public UnityEvent Started => onStarted;
 
         /// <summary>设置 ExternalProvider 条目的显式后端；先停止本所有者的旧请求，不注册全局后端。</summary>
@@ -87,8 +90,11 @@ namespace YLFramework.Audio
         /// <summary>按 Inspector 的组名抽选播放；无参入口可绑定 UnityEvent。</summary>
         public void Play() => PlayGroup(groupName);
 
-        /// <summary>按明确组名抽选并提交；不是控制通道名称。失活组件不提交在途请求。</summary>
+        /// <summary>按音频组名抽选并播放，传入的名称用于查找音频组。组件未激活时不提交播放请求。</summary>
         /// <param name="name">素材库内区分大小写的组名。</param>
+        /// <remarks>未选中有效条目时直接返回。异步加载失败可通过 LastRequest 检查。</remarks>
+        /// <exception cref="ArgumentException">通道标识、音源状态或播放配置无效。</exception>
+        /// <exception cref="InvalidOperationException">通道登记冲突、借用音源不满足独占要求，或同步取得的资源仍在加载。</exception>
         public void PlayGroup(string name)
         {
             if (_isDestroyed || !isActiveAndEnabled || !library || !library.TrySelect(name, out var selection, _provider))
@@ -153,7 +159,7 @@ namespace YLFramework.Audio
                     }
                 }
             };
-            // 命名路径由 4.3 pending/租约负责加载失败、最新独占提交和迟到结果；这里不提前 Stop。
+            // 新资源就绪后再由通道替换旧播放。加载回调也可能重入 PlayGroup，只有最新一次提交可以更新 LastRequest。
             if (selection.IsNamed)
             {
                 var request = loadAsync ? (borrowed ? _channel.PlayBorrowedAsync(borrowedSource, selection.Address, options, started) :
@@ -200,7 +206,7 @@ namespace YLFramework.Audio
             }
         }
 
-        /// <summary>停止进入时本通道的播放与 pending；不停止清理重入中新建的请求。</summary>
+        /// <summary>停止调用时本通道的播放和等待，不停止清理回调中新建的请求。</summary>
         public void Stop()
         {
             _version++;

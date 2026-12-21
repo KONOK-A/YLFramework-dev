@@ -30,6 +30,7 @@ namespace YLFramework.Editor.Resource
             if (!target)
             {
                 var (defaultGroup, isFallback) = ResourceGroupLifecycleEdits.GetDefault(_settings);
+                // 官方工具返回的后备组只用于展示，不能据此替用户决定新条目的写入位置。
                 if (isFallback)
                 {
                     return null;

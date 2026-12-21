@@ -108,7 +108,7 @@ namespace YLFramework.Resource.Encryption
         internal static IDisposable PinDirectory(string path, bool create)
             => WalkDirectory(path, create, false, out _);
 
-        // Can describe a not-yet-created target without touching disk. Its existing ancestors remain pinned.
+        // 即使目标尚未创建也可解析其位置。检查期间只固定已存在的祖先目录，不在磁盘创建目标。
         internal static IDisposable InspectDirectory(string path, out string physicalPath)
             => WalkDirectory(path, false, true, out physicalPath);
 
@@ -190,7 +190,7 @@ namespace YLFramework.Resource.Encryption
             if ((flags & PersistentAcls) == 0)
                 throw new IOException("Encrypted delivery requires a local volume with persistent access control lists.");
 
-            // Install the protected, inheritable DACL at creation, not after a window with the parent's permissions.
+            // 创建时直接采用发布方专用的可继承访问控制，避免先继承父目录权限再修改留下空窗。
             string physical = Path.Combine(VolumePath(parent), Path.GetFileName(path));
             string sid = PublisherSid();
             if (!ConvertSecurityDescriptor("O:" + sid + "D:P(A;OICI;FA;;;" + sid + ")", 1, out IntPtr descriptor, IntPtr.Zero))
@@ -210,7 +210,7 @@ namespace YLFramework.Resource.Encryption
 
         private static string PublisherSid()
         {
-            // Use the process token directly: Unity's Mono profiles do not all implement WindowsIdentity.User.
+            // 部分 Unity Mono 配置未实现 WindowsIdentity.User，直接从当前进程取得发布者身份。
             const uint TokenQuery = 8;
             const int TokenUser = 1;
             if (!OpenProcessToken(new IntPtr(-1), TokenQuery, out var token)) // GetCurrentProcess pseudo-handle.
@@ -246,7 +246,7 @@ namespace YLFramework.Resource.Encryption
 
         internal static void Publish(SafeFileHandle temporary, string destination)
         {
-            // FILE_RENAME_INFO (Win64). A handle-based rename binds publication to the verified file, not a path lookup.
+            // Win64 按句柄改名，确保发布的是已验证的文件，避免再按路径查找时目标已被替换。
             var name = Encoding.Unicode.GetBytes(destination);
             var record = new byte[24 + name.Length];
             Buffer.BlockCopy(BitConverter.GetBytes(name.Length), 0, record, 16, sizeof(int));

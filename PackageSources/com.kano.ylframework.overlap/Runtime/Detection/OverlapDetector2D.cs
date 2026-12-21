@@ -7,7 +7,11 @@ using UnityEngine.SceneManagement;
 
 namespace YLFramework.Overlap
 {
-    /// <summary>Main-thread, owner-scene Union detector. Only complete observations commit contacts.</summary>
+    /// <summary>在主线程检测所属二维物理场景中的局部形状并集或节点区域，只用完整结果更新接触。</summary>
+    /// <remarks>默认随启用启动，手动模式需调用 <see cref="Sample"/>。场景迁移未触发停用时，下次采样先释放原场景的接触。
+    /// <para>先提交完整集合，再依次通知退出、进入和停留。每个接触先执行 UnityEvent，再调用 C# 观察者。
+    /// 回调中停止、重配或嵌套采样会使旧轮次剩余通知失效，已经开始的 UnityEvent 批次不因这些操作拆分。</para>
+    /// <para>监听者抛错会中断通知并向外传播，已提交的结果不回滚。停止观察时应解除自己的 C# 订阅和运行时 UnityEvent 监听。</para></remarks>
     [DisallowMultipleComponent]
     public sealed class OverlapDetector2D : MonoBehaviour
     {
@@ -47,7 +51,7 @@ namespace YLFramework.Overlap
         private int _worldShapeCount;
         private readonly OverlapContactTracker<OverlapContact<Collider2D>> _tracker = new OverlapContactTracker<OverlapContact<Collider2D>>();
         private readonly List<OverlapContact<Collider2D>> _released = new List<OverlapContact<Collider2D>>();
-        // This records the committed policy, not a second source of current configuration.
+        // 留下上次提交时的过滤策略，才能识别 Inspector 绕过 Filter 属性直接写入的变化。
         private OverlapFilter2D _committedFilter;
         private bool _hasCommittedFilter;
         private OverlapSamplingState _sampling;
@@ -58,30 +62,36 @@ namespace YLFramework.Overlap
         private OverlapObservers<Action<OverlapContact<Collider2D>>> _stayObservers;
         private OverlapObservers<Action<OverlapContact<Collider2D>, OverlapExitReason>> _exitObservers;
 
+        /// <summary>完整提交后通知新增目标及其代表接触，同一轮不会再为它发送 Stayed。</summary>
         public event Action<OverlapContact<Collider2D>> Entered
         {
             add => _enterObservers.Add(value);
             remove => _enterObservers.Remove(value);
         }
 
+        /// <summary>进入通知结束后，为上次和本次均存在的目标通知更新后的接触。</summary>
         public event Action<OverlapContact<Collider2D>> Stayed
         {
             add => _stayObservers.Add(value);
             remove => _stayObservers.Remove(value);
         }
 
+        /// <summary>目标离开完整集合或检测器清理接触时，传入上次提交的接触和退出原因。目标可能已经销毁。</summary>
         public event Action<OverlapContact<Collider2D>, OverlapExitReason> Exited
         {
             add => _exitObservers.Add(value);
             remove => _exitObservers.Remove(value);
         }
 
-        /// <summary>同一已提交 Enter 的序列化适配，先于 CLR 监听。一次 UnityEvent 通知是不可拆分的监听者批次。</summary>
-        /// <remarks>批内停止/停用先更新运行意图，在批次结束后才清空快照和通知 Exit；旧代次的 CLR 监听与后续接触不再派发。</remarks>
+        /// <summary>进入接触的序列化事件，先于 <see cref="Entered"/> 调用，可在 Inspector 绑定。</summary>
         public UnityEvent<OverlapContact<Collider2D>> EnteredEvent => enteredEvent;
+        /// <summary>停留接触的序列化事件，先于 <see cref="Stayed"/> 调用。</summary>
         public UnityEvent<OverlapContact<Collider2D>> StayedEvent => stayedEvent;
+        /// <summary>退出接触的序列化事件，先于 <see cref="Exited"/> 传递上次接触及退出原因。</summary>
         public UnityEvent<OverlapContact<Collider2D>, OverlapExitReason> ExitedEvent => exitedEvent;
 
+        /// <summary>检测器保存的局部形状并集。赋值会清除节点区域并切回并集模式，下次采样应用。</summary>
+        /// <exception cref="ArgumentNullException">赋值为 null。</exception>
         public OverlapComposite2D Composite
         {
             get => composite;
@@ -95,6 +105,8 @@ namespace YLFramework.Overlap
                 _sampling.Invalidate();
             }
         }
+        /// <summary>下一次采样使用的过滤和分组规则。赋值使当前通知流程失效，保留已提交接触供下次比较。</summary>
+        /// <exception cref="ArgumentOutOfRangeException">读取或设置的二维过滤范围无效。</exception>
         public OverlapFilter2D Filter
         {
             get => new OverlapFilter2D(contactFilter, ignoredCollider, ignoredRoot, groupByRigidbody, sortByDistance);
@@ -111,7 +123,10 @@ namespace YLFramework.Overlap
             }
         }
 
-        /// <summary>以复制的局部节点链替代 Composite；相邻节点转换为世界 XY AABB，不闭合。有限退化对跳过；非有限值或溢出使本轮无效。</summary>
+        /// <summary>用局部节点链替代形状并集。每对相邻节点变换后组成一个世界 XY 轴对齐矩形，不自动闭合。</summary>
+        /// <param name="positions">按顺序复制的局部坐标。零宽或零高的矩形跳过，空链或单点可提交空结果。</param>
+        /// <remarks>非有限节点、变换结果或尺寸溢出使采样失效，不替换既有接触。</remarks>
+        /// <exception cref="ArgumentNullException">节点数组为 null。</exception>
         public void SetAreaPositions(Vector3[] positions)
         {
             areaPositions = (Vector3[])(positions ?? throw new ArgumentNullException(nameof(positions))).Clone();
@@ -121,7 +136,10 @@ namespace YLFramework.Overlap
             _sampling.Invalidate();
         }
 
-        /// <summary>借用节点 Transform 的实时世界坐标，相邻对含缺失节点时跳过；不接管其生命周期。</summary>
+        /// <summary>用相邻 Transform 的实时世界位置生成 XY 轴对齐矩形，替代形状并集。</summary>
+        /// <param name="transforms">复制引用数组，节点仍归调用方。缺失节点只跳过其相邻对，不跨缺口连接或自动闭合。</param>
+        /// <remarks>跳过零宽或零高的矩形。全部跳过时可提交空结果，存在非有限坐标或尺寸溢出时采样失效。</remarks>
+        /// <exception cref="ArgumentNullException">节点数组为 null。</exception>
         public void SetAreaTransforms(Transform[] transforms)
         {
             areaTransforms = (Transform[])(transforms ?? throw new ArgumentNullException(nameof(transforms))).Clone();
@@ -196,6 +214,8 @@ namespace YLFramework.Overlap
             return true;
         }
 
+        /// <summary>自动采样的调度方式，默认手动。赋值会重新计时并使当前通知流程失效。</summary>
+        /// <exception cref="ArgumentOutOfRangeException">传入未定义的采样模式。</exception>
         public OverlapSamplingMode SamplingMode
         {
             get => samplingMode;
@@ -206,6 +226,8 @@ namespace YLFramework.Overlap
                 _sampling.Restart();
             }
         }
+        /// <summary>每秒自动采样次数，默认 10。赋值后重新计时，每个引擎回调至多采样一次。</summary>
+        /// <exception cref="ArgumentOutOfRangeException">频率非有限或不为正，手动模式也会检查。</exception>
         public float Frequency
         {
             get => frequency;
@@ -216,26 +238,39 @@ namespace YLFramework.Overlap
                 _sampling.Restart();
             }
         }
+        /// <summary>是否接受采样请求。运行不表示已经执行过查询。</summary>
         public bool IsRunning
         {
             get; private set;
         }
+        /// <summary>是否正在采样或分发接触清理通知。在此期间重入 Sample 会跳过并中断旧流程。</summary>
         public bool IsSampling
         {
             get; private set;
         }
+        /// <summary>当前已分配的候选数组长度。尚未分配或重配容量后为零。</summary>
         public int BufferCapacity => _buffer == null ? 0 : _buffer.Length;
+        /// <summary>扇区检查单个候选碰撞体时允许读取的原生形状数上限。</summary>
         public int MaxShapesPerCollider => maxShapesPerCollider;
+        /// <summary>扇区工作区为单个原生形状预留的顶点数上限。</summary>
         public int MaxVerticesPerShape => maxVerticesPerShape;
+        /// <summary>扇区几何判断的距离容差，单位为世界单位。</summary>
         public float GeometryTolerance => geometryTolerance;
+        /// <summary>最近一次准备采样时的配置错误，无错误时为空字符串。查询阶段的失效原因见 LastQuery。</summary>
         public string ConfigurationError { get; private set; } = string.Empty;
+        /// <summary>最近一次采样尝试的计数与状态，包含截断或失效结果。清理时重置，回调后判断本次采样请使用 Sample 返回值。</summary>
         public OverlapQueryResult2D LastQuery
         {
             get; private set;
         }
-        /// <summary>A live read-only view of the last committed snapshot, never the partial query output.</summary>
+        /// <summary>最近完整提交的只读接触视图。后续提交或释放会改变内容，需长期保存时自行复制。</summary>
         public ReadOnlyCollection<OverlapContact<Collider2D>> LastComplete => _tracker.View;
 
+        /// <summary>配置每个子项的候选容量和并集的唯一接触容量。丢弃旧缓冲区，保留已提交接触。</summary>
+        /// <param name="initialCapacity">下一次分配的初始容量，须大于零。</param>
+        /// <param name="maxCapacity">扩容上限，不得小于初始容量。</param>
+        /// <param name="growBuffer">是否在可能截断时扩容并重查整个并集，默认关闭。</param>
+        /// <exception cref="ArgumentOutOfRangeException">初始容量非正或超过上限。</exception>
         public void ConfigureCapacity(int initialCapacity, int maxCapacity, bool growBuffer = false)
         {
             OverlapDetectionGeometry.ValidateCapacity(initialCapacity, maxCapacity);
@@ -250,6 +285,11 @@ namespace YLFramework.Overlap
             _sampling.Invalidate();
         }
 
+        /// <summary>更新扇区查询预算并释放旧工作区，下次需要扇区检测时重新分配。</summary>
+        /// <param name="maxShapesPerCollider">单个候选碰撞体的最大原生形状数。</param>
+        /// <param name="maxVerticesPerShape">单个原生形状的顶点上限，按类型上界检查。</param>
+        /// <param name="geometryTolerance">以世界单位计的有限正距离容差。</param>
+        /// <exception cref="ArgumentOutOfRangeException">任一参数非正或容差非有限。</exception>
         public void ConfigureGeometryWorkspace(int maxShapesPerCollider = 256, int maxVerticesPerShape = 4096,
             float geometryTolerance = 0.00001f)
         {
@@ -263,6 +303,8 @@ namespace YLFramework.Overlap
             _sampling.Invalidate();
         }
 
+        /// <summary>开始接受采样并将计时归零，不立即查询。运行中再次调用会中断旧通知，保留已提交接触。</summary>
+        /// <exception cref="InvalidOperationException">检测器未启用或对象未激活。</exception>
         public void StartDetection()
         {
             if (!isActiveAndEnabled)
@@ -273,7 +315,8 @@ namespace YLFramework.Overlap
             _sampling.Restart();
         }
 
-        /// <summary>停止后续采样并释放联系人；若在 UnityEvent 内调用，释放/Exit 延后到当前监听者批次末尾。</summary>
+        /// <summary>停止后续采样，释放扇区工作区并以 Stopped 通知已提交接触退出。</summary>
+        /// <remarks>在 UnityEvent 内调用时立即改变运行标记，清理延后到当前批次结束。停止后可用 <see cref="StartDetection"/> 重启。</remarks>
         public void Stop()
         {
             IsRunning = false;
@@ -297,7 +340,7 @@ namespace YLFramework.Overlap
 
         private void OnDestroy()
         {
-            // Unity normally calls OnDisable first. No second, invented owner-destroyed notification.
+            // 停用通常已释放接触。这里只清理剩余部分，避免销毁时重复发送退出。
             try
             {
                 IsRunning = false;
@@ -330,7 +373,9 @@ namespace YLFramework.Overlap
             }
         }
 
-        /// <summary>手动检测并返回本轮独立结果。Stop 后须 StartDetection 才可再次检测。</summary>
+        /// <summary>立即采样并返回独立结果。任何子项可能截断或失效时，不用本轮结果判断退出。</summary>
+        /// <returns>本轮的查询诊断和提交状态。未运行、停用、重入或迁场清理被打断时为 Skipped，空区域也可完整提交。</returns>
+        /// <remarks>回调中再次调用会中断外层通知。回调异常向调用方传播，已发出的通知不会重放。</remarks>
         public OverlapSampleResult<OverlapQueryResult2D> Sample()
         {
             if (IsSampling)
@@ -364,6 +409,7 @@ namespace YLFramework.Overlap
                 var filter = Filter;
                 var scene = gameObject.scene.GetPhysicsScene2D();
                 Vector2 reference = transform.position;
+                // 每个子项和最终并集都必须完整。扩容后从第一个形状重查，不能把不同尝试的部分结果拼成一次观测。
                 while (true)
                 {
                     _tracker.Begin();
@@ -410,7 +456,7 @@ namespace YLFramework.Overlap
                 _committedFilter = filter;
                 _hasCommittedFilter = true;
                 _filterChanged = _configurationChanged = false;
-                // Stop 或重新配置可能在通知中清空 LastQuery，先保存本轮结果。
+                // 回调中的 Stop 可能清空 LastQuery。先保存本轮结果，再提交完整接触供退出、进入和停留通知读取。
                 var querySnapshot = LastQuery;
                 bool hasQuery = _worldShapeCount > 0;
                 _tracker.Commit();

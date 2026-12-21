@@ -9,7 +9,7 @@ using YLFramework.Binding;
 
 namespace YLFramework.Localization
 {
-    /// <summary>会话私有的官方字符串订阅；模板和已有变量只借用、不写入。</summary>
+    /// <summary>通过 <see cref="LocalizationSession.BindString"/> 创建的私有字符串订阅，借用模板中的已有变量。</summary>
     public sealed class LocalizedStringBinding : IDisposable, ILocalizationBinding
     {
         private readonly LocalizationSession _session;
@@ -26,12 +26,12 @@ namespace YLFramework.Localization
         private Locale _locale;
         private bool _cleanupComplete;
 
-        /// <summary>当前值已完成加载/格式化。</summary>
+        /// <summary>当前语言的字符串已完成加载和格式化。官方缺译策略允许的空输出也可就绪。</summary>
         public bool IsReady
         {
             get; private set;
         }
-        /// <summary>本绑定已释放。</summary>
+        /// <summary>本绑定已停止接收更新。若清理失败，仍可再次请求释放。</summary>
         public bool IsDisposed
         {
             get; private set;
@@ -94,6 +94,14 @@ namespace YLFramework.Localization
         /// 绑定一个命名业务变量，保留 T 交给官方数值/复数格式化。释放句柄会退订并冻结最后值；
         /// 不允许覆盖模板变量或仍有效的本方变量，已释放的本方槽位可以显式重新绑定。
         /// </summary>
+        /// <typeparam name="T">传给官方格式化器的业务值类型，数字无需预先转换成字符串。</typeparam>
+        /// <param name="name">不含空白字符的局部变量名，不得与模板或未释放的业务变量重名。</param>
+        /// <param name="source">提供当前值和变化通知的只读属性。请在 Unity 主线程更新。</param>
+        /// <returns>在主线程释放的退订句柄。单独释放时保留最后值，绑定结束时也会尝试清理。</returns>
+        /// <exception cref="ArgumentNullException">数据源为 null。</exception>
+        /// <exception cref="ArgumentException">变量名缺失、含空白或已被占用。</exception>
+        /// <exception cref="ObjectDisposedException">会话或本绑定已释放。</exception>
+        /// <exception cref="InvalidOperationException">未在会话创建线程调用。</exception>
         public IDisposable BindVariable<T>(string name, IReadOnlyBindableProperty<T> source)
         {
             _session.CheckActive();
@@ -142,6 +150,7 @@ namespace YLFramework.Localization
                 LocaleOverride = source.LocaleOverride,
                 Arguments = source.Arguments == null ? null : new List<object>(source.Arguments)
             };
+            // 参数列表独立复制，已有变量仍借用原实例，确保共享变量后续变化仍能参与官方格式化。
             foreach (var variable in (IEnumerable<KeyValuePair<string, IVariable>>)source)
                 result.Add(variable.Key, variable.Value);
             return result;
@@ -173,6 +182,7 @@ namespace YLFramework.Localization
                     _isPending = true;
                     _session.NotifyChanged();
                 };
+                // 缺译时官方策略可能正常交付空串，加载失败时则可能没有变化通知。分别跟踪交付标记和加载句柄的终态。
                 _reference.StringChanged += _changed;
                 var operation = _reference.CurrentLoadingOperationHandle;
                 if (!operation.IsValid())
@@ -238,7 +248,10 @@ namespace YLFramework.Localization
             _changed = null;
         }
 
-        /// <summary>精确退订本引用，不清除模板或全局监听。</summary>
+        /// <summary>解除当前官方引用和本方局部变量的监听，不清除外部模板或全局订阅。</summary>
+        /// <remarks>即使个别变量注销失败，也会尝试其余清理。未清理完的绑定仍归会话管理，可再次释放。</remarks>
+        /// <exception cref="InvalidOperationException">需要清理时未在会话创建线程调用。</exception>
+        /// <exception cref="AggregateException">至少一项清理失败。</exception>
         public void Dispose()
         {
             if (_cleanupComplete)

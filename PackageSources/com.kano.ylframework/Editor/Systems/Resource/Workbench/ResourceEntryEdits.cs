@@ -196,6 +196,7 @@ namespace YLFramework.Editor.Resource
                 var removes = edit.RemoveLabels ?? Array.Empty<string>();
                 var selectedGuids = new HashSet<string>(_selection.Select(row => row.Guid), StringComparer.Ordinal);
                 var writableGroups = new Dictionary<AddressableAssetGroup, bool>();
+                // 区分未指定目标与指定后被 Unity 销毁的目标。后者必须报错，不能静默沿用原组。
                 var selectedTargetGroup = !ReferenceEquals(edit.TargetGroup, null);
                 if (selectedTargetGroup && !CanWrite(edit.TargetGroup))
                 {
@@ -327,6 +328,7 @@ namespace YLFramework.Editor.Resource
 #endif
                 if (errors.Count == 0 && (newLabel != null || rows.Any(row => row.Changed)))
                 {
+                    // 先在副本中应用整批变动再检查发布键，允许两个条目交换地址而不被中间状态误判。
                     var future = new Dictionary<string, EntryState>(catalog.Entries, StringComparer.Ordinal);
                     foreach (var row in rows)
                     {
@@ -370,6 +372,7 @@ namespace YLFramework.Editor.Resource
                     throw new InvalidOperationException("请在编辑器空闲且退出运行模式后再应用修改。");
                 }
 
+                // 重新读取选中项和整份目录。即使原条目没变，其他分组也可能已占用预览中的发布键。
                 var preview = Preview(edit);
                 if (preview.Errors.Count != 0)
                 {
@@ -408,8 +411,7 @@ namespace YLFramework.Editor.Resource
                 }
                 if (preview.NewLabel != null)
                 {
-                    // Only the label table changes. Restoring a complete Settings snapshot also
-                    // runs the SDK's deserialization callbacks for unrelated provider fields.
+                    // 这里只改标签表。若记录整个 Settings，撤销时 SDK 会对无关的 Provider 字段也执行反序列化。
                     Undo.RecordObject(_settings, UndoName);
                 }
                 _isCommitting = true;
@@ -428,7 +430,7 @@ namespace YLFramework.Editor.Resource
                         CommitRow(row);
                     }
 
-                    // Observers must resolve the committed entries, including lookups cached before a move.
+                    // 先让旧查询缓存失效，再统一通知，否则监听者按 GUID 查找移动后的条目时仍可能读到旧组。
                     InvalidateLookups(_settings, owners);
                     if (preview.NewLabel != null)
                     {
@@ -580,15 +582,14 @@ namespace YLFramework.Editor.Resource
                     group.SetDirty(change, null, postEvent: false, groupModified: false);
                 }
             }
-            // A restored serialized entry can have the same hash as a cached, detached managed entry.
+            // 撤销后新反序列化的条目可能与已脱离分组的缓存对象哈希相同，必须显式清除旧引用。
             ResourceGroupsWindowRefresh.ClearLookup(settings, resetLabels: labelsChanged);
             settings.SetDirty(change, null, postEvent: false, settingsModified: labelsChanged);
         }
 
         private static void RememberUndo(int undoGroup, AddressableAssetSettings settings, List<Object> owners, string providers)
         {
-            // Unity Undo and SessionState survive a domain reload and end with the Editor session.
-            // Keep only the Settings context and the actual Undo owner IDs, without pinning assets.
+            // Undo 和 SessionState 都能跨域重载保留到编辑器退出。只记录 Settings 和参与撤销的对象 ID，避免持有资产引用。
             var ids = new int[owners.Count + 1];
             ids[0] = settings.GetInstanceID();
             for (int i = 0; i < owners.Count; i++)
@@ -640,7 +641,7 @@ namespace YLFramework.Editor.Resource
             }
             catch (Exception error)
             {
-                // The native Undo/Redo has already completed. A listener cannot undo that fact.
+                // Unity 已经完成撤销或重做。这里失败的是编辑器同步，不能据此再次撤销。
                 Debug.LogWarning("条目已撤销或重做，部分资源编辑器未能同步更新。\n" + error.Message);
             }
             finally

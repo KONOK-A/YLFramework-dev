@@ -8,15 +8,21 @@ namespace YLFramework.Overlap
     /// <summary>一次检测的提交与通知阶段。默认值表示未开始本轮检测。</summary>
     public enum OverlapSampleStatus
     {
+        /// <summary>本次未开始查询，例如已停止、禁用、重入或迁场清理被打断。</summary>
         Skipped,
+        /// <summary>准备失败、查询失效或结果可能截断，没有提交新的接触集合。</summary>
         NotCommitted,
+        /// <summary>已提交接触，但回调中停止、重配或嵌套采样使原通知流程失效。</summary>
         Interrupted,
+        /// <summary>接触已提交且通知正常结束，包括完整的空结果。</summary>
         Completed
     }
 
     /// <summary>当前采样的独立快照。Query 只描述本轮，不借用检测器上次的查询结果。</summary>
+    /// <typeparam name="TQuery">对应维度的查询结果结构，记录本次计数和完整性。</typeparam>
     public readonly struct OverlapSampleResult<TQuery> where TQuery : struct
     {
+        /// <summary>本次采样停在哪个阶段，默认值为 Skipped。</summary>
         public OverlapSampleStatus Status
         {
             get;
@@ -31,7 +37,9 @@ namespace YLFramework.Overlap
         {
             get;
         }
+        /// <summary>是否已提交本次接触。即使后续通知被打断或接触又被清空，仍为 true。</summary>
         public bool IsCommitted => Status == OverlapSampleStatus.Completed || Status == OverlapSampleStatus.Interrupted;
+        /// <summary>是否提交并正常完成通知。此值不表示一定有命中。</summary>
         public bool IsCompleted => Status == OverlapSampleStatus.Completed;
 
         internal OverlapSampleResult(OverlapSampleStatus status, bool hasQuery, TQuery query)
@@ -42,50 +50,70 @@ namespace YLFramework.Overlap
         }
     }
 
+    /// <summary>选择检测器的自动采样时机和计时来源，各模式均可显式调用 Sample。</summary>
     public enum OverlapSamplingMode
     {
+        /// <summary>只在调用 Sample 时采样，默认使用此模式。</summary>
         [InspectorName("手动")]
         Manual,
+        /// <summary>在 Update 中按受时间缩放影响的帧间隔累计采样时间。</summary>
         [InspectorName("逐帧更新（Update）")]
         Update,
+        /// <summary>在 FixedUpdate 中累计固定步长，仍需引擎实际调度物理更新。</summary>
         [InspectorName("固定更新（FixedUpdate）")]
         FixedUpdate,
+        /// <summary>在 Update 中按未缩放帧间隔计时，时间缩放为零时仍可采样。</summary>
         [InspectorName("逐帧更新（忽略时间缩放）")]
         UnscaledUpdate
     }
 
+    /// <summary>检测器通知接触结束的原因，区分完整观测中的离开与主动清理。</summary>
     public enum OverlapExitReason
     {
+        /// <summary>新一次完整观测中没有该目标，且未识别到其他离开原因。</summary>
         Separated,
+        /// <summary>完整观测发现原接触消失，通知时目标已被销毁。</summary>
         TargetDestroyed,
+        /// <summary>目标碰撞体被禁用、目标层级不再激活，或分组的二维刚体已关闭模拟。</summary>
         TargetDisabled,
+        /// <summary>设置过滤器或检测到序列化过滤策略变化后，下一次完整观测不再包含该目标。</summary>
         FilterChanged,
+        /// <summary>重新配置检测器后，下一次完整观测不再包含该目标。</summary>
         Reconfigured,
+        /// <summary>显式调用 Stop 释放已提交接触。</summary>
         Stopped,
+        /// <summary>检测器停用或销毁时释放仍持有的接触。</summary>
         Disabled,
+        /// <summary>采样时发现检测器所属 Unity 场景已变，先清理原场景的接触。</summary>
         SceneChanged
     }
 
-    /// <summary>Borrowed objects with identity captured while alive. Target is the collider or its grouped body.</summary>
+    /// <summary>保存一次已提交接触的代表碰撞体和目标身份，退出时仍可读取上次记录的标识和位置。</summary>
+    /// <typeparam name="T">二维的 Collider2D 或三维的 Collider。</typeparam>
+    /// <remarks>对象引用均为借用，使用前检查 Unity 对象是否仍有效。</remarks>
     public readonly struct OverlapContact<T>
     {
+        /// <summary>该次接触的代表碰撞体。多个子形状命中同一目标时保留先命中子项的代表。</summary>
         public T Collider
         {
             get;
         }
+        /// <summary>参与接触比较的对象。开启分组且有附属刚体时为该刚体，否则为碰撞体。</summary>
         public UnityEngine.Object Target
         {
             get;
         }
+        /// <summary>记录接触时的目标实例 ID，目标销毁后仍可用于辨认本次退出。</summary>
         public int Identity
         {
             get;
         }
+        /// <summary>代表碰撞体的实例 ID，按刚体分组时可能与 Identity 不同。</summary>
         public int ColliderInstanceId
         {
             get;
         }
-        /// <summary>当轮以 Detector 世界位置求得的实际代表碰撞体最近点；2D 的 Z 为零，销毁退出保留最后提交值。</summary>
+        /// <summary>以检测器世界位置调用代表碰撞体 ClosestPoint 得到的位置快照。二维的 Z 为零，目标销毁时沿用最后提交的值。</summary>
         public Vector3 Point
         {
             get;
@@ -101,7 +129,7 @@ namespace YLFramework.Overlap
         }
     }
 
-    // Pure indexed snapshots. Clearing a baseline never mutates the lists being dispatched.
+    // 只把完整候选与上次提交的接触按身份比较。通知使用独立列表，回调中释放基线不会改变当前分发顺序。
     internal sealed class OverlapContactTracker<T>
     {
         private List<T> _baseline = new List<T>();
@@ -126,6 +154,7 @@ namespace YLFramework.Overlap
 
         internal bool Add(int identity, T contact, int capacity)
         {
+            // 同一目标可能来自多个子形状，保留首次出现的代表。已有身份不占新名额，即使容量已满也仍可接受。
             if (_pendingSet.Contains(identity))
             {
                 return true;
@@ -171,7 +200,7 @@ namespace YLFramework.Overlap
         internal void Release(List<T> destination)
         {
             destination.AddRange(_baseline);
-            // The callback may still be enumerating the old view after its nested Stop returns.
+            // 退出回调需要立刻看到空基线，但调用 Stop 的外层回调还可能正在遍历旧视图。交换两份列表，等 End 再清空旧列表。
             var old = _baseline;
             _baseline = _retired;
             _retired = old;
@@ -225,6 +254,7 @@ namespace YLFramework.Overlap
             _elapsed += delta;
             if (_elapsed >= interval)
             {
+                // 只保留不足一个周期的余数。一次引擎回调最多采样一次，避免卡顿后连续重查同一物理状态。
                 _elapsed %= interval;
                 return true;
             }
@@ -293,6 +323,7 @@ namespace YLFramework.Overlap
         internal static void Basis(Matrix4x4 matrix, Quaternion rotation, out Vector3 x, out Vector3 y,
             out Vector3 z, out Vector3 scale)
         {
+            // 用完整的层级矩阵变换形状自身的轴。仅看 lossyScale 无法检测旋转叠加非均匀缩放产生的剪切。
             x = matrix.MultiplyVector(rotation * Vector3.right);
             y = matrix.MultiplyVector(rotation * Vector3.up);
             z = matrix.MultiplyVector(rotation * Vector3.forward);

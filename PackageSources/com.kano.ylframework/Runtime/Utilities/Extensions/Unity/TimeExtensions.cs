@@ -10,12 +10,9 @@ namespace YLFramework.Extensions
     /// </summary>
     public class TimeExtensions
     {
-        /// <summary>
-        /// 返回帧间隔秒数；忽略时间缩放时，unscaledDeltaTime 超过 0.2 秒就返回 0.02 秒。
-        /// 使用时间缩放时直接返回 Time.deltaTime，不应用长帧回退。
-        /// </summary>
+        /// <summary>按是否忽略时间缩放选择帧间隔，并对过长的未缩放帧使用固定回退值。</summary>
         /// <param name="ignoreTimeScale">是否读取不受 Time.timeScale 影响的帧间隔。</param>
-        /// <returns>当前帧间隔或未缩放长帧的固定回退值，单位为秒。</returns>
+        /// <returns>缩放时为 Time.deltaTime 秒。忽略缩放时为 Time.unscaledDeltaTime 秒，超过 0.2 秒则回退到 0.02 秒。</returns>
         public static float GetDeltaTime(bool ignoreTimeScale)
         {
             if (ignoreTimeScale)

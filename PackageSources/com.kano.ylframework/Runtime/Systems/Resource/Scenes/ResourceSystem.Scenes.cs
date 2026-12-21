@@ -32,22 +32,20 @@ namespace YLFramework.Resource
 
         internal bool UsesSignedContent => _startup.ContentUpdates != null;
 
-        // Only the native submission is replaceable by lifecycle regression tests.
+        // 生命周期回归测试只替换原生操作的提交，保留实际的场景归属判断和清理流程。
         internal Func<SceneInstance, AsyncOperation> SceneActivator;
         internal Func<Scene, UnloadSceneOptions, AsyncOperation> SceneUnloader;
 
-        /// <summary>Load one scene resolved by an Addressables key with the official default SceneProvider.</summary>
-        /// <remarks>
-        /// Each call owns a separate load handle. Cancellation ends only this wait; an already started
-        /// scene is activated and drained asynchronously. Single replacement cannot be rolled back.
-        /// Custom scene providers are not supported and no global Addressables provider is replaced.
-        /// </remarks>
-        /// <param name="key">An Addressables key resolving to exactly one SceneInstance location.</param>
-        /// <param name="mode">Additive by default; Single can replace existing scenes.</param>
-        /// <param name="activateOnLoad">False returns a lease at the native activation gate.</param>
-        /// <param name="priority">The native scene load priority.</param>
-        /// <param name="cancellation">Cancels result delivery, not the native load or its cleanup.</param>
-        /// <param name="activationTimeoutSeconds">Finite deferred-activation limit from submission, in (0, 300].</param>
+        /// <summary>通过官方默认 SceneProvider 加载唯一匹配的场景，每次调用独立持有加载句柄。</summary>
+        /// <param name="key">唯一定位到场景的 Addressables 键。</param>
+        /// <param name="mode">默认 Additive 叠加加载。Single 可能替换已有场景，取消不能撤销替换。</param>
+        /// <param name="activateOnLoad">默认自动激活。false 在等待激活时交付租约，须及时激活或关闭以放行原生队列。</param>
+        /// <param name="priority">传给原生加载的优先级，默认 100。</param>
+        /// <param name="cancellation">取消本次结果交付。已提交的原生加载仍须激活并清理。</param>
+        /// <param name="activationTimeoutSeconds">从提交场景加载起允许等待激活的秒数，须大于 0 且不超过 300，默认 30。</param>
+        /// <returns>交付由调用方负责卸载的租约。参数无效、位置不唯一或不支持的提供者会使请求失败。</returns>
+        /// <remarks>延迟激活超时会开始关闭，即使租约已交付也不再可用。未领取即释放请求也会发起清理。</remarks>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public ResourceRequest<SceneLease> LoadSceneAsync(string key, LoadSceneMode mode = LoadSceneMode.Additive,
             bool activateOnLoad = true, int priority = 100, CancellationToken cancellation = default,
             float activationTimeoutSeconds = 30) =>
@@ -195,6 +193,7 @@ namespace YLFramework.Resource
                 return false;
             }
 
+            // 已提交卸载的其他场景可能仍在 Unity 列表里，不能把它们当成卸载后能留下的场景。
             var remaining = 0;
             for (var index = 0; index < SceneManager.sceneCount; index++)
             {

@@ -26,7 +26,7 @@ namespace YLFramework.Actions
         /// <summary>接收起点、过程中间值及终点的回调。</summary>
         public Action<float> OnLerp;
 
-        /// <summary>到达插值终点后调用；直接标记 Finish 不会触发。</summary>
+        /// <summary>输出终点后若仍属本轮执行则调用。直接标记 Finish 不会触发。</summary>
         public Action OnLerpFinish;
 
         private float _currentTime = 0.0f;
@@ -40,6 +40,7 @@ namespace YLFramework.Actions
         /// <param name="onLerp">接收起点、过程中间值及终点的可选回调。</param>
         /// <param name="onLerpFinish">到达终点后调用的可选回调，强制 Finish 不触发。</param>
         /// <returns>尚未启动的插值动作，时间源由执行器选择。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">时长为 NaN 或无穷大。</exception>
         public static Lerp Allocate(float a, float b, float duration, Action<float> onLerp = null, Action onLerpFinish = null)
         {
             ActionKit.ValidateDuration(duration, nameof(duration));
@@ -92,6 +93,7 @@ namespace YLFramework.Actions
             get; set;
         }
         /// <summary>清零累计时间并输出起点，不在启动阶段输出终点。</summary>
+        /// <exception cref="ArgumentOutOfRangeException">启动时的时长为 NaN 或无穷大。</exception>
         public void OnStart()
         {
             ActionKit.ValidateDuration(Duration, nameof(Duration));
@@ -99,8 +101,9 @@ namespace YLFramework.Actions
             OnLerp?.Invoke(Mathf.Lerp(A, B, 0));
         }
 
-        /// <summary>累计时间并输出插值结果；到达时长后标记完成并调用插值结束回调。</summary>
+        /// <summary>累计时间并输出插值。到达时长时先标记完成，再输出终点，回调返回后若仍属本轮执行才通知插值结束。</summary>
         /// <param name="dt">本次累计的时间增量，单位为秒。</param>
+        /// <exception cref="ArgumentOutOfRangeException">当前时长为 NaN 或无穷大。</exception>
         public void OnExecute(float dt)
         {
             ActionKit.ValidateDuration(Duration, nameof(Duration));
@@ -148,6 +151,8 @@ namespace YLFramework.Actions
         /// <param name="onLerp">接收起点、过程中间值及终点的可选回调。</param>
         /// <param name="onLerpFinish">到达终点后调用的可选回调，强制 Finish 不触发。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合为 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">时长为 NaN 或无穷大。</exception>
         public static ISequence Lerp(this ISequence self, float a, float b, float duration, Action<float> onLerp = null, Action onLerpFinish = null)
         {
             return ActionLease.AppendOwned(self, global::YLFramework.Actions.Lerp.Allocate(a, b, duration, onLerp, onLerpFinish));
@@ -161,6 +166,8 @@ namespace YLFramework.Actions
         /// <param name="onLerp">接收起点、过程中间值及终点的可选回调。</param>
         /// <param name="onLerpFinish">到达终点后调用的可选回调，强制 Finish 不触发。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合为 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">时长为 NaN 或无穷大。</exception>
         public static ISequence Lerp01(this ISequence self, float duration, Action<float> onLerp = null, Action onLerpFinish = null)
         {
             return ActionLease.AppendOwned(self, global::YLFramework.Actions.Lerp.Allocate(0, 1, duration, onLerp, onLerpFinish));

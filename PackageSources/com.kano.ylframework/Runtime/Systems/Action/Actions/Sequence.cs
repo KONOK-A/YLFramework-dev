@@ -13,7 +13,9 @@ namespace YLFramework.Actions
         /// </summary>
         /// <param name="action">由组合管理生命周期的子动作。</param>
         /// <returns>当前组合，可继续追加动作。</returns>
-        /// <remarks>内置组合拒绝 null、自身、已释放父/子、已调度根子项及同组重复对象；不建立跨组合共享或间接循环的全局登记。</remarks>
+        /// <remarks>成功追加后由组合清理子动作。直接追加被拒时责任仍归调用方。不要跨组合共享子项或构造间接循环。</remarks>
+        /// <exception cref="ArgumentNullException">内置组合收到 null 子动作。</exception>
+        /// <exception cref="InvalidOperationException">内置组合已清理，或子动作是自身、已清理、已在调度或已加入同一组合。</exception>
         ISequence Append(IAction action);
     }
 
@@ -212,7 +214,6 @@ namespace YLFramework.Actions
                 }
                 finally
                 {
-                    // 回收入队后延迟执行，不在此处立即复用对象。
                     ActionQueue.AddCallback(new ActionQueueRecycleCallback<Sequence>(_pool, this));
                 }
                 if (exceptions != null)
@@ -275,6 +276,7 @@ namespace YLFramework.Actions
         /// <param name="self">要追加子序列的父组合。</param>
         /// <param name="sequenceSetting">追加前立即执行的子序列配置回调。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合或配置委托为 null。</exception>
         public static ISequence Sequence(this ISequence self, Action<ISequence> sequenceSetting)
         {
             if (sequenceSetting == null)

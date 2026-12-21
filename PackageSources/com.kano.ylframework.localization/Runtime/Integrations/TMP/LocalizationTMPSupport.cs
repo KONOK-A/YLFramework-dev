@@ -1,9 +1,9 @@
 namespace YLFramework.Localization
 {
-    /// <summary>如实查询当前编译环境是否提供 TMP 表现组件；程序集存在不等于 SDK 存在。</summary>
+    /// <summary>查询当前编译环境是否包含 TMP 本地化组件。</summary>
     public static class LocalizationTMPSupport
     {
-        /// <summary>Unity 6 的 UGUI 内置 TMP，较早版本需要实际安装 TMP 包。</summary>
+        /// <summary>Unity 6 或 TMP 包满足版本条件时为 true，仅表示适配代码已编译。</summary>
         public static bool IsAvailable
         {
             get

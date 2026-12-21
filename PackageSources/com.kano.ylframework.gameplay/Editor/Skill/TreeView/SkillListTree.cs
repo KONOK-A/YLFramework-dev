@@ -23,6 +23,7 @@ namespace YLFramework.Editor.Skill
     {
         private bool _isContextClickItem;
 
+        /// <summary>此树读写的技能配表，条目顺序来自它的技能列表。</summary>
         public SkillsConfig SkillsConfig
         {
             get;
@@ -35,6 +36,8 @@ namespace YLFramework.Editor.Skill
         internal event Action OpenDetails;
 
         /// <summary>绑定配表及其当前技能列表，创建后由调用方重载。</summary>
+        /// <param name="state">由调用窗口保存的树状态，供重建时恢复选择和滚动位置。</param>
+        /// <param name="skillsConfig">提供技能定义和重排目标的配表。</param>
         public SkillListTree(SkillTreeState state, SkillsConfig skillsConfig)
             : base(skillsConfig, () => skillsConfig.skills, state)
         {
@@ -43,6 +46,9 @@ namespace YLFramework.Editor.Skill
             showAlternatingRowBackgrounds = true;
         }
 
+        /// <summary>清除旧的技能索引，按表内顺序建立可按名称和 ID 搜索的行。</summary>
+        /// <param name="root">接收技能行的隐藏根节点。</param>
+        /// <param name="datas">当前配表的技能列表，跳过失效引用。</param>
         protected override void OnBuildRoot(SkillRow root, IList<SkillConfigData> datas)
         {
             SkillsConfig.ClearCache();
@@ -59,6 +65,8 @@ namespace YLFramework.Editor.Skill
             }
         }
 
+        /// <summary>按技能 ID 查找并绘制图标、名称和说明。</summary>
+        /// <param name="args">包含行 ID、显示区域与选中状态的绘制上下文。</param>
         protected override void RowGUI(RowGUIArgs args)
         {
             var data = SkillsConfig.GetSkillConfigData(args.item.id);
@@ -72,8 +80,13 @@ namespace YLFramework.Editor.Skill
             GameplayWindowGUI.DrawListRow(args.rowRect, icon, data.id, title, data.description, args.selected, args.focused);
         }
 
+        /// <summary>允许在列表中同时选择多行。</summary>
+        /// <param name="item">当前参与选择的行。</param>
+        /// <returns>始终返回 true。</returns>
         protected override bool CanMultiSelect(SkillRow item) => true;
 
+        /// <summary>将双击行设为唯一选择并请求窗口显示详情。</summary>
+        /// <param name="id">双击行的技能 ID。</param>
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id });
@@ -109,6 +122,7 @@ namespace YLFramework.Editor.Skill
             }
         }
 
+        /// <summary>在列表空白处右击时显示创建菜单，已由条目处理的右击不会再次弹窗。</summary>
         protected override void ContextClicked()
         {
             if (_isContextClickItem)
@@ -122,6 +136,8 @@ namespace YLFramework.Editor.Skill
             menu.ShowAsContext();
         }
 
+        /// <summary>为点击的技能或包含它的可见选择打开复制、定位和删除菜单。</summary>
+        /// <param name="id">右击行的技能 ID。仅单选时提供定位操作。</param>
         protected override void ContextClickedItem(int id)
         {
             _isContextClickItem = true;
@@ -217,6 +233,9 @@ namespace YLFramework.Editor.Skill
             Reload();
         }
 
+        /// <summary>重排时将技能 ID 映射回原始列表的位置。</summary>
+        /// <param name="id">拖动涉及的技能 ID。</param>
+        /// <returns>首个有效匹配项的零基索引，未找到时为 -1。</returns>
         protected override int GetItemIndex(int id) => SkillsConfig.skills.FindIndex(data => data && data.id == id);
     }
 }

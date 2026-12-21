@@ -23,6 +23,7 @@ namespace YLFramework.Pooling
         /// <summary>
         /// 通过非公开无参构造函数创建实例；构造函数内部异常解包后原样抛出（保留原始堆栈）。
         /// </summary>
+        /// <returns>使用工厂构造时选定的非公开无参构造函数创建的新实例。</returns>
         public T Create()
         {
             return (T)NonPublicConstructorFinder.Invoke(_constructor);

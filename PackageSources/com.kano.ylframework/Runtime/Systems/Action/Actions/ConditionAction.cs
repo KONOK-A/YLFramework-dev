@@ -27,6 +27,8 @@ namespace YLFramework.Actions
         /// </summary>
         /// <param name="condition">每次 OnExecute 时检测的条件。</param>
         /// <param name="onCondition">条件满足后、标记完成前执行的可选回调。</param>
+        /// <returns>尚未启动的等待动作。条件首次为真时执行回调，仍属本轮执行才标记完成。</returns>
+        /// <exception cref="ArgumentNullException">条件委托为 null。</exception>
         public static ConditionAction Allocate(Func<bool> condition, Action onCondition = null)
         {
             if (condition == null)
@@ -118,6 +120,7 @@ namespace YLFramework.Actions
         /// <param name="self">要追加条件等待动作的父组合。</param>
         /// <param name="condition">每次未暂停执行时检测的条件。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合或条件委托为 null。</exception>
         public static ISequence Condition(this ISequence self, Func<bool> condition)
         {
             return ActionLease.AppendOwned(self, global::YLFramework.Actions.ConditionAction.Allocate(condition));

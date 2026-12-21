@@ -8,7 +8,7 @@ using YLFramework.Editor.Common;
 namespace YLFramework.Editor.Help
 {
     /// <summary>项目模块共用的只读帮助窗口，展示通过 <see cref="HelpRegistry"/> 注册的模块内容。</summary>
-    /// <remarks>窗口只读取模块提供的展示数据，不执行示例代码；多个模块共用一个窗口实例，内容在切换到该模块时创建。</remarks>
+    /// <remarks>多个模块共用一个窗口实例。选中模块时才调用内容工厂并构建索引，不执行示例代码。</remarks>
     public sealed partial class HelpWindow : EditorWindow
     {
         internal const string MenuPath = "YLFramework/帮助";
@@ -134,7 +134,7 @@ namespace YLFramework.Editor.Help
         private static void OpenMenu() => Open();
 
         /// <summary>打开公共帮助窗口，可按模块标识定位。</summary>
-        /// <param name="moduleId">已注册的模块标识；null 保留当前选择，未注册标识回退到第一个模块。</param>
+        /// <param name="moduleId">模块注册标识。省略时保留选择，未知标识回退到首个注册项，列表为空时显示空状态。</param>
         /// <returns>已显示的公共帮助窗口，重复打开时复用现有窗口。</returns>
         public static HelpWindow Open(string moduleId = null)
         {
@@ -223,6 +223,7 @@ namespace YLFramework.Editor.Help
             _needsReload = false;
             _registrations = HelpRegistry.GetModules();
             var next = _registrations.FirstOrDefault(item => item.Id == id) ?? _registrations.FirstOrDefault();
+            // 同一标识可以重新注册工厂，必须按注册项实例判断缓存能否复用。上次加载失败时也要允许重新尝试。
             if (next == _registration && _failedRegistration == null && (next != null || (_module == null && string.IsNullOrEmpty(moduleId))))
             {
                 return;

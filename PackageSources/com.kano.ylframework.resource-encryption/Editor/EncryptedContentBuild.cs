@@ -23,7 +23,7 @@ using UnityPackage = UnityEditor.PackageManager.PackageInfo;
 
 namespace YLFramework.Resource.Encryption.Editor
 {
-    /// <summary>Audited files ready for content manifest signing and placement.</summary>
+    /// <summary>提供已审计的目录、交付描述和制品路由，供应用构造并签署版本清单。</summary>
     public sealed class EncryptedContentBuild
     {
         private readonly IReadOnlyList<(ResourceContentArtifact Artifact, string File, string InstalledPath)> _files;
@@ -49,58 +49,74 @@ namespace YLFramework.Resource.Encryption.Editor
             _loopback = loopback;
         }
 
+        /// <summary>本次发布的目标根目录，基线配置回调期间尚未完成发布。</summary>
         public string ReleaseRoot
         {
             get;
         }
+        /// <summary>从目标根目录末段取得的本次发布标识。</summary>
         public string ReleaseId
         {
             get;
         }
+        /// <summary>安装基线的 Addressables 启动设置摘要，供清单绑定 Player。</summary>
         public string SettingsSha256
         {
             get;
         }
+        /// <summary>清单中定位官方 Catalog 的逻辑路由。</summary>
         public string CatalogRoute
         {
             get;
         }
+        /// <summary>发布完成后官方 Catalog 的本地路径。</summary>
         public string CatalogPath
         {
             get;
         }
+        /// <summary>清单中指向保护组交付描述文件的逻辑路由。</summary>
         public string DescriptionRoute
         {
             get;
         }
+        /// <summary>发布完成后保护组交付描述文件的本地路径。</summary>
         public string DescriptionPath
         {
             get;
         }
+        /// <summary>基线中启动设置的安装路径，仅构建内容更新时为 null。</summary>
         public string StartupSettingsPath
         {
             get;
         }
+        /// <summary>基线归档中官方内容状态文件的路径，仅构建内容更新时为 null。</summary>
         public string ContentStatePath
         {
             get;
         }
+        /// <summary>本次构建归档的官方 Build Layout 路径。</summary>
         public string BuildLayoutPath
         {
             get;
         }
+        /// <summary>原生 Player 构建报告。基线配置回调期间及仅构建内容更新时为 null。</summary>
         public BuildReport PlayerReport
         {
             get; internal set;
         }
+        /// <summary>发布根中的候选上传目录，实际上传范围以已核对的制品来源为准。</summary>
         public string UploadRoot => Path.Combine(ReleaseRoot, "Upload");
+        /// <summary>普通 Bundle 和密文的全部传输路由，不含 Catalog 和交付描述文件。</summary>
         public IReadOnlyList<string> BundleRoutes
         {
             get;
         }
         internal Action VerifyStaged;
 
-        /// <summary>Rechecks the published bytes and maps installation files and immutable upload sources.</summary>
+        /// <summary>复核暂存或发布的文件，生成可供签名的制品表，不执行签名或上传。</summary>
+        /// <param name="immutableReleaseUrl">不可变 HTTPS 发布目录，须以斜杠、ReleaseId 和末尾斜杠结束。没有需分配上传来源的文件时可省略。</param>
+        /// <returns>含安装内路径和远端来源的新数组。保留的普通远端制品沿用原签名来源，依赖取本次目录的结果。</returns>
+        /// <exception cref="InvalidDataException">文件与审计记录不符、缺少上传来源或发布目录与本次标识不匹配。</exception>
         public ResourceContentArtifact[] CreateArtifacts(string immutableReleaseUrl = null)
         {
             string prefix = immutableReleaseUrl == null ? null :
@@ -115,7 +131,7 @@ namespace YLFramework.Resource.Encryption.Editor
                 var artifact = row.Artifact;
                 if (verify == null)
                 {
-                    // A retained artifact carries the absolute path of its sealed baseline file.
+                    // 复用旧版的制品保留基线绝对路径，须复核原文件，不能改查本次输出目录。
                     using var input = OwnedWindowsFiles.OpenRead(Path.Combine(ReleaseRoot, row.File));
                     if (input.Length != artifact.Length || AuthenticatedBundleStream.Hash(input, default) != artifact.Sha256)
                         throw new InvalidDataException("Audited release artifact bytes changed: " + row.File);
@@ -136,7 +152,20 @@ namespace YLFramework.Resource.Encryption.Editor
     {
         private const string BaselineReceiptName = "resource-content-baseline.json";
 
-        /// <summary>Builds and freezes one transaction-capable encrypted Player installation and its original official state.</summary>
+        /// <summary>构建支持签名更新的安装基线，封存原始官方内容状态和 Player 交付物。</summary>
+        /// <param name="settings">默认 Addressables 设置，须开启远端目录、禁用启动自动更新及随 Player 重建内容。</param>
+        /// <param name="groups">本轮所有保护组，须属于所选设置，互不重复且不含默认组，数量为 1 到 4096。</param>
+        /// <param name="player">含已保存场景的 Windows x64 Release 构建选项，目标为 releaseRoot 下 Player 目录中的新 exe。</param>
+        /// <param name="applicationNamespace">写入交付描述并绑定保护组的应用标识。</param>
+        /// <param name="privateRoot">明文与中间产物的专用新目录。每个保护组须有独立的私有构建路径。</param>
+        /// <param name="releaseRoot">同一卷上的独立新目录，其末段作为本次发布标识。</param>
+        /// <param name="keys">应用提供的本地构建密钥来源，由导出器按组取得并归还租约。</param>
+        /// <param name="configurePlayer">在暂存内容通过核对后、构建 Player 前同步调用。使用 CreateArtifacts 生成制品表，返回签名清单正文和独立签名封装。</param>
+        /// <returns>已发布的本地基线，后续内容更新须保留整个发布根。</returns>
+        /// <exception cref="ArgumentNullException">未提供配置回调。</exception>
+        /// <exception cref="ArgumentException">未指定设置、保护组或密钥来源，或组数超限。</exception>
+        /// <exception cref="InvalidOperationException">构建尚在进行，不能重入。</exception>
+        /// <exception cref="InvalidDataException">配置、交付文件或回调返回的清单文件长度不合要求。</exception>
         public static EncryptedContentBuild BuildVersionedBaseline(AddressableAssetSettings settings,
             IReadOnlyList<AddressableAssetGroup> groups, BuildPlayerOptions player, string applicationNamespace,
             string privateRoot, string releaseRoot, IEncryptedBundleKeySource keys,
@@ -156,13 +185,37 @@ namespace YLFramework.Resource.Encryption.Editor
                 return versioned.Result;
             });
 
-        /// <summary>Builds content from an encrypted Player baseline when no ordinary remote Bundles are retained.</summary>
+        /// <summary>基于封存的 Player 构建内容更新。仅适用于无需保留原版普通远端 Bundle 的情况。</summary>
+        /// <param name="settings">与原始 Player 基线匹配的 Addressables 设置，须启用远端目录。</param>
+        /// <param name="groups">本轮所有保护组，须属于所选设置，互不重复且不含默认组，数量为 1 到 4096。</param>
+        /// <param name="baselineReleaseRoot">原始 Player 基线完整归档根，包括 ContentState、安装内容和已发布制品。</param>
+        /// <param name="privateRoot">工程所在卷上的新私有目录，父目录须已存在。各保护组使用独立的私有构建路径。</param>
+        /// <param name="releaseRoot">与私有目录同卷且互不包含的新目录。父目录须已存在，末段用作新发布标识。</param>
+        /// <param name="keys">应用提供的本地构建密钥来源，由导出器按组取得并归还租约。</param>
+        /// <param name="additionalPlayerAssetTypes">补丁可用且已在原 Player 中保留的附加类型，null 不增加类型。</param>
+        /// <returns>供生成新签名清单的内容制品，不重新构建 Player。</returns>
+        /// <exception cref="ArgumentException">未指定设置、保护组或密钥来源，或组数超限。</exception>
+        /// <exception cref="InvalidOperationException">构建尚在进行，不能重入。</exception>
+        /// <exception cref="InvalidDataException">基线或构建配置不兼容，或官方更新沿用了需要验证签名来源的普通远端 Bundle。</exception>
         public static EncryptedContentBuild BuildVersionedUpdate(AddressableAssetSettings settings,
             IReadOnlyList<AddressableAssetGroup> groups, string baselineReleaseRoot, string privateRoot,
             string releaseRoot, IEncryptedBundleKeySource keys, IEnumerable<Type> additionalPlayerAssetTypes = null) =>
             BuildVersionedUpdateCore(settings, groups, baselineReleaseRoot, privateRoot, releaseRoot, keys, false, additionalPlayerAssetTypes);
 
-        /// <summary>Builds content from an encrypted Player baseline and verifies the signed sources for retained ordinary remote Bundles.</summary>
+        /// <summary>构建内容更新，并在沿用普通远端 Bundle 时按原基线签名核对来源和制品。</summary>
+        /// <param name="settings">与原始 Player 基线匹配的 Addressables 设置，须启用远端目录。</param>
+        /// <param name="groups">本轮所有保护组，须属于所选设置，互不重复且不含默认组，数量为 1 到 4096。</param>
+        /// <param name="baselineTrust">与原始安装基线匹配的信任配置，用于核对沿用的远端来源。</param>
+        /// <param name="baselineReleaseRoot">原始 Player 基线完整归档根，包括 ContentState、安装内容和已发布制品。</param>
+        /// <param name="privateRoot">工程所在卷上的新私有目录，父目录须已存在。各保护组使用独立的私有构建路径。</param>
+        /// <param name="releaseRoot">与私有目录同卷且互不包含的新目录。父目录须已存在，末段用作新发布标识。</param>
+        /// <param name="keys">应用提供的本地构建密钥来源，由导出器按组取得并归还租约。</param>
+        /// <param name="additionalPlayerAssetTypes">补丁可用且已在原 Player 中保留的附加类型，null 不增加类型。</param>
+        /// <returns>供新清单使用的本地构建结果。复用的旧制品仍需从原始归档复核。</returns>
+        /// <exception cref="ArgumentNullException">未提供基线信任配置。</exception>
+        /// <exception cref="ArgumentException">未指定设置、保护组或密钥来源，或组数超限。</exception>
+        /// <exception cref="InvalidOperationException">构建尚在进行，不能重入。</exception>
+        /// <exception cref="InvalidDataException">基线不兼容、交付记录有误或保留制品的签名来源无法核实。</exception>
         public static EncryptedContentBuild BuildVersionedUpdate(AddressableAssetSettings settings,
             IReadOnlyList<AddressableAssetGroup> groups, ResourceContentManifestTrust baselineTrust, string baselineReleaseRoot,
             string privateRoot, string releaseRoot, IEncryptedBundleKeySource keys, IEnumerable<Type> additionalPlayerAssetTypes = null) =>
@@ -276,7 +329,7 @@ namespace YLFramework.Resource.Encryption.Editor
             object previousReportsFile = reportsFilePath.GetValue(null);
             try
             {
-                // Addressables 2.10 prepends the project directory even when writing an absolute LibraryPath.
+                // 使用相对工程根的 LibraryPath，并在写入前核对官方展开后的目录，避免更新文件写出私有根。
                 Addressables.LibraryPath = WithSeparator(relativeLibrary).Replace('\\', '/');
                 Addressables.BuildReportPath = WithSeparator(buildReports).Replace('\\', '/');
                 AddressablesRuntimeProperties.SetPropertyValue(buildPathProperty, Addressables.BuildPath);
@@ -302,8 +355,8 @@ namespace YLFramework.Resource.Encryption.Editor
                 {
                     var schema = group.GetSchema<BundledAssetGroupSchema>();
                     var plan = plans[group.Guid];
-                    // Both pinned updaters form a deletion path by replacing the authored LoadPath string.
-                    // Keep the group-qualified path private and empty. The audited SBP bytes are staged separately.
+                    // 官方更新可能用分组的 LoadPath 做字符串替换来推导删除目标。
+                    // 分组专属路径必须留空并位于私有根，实际审计的 SBP 文件另行暂存。
                     string directory = LocalPath((plan.LoadPrefix + plan.Guid + "/")
                         .Replace(schema.LoadPath.GetValue(settings), schema.BuildPath.GetValue(settings)));
                     if (!StrictlyBelow(paths.Identity(directory), paths.Identity(privateRoot)) ||
@@ -432,8 +485,8 @@ namespace YLFramework.Resource.Encryption.Editor
 
         private static AddressablesPlayerBuildResult BuildOfficialUpdate(AddressableAssetSettings settings, EncryptedContentBuilder builder, string state)
         {
-            // ActivePlayerDataBuilderIndex's setter dirties the authored settings and raises a project event.
-            // Scope the transient builder to this official call without writing the settings asset.
+            // 设置 ActivePlayerDataBuilderIndex 会将配置标脏并触发项目事件。
+            // 仅在调用官方更新时临时切换内存中的构建器，结束后恢复原选择。
             var index = RequireField(typeof(AddressableAssetSettings), "m_ActivePlayerDataBuilderIndex", BindingFlags.Instance);
             var builders = settings.DataBuilders;
             int previous = settings.ActivePlayerDataBuilderIndex;

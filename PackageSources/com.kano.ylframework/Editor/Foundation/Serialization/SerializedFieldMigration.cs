@@ -12,9 +12,12 @@ namespace YLFramework.Editor.Foundation
     /// <summary>显式修复 YL 字段改名后的 Prefab override 路径，不自动导入或保存资产。</summary>
     public static class SerializedFieldMigration
     {
-        /// <summary>在调用方加载的 Prefab 内容上迁移旧路径；冲突时不写入，保存仍由调用方负责。</summary>
-        /// <param name="prefab">已加载的 Prefab 对象，必须在 EditMode 下调用且对象仍然存活。</param>
-        /// <returns>是否替换了旧路径或合并了指向同一字段的等值覆盖记录。</returns>
+        /// <summary>在编辑模式下将可解析的 Prefab 覆盖路径改为当前字段名，保留未识别的记录。</summary>
+        /// <param name="prefab">调用方已加载的 Prefab 对象。保存资产和释放已加载内容仍由调用方负责。</param>
+        /// <returns>替换过旧路径或合并过等值覆盖时返回 true，没有可迁移记录时返回 false。</returns>
+        /// <remarks>只识别指定 YL 程序集中的旧字段名。先检查完整列表，再一次写回，不自动保存资产。</remarks>
+        /// <exception cref="ArgumentNullException">对象为 null 或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">正在运行或切换到运行模式、旧名有歧义，或迁移后相同目标字段的覆盖值冲突。</exception>
         public static bool MigratePrefabOverrides(GameObject prefab)
         {
             return MigratePrefabOverrides(prefab, _ => true);
@@ -47,6 +50,7 @@ namespace YLFramework.Editor.Foundation
                     updated.Add(modification);
                     continue;
                 }
+                // 新路径可能排在旧记录之后，也可能由另一条旧记录刚刚转换而来，两边都要检查。
                 var existing = modifications.FirstOrDefault(candidate => candidate.target == modification.target && candidate.propertyPath == path)
                     ?? updated.FirstOrDefault(candidate => candidate.target == modification.target && candidate.propertyPath == path);
                 if (existing != null && (existing.value != modification.value || existing.objectReference != modification.objectReference))

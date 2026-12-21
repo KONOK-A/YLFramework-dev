@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace YLFramework.Editor.Resource
 {
-    /// <summary>正式构建、发布与生成共用的窄路径/链接校验，不提供另一个构建入口。</summary>
+    /// <summary>检查构建、发布和代码生成路径的目录边界及链接，避免写入重定向的目标。</summary>
     internal static class ResourcePathValidation
     {
         /// <summary>取得去掉末尾分隔符的绝对路径，供边界比较使用。</summary>

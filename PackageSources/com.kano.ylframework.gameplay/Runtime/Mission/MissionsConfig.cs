@@ -4,35 +4,27 @@ using UnityEngine;
 
 namespace YLFramework.Mission
 {
-    /// <summary>
-    /// 任务配表
-    /// </summary>
+    /// <summary>保存同一组任务的定义与共享参数，供 MissionManager 登记或直接查询。</summary>
     /// <remarks>保存源定义及编辑器查找缓存；运行任务、参数值与监听由 MissionManager 另行创建和持有。</remarks>
     [CreateAssetMenu(menuName = "YLFramework/玩法/任务配置", order = 15)]
     public class MissionsConfig : ScriptableObject
     {
 
-        /// <summary>编辑器分配新任务 ID 时使用的下界，实际新 ID 还会超过现有任务最大值。</summary>
+        /// <summary>编辑器将起始值和表内有效任务 ID 的最大值加一，作为新任务 ID。</summary>
         [HideInInspector]
         [global::YLFramework.Excel.ExcelColumnName("start_id")] public int startId = 0;
 
-        /// <summary>
-        /// 任务配置集合
-        /// </summary>
+        /// <summary>本表任务的共享定义，登记时按 ID 创建运行实例。</summary>
         [HideInInspector]
         [Tooltip("任务配置集合")]
         public List<MissionConfigData> missions = new List<MissionConfigData>();
 
-        /// <summary>
-        /// 参数集合
-        /// </summary>
+        /// <summary>供本表任务条件按名称引用的参数定义。运行值保存在独立副本中。</summary>
         [Tooltip("参数集合")]
         [HideInInspector]
         [global::YLFramework.Excel.ExcelColumnName("param")] public List<MissionParameter> parameters = new List<MissionParameter>();
 
-        /// <summary>
-        /// 显示名
-        /// </summary>
+        /// <summary>供编辑器显示的补充名称，登记仍使用资产名。</summary>
         [Tooltip("显示名")]
         [Header("显示名")]
         [global::YLFramework.Excel.ExcelColumnName("display_name")] public string displayName;
@@ -47,6 +39,8 @@ namespace YLFramework.Mission
         private (MissionParameter Row, string Name)[] _parameterSnapshot;
 
         /// <summary>按根内 ID 借读共享定义。编辑列表或条目后重新核对，重复 ID 会阻止整个索引发布。</summary>
+        /// <param name="id">当前表内的任务 ID。</param>
+        /// <returns>匹配的源定义，不存在时为 null。</returns>
         /// <exception cref="InvalidOperationException">多个有效条目使用同一 ID。</exception>
         public MissionConfigData GetMissionConfigData(int id)
         {
@@ -89,7 +83,10 @@ namespace YLFramework.Mission
             return true;
         }
 
-        /// <summary>按名称借读任务参数定义，空名称或未命中返回 null。重复名称使整次查询失败。</summary>
+        /// <summary>按名称借读源参数定义，不包含管理器中的运行进度。</summary>
+        /// <param name="paramName">表内参数名称，区分大小写。</param>
+        /// <returns>名称为空或未命中时返回 null，否则返回表内的参数对象。</returns>
+        /// <exception cref="InvalidOperationException">建立索引时遇到名称为空或重名的参数。</exception>
         public MissionParameter GetMissionParam(string paramName)
         {
             if (string.IsNullOrEmpty(paramName))
@@ -148,9 +145,8 @@ namespace YLFramework.Mission
             _parameterSnapshot = null;
         }
 
-        /// <summary>
-        /// 返回编辑器显示名称；未配置显示名时使用资产名，否则在资产名后附加显示名。
-        /// </summary>
+        /// <summary>生成编辑器中的配表名称。</summary>
+        /// <returns>未设置显示名时返回资产名，否则在资产名后用括号附加显示名。</returns>
         public string GetDisplayName()
         {
             if (string.IsNullOrEmpty(displayName))

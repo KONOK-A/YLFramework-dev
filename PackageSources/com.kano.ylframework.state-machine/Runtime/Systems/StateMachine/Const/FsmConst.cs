@@ -2,7 +2,7 @@
 
 namespace YLFramework.StateMachine
 {
-    /// <summary>状态机内置节点身份及编辑器默认节点尺寸。</summary>
+    /// <summary>状态机内置节点的固定名称与编辑器节点的默认尺寸。</summary>
     public class FsmConst
     {
 

@@ -20,6 +20,8 @@ namespace YLFramework.Audio
         /// <param name="onFinish">动作完成通知，不等同于音频自然完成；取消不触发此通知。</param>
         /// <param name="outputRoute">可选的分类继承、显式 Mixer 组或直接输出路由。</param>
         /// <param name="onStarted">首次启动后的实际 Clip 和原句柄；允许在播放入口返回前取消或 Reset。</param>
+        /// <returns>尚未启动的动作。首次执行才借用 Clip 播放，拒播也会结束动作。</returns>
+        /// <exception cref="ArgumentException">输出路由或输出组无效。</exception>
         public static PlaySoundAction Allocate(AudioClip clip, Action onFinish = null, AudioOutputRoute outputRoute = default,
             Action<AudioClip, AudioHandle> onStarted = null)
         {
@@ -38,6 +40,8 @@ namespace YLFramework.Audio
         /// <param name="options">分配时复制的配置，null 使用 Defaults。</param>
         /// <param name="onFinish">动作完成通知，不等同于音频自然完成；取消不触发此通知。</param>
         /// <param name="onStarted">首次启动后的实际 Clip 和原句柄；允许在播放入口返回前取消或 Reset。</param>
+        /// <returns>保存了配置快照的待启动动作。播放被停止时也会完成，取消动作则跳过完成通知。</returns>
+        /// <exception cref="ArgumentException">路由、音量、音高、优先级、去重或自动淡变配置无效。</exception>
         public static PlaySoundAction AllocateWithOptions(AudioClip clip, AudioSoundOptions options, Action onFinish = null,
             Action<AudioClip, AudioHandle> onStarted = null)
         {
@@ -156,6 +160,9 @@ namespace YLFramework.Audio
         /// <param name="clip">由调用方保活至播放结束的 Clip。</param>
         /// <param name="outputRoute">可选的分类继承、显式 Mixer 组或直接输出路由。</param>
         /// <param name="onStarted">首次启动后的实际 Clip 和原句柄。</param>
+        /// <returns>接收该动作的原组合。追加成功后由组合清理动作，Clip 仍归调用方。</returns>
+        /// <exception cref="ArgumentNullException">组合为 null。</exception>
+        /// <exception cref="ArgumentException">输出路由或输出组无效。</exception>
         public static ISequence PlaySound(this ISequence self, AudioClip clip, AudioOutputRoute outputRoute = default,
             Action<AudioClip, AudioHandle> onStarted = null) =>
             ActionLease.AppendOwned(self, PlaySoundAction.Allocate(clip, outputRoute: outputRoute, onStarted: onStarted));
@@ -164,6 +171,9 @@ namespace YLFramework.Audio
         /// <param name="clip">由调用方保活至播放结束的 Clip。</param>
         /// <param name="options">分配动作时复制的配置，null 使用 Defaults。</param>
         /// <param name="onStarted">首次启动后的实际 Clip 和原句柄。</param>
+        /// <returns>接收该动作的原组合。追加失败时只清理本次新建的动作。</returns>
+        /// <exception cref="ArgumentNullException">组合为 null。</exception>
+        /// <exception cref="ArgumentException">播放选项或用于自动淡变的 Clip 采样数据无效。</exception>
         public static ISequence PlaySoundWithOptions(this ISequence self, AudioClip clip, AudioSoundOptions options,
             Action<AudioClip, AudioHandle> onStarted = null) =>
             ActionLease.AppendOwned(self, PlaySoundAction.AllocateWithOptions(clip, options, onStarted: onStarted));

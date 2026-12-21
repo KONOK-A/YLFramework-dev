@@ -13,7 +13,6 @@ namespace YLFramework.Editor.StateMachine
         [InitializeOnLoadMethod]
         private static void InitOnLoad()
         {
-            //Debug.Log("Init");
             Selection.selectionChanged -= OnSelectionChange;
             Selection.selectionChanged += OnSelectionChange;
 

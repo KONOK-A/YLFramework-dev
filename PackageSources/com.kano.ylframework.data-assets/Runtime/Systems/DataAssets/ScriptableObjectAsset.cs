@@ -4,8 +4,9 @@ using YLFramework.Resource;
 
 namespace YLFramework.DataAssets
 {
-    /// <summary>owner持有至使用结束。Dispose取消本请求、移除本登记并归还根Lease；Asset及子条目均为借读。</summary>
-    /// <typeparam name="T">取得后供借读的共享配置类型。</typeparam>
+    /// <summary>在 Unity 主线程等待配置加载。加载成功后，句柄会持有资产租约及可选的配置根登记。</summary>
+    /// <typeparam name="T">通过资源系统取得的共享配置资产类型。</typeparam>
+    /// <remarks>通过管理器或单例配置的 LoadAsync 取得。协程等待结束后检查 Status 和 IsValid，停止借读后由调用方释放，协程中断也须清理。</remarks>
     public sealed class ScriptableObjectAsset<T> : CustomYieldInstruction, IDisposable where T : ScriptableObject
     {
         private ResourceRequest<AssetLease<T>> _request;
@@ -13,9 +14,9 @@ namespace YLFramework.DataAssets
         private Action<T> _loaded;
         private Action _released;
 
-        /// <summary>本次加载的状态；资源取得成功但登记回调失败时记为失败。</summary>
+        /// <summary>本次加载结果，取得资源后登记失败也记为失败。释放已完成句柄不改写此状态。</summary>
         public ResourceRequestStatus Status { get; private set; } = ResourceRequestStatus.Pending;
-        /// <summary>资源请求或登记回调记录的失败原因。</summary>
+        /// <summary>资源请求或登记失败时的异常，未记录异常时为 null，取消请另查 Status。</summary>
         public Exception Error
         {
             get; private set;
@@ -31,9 +32,10 @@ namespace YLFramework.DataAssets
         public bool IsValid => !IsDisposed && _lease != null && _lease.IsValid;
         /// <summary>协程仅在加载未完成时继续等待，等待结束不会释放句柄。</summary>
         public override bool keepWaiting => !IsDone;
-        /// <summary>借读成功取得的共享资产，不创建运行时副本。</summary>
+        /// <summary>在主线程借读成功取得的共享配置，句柄失效后停止使用资产和子条目。</summary>
         /// <exception cref="ObjectDisposedException">句柄已释放。</exception>
-        /// <exception cref="InvalidOperationException">加载尚未成功。</exception>
+        /// <exception cref="InvalidOperationException">加载尚未成功或租约访问发生在非主线程。</exception>
+        /// <exception cref="ResourceException">底层资源会话、引用或资产已失效。</exception>
         public T Asset
         {
             get
@@ -71,7 +73,7 @@ namespace YLFramework.DataAssets
             try
             {
                 var pending = resource.AcquireAssetAsync<T>(address);
-                // 资源加载触发SO.OnEnable时，owner可能已重入关闭；不能再订阅并遗留未领取结果。
+                // 加载可能同步触发资产的 OnEnable 并重入清理。此时连已完成但未领取的结果也要交回请求。
                 if (IsDisposed)
                 {
                     pending.Dispose();
@@ -107,7 +109,7 @@ namespace YLFramework.DataAssets
             }
             catch (Exception error)
             {
-                // 登记校验失败仍须归还已领取的Lease，不能留半成功缓存。
+                // 登记失败发生在领取租约之后，必须单独归还，释放请求不会再代为清理。
                 Error = error;
                 Status = ResourceRequestStatus.Failed;
                 _lease?.Dispose();
@@ -122,7 +124,8 @@ namespace YLFramework.DataAssets
             }
         }
 
-        /// <summary>取消本消费者请求、移除关联登记并归还已持有租约；重复调用不再执行释放。</summary>
+        /// <summary>在主线程结束本次等待，撤销关联的配置登记并归还租约。重复调用无影响。</summary>
+        /// <remarks>等待中释放会将本句柄标为取消，不取消其他消费者。释放前应停止使用借来的资产和条目。</remarks>
         public void Dispose()
         {
             if (IsDisposed)
@@ -130,6 +133,7 @@ namespace YLFramework.DataAssets
                 return;
             }
 
+            // 登记释放时会反向关闭加载句柄，先标为已释放，防止递归归还同一租约。
             IsDisposed = true;
             if (!IsDone)
             {

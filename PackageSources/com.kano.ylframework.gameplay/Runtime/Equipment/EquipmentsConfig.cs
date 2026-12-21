@@ -10,7 +10,7 @@ namespace YLFramework.Equipment
     {
         /// <summary>供作者工具或业务界面展示的配表名称。</summary>
         public string displayName;
-        /// <summary>作者工具生成条目 ID 时使用的起始基数。</summary>
+        /// <summary>作者工具从起始值和表内最大 ID 之后查找全项目未占用的编号。</summary>
         [HideInInspector, global::YLFramework.Excel.ExcelColumnName("start_id")] public int startId;
         [SerializeField] private List<EquipmentConfigData> equipments = new();
         /// <summary>编辑器限制新建定义类型的脚本 GUID，为空时使用基础配置类型。</summary>
@@ -19,10 +19,12 @@ namespace YLFramework.Equipment
         private EquipmentConfigData[] _snapshot;
         private int[] _ids;
 
-        /// <summary>读取不扫描或保存资产；编辑列表后查询会核对引用与 ID 快照。</summary>
+        /// <summary>源装备列表，读取不会扫描或保存资产。登记期间不可更换条目或重排。</summary>
         public List<EquipmentConfigData> Equipments => equipments;
 
-        /// <summary>按 ID 返回共享装备定义，未找到或对应对象已销毁时返回 null。</summary>
+        /// <summary>按表内 ID 借读共享定义，无需登记。查询前会核对列表中的引用和 ID。</summary>
+        /// <param name="id">需要查询的装备 ID。</param>
+        /// <returns>有效的源定义。未找到或对应资产已销毁时为 null。</returns>
         /// <exception cref="InvalidOperationException">重建索引时发现重复 ID。</exception>
         public EquipmentConfigData GetEquipmentConfigData(int id)
         {

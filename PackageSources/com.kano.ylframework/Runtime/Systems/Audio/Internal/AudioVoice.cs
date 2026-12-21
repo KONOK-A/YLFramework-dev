@@ -167,6 +167,7 @@ namespace YLFramework.Audio
 
                 SetVolume(sharedVolume);
                 SetMute(muted);
+                // 激活和首次 Play 都可能同步回调业务。先交付本代句柄，让停止操作能精确释放当前资源。
                 var handle = new AudioHandle(this);
                 resource?.Accept(handle);
                 if (_borrowed == null)

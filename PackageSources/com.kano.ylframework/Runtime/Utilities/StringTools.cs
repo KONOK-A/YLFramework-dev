@@ -15,10 +15,9 @@ namespace YLFramework.Utilities
         private const long Terabyte = Gigabyte * (long)1024;
 
 
-        /// <summary>
-        /// 按 1024 进制和当前 Culture 格式化字节，单位为 b/kb/mb/gb/tb；TB 以上继续以 tb 显示。
-        /// </summary>
-        /// <param name="length">字节长度</param>
+        /// <summary>按当前区域设置和 1024 进制生成字节数显示文本。</summary>
+        /// <param name="length">带符号的字节数，负值始终按字节显示。</param>
+        /// <returns>小于 1024 时为整数加 b，其余保留两位小数并使用 kb、mb、gb 或 tb，超过 TB 后仍用 tb。</returns>
         public static string FormatByte(long length)
         {
             if (length < Kilobyte)

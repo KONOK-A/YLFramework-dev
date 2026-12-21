@@ -12,23 +12,24 @@ namespace YLFramework.Core
     {
         /// <summary>新建且尚未由启动管线推进的实例。</summary>
         Created,
-        /// <summary>已发布启动请求和注册，允许查询，拒绝关闭。</summary>
+        /// <summary>启动中。登记后可查询，此时不能主动关闭。</summary>
         Starting,
-        /// <summary>OnStart成功结束；重复启动不再次执行生命周期。</summary>
+        /// <summary>OnStart 成功结束，重复启动不会再次执行生命周期钩子。</summary>
         Running,
         /// <summary>正在结束业务对象与在途表现请求；此时仍可查到模块注册。</summary>
         Closing,
-        /// <summary>已解除注册且核心对象索引无残留，允许显式重启同一实例。</summary>
+        /// <summary>模块已注销。所属对象的索引清空后可显式重启同一实例。</summary>
         Closed,
-        /// <summary>启动失败的内部过渡状态；回滚完成后进入Closed。</summary>
+        /// <summary>启动失败的过渡状态，回滚完成后进入 Closed。</summary>
         StartFailed
     }
 
     /// <summary>管理本模块 Model、Controller 与 View 的业务归属，并提供启动、关闭及加载入口。</summary>
     /// <remarks>
-    /// 同步LoadView只返回已完成初始化的实例，参数、资源或初始化错误直接抛出。
-    /// LoadViewArgs接管成功即由本次操作负责归还，入口拒绝也消耗参数；回调只借读，不得保存容器。
-    /// 异步View请求独立创建；Abort为逻辑取消，所属模块关闭后失效，终态与原始Exception只提交一次。
+    /// 在 Unity 主线程通过 ModuleManager 启动。只查询时可借用其他模块登记的对象，退出责任仍归原模块。
+    /// 同步 LoadView 只返回已初始化的实例，参数、资源或初始化错误直接抛出。
+    /// 有效的 LoadViewArgs 一经接管，即使入口拒绝也由本次调用归还。回调只可借读。
+    /// 异步 View 请求相互独立，Abort 只取消本次请求。关闭模块使在途请求失效。
     /// </remarks>
     public abstract partial class Module
     {
@@ -53,9 +54,6 @@ namespace YLFramework.Core
         internal object Registration;
         internal readonly HashSet<IPendingViewRequest> PendingViews = new HashSet<IPendingViewRequest>();
 
-        /// <summary>
-        /// 存放 所有的业务逻辑
-        /// </summary>
         internal Dictionary<Type, Controller> Controllers = new Dictionary<Type, Controller>();
 
         internal long NextModelId = 1;
@@ -73,19 +71,15 @@ namespace YLFramework.Core
         /// </summary>
         public string ModuleName => GetType().FullName;
 
-        /// <summary>
-        /// 由ModuleManager维护的生命周期状态；注册可见不代表已经Running。
-        /// </summary>
+        /// <summary>由 ModuleManager 维护的生命周期状态。能查到模块时，它可能还在启动或已经开始关闭。</summary>
         public ModuleState State { get; internal set; } = ModuleState.Created;
 
         // 业务回调中不能关闭模块。等待表现输入的过程中允许关闭，但启动回滚要等归还完成。
         internal bool HasObjectTransactions => _objectTransactions != 0 || ViewTransactions != 0;
         internal bool MustDeferStartupRollback => HasObjectTransactions || _presentationInputs != 0;
 
-        /// <summary>
-        /// 资源地址的项目标识，默认使用类型短名。官方 Provider 按 projectId/path 查找。
-        /// 可在启动前赋值或重写。请求在启动需要资源时读取一次，无资源启动不访问此属性。
-        /// </summary>
+        /// <summary>资源地址的项目标识，默认使用模块的类型短名。官方 Provider 按 projectId/path 查找。</summary>
+        /// <remarks>可在启动前赋值或重写。启动流程只在需要配表或场景时读取一次。</remarks>
         public virtual string ProjectName
         {
             get => _projectName ?? GetType().Name; set => _projectName = value;
@@ -98,17 +92,16 @@ namespace YLFramework.Core
         /// </summary>
         public virtual bool IsBaseModule => false;
 
-        /// <summary>
-        /// 内置启动配表（资产名到 Model 数组类型）；null 或空字典不读表，空数组合法，缺失或无效文本导致启动失败。
-        /// Provider 复制文本并归还本次请求的资产租约后，再执行 JSON 构造与 Model 初始化；不影响其他调用者的共享租约。
-        /// 不承诺跨表初始化顺序，启动失败的清理不包含外部副作用回滚或恢复已切换场景。
-        /// </summary>
+        /// <summary>启动时预加载的配表，键为项目内的资产名，值为一维 Model 数组类型。null 或空字典表示跳过。</summary>
+        /// <remarks>
+        /// 使用官方适配器时，复制文本并归还本次读取的租约后才解析 JSON 和初始化 Model。空数组合法，缺少文本或格式无效会导致启动失败。
+        /// 不保证不同表的初始化顺序。启动回滚只清理所属对象，不会撤销外部副作用或还原已切换的场景。
+        /// </remarks>
 
         public virtual Dictionary<string, Type> PreloadConfigTables => null;
 
-        /// <summary>
-        /// 默认启动的场景(在启动模块时自动加载的场景名称)
-        /// </summary>
+        /// <summary>在 OnRegister 之后以 Single 模式加载的项目内场景地址。返回 null 或空字符串可跳过加载和场景挂接。</summary>
+        /// <remarks>非空时需要绑定 Core 资源服务并使用异步启动。模块退出不会自动卸载场景。</remarks>
         public virtual string DefaultStartUpScene => string.Empty;
 
         #endregion
@@ -116,11 +109,13 @@ namespace YLFramework.Core
         #region 方法
 
         /// <summary>可选配表加载后登记本轮业务依赖。此时尚未加载默认场景或挂接其中的 View。</summary>
+        /// <remarks>基类实现为空。抛出异常会触发启动回滚。</remarks>
         protected virtual void OnRegister()
         {
         }
 
         /// <summary>默认场景与挂接处理后开始业务。正常返回且本轮登记仍有效时进入 Running。</summary>
+        /// <remarks>基类实现为空。抛出异常会触发启动回滚。</remarks>
         protected virtual void OnStart()
         {
         }
@@ -129,9 +124,8 @@ namespace YLFramework.Core
 
         internal void InvokeStart() => OnStart();
 
-        /// <summary>
-        /// 进入Closing后、业务对象清理前触发；无需调用base即可完成框架收尾。
-        /// </summary>
+        /// <summary>进入 Closing 后、所属业务对象退出前清理模块自己的外部依赖。</summary>
+        /// <remarks>启动失败也可能调用，应允许初始化尚未完成。基类实现为空，钩子抛错后框架仍会尝试清理所属对象。</remarks>
         protected virtual void OnClose()
         {
         }
@@ -172,9 +166,9 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>
-        /// 关闭当前注册的自身实例；Starting期间拒绝关闭，不作为启动取消。
-        /// </summary>
+        /// <summary>关闭当前登记的普通模块。实例未登记或已在关闭时直接返回。</summary>
+        /// <exception cref="InvalidOperationException">基础模块、启动中、处于 MVC 生命周期操作中，或全局关闭期间尝试关闭其他模块。</exception>
+        /// <exception cref="AggregateException">模块已注销，但有清理步骤失败。</exception>
         public void Close()
         {
             ModuleManager.CloseModule(this);

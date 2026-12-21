@@ -14,6 +14,7 @@ namespace YLFramework.Binding
         /// </summary>
         /// <param name="key">EditorPrefs 存储键，不能为 null 或空字符串。</param>
         /// <param name="initValue">键不存在时的默认值。</param>
+        /// <exception cref="System.ArgumentException">存储键为 null 或空字符串。</exception>
         public EditorPrefsFloatProperty(string key, float initValue = 0.0f) : base(key, initValue)
         {
         }

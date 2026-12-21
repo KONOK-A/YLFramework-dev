@@ -7,10 +7,10 @@ using YLFramework.Timing.Internal;
 namespace YLFramework.Timing
 {
     /// <summary>
-    /// Foundation 的秒/帧到期内核，仅主线程使用；显式实例不读取 Unity Time、不创建宿主。
-    /// 三域共享 run 状态和派发算法。登记不执行到期回调，fixed-delay、不补发，每个 rendered frame 至多执行一次。
+    /// 在主线程按缩放秒、未缩放秒和渲染帧调度任务。手动实例只使用调用方提交的样本，不创建 Unity 宿主。
+    /// 登记时不执行到期回调。每个任务每帧至多执行一次，跳过的周期不会补发。
     /// </summary>
-    /// <remarks>默认实例由内部 TimerDriver 驱动，禁止调用其手动推进入口。</remarks>
+    /// <remarks>调用方负责推进并释放手动实例。回调失败会终止仍归调度器管理的该次任务，其余就绪任务继续执行。</remarks>
     public sealed class TimerScheduler : IDisposable
     {
         private readonly TimerHeap _scaled = new(TimerClock.Scaled);
@@ -77,7 +77,11 @@ namespace YLFramework.Timing
                 : (AddSeconds(ReadClock(request.Clock), request.DelaySeconds), 0L);
         }
 
-        /// <summary>以明确的初始双时钟和 rendered frame 样本创建手动实例；输入须有限且非负。</summary>
+        /// <summary>用明确的初始秒时钟和渲染帧号创建手动调度器。</summary>
+        /// <param name="scaledTime">受时间缩放影响的初始累计秒数。</param>
+        /// <param name="unscaledTime">不受时间缩放影响的初始累计秒数。</param>
+        /// <param name="renderedFrame">初始渲染帧号，第一次派发需提供更大的帧号。</param>
+        /// <exception cref="ArgumentOutOfRangeException">任一样本为负或任一秒数非有限值。</exception>
         public TimerScheduler(double scaledTime, double unscaledTime, long renderedFrame)
         {
             ValidateSample(scaledTime, unscaledTime, renderedFrame);
@@ -87,25 +91,60 @@ namespace YLFramework.Timing
             _lastDispatchedFrame = renderedFrame;
         }
 
-        /// <summary>登记一次秒等待；默认 Unscaled，零 delay 最早在下一 rendered frame 执行，callback 可为 null。</summary>
+        /// <summary>按所选秒时钟登记一次等待，最早在下一渲染帧派发。</summary>
+        /// <param name="delay">从登记样本起等待的有限非负秒数。零秒也要等后续渲染帧。</param>
+        /// <param name="callback">到期时的同步回调。传入 null 时仍计为执行一次。</param>
+        /// <param name="clock">秒时钟，默认 Unscaled。选择 Scaled 时计入时间缩放。</param>
+        /// <param name="onCancelled">可选取消通知。取消或调度器关闭后同步传入原因，正常完成和故障不通知。</param>
+        /// <returns>只控制本次登记的句柄。提前结束等待时由持有者取消。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">秒数无效或时钟不是 Scaled、Unscaled。</exception>
+        /// <exception cref="ObjectDisposedException">调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">渲染帧计数已耗尽。</exception>
+        /// <exception cref="OverflowException">截止时间、帧号或登记序号超出可表示范围。</exception>
         public TimerHandle Delay(double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
             Action<TimerCancellationReason> onCancelled = null) =>
             Schedule(TimerRequest.Delay(delay, callback, clock, onCancelled));
 
-        /// <summary>
-        /// 首次只等待 firstDelay，后续等待 interval（须大于零），下一 deadline 为实际派发样本 + interval。
-        /// count 为含首轮的总次数且须大于零；null 表示无限。callback 参数为从 1 开始的轮数，可为 null。
-        /// </summary>
+        /// <summary>周期计时，每轮从实际派发样本重新计时，不补发错过的轮次。</summary>
+        /// <param name="firstDelay">首次等待的有限非负秒数，可与后续间隔不同。</param>
+        /// <param name="interval">从实际派发样本起算的下一轮间隔，须为有限正秒数。</param>
+        /// <param name="callback">每次到期同步传入从 1 开始的轮次。传入 null 时仍推进轮数。</param>
+        /// <param name="count">包括首轮的总次数，须大于零。默认 null 表示无限重复。</param>
+        /// <param name="clock">秒时钟，默认 Unscaled。选择 Scaled 时计入时间缩放。</param>
+        /// <param name="onCancelled">可选取消通知。取消或调度器关闭后同步传入原因，正常完成和故障不通知。</param>
+        /// <returns>只控制本次登记的句柄。提前结束等待时由持有者取消。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">首次等待、间隔、次数或秒时钟无效。</exception>
+        /// <exception cref="ObjectDisposedException">调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">渲染帧计数已耗尽。</exception>
+        /// <exception cref="OverflowException">截止时间、帧号或登记序号超出可表示范围。</exception>
         public TimerHandle Repeat(double firstDelay, double interval, Action<long> callback = null, int? count = null,
             TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null) =>
             Schedule(TimerRequest.Repeat(firstDelay, interval, callback, count, clock, onCancelled));
 
-        /// <summary>等待登记帧之后的 frameDelay 个 rendered frame；零等同下一个帧，不能用于 FixedUpdate 计数。</summary>
+        /// <summary>按渲染帧登记一次等待，不使用秒时钟或固定时间步。</summary>
+        /// <param name="frameDelay">要等待的未来渲染帧数，非负。0 和 1 都表示下一帧。</param>
+        /// <param name="callback">到期时的同步回调。传入 null 时仍计为执行一次。</param>
+        /// <param name="onCancelled">可选取消通知。取消或调度器关闭后同步传入原因，正常完成和故障不通知。</param>
+        /// <returns>只控制本次登记的句柄。提前结束等待时由持有者取消。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">等待帧数为负。</exception>
+        /// <exception cref="ObjectDisposedException">调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">渲染帧计数已耗尽。</exception>
+        /// <exception cref="OverflowException">截止时间、帧号或登记序号超出可表示范围。</exception>
         public TimerHandle DelayFrames(long frameDelay, Action callback = null,
             Action<TimerCancellationReason> onCancelled = null) =>
             Schedule(TimerRequest.DelayFrames(frameDelay, callback, onCancelled));
 
-        /// <summary>帧周期任务；首次等待 max(1, firstDelay) 帧，后续 interval 须大于零；count 含首轮，null 为无限。</summary>
+        /// <summary>按渲染帧重复调度，每轮从实际派发帧重新计数。</summary>
+        /// <param name="firstDelay">首次等待的渲染帧数，非负，至少等待一帧。</param>
+        /// <param name="interval">从实际派发帧起算的后续间隔，须为正帧数。</param>
+        /// <param name="callback">每次到期同步传入从 1 开始的轮次。传入 null 时仍推进轮数。</param>
+        /// <param name="count">包括首轮的总次数，须大于零。默认 null 表示无限重复。</param>
+        /// <param name="onCancelled">可选取消通知。取消或调度器关闭后同步传入原因，正常完成和故障不通知。</param>
+        /// <returns>只控制本次登记的句柄。提前结束等待时由持有者取消。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">首次等待为负，或间隔、指定次数不为正。</exception>
+        /// <exception cref="ObjectDisposedException">调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">渲染帧计数已耗尽。</exception>
+        /// <exception cref="OverflowException">截止时间、帧号或登记序号超出可表示范围。</exception>
         public TimerHandle RepeatFrames(long firstDelay, long interval, Action<long> callback = null, int? count = null,
             Action<TimerCancellationReason> onCancelled = null) =>
             Schedule(TimerRequest.RepeatFrames(firstDelay, interval, callback, count, onCancelled));
@@ -143,11 +182,18 @@ namespace YLFramework.Timing
             return new TimerHandle(run);
         }
 
-        /// <summary>
-        /// 提交有限、非回拨的 rendered 样本并处理到期任务。相同帧仅刷新样本，不派发；递归调用为空操作。
-        /// 回调中新建/恢复及下一周期均留至后续帧。各域依次 Unscaled、Scaled、Frame，无跨域物理时间全序。
-        /// 一个失败不阻断其他就绪任务；必要收尾后传播原始异常，多错以 AggregateException 汇总。
-        /// </summary>
+        /// <summary>向手动调度器提交时间样本，只有渲染帧号前进时才派发到期任务。</summary>
+        /// <param name="scaledTime">受时间缩放影响的累计秒数，允许保持不变。</param>
+        /// <param name="unscaledTime">未缩放的累计秒数，不是本帧增量。</param>
+        /// <param name="renderedFrame">渲染帧号。跳帧只检查一次到期任务。</param>
+        /// <remarks>
+        /// 样本不能回退。同帧只更新时钟，递归推进会被忽略。依次处理未缩放时间、缩放时间和帧计数，各自按期限派发。
+        /// <para>回调中新建、恢复的任务和下一周期最早在后续帧执行。单项失败不阻止其他就绪任务，收尾后再报告异常。</para>
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">尝试手动推进由 TimerDriver 驱动的调度器。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">秒数非有限或任一样本小于上次提交的值。</exception>
+        /// <exception cref="ObjectDisposedException">调度器已关闭。</exception>
+        /// <exception cref="AggregateException">多项任务或绑定检查失败，仅一项失败时抛出原异常。</exception>
         public void Advance(double scaledTime, double unscaledTime, long renderedFrame)
         {
             if (_isAutomatic)
@@ -199,7 +245,7 @@ namespace YLFramework.Timing
             try
             {
                 CheckBindings(ref errors);
-                // 只转移此前的登记责任；callback 产生的 pending 不参与本轮任何时钟域。
+                // 在三个时钟域派发前统一转移任务，防止回调新建的任务在同一帧的下一个域提前执行。
                 for (var i = 0; i < _pending.Count;)
                 {
                     var run = _pending[i];
@@ -278,7 +324,7 @@ namespace YLFramework.Timing
                 }
                 finally
                 {
-                    // 旧执行栈只收尾所捕获的 run/代次，不能写入新启动的存储。
+                    // 末轮回调可以重启复用计时器。只有代次未变化时，才能向原存储提交本轮结果。
                     if (run.Generation == generation)
                     {
                         run.ExecutingGeneration = 0;
@@ -387,7 +433,7 @@ namespace YLFramework.Timing
             {
                 return false;
             }
-            // 回调仍在栈上时，仅撤销暂停；旧租约退出后统一续调度，避免双入队。
+            // 在回调中仅撤销暂停。由当前轮次退出时统一安排下一轮，避免重复入队。
             if (run.State == TimerState.Executing && run.ExecutingGeneration == generation && run.PauseNext)
             {
                 run.PauseNext = false;
@@ -543,6 +589,8 @@ namespace YLFramework.Timing
         }
 
         /// <summary>永久关闭实例，先提交全部待调度/暂停/非末轮执行任务失效，再逐项通知并汇总异常。</summary>
+        /// <remarks>末轮开始前已解除调度归属，关闭不会改变该回调最终的完成或故障状态。重复关闭无效果。</remarks>
+        /// <exception cref="AggregateException">多个取消通知失败，仅一个失败时抛出原异常。</exception>
         public void Dispose()
         {
             if (_isDisposed)

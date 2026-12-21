@@ -35,6 +35,7 @@ namespace YLFramework.Editor.Resource
                 EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Script"), new GUIContent("脚本"));
             }
 
+            // 多选时保留共同字段的编辑能力，跳过只适用于单个实例的运行状态和加载操作。
             var image = serializedObject.isEditingMultipleObjects ? null : target as ResourceImage;
             EditorGUILayout.Space(6f);
             EditorGUILayout.LabelField("显示目标", EditorStyles.boldLabel);
@@ -186,6 +187,7 @@ namespace YLFramework.Editor.Resource
             }
 
             var reference = assetReference.boxedValue as AssetReference;
+            // 与运行时的选择顺序一致。即使 Address 仍有值，有效的引用也优先，工作台应定位它所属的主资产。
             bool usesReference = reference != null && reference.RuntimeKeyIsValid();
             string addressValue = address.stringValue;
             if (!usesReference && string.IsNullOrWhiteSpace(addressValue))

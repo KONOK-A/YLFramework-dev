@@ -579,6 +579,7 @@ namespace YLFramework.Editor.Core.Analyzers
                 return;
             }
 
+            // 到这里规则已写入。后续导入或请求编译失败只影响编译器接收新规则，不能把文件保存也报告为失败。
             SetCompileActivity(AwaitingCompilation);
             try
             {

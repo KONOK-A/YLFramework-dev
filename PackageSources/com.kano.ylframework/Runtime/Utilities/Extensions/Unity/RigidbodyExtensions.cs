@@ -3,20 +3,18 @@ using UnityEngine;
 
 namespace YLFramework.Extensions
 {
-    /// <summary>
-    /// 根据世界空间目标和恒定重力求解抛体初速度，并可将结果写入三维或二维刚体。
-    /// </summary>
+    /// <summary>按给定的竖直初速度求到达目标所需的完整初速度，可选择写入刚体。</summary>
+    /// <remarks>假定重力恒定，无阻力且无运动约束，取最晚的正到达时间。连续解不保证物理引擎离散步进后恰好落在目标上。</remarks>
     public static class RigidbodyExtensions
     {
-        /// <summary>
-        /// 在恒定重力、无阻力及无运动约束的假设下，计算以指定 Y 初速度到达目标的速度。
-        /// 使用 useGravity 与 Physics.gravity，取最晚的正到达时间（通常为下落段）。
-        /// 零重力可按直线求解；无正到达时间/时间不唯一或结果不可表示时抛 InvalidOperationException。
-        /// 非有限输入抛 ArgumentException，本方法不改变刚体。
-        /// </summary>
-        /// <param name="rigidbody">提供世界起点和重力开关的有效刚体。</param>
-        /// <param name="upSpeed">沿世界 Y 轴的初速度，可为负值。</param>
+        /// <summary>按刚体的重力开关和 Physics.gravity 计算三维抛体初速度，保留当前速度。</summary>
+        /// <param name="rigidbody">提供世界起点和重力开关的刚体。</param>
+        /// <param name="upSpeed">沿世界 Y 轴的初速度，单位为世界单位每秒，可以为负。</param>
         /// <param name="targetPosition">世界空间目标位置。</param>
+        /// <returns>世界空间三维初速度，单位为世界单位每秒。</returns>
+        /// <exception cref="ArgumentNullException">刚体为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">参与计算的位置、初速度或有效重力含非有限分量。</exception>
+        /// <exception cref="InvalidOperationException">无法确定最晚的正到达时间，或所需速度超出有限 float 的范围。</exception>
         public static Vector3 ParabolicMotionVelocity(this Rigidbody rigidbody, float upSpeed, Vector3 targetPosition)
         {
             if (rigidbody == null)
@@ -28,10 +26,13 @@ namespace YLFramework.Extensions
                 rigidbody.useGravity ? Physics.gravity : Vector3.zero);
         }
 
-        /// <summary>计算成功后才设置刚体速度；不可达或非法输入时保留原速度。</summary>
-        /// <param name="rigidbody">接收世界空间初速度的有效刚体。</param>
-        /// <param name="upSpeed">沿世界 Y 轴的初速度。</param>
+        /// <summary>求解成功后覆盖三维刚体的速度，计算失败时保留原速度。</summary>
+        /// <param name="rigidbody">提供起点和重力开关并接收初速度的刚体。</param>
+        /// <param name="upSpeed">沿世界 Y 轴的初速度，单位为世界单位每秒，可以为负。</param>
         /// <param name="targetPosition">世界空间目标位置。</param>
+        /// <exception cref="ArgumentNullException">刚体为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">参与计算的位置、初速度或有效重力含非有限分量。</exception>
+        /// <exception cref="InvalidOperationException">无法确定最晚的正到达时间，或所需速度超出有限 float 的范围。</exception>
         public static void ParabolicMotion(this Rigidbody rigidbody, float upSpeed, Vector3 targetPosition)
         {
             Vector3 velocity = rigidbody.ParabolicMotionVelocity(upSpeed, targetPosition);
@@ -42,13 +43,14 @@ namespace YLFramework.Extensions
 #endif
         }
 
-        /// <summary>
-        /// 二维恒定重力、无阻力及无运动约束的速度计算；使用 Physics2D.gravity * gravityScale（保留方向）。
-        /// 忽略目标 Z，取最晚正到达时间；异常与零重力契约同 Rigidbody 重载，不改变刚体。
-        /// </summary>
-        /// <param name="rigidbody">提供世界起点和 gravityScale 的有效二维刚体。</param>
-        /// <param name="upSpeed">沿世界 Y 轴的初速度，可为负值。</param>
-        /// <param name="targetPosition">世界空间目标位置，仅使用 x/y。</param>
+        /// <summary>按 Physics2D.gravity 与 gravityScale 的乘积计算二维抛体初速度，保留当前速度。</summary>
+        /// <param name="rigidbody">提供世界起点和重力缩放的二维刚体。</param>
+        /// <param name="upSpeed">沿世界 Y 轴的初速度，单位为世界单位每秒，可以为负。</param>
+        /// <param name="targetPosition">世界空间目标位置，忽略 z 分量。</param>
+        /// <returns>世界 XY 平面内的初速度，单位为世界单位每秒。</returns>
+        /// <exception cref="ArgumentNullException">刚体为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">参与计算的位置、初速度或有效重力含非有限分量。</exception>
+        /// <exception cref="InvalidOperationException">无法确定最晚的正到达时间，或所需速度超出有限 float 的范围。</exception>
         public static Vector2 ParabolicMotionVelocity(this Rigidbody2D rigidbody, float upSpeed, Vector3 targetPosition)
         {
             if (rigidbody == null)
@@ -61,10 +63,13 @@ namespace YLFramework.Extensions
                 new Vector3(targetPosition.x, targetPosition.y, 0), acceleration);
         }
 
-        /// <summary>计算成功后才设置二维刚体速度；失败时保留原速度。</summary>
-        /// <param name="rigidbody">接收世界空间初速度的有效二维刚体。</param>
-        /// <param name="upSpeed">沿世界 Y 轴的初速度。</param>
-        /// <param name="targetPosition">世界空间目标位置，仅使用 x/y。</param>
+        /// <summary>求解成功后覆盖二维刚体的速度，计算失败时保留原速度。</summary>
+        /// <param name="rigidbody">提供起点和重力缩放并接收初速度的二维刚体。</param>
+        /// <param name="upSpeed">沿世界 Y 轴的初速度，单位为世界单位每秒，可以为负。</param>
+        /// <param name="targetPosition">世界空间目标位置，忽略 z 分量。</param>
+        /// <exception cref="ArgumentNullException">刚体为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">参与计算的位置、初速度或有效重力含非有限分量。</exception>
+        /// <exception cref="InvalidOperationException">无法确定最晚的正到达时间，或所需速度超出有限 float 的范围。</exception>
         public static void ParabolicMotion(this Rigidbody2D rigidbody, float upSpeed, Vector3 targetPosition)
         {
             Vector2 velocity = rigidbody.ParabolicMotionVelocity(upSpeed, targetPosition);
@@ -85,6 +90,7 @@ namespace YLFramework.Extensions
 
             double height = (double)target.y - origin.y;
             double time;
+            // Y 方向先确定飞行时间。没有竖直加速度时只能靠初速度定时，二者都为零时同高度也没有唯一解。
             if (acceleration.y == 0)
             {
                 if (upSpeed == 0)

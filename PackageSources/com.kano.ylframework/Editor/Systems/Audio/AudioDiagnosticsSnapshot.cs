@@ -65,7 +65,7 @@ namespace YLFramework.Editor.Audio
         internal IReadOnlyList<PlaybackRow> Rows => _rows;
         internal IReadOnlyList<CategoryRow> Categories => _categories;
 
-        /// <summary>采集已有设置、缺省 Music 双轨、缺省 Voice 和当前 Sound 请求。</summary>
+        /// <summary>读取已有分类设置、默认音乐的当前轨与淡出轨、默认语音和活跃音效请求。不会创建播放宿主。</summary>
         internal void Capture(bool isPlaying)
         {
             _rows.Clear();
@@ -230,6 +230,7 @@ namespace YLFramework.Editor.Audio
                 var hasSource = source != null;
                 var time = voice.PlaybackTime;
                 var duration = voice.Duration;
+                // 声部会复用。窗口用声部和代次数共同标识一行，避免把旧请求的展开状态带给新声音。
                 Key = (voice, handle.Generation);
                 Kind = kind;
                 HasSource = hasSource;
@@ -248,6 +249,7 @@ namespace YLFramework.Editor.Audio
                 EffectiveClipLimit = voice.IsSound && clip ? AudioKit.GetEffectiveClipSoundLimit(clip) : (int?)null;
                 Priority = voice.Priority;
 
+                // 请求的路由可能继承分类设置，也可能指定了已失效的组。与音源上的实际输出分列，才能看出差异。
                 var route = voice.Options.OutputRoute;
                 RouteMode = route.Mode;
                 var requestedGroup = route.Mode switch

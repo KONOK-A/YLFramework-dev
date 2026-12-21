@@ -14,18 +14,23 @@ namespace YLFramework.Timing
         private List<TimerHandle> _handles;
 
         /// <summary>记录一个已有句柄；默认值、终态及重复句柄允许记录，取消不会改写其终态。</summary>
+        /// <param name="handle">需要随本组取消的任务。相同句柄可记录多次。</param>
         public void Add(TimerHandle handle) => (_handles ??= ListPool<TimerHandle>.Allocate()).Add(handle);
 
-        /// <summary>解除首次匹配的收集责任，不取消任务，也不改变原 Scope。</summary>
+        /// <summary>从组中移除第一条匹配记录，不取消任务，也不改变它所属的作用域。</summary>
+        /// <param name="handle">要移除的一条记录，按任务和代次匹配。</param>
+        /// <returns>找到并移除一条记录时返回 true，否则返回 false。</returns>
         public bool Remove(TimerHandle handle) => _handles != null && _handles.Remove(handle);
 
         /// <summary>取消并释放当前收集的旧句柄；回调中新加入的句柄保留到下一轮。</summary>
+        /// <exception cref="AggregateException">多个取消通知抛错。仅一个失败时抛出原异常。</exception>
         public void CancelAll() => Clear();
 
         /// <summary>
-        /// 先释放当前集合责任，再逐项尝试取消并归还旧集合；一个通知异常不丢失其余责任。
-        /// 手动取消异常在必要清理后传播，多个异常聚合。组仍可继续 Add。
+        /// 取出组中的所有句柄并逐一取消。回调即使抛错也会继续处理其余句柄。
+        /// 清理后再报告异常。组仍可继续使用，回调中新加入的句柄留待下次清理。
         /// </summary>
+        /// <exception cref="AggregateException">多个取消通知抛错。仅一个失败时抛出原异常。</exception>
         public void Clear()
         {
             var snapshot = _handles;

@@ -12,7 +12,7 @@ namespace YLFramework.Resource
         private readonly List<ResourceRequest<ResourceStartup>> _waiters = new();
         private bool _isStarting;
 
-        /// <summary>初始化和所选装配均成功后，供业务借读的资源服务。</summary>
+        /// <summary>成功装配后借用的服务。装配前和撤销后为 null，停止过程中仍可能有值。</summary>
         public ResourceSystem Resources
         {
             get; private set;
@@ -33,6 +33,10 @@ namespace YLFramework.Resource
         public bool? StartupCatalogUpdated => Resources?.StartupCatalogUpdated;
 
         /// <summary>只记录选项，不在构造或读取属性时初始化。</summary>
+        /// <param name="configuration">资源策略。null 使用默认策略，指定目录 ID 时会一并启用启动更新。</param>
+        /// <param name="bindCoreResourceProvider">默认在启动成功前绑定 Core，已有不同绑定时启动失败。设为 false 可自行装配。</param>
+        /// <param name="startupCatalogId">启动时要检查并按需应用的精确目录 ID，null 不主动检查。</param>
+        /// <exception cref="ArgumentException">目录 ID 为空白，或指定了目录但传入策略未开启启动更新。</exception>
         public ResourceStartup(ResourceConfiguration configuration = null, bool bindCoreResourceProvider = true,
             string startupCatalogId = null)
         {
@@ -48,6 +52,11 @@ namespace YLFramework.Resource
         }
 
         /// <summary>应用组合根明确选择签名内容事务。须先于所有业务 Addressables 使用者启动。</summary>
+        /// <param name="configuration">资源策略，null 使用默认值。签名版本独占目录选择。</param>
+        /// <param name="bindCoreResourceProvider">是否在启动成功前绑定 Core，已有不同绑定时不会覆盖。</param>
+        /// <param name="contentUpdates">由应用配置的签名内容更新服务，不能为 null。</param>
+        /// <exception cref="ArgumentNullException">未提供更新服务。</exception>
+        /// <exception cref="ArgumentException">同时开启了官方目录启动更新。</exception>
         public ResourceStartup(ResourceConfiguration configuration, bool bindCoreResourceProvider,
             ResourceContentUpdates contentUpdates) : this(configuration, bindCoreResourceProvider)
         {
@@ -65,6 +74,10 @@ namespace YLFramework.Resource
         }
 
         /// <summary>同一入口共享一次启动工作，但每个等待者独立取消和领取观察值。</summary>
+        /// <returns>成功时交付当前启动者。服务已就绪时复核绑定，冲突、初始化或装配失败由请求报告。</returns>
+        /// <remarks>取消全部等待者也不会停止服务。启动失败后若仍持有服务，须用本对象调用 <see cref="StopAsync"/>。
+        /// 在完成后、领取前若服务已结束或绑定被替换，领取也会失败。</remarks>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public ResourceRequest<ResourceStartup> StartAsync()
         {
             ResourceSystem.CheckStartupThread();
@@ -112,6 +125,7 @@ namespace YLFramework.Resource
                 var waiters = _waiters.ToArray();
                 _waiters.Clear();
                 var service = Resources;
+                // 前一个观察者可能同步停止或替换服务，每个等待者都要先核对这一轮的服务，再通知。
                 foreach (var waiter in waiters)
                 {
                     if (error == null)
@@ -168,8 +182,9 @@ namespace YLFramework.Resource
         }
 
         /// <summary>冻结新工作并请求停止，不强行销毁调用者仍持有的内容。</summary>
-        /// <returns>独立租约未归还时请求失败，await 抛出 Kind 为 ResourceError.Busy 的 ResourceException。</returns>
+        /// <returns>清理完成或已无服务时交付 true。仍有独立租约时请求失败，await 抛出 Kind 为 ResourceError.Busy 的 ResourceException。</returns>
         /// <remarks>由持有人归还阻塞租约后，在同一 ResourceStartup 上重试。</remarks>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public ResourceRequest<bool> StopAsync()
         {
             ResourceSystem.CheckStartupThread();

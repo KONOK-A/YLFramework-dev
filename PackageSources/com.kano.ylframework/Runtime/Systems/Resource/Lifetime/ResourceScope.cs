@@ -9,7 +9,15 @@ using UnityEngine.SceneManagement;
 
 namespace YLFramework.Resource
 {
-    /// <summary>业务生命周期内的借用入口；同键同类型仅持有一份官方资产引用。</summary>
+    /// <summary>将资产、实例和场景的使用期限绑定到一段业务，在业务退出时统一归还。</summary>
+    /// <remarks>
+    /// 在 Unity 主线程通过 <see cref="ResourceSystem.CreateScope"/> 创建，并在主线程发起请求、等待或领取结果。
+    /// 同一作用域内，按相同精确键和类型借用资产会共享一次加载和一份租约。
+    /// <para>借用方应在作用域关闭前停止使用结果。需要单独延长使用期时，向资源服务申请独立租约。
+    /// 调用 <see cref="Dispose"/> 发起关闭，需确认清理成功时等待 <see cref="CloseAsync"/>。</para>
+    /// <para>每个请求只能领取一次。使用 await 时，加载失败抛出 <see cref="ResourceException"/>，
+    /// 取消抛出 <see cref="OperationCanceledException"/>。请求成功后、领取前仍会校验借用是否有效。</para>
+    /// </remarks>
     public sealed class ResourceScope : IDisposable
     {
         private readonly ResourceSystem _system;
@@ -27,12 +35,12 @@ namespace YLFramework.Resource
         private bool _closing;
         private bool _settled;
 
-        /// <summary>调用者明确给出的业务身份。</summary>
+        /// <summary>创建作用域时指定的业务名称，用于在资源诊断中定位持有者。</summary>
         public string OwnerLabel
         {
             get;
         }
-        /// <summary>已开始关闭；不表示异步清理已经完成。</summary>
+        /// <summary>是否已开始关闭。为 true 时拒绝新请求，异步清理可能仍在进行。</summary>
         public bool IsDisposed
         {
             get; private set;
@@ -47,11 +55,26 @@ namespace YLFramework.Resource
             OwnerLabel = ownerLabel;
         }
 
-        /// <summary>按项目地址借读，和同一精确键共享 Scope 持有的资产，等待者独立取消。</summary>
+        /// <summary>按项目地址借用资产，与相同精确键和类型的字符串请求共享加载。</summary>
+        /// <typeparam name="T">要借用的 Unity 资产类型。</typeparam>
+        /// <param name="address">由项目标识与逻辑路径组成的地址，按原始大小写转换为键。</param>
+        /// <param name="cancellation">默认不主动取消。取消仅结束本次等待，不影响同键的其他等待者。</param>
+        /// <returns>可等待一次的请求，成功时取得由当前作用域持有的资产。</returns>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">地址未初始化，或资源会话当前不接受请求。</exception>
         public ResourceRequest<T> LoadAssetAsync<T>(ResourceAddress address, CancellationToken cancellation = default)
             where T : UnityEngine.Object => LoadAssetAsync<T>(address.ToKey(), cancellation);
 
-        /// <summary>按精确键借读。业务程序集无需引用 AssetReference 所属程序集。</summary>
+        /// <summary>按精确键借用资产。已有同类型的有效结果时直接复用，加载失败后可重新请求。</summary>
+        /// <typeparam name="T">定位和共享资产时使用的 Unity 类型。</typeparam>
+        /// <param name="key">需唯一定位到目标的 Addressables 键。null、空串或纯空白会返回失败的请求。</param>
+        /// <param name="cancellation">默认不主动取消。取消仅结束本次等待，不影响同键的其他等待者。</param>
+        /// <returns>可等待一次的请求。成功后只借用资产，由作用域负责释放。</returns>
+        /// <remarks>等待期间最后一个借用者取消时，作用域放弃这次加载。已经开始的底层操作可能仍需收尾。</remarks>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public ResourceRequest<T> LoadAssetAsync<T>(string key, CancellationToken cancellation = default)
             where T : UnityEngine.Object
         {
@@ -79,16 +102,38 @@ namespace YLFramework.Resource
             return result;
         }
 
-        /// <summary>以冻结的官方 RuntimeKey 借读，不占用 AssetReference 的操作槽。</summary>
+        /// <summary>取引用当前的运行时键借用资产，不占用该引用自身的加载操作。</summary>
+        /// <typeparam name="T">引用指向的 Unity 资产类型。</typeparam>
+        /// <param name="reference">带有效字符串 RuntimeKey 的资产引用，调用时即读取键。</param>
+        /// <param name="cancellation">默认不主动取消。取消仅结束本次等待，不影响同键的其他等待者。</param>
+        /// <returns>可等待一次的借用请求。相同键和类型与按字符串加载的请求共用租约。</returns>
+        /// <exception cref="ArgumentException">引用为空、运行时键无效或键不是字符串。</exception>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public ResourceRequest<T> LoadAssetByReferenceAsync<T>(AssetReferenceT<T> reference,
             CancellationToken cancellation = default) where T : UnityEngine.Object =>
             LoadAssetAsync<T>(ResourceSystem.ReferenceKey(reference), cancellation);
 
-        /// <summary>按项目地址借读当前 Scope 已持有的就绪内容，不加载、不增持。</summary>
+        /// <summary>按项目地址查询本作用域已就绪的借用资产，不发起加载或增加引用。</summary>
+        /// <typeparam name="T">原借用请求指定的资产类型。</typeparam>
+        /// <param name="address">要转换为精确键的项目地址。</param>
+        /// <param name="value">命中时为借用资产，否则为 null。</param>
+        /// <returns>当前作用域已持有匹配键和类型的有效借用结果时返回 true。</returns>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">地址未初始化、资源会话不可用或绑定对象已销毁。</exception>
         public bool TryGetLoaded<T>(ResourceAddress address, out T value) where T : UnityEngine.Object =>
             TryGetLoaded(address.ToKey(), out value);
 
-        /// <summary>只借读本 Scope 已经持有的就绪内容，不加载、不增持。</summary>
+        /// <summary>查询本作用域按键加载的资产，不发起加载，也不搜索通过 Own 接管的独立租约。</summary>
+        /// <typeparam name="T">原借用请求指定的资产类型。</typeparam>
+        /// <param name="key">原请求使用的精确键。</param>
+        /// <param name="value">命中时为借用资产，否则为 null。</param>
+        /// <returns>匹配的资产已就绪且仍有效时返回 true。尚未加载或正在加载时返回 false。</returns>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话不可用或绑定对象已销毁。</exception>
         public bool TryGetLoaded<T>(string key, out T value) where T : UnityEngine.Object
         {
             CheckBorrowAvailable();
@@ -101,25 +146,51 @@ namespace YLFramework.Resource
             return false;
         }
 
-        /// <summary>接管一份真实资产租约，不新增引用；重复或跨 Scope 归属明确拒绝。</summary>
+        /// <summary>把一份独立资产租约的释放责任交给本作用域，不增加引用计数。</summary>
+        /// <typeparam name="T">租约所持的 Unity 资产类型。</typeparam>
+        /// <param name="lease">同一服务中尚未释放且未交给任何作用域的资产租约。</param>
+        /// <returns>原租约。调用方无需再单独释放它，提前释放会结束这份借用。</returns>
+        /// <exception cref="ArgumentNullException">租约为 null。</exception>
+        /// <exception cref="InvalidOperationException">不在 Unity 主线程，或租约已释放、已归属某个作用域或来自其他服务。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public AssetLease<T> Own<T>(AssetLease<T> lease) where T : UnityEngine.Object
         {
             OwnLease(lease);
             return lease;
         }
-        /// <summary>接管整批的官方引用，不增加引用。</summary>
+        /// <summary>将整批资产的释放责任交给本作用域，不拆分或增持批次内的资产。</summary>
+        /// <typeparam name="T">批次内的 Unity 资产类型。</typeparam>
+        /// <param name="lease">来自同一服务、尚未释放且独立持有的批量租约。</param>
+        /// <returns>原批量租约，关闭作用域时统一归还。</returns>
+        /// <exception cref="ArgumentNullException">租约为 null。</exception>
+        /// <exception cref="InvalidOperationException">不在 Unity 主线程，或租约已释放、已归属某个作用域或来自其他服务。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public AssetBatchLease<T> Own<T>(AssetBatchLease<T> lease) where T : UnityEngine.Object
         {
             OwnLease(lease);
             return lease;
         }
-        /// <summary>接管本次实例 checkout。</summary>
+        /// <summary>接管当前借出的实例，关闭时按租约原有的规则归还或销毁。</summary>
+        /// <param name="lease">同一服务中仍由调用方独立持有的实例租约。</param>
+        /// <returns>原实例租约，持有它不会额外借出实例。</returns>
+        /// <exception cref="ArgumentNullException">租约为 null。</exception>
+        /// <exception cref="InvalidOperationException">不在 Unity 主线程，或租约已释放、已归属某个作用域或来自其他服务。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public InstanceLease Own(InstanceLease lease)
         {
             OwnLease(lease);
             return lease;
         }
-        /// <summary>接管本次场景的卸载责任。</summary>
+        /// <summary>接管场景卸载责任，包括关闭时处理仍在等待激活的场景。</summary>
+        /// <param name="lease">同一服务中仍由调用方独立持有的场景租约。</param>
+        /// <returns>原场景租约，仍可通过它控制分阶段激活。</returns>
+        /// <exception cref="ArgumentNullException">租约为 null。</exception>
+        /// <exception cref="InvalidOperationException">不在 Unity 主线程，或租约已释放、已归属某个作用域或来自其他服务。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public SceneLease Own(SceneLease lease)
         {
             OwnLease(lease);
@@ -143,11 +214,28 @@ namespace YLFramework.Resource
         internal void RecordAssetCleanupError(Exception error) =>
             _assetCleanupError = _assetCleanupError == null ? error : new AggregateException(_assetCleanupError, error);
 
-        /// <summary>每次新建并由本 Scope 持有，不隐式复用旧组件状态。</summary>
+        /// <summary>每次从预制体新建实例，关闭作用域时销毁，不复用池中的组件状态。</summary>
+        /// <param name="key">预制体的精确资源键。</param>
+        /// <param name="parent">可选父节点。指定时以父节点所在场景为准，不能位于缓存层级下。</param>
+        /// <param name="scene">无父节点时使用的已加载场景。省略时取当前活动场景。</param>
+        /// <param name="cancellation">默认不主动取消。取消等待后不再向调用方交付实例。</param>
+        /// <returns>成功时交付借用对象的请求。目标场景无效或加载失败时请求失败。</returns>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public ResourceRequest<GameObject> InstantiateAsync(string key, Transform parent = null, Scene scene = default, CancellationToken cancellation = default) =>
             BorrowInstanceAsync(key, parent, scene, cancellation, false);
 
-        /// <summary>显式借用可复用实例；Scope 关闭时归还本次 checkout。</summary>
+        /// <summary>优先借出空闲实例，没有可用实例时新建，关闭作用域时归还本次借用。</summary>
+        /// <param name="key">预制体的精确资源键。</param>
+        /// <param name="parent">可选父节点。指定时以父节点所在场景为准，不能位于缓存层级下。</param>
+        /// <param name="scene">无父节点时使用的已加载场景。省略时取当前活动场景。</param>
+        /// <param name="cancellation">默认不主动取消。取消等待后不再向调用方交付实例。</param>
+        /// <returns>成功时交付借用对象的请求。目标场景无效或加载失败时请求失败。</returns>
+        /// <remarks>复用不会自动清除业务状态。归还前清理脚本状态、事件订阅和物理状态。</remarks>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public ResourceRequest<GameObject> RentAsync(string key, Transform parent = null, Scene scene = default, CancellationToken cancellation = default) =>
             BorrowInstanceAsync(key, parent, scene, cancellation, true);
 
@@ -217,7 +305,14 @@ namespace YLFramework.Resource
             return borrowRequest;
         }
 
-        /// <summary>加载并激活本 Scope 拥有的场景；分阶段激活应使用显式 SceneLease。</summary>
+        /// <summary>加载并自动激活场景，由本作用域负责卸载。需延后激活时请改用独立场景租约。</summary>
+        /// <param name="key">已登记的场景资源键。</param>
+        /// <param name="mode">默认为 Additive，保留已有场景。Single 会替换当前场景。</param>
+        /// <param name="cancellation">默认不主动取消。取消只结束交付，不能撤销已提交的原生场景切换。</param>
+        /// <returns>成功时交付已激活场景的请求。无效模式或空键使请求失败。</returns>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public ResourceRequest<Scene> LoadSceneAsync(string key, LoadSceneMode mode = LoadSceneMode.Additive, CancellationToken cancellation = default)
         {
             CheckAvailable();
@@ -227,6 +322,7 @@ namespace YLFramework.Resource
                 Track(borrowRequest, key, nameof(LoadSceneAsync));
                 borrowRequest.EventTrace = borrowRequest.EventTrace.WithLoad(admitted.EventTrace.Id);
                 borrowRequest.Attach(() => admitted.Dispose(IsDisposed ? ResourceEventRole.ScopeClose : ResourceEventRole.Caller), () => admitted.Progress);
+                // 原生加载可能比业务等待更长。提交时就接管场景，关闭时才能等到迟到的场景卸载。
                 var pendingLease = _system.GetPendingSceneLease(admitted);
                 if (pendingLease != null)
                     Own(pendingLease);
@@ -290,7 +386,13 @@ namespace YLFramework.Resource
             return borrowRequest;
         }
 
-        /// <summary>可选地随真实场景 GameObject 销毁关闭；不随隐藏/停用关闭，也覆盖从未激活的对象。</summary>
+        /// <summary>在检测到场景对象被销毁时发起关闭。隐藏或停用对象不会触发关闭。</summary>
+        /// <param name="owner">要跟随的场景对象。传入 null 或已销毁对象时立即发起关闭。</param>
+        /// <returns>当前作用域，可重复绑定同一个存活对象。</returns>
+        /// <exception cref="ArgumentException">传入的对象不属于有效场景，例如预制体资产。</exception>
+        /// <exception cref="InvalidOperationException">未在 Unity 主线程调用，或试图改绑到另一个存活对象。</exception>
+        /// <exception cref="ObjectDisposedException">作用域已开始关闭。</exception>
+        /// <exception cref="ResourceException">资源会话当前不接受请求。</exception>
         public ResourceScope BindToDestroy(GameObject owner)
         {
             CheckAvailable();
@@ -307,6 +409,7 @@ namespace YLFramework.Resource
                 return this;
             _bound = true;
             _boundObject = owner;
+            // 从未激活过的对象可能收不到 OnDestroy，改由资源系统在更新时检查 Unity 对象是否仍存活。
             _destroyBinding = _system.AddTick(() =>
             {
                 if (!IsDisposed && !_boundObject)
@@ -317,7 +420,13 @@ namespace YLFramework.Resource
             return this;
         }
 
-        /// <summary>拒绝新工作，依次归还实例、卸载场景、释放资产；每次调用是独立观察者。</summary>
+        /// <summary>停止接收新请求，结束未领取的借用，依次归还实例、卸载场景并释放资产。</summary>
+        /// <returns>每次调用独立观察清理。成功时结果为 true，失败时 await 抛出 <see cref="ResourceException"/>。</returns>
+        /// <remarks>
+        /// 关闭进行中再次调用会等待同一轮清理。取消或释放观察请求不会中断清理。
+        /// 失败后可再次调用以重试尚未结束的工作，作用域不会恢复接收新请求。
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">未在 Unity 主线程调用。</exception>
         public ResourceRequest<bool> CloseAsync()
         {
             _system.CheckThread();
@@ -336,6 +445,7 @@ namespace YLFramework.Resource
             _boundObject = null;
             _pendingInstanceSweep?.Dispose();
             _pendingInstanceSweep = null;
+            // 取消等待会同步触发回调。先标记关闭并取出本轮请求，防止回调重新借用或改动遍历中的集合。
             var pending = _requests.ToArray();
             _requests.Clear();
             foreach (var waiting in pending)
@@ -344,7 +454,8 @@ namespace YLFramework.Resource
             return request;
         }
 
-        /// <summary>发起异步收尾，不伪装已完成；调用 CloseAsync 可等待或观察失败。</summary>
+        /// <summary>发起关闭并放弃等待。要确认清理结果或重试失败的清理，请使用 <see cref="CloseAsync"/>。</summary>
+        /// <exception cref="InvalidOperationException">未在 Unity 主线程调用。</exception>
         public void Dispose()
         {
             var observer = CloseAsync();
@@ -353,6 +464,7 @@ namespace YLFramework.Resource
 
         private IEnumerator CloseRoutine()
         {
+            // 请求取消时实例可能仍在创建或等待销毁。先等这些操作收尾，再释放场景和它们引用的资产。
             while (_pendingInstances.Any(input => _system.HasPendingInstanceRequest(input)))
                 yield return null;
             _pendingInstances.Clear();
@@ -450,6 +562,7 @@ namespace YLFramework.Resource
             _closing = false;
             var cause = error == null ? null : ResourceSystem.Wrap(error);
             CloseError = cause;
+            // 先给本轮所有观察者写入同一结果，再通知。首个回调可能立即重试，下一轮不能覆盖这次失败。
             var waiters = _closeWaiters.ToArray();
             _closeWaiters.Clear();
             foreach (var request in waiters)
@@ -537,6 +650,7 @@ namespace YLFramework.Resource
                 request.Attach(() =>
                 {
                     _waiting.Remove(request);
+                    // 只有最后一个等待者离开才放弃共享请求。已就绪的租约继续留给同一作用域下次使用。
                     if (_waiting.Count == 0 && !Ready)
                     {
                         Remove();
@@ -638,6 +752,7 @@ namespace YLFramework.Resource
             private void Remove()
             {
                 var key = (_key, typeof(T));
+                // 同键重试可能已经安装新条目，旧请求的迟到回调只能移除自己。
                 if (_scope._entries.TryGetValue(key, out var entry) && ReferenceEquals(entry, this))
                     _scope._entries.Remove(key);
             }

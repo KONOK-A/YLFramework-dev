@@ -10,7 +10,9 @@ namespace YLFramework.Resource
         private CoreResourceProvider _coreProvider;
 
         /// <summary>在显式初始化后、启动 Module 前，将 Core 后端切换为本服务的适配器。</summary>
-        /// <returns>借用当前资源权威的 Core 适配器；绑定本身不增加资产或实例持有责任。</returns>
+        /// <returns>借用本服务的 Core 适配器，绑定本身不会加载资产或创建实例。</returns>
+        /// <remarks>显式调用会替换现有 Core 绑定。ResourceStartup 自动装配遇到其他绑定时则拒绝启动。</remarks>
+        /// <exception cref="ResourceException">资源服务当前不可用。</exception>
         public CoreResourceProvider BindCoreResourceProvider() => BindCoreResourceProvider(replaceExisting: true);
 
         internal CoreResourceProvider BindCoreResourceProvider(bool replaceExisting)
@@ -39,19 +41,23 @@ namespace YLFramework.Resource
         }
     }
 
-    /// <summary>Core 的唯一正式资源后端；只消费显式资源配置，不持有第二份资源表或实例池。</summary>
+    /// <summary>向 Core 提供当前资源会话的文本、预制体和场景访问，由 ResourceStartup 装配或显式绑定。</summary>
+    /// <remarks>在 Unity 主线程使用。加载错误映射为 CoreResourceException，异步请求由 Core 调用方领取并释放。</remarks>
     public sealed class CoreResourceProvider : ICoreResourceProvider
     {
         private readonly ResourceSystem _owner;
         private readonly ResourceScope _applicationScenes;
-        /// <summary>借用已初始化的唯一资源权威，不接管其关闭责任。</summary>
+        /// <summary>借用资源服务，另建应用场景作用域。停止服务时统一关闭该作用域。</summary>
         internal CoreResourceProvider(ResourceSystem owner)
         {
             _owner = owner;
             _applicationScenes = owner.CreateScope("Core.ApplicationScenes");
         }
 
-        /// <summary>取得 TextAsset 后读出文本值并归还临时资产租约，不把原资产交给 Core 消费者。</summary>
+        /// <summary>读出 TextAsset 的文本后归还临时租约，Core 只获得文本内容。</summary>
+        /// <param name="projectId">资源所属项目的稳定标识。</param>
+        /// <param name="address">项目内的精确逻辑路径，不含项目前缀。</param>
+        /// <returns>成功交付文本字符串，定位或加载错误由请求报告。</returns>
         public CoreResourceRequest<string> ReadTextAsync(string projectId, string address)
             => Convert(() => _owner.AcquireAssetAsync<TextAsset>(new ResourceAddress(projectId, address)), lease =>
             {
@@ -61,7 +67,11 @@ namespace YLFramework.Resource
                 }
             });
 
-        /// <summary>只同步保留已加载的 Prefab；冷资源明确要求预加载或异步取得，不阻塞官方生产。</summary>
+        /// <summary>同步增持就绪的预制体。未就绪时应预加载或改用 AcquirePrefabAsync。</summary>
+        /// <param name="projectId">资源所属项目的稳定标识。</param>
+        /// <param name="address">项目内的精确逻辑路径，不含项目前缀。</param>
+        /// <returns>须由 Core 使用者归还的独立预制体租约。</returns>
+        /// <exception cref="CoreResourceException">地址无效、服务不可用或预制体未就绪。未就绪时错误类别为 InProgress。</exception>
         public CorePrefabLease AcquirePrefab(string projectId, string address)
         {
             try
@@ -82,13 +92,20 @@ namespace YLFramework.Resource
             }
         }
 
-        /// <summary>异步取得 Prefab 租约；未领取结果随请求释放，领取后由 Core 消费者独立归还。</summary>
+        /// <summary>异步取得 Prefab 租约。释放请求会归还未领取的租约，领取后由调用方自行归还。</summary>
+        /// <param name="projectId">资源所属项目的稳定标识。</param>
+        /// <param name="address">项目内的精确逻辑路径，不含项目前缀。</param>
+        /// <returns>可领取一次独立预制体租约的请求。无效地址或加载失败由请求报告。</returns>
         public CoreResourceRequest<CorePrefabLease> AcquirePrefabAsync(string projectId, string address)
             => Convert<AssetLease<GameObject>, CorePrefabLease>(
                 () => _owner.AcquireAssetAsync<GameObject>(new ResourceAddress(projectId, address)),
                 lease => new PrefabLease(_owner, lease), lease => lease.Dispose());
 
-        /// <summary>成功场景归应用场景域持有；Core 只观察真实场景，关闭 Module 或请求不隐式卸载。</summary>
+        /// <summary>由应用场景作用域持有成功加载的场景。关闭 Module 或释放 Core 请求不会卸载该场景。</summary>
+        /// <param name="projectId">资源所属项目的稳定标识。</param>
+        /// <param name="address">项目内的精确逻辑路径，不含项目前缀。</param>
+        /// <param name="mode">Single 会替换场景，Additive 会叠加场景。</param>
+        /// <returns>交付激活后的场景观察结果，不授予卸载权。取消等待无法回滚已发生的场景替换。</returns>
         public CoreResourceRequest<CoreSceneResult> LoadSceneAsync(string projectId, string address, LoadSceneMode mode)
             => Convert<SceneLease, CoreSceneResult>(
                 () =>

@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace YLFramework.Actions
 {
-    // 回收回调只是"把对象还回池子"的延迟动作，本身不区分类型，因此用非泛型接口存放在同一队列。
+    // 不同类型的动作共用一个延迟回收队列，具体的池和丢弃策略由每个回收项保存。
     internal interface IActionQueueCallback
     {
         /// <summary>执行一次延迟回收或丢弃操作，不重新调用动作的业务清理。</summary>

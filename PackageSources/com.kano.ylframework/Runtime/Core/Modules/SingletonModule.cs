@@ -5,9 +5,7 @@ namespace YLFramework.Core
     public class SingletonModule<T> : Module where T : Module
     {
 
-        /// <summary>
-        /// 查询实际注册实例（包括Starting）；未注册或关闭后返回null，不创建对象。
-        /// </summary>
+        /// <summary>查询本次登记的实例，包括启动中和关闭中的模块。未登记时返回 null，不创建对象。</summary>
         public static T Instance => ModuleManager.GetModule<T>();
 
     }

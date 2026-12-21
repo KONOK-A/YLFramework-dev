@@ -169,7 +169,7 @@ namespace YLFramework.Resource.Encryption
                 scenes, Addressables.RuntimePath, checkProvider);
         }
 
-        // Audit the official serialized Catalog at build time and again after runtime resolves it.
+        // 构建时核对序列化后的目录，运行时再对实际解析结果应用同一套检查，避免路由在初始化时发生变化。
         internal static Dictionary<string, IResourceLocation> CheckCatalog(IResourceLocator catalog,
             IEnumerable<EncryptedBundleBinding> bindings, string expectedDigest, string[] scenes, string localRoot,
             Action<IResourceLocation, Type> checkProvider = null)
@@ -289,6 +289,7 @@ namespace YLFramework.Resource.Encryption
                     {
                         var dep = depends[i];
                         nodes.Add(CheckBundle(dep));
+                        // 每个保护包必须先列出传输节点，再紧跟对应挂载节点，预下载和资产加载才能识别同一份内容。
                         if (dep.ProviderId != encryptedProvider)
                             continue;
                         string id = CanonicalId(dep.InternalId, localRoot);

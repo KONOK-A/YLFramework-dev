@@ -594,7 +594,7 @@ namespace YLFramework.Audio
             {
                 _pool.Clear();
             }
-            // Audio的零容量仍由领域Clear/Discard落实；内部池下限保持1，不改变接纳策略。
+            // 通用池至少保留一个容量槽。音频缓存容量为零时，由声部清理主动清空或丢弃，不能因此放宽播放上限。
             _pool.MaxPoolSize = Math.Max(1, capacity);
         }
         /// <summary>准备指定目标数量的独立闲置音源，返回本次实际增加的缓存数。</summary>
@@ -971,6 +971,7 @@ namespace YLFramework.Audio
 
             ClipCache.Tick(Time.realtimeSinceStartupAsDouble);
             _checks.Clear();
+            // 逐个检查时，自然完成通知可以开启新过渡。快照外的新过渡从下一帧开始计时。
             var musicEpoch = MusicPlayback.Epoch;
             MusicPlayback.CopyTo(_checks);
             if (Voice.IsActive)
@@ -1158,7 +1159,6 @@ namespace YLFramework.Audio
         /// <summary>仅由当前未释放宿主启动 Audio 退出流程，防止旧宿主的迟到消息关闭新会话。</summary>
         protected override void OnApplicationQuit()
         {
-            // 已释放或旧会话宿主的迟到消息不能关闭新会话，亦不能重置公共宿主 gate。
             if (IsHostReleased || !IsCurrentSoundSession)
             {
                 return;

@@ -8,9 +8,10 @@ namespace YLFramework.Extensions
     /// </summary>
     public static class SystemIOExtension
     {
-        /// <summary>
-        /// 目录不存在时创建（含多级父目录），返回传入路径。
-        /// </summary>
+        /// <summary>创建缺失的目录及其父目录，已有目录保持原样。</summary>
+        /// <param name="dirFullPath">要确保存在的目录路径。</param>
+        /// <returns>原路径文本，不做绝对路径转换。</returns>
+        /// <exception cref="System.ArgumentNullException">路径为 null。</exception>
         public static string CreateDirIfNotExists(this string dirFullPath)
         {
             if (!Directory.Exists(dirFullPath))
@@ -21,9 +22,8 @@ namespace YLFramework.Extensions
             return dirFullPath;
         }
 
-        /// <summary>
-        /// 目录存在时递归删除；不存在时为空操作。
-        /// </summary>
+        /// <summary>目录存在时递归删除目录及全部内容。</summary>
+        /// <param name="dirFullPath">待删除目录的路径，Directory.Exists 返回 false 时跳过。</param>
         public static void DeleteDirIfExists(this string dirFullPath)
         {
             if (Directory.Exists(dirFullPath))
@@ -32,9 +32,10 @@ namespace YLFramework.Extensions
             }
         }
 
-        /// <summary>
-        /// 清空目录内容；目录不存在时会直接创建该目录。副作用：递归删除目录后重建。
-        /// </summary>
+        /// <summary>递归删除已有目录后重建，目录不存在时直接创建。</summary>
+        /// <param name="dirFullPath">要得到空目录的路径。</param>
+        /// <remarks>删除与创建分步执行，重建失败不会恢复已删除的内容。</remarks>
+        /// <exception cref="System.ArgumentNullException">路径为 null。</exception>
         public static void EmptyDirIfExists(this string dirFullPath)
         {
             if (Directory.Exists(dirFullPath))
@@ -45,9 +46,9 @@ namespace YLFramework.Extensions
             Directory.CreateDirectory(dirFullPath);
         }
 
-        /// <summary>
-        /// 文件存在时删除并返回 true；不存在返回 false。
-        /// </summary>
+        /// <summary>检查文件是否存在，存在时调用 File.Delete。</summary>
+        /// <param name="fileFullPath">待删除文件的路径。</param>
+        /// <returns>执行删除并正常返回时为 true，File.Exists 返回 false 时为 false。</returns>
         public static bool DeleteFileIfExists(this string fileFullPath)
         {
             if (File.Exists(fileFullPath))
@@ -59,34 +60,36 @@ namespace YLFramework.Extensions
             return false;
         }
 
-        /// <summary>
-        /// 拼接路径。分隔符处理与非法字符校验由 <see cref="System.IO.Path.Combine(string, string)"/> 负责。
-        /// </summary>
+        /// <summary>按当前平台规则拼接两段路径。</summary>
+        /// <param name="selfPath">起始路径。</param>
+        /// <param name="toCombinePath">后续路径，带根路径会取代起始路径。</param>
+        /// <returns>Path.Combine 的结果，不检查文件或目录是否存在。</returns>
+        /// <exception cref="System.ArgumentNullException">任一路径为 null。</exception>
         public static string CombinePath(this string selfPath, string toCombinePath)
         {
             return Path.Combine(selfPath, toCombinePath);
         }
 
-        /// <summary>
-        /// 获取路径中的文件名（含扩展名）；path 为 null 时返回 null。
-        /// </summary>
+        /// <summary>提取路径末段，保留扩展名。</summary>
+        /// <param name="filePath">按当前平台规则解析的路径。</param>
+        /// <returns>文件名，路径以分隔符结尾时为空串，输入 null 时为 null。</returns>
         public static string GetFileName(this string filePath)
         {
             return Path.GetFileName(filePath);
         }
 
 
-        /// <summary>
-        /// 获取去掉扩展名的文件名；path 为 null 时返回 null。
-        /// </summary>
+        /// <summary>提取文件名并去掉最后一个扩展名。</summary>
+        /// <param name="filePath">按当前平台规则解析的路径。</param>
+        /// <returns>不含最后一个扩展名的文件名，输入 null 时为 null。</returns>
         public static string GetFileNameWithoutExtend(this string filePath)
         {
             return Path.GetFileNameWithoutExtension(filePath);
         }
 
-        /// <summary>
-        /// 获取扩展名（含 "."）；无扩展名时返回空字符串，path 为 null 时返回 null。
-        /// </summary>
+        /// <summary>读取路径末段的扩展名。</summary>
+        /// <param name="filePath">按当前平台规则解析的路径。</param>
+        /// <returns>带前导点的扩展名，无扩展名时为空串，输入 null 时为 null。</returns>
         public static string GetFileExtendName(this string filePath)
         {
             return Path.GetExtension(filePath);
@@ -94,9 +97,9 @@ namespace YLFramework.Extensions
 
 
 
-        /// <summary>
-        /// 获取所在目录路径。null 或空字符串返回 <see cref="string.Empty"/>；其他输入由 Path.GetDirectoryName 解析。
-        /// </summary>
+        /// <summary>提取路径的目录部分，不检查磁盘内容。</summary>
+        /// <param name="path">文件或目录路径，允许 null 或空串。</param>
+        /// <returns>输入 null 或空串时返回空串，其他情况按 Path.GetDirectoryName 解析，根路径可能返回 null。</returns>
         public static string GetFolderPath(this string path)
         {
             if (string.IsNullOrEmpty(path))

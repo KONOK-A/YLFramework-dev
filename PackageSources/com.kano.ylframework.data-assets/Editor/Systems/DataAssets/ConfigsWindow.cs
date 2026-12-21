@@ -80,7 +80,8 @@ namespace YLFramework.Editor.DataAssets
         [MenuItem("YLFramework/数据/通用数据配置", false, 30)]
         public static void Open() => CreateWindow<ConfigsWindow>().Show();
 
-        /// <summary>打开现有或新建的窗口，并切换到指定配表。</summary>
+        /// <summary>复用或打开配表窗口，并请求显示指定配表。</summary>
+        /// <param name="root">要显示的配置根，传 null 进入未选中状态。</param>
         public static void Open(ScriptableObjectConfigs root)
         {
             var window = GetWindow<ConfigsWindow>();
@@ -118,7 +119,9 @@ namespace YLFramework.Editor.DataAssets
             ReleaseEditors();
         }
 
-        /// <summary>切换配表并重置其搜索与条目选择。</summary>
+        /// <summary>切换配表时重置搜索和条目选择，不自动保存旧配表。</summary>
+        /// <param name="root">目标配置根，传 null 取消当前选择。</param>
+        /// <remarks>已有编辑目标时先提交失焦输入，再在后续布局阶段应用新的选择。</remarks>
         public void SetCurrentConfigs(ScriptableObjectConfigs root)
         {
             if (!_rootChangePending && ReferenceEquals(current, root))
@@ -392,6 +395,7 @@ namespace YLFramework.Editor.DataAssets
         private bool CanEditEntry(ScriptableObjectData data) =>
             _canEditRoot && data && ScriptableObjectConfigsController.IsOwned(current, data);
 
+        /// <summary>在布局阶段同步当前配表和选区，按窗口宽度绘制分页或分栏界面。</summary>
         protected override void OnGUI()
         {
             var evt = Event.current;
@@ -539,6 +543,8 @@ namespace YLFramework.Editor.DataAssets
             DrawGuiRight(panes.Right);
         }
 
+        /// <summary>绘制条目搜索、创建入口及当前配表列表。</summary>
+        /// <param name="rect">分配给列表的窗口区域。</param>
         protected override void DrawGuiLeft(Rect rect)
         {
             if (_tree == null)
@@ -587,6 +593,8 @@ namespace YLFramework.Editor.DataAssets
             }
         }
 
+        /// <summary>在详情和配表设置之间切换并绘制当前页。</summary>
+        /// <param name="rect">分配给内容页的窗口区域。</param>
         protected override void DrawGuiRight(Rect rect)
         {
             int active = page == Page.Settings ? 1 : 0;
@@ -794,6 +802,7 @@ namespace YLFramework.Editor.DataAssets
 
         private bool IsCurrentDiagnostic(DataAssetDiagnostic issue)
         {
+            // 其他窗口可能已修复问题或重排列表。重复 ID 和缺失项也要同时匹配原槽位、引用和诊断内容。
             if (current && ScriptableObjectConfigsController.Validate(current).Any(candidate =>
                 candidate.Row == issue.Row && ReferenceEquals(candidate.SlotAsset, issue.SlotAsset) &&
                 candidate.Message == issue.Message))

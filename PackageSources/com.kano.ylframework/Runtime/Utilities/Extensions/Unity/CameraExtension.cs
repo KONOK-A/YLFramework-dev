@@ -2,20 +2,14 @@ using UnityEngine;
 
 namespace YLFramework.Extensions
 {
-    /// <summary>
-    /// Camera 扩展：相机画面捕获。
-    /// </summary>
+    /// <summary>同步截取相机离屏渲染的画面。</summary>
     public static class CameraExtension
     {
-        /// <summary>
-        /// 按屏幕尺寸离屏渲染相机并读取 rect 区域，区域必须落在 <see cref="Screen.width"/> × <see cref="Screen.height"/> 范围内。
-        /// 渲染前替换相机的 targetTexture，通过 finally 恢复原 targetTexture 与 <see cref="RenderTexture.active"/>。
-        /// 临时 RenderTexture 也在 finally 中销毁。
-        /// 已创建的 Texture2D 没有异常路径清理，成功返回后由调用方负责销毁。
-        /// </summary>
-        /// <param name="camera">目标相机。</param>
-        /// <param name="rect">截取区域，单位为像素，原点位于渲染目标左下角；本方法不裁剪或校验区域。</param>
-        /// <returns>RGB24、无 mipmap 的 Texture2D，归调用方所有，由调用方负责销毁。</returns>
+        /// <summary>按当前屏幕尺寸渲染一次相机，读回指定矩形的像素。</summary>
+        /// <param name="camera">暂时改用离屏渲染目标的相机。</param>
+        /// <param name="rect">以左下角为原点的屏幕像素区域，应使用屏内正整数尺寸，此处不裁剪或校验。</param>
+        /// <returns>新建的 RGB24 纹理，不含 mipmap，使用完由调用方销毁。</returns>
+        /// <remarks>退出时恢复相机原目标和活动渲染纹理，销毁临时渲染目标。像素读回失败时不会清理已创建的 Texture2D。</remarks>
         public static Texture2D CaptureCamera(this Camera camera, Rect rect)
         {
             var previousTarget = camera.targetTexture;

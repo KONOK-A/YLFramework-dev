@@ -9,6 +9,7 @@ namespace YLFramework.Pooling
         /// <summary>
         /// 从池中分配一个对象；缓存为空时由实现决定新建或返回空。
         /// </summary>
+        /// <returns>本次借出的对象，无法提供对象时可能为 null。非空对象使用后应归还原池。</returns>
         T Allocate();
 
         /// <summary>

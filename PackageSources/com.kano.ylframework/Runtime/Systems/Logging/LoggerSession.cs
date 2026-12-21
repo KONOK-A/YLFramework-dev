@@ -9,10 +9,11 @@ using UnityEngine;
 namespace YLFramework.Logging
 {
     /// <summary>
-    /// 同步过滤、转发、事件与文件会话，不自行安装 Unity 日志处理器。
-    /// 回调在原日志线程顺序执行，不可等待另一条会记录日志的线程；嵌套日志丢弃并计数。
+    /// 在原日志线程同步过滤、转发和通知，可选写入文件。直接构造不会替换 Unity 日志处理器。
     /// </summary>
     /// <remarks>
+    /// 直接构造时由创建者 Dispose。通过 LoggerManager 启用时由启用者调用 Disable。
+    /// 回调持有会话锁，不应等待其他会写入本会话的线程。同线程回调中的递归日志会丢弃并计数。
     /// 本类不按编译符号裁剪输出，也不改 Unity 的日志与调用栈开关，只处理实际到达处理器的日志。
     /// 普通日志不补采调用栈；异常文本使用 Exception.ToString，原异常及上下文继续传给目标处理器。
     /// </remarks>
@@ -37,6 +38,8 @@ namespace YLFramework.Logging
         /// <summary>借用目标处理器并复制过滤配置，尚不创建输出目录或文件。</summary>
         /// <param name="destination">接收通过控制台过滤日志的目标处理器，不能为 null；会话不负责释放它。</param>
         /// <param name="options">待复制的配置，不能为 null；开启文件输出时必须提供非空白目录。</param>
+        /// <exception cref="ArgumentNullException">目标处理器或配置为 null。</exception>
+        /// <exception cref="ArgumentException">开启文件输出时未提供非空白目录。</exception>
         public LoggerSession(ILogHandler destination, LoggerOptions options)
             : this(destination, options, isManaged: false)
         {
@@ -86,7 +89,7 @@ namespace YLFramework.Logging
         }
         /// <summary>同一线程重入本会话而被丢弃的日志总数，包括格式化及回调产生的嵌套日志。</summary>
         public long SuppressedRecursiveCount => Interlocked.Read(ref _recursiveCount);
-        /// <summary>是否已经关闭文件与事件；关闭后仍可透明转发被其他处理器保留的调用。</summary>
+        /// <summary>是否已关闭文件和事件。后续调用仍转发至借用的目标处理器，不再按类别过滤。</summary>
         public bool IsDisposed
         {
             get
@@ -98,7 +101,9 @@ namespace YLFramework.Logging
             }
         }
         /// <summary>同步报告类型与格式化文本，不受控制台或文件过滤限制；订阅异常逐个记录，不阻断后续订阅。</summary>
-        /// <remarks>回调持有会话锁并运行在日志原线程；关闭时清空订阅，关闭后新增订阅抛出异常。</remarks>
+        /// <remarks>在原日志线程按订阅快照依次通知。使用 -= 解除自己的监听，已在快照内的回调仍可能执行。
+        /// 关闭时清空订阅并停止本轮余下的通知。</remarks>
+        /// <exception cref="ObjectDisposedException">会话关闭后仍添加订阅。</exception>
         public event Action<LogType, string> OnLogEvent
         {
             add
@@ -136,6 +141,7 @@ namespace YLFramework.Logging
         /// <summary>按异常类型分发原异常，文本取其 ToString 结果，保留目标处理器的异常处理入口。</summary>
         /// <param name="exception">要记录的异常，不能为 null。</param>
         /// <param name="context">传给目标处理器的 Unity 上下文；允许为 null，不写入文件或事件参数。</param>
+        /// <exception cref="ArgumentNullException">传入的异常为 null。</exception>
         public void LogException(Exception exception, UnityEngine.Object context)
         {
             if (exception == null)
@@ -149,8 +155,9 @@ namespace YLFramework.Logging
         /// <summary>按当前区域格式化日志，再依次尝试目标转发、文件输出与事件通知。</summary>
         /// <param name="logType">日志类别；未知类别不进入类型过滤输出，但仍可通知事件。</param>
         /// <param name="context">传给目标处理器的 Unity 上下文；允许为 null。</param>
-        /// <param name="format">复合格式字符串；null 按空字符串处理，格式错误记录到 LastError。</param>
+        /// <param name="format">按当前区域解释的复合格式字符串。null 视为空串，格式错误会记录并继续转发附带错误标记的原格式串。</param>
         /// <param name="args">格式化参数；null 按空数组处理。</param>
+        /// <remarks>格式化只捕获 FormatException。自定义 ToString 抛出的其他异常会传播给调用方。</remarks>
         public void LogFormat(LogType logType, UnityEngine.Object context, string format, params object[] args)
         {
             Dispatch(logType, context, format, args, null);

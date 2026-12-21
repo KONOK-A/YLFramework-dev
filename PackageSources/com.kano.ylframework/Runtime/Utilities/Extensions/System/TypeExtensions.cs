@@ -13,13 +13,11 @@ namespace YLFramework.Extensions
     /// </summary>
     public static class TypeExtensions
     {
-        /// <summary>
-        /// 获取委托风格的类型显示名称，泛型参数以名称拼接；支持开放/部分构造泛型。
-        /// FullName 不可用时回退到 Name；null 类型抛 ArgumentNullException。
-        /// </summary>
-        /// <param name="type">待显示的类型，不可为 null。</param>
-        /// <param name="fullName">是否使用类型定义的 FullName；泛型参数始终只使用 Name。</param>
-        /// <returns>去掉泛型元数后附加括号参数列表的名称；非泛型类型也带空括号。</returns>
+        /// <summary>按类型名和泛型实参生成带括号的显示名称，支持开放或部分构造的泛型。</summary>
+        /// <param name="type">待显示的类型，可以是泛型形参。</param>
+        /// <param name="fullName">默认优先使用类型定义的 FullName，取不到或传 false 时使用 Name。</param>
+        /// <returns>去除泛型元数的名称，括号内按顺序列出实参的 Name，非泛型保留空括号。</returns>
+        /// <exception cref="ArgumentNullException">输入类型为 null。</exception>
         public static string GetDelegateDisplayName(this Type type, bool fullName = true)
         {
 

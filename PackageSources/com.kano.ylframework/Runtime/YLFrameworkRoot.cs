@@ -7,7 +7,7 @@ namespace YLFramework
 {
     /// <summary>框架的共享宿主，承载模块层级，并在需要 UI 时准备默认 UI 根。</summary>
     /// <remarks>
-    /// 通过继承的 Instance 访问宿主；取得模块层级并不等于启动模块，也不会顺带创建 UI。
+    /// 通过继承的 Instance 访问宿主。取得模块层级不会启动模块，也不会创建 UI。业务模块由应用显式启动。
     /// 默认 UI 根要求场景中只有一个宿主，重复摆放宿主不会在此自动合并或销毁。
     /// </remarks>
     // ReSharper disable once InconsistentNaming
@@ -66,7 +66,6 @@ namespace YLFramework
                 var context = panelRoot;
                 if (!context)
                 {
-                    // 先取得预制体资产，下面 Instantiate 才创建由宿主承载的场景实例。
                     var prefab = Resources.Load<GameObject>("YLFramework/Core/Canvas");
                     if (!prefab || !prefab.GetComponent<UIRootContext>())
                     {
@@ -105,9 +104,8 @@ namespace YLFramework
         }
 
         /// <summary>取得或创建宿主下的模块层级节点，不创建模块实例或执行模块启动逻辑。</summary>
-        /// <param name="moduleName">要查找的模块层级名称。</param>
-        /// <returns>已有的匹配节点，或新建并挂到宿主下的节点。</returns>
-        /// <remarks>这里仅组织 Transform 层级；模块的执行与生命周期仍由各自的宿主管理。</remarks>
+        /// <param name="moduleName">宿主下的节点名称。查找使用 Transform.Find，未找到时以原字符串创建一个直接子节点。</param>
+        /// <returns>供调用方组织层级的现有或新建节点，不代表已有对应的模块登记。</returns>
         public Transform GetModuleRoot(string moduleName)
         {
             var module = transform.Find(moduleName);
@@ -117,7 +115,6 @@ namespace YLFramework
             }
 
             module = new GameObject(moduleName).transform;
-            // false 表示不保留原世界变换；新节点保持默认局部变换，按宿主的坐标系组织层级。
             module.SetParent(transform, false);
             return module;
         }

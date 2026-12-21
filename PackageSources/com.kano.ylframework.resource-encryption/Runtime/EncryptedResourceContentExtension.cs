@@ -14,7 +14,9 @@ using UnityEngine.ResourceManagement.ResourceProviders;
 
 namespace YLFramework.Resource.Encryption
 {
-    /// <summary>Authenticates protected Bundles for the version selected by Resource startup.</summary>
+    /// <summary>接入主包的签名内容更新，为启动时选定的版本验证受保护的 Bundle。</summary>
+    /// <remarks>在 ResourceContentUpdates 中装配，由主包负责选版、下载文件发布和固定目录。
+    /// 启动预检会归还应用租约，当前会话后续读取使用当时取得的副本。仅供可选内容的密钥缺失时可先启动，补齐后需重启。</remarks>
     public sealed class EncryptedResourceContentExtension : IResourceContentExtension, IResourceContentCiphertextTransfer
     {
         private static readonly Lazy<HttpClient> SignedTransfers = new Lazy<HttpClient>(() => EncryptedBundleCache.CreateCiphertextHttpClient(useProxy: true));
@@ -26,7 +28,9 @@ namespace YLFramework.Resource.Encryption
         private long _authenticatedBundles;
         private long _mountAttempts;
 
-        /// <summary>Uses the application's local content keys for each attempted startup.</summary>
+        /// <summary>借用应用提供的密钥来源，各次启动预检按所选清单重新取用。</summary>
+        /// <param name="keys">本地已准备好的密钥来源，应支持工作线程调用。</param>
+        /// <exception cref="ArgumentNullException">来源为 null。</exception>
         public EncryptedResourceContentExtension(IEncryptedBundleKeySource keys) : this(keys, false)
         {
         }
@@ -37,18 +41,19 @@ namespace YLFramework.Resource.Encryption
             _allowLoopback = allowLoopback;
         }
 
-        /// <summary>Successful application key leases across attempted startups using this instance.</summary>
+        /// <summary>本实例在各次启动尝试中累计取得的应用密钥租约数，不含从快照复制的租约。</summary>
         public long KeyRents => Interlocked.Read(ref _keyRents);
 
-        /// <summary>Application key leases returned across attempted startups using this instance.</summary>
+        /// <summary>本实例累计执行归还操作的应用密钥租约数，包含归还回调失败的尝试。</summary>
         public long KeyReturns => Interlocked.Read(ref _keyReturns);
 
-        /// <summary>Startup ciphertexts whose full plaintext authenticated across attempted startups.</summary>
+        /// <summary>各次启动预检中完成全部明文认证的 Bundle 累计数量，不代表已经挂载。</summary>
         public long AuthenticatedBundles => Interlocked.Read(ref _authenticatedBundles);
 
-        /// <summary>Native Bundle creation attempts by the attached Provider.</summary>
+        /// <summary>所绑定的提供者累计尝试创建原生 Bundle 的次数，包含未成功的尝试。</summary>
         public long MountAttempts => Interlocked.Read(ref _mountAttempts);
 
+        // 只按顺序传输完整密文，主包负责暂存和发布。必须等写入完成才能复用这段缓冲。
         async Task IResourceContentCiphertextTransfer.ReceiveCiphertextAsync(ResourceContentArtifact artifact,
             Func<ReadOnlyMemory<byte>, CancellationToken, Task> accept, CancellationToken cancellation)
         {
@@ -93,7 +98,15 @@ namespace YLFramework.Resource.Encryption
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>在 Unity 主线程发起预检，核对签名描述和目录，并在后台验证启动必需的受保护内容。</summary>
+        /// <param name="manifest">主包为本轮启动选定的已验签清单。</param>
+        /// <param name="files">借用主包已验证的文件视图，不接管其句柄。</param>
+        /// <param name="locator">从本地候选 Catalog 解析出的定位器。</param>
+        /// <param name="cancellation">取消本轮预检，未交付的密钥快照由扩展释放。</param>
+        /// <returns>由主包在官方初始化成功后接入的会话。预检不创建原生 Bundle。</returns>
+        /// <exception cref="PlatformNotSupportedException">不在受支持的 Windows x64 Release Player 或缺少线程同步上下文。</exception>
+        /// <exception cref="InvalidDataException">描述、目录或密文清单与签名版本不一致。</exception>
+        /// <exception cref="ResourceException">必需密钥不可用、认证失败或已验证的文件不可用。</exception>
         public async Task<IResourceContentExtensionSession> VerifyStartupAsync(ResourceContentManifest manifest,
             ResourceContentFiles files, IResourceLocator locator, CancellationToken cancellation)
         {
@@ -183,7 +196,7 @@ namespace YLFramework.Resource.Encryption
                 }
             }
 
-            // 可选文件由同一版本准备。提前取得可用的钥快照，缺少仅用于可选内容的钥不阻止启动。
+            // 可选章节可能稍后才下载，但读取仍须使用本轮快照。缺少仅供可选章节使用的密钥不阻止启动。
             var requiredKeyIds = new HashSet<string>(required.Select(record => record.Binding.KeyId), StringComparer.Ordinal);
             foreach (string keyId in description.Bundles.Select(record => record.Binding.KeyId).Distinct(StringComparer.Ordinal))
             {

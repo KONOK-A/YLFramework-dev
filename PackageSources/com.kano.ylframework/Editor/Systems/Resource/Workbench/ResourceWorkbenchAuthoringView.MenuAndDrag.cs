@@ -44,6 +44,7 @@ namespace YLFramework.Editor.Resource
             }
 
             row = _rows[index];
+            // 右击多选范围内的任一行都沿用整组选区，只有点到范围外才把命令目标切换为单行。
             if (!_table.selectedIndices.Contains(index))
             {
                 _table.SetSelection(index);
@@ -84,6 +85,7 @@ namespace YLFramework.Editor.Resource
             {
                 return;
             }
+            // 菜单关闭后才执行命令。等待期间选区可能已经改变，因此按条目身份再次核对，而非沿用行号。
             if (!SelectedRows().Select(item => item.Identity).SequenceEqual(selected.Select(item => item.Identity)))
             {
                 _showStatus?.Invoke("资源选区已变化，请重新打开菜单。");
@@ -434,6 +436,7 @@ namespace YLFramework.Editor.Resource
                 {
                     return;
                 }
+                // 表内拖动转移已有登记，Project 拖动打开添加表单。两种来源都等用户确认后才写入分组。
                 if (ownDrag != null)
                 {
                     DragAndDrop.AcceptDrag();

@@ -26,7 +26,9 @@ namespace YLFramework.StateMachine
         public Rect rect;
 
         /// <summary>通过编辑器桥接请求绑定脚本；数据保存由调用方负责。</summary>
-        /// <param name="script">待绑定的脚本资产。</param>
+        /// <param name="script">已导入且能构造具体 FsmState 的 MonoScript 资产。</param>
+        /// <exception cref="System.ArgumentException">默认编辑器桥接无法从该资产取得有效状态类型或 GUID。</exception>
+        /// <exception cref="System.InvalidOperationException">该节点已绑定相同 GUID。</exception>
         public void AddStateScript(UnityEngine.Object script) => FsmEditorHooks.AddScript?.Invoke(this, script);
         /// <summary>请求编辑器按脚本 GUID 刷新可解析的类型名，保留暂时失效或缺少 GUID 的记录。</summary>
         /// <param name="controller">所属配置，供刷新后保存。</param>
@@ -62,7 +64,7 @@ namespace YLFramework.StateMachine
         public bool isSubStateMachine = false;
 
         /// <summary>
-        /// 是否具有编辑器内置节点身份，需与内置种类共同判定。
+        /// 是否为内置节点。具体是哪一种内置节点由 builtInStateName 决定。
         /// </summary>
         public bool isBuiltInState = false;
 
@@ -322,6 +324,8 @@ namespace YLFramework.StateMachine
         /// <summary>替换祖先链中首个匹配名称；调用方须保证旧名称存在并同步其他引用。</summary>
         /// <param name="oldParent">已存在于祖先列表中的名称。</param>
         /// <param name="newName">替换后的祖先名称。</param>
+        /// <exception cref="System.ArgumentOutOfRangeException">祖先列表存在，但没有指定旧名称。</exception>
+        /// <exception cref="System.NullReferenceException">节点的祖先列表为 null。</exception>
         public void RenameParent(string oldParent, string newName)
         {
             int index = parents.IndexOf(oldParent);

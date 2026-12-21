@@ -263,7 +263,7 @@ namespace YLFramework.Core
                 var layout = ParentLayout();
                 if (layout && !ignored)
                 {
-                    // 横算在原父清除上轮 tracker 之前执行，不能沿用旧驱动 flags。
+                    // 横向测量时父布局还未清除上轮驱动记录。此时沿用旧标记会漏掉业务刚修改的尺寸。
                     var preserve = prepareHorizontal ? DrivenTransformProperties.None : ReadDriven(layout);
                     changed |= CopyRect(_target, _slot, RectProperties & ~preserve);
                     if (!IsValid())
@@ -435,7 +435,7 @@ namespace YLFramework.Core
                     ? DrivenTransformProperties.AnchoredPositionY | DrivenTransformProperties.SizeDeltaY
                     : DrivenTransformProperties.AnchoredPositionX | DrivenTransformProperties.SizeDeltaX);
             }
-            // Grid 纵控确实重写两轴；线性布局纵控不能重放横向值覆盖已经执行的 CSF。
+            // 网格布局在纵向阶段重写两轴。线性布局只回传本轴，避免覆盖 ContentSizeFitter 已算好的横向尺寸。
             _synchronizationBinding = _binding ? _binding.BindingVersion : 0;
             _synchronizationParent = _slot.parent;
             _isSynchronizing = true;

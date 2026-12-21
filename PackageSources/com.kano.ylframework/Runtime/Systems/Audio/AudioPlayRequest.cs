@@ -22,7 +22,7 @@ namespace YLFramework.Audio
     {
         /// <summary>尚未确定终态。</summary>
         None,
-        /// <summary>非循环播放被内核判定为自然结束。</summary>
+        /// <summary>音频系统判定本次非循环播放已自然结束。</summary>
         Completed,
         /// <summary>由句柄、通道或分类停止操作结束。</summary>
         Stopped,
@@ -40,8 +40,9 @@ namespace YLFramework.Audio
         Rejected
     }
 
-    /// <summary>一次命名播放的稳定身份。加载中 Handle 无效；Cancel/Dispose 只结束本请求，不物理取消共享加载。</summary>
-    /// <remarks>Unity 主线程使用。Error/Handle/HasStarted 在终态仍保留原请求证据；Stop 等可在开始回调中同步终结。</remarks>
+    /// <summary>跟踪一次按地址发起的播放请求。加载期间 Handle 无效，取消或释放本请求不会中断其他请求共享的加载。</summary>
+    /// <remarks>在 Unity 主线程通过命名异步入口提交和控制。加载和启动通知均可能同步发生。
+    /// 自然完成时先记录 Completed，再调用完成回调并释放原资源。回调内原句柄仍可能有效，结束后用 EndReason 判断结果。</remarks>
     public sealed class AudioPlayRequest : IDisposable
     {
         private readonly AudioManager _owner;
@@ -67,19 +68,19 @@ namespace YLFramework.Audio
         }
         /// <summary>当前阶段；终结后不会恢复。</summary>
         public AudioPlayState State { get; private set; } = AudioPlayState.Loading;
-        /// <summary>终态是否已确定，不等于底层 producer 已停止。</summary>
+        /// <summary>请求是否已经结束。此时共享加载或资源释放仍可能在进行。</summary>
         public bool IsDone => State == AudioPlayState.Ended;
-        /// <summary>稳定终态原因。</summary>
+        /// <summary>本次请求的结束原因。请求结束前为 None，结束后不再改变。</summary>
         public AudioPlayEnd EndReason
         {
             get; private set;
         }
-        /// <summary>后端或提交错误；取消/拒播没有伪造加载错误。</summary>
+        /// <summary>本次请求捕获的首个错误，未捕获错误时为 null。请用 EndReason 区分取消、拒播等结束原因。</summary>
         public Exception Error
         {
             get; private set;
         }
-        /// <summary>资产加载进度；不声称包含全部解码/Streaming 数据。</summary>
+        /// <summary>资产加载进度，成功取得时为 1。解码及播放进度不包含在内，提前结束时可能小于 1。</summary>
         public float Progress
         {
             get; private set;
@@ -89,7 +90,7 @@ namespace YLFramework.Audio
         {
             get; private set;
         }
-        /// <summary>音频数据曾达到 Loaded；不表示 Streaming 全文件常驻内存。</summary>
+        /// <summary>提交播放前是否观察到音频数据为 Loaded，不保证流式素材全程驻留内存。</summary>
         public bool IsDataReady
         {
             get; private set;
@@ -99,7 +100,7 @@ namespace YLFramework.Audio
         {
             get; private set;
         }
-        /// <summary>接纳/开始时的原播放句柄；加载中无效，终态保留原身份但不可控制新代次。</summary>
+        /// <summary>本次播放的控制句柄。加载时无效，结束后保留原句柄，但不能用它控制后续复用该音源的播放。</summary>
         public AudioHandle Handle
         {
             get; private set;
@@ -346,7 +347,7 @@ namespace YLFramework.Audio
                 }
             }
         }
-        /// <summary>逻辑取消等待或停止原播放。共享 producer 继续；迟到结果按原责任归还。</summary>
+        /// <summary>取消本次等待或停止自己的播放。已结束时无操作，共享加载仍可继续，迟到结果由原缓存处理。</summary>
         public void Cancel()
         {
             if (IsDone)

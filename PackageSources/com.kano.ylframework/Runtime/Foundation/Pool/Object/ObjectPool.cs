@@ -10,11 +10,10 @@ namespace YLFramework.Pooling
         void ValidateReturn();
     }
 
-    /// <summary>
-    /// 普通引用对象的实例池。沿用工厂、FIFO/LIFO、空闲容量与目标数预热，
-    /// 以引用身份维护借用状态，Rent 额外隔离租用代次；不提供线程安全或 Unity fake-null。
-    /// </summary>
-    /// <typeparam name="T">不要求实现领域接口的引用类型。</typeparam>
+    /// <summary>按引用身份管理普通对象的借还，支持自定义工厂、缓存顺序、空闲容量和预热数量。</summary>
+    /// <typeparam name="T">需要复用的引用类型，无需实现池接口。</typeparam>
+    /// <remarks>请串行使用。本池只检查托管引用，不识别 Unity 对象的销毁状态。
+    /// 需要区分同一对象的多次借用时使用 <see cref="Rent"/>。</remarks>
     public sealed class ObjectPool<T> : IPool<T>, IDisposable where T : class
     {
         /// <summary>记录借用与转换阶段，用于拒绝重复归还和同一对象的回调重入。</summary>
@@ -58,6 +57,8 @@ namespace YLFramework.Pooling
         /// <param name="onDiscard">对象永久退出本池时的清理回调，可为 null；池不自动调用对象的 Dispose。</param>
         /// <param name="maxPoolSize">空闲缓存上限，默认20；-1不限，0禁缓存，其他负值非法。</param>
         /// <param name="cacheOrder">空闲对象的分配顺序，只支持 FIFO 或 LIFO。</param>
+        /// <exception cref="ArgumentNullException">创建委托为 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">容量小于 -1，或缓存顺序不属于 FIFO、LIFO。</exception>
         public ObjectPool(Func<T> factory, Action<T> onAllocate = null, Action<T> reset = null,
             Action<T> onDiscard = null, int maxPoolSize = 20, PoolCacheOrder cacheOrder = PoolCacheOrder.Fifo)
             : this(factory, onAllocate, reset, onDiscard, maxPoolSize, cacheOrder, null)
@@ -99,6 +100,8 @@ namespace YLFramework.Pooling
         /// 空闲容量上限，-1不限、0禁缓存，其他负值非法；缩容按分配顺序摘除对象，不重复Reset，
         /// 逐项尝试永久清理后汇总异常。不是活动对象配额。
         /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">容量小于 -1。</exception>
+        /// <exception cref="AggregateException">永久清理发生错误，全部尝试后汇总抛出。</exception>
         public int MaxPoolSize
         {
             get => _maxPoolSize;
@@ -116,14 +119,19 @@ namespace YLFramework.Pooling
             }
         }
 
-        /// <summary>替换后续冷创建的工厂；不改变已登记对象的清理责任。null 表示未配置。</summary>
+        /// <summary>替换缓存不足时创建新对象的工厂，已有对象仍按原方式清理。</summary>
+        /// <param name="factory">用于补充新对象的工厂。传入 null 清除配置，缓存用尽后无法创建。</param>
+        /// <exception cref="ObjectDisposedException">池已关闭。</exception>
         public void SetObjectFactory(IObjectFactory<T> factory)
         {
             ThrowIfDisposed();
             _factory = factory;
         }
 
-        /// <summary>用既有委托工厂配置后续冷创建。</summary>
+        /// <summary>使用委托创建缓存不足时需要的新对象。</summary>
+        /// <param name="factoryMethod">返回独占新引用或 null 的创建委托，不影响现有缓存。</param>
+        /// <exception cref="ArgumentNullException">创建委托为 null。</exception>
+        /// <exception cref="ObjectDisposedException">池已关闭。</exception>
         public void SetFactoryMethod(Func<T> factoryMethod) => SetObjectFactory(new CustomObjectFactory<T>(factoryMethod));
 
         /// <summary>阻止关闭后的创建或取得流程继续运行，包括回调中关闭池的情况。</summary>
@@ -178,15 +186,23 @@ namespace YLFramework.Pooling
         }
 
         /// <summary>
-        /// 冷/热取得均先执行取得回调，成功后才交付。工厂返回 null 时返回 null；
-        /// 取得失败对象永久隔离，清理追加异常与根因一同报告。
+        /// 取得新建或复用的对象，先执行借出回调，成功后再交付。
+        /// 借出回调失败的对象不再复用，清理异常会与原异常一并报告。
         /// </summary>
+        /// <returns>调用方须归还原池的对象。工厂返回 null 时结果也为 null，无需归还。</returns>
+        /// <exception cref="InvalidOperationException">需要新建对象时没有工厂，或工厂重复提供已登记的引用。</exception>
+        /// <exception cref="ObjectDisposedException">池已关闭。</exception>
         public T Allocate() => Allocate(false, out _);
 
         /// <summary>
-        /// 取得带代次的作用域借用；Dispose 正常回收，Discard 永久丢弃。
-        /// null 工厂结果返回默认租约；原始引用不能绕过租约结束借用。
+        /// 借出对象并返回只对本次借用有效的租约。用 Dispose 归还或用 Discard 丢弃。
+        /// 请使用租约结束本次借用，不能直接归还原始引用。
         /// </summary>
+        /// <param name="item">仅在本次租约有效期间可用的对象，工厂未提供对象时为 null。</param>
+        /// <returns>由调用方负责结束的租约。未取得对象时返回可安全释放的默认租约。</returns>
+        /// <exception cref="InvalidOperationException">需要新建对象时没有工厂，或工厂重复提供已登记的引用。</exception>
+        /// <exception cref="ObjectDisposedException">池已关闭。</exception>
+        /// <exception cref="OverflowException">该对象的租用代次耗尽，已永久隔离。</exception>
         public PoolLease<T> Rent(out T item)
         {
             item = Allocate(true, out var entry);
@@ -231,21 +247,25 @@ namespace YLFramework.Pooling
         /// <summary>工厂返回 null 时为 false；回调/工厂错误仍传播，不静默回退。</summary>
         /// <param name="item">成功时为已完成取得回调的借出对象，否则为 null。</param>
         /// <returns>是否取得非 null 对象。</returns>
+        /// <exception cref="InvalidOperationException">需要新建对象时没有工厂，或工厂重复提供已登记的引用。</exception>
+        /// <exception cref="ObjectDisposedException">池已关闭。</exception>
         public bool TryAllocate(out T item)
         {
             item = Allocate();
             return !ReferenceEquals(item, null);
         }
 
-        /// <summary>
-        /// 仅归还本池借出对象，先 Reset 后缓存。返回值仅表示是否入空闲缓存：
-        /// 满池或关闭池的 false 仍已消费引用，不得继续使用或重试。
-        /// null、重复及同对象转换期归还为 false；外来对象抛异常且不调用 Reset。
-        /// 归还后的旧别名无法与重新借出的同一原始引用区分，调用方不得保留旧引用。
-        /// </summary>
+        /// <summary>归还本池直接借出的对象，执行重置并按容量决定是否缓存。</summary>
+        /// <param name="item">通过 Allocate 或 TryAllocate 取得的对象。传入 null 时忽略。</param>
+        /// <returns>进入空闲缓存时为 true。传入 null、重复归还、借还过程中重入或无法缓存时为 false。</returns>
+        /// <remarks>满池或池已关闭时，即使返回 false，借用也已结束。不要保留并再次归还旧引用，它可能已被其他调用方借走。
+        /// 外来对象在重置前就会被拒绝。</remarks>
+        /// <exception cref="InvalidOperationException">对象来自其他来源、仍由租约持有，或对象当前禁止归还。</exception>
         public bool Recycle(T item) => Return(item, true);
 
         /// <summary>结束本池借用，执行一次 Reset 及永久清理，绝不缓存；重复调用不重复清理。</summary>
+        /// <param name="item">本池普通借用的对象，传入 null 时忽略。</param>
+        /// <exception cref="InvalidOperationException">对象来自其他来源、仍由租约持有，或对象当前禁止归还。</exception>
         public void Discard(T item) => Return(item, false);
 
         /// <summary>消费一次有效借用，执行 Reset 后按容量和目标数缓存或永久清理；失败后不允许重试清理。</summary>
@@ -284,6 +304,7 @@ namespace YLFramework.Pooling
 
         private bool Return(T item, Entry entry, bool allowCache, int cacheTarget)
         {
+            // 先检查对象是否允许归还。检查失败时保留原借用及租约，真正开始清理后才不可重试。
             if (item is IPoolReturnGuard guard)
             {
                 guard.ValidateReturn();
@@ -333,15 +354,20 @@ namespace YLFramework.Pooling
         /// <summary>按目标空闲数量补齐并执行 Reset，返回本次新增缓存数。</summary>
         /// <param name="count">期望的空闲总数，不是本次创建数量；非正数不补齐。</param>
         /// <returns>本次实际新增的缓存数。</returns>
+        /// <exception cref="InvalidOperationException">需要新建对象时没有工厂，或工厂重复提供已登记的引用。</exception>
+        /// <exception cref="ObjectDisposedException">池已关闭。</exception>
         public int Prewarm(int count) => Prewarm(count, PoolPrewarmMode.Recycle);
 
         /// <summary>
-        /// 最多创建目标缺口次数，受非负容量裁剪；0禁缓存时不创建，null不缓存、不无限重试。
-        /// Raw 不调用取得/Reset，但仍登记身份；失败前已缓存的对象保留。
+        /// 按目标空闲数量补齐缓存。每缺一个对象最多尝试一次，容量为零时不创建。
+        /// Raw 模式只登记对象，不调用借出或重置回调。出错前已缓存的对象会保留。
         /// </summary>
         /// <param name="count">期望的空闲总数，不是本次创建数量；非正数不补齐。</param>
         /// <param name="mode">新对象入缓存前是否执行回收清理。</param>
         /// <returns>本次实际新增的缓存数。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">预热模式未定义。</exception>
+        /// <exception cref="InvalidOperationException">需要新建对象时没有工厂，或工厂重复提供已登记的引用。</exception>
+        /// <exception cref="ObjectDisposedException">池已关闭。</exception>
         public int Prewarm(int count, PoolPrewarmMode mode) => Prewarm(count, mode, null);
 
         // 领域适配只标记 Raw 空闲状态，不暴露额外公共预热模式或重复缓存机制。
@@ -463,9 +489,12 @@ namespace YLFramework.Pooling
         }
 
         /// <summary>摘除当前空闲快照再逐项永久清理，不再次 Reset；回调中新归还的缓存保留。</summary>
+        /// <exception cref="AggregateException">永久清理发生错误，全部尝试后汇总抛出。</exception>
         public void Clear() => RetireCached(CurStoreCount);
 
         /// <summary>清理空闲快照，并逐项执行附加回调；永久清理与附加回调均尽力完成后汇总异常。</summary>
+        /// <param name="itemClearCallback">在每个对象的永久清理之后调用，即使清理抛错也尝试。传入 null 时不附加操作。</param>
+        /// <exception cref="AggregateException">永久清理发生错误，全部尝试后汇总抛出。</exception>
         public void Clear(Action<T> itemClearCallback) => RetireCached(CurStoreCount, itemClearCallback);
 
         /// <summary>切换共享缓存会话而不关闭实例；旧借用归还仍清理，但不进入新缓存。</summary>
@@ -477,9 +506,10 @@ namespace YLFramework.Pooling
         }
 
         /// <summary>
-        /// 先关闭再清空闲缓存，重复关闭无操作；不强制清理借出对象。
-        /// 旧持有者晚归还仍执行 Reset/永久清理，但不复活缓存。
+        /// 关闭池并清理空闲对象。重复关闭无影响，借出的对象仍由借用者归还。
+        /// 关闭后归还的对象仍会执行重置和最终清理，不再进入缓存。
         /// </summary>
+        /// <exception cref="AggregateException">永久清理发生错误，全部尝试后汇总抛出。</exception>
         public void Dispose()
         {
             if (_isDisposed)

@@ -4,21 +4,26 @@ using System.IO;
 
 namespace YLFramework.Resource.Encryption
 {
-    /// <summary>Supplies a local, already prepared key for the exact requested identifier.</summary>
+    /// <summary>由应用按精确标识提供本地已准备好的密钥租约，供内容构建、启动验证或打开受保护资源使用。</summary>
     public interface IEncryptedBundleKeySource
     {
-        /// <summary>Called on a worker thread. Return null for an unavailable identifier; do not fetch a network key here.</summary>
+        /// <summary>按标识取得独立租约。运行时可能在工作线程调用，不应在此发起网络取钥。</summary>
+        /// <param name="keyId">交付配置或描述文件指定的精确标识。</param>
+        /// <returns>调用方负责释放的新租约。标识不可用时返回 null，不得借用仍在其他读取者手中的租约。</returns>
         EncryptedBundleKeyLease OpenReadKey(string keyId);
     }
 
-    /// <summary>Owns an independent copy of the key until the reader and its native Bundle have been released.</summary>
+    /// <summary>持有一份独立密钥副本，使用方结束读取后负责释放。用于原生 Bundle 的流须等 Unity 停止读取后才可关闭。</summary>
     public sealed class EncryptedBundleKeyLease : IDisposable
     {
         private readonly object _sync = new object();
         private byte[] _material;
         private Action _onReturn;
 
-        /// <summary>Copies a 32-byte key. The optional release callback can run on a worker or the Unity thread.</summary>
+        /// <summary>复制应用提供的密钥，不接管输入数组。</summary>
+        /// <param name="key">长度恰为 32 字节的输入，原数组仍由应用管理。</param>
+        /// <param name="onReturn">清除副本后至多调用一次的可选回调，可能在工作线程或 Unity 主线程执行。</param>
+        /// <exception cref="ArgumentException">输入为 null 或长度不符。</exception>
         public EncryptedBundleKeyLease(byte[] key, Action onReturn = null)
         {
             if (key == null || key.Length != 32)
@@ -50,7 +55,8 @@ namespace YLFramework.Resource.Encryption
             catch (Exception) { throw new EncryptedBundleKeySourceException("Encrypted Bundle key source could not open key " + keyId + "."); }
         }
 
-        /// <inheritdoc />
+        /// <summary>先清除内部副本，再调用归还回调。重复释放无效，即使回调抛错也不再调用。</summary>
+        /// <exception cref="IOException">应用的归还回调执行失败。</exception>
         public void Dispose()
         {
             Action onReturn;
@@ -73,7 +79,7 @@ namespace YLFramework.Resource.Encryption
         }
     }
 
-    // 冷启动时留存应用的钥快照。每个认证流持有独立副本。
+    // 启动时保存本轮密钥快照并归还应用租约。每个认证流再从快照取独立副本。
     internal sealed class EncryptedBundleKeySnapshot : IEncryptedBundleKeySource, IDisposable
     {
         private readonly object _gate = new object();
@@ -144,19 +150,19 @@ namespace YLFramework.Resource.Encryption
         internal EncryptedBundleKeySourceException(string message) : base(message) { }
     }
 
-    /// <summary>No key for the exact identifier was provided by the application.</summary>
+    /// <summary>应用没有为指定标识提供可用的密钥租约。</summary>
     public sealed class EncryptedBundleKeyUnavailableException : IOException
     {
         internal EncryptedBundleKeyUnavailableException(string keyId) : base("No encrypted Bundle key is available for: " + keyId) { }
     }
 
-    /// <summary>The selected key or bound content did not authenticate.</summary>
+    /// <summary>所选密钥或绑定内容未通过认证，不能交付该 Bundle。</summary>
     public sealed class EncryptedBundleAuthenticationException : IOException
     {
         internal EncryptedBundleAuthenticationException() : base("Encrypted Bundle authentication failed.") { }
     }
 
-    /// <summary>The local or received bytes do not match the frozen ciphertext identity.</summary>
+    /// <summary>本地或收到的密文缺失、不可读或与固定交付记录不符。</summary>
     public sealed class EncryptedBundleIntegrityException : IOException
     {
         internal EncryptedBundleIntegrityException(string message, Exception inner = null) : base(message, inner) { }

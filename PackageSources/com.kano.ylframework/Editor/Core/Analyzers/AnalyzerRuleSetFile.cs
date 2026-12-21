@@ -330,6 +330,7 @@ namespace YLFramework.Editor.Core.Analyzers
             HashSet<string> active, int depth)
         {
             ValidatePath(preview.ProjectRoot, path);
+            // active 仅表示当前递归路径。同一文件可被多个分支引用，已完成校验的分支通过 cache 复用。
             if (depth > MaximumIncludeDepth || !active.Add(path))
             {
                 throw new InvalidOperationException("Include 存在循环或超出可核实的深度，保持只读。");

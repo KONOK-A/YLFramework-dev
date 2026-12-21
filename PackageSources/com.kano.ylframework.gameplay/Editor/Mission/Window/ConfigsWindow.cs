@@ -92,6 +92,7 @@ namespace YLFramework.Editor.Mission
         internal bool IsEmpty() => !CurrentMissionConfig || !CurrentMissionConfig.missions.Any(mission => mission);
 
         /// <summary>切换源配表，为任务和参数分别恢复该配表原有的树状态。</summary>
+        /// <param name="missionsConfig">要编辑的源配表。为空时释放两棵列表树。</param>
         public void SetCurrentConfigs(MissionsConfig missionsConfig)
         {
             ReleaseTrees();
@@ -123,6 +124,7 @@ namespace YLFramework.Editor.Mission
         }
 
         /// <summary>定位当前配表中的任务，并打开任务详情。</summary>
+        /// <param name="id">当前配表内的任务 ID。任务列表尚未建立时暂存到刷新后再定位。</param>
         public void SetSelection(int id)
         {
             if (MissionListTree == null)
@@ -208,6 +210,7 @@ namespace YLFramework.Editor.Mission
         private static string TableName(MissionsConfig table) =>
             string.IsNullOrWhiteSpace(table.displayName) ? table.name : table.displayName;
 
+        /// <summary>在布局阶段刷新配表和运行值，绘制当前任务或参数页。</summary>
         protected override void OnGUI()
         {
             bool layout = Event.current.type == EventType.Layout;
@@ -240,6 +243,8 @@ namespace YLFramework.Editor.Mission
             }
         }
 
+        /// <summary>切换任务与参数列表，分别保留搜索和选择。</summary>
+        /// <param name="rect">当前列表页的显示范围。</param>
         protected override void DrawGuiLeft(Rect rect)
         {
             int page = GUI.Toolbar(new Rect(rect.x + 8, rect.y + 6, rect.width - 16, 22),
@@ -284,6 +289,7 @@ namespace YLFramework.Editor.Mission
                 return;
             }
 
+            // 同一帧中输入事件可能先改变选择。等到 Layout 再更换序列化目标，让延迟输入仍提交给原条目。
             if (!layout)
             {
                 if (showParameters)
@@ -326,6 +332,8 @@ namespace YLFramework.Editor.Mission
             parameterIdChangeCount = 0;
         }
 
+        /// <summary>按当前页绘制单个任务或参数的详情。由任务定位参数时提供返回入口。</summary>
+        /// <param name="rect">详情页的绘制范围。</param>
         protected override void DrawGuiRight(Rect rect)
         {
             if (_selectedCount > 1)

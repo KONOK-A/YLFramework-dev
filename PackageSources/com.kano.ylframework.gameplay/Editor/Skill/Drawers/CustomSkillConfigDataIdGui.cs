@@ -19,6 +19,7 @@ namespace YLFramework.Editor.Skill
         }
 
         /// <summary>延迟提交未占用的 ID，应用字段修改后请求资产改名并清空父配表查找缓存。</summary>
+        /// <param name="serializedProperty">当前技能条目的整数 ID 字段。</param>
         public override void OnPropertyGui(SerializedProperty serializedProperty)
         {
             var rect = EditorGUILayout.GetControlRect();

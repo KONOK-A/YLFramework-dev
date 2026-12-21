@@ -20,10 +20,10 @@ using YLFramework.Integrations.Excel.Editor;
 
 namespace YLFramework.Integrations.DomainExcel.Editor
 {
-    /// <summary>将领域定义的作者流程接到可选 Excel 后端，普通 Editor 不反向引用此程序集。</summary>
+    /// <summary>将玩法配表接入 Excel 预览和导出，导入只修改定义资产，不创建或刷新运行实例。</summary>
     /// <remarks>
-    /// 由 DomainExcel 包依赖完整 Excel 后端；导入只修改配置定义，不创建或更新运行实例。
-    /// 脚本类型可解析或资源地址合法不表示运行时已接入；任务与参数分开处理，不提供跨工作表事务。
+    /// <para>条目导入会检查旧行归属，确认后删除表中缺失的自有行并使作者缓存失效。任务与参数分开提交。</para>
+    /// <para>预览前退出播放模式并保存目标。根检查与附加校验可能直接抛错，工作簿和暂存行错误通过计划报告。</para>
     /// </remarks>
     public static class DomainExcelCommands
     {
@@ -37,6 +37,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <param name="root">已保存、无未保存改动的技能配表根，须在非 Play 模式使用。</param>
         /// <param name="path">包含 skills 工作表的 .xlsx 路径。</param>
         /// <returns>须由调用方确认、取消或释放的一次性计划；领域校验异常可直接抛出。</returns>
+        /// <exception cref="InvalidOperationException">配表未保存、存在未保存的修改、正在播放或即将播放，或附加校验发现技能脚本不可用。</exception>
         public static ExcelImportPlan PreviewImport(SkillsConfig root, string path)
         {
             RequireEditableRoot(root);
@@ -73,6 +74,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <param name="path">包含 buffs 工作表的 .xlsx 路径。</param>
         /// <returns>须由调用方确认、取消或释放的一次性计划；领域校验异常可直接抛出。</returns>
         /// <remarks>效果列由既有转换器解析为真实 EffectData 引用，不导入或创建全局效果库。</remarks>
+        /// <exception cref="InvalidOperationException">配表未保存、存在未保存的修改、正在播放或即将播放，或附加校验发现脚本或效果引用失效。</exception>
         public static ExcelImportPlan PreviewImport(BuffsConfig root, string path)
         {
             RequireEditableRoot(root);
@@ -116,6 +118,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <param name="path">包含 missions 工作表的 .xlsx 路径。</param>
         /// <returns>须由调用方确认、取消或释放的一次性计划；领域校验异常可直接抛出。</returns>
         /// <remarks>条件必须引用根中已有参数；参数定义不随本计划导入。</remarks>
+        /// <exception cref="InvalidOperationException">配表未保存、存在未保存的修改、正在播放或即将播放，或附加校验发现参数引用或脚本无效。</exception>
         public static ExcelImportPlan PreviewImport(MissionsConfig root, string path)
         {
             RequireEditableRoot(root);
@@ -149,11 +152,12 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             }
         }
 
-        /// <summary>预览全部类型化装备行并同步暂存脚本 GUID，在提交前复核外部资产与跨根 ID。</summary>
-        /// <param name="root">已保存、无未保存改动的装备配表根，使用本根独占的条目目录。</param>
-        /// <param name="path">包含 equipments 工作表的 .xlsx 路径。</param>
-        /// <returns>一次性计划；可提交时已登记提交前跨根 ID 复核，工作簿错误可阻止提交。</returns>
-        /// <remarks>领域约束错误可直接抛出；资源地址检查不加载 Prefab，也不验证其装备组件。</remarks>
+        /// <summary>预览 equipments 工作表，按装备类型检查脚本或资源地址，并在提交前复核跨根 ID。</summary>
+        /// <param name="root">已保存且没有待保存修改的装备主资产根，新条目进入本根专属目录。</param>
+        /// <param name="path">包含 equipments 工作表的 .xlsx 文件。</param>
+        /// <returns>调用方负责提交、取消或释放的一次性计划，直接提交不会记录最近工作簿路径。</returns>
+        /// <remarks>地址校验不加载 Prefab，也不验证其装备组件。预览和取消不创建条目目录。</remarks>
+        /// <exception cref="InvalidOperationException">根不是已保存且无待保存修改的主资产、正在播放或即将播放，或附加校验发现跨根 ID 冲突。</exception>
         public static ExcelImportPlan PreviewImport(EquipmentsConfig root, string path)
         {
             RequireEditableRoot(root);
@@ -205,12 +209,16 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <summary>读取按装备根 GUID 记住的本机工作簿路径，不校验文件是否仍存在。</summary>
         /// <param name="root">已保存的装备主资产根。</param>
         /// <returns>最近记录的路径；没有记录时为空字符串。</returns>
+        /// <exception cref="InvalidOperationException">装备根为空、已销毁或不是主资产。</exception>
         public static string GetEquipmentWorkbook(EquipmentsConfig root) => EditorPrefs.GetString(EquipmentWorkbookKey(root), "");
         // 仅在编辑器偏好中记住完整工作簿路径，不将本机路径写入配置资产。
         private static void RememberEquipmentWorkbook(EquipmentsConfig root, string path) => EditorPrefs.SetString(EquipmentWorkbookKey(root), Path.GetFullPath(path));
         /// <summary>导出装备定义到单一 equipments 工作表，成功后记住工作簿路径。</summary>
         /// <param name="root">已保存、无未保存改动且绑定数据类型有效的装备配表主资产。</param>
         /// <param name="path">父目录已存在的 .xlsx 输出路径，将替换整个工作簿。</param>
+        /// <exception cref="InvalidOperationException">根不满足编辑条件、行与类型绑定不兼容或 ID 校验失败。</exception>
+        /// <exception cref="FormatException">输出文件扩展名不符或资产引用无法稳定导出。</exception>
+        /// <exception cref="DirectoryNotFoundException">输出目录不存在。</exception>
         public static void ExportEquipment(EquipmentsConfig root, string path)
         {
             RequireEditableRoot(root);
@@ -288,10 +296,13 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 throw new InvalidOperationException($"装备 {data.id} equipmentType 无效: {data.equipmentType}");
         }
 
-        // 参数单独工作簿/事务，不以连续两次覆盖冒充多sheet原子导入导出。
         /// <summary>将任务参数定义导出到独立工作簿的 params 工作表，不同时导出任务条目。</summary>
         /// <param name="values">待导出的任务参数定义集合。</param>
         /// <param name="path">父目录已存在的 .xlsx 输出路径，将替换整个工作簿。</param>
+        /// <exception cref="ArgumentNullException">参数集合为 null。</exception>
+        /// <exception cref="InvalidOperationException">参数集合含空行对象。</exception>
+        /// <exception cref="FormatException">输出文件扩展名不符或字段内容无法按协议导出。</exception>
+        /// <exception cref="DirectoryNotFoundException">输出目录不存在。</exception>
         public static void ExportParameters(IEnumerable<MissionParameter> values, string path) => ExcelAuthoring.ListToExcel(values, path, "params");
         /// <summary>按参数名称为键预览 params 工作表对定义列表的整表替换。</summary>
         /// <param name="path">包含 params 工作表的 .xlsx 路径。</param>
@@ -299,8 +310,12 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <returns>须由调用方确认、取消或释放的一次性列表计划。</returns>
         /// <remarks>此重载不知所属根，不检查任务条件引用、不保存根资产，也不刷新运行时管理器。</remarks>
         public static ExcelImportPlan PreviewParameters(string path, List<MissionParameter> values) => ExcelAuthoring.PreviewList(path, values, "params");
-        /// <summary>预览任务根的参数变更。提交时复核列表身份和条件引用，保存根并使参数索引失效。</summary>
-        /// <returns>调用方须提交、取消或释放的一次性导入计划。</returns>
+        /// <summary>预览 params 工作表对任务根的参数替换，确认后保存根并使参数索引失效。</summary>
+        /// <param name="root">已保存且可编辑的任务主资产，已有任务条件必须能引用变更后的参数。</param>
+        /// <param name="path">包含 params 工作表的 .xlsx 文件。</param>
+        /// <returns>调用方须提交、取消或释放的一次性计划，提交前重新核对字段引用、列表内容和任务条件。</returns>
+        /// <remarks>此入口记录根的 Undo 并保存资产，不同时导入任务。只替换独立列表时使用路径在前的重载。</remarks>
+        /// <exception cref="InvalidOperationException">根不可编辑、列表并非根实际持有的序列化字段，或预览将移除任务仍在使用的参数。</exception>
         public static ExcelImportPlan PreviewParameters(MissionsConfig root, string path)
         {
             RequireEditableRoot(root);
@@ -338,7 +353,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                         throw new InvalidOperationException($"仍有任务引用参数: {condition.paramName}，请用普通作者工具改名/同步条件后再导入。");
         }
 
-        // 为选中的领域根显示条目导入预览，并在成功后刷新作者缓存及装备最近路径。
+        // 提交时由计划使领域缓存失效。窗口仅在装备计划应用成功后额外记录本机工作簿路径。
         [MenuItem(PreviewEntriesMenu, false, 2111)]
         private static void ImportSelected()
         {
@@ -355,6 +370,8 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <param name="root">已保存的领域主配表。</param>
         /// <param name="path">用户选定的工作簿路径。</param>
         /// <returns>持有本次导入计划的预览窗口。</returns>
+        /// <exception cref="ArgumentException">根不是支持的技能、Buff、任务或装备配置。</exception>
+        /// <exception cref="InvalidOperationException">领域根不满足编辑条件或附加校验拒绝本次导入。</exception>
         public static ExcelPreviewWindow ShowEntriesPreview(ScriptableObject root, string path)
         {
             var ownerPath = AssetDatabase.GetAssetPath(root);

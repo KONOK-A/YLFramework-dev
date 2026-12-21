@@ -36,6 +36,7 @@ namespace YLFramework.Integrations.Excel.Editor
             }
 
             int length = SummaryCharacterLimit;
+            // 截断位置按 UTF-16 代码单元计算，避免把代理项对从中间切开。
             if (char.IsHighSurrogate(summary[length - 1]))
             {
                 length--;

@@ -69,7 +69,7 @@ namespace YLFramework.Resource.Encryption
             }
         }
 
-        // Takes ownership of the exact handle used for both hashes, including on failure.
+        // 接管用于两次校验的同一文件句柄。即使流尚未构造成功，失败时也由这里负责关闭。
         internal static AuthenticatedBundleStream OpenVerified(FileStream cipher, EncryptedBundleRecord record,
             IEncryptedBundleKeySource keys, CancellationToken cancellationToken, Action<long> onCipherVerified = null,
             CancellationToken? sharedCipherValidation = null)
@@ -162,7 +162,7 @@ namespace YLFramework.Resource.Encryption
             token.ThrowIfCancellationRequested();
             var buffer = new byte[ReadLimit];
             var observeBuffer = HashBufferBoundary;
-            // Let the Windows primitive provider dispatch SHA-256, independent of Mono's managed implementation.
+            // 使用 Windows 提供的实现，避免依赖各 Mono 配置的托管实现。
             IntPtr algorithm = IntPtr.Zero;
             try
             {
@@ -231,7 +231,7 @@ namespace YLFramework.Resource.Encryption
             {
                 CheckReadable();
                 ReadStatisticsNative(_reader, out long logical, out long physical, out long pages, out long nativePayloadBound);
-                // Largest managed hash buffer plus the stable FileStream's buffer. Unity's 32 KiB read buffer is separate.
+                // 上限另计最大托管校验缓冲和文件流缓冲，不含 Unity 自身的 32 KiB 读取缓冲。
                 return (logical, physical, pages, nativePayloadBound + ReadLimit + 4096);
             }
         }

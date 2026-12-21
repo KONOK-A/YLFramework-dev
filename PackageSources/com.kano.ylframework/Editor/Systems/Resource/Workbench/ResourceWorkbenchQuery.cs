@@ -17,6 +17,7 @@ namespace YLFramework.Editor.Resource
                 Label = label;
             }
 
+            // 可空筛选器的 null 表示不限标签，默认结构体则只匹配没有标签的条目。
             internal static LabelFilter Unlabeled => default;
             internal string Label
             {
@@ -219,7 +220,7 @@ namespace YLFramework.Editor.Resource
         internal int CountMissingAssets(AddressableAssetGroup group) =>
             _explicit.Count(row => row.IsMissingAsset && (!group || row.Group.Asset == group));
 
-        /// <summary>按当前列排序，列值相等时以 GUID 排序，确保刷新前后次序一致。</summary>
+        /// <summary>按当前列忽略大小写排序。同值时再按资产 GUID 比较，降序时两个比较都反向。</summary>
         internal static void Sort(List<Row> rows, string column, bool descending)
         {
             rows.Sort((left, right) => descending ? Compare(right, left, column) : Compare(left, right, column));
@@ -271,6 +272,7 @@ namespace YLFramework.Editor.Resource
                 return rows;
             }
 
+            // 普通文本只查已展开的子项。精确 GUID 或路径还能定位折叠文件夹中的资产，并带出可编辑的来源行。
             var exactGuid = GetExactAssetGuid(query);
             if (!string.IsNullOrEmpty(exactGuid))
             {

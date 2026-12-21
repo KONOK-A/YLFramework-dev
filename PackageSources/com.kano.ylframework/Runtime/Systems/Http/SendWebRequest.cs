@@ -23,8 +23,9 @@ namespace YLFramework.Http
         Invalidated
     }
 
-    /// <summary>主线程 HTTP 请求，独占原生传输；在接受线程上终态后 Abort 无副作用，等待与完成订阅沿用 Foundation。</summary>
-    /// <remarks>完成订阅及 Task 可观察完成前先释放传输及接管的 Handler；IsDone 只表示结束，成功与否应检查 Status。</remarks>
+    /// <summary>由 HttpManager 在主线程创建并独占原生传输的请求，结束后保留响应快照。</summary>
+    /// <remarks>传输和接管的 Handler 在常规完成通知与 AsTask 完成前释放。等待不会因 HTTP 失败、取消或失效而抛错，请检查 Status。
+    /// 提前退出时用 Abort 停止本次传输。关闭业务模块不会自动取消 HTTP 请求。</remarks>
     public sealed class SendWebRequest : YLFramework.Async.CustomAsyncOperation<SendWebRequest>
     {
         /// <summary>当前业务状态；先提交终态，再执行后置观察、资源释放和基类完成通知。</summary>
@@ -32,7 +33,7 @@ namespace YLFramework.Http
         {
             get; private set;
         }
-        /// <summary>构造、配置、发送或响应快照处理的原始异常；协议/网络错误由 Error 和 NativeResult 表达。</summary>
+        /// <summary>构造、配置、发送或读取快照时捕获的原始异常。协议或网络错误时可为 null，另查 Error 和 NativeResult。</summary>
         public Exception Exception
         {
             get; private set;
@@ -124,7 +125,7 @@ namespace YLFramework.Http
         /// <summary>本请求是否仍属于可接受工作的当前执行会话。</summary>
         private bool IsCurrent => ReferenceEquals(_session, SingletonSessionState.ExecutionSession) && HttpManager.CanRun;
 
-        /// <summary>在当前会话同步配置并发送，仅由原生 completed 驱动完成。</summary>
+        /// <summary>在当前会话同步配置并发送。正常响应依赖原生完成通知，不需要协程宿主。</summary>
         internal void Start()
         {
             if (Status != HttpRequestStatus.Pending)
@@ -288,6 +289,7 @@ namespace YLFramework.Http
                 return;
             }
 
+            // 后置观察可重入 Abort 或发起新请求。先固定结果并撤销登记，再开放原生对象的最后一次借读。
             Status = status;
             Exception = exception;
             ElapsedSeconds = (float)(Time.realtimeSinceStartupAsDouble - _startedAt);

@@ -19,6 +19,7 @@ namespace YLFramework.Resource
         public bool IsValid => ProjectId != null && Path != null;
 
         /// <summary>生成精确的 Addressables 键 projectId/path，保留原始大小写。</summary>
+        /// <returns>项目标识和路径以单个正斜杠连接的字符串。</returns>
         /// <exception cref="ResourceException">默认地址不包含项目标识和路径。</exception>
         public string ToKey()
         {
@@ -31,8 +32,9 @@ namespace YLFramework.Resource
         }
 
         /// <summary>校验并原样保存项目标识和逻辑路径。</summary>
-        /// <param name="projectId">仅含允许 ASCII 字符的稳定项目标识。</param>
-        /// <param name="path">使用正斜杠且不含空段、当前目录段或父目录段的逻辑路径。</param>
+        /// <param name="projectId">非空标识，只含 ASCII 字母、数字、点、下划线和连字符，不能为单点或双点。</param>
+        /// <param name="path">非空逻辑路径。用正斜杠分段，不得含空段、当前或父目录段、反斜杠、首尾空白或控制字符。</param>
+        /// <exception cref="ArgumentException">任一部分为 null 或格式无效。</exception>
         public ResourceAddress(string projectId, string path)
         {
             ValidateId(projectId, nameof(projectId));
@@ -86,10 +88,15 @@ namespace YLFramework.Resource
         }
 
         /// <summary>按区分大小写的项目标识和路径比较地址。</summary>
+        /// <param name="other">待比较的地址。</param>
+        /// <returns>两部分均相同时为 true，两个默认地址也相等。</returns>
         public bool Equals(ResourceAddress other) => ProjectId == other.ProjectId && Path == other.Path;
         /// <summary>按项目标识和路径比较同一类型的地址。</summary>
+        /// <param name="obj">可能装箱的地址。</param>
+        /// <returns>仅当对象是相等的 ResourceAddress 时为 true。</returns>
         public override bool Equals(object obj) => obj is ResourceAddress other && Equals(other);
         /// <summary>为项目标识和路径生成集合散列值，不作为跨进程的持久摘要。</summary>
+        /// <returns>按项目标识和路径计算的散列值。</returns>
         public override int GetHashCode()
         {
             unchecked
@@ -97,11 +104,18 @@ namespace YLFramework.Resource
                 return (ProjectId?.GetHashCode() ?? 0) * 397 ^ (Path?.GetHashCode() ?? 0);
             }
         }
-        /// <summary>判断两个地址是否具有相同的精确身份。</summary>
+        /// <summary>按区分大小写的项目标识和路径判断两个资源地址是否相等。</summary>
+        /// <param name="left">左侧项目地址。</param>
+        /// <param name="right">右侧项目地址。</param>
+        /// <returns>项目标识和路径均区分大小写相等时为 true。</returns>
         public static bool operator ==(ResourceAddress left, ResourceAddress right) => left.Equals(right);
-        /// <summary>判断两个地址的精确身份是否不同。</summary>
+        /// <summary>项目标识或路径不同时为 true，比较时区分大小写。</summary>
+        /// <param name="left">左侧项目地址。</param>
+        /// <param name="right">右侧项目地址。</param>
+        /// <returns>项目标识或路径任一不同即为 true。</returns>
         public static bool operator !=(ResourceAddress left, ResourceAddress right) => !left.Equals(right);
         /// <summary>生成用于诊断的项目标识和路径文本。</summary>
+        /// <returns>以冒号分隔的项目标识和路径。加载时请用 <see cref="ToKey"/>。</returns>
         public override string ToString() => $"{ProjectId}:{Path}";
     }
 }

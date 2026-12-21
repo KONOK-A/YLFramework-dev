@@ -6,34 +6,41 @@ using YLFramework.Utilities.ZipTool.Zip.Compression;
 
 namespace YLFramework.Compression
 {
-    /// <summary>
-    /// zip 打包 / 解压工具（无 Unity 依赖），基于模块内置的 SharpZipLib 源码实现。
-    /// 路径使用 <see cref="Path"/> 处理；临时文件用于隔离写出过程，不保证原子覆盖或整批回滚。
-    /// </summary>
-    /// <remarks>包装层不提供密码入口，打包不设置密码，也不能传入密码解密条目；CRC 校验不等于来源认证。</remarks>
+    /// <summary>按路径打包目录、解压文件或查询 ZIP 归档，每次读取独立打开并关闭归档。</summary>
+    /// <remarks>
+    /// <para>指定条目名代码页会临时改变进程级设置，方法退出时恢复，请勿并发切换。需要连续访问时可使用 <see cref="ZipArchiveReader"/>。</para>
+    /// <para>普通解压不校验 CRC，也不支持传入密码。批量解压仅检查规范化后的路径，不解析链接，目标目录应由调用方控制。</para>
+    /// <para>文件替换不保证原子性，中途失败不回滚已写出的文件。进度为 1 时最后一个文件可能尚未提交，请以正常返回为准。</para>
+    /// </remarks>
     public class ZipUtility
     {
         private static readonly StringComparison _pathComparison =
             Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        /// <summary>
-        /// 打包目录为 zip 文件（递归、无过滤），语义同六参重载的默认配置。
-        /// </summary>
+        /// <summary>按默认压缩级别递归打包所有文件，不生成目录条目。</summary>
+        /// <param name="folderPathToZip">要打包的现有目录。</param>
+        /// <param name="outputZipFileName">输出 ZIP 文件路径，父目录须已存在，允许覆盖旧文件。</param>
+        /// <remarks>源目录中已存在的旧输出也可能被打包，需要排除时使用带过滤器的重载。</remarks>
+        /// <exception cref="ArgumentNullException">任一路径为 null。</exception>
+        /// <exception cref="DirectoryNotFoundException">源目录或输出文件的父目录不存在。</exception>
         public static void ZipFolder(string folderPathToZip, string outputZipFileName)
         {
             ZipFolder(folderPathToZip, outputZipFileName, true, string.Empty);
         }
 
-        /// <summary>
-        /// 打包目录为 zip 文件。fileFilter/directoryFilter 为 SharpZipLib NameFilter 表达式
-        /// （分号分隔的 .NET 正则，可用 + / - 前缀表示包含 / 排除），null 或空表示不过滤；
-        /// compressionLevel 为 null 时使用库默认压缩级别。仅写入文件条目，不写入目录条目。
-        /// 输出文件位于待压缩目录内部或已存在时，先打包到系统临时文件、成功后再复制到目标路径：
-        /// 避免把正在写出的 zip 再次打包进去，也避免打包阶段的失败破坏已有输出。
-        /// 目录中已存在的旧输出仍参与普通扫描，不会自动排除；最终复制允许覆盖，复制失败不保证保留旧输出。
-        /// </summary>
-        /// <exception cref="ArgumentNullException">路径参数为 null。</exception>
-        /// <exception cref="DirectoryNotFoundException">待压缩目录或输出文件所在目录不存在。</exception>
+        /// <summary>按目录和文件过滤规则打包文件，不生成目录条目。</summary>
+        /// <param name="folderPathToZip">要打包的现有目录。</param>
+        /// <param name="outputZipFileName">输出 ZIP 文件路径，父目录须已存在，允许覆盖旧文件。</param>
+        /// <param name="recurse">是否扫描子目录。</param>
+        /// <param name="fileFilter">分号分隔的正则表达式，前缀 + 表示包含，- 表示排除，null 或空串不过滤。</param>
+        /// <param name="directoryFilter">子目录过滤表达式，语法同文件过滤器，默认不过滤。</param>
+        /// <param name="compressionLevel">可选压缩级别，默认沿用底层库设置。</param>
+        /// <remarks>
+        /// <para>输出在源目录内或已存在时，先在系统临时目录打包，再复制覆盖。打包失败保留旧输出，复制失败可能损坏旧文件。</para>
+        /// <para>源目录内的旧输出仍会参与扫描，需要时请显式过滤。</para>
+        /// </remarks>
+        /// <exception cref="ArgumentNullException">任一路径为 null。</exception>
+        /// <exception cref="DirectoryNotFoundException">源目录或输出文件的父目录不存在。</exception>
         public static void ZipFolder(string folderPathToZip, string outputZipFileName, bool recurse, string fileFilter, string directoryFilter = null, Deflater.CompressionLevel? compressionLevel = null)
         {
             if (folderPathToZip == null)
@@ -59,6 +66,7 @@ namespace YLFramework.Compression
 
             string outputFullPath = Path.GetFullPath(outputZipFileName);
             bool outputInsideSource = IsPathInside(outputFullPath, Path.GetFullPath(folderPathToZip));
+            // 暂存可以隔离打包失败，并避免扫描到本次正在写入的目标 ZIP。最终复制仍可能失败。
             if (outputInsideSource || File.Exists(outputFullPath))
             {
                 string tempPath = Path.Combine(Path.GetTempPath(), "ylfw_zip_" + Guid.NewGuid().ToString("N") + ".tmp");
@@ -81,16 +89,16 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 解压 zip 到指定目录，返回实际写出的文件数（不含目录条目与 overwrite=false 跳过的文件）。
-        /// 目录条目自动创建，父目录不存在则创建；overwrite=false 时已存在的文件跳过；
-        /// 进度按已处理字节/总字节回调（0..1，正常完成时最后一次必为 1）。
-        /// 解压前预扫描全部条目：规范化后的字面路径越界（Zip Slip）直接抛 <see cref="InvalidDataException"/>，
-        /// 此时不创建目标目录、不写出任何文件；不解析符号链接或重解析点，输出目录须由调用方控制。
-        /// 每个文件先写同目录临时文件，再删除旧文件并改名，非原子覆盖；失败时尝试清理临时文件，已提交文件不回滚。
-        /// nameCodePage 非 null 时临时切换 <see cref="ZipConstants.DefaultCodePage"/> 解码条目名，
-        /// 该值为进程级静态，调用期间非线程安全，方法结束（含异常）后恢复。
-        /// </summary>
+        /// <summary>预检路径后逐项解压到目录，不限制条目数或解压大小。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="destDirectory">由调用方控制的输出目录，预检查通过后按需创建。</param>
+        /// <param name="overwrite">默认覆盖已有文件，设为 false 时跳过并按元数据计入进度。</param>
+        /// <param name="onProgress">可选的同步回调，按已处理字节与声明总量报告 0 到 1 的比例。抛错会中断解压。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <returns>实际写出的文件数，不含目录与跳过的文件。</returns>
+        /// <remarks>正常完成时最后一次进度为 1，空包也通知一次。逐文件先写临时文件再删旧文件并改名，失败后不回滚。</remarks>
+        /// <exception cref="ArgumentNullException">归档或目标路径为 null。</exception>
+        /// <exception cref="InvalidDataException">条目路径无效或越出目标目录。</exception>
         public static int UnzipToDirectory(string zipFilePath, string destDirectory, bool overwrite = true, Action<float> onProgress = null, int? nameCodePage = null)
         {
             using (var reader = new ZipArchiveReader(zipFilePath, nameCodePage))
@@ -99,13 +107,18 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 带配额解压：options.MaxEntryCount/MaxEntryUncompressedBytes/MaxTotalUncompressedBytes 为 0 表示不限制，
-        /// 负数抛 <see cref="ArgumentOutOfRangeException"/>。其余语义同
-        /// <see cref="UnzipToDirectory(string, string, bool, Action{float}, int?)"/>；
-        /// 配额先按条目元数据预扫描（此阶段不写任何文件），拷贝过程中再按实际写出字节复核，
-        /// 因此条目元数据不可信（谎报大小）时仍会被实际写出量护栏拦截；跳过的已存在文件仍按元数据计入累计量。
-        /// </summary>
+        /// <summary>先按元数据预检路径和配额，再在复制时复核实际解压字节数。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="destDirectory">由调用方控制的输出目录，预检查通过后按需创建。</param>
+        /// <param name="options">批量解压配额，null 表示不限制，解压期间请勿修改。</param>
+        /// <param name="overwrite">默认覆盖已有文件，设为 false 时跳过并按元数据计入进度。</param>
+        /// <param name="onProgress">可选的同步回调，按已处理字节与声明总量报告 0 到 1 的比例。抛错会中断解压。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <returns>实际写出的文件数，不含目录与跳过的文件。</returns>
+        /// <remarks>预检失败不创建目标目录。跳过的文件按声明大小计入总量。正常完成时最后一次进度为 1，失败时保留已提交的文件。</remarks>
+        /// <exception cref="ArgumentNullException">归档或目标路径为 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">任一配额为负数。</exception>
+        /// <exception cref="InvalidDataException">条目路径无效、越出目标目录或超出配额。</exception>
         public static int UnzipToDirectory(string zipFilePath, string destDirectory, UnzipOptions options, bool overwrite = true, Action<float> onProgress = null, int? nameCodePage = null)
         {
             using (var reader = new ZipArchiveReader(zipFilePath, nameCodePage))
@@ -114,14 +127,15 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 解压单个条目到指定文件，返回 true 表示文件已写出；条目不存在、条目为目录、
-        /// 或 overwrite=false 且目标文件已存在时返回 false。父目录不存在则创建。
-        /// entryName 为 zip 内部条目路径（查找不区分大小写）；destFilePath 为调用方指定的最终文件路径，
-        /// 条目名不参与目标路径拼接；不限制调用方传入路径所属的目录，也不检查路径上的链接。
-        /// 写入采用"临时文件 + 成功后替换"（删除旧文件 + 改名，非原子），改名失败可能丢失旧文件，临时文件会尝试清理。
-        /// nameCodePage 说明同 <see cref="UnzipToDirectory(string, string, bool, Action{float}, int?)"/>。
-        /// </summary>
+        /// <summary>将单个文件解压到调用方指定的路径，不应用批量配额。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <param name="destFilePath">调用方指定的最终文件路径，不与条目名拼接，按需创建父目录。</param>
+        /// <param name="overwrite">默认覆盖，设为 false 时保留已存在的文件。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <returns>写出文件时为 true，条目缺失、为目录或跳过已有文件时为 false。</returns>
+        /// <remarks>请自行确认目标路径及链接。先写同目录临时文件，再删旧文件并改名，改名失败可能已失去旧文件。</remarks>
+        /// <exception cref="ArgumentNullException">归档路径为 null。</exception>
         public static bool ExtractEntry(string zipFilePath, string entryName, string destFilePath, bool overwrite = true, int? nameCodePage = null)
         {
             using (var reader = new ZipArchiveReader(zipFilePath, nameCodePage))
@@ -130,10 +144,11 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 按 zip 内顺序返回全部条目名（含目录条目，分隔符保持存储原样）。
-        /// nameCodePage 说明同 <see cref="UnzipToDirectory(string, string, bool, Action{float}, int?)"/>。
-        /// </summary>
+        /// <summary>按归档顺序列出所有条目名，包含目录。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <returns>保留原分隔符的名称数组，空归档返回空数组。</returns>
+        /// <exception cref="ArgumentNullException">归档路径为 null。</exception>
         public static string[] GetEntryNames(string zipFilePath, int? nameCodePage = null)
         {
             using (var reader = new ZipArchiveReader(zipFilePath, nameCodePage))
@@ -142,10 +157,12 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 判断 zip 中是否存在指定条目（比较不区分大小写）。
-        /// nameCodePage 说明同 <see cref="UnzipToDirectory(string, string, bool, Action{float}, int?)"/>。
-        /// </summary>
+        /// <summary>按名称检查归档中的文件或目录条目。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <returns>找到指定条目时为 true，不验证内容能否解压。</returns>
+        /// <exception cref="ArgumentNullException">归档路径为 null。</exception>
         public static bool ContainsEntry(string zipFilePath, string entryName, int? nameCodePage = null)
         {
             using (var reader = new ZipArchiveReader(zipFilePath, nameCodePage))
@@ -154,10 +171,13 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 读取条目全部字节；条目不存在抛 <see cref="FileNotFoundException"/>（消息含条目名）。
-        /// nameCodePage 说明同 <see cref="UnzipToDirectory(string, string, bool, Action{float}, int?)"/>。
-        /// </summary>
+        /// <summary>将指定条目完整读入内存，不应用批量配额。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <returns>由调用方持有的解压数据。</returns>
+        /// <exception cref="ArgumentNullException">归档路径为 null。</exception>
+        /// <exception cref="FileNotFoundException">归档文件或指定条目不存在。</exception>
         public static byte[] ReadEntryBytes(string zipFilePath, string entryName, int? nameCodePage = null)
         {
             using (var reader = new ZipArchiveReader(zipFilePath, nameCodePage))
@@ -166,10 +186,14 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 尝试读取条目全部字节；条目不存在时返回 false 且 bytes 为 null。
-        /// nameCodePage 说明同 <see cref="UnzipToDirectory(string, string, bool, Action{float}, int?)"/>。
-        /// </summary>
+        /// <summary>尝试读取条目，归档本身打开失败仍会抛错。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <param name="bytes">成功时为完整的解压数据，未找到条目时为 null。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <returns>读取成功时为 true，捕获 FileNotFoundException 时为 false，其他错误仍会传播。</returns>
+        /// <exception cref="ArgumentNullException">归档路径为 null。</exception>
+        /// <exception cref="FileNotFoundException">打开归档时文件不存在。</exception>
         public static bool TryReadEntryBytes(string zipFilePath, string entryName, out byte[] bytes, int? nameCodePage = null)
         {
             using (var reader = new ZipArchiveReader(zipFilePath, nameCodePage))
@@ -178,25 +202,27 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 打开条目读取流；条目不存在抛 <see cref="FileNotFoundException"/>。
-        /// 实现为读取到 MemoryStream 后返回，调用方负责 Dispose；大文件请改用 <see cref="ExtractEntry"/>，
-        /// 或使用 <see cref="ZipArchiveReader.OpenEntryStream"/> 流式读取。
-        /// nameCodePage 说明同 <see cref="UnzipToDirectory(string, string, bool, Action{float}, int?)"/>。
-        /// </summary>
+        /// <summary>先将完整条目读入内存，再打开不依赖归档的只读流。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <returns>从位置 0 开始的只读内存流，由调用方释放。</returns>
+        /// <remarks>需要按需读取大条目时使用 <see cref="ZipArchiveReader.OpenEntryStream"/>。</remarks>
+        /// <exception cref="ArgumentNullException">归档路径为 null。</exception>
+        /// <exception cref="FileNotFoundException">归档文件或指定条目不存在。</exception>
         public static Stream OpenEntryReadStream(string zipFilePath, string entryName, int? nameCodePage = null)
         {
             return new MemoryStream(ReadEntryBytes(zipFilePath, entryName, nameCodePage), false);
         }
 
-        /// <summary>
-        /// 校验 zip 完整性。testData=true 时完整解压并校验 CRC（耗时与解压相当）；false 仅校验头部/结构。
-        /// 文件不存在、数据损坏等打开/校验失败返回 false（捕获 SharpZipBaseException / IOException / InvalidDataException），
-        /// error 为 null 表示校验通过；zipFilePath 为 null 仍会抛 <see cref="ArgumentNullException"/>。
-        /// 注意：普通解压 <see cref="UnzipToDirectory(string, string, bool, Action{float}, int?)"/>
-        /// 不校验 CRC，需要完整性校验时使用本方法；本方法不认证发布者，也不证明归档内容可安全执行。
-        /// nameCodePage 说明同 <see cref="UnzipToDirectory(string, string, bool, Action{float}, int?)"/>。
-        /// </summary>
+        /// <summary>验证 ZIP 结构和可选的数据完整性，返回首条错误说明。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="error">校验成功时为 null，失败时为首条错误说明或异常消息。</param>
+        /// <param name="testData">默认解压数据并验证 CRC，设为 false 时只检查头部和结构。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <returns>通过校验时为 true，归档错误、无效数据或 IO 异常返回 false，其他异常仍可传播。</returns>
+        /// <remarks>完整校验的工作量与解压相近。CRC 不能验证发布者身份。</remarks>
+        /// <exception cref="ArgumentNullException">归档路径为 null。</exception>
         public static bool VerifyArchive(string zipFilePath, out string error, bool testData = true, int? nameCodePage = null)
         {
             error = null;
@@ -232,9 +258,12 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 校验 zip 完整性，失败时丢弃错误信息；语义同 <see cref="VerifyArchive(string, out string, bool, int?)"/>。
-        /// </summary>
+        /// <summary>验证 ZIP 完整性，只返回是否通过。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="testData">默认解压数据并验证 CRC，设为 false 时只检查头部和结构。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <returns>通过校验时为 true，归档错误、无效数据或 IO 异常返回 false，其他异常仍可传播。</returns>
+        /// <exception cref="ArgumentNullException">归档路径为 null。</exception>
         public static bool VerifyArchive(string zipFilePath, bool testData = true, int? nameCodePage = null)
         {
             return VerifyArchive(zipFilePath, out _, testData, nameCodePage);

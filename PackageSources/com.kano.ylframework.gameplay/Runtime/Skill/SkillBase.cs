@@ -29,20 +29,18 @@ namespace YLFramework.Skill
         ReleaserCannotRelease
     }
 
-    /// <summary>
-    /// 技能基类
-    /// </summary>
+    /// <summary>实现一次装备期间的技能行为。派生类应提供公开无参构造函数，供 SkillManager 按需创建池中实例。</summary>
     /// <remarks>
-    /// 管理器为宿主分配池化实例和独立配置副本；本类保存可变计时与释放状态，释放结束后才推进冷却。
-    /// 回调同步执行，异常会中断当前通知链；版本检查用于识别移除和复用，不是任意重入的隔离保证。
+    /// 从宿主取得实例后用 <see cref="Release"/> 尝试施放。移除后实例可被复用，派生类在 OnAdd 初始化，
+    /// 在 OnRemove 释放本次装备的资源。基类生命周期钩子为空，重写时无需调用。
+    /// <para>委托的首个参数是当前技能。回调同步执行，异常会中断当前通知链。
+    /// 订阅者退出时应解除自己的监听，实例归还时清空基类委托。</para>
     /// </remarks>
     public abstract class SkillBase
     {
 
         #region 字段
-        // 能够同时释放的技能
         private List<int> _simultaneousSkillIds = new List<int>();
-        // 是否能够主动取消
         private bool _allowCancellation = false;
 
 
@@ -66,28 +64,22 @@ namespace YLFramework.Skill
 
         #region 属性
 
-        /// <summary>
-        /// 技能释放者(装备当前技能的游戏角色对象)
-        /// </summary>
+        /// <summary>当前装备此技能的宿主，归还实例时清空。</summary>
         /// <remarks>由管理器装备时绑定；直接更换引用不会迁移宿主字典或管理器的宿主登记。</remarks>
         public IEquippableSkill Releaser
         {
             get; set;
         }
 
-        /// <summary>
-        /// 技能配置数据
-        /// </summary>
-        /// <remarks>管理器提供当前装备实例的副本；计时属性在 ResetData 时从中复制，之后修改配置不自动同步计时。</remarks>
+        /// <summary>当前装备独有的配置副本，移除后停止使用。</summary>
+        /// <remarks>装备时从副本读取计时、并行列表和取消开关。修改副本不会自动刷新运行值。</remarks>
         public SkillConfigData SkillData
         {
             get; internal set;
         }
 
-        /// <summary>
-        /// 技能是否冷却完成(如果想要重置技能cd,可以直接把该属性设置为true)
-        /// </summary>
-        /// <remarks>标记变化时重置冷却计时；转为 true 后先调用 CooldownCompleted，再按版本检查调用冷却完成钩子。</remarks>
+        /// <summary>冷却是否已完成。设为 true 可立即结束冷却，设为 false 从零开始计时。</summary>
+        /// <remarks>重复设置相同值无操作。转为 true 后先通知 CooldownCompleted，本轮仍有效且冷却完成时再调用 OnCooldownComplete。</remarks>
         public bool IsCooldown
         {
             get
@@ -125,18 +117,13 @@ namespace YLFramework.Skill
             }
         }
 
-        /// <summary>
-        /// 已冷却的时间
-        /// </summary>
+        /// <summary>已累计的冷却秒数。直接修改计时不会立即切换冷却标记。</summary>
         public float CooldownTimer
         {
             get; set;
         }
 
-        /// <summary>
-        /// 冷却时间
-        /// </summary>
-        /// <remarks>单位为秒，运行值独立于配置副本；实际冷却仅在非释放状态推进。</remarks>
+        /// <summary>冷却所需秒数。仅在未施放时推进，重写后以属性返回值为准。</summary>
         public virtual float CoolingTime
         {
             get
@@ -149,26 +136,19 @@ namespace YLFramework.Skill
             }
         }
 
-        /// <summary>
-        /// 是否正在释放中
-        /// </summary>
+        /// <summary>是否处于本轮施放中。自然结束或中断时，在通知前置为 false。</summary>
         public bool IsReleasing
         {
             get; protected set;
         }
 
-        /// <summary>
-        /// 已释放的时间
-        /// </summary>
+        /// <summary>本轮施放累计的秒数。结束或中断时归零。</summary>
         public float ReleasedTimer
         {
             get; protected set;
         }
 
-        /// <summary>
-        /// 持续时间
-        /// </summary>
-        /// <remarks>单位为秒；达到该时长后还需 IsComplete 返回 true 才自然结束。</remarks>
+        /// <summary>开始检查自然结束所需的施放秒数。达到后仍须 <see cref="IsComplete"/> 允许结束。</summary>
         public virtual float Duration
         {
             get
@@ -181,9 +161,7 @@ namespace YLFramework.Skill
             }
         }
 
-        /// <summary>
-        /// 冷却进度
-        /// </summary>
+        /// <summary>冷却进度，范围为 0 到 1。冷却已完成或所需时长非正时为 1。</summary>
         public float CooldownProgress
         {
             get
@@ -197,10 +175,8 @@ namespace YLFramework.Skill
             }
         }
 
-        /// <summary>
-        /// 释放进度(0:开始释放 1:释放结束)
-        /// </summary>
-        /// <remarks>持续时间为 0 时固定为 0；自然结束和中断都会清零已释放时间，不能以本值判定是否结束。</remarks>
+        /// <summary>已施放时间占持续时间的比例，限制在 0 到 1。持续时间为零时返回 0。</summary>
+        /// <remarks>达到 1 仍可能等待完成条件。自然结束和中断都会清零计时，判断是否仍在施放请读 <see cref="IsReleasing"/>。</remarks>
         public float ReleasingProgress
         {
             get
@@ -211,10 +187,8 @@ namespace YLFramework.Skill
             }
         }
 
-        /// <summary>
-        /// 能够同时释放的技能的id集合
-        /// </summary>
-        /// <remarks>检查时任一方列表允许对方 ID 即可并行；这里直接暴露运行列表，不修改源配置。</remarks>
+        /// <summary>允许与本技能同时施放的技能 ID。双方任一列表包含对方 ID 即可并行。</summary>
+        /// <remarks>直接修改此运行列表不会修改配置。替换时请提供独立的非空列表，避免重置或归还时清空共享数据。</remarks>
         public List<int> CanbeReleasedAtTheSameTime
         {
             get
@@ -227,9 +201,7 @@ namespace YLFramework.Skill
             }
         }
 
-        /// <summary>
-        /// 是否能够主动取消
-        /// </summary>
+        /// <summary>是否允许通过 <see cref="Cancel"/> 主动取消。强制中断不受此开关限制。</summary>
         public bool ActiveCancellation
         {
             get
@@ -242,9 +214,7 @@ namespace YLFramework.Skill
             }
         }
 
-        /// <summary>
-        /// 获取当前技能释放状态, Success表示该技能可以释放
-        /// </summary>
+        /// <summary>执行一轮释放检查并返回首个限制原因。检查通过也不会开始施放。</summary>
         /// <remarks>
         /// 依次检查挂接与宿主、已在释放、冷却、自身条件和并行限制。读取本属性也会调用业务检查。
         /// 检查期间换绑、移除或发生另一轮施放时，旧请求不能启动新一轮。
@@ -455,9 +425,7 @@ namespace YLFramework.Skill
             OnFixedUpdate();
         }
 
-        /// <summary>
-        /// 释放技能
-        /// </summary>
+        /// <summary>执行一轮检查，通过后立即开始施放。</summary>
         /// <returns>未通过检查时返回限制原因；已接受释放则返回 Success，即使回调中移除了技能。</returns>
         /// <remarks>先重置计时并标记未冷却与释放中，调用 OnRelease 后仅对仍在进行的本轮施放通知开始。</remarks>
         public ReleaseSkillStatus Release()
@@ -480,16 +448,12 @@ namespace YLFramework.Skill
             {
                 return ReleaseSkillStatus.Success;
             }
-            // 触发事件
             ReleaseStarted?.Invoke(this);
 
             return ReleaseSkillStatus.Success;
         }
 
-        /// <summary>
-        /// 取消释放(前提是该技能可以主动取消)
-        /// </summary>
-        /// <remarks>满足主动取消开关且正在释放时走 Interrupt，不重置冷却状态。</remarks>
+        /// <summary>允许主动取消且正在施放时调用 <see cref="Interrupt"/>，否则无操作。</summary>
         public void Cancel()
         {
             if (ActiveCancellation && IsReleasing)
@@ -498,10 +462,8 @@ namespace YLFramework.Skill
             }
         }
 
-        /// <summary>
-        /// 中断技能
-        /// </summary>
-        /// <remarks>不受主动取消开关限制；保留冷却状态，不发自然完成通知。回调异常或版本变化会阻止后续钩子。</remarks>
+        /// <summary>强制结束正在进行的施放，保留冷却状态。未施放时无操作。</summary>
+        /// <remarks>先通知 Interrupted，再调用 OnInterrupt 和 OnReleaseComplete，不触发 ReleaseCompleted。异常或本轮失效会阻止后续钩子。</remarks>
         public void Interrupt()
         {
             if (!IsReleasing)
@@ -529,10 +491,8 @@ namespace YLFramework.Skill
             OnReleaseComplete();
         }
 
-        /// <summary>
-        /// 判断当前技能是否能够释放(默认:true,如果该技能在某种特殊情况下不能释放,可以重写此方法,返回false即可!)
-        /// </summary>
-        /// <returns>当前技能自身的释放条件是否满足；基类为 true。</returns>
+        /// <summary>在宿主许可且技能就绪后检查业务条件，查询释放状态也会调用。</summary>
+        /// <returns>默认返回 true。返回 false 时本次检查停止，结果为 DonotMeetTheCondition。</returns>
         protected virtual bool CanRelease()
         {
 
@@ -540,10 +500,8 @@ namespace YLFramework.Skill
         }
 
 
-        /// <summary>
-        /// 判断技能是否释放完成(适用于不是根据持续时间来决定是否结束的技能,返回true代表结束!)
-        /// </summary>
-        /// <returns>达到 Duration 后是否允许自然结束；基类为 true，不会提前绕过持续时间。</returns>
+        /// <summary>本轮施放达到持续时间后，在每次更新中决定是否自然结束。</summary>
+        /// <returns>默认返回 true。返回 false 则继续施放，后续更新会再次检查。</returns>
         protected virtual bool IsComplete()
         {
             return true;
@@ -557,12 +515,10 @@ namespace YLFramework.Skill
         {
             foreach (var item in skills.Values)
             {
-                // 如果技能没在释放中 直接判断下一个
                 if (!item.IsReleasing)
                 {
                     continue;
                 }
-                // 如果正在释放中的技能是自己 说明当前这个技能正在释放中 直接return false;
                 if (item.SkillData.id == this.SkillData.id)
                 {
                     return false;
@@ -571,7 +527,6 @@ namespace YLFramework.Skill
                 bool release = CanbeReleasedAtTheSameTime.Contains(item.SkillData.id);
                 release |= item.CanbeReleasedAtTheSameTime.Contains(SkillData.id);
 
-                // 如果不能同时释放 直接return false;
                 if (!release)
                 {
                     return false;
@@ -582,9 +537,7 @@ namespace YLFramework.Skill
         }
 
 
-        /// <summary>
-        /// 重置能够同时释放的技能id集合
-        /// </summary>
+        /// <summary>用当前配置副本的技能 ID 重新填充运行中的并行列表，覆盖临时修改。</summary>
         public void ResetCanbeReleasedAtTheSameTime()
         {
             if (_simultaneousSkillIds == null)
@@ -596,9 +549,7 @@ namespace YLFramework.Skill
             _simultaneousSkillIds.AddRange(SkillData.simultaneousSkillIds);
         }
 
-        /// <summary>
-        /// 重置是否能够主动取消
-        /// </summary>
+        /// <summary>从当前配置副本恢复主动取消开关。</summary>
         public void ResetActiveCancellation()
         {
             ActiveCancellation = SkillData.allowCancellation;
@@ -663,78 +614,53 @@ namespace YLFramework.Skill
 
         #region 生命周期
 
-        /// <summary>
-        /// 添加技能时调用
-        /// </summary>
-        /// <remarks>宿主字典、配置副本、运行设置和更新订阅均已准备；派生类可在此登记自身资源。</remarks>
+        /// <summary>技能加入宿主字典并接入更新后调用，可使用配置副本初始化派生状态。</summary>
+        /// <remarks>如果本方法抛出异常，管理器会撤回本次装备，不保证调用 OnRemove。重写时自行清理未完成的初始化。</remarks>
         internal protected virtual void OnAdd()
         {
         }
 
-        /// <summary>
-        /// 移除技能时调用
-        /// </summary>
-        /// <remarks>先从宿主字典移除并尝试中断，再调用本钩子；归还池前仍可读取宿主和配置，应在此清理派生类资源。</remarks>
+        /// <summary>从宿主字典移除并尝试中断后调用。此时仍可读取宿主和配置，应在此清理派生类资源。</summary>
         internal protected virtual void OnRemove()
         {
         }
 
-        /// <summary>
-        /// 当技能释放的时候调用
-        /// </summary>
-        /// <remarks>运行计时和状态已重置，开始释放通知尚未发送。</remarks>
+        /// <summary>施放状态和计时已更新，在发送 ReleaseStarted 前调用。此时中断会阻止开始通知。</summary>
         protected virtual void OnRelease()
         {
         }
 
-        /// <summary>
-        /// 当技能释放结束时调用(中断技能时也会触发该回调)
-        /// </summary>
-        /// <remarks>自然结束在 ReleaseCompleted 之后调用；中断在 OnInterrupt 之后调用，均受前序异常和版本检查影响。</remarks>
+        /// <summary>自然结束和中断共用的收尾钩子。</summary>
+        /// <remarks>分别在 ReleaseCompleted 和 OnInterrupt 之后执行。前序回调抛错、移除或开始新一轮施放会阻止旧钩子继续。</remarks>
         protected virtual void OnReleaseComplete()
         {
         }
 
-        /// <summary>
-        /// 当技能正在冷却中调用
-        /// </summary>
-        /// <remarks>在 Cooling 通知之后、当次冷却完成判定之前调用。</remarks>
+        /// <summary>在 Cooling 通知之后、当次冷却完成判定之前调用。</summary>
         protected virtual void OnCooling()
         {
         }
 
-        /// <summary>
-        /// 当技能冷却完成时调用
-        /// </summary>
-        /// <remarks>在 CooldownCompleted 返回且实例版本未变时调用。</remarks>
+        /// <summary>CooldownCompleted 返回后，若仍为同一次装备、同一轮施放且冷却仍已完成，则调用此钩子。</summary>
         protected virtual void OnCooldownComplete()
         {
         }
 
-        /// <summary>
-        /// 当技能中断时调用
-        /// </summary>
-        /// <remarks>在 Interrupted 通知之后、结束钩子之前调用。</remarks>
+        /// <summary>强制中断或主动取消时，在 Interrupted 通知之后、结束钩子之前调用。</summary>
         protected virtual void OnInterrupt()
         {
         }
 
-        /// <summary>
-        /// Update回调(仅在技能正在释放中时才会触发)
-        /// </summary>
+        /// <summary>本轮仍在施放时，在 Releasing 通知之后、自然结束判定之前执行逐帧逻辑。</summary>
         protected virtual void OnUpdate()
         {
         }
 
-        /// <summary>
-        /// FixedUpdate回调(仅在技能正在释放中时才会触发)
-        /// </summary>
+        /// <summary>施放期间执行固定步逻辑。固定步计时过度领先时会跳过本次调用。</summary>
         internal protected virtual void OnFixedUpdate()
         {
         }
-        /// <summary>
-        /// LateUpdate回调(仅在技能正在释放中时才会触发)
-        /// </summary>
+        /// <summary>在 LateUpdate 阶段处理仍在施放的技能，本帧已经结束的技能会跳过此钩子。</summary>
         internal protected virtual void OnLateUpdate()
         {
         }

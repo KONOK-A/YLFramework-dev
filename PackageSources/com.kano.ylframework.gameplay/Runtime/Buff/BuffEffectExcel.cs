@@ -7,7 +7,7 @@ using YLFramework.Excel;
 
 namespace YLFramework.Buff
 {
-    /// <summary>沿用效果ID数组的作者格式；仅Editor解析真实资产，不序列化Unity对象JSON。</summary>
+    /// <summary>在效果引用列表与 Excel 单元格中的 ID 数组之间转换，仅编辑器能从 ID 解析资产。</summary>
     public sealed class BuffEffectExcel : CustomExcelFieldImportAndExport
     {
         /// <summary>将效果定义引用列表导出为保留原顺序及重复项的 ID JSON 数组。</summary>
@@ -15,6 +15,7 @@ namespace YLFramework.Buff
         /// <param name="value">待导出的效果定义列表，不允许空引用项。</param>
         /// <param name="type">字段类型信息，此转换不按它分支。</param>
         /// <returns>效果 ID 数组的 JSON 文本。</returns>
+        /// <exception cref="InvalidOperationException">列表包含空引用或已销毁的效果。</exception>
         public override object Export(object target, object value, ExcelFieldsType type)
         {
             var ids = new List<int>();
@@ -34,10 +35,13 @@ namespace YLFramework.Buff
         /// <param name="value">包含效果 ID 数组的单元格值。</param>
         /// <param name="type">字段类型信息，此转换不按它分支。</param>
         /// <returns>按输入顺序排列的效果定义引用，不复制效果资产。</returns>
+        /// <exception cref="InvalidOperationException">在 Player 中调用，或请求的 ID 找不到唯一效果资产。</exception>
+        /// <exception cref="JsonException">单元格内容无法解析为整数列表。</exception>
         public override object Import(object target, object value, ExcelFieldsType type)
         {
 #if UNITY_EDITOR
             var ids = JsonConvert.DeserializeObject<List<int>>(Convert.ToString(value, CultureInfo.InvariantCulture) ?? "[]") ?? new List<int>();
+            // 只校验本次输入涉及的 ID。查找时去重，写入结果时仍按原数组恢复重复引用。
             var assets = new Dictionary<int, EffectData>();
             var needed = new HashSet<int>(ids);
             foreach (var guid in UnityEditor.AssetDatabase.FindAssets("t:EffectData"))

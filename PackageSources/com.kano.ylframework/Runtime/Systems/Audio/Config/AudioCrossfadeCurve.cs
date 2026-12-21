@@ -31,6 +31,10 @@ namespace YLFramework.Audio
         public AudioCrossfadeCurve Curve => _isLinear ? AudioCrossfadeCurve.Linear : AudioCrossfadeCurve.EqualPower;
 
         /// <summary>创建已校验的过渡。默认值等价于零时长、非缩放时间、等功率。</summary>
+        /// <param name="duration">有限非负的过渡秒数，0 表示立即替换。</param>
+        /// <param name="ignoreTimeScale">为 true 时使用非缩放时间。任一有效参与轨暂停时，两轨的过渡进度都会冻结。</param>
+        /// <param name="curve">默认按等功率曲线调整两轨增益，也可显式选择线性变化。</param>
+        /// <exception cref="ArgumentOutOfRangeException">时长为负数或非有限值，或曲线取值未定义。</exception>
         public MusicTransition(float duration, bool ignoreTimeScale = true,
             AudioCrossfadeCurve curve = AudioCrossfadeCurve.EqualPower)
         {

@@ -8,10 +8,11 @@ namespace YLFramework.Extensions
     /// </summary>
     public static class RayExtensions
     {
-        /// <summary>
-        /// 计算两个 Ray 所在无限直线之间的非负最小距离，不限制在射线半轴。
-        /// 零方向按原点处理。
-        /// </summary>
+        /// <summary>计算两条无限直线间的最短距离，零方向按原点处理。</summary>
+        /// <param name="ray">确定第一条直线的原点与方向。</param>
+        /// <param name="other">同一空间内的第二条直线。</param>
+        /// <returns>两直线的非负间距，相交时为零。</returns>
+        /// <exception cref="ArgumentException">距离无法表示为有限 float。</exception>
         public static float MinimumDistance(this Ray ray, Ray other)
         {
             Vector3 u = ray.direction;
@@ -32,7 +33,12 @@ namespace YLFramework.Extensions
             return FiniteParameter(Math.Abs(dx * nx + dy * ny + dz * nz) / Math.Sqrt(lengthSquared));
         }
 
-        /// <summary>计算无限直线之间最近的点；点可能在原点后方。</summary>
+        /// <summary>求两条无限直线上的一对最近点，允许落在原点后方。</summary>
+        /// <param name="ray">确定第一条直线的原点与方向。</param>
+        /// <param name="other">同一空间内的第二条直线。</param>
+        /// <param name="rayPoint">第一条直线上的最近点，零方向时为原点。</param>
+        /// <param name="otherPoint">第二条直线上与之对应的最近点，零方向时为原点。</param>
+        /// <exception cref="ArgumentException">最近点参数无法表示为有限 float。</exception>
         public static void GetClosestPoints(this Ray ray, Ray other, out Vector3 rayPoint, out Vector3 otherPoint)
         {
             ray.GetClosestPoints(other, out float first, out float second);
@@ -40,10 +46,12 @@ namespace YLFramework.Extensions
             otherPoint = other.GetPoint(second);
         }
 
-        /// <summary>
-        /// 计算无限直线最近点的有符号参数；负值代表原点反方向，不保证落在射线半轴。
-        /// 平行时返回一组最近点，零方向按原点处理。
-        /// </summary>
+        /// <summary>求两条无限直线的最近点参数，平行时选取一组解。</summary>
+        /// <param name="ray">确定第一条直线的原点与方向。</param>
+        /// <param name="other">同一空间内的第二条直线。</param>
+        /// <param name="rayParameter">传给第一条射线 GetPoint 的参数，负数表示在原点后方。</param>
+        /// <param name="otherParameter">传给第二条射线 GetPoint 的有符号参数，零方向的射线取 0。</param>
+        /// <exception cref="ArgumentException">最近点参数无法表示为有限 float。</exception>
         public static void GetClosestPoints(this Ray ray, Ray other, out float rayParameter, out float otherParameter)
         {
             Vector3 u = ray.direction;
@@ -71,6 +79,7 @@ namespace YLFramework.Extensions
                 double ny = (double)u.z * v.x - (double)u.x * v.z;
                 double nz = (double)u.x * v.y - (double)u.y * v.x;
                 double denominator = nx * nx + ny * ny + nz * nz;
+                // 平行线有无数组解。优先把第二个原点投到第一条线上，投影在后方时改用另一个原点。
                 if (denominator == 0)
                 {
                     first = Dot(delta, u) / a;
@@ -94,16 +103,21 @@ namespace YLFramework.Extensions
             otherParameter = FiniteParameter(second);
         }
 
-        /// <summary>
-        /// 计算点到 Ray 所在无限直线的最短距离；保留反向延长线语义。
-        /// 射线半轴距离请用 DistanceToRay，零方向按原点处理。
-        /// </summary>
+        /// <summary>计算点到无限直线的距离，投影可以落在反向延长线上。</summary>
+        /// <param name="ray">给出投影的原点和方向。</param>
+        /// <param name="point">同一坐标空间内的待测点。</param>
+        /// <returns>点到直线的非负距离，方向为零时取到原点的距离。</returns>
+        /// <exception cref="ArgumentException">距离无法表示为有限 float。</exception>
         public static float Distance(this Ray ray, Vector3 point)
         {
             return PointDistance(ray, point, false);
         }
 
-        /// <summary>计算点到射线半轴的距离，投影在原点后方时取到原点的距离；零方向按原点处理。</summary>
+        /// <summary>计算点到射线半轴的最短距离。</summary>
+        /// <param name="ray">给出投影的原点和方向。</param>
+        /// <param name="point">同一坐标空间内的待测点。</param>
+        /// <returns>点到射线的非负距离，方向为零或投影在后方时取到原点的距离。</returns>
+        /// <exception cref="ArgumentException">距离无法表示为有限 float。</exception>
         public static float DistanceToRay(this Ray ray, Vector3 point)
         {
             return PointDistance(ray, point, true);

@@ -281,6 +281,7 @@ namespace YLFramework.Editor.Resource
                 }
 
                 var pair = SelectPair(Path);
+                // 只有切换模板才要求匹配官方变量。单独修改打包或发布键应原样保留已有的自定义路径。
                 if (Path != _initialPath)
                 {
                     ValidatePath(pair);
@@ -395,6 +396,7 @@ namespace YLFramework.Editor.Resource
 #if YL_ADDRESSABLES_5
             private void FreezeInheritedSettings(SerializedObject serialized)
             {
+                // 取消继承同时影响缓存、校验和命名等选项。保留切换时生效的值，避免只改压缩却启用旧的本地配置。
                 SetFlag(serialized, "m_UseDefaultSchemaSettings", false);
                 SetFlag(serialized, "m_UseAssetBundleCache", _inheritedValues.useAssetBundleCache);
                 SetNumber(serialized, "m_CacheClearBehavior", (int)_inheritedValues.assetBundledCacheClearBehavior);
@@ -408,6 +410,7 @@ namespace YLFramework.Editor.Resource
 
             internal bool IsCurrent()
             {
+                // Schema 内容相同也不代表草稿仍有效。构建平台、活动 Profile、路径变量和组上的构建开关都可能独立改变。
                 if (!_group || !_schema || !_settings || ReadGroupSettings(_group) != _settings ||
                     !_settings.groups.Contains(_group) || FindStandardSchema(_group) != _schema ||
                     _schema.Group != _group ||

@@ -4,11 +4,11 @@ using YLFramework.Utilities.ZipTool.Zip;
 
 namespace YLFramework.Compression
 {
-    /// <summary>
-    /// 会话式 zip 读取器：一次打开归档，多次读取/解压条目，Dispose 时关闭归档并恢复编码。
-    /// 非线程安全，单线程使用；nameCodePage 在 reader 生命周期内生效（进程级静态，非线程安全）。
-    /// </summary>
-    /// <remarks>包装层不提供密码设置，读取需要密码的加密条目会失败；能列出条目名不代表能读取其内容。</remarks>
+    /// <summary>打开一次 ZIP 归档供多次查询和提取，使用完由创建者释放。</summary>
+    /// <remarks>
+    /// <para>请串行使用。指定代码页时全进程共享修改，直到释放读取器才恢复，嵌套使用应按创建顺序逆序释放。</para>
+    /// <para>普通读取不校验 CRC，也没有密码入口。能列出名称不代表能读取条目。仅批量解压支持配额。</para>
+    /// </remarks>
     public sealed class ZipArchiveReader : IDisposable
     {
         private const int BufferSize = 81920;
@@ -19,13 +19,12 @@ namespace YLFramework.Compression
         private ZipFile _zipFile;
         private CodePageScope _codePageScope;
 
-        /// <summary>
-        /// 打开指定 zip 文件。reader 拥有内部打开的 FileStream，Dispose 时一并关闭。
-        /// nameCodePage 非 null 时在 reader 生命周期内临时切换条目名解码编码。
-        /// </summary>
-        /// <exception cref="ArgumentNullException">zipFilePath 为 null。</exception>
-        /// <exception cref="IOException">文件不存在或其他 IO 错误。</exception>
-        /// <exception cref="ZipException">文件不是有效的 zip 归档。</exception>
+        /// <summary>打开 ZIP 文件，由读取器持有并在关闭时释放内部文件流。</summary>
+        /// <param name="zipFilePath">要打开的 ZIP 文件路径。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <exception cref="ArgumentNullException">归档路径为 null。</exception>
+        /// <exception cref="IOException">文件不存在或读取失败。</exception>
+        /// <exception cref="ZipException">文件不是有效的 ZIP 归档。</exception>
         public ZipArchiveReader(string zipFilePath, int? nameCodePage = null)
         {
             _codePageScope = new CodePageScope(nameCodePage);
@@ -40,12 +39,14 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 打开可寻址流（不可寻址抛 ArgumentException）；流可从任意 Position 开始，reader 内部自行定位。
-        /// leaveOpen=false（默认）时 Dispose 会关闭调用方传入的流；true 则保留，由调用方负责释放
-        /// （底层读取归档目录失败时会先关闭该流，尚未执行 leaveOpen 设置；此选项不能保证打开失败后仍保留流）。
-        /// 读取会改变传入流的位置，不在 Dispose 时恢复。
-        /// </summary>
+        /// <summary>从可寻址流打开 ZIP 归档，自行定位目录，不恢复原流位置。</summary>
+        /// <param name="zipStream">可读、可寻址的归档流，使用期间请勿从外部移动位置。</param>
+        /// <param name="leaveOpen">默认随读取器关闭输入流，设为 true 时正常释放读取器后仍由调用方关闭。</param>
+        /// <param name="nameCodePage">可选的条目名解码代码页，指定时会临时改变进程级设置。</param>
+        /// <remarks>目录读取发生在设置流所有权之前，构造失败时即使指定 leaveOpen 也可能关闭输入流。</remarks>
+        /// <exception cref="ArgumentNullException">输入流为 null。</exception>
+        /// <exception cref="ArgumentException">输入流不可寻址。</exception>
+        /// <exception cref="ZipException">归档格式无效。</exception>
         public ZipArchiveReader(Stream zipStream, bool leaveOpen = false, int? nameCodePage = null)
         {
             if (zipStream == null)
@@ -66,9 +67,8 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 条目总数（含目录条目）。
-        /// </summary>
+        /// <summary>归档的全部条目数，含目录。</summary>
+        /// <exception cref="ObjectDisposedException">读取器已关闭。</exception>
         public int EntryCount
         {
             get
@@ -78,9 +78,9 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 按 zip 内顺序返回全部条目名（含目录条目，分隔符保持存储原样）。
-        /// </summary>
+        /// <summary>按归档顺序复制所有条目名。</summary>
+        /// <returns>包含目录的名称数组，保留条目名中的分隔符，关闭读取器后仍可用。</returns>
+        /// <exception cref="ObjectDisposedException">读取器已关闭。</exception>
         public string[] GetEntryNames()
         {
             ThrowIfDisposed();
@@ -95,19 +95,21 @@ namespace YLFramework.Compression
             return names;
         }
 
-        /// <summary>
-        /// 判断是否存在指定条目（比较不区分大小写）。
-        /// </summary>
+        /// <summary>检查归档中是否有指定名称的条目。</summary>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <returns>找到文件或目录条目时为 true。</returns>
+        /// <exception cref="ObjectDisposedException">读取器已关闭。</exception>
         public bool ContainsEntry(string entryName)
         {
             ThrowIfDisposed();
             return _zipFile.GetEntry(entryName) != null;
         }
 
-        /// <summary>
-        /// 获取条目元数据大小；不存在返回 false 且 size=0，存在时把负数或未知大小归为 0。
-        /// 不解压验证，也不根据条目是否为目录强制改写已记录的非负大小。
-        /// </summary>
+        /// <summary>查询条目声明的解压大小，不读取内容验证。</summary>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <param name="size">声明的字节数，缺失、未知或负值时为 0。</param>
+        /// <returns>存在条目时为 true，包含目录及大小未知的条目。</returns>
+        /// <exception cref="ObjectDisposedException">读取器已关闭。</exception>
         public bool TryGetEntrySize(string entryName, out long size)
         {
             ThrowIfDisposed();
@@ -123,10 +125,11 @@ namespace YLFramework.Compression
             return true;
         }
 
-        /// <summary>
-        /// 读取条目全部字节；条目不存在抛 FileNotFoundException（消息含条目名）。
-        /// 不应用 UnzipOptions 配额，整个结果保存在内存中；大条目可改用 OpenEntryStream 并自行限制读取量。
-        /// </summary>
+        /// <summary>将条目完整解压到内存，不使用批量解压配额。</summary>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <returns>由调用方持有的字节数组，关闭读取器后仍可使用。</returns>
+        /// <exception cref="FileNotFoundException">未找到指定条目。</exception>
+        /// <exception cref="ObjectDisposedException">读取器已关闭。</exception>
         public byte[] ReadEntryBytes(string entryName)
         {
             ThrowIfDisposed();
@@ -140,9 +143,11 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 尝试读取条目全部字节；条目不存在时返回 false 且 bytes 为 null。
-        /// </summary>
+        /// <summary>尝试将条目完整解压到内存，不使用批量解压配额。</summary>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <param name="bytes">成功时为完整的解压数据，未找到条目时为 null。</param>
+        /// <returns>读取成功时为 true，捕获 FileNotFoundException 时为 false，其他错误仍会传播。</returns>
+        /// <exception cref="ObjectDisposedException">读取器已关闭。</exception>
         public bool TryReadEntryBytes(string entryName, out byte[] bytes)
         {
             try
@@ -157,10 +162,11 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 打开条目流式读取句柄；条目不存在抛 FileNotFoundException。
-        /// 调用方必须先 Dispose 返回的流再 Dispose reader；reader 释放后该流失效。
-        /// </summary>
+        /// <summary>打开依赖当前归档的条目流，按需读取，读取量由调用方控制。</summary>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <returns>调用方必须先释放此流再关闭读取器，关闭读取器后不可再读。</returns>
+        /// <exception cref="FileNotFoundException">未找到指定条目。</exception>
+        /// <exception cref="ObjectDisposedException">读取器已关闭。</exception>
         public Stream OpenEntryStream(string entryName)
         {
             ThrowIfDisposed();
@@ -169,13 +175,13 @@ namespace YLFramework.Compression
             return _zipFile.GetInputStream(entry);
         }
 
-        /// <summary>
-        /// 解压单个条目到指定文件，返回 true 表示文件已写出；条目不存在、条目为目录、
-        /// 或 overwrite=false 且目标文件已存在时返回 false。父目录不存在则创建。
-        /// entryName 为 zip 内部条目路径（查找不区分大小写）；destFilePath 为调用方指定的最终文件路径，
-        /// 条目名不参与目标路径拼接；不限制该路径所属的目录，也不检查其上的符号链接或重解析点。
-        /// 写入采用"临时文件 + 成功后替换"（删除旧文件 + 改名，非原子）；改名失败可能丢失旧文件，临时文件会尝试清理。
-        /// </summary>
+        /// <summary>提取单个文件到指定路径，不套用批量解压配额。</summary>
+        /// <param name="entryName">归档内的条目名，查找时不区分大小写。</param>
+        /// <param name="destFilePath">调用方指定的最终文件路径，不与条目名拼接，按需创建父目录。</param>
+        /// <param name="overwrite">默认覆盖，设为 false 时保留已存在的文件。</param>
+        /// <returns>写出文件时为 true，条目缺失、为目录或跳过已有文件时为 false。</returns>
+        /// <remarks>请自行确认目标路径及链接。先写同目录临时文件，再删旧文件并改名，改名失败可能已失去旧文件。</remarks>
+        /// <exception cref="ObjectDisposedException">读取器已关闭。</exception>
         public bool ExtractEntry(string entryName, string destFilePath, bool overwrite = true)
         {
             ThrowIfDisposed();
@@ -219,20 +225,21 @@ namespace YLFramework.Compression
             return true;
         }
 
-        /// <summary>
-        /// 解压全部条目到指定目录，返回实际写出的文件数（不含目录条目与 overwrite=false 跳过的文件）。
-        /// 目录条目自动创建，父目录不存在则创建；overwrite=false 时已存在的文件跳过；
-        /// 进度按已处理字节/总字节回调（0..1，正常完成时最后一次必为 1）。
-        /// 解压前预扫描全部条目：配额预检查与字面子路径校验都发生在任何文件系统写入之前，命中抛
-        /// <see cref="InvalidDataException"/>（负数配额抛 <see cref="ArgumentOutOfRangeException"/>），
-        /// 此时目标目录不会被创建、不会写出任何文件。
-        /// 文件写出采用 <see cref="ExtractEntry"/> 相同的非原子替换；中途失败只尝试清理当前临时文件，不回滚已提交文件或目录。
-        /// 配额在拷贝期间按实际写出字节复核，跳过的已存在文件仍按元数据计入累计量。
-        /// </summary>
+        /// <summary>预检全部路径与配额后，逐项创建目录并解压文件。</summary>
+        /// <param name="destDirectory">由调用方控制的输出目录，预检查通过后按需创建。</param>
+        /// <param name="options">批量解压配额，null 表示不限制，解压期间请勿修改。</param>
+        /// <param name="overwrite">默认覆盖已有文件，设为 false 时跳过并按元数据计入进度。</param>
+        /// <param name="onProgress">可选的同步回调，按已处理字节与声明总量报告 0 到 1 的比例。抛错会中断解压。</param>
+        /// <returns>实际写出的文件数，不含目录与跳过的文件。</returns>
         /// <remarks>
-        /// 路径检查只比较规范化后的绝对子路径，不解析符号链接、重解析点或建立文件名白名单。
-        /// 调用方应使用受控的输出目录并避免解压期间外部改动；这不是文件系统隔离或来源认证。
+        /// <para>只检查规范化路径，不解析符号链接或重解析点。预检失败不创建目录，复制时再按实际字节复核配额。</para>
+        /// <para>正常结束时最后一次进度为 1，空包也通知一次。进度到达 1 时文件可能尚未改名，应以正常返回为准。</para>
+        /// <para>按 <see cref="ExtractEntry"/> 的方式逐文件替换。出错时尝试删除当前临时文件，不回滚已提交的文件和目录。</para>
         /// </remarks>
+        /// <exception cref="ArgumentNullException">目标目录为 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">任一配额为负数。</exception>
+        /// <exception cref="InvalidDataException">条目路径无效、越出目标目录或超出配额。</exception>
+        /// <exception cref="ObjectDisposedException">读取器已关闭。</exception>
         public int ExtractAll(string destDirectory, UnzipOptions options = null, bool overwrite = true, Action<float> onProgress = null)
         {
             ThrowIfDisposed();
@@ -249,6 +256,7 @@ namespace YLFramework.Compression
 
             long totalBytes = 0;
             long entryCount = 0;
+            // 目录也计入条目数。先检查整个归档，再创建目标目录，避免后面的非法路径导致前面的文件已落盘。
             foreach (ZipEntry entry in _zipFile)
             {
                 entryCount++;
@@ -321,6 +329,7 @@ namespace YLFramework.Compression
                         int read;
                         while ((read = entryStream.Read(buffer, 0, buffer.Length)) > 0)
                         {
+                            // 元数据可能低估实际大小，每次写入前再按剩余配额检查。累计量还包含按声明大小跳过的文件。
                             if (options != null && options.MaxEntryUncompressedBytes > 0 && read > options.MaxEntryUncompressedBytes - entryWritten)
                             {
                                 throw new InvalidDataException("zip 条目实际解压大小超过限制：" + entry.Name + "。");
@@ -351,6 +360,7 @@ namespace YLFramework.Compression
                 writtenCount++;
             }
 
+            // 空归档没有可用的分母，声明总量偏大时也可能未报满进度，两种情况都在全部提交后补报。
             if (onProgress != null && (totalBytes == 0 || processedBytes < totalBytes))
             {
                 onProgress(1f);

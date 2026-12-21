@@ -25,7 +25,7 @@ namespace YLFramework.Events
     }
 
     /// <summary>
-    /// 回调句柄。每次构造独立持有一次注销责任，赋值和接口转换共享同一释放状态。
+    /// 用回调执行注销操作。每次构造互相独立，复制引用或转为接口后仍共享原句柄的释放状态。
     /// </summary>
     public sealed class CallbackUnregister : IUnregister
     {
@@ -37,7 +37,7 @@ namespace YLFramework.Events
         }
 
         /// <summary>
-        /// 创建回调句柄。
+        /// 将注销动作和释放策略绑定到一个独立句柄。
         /// </summary>
         /// <param name="callback">注销时执行的回调，可为 null（是否允许取决于 <paramref name="mode"/>）。</param>
         /// <param name="mode">回调释放时机，默认 AfterSuccess。</param>
@@ -50,6 +50,7 @@ namespace YLFramework.Events
         /// 按释放时机调用并清空回调。执行中重入为空操作。
         /// StrictAfterSuccess 对已清空的句柄会抛出 NullReferenceException，其余模式为空操作。
         /// </summary>
+        /// <exception cref="NullReferenceException">严格模式下回调为 null，或已成功注销后再次调用。</exception>
         public void Unregister() => _state.Unregister();
     }
 

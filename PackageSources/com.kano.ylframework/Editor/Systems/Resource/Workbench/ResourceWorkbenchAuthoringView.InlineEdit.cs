@@ -102,6 +102,7 @@ namespace YLFramework.Editor.Resource
             UpdateInlineLabels(detail, canEditAssets);
             detail.AddressEditor.style.display = canEditAssets ? DisplayStyle.Flex : DisplayStyle.None;
             detail.AddressEditor.SetEnabled(canEditAssets);
+            // 没有本地编辑时跟随登记值。保留草稿的同时保留原地址，才能在外部修改后提示冲突。
             if (detail.AddressInput.value == detail.BaselineAddress)
             {
                 AcceptRegisteredAddress(detail, row.Address);
@@ -340,6 +341,7 @@ namespace YLFramework.Editor.Resource
             var row = detail.Row;
             var selectedLabels = new HashSet<string>(row.Labels, StringComparer.Ordinal);
             var labels = canEdit ? _query.Labels.Concat(row.Labels).Distinct(StringComparer.Ordinal) : row.Labels;
+            // 已挂载标签排在前面。复用同名按钮并调整顺序，切换标签时才能保留键盘焦点。
             var ordered = labels.OrderByDescending(selectedLabels.Contains).ThenBy(label => label, StringComparer.Ordinal)
                 .ToArray();
             var available = new HashSet<string>(ordered, StringComparer.Ordinal);
@@ -556,6 +558,7 @@ namespace YLFramework.Editor.Resource
 
             try
             {
+                // 行来自上一次刷新。提交时重新读取登记，防止用旧行覆盖外部修改或重新创建已被移除的条目。
                 edit.RequiresExistingEntry = true;
                 var draft = ResourceEntryEdits.Capture(_settings, new[] { row.AssetGuid });
                 var registered = draft.Selection.SingleOrDefault();

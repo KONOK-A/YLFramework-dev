@@ -6,12 +6,10 @@ using UnityEngine;
 
 namespace YLFramework.Core.RoslynAnalyzers
 {
-    /// <summary>
-    /// 标记只可在方法借用窗口使用的类型，YL0005 默认对显式 field/property 的持有报告 Warning。
-    /// 检查数组、已知真实值容器及自有泛型实例值槽，不将签名、delegate/event、phantom 或 static-only wrapper 当持有。
-    /// 参数/返回/局部/typeof 不做逃逸分析；仅实际 Core 参数池与 request owner 成员有窄形态豁免。
-    /// </summary>
-    /// <remarks>标记本身不管理借用期限、回收或引用失效；这些仍由类型实现及其调用方负责。</remarks>
+    /// <summary>标记只在方法内借用的类型。YL0005 默认对通过显式字段或属性保存该类型的行为发出警告。</summary>
+    /// <remarks>检查数组、已知容器和自定义泛型的实际实例存储。仅出现在签名、委托、事件或无实例存储的类型参数中不算持有。
+    /// 分析器不追踪局部变量、参数或返回值的后续去向。仅特定的 Core 参数池和在途请求成员有豁免。
+    /// 借用期限和回收由实际实现及调用方负责。</remarks>
     public class MethodLocalOnlyAttribute : Attribute
     {
 

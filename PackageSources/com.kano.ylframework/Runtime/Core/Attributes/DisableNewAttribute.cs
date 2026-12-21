@@ -7,11 +7,9 @@ using UnityEngine;
 namespace YLFramework.Core.RoslynAnalyzers
 {
 
-    /// <summary>
-    /// 声明应经正式工厂创建的类型，YL0004 默认对外部 new、目标类型 new() 及确定的类约束 new T 报告 Warning。
-    /// 标记类型自身及其词法嵌套实现可构造自身；派生类型或同程序集不是通用豁免。
-    /// 不追反射、Activator、object 擦除或无约束泛型工厂，不提供运行时访问控制。
-    /// </summary>
+    /// <summary>要求使用工厂创建实例。YL0004 默认对类型外部的 new、目标类型 new() 和可确定类约束的 new T() 发出警告。</summary>
+    /// <remarks>类型自身及其词法嵌套实现可构造自身。仅继承该类型或位于同一程序集不会获得豁免。
+    /// 分析器不追踪反射、Activator 或无约束泛型工厂，标记不改变运行时访问权限。</remarks>
     public class DisableNewAttribute : Attribute
     {
 

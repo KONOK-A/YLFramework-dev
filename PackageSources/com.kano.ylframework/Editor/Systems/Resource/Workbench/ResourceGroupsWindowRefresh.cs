@@ -74,8 +74,7 @@ namespace YLFramework.Editor.Resource
 
                 try
                 {
-                    // Keep the guard active through tree rebuilds. A reentrant notification may queue
-                    // a different Settings before its callbacks have been restored.
+                    // 树重建也可能触发通知并排入另一份 Settings。处理完整个队列后再恢复官方回调。
                     for (int i = 0; i < _refreshQueue.Count; i++)
                     {
                         RefreshSafely(_refreshQueue[i]);
@@ -108,8 +107,7 @@ namespace YLFramework.Editor.Resource
                     return;
                 }
 
-                // An observer of one Settings may notify another Settings whose Groups window can
-                // save every dirty asset. Inspect only the instances the SDK actually dispatches.
+                // SDK 先发全局通知，再发实例通知。监听者可能联动另一份 Settings，要在其 Groups 回调保存脏资产前拦截。
                 SuppressGroups(source);
                 if (_protectedSettings.Contains(source))
                 {
@@ -125,8 +123,7 @@ namespace YLFramework.Editor.Resource
                     return;
                 }
 
-                // Replace only the official Groups callbacks. Other listeners retain their identities, even
-                // during reentrant events and changes to the SDK's public delegate inside an observer.
+                // 只替换官方 Groups 回调，保留其他监听者的委托身份，允许它们在嵌套通知期间照常增删订阅。
                 ModificationCallback updated = null;
                 foreach (ModificationCallback callback in callbacks)
                 {
@@ -163,8 +160,7 @@ namespace YLFramework.Editor.Resource
                         ReferenceEquals(handler.Settings, settings))
                     {
                         changed = true;
-                        // Reopening can register the same editor again. Only the newest live registration
-                        // survives, and an observer's changes to the rest of the chain are kept in place.
+                        // 窗口重开后可能重新注册同一编辑器。倒序只恢复仍有效且未登记的回调，保留其余订阅的现有顺序。
                         if (settings && IsRegisteredEditor(settings, handler.Original.Target) && registered.Add(handler.Original))
                         {
                             restored = handler.Original + restored;
@@ -279,7 +275,7 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
-            // Reload can save if the sort state is stale. Only these verified Groups implementations can be rebuilt here.
+            // 排序记录过期时 Reload 可能保存资产。仅在核实过的版本上继续检查树状态，未知版本保留当前显示。
             string version = PackageInfo.FindForAssembly(_addressablesAssembly)?.version;
             if ((version != "1.29.0" && version != "5.0.0") ||
                 _editorSettings == null || _entryTree == null || _editorWindow == null || _windowEditor == null ||
@@ -301,7 +297,7 @@ namespace YLFramework.Editor.Resource
 
         private static bool IsRegisteredEditor(AddressableAssetSettings settings, object editor)
         {
-            // m_Settings has not yet been assigned when OnEnable first registers the editor.
+            // OnEnable 首次登记时可能尚未赋值 m_Settings，还需用窗口反向引用确认该编辑器仍在使用。
             var owner = _editorSettings?.GetValue(editor) as AddressableAssetSettings;
             return (!owner || owner == settings) && _modificationRegistered?.GetValue(editor) is true &&
                 _editorWindow?.GetValue(editor) is EditorWindow window && window &&
@@ -318,7 +314,7 @@ namespace YLFramework.Editor.Resource
                     return false;
                 }
 
-                // The public SDK getters may generate a missing GUID/name or resolve a missing owner.
+                // SDK 的公开属性可能补建缺失的 GUID、名称或归属。这里只读取已序列化的身份。
                 using var serialized = new SerializedObject(group);
                 string guid = serialized.FindProperty("m_GUID")?.stringValue;
                 string name = serialized.FindProperty("m_GroupName")?.stringValue;
@@ -367,8 +363,7 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
-            // The SDK reuses implicitly resolved entries from this cache during Reload. Fresh implicit
-            // entries avoid firing EntryModified when a folder's child address has changed.
+            // Reload 会复用缓存中的隐式条目。重建前先清缓存，避免更新文件夹成员地址时又触发 EntryModified。
             ClearLookup(settings);
             _reload.Invoke(editor, null);
             window.Repaint();

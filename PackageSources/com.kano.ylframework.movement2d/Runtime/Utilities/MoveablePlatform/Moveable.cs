@@ -9,8 +9,10 @@ namespace YLFramework.Platform2D
 
     /// <summary>在固定更新中沿世界坐标折线路径移动对象。</summary>
     /// <remarks>
-    /// 路径初始化时复制运行快照，直接修改公开集合或节点 Transform 不会同步当前快照。
-    /// UnscaledTime 只改变固定步长的取值，不改变更新回调；停用组件不会自动 Stop 或重置计时。
+    /// 默认在 Awake 启动。路径初始化时复制运行快照，直接修改公开集合或节点 Transform 不会同步当前快照。
+    /// UnscaledTime 只改变固定步长的取值。停用保留进度，复用对象前如需重置请调用 <see cref="Stop"/>。
+    /// <para>各事件同步执行，回调抛错会中断当前调用，已提交的状态不回滚。运行时监听由订阅方解除。</para>
+    /// <para>调用 AddPosition、RemovePosition 或 ClearPosition 会立即按当前来源重建，失败时记录错误并取消运行，不触发停止通知。需要先验证再换路时使用 SetPath。</para>
     /// </remarks>
     public class Moveable : MonoBehaviour
     {
@@ -59,7 +61,8 @@ namespace YLFramework.Platform2D
 
         #region 属性
 
-        /// <summary>沿路径移动的每秒距离；运行中变为非正数或非有限值会停止移动。</summary>
+        /// <summary>沿路径移动的速度，单位为世界单位/秒，须为有限正值。移动时发现非法速度会停止。</summary>
+        /// <remarks>进度根据已累计时间和当前速度计算。中途改速可能使目标位置跳变。</remarks>
         public float Speed
         {
             get
@@ -101,7 +104,7 @@ namespace YLFramework.Platform2D
             get => updateMode; set => updateMode = value;
         }
 
-        /// <summary>每次 Run 后首次移动前等待的秒数，暂停期间不累计。</summary>
+        /// <summary>移动前的等待秒数，须为有限非负值。暂停期间不累计，达到延迟后的下一个固定更新才推进路径。</summary>
         public float Delay
         {
             get
@@ -118,7 +121,7 @@ namespace YLFramework.Platform2D
         public bool IsRunning => _isRunning;
 
         /// <summary>运行或暂停时返回快照总长度，未启动时按配置节点估算。</summary>
-        /// <remarks>路径源无效时返回零；读取不会替换运行快照。</remarks>
+        /// <remarks>以世界单位计。未启动且节点缺失或坐标无效时返回零，距离累加溢出时可能为正无穷。读取不会替换运行快照。</remarks>
         public float Distance
         {
             get
@@ -142,7 +145,7 @@ namespace YLFramework.Platform2D
             }
         }
 
-        /// <summary>按当前路径源长度和速度估算的单程秒数，不含启动延迟；速度无效时返回零。</summary>
+        /// <summary>用 <see cref="Distance"/> 和当前速度估算单程秒数，不含启动延迟。速度无效时返回零。</summary>
         public float Time => speed > 0 && !float.IsInfinity(speed) ? Distance / speed : 0;
 
 
@@ -150,12 +153,13 @@ namespace YLFramework.Platform2D
 
         #region 事件
 
-        /// <summary>Run 成功建立路径并标记运行后触发，不表示已经提交了首个位置。</summary>
+        /// <summary>Run 或 SetPath 成功启动后同步通知。此时计时已归零，尚未提交首个目标位置。</summary>
         [Header("开始移动时触发")]
         [Tooltip("开始移动时触发")]
         public UnityEvent onStartRun;
 
-        /// <summary>提交位置前触发，参数是目标世界位置，不是速度或位移。</summary>
+        /// <summary>提交位置前通知目标世界坐标。回调中停止、换路或停用组件都会阻止本轮提交。</summary>
+        /// <remarks>通知时已累计本步时间。即使回调内立即重新启用组件，本次目标仍会被丢弃。</remarks>
         [Header("移动时触发")]
         [Tooltip("移动时触发")]
         public Vector3UnityEvent onMove;
@@ -174,7 +178,7 @@ namespace YLFramework.Platform2D
 
         #region 生命周期
 
-        /// <summary>启用自动运行配置时，在唤醒阶段请求启动路径。</summary>
+        /// <summary>默认在 Awake 启动路径。重写时应先准备路径及依赖，再调用基类以保留自动启动。</summary>
         protected virtual void Awake()
         {
             if (runOnAwake)
@@ -183,7 +187,7 @@ namespace YLFramework.Platform2D
             }
         }
 
-        /// <summary>运行时先累计启动延迟，延迟满足后推进路径移动。</summary>
+        /// <summary>按选定的固定步长累计延迟或推进移动。重写时每个物理步调用一次基类以保留路径驱动。</summary>
         protected virtual void FixedUpdate()
         {
             if (!_isRunning)
@@ -305,6 +309,7 @@ namespace YLFramework.Platform2D
                     break;
             }
 
+            // 用累计时间换算整条路径的进度，再按各段长度插值。改变速度会同时改变此前累计时间对应的路程。
             float t = MoveablePath.Progress(_timer, _path.Distance / speed, moveType);
 
             Vector3 target = GetPosition(t);
@@ -323,14 +328,15 @@ namespace YLFramework.Platform2D
             }
         }
 
-        /// <summary>提交目标位置的扩展入口，默认直接写入 Transform 的世界位置。</summary>
+        /// <summary>在 onMove 通知后提交目标世界位置。重写时可调用基类直接设置 Transform，或自行完成位置提交。</summary>
         /// <param name="target">本次计算出的目标世界位置。</param>
         protected virtual void Move(Vector3 target)
         {
             transform.position = target;
         }
 
-        /// <summary>未运行时重建路径并从零计时启动；对暂停中的路径调用也会重新开始。</summary>
+        /// <summary>未运行时重建路径并从零计时启动。暂停中调用也会重新开始，运行中调用无操作。</summary>
+        /// <remarks>路径、速度或延迟无效时记录错误并取消运行。恢复暂停进度请使用 <see cref="Pause"/>。</remarks>
         public void Run()
         {
             if (_isRunning)
@@ -347,6 +353,10 @@ namespace YLFramework.Platform2D
         }
 
         /// <summary>校验并替换整条世界坐标路径，从零开始计时。参数无效时原路径继续运行。</summary>
+        /// <param name="points">按行进顺序排列的世界坐标，至少一个，允许重合。复制列表，不持有传入的集合。</param>
+        /// <remarks>成功时切换到坐标来源并触发 onStartRun。单点或总长度为零时，在延迟结束后定位并停止。</remarks>
+        /// <exception cref="ArgumentNullException">坐标列表为 null。</exception>
+        /// <exception cref="ArgumentException">路径为空、坐标非有限或总长溢出，或当前速度、延迟不合法。</exception>
         public void SetPath(IReadOnlyList<Vector3> points)
         {
             if (points == null)
@@ -363,6 +373,10 @@ namespace YLFramework.Platform2D
         }
 
         /// <summary>复制节点引用并一次读取世界位置，校验成功后替换整条路径并重新启动。</summary>
+        /// <param name="points">至少一个有效节点。保留节点引用供下次重建，当前快照不跟随节点移动。</param>
+        /// <remarks>验证失败时保留原路径及进度。成功时切换到 Transform 来源并触发 onStartRun。</remarks>
+        /// <exception cref="ArgumentNullException">节点列表为 null。</exception>
+        /// <exception cref="ArgumentException">路径为空、节点缺失、世界坐标非有限或总长溢出，或当前速度、延迟不合法。</exception>
         public void SetPath(IReadOnlyList<Transform> points)
         {
             if (points == null)
@@ -390,6 +404,7 @@ namespace YLFramework.Platform2D
 
         private MoveablePath BuildPath(List<Vector3> points)
         {
+            // TryBuild 会先清空接收者。整条换路先构建候选快照，避免失败时破坏正在移动的路径。
             var path = new MoveablePath();
             if (!ValidateTiming(out var error) || !path.TryBuild(points, out error))
             {

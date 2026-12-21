@@ -142,6 +142,7 @@ namespace YLFramework.Editor.Resource
             UpdateValidationStatus();
             _problems.style.display = _isResultOpen && _issues != null ? DisplayStyle.Flex : DisplayStyle.None;
             _problems.Q<Button>("workbench-result-recheck").style.display = _isValidationStale ? DisplayStyle.Flex : DisplayStyle.None;
+            // 配置变化后，原位置可能已对应其他条目。保留过期提示，重新检查前隐藏旧的定位入口。
             var showList = !_isValidationStale && _issues?.Count > 0;
             _issueList.style.display = showList ? DisplayStyle.Flex : DisplayStyle.None;
             if (_isResultOpen && _isValidationStale && wasInspectingIssue)

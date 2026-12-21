@@ -36,6 +36,7 @@ namespace YLFramework.Editor.Resource
                     _isConfigurationStale = false;
                 }
 
+                // 定时检查不遍历全部发布键。无输入变化时沿用上次完整检查的展示结果，用户确认构建时仍会重查。
                 var checks = state.Checks.Select(check =>
                     check.Kind == BuildCheckKind.Configuration ? _configuredCheck ?? check : check).ToArray();
                 if (validateConfiguration || _renderedChecks == null || _isRenderedConfigurationStale != _isConfigurationStale ||

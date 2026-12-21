@@ -18,18 +18,31 @@ namespace YLFramework.Resource
     public interface IResourceContentExtension
     {
         /// <summary>校验所选清单的描述、目录和必需内容，直到验证结束都不能提供业务资源。</summary>
+        /// <param name="manifest">本轮已验签、待预检的候选清单。</param>
+        /// <param name="files">借用的文件视图。只使用已经验证的文件，不接管主包持有的句柄。</param>
+        /// <param name="locator">从候选目录创建的本地定位器，尚未用于正式初始化。</param>
+        /// <param name="cancellation">启动取消信号，取消或失败时实现方清理尚未交付的资源。</param>
+        /// <returns>交由主包管理的非空扩展会话。失败应通过任务报告，不能提前开放业务访问。</returns>
         Task<IResourceContentExtensionSession> VerifyStartupAsync(ResourceContentManifest manifest,
             ResourceContentFiles files, IResourceLocator locator, CancellationToken cancellation);
     }
 
     /// <summary>一次通过预检的扩展会话，接入主包的唯一 Catalog 与路由。</summary>
+    /// <remarks>提交版本前放弃候选或启动失败时，主包释放本次会话。版本提交后，会话随当前进程保留，停止资源服务也不会卸载它。</remarks>
     public interface IResourceContentExtensionSession : IDisposable
     {
         /// <summary>返回扩展节点对应的已签密文传输路由。普通节点返回 null。</summary>
+        /// <param name="location">目录中待核对的资源位置。</param>
+        /// <returns>对应的签名密文制品路由，非扩展节点为 null。</returns>
         string GetCiphertextRoute(IResourceLocation location);
-        /// <summary>在官方初始化完成后核对 Provider 并开放扩展。启动失败时主包会释放该会话。</summary>
+        /// <summary>在 Addressables 初始化完成、版本提交前核对 Provider，并将扩展接到实际使用的目录。</summary>
+        /// <param name="officialLocator">官方实际初始化后、已经与预检结果核对的定位器。</param>
+        /// <param name="checkUnchanged">由主包提供，供扩展核对固定路由和官方配置是否仍然有效。</param>
         void Attach(IResourceLocator officialLocator, Action checkUnchanged);
         /// <summary>只转换当前扩展拥有的 Catalog 节点。</summary>
+        /// <param name="location">官方请求解析的资源位置。</param>
+        /// <param name="internalId">成功时为扩展提供的内部标识。返回 false 时主包忽略此值并继续解析。</param>
+        /// <returns>已提供该节点的转换结果时为 true，普通节点返回 false。</returns>
         bool TryTransform(IResourceLocation location, out string internalId);
     }
 
@@ -53,6 +66,10 @@ namespace YLFramework.Resource
         }
 
         /// <summary>取得本次会话已验证且在本地可读的制品路径。</summary>
+        /// <param name="route">签名清单中的精确逻辑路由。</param>
+        /// <returns>本轮文件视图持有的本地路径，不会触发下载。</returns>
+        /// <exception cref="ResourceException">文件尚未准备、路由不存在或视图已关闭。</exception>
+        /// <exception cref="ArgumentNullException">视图打开时传入 null 路由。</exception>
         public string GetPath(string route)
         {
             if (!TryGetPath(route, out var path))
@@ -61,6 +78,10 @@ namespace YLFramework.Resource
         }
 
         /// <summary>判断当前会话是否已经准备并锁定这个签名制品。</summary>
+        /// <param name="route">签名清单中的精确逻辑路由。</param>
+        /// <param name="path">成功时为本地文件路径，失败时为 null。</param>
+        /// <returns>当前视图持有该文件时为 true，视图已关闭或文件未准备时为 false。</returns>
+        /// <exception cref="ArgumentNullException">视图打开时传入 null 路由。</exception>
         public bool TryGetPath(string route, out string path)
         {
             lock (_gate)
@@ -87,6 +108,10 @@ namespace YLFramework.Resource
         }
 
         /// <summary>取得独立的只读流，由调用方关闭。</summary>
+        /// <param name="route">已验证并准备好的制品路由。</param>
+        /// <returns>调用方负责释放的只读流，关闭它不影响会话自身持有的文件。</returns>
+        /// <exception cref="ResourceException">无法从当前文件视图取得对应路径。</exception>
+        /// <exception cref="ArgumentNullException">视图打开时传入 null 路由。</exception>
         public FileStream OpenRead(string route)
         {
             lock (_gate)
@@ -278,7 +303,7 @@ namespace YLFramework.Resource
 
         internal static (long Length, ulong File, uint Volume, ulong Created, ulong Written) ReadFileStamp(string path)
         {
-            // Zero desired access permits metadata observation even while the owner has an exclusive handle.
+            // 只读元数据，不请求文件内容访问权，这样在所有者独占文件时也能观察其状态。
             using var file = OpenChecked(path, false, 0, ShareRead | ShareWrite | ShareDelete);
             return ReadFileStamp(file);
         }

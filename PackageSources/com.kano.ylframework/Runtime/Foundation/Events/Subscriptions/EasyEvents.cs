@@ -5,13 +5,11 @@ using YLFramework.Singletons;
 
 namespace YLFramework.Events
 {
-    /// <summary>
-    /// 按类型存储一组事件实例的集合（类型 → 事件）。
-    /// 实例版可用于子系统内部；静态入口维护一个全局实例，
-    /// 每次进入 Play 会话时通过 Singleton 重置机制终结标准事件的旧代次并清空映射，
-    /// 避免 Domain Reload disabled 时旧监听残留到下一次 Play。
-    /// 会话运行期内有意注册的全局事件不会被清空。
-    /// </summary>
+    /// <summary>按类型各保存一个事件实例。用实例方法隔离各子系统，用静态方法访问全局集合。</summary>
+    /// <remarks>
+    /// 集合通过无参构造函数创建事件。仍在集合中时只借用实例，不应将它归池或永久关闭。
+    /// 切换 Play 会话时，全局集合会结束标准通道的旧分发并清除监听和映射。独立集合由创建方清理。
+    /// </remarks>
     public class EasyEvents
     {
         private static readonly EasyEvents _globalEasyEvents = new();
@@ -19,15 +17,15 @@ namespace YLFramework.Events
         /// <summary>为全局事件集合登记 Play 会话重置入口。</summary>
         static EasyEvents()
         {
-            // Domain Reload disabled 时静态字段会跨 Play 会话保留，
-            // 保持全局容器实例，结束旧事件代次，不把其 owned event 归入池。
+            // 禁用域重载时全局容器仍在。只清理上轮事件，不能把用 new 创建的事件归入对象池。
             SingletonSessionState.RegisterSessionReset(ClearGlobalEvents);
         }
 
         /// <summary>
         /// 获取全局集合中已注册的事件；类型未注册时返回 default。
         /// </summary>
-        /// <typeparam name="T">事件类型。</typeparam>
+        /// <typeparam name="T">注册时使用的事件类型，按类型精确查找。</typeparam>
+        /// <returns>已注册的全局事件，尚未注册时为该类型的默认值。</returns>
         public static T Get<T>() where T : IEasyEvent, new()
         {
             return _globalEasyEvents.GetEvent<T>();
@@ -36,7 +34,7 @@ namespace YLFramework.Events
         /// <summary>
         /// 向全局集合注册一个事件类型；同一类型重复注册会被忽略。
         /// </summary>
-        /// <typeparam name="T">事件类型。</typeparam>
+        /// <typeparam name="T">缺少登记时由全局集合调用无参构造函数创建的事件类型。</typeparam>
         public static void Register<T>() where T : IEasyEvent, new()
         {
             _globalEasyEvents.AddEvent<T>();
@@ -61,7 +59,7 @@ namespace YLFramework.Events
         /// <summary>
         /// 添加一个事件实例；同一类型已存在时忽略本次添加（不抛异常）。
         /// </summary>
-        /// <typeparam name="T">事件类型。</typeparam>
+        /// <typeparam name="T">由当前集合按需构造并登记的事件类型。</typeparam>
         public void AddEvent<T>() where T : IEasyEvent, new()
         {
             var eventType = typeof(T);
@@ -74,7 +72,8 @@ namespace YLFramework.Events
         /// <summary>
         /// 获取已注册的事件实例；类型不存在时返回 default。
         /// </summary>
-        /// <typeparam name="T">事件类型。</typeparam>
+        /// <typeparam name="T">在当前集合中按原注册类型查找的事件。</typeparam>
+        /// <returns>本集合保存的事件，缺少映射时为该类型的默认值。</returns>
         public T GetEvent<T>() where T : IEasyEvent, new()
         {
             return _eventTypeDict.TryGetValue(typeof(T), out var e) ? (T)e : default;
@@ -83,7 +82,8 @@ namespace YLFramework.Events
         /// <summary>
         /// 获取已注册的事件实例，不存在时创建并保存。
         /// </summary>
-        /// <typeparam name="T">事件类型。</typeparam>
+        /// <typeparam name="T">要借用的事件类型，缺失时调用无参构造函数。</typeparam>
+        /// <returns>已有事件或本次新建并登记的事件。</returns>
         public T GetOrAddEvent<T>() where T : IEasyEvent, new()
         {
             var eventType = typeof(T);
@@ -100,7 +100,7 @@ namespace YLFramework.Events
         /// <summary>
         /// 移除指定类型的事件映射，不注销其监听或回收实例；持有该事件的调用方仍可继续使用它。
         /// </summary>
-        /// <typeparam name="T">事件类型。</typeparam>
+        /// <typeparam name="T">要从当前集合中移除的注册类型。</typeparam>
         /// <returns>存在并被移除时返回 true。</returns>
         public bool Remove<T>() where T : IEasyEvent, new()
         {
@@ -116,9 +116,10 @@ namespace YLFramework.Events
         }
 
         /// <summary>
-        /// 摘除本轮映射并逐项注销监听；不回收实例、不截断普通在途快照。
+        /// 清除现有映射并逐项注销监听。实例不会回池，已开始的普通通知仍可继续。
         /// 全部尝试后报告清理异常，重入新增的映射保留。
         /// </summary>
+        /// <exception cref="AggregateException">多项清理失败。仅一项失败时直接抛出原异常。</exception>
         public void ClearListeners()
         {
             ClearListeners(false);

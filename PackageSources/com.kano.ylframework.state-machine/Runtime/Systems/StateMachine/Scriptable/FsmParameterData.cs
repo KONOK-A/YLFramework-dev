@@ -30,7 +30,8 @@ namespace YLFramework.StateMachine
         /// <summary>参数的语义类型。</summary>
         public ParameterType parameterType;
 
-        /// <summary>Value 提交新值后同步调用；任一订阅者抛错会中断后续通知。</summary>
+        /// <summary><see cref="Value"/> 提交新值后按订阅顺序同步通知，处理器抛错会中断后续通知。</summary>
+        /// <remarks>观察运行值请订阅活动克隆上的参数，通知中可能已发生状态切换。停止观察时自行退订，释放实例时会清空订阅。</remarks>
         public event Action ValueChanged;
 
         /// <summary>实例初始化时由参数名称计算的运行时查找键。</summary>

@@ -1,11 +1,8 @@
 namespace YLFramework.Pooling
 {
-    /// <summary>
-    /// Runtime 领域对象的生命周期接口，实现该接口不等于实例必定进入缓存。
-    /// SafeObjectPool 取得时清除回收标记再调用 <see cref="OnAllocate"/>；
-    /// 归还先进入内核转换态并标记 <see cref="IsRecycled"/>，再调用 <see cref="OnRecycle"/>。
-    /// 回调失败时对象永久隔离并传播异常，不回滚为可重试状态。
-    /// </summary>
+    /// <summary>定义对象在借出和归还时的准备与清理回调。完成清理后，池仍可选择不缓存对象。</summary>
+    /// <remarks>SafeObjectPool 借出前清除 <see cref="IsRecycled"/> 标记再调用 <see cref="OnAllocate"/>，
+    /// 归还时则先设置标记再调用 <see cref="OnRecycle"/>。回调失败会传播异常，该对象不再参与复用。</remarks>
     public interface IOfPool
     {
         /// <summary>
@@ -22,7 +19,7 @@ namespace YLFramework.Pooling
         void OnRecycle();
 
         /// <summary>
-        /// 领域可观察的回收状态，不表示真实池所有权或租用代次。
+        /// 池维护的回收标记。无法据此判断对象属于哪个池，也不能区分它的多次借用。
         /// </summary>
         bool IsRecycled
         {

@@ -2,10 +2,7 @@ using YLFramework.Pooling;
 
 namespace YLFramework.Events
 {
-    /// <summary>
-    /// 轻量事件契约：提供类型擦除的无参注册入口与统一注销。
-    /// 带参数的事件额外提供对应的强类型 Register / Unregister / Trigger 方法（见各 EasyEvent 变体）。
-    /// </summary>
+    /// <summary>通过无参入口观察事件并统一解除监听。带参监听和发送入口由各具体事件类型提供。</summary>
     public interface IEasyEvent : IEventSource, IOfPool, IPoolType
     {
         /// <summary>

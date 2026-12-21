@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace YLFramework.Core
 {
-    /// <summary>通过显式 Core provider 加载场景；只管理本 Controller 的在途请求，不拥有成功场景的卸载权。</summary>
+    /// <summary>通过已绑定的资源服务加载场景。控制器只跟踪尚未完成的请求，成功后的场景卸载由应用管理。</summary>
     /// <remarks>主线程使用。完成后调用方负责消费/释放原请求；退出会取消并释放仍在途的请求，不能回滚原生 Single。</remarks>
     public sealed class SceneController : Controller
     {
@@ -30,7 +30,7 @@ namespace YLFramework.Core
         private object _registration;
         private int _threadId;
 
-        /// <summary>为本次 Module 注册建立新的身份与线程约束，不延用上次注册的加载意图。</summary>
+        /// <summary>记录模块注册时的线程并生成本次注册标记，防止旧请求在重新注册后继续交付。</summary>
         protected override void OnInit()
         {
             CheckThread();
@@ -43,7 +43,15 @@ namespace YLFramework.Core
             _registration = new object();
         }
 
-        /// <summary>使用当前 Module.ProjectName；address 必须是后端目录中登记的地址或显式别名。</summary>
+        /// <summary>使用所属模块当前的资源项目提交场景加载。</summary>
+        /// <param name="address">项目内登记的场景地址或显式别名，不能为 null 或空白。</param>
+        /// <param name="mode">默认 Single 替换原场景，Additive 追加场景。</param>
+        /// <returns>Provider 返回的原请求。完成后由调用方领取结果并释放请求。</returns>
+        /// <exception cref="ArgumentException">项目标识或地址为空白或 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">加载方式无效。</exception>
+        /// <exception cref="CoreResourceException">未绑定 Provider，或此控制器已有同项目同地址的在途请求。</exception>
+        /// <exception cref="InvalidOperationException">线程或登记无效，或交付前请求已失效。</exception>
+        /// <exception cref="AggregateException">提交出错且清理也失败。</exception>
         public CoreResourceRequest<CoreSceneResult> LoadSceneAsync(string address, LoadSceneMode mode = LoadSceneMode.Single)
         {
             var owner = RequireOwner();
@@ -53,7 +61,16 @@ namespace YLFramework.Core
             return LoadSceneAsync(project, address, mode);
         }
 
-        /// <summary>提交新的加载意图；相同项目/地址在本实例仍在途时拒绝，不跨 owner 合并或按短名复用场景。</summary>
+        /// <summary>按显式项目和地址加载场景。只拒绝本控制器内同项目同地址的在途请求，不按短名称合并。</summary>
+        /// <param name="projectId">显式指定的资源项目，不读取模块默认项目。</param>
+        /// <param name="address">项目内登记的场景地址或显式别名。</param>
+        /// <param name="mode">默认 Single 替换原场景，Additive 追加场景。两种模式共用同一去重键。</param>
+        /// <returns>Provider 返回的原请求。完成后由调用方领取结果并释放请求。</returns>
+        /// <exception cref="ArgumentException">项目标识或地址为空白或 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">加载方式无效。</exception>
+        /// <exception cref="CoreResourceException">未绑定 Provider 或同项目同地址的请求尚未结束。</exception>
+        /// <exception cref="InvalidOperationException">线程或登记无效，或交付前请求已失效。</exception>
+        /// <exception cref="AggregateException">提交出错且清理也失败。</exception>
         public CoreResourceRequest<CoreSceneResult> LoadSceneAsync(string projectId, string address,
             LoadSceneMode mode = LoadSceneMode.Single)
         {
@@ -127,7 +144,9 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>结束调用时的在途快照；取消回调中新提交的请求不属于旧快照。逐项收尾，失败汇总报告。</summary>
+        /// <summary>逐一取消并清理调用时尚未完成的请求，最后汇总异常。取消回调中新建的请求不受影响。</summary>
+        /// <exception cref="InvalidOperationException">未在登记线程调用。</exception>
+        /// <exception cref="AggregateException">退订、取消或释放请求时发生错误。</exception>
         public void CancelPendingLoads()
         {
             CheckThread();

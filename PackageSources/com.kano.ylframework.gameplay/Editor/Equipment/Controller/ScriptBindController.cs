@@ -15,11 +15,15 @@ namespace YLFramework.Editor.Equipment
         private static void Initialize() => EditorApplication.delayCall += RefreshBindings;
 
         /// <summary>判断类型是否为可用 public 无参构造创建的普通 IEquipment 类，排除 Unity 对象与开放泛型。</summary>
+        /// <param name="type">候选运行类型，允许传入 null。</param>
+        /// <returns>可作为 Script 装备实例化时为 true。空值、抽象类或不符合构造条件时返回 false。</returns>
         public static bool IsEquipmentType(Type type) =>
             type != null && type.IsClass && !typeof(UnityEngine.Object).IsAssignableFrom(type) &&
             DomainTypeRules.CanBind(typeof(IEquipment), type);
 
-        /// <summary>查找与给定非空类型完全匹配的脚本 GUID，未找到时返回空字符串。</summary>
+        /// <summary>按类型名查找脚本，再核对 MonoScript 对应的实际类型。</summary>
+        /// <param name="type">要定位的非空装备类型。</param>
+        /// <returns>首个类型完全匹配的脚本 GUID。未找到时返回空字符串。</returns>
         public static string GetScriptGuid(Type type) => AssetDatabase.FindAssets(type.Name + " t:MonoScript")
             .FirstOrDefault(g =>
             {
@@ -27,7 +31,8 @@ namespace YLFramework.Editor.Equipment
                 return script && script.GetClass() == type;
             }) ?? "";
 
-        /// <summary>仅在未运行且未切换 PlayMode 时按已有 GUID 刷新 Script 定义的类型全名，逐项记录 Undo 并保存。</summary>
+        /// <summary>在编辑模式按现有 GUID 修正项目内 Script 装备的运行类型全名，逐项记录 Undo 并保存。</summary>
+        /// <remarks>遍历所有可加载装备配表的条目，跳过无效绑定。播放或切换播放模式时无操作。</remarks>
         public static void RefreshBindings()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)

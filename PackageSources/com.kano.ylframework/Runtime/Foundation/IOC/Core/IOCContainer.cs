@@ -5,15 +5,15 @@ using System.Reflection;
 
 namespace YLFramework.DependencyInjection
 {
-    /// <summary>
-    /// 轻量、纯 C#、代码优先的依赖注入容器：类型映射、实例注册、解析与成员注入。
-    /// <para>解析优先级：已注册实例 → 类型映射（创建）→ 未注册具体类自动构造（仅无名）→ null。</para>
-    /// <para>构造函数注入选择参数最多的公开构造函数；最大参数数量并列时抛出异常，不依赖反射返回顺序。</para>
-    /// <para>成员注入处理带 <see cref="InjectAttribute"/> 的实例字段与属性，搜索范围由 <see cref="MemberSearchModes"/> 控制。</para>
-    /// <para>解析路径中重复出现同一类型会抛出带依赖链的循环依赖异常，不会无限递归。</para>
-    /// <para>容器仅保存注册引用，不接管注册实例与解析结果的释放责任，生命周期由调用方管理。</para>
-    /// <para>不保证线程安全，按单线程使用。</para>
-    /// </summary>
+    /// <summary>按服务类型和可选名称注册实例或实现类型，解析对象时支持构造函数和成员注入。</summary>
+    /// <remarks>
+    /// 在单个线程使用。容器只保存注册引用，实例及解析结果由调用方负责释放。
+    /// <para>优先返回已注册实例，包括显式登记的 null。其次按映射创建对象。
+    /// 无名解析还可自动构造符合条件的具体类。没有可用来源时返回 null。</para>
+    /// <para>未提供构造实参时，优先使用参数最多的公开构造函数。最多参数数量相同时会报告歧义。
+    /// 创建后按 <see cref="MemberSearchModes"/> 向带 <see cref="InjectAttribute"/> 的字段和属性注入依赖。
+    /// 若递归构造再次进入同一类型，会报告循环依赖及解析路径。</para>
+    /// </remarks>
     public class IOCContainer : IIOCContainer
     {
         /// <summary>
@@ -21,7 +21,7 @@ namespace YLFramework.DependencyInjection
         /// </summary>
         public enum MemberSearchModes
         {
-            /// <summary>只扫描公开实例成员（默认）。</summary>
+            /// <summary>只注入公开实例成员（默认）。属性的任一访问器公开即可，允许私有 setter。</summary>
             OnlyPublic,
 
             /// <summary>只扫描非公开实例成员（private / protected / internal，包含基类私有成员）。</summary>
@@ -40,9 +40,7 @@ namespace YLFramework.DependencyInjection
         private readonly TypeMappingCollection _mappings = new();
         private readonly TypeRelationCollection _relationshipMappings = new();
 
-        /// <summary>
-        /// 创建容器。
-        /// </summary>
+        /// <summary>创建独立的容器并指定成员注入时要搜索的范围。</summary>
         /// <param name="memberSearchMode">成员注入搜索模式，默认 <see cref="MemberSearchModes.OnlyPublic"/>。</param>
         public IOCContainer(MemberSearchModes memberSearchMode = MemberSearchModes.OnlyPublic)
         {
@@ -54,15 +52,19 @@ namespace YLFramework.DependencyInjection
             new IOCRegistrationSnapshot(_mappings, _instances, _relationshipMappings);
 
         /// <summary>
-        /// 注册 TSource 到自身的类型映射。
+        /// 将服务映射到自身。若没有同名实例，每次解析都会尝试新建对象。
         /// </summary>
+        /// <typeparam name="TSource">用作注册键和构造目标的类型。</typeparam>
         /// <param name="name">注册名称；null 与空字符串等价。同一键重复注册时后注册覆盖先注册。</param>
         public void Register<TSource>(string name = null) => Register(typeof(TSource), typeof(TSource), name);
 
         /// <summary>
-        /// 注册从 TSource 到 TTarget 的类型映射。
+        /// 登记解析服务时要创建的实现。已登记的同名实例仍优先于映射。
         /// </summary>
+        /// <typeparam name="TSource">调用方解析时使用的服务类型。</typeparam>
+        /// <typeparam name="TTarget">要创建并注入的实现类型。</typeparam>
         /// <param name="name">注册名称；null 与空字符串等价。同一键重复注册时后注册覆盖先注册。</param>
+        /// <exception cref="IOCRegistrationException">实现不能赋给服务类型。</exception>
         public void Register<TSource, TTarget>(string name = null) => Register(typeof(TSource), typeof(TTarget), name);
 
         /// <summary>
@@ -94,26 +96,26 @@ namespace YLFramework.DependencyInjection
             _mappings[source, name] = target;
         }
 
-        /// <summary>
-        /// 注册实例（无名），显式指定是否立即执行成员注入。
-        /// 与命名重载区分：两参调用（自动注入）请使用 <see cref="RegisterInstance(Type,object,string,bool)"/> 的可选参数形式。
-        /// </summary>
+        /// <summary>按类型注册无名实例，显式选择是否立即注入依赖。</summary>
         /// <param name="baseType">服务类型。</param>
         /// <param name="instance">实例，可为 null（显式注册空值）。</param>
         /// <param name="injectNow">是否立即执行成员注入。</param>
+        /// <remarks>先登记实例再执行注入。即使注入失败，注册和已写入的成员也不会回滚。</remarks>
+        /// <exception cref="IOCException">立即注入时依赖解析或成员写入失败。</exception>
+        /// <exception cref="ArgumentNullException">服务类型为 null。</exception>
+        /// <exception cref="IOCRegistrationException">非空实例与服务类型不兼容。</exception>
         public void RegisterInstance(Type baseType, object instance, bool injectNow) =>
             RegisterInstance(baseType, instance, null, injectNow);
 
-        /// <summary>
-        /// 注册命名实例。同一键重复注册时后注册覆盖先注册；null 实例会被记录，解析结果为 null，但 <see cref="IsRegistered(Type,string)"/> 为 true。
-        /// 注册写入先于成员注入：injectNow 为 true 且注入失败时注册会保留（已注入成员不回滚）。
-        /// </summary>
+        /// <summary>注册实例，同一服务类型和名称下的新实例会替换旧登记。省略名称时使用无名登记。</summary>
         /// <param name="baseType">服务类型。</param>
-        /// <param name="instance">实例，可为 null（显式注册空值）。</param>
+        /// <param name="instance">可显式登记 null。此后解析返回 null，但 <see cref="IsRegistered(Type,string)"/> 仍为 true。</param>
         /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <param name="injectNow">是否立即执行成员注入。</param>
+        /// <param name="injectNow">默认立即注入。注入失败时保留登记和已经写入的成员。</param>
         /// <exception cref="ArgumentNullException"><paramref name="baseType"/> 为 null。</exception>
         /// <exception cref="IOCRegistrationException"><paramref name="instance"/> 非 null 且不可赋值给 <paramref name="baseType"/>。</exception>
+        /// <remarks>重写时调用基类实现以保留注册和可选注入。使用默认容器时，覆盖注册不会释放旧实例。</remarks>
+        /// <exception cref="IOCException">立即注入时目标为值类型、依赖解析失败或无法写入成员。</exception>
         public virtual void RegisterInstance(Type baseType, object instance = null, string name = null, bool injectNow = true)
         {
             if (baseType == null)
@@ -139,6 +141,8 @@ namespace YLFramework.DependencyInjection
         /// </summary>
         /// <typeparam name="TBase">服务类型。</typeparam>
         /// <param name="instance">实例，可为 null（显式注册空值）。</param>
+        /// <remarks>先登记实例再执行注入。即使注入失败，注册和已写入的成员也不会回滚。</remarks>
+        /// <exception cref="IOCException">立即注入时依赖解析或成员写入失败。</exception>
         public void RegisterInstance<TBase>(TBase instance) where TBase : class => RegisterInstance<TBase>(instance, true);
 
         /// <summary>
@@ -147,6 +151,8 @@ namespace YLFramework.DependencyInjection
         /// <typeparam name="TBase">服务类型。</typeparam>
         /// <param name="instance">实例，可为 null（显式注册空值）。</param>
         /// <param name="injectNow">是否立即执行成员注入。</param>
+        /// <remarks>先登记实例再执行注入。即使注入失败，注册和已写入的成员也不会回滚。</remarks>
+        /// <exception cref="IOCException">立即注入时依赖解析或成员写入失败。</exception>
         public void RegisterInstance<TBase>(TBase instance, bool injectNow) where TBase : class =>
             RegisterInstance<TBase>(instance, null, injectNow);
 
@@ -157,17 +163,21 @@ namespace YLFramework.DependencyInjection
         /// <param name="instance">实例，可为 null（显式注册空值）。</param>
         /// <param name="name">注册名称；null 与空字符串等价。</param>
         /// <param name="injectNow">是否立即执行成员注入。</param>
+        /// <remarks>先登记实例再执行注入。即使注入失败，注册和已写入的成员也不会回滚。</remarks>
+        /// <exception cref="IOCException">立即注入时依赖解析或成员写入失败。</exception>
         public void RegisterInstance<TBase>(TBase instance, string name, bool injectNow = true) where TBase : class =>
             RegisterInstance(typeof(TBase), instance, name, injectNow);
 
         /// <summary>
-        /// 解析对象（泛型），语义与 <see cref="Resolve(Type,string,bool,object[])"/> 完全一致。
+        /// 按类型和名称查找实例或创建实现。无名解析还可自动构造未注册的具体类。
         /// </summary>
         /// <typeparam name="T">要解析的服务类型。</typeparam>
         /// <param name="name">注册名称；null 与空字符串等价。</param>
         /// <param name="requireInstance">为 true 时只返回已注册实例，不做映射创建与自动构造。</param>
-        /// <param name="args">映射或自动构造时传给构造函数的显式参数。</param>
-        /// <returns>解析结果；不可用时返回 null。</returns>
+        /// <param name="args">非空时按提供的参数匹配公开构造函数。直接返回已有实例时忽略。</param>
+        /// <returns>已注册的实例或本次创建的对象。显式注册 null 或没有可选来源时返回 null。</returns>
+        /// <exception cref="IOCResolutionException">创建服务或解析依赖时构造失败或发现循环依赖。</exception>
+        /// <exception cref="IOCInjectionException">创建过程中成员注入失败。</exception>
         public T Resolve<T>(string name = null, bool requireInstance = false, params object[] args) where T : class
         {
             var result = Resolve(typeof(T), name, requireInstance, args);
@@ -186,15 +196,15 @@ namespace YLFramework.DependencyInjection
                 _resolutionPath.Format(typeof(T)));
         }
 
-        /// <summary>
-        /// 解析对象（非泛型）：优先已注册实例，其次类型映射，最后自动构造未注册的具体类（仅无名），均不可用时返回 null。
-        /// 自动构造适用于非抽象、非泛型定义、非数组的 class，但不包括 string 与 delegate。
-        /// </summary>
+        /// <summary>按服务类型和名称解析对象，依次查找已注册实例、类型映射和可自动构造的无名具体类。</summary>
         /// <param name="baseType">要解析的服务类型。</param>
         /// <param name="name">注册名称；null 与空字符串等价。</param>
         /// <param name="requireInstance">为 true 时只返回已注册实例，不做映射创建与自动构造。</param>
-        /// <param name="constructorArgs">映射或自动构造时传给构造函数的显式参数。</param>
-        /// <returns>解析结果；不可用时返回 null。</returns>
+        /// <param name="constructorArgs">创建新对象时使用的实参。传入 null 或空数组时自动解析构造参数。</param>
+        /// <returns>原实例或本次创建的对象。显式注册 null 或没有可选来源时返回 null。</returns>
+        /// <remarks>无名请求可自动构造非抽象类，排除泛型类型定义、数组、string 和委托。</remarks>
+        /// <exception cref="IOCResolutionException">创建服务或解析依赖时构造失败或发现循环依赖。</exception>
+        /// <exception cref="IOCInjectionException">创建过程中成员注入失败。</exception>
         /// <exception cref="ArgumentNullException"><paramref name="baseType"/> 为 null。</exception>
         public object Resolve(Type baseType, string name = null, bool requireInstance = false, params object[] constructorArgs)
         {
@@ -240,6 +250,7 @@ namespace YLFramework.DependencyInjection
         /// <exception cref="ArgumentNullException"><paramref name="type"/> 为 null。</exception>
         /// <exception cref="IOCResolutionException">类型不可实例化、构造选择歧义、依赖缺失或构造函数抛异常。</exception>
         /// <exception cref="IOCCircularDependencyException">解析路径中出现循环依赖。</exception>
+        /// <exception cref="IOCInjectionException">目标是装箱值类型或成员注入失败。</exception>
         public object CreateInstance(Type type, params object[] constructorArgs)
         {
             if (type == null)
@@ -250,12 +261,11 @@ namespace YLFramework.DependencyInjection
             return CreateInstanceTracked(type, constructorArgs);
         }
 
-        /// <summary>
-        /// 解析所有匹配的注册（含无名与命名），匹配规则为“注册键类型可赋值给 <typeparamref name="TType"/>”。
-        /// 每个键下已注册实例优先于映射，不重复创建；顺序为无名注册在前、命名注册按名称 Ordinal 排序。
-        /// </summary>
-        /// <typeparam name="TType">要匹配的服务类型。</typeparam>
-        /// <returns>匹配的实例序列；无匹配时为空序列。</returns>
+        /// <summary>枚举所有能赋给 <typeparamref name="TType"/> 的注册，优先使用同一键下已有的实例。</summary>
+        /// <typeparam name="TType">按注册键的服务类型匹配的目标类型。</typeparam>
+        /// <returns>无名注册在前，其余按注册名进行 Ordinal 排序，同名时再比较服务类型全名。未匹配到注册时为空序列。</returns>
+        /// <remarks>每次枚举开始时只捕获键，逐项读取实例或创建映射对象。不同键可返回同一引用，显式空值也参与枚举。</remarks>
+        /// <exception cref="IOCException">枚举期间创建某项失败，已返回的结果不会回滚。</exception>
         public IEnumerable<TType> ResolveAll<TType>()
         {
             foreach (var obj in ResolveAll(typeof(TType)))
@@ -264,15 +274,13 @@ namespace YLFramework.DependencyInjection
             }
         }
 
-        /// <summary>
-        /// 解析所有匹配的注册（含无名与命名），匹配规则为“注册键类型可赋值给 <paramref name="type"/>”。
-        /// 每个键下已注册实例优先于映射，不重复创建；顺序为无名注册在前、命名注册按名称 Ordinal 排序（稳定契约）。
-        /// 枚举开始时仅对注册键做快照，各项读取处理当时的实例或映射；
-        /// 枚举期间注册不会破坏遍历，某项创建失败立即抛出，已产出的项不回滚。
-        /// </summary>
-        /// <param name="type">要匹配的服务类型。</param>
-        /// <returns>匹配的实例序列；无匹配时为空序列。</returns>
+        /// <summary>按注册键枚举匹配的服务，无名注册在前，同一键优先返回已有实例。</summary>
+        /// <param name="type">目标类型。注册键的服务类型须可赋值给此类型。</param>
+        /// <returns>延迟枚举的实例序列。按注册名进行 Ordinal 排序，同名时再比较服务类型全名。无匹配时为空。</returns>
+        /// <remarks>开始枚举时仅复制匹配的键，逐项读取当时的实例或映射。枚举途中新注册的键不影响本轮遍历。
+        /// 某项创建失败会中止枚举，之前已返回的实例不会回滚。</remarks>
         /// <exception cref="ArgumentNullException"><paramref name="type"/> 为 null。</exception>
+        /// <exception cref="IOCException">枚举期间创建某项失败。</exception>
         public IEnumerable<object> ResolveAll(Type type)
         {
             if (type == null)
@@ -305,14 +313,12 @@ namespace YLFramework.DependencyInjection
             }
         }
 
-        /// <summary>
-        /// 向指定对象注入带 <see cref="InjectAttribute"/> 的实例字段与属性。
-        /// 已注册 null 依赖按 null 写入；未注册的必要依赖抛出 <see cref="IOCInjectionException"/>；
-        /// 成员按元数据顺序注入，某个成员失败时之前已注入的成员保持，异常向上传播（无事务回滚）；
-        /// 重复调用会覆盖已有值；<paramref name="obj"/> 为 null 时不执行任何操作。
-        /// </summary>
-        /// <param name="obj">注入目标；值类型对象会因装箱副本无法回写而抛出异常。</param>
-        /// <exception cref="IOCInjectionException">成员不可注入或成员依赖无法解析。</exception>
+        /// <summary>为目标对象上标有 <see cref="InjectAttribute"/> 的实例字段和属性写入依赖。</summary>
+        /// <param name="obj">要注入的引用类型实例。传入 null 时不做处理。</param>
+        /// <remarks>从基类到派生类逐层注入，每层先字段后属性。显式注册的 null 会写入成员，无名具体类可能自动构造。
+        /// 重复注入会覆盖原值。遇到错误时立即停止，先前写入的值保留。</remarks>
+        /// <exception cref="IOCInjectionException">目标为装箱值类型、成员不可注入、必要依赖缺失或成员写入失败。</exception>
+        /// <exception cref="IOCResolutionException">构造成员依赖时失败或发现循环依赖。</exception>
         public void Inject(object obj)
         {
             if (obj == null)
@@ -335,12 +341,9 @@ namespace YLFramework.DependencyInjection
             }
         }
 
-        /// <summary>
-        /// 对所有已注册实例各执行一次成员注入。开始时对实例集合做快照并按引用去重；
-        /// 注入过程中新注册的实例不在本轮处理；装箱值类型实例会被跳过（无法回写成员）；
-        /// 注入回调中再次调用 <see cref="InjectAll"/> 会被忽略（由外层快照完成本轮注入，避免无限递归）；
-        /// 任一实例注入失败立即抛出（不提供回滚）。
-        /// </summary>
+        /// <summary>按引用去重后，为当前已注册的每个非空引用类型实例注入一次依赖。</summary>
+        /// <remarks>开始时复制实例集合，跳过装箱值类型。注入期间新增的实例不参与本轮处理，重入调用也会被忽略。
+        /// 遇到失败立即停止，不回滚之前的注入。</remarks>
         /// <exception cref="IOCInjectionException">任一实例注入失败，内部异常保留原始失败原因。</exception>
         public void InjectAll()
         {
@@ -398,6 +401,7 @@ namespace YLFramework.DependencyInjection
         /// <typeparam name="TFor">关系主体类型。</typeparam>
         /// <typeparam name="TBase">关系基类型。</typeparam>
         /// <typeparam name="TConcrete">具体实现类型，必须可赋值给 TBase。</typeparam>
+        /// <exception cref="IOCRegistrationException">具体实现无法赋给关系基类型。</exception>
         public void RegisterRelation<TFor, TBase, TConcrete>() =>
             RegisterRelation(typeof(TFor), typeof(TBase), typeof(TConcrete));
 
@@ -435,15 +439,13 @@ namespace YLFramework.DependencyInjection
             _relationshipMappings[tfor, tbase] = tconcrete;
         }
 
-        /// <summary>
-        /// 按 (tfor, tbase) 解析关系映射的具体实现；关系缺失时返回 null。
-        /// 具体实现走 <see cref="CreateInstance"/>，因此包含构造注入、成员注入与循环检测。
-        /// </summary>
+        /// <summary>按关系主体和服务类型查找实现，并按 <see cref="CreateInstance"/> 的规则构造和注入依赖。</summary>
         /// <param name="tfor">关系主体类型。</param>
         /// <param name="tbase">关系基类型。</param>
         /// <param name="args">传给具体实现构造函数的显式参数。</param>
         /// <returns>解析结果；关系缺失时返回 null。</returns>
         /// <exception cref="ArgumentNullException">任一类型参数为 null。</exception>
+        /// <exception cref="IOCException">找到关系但构造或成员注入失败。</exception>
         public object ResolveRelation(Type tfor, Type tbase, params object[] args)
         {
             if (tfor == null)
@@ -473,6 +475,8 @@ namespace YLFramework.DependencyInjection
         /// <param name="args">传给具体实现构造函数的显式参数。</param>
         /// <returns>解析结果；关系缺失时返回 default。</returns>
         /// <exception cref="IOCResolutionException">解析结果无法转换为 TBase。</exception>
+        /// <exception cref="ArgumentNullException">主体类型为 null。</exception>
+        /// <exception cref="IOCException">找到关系但构造或成员注入失败。</exception>
         public TBase ResolveRelation<TBase>(Type tfor, params object[] args)
         {
             var result = ResolveRelation(tfor, typeof(TBase), args);
@@ -501,6 +505,7 @@ namespace YLFramework.DependencyInjection
         /// <typeparam name="TBase">关系基类型。</typeparam>
         /// <param name="arg">传给具体实现构造函数的显式参数。</param>
         /// <returns>解析结果；关系缺失时返回 default。</returns>
+        /// <exception cref="IOCException">找到关系但无法创建或转换具体实现。</exception>
         public TBase ResolveRelation<TFor, TBase>(params object[] arg) =>
             ResolveRelation<TBase>(typeof(TFor), arg);
 
@@ -529,28 +534,29 @@ namespace YLFramework.DependencyInjection
             return IsRegisteredCore(type, name);
         }
 
-        /// <summary>
-        /// 尝试解析（泛型）。语义与 <see cref="Resolve{T}"/> 完全一致（含未注册具体类自动构造），
-        /// 仅当解析结果为空时返回 false；创建与注入阶段的真实错误照常抛出，不会被吞掉。
-        /// </summary>
+        /// <summary>尝试获取指定类型的服务。仅结果为 null 时返回 false，构造和注入异常仍会抛出。</summary>
         /// <typeparam name="T">要解析的服务类型。</typeparam>
         /// <param name="value">解析结果；失败时为 null。</param>
         /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <returns>解析到非 null 结果返回 true。</returns>
+        /// <returns>取得非空对象时为 true。显式注册 null 或找不到可用来源时为 false。</returns>
+        /// <remarks>沿用 <see cref="Resolve{T}"/> 的解析顺序，无名具体类即使未注册也可能自动构造。</remarks>
+        /// <exception cref="IOCResolutionException">创建服务或解析依赖时构造失败或发现循环依赖。</exception>
+        /// <exception cref="IOCInjectionException">创建过程中成员注入失败。</exception>
         public bool TryResolve<T>(out T value, string name = null) where T : class
         {
             value = Resolve<T>(name);
             return value != null;
         }
 
-        /// <summary>
-        /// 尝试解析（非泛型）。语义与 <see cref="Resolve(Type,string,bool,object[])"/> 一致，
-        /// 仅当解析结果为空时返回 false；创建与注入阶段的真实错误照常抛出，不会被吞掉。
-        /// </summary>
+        /// <summary>按运行时类型查找服务。仅结果为 null 时返回 false，构造和注入异常仍会抛出。</summary>
         /// <param name="type">要解析的服务类型。</param>
         /// <param name="value">解析结果；失败时为 null。</param>
         /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <returns>解析到非 null 结果返回 true。</returns>
+        /// <returns>取得非空对象时为 true。显式注册 null 或找不到可用来源时为 false。</returns>
+        /// <remarks>沿用 <see cref="Resolve(Type,string,bool,object[])"/> 的解析顺序，无名具体类即使未注册也可能自动构造。</remarks>
+        /// <exception cref="IOCResolutionException">创建服务或解析依赖时构造失败或发现循环依赖。</exception>
+        /// <exception cref="IOCInjectionException">创建过程中成员注入失败。</exception>
+        /// <exception cref="ArgumentNullException">要解析的类型为 null。</exception>
         public bool TryResolve(Type type, out object value, string name = null)
         {
             value = Resolve(type, name);

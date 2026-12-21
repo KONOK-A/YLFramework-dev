@@ -115,6 +115,9 @@ namespace YLFramework.Resource
         }
 
         /// <summary>查询指定键的下载大小。签名会话按冻结清单估算缺少的远端制品。</summary>
+        /// <param name="keys">至少一个非空白的业务键或标签，调用时按精确字符串去重。</param>
+        /// <param name="cancellation">只取消本次等待，已提交的操作仍需收尾。</param>
+        /// <returns>交付预计下载的字节数。签名会话按尚未验证的远端文件去重计数，不扣除断点进度。</returns>
         public ResourceRequest<long> GetDownloadSizeAsync(IEnumerable<string> keys, CancellationToken cancellation = default)
         {
             CheckThread();
@@ -152,6 +155,9 @@ namespace YLFramework.Resource
         }
 
         /// <summary>按官方 Union 下载依赖，显式归还本方 Handle，不取得业务资产 Lease。</summary>
+        /// <param name="keys">至少一个非空白的业务键或标签，调用时固定并去重。</param>
+        /// <param name="cancellation">取消当前等待，默认不主动取消。</param>
+        /// <returns>所有依赖下载成功时交付 true，未能完成时通过请求报告错误。</returns>
         /// <remarks>
         /// 签名会话要求依赖已验证落盘，缺失时请求以 ResourceError.SourceUnavailable 失败。
         /// 使用 ResourceContentUpdates.PrepareActiveAsync 按制品路由准备文件。
@@ -183,6 +189,8 @@ namespace YLFramework.Resource
         }
 
         /// <summary>串行执行本方官方 Catalog 检查，交付只读 ID 快照，不要求启用 Apply。</summary>
+        /// <param name="cancellation">取消本次等待，不会中止已提交的官方检查。</param>
+        /// <returns>可更新的目录 ID 列表，没有更新时为空。不能据此推断已应用更新。</returns>
         /// <remarks>
         /// 签名会话中此请求以 ResourceError.Unsupported 失败，请使用 ResourceContentUpdates.CheckAsync。
         /// 官方检查尝试读取的远端 Hash 缺失时报错，不当作无更新。外部 Addressables 控制操作仍须由应用协调。
@@ -208,6 +216,8 @@ namespace YLFramework.Resource
         }
 
         /// <summary>仅更新调用方明确列出的官方 Catalog ID；不默认更新全部，不清理 Bundle cache。</summary>
+        /// <param name="catalogIds">至少一个非空白的目录 ID，调用时按精确字符串去重。</param>
+        /// <param name="cancellation">取消本次等待。已提交的更新仍会阻止业务加载，直到官方操作结束。</param>
         /// <returns>至少一个官方 Catalog 的登记 Hash 改变或自定义 Locator 被替换时为 true；无变化时为 false。</returns>
         /// <remarks>
         /// 须显式启用并在官方 Init 前验证自动检查已禁用；仅业务首载前可执行。
@@ -421,7 +431,7 @@ namespace YLFramework.Resource
             }
             finally
             {
-                // A caller-owned iterator can stop this service even when MoveNext or Dispose throws.
+                // 输入迭代器的 MoveNext 或 Dispose 可能在抛错前重入停止，即使枚举失败也须核对会话。
                 if (State != ResourceSystemState.Ready || !IsSessionActive)
                 {
                     IResourceRequest invalidated = request;
@@ -579,7 +589,7 @@ namespace YLFramework.Resource
             {
                 var combined = deliveryError == null ? null :
                     new AggregateException("Delivery and final pin release failed.", deliveryError, releaseError);
-                // Provider.Release can cancel the consumer reentrantly. Its errors then belong to shutdown.
+                // Provider.Release 可能重入取消等待。此时调用方已退出，归还错误改由停止流程报告。
                 if (request.IsDone)
                     RecordCleanupError(combined ?? releaseError);
                 else if (combined != null)
@@ -598,7 +608,7 @@ namespace YLFramework.Resource
                 released = true;
                 StartNextCatalogControl();
             });
-            // Post 自身不占 root work；保留一个短 barrier，避免 Stop 在该下一轮前移除推进订阅。
+            // Post 本身不计入在途工作。额外保留一轮工作，避免停止流程提前撤掉推进下一项的更新订阅。
             Run(WaitForCatalogControlTurn(() => released));
         }
 

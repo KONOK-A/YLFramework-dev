@@ -4,8 +4,8 @@ using UnityEngine;
 
 namespace YLFramework.Audio
 {
-    /// <summary>序列化的音乐所有者：通过 AudioKit 播放单个 Clip，并追踪自己持有的 lease。</summary>
-    /// <remarks>Play 会替换当前音乐，可选择用 Crossfade 过渡。Stop 和 OnDisable 只停止该组件仍在追踪的 lease；Clip 为空时不会影响正在播放的音乐。</remarks>
+    /// <summary>按组件配置通过 AudioKit 播放单个音乐 Clip，可用交叉淡变切换曲目。</summary>
+    /// <remarks>Stop 和停用只停止本组件仍持有的播放。Clip 为空时调用 Play 不影响现有音乐。</remarks>
     public class AudioMusicPlayer : MonoBehaviour
     {
         [SerializeField] private AudioClip clip;
@@ -36,7 +36,8 @@ namespace YLFramework.Audio
             }
         }
 
-        /// <summary>开始播放配置的 Clip，可选择对当前音乐做 Crossfade。配置校验会在替换该组件现有 lease 之前完成。</summary>
+        /// <summary>先校验配置，再替换当前音乐或开始交叉淡变。</summary>
+        /// <exception cref="ArgumentException">过渡参数、音量、路由或自动淡变配置无效。</exception>
         public void Play()
         {
             if (!clip)
@@ -65,7 +66,7 @@ namespace YLFramework.Audio
             options.Validate(false);
             options.ValidateClip(clip);
 
-            // Crossfade 自身会管理退场的旧音乐；若这里先停止已追踪的 lease，会截断重叠过渡。
+            // 交叉淡变自己接管退场的旧曲。先停止原句柄会截断两曲重叠的部分。
             if (!crossFadeOnPlay)
             {
                 Stop();
@@ -75,7 +76,7 @@ namespace YLFramework.Audio
                 ? AudioKit.CrossFadeMusicWithSnapshot(clip,
                     new MusicTransition(crossFadeDuration, crossFadeIgnoreTimeScale, crossFadeCurve), options)
                 : AudioKit.PlaySlotWithSnapshot(clip, true, options, null, null);
-            // 保留该 lease 供 Stop/OnDisable 使用，并移除已经结束的 lease。
+            // 连续过渡时本组件可能同时持有新曲和尾轨，停用时两者都要停止。
             for (var i = _owned.Count - 1; i >= 0; i--)
             {
                 if (!_owned[i].IsValid)
@@ -89,7 +90,7 @@ namespace YLFramework.Audio
             }
         }
 
-        /// <summary>停止该组件仍在追踪的所有音乐 lease，并清空追踪列表。</summary>
+        /// <summary>停止本组件仍追踪的音乐和尾轨，随后清空句柄列表。</summary>
         public void Stop()
         {
             foreach (var handle in _owned)

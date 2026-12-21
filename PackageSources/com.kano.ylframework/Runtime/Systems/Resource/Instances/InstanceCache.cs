@@ -16,7 +16,8 @@ namespace YLFramework.Resource
         Persistent
     }
 
-    /// <summary>Foundation 管 FIFO/容量，Resource 管实例身份和独立 Prefab pin，退休不撤销借出。</summary>
+    /// <summary>按预制体和寿命策略共享闲置实例，场景缓存还按绑定场景区分。</summary>
+    /// <remarks>通过 ResourceSystem.GetOrCreateInstanceCache 在主线程取得。缓存独立持有预制体引用，退休后仍会等借出实例归还并销毁。</remarks>
     public sealed class InstanceCache : IDisposable
     {
         internal sealed class Entry
@@ -145,7 +146,7 @@ namespace YLFramework.Resource
                 IsRetired ? 0 : _data?.CountLiveIdleWithoutPruning() ?? 0, active, cleanup, _operations);
         }
 
-        /// <summary>空闲上限，默认 32；-1 不限、0 不缓存。缩容后的 pin 仍等待真实销毁。</summary>
+        /// <summary>闲置实例上限，默认 32。-1 不限，0 不缓存。缩容淘汰的实例在实际销毁前仍需保留预制体引用。</summary>
         public int MaxCapacity
         {
             get
@@ -216,7 +217,12 @@ namespace YLFramework.Resource
             return scene;
         }
 
-        /// <summary>始终新建，归还即销毁，不消费或增加空闲项。</summary>
+        /// <summary>始终新建实例，归还时发起销毁。既不取用空闲实例，也不把新实例放入空闲缓存。</summary>
+        /// <param name="parent">父节点决定目标场景。传 null 时，场景缓存使用绑定场景，常驻缓存使用活动场景。</param>
+        /// <returns>新实例的独立租约，归还时发起销毁。</returns>
+        /// <exception cref="ObjectDisposedException">缓存已退休。</exception>
+        /// <exception cref="ArgumentException">父节点已销毁、属于缓存层级或目标场景未加载。</exception>
+        /// <exception cref="ResourceException">服务不可用或实例交付前已失效。</exception>
         public InstanceLease Instantiate(Transform parent = null)
         {
             using var reservation = Reserve(false, parent, DefaultScene(), null);
@@ -224,6 +230,11 @@ namespace YLFramework.Resource
         }
 
         /// <summary>明确复用，优先借空闲项；不自动重置业务脚本、事件或物理状态。</summary>
+        /// <param name="parent">父节点决定目标场景。传 null 时，场景缓存使用绑定场景，常驻缓存使用活动场景。</param>
+        /// <returns>本轮借用的独立租约。归还前由业务重置状态，无法复用时调用 Discard。</returns>
+        /// <exception cref="ObjectDisposedException">缓存已退休。</exception>
+        /// <exception cref="ArgumentException">父节点已销毁、属于缓存层级或目标场景未加载。</exception>
+        /// <exception cref="ResourceException">服务不可用或实例交付前已失效。</exception>
         public InstanceLease Rent(Transform parent = null)
         {
             using var reservation = Reserve(true, parent, DefaultScene(), null);
@@ -392,6 +403,11 @@ namespace YLFramework.Resource
         }
 
         /// <summary>补至有界目标空闲数，在失活根下逐项登记；不调用业务初始化回调。</summary>
+        /// <param name="target">目标闲置总数，须非负且不超过有限容量。已达到目标时不缩容。</param>
+        /// <returns>本次新建并成功缓存的数量。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">目标为负或超过有限容量。</exception>
+        /// <exception cref="ObjectDisposedException">缓存已退休。</exception>
+        /// <exception cref="ResourceException">服务不可用或创建的对象已失效。</exception>
         public int Prewarm(int target)
         {
             CheckOpen();
@@ -504,6 +520,7 @@ namespace YLFramework.Resource
             {
                 return;
             }
+            // 清空时的 OnDisable 可能再次租用同一预制体。先从可用缓存中移除，避免回调拿到正在清理的桶。
             IsRetired = true;
             Owner.RetireInstanceCache(this);
             _operations++;

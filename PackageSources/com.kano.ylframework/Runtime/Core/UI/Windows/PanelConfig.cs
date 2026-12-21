@@ -2,16 +2,16 @@ using System;
 
 namespace YLFramework.Core
 {
-    /// <summary>同一 Module、实际根、可证明资源内的实例策略。</summary>
+    /// <summary>在同一模块、实际 UI 根和已确认相同的 Prefab 范围内决定是否复用窗口。</summary>
     public enum PanelInstanceMode
     {
-        /// <summary>同一作用域复用健康会话，并合流有效在途意图。</summary>
+        /// <summary>复用可用会话。同源并发请求按最新有效输入展示一次。</summary>
         Single,
         /// <summary>每次打开建立独立会话。</summary>
         Multiple
     }
 
-    /// <summary>Prefab 默认或当前会话的七字段值副本。结构体零值不等于框架默认，请使用 Default。</summary>
+    /// <summary>Prefab 默认配置或当前会话的值副本。需要框架默认值时使用 Default，零初始化会关闭缓存和 Top 参与资格。</summary>
     [Serializable]
     public struct PanelConfig
     {

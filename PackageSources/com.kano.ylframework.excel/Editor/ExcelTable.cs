@@ -27,7 +27,7 @@ namespace YLFramework.Integrations.Excel.Editor
         internal string Source;
         internal string Hash;
 
-        // 解析字段、类型和描述表头，拒绝重复字段与无效列型并跳过完全空白的数据行。
+        // 表头筛选只决定保留哪些列。空行判断仍看原行的全部值，只有 null 或空串才算空单元格。
         internal static ExcelTable Read(string path, string sheetName, string excludePrefix = "")
         {
             if (!string.Equals(Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase))
@@ -91,6 +91,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
                 table.Rows.Add(new KeyValuePair<int, IDictionary<string, object>>(i + 1, rows[i]));
             }
+            // 首次取哈希和工作簿读取之间没有持续持锁，返回快照前再检查一次源文件。
             table.AssertUnchanged();
             return table;
         }
@@ -163,6 +164,7 @@ namespace YLFramework.Integrations.Excel.Editor
             try
             {
                 writer(temporary);
+                // 恢复已删除的资产时只允许新建。同名文件若在暂存期间出现，让 Move 失败并保留该文件。
                 if (replaceExisting && File.Exists(path))
                 {
                     File.Replace(temporary, path, null);

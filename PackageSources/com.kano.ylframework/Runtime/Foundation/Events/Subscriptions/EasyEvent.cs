@@ -4,9 +4,7 @@ using YLFramework.Pooling;
 namespace YLFramework.Events
 {
     /// <summary>
-    /// 无参池化事件，注册、Once 与分发复用共享 EventChannel。
-    /// 普通退订和 UnregisterAll 保留在途快照；回收或重新租用终结旧 owner 代次，截断旧快照。
-    /// 归还后的原始对象别名不得继续使用，旧 token 不会影响下一租期的订阅。
+    /// 可从池中租用的无参事件。普通退订保留正在发送的快照，归还后旧快照停止，旧句柄失效。
     /// </summary>
     public class EasyEvent : EventChannel, IEasyEvent, IPoolBorrower<EasyEvent>
     {
@@ -15,22 +13,26 @@ namespace YLFramework.Events
             get; set;
         }
 
-        /// <summary>从容量 50、预热 10 的事件池租用实例。</summary>
+        /// <summary>从无参事件池租用实例，首次建池时预热十个。</summary>
+        /// <returns>仅本次租用期间可用的事件。用完调用 <see cref="RecycleToCache"/>，不要调用 Dispose。</returns>
         public static EasyEvent Allocate() => EasyEventPool<EasyEvent>.Allocate(10);
 
         /// <summary>归还池租用的实例，并终结本次事件生命周期。</summary>
+        /// <param name="easyEvent">由 Allocate 取得的事件。传入 null 时忽略，归还后不得再使用原引用。</param>
+        /// <exception cref="System.InvalidOperationException">传入自行构造的事件，或尝试绕过租约归还。</exception>
         public static void Recycle(EasyEvent easyEvent) => SafeObjectPool<EasyEvent>.RecycleOriginal(easyEvent);
 
-        /// <summary>清除监听和旧 token，不终结当前在途快照。</summary>
+        /// <summary>注销全部监听，保留正在分发的快照。</summary>
         public void UnregisterAll() => ClearListeners();
 
-        /// <inheritdoc />
+        /// <summary>将租用的事件交还原池。原池已关闭时仍清理监听。</summary>
+        /// <exception cref="System.InvalidOperationException">当前事件由调用方自行构造，或仍须通过租约归还。</exception>
         public void RecycleToCache() => Recycle(this);
 
-        /// <inheritdoc />
+        /// <summary>池在借出前重置通道，旧快照不能继续分发。</summary>
         public void OnAllocate() => ResetOwner();
 
-        /// <inheritdoc />
+        /// <summary>池在接收归还时清空监听并中止旧快照。</summary>
         public void OnRecycle() => ResetOwner();
 
         /// <inheritdoc />
@@ -40,7 +42,7 @@ namespace YLFramework.Events
         }
     }
 
-    /// <summary>单参数池化事件；强类型通知和无参观察共享同一注册顺序及精确 token。</summary>
+    /// <summary>可租用的单参数事件。强类型监听和无参观察者按同一注册顺序收到通知。</summary>
     /// <typeparam name="T">事件参数类型。</typeparam>
     public class EasyEvent<T> : EventChannel<T>, IEasyEvent, IPoolBorrower<EasyEvent<T>>
     {
@@ -49,22 +51,23 @@ namespace YLFramework.Events
             get; set;
         }
 
-        /// <summary>从容量 50、预热 1 的事件池租用实例。</summary>
+        /// <summary>从单参数事件池租用实例，首次建池时预热一个。</summary>
+        /// <inheritdoc cref="EasyEvent.Allocate"/>
         public static EasyEvent<T> Allocate() => EasyEventPool<EasyEvent<T>>.Allocate(1);
 
-        /// <summary>归还池租用的实例，截断旧 owner 的在途通知。</summary>
+        /// <inheritdoc cref="EasyEvent.Recycle"/>
         public static void Recycle(EasyEvent<T> easyEvent) => SafeObjectPool<EasyEvent<T>>.RecycleOriginal(easyEvent);
 
-        /// <summary>清除监听和旧 token，保留普通在途快照。</summary>
+        /// <inheritdoc cref="EasyEvent.UnregisterAll"/>
         public void UnregisterAll() => ClearListeners();
 
-        /// <inheritdoc />
+        /// <inheritdoc cref="EasyEvent.RecycleToCache"/>
         public void RecycleToCache() => Recycle(this);
 
-        /// <inheritdoc />
+        /// <inheritdoc cref="EasyEvent.OnAllocate"/>
         public void OnAllocate() => ResetOwner();
 
-        /// <inheritdoc />
+        /// <inheritdoc cref="EasyEvent.OnRecycle"/>
         public void OnRecycle() => ResetOwner();
 
         /// <inheritdoc />
@@ -74,7 +77,7 @@ namespace YLFramework.Events
         }
     }
 
-    /// <summary>双参数池化事件，复用共享 channel 的快照、Once 和生命周期机制。</summary>
+    /// <summary>可租用的双参数事件，沿用双参数通道的同步分发规则。</summary>
     /// <typeparam name="T1">第一个参数类型。</typeparam>
     /// <typeparam name="T2">第二个参数类型。</typeparam>
     public class EasyEvent<T1, T2> : EventChannel<T1, T2>, IEasyEvent, IPoolBorrower<EasyEvent<T1, T2>>
@@ -84,22 +87,23 @@ namespace YLFramework.Events
             get; set;
         }
 
-        /// <summary>从容量 50、预热 1 的事件池租用实例。</summary>
+        /// <summary>从双参数事件池租用实例，首次建池时预热一个。</summary>
+        /// <inheritdoc cref="EasyEvent.Allocate"/>
         public static EasyEvent<T1, T2> Allocate() => EasyEventPool<EasyEvent<T1, T2>>.Allocate(1);
 
-        /// <summary>归还池租用的实例，截断旧 owner 的在途通知。</summary>
+        /// <inheritdoc cref="EasyEvent.Recycle"/>
         public static void Recycle(EasyEvent<T1, T2> easyEvent) => SafeObjectPool<EasyEvent<T1, T2>>.RecycleOriginal(easyEvent);
 
-        /// <summary>清除监听和旧 token，保留普通在途快照。</summary>
+        /// <inheritdoc cref="EasyEvent.UnregisterAll"/>
         public void UnregisterAll() => ClearListeners();
 
-        /// <inheritdoc />
+        /// <inheritdoc cref="EasyEvent.RecycleToCache"/>
         public void RecycleToCache() => Recycle(this);
 
-        /// <inheritdoc />
+        /// <inheritdoc cref="EasyEvent.OnAllocate"/>
         public void OnAllocate() => ResetOwner();
 
-        /// <inheritdoc />
+        /// <inheritdoc cref="EasyEvent.OnRecycle"/>
         public void OnRecycle() => ResetOwner();
 
         /// <inheritdoc />
@@ -109,7 +113,7 @@ namespace YLFramework.Events
         }
     }
 
-    /// <summary>三参数池化事件，复用共享 channel，不维护第二套分发算法。</summary>
+    /// <summary>可租用的三参数事件，沿用三参数通道的同步分发规则。</summary>
     /// <typeparam name="T1">第一个参数类型。</typeparam>
     /// <typeparam name="T2">第二个参数类型。</typeparam>
     /// <typeparam name="T3">第三个参数类型。</typeparam>
@@ -120,22 +124,23 @@ namespace YLFramework.Events
             get; set;
         }
 
-        /// <summary>从容量 50、预热 1 的事件池租用实例。</summary>
+        /// <summary>从三参数事件池租用实例，首次建池时预热一个。</summary>
+        /// <inheritdoc cref="EasyEvent.Allocate"/>
         public static EasyEvent<T1, T2, T3> Allocate() => EasyEventPool<EasyEvent<T1, T2, T3>>.Allocate(1);
 
-        /// <summary>归还池租用的实例，截断旧 owner 的在途通知。</summary>
+        /// <inheritdoc cref="EasyEvent.Recycle"/>
         public static void Recycle(EasyEvent<T1, T2, T3> easyEvent) => SafeObjectPool<EasyEvent<T1, T2, T3>>.RecycleOriginal(easyEvent);
 
-        /// <summary>清除监听和旧 token，保留普通在途快照。</summary>
+        /// <inheritdoc cref="EasyEvent.UnregisterAll"/>
         public void UnregisterAll() => ClearListeners();
 
-        /// <inheritdoc />
+        /// <inheritdoc cref="EasyEvent.RecycleToCache"/>
         public void RecycleToCache() => Recycle(this);
 
-        /// <inheritdoc />
+        /// <inheritdoc cref="EasyEvent.OnAllocate"/>
         public void OnAllocate() => ResetOwner();
 
-        /// <inheritdoc />
+        /// <inheritdoc cref="EasyEvent.OnRecycle"/>
         public void OnRecycle() => ResetOwner();
 
         /// <inheritdoc />

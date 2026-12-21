@@ -25,14 +25,10 @@ namespace YLFramework.StateMachine
 
         #region 属性
 
-        /// <summary>
-        /// 过渡数据
-        /// </summary>
+        /// <summary>本层克隆中定义来源、目标和各条件组的数据。</summary>
         public FsmTransitionData Data => _data;
 
-        /// <summary>
-        /// 过渡目标状态
-        /// </summary>
+        /// <summary>构造过渡时解析出的目标节点。仅查询目标不会检查当前是否允许切换。</summary>
         public FsmStateNode ToState => _toState;
 
         /// <summary>条件组满足且来源在对应父层有效时可切换；Any State 不重复进入当前目标。</summary>
@@ -40,14 +36,6 @@ namespace YLFramework.StateMachine
         {
             get
             {
-                // 如果过渡没有条件认为条件满足,可以切换状态
-                //if (conditions.Count == 0) return true;
-
-                // 判断是不是所有的条件都满足了
-                //foreach (var item in conditions)
-                //{
-                //    if (item.state == ConditionState.NotMeet) return false;
-                //}
 
                 if (!ConditionGroupMeet())
                 {
@@ -76,13 +64,12 @@ namespace YLFramework.StateMachine
 
                 if (!_data.fromStateName.Equals(currentState.Data.name))
                 {
-                    // AnyState
                     if (!from.IsAnyState)
                     {
                         return false;
                     }
 
-                    // 判断当前的状态 跟 目标状态是不是一个
+                    // 只在借用 Any State 作为来源时排除当前目标，普通节点仍可显式配置自环。
                     if (currentState.Data.name.Equals(_data.toStateName))
                     {
                         return false;
@@ -105,7 +92,6 @@ namespace YLFramework.StateMachine
             this._data = data;
             this._controller = controller;
 
-            //this.conditions = new List<FSMCondition>();
 
             this.ConditionGroups = new List<FsmConditionGroup>();
 

@@ -42,6 +42,7 @@ namespace YLFramework.Editor.StateMachine
 
         internal GraphViewState GetView(RuntimeFsmController controller)
         {
+            // 运行副本和源资产共用浏览位置。无资产 GUID 的临时配置按实例隔离。
             var guid = EditorUtility.IsPersistent(controller)
                 ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(controller))
                 : controller.OriginGuid;
@@ -87,7 +88,7 @@ namespace YLFramework.Editor.StateMachine
             return layers.Count == 0 ? string.Empty : layers[layers.Count - 1];
         }
 
-        /// <summary>请求当前配置追加浏览层级，不改变运行时执行状态。</summary>
+        /// <summary>将子状态机加入当前画布的浏览路径，不改变运行时执行状态。</summary>
         /// <param name="layer">要进入的子状态机名称。</param>
         public void AddLayer(string layer)
         {
@@ -138,7 +139,6 @@ namespace YLFramework.Editor.StateMachine
                     {
                         EditorPrefs.SetString("YL.AssetFSMRuntimeFSMControllerGUID", controller.OriginGuid);
                         _runtimeFsmControllerGuid = controller.OriginGuid;
-                        //Debug.LogFormat("保存的GUID:{0}", _runtimeFSMControllerGUID);
                     }
 
                     return controller;
@@ -278,7 +278,6 @@ namespace YLFramework.Editor.StateMachine
             }
             set
             {
-                //Debug.LogFormat("修改GUID:{0}",value);
                 EditorPrefs.SetString("YL.AssetFSMRuntimeFSMControllerGUID", value);
                 string path = AssetDatabase.GUIDToAssetPath(value);
                 RuntimeFsmController = AssetDatabase.LoadAssetAtPath<RuntimeFsmController>(path);
@@ -320,7 +319,6 @@ namespace YLFramework.Editor.StateMachine
             this.SelectNodes.Clear();
             SelectTransition = null;
             Selection.activeObject = null;
-            //Selection.activeObject = this.RuntimeFSMController;
         }
 
         /// <summary>
@@ -382,7 +380,7 @@ namespace YLFramework.Editor.StateMachine
 
         private List<RuntimeFsmControllerLayer> _tempLayers = new List<RuntimeFsmControllerLayer>();
 
-        /// <summary>运行时反射读取宿主源层定义，保留所选层的源资产 GUID，使宿主销毁后仍可显示源配置。</summary>
+        /// <summary>播放时按所选下标尝试记录源配置 GUID。跳过无引用的源层，实际克隆身份由 OriginGuid 补正。</summary>
         public void RefreshRuntimeFsmControllerGuid()
         {
             if (!Application.isPlaying)

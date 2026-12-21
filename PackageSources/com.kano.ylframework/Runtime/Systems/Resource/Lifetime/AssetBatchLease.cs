@@ -5,6 +5,8 @@ using Object = UnityEngine.Object;
 namespace YLFramework.Resource
 {
     /// <summary>一份官方批量引用；整批资源只在租约有效期间借读。</summary>
+    /// <typeparam name="T">整批资产共用的 Unity 类型。</typeparam>
+    /// <remarks>由 ResourceSystem 的批量请求交付，在主线程整体归还或转交作用域，不能按项拆分租约。</remarks>
     public sealed class AssetBatchLease<T> : IDisposable, IBudgetedResourceLease where T : Object
     {
         private readonly ResourceSystem _system;
@@ -40,7 +42,9 @@ namespace YLFramework.Resource
             }
         }
 
-        /// <summary>借读完整的不同资源集合，不承诺 Label 内部的排序。</summary>
+        /// <summary>按资源位置去重后借用整批资产，不承诺标签内部的排序。</summary>
+        /// <exception cref="ObjectDisposedException">租约已归还。</exception>
+        /// <exception cref="ResourceException">会话、官方引用或其中任一资产已失效。</exception>
         public IReadOnlyList<T> Assets
         {
             get
@@ -62,7 +66,7 @@ namespace YLFramework.Resource
             _system.RegisterLease(this, string.Join(", ", keys));
         }
 
-        /// <summary>归还本份官方引用，不销毁共享对象或撤销其他消费者的引用。</summary>
+        /// <summary>归还本批次持有的全部引用，不影响其他调用方持有的引用。重复调用无影响。</summary>
         public void Dispose()
         {
             _system.CheckThread();

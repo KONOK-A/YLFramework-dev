@@ -5,7 +5,7 @@ using UnityEngine.Localization;
 
 namespace YLFramework.Localization
 {
-    /// <summary>TMP 文本和字体的强类型绑定，不要求消费者为 text/font 反射成员添加保留规则。</summary>
+    /// <summary>为 TMP_Text 绑定官方本地化文本和可选字体。Unity 6 或启用 TMP 适配的工程才包含此组件。</summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(TMP_Text))]
     [AddComponentMenu("YLFramework/本地化/Localize TMP Text")]
@@ -19,21 +19,21 @@ namespace YLFramework.Localization
             static label => label.text, static (label, value) => label.text = value,
             static label => label.font, static (label, value) => label.font = value);
 
-        /// <summary>官方字符串模板。</summary>
+        /// <summary>必填字符串模板。赋予同一实例会保留当前绑定，更换实例时按所属会话重新绑定。</summary>
         public LocalizedString StringReference
         {
             get => _stringReference;
             set => SetTemplate(ref _stringReference, value);
         }
 
-        /// <summary>可选官方 TMP 字体模板。</summary>
+        /// <summary>可选的 TMP 字体表项。留空沿用目标字体。自管或组会话会等字体与文本都就绪再交付。</summary>
         public LocalizedTmpFont FontReference
         {
             get => _fontReference;
             set => SetTemplate(ref _fontReference, value);
         }
 
-        /// <summary>本轮字符串绑定，可在组配置回调中连接业务变量。</summary>
+        /// <summary>当前文本绑定，可在组配置回调中添加业务变量。尚未绑定或已解除时为 null。</summary>
         public LocalizedStringBinding StringBinding => _binding.StringBinding;
 
         /// <inheritdoc/>

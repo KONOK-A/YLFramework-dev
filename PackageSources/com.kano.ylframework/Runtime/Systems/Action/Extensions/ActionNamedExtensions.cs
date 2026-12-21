@@ -11,7 +11,7 @@ namespace YLFramework.Actions
         /// <param name="flag">作用域内 ordinal、区分大小写的非空白名字。</param>
         /// <param name="onFinish">正常完成通知；调用前名字已释放，取消时不调用。</param>
         /// <returns>安全执行句柄；同步完成时返回的句柄已无效。</returns>
-        /// <exception cref="System.ArgumentNullException">owner 为 null。</exception>
+        /// <exception cref="System.ArgumentNullException">动作或宿主为空，或宿主已销毁。</exception>
         /// <exception cref="System.ArgumentException">flag 为空或仅含空白。</exception>
         /// <exception cref="System.InvalidOperationException">模块正在关停、动作已被其他执行器持有或已清理，或名字已被占用。</exception>
         public static ActionHandle StartNamed(this IAction self, MonoBehaviour owner, string flag,
@@ -23,7 +23,7 @@ namespace YLFramework.Actions
         /// <param name="flag">区分大小写的非空白名字。</param>
         /// <param name="onFinish">仅新动作正常完成时调用，旧任务取消不触发成功通知。</param>
         /// <returns>新执行的安全句柄；替换不是事务性回滚。</returns>
-        /// <exception cref="System.ArgumentNullException">owner 为 null。</exception>
+        /// <exception cref="System.ArgumentNullException">动作或宿主为空，或宿主已销毁。</exception>
         /// <exception cref="System.ArgumentException">flag 为空或仅含空白。</exception>
         /// <exception cref="System.InvalidOperationException">模块正在关停、动作已被其他执行器持有或已清理，或取消旧任务时同名登记被重入替换。</exception>
         public static ActionHandle ReplaceNamed(this IAction self, MonoBehaviour owner, string flag,
@@ -34,7 +34,7 @@ namespace YLFramework.Actions
         /// <param name="flag">区分大小写的非空白名字。</param>
         /// <param name="onFinish">正常完成且名字释放后调用的通知。</param>
         /// <returns>仅控制本次执行租约的安全句柄。</returns>
-        /// <exception cref="System.ArgumentNullException">场景宿主当前不可用（如应用退出期间）。</exception>
+        /// <exception cref="System.ArgumentNullException">动作为 null 或当前无法取得场景宿主。</exception>
         /// <exception cref="System.ArgumentException">flag 为空或仅含空白。</exception>
         /// <exception cref="System.InvalidOperationException">模块正在关停、动作已被其他执行器持有或已清理，或名字已被占用。</exception>
         public static ActionHandle StartNamedCurrentScene(this IAction self, string flag,
@@ -49,7 +49,7 @@ namespace YLFramework.Actions
         /// <param name="flag">非空白名字。</param>
         /// <param name="onFinish">仅新任务成功时调用。</param>
         /// <returns>新执行的安全句柄。</returns>
-        /// <exception cref="System.ArgumentNullException">场景宿主当前不可用（如应用退出期间）。</exception>
+        /// <exception cref="System.ArgumentNullException">动作为 null 或当前无法取得场景宿主。</exception>
         /// <exception cref="System.ArgumentException">flag 为空或仅含空白。</exception>
         /// <exception cref="System.InvalidOperationException">模块正在关停、动作已被其他执行器持有或已清理，或取消旧任务时同名登记被重入替换。</exception>
         public static ActionHandle ReplaceNamedCurrentScene(this IAction self, string flag,
@@ -64,7 +64,7 @@ namespace YLFramework.Actions
         /// <param name="flag">非空白名字，与对象、场景及 Timer 名字互相独立。</param>
         /// <param name="onFinish">正常完成且名字释放后调用的通知。</param>
         /// <returns>仅控制本次执行租约的安全句柄。</returns>
-        /// <exception cref="System.ArgumentNullException">全局宿主当前不可用（如非播放模式）。</exception>
+        /// <exception cref="System.ArgumentNullException">动作为 null 或当前无法取得全局宿主。</exception>
         /// <exception cref="System.ArgumentException">flag 为空或仅含空白。</exception>
         /// <exception cref="System.InvalidOperationException">模块正在关停、动作已被其他执行器持有或已清理，或名字已被占用。</exception>
         public static ActionHandle StartNamedGlobal(this IAction self, string flag,
@@ -79,7 +79,7 @@ namespace YLFramework.Actions
         /// <param name="flag">非空白名字。</param>
         /// <param name="onFinish">仅新任务成功时调用。</param>
         /// <returns>新执行的安全句柄。</returns>
-        /// <exception cref="System.ArgumentNullException">全局宿主当前不可用（如非播放模式）。</exception>
+        /// <exception cref="System.ArgumentNullException">动作为 null 或当前无法取得全局宿主。</exception>
         /// <exception cref="System.ArgumentException">flag 为空或仅含空白。</exception>
         /// <exception cref="System.InvalidOperationException">模块正在关停、动作已被其他执行器持有或已清理，或取消旧任务时同名登记被重入替换。</exception>
         public static ActionHandle ReplaceNamedGlobal(this IAction self, string flag,
@@ -118,6 +118,7 @@ namespace YLFramework.Actions
         /// <param name="flag">区分大小写的非空白名字。</param>
         /// <param name="handle">查到的安全租约句柄；未找到时为默认值。</param>
         /// <returns>存在有效命名执行时为 true；已结束登记会被剔除。</returns>
+        /// <exception cref="System.ArgumentException">名字为 null、空字符串或纯空白。</exception>
         public static bool TryGetNamed(MonoBehaviour owner, string flag, out ActionHandle handle)
         {
             MonoUpdateActionExecutor.ValidateFlag(flag);
@@ -126,51 +127,81 @@ namespace YLFramework.Actions
             return executor && executor.TryGetNamed(flag, out handle);
         }
 
-        /// <summary>非创建式查询对象作用域是否有有效同名执行。</summary>
+        /// <summary>检查指定对象上是否仍有同名执行，不创建执行器。</summary>
+        /// <param name="owner">按组件所属 GameObject 查找，组件不存在时找不到执行。</param>
+        /// <param name="flag">区分大小写的非空白执行名。</param>
+        /// <returns>找到仍有效的同名执行时为 true，否则为 false。</returns>
+        /// <exception cref="System.ArgumentException">名字为 null、空字符串或纯空白。</exception>
         public static bool ContainsNamed(MonoBehaviour owner, string flag) => TryGetNamed(owner, flag, out _);
-        /// <summary>非创建式取消对象作用域的当前同名执行；不存在时返回 false，不触发成功回调。</summary>
+        /// <summary>取消指定对象的同名执行并释放名字，不触发正常完成通知。</summary>
+        /// <returns>已请求取消时为 true，找不到有效执行时为 false。清理异常会向外传播。</returns>
+        /// <inheritdoc cref="ContainsNamed"/>
         public static bool CancelNamed(MonoBehaviour owner, string flag) => TryGetNamed(owner, flag, out var handle) && handle.Cancel();
-        /// <summary>非创建式暂停对象作用域的当前同名执行；不存在时返回 false。</summary>
+        /// <summary>暂停指定对象的同名执行，不暂停其外部任务或协程。</summary>
+        /// <returns>找到有效执行并设置暂停标记时为 true，否则为 false。</returns>
+        /// <inheritdoc cref="ContainsNamed"/>
         public static bool PauseNamed(MonoBehaviour owner, string flag) => TryGetNamed(owner, flag, out var handle) && handle.Pause();
-        /// <summary>非创建式恢复对象作用域的当前同名执行；不存在时返回 false。</summary>
+        /// <summary>恢复指定对象的同名执行，不主动推进更新。</summary>
+        /// <returns>找到有效执行并清除暂停标记时为 true，否则为 false。</returns>
+        /// <inheritdoc cref="ContainsNamed"/>
         public static bool ResumeNamed(MonoBehaviour owner, string flag) => TryGetNamed(owner, flag, out var handle) && handle.Resume();
 
         /// <summary>查询现有当前场景宿主的命名执行，不创建场景宿主或执行器。</summary>
         /// <param name="flag">区分大小写的非空白名字。</param>
         /// <param name="handle">有效句柄；未找到时为默认值。</param>
         /// <returns>现有场景宿主上存在有效命名执行时为 true。</returns>
+        /// <exception cref="System.ArgumentException">名字为 null、空字符串或纯空白。</exception>
         public static bool TryGetNamedCurrentScene(string flag, out ActionHandle handle)
         {
             ActionKitCurrentScene.TryGetInstance(out var host);
             return TryGetNamed(host, flag, out handle);
         }
 
-        /// <summary>非创建式查询场景宿主上的有效同名执行。</summary>
+        /// <summary>检查现有场景宿主上是否有同名执行，切换活动场景不迁移该宿主。</summary>
+        /// <param name="flag">场景宿主内区分大小写的非空白执行名。</param>
+        /// <returns>宿主存在且该名字对应有效执行时为 true，否则为 false。</returns>
+        /// <exception cref="System.ArgumentException">名字为 null、空字符串或纯空白。</exception>
         public static bool ContainsNamedCurrentScene(string flag) => TryGetNamedCurrentScene(flag, out _);
-        /// <summary>非创建式取消场景同名执行；不存在时返回 false，不触发成功回调。</summary>
+        /// <summary>取消场景宿主的同名执行，不调用正常完成通知。</summary>
+        /// <returns>已请求取消时为 true，缺少宿主或有效登记时为 false。清理异常会向外传播。</returns>
+        /// <inheritdoc cref="ContainsNamedCurrentScene"/>
         public static bool CancelNamedCurrentScene(string flag) => TryGetNamedCurrentScene(flag, out var handle) && handle.Cancel();
-        /// <summary>非创建式暂停场景同名执行；不存在时返回 false。</summary>
+        /// <summary>暂停场景宿主的同名执行，不影响其他同名作用域。</summary>
+        /// <returns>找到有效执行并设置暂停标记时为 true，否则为 false。</returns>
+        /// <inheritdoc cref="ContainsNamedCurrentScene"/>
         public static bool PauseNamedCurrentScene(string flag) => TryGetNamedCurrentScene(flag, out var handle) && handle.Pause();
-        /// <summary>非创建式恢复场景同名执行；不存在时返回 false。</summary>
+        /// <summary>恢复场景宿主的同名执行，不创建新宿主。</summary>
+        /// <returns>找到有效执行并清除暂停标记时为 true，否则为 false。</returns>
+        /// <inheritdoc cref="ContainsNamedCurrentScene"/>
         public static bool ResumeNamedCurrentScene(string flag) => TryGetNamedCurrentScene(flag, out var handle) && handle.Resume();
 
         /// <summary>查询现有跨场景全局宿主的命名执行，不创建全局宿主或执行器。</summary>
         /// <param name="flag">区分大小写的非空白名字。</param>
         /// <param name="handle">有效句柄；未找到时为默认值。</param>
         /// <returns>现有全局宿主上存在有效命名执行时为 true。</returns>
+        /// <exception cref="System.ArgumentException">名字为 null、空字符串或纯空白。</exception>
         public static bool TryGetNamedGlobal(string flag, out ActionHandle handle)
         {
             ActionGlobalHost.TryGetInstance(out var host);
             return TryGetNamed(host, flag, out handle);
         }
 
-        /// <summary>非创建式查询全局宿主上的有效同名执行。</summary>
+        /// <summary>检查跨场景全局宿主上是否有同名执行，不创建宿主。</summary>
+        /// <param name="flag">全局宿主内区分大小写的非空白执行名。</param>
+        /// <returns>宿主存在且该名字对应有效执行时为 true，否则为 false。</returns>
+        /// <exception cref="System.ArgumentException">名字为 null、空字符串或纯空白。</exception>
         public static bool ContainsNamedGlobal(string flag) => TryGetNamedGlobal(flag, out _);
-        /// <summary>非创建式取消全局同名执行；不存在时返回 false，不触发成功回调。</summary>
+        /// <summary>取消全局宿主的同名执行，不调用正常完成通知。</summary>
+        /// <returns>已请求取消时为 true，未找到有效执行时为 false。清理异常会向外传播。</returns>
+        /// <inheritdoc cref="ContainsNamedGlobal"/>
         public static bool CancelNamedGlobal(string flag) => TryGetNamedGlobal(flag, out var handle) && handle.Cancel();
-        /// <summary>非创建式暂停全局同名执行；不存在时返回 false。</summary>
+        /// <summary>暂停全局宿主的同名执行，不暂停其外部任务或协程。</summary>
+        /// <returns>找到有效执行并设置暂停标记时为 true，否则为 false。</returns>
+        /// <inheritdoc cref="ContainsNamedGlobal"/>
         public static bool PauseNamedGlobal(string flag) => TryGetNamedGlobal(flag, out var handle) && handle.Pause();
-        /// <summary>非创建式恢复全局同名执行；不存在时返回 false。</summary>
+        /// <summary>恢复全局宿主的同名执行，不主动推进更新。</summary>
+        /// <returns>找到有效执行并清除暂停标记时为 true，否则为 false。</returns>
+        /// <inheritdoc cref="ContainsNamedGlobal"/>
         public static bool ResumeNamedGlobal(string flag) => TryGetNamedGlobal(flag, out var handle) && handle.Resume();
     }
 }

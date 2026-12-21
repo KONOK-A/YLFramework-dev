@@ -68,6 +68,7 @@ namespace YLFramework.RedDots.Editor
             _filter = filter;
             _isPositiveOnly = isPositiveOnly;
             bool hasFilter = HasFilter;
+            // 筛选时临时展开匹配节点的祖先。只在进入筛选时保存原展开状态，连续改词不会覆盖它。
             if (!hadFilter && hasFilter)
             {
                 _expandedNodeIdsBeforeFilter.AddRange(GetExpanded());

@@ -10,6 +10,7 @@ namespace YLFramework.Pooling
         /// <summary>
         /// 创建一个新对象。
         /// </summary>
+        /// <returns>本次创建的对象。供池使用时应提供独占新引用，返回 null 表示本次没有对象可交付。</returns>
         T Create();
     }
 }

@@ -21,7 +21,9 @@ using Object = UnityEngine.Object;
 
 namespace YLFramework.Resource.Encryption.Editor
 {
-    /// <summary>Audits and publishes one immutable Windows x64 encrypted delivery.</summary>
+    /// <summary>在 Windows Editor 中构建并审计 Windows x64 保护组交付，支持固定 Player 和基于签名清单的内容更新。</summary>
+    /// <remarks>使用专用发布账户和支持访问控制的本地卷。构建和密钥回调返回前须完成派生写入，不得更改暂存权限。
+    /// 最终目录仍限发布账户访问。导出器只生成本地制品，应用负责安装和上传。</remarks>
     public static partial class EncryptedBundleExporter
     {
         private const string ReceiptName = "delivery.json";
@@ -34,11 +36,18 @@ namespace YLFramework.Resource.Encryption.Editor
         private const string NativePluginName = "ylresource_tink.dll";
         private static bool _isBuilding;
 
-        /// <summary>Builds the fixed Player and its upload inventory into a single, new release directory.</summary>
-        /// <remarks>
-        /// Use an exclusive publisher account. Build and key callbacks must finish all writes before returning and must not
-        /// change staging permissions. The staged and published tree stays publisher-only; this is not a sandbox for callbacks.
-        /// </remarks>
+        /// <summary>构建固定版本的 Player 和上传清单，全部核对通过后以同卷改名发布到新目录。</summary>
+        /// <param name="settings">当前默认 Addressables 设置，须禁用启动目录更新、远端目录和构建 Player 时重建内容。</param>
+        /// <param name="groups">本轮所有保护组，须属于所选设置，互不重复且不含默认组，数量为 1 到 4096。</param>
+        /// <param name="player">含已保存场景的 Windows x64 Release 构建选项，目标为 releaseRoot 下 Player 目录中的新 exe。</param>
+        /// <param name="applicationNamespace">写入交付描述并绑定保护组的应用标识。</param>
+        /// <param name="privateRoot">明文与中间产物的专用新目录。每个保护组须有独立的私有构建路径。</param>
+        /// <param name="releaseRoot">同一卷上的独立新目录，其末段作为本次发布标识。</param>
+        /// <param name="keys">应用提供的本地构建密钥来源，由导出器按组取得并归还租约。</param>
+        /// <exception cref="ArgumentException">未指定设置、保护组或密钥来源，或组数超限。</exception>
+        /// <exception cref="InvalidOperationException">构建尚在进行，不能重入。</exception>
+        /// <exception cref="InvalidDataException">平台、目录、分组配置、输出路径或构建内容未通过核对。</exception>
+        /// <exception cref="EncryptedBundleAuditException">无法确认项目资产仅以允许的方式交付。</exception>
         public static void Build(AddressableAssetSettings settings, IReadOnlyList<AddressableAssetGroup> groups,
             BuildPlayerOptions player, string applicationNamespace, string privateRoot, string releaseRoot, IEncryptedBundleKeySource keys)
         {
@@ -114,7 +123,7 @@ namespace YLFramework.Resource.Encryption.Editor
                     }
             }
 
-            // All profile/physical identity checks above are write-free. Do not take over an existing private or remote root.
+            // 所有配置和物理路径检查通过后才写入，不接管已存在的私有目录或远端暂存目录。
             paths.CreateFresh(privateRoot);
             foreach (string root in plans.Values.Where(plan => plan.IsOrdinaryRemote).Select(plan => plan.Root).Distinct(StringComparer.OrdinalIgnoreCase))
                 paths.CreateFresh(root);
@@ -185,7 +194,7 @@ namespace YLFramework.Resource.Encryption.Editor
                     input.Position = 0;
                     using var text = new StreamReader(input, new UTF8Encoding(false, true));
                     var layout = new BuildLayout();
-                    // BuildLayout.ReadFull uses this deserializer, but its default File.Open requests write access.
+                    // 复用 BuildLayout.ReadFull 所用的反序列化器，避免其默认的 File.Open 为只读核对请求写权限。
                     EditorJsonUtility.FromJsonOverwrite(text.ReadToEnd(), layout);
                     audit.AuditLayout(layout, builder);
                 }
@@ -261,7 +270,7 @@ namespace YLFramework.Resource.Encryption.Editor
             else
                 versioned.Result.PlayerReport = report;
 
-            // No application callback may run after this point. Already-frozen hashes, not a new baseline, validate each input and output.
+            // 应用回调必须在此结束。按之前冻结的摘要复核输入和输出，此时重算基线会掩盖回调造成的变化。
             foreach (var bundle in bundles)
                 RequireFile(bundle.File, bundle.Binding != null ? "Audited plaintext Bundle changed" : "Audited ordinary Bundle changed");
             foreach (var file in sources.Values.Concat(playerFiles.Values))
@@ -289,7 +298,7 @@ namespace YLFramework.Resource.Encryption.Editor
                 }.ToString(Formatting.Indented));
             }
             candidate.Verify(expected);
-            // Windows requires closing the child handles. The publisher-only DACL and both parent pins remain in force.
+            // Windows 目录改名前要关闭子项句柄，仍保留发布者专用权限和两侧父目录的句柄。
             candidate.Dispose();
             OwnedWindowsFiles.Publish(ownedStage, physicalRelease);
             return description;
@@ -714,7 +723,7 @@ namespace YLFramework.Resource.Encryption.Editor
         {
             var streams = new Dictionary<BundleSource, (string Relative, FileStream File)>();
             var rows = new List<EncryptedBundleRecord>();
-            // Snapshot group order and all key/route identities before asking the application for its first lease.
+            // 应用的租约回调可能改动配置，须在首次调用前固定分组顺序、标识和路由。
             var byGroup = bundles.Where(bundle => bundle.Binding != null).ToLookup(bundle => bundle.Binding.GroupGuid, StringComparer.Ordinal);
             foreach (var bundle in byGroup.SelectMany(group => group))
             {

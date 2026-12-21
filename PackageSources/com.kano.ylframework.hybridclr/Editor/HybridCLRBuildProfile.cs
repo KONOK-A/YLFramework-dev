@@ -12,15 +12,19 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         /// <summary>Addressables 构建配置的格式版本。</summary>
         [Tooltip("当前 Addressables 构建配置的格式版本必须是 2。")]
         public int schemaVersion = 2;
+        /// <summary>代码分组和基座共用的项目默认设置。须启用远端 Catalog，且禁止随 Player 重新构建内容。</summary>
         [Tooltip("请选择项目当前使用的官方 Addressables 设置。")]
         public AddressableAssetSettings addressableSettings;
+        /// <summary>接收生成资产的可写代码分组。须参与构建、发布地址、使用非本地加载路径并允许更新内容。</summary>
         [Tooltip("请选择属于这份 Addressables 设置的可写分组，用于登记生成的代码资产。")]
         public AddressableAssetGroup codeGroup;
         /// <summary>用于生成代码地址和校验代码清单归属的热更新项目标识。</summary>
         [Tooltip("projectId 用于生成 Addressables 代码地址。加载时会校验代码清单中的 ProjectId。")]
         public string projectId;
+        /// <summary>原生构建目标，只接受与当前活动平台一致的 Windows x64。</summary>
         [Tooltip("请选择与当前活动平台匹配的 Windows x64 目标。")]
         public BuildTarget target = BuildTarget.StandaloneWindows64;
+        /// <summary>写入清单的基座兼容标识。共享基座的配置和运行时加载器须使用同一值。</summary>
         [Tooltip("代码内容与冻结基座的兼容性标识。绑定基座后须使用所属配置的相同值。")]
         public string appContentCompatibilityId = "aa-base-v2";
         /// <summary>须与当前 Editor 和 Player 选项完全匹配的 Development Build 标记。</summary>
