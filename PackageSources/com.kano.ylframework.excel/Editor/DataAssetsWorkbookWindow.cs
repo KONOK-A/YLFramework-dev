@@ -22,8 +22,8 @@ namespace YLFramework.Integrations.Excel.Editor
         private const float FooterHeightPoints = 36f;
         private const double PathRefreshIntervalSeconds = 1.0;
 
-        [SerializeField] private ScriptableObjectConfigs _root;
-        [SerializeField] private string _path = string.Empty;
+        [SerializeField] private ScriptableObjectConfigs configRoot;
+        [SerializeField] private string workbookPath = string.Empty;
         private Vector2 _scroll;
         private string _rootIssue;
         private string _pathIssue;
@@ -48,7 +48,7 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <param name="root">要操作的配表根，为 null 或没有记录时清空路径栏。</param>
         public void SetRoot(ScriptableObjectConfigs root)
         {
-            _root = root;
+            configRoot = root;
             SetWorkbook(DataAssetsWorkbookMemory.TryGetPath(root, out var remembered) ? remembered : string.Empty);
         }
 
@@ -117,7 +117,7 @@ namespace YLFramework.Integrations.Excel.Editor
             var rootField = new Rect(rootRow.x + LabelWidthPoints, rootRow.center.y - fieldHeight / 2,
                 Mathf.Max(0, rootRow.width - LabelWidthPoints), fieldHeight);
             EditorGUI.BeginChangeCheck();
-            var selected = (ScriptableObjectConfigs)EditorGUI.ObjectField(rootField, _root,
+            var selected = (ScriptableObjectConfigs)EditorGUI.ObjectField(rootField, configRoot,
                 typeof(ScriptableObjectConfigs), false);
             if (EditorGUI.EndChangeCheck())
             {
@@ -138,15 +138,15 @@ namespace YLFramework.Integrations.Excel.Editor
                 Mathf.Max(0, browse.xMin - GapPoints - row.x - LabelWidthPoints), fieldHeight);
             using (new EditorGUI.DisabledScope(_rootIssue != null))
             {
-                string path = EditorGUI.TextField(field, _path);
-                if (path != _path)
+                string path = EditorGUI.TextField(field, workbookPath);
+                if (path != workbookPath)
                 {
                     SetWorkbook(path);
                 }
 
-                if (Event.current.type == EventType.Repaint && !string.IsNullOrEmpty(_path))
+                if (Event.current.type == EventType.Repaint && !string.IsNullOrEmpty(workbookPath))
                 {
-                    GUI.Label(field, new GUIContent(string.Empty, _path), GUIStyle.none);
+                    GUI.Label(field, new GUIContent(string.Empty, workbookPath), GUIStyle.none);
                 }
 
                 if (GUI.Button(browse, new GUIContent("浏览…", "选择现有 .xlsx 工作簿。")))
@@ -217,8 +217,8 @@ namespace YLFramework.Integrations.Excel.Editor
         private void ShowPathMenu(Rect anchor)
         {
             ValidateInputs();
-            var root = _root;
-            string path = _path;
+            var root = configRoot;
+            string path = workbookPath;
             var menu = new GenericMenu();
             var locate = new GUIContent("定位工作簿");
             if (_pathIssue == null)
@@ -243,7 +243,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 menu.AddItem(forget, false, () =>
                 {
                     DataAssetsWorkbookMemory.Forget(root);
-                    if (this && _root == root && string.Equals(_path, remembered, StringComparison.Ordinal))
+                    if (this && configRoot == root && string.Equals(workbookPath, remembered, StringComparison.Ordinal))
                     {
                         SetWorkbook(string.Empty);
                         Repaint();
@@ -267,8 +267,8 @@ namespace YLFramework.Integrations.Excel.Editor
             }
 
             // 预览窗口可能比当前面板存活得更久。路径始终记在发起预览的根上，仅在面板仍显示原目标时更新提示。
-            var root = _root;
-            string path = _path;
+            var root = configRoot;
+            string path = workbookPath;
             var preview = ExcelAuthoringCommands.ShowPreviewWithContext(DataAssetsExcelCommands.PreviewImport(root, path),
                 path, AssetDatabase.GetAssetPath(root));
             preview.Applied += () =>
@@ -279,7 +279,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 }
 
                 DataAssetsWorkbookMemory.Remember(root, path);
-                if (this && _root == root && _path == path)
+                if (this && configRoot == root && workbookPath == path)
                 {
                     _status = "已应用导入变更";
                     Repaint();
@@ -295,7 +295,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 return;
             }
 
-            var root = _root;
+            var root = configRoot;
             string path = EditorUtility.SaveFilePanel("导出 Excel 工作簿", string.Empty, root.name, "xlsx");
             if (string.IsNullOrEmpty(path) || (File.Exists(path) && !EditorUtility.DisplayDialog("覆盖工作簿",
                     "将覆盖整个工作簿，包括其他工作表和格式。\n\n" + path, "覆盖并导出", "取消")))
@@ -339,7 +339,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
         private void SetWorkbook(string path)
         {
-            _path = path;
+            workbookPath = path;
             _status = null;
             _exportError = null;
             _showExportError = false;
@@ -354,24 +354,24 @@ namespace YLFramework.Integrations.Excel.Editor
 
         private void ValidateInputs()
         {
-            _rootIssue = !_root ? "请选择通用数据配表。" :
-                DataAssetsExcelCommands.IsSavedRoot(_root) ? null : "请选择 Assets/ 下已保存的配表。";
+            _rootIssue = !configRoot ? "请选择通用数据配表。" :
+                DataAssetsExcelCommands.IsSavedRoot(configRoot) ? null : "请选择 Assets/ 下已保存的配表。";
             ValidateWorkbookPath();
         }
 
         private void ValidateWorkbookPath()
         {
-            if (string.IsNullOrWhiteSpace(_path))
+            if (string.IsNullOrWhiteSpace(workbookPath))
             {
                 _pathIssue = "选择或输入现有工作簿的路径。";
             }
-            else if (!_path.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+            else if (!workbookPath.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
             {
                 _pathIssue = "请选择 .xlsx 文件。";
             }
             else
             {
-                _pathIssue = File.Exists(_path) ? null : "工作簿不存在。";
+                _pathIssue = File.Exists(workbookPath) ? null : "工作簿不存在。";
             }
         }
     }

@@ -211,9 +211,11 @@ namespace YLFramework.Editor.DataAssets
                         DefaultGUI.Label(rect, data ? data.id.ToString() : "—", args.selected, args.focused);
                         break;
                     case 2:
-                        string name = data
-                            ? string.IsNullOrWhiteSpace(data.configName) ? "（未命名）" : data.configName
-                            : "（引用缺失）";
+                        string name = "（引用缺失）";
+                        if (data)
+                        {
+                            name = string.IsNullOrWhiteSpace(data.configName) ? "（未命名）" : data.configName;
+                        }
                         rect.xMax -= 4;
                         _content.text = name;
                         ImGuiText.FitLabel(_content, EditorStyles.label, rect.width);
@@ -239,8 +241,8 @@ namespace YLFramework.Editor.DataAssets
                 SetSelection(new[] { id }, TreeViewSelectionOptions.FireSelectionChanged);
             }
 
-            var selected = GetVisibleSelection().OrderBy(value => value)
-                .Select(value => (row: value - 1, data: GetData(value))).ToArray();
+            var selected = GetVisibleSelection().OrderBy(rowId => rowId)
+                .Select(rowId => (slotIndex: rowId - 1, data: GetData(rowId))).ToArray();
             var menu = new GenericMenu();
             if (!ScriptableObjectConfigsController.CanEditRoot(_owner))
             {
@@ -253,7 +255,7 @@ namespace YLFramework.Editor.DataAssets
                 // 从后往前移除，使剩余待删项仍可按菜单打开时的槽位和引用校验。
                 foreach (var item in selected.Reverse())
                 {
-                    ScriptableObjectConfigsController.RemoveReference(_owner, item.row, item.data);
+                    ScriptableObjectConfigsController.RemoveReference(_owner, item.slotIndex, item.data);
                 }
             }));
             if (selected.All(item => item.data))
@@ -289,7 +291,7 @@ namespace YLFramework.Editor.DataAssets
                         {
                             if (item.data)
                             {
-                                ScriptableObjectConfigsController.DeleteData(_owner, item.data, true);
+                                ScriptableObjectConfigsController.DeleteData(_owner, item.data, confirmed: true);
                             }
                         }
                     }));

@@ -54,12 +54,16 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             {
                 CheckEntryOwners(plan, root, root.skills);
                 if (plan.CanCommit)
+                {
                     plan.AddValidation(() =>
                     {
                         RequireEditableRoot(root);
                         foreach (var data in rows)
+                        {
                             RequireType<SkillBase>(data.skillClassFullName, data.id);
+                        }
                     });
+                }
                 plan.InvalidateAfterApply(root.ClearCache);
                 return plan;
             }
@@ -87,13 +91,16 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                     RequireType<BuffBase>(data.buffClassFullName, data.id);
                     data.buffClassGuid = scripts.GuidForClass(data.buffClassFullName);
                     if (data.effects == null || data.effects.Any(effect => !effect))
+                    {
                         throw new InvalidOperationException($"Buff {data.id} 的效果引用无效。");
+                    }
                     rows.Add(data, data.effects.Select(effect => effect.id).ToArray());
                 });
             try
             {
                 CheckEntryOwners(plan, root, root.buffs);
                 if (plan.CanCommit)
+                {
                     plan.AddValidation(() =>
                     {
                         RequireEditableRoot(root);
@@ -101,9 +108,12 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                         {
                             RequireType<BuffBase>(entry.Key.buffClassFullName, entry.Key.id);
                             if (entry.Key.effects.Any(effect => !effect) || !entry.Key.effects.Select(effect => effect.id).SequenceEqual(entry.Value))
+                            {
                                 throw new InvalidOperationException($"Buff {entry.Key.id} 的效果资产在预览后变化。");
+                            }
                         }
                     });
+                }
                 plan.InvalidateAfterApply(root.ClearCache);
                 return plan;
             }
@@ -136,12 +146,16 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             {
                 CheckEntryOwners(plan, root, root.missions);
                 if (plan.CanCommit)
+                {
                     plan.AddValidation(() =>
                     {
                         RequireEditableRoot(root);
                         foreach (var data in rows)
+                        {
                             ValidateMission(root, data);
+                        }
                     });
+                }
                 plan.InvalidateAfterApply(root.ClearCache);
                 return plan;
             }
@@ -182,11 +196,19 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                     {
                         RequireEditableRoot(root);
                         foreach (var data in rows)
+                        {
                             ValidateEquipment(data);
+                        }
                         foreach (var other in EquipmentsConfigController.GetAllEquipmentsConfig().Where(config => config != root))
+                        {
                             foreach (var data in other.Equipments.Where(data => data))
+                            {
                                 if (ids.Contains(data.id))
+                                {
                                     throw new InvalidOperationException($"装备 ID {data.id} 与配表 '{other.name}' 冲突。");
+                                }
+                            }
+                        }
                     });
                 }
                 plan.InvalidateAfterApply(root.ClearCache);
@@ -203,7 +225,9 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         private static string EquipmentWorkbookKey(EquipmentsConfig root)
         {
             if (!root || !AssetDatabase.IsMainAsset(root))
+            {
                 throw new InvalidOperationException("装备配表必须是已保存的主资产。");
+            }
             return "YLFramework.Equipment.Excel." + AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(root));
         }
         /// <summary>读取按装备根 GUID 记住的本机工作簿路径，不校验文件是否仍存在。</summary>
@@ -277,10 +301,16 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         {
             RequireType<MissionBase>(data.missionTypeClassFullName, data.id);
             if (data.conditions == null)
+            {
                 throw new InvalidOperationException($"任务 {data.id} 的条件必须为数组。");
+            }
             foreach (var condition in data.conditions)
+            {
                 if (condition == null || !root.parameters.Exists(parameter => parameter != null && parameter.name == condition.paramName))
+                {
                     throw new InvalidOperationException($"任务 {data.id} 的参数不存在: {condition?.paramName}，请先显式导入参数。");
+                }
+            }
         }
 
         private static void ValidateEquipment(EquipmentConfigData data)
@@ -288,12 +318,18 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             if (data.equipmentType == EquipmentType.Script)
             {
                 if (!YLFramework.Editor.Equipment.ScriptBindController.IsEquipmentType(AssemblyTool.GetType(data.equipmentClassFullName)))
+                {
                     throw new InvalidOperationException($"装备 {data.id} 脚本类型无效: {data.equipmentClassFullName}");
+                }
             }
             else if (data.equipmentType == EquipmentType.Asset)
+            {
                 _ = new ResourceAddress(data.projectName, data.assetName);
+            }
             else
+            {
                 throw new InvalidOperationException($"装备 {data.id} equipmentType 无效: {data.equipmentType}");
+            }
         }
 
         /// <summary>将任务参数定义导出到独立工作簿的 params 工作表，不同时导出任务条目。</summary>
@@ -323,11 +359,13 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             try
             {
                 if (plan.CanCommit)
+                {
                     plan.AddValidation(() =>
                     {
                         RequireEditableRoot(root);
                         ValidateParameterReferences(root, plan);
                     });
+                }
                 return plan;
             }
             catch
@@ -343,14 +381,24 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             foreach (var change in plan.Changes)
             {
                 if (change.Kind == ExcelChangeKind.Delete)
+                {
                     names.Remove(change.Key);
+                }
                 else
+                {
                     names.Add(change.Key);
+                }
             }
             foreach (var data in root.missions)
+            {
                 foreach (var condition in data.conditions)
+                {
                     if (!names.Contains(condition.paramName))
+                    {
                         throw new InvalidOperationException($"仍有任务引用参数: {condition.paramName}，请用普通作者工具改名/同步条件后再导入。");
+                    }
+                }
+            }
         }
 
         // 提交时由计划使领域缓存失效。窗口仅在装备计划应用成功后额外记录本机工作簿路径。
@@ -359,10 +407,14 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         {
             var root = SelectedRoot();
             if (!root)
+            {
                 throw new InvalidOperationException("请选择技能、Buff、任务或装备配表，或其中的条目。");
+            }
             var path = EditorUtility.OpenFilePanel("预览玩法配表导入", string.Empty, "xlsx");
             if (path.Length == 0)
+            {
                 return;
+            }
             ShowEntriesPreview(root, path);
         }
 
@@ -396,18 +448,30 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         {
             var root = SelectedRoot();
             if (!root)
+            {
                 throw new InvalidOperationException("请选择技能、Buff、任务或装备配表，或其中的条目。");
+            }
             var path = SavePath(root.name);
             if (path.Length == 0)
+            {
                 return;
+            }
             if (root is SkillsConfig skill)
+            {
                 ExcelAuthoring.ScriptableObjectToExcel(skill.skills, path, "skills", skill.GetDataType());
+            }
             else if (root is BuffsConfig buff)
+            {
                 ExcelAuthoring.ScriptableObjectToExcel(buff.buffs, path, "buffs", buff.GetDataType());
+            }
             else if (root is MissionsConfig mission)
+            {
                 ExcelAuthoring.ScriptableObjectToExcel(mission.missions, path, "missions", mission.GetDataType());
+            }
             else if (root is EquipmentsConfig equipment)
+            {
                 ExportEquipment(equipment, path);
+            }
         }
         // 参数复用公共预览，计划负责两阶段只读校验；成功后才保存根并刷新缓存。
         [MenuItem(PreviewParametersMenu, false, 2113)]
@@ -415,10 +479,14 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         {
             var root = SelectedRoot() as MissionsConfig;
             if (!root)
+            {
                 throw new InvalidOperationException("请选择任务配表或其中的条目。");
+            }
             var path = EditorUtility.OpenFilePanel("预览任务参数工作表（params）", string.Empty, "xlsx");
             if (path.Length == 0)
+            {
                 return;
+            }
             var ownerPath = AssetDatabase.GetAssetPath(root);
             ExcelAuthoringCommands.ShowPreviewWithContext(PreviewParameters(root, path), path, ownerPath);
         }
@@ -428,10 +496,14 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         {
             var root = SelectedRoot() as MissionsConfig;
             if (!root)
+            {
                 throw new InvalidOperationException("请选择任务配表或其中的条目。");
+            }
             var path = SavePath(root.name + ".params", isMissionParameterWorkbook: true);
             if (path.Length != 0)
+            {
                 ExportParameters(root.parameters, path);
+            }
         }
 
         [MenuItem(PreviewEntriesMenu, true)]

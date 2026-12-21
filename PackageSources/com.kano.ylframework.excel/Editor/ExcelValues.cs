@@ -209,7 +209,13 @@ namespace YLFramework.Integrations.Excel.Editor
             }
             else if (type == ExcelFieldsType.Json)
             {
-                value = string.IsNullOrWhiteSpace(text) ? null : JsonConvert.DeserializeObject(text, field.FieldType, new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None, MissingMemberHandling = MissingMemberHandling.Error });
+                value = string.IsNullOrWhiteSpace(text)
+                    ? null
+                    : JsonConvert.DeserializeObject(text, field.FieldType, new JsonSerializerSettings
+                    {
+                        TypeNameHandling = TypeNameHandling.None,
+                        MissingMemberHandling = MissingMemberHandling.Error
+                    });
             }
             else if (type == ExcelFieldsType.Int || type == ExcelFieldsType.Long)
             {
@@ -301,14 +307,24 @@ namespace YLFramework.Integrations.Excel.Editor
             // Unity 引用类包含不应读取的运行期属性（例如异步句柄）；SO 的持久字段以 Unity 序列化为准。
             var serialized = value is ScriptableObject asset ? JObject.Parse(EditorJsonUtility.ToJson(asset)) : null;
             if (serialized?.Count == 1 && serialized["MonoBehaviour"] is JObject wrapper)
+            {
                 serialized = wrapper;
+            }
             var fields = new Dictionary<string, object>();
-            foreach (var field in Fields(value.GetType(), true))
+            foreach (var field in Fields(value.GetType(), includeIgnored: true))
             {
                 var current = field.GetValue(value);
-                fields.Add(field.Name, typeof(Object).IsAssignableFrom(field.FieldType)
-                    ? current == null ? string.Empty : Reference(current as Object)
-                    : serialized != null && serialized.TryGetValue(field.Name, out var state) ? state : current);
+                string name = field.Name;
+                if (typeof(Object).IsAssignableFrom(field.FieldType))
+                {
+                    current = current == null ? string.Empty : Reference(current as Object);
+                }
+                else if (serialized != null && serialized.TryGetValue(name, out var state))
+                {
+                    current = state;
+                }
+
+                fields.Add(name, current);
             }
             return JsonConvert.SerializeObject(fields);
         }
@@ -338,7 +354,10 @@ namespace YLFramework.Integrations.Excel.Editor
             else
             {
                 long id = long.Parse(parts[1], CultureInfo.InvariantCulture);
-                value = AssetDatabase.LoadAllAssetsAtPath(path).FirstOrDefault(o => type.IsInstanceOfType(o) && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(o, out string guid, out long local) && local == id);
+                value = AssetDatabase.LoadAllAssetsAtPath(path).FirstOrDefault(asset =>
+                    type.IsInstanceOfType(asset) &&
+                    AssetDatabase.TryGetGUIDAndLocalFileIdentifier(asset, out string guid, out long local) &&
+                    local == id);
             }
             if (value == null || !type.IsInstanceOfType(value))
             {

@@ -36,8 +36,8 @@ namespace YLFramework.Editor.DataAssets
         [SerializeField] private TreeViewState treeState = new TreeViewState();
         [SerializeField] private Page page;
         private ScriptableObjectConfigs _nextRoot;
-        private bool _rootChangePending;
-        private bool _viewChangePending;
+        private bool _isRootChangePending;
+        private bool _isViewChangePending;
         private Page? _nextPage;
         private ScriptableObjectListTree _tree;
         private ScriptableObjectData _selected;
@@ -48,9 +48,9 @@ namespace YLFramework.Editor.DataAssets
         private bool _showReadOnlyBasic = true;
         private bool _showReadOnlyCustom = true;
         private int _selectionCount;
-        private int _selectedSlot = -1;
-        private bool _selectionPending = true;
-        private bool _refreshPending = true;
+        private int _selectedRowId;
+        private bool _isSelectionPending = true;
+        private bool _isRefreshPending = true;
 
         private readonly HashSet<int> _observedAssets = new HashSet<int>();
         private IReadOnlyList<DataAssetDiagnostic> _diagnostics = Array.Empty<DataAssetDiagnostic>();
@@ -111,7 +111,7 @@ namespace YLFramework.Editor.DataAssets
             EditorApplication.projectChanged -= RequestRefresh;
             ObjectChangeEvents.changesPublished -= OnAssetChanges;
             EditorApplication.delayCall -= FinishViewChange;
-            _viewChangePending = false;
+            _isViewChangePending = false;
             if (current)
             {
                 EditorPrefs.SetString(PreferenceKey, AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(current)));
@@ -124,7 +124,7 @@ namespace YLFramework.Editor.DataAssets
         /// <remarks>已有编辑目标时先提交失焦输入，再在后续布局阶段应用新的选择。</remarks>
         public void SetCurrentConfigs(ScriptableObjectConfigs root)
         {
-            if (!_rootChangePending && ReferenceEquals(current, root))
+            if (!_isRootChangePending && ReferenceEquals(current, root))
             {
                 return;
             }
@@ -135,7 +135,7 @@ namespace YLFramework.Editor.DataAssets
                 return;
             }
             _nextRoot = root;
-            _rootChangePending = true;
+            _isRootChangePending = true;
             DeferViewChange();
         }
 
@@ -149,7 +149,7 @@ namespace YLFramework.Editor.DataAssets
             page = Page.Entries;
             _nextPage = null;
             _nextRoot = null;
-            _rootChangePending = false;
+            _isRootChangePending = false;
             _diagnostics = Array.Empty<DataAssetDiagnostic>();
             _hasUnsavedChanges = false;
             RequestRefresh();
@@ -164,9 +164,9 @@ namespace YLFramework.Editor.DataAssets
             _observedAssets.Clear();
             ReleaseEntryEditor();
             _selected = null;
-            _selectedSlot = -1;
+            _selectedRowId = 0;
             _selectionCount = 0;
-            _selectionPending = true;
+            _isSelectionPending = true;
         }
 
         private void ReleaseEntryEditor()
@@ -182,7 +182,7 @@ namespace YLFramework.Editor.DataAssets
 
         private void RequestRefresh()
         {
-            _refreshPending = true;
+            _isRefreshPending = true;
             if (this)
             {
                 Repaint();
@@ -191,7 +191,7 @@ namespace YLFramework.Editor.DataAssets
 
         private void RequestSelection()
         {
-            _selectionPending = true;
+            _isSelectionPending = true;
             Repaint();
         }
 
@@ -232,11 +232,11 @@ namespace YLFramework.Editor.DataAssets
         // 在 Layout 中切换页签与编辑目标，避免一个 IMGUI 事件在两个不同目标上布局。
         private void UpdateLayoutState()
         {
-            if (_viewChangePending)
+            if (_isViewChangePending)
             {
                 return;
             }
-            if (_rootChangePending)
+            if (_isRootChangePending)
             {
                 ApplyCurrentConfigs(_nextRoot);
             }
@@ -265,7 +265,7 @@ namespace YLFramework.Editor.DataAssets
                 {
                     _tree.Dispose();
                     _tree = null;
-                    _selectionPending = true;
+                    _isSelectionPending = true;
                 }
             }
             else if (_tree == null)
@@ -275,12 +275,12 @@ namespace YLFramework.Editor.DataAssets
                 _tree.SearchUpdated = RequestSelection;
                 _tree.Changed = RequestRefresh;
                 _tree.OpenDetails = () => OpenPage(Page.Details);
-                _refreshPending = true;
+                _isRefreshPending = true;
             }
 
-            if (_refreshPending)
+            if (_isRefreshPending)
             {
-                _refreshPending = false;
+                _isRefreshPending = false;
                 current.ClearCache();
                 _tree?.RefreshKeepingSelection();
                 ObserveCurrentAssets();
@@ -317,14 +317,15 @@ namespace YLFramework.Editor.DataAssets
 
         private void UpdateSelection()
         {
-            if (!_selectionPending && _canEditSelection == CanEditEntry(_selected))
+            if (!_isSelectionPending && _canEditSelection == CanEditEntry(_selected))
             {
                 return;
             }
             var selection = _tree?.GetVisibleSelection();
             int count = selection?.Count ?? 0;
-            int slot = count == 1 ? selection[0] - 1 : -1;
-            var data = slot >= 0 ? _tree.GetData(slot + 1) : null;
+            // 树行 ID 从 1 开始。缺失引用也保留行号，只有未单选时使用 0。
+            int rowId = count == 1 ? selection[0] : 0;
+            var data = rowId > 0 ? _tree.GetData(rowId) : null;
             if (!data)
             {
                 data = null;
@@ -333,13 +334,13 @@ namespace YLFramework.Editor.DataAssets
             bool changesTarget = !ReferenceEquals(_selected, data) || _canEditSelection != canEdit;
             if (changesTarget && _selected && !SearchHasFocus && IsEditingText)
             {
-                _selectionPending = true;
+                _isSelectionPending = true;
                 DeferViewChange();
                 return;
             }
-            _selectionPending = false;
+            _isSelectionPending = false;
             _selectionCount = count;
-            _selectedSlot = slot;
+            _selectedRowId = rowId;
             if (!changesTarget)
             {
                 return;
@@ -358,12 +359,12 @@ namespace YLFramework.Editor.DataAssets
 
         private void DeferViewChange()
         {
-            if (_viewChangePending)
+            if (_isViewChangePending)
             {
                 return;
             }
             // 延迟字段用嵌套 IMGUI 命令提交失焦输入，命令结束前必须保留原目标和布局。
-            _viewChangePending = true;
+            _isViewChangePending = true;
             EditorApplication.delayCall += FinishViewChange;
         }
 
@@ -379,7 +380,7 @@ namespace YLFramework.Editor.DataAssets
             }
             finally
             {
-                _viewChangePending = false;
+                _isViewChangePending = false;
                 Repaint();
             }
         }
@@ -401,7 +402,7 @@ namespace YLFramework.Editor.DataAssets
             var evt = Event.current;
             if (evt.type == EventType.ExecuteCommand && evt.commandName == FinishTextEditingCommand)
             {
-                if (_rootChangePending || _nextPage.HasValue || !SearchHasFocus)
+                if (_isRootChangePending || _nextPage.HasValue || !SearchHasFocus)
                 {
                     FinishTextEditing();
                 }
@@ -635,9 +636,9 @@ namespace YLFramework.Editor.DataAssets
             {
                 DrawDetails(rect);
             }
-            else if (_selectedSlot >= 0)
+            else if (_selectedRowId > 0)
             {
-                DrawEmpty(rect, $"第 {_selectedSlot + 1} 行的条目引用缺失", "查看诊断", OpenDiagnostics);
+                DrawEmpty(rect, $"第 {_selectedRowId} 行的条目引用缺失", "查看诊断", OpenDiagnostics);
             }
             else
             {
