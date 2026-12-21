@@ -255,64 +255,80 @@ namespace YLFramework.Editor.Resource
 
                 foreach (var entry in entries)
                 {
-                    if (!IsRuntimeAsset(entry.MainAssetType))
+                    RegisterEntryKeys(group, schema, entry);
+                }
+            }
+
+            // 地址和 GUID 独占，标签和文件夹键可共享。收齐所有分组后再检查这两类键之间的冲突。
+            CheckSharedKeyConflicts();
+            return result;
+
+            void RegisterEntryKeys(AddressableAssetGroup group, BundledAssetGroupSchema schema,
+                AddressableAssetEntry entry)
+            {
+                if (!IsRuntimeAsset(entry.MainAssetType))
+                {
+                    result.AddIssue(ResourceAuthoringIssueCode.UnsupportedAssetType, true,
+                        $"条目「{entry.address}」的资产类型不会进入构建",
+                        "Editor-only or unsupported Addressables asset would be stripped from the build: " + Describe(entry),
+                        DescribeForEditor(entry),
+                        Locate(entry));
+                    return;
+                }
+
+                var folder = entryReader.GetPublishingFolder(entry);
+                foreach (var (key, kind) in GetPublishedKeys(schema, folder?.parentGroup, folder?.address,
+                    entry.address, entry.guid, entry.labels, registeredLabels))
+                {
+                    switch (kind)
                     {
-                        result.AddIssue(ResourceAuthoringIssueCode.UnsupportedAssetType, true,
-                            $"条目「{entry.address}」的资产类型不会进入构建",
-                            "Editor-only or unsupported Addressables asset would be stripped from the build: " + Describe(entry),
-                            DescribeForEditor(entry),
-                            Locate(entry));
-                        continue;
-                    }
-                    var folder = entryReader.GetPublishingFolder(entry);
-                    foreach (var (key, kind) in GetPublishedKeys(schema, folder?.parentGroup, folder?.address,
-                        entry.address, entry.guid, entry.labels, registeredLabels))
-                    {
-                        switch (kind)
-                        {
-                            case PublicationKind.Folder:
-                                result.FolderKeys.Add(key);
-                                RegisterSharedKey(key, entry);
-                                break;
-                            case PublicationKind.Address:
-                                if (string.IsNullOrWhiteSpace(key))
-                                {
-                                    result.AddIssue(ResourceAuthoringIssueCode.EmptyAddress, true,
-                                        $"条目「{entry.AssetPath}」需要非空地址",
-                                        "An exact nonempty address is required: " + Describe(entry), DescribeForEditor(entry),
-                                        Locate(entry, field: nameof(entry.address)));
-                                }
-                                else
-                                {
-                                    RegisterSingleKey(key, entry);
-                                    result.Addresses.Add(key);
-                                    onPublishedAddress?.Invoke(group, entry);
-                                }
-                                break;
-                            case PublicationKind.Guid:
+                        case PublicationKind.Folder:
+                            result.FolderKeys.Add(key);
+                            RegisterSharedKey(key, entry);
+                            break;
+                        case PublicationKind.Address:
+                            if (string.IsNullOrWhiteSpace(key))
+                            {
+                                result.AddIssue(ResourceAuthoringIssueCode.EmptyAddress, true,
+                                    $"条目「{entry.AssetPath}」需要非空地址",
+                                    "An exact nonempty address is required: " + Describe(entry), DescribeForEditor(entry),
+                                    Locate(entry, field: nameof(entry.address)));
+                            }
+                            else
+                            {
                                 RegisterSingleKey(key, entry);
-                                break;
-                            case PublicationKind.Label:
-                                RegisterSharedKey(key, entry);
-                                result.Labels.Add(key);
-                                break;
-                        }
+                                result.Addresses.Add(key);
+                                // 常量查找表按条目建立索引，同名地址也要逐项通知。
+                                onPublishedAddress?.Invoke(group, entry);
+                            }
+                            break;
+                        case PublicationKind.Guid:
+                            RegisterSingleKey(key, entry);
+                            break;
+                        case PublicationKind.Label:
+                            RegisterSharedKey(key, entry);
+                            result.Labels.Add(key);
+                            break;
                     }
                 }
             }
 
-            // 地址和 GUID 应唯一，标签和文件夹键允许共享。等所有分组收集完，再查两类键是否会让一次单资源查询命中多个对象。
-            foreach (var (key, members) in sharedKeys)
+            void CheckSharedKeyConflicts()
             {
-                if (!singleKeys.TryGetValue(key, out var single))
+                foreach (var (key, members) in sharedKeys)
                 {
-                    continue;
-                }
-                var owner = new KeyOwner(single.guid, single.IsScene, isShared: false);
-                foreach (var member in members.Distinct())
-                {
-                    if (owner.ConflictsWith(new KeyOwner(member.guid, member.IsScene, isShared: true)))
+                    if (!singleKeys.TryGetValue(key, out var single))
                     {
+                        continue;
+                    }
+                    var owner = new KeyOwner(single.guid, single.IsScene, isShared: false);
+                    foreach (var member in members.Distinct())
+                    {
+                        if (!owner.ConflictsWith(new KeyOwner(member.guid, member.IsScene, isShared: true)))
+                        {
+                            continue;
+                        }
+
                         var queryType = single.IsScene ? "SceneInstance" : "UnityEngine.Object";
                         var folder = entryReader.GetPublishingFolder(member);
                         bool isFolderKey = folder?.address == key && result.FolderKeys.Contains(key);
@@ -326,7 +342,6 @@ namespace YLFramework.Editor.Resource
                     }
                 }
             }
-            return result;
 
             void RegisterSharedKey(string key, AddressableAssetEntry entry)
             {
@@ -335,7 +350,8 @@ namespace YLFramework.Editor.Resource
 #endif
                 if (!sharedKeys.TryGetValue(key, out var members))
                 {
-                    sharedKeys.Add(key, members = new List<AddressableAssetEntry>());
+                    members = new List<AddressableAssetEntry>();
+                    sharedKeys.Add(key, members);
                 }
                 members.Add(entry);
             }
@@ -373,7 +389,8 @@ namespace YLFramework.Editor.Resource
                 {
                     var owner = new KeyOwner(bundle.guid, bundle.IsScene, isLabel);
                     if (!owner.ConflictsWith(new KeyOwner(player.guid, player.IsScene, playerIsLabel, isBuiltIn: true)) ||
-                        !HasLocation(player, false, queryType) || !HasLocation(bundle, true, queryType))
+                        !HasLocation(player, bundled: false, queryType) ||
+                        !HasLocation(bundle, bundled: true, queryType))
                     {
                         continue;
                     }

@@ -22,7 +22,7 @@ namespace YLFramework.Editor.Resource
         private const float CompactDashboardWidth = 700f;
         private const float TabScrollStep = 80f;
         private const int IssuePageSize = 24;
-        private static readonly string[] PageNames = { "总览", "资源编排", "构建与交付", "运行诊断" };
+        private static readonly string[] _pageNames = { "总览", "资源编排", "构建与交付", "运行诊断" };
         private enum Page
         {
             Overview, Authoring, Delivery, Diagnostics

@@ -102,7 +102,8 @@ namespace YLFramework.Editor.Resource
                 ["artifacts"] = rows,
                 ["startupRoutes"] = new JArray(roots)
             };
-            return new UTF8Encoding(false, true).GetBytes(manifest.ToString(Formatting.None));
+            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            return utf8.GetBytes(manifest.ToString(Formatting.None));
         }
 
         /// <summary>对原始清单字节签名，返回包含签名标识的独立二进制封装。</summary>

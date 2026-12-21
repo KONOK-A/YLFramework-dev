@@ -1352,7 +1352,7 @@ namespace YLFramework.Tests.Resource
                 serialized.ApplyModifiedPropertiesWithoutUndo();
                 Assert.That(ResourceGroupLifecycleEdits.GetDefault(settings).IsFallback, Is.True);
                 Submit(view.Q<Button>("workbench-add-assets"));
-                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group").index, Is.Zero);
+                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group").Index, Is.Zero);
                 Submit(view.Q<Button>("workbench-cancel-edit"));
                 serialized.Update();
                 Assert.That(savedDefault.stringValue, Is.EqualTo(missingGroupGuid));
@@ -1363,7 +1363,7 @@ namespace YLFramework.Tests.Resource
                 serializedGroup.FindProperty("m_ReadOnly").boolValue = true;
                 serializedGroup.ApplyModifiedPropertiesWithoutUndo();
                 Submit(view.Q<Button>("workbench-add-assets"));
-                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group").index, Is.Zero);
+                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group").Index, Is.Zero);
                 Submit(view.Q<Button>("workbench-cancel-edit"));
                 serialized.Update();
                 Assert.That(savedDefault.stringValue, Is.EqualTo(original.Guid));
@@ -1657,7 +1657,7 @@ namespace YLFramework.Tests.Resource
                 SendKey(tableFocus, KeyCode.F2);
                 var singleDialog = view.Q("workbench-edit-preview");
                 Assert.That(singleDialog, Is.Not.Null);
-                Assert.That(singleDialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-address-mode").choices,
+                Assert.That(singleDialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-address-mode").Choices,
                     Is.EqualTo(new[] { "逐项编辑", "添加前缀", "替换文字", "简化为文件名" }));
                 Submit(singleDialog.Q<Button>("workbench-cancel-edit"));
                 var address = view.Q<TextField>("workbench-inline-address");
@@ -3006,9 +3006,9 @@ namespace YLFramework.Tests.Resource
                 cancel.Focus();
                 var targetHeight = target.layout.height;
                 moveBody.style.maxHeight = targetHeight + 4;
-                var destination = target.choices.ToList().FindIndex(choice => choice != target.value && choice != group.Name);
+                var destination = target.Choices.ToList().FindIndex(choice => choice != target.value && choice != group.Name);
                 Assert.That(destination, Is.GreaterThan(0));
-                target.index = destination;
+                target.Index = destination;
                 var preview = moveDialog.Q("workbench-edit-changes");
                 yield return WaitFor(() => HasFocusWithin(cancel) && moveBody.verticalScroller.highValue > 0 &&
                     preview.resolvedStyle.display == DisplayStyle.Flex && preview.layout.height > 0 &&

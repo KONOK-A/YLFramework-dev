@@ -242,11 +242,11 @@ namespace YLFramework.Editor.Resource
             button.userData = asset;
             int count = asset.entries.Count;
             var badges = Styled(new VisualElement { pickingMode = PickingMode.Ignore }, "yl-group-badges");
-            string status = group.Excluded ? "已排除" : group.CanEdit ? null : "只读";
-            if (status != null)
+            if (group.IsExcludedFromBuild || !group.CanEdit)
             {
+                var status = group.IsExcludedFromBuild ? "已排除" : "只读";
                 var badge = Styled(LiteralLabel(status), "yl-group-status",
-                    group.Excluded ? "yl-group-status-warning" : "yl-group-status-readonly");
+                    group.IsExcludedFromBuild ? "yl-group-status-warning" : "yl-group-status-readonly");
                 badge.pickingMode = PickingMode.Ignore;
                 badges.Add(badge);
             }
@@ -259,7 +259,7 @@ namespace YLFramework.Editor.Resource
             }
             badges.Add(CreateSidebarCount(count));
             button.Add(badges);
-            if (group.Excluded)
+            if (group.IsExcludedFromBuild)
             {
                 button.tooltip = "内容构建和常量生成都会跳过此分组。";
             }

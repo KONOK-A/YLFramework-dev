@@ -711,8 +711,8 @@ namespace YLFramework.Tests.Resource
                     Assert.That(scroll.contentContainer.layout.height, Is.LessThanOrEqualTo(viewport.height + 1), geometry);
                     int next = flip ? 0 : 1;
                     ResourceWorkbenchViewTests.SendPointerClick(rows[next], 0);
-                    yield return WaitFor(() => field.index == next && HasFocus(field), "selection and focus");
-                    Assert.That(field.value, Is.EqualTo(field.choices[next]));
+                    yield return WaitFor(() => field.Index == next && HasFocus(field), "selection and focus");
+                    Assert.That(field.value, Is.EqualTo(field.Choices[next]));
                     Assert.That(FindPopup(root), Is.Null);
                 }
             }

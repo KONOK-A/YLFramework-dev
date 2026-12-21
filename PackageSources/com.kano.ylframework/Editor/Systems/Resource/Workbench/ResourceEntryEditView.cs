@@ -367,7 +367,7 @@ namespace YLFramework.Editor.Resource
             };
             selector.RegisterValueChangedCallback(_ =>
             {
-                _targetGroup = selector.index > 0 ? groups[selector.index - 1].Asset : null;
+                _targetGroup = selector.Index > 0 ? groups[selector.Index - 1].Asset : null;
                 InvalidatePreview();
             });
             root.Add(Styled(selector, "yl-form-field"));
@@ -385,7 +385,7 @@ namespace YLFramework.Editor.Resource
             _keepExtension.style.display = DisplayStyle.None;
             _addressMode.RegisterValueChangedCallback(_ =>
             {
-                _keepExtension.style.display = _addressMode.index == 1 ? DisplayStyle.Flex : DisplayStyle.None;
+                _keepExtension.style.display = _addressMode.Index == 1 ? DisplayStyle.Flex : DisplayStyle.None;
                 InvalidatePreview();
             });
             root.Add(Styled(_addressMode, "yl-form-field"));
@@ -453,7 +453,7 @@ namespace YLFramework.Editor.Resource
 
         private void RefreshAddressForm()
         {
-            var mode = (AddressMode)_addressMode.index;
+            var mode = (AddressMode)_addressMode.Index;
             _addressList.style.display = mode == AddressMode.PerEntry ? DisplayStyle.Flex : DisplayStyle.None;
             _pattern.style.display = mode == AddressMode.Prefix || mode == AddressMode.Replace
                 ? DisplayStyle.Flex : DisplayStyle.None;
@@ -783,7 +783,7 @@ namespace YLFramework.Editor.Resource
                     return new ResourceEntryEdits.Edit
                     {
                         TargetGroup = RequireTargetGroup(),
-                        UseFilenameForNewEntries = _addressMode.index == 1,
+                        UseFilenameForNewEntries = _addressMode.Index == 1,
                         KeepExtension = _keepExtension.value
                     };
                 case Operation.Move:
@@ -791,7 +791,7 @@ namespace YLFramework.Editor.Resource
                 case Operation.Address:
                 case Operation.SimplifyAddress:
                     var mode = _operation == Operation.SimplifyAddress
-                        ? AddressMode.Filename : (AddressMode)_addressMode.index;
+                        ? AddressMode.Filename : (AddressMode)_addressMode.Index;
                     return new ResourceEntryEdits.Edit
                     {
                         Addresses = mode == AddressMode.Filename ? null : ReadAddresses(mode),

@@ -771,7 +771,8 @@ namespace YLFramework.Editor.Resource
             {
                 throw new IOException("分组文件在创建前已被占用：" + groupPath);
             }
-            var group = settings.CreateGroup(preview.Name, false, false, false, null);
+            var group = settings.CreateGroup(preview.Name, setAsDefaultGroup: false, readOnly: false,
+                postEvent: false, schemasToCopy: null);
             AddCreated(group, groupPath, created);
             if (!settings.groups.Contains(group) || ResourceAddressablesAuthoring.ReadGroupIdentity(group).Name != preview.Name)
             {

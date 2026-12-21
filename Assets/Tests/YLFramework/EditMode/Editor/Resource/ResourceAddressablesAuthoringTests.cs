@@ -337,11 +337,11 @@ namespace YLFramework.Tests.Resource
                     }, () => { });
                 root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(view, () => { }));
                 var mode = view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-address-mode");
-                Assert.That(mode.choices, Is.EqualTo(new[] { "逐项编辑", "添加前缀", "替换文字", "简化为文件名" }));
-                Assert.That(mode.index, Is.Zero);
+                Assert.That(mode.Choices, Is.EqualTo(new[] { "逐项编辑", "添加前缀", "替换文字", "简化为文件名" }));
+                Assert.That(mode.Index, Is.Zero);
                 var keepExtension = view.Q<Toggle>("workbench-keep-extension");
                 Assert.That(keepExtension.style.display.value, Is.EqualTo(DisplayStyle.None));
-                mode.index = 3;
+                mode.Index = 3;
                 var apply = view.Q<Button>("workbench-apply-edit");
                 var preview = view.Q<ListView>("workbench-edit-changes");
                 yield return WaitForLivePreview(() => apply.enabledInHierarchy);
@@ -353,7 +353,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(preview.itemsSource.Cast<string>(), Has.Some.EndsWith("batch/first → batch-first.txt"));
                 apply.Focus();
                 yield return WaitForLivePreview(() => IsFocused(apply));
-                mode.index = 0;
+                mode.Index = 0;
                 var list = view.Q<ListView>("workbench-edit-address-list");
                 // 切换模式会重新布局虚拟列表。等窗口和行均就绪后再取得仍绑定第一条的输入框。
                 TextField field = null;
@@ -579,8 +579,18 @@ namespace YLFramework.Tests.Resource
         [Test]
         public void AmbiguousAddressesAreRejectedRatherThanTakingTheFirstEntry()
         {
-            Add("one", "ambiguous");
-            Add("two", "ambiguous");
+            var first = Add("one", "ambiguous");
+            var second = Add("two", "ambiguous");
+            var published = new List<string>();
+            ResourceAddressablesAuthoring.Inspect(_settings, onPublishedAddress: (_, entry) =>
+            {
+                if (entry.address == "ambiguous")
+                {
+                    published.Add(entry.guid);
+                }
+            });
+
+            Assert.That(published, Is.EquivalentTo(new[] { first.guid, second.guid }));
 
             Assert.That((string[])Invoke("Validate", _settings), Has.Some.Contains("ambiguous"));
             Assert.Throws<InvalidOperationException>(() => Invoke("FindUniqueEntry", _settings, "ambiguous"));

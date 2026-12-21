@@ -58,7 +58,7 @@ namespace YLFramework.Editor.Resource
             var scope = FindInputScope(element);
             if (scope != null)
             {
-                SetInput(scope, true, false);
+                SetInput(scope, isKeyboard: true, isPointer: false);
             }
         }
 
@@ -157,7 +157,7 @@ namespace YLFramework.Editor.Resource
                 if (evt.target == scope)
                 {
                     ClearPress();
-                    SetInput(scope, false, false);
+                    SetInput(scope, isKeyboard: false, isPointer: false);
                 }
             });
 

@@ -151,44 +151,7 @@ namespace YLFramework.Editor.Resource
 
                 var values = new VisualElement();
                 policyCard.Add(values);
-
-                var pathChoices = new List<PathTemplate> { PathTemplate.Local, PathTemplate.Remote };
-                if (draft.ContainsCustomPath)
-                {
-                    pathChoices.Insert(0, PathTemplate.Existing);
-                }
-
-                var path = new ResourceWorkbenchMenu.SelectField<PathTemplate>("路径模板", pathChoices, draft.Path, PathLabel)
-                {
-                    name = "group-policy-path",
-                    tooltip = "成对选择本地或远端的构建输出与加载路径，实际值由当前 Profile 决定。选择保留当前自定义组合可沿用原路径变量。"
-                };
-                path.AddToClassList("yl-policy-field");
-                values.Add(path);
-
-                var pathBlock = new VisualElement { name = "group-policy-paths" };
-                pathBlock.AddToClassList("yl-policy-path-block");
-                values.Add(pathBlock);
-                var pathRows = new VisualElement();
-                pathBlock.Add(pathRows);
-                var buildTitle = AddPathLabel("group-policy-build-path-title", "yl-policy-path-title");
-                var buildValue = AddPathLabel("group-policy-build-path-value", "yl-policy-path-value");
-                var loadTitle = AddPathLabel("group-policy-load-path-title", "yl-policy-path-title");
-                var loadValue = AddPathLabel("group-policy-load-path-value", "yl-policy-path-value");
-                var pathNote = Help("");
-                pathBlock.Add(pathNote);
-                refreshPaths = () => ShowPaths(false, draft.InheritsDefaults && !draft.OverrideDefaults && draft.HasPathChange
-                    ? "路径切换也可能改变缓存、CRC 和资源包命名的默认值。"
-                    : null);
-                refreshPaths();
-
-                path.RegisterValueChangedCallback(change =>
-                {
-                    draft.Path = change.newValue;
-                    refreshPaths();
-                    InputChanged();
-                });
-                values.Add(StyledButton("解析当前 Profile 路径", () => ShowPaths(true), "yl-secondary"));
+                AddPathControls(values);
 
                 var packing = new ResourceWorkbenchMenu.SelectField<PackingMode>("打包方式",
                     new List<PackingMode> { PackingMode.PackTogether, PackingMode.PackSeparately, PackingMode.PackTogetherByLabel },
@@ -295,6 +258,53 @@ namespace YLFramework.Editor.Resource
 
                 RefreshControls();
                 Show(message);
+            }
+
+            void AddPathControls(VisualElement values)
+            {
+                var pathChoices = new List<PathTemplate> { PathTemplate.Local, PathTemplate.Remote };
+                if (draft.ContainsCustomPath)
+                {
+                    pathChoices.Insert(0, PathTemplate.Existing);
+                }
+
+                var path = new ResourceWorkbenchMenu.SelectField<PathTemplate>("路径模板", pathChoices, draft.Path, PathLabel)
+                {
+                    name = "group-policy-path",
+                    tooltip = "成对选择本地或远端的构建输出与加载路径，实际值由当前 Profile 决定。选择保留当前自定义组合可沿用原路径变量。"
+                };
+                path.AddToClassList("yl-policy-field");
+                values.Add(path);
+
+                var pathBlock = new VisualElement { name = "group-policy-paths" };
+                pathBlock.AddToClassList("yl-policy-path-block");
+                values.Add(pathBlock);
+                var pathRows = new VisualElement();
+                pathBlock.Add(pathRows);
+                var buildTitle = AddPathLabel("group-policy-build-path-title", "yl-policy-path-title");
+                var buildValue = AddPathLabel("group-policy-build-path-value", "yl-policy-path-value");
+                var loadTitle = AddPathLabel("group-policy-load-path-title", "yl-policy-path-title");
+                var loadValue = AddPathLabel("group-policy-load-path-value", "yl-policy-path-value");
+                var pathNote = Help("");
+                pathBlock.Add(pathNote);
+                refreshPaths = RefreshPathPreview;
+                refreshPaths();
+
+                path.RegisterValueChangedCallback(change =>
+                {
+                    draft.Path = change.newValue;
+                    refreshPaths();
+                    InputChanged();
+                });
+                values.Add(StyledButton("解析当前 Profile 路径", () => ShowPaths(evaluate: true), "yl-secondary"));
+
+                void RefreshPathPreview()
+                {
+                    bool mayChangeDefaults = draft.InheritsDefaults && !draft.OverrideDefaults && draft.HasPathChange;
+                    ShowPaths(evaluate: false, note: mayChangeDefaults
+                        ? "路径切换也可能改变缓存、CRC 和资源包命名的默认值。"
+                        : null);
+                }
 
                 Label AddPathLabel(string name, string styleClass)
                 {
@@ -378,9 +388,16 @@ namespace YLFramework.Editor.Resource
                     RefreshTitle();
                     var schema = group ? FindStandardSchema(group) : null;
                     savePreview = ResourceConfigurationSave.InspectPolicy(settings, schema);
-                    storageStatus.text = savePreview.Blocked.Count > 0 ? string.Join("\n", savePreview.Blocked) :
-                        savePreview.Pending.Count > 0
-                            ? "待保存资产文件：\n" + string.Join("\n", savePreview.Pending) : string.Empty;
+                    if (savePreview.Blocked.Count > 0)
+                    {
+                        storageStatus.text = string.Join("\n", savePreview.Blocked);
+                    }
+                    else
+                    {
+                        storageStatus.text = savePreview.Pending.Count > 0
+                            ? "待保存资产文件：\n" + string.Join("\n", savePreview.Pending)
+                            : string.Empty;
+                    }
                     storageStatus.style.display = string.IsNullOrEmpty(storageStatus.text)
                         ? DisplayStyle.None : DisplayStyle.Flex;
                 }

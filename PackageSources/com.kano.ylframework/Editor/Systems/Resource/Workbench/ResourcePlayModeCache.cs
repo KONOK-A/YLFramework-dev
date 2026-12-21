@@ -13,7 +13,8 @@ namespace YLFramework.Editor.Resource
         private const int MaximumFileBytes = 1024 * 1024;
         private const string IndexMember = "activePlayModeIndex";
         private const string ConfigNamespace = "http://schemas.datacontract.org/2004/07/UnityEditor.AddressableAssets.Settings";
-        private static readonly UTF8Encoding Utf8 = new(false, true);
+        private static readonly UTF8Encoding _utf8 = new(
+            encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
         internal static bool TryRead(string path, out int index) => TryRead(path, allowBinaryXml: true, out index);
 
@@ -38,7 +39,7 @@ namespace YLFramework.Editor.Resource
                     return false;
                 }
 
-                using var reader = new BinaryReader(stream, Utf8, leaveOpen: true);
+                using var reader = new BinaryReader(stream, _utf8, leaveOpen: true);
                 uint header = reader.ReadUInt32();
                 if (allowBinaryXml && header == 0x01444341) // Addressables 5 的 ACD 文件头后接版本号 1。
                 {
@@ -77,7 +78,8 @@ namespace YLFramework.Editor.Resource
             private const byte Element = 0x41;
             private const byte PrefixElementA = 0x5e;
             private const byte PrefixElementZ = 0x77;
-            private static readonly UnicodeEncoding Utf16 = new(false, false, true);
+            private static readonly UnicodeEncoding _utf16 = new(
+                bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
 
             private readonly BinaryReader _reader;
             private readonly List<(string Prefix, string Namespace)> _namespaces = new();
@@ -236,7 +238,7 @@ namespace YLFramework.Editor.Resource
                     length |= (part & 0x7f) << shift;
                     if ((part & 0x80) == 0)
                     {
-                        return ReadCharacters(Utf8, length);
+                        return ReadCharacters(_utf8, length);
                     }
                 }
 
@@ -265,11 +267,11 @@ namespace YLFramework.Editor.Resource
                     case 0x8e:
                         return Format(_reader.ReadInt64(), decode);
                     case 0x98:
-                        return ReadCharacters(Utf8, _reader.ReadByte());
+                        return ReadCharacters(_utf8, _reader.ReadByte());
                     case 0x9a:
-                        return ReadCharacters(Utf8, _reader.ReadUInt16());
+                        return ReadCharacters(_utf8, _reader.ReadUInt16());
                     case 0x9c:
-                        return ReadCharacters(Utf8, _reader.ReadInt32());
+                        return ReadCharacters(_utf8, _reader.ReadInt32());
                     case 0xa8:
                         return "";
                     case 0xb2:
@@ -280,11 +282,11 @@ namespace YLFramework.Editor.Resource
                         Require(boolean <= 1);
                         return boolean == 0 ? "false" : "true";
                     case 0xb6:
-                        return ReadCharacters(Utf16, _reader.ReadByte());
+                        return ReadCharacters(_utf16, _reader.ReadByte());
                     case 0xb8:
-                        return ReadCharacters(Utf16, _reader.ReadUInt16());
+                        return ReadCharacters(_utf16, _reader.ReadUInt16());
                     case 0xba:
-                        return ReadCharacters(Utf16, _reader.ReadInt32());
+                        return ReadCharacters(_utf16, _reader.ReadInt32());
                     default:
                         throw new InvalidDataException();
                 }
@@ -536,7 +538,7 @@ namespace YLFramework.Editor.Resource
                     if ((next & 0x80) == 0)
                     {
                         Expect(length <= MaximumFileBytes);
-                        return Utf8.GetString(ReadBytes(length));
+                        return _utf8.GetString(ReadBytes(length));
                     }
                 }
 

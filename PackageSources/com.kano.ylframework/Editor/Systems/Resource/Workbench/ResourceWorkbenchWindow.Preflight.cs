@@ -68,17 +68,38 @@ namespace YLFramework.Editor.Resource
                 }
 
                 var hasBlocker = _renderedChecks.Any(check => check.State == BuildCheckState.Blocked);
-                var common = !_settings ? "请选择资源设置。" : hasBlocker ? "请处理受阻的构建前预检项。" : null;
-                var full = common ?? (string.IsNullOrWhiteSpace(_fullPath.value) ? "请选择新的状态归档路径。" : null);
-                var isUpdateBlocked = _settings && !_preflight.IsRemoteCatalogEnabled;
-                var update = isUpdateBlocked ? UpdateRequiresRemoteCatalog :
-                    common ?? (string.IsNullOrWhiteSpace(_updatePath.value) ? "请选择目标 Player 的历史归档。" : null);
+                string commonBlocker = null;
+                if (!_settings)
+                {
+                    commonBlocker = "请选择资源设置。";
+                }
+                else if (hasBlocker)
+                {
+                    commonBlocker = "请处理受阻的构建前预检项。";
+                }
+
+                var fullBlocker = commonBlocker;
+                if (fullBlocker == null && string.IsNullOrWhiteSpace(_fullPath.value))
+                {
+                    fullBlocker = "请选择新的状态归档路径。";
+                }
+
+                var isRemoteCatalogDisabled = _settings && !_preflight.IsRemoteCatalogEnabled;
+                var updateBlocker = commonBlocker;
+                if (isRemoteCatalogDisabled)
+                {
+                    updateBlocker = UpdateRequiresRemoteCatalog;
+                }
+                else if (updateBlocker == null && string.IsNullOrWhiteSpace(_updatePath.value))
+                {
+                    updateBlocker = "请选择目标 Player 的历史归档。";
+                }
 
                 var isBusy = _window._pendingDeliveryBuild != null;
-                _fullBuild.SetEnabled(!isBusy && full == null);
-                _updateBuild.SetEnabled(!isBusy && update == null);
-                ShowMessage(_fullAvailability, full, isNeutral: true);
-                ShowMessage(_updateAvailability, update, isError: isUpdateBlocked, isNeutral: true);
+                _fullBuild.SetEnabled(!isBusy && fullBlocker == null);
+                _updateBuild.SetEnabled(!isBusy && updateBlocker == null);
+                ShowMessage(_fullAvailability, fullBlocker, isNeutral: true);
+                ShowMessage(_updateAvailability, updateBlocker, isError: isRemoteCatalogDisabled, isNeutral: true);
             }
 
             private void ShowChecks(IReadOnlyList<BuildCheck> checks)
