@@ -175,21 +175,21 @@ namespace YLFramework.Resource
         /// <remarks>不会启动资源服务。远端图片更新后请使用不同的版本 URL，避免复用旧图。</remarks>
         public void Refresh()
         {
-            var accepted = _generation + 1;
+            var expectedGeneration = _generation + 1;
             try
             {
                 ReleaseDisplay();
             }
             catch (Exception error)
             {
-                if (_generation == accepted)
+                if (_generation == expectedGeneration)
                 {
                     Fail(new ResourceException(ResourceError.LoadFailed, "The previous image display could not be restored.", error));
                 }
 
                 return;
             }
-            if (_generation != accepted)
+            if (_generation != expectedGeneration)
             {
                 return;
             }
@@ -237,7 +237,9 @@ namespace YLFramework.Resource
                     var key = assetReference != null && assetReference.RuntimeKeyIsValid()
                         ? assetReference.RuntimeKey.ToString() : address;
                     if (source == ImageSource.Atlas)
+                    {
                         Observe(system.AcquireAssetAsync<SpriteAtlas>(key));
+                    }
                     else if (assetReference is AssetReferenceAtlasedSprite)
                     {
                         // 只有按 Sprite 查询才会选择 AtlasSpriteProvider，返回的克隆也由该 Provider 管理。
@@ -266,7 +268,8 @@ namespace YLFramework.Resource
             void Observe<T>(ResourceRequest<AssetLease<T>> request, Action onMissingLocation = null) where T : UnityEngine.Object
             {
                 _pendingRequest = request;
-                request.Completed += value => Apply(value, accepted, acceptedTarget, acceptedSource, acceptedSpriteName, onMissingLocation);
+                request.Completed += value => Apply(value, expectedGeneration, acceptedTarget,
+                    acceptedSource, acceptedSpriteName, onMissingLocation);
             }
         }
 
@@ -276,14 +279,14 @@ namespace YLFramework.Resource
             location = null;
             address = null;
             assetReference = null;
-            var accepted = _generation + 1;
+            var expectedGeneration = _generation + 1;
             try
             {
                 ReleaseDisplay();
             }
             finally
             {
-                if (_generation == accepted)
+                if (_generation == expectedGeneration)
                 {
                     Error = null;
                     Status = ResourceRequestStatus.Canceled;
@@ -292,10 +295,10 @@ namespace YLFramework.Resource
         }
 
         /// <summary>旧请求完成时目标可能已经更换。只领取当前轮且目标未变的结果，其余请求自行释放未领取的租约。</summary>
-        private void Apply<T>(ResourceRequest<AssetLease<T>> request, int accepted, Graphic acceptedTarget,
+        private void Apply<T>(ResourceRequest<AssetLease<T>> request, int expectedGeneration, Graphic acceptedTarget,
             ImageSource acceptedSource, string acceptedSpriteName, Action onMissingLocation) where T : UnityEngine.Object
         {
-            if (accepted != _generation || !isActiveAndEnabled)
+            if (expectedGeneration != _generation || !isActiveAndEnabled)
             {
                 request.Dispose();
                 return;
@@ -304,7 +307,8 @@ namespace YLFramework.Resource
             {
                 try
                 {
-                    FailDisplay(accepted, new ResourceException(ResourceError.LoadFailed, "The image target changed or was destroyed before completion."));
+                    FailDisplay(expectedGeneration, new ResourceException(ResourceError.LoadFailed,
+                        "The image target changed or was destroyed before completion."));
                 }
                 finally
                 {
@@ -403,7 +407,7 @@ namespace YLFramework.Resource
                         image.SetNativeSize();
                     }
                 }
-                if (accepted != _generation || !isActiveAndEnabled || !acceptedTarget)
+                if (expectedGeneration != _generation || !isActiveAndEnabled || !acceptedTarget)
                 {
                     return;
                 }
@@ -414,7 +418,9 @@ namespace YLFramework.Resource
             }
             catch (Exception error)
             {
-                FailDisplay(accepted, error as ResourceException ?? new ResourceException(ResourceError.LoadFailed, "The image could not be applied to its UI target.", error));
+                FailDisplay(expectedGeneration, error as ResourceException ??
+                    new ResourceException(ResourceError.LoadFailed,
+                        "The image could not be applied to its UI target.", error));
             }
             finally
             {
@@ -483,14 +489,14 @@ namespace YLFramework.Resource
         }
 
         /// <summary>只为仍被接受的代次清理失败显示，合并恢复异常而不覆盖重入产生的新代状态。</summary>
-        private void FailDisplay(int accepted, ResourceException failure)
+        private void FailDisplay(int expectedGeneration, ResourceException failure)
         {
-            if (accepted != _generation)
+            if (expectedGeneration != _generation)
             {
                 return;
             }
 
-            var released = _generation + 1;
+            var releasedGeneration = _generation + 1;
             try
             {
                 ReleaseDisplay();
@@ -499,7 +505,7 @@ namespace YLFramework.Resource
             {
                 failure = new ResourceException(ResourceError.LoadFailed, "The failed image display also failed to restore.", new AggregateException(failure, error));
             }
-            if (_generation == released)
+            if (_generation == releasedGeneration)
             {
                 Fail(failure);
             }

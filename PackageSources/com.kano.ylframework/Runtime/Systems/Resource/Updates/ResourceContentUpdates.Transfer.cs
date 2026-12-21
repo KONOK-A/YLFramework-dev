@@ -39,7 +39,8 @@ namespace YLFramework.Resource
         private const int CheckpointSlotBytes = CheckpointSlotPayloadBytes + 32;
         private const int CheckpointTrailerBytes = 2 * CheckpointSlotBytes;
         private const int MaximumCheckpointRecordBytes = MaximumCheckpointBytes + CheckpointTrailerBytes;
-        private const int CheckpointInterval = 1024 * 1024;
+        private const int CheckpointReserveBytes = 2 * MaximumCheckpointRecordBytes;
+        private const int CheckpointIntervalBytes = 1024 * 1024;
         private const long RetiredCheckpointOffset = -1;
         private static readonly TimeSpan _artifactInactivityLimit = TimeSpan.FromMinutes(5);
 
@@ -120,9 +121,11 @@ namespace YLFramework.Resource
         private async Task PrepareFileSetAsync(ResourceContentManifest manifest, IEnumerable<string> routes,
             long recordReserve, CancellationToken cancellation)
         {
-            var existing = new List<FileStream>();
-            var paths = new Dictionary<string, (long Length, string Sha256)>(StringComparer.OrdinalIgnoreCase);
-            var missing = new List<(ResourceContentArtifact Artifact, string Path, ResumeCheckpoint Checkpoint)>();
+            var reusableFilePins = new List<FileStream>();
+            var identitiesByPath = new Dictionary<string, (long Length, string Sha256)>(
+                StringComparer.OrdinalIgnoreCase);
+            var pendingDownloads = new List<(ResourceContentArtifact Artifact, string Path,
+                ResumeCheckpoint Checkpoint)>();
             long bytesNeeded = recordReserve;
             bool needsCheckpointSpace = false;
             try
@@ -132,47 +135,57 @@ namespace YLFramework.Resource
                     cancellation.ThrowIfCancellationRequested();
                     var artifact = manifest.Artifacts[route];
                     string path = ResolveFile(artifact, _installed);
-                    if (paths.TryGetValue(path, out var knownIdentity))
+                    if (identitiesByPath.TryGetValue(path, out var knownIdentity))
                     {
                         if (knownIdentity.Length != artifact.Length || knownIdentity.Sha256 != artifact.Sha256)
+                        {
                             throw new InvalidDataException("Signed routes sharing one file disagree on its identity.");
+                        }
                         continue;
                     }
-                    paths.Add(path, (artifact.Length, artifact.Sha256));
+                    identitiesByPath.Add(path, (artifact.Length, artifact.Sha256));
                     if (artifact.Source.StartsWith(InstalledPrefix, StringComparison.Ordinal))
                     {
-                        using var installedDirectory = ResourceContentFileIO.PinDirectory(Path.GetDirectoryName(path), false);
+                        using var installedDirectory = ResourceContentFileIO.PinDirectory(
+                            Path.GetDirectoryName(path), create: false);
                         using var installed = ResourceContentFileIO.OpenRead(path);
                         ResourceContentFileIO.RequireIdentity(installed, artifact.Length, artifact.Sha256, cancellation);
                         continue;
                     }
-                    if (PinReusableFile(path, artifact, existing, cancellation))
+                    if (PinReusableFile(path, artifact, reusableFilePins, cancellation))
+                    {
                         continue;
+                    }
 
-                    bool plain = artifact.Kind != ResourceContentArtifactKind.Ciphertext;
-                    var checkpoint = plain ? ReadMatchingCheckpoint(path, artifact, cancellation) : null;
-                    long needed = artifact.Length - (checkpoint?.ObservedOffset ?? 0);
-                    needsCheckpointSpace |= plain && needed > 0;
-                    bytesNeeded = checked(bytesNeeded + needed);
-                    missing.Add((artifact, path, checkpoint));
+                    bool supportsResume = artifact.Kind != ResourceContentArtifactKind.Ciphertext;
+                    var checkpoint = supportsResume ? ReadMatchingCheckpoint(path, artifact, cancellation) : null;
+                    long remainingBytes = artifact.Length - (checkpoint?.ObservedOffset ?? 0);
+                    needsCheckpointSpace |= supportsResume && remainingBytes > 0;
+                    bytesNeeded = checked(bytesNeeded + remainingBytes);
+                    pendingDownloads.Add((artifact, path, checkpoint));
                 }
 
-                const int checkpointReserve = 2 * MaximumCheckpointRecordBytes;
-                RequirePreparationSpace(checked(bytesNeeded + (needsCheckpointSpace ? checkpointReserve : 0)));
-                foreach (var (artifact, path, checkpoint) in missing)
+                RequirePreparationSpace(checked(bytesNeeded + (needsCheckpointSpace ? CheckpointReserveBytes : 0)));
+                foreach (var (artifact, path, checkpoint) in pendingDownloads)
                 {
                     cancellation.ThrowIfCancellationRequested();
                     bytesNeeded -= artifact.Length - (checkpoint?.ObservedOffset ?? 0);
                     if (artifact.Kind == ResourceContentArtifactKind.Ciphertext)
+                    {
                         await DownloadWholeCiphertextAsync(artifact, path, cancellation).ConfigureAwait(false);
+                    }
                     else
+                    {
                         await DownloadOrdinaryAsync(artifact, path, checkpoint, bytesNeeded, cancellation).ConfigureAwait(false);
+                    }
                 }
             }
             finally
             {
-                foreach (var input in existing)
-                    input.Dispose();
+                foreach (var pin in reusableFilePins)
+                {
+                    pin.Dispose();
+                }
             }
         }
 
@@ -184,27 +197,39 @@ namespace YLFramework.Resource
             {
                 file = ResourceContentFileIO.OpenRead(path);
             }
-            catch (FileNotFoundException) { return false; }
+            catch (FileNotFoundException)
+            {
+                return false;
+            }
             try
             {
                 if (file.Length != artifact.Length || ResourceContentFileIO.Hash(file, cancellation) != artifact.Sha256)
+                {
                     return false;
+                }
                 pins.Add(file);
                 file = null;
                 return true;
             }
-            finally { file?.Dispose(); }
+            finally
+            {
+                file?.Dispose();
+            }
         }
 
         private void RequirePreparationSpace(long bytesNeeded)
         {
             if (bytesNeeded == 0)
+            {
                 return;
+            }
             var measure = AvailableSpaceOverride;
             long? free = measure == null ? ReadAvailableSpace(ObjectsRoot) : measure(ObjectsRoot);
             if (free is long available && available < bytesNeeded)
+            {
                 throw new ResourceException(ResourceError.InsufficientStorage,
                     $"Signed content preparation needs {bytesNeeded} additional bytes. The target volume has {available} bytes available.");
+            }
         }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
@@ -214,7 +239,9 @@ namespace YLFramework.Resource
         private static long? ReadAvailableSpace(string directory)
         {
             if (GetDiskFreeSpaceExW(directory, out ulong available, out _, out _))
+            {
                 return available > long.MaxValue ? long.MaxValue : (long)available;
+            }
             Debug.LogWarning($"Signed content target volume free space is unknown (Win32 {Marshal.GetLastWin32Error()}).");
             return null;
         }
@@ -240,7 +267,9 @@ namespace YLFramework.Resource
                 {
                     cancellation.ThrowIfCancellationRequested();
                     if (chunk.Length > artifact.Length - output.Position)
+                    {
                         throw new InvalidDataException("The received ciphertext exceeds the signed artifact length.");
+                    }
                     ArtifactReceived?.Invoke(source, chunk.Length);
                     BeforeArtifactWrite?.Invoke(source, output, chunk.Length);
                     await output.WriteAsync(chunk, transfer).ConfigureAwait(false);
@@ -281,35 +310,43 @@ namespace YLFramework.Resource
                     {
                         await ReceiveOrdinaryAsync(response, uri, path, checkpoint, start, length, deadline, cancellation).ConfigureAwait(false);
                         if (checkpoint.Offset < artifact.Length)
+                        {
                             continue;
+                        }
                         PublishCheckpoint(path, artifact, checkpoint, cancellation);
                         return;
                     }
                     if (response.StatusCode != HttpStatusCode.PartialContent && response.StatusCode != HttpStatusCode.RequestedRangeNotSatisfiable)
+                    {
                         response.EnsureSuccessStatusCode();
+                    }
                     // 响应无法证明可以拼接到旧文件。先注销断点，再至多回退一次完整下载。
                     RetireCheckpoint(path, checkpoint, cancellation);
                     checkpoint = null;
-                    RequirePreparationSpace(checked(otherBytesNeeded + artifact.Length + 2 * MaximumCheckpointRecordBytes));
+                    RequirePreparationSpace(checked(otherBytesNeeded + artifact.Length + CheckpointReserveBytes));
                     continue;
                 }
                 if (checkpoint != null)
                 {
                     RetireCheckpoint(path, checkpoint, cancellation);
-                    RequirePreparationSpace(checked(otherBytesNeeded + artifact.Length + 2 * MaximumCheckpointRecordBytes));
+                    RequirePreparationSpace(checked(otherBytesNeeded + artifact.Length + CheckpointReserveBytes));
                 }
                 response.EnsureSuccessStatusCode();
                 if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentEncoding.Count != 0 ||
                     response.Content.Headers.ContentRange != null ||
                     (response.Content.Headers.ContentLength is long declared && declared != artifact.Length))
+                {
                     throw new InvalidDataException("The patch server did not provide the signed complete representation.");
+                }
                 var tag = response.Headers.ETag;
                 checkpoint = IsStrongTag(tag) && !ResumeNamesOccupied(path) &&
                     _utf8.GetByteCount(artifact.Source) + _utf8.GetByteCount(tag.Tag) + 128 <= MaximumCheckpointBytes
                     ? new ResumeCheckpoint(artifact.Source, artifact.Sha256, artifact.Length, tag) : null;
                 await ReceiveOrdinaryAsync(response, uri, path, checkpoint, 0, artifact.Length, deadline, cancellation).ConfigureAwait(false);
                 if (checkpoint != null)
+                {
                     PublishCheckpoint(path, artifact, checkpoint, cancellation);
+                }
                 return;
             }
         }
@@ -320,11 +357,15 @@ namespace YLFramework.Resource
             length = 0;
             if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentEncoding.Count != 0 ||
                 response.Headers.ETag?.IsWeak != false || response.Headers.ETag.Tag != checkpoint.Tag.Tag)
+            {
                 return false;
+            }
             var range = response.Content.Headers.ContentRange;
             if (range == null || range.Unit != "bytes" || range.Length != artifact.Length ||
                 range.From != checkpoint.Offset || !(range.To is long end && end >= checkpoint.Offset && end < artifact.Length))
+            {
                 return false;
+            }
             length = end - checkpoint.Offset + 1;
             return !(response.Content.Headers.ContentLength is long declared) || declared == length;
         }
@@ -371,13 +412,18 @@ namespace YLFramework.Resource
                             int count = await ReadProgressAsync(input, buffer, (int)Math.Min(buffer.Length, end - written),
                                 deadline).ConfigureAwait(false);
                             if (count == 0)
+                            {
                                 throw new IOException("The patch response ended before its declared bound.");
+                            }
                             ArtifactReceived?.Invoke(uri, count);
                             BeforeArtifactWrite?.Invoke(uri, output, count);
                             await output.WriteAsync(buffer, 0, count, cancellation).ConfigureAwait(false);
                             written += count;
-                            if (checkpoint != null && written < end && written - checkpoint.Offset >= CheckpointInterval)
+                            if (checkpoint != null && written < end &&
+                                written - checkpoint.Offset >= CheckpointIntervalBytes)
+                            {
                                 FlushCheckpoint(output, path, checkpoint, written);
+                            }
                         }
                         if (await ReadProgressAsync(input, buffer, 1, deadline).ConfigureAwait(false) != 0)
                         {
@@ -390,13 +436,19 @@ namespace YLFramework.Resource
                         (error is OperationCanceledException || error is IOException io && !IsDiskFull(io) || error is HttpRequestException))
                     {
                         if (written > checkpoint.Offset && output.Length == written)
+                        {
                             FlushCheckpoint(output, path, checkpoint, written);
+                        }
                         throw;
                     }
                     if (checkpoint != null)
+                    {
                         FlushCheckpoint(output, path, checkpoint, written);
+                    }
                     else
+                    {
                         output.Flush(flushToDisk: true);
+                    }
                 }
                 if (checkpoint == null)
                 {
@@ -408,7 +460,9 @@ namespace YLFramework.Resource
             {
                 resumedPreparation?.UnregisterStage(temporary);
                 if (invalidBody)
+                {
                     RetireCheckpoint(path, checkpoint, CancellationToken.None);
+                }
             }
         }
 
@@ -419,7 +473,10 @@ namespace YLFramework.Resource
             {
                 return await stream.ReadAsync(buffer, 0, count, deadline.Token).ConfigureAwait(false);
             }
-            finally { deadline.CancelAfter(Timeout.InfiniteTimeSpan); }
+            finally
+            {
+                deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+            }
         }
 
         private void PublishCheckpoint(string path, ResourceContentArtifact artifact, ResumeCheckpoint checkpoint,
@@ -495,7 +552,9 @@ namespace YLFramework.Resource
         {
             using var file = ResourceContentFileIO.OpenCheckpointRecord(ResumePath(path, MarkSuffix), writing: true);
             if (!MatchesResumeMarker(file, checkpoint))
+            {
                 throw new InvalidDataException("The checkpoint marker changed during reception.");
+            }
 
             // 交替写入进度槽，保留身份头和上一版进度，直到新记录可靠落盘。
             long revision = checked(checkpoint.Revision + 1);
@@ -520,7 +579,9 @@ namespace YLFramework.Resource
             {
                 saved = ReadResumeMarker(path);
                 if (saved == null)
+                {
                     return null;
+                }
                 part = ReadResumeStamp(ResumePath(path, PartSuffix));
             }
             catch (Exception error) when (ResourceCacheUsageScan.IsObservationFailure(error))
@@ -545,16 +606,26 @@ namespace YLFramework.Resource
             {
                 using var file = ResourceContentFileIO.OpenCheckpointRecord(ResumePath(path, MarkSuffix));
                 if (file.Length > MaximumCheckpointRecordBytes)
+                {
                     return null;
+                }
                 checkpoint = ReadCheckpoint(ReadBounded(file, MaximumCheckpointRecordBytes));
                 if (checkpoint == null || checkpoint.Sha256 != Path.GetFileNameWithoutExtension(path) ||
                     !Uri.TryCreate(checkpoint.Source, UriKind.Absolute, out var uri))
+                {
                     return null;
+                }
                 _trust.RequireTrustedSource(uri);
                 checkpoint.MarkerIdentity = ResourceContentFileIO.ReadFileIdentity(file);
             }
-            catch (FileNotFoundException) { return null; }
-            catch (InvalidDataException) { return null; }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+            catch (InvalidDataException)
+            {
+                return null;
+            }
             return checkpoint;
         }
 
@@ -565,7 +636,9 @@ namespace YLFramework.Resource
                 using var data = new MemoryStream(contents, writable: false);
                 using var reader = new BinaryReader(data, _utf8);
                 if (reader.ReadInt32() != CheckpointVersion)
+                {
                     return null;
+                }
                 string source = ReadCheckpointString(reader);
                 string sha = ReadCheckpointString(reader);
                 long length = reader.ReadInt64();
@@ -573,11 +646,15 @@ namespace YLFramework.Resource
                 if (length <= 0 || reader.ReadInt64() != 0 ||
                     !ResourceContentStore.IsDigest(sha) ||
                     !EntityTagHeaderValue.TryParse(ReadCheckpointString(reader), out var tag) || !IsStrongTag(tag))
+                {
                     return null;
+                }
                 var part = (reader.ReadUInt64(), reader.ReadUInt32(), reader.ReadUInt64());
                 int headerLength = checked((int)data.Position);
                 if (headerLength > MaximumCheckpointBytes || data.Length - data.Position != CheckpointTrailerBytes)
+                {
                     return null;
+                }
                 var checkpoint = new ResumeCheckpoint(source, sha, length, tag)
                 {
                     PartIdentity = part,
@@ -604,7 +681,9 @@ namespace YLFramework.Resource
                 if (revision <= checkpoint.Revision || (revision - 1) % 2 != slot || offset < RetiredCheckpointOffset ||
                     offset > checkpoint.Length || !record.Slice(CheckpointSlotPayloadBytes).SequenceEqual(
                         hash.ComputeHash(contents, start, CheckpointSlotPayloadBytes)))
+                {
                     continue;
+                }
                 checkpoint.Offset = offset;
                 checkpoint.Revision = revision;
             }
@@ -613,7 +692,9 @@ namespace YLFramework.Resource
         private static bool MatchesResumeMarker(FileStream file, ResumeCheckpoint checkpoint)
         {
             if (ResourceContentFileIO.ReadFileIdentity(file) != checkpoint.MarkerIdentity || file.Length > MaximumCheckpointRecordBytes)
+            {
                 return false;
+            }
             var current = ReadCheckpoint(ReadBounded(file, MaximumCheckpointRecordBytes));
             return current != null && current.HeaderLength == checkpoint.HeaderLength && current.Source == checkpoint.Source &&
                 current.Sha256 == checkpoint.Sha256 && current.Length == checkpoint.Length && current.Tag.Tag == checkpoint.Tag.Tag &&
@@ -626,7 +707,10 @@ namespace YLFramework.Resource
             {
                 return ResourceContentFileIO.ReadFileStamp(path);
             }
-            catch (FileNotFoundException) { return null; }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
         }
 
         private static FileIdentity IdentityOf(FileStamp stamp) => (stamp.Item2, stamp.Item3, stamp.Item4);
@@ -634,7 +718,9 @@ namespace YLFramework.Resource
         private static bool IsUsableCheckpoint(ResumeCheckpoint checkpoint, FileStamp? part)
         {
             if (checkpoint.Offset == RetiredCheckpointOffset || part is not FileStamp current)
+            {
                 return false;
+            }
             long length = current.Item1;
             return checkpoint.PartIdentity == IdentityOf(current) &&
                 (length == checkpoint.Length || (checkpoint.Offset > 0 && length == checkpoint.Offset));
@@ -649,11 +735,15 @@ namespace YLFramework.Resource
                 int next = reader.ReadByte();
                 length |= (next & 0x7f) << shift;
                 if (length > MaximumCheckpointBytes)
+                {
                     break;
+                }
                 if ((next & 0x80) == 0)
                 {
                     if (length > reader.BaseStream.Length - reader.BaseStream.Position)
+                    {
                         break;
+                    }
                     return _utf8.GetString(reader.ReadBytes(length));
                 }
             }
@@ -664,7 +754,9 @@ namespace YLFramework.Resource
         {
             string suffix = Path.GetExtension(name);
             if ((suffix != PartSuffix && suffix != MarkSuffix) || !name.StartsWith(ResumePrefix, StringComparison.Ordinal))
+            {
                 return false;
+            }
             string destination = name.Substring(ResumePrefix.Length, name.Length - ResumePrefix.Length - suffix.Length);
             return ResourceContentStore.IsDigest(Path.GetFileNameWithoutExtension(destination)) &&
                 Path.GetExtension(destination) is ".bundle" or ".json" or ".bin";
@@ -705,7 +797,9 @@ namespace YLFramework.Resource
             {
                 checkpoint = ReadResumeMarker(path);
                 if (checkpoint == null || IsUsableCheckpoint(checkpoint, ReadResumeStamp(ResumePath(path, PartSuffix))))
+                {
                     return 0;
+                }
             }
             catch (Exception error) when (ResourceCacheUsageScan.IsObservationFailure(error))
             {
@@ -718,14 +812,18 @@ namespace YLFramework.Resource
         private static int RetireCheckpoint(string path, ResumeCheckpoint checkpoint, CancellationToken cancellation)
         {
             if (checkpoint?.MarkerIdentity == null)
+            {
                 return 0;
+            }
 
             cancellation.ThrowIfCancellationRequested();
             var owned = checkpoint.PartIdentity;
 
             // 先落盘断点停用标记，再回收分段文件。若文件被占用，仍需保留归属证据。
             if (checkpoint.Offset != RetiredCheckpointOffset)
+            {
                 WriteCheckpointOffset(path, checkpoint, RetiredCheckpointOffset);
+            }
 
             string part = ResumePath(path, PartSuffix);
             int removed = 0;
@@ -735,7 +833,9 @@ namespace YLFramework.Resource
                 {
                     if (!ResourceContentFileIO.TryRemoveOwnedFile(part, opened =>
                             ResourceContentFileIO.ReadFileIdentity(opened) == owned, CancellationToken.None))
+                    {
                         return 0;
+                    }
                     removed++;
                 }
             }
@@ -809,8 +909,10 @@ namespace YLFramework.Resource
                     try
                     {
                         if (!_preserve)
+                        {
                             ResourceContentFileIO.TryRemoveOwnedFile(Path,
                                 opened => ResourceContentFileIO.ReadFileIdentity(opened) == Identity, CancellationToken.None);
+                        }
                     }
                     finally
                     {

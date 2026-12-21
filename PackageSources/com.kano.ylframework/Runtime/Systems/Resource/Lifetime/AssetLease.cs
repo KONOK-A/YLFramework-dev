@@ -48,9 +48,13 @@ namespace YLFramework.Resource
             {
                 System.CheckThread();
                 if (_owner == null)
+                {
                     throw new ObjectDisposedException(nameof(AssetLease<T>));
+                }
                 if (!IsValid)
+                {
                     throw new ResourceException(ResourceError.SessionUnavailable, "The leased asset is no longer available: " + Key);
+                }
                 return _owner.BorrowedHandle.Result;
             }
         }
@@ -104,7 +108,9 @@ namespace YLFramework.Resource
             System.CheckThread();
             var owner = _owner;
             if (owner == null)
+            {
                 return;
+            }
             _owner = null;
             try
             {

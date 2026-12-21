@@ -348,7 +348,7 @@ namespace YLFramework.Acceptance
                 using var otherReading = b.LoadAssetAsync<TextAsset>(TextKey);
                 yield return Wait(otherReading);
                 Require(ReferenceEquals(first, otherReading.TakeResult()), "Independent scopes must share the official asset, not a clone.");
-                Require(_system.GetDiagnostics().Leases.Count(item => item.Key == TextKey && !item.Internal) == 2,
+                Require(_system.GetDiagnostics().Leases.Count(item => item.Key == TextKey && !item.IsInternal) == 2,
                     "Two scopes must own two independent references.");
                 _checks.Add("ScopeReadOnce");
 

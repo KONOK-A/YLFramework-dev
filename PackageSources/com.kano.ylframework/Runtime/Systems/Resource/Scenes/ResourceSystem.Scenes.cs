@@ -77,7 +77,7 @@ namespace YLFramework.Resource
             }
 
             var request = Track(new ResourceRequest<SceneLease>(lease => lease.Dispose()) { EventTrace = trace }, key, operation: nameof(LoadSceneAsync));
-            _businessStarted = true;
+            _hasStartedBusiness = true;
             request.Cancellation = cancellation;
             if (cancellation.IsCancellationRequested)
             {
@@ -150,7 +150,9 @@ namespace YLFramework.Resource
             foreach (var lease in _sceneLeases)
             {
                 if (lease.IsLoadingRequest(request))
+                {
                     return lease;
+                }
             }
             return null;
         }
@@ -175,7 +177,9 @@ namespace YLFramework.Resource
             foreach (var lease in _sceneLeases)
             {
                 if (lease.Scope == null && lease.IsDisposed)
+                {
                     lease.RetryCleanup();
+                }
             }
         }
 
@@ -184,7 +188,9 @@ namespace YLFramework.Resource
             foreach (var lease in _sceneLeases)
             {
                 if (!lease.HasActivationGate)
+                {
                     continue;
+                }
                 // 全局停止已接管清理。各 Scope 先归还实例，再推进本方激活门。
                 // 激活失败由原所有者报告。重试间隔也继续等待，避免派生的 Busy 覆盖原错误。
                 failure = State == ResourceSystemState.ShuttingDown && _stopOwnsSceneCleanup
@@ -199,7 +205,9 @@ namespace YLFramework.Resource
             {
                 var scene = SceneManager.GetSceneAt(index);
                 if (!scene.isLoaded)
+                {
                     continue;
+                }
                 var pending = false;
                 foreach (var lease in _sceneLeases)
                 {
@@ -210,7 +218,9 @@ namespace YLFramework.Resource
                     }
                 }
                 if (!pending)
+                {
                     remaining++;
+                }
             }
             failure = remaining > 1 ? null : new ResourceException(ResourceError.Busy,
                 "Unity cannot unload the last scene. Load a non-Resource neutral scene and retry; the scene load handle remains owned.");

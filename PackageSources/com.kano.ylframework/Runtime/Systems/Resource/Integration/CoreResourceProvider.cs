@@ -116,7 +116,7 @@ namespace YLFramework.Resource
                 {
                     try
                     {
-                        var result = new CoreSceneResult(lease.Scene, true);
+                        var result = new CoreSceneResult(lease.Scene, hasSceneSideEffects: true);
                         _applicationScenes.Own(lease);
                         return result;
                     }
@@ -351,7 +351,8 @@ namespace YLFramework.Resource
             {
                 try
                 {
-                    return new InstanceHandle(_owner.CreateInstance(_lease, parent, scene, true, _beforeActivation));
+                    return new InstanceHandle(_owner.CreateInstance(_lease, parent, scene,
+                        reusable: true, beforeActivation: _beforeActivation));
                 }
                 catch (Exception error)
                 {

@@ -73,9 +73,9 @@ namespace YLFramework.Resource
         }
 
         /// <summary>Rent 的实例优先归池，无法缓存时销毁。Instantiate 的实例、缓存已退休或服务停止时归还的实例都会销毁。</summary>
-        public void Return() => Release(false);
+        public void Return() => Release(discard: false);
         /// <summary>丢弃损坏或初始化失败的对象，绝不入池。</summary>
-        public void Discard() => Release(true);
+        public void Discard() => Release(discard: true);
         /// <summary>发起 Return，不阻塞等待 Unity 销毁。</summary>
         public void Dispose() => Return();
 

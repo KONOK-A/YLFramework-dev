@@ -347,14 +347,14 @@ namespace YLFramework.Tests.Resource
             var poolRow = snapshot.Pools.Single(row => row.Key == "ownership/prefab");
             Assert.That(poolRow.IdleCount, Is.EqualTo(1));
             Assert.That(poolRow.ActiveCount, Is.EqualTo(1));
-            Assert.That(poolRow.Retired, Is.False);
+            Assert.That(poolRow.IsRetired, Is.False);
             Assert.That(snapshot.DrainingHandles, Is.Empty);
             Assert.That(snapshot.Scopes.Single().Owner, Is.EqualTo("diagnostic-demo"));
             Assert.That(scene.isLoaded, Is.True);
             var sceneRow = snapshot.Scenes.Single();
             Assert.That(sceneRow.Key, Is.EqualTo("ownership/scene"));
             Assert.That(sceneRow.Owner, Is.EqualTo(scope.OwnerLabel));
-            Assert.That(sceneRow.Loaded, Is.True);
+            Assert.That(sceneRow.IsLoaded, Is.True);
             Assert.That(sceneRow.State, Is.EqualTo("Loaded"));
             Assert.That(sceneRow.Error, Is.Null);
             using var closing = scope.CloseAsync();
@@ -371,7 +371,8 @@ namespace YLFramework.Tests.Resource
             Assert.That(closed.LeaseCount, Is.Zero);
             Assert.That(closed.Pools, Is.Empty);
             Assert.That(closed.Scenes, Is.Empty);
-            Assert.That(snapshot.Scenes.Single().Loaded, Is.True, "A past snapshot must not follow the current scene lifecycle.");
+            Assert.That(snapshot.Scenes.Single().IsLoaded, Is.True,
+                "A past snapshot must not follow the current scene lifecycle.");
             Assert.That(system.GetDiagnosticsHistory(), Is.Empty, "Capture without history must not enable background sampling.");
         }
     }

@@ -19,9 +19,9 @@ namespace YLFramework.Resource
     public sealed partial class ResourceSystem
     {
         private readonly Queue<Func<bool>> _catalogControls = new();
-        private bool _catalogControlRunning;
-        private bool _catalogApplyInFlight;
-        private bool _startupCatalogUpdatesPrepared;
+        private bool _isCatalogControlRunning;
+        private bool _isCatalogApplyInFlight;
+        private bool _hasPreparedStartupCatalogUpdates;
 
         /// <summary>在官方 InitializeAsync 之前验证正式 runtime data；默认不取得受控更新权限。</summary>
         /// <remarks>
@@ -31,13 +31,19 @@ namespace YLFramework.Resource
         private IEnumerator PrepareCatalogUpdatePolicy(ResourceManager manager)
         {
             CheckThread();
-            _startupCatalogUpdatesPrepared = false;
+            _hasPreparedStartupCatalogUpdates = false;
             if (!Configuration.EnableStartupCatalogUpdates)
+            {
                 yield break;
-            if (_businessStarted)
+            }
+            if (_hasStartedBusiness)
+            {
                 throw new ResourceException(ResourceError.Busy, "The startup catalog update window cannot reopen after a business asset load.");
+            }
             if (Addressables.ResourceLocators.Any())
+            {
                 throw new ResourceException(ResourceError.ConfigurationConflict, "Existing Addressables locators permit load-only coexistence, not controlled catalog initialization.");
+            }
 
             RequireVerifiableRuntimeDataSource();
             var path = CatalogRuntimeDataPath();
@@ -61,7 +67,9 @@ namespace YLFramework.Resource
                 var completionObserved = false;
                 handle.Completed += _ => completionObserved = true;
                 while (!completionObserved)
+                {
                     yield return null;
+                }
                 if (State != ResourceSystemState.Initializing || !IsSessionActive)
                 {
                     yield break;
@@ -69,15 +77,23 @@ namespace YLFramework.Resource
 
                 var completed = pin.BorrowedHandle;
                 if (completed.Status != AsyncOperationStatus.Succeeded || completed.Result == null)
+                {
                     throw new ResourceException(ResourceError.InvalidConfiguration, "The official Addressables runtime data could not be verified for controlled startup updates.", completed.OperationException);
+                }
                 if (!completed.Result.DisableCatalogUpdateOnStartup)
+                {
                     throw new ResourceException(ResourceError.InvalidConfiguration, "Controlled startup updates require ResourceManagerRuntimeData.DisableCatalogUpdateOnStartup=true in the actual settings.json.");
+                }
                 if (Addressables.ResourceLocators.Any())
+                {
                     throw new ResourceException(ResourceError.ConfigurationConflict, "Addressables locators appeared during policy verification; controlled initialization requires external coordination.");
+                }
                 RequireVerifiableRuntimeDataSource();
                 if (!string.Equals(path, CatalogRuntimeDataPath(), StringComparison.Ordinal))
+                {
                     throw new ResourceException(ResourceError.ConfigurationConflict, "The official runtime data path changed during policy verification.");
-                _startupCatalogUpdatesPrepared = true;
+                }
+                _hasPreparedStartupCatalogUpdates = true;
             }
             finally
             {
@@ -98,8 +114,10 @@ namespace YLFramework.Resource
             // 官方会把完整的 IResourceLocation 传给全局回调，不能用未转换的路径证明两次读取相同。
             if (Addressables.InternalIdTransformFunc != null || Addressables.WebRequestOverride != null ||
                 Addressables.ResourceManager.ResourceProviders.Any(value => value.ProviderId == typeof(JsonAssetProvider).FullName))
+            {
                 throw new ResourceException(ResourceError.ConfigurationConflict,
                     "Controlled startup cannot verify the official runtime data with an external ID transform, web request override or runtime JSON provider.");
+            }
         }
 
         private static string CatalogRuntimeDataPath()
@@ -126,13 +144,16 @@ namespace YLFramework.Resource
             {
                 RequireAvailable();
                 if (!TryTrackFrozenKeys(request, keys, out var frozen))
+                {
                     return request;
+                }
                 BindCancellation(request, cancellation);
                 if (!request.IsDone)
                 {
                     var content = _startup.ContentUpdates;
                     var size = content == null
-                        ? ObserveDelivery(request, () => Addressables.GetDownloadSizeAsync(frozen), handle => handle.Result, true)
+                        ? ObserveDelivery(request, () => Addressables.GetDownloadSizeAsync(frozen),
+                            handle => handle.Result, ownsReturnedHandle: true)
                         : ObserveSignedDownloadSize(request, content, frozen);
                     Run(size, error => Fail(request, error));
                 }
@@ -148,7 +169,9 @@ namespace YLFramework.Resource
             string[] keys)
         {
             if (request.IsDone)
+            {
                 yield break;
+            }
             RequireAvailable();
             request.SetSuccess(content.GetDownloadSize(keys));
             request.NotifyCompletion();
@@ -171,15 +194,19 @@ namespace YLFramework.Resource
             {
                 RequireAvailable();
                 if (!TryTrackFrozenKeys(request, keys, out var frozen))
+                {
                     return request;
+                }
                 BindCancellation(request, cancellation);
                 if (!request.IsDone)
+                {
                     Run(ObserveDelivery(request, () =>
                     {
                         _startup.ContentUpdates?.RequirePreparedDependencies(frozen);
                         return Addressables.DownloadDependenciesAsync(frozen, Addressables.MergeMode.Union, false)
                             .Convert<IList<IAssetBundleResource>>();
-                    }, _ => true, true), error => Fail(request, error));
+                    }, _ => true, ownsReturnedHandle: true), error => Fail(request, error));
+                }
             }
             catch (Exception error)
             {
@@ -203,7 +230,9 @@ namespace YLFramework.Resource
             {
                 RequireAvailable();
                 if (_startup.ContentUpdates != null)
+                {
                     throw new ResourceException(ResourceError.Unsupported, "Use the signed session's CheckAsync to check for releases.");
+                }
                 Track(request);
                 BindCancellation(request, cancellation);
                 QueueCatalogControl(request, () => Addressables.CheckForCatalogUpdates(true), SnapshotCatalogCheck);
@@ -233,7 +262,9 @@ namespace YLFramework.Resource
                 RequireAvailable();
                 RequireStartupCatalogUpdateWindow();
                 if (!TryTrackFrozenKeys(request, catalogIds, out var frozen))
+                {
                     return request;
+                }
                 BindCancellation(request, cancellation);
                 var targets = new (ResourceLocatorInfo Info, IResourceLocator Before, string LocalHash, bool HasRemoteHash)[frozen.Length];
                 QueueCatalogControl(request, () =>
@@ -331,7 +362,7 @@ namespace YLFramework.Resource
                 targets[i] = (info, info.Locator, info.LocalHash,
                     info.CatalogLocation.Dependencies?.Count == (int)ContentCatalogProvider.DependencyHashIndex.Count);
             }
-            _catalogApplyInFlight = true;
+            _isCatalogApplyInFlight = true;
             return Addressables.UpdateCatalogs(ids, true);
         }
 
@@ -339,7 +370,9 @@ namespace YLFramework.Resource
         {
             // 官方 Check 会忽略无异常的空 Hash；必须在归还 pin 前验证它实际读取的依赖。
             foreach (var hash in ReadCatalogOperationGroup(handle))
+            {
                 RequireRemoteCatalogHash(hash);
+            }
             return Array.AsReadOnly(handle.Result.ToArray());
         }
 
@@ -349,14 +382,18 @@ namespace YLFramework.Resource
             var catalogs = ReadCatalogOperationGroup(handle);
             var locators = handle.Result;
             if (locators?.Count != ids.Length || catalogs.Count != ids.Length)
+            {
                 throw new ResourceException(ResourceError.LoadFailed, "Addressables did not return the requested catalog update results.");
+            }
 
             var changed = false;
             for (var i = 0; i < ids.Length; i++)
             {
                 var target = targets[i];
                 if (!catalogs[i].IsValid() || locators[i] == null || !ReferenceEquals(locators[i], target.Info.Locator))
+                {
                     throw new ResourceException(ResourceError.LoadFailed, "Addressables did not install the result for catalog ID: " + ids[i]);
+                }
 
                 // 官方也接受 Provider 直接返回 Locator；该分支没有登记 Hash，只能判断替换。
                 if (catalogs[i].Result is IResourceLocator)
@@ -365,13 +402,17 @@ namespace YLFramework.Resource
                     continue;
                 }
                 if (!target.HasRemoteHash)
+                {
                     continue;
+                }
 
                 // 成功加载旧的缓存或内置目录并不表示远端版本已生效。
                 var hashes = ReadCatalogOperationGroup(catalogs[i]);
                 var remoteHash = RequireRemoteCatalogHash(hashes[(int)ContentCatalogProvider.DependencyHashIndex.Remote], ids[i]);
                 if (!string.Equals(target.Info.LocalHash, remoteHash, StringComparison.Ordinal))
+                {
                     throw new ResourceException(ResourceError.LoadFailed, "Addressables did not install the remote hash for catalog ID: " + ids[i]);
+                }
                 changed |= !string.Equals(target.LocalHash, remoteHash, StringComparison.Ordinal);
             }
             return changed;
@@ -399,7 +440,9 @@ namespace YLFramework.Resource
             operation.GetDependencies(dependencies);
             if (dependencies.Count == 1 && dependencies[0].IsValid() &&
                 dependencies[0].Result is IList<AsyncOperationHandle> group)
+            {
                 return group;
+            }
             throw new ResourceException(ResourceError.LoadFailed, "Addressables did not expose the catalog operation dependency group.");
         }
 
@@ -407,7 +450,9 @@ namespace YLFramework.Resource
         {
             if (handle.IsValid() && handle.Status == AsyncOperationStatus.Succeeded && handle.OperationException == null &&
                 handle.Result is string hash && !string.IsNullOrWhiteSpace(hash))
+            {
                 return hash;
+            }
             throw new ResourceException(ResourceError.LoadFailed, "Addressables could not read the remote catalog hash" +
                 (catalogId == null ? "." : " for catalog ID: " + catalogId), handle.IsValid() ? handle.OperationException : null);
         }
@@ -416,9 +461,13 @@ namespace YLFramework.Resource
         {
             RequireAvailable();
             if (!StartupUpdateWindowOpen)
+            {
                 throw new ResourceException(ResourceError.Busy, "Catalog updates are restricted to the startup window before the first business asset load.");
-            if (!Configuration.EnableStartupCatalogUpdates || !_startupCatalogUpdatesPrepared)
+            }
+            if (!Configuration.EnableStartupCatalogUpdates || !_hasPreparedStartupCatalogUpdates)
+            {
                 throw new ResourceException(ResourceError.InvalidConfiguration, "Controlled startup catalog updates were not explicitly enabled and verified before official initialization.");
+            }
         }
 
         private bool TryTrackFrozenKeys<T>(ResourceRequest<T> request, IEnumerable<string> keys, out string[] frozen,
@@ -441,7 +490,9 @@ namespace YLFramework.Resource
                 }
             }
             if (request.IsDone)
+            {
                 return false;
+            }
             RequireAvailable();
             Track(request, string.Join(", ", frozen), operation: operation);
             return true;
@@ -450,10 +501,14 @@ namespace YLFramework.Resource
         private static string[] FreezeDeliveryKeys(IEnumerable<string> keys)
         {
             if (keys == null)
+            {
                 throw new ResourceException(ResourceError.InvalidAddress, "An explicit non-empty key or catalog ID collection is required.");
+            }
             var frozen = keys.Distinct(StringComparer.Ordinal).ToArray();
             if (frozen.Length == 0 || frozen.Any(string.IsNullOrWhiteSpace))
+            {
                 throw new ResourceException(ResourceError.InvalidAddress, "Keys and catalog IDs cannot be null, empty, or whitespace.");
+            }
             return frozen;
         }
 
@@ -464,8 +519,11 @@ namespace YLFramework.Resource
             _catalogControls.Enqueue(() =>
             {
                 if (request.IsDone)
+                {
                     return false;
-                Run(ObserveDelivery(request, start, snapshot, false, ReleaseCatalogControlAfterTurn, verifyAppliedCatalogs),
+                }
+                Run(ObserveDelivery(request, start, snapshot, ownsReturnedHandle: false,
+                    settled: ReleaseCatalogControlAfterTurn, verifyAppliedCatalogs),
                     error => Fail(request, error));
                 return true;
             });
@@ -474,12 +532,15 @@ namespace YLFramework.Resource
 
         private void StartNextCatalogControl()
         {
-            while (!_catalogControlRunning && _catalogControls.Count != 0)
+            while (!_isCatalogControlRunning && _catalogControls.Count != 0)
             {
-                _catalogControlRunning = true;
-                if (_catalogControls.Dequeue()())
+                _isCatalogControlRunning = true;
+                var tryStart = _catalogControls.Dequeue();
+                if (tryStart())
+                {
                     return;
-                _catalogControlRunning = false;
+                }
+                _isCatalogControlRunning = false;
             }
         }
 
@@ -492,7 +553,9 @@ namespace YLFramework.Resource
             try
             {
                 if (request.IsDone)
+                {
                     yield break;
+                }
                 if (requiredState == ResourceSystemState.Ready)
                 {
                     RequireAvailable();
@@ -513,7 +576,9 @@ namespace YLFramework.Resource
                 finally
                 {
                     if (ownsReturnedHandle)
+                    {
                         manager.Release(handle);
+                    }
                 }
                 request.SetProgressReader(() => handle.IsValid() ? handle.PercentComplete : 1);
                 // IsDone 可能先于 deferred Completed/官方 auto-release；必须先观察真实完成回调。
@@ -526,9 +591,13 @@ namespace YLFramework.Resource
 #endif
                 };
                 while (!completionObserved)
+                {
                     yield return null;
+                }
                 if (request.IsDone)
+                {
                     yield break;
+                }
                 TResult result;
                 try
                 {
@@ -537,7 +606,9 @@ namespace YLFramework.Resource
                         throw AdmissionError();
                     }
                     if (handle.Status != AsyncOperationStatus.Succeeded)
+                    {
                         throw new ResourceException(ResourceError.LoadFailed, "The official Addressables delivery operation failed.", handle.OperationException);
+                    }
                     result = snapshot(handle);
                 }
                 catch (Exception deliveryError)
@@ -552,7 +623,7 @@ namespace YLFramework.Resource
                     {
                         verifyAppliedCatalogs();
                     }
-                    _catalogApplyInFlight = false;
+                    _isCatalogApplyInFlight = false;
                 }
                 request.SetSuccess(result);
                 request.NotifyCompletion();
@@ -567,7 +638,7 @@ namespace YLFramework.Resource
                 {
                     if (verifyAppliedCatalogs != null)
                     {
-                        _catalogApplyInFlight = false;
+                        _isCatalogApplyInFlight = false;
                     }
                     settled?.Invoke();
                 }
@@ -579,7 +650,9 @@ namespace YLFramework.Resource
             var owned = pin;
             pin = null;
             if (owned == null)
+            {
                 return;
+            }
             owned.SetLate(request.IsDone);
             try
             {
@@ -591,11 +664,17 @@ namespace YLFramework.Resource
                     new AggregateException("Delivery and final pin release failed.", deliveryError, releaseError);
                 // Provider.Release 可能重入取消等待。此时调用方已退出，归还错误改由停止流程报告。
                 if (request.IsDone)
+                {
                     RecordCleanupError(combined ?? releaseError);
+                }
                 else if (combined != null)
+                {
                     throw combined;
+                }
                 else
+                {
                     throw;
+                }
             }
         }
 
@@ -604,7 +683,7 @@ namespace YLFramework.Resource
             var released = false;
             Post(() =>
             {
-                _catalogControlRunning = false;
+                _isCatalogControlRunning = false;
                 released = true;
                 StartNextCatalogControl();
             });
@@ -615,7 +694,9 @@ namespace YLFramework.Resource
         private static IEnumerator WaitForCatalogControlTurn(Func<bool> released)
         {
             while (!released())
+            {
                 yield return null;
+            }
         }
     }
 }

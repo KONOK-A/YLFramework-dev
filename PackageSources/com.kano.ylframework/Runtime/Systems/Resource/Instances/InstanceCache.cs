@@ -138,9 +138,13 @@ namespace YLFramework.Resource
             foreach (var entry in _instances)
             {
                 if (entry.IsDestroying || !entry.Object)
+                {
                     cleanup++;
+                }
                 else if (entry.Checkout != null)
+                {
                     active++;
+                }
             }
             return new ResourcePoolDiagnostics(Key, Policy, ScopeScene.IsValid() ? ScopeScene.name : null, IsRetired,
                 IsRetired ? 0 : _data?.CountLiveIdleWithoutPruning() ?? 0, active, cleanup, _operations);
@@ -225,7 +229,7 @@ namespace YLFramework.Resource
         /// <exception cref="ResourceException">服务不可用或实例交付前已失效。</exception>
         public InstanceLease Instantiate(Transform parent = null)
         {
-            using var reservation = Reserve(false, parent, DefaultScene(), null);
+            using var reservation = Reserve(reusable: false, parent, DefaultScene(), canDeliver: null);
             return reservation.Deliver();
         }
 
@@ -237,7 +241,7 @@ namespace YLFramework.Resource
         /// <exception cref="ResourceException">服务不可用或实例交付前已失效。</exception>
         public InstanceLease Rent(Transform parent = null)
         {
-            using var reservation = Reserve(true, parent, DefaultScene(), null);
+            using var reservation = Reserve(reusable: true, parent, DefaultScene(), canDeliver: null);
             return reservation.Deliver();
         }
 
@@ -245,7 +249,7 @@ namespace YLFramework.Resource
             ? ScopeScene : SceneManager.GetActiveScene();
 
         internal Reservation Reserve(bool reusable, Transform parent, Scene scene, Func<bool> canDeliver,
-            ResourceRequest<InstanceLease> input = null, Action<GameObject> beforeActivation = null)
+            ResourceRequest<InstanceLease> request = null, Action<GameObject> beforeActivation = null)
         {
             CheckAdmission(canDeliver);
             scene = TargetScene(parent, scene);
@@ -254,7 +258,7 @@ namespace YLFramework.Resource
             try
             {
                 var hadIdle = reusable && _data.Count != 0;
-                var candidates = input != null && hadIdle ? _data.PoolQueue : null;
+                var idleBeforeAllocation = request != null && hadIdle ? _data.PoolQueue : null;
                 GameObject reused;
                 try
                 {
@@ -262,7 +266,7 @@ namespace YLFramework.Resource
                 }
                 finally
                 {
-                    TrackConsumedIdle(candidates, input);
+                    TrackConsumedIdle(idleBeforeAllocation, request);
                 }
                 if (!ReferenceEquals(reused, null))
                 {
@@ -278,7 +282,7 @@ namespace YLFramework.Resource
                     {
                         throw new InvalidOperationException("The Foundation bucket returned an unowned instance.");
                     }
-                    Owner.TrackPendingInstanceEntry(input, entry);
+                    Owner.TrackPendingInstanceEntry(request, entry);
                 }
                 CheckAdmission(canDeliver);
                 if (hadIdle && ReferenceEquals(reused, null))
@@ -287,7 +291,7 @@ namespace YLFramework.Resource
                 }
                 if (entry == null)
                 {
-                    entry = CreateInactive(reusable, input);
+                    entry = CreateInactive(reusable, request);
                     CheckAdmission(canDeliver);
                     var obj = entry.Object;
                     beforeActivation?.Invoke(obj);
@@ -328,17 +332,18 @@ namespace YLFramework.Resource
             }
         }
 
-        private void TrackConsumedIdle(IReadOnlyCollection<GameObject> candidates, ResourceRequest<InstanceLease> input)
+        private void TrackConsumedIdle(IReadOnlyCollection<GameObject> idleBeforeAllocation,
+            ResourceRequest<InstanceLease> request)
         {
-            if (candidates == null)
+            if (idleBeforeAllocation == null)
             {
                 return;
             }
             // 仅异步预约取快照：Foundation 回调可能丢弃候选后返回 null，不能丢失这部分销毁责任。
-            var remaining = new HashSet<GameObject>(_data.PoolQueue);
-            foreach (var candidate in candidates)
+            var idleAfterAllocation = new HashSet<GameObject>(_data.PoolQueue);
+            foreach (var candidate in idleBeforeAllocation)
             {
-                if (remaining.Contains(candidate))
+                if (idleAfterAllocation.Contains(candidate))
                 {
                     continue;
                 }
@@ -348,7 +353,7 @@ namespace YLFramework.Resource
                     {
                         if (entry.Checkout == null && entry.Closing == null)
                         {
-                            Owner.TrackPendingInstanceEntry(input, entry);
+                            Owner.TrackPendingInstanceEntry(request, entry);
                         }
                         break;
                     }
@@ -379,13 +384,13 @@ namespace YLFramework.Resource
         private static ResourceException InvalidCheckout() => new(ResourceError.LoadFailed,
             "A lifecycle callback invalidated the instance checkout.");
 
-        private Entry CreateInactive(bool reusable, ResourceRequest<InstanceLease> input = null)
+        private Entry CreateInactive(bool reusable, ResourceRequest<InstanceLease> request = null)
         {
             CheckOpen();
             var obj = Object.Instantiate(_prefab.Asset, _data.RootTransform, false);
             var entry = new Entry { Object = obj, CanReturn = reusable };
             _instances.Add(entry);
-            Owner.TrackPendingInstanceEntry(input, entry);
+            Owner.TrackPendingInstanceEntry(request, entry);
             try
             {
                 if (!obj)
@@ -423,7 +428,7 @@ namespace YLFramework.Resource
                 for (var i = 0; i < missing && _data.Count < target; i++)
                 {
                     CheckOpen();
-                    var entry = CreateInactive(true);
+                    var entry = CreateInactive(reusable: true);
                     try
                     {
                         CheckOpen();

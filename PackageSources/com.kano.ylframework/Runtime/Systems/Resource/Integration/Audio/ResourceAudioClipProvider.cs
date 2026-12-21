@@ -110,7 +110,7 @@ namespace YLFramework.Audio
                     done.Dispose();
                 }
                 // 进度观察者的异常不能阻断资源交付和缓存 producer 收尾。
-                ReportProgress(done.Progress, true);
+                ReportProgress(done.Progress, terminal: true);
                 // 进度回调可能重入会话退出；必须在最后一个用户回调之后重新确认交付责任仍有效。
                 if (lease != null && (!_resources.IsSessionActive || !lease.Clip))
                 {

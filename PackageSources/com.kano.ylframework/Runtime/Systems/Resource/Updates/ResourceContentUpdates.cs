@@ -153,7 +153,8 @@ namespace YLFramework.Resource
             Proxy = ResourceContentAcceptanceAccess.Proxy,
 #endif
         });
-        private static readonly UTF8Encoding _utf8 = new(false, true);
+        private static readonly UTF8Encoding _utf8 =
+            new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
         private readonly ResourceContentStore _store;
         private readonly ResourceContentManifestTrust _trust;
@@ -186,12 +187,16 @@ namespace YLFramework.Resource
             _installRoot = Path.GetFullPath(Path.Combine(Application.streamingAssetsPath, "aa"));
             _store = new ResourceContentStore(storageDirectory, trust.Application, trust.Channel);
             if (IsWithin(_store.Root, _installRoot) || IsWithin(_installRoot, _store.Root))
+            {
                 throw new ArgumentException("The update storage and installed content directories must be independent.", nameof(storageDirectory));
+            }
 
             _extension = extension;
             _additionalAssetTypes = (assetTypes ?? Array.Empty<Type>()).Distinct().ToArray();
             if (_additionalAssetTypes.Any(type => type == null || !typeof(UnityEngine.Object).IsAssignableFrom(type)))
+            {
                 throw new ArgumentException("Additional asset types must be supported Unity object types.", nameof(assetTypes));
+            }
         }
 
         /// <summary>读取当前持久记录。记录损坏时报告错误。</summary>
@@ -199,8 +204,10 @@ namespace YLFramework.Resource
         public ResourceContentStateSnapshot ReadState()
         {
             if (!Directory.Exists(_store.Root))
+            {
                 return null;
-            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, false);
+            }
+            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, create: false);
             var state = _store.ReadState();
             return state == null ? null : new ResourceContentStateSnapshot(state);
         }
@@ -250,7 +257,9 @@ namespace YLFramework.Resource
 
             var state = _store.ReadState();
             if (state == null)
+            {
                 throw new ResourceException(ResourceError.UpdateFailed, "The committed content record disappeared.");
+            }
             switch (manifest.CompareSequence(state.HighestSequence, state.HighestDigest))
             {
                 case ResourceContentSequenceComparison.Lower:
@@ -293,23 +302,29 @@ namespace YLFramework.Resource
         {
             RequireServing();
             if (candidate == null || candidate.Status != ResourceContentCheckStatus.Available || !ReferenceEquals(candidate.Owner, this))
+            {
                 throw new ArgumentException("Prepare requires an available candidate returned by this service.", nameof(candidate));
+            }
 
-            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, false);
+            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, create: false);
             using var writer = AcquireWriter();
             var state = RequireState(writer);
             var journal = writer.ReadJournal();
             var manifest = candidate.Manifest;
             var comparison = manifest.CompareSequence(state.HighestSequence, state.HighestDigest);
             if (comparison == ResourceContentSequenceComparison.Same)
+            {
                 return;
+            }
             if (comparison != ResourceContentSequenceComparison.New)
+            {
                 throw new ResourceException(ResourceError.StaleBase, "The candidate no longer advances the committed sequence.");
+            }
             manifest.RequireUnexpiredAnnouncement(DateTimeOffset.UtcNow);
             using var preparation = TrackCachePreparation(manifest, manifest.StartupRoutes, publishesManifest: true);
             try
             {
-                using var objects = ResourceContentFileIO.PinDirectory(ObjectsRoot, true);
+                using var objects = ResourceContentFileIO.PinDirectory(ObjectsRoot, create: true);
                 await PrepareFileSetAsync(manifest, manifest.StartupRoutes,
                     candidate.Announcement.LongLength + 2L * ResourceContentStore.MaxRecordBytes, cancellation).ConfigureAwait(false);
                 cancellation.ThrowIfCancellationRequested();
@@ -317,7 +332,8 @@ namespace YLFramework.Resource
 
                 var version = VersionOf(manifest);
                 writer.WriteJournal(new ResourceContentStore.Journal(version,
-                    new ResourceContentStore.Intent(version, state.Generation, state.Active), journal.Rollback, null), cancellation);
+                    new ResourceContentStore.Intent(version, state.Generation, state.Active),
+                    journal.Rollback, attempt: null), cancellation);
             }
             catch (IOException error) when (IsDiskFull(error))
             {
@@ -335,7 +351,9 @@ namespace YLFramework.Resource
         public Task PrepareActiveAsync(IEnumerable<string> artifactRoutes, CancellationToken cancellation = default)
         {
             if (artifactRoutes == null)
+            {
                 throw new ArgumentNullException(nameof(artifactRoutes));
+            }
             string[] routes = artifactRoutes.ToArray();
             return Task.Run(() => PrepareActiveCoreAsync(routes, cancellation), cancellation);
         }
@@ -345,15 +363,16 @@ namespace YLFramework.Resource
             var serving = RequireServing();
             var routes = ExpandArtifactRoutes(serving.Manifest, artifactRoutes, cancellation);
 
-            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, false);
+            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, create: false);
             using var writer = AcquireWriter();
             // 另一进程可以提交新版本，当前进程仍从自己的已签清单准备并锁定制品。
             RequireState(writer);
             using var preparation = TrackCachePreparation(serving.Manifest, routes);
             try
             {
-                using var objects = ResourceContentFileIO.PinDirectory(ObjectsRoot, true);
-                await PrepareFileSetAsync(serving.Manifest, routes, 0, cancellation).ConfigureAwait(false);
+                using var objects = ResourceContentFileIO.PinDirectory(ObjectsRoot, create: true);
+                await PrepareFileSetAsync(serving.Manifest, routes, recordReserve: 0, cancellation)
+                    .ConfigureAwait(false);
             }
             catch (IOException error) when (IsDiskFull(error))
             {
@@ -376,10 +395,16 @@ namespace YLFramework.Resource
                 cancellation.ThrowIfCancellationRequested();
                 var route = pending.Dequeue();
                 if (route == null || !manifest.Artifacts.TryGetValue(route, out var artifact))
+                {
                     throw new ArgumentException("A requested artifact route is outside the frozen manifest.");
+                }
                 if (routes.Add(route))
+                {
                     foreach (var dependency in artifact.Dependencies)
+                    {
                         pending.Enqueue(dependency);
+                    }
+                }
             }
             return routes;
         }
@@ -392,15 +417,18 @@ namespace YLFramework.Resource
         public Task<bool> RequestRollbackAsync(CancellationToken cancellation = default) => Task.Run(() =>
         {
             RequireServing();
-            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, false);
+            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, create: false);
             using var writer = AcquireWriter();
             var state = RequireState(writer);
             if (state.Previous == null)
+            {
                 return false;
+            }
             var journal = writer.ReadJournal();
             var rollback = new ResourceContentStore.Intent(state.Previous, state.Generation, state.Active);
             cancellation.ThrowIfCancellationRequested();
-            writer.WriteJournal(new ResourceContentStore.Journal(journal.Ready, null, rollback, null), cancellation);
+            writer.WriteJournal(new ResourceContentStore.Journal(journal.Ready, activation: null,
+                rollback, attempt: null), cancellation);
             return true;
         }, cancellation);
 
@@ -411,15 +439,18 @@ namespace YLFramework.Resource
         public Task<bool> RetryPreparedAsync(CancellationToken cancellation = default) => Task.Run(() =>
         {
             RequireServing();
-            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, false);
+            using var directory = ResourceContentFileIO.PinDirectory(_store.Root, create: false);
             using var writer = AcquireWriter();
             var state = RequireState(writer);
             var journal = writer.ReadJournal();
             if (journal.Ready == null || journal.Ready.Sequence <= state.HighestSequence)
+            {
                 return false;
+            }
             var activation = new ResourceContentStore.Intent(journal.Ready, state.Generation, state.Active);
             cancellation.ThrowIfCancellationRequested();
-            writer.WriteJournal(new ResourceContentStore.Journal(journal.Ready, activation, journal.Rollback, null), cancellation);
+            writer.WriteJournal(new ResourceContentStore.Journal(journal.Ready, activation,
+                journal.Rollback, attempt: null), cancellation);
             return true;
         }, cancellation);
 
@@ -433,13 +464,17 @@ namespace YLFramework.Resource
         private void RequireExtension(ResourceContentManifest manifest)
         {
             if (manifest.DescriptionRoute != null && _extension == null)
+            {
                 throw new InvalidDataException("The candidate requires an encrypted content extension installed with the Player.");
+            }
         }
 
         private ResourceContentStore.Writer AcquireWriter()
         {
             if (!_store.TryAcquireWriter(out var writer))
+            {
                 throw new ResourceException(ResourceError.Busy, "Another process is changing resource content for this application and channel.");
+            }
             return writer;
         }
 
@@ -465,14 +500,20 @@ namespace YLFramework.Resource
         private string ResolveFile(ResourceContentArtifact artifact, ResourceContentManifest baseline)
         {
             if (!artifact.Source.StartsWith(InstalledPrefix, StringComparison.Ordinal))
+            {
                 return ObjectPath(artifact);
+            }
             if (!baseline.Artifacts.TryGetValue(artifact.Route, out var installed) ||
                 installed.Source != artifact.Source || installed.OriginReleaseId != artifact.OriginReleaseId ||
                 installed.Kind != artifact.Kind || installed.Length != artifact.Length || installed.Sha256 != artifact.Sha256)
+            {
                 throw new InvalidDataException("A reused installed object does not match the signed baseline identity.");
+            }
             string file = Path.GetFullPath(Path.Combine(_installRoot, artifact.Source.Substring(InstalledPrefix.Length)));
             if (!IsWithin(file, _installRoot))
+            {
                 throw new InvalidDataException("An installed artifact route escapes the sealed Player content root.");
+            }
             return file;
         }
 
@@ -491,7 +532,9 @@ namespace YLFramework.Resource
             using var timeout = CreateTransferDeadline(cancellation);
             using var response = await GetAsync(uri, timeout.Token).ConfigureAwait(false);
             if (response.Content.Headers.ContentLength is long length && length != artifact.Length)
+            {
                 throw new InvalidDataException("The remote artifact length differs from its signed identity.");
+            }
             using var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
             using var stage = CreateStage(TemporaryPath(ObjectsRoot));
             using (var output = stage.Stream)
@@ -502,14 +545,18 @@ namespace YLFramework.Resource
                 {
                     int bytes = await input.ReadAsync(buffer, 0, (int)Math.Min(buffer.Length, remaining), timeout.Token).ConfigureAwait(false);
                     if (bytes == 0)
+                    {
                         throw new InvalidDataException("The remote artifact ended before its signed length.");
+                    }
                     ArtifactReceived?.Invoke(uri, bytes);
                     BeforeArtifactWrite?.Invoke(uri, output, bytes);
                     await output.WriteAsync(buffer, 0, bytes, timeout.Token).ConfigureAwait(false);
                     remaining -= bytes;
                 }
                 if (await input.ReadAsync(buffer, 0, 1, timeout.Token).ConfigureAwait(false) != 0)
+                {
                     throw new InvalidDataException("The remote artifact exceeds its signed length.");
+                }
                 output.Flush(true);
             }
             stage.Publish(path, artifact.Length, artifact.Sha256, timeout.Token);
@@ -543,14 +590,16 @@ namespace YLFramework.Resource
         {
             var envelope = JObject.Parse(_utf8.GetString(bytes), new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             if (envelope.Count != 2 || envelope["payload"]?.Type != JTokenType.String || envelope["signature"]?.Type != JTokenType.String)
+            {
                 throw new InvalidDataException("The content announcement is missing its signed payload or detached signature.");
+            }
             return ResourceContentManifest.Verify(Convert.FromBase64String(envelope["payload"].Value<string>()),
                 Convert.FromBase64String(envelope["signature"].Value<string>()), _trust);
         }
 
         private void SaveAnnouncement(string digest, byte[] bytes)
         {
-            using var versions = ResourceContentFileIO.PinDirectory(VersionsRoot, true);
+            using var versions = ResourceContentFileIO.PinDirectory(VersionsRoot, create: true);
             using var stage = CreateStage(TemporaryPath(VersionsRoot), isAsync: false);
             using (var file = stage.Stream)
             {
@@ -565,9 +614,13 @@ namespace YLFramework.Resource
         private static void Publish(string temporary, string path)
         {
             if (File.Exists(path))
+            {
                 File.Replace(temporary, path, null);
+            }
             else
+            {
                 File.Move(temporary, path);
+            }
         }
 
         private static async Task<byte[]> ReadBoundedAsync(Stream input, int maximumBytes, CancellationToken cancellation)
@@ -578,7 +631,9 @@ namespace YLFramework.Resource
             while ((count = await input.ReadAsync(buffer, 0, buffer.Length, cancellation).ConfigureAwait(false)) != 0)
             {
                 if (result.Length + count > maximumBytes)
+                {
                     throw new InvalidDataException("The update announcement exceeds its size limit.");
+                }
                 result.Write(buffer, 0, count);
             }
             return result.ToArray();
@@ -587,13 +642,17 @@ namespace YLFramework.Resource
         private static byte[] ReadBounded(FileStream input, int maximumBytes)
         {
             if (input.Length > maximumBytes)
+            {
                 throw new InvalidDataException("A signed release record exceeds its size limit.");
+            }
             var bytes = new byte[checked((int)input.Length)];
             for (var offset = 0; offset < bytes.Length;)
             {
                 int read = input.Read(bytes, offset, bytes.Length - offset);
                 if (read == 0)
+                {
                     throw new EndOfStreamException("A signed release record is truncated.");
+                }
                 offset += read;
             }
             return bytes;

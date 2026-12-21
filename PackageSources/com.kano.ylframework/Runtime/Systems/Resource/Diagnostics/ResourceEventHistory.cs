@@ -30,12 +30,18 @@ namespace YLFramework.Resource
     internal struct ResourceEventTrace
     {
 #if UNITY_EDITOR
-        internal long SessionId, Generation, Id, LoadId, WorkId, Started;
+        internal long SessionId;
+        internal long Generation;
+        internal long Id;
+        internal long LoadId;
+        internal long WorkId;
+        internal long Started;
         internal int DiagnosticId;
         internal ResourceEventSource Source;
         internal ResourceEventPhase Phase;
         internal ResourceEventRole Role;
-        internal ulong KeyFingerprint, OwnerFingerprint;
+        internal ulong KeyFingerprint;
+        internal ulong OwnerFingerprint;
 #else
         internal long Id => 0;
         internal long LoadId => 0;
@@ -64,7 +70,9 @@ namespace YLFramework.Resource
             var trace = this;
 #if UNITY_EDITOR
             if (ResourceEventHistory.Accepts(this))
+            {
                 trace.KeyFingerprint = ResourceEventHistory.FingerprintKeys(frozen);
+            }
 #endif
             return trace;
         }
@@ -118,7 +126,11 @@ namespace YLFramework.Resource
 #if UNITY_EDITOR
     internal readonly struct ResourceEventRow
     {
-        internal readonly long Sequence, SessionId, RequestId, LoadId, WorkId;
+        internal readonly long Sequence;
+        internal readonly long SessionId;
+        internal readonly long RequestId;
+        internal readonly long LoadId;
+        internal readonly long WorkId;
         internal readonly int DiagnosticId;
         internal readonly ResourceEventSource Source;
         internal readonly ResourceEventPhase Phase;
@@ -128,7 +140,8 @@ namespace YLFramework.Resource
         internal readonly bool Late;
         internal readonly double ElapsedMilliseconds;
         internal readonly ResourceEventRole Role;
-        internal readonly ulong KeyFingerprint, OwnerFingerprint;
+        internal readonly ulong KeyFingerprint;
+        internal readonly ulong OwnerFingerprint;
 
         internal ResourceEventRow(long sequence, ResourceEventTrace trace, ResourceEventKind kind,
             ResourceRequestStatus status, ResourceError? error, bool late)
@@ -157,17 +170,22 @@ namespace YLFramework.Resource
     {
         internal const string NextPlayFlag = "YLFramework.Resource.RecordNextPlay";
         private const int Capacity = 256;
-        private static long _session, _generation, _nextId, _sequence;
-        private static bool _armed, _hasSession;
+        private static long _session;
+        private static long _generation;
+        private static long _nextId;
+        private static long _sequence;
+        private static bool _isArmed;
+        private static bool _hasSession;
         private static HMACSHA256 _hmac;
         private static ResourceEventRow[] _rows;
-        private static int _first, _count;
+        private static int _first;
+        private static int _count;
         internal static bool IsRecording { get; private set; }
         internal static long Dropped { get; private set; }
         internal static int Count => _count;
         internal static long Revision { get; private set; }
         internal static bool IsNextPlayArmed => SessionState.GetBool(NextPlayFlag, false);
-        internal static bool IsWaitingForSession => _armed && !_hasSession;
+        internal static bool IsWaitingForSession => _isArmed && !_hasSession;
 
         internal static void SetNextPlayRecording(bool isArmed)
         {
@@ -188,7 +206,8 @@ namespace YLFramework.Resource
                 if (state == PlayModeStateChange.ExitingPlayMode)
                 {
                     SetNextPlayRecording(false);
-                    _hasSession = _armed = false;
+                    _isArmed = false;
+                    _hasSession = false;
                     SetRecording(false);
                     ResetSession();
                 }
@@ -198,7 +217,7 @@ namespace YLFramework.Resource
         [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void EnterPlay()
         {
-            _armed = IsNextPlayArmed;
+            _isArmed = IsNextPlayArmed;
             SetNextPlayRecording(false);
             _hasSession = false;
             IsRecording = false;
@@ -210,15 +229,17 @@ namespace YLFramework.Resource
             _hasSession = true;
             ResetSession();
             _session++;
-            IsRecording = _armed;
+            IsRecording = _isArmed;
             return _session;
         }
 
         internal static void SetRecording(bool enabled)
         {
-            _armed = enabled;
+            _isArmed = enabled;
             if (enabled == IsRecording)
+            {
                 return;
+            }
             Revision++;
             _generation++;
             IsRecording = enabled;
@@ -228,8 +249,10 @@ namespace YLFramework.Resource
         {
             Revision++;
             _generation++;
-            _first = _count = 0;
-            _sequence = Dropped = 0;
+            _count = 0;
+            _first = 0;
+            Dropped = 0;
+            _sequence = 0;
             _rows = null;
         }
 
@@ -245,11 +268,18 @@ namespace YLFramework.Resource
         internal static ResourceEventTrace Begin(long session, ResourceEventSource source, string key, string owner)
         {
             if (!IsRecording || !_hasSession || session != _session)
+            {
                 return default;
+            }
             return new ResourceEventTrace
             {
-                SessionId = session, Generation = _generation, Id = NextId(), Source = source,
-                Started = Stopwatch.GetTimestamp(), KeyFingerprint = Fingerprint(key), OwnerFingerprint = Fingerprint(owner)
+                SessionId = session,
+                Generation = _generation,
+                Id = NextId(),
+                Source = source,
+                Started = Stopwatch.GetTimestamp(),
+                KeyFingerprint = Fingerprint(key),
+                OwnerFingerprint = Fingerprint(owner)
             };
         }
 
@@ -260,7 +290,9 @@ namespace YLFramework.Resource
         private static ulong Fingerprint(string value)
         {
             if (string.IsNullOrEmpty(value))
+            {
                 return 0;
+            }
             _hmac ??= new HMACSHA256();
             var digest = _hmac.ComputeHash(Encoding.UTF8.GetBytes(value));
             var fingerprint = BitConverter.ToUInt64(digest, 0);
@@ -270,10 +302,14 @@ namespace YLFramework.Resource
         internal static ulong FingerprintKeys(string[] keys)
         {
             if (keys == null || keys.Length == 0)
+            {
                 return 0;
+            }
             var joined = new StringBuilder();
             foreach (var key in keys)
+            {
                 joined.Append(key?.Length ?? -1).Append(':').Append(key);
+            }
             return Fingerprint(joined.ToString());
         }
 
@@ -281,12 +317,16 @@ namespace YLFramework.Resource
             ResourceError? error, bool late)
         {
             if (!Accepts(trace))
+            {
                 return;
+            }
             Revision++;
             _rows ??= new ResourceEventRow[Capacity];
             _rows[(_first + _count) % Capacity] = new ResourceEventRow(++_sequence, trace, kind, status, error, late);
             if (_count < Capacity)
+            {
                 _count++;
+            }
             else
             {
                 _first = (_first + 1) % Capacity;
@@ -297,11 +337,13 @@ namespace YLFramework.Resource
         internal static ResourceEventRow[] Read()
         {
             if (_count == 0)
+            {
                 return Array.Empty<ResourceEventRow>();
+            }
             var copy = new ResourceEventRow[_count];
-            int firstPart = Math.Min(_count, Capacity - _first);
-            Array.Copy(_rows, _first, copy, 0, firstPart);
-            Array.Copy(_rows, 0, copy, firstPart, _count - firstPart);
+            int countBeforeWrap = Math.Min(_count, Capacity - _first);
+            Array.Copy(_rows, _first, copy, 0, countBeforeWrap);
+            Array.Copy(_rows, 0, copy, countBeforeWrap, _count - countBeforeWrap);
             return copy;
         }
     }

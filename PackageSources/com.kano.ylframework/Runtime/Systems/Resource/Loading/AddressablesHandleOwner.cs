@@ -11,19 +11,21 @@ namespace YLFramework.Resource
         private readonly ResourceManager _manager;
         private readonly int _threadId;
         private AsyncOperationHandle<T> _handle;
-        private bool _disposed;
-        private bool _released;
+        private bool _isDisposed;
+        private bool _isReleased;
         internal Action<Exception> DrainReleaseFailed;
         internal ResourceEventTrace WorkTrace;
-        private bool _observed;
-        private bool _late;
+        private bool _hasObservedWork;
+        private bool _isLate;
 
         internal void ObserveWork(bool late)
         {
-            if (_observed || WorkTrace.Id == 0)
+            if (_hasObservedWork || WorkTrace.Id == 0)
+            {
                 return;
-            _observed = true;
-            _late = late;
+            }
+            _hasObservedWork = true;
+            _isLate = late;
             var success = _handle.Status == AsyncOperationStatus.Succeeded;
             WorkTrace.Record(ResourceEventKind.Work, success ? ResourceRequestStatus.Succeeded : ResourceRequestStatus.Failed,
                 success ? (ResourceError?)null : (_handle.OperationException as ResourceException)?.Kind ?? ResourceError.LoadFailed, late);
@@ -31,8 +33,10 @@ namespace YLFramework.Resource
 
         internal void SetLate(bool late)
         {
-            if (!_observed)
-                _late = late;
+            if (!_hasObservedWork)
+            {
+                _isLate = late;
+            }
         }
 
         private AddressablesHandleOwner(ResourceManager manager, AsyncOperationHandle<T> handle)
@@ -62,7 +66,7 @@ namespace YLFramework.Resource
             get
             {
                 CheckThread();
-                if (_disposed)
+                if (_isDisposed)
                 {
                     throw new ObjectDisposedException(nameof(AddressablesHandleOwner<T>));
                 }
@@ -71,7 +75,7 @@ namespace YLFramework.Resource
         }
 
         /// <summary>调用者已退出，但官方操作尚未完成，本方引用仍由排空责任持有。</summary>
-        internal bool IsDraining => _disposed && !_released;
+        internal bool IsDraining => _isDisposed && !_isReleased;
 
         /// <summary>仅增持自己的活跃引用，不复制任何业务所有者身份。</summary>
         internal AddressablesHandleOwner<T> Retain() => AcquireReference(_manager, BorrowedHandle);
@@ -79,11 +83,11 @@ namespace YLFramework.Resource
         public void Dispose()
         {
             CheckThread();
-            if (_disposed)
+            if (_isDisposed)
             {
                 return;
             }
-            _disposed = true;
+            _isDisposed = true;
             if (_handle.IsDone)
             {
                 Release();
@@ -97,7 +101,7 @@ namespace YLFramework.Resource
         private void Drain(AsyncOperationHandle<T> completed)
         {
             CheckThread();
-            if (!_released)
+            if (!_isReleased)
             {
                 var failed = DrainReleaseFailed;
                 DrainReleaseFailed = null;
@@ -114,10 +118,10 @@ namespace YLFramework.Resource
 
         private void Release()
         {
-            ObserveWork(_late);
+            ObserveWork(_isLate);
             var handle = _handle;
             // Release 可能重入或抛错。先撤销本方的释放权，避免误把其他持有者的引用再归还一次。
-            _released = true;
+            _isReleased = true;
             _handle = default;
             handle.Completed -= Drain;
             try
@@ -126,10 +130,11 @@ namespace YLFramework.Resource
             }
             catch (Exception error)
             {
-                WorkTrace.Record(ResourceEventKind.Release, ResourceRequestStatus.Failed, (error as ResourceException)?.Kind ?? ResourceError.LoadFailed, _late);
+                WorkTrace.Record(ResourceEventKind.Release, ResourceRequestStatus.Failed,
+                    (error as ResourceException)?.Kind ?? ResourceError.LoadFailed, _isLate);
                 throw;
             }
-            WorkTrace.Record(ResourceEventKind.Release, ResourceRequestStatus.Succeeded, late: _late);
+            WorkTrace.Record(ResourceEventKind.Release, ResourceRequestStatus.Succeeded, late: _isLate);
         }
 
         private static void Validate(ResourceManager manager, AsyncOperationHandle<T> handle)

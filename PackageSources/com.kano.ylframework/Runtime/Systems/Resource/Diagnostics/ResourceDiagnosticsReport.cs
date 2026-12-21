@@ -150,7 +150,7 @@ namespace YLFramework.Resource
             get;
         }
         /// <summary>缓存是否已拒绝新借用。退休后仍可能有实例在外使用。</summary>
-        public bool Retired
+        public bool IsRetired
         {
             get;
         }
@@ -180,7 +180,7 @@ namespace YLFramework.Resource
             Key = key;
             Policy = policy;
             Scene = scene;
-            Retired = retired;
+            IsRetired = retired;
             IdleCount = idle;
             ActiveCount = active;
             CleanupCount = cleanup;
@@ -217,7 +217,7 @@ namespace YLFramework.Resource
             get;
         }
         /// <summary>原生场景有效且 Unity 报告已加载，不表示租约仍可交付。</summary>
-        public bool Loaded
+        public bool IsLoaded
         {
             get;
         }
@@ -234,7 +234,7 @@ namespace YLFramework.Resource
             Owner = owner;
             State = state;
             Scene = scene;
-            Loaded = loaded;
+            IsLoaded = loaded;
             Error = error;
         }
     }
@@ -290,17 +290,17 @@ namespace YLFramework.Resource
             get;
         }
         /// <summary>是否由服务内部持有，例如用于保持实例缓存的预制体有效。</summary>
-        public bool Internal
+        public bool IsInternal
         {
             get;
         }
         /// <summary>是否已经发起归还。</summary>
-        public bool Disposed
+        public bool IsDisposed
         {
             get;
         }
         /// <summary>这份租约的清理是否已经结束。发起归还和清理完成可能发生在不同帧。</summary>
-        public bool Settled
+        public bool IsSettled
         {
             get;
         }
@@ -310,9 +310,9 @@ namespace YLFramework.Resource
             Kind = kind;
             Key = key;
             Owner = owner;
-            Internal = internalPin;
-            Disposed = disposed;
-            Settled = settled;
+            IsInternal = internalPin;
+            IsDisposed = disposed;
+            IsSettled = settled;
         }
     }
 
@@ -325,7 +325,7 @@ namespace YLFramework.Resource
             get;
         }
         /// <summary>是否已关闭新工作入口。</summary>
-        public bool Closing
+        public bool IsClosing
         {
             get;
         }
@@ -342,7 +342,7 @@ namespace YLFramework.Resource
         internal ResourceScopeDiagnostics(string owner, bool closing, int leases, string error)
         {
             Owner = owner;
-            Closing = closing;
+            IsClosing = closing;
             LeaseCount = leases;
             Error = error;
         }

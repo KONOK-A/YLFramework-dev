@@ -33,8 +33,10 @@ namespace YLFramework.Resource
             {
                 RequireAvailable();
                 if (!TryTrackFrozenKeys(request, keys, out var frozen))
+                {
                     return request;
-                _businessStarted = true;
+                }
+                _hasStartedBusiness = true;
                 BindCancellation(request, cancellation);
                 if (!request.IsDone)
                 {
@@ -51,7 +53,9 @@ namespace YLFramework.Resource
         private IEnumerator AcquireRequiredBatch<T>(string[] keys, ResourceRequest<AssetBatchLease<T>> request) where T : Object
         {
             if (request.IsDone)
+            {
                 yield break;
+            }
             RequireAvailable();
             var manager = Addressables.ResourceManager;
             var locations = new List<IResourceLocation>();
@@ -65,9 +69,13 @@ namespace YLFramework.Resource
                 try
                 {
                     while (!query.IsDone && !request.IsDone)
+                    {
                         yield return null;
+                    }
                     if (request.IsDone)
+                    {
                         yield break;
+                    }
                     if (query.Status != AsyncOperationStatus.Succeeded)
                     {
                         throw new ResourceException(ResourceError.LoadFailed, "Required batch location lookup failed: " + key, query.OperationException);
@@ -80,7 +88,9 @@ namespace YLFramework.Resource
                     {
                         // 同一官方 location 可同时被地址和 label 命中。不要把自定义依赖、Data 或哈希碰撞当成等价。
                         if (!seen.Add(location))
+                        {
                             continue;
+                        }
                         // 不同位置可能共享同一个 Provider 缓存身份，先检查歧义。
                         var identity = (location.ProviderId, location.InternalId, location.ResourceType);
                         if (identities.TryGetValue(identity, out var first))
@@ -107,7 +117,9 @@ namespace YLFramework.Resource
                     DisposeOwner(queryOwner, request.DiagnosticIdentity);
                 }
                 if (request.IsDone)
+                {
                     yield break;
+                }
                 RequireAvailable();
             }
 
@@ -118,9 +130,13 @@ namespace YLFramework.Resource
             {
                 request.SetProgressReader(() => handle.IsValid() ? handle.PercentComplete : 0);
                 while (!handle.IsDone && !request.IsDone)
+                {
                     yield return null;
+                }
                 if (request.IsDone)
+                {
                     yield break;
+                }
                 RequireAvailable();
                 if (handle.Status != AsyncOperationStatus.Succeeded || handle.Result == null || handle.Result.Count != locations.Count)
                 {
@@ -131,7 +147,9 @@ namespace YLFramework.Resource
                 {
                     var asset = handle.Result[index];
                     if (!asset)
+                    {
                         throw new ResourceException(ResourceError.LoadFailed, "A required Addressables batch asset is missing.");
+                    }
                     assets[index] = asset;
                 }
                 var lease = new AssetBatchLease<T>(this, keys, owner, assets);

@@ -272,7 +272,7 @@ namespace YLFramework.Testing
                 retention = file.Retention.ToString(),
                 bytes = file.Bytes?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 hasBytes = file.Bytes.HasValue,
-                ownershipConfirmed = file.OwnershipConfirmed
+                ownershipConfirmed = file.IsOwnershipConfirmed
             }).ToArray()
         };
 

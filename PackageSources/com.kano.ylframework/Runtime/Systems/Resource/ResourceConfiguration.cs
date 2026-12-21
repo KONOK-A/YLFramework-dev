@@ -31,7 +31,9 @@ namespace YLFramework.Resource
         public ResourceConfiguration(ResourceImageOptions images = null, int diagnosticHistoryCapacity = 0, bool enableStartupCatalogUpdates = false)
         {
             if (diagnosticHistoryCapacity < 0 || diagnosticHistoryCapacity > 65536)
+            {
                 throw new ArgumentOutOfRangeException(nameof(diagnosticHistoryCapacity));
+            }
             Images = images ?? ResourceImageOptions.Default;
             DiagnosticHistoryCapacity = diagnosticHistoryCapacity;
             EnableStartupCatalogUpdates = enableStartupCatalogUpdates;
