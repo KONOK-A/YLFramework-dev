@@ -15,6 +15,13 @@ namespace YLFramework.Editor.Localization
     [InitializeOnLoad]
     public static class LocalizationSetup
     {
+        // TMP 适配器来自选装程序集。不能仅凭字段名把业务组件当成框架的文本写入者。
+        private static readonly Type _tmpTextType =
+            Type.GetType("YLFramework.Localization.LocalizeTMPText, YLFramework.Localization.TMP");
+
+        internal static bool IsBuiltInTextBinding(LocalizationBehaviour member) =>
+            member is LocalizeText || member.GetType() == _tmpTextType;
+
         static LocalizationSetup() => EditorApplication.contextualPropertyMenu += AddReferenceActions;
 
         /// <summary>在编辑器检查本组内容层级、表项引用、UGUI 字体和重复文本写入，不修改配置。</summary>
@@ -59,9 +66,9 @@ namespace YLFramework.Editor.Localization
                     continue;
                 }
 
-                var stringField = GetReferenceField(member, "_stringReference");
-                AddBindingIssues(member, stringField, errors);
-                if (stringField != null)
+                var isTextBinding = IsBuiltInTextBinding(member);
+                AddBindingIssues(member, isTextBinding, errors);
+                if (isTextBinding)
                 {
                     foreach (var writer in official)
                     {
@@ -83,21 +90,22 @@ namespace YLFramework.Editor.Localization
         internal static IReadOnlyList<string> ValidateBinding(LocalizationBehaviour member)
         {
             var errors = new List<string>();
-            AddBindingIssues(member, GetReferenceField(member, "_stringReference"), errors);
+            AddBindingIssues(member, IsBuiltInTextBinding(member), errors);
             return errors;
         }
 
-        private static void AddBindingIssues(LocalizationBehaviour member, FieldInfo stringField, List<string> errors)
+        private static void AddBindingIssues(LocalizationBehaviour member, bool isTextBinding, List<string> errors)
         {
             errors.AddRange(LocalizationReferenceAuthoring.ValidateObject(member));
-            if (stringField != null)
+            if (isTextBinding)
             {
-                if (!(stringField.GetValue(member) is LocalizedString reference) || reference.IsEmpty)
+                var reference = GetReferenceField(member, "stringReference")?.GetValue(member) as LocalizedString;
+                if (reference == null || reference.IsEmpty)
                 {
                     errors.Add(member.name + "：请选择文本表项。");
                 }
 
-                var font = GetReferenceField(member, "_fontReference")?.GetValue(member) as LocalizedReference;
+                var font = GetReferenceField(member, "fontReference")?.GetValue(member) as LocalizedReference;
                 var text = member.GetComponent<Text>();
                 if ((font == null || font.IsEmpty) && text && !text.font)
                 {
@@ -120,23 +128,35 @@ namespace YLFramework.Editor.Localization
             var group = command.context as RuntimeGroup;
             var errors = ValidateGroup(group);
             if (errors.Count == 0)
+            {
                 Debug.Log("本地化内容配置校验通过。", group);
+            }
             else
+            {
                 foreach (var error in errors)
+                {
                     Debug.LogWarning(error, group);
+                }
+            }
         }
 
         private static void AddReferenceActions(GenericMenu menu, SerializedProperty property)
         {
             var target = property.serializedObject.targetObject;
             if (!target || property.serializedObject.isEditingMultipleObjects)
+            {
                 return;
+            }
             var name = property.propertyPath.Split('.')[0];
             FieldInfo field = null;
             for (var type = target.GetType(); type != null && field == null; type = type.BaseType)
+            {
                 field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            }
             if (field == null || !typeof(LocalizedReference).IsAssignableFrom(field.FieldType))
+            {
                 return;
+            }
             var selected = field;
             menu.AddItem(new GUIContent("YLFramework/本地化/复制 Excel 稳定引用"), false, () =>
                 Run(target, () => GUIUtility.systemCopyBuffer = LocalizationReferenceAuthoring.CopyReference((LocalizedReference)selected.GetValue(target))));
@@ -147,12 +167,17 @@ namespace YLFramework.Editor.Localization
         private static void Run(UnityEngine.Object target, Action action)
         {
             if (!target)
+            {
                 return;
+            }
             try
             {
                 action();
             }
-            catch (Exception error) { EditorUtility.DisplayDialog("本地化引用", error.Message, "关闭"); }
+            catch (Exception error)
+            {
+                EditorUtility.DisplayDialog("本地化引用", error.Message, "关闭");
+            }
         }
     }
 
@@ -167,16 +192,16 @@ namespace YLFramework.Editor.Localization
             LocalizationInspectorCheck.DrawScript(serializedObject);
             EditorGUILayout.Space(6f);
             EditorGUILayout.LabelField("会话与内容", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_content"),
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("content"),
                 new GUIContent("内容 CanvasGroup", "指定本组专用的子 CanvasGroup。内容就绪后恢复其显示和交互。"));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_autoStart"),
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("autoStart"),
                 new GUIContent("自动开始会话", "普通 GameObject 在 Start 时开启会话。Panel 通常在 OnOpen 调用 BeginSession。"));
 
             EditorGUILayout.Space(6f);
             EditorGUILayout.LabelField("状态提示", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_loadingRoot"),
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("loadingRoot"),
                 new GUIContent("加载提示", "可选。请选择本组下的独立对象，与内容 CanvasGroup 和失败提示互不包含。"));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_failureRoot"),
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("failureRoot"),
                 new GUIContent("失败提示", "可选。请选择本组下的独立对象，与内容 CanvasGroup 和加载提示互不包含。"));
 
             _check.Draw(serializedObject, "检查配置", serializedObject.ApplyModifiedProperties());
@@ -202,6 +227,14 @@ namespace YLFramework.Editor.Localization
     {
         private readonly LocalizationInspectorCheck _check = new();
 
+        internal static string BindingLabel(LocalizationBehaviour member, string fieldName) => fieldName switch
+        {
+            "stringReference" when LocalizationSetup.IsBuiltInTextBinding(member) => "文本表项",
+            "fontReference" when LocalizationSetup.IsBuiltInTextBinding(member) => "字体表项",
+            "spriteReference" when member is LocalizeSprite => "Sprite 表项",
+            _ => null
+        };
+
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
@@ -217,13 +250,7 @@ namespace YLFramework.Editor.Localization
                     continue;
                 }
 
-                string label = property.name switch
-                {
-                    "_stringReference" => "文本表项",
-                    "_fontReference" => "字体表项",
-                    "_spriteReference" => "Sprite 表项",
-                    _ => null
-                };
+                string label = BindingLabel((LocalizationBehaviour)target, property.name);
                 if (label == null)
                 {
                     EditorGUILayout.PropertyField(property, true);

@@ -20,15 +20,20 @@ namespace YLFramework.Editor.Localization
         public static IReadOnlyList<string> ValidateObject(UnityEngine.Object target)
         {
             if (!target)
+            {
                 return new[] { "配置对象缺失。" };
+            }
             var errors = new List<string>();
-            foreach (var field in Fields(target.GetType()))
+            foreach (var field in EnumerateReferenceFields(target.GetType()))
             {
                 try
                 {
                     Resolve(field.GetValue(target) as LocalizedReference, field.FieldType, AllowsEmpty(field));
                 }
-                catch (Exception error) { errors.Add(target.name + "." + field.Name + ": " + error.Message); }
+                catch (Exception error)
+                {
+                    errors.Add(target.name + "." + field.Name + ": " + error.Message);
+                }
             }
             return errors;
         }
@@ -40,17 +45,24 @@ namespace YLFramework.Editor.Localization
         public static void NormalizeObject(UnityEngine.Object staged)
         {
             if (!staged)
+            {
                 throw new ArgumentNullException(nameof(staged));
-            foreach (var field in Fields(staged.GetType()))
+            }
+            foreach (var field in EnumerateReferenceFields(staged.GetType()))
             {
                 try
                 {
                     var reference = field.GetValue(staged) as LocalizedReference;
                     var resolved = Resolve(reference, field.FieldType, AllowsEmpty(field));
                     if (resolved.Collection)
+                    {
                         reference.SetReference(resolved.Collection.SharedData.TableCollectionNameGuid, resolved.Key);
+                    }
                 }
-                catch (Exception error) { throw new InvalidOperationException(staged.name + "." + field.Name + ": " + error.Message, error); }
+                catch (Exception error)
+                {
+                    throw new InvalidOperationException(staged.name + "." + field.Name + ": " + error.Message, error);
+                }
             }
         }
 
@@ -62,8 +74,10 @@ namespace YLFramework.Editor.Localization
         public static string CopyReference(LocalizedReference reference)
         {
             if (reference == null || reference.IsEmpty)
+            {
                 throw new ArgumentException("请选择官方本地化表项。");
-            var resolved = Resolve(reference, reference.GetType(), false);
+            }
+            var resolved = Resolve(reference, reference.GetType(), allowEmpty: false);
             return "{\"tableGuid\":\"" + resolved.Collection.SharedData.TableCollectionNameGuid.ToString("N") +
                 "\",\"entryId\":\"" + resolved.Key.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\"}";
         }
@@ -73,25 +87,39 @@ namespace YLFramework.Editor.Localization
         /// <exception cref="InvalidOperationException">引用为空、不能唯一解析表项或资产类型不匹配。</exception>
         public static void PingReference(LocalizedReference reference)
         {
-            var resolved = Resolve(reference, reference?.GetType(), false);
+            var resolved = Resolve(reference, reference?.GetType(), allowEmpty: false);
             EditorGUIUtility.PingObject(resolved.Collection);
             Selection.activeObject = resolved.Collection;
         }
 
-        internal static bool HasReferences(Type type) => Fields(type).Any();
+        internal static bool HasReferences(Type type) => EnumerateReferenceFields(type).Any();
 
-        private static IEnumerable<FieldInfo> Fields(Type type)
+        private static IEnumerable<FieldInfo> EnumerateReferenceFields(Type type)
         {
-            // 单次反射不会返回基类的私有序列化字段，逐层检查声明可避免漏掉这类引用。
+            // 逐层读取声明，才能找到基类的私有序列化字段。先处理基类，再处理派生类。
+            const BindingFlags DeclaredFields = BindingFlags.Instance | BindingFlags.Public |
+                BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
             var hierarchy = new Stack<Type>();
-            for (; type != null && type != typeof(UnityEngine.Object); type = type.BaseType)
-                hierarchy.Push(type);
+            for (var current = type; current != null && current != typeof(UnityEngine.Object); current = current.BaseType)
+            {
+                hierarchy.Push(current);
+            }
             while (hierarchy.Count != 0)
-                foreach (var field in hierarchy.Pop().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-                    if (!field.IsStatic && !field.IsInitOnly && !field.IsNotSerialized &&
-                        (field.IsPublic || field.IsDefined(typeof(SerializeField), true)) && typeof(LocalizedReference).IsAssignableFrom(field.FieldType))
+            {
+                foreach (var field in hierarchy.Pop().GetFields(DeclaredFields))
+                {
+                    if (IsSerializedReferenceField(field))
+                    {
                         yield return field;
+                    }
+                }
+            }
         }
+
+        private static bool IsSerializedReferenceField(FieldInfo field) =>
+            !field.IsStatic && !field.IsInitOnly && !field.IsNotSerialized &&
+            (field.IsPublic || field.IsDefined(typeof(SerializeField), true)) &&
+            typeof(LocalizedReference).IsAssignableFrom(field.FieldType);
 
         // 普通官方字段允许暂未选项，标记了工作簿转换特性的字段才采用该特性的必填规则。
         private static bool AllowsEmpty(FieldInfo field) => field.GetCustomAttribute<LocalizedExcelReferenceAttribute>()?.AllowEmpty ?? true;
@@ -101,11 +129,13 @@ namespace YLFramework.Editor.Localization
             if (reference == null || reference.IsEmpty)
             {
                 if (allowEmpty)
+                {
                     return default;
+                }
                 throw new InvalidOperationException("必填的本地化引用为空。");
             }
-            var strings = reference is LocalizedString;
-            var candidates = strings
+            bool isStringReference = reference is LocalizedString;
+            var candidates = isStringReference
                 ? LocalizationEditorSettings.GetStringTableCollections().Cast<LocalizationTableCollection>()
                 : LocalizationEditorSettings.GetAssetTableCollections().Cast<LocalizationTableCollection>();
             var table = reference.TableReference;
@@ -114,24 +144,35 @@ namespace YLFramework.Editor.Localization
                     ? collection.SharedData.TableCollectionNameGuid == table.TableCollectionNameGuid
                     : string.Equals(collection.TableCollectionName, table.TableCollectionName, StringComparison.Ordinal))).ToArray();
             if (matches.Length != 1)
-                throw new InvalidOperationException("缺少或无法唯一确定" + (strings ? "字符串" : "资产") + "表集合：" + table);
+            {
+                string tableKind = isStringReference ? "字符串" : "资产";
+                throw new InvalidOperationException("缺少或无法唯一确定" + tableKind + "表集合：" + table);
+            }
             var collection = matches[0];
             var key = reference.TableEntryReference;
             var entry = key.ReferenceType == TableEntryReference.Type.Id
                 ? collection.SharedData.GetEntry(key.KeyId) : collection.SharedData.GetEntry(key.Key);
             if (entry == null)
+            {
                 throw new InvalidOperationException("找不到表项「" + key + "」，表集合为「" + collection.TableCollectionName + "」。");
-            if (!strings)
+            }
+            if (!isStringReference)
             {
                 var baseType = type;
                 while (baseType != null && (!baseType.IsGenericType || baseType.GetGenericTypeDefinition() != typeof(LocalizedAsset<>)))
+                {
                     baseType = baseType.BaseType;
+                }
                 if (baseType == null)
+                {
                     throw new InvalidOperationException("请使用指定资产类型的官方 LocalizedAsset 引用。");
+                }
                 var expected = baseType.GetGenericArguments()[0];
                 var actual = ((AssetTableCollection)collection).GetEntryAssetType(entry.Id);
                 if (actual != null && actual != typeof(UnityEngine.Object) && !expected.IsAssignableFrom(actual))
+                {
                     throw new InvalidOperationException($"表项资产类型为 {actual.Name}，需要 {expected.Name}。");
+                }
             }
             return (collection, entry.Id);
         }

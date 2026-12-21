@@ -70,7 +70,8 @@ namespace YLFramework.Tests.Extensions.Data
                 var label = new GameObject("diagnostic-label", typeof(RectTransform), typeof(Text));
                 label.transform.SetParent(root.transform, false);
                 label.GetComponent<Text>().font = null;
-                label.AddComponent<LocalizeText>();
+                var binding = label.AddComponent<LocalizeText>();
+                Assert.That(LocalizationBindingInspector.BindingLabel(binding, "stringReference"), Is.EqualTo("文本表项"));
                 var official = label.AddComponent<UnityEngine.Localization.Components.LocalizeStringEvent>();
                 var setter = (UnityEngine.Events.UnityAction<string>)Delegate.CreateDelegate(typeof(UnityEngine.Events.UnityAction<string>),
                     label.GetComponent<Text>(), typeof(Text).GetProperty("text").SetMethod);
@@ -79,10 +80,49 @@ namespace YLFramework.Tests.Extensions.Data
                 Assert.That(method, Is.Not.Null, "Authoring assistance must diagnose the selected group, not only provide menu links.");
                 var errors = (System.Collections.Generic.IReadOnlyList<string>)method.Invoke(null, new object[] { group });
                 Assert.That(errors.Any(error => error.Contains("CanvasGroup")), Is.True);
+                Assert.That(errors, Has.Some.Contains("请选择文本表项"));
                 Assert.That(errors.Any(error => error.Contains("字体")), Is.True);
                 Assert.That(errors.Any(error => error.Contains("重复写入")), Is.True);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        public sealed class CustomBinding : LocalizationBehaviour
+        {
+            [SerializeField] private string stringReference = "label";
+
+            public string Label => stringReference;
+
+            protected override void CreateBindings(LocalizationSession session)
+            {
+            }
+
+            protected override void RestoreValues()
+            {
+            }
+        }
+
+        [Test]
+        public void GroupDoesNotTreatSameNamedCustomFieldsAsBuiltInTextBindings()
+        {
+            var root = new GameObject("custom-binding");
+            try
+            {
+                var group = root.AddComponent<YLFramework.Localization.LocalizationGroup>();
+                var content = new GameObject("content", typeof(CanvasGroup));
+                content.transform.SetParent(root.transform, false);
+                group.Content = content.GetComponent<CanvasGroup>();
+                var binding = content.AddComponent<CustomBinding>();
+
+                Assert.That(LocalizationSetup.ValidateGroup(group), Is.Empty);
+                Assert.That(LocalizationSetup.ValidateBinding(binding), Is.Empty);
+                Assert.That(LocalizationBindingInspector.BindingLabel(binding, "stringReference"), Is.Null);
+                Assert.That(binding.Label, Is.EqualTo("label"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
         }
 
         [Test]

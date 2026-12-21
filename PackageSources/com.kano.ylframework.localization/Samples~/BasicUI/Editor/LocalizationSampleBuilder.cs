@@ -51,26 +51,8 @@ namespace YLFramework.Localization.Samples.Editor
                 throw new ArgumentException(fontIssue);
             }
 
-            // Addressables 创建组和 Schema 时可能调用 SaveAssets，先检查可能被一并保存的资产。
-            var dirty = Resources.FindObjectsOfTypeAll<UnityEngine.Object>()
-                .Where(asset => asset && EditorUtility.IsPersistent(asset) && EditorUtility.IsDirty(asset))
-                .Select(AssetDatabase.GetAssetPath)
-                .Distinct()
-                .Where(IsInSaveScope)
-                .ToArray();
-            if (dirty.Length != 0)
-            {
-                throw new InvalidOperationException("请先手动保存或撤销以下资产的改动，再创建示例：" + string.Join(", ", dirty));
-            }
+            EnsureNoPendingAssetChanges();
 
-            // 旧版 Settings getter 会迁移项目并调用 SaveAssets，先用只读入口检查其原对象。
-            var addressables = EditorBuildSettings.TryGetConfigObject(
-                    AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName, out AddressableAssetSettingsDefaultObject _)
-                ? AddressableAssetSettingsDefaultObject.Settings
-                : GetLegacyAddressablesSettings();
-            if (addressables && (EditorUtility.IsDirty(addressables) || addressables.groups.Where(item => item)
-                .Any(group => EditorUtility.IsDirty(group) || group.Schemas.Any(schema => schema && EditorUtility.IsDirty(schema)))))
-                throw new InvalidOperationException("请先手动保存或撤销当前 Addressables 改动，再创建示例。");
             string folderGuid = AssetDatabase.CreateFolder(parent, Path.GetFileName(folder));
             string createdFolder = AssetDatabase.GUIDToAssetPath(folderGuid);
             if (!string.Equals(createdFolder, folder, StringComparison.Ordinal))
@@ -79,6 +61,7 @@ namespace YLFramework.Localization.Samples.Editor
                     ? $"无法创建示例目录 {folder}。"
                     : $"Unity 创建的目录与预览路径不一致。实际目录为 {createdFolder}。");
             }
+
             var settings = LocalizationEditorSettings.ActiveLocalizationSettings;
             if (!settings)
             {
@@ -87,22 +70,26 @@ namespace YLFramework.Localization.Samples.Editor
                 LocalizationEditorSettings.ActiveLocalizationSettings = settings;
                 AssetDatabase.SaveAssetIfDirty(settings);
             }
+
             var english = LocaleFor("en", folder);
             var french = LocaleFor("fr", folder);
             var locales = new[] { english, french };
             var suffix = Guid.NewGuid().ToString("N");
+
             var strings = LocalizationEditorSettings.CreateStringTableCollection("YL_Demo_Text_" + suffix, folder, locales);
             foreach (var locale in locales)
             {
                 var table = (StringTable)strings.GetTable(locale.Identifier);
                 table.AddEntry("title", locale == english ? "LOCALIZATION / SESSION" : "LOCALISATION / SESSION");
-                table.AddEntry("count", locale == english ? "{count:N0} items in this view" : "{count:N0} objets dans cette vue").IsSmart = true;
+                var countTemplate = locale == english ? "{count:N0} items in this view" : "{count:N0} objets dans cette vue";
+                table.AddEntry("count", countTemplate).IsSmart = true;
                 EditorUtility.SetDirty(table);
                 AssetDatabase.SaveAssetIfDirty(table);
             }
             EditorUtility.SetDirty(strings.SharedData);
             AssetDatabase.SaveAssetIfDirty(strings.SharedData);
             AssetDatabase.SaveAssetIfDirty(strings);
+
             var assets = LocalizationEditorSettings.CreateAssetTableCollection("YL_Demo_Assets_" + suffix, folder, locales);
             assets.AddAssetToTable(english.Identifier, "icon", Icon(folder + "/English.png", new Color(0.15f, 0.55f, 0.9f)));
             assets.AddAssetToTable(french.Identifier, "icon", Icon(folder + "/French.png", new Color(0.9f, 0.35f, 0.25f)));
@@ -112,29 +99,21 @@ namespace YLFramework.Localization.Samples.Editor
                 assets.AddAssetToTable(french.Identifier, "font", frenchFont);
             }
             foreach (var table in assets.AssetTables)
+            {
                 AssetDatabase.SaveAssetIfDirty(table);
+            }
             EditorUtility.SetDirty(assets.SharedData);
             AssetDatabase.SaveAssetIfDirty(assets.SharedData);
             AssetDatabase.SaveAssetIfDirty(assets);
-            addressables = AddressableAssetSettingsDefaultObject.Settings;
-            if (addressables)
-            {
-                foreach (var group in addressables.groups.Where(item => item))
-                {
-                    foreach (var schema in group.Schemas)
-                        if (schema)
-                            AssetDatabase.SaveAssetIfDirty(schema);
-                    AssetDatabase.SaveAssetIfDirty(group);
-                }
-                AssetDatabase.SaveAssetIfDirty(addressables);
-            }
+            SaveAddressablesChanges();
 
             var previous = SceneManager.GetActiveScene();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             try
             {
                 SceneManager.SetActiveScene(scene);
-                var canvas = new GameObject("Localization Demo", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+                var canvas = new GameObject("Localization Demo", typeof(RectTransform), typeof(Canvas),
+                    typeof(CanvasScaler), typeof(GraphicRaycaster));
                 canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
                 var background = canvas.AddComponent<Image>();
                 background.color = new Color(0.95f, 0.97f, 0.99f);
@@ -142,6 +121,7 @@ namespace YLFramework.Localization.Samples.Editor
                 var scaler = canvas.GetComponent<CanvasScaler>();
                 scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
                 scaler.referenceResolution = new Vector2(960, 540);
+
                 var card = Rect("Localized Card", canvas.transform, new Vector2(560, 310), new Vector2(0, 40));
                 var content = Rect("Content", card, new Vector2(540, 300), Vector2.zero);
                 var gate = content.gameObject.AddComponent<CanvasGroup>();
@@ -151,6 +131,7 @@ namespace YLFramework.Localization.Samples.Editor
                 layout.childAlignment = TextAnchor.MiddleCenter;
                 layout.childControlHeight = false;
                 layout.childForceExpandHeight = false;
+
                 var title = Label("Title", content, 26, englishFont);
                 var titleBinding = title.gameObject.AddComponent<LocalizeText>();
                 titleBinding.StringReference = new LocalizedString(strings.SharedData.TableCollectionNameGuid, "title");
@@ -166,9 +147,18 @@ namespace YLFramework.Localization.Samples.Editor
                 counterBinding.StringReference = new LocalizedString(strings.SharedData.TableCollectionNameGuid, "count");
                 if (englishFont && frenchFont)
                 {
-                    titleBinding.FontReference = new LocalizedFont { TableReference = assets.SharedData.TableCollectionNameGuid, TableEntryReference = "font" };
-                    counterBinding.FontReference = new LocalizedFont { TableReference = assets.SharedData.TableCollectionNameGuid, TableEntryReference = "font" };
+                    titleBinding.FontReference = new LocalizedFont
+                    {
+                        TableReference = assets.SharedData.TableCollectionNameGuid,
+                        TableEntryReference = "font"
+                    };
+                    counterBinding.FontReference = new LocalizedFont
+                    {
+                        TableReference = assets.SharedData.TableCollectionNameGuid,
+                        TableEntryReference = "font"
+                    };
                 }
+
                 var loading = Label("Loading...", card, 20, englishFont).gameObject;
                 var failure = Label("Content failed. Inspect the status and retry.", card, 20, englishFont).gameObject;
                 var group = card.gameObject.AddComponent<LocalizationGroup>();
@@ -177,46 +167,117 @@ namespace YLFramework.Localization.Samples.Editor
                 group.FailureRoot = failure;
                 // 等官方初始化完成后再由 LocalizationUIExample 统一装配 count，避免组件先用缺少变量的表项开始加载。
                 group.AutoStart = false;
+
                 var status = Label("Content status", canvas.transform, 16, englishFont);
                 status.rectTransform.anchoredPosition = new Vector2(0, -110);
                 var example = canvas.AddComponent<LocalizationUIExample>();
                 var serialized = new SerializedObject(example);
-                serialized.FindProperty("_group").objectReferenceValue = group;
-                serialized.FindProperty("_counter").objectReferenceValue = counterBinding;
-                serialized.FindProperty("_status").objectReferenceValue = status;
+                serialized.FindProperty("group").objectReferenceValue = group;
+                serialized.FindProperty("counter").objectReferenceValue = counterBinding;
+                serialized.FindProperty("status").objectReferenceValue = status;
                 serialized.ApplyModifiedPropertiesWithoutUndo();
                 ButtonAt(canvas.transform, "English", -225, example.English, englishFont);
                 ButtonAt(canvas.transform, "Francais", -75, example.French, englishFont);
                 ButtonAt(canvas.transform, "+1 item", 75, example.Increase, englishFont);
                 ButtonAt(canvas.transform, "Rebind view", 225, example.RestartBindings, englishFont);
+
                 var events = new GameObject("EventSystem", typeof(EventSystem));
                 var input = Type.GetType("UnityEngine.InputSystem.UI.InputSystemUIInputModule, Unity.InputSystem");
                 if (input != null)
+                {
                     events.AddComponent(input);
+                }
                 else
+                {
                     events.AddComponent<StandaloneInputModule>();
+                }
 
-                // 复用同一套卡片布局。预制体的绑定要指向副本自己的组和文本，不能保留对样例场景对象的引用。
-                var panelObject = UnityEngine.Object.Instantiate(card.gameObject);
-                panelObject.name = "LocalizedCounterPanel";
-                var panel = panelObject.AddComponent<LocalizedCounterPanel>();
-                var panelData = new SerializedObject(panel);
-                panelData.FindProperty("_group").objectReferenceValue = panelObject.GetComponent<LocalizationGroup>();
-                panelData.FindProperty("_counter").objectReferenceValue = panelObject.GetComponentsInChildren<LocalizeText>(true).Single(item => item.name == "Counter");
-                panelData.ApplyModifiedPropertiesWithoutUndo();
-                PrefabUtility.SaveAsPrefabAsset(panelObject, folder + "/LocalizedCounterPanel.prefab");
-                UnityEngine.Object.DestroyImmediate(panelObject);
+                SaveCounterPanelPrefab(card, folder);
                 var path = folder + "/LocalizationDemo.unity";
                 if (!EditorSceneManager.SaveScene(scene, path))
+                {
                     throw new InvalidOperationException("无法保存新的示例场景。");
+                }
                 return path;
             }
             finally
             {
                 EditorSceneManager.CloseScene(scene, true);
                 if (previous.IsValid() && previous.isLoaded)
+                {
                     SceneManager.SetActiveScene(previous);
+                }
             }
+        }
+
+        private static void EnsureNoPendingAssetChanges()
+        {
+            // Addressables 创建组和 Schema 时可能调用 SaveAssets，先检查可能被一并保存的资产。
+            var dirtyPaths = Resources.FindObjectsOfTypeAll<UnityEngine.Object>()
+                .Where(asset => asset && EditorUtility.IsPersistent(asset) && EditorUtility.IsDirty(asset))
+                .Select(AssetDatabase.GetAssetPath)
+                .Distinct()
+                .Where(IsInSaveScope)
+                .ToArray();
+            if (dirtyPaths.Length != 0)
+            {
+                throw new InvalidOperationException("请先手动保存或撤销以下资产的改动，再创建示例：" + string.Join(", ", dirtyPaths));
+            }
+
+            // 旧版 Settings getter 会迁移项目并调用 SaveAssets，先用只读入口检查其原对象。
+            var addressables = EditorBuildSettings.TryGetConfigObject(
+                    AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName, out AddressableAssetSettingsDefaultObject _)
+                ? AddressableAssetSettingsDefaultObject.Settings
+                : GetLegacyAddressablesSettings();
+            if (!addressables)
+            {
+                return;
+            }
+
+            if (EditorUtility.IsDirty(addressables) || addressables.groups.Where(group => group)
+                .Any(group => EditorUtility.IsDirty(group) ||
+                    group.Schemas.Any(schema => schema && EditorUtility.IsDirty(schema))))
+            {
+                throw new InvalidOperationException("请先手动保存或撤销当前 Addressables 改动，再创建示例。");
+            }
+        }
+
+        private static void SaveAddressablesChanges()
+        {
+            // 创建本地化表时可能首次生成 Addressables 设置，此处重新读取。
+            var addressables = AddressableAssetSettingsDefaultObject.Settings;
+            if (!addressables)
+            {
+                return;
+            }
+
+            foreach (var group in addressables.groups.Where(item => item))
+            {
+                foreach (var schema in group.Schemas)
+                {
+                    if (schema)
+                    {
+                        AssetDatabase.SaveAssetIfDirty(schema);
+                    }
+                }
+                AssetDatabase.SaveAssetIfDirty(group);
+            }
+            AssetDatabase.SaveAssetIfDirty(addressables);
+        }
+
+        private static void SaveCounterPanelPrefab(RectTransform card, string folder)
+        {
+            // 复用同一套卡片布局。预制体的绑定要指向副本自己的组和文本，不能保留对样例场景对象的引用。
+            var panelObject = UnityEngine.Object.Instantiate(card.gameObject);
+            panelObject.name = "LocalizedCounterPanel";
+            var panel = panelObject.AddComponent<LocalizedCounterPanel>();
+            var panelData = new SerializedObject(panel);
+            panelData.FindProperty("group").objectReferenceValue = panelObject.GetComponent<LocalizationGroup>();
+            panelData.FindProperty("counter").objectReferenceValue =
+                panelObject.GetComponentsInChildren<LocalizeText>(true).Single(item => item.name == "Counter");
+            panelData.ApplyModifiedPropertiesWithoutUndo();
+            PrefabUtility.SaveAsPrefabAsset(panelObject, folder + "/LocalizedCounterPanel.prefab");
+            UnityEngine.Object.DestroyImmediate(panelObject);
         }
 
         private static bool IsInSaveScope(string path)
@@ -347,7 +408,9 @@ namespace YLFramework.Localization.Samples.Editor
         {
             var locale = LocalizationEditorSettings.GetLocale(code);
             if (locale)
+            {
                 return locale;
+            }
             locale = Locale.CreateLocale(code);
             AssetDatabase.CreateAsset(locale, folder + "/" + code + ".asset");
             LocalizationEditorSettings.AddLocale(locale);
@@ -363,7 +426,10 @@ namespace YLFramework.Localization.Samples.Editor
                 texture.Apply();
                 File.WriteAllBytes(path, texture.EncodeToPNG());
             }
-            finally { UnityEngine.Object.DestroyImmediate(texture); }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(texture);
+            }
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (TextureImporter)AssetImporter.GetAtPath(path);
             importer.textureType = TextureImporterType.Sprite;
@@ -626,8 +692,20 @@ namespace YLFramework.Localization.Samples.Editor
             var status = new Rect(InsetPoints, y, Mathf.Max(0, action.xMin - InsetPoints * 2), RowHeightPoints);
             bool hasResult = !string.IsNullOrEmpty(createdScenePath);
             bool canCreate = sceneIssue == null && _folderIssue == null && _fontIssue == null;
-            string statusText = hasResult ? "已创建" :
-                _failure != null ? "创建失败" : canCreate ? "可以创建示例" : "请先处理上方问题";
+            string statusText;
+            if (hasResult)
+            {
+                statusText = "已创建";
+            }
+            else if (_failure != null)
+            {
+                statusText = "创建失败";
+            }
+            else
+            {
+                statusText = canCreate ? "可以创建示例" : "请先处理上方问题";
+            }
+
             GUI.Label(status, statusText, EditorStyles.miniLabel);
 
             if (hasResult)

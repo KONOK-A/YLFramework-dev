@@ -182,7 +182,9 @@ namespace YLFramework.Localization
         protected void Rebind()
         {
             if (!isActiveAndEnabled)
+            {
                 return;
+            }
             if (FindGroup() is ILocalizationGroupOwner group)
             {
                 group.RequestRebind(this);
@@ -190,16 +192,24 @@ namespace YLFramework.Localization
             }
             var borrowed = _standalone == null ? _session : null;
             if (borrowed != null)
+            {
                 Bind(borrowed);
+            }
             else
+            {
                 StartStandalone();
+            }
         }
 
         internal MonoBehaviour FindGroup()
         {
             foreach (var component in GetComponentsInParent<MonoBehaviour>(true))
+            {
                 if (component is ILocalizationGroupOwner group)
+                {
                     return group.Owns(this) ? component : null;
+                }
+            }
             return null;
         }
 
@@ -235,7 +245,9 @@ namespace YLFramework.Localization
         private void CommitStandalone()
         {
             if (_standalone != null && _standalone.IsReady)
+            {
                 _standalone.Commit();
+            }
         }
 
         /// <summary>启用时通知最近的所属组，未归组时尝试建立独立绑定。重写时先准备好目标和模板，再调用基类。</summary>
@@ -243,7 +255,9 @@ namespace YLFramework.Localization
         {
             _groupOwner = FindGroup();
             if (_groupOwner is ILocalizationGroupOwner group)
+            {
                 group.RequestRebind(this);
+            }
             else
             {
                 try
@@ -268,22 +282,30 @@ namespace YLFramework.Localization
             _groupOwner = null;
             Unbind();
             if (previous && previous is ILocalizationGroupOwner group)
+            {
                 group.RequestRebind(this);
+            }
         }
 
         /// <summary>播放中父级变动时切换绑定归属。重写时调用基类，避免旧组继续等待已移出的组件。</summary>
         protected virtual void OnTransformParentChanged()
         {
             if (!Application.isPlaying || !isActiveAndEnabled)
+            {
                 return;
+            }
             var current = FindGroup();
             if (current == _groupOwner)
+            {
                 return;
+            }
             var previous = _groupOwner;
             _groupOwner = current;
             Unbind();
             if (previous && previous is ILocalizationGroupOwner oldGroup)
+            {
                 oldGroup.RequestRebind(this);
+            }
             if (current is ILocalizationGroupOwner group)
             {
                 group.RequestRebind(this);

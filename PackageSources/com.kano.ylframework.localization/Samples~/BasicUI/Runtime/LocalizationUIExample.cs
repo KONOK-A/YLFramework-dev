@@ -11,34 +11,36 @@ namespace YLFramework.Localization.Samples
     /// <remarks>启用时等待官方初始化，停用时结束本组绑定。语言选择影响项目中使用同一 Locale 的其他界面。</remarks>
     public sealed class LocalizationUIExample : MonoBehaviour
     {
-        [SerializeField] private LocalizationGroup _group;
-        [SerializeField] private LocalizeText _counter;
-        [SerializeField] private Text _status;
+        [SerializeField] private LocalizationGroup group;
+        [SerializeField] private LocalizeText counter;
+        [SerializeField] private Text status;
         private readonly BindableProperty<int> _count = new BindableProperty<int>(5);
-        private Coroutine _initialization;
-        private bool _initialized;
+        private Coroutine _initializationRoutine;
+        private bool _isInitialized;
 
         private void OnEnable()
         {
-            _group.StateChanged += ShowState;
-            _initialization = StartCoroutine(Initialize());
+            group.StateChanged += ShowState;
+            _initializationRoutine = StartCoroutine(Initialize());
         }
 
         private IEnumerator Initialize()
         {
             if (!LocalizationSettings.HasSettings)
             {
-                _status.text = "Configure official Localization Settings first.";
+                status.text = "Configure official Localization Settings first.";
                 yield break;
             }
+
             var initialization = LocalizationSettings.InitializationOperation;
             yield return initialization;
             if (initialization.Status != AsyncOperationStatus.Succeeded)
             {
-                _status.text = initialization.OperationException?.Message ?? "Localization initialization failed.";
+                status.text = initialization.OperationException?.Message ?? "Localization initialization failed.";
                 yield break;
             }
-            _initialized = true;
+
+            _isInitialized = true;
             RestartBindings();
         }
 
@@ -47,8 +49,10 @@ namespace YLFramework.Localization.Samples
         /// <summary>初始化后用当前计数开启新一轮绑定，旧请求返回时不能覆盖新显示。初始化前调用无效果。</summary>
         public void RestartBindings()
         {
-            if (_initialized)
-                _group.BeginSession(null, _ => _counter.StringBinding.BindVariable("count", _count));
+            if (_isInitialized)
+            {
+                group.BeginSession(owner: null, configure: _ => counter.StringBinding.BindVariable("count", _count));
+            }
         }
         /// <summary>选择项目已配置的英语 Locale。尚未初始化或找不到 en 时保留现状。</summary>
         public void English() => SelectLocale("en");
@@ -57,27 +61,35 @@ namespace YLFramework.Localization.Samples
 
         private void SelectLocale(string code)
         {
-            if (!_initialized)
+            if (!_isInitialized)
+            {
                 return;
+            }
+
             var locale = LocalizationSettings.AvailableLocales.GetLocale(code);
             if (locale)
+            {
                 LocalizationSettings.SelectedLocale = locale;
+            }
         }
 
         private void ShowState(LocalizationGroupState state)
         {
-            _status.text = state == LocalizationGroupState.Failed ? _group.Error?.Message : "Content: " + state;
+            status.text = state == LocalizationGroupState.Failed ? group.Error?.Message : "Content: " + state;
         }
 
         private void OnDisable()
         {
             // 停止本组件的等待即可，官方初始化可能还有其他使用者。单独解除本组件订阅并结束本轮显示。
-            if (_initialization != null)
-                StopCoroutine(_initialization);
-            _initialization = null;
-            _initialized = false;
-            _group.StateChanged -= ShowState;
-            _group.EndSession();
+            if (_initializationRoutine != null)
+            {
+                StopCoroutine(_initializationRoutine);
+            }
+
+            _initializationRoutine = null;
+            _isInitialized = false;
+            group.StateChanged -= ShowState;
+            group.EndSession();
         }
     }
 }
