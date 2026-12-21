@@ -103,7 +103,9 @@ namespace YLFramework.Overlap
                                 return new OverlapQueryResult3D(0, rawCount, OverlapQueryStatus.Invalidated, reason);
                             }
                             if (!hit)
+                            {
                                 continue;
+                            }
                         }
                         results[count++] = results[i];
                     }
@@ -111,23 +113,23 @@ namespace YLFramework.Overlap
                 // 先按刚体身份聚集，再按距离和碰撞体 ID 排列。每组只取第一项，之后才按需对代表做全局排序。
                 if (filter.GroupByRigidbody)
                 {
-                    OverlapQuerySorter.Sort(results, count, new ColliderComparer(shape.Center, true));
-                    int unique = 0;
-                    int previous = 0;
+                    OverlapQuerySorter.Sort(results, count, new ColliderComparer(shape.Center, byIdentity: true));
+                    int uniqueCount = 0;
+                    int previousIdentity = 0;
                     for (int i = 0; i < count; i++)
                     {
                         int identity = Identity(results[i]);
-                        if (unique == 0 || identity != previous)
+                        if (uniqueCount == 0 || identity != previousIdentity)
                         {
-                            results[unique++] = results[i];
-                            previous = identity;
+                            results[uniqueCount++] = results[i];
+                            previousIdentity = identity;
                         }
                     }
-                    count = unique;
+                    count = uniqueCount;
                 }
                 if (filter.SortByDistance)
                 {
-                    OverlapQuerySorter.Sort(results, count, new ColliderComparer(shape.Center, false));
+                    OverlapQuerySorter.Sort(results, count, new ColliderComparer(shape.Center, byIdentity: false));
                 }
                 Array.Clear(results, count, results.Length - count);
                 return new OverlapQueryResult3D(count, rawCount, status);
@@ -235,23 +237,23 @@ namespace YLFramework.Overlap
             }
             if (filter.GroupByRigidbody)
             {
-                OverlapQuerySorter.Sort(results, count, new HitComparer(true));
-                int unique = 0;
-                int previous = 0;
+                OverlapQuerySorter.Sort(results, count, new HitComparer(byIdentity: true));
+                int uniqueCount = 0;
+                int previousIdentity = 0;
                 for (int i = 0; i < count; i++)
                 {
                     int identity = Identity(results[i].collider);
-                    if (unique == 0 || identity != previous)
+                    if (uniqueCount == 0 || identity != previousIdentity)
                     {
-                        results[unique++] = results[i];
-                        previous = identity;
+                        results[uniqueCount++] = results[i];
+                        previousIdentity = identity;
                     }
                 }
-                count = unique;
+                count = uniqueCount;
             }
             if (filter.SortByDistance)
             {
-                OverlapQuerySorter.Sort(results, count, new HitComparer(false));
+                OverlapQuerySorter.Sort(results, count, new HitComparer(byIdentity: false));
             }
             Array.Clear(results, count, results.Length - count);
             return new OverlapQueryResult3D(count, rawCount, status);
@@ -358,10 +360,10 @@ namespace YLFramework.Overlap
             {
                 if (_byIdentity)
                 {
-                    int identity = Identity(left).CompareTo(Identity(right));
-                    if (identity != 0)
+                    int identityComparison = Identity(left).CompareTo(Identity(right));
+                    if (identityComparison != 0)
                     {
-                        return identity;
+                        return identityComparison;
                     }
                 }
                 if (!left || !right)
@@ -369,8 +371,14 @@ namespace YLFramework.Overlap
                     return (left ? 1 : 0).CompareTo(right ? 1 : 0);
                 }
                 // 原生重叠也支持非凸网格和地形。统一用世界包围盒测距，避开这些形状不支持的几何最近点查询。
-                int distance = DistanceSquared(left.bounds.ClosestPoint(_center)).CompareTo(DistanceSquared(right.bounds.ClosestPoint(_center)));
-                return distance != 0 ? distance : left.GetInstanceID().CompareTo(right.GetInstanceID());
+                int distanceComparison = DistanceSquared(left.bounds.ClosestPoint(_center))
+                    .CompareTo(DistanceSquared(right.bounds.ClosestPoint(_center)));
+                if (distanceComparison != 0)
+                {
+                    return distanceComparison;
+                }
+
+                return left.GetInstanceID().CompareTo(right.GetInstanceID());
             }
 
             private double DistanceSquared(Vector3 point)
@@ -390,18 +398,25 @@ namespace YLFramework.Overlap
 
             public int Compare(RaycastHit left, RaycastHit right)
             {
-                var a = left.collider;
-                var b = right.collider;
+                var leftCollider = left.collider;
+                var rightCollider = right.collider;
                 if (_byIdentity)
                 {
-                    int identity = Identity(a).CompareTo(Identity(b));
-                    if (identity != 0)
+                    int identityComparison = Identity(leftCollider).CompareTo(Identity(rightCollider));
+                    if (identityComparison != 0)
                     {
-                        return identity;
+                        return identityComparison;
                     }
                 }
-                int distance = left.distance.CompareTo(right.distance);
-                return distance != 0 ? distance : (a ? a.GetInstanceID() : 0).CompareTo(b ? b.GetInstanceID() : 0);
+                int distanceComparison = left.distance.CompareTo(right.distance);
+                if (distanceComparison != 0)
+                {
+                    return distanceComparison;
+                }
+
+                int leftId = leftCollider ? leftCollider.GetInstanceID() : 0;
+                int rightId = rightCollider ? rightCollider.GetInstanceID() : 0;
+                return leftId.CompareTo(rightId);
             }
         }
     }

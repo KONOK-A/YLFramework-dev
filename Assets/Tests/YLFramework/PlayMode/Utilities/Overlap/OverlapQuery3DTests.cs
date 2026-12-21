@@ -1085,6 +1085,20 @@ namespace YLFramework.Tests.Extensions.Behavior
             Object.DestroyImmediate(mesh);
         }
 
+        [TestCase(0.000304f, 128, 1)]
+        [TestCase(0.000299f, 129, 129)]
+        public void ConeUsesSeparatePartsOnlyAboveTheSingleMeshLimit(float error, int segments, int parts)
+        {
+            var cone = OverlapShape3D.Cone(Vector3.zero, 1, 1);
+            using var workspace = new OverlapQueryWorkspace3D(error, 256, 256);
+            var result = OverlapQuery3D.Query(_physics, cone, new OverlapFilter3D(~0), new Collider[8], workspace);
+
+            Assert.That(result.Status, Is.EqualTo(OverlapQueryStatus.Complete));
+            Assert.That(workspace.SegmentCount, Is.EqualTo(segments));
+            Assert.That(workspace.RequiredPartCount, Is.EqualTo(parts));
+            Assert.That(workspace.PartCount, Is.EqualTo(parts));
+        }
+
         [Test]
         public void SectorConePrecisionBudgetsAndLargeConeTetrahedra()
         {
@@ -1253,6 +1267,7 @@ namespace YLFramework.Tests.Extensions.Behavior
                     new OverlapFilter3D(~0), new Collider[8], workspace);
                 Assert.That(result.InvalidationReason, Is.EqualTo(OverlapQueryInvalidationReason.CookingFailed), "positive requested height collapsed to zero float thickness");
                 Assert.That(workspace.CookingError, Does.Contain("FloatDegenerateBounds"));
+                Assert.That(workspace.PartCount, Is.Zero);
             }
             finally { workspace.Dispose(); }
             Assert.DoesNotThrow(() => workspace.Dispose());

@@ -117,7 +117,8 @@ namespace YLFramework.Platform2D
             {
                 for (int i = 0; i < _nodes.Count; i++)
                 {
-                    _nodes[i] = new PositionInfo(_nodes[i].Percent / Distance, _nodes[i].Position);
+                    float distanceFromStart = _nodes[i].Percent;
+                    _nodes[i] = new PositionInfo(distanceFromStart / Distance, _nodes[i].Position);
                 }
             }
 
@@ -147,10 +148,13 @@ namespace YLFramework.Platform2D
                     continue;
                 }
 
-                float span = _nodes[i].Percent - _nodes[i - 1].Percent;
+                var end = _nodes[i];
+                var start = _nodes[i - 1];
+                float span = end.Percent - start.Percent;
                 if (span > 0)
                 {
-                    return Vector3.Lerp(_nodes[i - 1].Position, _nodes[i].Position, (progress - _nodes[i - 1].Percent) / span);
+                    float segmentProgress = (progress - start.Percent) / span;
+                    return Vector3.Lerp(start.Position, end.Position, segmentProgress);
                 }
             }
             return _nodes[_nodes.Count - 1].Position;
@@ -168,16 +172,16 @@ namespace YLFramework.Platform2D
                 return 1;
             }
 
-            float t = Math.Max(0, elapsed / duration);
+            float traversals = Math.Max(0, elapsed / duration);
             switch (type)
             {
                 case MoveType.PingPong:
-                    t %= 2;
-                    return 1 - Math.Abs(t - 1);
+                    traversals %= 2;
+                    return 1 - Math.Abs(traversals - 1);
                 case MoveType.Loop:
-                    return t % 1;
+                    return traversals % 1;
                 case MoveType.Once:
-                    return Math.Min(t, 1);
+                    return Math.Min(traversals, 1);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(type));
             }

@@ -1,6 +1,3 @@
-using System.Collections;
-using System.Collections.Generic;
-using System.Dynamic;
 using UnityEngine;
 
 namespace YLFramework.Character2D
@@ -20,30 +17,30 @@ namespace YLFramework.Character2D
 
         private float _timeInterval = 1.0f / 10.0f; // 每秒最多检测 10 次
 
-        private int _contactsCount;
+        private int _contactCount;
 
         /// <summary>借用接触数组判断墙面，必要时刷新投射状态，并在回调使角色失效时终止。</summary>
         /// <param name="contacts">角色复用的接触缓冲区，不复制其内容。</param>
-        /// <param name="characher">接收触墙状态和命中信息的角色。</param>
+        /// <param name="character">接收触墙状态和命中信息的角色。</param>
         /// <param name="count">本次有效接触数量。</param>
         /// <param name="wallAngle">法线相对世界水平轴的夹角阈值。</param>
-        internal void Check(ContactPoint2D[] contacts, CharacterController2D characher, int count, float wallAngle)
+        internal void Check(ContactPoint2D[] contacts, CharacterController2D character, int count, float wallAngle)
         {
-            this._contacts = contacts;
-            this._character = characher;
-            this._wallAngle = wallAngle;
+            _contacts = contacts;
+            _character = character;
+            _wallAngle = wallAngle;
 
-            this._contactsCount = count;
-            int version = characher.PhysicsVersion;
+            _contactCount = count;
+            int version = character.PhysicsVersion;
 
             bool isWallByContacts = IsWallByContacts(count);
 
-            if (isWallByContacts != characher.IsTouchingWall)
+            if (isWallByContacts != character.IsTouchingWall)
             {
                 CheckWallTouch();
             }
 
-            if (!characher.IsPhysicsCurrent(version))
+            if (!character.IsPhysicsCurrent(version))
             {
                 return;
             }
@@ -62,26 +59,26 @@ namespace YLFramework.Character2D
 
             for (int i = 0; i < count; i++)
             {
-                ContactPoint2D raycast = _contacts[i];
-                if (raycast.collider == null)
+                ContactPoint2D contact = _contacts[i];
+                if (contact.collider == null)
                 {
                     continue;
                 }
 
-                if (raycast.collider.isTrigger)
+                if (contact.collider.isTrigger)
                 {
                     continue;
                 }
 
-                if (raycast.collider is BoxCollider2D || raycast.collider is CapsuleCollider2D)
+                if (contact.collider is BoxCollider2D || contact.collider is CapsuleCollider2D)
                 {
-                    if (Mathf.Abs(Vector2.Dot(raycast.normal, raycast.collider.transform.up)) > 0.01f)
+                    if (Mathf.Abs(Vector2.Dot(contact.normal, contact.collider.transform.up)) > 0.01f)
                     {
                         continue;
                     }
                 }
 
-                float angle = Vector2.Angle(raycast.normal, raycast.normal.x < 0 ? -Vector2.right : Vector2.right);
+                float angle = Vector2.Angle(contact.normal, contact.normal.x < 0 ? -Vector2.right : Vector2.right);
 
                 if (angle < minAngle)
                 {
@@ -105,12 +102,12 @@ namespace YLFramework.Character2D
                 return;
             }
 
-            for (int i = 0; i < _contactsCount; i++)
+            for (int i = 0; i < _contactCount; i++)
             {
                 // 任一接触点的位置和法线都接近缓存时，继续保留原命中信息。
-                bool d = Vector3.Distance(_contacts[i].point, _character.WallInfo.point) < 0.1f;
-                bool a = Vector3.Angle(_contacts[i].normal, _character.WallInfo.normal) < 3;
-                if (d && a)
+                bool isPointClose = Vector3.Distance(_contacts[i].point, _character.WallInfo.point) < 0.1f;
+                bool isNormalClose = Vector3.Angle(_contacts[i].normal, _character.WallInfo.normal) < 3;
+                if (isPointClose && isNormalClose)
                 {
                     return;
                 }
@@ -167,7 +164,7 @@ namespace YLFramework.Character2D
                 count = _character.Raycast(_character.Right as CapsuleCollider2D, dir);
             }
 
-            CaculateIsWallTouch(count);
+            ApplyWallHits(count);
 
             // 右侧未命中也可能触发离墙通知。回调若重置了角色，不能再用这轮结果继续查左侧。
             if (!_character.IsPhysicsCurrent(version))
@@ -200,12 +197,12 @@ namespace YLFramework.Character2D
                 count = _character.Raycast(_character.Left as CapsuleCollider2D, dir);
             }
 
-            CaculateIsWallTouch(count);
+            ApplyWallHits(count);
         }
 
         /// <summary>排除自身层级、触发器和不合格法线后，使用首个墙面命中更新触墙状态。</summary>
         /// <param name="count">角色 Hits 缓冲区中本次有效命中的数量。</param>
-        private void CaculateIsWallTouch(int count)
+        private void ApplyWallHits(int count)
         {
             bool touching = false;
 

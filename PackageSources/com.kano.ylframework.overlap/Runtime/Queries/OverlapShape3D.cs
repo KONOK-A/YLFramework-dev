@@ -210,7 +210,9 @@ namespace YLFramework.Overlap
         public static OverlapShape3D ConeFromAngle(Vector3 apex, Quaternion rotation, float height, float angleDegrees)
         {
             if (!IsFinite(angleDegrees) || angleDegrees <= 0 || angleDegrees >= 180)
+            {
                 throw new ArgumentOutOfRangeException(nameof(angleDegrees));
+            }
             ValidatePositive(height, nameof(height));
             return Cone(apex, rotation, height, (float)(height * Math.Tan(angleDegrees * (Math.PI / 360))));
         }
@@ -239,9 +241,13 @@ namespace YLFramework.Overlap
                     ValidatePositive(Height, "height");
                     Normalize(Orientation);
                     if (!IsFinite(InnerRadius) || InnerRadius < 0 || InnerRadius >= Radius)
+                    {
                         throw new ArgumentOutOfRangeException("innerRadius");
+                    }
                     if (!IsFinite(AngleDegrees) || AngleDegrees <= 0 || AngleDegrees > 360)
+                    {
                         throw new ArgumentOutOfRangeException("angleDegrees");
+                    }
                     break;
                 case OverlapShapeKind3D.Cone:
                     ValidatePositive(Radius, "baseRadius");
