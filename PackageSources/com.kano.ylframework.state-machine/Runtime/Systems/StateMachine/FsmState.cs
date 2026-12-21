@@ -30,7 +30,8 @@ namespace YLFramework.StateMachine
         /// </summary>
         public string LastState;
 
-        /// <summary>切换时供 OnExit 读取的目标状态名。显式切回自身时为空串，关闭时不更新，不能据此判断本次去向。</summary>
+        /// <summary>在 <see cref="OnExit"/> 中读取本次过渡的目标状态名，显式自环时为当前状态名。</summary>
+        /// <remarks>关闭时没有目标，退出脚本收到空字符串。每次进入节点前也会清空此值。</remarks>
         public string NextState;
 
         #endregion

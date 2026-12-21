@@ -14,6 +14,8 @@ using UnityEngine;
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.ResourceManagement.ResourceProviders;
 #endif
+using YLFramework.Editor.Common;
+using YLFramework.Resource;
 using BuildUtility = UnityEditor.AddressableAssets.Build.BuildUtility;
 
 namespace YLFramework.Editor.Resource
@@ -888,6 +890,62 @@ namespace YLFramework.Editor.Resource
             return type == typeof(AnimatorController) || type == typeof(SceneAsset) ||
                 type.FullName == "UnityEditor.Audio.AudioMixerController" || type.FullName == "UnityEditor.Audio.AudioMixerGroupController" ||
                 (!type.Assembly.IsDefined(typeof(AssemblyIsEditorAssembly), true) && !BuildUtility.IsEditorAssembly(type.Assembly));
+        }
+
+        private static (string SettingsGuid, Hash128 Revision, Dictionary<string, string> Guids) _previewIndex;
+
+        [InitializeOnLoadMethod]
+        private static void InstallIconPreview()
+        {
+            EditorAssetTool.PreviewResolver ??= ResolveIcon;
+            // 文件夹成员可能随导入、移动或删除而变化，即使 Addressables 设置本身没有编辑过。
+            EditorApplication.projectChanged += ClearPreviewIndex;
+            Undo.undoRedoPerformed += ClearPreviewIndex;
+        }
+
+        private static void ClearPreviewIndex() => _previewIndex = default;
+
+        private static UnityEngine.Object ResolveIcon(string projectId, string address)
+        {
+            var key = new ResourceAddress(projectId, address).ToKey();
+            var settingsGuid = ResourcePlayModeScripts.ReadProjectDefaultGuid();
+            var path = string.IsNullOrEmpty(settingsGuid) ? null : AssetDatabase.GUIDToAssetPath(settingsGuid);
+            var settings = string.IsNullOrEmpty(path)
+                ? null
+                : AssetDatabase.LoadAssetAtPath<AddressableAssetSettings>(path);
+            if (!settings)
+            {
+                throw new InvalidOperationException("请先指定工程默认的 Addressables 设置。");
+            }
+
+            // 列表每次重绘都逐行取图。仅在索引失效时展开文件夹，缓存 GUID，不持有资产或缩略图。
+            var revision = settings.currentHash;
+            if (_previewIndex.SettingsGuid != settingsGuid || _previewIndex.Revision != revision)
+            {
+                var guids = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var entry in ReadOwnedEntries(settings))
+                {
+                    if (string.IsNullOrEmpty(entry.address))
+                    {
+                        continue;
+                    }
+                    if (!guids.TryAdd(entry.address, entry.guid) && guids[entry.address] != entry.guid)
+                    {
+                        guids[entry.address] = null;
+                    }
+                }
+                _previewIndex = (settingsGuid, revision, guids);
+            }
+
+            if (!_previewIndex.Guids.TryGetValue(key, out var guid))
+            {
+                throw new InvalidOperationException($"未找到与资源地址「{key}」匹配的 Addressables 条目。");
+            }
+            if (guid == null)
+            {
+                throw new InvalidOperationException($"资源地址「{key}」对应多个 Addressables 条目。");
+            }
+            return AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(guid));
         }
 
         /// <summary>按地址或 GUID 在所选设置中查找唯一资产条目，包括从文件夹等来源继承的条目。</summary>

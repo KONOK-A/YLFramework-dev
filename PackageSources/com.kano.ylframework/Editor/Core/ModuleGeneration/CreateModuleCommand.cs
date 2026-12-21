@@ -37,16 +37,17 @@ namespace YLFramework.Editor.Core
 
         private const string ModuleTemplate = @"namespace {Namespace}
 {
+    /// <summary>由 ModuleManager 显式启动的业务模块。Instance 只查询已登记的实例。</summary>
     public class {ModuleName} : global::YLFramework.Core.SingletonModule<{ModuleName}>
     {
-{Options}        protected override void OnRegister()
+{Options}        /// <summary>在可选配表加载后、默认场景加载前登记本模块的 Model 和 Controller。</summary>
+        protected override void OnRegister()
         {
-            // 登记本模块的业务依赖。
         }
 
+        /// <summary>完成可选的场景加载和 View 挂接后启动业务，例如打开首个 Panel。</summary>
         protected override void OnStart()
         {
-            // 启动业务，例如打开直引 Panel。
         }
     }
 }
@@ -559,14 +560,17 @@ namespace YLFramework.Editor.Core
             var options = new StringBuilder();
             if (!string.IsNullOrEmpty(projectName))
             {
+                options.Append("        /// <summary>本模块加载配表、场景和按名查找 View 时使用的资源项目标识。</summary>\n");
                 options.Append("        public override string ProjectName => ").Append(JsonConvert.SerializeObject(projectName)).Append(";\n");
             }
             if (baseModule)
             {
+                options.Append("        /// <summary>将本模块登记为基础模块，启动成功后由 ModuleManager.Shutdown 统一关闭。</summary>\n");
                 options.Append("        public override bool IsBaseModule => true;\n");
             }
             if (!string.IsNullOrEmpty(defaultStartUpScene))
             {
+                options.Append("        /// <summary>OnRegister 后以 Single 模式加载的场景地址，需绑定资源服务并异步启动。</summary>\n");
                 options.Append("        public override string DefaultStartUpScene => ")
                     .Append(JsonConvert.SerializeObject(defaultStartUpScene)).Append(";\n");
             }

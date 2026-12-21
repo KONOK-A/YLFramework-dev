@@ -338,8 +338,14 @@ namespace YLFramework.Overlap
                             var body = collider.attachedRigidbody;
                             UnityEngine.Object target = filter.GroupByRigidbody && body ? (UnityEngine.Object)body : collider;
                             int identity = target.GetInstanceID();
-                            complete &= _tracker.Add(identity,
-                                new OverlapContact<Collider>(collider, target, identity, collider.GetInstanceID(), collider.ClosestPoint(reference)), _buffer.Length);
+                            // 原生重叠查询能命中非凸网格等不支持 ClosestPoint 的目标，仍保留命中并记录包围盒上的近似点。
+                            var point = collider is BoxCollider or SphereCollider or CapsuleCollider
+                                or MeshCollider { convex: true }
+                                ? collider.ClosestPoint(reference)
+                                : collider.bounds.ClosestPoint(reference);
+                            var contact = new OverlapContact<Collider>(collider, target, identity,
+                                collider.GetInstanceID(), point);
+                            complete &= _tracker.Add(identity, contact, _buffer.Length);
                         }
                     }
                     LastQuery = new OverlapQueryResult3D(_tracker.Pending.Count, rawCount,

@@ -605,6 +605,19 @@ namespace YLFramework.Tests.Resource
 
         [Test]
         [Category(PackedContract)]
+        public void PrepareBaselineRejectsNonBinStateBeforeReadingBuildOutputs()
+        {
+            _settings.BuildRemoteCatalog = true;
+            var scratch = Path.GetFullPath("Temp/BaselineSuffix-" + Guid.NewGuid().ToString("N"));
+            var error = Assert.Throws<ArgumentException>(() => ResourceContentUpdateAuthoring.PrepareBaseline(
+                _settings, Path.Combine(scratch, "settings.json"), Path.Combine(scratch, "catalog.bin"),
+                Path.Combine(scratch, "player.bin.bak")));
+            Assert.That(error.ParamName, Is.EqualTo("contentStateArchivePath"));
+            Assert.That(Directory.Exists(scratch), Is.False);
+        }
+
+        [Test]
+        [Category(PackedContract)]
         public void PrepareBaselineRejectsAnOlderBuildReportAfterTheCatalogChanges()
         {
             var scratch = Path.GetFullPath("Temp/SignedBaseline-" + Guid.NewGuid().ToString("N"));
@@ -625,7 +638,8 @@ namespace YLFramework.Tests.Resource
 
                 File.WriteAllText(entry.AssetPath, "updated baseline");
                 AssetDatabase.ImportAsset(entry.AssetPath, ImportAssetOptions.ForceSynchronousImport);
-                var second = ResourceEditorOperations.BuildContent(_settings, Path.Combine(secondArchive, "addressables_content_state.bin"));
+                var statePath = Path.Combine(secondArchive, "addressables_content_state.BIN");
+                var second = ResourceEditorOperations.BuildContent(_settings, statePath);
                 var secondSettings = File.ReadAllBytes(second.Result.OutputPath);
                 Assert.That(second.Result.OutputPath, Is.EqualTo(first.Result.OutputPath));
                 CollectionAssert.AreNotEqual(firstCatalog, File.ReadAllBytes(catalogPath));
@@ -636,8 +650,9 @@ namespace YLFramework.Tests.Resource
                 CollectionAssert.AreEqual(secondSettings, File.ReadAllBytes(second.Result.OutputPath));
 
                 var baseline = ResourceContentUpdateAuthoring.PrepareBaseline(_settings, second);
-                Assert.That(ResourceContentUpdateAuthoring.ReadBaseline(baseline.ReceiptPath).ContentStateSha256,
-                    Is.EqualTo(baseline.ContentStateSha256));
+                var reopened = ResourceContentUpdateAuthoring.ReadBaseline(baseline.ReceiptPath);
+                Assert.That(reopened.ContentStatePath, Is.EqualTo(statePath));
+                Assert.That(reopened.ContentStateSha256, Is.EqualTo(baseline.ContentStateSha256));
                 CollectionAssert.AreEqual(File.ReadAllBytes(catalogPath), File.ReadAllBytes(baseline.CatalogPath));
             }
             finally

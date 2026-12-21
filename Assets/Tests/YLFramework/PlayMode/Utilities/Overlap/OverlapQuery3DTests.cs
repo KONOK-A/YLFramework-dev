@@ -65,6 +65,36 @@ namespace YLFramework.Tests.Extensions.Behavior
             return new OverlapFilter3D(1, triggers, ignoredCollider, ignoredRoot, groupByRigidbody, sortByDistance);
         }
 
+        [Test]
+        public void DetectorRecordsABoundsPointForNonConvexMeshWithoutPhysicsErrors()
+        {
+            var detector = NewObject(Vector3.up * 0.25f).AddComponent<OverlapDetector3D>();
+            detector.Filter = Filter();
+            detector.Composite = new OverlapComposite3D(OverlapShape3D.Sphere(Vector3.zero, 0.5f));
+            var target = NewObject(Vector3.zero).AddComponent<MeshCollider>();
+            var mesh = new Mesh
+            {
+                vertices = new[] { new Vector3(-1, 0, -1), Vector3.forward, new Vector3(1, 0, -1) },
+                triangles = new[] { 0, 1, 2 }
+            };
+            try
+            {
+                target.sharedMesh = mesh;
+                Physics.SyncTransforms();
+                Assert.That(target.convex, Is.False);
+                Assert.That(detector.Sample().IsCompleted, Is.True);
+                Assert.That(detector.LastComplete.Count, Is.EqualTo(1));
+                Assert.That(detector.LastComplete[0].Collider, Is.SameAs(target));
+                var expected = target.bounds.ClosestPoint(detector.transform.position);
+                Assert.That(Vector3.Distance(detector.LastComplete[0].Point, expected), Is.LessThan(0.0001f));
+            }
+            finally
+            {
+                target.sharedMesh = null;
+                Object.Destroy(mesh);
+            }
+        }
+
         private static OverlapShape3D Shape(int kind, Vector3 center)
         {
             switch (kind)

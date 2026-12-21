@@ -18,7 +18,6 @@ namespace YLFramework.StateMachine
         private List<FsmState> _states = new List<FsmState>();
 
         internal string LastState;
-        internal string NextState;
         internal bool IsRunning = false;
 
         private readonly FsmCreationTracker _creation;
@@ -77,7 +76,7 @@ namespace YLFramework.StateMachine
                 }
 
                 item.LastState = LastState;
-                item.NextState = NextState;
+                item.NextState = string.Empty;
 
                 if (_creation.TryMarkCreated(i))
                 {
@@ -95,7 +94,7 @@ namespace YLFramework.StateMachine
         }
 
         /// <summary>先终止当前激活，再退出所有已创建脚本；收集首个异常并在其余脚本退出后重抛。</summary>
-        internal void OnExit()
+        internal void OnExit(string nextStateName)
         {
             IsRunning = false;
             _activationVersion++;
@@ -109,7 +108,7 @@ namespace YLFramework.StateMachine
 
                 var item = _states[i];
                 item.LastState = LastState;
-                item.NextState = NextState;
+                item.NextState = nextStateName;
                 try
                 {
                     item.OnExit();

@@ -91,9 +91,9 @@ Unity 对象操作仍遵循原生主线程与生命周期规则；扩展方法�
 
 ## 主要消费者
 
-- Resource：`InstantiateWithParent`、`GetOrAddComponent`。
+- 业务代码可用 `InstantiateWithParent` 将克隆放到指定父节点，或用 `GetOrAddComponent` 复用已有组件，缺少时再添加。
 - Foundation 的 Events / Singleton / Pool 直接使用 Unity 原生 API，不依赖本扩展；上层和通用客户端可按需使用便利方法。
-- Editor（Resource 工具）：使用 `GetFolderPath` 等路径便利入口。目录创建/删除、类名清洗和字符串替换仍为通用工具，不要求特定领域消费者。
+- `GetFolderPath` 只处理路径字符串。需要创建目录或删除文件时，应由调用方先确认目标路径与操作权限。
 
 ## 已知限制
 

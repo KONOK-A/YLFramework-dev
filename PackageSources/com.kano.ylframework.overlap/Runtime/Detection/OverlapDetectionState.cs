@@ -113,7 +113,9 @@ namespace YLFramework.Overlap
         {
             get;
         }
-        /// <summary>以检测器世界位置调用代表碰撞体 ClosestPoint 得到的位置快照。二维的 Z 为零，目标销毁时沿用最后提交的值。</summary>
+        /// <summary>代表碰撞体相对检测器世界位置的最近点快照。二维的 Z 为零，目标销毁时沿用最后提交的值。</summary>
+        /// <remarks>三维盒、球、胶囊和凸网格使用 Collider.ClosestPoint。其余三维类型取世界轴对齐包围盒的最近点，
+        /// 该近似值可能不在实际碰撞体上。</remarks>
         public Vector3 Point
         {
             get;

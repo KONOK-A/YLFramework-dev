@@ -116,6 +116,8 @@ UnityEngine.Debug.Log(report.Summary);
 
 若分两步调用 `BuildContent` 和 `PrepareBaseline(settings, report)`，须在下一次内容构建前封存。封存会核对报告记录的启动设置、Catalog 和内容状态摘要。输出已经变化时，请使用新构建的配套报告和独立归档目录。
 
+内容状态归档的 `.bin` 扩展名不区分大小写，直接按路径调用 `PrepareBaseline` 也遵循此规则。回执保留实际文件名，重新读取时请保持原名和目录结构。
+
 **完整示例** 将 `SignedContentBuild.cs` 放入上述 Editor 程序集。基线任务调用 `BuildBaseline`，按第 3 步制作随包清单和 Player，保存返回值的 `ReceiptPath`。更新任务在保存 B 的内容和 Profile 后，传入该路径、A 的清单与签名、信任配置和 B 的发布参数，调用 `BuildUpdate`。目录由发布任务预先创建。任务负责释放传入的 `RSA`，任一步失败都应停止发布。
 
 ```csharp

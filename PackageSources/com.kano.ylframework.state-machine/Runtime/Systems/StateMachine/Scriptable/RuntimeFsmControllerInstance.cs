@@ -372,21 +372,18 @@ namespace YLFramework.StateMachine
                 }
 
                 System.Exception firstError = null;
+                // 显式自环的来源和目标是同一节点。退出目标只属于这次切换，不能存到下一次进入会复用的节点上。
+                string nextStateName = nextState?.Data.name ?? string.Empty;
                 foreach (var current in exitingStates)
                 {
-                    if (nextState != null)
+                    if (nextState != null && nextState.Data.CompareParent(current.Data))
                     {
-                        current.NextState = nextState.Data.name;
-                        if (nextState.Data.CompareParent(current.Data))
-                        {
-                            nextState.LastState = current.Data.name;
-                        }
-                        nextState.NextState = string.Empty;
+                        nextState.LastState = current.Data.name;
                     }
 
                     try
                     {
-                        current.OnExit();
+                        current.OnExit(nextStateName);
                     }
                     catch (System.Exception error)
                     {

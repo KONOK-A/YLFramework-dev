@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.CSharp;
@@ -224,7 +225,9 @@ namespace YLFramework.Editor.Resource
                 throw new InvalidOperationException("已有其他程序集定义了 ResourceNames，请选择不同的命名空间。");
             }
             var text = new StringBuilder("// Generated from official Addressables Entries and Labels. Do not edit.\nnamespace ")
-                .Append(@namespace).Append("\n{\n    public static class ResourceNames\n    {\n");
+                .Append(@namespace).Append("\n{\n")
+                .Append("    /// <summary>根据当前 Addressables 设置生成的资源键。修改条目后需重新生成。</summary>\n")
+                .Append("    public static class ResourceNames\n    {\n");
             Append(AddressSection, published.Addresses);
             Append(LabelSection, published.Labels);
             addressCount = published.Addresses.Count;
@@ -233,11 +236,20 @@ namespace YLFramework.Editor.Resource
 
             void Append(string name, IEnumerable<string> values)
             {
+                var isAddress = name == AddressSection;
+                text.Append(isAddress
+                    ? "        /// <summary>按地址查找单个资源，常量值保留原始路径和大小写。</summary>\n"
+                    : "        /// <summary>已使用的资源标签，同一标签可匹配多个资源。</summary>\n");
                 text.Append("        public static class ").Append(name).Append("\n        {\n");
                 foreach (var (value, member) in ReadMembers(name, values, provider, useAuthoringMessages))
                 {
                     using var literal = new StringWriter(CultureInfo.InvariantCulture);
                     provider.GenerateCodeFromExpression(new CodePrimitiveExpression(value), literal, new CodeGeneratorOptions());
+                    // 注释独立于 C# 字面量转义，避免键中的 Unicode 分行符截断单行注释。
+                    var key = Regex.Replace(SecurityElement.Escape(value), @"[\u2028\u2029\uD800-\uDFFF\uFFFE\uFFFF]",
+                        match => $"\\u{(int)match.Value[0]:X4}");
+                    text.Append("            /// <summary>").Append(isAddress ? "资源地址" : "资源标签")
+                        .Append(" <c>").Append(key).Append("</c>。</summary>\n");
                     text.Append("            public const string ").Append(member).Append(" = ").Append(literal).Append(";\n");
                 }
                 text.Append("        }\n");

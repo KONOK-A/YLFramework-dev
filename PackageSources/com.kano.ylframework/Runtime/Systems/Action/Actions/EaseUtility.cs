@@ -18,7 +18,7 @@ namespace YLFramework.Actions
         InOutBounce,
         /// <summary>终点附近多次弹跳的缓出曲线。</summary>
         OutBounce,
-        /// <summary>沿用现有反向弹跳公式的曲线，不保证精确落在端点。</summary>
+        /// <summary>从起点附近的小幅弹跳逐渐加速的缓入曲线。</summary>
         InBounce,
         /// <summary>圆弧形状的缓入缓出曲线。</summary>
         InOutCircle,
@@ -122,10 +122,10 @@ namespace YLFramework.Actions
         }
 
         /// <summary>组合前后半程的弹跳插值，使用两条子曲线的默认参数。</summary>
-        /// <param name="start">前半段反向弹跳的起始参数。</param>
+        /// <param name="start">弹跳开始时的值。</param>
         /// <param name="end">后半段的目标值。</param>
         /// <param name="pos">归一化进度，0.5 处切换到缓出弹跳。</param>
-        /// <returns>前半段沿用 InBounce 的偏移，切换点附近可能不连续。</returns>
+        /// <returns>前半段缓入，后半段缓出，在起点与终点的中值处衔接。</returns>
         public static float InOutBounce(float start, float end, float pos)
         {
             return pos < 0.5f
@@ -164,17 +164,15 @@ namespace YLFramework.Actions
             return distance * (bounciness * pos * pos + 63f / 64f) + start;
         }
 
-        /// <summary>反向取样 OutBounce，并从结果中扣除原始进度。</summary>
-        /// <param name="start">传入缓出弹跳公式的起始参数。</param>
-        /// <param name="end">传入缓出弹跳公式的结束参数。</param>
-        /// <param name="pos">归一化进度，通常取 0 到 1。取样时使用 1 - pos，另外扣除的是原进度。</param>
+        /// <summary>反向播放从终点到起点的缓出弹跳，得到缓入效果。</summary>
+        /// <param name="start">弹跳开始时的值。</param>
+        /// <param name="end">进度为 1 时的目标值。</param>
+        /// <param name="pos">归一化进度，通常取 0 到 1。</param>
         /// <param name="bounciness">反向取样时各段抛物线的二次项系数，默认 7.5625。</param>
-        /// <returns>返回 end 减去原进度和反向弹跳值后再加 start 的结果。进度为 1 时结果为 end - 1。</returns>
+        /// <returns>默认系数下从 start 变化到 end。自定义系数可能改变起点和各段的衔接。</returns>
         public static float InBounce(float start, float end, float pos, float bounciness = 7.5625f)
         {
-            var distance = end - pos;
-            pos = 1 - pos;
-            return distance - OutBounce(start, end, pos, bounciness) + start;
+            return OutBounce(end, start, 1f - pos, bounciness);
         }
 
         /// <summary>计算圆弧曲线的缓入缓出插值，进度应处于 0 到 1。</summary>

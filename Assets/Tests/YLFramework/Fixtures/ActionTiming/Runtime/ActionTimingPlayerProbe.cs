@@ -460,6 +460,9 @@ namespace YLFramework.ActionTiming.Acceptance
             Require(!fade.Execute(0) && fade.Execute(0), "Zero-duration Fade changed its two-step boundary.");
             Require(fade.Status == ActionStatus.Finished, "Fade did not complete.");
             fade.Deinit();
+            Require(EaseUtility.InBounce(4f, -2f, 1f) == -2f &&
+                Mathf.Abs(EaseUtility.InOutBounce(4f, -2f, 0.4999f) - 1f) < 0.00001f,
+                "Descending bounce missed its endpoint or midpoint.");
             Pass("Action.FadeNumeric");
 
             var frame = Time.frameCount;

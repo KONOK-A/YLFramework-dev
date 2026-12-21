@@ -188,7 +188,7 @@ namespace YLFramework.Editor.Resource
 
         /// <summary>执行全量内容构建并封存为新基线，随后由调用方用固定后的启动设置构建 Player。</summary>
         /// <param name="settings">已保存的默认设置。需启用远端 Catalog，并禁用随 Player 重建内容。</param>
-        /// <param name="archivePath">本地新路径。使用小写 .bin 后缀以便重读。父目录须已存在，与 Assets 和构建输出分开，且无文件冲突。</param>
+        /// <param name="archivePath">本地新路径，.bin 后缀不区分大小写。父目录须已存在，与 Assets 和构建输出分开，且无文件冲突。</param>
         /// <param name="cancellation">默认不取消。构建前及全量构建的检查点响应取消，进入封存后不再检查。</param>
         /// <returns>带本次构建报告的基线，回执和配套文件保存在归档所在目录。</returns>
         /// <remarks>会原位替换构建输出中的 settings.json。封存失败时可能已有构建产物或部分归档文件。</remarks>
@@ -241,9 +241,10 @@ namespace YLFramework.Editor.Resource
         /// <param name="settings">本次内容构建使用的 Addressables 设置，须启用远端 Catalog。</param>
         /// <param name="builtSettingsPath">本次构建生成的运行时设置文件，封存时会在原路径替换为固定启动设置。</param>
         /// <param name="builtCatalogPath">与启动设置对应的未打包 Catalog 文件，文件名和格式须与当前 Addressables 配置匹配。</param>
-        /// <param name="contentStateArchivePath">已归档的同次构建内容状态文件，重读要求小写 .bin 后缀。配套文件写入同一目录。</param>
+        /// <param name="contentStateArchivePath">同次构建归档的内容状态文件，.bin 后缀不区分大小写。配套文件写入同一目录。</param>
         /// <returns>封存的基线。此入口没有原始构建报告，<see cref="ResourceContentBaseline.Build"/> 为 null。</returns>
         /// <remarks>由调用方保证各路径来自同一次构建。封存会逐个写入文件，失败时可能已有部分输出。</remarks>
+        /// <exception cref="ArgumentException">内容状态归档路径未以 .bin 结尾。</exception>
         /// <exception cref="PlatformNotSupportedException">当前构建目标不是 Windows 64 位。</exception>
         /// <exception cref="InvalidOperationException">设置不支持封存或路径包含链接。</exception>
         /// <exception cref="InvalidDataException">内容状态、启动设置或 Catalog 不符合封存要求。</exception>
@@ -251,6 +252,11 @@ namespace YLFramework.Editor.Resource
         public static ResourceContentBaseline PrepareBaseline(AddressableAssetSettings settings, string builtSettingsPath,
             string builtCatalogPath, string contentStateArchivePath)
         {
+            if (!ResourcePathValidation.HasContentStateExtension(contentStateArchivePath))
+            {
+                throw new ArgumentException("请指定 .bin 内容状态归档文件。", nameof(contentStateArchivePath));
+            }
+
             return PrepareBaseline(settings, builtSettingsPath, builtCatalogPath, contentStateArchivePath, null);
         }
 
@@ -375,7 +381,7 @@ namespace YLFramework.Editor.Resource
             }
 
             var stateName = Field("contentStateName");
-            if (stateName != Path.GetFileName(stateName) || !stateName.EndsWith(".bin", StringComparison.Ordinal))
+            if (stateName != Path.GetFileName(stateName) || !ResourcePathValidation.HasContentStateExtension(stateName))
             {
                 throw new InvalidDataException("Invalid archived official content state filename.");
             }

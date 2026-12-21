@@ -169,7 +169,9 @@ namespace YLFramework.Testing
             index.Clear();
             index.Add(9);
             Require(values.Single() == 7, "A recycled bucket changed the snapshot.");
-            Require(EaseUtility.InOutBounce(0f, 1f, 0.25f) == -0.3828125f, "Bounce output changed.");
+            Require(EaseUtility.InBounce(0f, 1f, 1f) == 1f &&
+                Mathf.Abs(EaseUtility.InOutBounce(0f, 1f, 0.25f) - 0.1171875f) < 0.000001f,
+                "Bounce endpoint or first half changed.");
 
             byte[] bytes = Encoding.UTF8.GetBytes("压缩测试");
             Require(GZipUtility.Decompress(GZipUtility.Compress(bytes)).SequenceEqual(bytes), "GZip failed.");

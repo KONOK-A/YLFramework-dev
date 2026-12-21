@@ -17,6 +17,7 @@ using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using Object = UnityEngine.Object;
 
@@ -228,6 +229,63 @@ namespace YLFramework.Tests.Resource
             finally
             {
                 Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void IconPreviewUsesOnlyTheRegisteredProjectAddressAndHonorsExplicitOverrides()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            const string DefaultKey = AddressableAssetSettingsDefaultObject.kDefaultConfigObjectName;
+            EditorBuildSettings.TryGetConfigObject(DefaultKey, out Object previous);
+            var resolver = EditorAssetTool.PreviewResolver;
+            var path = _assetFolder + "/Icon.asset";
+            AssetDatabase.CreateAsset(new Texture2D(2, 2), path);
+            var guid = AssetDatabase.AssetPathToGUID(path);
+            Register(guid, _source, "inventory/icons/star");
+            var registration = ScriptableObject.CreateInstance<AddressableAssetSettingsDefaultObject>();
+            AssetDatabase.CreateAsset(registration, _root + "/PreviewRegistration.asset");
+            using (var serialized = new SerializedObject(registration))
+            {
+                serialized.FindProperty("m_AddressableAssetSettingsGuid").stringValue =
+                    AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(_settings));
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+            AssetDatabase.SaveAssetIfDirty(registration);
+            AssetDatabase.SaveAssetIfDirty(_settings);
+            AssetDatabase.SaveAssetIfDirty(_source);
+            try
+            {
+                EditorBuildSettings.AddConfigObject(DefaultKey, registration, true);
+                // 导入时 Unity 可能重建托管包装对象。预览应返回磁盘资产当前的主纹理。
+                var image = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                Assert.That(image != null, Is.True);
+                Assert.That(EditorAssetTool.GetTexture2D("inventory", "icons/star"), Is.SameAs(image));
+                Assert.That(EditorAssetTool.GetTextureGuiContent("Inventory", "icons/star").tooltip, Is.Not.Empty);
+                Assert.That(EditorUtility.IsDirty(_settings) || EditorUtility.IsDirty(_source), Is.False);
+
+                var duplicate = Asset("duplicate-icon");
+                Register(duplicate, _destination, "inventory/icons/star");
+                Assert.Throws<InvalidOperationException>(() => EditorAssetTool.GetTexture2D("inventory", "icons/star"));
+                _destination.GetAssetEntry(duplicate).SetAddress("other/icons/star", postEvent: false);
+                var preview = EditorAssetTool.GetTextureGuiContent("inventory", "icons/star");
+                Assert.That(preview.image, Is.SameAs(AssetDatabase.LoadAssetAtPath<Texture2D>(path)));
+                Assert.That(AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(preview.image)), Is.EqualTo(guid));
+
+                EditorBuildSettings.RemoveConfigObject(DefaultKey);
+                Assert.That(EditorAssetTool.GetTextureGuiContent("inventory", "icons/star").tooltip, Is.Not.Empty);
+                Assert.That(EditorBuildSettings.TryGetConfigObject(DefaultKey, out Object _), Is.False);
+                EditorAssetTool.PreviewResolver = (project, address) => Texture2D.whiteTexture;
+                Assert.That(EditorAssetTool.GetTexture2D("inventory", "icons/star"), Is.SameAs(Texture2D.whiteTexture));
+            }
+            finally
+            {
+                EditorAssetTool.PreviewResolver = resolver;
+                EditorBuildSettings.RemoveConfigObject(DefaultKey);
+                if (previous)
+                {
+                    EditorBuildSettings.AddConfigObject(DefaultKey, previous, true);
+                }
             }
         }
 

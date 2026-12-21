@@ -45,10 +45,9 @@ namespace YLFramework.Resource
         ContentAuthenticationFailed,
         /// <summary>内容编码或封装不受支持，不回退为明文输入。</summary>
         ContentFormatUnsupported,
-        /// <summary>内容处理所需的缓冲区不可用。</summary>
-        ContentBufferUnavailable,
+        // 20 已停用，后续错误码保持原值。
         /// <summary>签名补丁仓库所在卷缺少完成准备所需的可用空间。</summary>
-        InsufficientStorage
+        InsufficientStorage = 21
     }
 
     /// <summary>通过 <see cref="Kind"/> 区分资源失败原因，可附带原始异常、地址和来源。</summary>

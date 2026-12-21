@@ -342,6 +342,38 @@ namespace YLFramework.Tests.Extensions.Behavior
         }
 
         [UnityTest]
+        public IEnumerator ExplicitSelfTransitionReportsItsTargetOnlyOnExit()
+        {
+            var source = Asset("SelfTransition");
+            source.transitions.Add(Transition("Idle", "Idle", "Fire", 1));
+            var trace = new Trace();
+            var entries = new List<string>();
+            var exits = new List<string>();
+            trace.Enter = state => entries.Add(state.NextState);
+            trace.Exit = state => exits.Add(state.NextState);
+            var controller = Host(source, "A", trace);
+            yield return null;
+
+            controller.SetTrigger("Fire");
+            Assert.That(exits, Is.EqualTo(new[] { "Idle" }));
+            Assert.That(entries, Is.EqualTo(new[] { string.Empty, string.Empty }));
+            Assert.That(controller.GetTrigger("Fire"), Is.False);
+            Assert.That(trace.Events, Is.EqualTo(new[] { "Idle.create", "Idle.enter", "Idle.exit", "Idle.enter" }));
+
+            controller.SetBool("Go", true);
+            Assert.That(controller.GetCurrentStateInfo(0).Data.name, Is.EqualTo("Run"));
+            controller.enabled = false;
+            controller.enabled = true;
+            yield return null;
+
+            Assert.That(controller.GetCurrentStateInfo(0).Data.name, Is.EqualTo("Idle"));
+            controller.enabled = false;
+            Assert.That(exits, Is.EqualTo(new[] { "Idle", "Run", string.Empty, string.Empty }));
+            Assert.That(entries, Has.Count.EqualTo(4));
+            Assert.That(entries, Is.All.EqualTo(string.Empty));
+        }
+
+        [UnityTest]
         public IEnumerator NestedEntryKeepsTheTransitionThatReachedTheCurrentState()
         {
             var trace = new Trace();

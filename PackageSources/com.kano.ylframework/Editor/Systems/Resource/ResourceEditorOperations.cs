@@ -390,7 +390,8 @@ namespace YLFramework.Editor.Resource
 
         /// <summary>执行全量内容构建，并将本次生成的内容状态另存为供后续更新使用的归档。</summary>
         /// <param name="settings">已保存并能通过 <see cref="ValidateBuild"/> 的项目默认设置。</param>
-        /// <param name="contentStateArchivePath">构建输出之外的新本地 .bin 路径。父目录须存在，目标和相应的 .meta 均不能被占用。</param>
+        /// <param name="contentStateArchivePath">构建输出之外的新本地 .bin 路径，扩展名不区分大小写。
+        /// 父目录须存在，目标和相应的 .meta 均不能被占用。</param>
         /// <param name="cancellation">默认不取消。在预检前和官方构建返回后检查，不打断正在执行的官方构建。</param>
         /// <returns>含实际输出和新归档路径的报告。归档成功不代表已经封存用于签名更新的基线。</returns>
         /// <remarks>若在官方构建返回后取消，仍可能已有构建产物，此方法不会回滚官方输出。</remarks>
@@ -445,7 +446,8 @@ namespace YLFramework.Editor.Resource
 
         /// <summary>从目标 Player 的内容状态归档构建更新。发现内容更新限制时停止，需先在官方工具中处理。</summary>
         /// <param name="settings">已通过预检的项目默认设置，须启用远程 Catalog 并沿用归档记录的加载路径。</param>
-        /// <param name="previousContentStatePath">目标 Player 全量构建时另存的本地 .bin 文件，不能使用随构建覆盖的工作文件。</param>
+        /// <param name="previousContentStatePath">目标 Player 全量构建时另存的本地 .bin 文件，扩展名不区分大小写。
+        /// 不能使用随构建覆盖的工作文件。</param>
         /// <param name="cancellation">默认不取消。读取归档和构建前后检查取消，不中断官方构建器或撤销其输出。</param>
         /// <returns>更新构建的结果。报告保留原归档路径，提交给官方工具的是临时副本。</returns>
         /// <exception cref="FileNotFoundException">未提供归档或归档文件不存在。</exception>
@@ -613,7 +615,7 @@ namespace YLFramework.Editor.Resource
 
         private static string RequireStateFileName(string path)
         {
-            if (string.IsNullOrWhiteSpace(path) || !path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) ||
+            if (!ResourcePathValidation.HasContentStateExtension(path) ||
                 ResourceManagerConfig.ShouldPathUseWebRequest(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
                 path.StartsWith("//", StringComparison.Ordinal))
             {

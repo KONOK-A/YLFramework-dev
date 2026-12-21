@@ -7,6 +7,10 @@ namespace YLFramework.Editor.Resource
     /// <summary>检查构建、发布和代码生成路径的目录边界及链接，避免写入重定向的目标。</summary>
     internal static class ResourcePathValidation
     {
+        /// <summary>构建、封存和读取回执时统一匹配内容状态扩展名，保留磁盘文件名的实际大小写。</summary>
+        internal static bool HasContentStateExtension(string path) =>
+            path?.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) == true;
+
         /// <summary>取得去掉末尾分隔符的绝对路径，供边界比较使用。</summary>
         private static string FullPath(string path) => Path.GetFullPath(path).TrimEnd('\\', '/');
         /// <summary>要求目标严格位于 Assets 根目录内，并拒绝路径或目录树中的链接。</summary>

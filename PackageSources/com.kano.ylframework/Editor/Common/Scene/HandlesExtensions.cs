@@ -12,7 +12,6 @@ namespace YLFramework.Editor.Common
         /// <param name="center">当前绘制坐标系中的中心点。</param>
         /// <param name="size">轮廓的宽和高。先取绝对值，主轴短于直径时按圆形绘制。</param>
         /// <param name="dir">决定哪条轴是主轴，另一轴的长度作为直径。</param>
-        /// <remarks>竖向轮廓的直线端点未全部应用中心偏移。绘制偏移轮廓时可将平移放入 Handles.matrix 并传入零中心。</remarks>
         public static void DrawCapsule2D(Vector3 center, Vector2 size, CapsuleDirection2D dir)
         {
             // 两端半圆合计占用一个直径，主轴剩余的长度才是中间两段直线的长度。
@@ -25,12 +24,16 @@ namespace YLFramework.Editor.Common
                     size.Set(size.x, size.x);
                 }
 
-                Handles.DrawWireArc(new Vector3(0, (size.y - size.x) / 2) + center, -Vector3.forward, Vector3.left, 180, size.x / 2);
+                float radius = size.x / 2;
+                float offset = (size.y - size.x) / 2;
+                var top = center + new Vector3(0, offset);
+                var bottom = center + new Vector3(0, -offset);
+                var side = new Vector3(radius, 0);
 
-                Handles.DrawLine(new Vector3(-size.x / 2, -(size.y - size.x) / 2) + center, new Vector3(-size.x / 2, (size.y - size.x) / 2));
-                Handles.DrawLine(new Vector3(size.x / 2, -(size.y - size.x) / 2) + center, new Vector3(size.x / 2, (size.y - size.x) / 2));
-
-                Handles.DrawWireArc(new Vector3(0, -(size.y - size.x) / 2) + center, Vector3.forward, Vector3.left, 180, size.x / 2);
+                Handles.DrawWireArc(top, -Vector3.forward, Vector3.left, 180, radius);
+                Handles.DrawLine(bottom - side, top - side);
+                Handles.DrawLine(bottom + side, top + side);
+                Handles.DrawWireArc(bottom, Vector3.forward, Vector3.left, 180, radius);
             }
             else
             {

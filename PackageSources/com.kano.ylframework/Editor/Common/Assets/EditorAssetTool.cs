@@ -8,8 +8,9 @@ namespace YLFramework.Editor.Common
     /// <summary>通过可配置的地址解析器取得编辑器图标和缩略图，无需启动运行时资源系统。</summary>
     public class EditorAssetTool
     {
-        /// <summary>由使用方设置的共享解析器，按项目标识和项目内逻辑路径返回可借用的主资产。</summary>
-        /// <remarks>处理非空地址前请先赋值。未设置时，直接取图会抛出异常，GUI 入口会显示替代图标。</remarks>
+        /// <summary>按项目标识和项目内路径返回可借用主资产的共享解析器。</summary>
+        /// <remarks>Resource 编辑器初始化时仅在此处为空时安装默认解析器，按完整地址匹配工程默认 Addressables 设置。
+        /// 如需临时覆盖，请保存并恢复原委托。清空后将停用解析，GUI 入口会显示替代图标。</remarks>
         public static Func<string, string, Object> PreviewResolver
         {
             get; set;
@@ -19,7 +20,8 @@ namespace YLFramework.Editor.Common
         /// <param name="projectName">资源所属项目的标识。</param>
         /// <param name="assetName">项目内的逻辑路径。</param>
         /// <returns>可用图片。任一参数为 null 或空串，或 Unity 未提供可用图片时返回 null。</returns>
-        /// <exception cref="InvalidOperationException">提供了非空地址，但未配置解析器或解析结果不是存活的资产。</exception>
+        /// <exception cref="ArgumentException">默认解析器收到的非空项目标识或路径格式无效。</exception>
+        /// <exception cref="InvalidOperationException">解析器或默认设置缺失、地址未唯一匹配或资产不可用。</exception>
         public static Texture2D GetTexture2D(string projectName, string assetName)
         {
             if (string.IsNullOrEmpty(projectName) || string.IsNullOrEmpty(assetName))

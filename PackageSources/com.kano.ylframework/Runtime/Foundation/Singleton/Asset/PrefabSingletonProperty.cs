@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -17,7 +18,7 @@ namespace YLFramework.Singletons
         public static Func<string, GameObject> PrefabLoader = _defaultLoader;
 
         private static T _instance;
-        private static T _disposedInstance;
+        private static readonly HashSet<GameObject> _disposedHosts = new();
         private static bool _hasWarnedCreationFailure;
         private static bool _isCreating;
 
@@ -40,7 +41,7 @@ namespace YLFramework.Singletons
 
         /// <summary>当前单例组件。首次访问先查找场景，再尝试用 <see cref="PrefabLoader"/> 创建常驻实例。</summary>
         /// <remarks>
-        /// 场景查找跳过最近一次 Dispose 标记的待销毁组件，不将找到的组件自动设为常驻。应用退出时只读缓存。
+        /// 场景查找跳过所有已由 Dispose 标记且尚未销毁的宿主，不将找到的组件自动设为常驻。应用退出时只读缓存。
         /// <para>预制体为空或根节点缺少目标组件时返回 null，连续失败只警告一次。加载器异常直接传播。
         /// 加载器重入访问时不会递归创建。</para>
         /// </remarks>
@@ -63,7 +64,6 @@ namespace YLFramework.Singletons
 
                     if (_instance != null)
                     {
-                        _disposedInstance = null;
                         _hasWarnedCreationFailure = false;
                     }
                     else if (!_isCreating)
@@ -104,22 +104,18 @@ namespace YLFramework.Singletons
                 return;
             }
 
-            //Unity 的 Destroy 到帧末才实际生效，同帧内重新创建时需要跳过该对象
-            _disposedInstance = instance;
+            // Destroy 延迟生效。同帧可多次释放再获取，不能在找到新实例后就忘掉更早的宿主。
+            _disposedHosts.Add(instance.gameObject);
             Object.Destroy(instance.gameObject);
         }
 
         /// <summary>按 InstanceID 顺序采用场景中的活动组件，跳过尚未实际销毁的已处置实例。</summary>
         private static T FindSceneInstance()
         {
+            _disposedHosts.RemoveWhere(host => !host);
             foreach (var candidate in Object.FindObjectsByType<T>(FindObjectsSortMode.InstanceID))
             {
-                if (candidate == null)
-                {
-                    continue;
-                }
-
-                if (ReferenceEquals(candidate, _disposedInstance))
+                if (!candidate || _disposedHosts.Contains(candidate.gameObject))
                 {
                     continue;
                 }
@@ -186,7 +182,7 @@ namespace YLFramework.Singletons
         private static void ResetSessionState()
         {
             _instance = null;
-            _disposedInstance = null;
+            _disposedHosts.Clear();
             _hasWarnedCreationFailure = false;
             _isCreating = false;
             PrefabLoader = _defaultLoader;
