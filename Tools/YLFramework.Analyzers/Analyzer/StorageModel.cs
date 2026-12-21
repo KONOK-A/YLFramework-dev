@@ -77,7 +77,7 @@ namespace YLFramework.Analyzers
                     _results[type] = null;
                     return null;
                 }
-                Ensure(type, token);
+                EnsureStorageSummaries(type, token);
                 var known = true;
                 var witness = Witness(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), ref known, token);
                 if (witness != null || known)
@@ -97,7 +97,7 @@ namespace YLFramework.Analyzers
                 return false;
             }
 
-            if (_symbols.Marked(type, 4, token).attribute != null)
+            if (_symbols.Marked(type, AnalyzerSymbols.MethodLocalOnlyMarker, token).attribute != null)
             {
                 return true;
             }
@@ -151,7 +151,7 @@ namespace YLFramework.Analyzers
             return named.TypeArguments.Any(ContainsParameter) || (named.ContainingType != null && ContainsParameter(named.ContainingType));
         }
 
-        private void Ensure(ITypeSymbol root, CancellationToken token)
+        private void EnsureStorageSummaries(ITypeSymbol root, CancellationToken token)
         {
             var pending = new Stack<ITypeSymbol>();
             var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
@@ -224,11 +224,16 @@ namespace YLFramework.Analyzers
                     pending.Push(value);
                 }
             }
-            if (!changed)
+            if (changed)
             {
-                return;
+                PropagateContentSlots(token);
             }
-            // 摘要只增加内容位；定义数量有限，纯环不会把 visiting 当作持有证据。
+        }
+
+        // 只有找到实际存储的泛型参数才向外传播。反复扫描至没有新增项，纯循环引用本身不算持有证据。
+        private void PropagateContentSlots(CancellationToken token)
+        {
+            bool changed;
             do
             {
                 changed = false;
@@ -346,7 +351,7 @@ namespace YLFramework.Analyzers
                 return null;
             }
 
-            var marker = _symbols.Marked(type, 4, token);
+            var marker = _symbols.Marked(type, AnalyzerSymbols.MethodLocalOnlyMarker, token);
             if (marker.attribute != null)
             {
                 return AnalyzerSymbols.Display(type) + "（" + _symbols.Reason(marker.attribute) + "）";

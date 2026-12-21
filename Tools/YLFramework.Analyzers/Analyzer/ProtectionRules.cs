@@ -87,7 +87,7 @@ namespace YLFramework.Analyzers
             if (target != null)
             {
                 Target(target, context.SemanticModel.GetEnclosingSymbol(expression.SpanStart, context.CancellationToken)?.ContainingType,
-                symbols, context.CancellationToken, context.ReportDiagnostic);
+                    symbols, context.CancellationToken, context.ReportDiagnostic);
             }
         }
 
@@ -134,13 +134,13 @@ namespace YLFramework.Analyzers
                     return;
                 }
 
-                var marker = symbols.Marked(instance.Type, 5, token);
+                var marker = symbols.Marked(instance.Type, AnalyzerSymbols.ProtectedHierarchyMarker, token);
                 if (marker.attribute != null && !OwnHierarchy(caller, marker.type))
                 {
                     var forbidden = AnalyzerSymbols.Types(marker.attribute).FirstOrDefault(t => AnalyzerSymbols.Matches(caller, t));
                     if (forbidden != null)
                     {
-                        report(Diagnostic.Create(CoreUsageAnalyzer.Rules[5], location,
+                        report(Diagnostic.Create(CoreUsageAnalyzer.ProtectedHierarchyRule, location,
                             "类型 '" + AnalyzerSymbols.Display(caller) + "' 受禁止层级 '" + AnalyzerSymbols.Display(forbidden) +
                             "' 约束，不能写入或暴露可写引用到 '" + AnalyzerSymbols.Display(member) + "'（保护者 '" +
                             AnalyzerSymbols.Display(marker.type) + "'）。请读取其状态，或通过保护类型自身的受管方法修改。"));

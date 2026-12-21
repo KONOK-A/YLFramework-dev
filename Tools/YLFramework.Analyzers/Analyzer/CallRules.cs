@@ -25,7 +25,7 @@ namespace YLFramework.Analyzers
                 return;
             }
 
-            var markers = symbols.Attributes(method.OverriddenMethod, 0);
+            var markers = symbols.Attributes(method.OverriddenMethod, AnalyzerSymbols.MustCallBaseMarker);
             if (markers.IsEmpty)
             {
                 return;
@@ -44,7 +44,7 @@ namespace YLFramework.Analyzers
             var fix = method.OverriddenMethod.IsAbstract
                 ? "被覆写层是抽象方法，不能直接 base 调用；请调整标记或覆写层级以保留可调用实现。"
                 : "请在当前方法直接调用 base." + method.Name + "(...)；局部函数、匿名函数和方法组不算当前方法的调用。";
-            context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.Rules[0], declaration.Identifier.GetLocation(),
+            context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.MustCallBaseRule, declaration.Identifier.GetLocation(),
                 "覆写方法 '" + AnalyzerSymbols.Display(method) + "' 缺少基类 '" + AnalyzerSymbols.Display(method.OverriddenMethod) + "' 的直接调用。" + fix + symbols.Reason(markers[0])));
         }
 
@@ -52,8 +52,8 @@ namespace YLFramework.Analyzers
         {
             context.CancellationToken.ThrowIfCancellationRequested();
             var operation = (IInvocationOperation)context.Operation;
-            var restricted = symbols.Attributes(operation.TargetMethod, 1);
-            var warnings = symbols.Attributes(operation.TargetMethod, 2);
+            var restricted = symbols.Attributes(operation.TargetMethod, AnalyzerSymbols.RestrictedCallMarker);
+            var warnings = symbols.Attributes(operation.TargetMethod, AnalyzerSymbols.WarnInClassesMarker);
             if (restricted.IsEmpty && warnings.IsEmpty)
             {
                 return;
@@ -66,7 +66,7 @@ namespace YLFramework.Analyzers
                 var allowed = symbols.Strings(restricted[0]);
                 if (caller.method == null || !Selectors(caller.method).Any(s => allowed.Contains(s, StringComparer.Ordinal)))
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.Rules[1], operation.Syntax.GetLocation(),
+                    context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.RestrictedCallRule, operation.Syntax.GetLocation(),
                         "调用 '" + AnalyzerSymbols.Display(operation.TargetMethod) + "' 的位置为" + caller.description +
                         "；仅允许直接调用方法 [" + (allowed.IsEmpty ? "无有效调用者" : string.Join(", ", allowed)) +
                         "]。请将受限调用移至允许的方法本体；传入 callback 不受限，但 callback 内部的调用独立检查。"));
@@ -91,7 +91,7 @@ namespace YLFramework.Analyzers
                 return;
             }
 
-            context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.Rules[2], operation.Syntax.GetLocation(),
+            context.ReportDiagnostic(Diagnostic.Create(CoreUsageAnalyzer.WarnInClassesRule, operation.Syntax.GetLocation(),
                 "类型 '" + AnalyzerSymbols.Display(type) + "' 中调用 '" + AnalyzerSymbols.Display(operation.TargetMethod) +
                 "' 违反指定类型的调用约束。请改用该类型的受管入口，避免绕过其生命周期。" + string.Join("；", reasons)));
         }

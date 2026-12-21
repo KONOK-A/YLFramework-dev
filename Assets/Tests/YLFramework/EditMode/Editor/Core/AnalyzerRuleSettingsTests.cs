@@ -111,7 +111,7 @@ namespace YLFramework.Core.Editor.Tests
             {
                 preview.SetValue(provider, new RuleSetPreview { HasChanges = true });
                 type.GetField("_hasObservedCompilationStart", Members).SetValue(provider, true);
-                type.GetField("_compileErrors", Members).SetValue(provider, true);
+                type.GetField("_hasCompileErrors", Members).SetValue(provider, true);
                 type.GetMethod("CompilationFinished", Members).Invoke(provider, new object[] { null });
                 Assert.That(type.GetField("_activity", Members).GetValue(provider), Is.EqualTo("编译失败"));
             }
@@ -232,7 +232,7 @@ namespace YLFramework.Core.Editor.Tests
                 Assert.That(provider.GetType().GetField("_readError", Members).GetValue(provider), Is.Null);
                 Assert.That(provider.GetType().GetField("_dllDetails", Members).GetValue(provider),
                     Does.Contain("版本：").And.Contain("SHA256："));
-                foreach (var field in new[] { "_hasLabel", "_platformsDisabled", "_explicitReference", "_included" })
+                foreach (var field in new[] { "_hasLabel", "_isPlatformImportDisabled", "_hasExplicitReference", "_isIncluded" })
                 {
                     Assert.That(provider.GetType().GetField(field, Members).GetValue(provider), Is.EqualTo(true), field);
                 }

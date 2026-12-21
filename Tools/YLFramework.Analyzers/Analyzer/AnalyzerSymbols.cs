@@ -10,8 +10,16 @@ namespace YLFramework.Analyzers
 {
     internal sealed class AnalyzerSymbols
     {
+        // 这六个下标用于 Core 特性符号和继承缓存，与诊断目录的位置无关。
+        internal const int MustCallBaseMarker = 0;
+        internal const int RestrictedCallMarker = 1;
+        internal const int WarnInClassesMarker = 2;
+        internal const int DisableNewMarker = 3;
+        internal const int MethodLocalOnlyMarker = 4;
+        internal const int ProtectedHierarchyMarker = 5;
+
         internal readonly IAssemblySymbol Core;
-        internal readonly INamedTypeSymbol[] Markers;
+        private readonly INamedTypeSymbol[] _markers;
         internal readonly Compilation Compilation;
         internal readonly INamedTypeSymbol ObjectPool;
         internal readonly HashSet<IMethodSymbol> PoolRents = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
@@ -36,11 +44,19 @@ namespace YLFramework.Analyzers
             Module = core.GetTypeByMetadataName("YLFramework.Core.Module");
             PanelBase = core.GetTypeByMetadataName("YLFramework.Core.PanelBase");
             AudioRequest = core.GetTypeByMetadataName("YLFramework.Audio.AudioPlayRequest");
-            var names = new[] { "MustCallBase", "RestrictedCall", "WarnInClasses", "DisableNew", "MethodLocalOnly", "ProtectedHierarchy" };
-            Markers = names.Select(n => core.GetTypeByMetadataName("YLFramework.Core.RoslynAnalyzers." + n + "Attribute")).ToArray();
-            _inherited = Markers.Select(m => m == null || !m.GetAttributes().Any(a =>
+            INamedTypeSymbol ResolveMarker(string name) =>
+                core.GetTypeByMetadataName("YLFramework.Core.RoslynAnalyzers." + name + "Attribute");
+
+            _markers = new INamedTypeSymbol[6];
+            _markers[MustCallBaseMarker] = ResolveMarker("MustCallBase");
+            _markers[RestrictedCallMarker] = ResolveMarker("RestrictedCall");
+            _markers[WarnInClassesMarker] = ResolveMarker("WarnInClasses");
+            _markers[DisableNewMarker] = ResolveMarker("DisableNew");
+            _markers[MethodLocalOnlyMarker] = ResolveMarker("MethodLocalOnly");
+            _markers[ProtectedHierarchyMarker] = ResolveMarker("ProtectedHierarchy");
+            _inherited = _markers.Select(m => m == null || !m.GetAttributes().Any(a =>
                 a.AttributeClass?.ToDisplayString() == "System.AttributeUsageAttribute" && a.NamedArguments.Any(p => p.Key == "Inherited" && Equals(p.Value.Value, false)))).ToArray();
-            _attributes = names.Select(_ => new ConcurrentDictionary<ISymbol, ImmutableArray<AttributeData>>(SymbolEqualityComparer.Default)).ToArray();
+            _attributes = _markers.Select(_ => new ConcurrentDictionary<ISymbol, ImmutableArray<AttributeData>>(SymbolEqualityComparer.Default)).ToArray();
             ObjectPool = core.GetTypeByMetadataName("YLFramework.Pooling.ObjectPool`1");
             var poolLease = core.GetTypeByMetadataName("YLFramework.Pooling.PoolLease`1");
             if (poolLease != null)
@@ -67,7 +83,8 @@ namespace YLFramework.Analyzers
             var field = candidates?.Length == 1 ? candidates[0] : null;
             if (field != null && field.DeclaredAccessibility == Accessibility.Private && field.IsStatic && field.IsReadOnly &&
                 field.Type is INamedTypeSymbol fieldType && SymbolEqualityComparer.Default.Equals(fieldType.OriginalDefinition, ObjectPool) &&
-                fieldType.TypeArguments.Length == 1 && SymbolEqualityComparer.Default.Equals(fieldType.TypeArguments[0], args) && !Attributes(args, 4).IsEmpty)
+                fieldType.TypeArguments.Length == 1 && SymbolEqualityComparer.Default.Equals(fieldType.TypeArguments[0], args) &&
+                !Attributes(args, MethodLocalOnlyMarker).IsEmpty)
             {
                 _poolOwner = field;
             }
@@ -117,12 +134,15 @@ namespace YLFramework.Analyzers
              SymbolEqualityComparer.Default.Equals(field.OriginalDefinition, _requestOwner)) ||
             member is IPropertySymbol property && SymbolEqualityComparer.Default.Equals(property.OriginalDefinition, _viewArguments);
 
-        internal (INamedTypeSymbol type, AttributeData attribute) Marked(ITypeSymbol type, int rule, CancellationToken token)
+        internal bool HasMarker(int markerIndex) => _markers[markerIndex] != null;
+
+        internal (INamedTypeSymbol type, AttributeData attribute) Marked(
+            ITypeSymbol type, int markerIndex, CancellationToken token)
         {
             foreach (var candidate in ClassTypes(type))
             {
                 token.ThrowIfCancellationRequested();
-                var effective = Attributes(candidate, rule);
+                var effective = Attributes(candidate, markerIndex);
                 if (effective.IsEmpty)
                 {
                     continue;
@@ -131,7 +151,8 @@ namespace YLFramework.Analyzers
                 for (var owner = candidate; owner != null; owner = owner.BaseType)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (owner.GetAttributes().Any(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, Markers[rule]) && !HasError(a)))
+                    if (owner.GetAttributes().Any(a =>
+                        SymbolEqualityComparer.Default.Equals(a.AttributeClass, _markers[markerIndex]) && !HasError(a)))
                     {
                         return (owner, effective[0]);
                     }
@@ -174,9 +195,9 @@ namespace YLFramework.Analyzers
             }
         }
 
-        internal ImmutableArray<AttributeData> Attributes(ISymbol symbol, int rule)
+        internal ImmutableArray<AttributeData> Attributes(ISymbol symbol, int markerIndex)
         {
-            if (symbol == null || Markers[rule] == null)
+            if (symbol == null || !HasMarker(markerIndex))
             {
                 return ImmutableArray<AttributeData>.Empty;
             }
@@ -186,13 +207,15 @@ namespace YLFramework.Analyzers
                 symbol = (method.ReducedFrom ?? method).OriginalDefinition;
             }
 
-            return _attributes[rule].GetOrAdd(symbol, key =>
+            return _attributes[markerIndex].GetOrAdd(symbol, key =>
             {
                 var result = ImmutableArray.CreateBuilder<AttributeData>();
                 for (var current = key; current != null; current = Parent(current))
                 {
-                    result.AddRange(current.GetAttributes().Where(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, Markers[rule]) && !HasError(a)));
-                    if (!_inherited[rule] || (rule != 2 && result.Count != 0))
+                    result.AddRange(current.GetAttributes().Where(a =>
+                        SymbolEqualityComparer.Default.Equals(a.AttributeClass, _markers[markerIndex]) && !HasError(a)));
+                    // WarnInClasses 可以累积多层约束；其余继承标记只取最近的一层。
+                    if (!_inherited[markerIndex] || (markerIndex != WarnInClassesMarker && result.Count != 0))
                     {
                         break;
                     }

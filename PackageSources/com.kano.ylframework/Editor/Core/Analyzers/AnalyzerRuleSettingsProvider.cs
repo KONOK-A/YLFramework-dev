@@ -49,7 +49,7 @@ namespace YLFramework.Editor.Core.Analyzers
         private MessageType _messageType;
         private string _activity;
         private bool _hasObservedCompilationStart;
-        private bool _compileErrors;
+        private bool _hasCompileErrors;
         private Vector2 _scroll;
         private VisualElement _settingsRoot;
         private float _contentWidth;
@@ -58,9 +58,9 @@ namespace YLFramework.Editor.Core.Analyzers
         private int _dllCount;
         // null 表示缺少可核实的证据，不能按 false 或接入成功展示。
         private bool? _hasLabel;
-        private bool? _platformsDisabled;
-        private bool? _explicitReference;
-        private bool? _included;
+        private bool? _isPlatformImportDisabled;
+        private bool? _hasExplicitReference;
+        private bool? _isIncluded;
         private string _dllDetails;
         private string _readError;
 
@@ -102,7 +102,7 @@ namespace YLFramework.Editor.Core.Analyzers
             CompilationPipeline.compilationFinished -= CompilationFinished;
             _settingsRoot = null;
             _hasObservedCompilationStart = false;
-            _compileErrors = false;
+            _hasCompileErrors = false;
         }
 
         /// <summary>绘制接入状态、规则和预览，保存入口固定在内容滚动区下方。</summary>
@@ -193,10 +193,11 @@ namespace YLFramework.Editor.Core.Analyzers
             EditorGUILayout.Space(8);
             EditorGUILayout.LabelField("接入状态", EditorStyles.boldLabel);
             string connection = _readError == null
-                ? ConnectionStatus(_dllCount, _hasLabel, _platformsDisabled, _explicitReference, _included)
+                ? ConnectionStatus(_dllCount, _hasLabel, _isPlatformImportDisabled, _hasExplicitReference, _isIncluded)
                 : "读取失败";
             EditorGUILayout.LabelField("接入检查 · " + connection, EditorStyles.wordWrappedLabel);
-            string activity = DescribeCompileActivity(_activity, EditorApplication.isCompiling, EditorUtility.scriptCompilationFailed);
+            string activity = DescribeCompileActivity(_activity, EditorApplication.isCompiling,
+                EditorUtility.scriptCompilationFailed);
             EditorGUILayout.LabelField("编译活动 · " + activity, EditorStyles.wordWrappedLabel);
             EditorGUILayout.LabelField(new GUIContent("实际规则执行未核实",
                 "接入检查和编译活动提供当前观察结果。规则最终级别由实际编译配置决定。"), EditorStyles.miniLabel);
@@ -212,9 +213,10 @@ namespace YLFramework.Editor.Core.Analyzers
             }
             else
             {
-                EditorGUILayout.LabelField(DescribeConnection(_dllCount, _hasLabel, _platformsDisabled, _explicitReference,
-                    _included, EditorApplication.isCompiling, EditorUtility.scriptCompilationFailed || _compileErrors),
-                    EditorStyles.wordWrappedMiniLabel);
+                var details = DescribeConnection(_dllCount, _hasLabel, _isPlatformImportDisabled,
+                    _hasExplicitReference, _isIncluded, EditorApplication.isCompiling,
+                    EditorUtility.scriptCompilationFailed || _hasCompileErrors);
+                EditorGUILayout.LabelField(details, EditorStyles.wordWrappedMiniLabel);
             }
             if (!string.IsNullOrEmpty(_dllDetails))
             {
@@ -492,7 +494,7 @@ namespace YLFramework.Editor.Core.Analyzers
         private void RefreshConnection()
         {
             _dllCount = 0;
-            _hasLabel = _platformsDisabled = _explicitReference = _included = null;
+            _hasLabel = _isPlatformImportDisabled = _hasExplicitReference = _isIncluded = null;
             _dllDetails = null;
             _readError = null;
             try
@@ -516,7 +518,9 @@ namespace YLFramework.Editor.Core.Analyzers
                 {
                     var serialized = new SerializedObject(importer);
                     var explicitReference = serialized.FindProperty("m_IsExplicitlyReferenced");
-                    _explicitReference = explicitReference?.propertyType == SerializedPropertyType.Boolean ? explicitReference.boolValue : (bool?)null;
+                    _hasExplicitReference = explicitReference?.propertyType == SerializedPropertyType.Boolean
+                        ? explicitReference.boolValue
+                        : (bool?)null;
                     var platforms = serialized.FindProperty("m_PlatformData");
                     if (platforms != null && platforms.isArray)
                     {
@@ -532,12 +536,12 @@ namespace YLFramework.Editor.Core.Analyzers
                             }
                             disabled &= !enabled.boolValue;
                         }
-                        _platformsDisabled = known ? disabled : (bool?)null;
+                        _isPlatformImportDisabled = known ? disabled : (bool?)null;
                     }
                 }
                 if (_selected >= 0 && _assemblies[_selected].Analyzers != null)
                 {
-                    _included = _assemblies[_selected].Analyzers.Any(candidate =>
+                    _isIncluded = _assemblies[_selected].Analyzers.Any(candidate =>
                         AnalyzerRuleSetFile.PathComparer.Equals(FullPath(_root, candidate), full));
                 }
                 using var sha = SHA256.Create();
@@ -611,14 +615,14 @@ namespace YLFramework.Editor.Core.Analyzers
         private void CompilationStarted(object context)
         {
             _hasObservedCompilationStart = true;
-            _compileErrors = false;
+            _hasCompileErrors = false;
             SetCompileActivity(ObservingCompilation);
             Repaint();
         }
 
         /// <summary>汇总本轮任意程序集的编译错误，不把零诊断等同于规则执行成功。</summary>
         private void AssemblyFinished(string path, CompilerMessage[] messages)
-            => _compileErrors |= messages.Any(message => message.type == CompilerMessageType.Error);
+            => _hasCompileErrors |= messages.Any(message => message.type == CompilerMessageType.Error);
 
         /// <summary>更新本轮编译观察结果，并重新读取 DLL 与编译图接入证据。</summary>
         private void CompilationFinished(object context)
@@ -626,7 +630,7 @@ namespace YLFramework.Editor.Core.Analyzers
             string activity = UnobservedCompilation;
             if (_hasObservedCompilationStart)
             {
-                activity = _compileErrors ? "编译失败" : "编译完成";
+                activity = _hasCompileErrors ? "编译失败" : "编译完成";
             }
 
             SetCompileActivity(activity);
@@ -665,19 +669,16 @@ namespace YLFramework.Editor.Core.Analyzers
         }
 
         /// <summary>将已知或未知的接入证据组合成状态说明，与实际规则执行结论保持区分。</summary>
-        internal static string DescribeConnection(int dllCount, bool? label, bool? platforms, bool? explicitReference,
-            bool? included, bool compiling, bool failed)
+        internal static string DescribeConnection(int dllCount, bool? hasLabel, bool? isPlatformImportDisabled,
+            bool? hasExplicitReference, bool? isIncluded, bool isCompiling, bool hasFailed)
         {
-            var status = ConnectionStatus(dllCount, label, platforms, explicitReference, included);
-            if (dllCount == 1 && label == true && platforms == true && explicitReference == true && included == true)
-            {
-                status = compiling ? "等待编译完成" : failed ? "编译失败" : status;
-            }
+            var status = ConnectionStatus(dllCount, hasLabel, isPlatformImportDisabled, hasExplicitReference, isIncluded,
+                isCompiling, hasFailed);
             return status + "，实际规则执行未核实。";
         }
 
-        private static string ConnectionStatus(int dllCount, bool? label, bool? platforms, bool? explicitReference,
-            bool? included)
+        private static string ConnectionStatus(int dllCount, bool? hasLabel, bool? isPlatformImportDisabled,
+            bool? hasExplicitReference, bool? isIncluded, bool isCompiling = false, bool hasFailed = false)
         {
             string reason;
             if (dllCount == 0)
@@ -688,21 +689,29 @@ namespace YLFramework.Editor.Core.Analyzers
             {
                 reason = "存在多份分析器 DLL";
             }
-            else if (label != true)
+            else if (hasLabel != true)
             {
                 reason = "RoslynAnalyzer 标签缺失或无法核实";
             }
-            else if (platforms != true)
+            else if (isPlatformImportDisabled != true)
             {
                 reason = "导入平台未全部禁用或无法核实";
             }
-            else if (explicitReference != true)
+            else if (hasExplicitReference != true)
             {
                 reason = "Auto Reference（Runtime）未关闭或无法核实";
             }
-            else if (included != true)
+            else if (isIncluded != true)
             {
                 reason = "当前编译图未包含分析器或无法核实";
+            }
+            else if (isCompiling)
+            {
+                reason = "等待编译完成";
+            }
+            else if (hasFailed)
+            {
+                reason = "编译失败";
             }
             else
             {
