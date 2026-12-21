@@ -24,14 +24,10 @@ namespace YLFramework.Editor.Help
             var tagRect = new Rect(block.x + 10, block.y + 5, tagSize.x + 10, 20);
             EditorGUI.DrawRect(tagRect, _palette.CodeTagBg);
             GUI.Label(tagRect, tag, _tag);
-            var copied = _copiedKey == key && EditorApplication.timeSinceStartup < _copyUntil;
-            if (GUI.Button(new Rect(block.xMax - 76, block.y + 3, 66, 24), copied ? "已复制" : "复制", _button))
+            var copyLabel = IsCopyFeedbackVisible(key) ? "已复制" : "复制";
+            if (GUI.Button(new Rect(block.xMax - 76, block.y + 3, 66, 24), copyLabel, _button))
             {
-                EditorGUIUtility.systemCopyBuffer = text;
-                _copiedKey = key;
-                _copyUntil = EditorApplication.timeSinceStartup + 1.6;
-                ShowNotification(new GUIContent("已复制到剪贴板"));
-                Repaint();
+                CopyToClipboard(text, key, "已复制到剪贴板");
             }
             var view = new Rect(block.x + 10, header.yMax + 6, block.width - 20, Mathf.Max(1, block.height - header.height - 12));
             _codeScroll.TryGetValue(key, out var scroll);

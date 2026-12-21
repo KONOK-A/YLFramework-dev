@@ -361,11 +361,14 @@ namespace YLFramework.Editor.Help
                 return "T:" + TypeName(type);
             }
 
-            var prefix = member is MethodBase ? "M:" : member is PropertyInfo ? "P:" : member is FieldInfo ? "F:" : member is EventInfo ? "E:" : null;
-            if (prefix == null)
+            var prefix = member switch
             {
-                throw new ArgumentException("不支持的 XML 文档成员：" + member, nameof(member));
-            }
+                MethodBase => "M:",
+                PropertyInfo => "P:",
+                FieldInfo => "F:",
+                EventInfo => "E:",
+                _ => throw new ArgumentException("不支持的 XML 文档成员：" + member, nameof(member))
+            };
 
             var name = member is ConstructorInfo constructor ? constructor.IsStatic ? "#cctor" : "#ctor" :
                 member.Name.Replace('.', '#').Replace('<', '{').Replace('>', '}');
@@ -374,7 +377,12 @@ namespace YLFramework.Editor.Help
                 name += "``" + method.GetGenericArguments().Length;
             }
 
-            var parameters = member is MethodBase callable ? callable.GetParameters() : member is PropertyInfo property ? property.GetIndexParameters() : Array.Empty<ParameterInfo>();
+            var parameters = member switch
+            {
+                MethodBase callable => callable.GetParameters(),
+                PropertyInfo property => property.GetIndexParameters(),
+                _ => Array.Empty<ParameterInfo>()
+            };
             var id = prefix + TypeName(member.DeclaringType) + "." + name +
                 (parameters.Length == 0 ? "" : "(" + string.Join(",", parameters.Select(parameter => ParameterTypeName(parameter.ParameterType))) + ")");
             if (member is MethodInfo conversion && (conversion.Name == "op_Implicit" || conversion.Name == "op_Explicit"))
@@ -481,8 +489,14 @@ namespace YLFramework.Editor.Help
                 yield break;
             }
             var owner = member.DeclaringType;
-            var accessors = member is MethodInfo method ? new[] { method } : member is PropertyInfo property ? property.GetAccessors(true) :
-                member is EventInfo signal ? new[] { signal.GetAddMethod(true), signal.GetRemoveMethod(true) }.Where(accessor => accessor != null).ToArray() : Array.Empty<MethodInfo>();
+            var accessors = member switch
+            {
+                MethodInfo method => new[] { method },
+                PropertyInfo property => property.GetAccessors(true),
+                EventInfo signal => new[] { signal.GetAddMethod(true), signal.GetRemoveMethod(true) }
+                    .Where(accessor => accessor != null).ToArray(),
+                _ => Array.Empty<MethodInfo>()
+            };
             foreach (var accessor in accessors)
             {
                 if (owner.BaseType != null)
@@ -543,13 +557,13 @@ namespace YLFramework.Editor.Help
             if (original is PropertyInfo)
             {
                 return accessor.DeclaringType.GetProperties(AllMembers)
-                .FirstOrDefault(property => property.GetAccessors(true).Contains(accessor));
+                    .FirstOrDefault(property => property.GetAccessors(true).Contains(accessor));
             }
 
             if (original is EventInfo)
             {
                 return accessor.DeclaringType.GetEvents(AllMembers)
-                .FirstOrDefault(signal => signal.GetAddMethod(true) == accessor || signal.GetRemoveMethod(true) == accessor);
+                    .FirstOrDefault(signal => signal.GetAddMethod(true) == accessor || signal.GetRemoveMethod(true) == accessor);
             }
 
             return null;

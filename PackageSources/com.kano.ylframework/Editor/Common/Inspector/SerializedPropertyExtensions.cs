@@ -185,7 +185,7 @@ namespace YLFramework.Editor.Common
         /// <exception cref="NotSupportedException">当前 Unity 编辑器没有匹配的原生复制方法。</exception>
         public static void CopyToClipboard(this SerializedProperty serializedProperty)
         {
-            string error = ClipboardPropertyError(serializedProperty, false);
+            string error = ClipboardPropertyError(serializedProperty, paste: false);
             if (error != null)
             {
                 throw new InvalidOperationException(error);
@@ -285,7 +285,7 @@ namespace YLFramework.Editor.Common
         private static bool PrepareClipboardPaste(SerializedProperty property, out SerializedObject staged, out string error)
         {
             staged = null;
-            error = ClipboardPropertyError(property, true);
+            error = ClipboardPropertyError(property, paste: true);
             if (error != null)
             {
                 return false;
@@ -448,10 +448,10 @@ namespace YLFramework.Editor.Common
         {
             while (type != null)
             {
-                var fi = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                if (fi != null)
+                var field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (field != null)
                 {
-                    return fi;
+                    return field;
                 }
 
                 type = type.BaseType;
@@ -486,12 +486,12 @@ namespace YLFramework.Editor.Common
 
             while (!SerializedProperty.EqualContents(iterator, end))
             {
-                SerializedProperty p = iterator.Copy();
+                SerializedProperty child = iterator.Copy();
 
-                list.Add(p);
-                if (recursive && p.hasChildren)
+                list.Add(child);
+                if (recursive && child.hasChildren)
                 {
-                    list.AddRange(p.GetChildrens(recursive));
+                    list.AddRange(child.GetChildrens(recursive));
                 }
 
                 if (!iterator.NextVisible(false))
@@ -501,9 +501,7 @@ namespace YLFramework.Editor.Common
             }
 
             return list;
-
         }
-
 
         /// <summary>
         /// 判断属性是否为名为 m_Script、且引用有效 MonoScript 的脚本字段，供 Inspector 决定是否禁用编辑。
@@ -512,25 +510,14 @@ namespace YLFramework.Editor.Common
         /// <returns>属性名与有效脚本引用均匹配时为 true；缺失脚本引用返回 false。</returns>
         public static bool IsScript(this SerializedProperty property)
         {
-            if (property == null)
+            if (property == null || property.propertyType != SerializedPropertyType.ObjectReference)
             {
                 return false;
             }
 
-            if (property.propertyType == SerializedPropertyType.ObjectReference)
-            {
-                if (property.objectReferenceValue)
-                {
-                    if (property.objectReferenceValue is MonoScript && property.name == "m_Script")
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
+            return property.objectReferenceValue && property.objectReferenceValue is MonoScript &&
+                property.name == "m_Script";
         }
-
     }
 
 }

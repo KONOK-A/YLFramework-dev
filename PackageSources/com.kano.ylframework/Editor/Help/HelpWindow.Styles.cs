@@ -206,18 +206,31 @@ namespace YLFramework.Editor.Help
                 DestroyImmediate(_detailTexture);
             }
 
-            const int BoxSize = 12, BoxRadius = 4, BoxSlice = 4;
-            _memberTexture = HelpTexture.RoundedBox(BoxSize, BoxRadius, _palette.MemberBg, _palette.MemberBorder, _palette.MemberAccent);
-            _memberHoverTexture = HelpTexture.RoundedBox(BoxSize, BoxRadius, _palette.MemberHoverBg, _palette.MemberHoverBorder, _palette.MemberHoverAccent);
-            _memberExpandedTexture = HelpTexture.RoundedBox(BoxSize, BoxRadius, _palette.MemberExpandedBg, _palette.MemberExpandedBorder, _palette.MemberExpandedAccent);
-            _memberBox = new GUIStyle { padding = new RectOffset(12, 12, 8, 10), border = new RectOffset(BoxSlice, BoxSlice, BoxSlice, BoxSlice) };
+            const int BoxSize = 12;
+            const int BoxRadius = 4;
+            const int BoxSlice = 4;
+            _memberTexture = HelpTexture.RoundedBox(BoxSize, BoxRadius,
+                _palette.MemberBg, _palette.MemberBorder, _palette.MemberAccent);
+            _memberHoverTexture = HelpTexture.RoundedBox(BoxSize, BoxRadius,
+                _palette.MemberHoverBg, _palette.MemberHoverBorder, _palette.MemberHoverAccent);
+            _memberExpandedTexture = HelpTexture.RoundedBox(BoxSize, BoxRadius,
+                _palette.MemberExpandedBg, _palette.MemberExpandedBorder, _palette.MemberExpandedAccent);
+            _memberBox = new GUIStyle
+            {
+                padding = new RectOffset(12, 12, 8, 10),
+                border = new RectOffset(BoxSlice, BoxSlice, BoxSlice, BoxSlice)
+            };
             _memberBox.normal.background = _memberTexture;
             _memberBoxHover = new GUIStyle(_memberBox);
             _memberBoxHover.normal.background = _memberHoverTexture;
             _memberBoxExpanded = new GUIStyle(_memberBox);
             _memberBoxExpanded.normal.background = _memberExpandedTexture;
             _detailTexture = HelpTexture.RoundedBox(BoxSize, BoxRadius, _palette.DetailInsetBg, _palette.DetailInsetBorder);
-            _memberDetailBox = new GUIStyle { padding = new RectOffset(14, 12, 11, 12), border = new RectOffset(BoxSlice, BoxSlice, BoxSlice, BoxSlice) };
+            _memberDetailBox = new GUIStyle
+            {
+                padding = new RectOffset(14, 12, 11, 12),
+                border = new RectOffset(BoxSlice, BoxSlice, BoxSlice, BoxSlice)
+            };
             _memberDetailBox.normal.background = _detailTexture;
             _detailHeading = new GUIStyle(_body) { fontSize = 14, fontStyle = FontStyle.Bold, padding = new RectOffset(0, 0, 12, 4) };
             _detailHeading.normal.textColor = dark ? new Color(0.90f, 0.91f, 0.94f) : new Color(0.14f, 0.15f, 0.18f);

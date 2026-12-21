@@ -28,7 +28,7 @@ namespace YLFramework.Editor.Help
                 if (member is MethodBase method)
                 {
                     return !method.IsSpecialName && Accessible(method) ||
-                    method is ConstructorInfo && !method.IsStatic && Accessible(method);
+                        method is ConstructorInfo && !method.IsStatic && Accessible(method);
                 }
 
                 if (member is PropertyInfo property)
@@ -149,11 +149,28 @@ namespace YLFramework.Editor.Help
             {
                 var invoke = type.GetMethod("Invoke");
                 return "public delegate " + FormatType(invoke.ReturnType, shortNamespaces) + " " + FormatType(type, shortNamespaces) +
-                       "(" + Parameters(invoke, shortNamespaces) + ");";
+                       FormatParameterList(invoke, shortNamespaces) + ";";
             }
-            var kind = type.IsEnum ? "enum " : type.IsInterface ? "interface " : type.IsValueType ? "struct " : "class ";
-            var modifiers = !type.IsInterface && !type.IsValueType ? type.IsAbstract && type.IsSealed ? "static " :
-                type.IsAbstract ? "abstract " : type.IsSealed ? "sealed " : "" : "";
+            var kind = type switch
+            {
+                { IsEnum: true } => "enum ",
+                { IsInterface: true } => "interface ",
+                { IsValueType: true } => "struct ",
+                _ => "class "
+            };
+            string modifiers = "";
+            if (!type.IsInterface && !type.IsValueType)
+            {
+                if (type.IsAbstract)
+                {
+                    modifiers = type.IsSealed ? "static " : "abstract ";
+                }
+                else if (type.IsSealed)
+                {
+                    modifiers = "sealed ";
+                }
+            }
+
             var bases = new List<Type>();
             if (type.IsEnum)
             {
@@ -188,7 +205,8 @@ namespace YLFramework.Editor.Help
         {
             if (member is ConstructorInfo constructor)
             {
-                return Access(constructor) + constructor.DeclaringType.Name.Split('`')[0] + "(" + Parameters(constructor, shortNamespaces) + ");";
+                return Access(constructor) + constructor.DeclaringType.Name.Split('`')[0] +
+                       FormatParameterList(constructor, shortNamespaces) + ";";
             }
 
             if (member is MethodInfo method)
@@ -196,16 +214,37 @@ namespace YLFramework.Editor.Help
                 var generic = method.IsGenericMethod ? method.GetGenericArguments() : Type.EmptyTypes;
                 return Access(method) + Modifiers(method) + FormatType(method.ReturnType, shortNamespaces) + " " +
                     MethodName(method, generic, shortNamespaces) +
-                    "(" + Parameters(method, shortNamespaces) + ")" + Constraints(generic, shortNamespaces) + ";";
+                    FormatParameterList(method, shortNamespaces) + Constraints(generic, shortNamespaces) + ";";
             }
             if (member is PropertyInfo property)
             {
                 var accessors = property.GetAccessors(true);
                 var primary = accessors.FirstOrDefault(method => method.IsPublic) ?? accessors.First(Accessible);
                 var index = property.GetIndexParameters();
-                string Accessor(MethodInfo method, string name) => method == null ? "" :
-                    (method.IsPrivate ? "private " : method.IsAssembly ? "internal " :
-                        Accessible(method) && Access(method) != Access(primary) ? Access(method) : "") + name + "; ";
+                string Accessor(MethodInfo method, string name)
+                {
+                    if (method == null)
+                    {
+                        return "";
+                    }
+
+                    string access = "";
+                    if (method.IsPrivate)
+                    {
+                        access = "private ";
+                    }
+                    else if (method.IsAssembly)
+                    {
+                        access = "internal ";
+                    }
+                    else if (Accessible(method) && Access(method) != Access(primary))
+                    {
+                        access = Access(method);
+                    }
+
+                    return access + name + "; ";
+                }
+
                 return Access(primary) + Modifiers(primary) + FormatType(property.PropertyType, shortNamespaces) + " " +
                     (index.Length == 0 ? property.Name : IndexerName(index, shortNamespaces)) +
                     " { " + Accessor(property.GetGetMethod(true), "get") + Accessor(property.GetSetMethod(true), "set") + "}";
@@ -217,8 +256,20 @@ namespace YLFramework.Editor.Help
                     return field.Name + " = " + Convert.ToString(field.GetRawConstantValue(), CultureInfo.InvariantCulture) + ",";
                 }
 
-                return (field.IsPublic ? "public " : field.IsFamilyOrAssembly ? "protected internal " : "protected ") +
-                    (field.IsLiteral ? "const " : field.IsStatic ? "static " : "") + (field.IsInitOnly ? "readonly " : "") +
+                var access = field switch
+                {
+                    { IsPublic: true } => "public ",
+                    { IsFamilyOrAssembly: true } => "protected internal ",
+                    _ => "protected "
+                };
+                var modifier = field switch
+                {
+                    { IsLiteral: true } => "const ",
+                    { IsStatic: true } => "static ",
+                    _ => ""
+                };
+
+                return access + modifier + (field.IsInitOnly ? "readonly " : "") +
                     FormatType(field.FieldType, shortNamespaces) + " " + field.Name +
                     (field.IsLiteral ? " = " + Literal(field.GetRawConstantValue(), shortNamespaces) : "") + ";";
             }
@@ -237,12 +288,12 @@ namespace YLFramework.Editor.Help
             {
                 var generic = method.IsGenericMethod ? method.GetGenericArguments() : Type.EmptyTypes;
                 return typeName + "." + MethodName(method, generic, shortNamespaces) +
-                    "(" + Parameters(method, shortNamespaces, includeDefaults: false) + ")";
+                    FormatParameterList(method, shortNamespaces, includeDefaults: false);
             }
 
             if (member is ConstructorInfo constructor)
             {
-                return typeName + "(" + Parameters(constructor, shortNamespaces, includeDefaults: false) + ")";
+                return typeName + FormatParameterList(constructor, shortNamespaces, includeDefaults: false);
             }
 
             if (member is PropertyInfo property && property.GetIndexParameters() is { Length: > 0 } index)
@@ -261,20 +312,55 @@ namespace YLFramework.Editor.Help
             "this[" + string.Join(", ", index.Select(parameter => FormatType(parameter.ParameterType, shortNamespaces) + " " + parameter.Name)) + "]";
 
         /// <summary>从方法元数据选择静态、覆写或虚方法修饰符，接口成员不额外展示隐含的 abstract。</summary>
-        private static string Modifiers(MethodInfo method) => method.IsStatic ? "static " :
-            method.GetBaseDefinition() != method ? (method.IsFinal ? "sealed override " : "override ") :
-            method.IsAbstract && !method.DeclaringType.IsInterface ? "abstract " :
-            method.IsVirtual && !method.IsFinal && !method.DeclaringType.IsInterface ? "virtual " : "";
+        private static string Modifiers(MethodInfo method)
+        {
+            if (method.IsStatic)
+            {
+                return "static ";
+            }
+            if (method.GetBaseDefinition() != method)
+            {
+                return method.IsFinal ? "sealed override " : "override ";
+            }
+            if (method.IsAbstract && !method.DeclaringType.IsInterface)
+            {
+                return "abstract ";
+            }
+
+            return method.IsVirtual && !method.IsFinal && !method.DeclaringType.IsInterface ? "virtual " : "";
+        }
 
         /// <summary>组织声明参数列表，从元数据读取扩展接收者、参数数组、引用方式与可选默认值。</summary>
-        private static string Parameters(MethodBase method, string[] shortNamespaces, bool includeDefaults = true)
+        internal static string FormatParameterList(MethodBase method, string[] shortNamespaces,
+            bool includeDefaults = true)
         {
-            var extension = method.IsDefined(typeof(ExtensionAttribute), false);
-            return string.Join(", ", method.GetParameters().Select((parameter, index) =>
-                (extension && index == 0 ? "this " : "") +
-                (parameter.IsDefined(typeof(ParamArrayAttribute), false) ? "params " : parameter.ParameterType.IsByRef ? parameter.IsOut ? "out " : "ref " : "") +
-                FormatType(parameter.ParameterType, shortNamespaces) + " " + parameter.Name +
-                (includeDefaults && parameter.HasDefaultValue ? " = " + Literal(parameter.DefaultValue, shortNamespaces) : "")));
+            var isExtension = method.IsDefined(typeof(ExtensionAttribute), false);
+            var parameters = method.GetParameters().Select((parameter, index) =>
+            {
+                var prefix = isExtension && index == 0 ? "this " : "";
+                prefix += parameter.IsDefined(typeof(ParamArrayAttribute), false)
+                    ? "params "
+                    : ReferenceModifier(parameter);
+
+                return prefix + FormatType(parameter.ParameterType, shortNamespaces) + " " + parameter.Name +
+                    (includeDefaults && parameter.HasDefaultValue
+                        ? " = " + Literal(parameter.DefaultValue, shortNamespaces) : "");
+            });
+            return "(" + string.Join(", ", parameters) + ")";
+        }
+
+        internal static string ReferenceModifier(ParameterInfo parameter)
+        {
+            if (!parameter.ParameterType.IsByRef)
+            {
+                return "";
+            }
+            if (parameter.IsOut)
+            {
+                return "out ";
+            }
+
+            return parameter.IsIn ? "in " : "ref ";
         }
 
         /// <summary>按泛型参数元数据组织 where 子句，避免为 struct 再重复输出 ValueType 或 new()。</summary>
@@ -365,9 +451,14 @@ namespace YLFramework.Editor.Help
             Signature = HelpApiFormatter.FormatSignature(member, shortNamespaces);
             NavigationLabel = HelpApiFormatter.FormatNavigationLabel(member, typeName, shortNamespaces);
             Name = member.Name;
-            Group = member is ConstructorInfo ? "构造函数" : member is PropertyInfo ? "属性" : member is EventInfo ? "事件" :
-                member is FieldInfo ? member.DeclaringType.IsEnum ? "枚举值" : "字段与常量" :
-                member.IsDefined(typeof(ExtensionAttribute), false) ? "扩展方法" : "方法";
+            Group = member switch
+            {
+                ConstructorInfo => "构造函数",
+                PropertyInfo => "属性",
+                EventInfo => "事件",
+                FieldInfo => member.DeclaringType.IsEnum ? "枚举值" : "字段与常量",
+                _ => member.IsDefined(typeof(ExtensionAttribute), false) ? "扩展方法" : "方法"
+            };
             Help = help;
         }
 

@@ -130,7 +130,13 @@ namespace YLFramework.Editor.Help
 
                 if (GUI.Button(rect, _tabs[index], current ? _tabCurrent : _tabButton) && !current)
                 {
-                    NavigateTo(index, index == 0 ? guideId : index == 1 ? apiId : aboutId, false, _isDirectoryVisible);
+                    var selectedId = index switch
+                    {
+                        GuideTab => guideId,
+                        ApiTab => apiId,
+                        _ => aboutId
+                    };
+                    NavigateTo(index, selectedId, clearSearch: false, isDirectoryVisible: _isDirectoryVisible);
                 }
             }
         }
@@ -161,21 +167,22 @@ namespace YLFramework.Editor.Help
             else
             {
                 _visibleTopics = HelpResultFilter.Rank(guides, terms, (page, fields) => page.AppendSearchFields(fields));
-                _visibleTypes = HelpResultFilter.Rank(_index, terms, (type, fields) => type.AppendSearchFields(fields, true));
+                _visibleTypes = HelpResultFilter.Rank(_index, terms,
+                    (type, fields) => type.AppendSearchFields(fields, includeMembers: true));
                 _visibleAbout = HelpResultFilter.Rank(about, terms, (page, fields) => page.AppendSearchFields(fields));
                 HelpResultFilter.MatchMembers(_visibleTypes, terms, _visibleMembers);
             }
-            if (tab == 0 && !_visibleTopics.Any(topic => topic.Id == guideId))
+            if (tab == GuideTab && !_visibleTopics.Any(topic => topic.Id == guideId))
             {
                 guideId = _visibleTopics.FirstOrDefault()?.Id ?? "";
                 _revealInNav = true;
             }
-            if (tab == 1 && !_visibleTypes.Any(type => type.Id == apiId))
+            if (tab == ApiTab && !_visibleTypes.Any(type => type.Id == apiId))
             {
                 apiId = _visibleTypes.FirstOrDefault()?.Id ?? "";
                 _revealInNav = true;
             }
-            if (tab == 2 && !_visibleAbout.Any(page => page.Id == aboutId))
+            if (tab == AboutTab && !_visibleAbout.Any(page => page.Id == aboutId))
             {
                 aboutId = _visibleAbout.FirstOrDefault()?.Id ?? "";
                 _revealInNav = true;
@@ -197,11 +204,19 @@ namespace YLFramework.Editor.Help
             _navViewportHeight = Mathf.Max(1, rect.height - 10);
             EditorGUI.DrawRect(rect, _palette.NavBg);
             GUILayout.BeginArea(new Rect(rect.x + 4, rect.y + 5, rect.width - 8, rect.height - 10));
-            _navScroll = EditorGUILayout.BeginScrollView(_navScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
-            var count = tab == 0 ? _visibleTopics.Length : tab == 1 ? _visibleTypes.Length : _visibleAbout.Length;
+            _navScroll = EditorGUILayout.BeginScrollView(_navScroll,
+                alwaysShowHorizontal: false, alwaysShowVertical: false,
+                horizontalScrollbar: GUIStyle.none, verticalScrollbar: GUI.skin.verticalScrollbar,
+                background: GUIStyle.none);
+            var count = tab switch
+            {
+                GuideTab => _visibleTopics.Length,
+                ApiTab => _visibleTypes.Length,
+                _ => _visibleAbout.Length
+            };
             var searching = !string.IsNullOrWhiteSpace(search);
             var memberCount = 0;
-            if (searching && tab == 1)
+            if (searching && tab == ApiTab)
             {
                 foreach (var pair in _visibleMembers)
                 {
@@ -214,7 +229,7 @@ namespace YLFramework.Editor.Help
             GUILayout.Space(2);
             HelpDraw.Rule(GUILayoutUtility.GetRect(0, 1, GUILayout.ExpandWidth(true)), _palette.NavRule);
             GUILayout.Space(5);
-            if (tab == 0)
+            if (tab == GuideTab)
             {
                 foreach (var group in _visibleTopics.Select(topic => topic.Group).Distinct())
                 {
@@ -231,7 +246,7 @@ namespace YLFramework.Editor.Help
                     }
                 }
             }
-            else if (tab == 1)
+            else if (tab == ApiTab)
             {
                 foreach (var group in _visibleTypes.Select(type => type.Group).Distinct())
                 {
@@ -380,7 +395,7 @@ namespace YLFramework.Editor.Help
                 }
                 else if (!current)
                 {
-                    Navigate(tab, id, false);
+                    Navigate(tab, id, clearSearch: false);
                 }
                 else if (position.width < HelpHeaderLayout.CompactWidthPoints)
                 {
@@ -405,7 +420,7 @@ namespace YLFramework.Editor.Help
         {
             SaveNavigation();
             _isDirectoryVisible = false;
-            tab = 1;
+            tab = ApiTab;
             apiId = type.Id;
             _apiStateId = type.Id;
             memberSearch = "";
@@ -461,7 +476,8 @@ namespace YLFramework.Editor.Help
         }
 
         /// <summary>记录当前位置后切换页签或条目，可按链接语义清除全局搜索并回到正文顶部。</summary>
-        private void Navigate(int tab, string id, bool clearSearch) => NavigateTo(tab, id, clearSearch, false);
+        private void Navigate(int tab, string id, bool clearSearch) =>
+            NavigateTo(tab, id, clearSearch, isDirectoryVisible: false);
 
         private void SaveNavigation()
         {
@@ -494,11 +510,11 @@ namespace YLFramework.Editor.Help
             }
 
             this.tab = tab;
-            if (tab == 0)
+            if (tab == GuideTab)
             {
                 guideId = id;
             }
-            else if (tab == 1)
+            else if (tab == ApiTab)
             {
                 apiId = id;
             }
@@ -563,14 +579,18 @@ namespace YLFramework.Editor.Help
         /// <summary>在当前普通或搜索折叠集合中展开选中条目所在的目录组。</summary>
         private void RevealSelectedGroup()
         {
-            var group = tab == 0 ? _visibleTopics.FirstOrDefault(topic => topic.Id == guideId)?.Group :
-                tab == 1 ? _visibleTypes.FirstOrDefault(type => type.Id == apiId)?.Group : null;
+            var group = tab switch
+            {
+                GuideTab => _visibleTopics.FirstOrDefault(topic => topic.Id == guideId)?.Group,
+                ApiTab => _visibleTypes.FirstOrDefault(type => type.Id == apiId)?.Group,
+                _ => null
+            };
             if (group == null)
             {
                 return;
             }
 
-            var key = (tab == 0 ? "guide:" : "api:") + group;
+            var key = (tab == GuideTab ? "guide:" : "api:") + group;
             if (string.IsNullOrWhiteSpace(search))
             {
                 collapsedGroups.Remove(key);
