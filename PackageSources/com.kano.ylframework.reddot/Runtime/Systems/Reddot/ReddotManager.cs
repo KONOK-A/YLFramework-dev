@@ -534,24 +534,7 @@ namespace YLFramework.RedDots
                 while (_initial.Count != 0 || (_batchDepth == 0 && _dirty.Count != 0))
                 {
                     var generation = _generation;
-                    var notifications = new List<Notification>();
-                    foreach (var subscription in _initial)
-                    {
-                        notifications.Add(new Notification(subscription, GetSnapshot(subscription.Path), true));
-                    }
-                    _initial.Clear();
-                    if (_batchDepth == 0)
-                    {
-                        foreach (var node in _dirty)
-                        {
-                            var snapshot = new ReddotSnapshot(node.Path, node.Value);
-                            foreach (var subscription in node.Listeners)
-                            {
-                                notifications.Add(new Notification(subscription, snapshot, false));
-                            }
-                        }
-                        _dirty.Clear();
-                    }
+                    var notifications = CollectNotifications();
 
                     // 整轮先冻结值和订阅身份，用户回调的变更只进入下一轮；重置截断旧值快照。
                     for (var index = 0; index < notifications.Count; index++)
@@ -590,6 +573,30 @@ namespace YLFramework.RedDots
             {
                 throw new AggregateException("红点观察者通知失败。", errors);
             }
+        }
+
+        private static List<Notification> CollectNotifications()
+        {
+            var notifications = new List<Notification>();
+            foreach (var subscription in _initial)
+            {
+                notifications.Add(new Notification(subscription, GetSnapshot(subscription.Path), force: true));
+            }
+            _initial.Clear();
+
+            if (_batchDepth == 0)
+            {
+                foreach (var node in _dirty)
+                {
+                    var snapshot = new ReddotSnapshot(node.Path, node.Value);
+                    foreach (var subscription in node.Listeners)
+                    {
+                        notifications.Add(new Notification(subscription, snapshot, force: false));
+                    }
+                }
+                _dirty.Clear();
+            }
+            return notifications;
         }
 
         private sealed class Node

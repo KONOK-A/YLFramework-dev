@@ -519,7 +519,7 @@ namespace YLFramework.RedDots.Editor
                 DrawTableHeading("sourceId", "值");
                 foreach (var source in data.Sources)
                 {
-                    DrawEntry(source.SourceId, source.Value, source.SourceId, true);
+                    DrawEntry(source.SourceId, source.Value, source.SourceId, canCopy: true);
                 }
             }
 
@@ -594,8 +594,14 @@ namespace YLFramework.RedDots.Editor
             var footer = new Rect(0f, Mathf.Max(0f, height - FooterHeight), width, FooterHeight);
             GUI.Box(footer, GUIContent.none, _toolbarStyle);
             string mode = EditorApplication.isPlaying ? "Play Mode" : "编辑模式";
-            string count = _snapshot == null ? string.Empty : string.IsNullOrEmpty(_filter) && !_isPositiveOnly
-                ? $" · 共 {_snapshot.Nodes.Count} 个节点" : $" · 匹配 {_tree.MatchCount} / 共 {_snapshot.Nodes.Count}";
+            string count = string.Empty;
+            if (_snapshot != null)
+            {
+                count = string.IsNullOrEmpty(_filter) && !_isPositiveOnly
+                    ? $" · 共 {_snapshot.Nodes.Count} 个节点"
+                    : $" · 匹配 {_tree.MatchCount} / 共 {_snapshot.Nodes.Count}";
+            }
+
             var content = new Rect(Inset, footer.y, Mathf.Max(0f, width - Inset * 2f), footer.height);
             if (_isWide && _snapshot != null)
             {
