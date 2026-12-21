@@ -64,12 +64,18 @@ namespace YLFramework.Audio
         }
 
         // 序列化空引用可能仍有实例 ID 为零的托管包装，不能只按 C# null 判断是否填写。
-        internal static bool HasReference(UnityEngine.Object value) => !ReferenceEquals(value, null) && value.GetInstanceID() != 0;
+        internal static bool HasReference(UnityEngine.Object value) =>
+            !ReferenceEquals(value, null) && value.GetInstanceID() != 0;
 
         /// <summary>解析当前输出组；直接输出或失活组统一返回 null。</summary>
         internal AudioMixerGroup Resolve(AudioMixerGroup categoryGroup)
         {
-            var group = Mode == RouteMode.Inherit ? categoryGroup : Mode == RouteMode.MixerGroup ? this.Group : null;
+            var group = Mode switch
+            {
+                RouteMode.Inherit => categoryGroup,
+                RouteMode.MixerGroup => Group,
+                _ => null
+            };
             return group ? group : null;
         }
     }

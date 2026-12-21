@@ -53,8 +53,9 @@ namespace YLFramework.Audio
             }
 
             var settings = AudioKit.Settings;
-            return Current.Begin(clip, in options, settings.IsMusicOn.Value, settings.MusicVolume.Value,
-                settings.IsMusicMuted.Value, started, finished, resource: resource);
+            return Current.Begin(clip, in options, enabled: settings.IsMusicOn.Value,
+                sharedVolume: settings.MusicVolume.Value, muted: settings.IsMusicMuted.Value,
+                started, finished, resource: resource);
         }
 
         /// <summary>将原当前轨转为尾轨并在另一槽接纳新曲；重复过渡先清除更旧尾轨。</summary>
@@ -78,7 +79,8 @@ namespace YLFramework.Audio
                     return default;
                 }
 
-                return Current.Begin(clip, in options, true, settings.MusicVolume.Value, settings.IsMusicMuted.Value,
+                return Current.Begin(clip, in options, enabled: true,
+                    sharedVolume: settings.MusicVolume.Value, muted: settings.IsMusicMuted.Value,
                     started, finished, paused: paused, resource: resource);
             }
             var epoch = ++Epoch;
@@ -109,8 +111,10 @@ namespace YLFramework.Audio
             try
             {
                 var incoming = Current;
-                var result = incoming.Begin(clip, in options, true, settings.MusicVolume.Value, settings.IsMusicMuted.Value,
-                    started, finished, startImmediately: false, initialTransitionGain: 0f, paused: paused, resource: resource);
+                var result = incoming.Begin(clip, in options, enabled: true,
+                    sharedVolume: settings.MusicVolume.Value, muted: settings.IsMusicMuted.Value,
+                    started, finished, startImmediately: false, initialTransitionGain: 0f,
+                    paused: paused, resource: resource);
                 if (Epoch != epoch)
                 {
                     return result;

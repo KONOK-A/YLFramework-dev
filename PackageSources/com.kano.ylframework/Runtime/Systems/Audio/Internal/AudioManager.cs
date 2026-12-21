@@ -25,7 +25,7 @@ namespace YLFramework.Audio
         private bool _isDisposing;
         private ulong _admissionOrder;
         private ulong _soundSession;
-        private readonly List<AudioPlayRequest> _pending = new List<AudioPlayRequest>();
+        private readonly List<AudioPlayRequest> _pendingRequests = new List<AudioPlayRequest>();
         private readonly ulong[] _pendingVersions = new ulong[3];
         internal AudioClipCache ClipCache { get; } = new AudioClipCache();
         internal bool IsAvailable => !IsHostReleased && !_isDisposing && !AudioKit.IsClosing && IsCurrentSoundSession;
@@ -134,34 +134,39 @@ namespace YLFramework.Audio
                 return;
             }
             var version = AdvancePendingVersion(request.Category, request.Channel);
-            if (request.Channel?.Mode != AudioChannelMode.Overlap && (request.Channel != null || request.Category != AudioCategory.Sound))
+            if (request.Channel?.Mode != AudioChannelMode.Overlap &&
+                (request.Channel != null || request.Category != AudioCategory.Sound))
             {
                 CancelPending(request.Category, request.Channel, AudioPlayEnd.Replaced, incrementVersion: false);
             }
 
-            if (!IsAvailable || version != PendingVersion(request.Category, request.Channel) || request.Channel != null && !request.Channel.IsValid)
+            if (!IsAvailable || version != PendingVersion(request.Category, request.Channel) ||
+                request.Channel != null && !request.Channel.IsValid)
             {
                 request.End(AudioPlayEnd.Unavailable);
                 return;
             }
-            _pending.Add(request);
+            _pendingRequests.Add(request);
         }
         /// <summary>撤销原请求的等待登记，不改变其他请求。</summary>
-        internal void RemovePending(AudioPlayRequest request) => _pending.Remove(request);
+        internal void RemovePending(AudioPlayRequest request) => _pendingRequests.Remove(request);
         /// <summary>读取缺省分类或指定通道的等待控制版本。</summary>
-        internal ulong PendingVersion(AudioCategory category, AudioChannel channel) => channel?.PendingVersion ?? _pendingVersions[(int)category];
+        internal ulong PendingVersion(AudioCategory category, AudioChannel channel) =>
+            channel?.PendingVersion ?? _pendingVersions[(int)category];
         /// <summary>提升对应等待控制版本，使重入前的外层提交失去当前资格。</summary>
-        internal ulong AdvancePendingVersion(AudioCategory category, AudioChannel channel) => channel != null ? ++channel.PendingVersion : ++_pendingVersions[(int)category];
+        internal ulong AdvancePendingVersion(AudioCategory category, AudioChannel channel) =>
+            channel != null ? ++channel.PendingVersion : ++_pendingVersions[(int)category];
         /// <summary>取得分类与通道范围内的等待者快照，避免清理期间的重入影响遍历范围。</summary>
-        internal AudioPlayRequest[] PendingSnapshot(AudioCategory category, AudioChannel channel, bool allChannels = false)
+        internal AudioPlayRequest[] PendingSnapshot(AudioCategory category, AudioChannel channel,
+            bool allChannels = false)
         {
-            if (_pending.Count == 0)
+            if (_pendingRequests.Count == 0)
             {
                 return Array.Empty<AudioPlayRequest>();
             }
 
             var result = new List<AudioPlayRequest>();
-            foreach (var request in _pending)
+            foreach (var request in _pendingRequests)
             {
                 if (request.Category == category && (allChannels || ReferenceEquals(request.Channel, channel)))
                 {
@@ -193,14 +198,15 @@ namespace YLFramework.Audio
             }
         }
         /// <summary>按范围终结等待者，并按调用方要求使旧等待控制版本失效。</summary>
-        internal void CancelPending(AudioCategory category, AudioChannel channel, AudioPlayEnd reason, bool allChannels = false, bool incrementVersion = true)
+        internal void CancelPending(AudioCategory category, AudioChannel channel, AudioPlayEnd reason,
+            bool allChannels = false, bool incrementVersion = true)
         {
             if (incrementVersion)
             {
                 AdvancePendingVersion(category, channel);
             }
 
-            if (_pending.Count == 0)
+            if (_pendingRequests.Count == 0)
             {
                 return;
             }
@@ -211,14 +217,14 @@ namespace YLFramework.Audio
         internal void StopSoundsAndPending()
         {
             AdvancePendingVersion(AudioCategory.Sound, null);
-            var pending = PendingSnapshot(AudioCategory.Sound, null, true);
+            var pendingRequests = PendingSnapshot(AudioCategory.Sound, null, allChannels: true);
             try
             {
                 StopAllSound();
             }
             finally
             {
-                EndPending(pending, AudioPlayEnd.Stopped);
+                EndPending(pendingRequests, AudioPlayEnd.Stopped);
             }
         }
         /// <summary>仅撤销仍指向原通道实例的登记，不删除同名新通道。</summary>
@@ -277,7 +283,9 @@ namespace YLFramework.Audio
 
             if (channel.Category == AudioCategory.Sound)
             {
-                return PlaySound(clip, in options, mode, started: started, finished: finished, false, default, null, resource, channel, source);
+                return PlaySound(clip, in options, mode, started, finished,
+                    spatial: false, position: default, target: null,
+                    resource: resource, channel: channel, borrowedSource: source);
             }
 
             if (!ReferenceEquals(source, null))
@@ -285,11 +293,14 @@ namespace YLFramework.Audio
                 ValidateBorrowedSource(source);
             }
 
-            var voice = new AudioVoice(this, channel.Category == AudioCategory.Music ? AudioVoice.Kind.Music : AudioVoice.Kind.Voice);
+            var category = channel.Category == AudioCategory.Music ? AudioVoice.Kind.Music : AudioVoice.Kind.Voice;
+            var voice = new AudioVoice(this, category);
             channel.Add(voice);
             _channelVoices.Add(voice);
-            return voice.Begin(clip, in options, GetEnabled(voice.Category), GetCategoryVolume(voice.Category) * channel.Volume,
-                GetCategoryMuted(voice.Category) || channel.IsMuted, started, finished, resource: resource, channel: channel, borrowedSource: source);
+            return voice.Begin(clip, in options, enabled: GetEnabled(voice.Category),
+                sharedVolume: GetCategoryVolume(voice.Category) * channel.Volume,
+                muted: GetCategoryMuted(voice.Category) || channel.IsMuted,
+                started, finished, resource: resource, channel: channel, borrowedSource: source);
         }
         /// <summary>撤销命名 Music/Voice 声部登记并释放其自有音源，借入音源仅归还。</summary>
         internal void ReleaseChannelVoice(AudioVoice voice)
@@ -322,12 +333,14 @@ namespace YLFramework.Audio
             }
 
             var settings = AudioKit.Settings;
-            return slot.Begin(clip, in options, settings.IsVoiceOn.Value, settings.VoiceVolume.Value,
-                settings.IsVoiceMuted.Value, started, finished, spatial, position, target, resource: resource);
+            return slot.Begin(clip, in options, enabled: settings.IsVoiceOn.Value,
+                sharedVolume: settings.VoiceVolume.Value, muted: settings.IsVoiceMuted.Value,
+                started, finished, spatial, position, target, resource: resource);
         }
         /// <summary>按 Clip、全局容量和优先级接纳 Sound，提交计数与去重后启动原代次。</summary>
         internal AudioHandle PlaySound(AudioClip clip, in AudioPlaybackOptions options, AudioKit.PlaySoundModes mode,
-            Action<AudioClip, AudioHandle> started, Action<AudioClip, AudioHandle> finished, bool spatial, Vector3 position, Transform target,
+            Action<AudioClip, AudioHandle> started, Action<AudioClip, AudioHandle> finished,
+            bool spatial, Vector3 position, Transform target,
             AudioResourceLease resource = null, AudioChannel channel = null, AudioSource borrowedSource = null)
         {
             var capacity = AudioKit.CurrentSoundConcurrency;
@@ -359,9 +372,10 @@ namespace YLFramework.Audio
                     AudioKit.SoundCounters.PriorityRejectedCount++;
                     return default;
                 }
-                var order = _admissionOrder;
+                var orderBeforeStop = _admissionOrder;
                 victim.Stop(AudioRequestEnd.Replaced);
-                if (!IsAvailable || _admissionOrder != order || !AudioKit.CurrentSettings.IsSoundOn.Value || resource != null && !resource.CanBind ||
+                if (!IsAvailable || _admissionOrder != orderBeforeStop || !AudioKit.CurrentSettings.IsSoundOn.Value ||
+                    resource != null && !resource.CanBind ||
                     channel != null && (!channel.IsValid || channel.Epoch != channelEpoch))
                 {
                     return default;
@@ -391,7 +405,9 @@ namespace YLFramework.Audio
                     AudioKit.SoundCounters.CacheMissCount++;
                 }
             }
-            var voice = borrowedSource ? new AudioVoice(this, AudioVoice.Kind.Sound, false) : _pool.Allocate();
+            var voice = borrowedSource
+                ? new AudioVoice(this, AudioVoice.Kind.Sound, pooledSound: false)
+                : _pool.Allocate();
             _sounds.Add(voice);
             _clipCounts[clipId] = (clipCount >= 0 ? clipCount : GetSoundCount(clipId)) + 1;
             voice.ClipId = clipId;
@@ -405,9 +421,11 @@ namespace YLFramework.Audio
             try
             {
                 var settings = AudioKit.Settings;
-                handle = voice.Begin(clip, in options, true, settings.SoundVolume.Value * (channel?.Volume ?? 1f),
-                    settings.IsSoundMuted.Value || (channel?.IsMuted ?? false),
-                    started, finished, spatial, position, target, startImmediately: false, resource: resource, channel: channel, borrowedSource: borrowedSource);
+                handle = voice.Begin(clip, in options, enabled: true,
+                    sharedVolume: settings.SoundVolume.Value * (channel?.Volume ?? 1f),
+                    muted: settings.IsSoundMuted.Value || (channel?.IsMuted ?? false),
+                    started, finished, spatial, position, target, startImmediately: false,
+                    resource: resource, channel: channel, borrowedSource: borrowedSource);
                 if (!handle.IsValid)
                 {
                     return handle;
@@ -454,10 +472,21 @@ namespace YLFramework.Audio
                     continue;
                 }
 
-                if (candidate == null ||
-                    (policy == SoundOverflowPolicy.StopLowestPriority && sound.Priority < candidate.Priority) ||
-                    (policy != SoundOverflowPolicy.StopLowestPriority || sound.Priority == candidate.Priority) &&
-                    (policy == SoundOverflowPolicy.RejectNew ? sound.AdmissionOrder > candidate.AdmissionOrder : sound.AdmissionOrder < candidate.AdmissionOrder))
+                if (candidate == null)
+                {
+                    candidate = sound;
+                    continue;
+                }
+
+                // 缩容时 RejectNew 优先移除最新加入的声音。按优先级淘汰时，同级先移除最早加入的。
+                bool shouldReplace = policy switch
+                {
+                    SoundOverflowPolicy.StopLowestPriority when sound.Priority != candidate.Priority =>
+                        sound.Priority < candidate.Priority,
+                    SoundOverflowPolicy.RejectNew => sound.AdmissionOrder > candidate.AdmissionOrder,
+                    _ => sound.AdmissionOrder < candidate.AdmissionOrder
+                };
+                if (shouldReplace)
                 {
                     candidate = sound;
                 }
@@ -725,19 +754,34 @@ namespace YLFramework.Audio
         private float GetCategoryVolume(AudioVoice.Kind category)
         {
             var settings = AudioKit.Settings;
-            return category == AudioVoice.Kind.Sound ? settings.SoundVolume.Value : category == AudioVoice.Kind.Music ? settings.MusicVolume.Value : settings.VoiceVolume.Value;
+            return category switch
+            {
+                AudioVoice.Kind.Sound => settings.SoundVolume.Value,
+                AudioVoice.Kind.Music => settings.MusicVolume.Value,
+                _ => settings.VoiceVolume.Value
+            };
         }
         /// <summary>按内核分类读取当前分类静音状态。</summary>
         private bool GetCategoryMuted(AudioVoice.Kind category)
         {
             var settings = AudioKit.Settings;
-            return category == AudioVoice.Kind.Sound ? settings.IsSoundMuted.Value : category == AudioVoice.Kind.Music ? settings.IsMusicMuted.Value : settings.IsVoiceMuted.Value;
+            return category switch
+            {
+                AudioVoice.Kind.Sound => settings.IsSoundMuted.Value,
+                AudioVoice.Kind.Music => settings.IsMusicMuted.Value,
+                _ => settings.IsVoiceMuted.Value
+            };
         }
         /// <summary>读取所属分类的启用开关，不混同于静音或暂停。</summary>
         private bool GetEnabled(AudioVoice.Kind category)
         {
             var settings = AudioKit.Settings;
-            return category == AudioVoice.Kind.Music ? settings.IsMusicOn.Value : category == AudioVoice.Kind.Voice ? settings.IsVoiceOn.Value : settings.IsSoundOn.Value;
+            return category switch
+            {
+                AudioVoice.Kind.Music => settings.IsMusicOn.Value,
+                AudioVoice.Kind.Voice => settings.IsVoiceOn.Value,
+                _ => settings.IsSoundOn.Value
+            };
         }
         /// <summary>按原句柄快照刷新缺省和命名 Music/Voice 的分类启用状态，并汇总刷新异常。</summary>
         private void RefreshEnabled(AudioCategory category)
@@ -901,8 +945,12 @@ namespace YLFramework.Audio
         internal AudioMixerGroup GetOutputGroup(AudioVoice voice)
         {
             var settings = AudioKit.Settings;
-            return voice.IsSound ? settings.SoundOutputGroup.Value :
-                voice.Category == AudioVoice.Kind.Music ? settings.MusicOutputGroup.Value : settings.VoiceOutputGroup.Value;
+            return voice.Category switch
+            {
+                AudioVoice.Kind.Sound => settings.SoundOutputGroup.Value,
+                AudioVoice.Kind.Music => settings.MusicOutputGroup.Value,
+                _ => settings.VoiceOutputGroup.Value
+            };
         }
         /// <summary>向目标列表追加当前 Sound 原句柄，供外部读取或内部快照清理。</summary>
         internal void CopySounds(List<AudioHandle> destination)
@@ -951,10 +999,10 @@ namespace YLFramework.Audio
                 return;
             }
 
-            if (_pending.Count > 0)
+            if (_pendingRequests.Count > 0)
             {
-                using var pendingRental = ListPool<AudioPlayRequest>.Rent(out var snapshot, _pending.Count);
-                snapshot.AddRange(_pending);
+                using var pendingRental = ListPool<AudioPlayRequest>.Rent(out var snapshot, _pendingRequests.Count);
+                snapshot.AddRange(_pendingRequests);
                 for (int index = 0, count = snapshot.Count; index < count; index++)
                 {
                     var request = snapshot[index];
@@ -1121,12 +1169,12 @@ namespace YLFramework.Audio
             }
 
             _subscriptions.Clear();
-            foreach (var request in _pending.ToArray())
+            foreach (var request in _pendingRequests.ToArray())
             {
                 Cleanup(() => request.End(AudioPlayEnd.Shutdown));
             }
 
-            _pending.Clear();
+            _pendingRequests.Clear();
             foreach (var channel in new List<AudioChannel>(_namedChannels.Values))
             {
                 Cleanup(() => channel.Release(AudioRequestEnd.Shutdown));

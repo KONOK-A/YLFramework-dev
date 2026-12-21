@@ -124,7 +124,8 @@ namespace YLFramework.Tests.Audio
             try
             {
                 player.Play();
-                var ownedField = typeof(AudioMusicPlayer).GetField("_owned", BindingFlags.Instance | BindingFlags.NonPublic);
+                var ownedField = typeof(AudioMusicPlayer).GetField("_ownedHandles",
+                BindingFlags.Instance | BindingFlags.NonPublic);
                 Assert.IsNotNull(ownedField, "MusicPlayer should track its own leases, including crossfade tails.");
                 var ownedHandles = (List<AudioHandle>)ownedField.GetValue(player);
                 Assert.AreEqual(1, ownedHandles.Count);

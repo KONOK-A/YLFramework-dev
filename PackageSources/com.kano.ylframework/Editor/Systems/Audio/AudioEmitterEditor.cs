@@ -23,7 +23,7 @@ namespace YLFramework.Editor.Audio
         private void OnEnable()
         {
             _weightedClips = new ReorderableList(serializedObject, serializedObject.FindProperty("weightedClips"),
-                targets.Length == 1, true, true, true);
+                draggable: targets.Length == 1, displayHeader: true, displayAddButton: true, displayRemoveButton: true);
             _weightedClips.drawHeaderCallback = rect => DrawWeightedColumns(rect);
             _weightedClips.elementHeight = EditorGUIUtility.singleLineHeight + 4f;
             _weightedClips.drawElementCallback = (rect, index, active, focused) =>
@@ -169,7 +169,7 @@ namespace YLFramework.Editor.Audio
             });
             var weighted = serialized.FindProperty("useWeightedRandom").boolValue;
             var list = serialized.FindProperty(weighted ? "weightedClips" : "clips");
-            var candidate = false;
+            var hasCandidate = false;
             for (var i = 0; i < list.arraySize; i++)
             {
                 var entry = list.GetArrayElementAtIndex(i);
@@ -185,10 +185,10 @@ namespace YLFramework.Editor.Audio
                     continue;
                 }
 
-                candidate = true;
+                hasCandidate = true;
                 diagnostics.Validate(emitter, () => options.ValidateClip(clip));
             }
-            if (!candidate)
+            if (!hasCandidate)
             {
                 string message = weighted ? "没有正权重的有效 AudioClip。" : "请添加有效的 AudioClip。";
                 diagnostics.Add(emitter, message + "调用 Play 会保留现有播放。", MessageType.Warning);

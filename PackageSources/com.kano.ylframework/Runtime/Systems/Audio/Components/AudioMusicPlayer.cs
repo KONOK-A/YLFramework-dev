@@ -25,7 +25,7 @@ namespace YLFramework.Audio
         [Tooltip("新建组件在编辑器和运行时默认使用等功率曲线。已明确保存的线性曲线会保留。启用交叉淡变时才使用此配置。")]
         [SerializeField] private AudioCrossfadeCurve crossFadeCurve = AudioCrossfadeCurve.EqualPower;
 
-        private readonly List<AudioHandle> _owned = new List<AudioHandle>(2);
+        private readonly List<AudioHandle> _ownedHandles = new List<AudioHandle>(2);
 
         /// <summary>按配置仅在首次 Start 自动播放音乐。</summary>
         private void Start()
@@ -63,7 +63,7 @@ namespace YLFramework.Audio
             options.Volume = volume;
             options.OutputRoute = outputRoute;
             options.AutoFade = autoFade;
-            options.Validate(false);
+            options.Validate(spatial: false);
             options.ValidateClip(clip);
 
             // 交叉淡变自己接管退场的旧曲。先停止原句柄会截断两曲重叠的部分。
@@ -75,30 +75,30 @@ namespace YLFramework.Audio
             var handle = crossFadeOnPlay
                 ? AudioKit.CrossFadeMusicWithSnapshot(clip,
                     new MusicTransition(crossFadeDuration, crossFadeIgnoreTimeScale, crossFadeCurve), options)
-                : AudioKit.PlaySlotWithSnapshot(clip, true, options, null, null);
+                : AudioKit.PlaySlotWithSnapshot(clip, music: true, options, started: null, finished: null);
             // 连续过渡时本组件可能同时持有新曲和尾轨，停用时两者都要停止。
-            for (var i = _owned.Count - 1; i >= 0; i--)
+            for (var i = _ownedHandles.Count - 1; i >= 0; i--)
             {
-                if (!_owned[i].IsValid)
+                if (!_ownedHandles[i].IsValid)
                 {
-                    _owned.RemoveAt(i);
+                    _ownedHandles.RemoveAt(i);
                 }
             }
             if (handle.IsValid)
             {
-                _owned.Add(handle);
+                _ownedHandles.Add(handle);
             }
         }
 
         /// <summary>停止本组件仍追踪的音乐和尾轨，随后清空句柄列表。</summary>
         public void Stop()
         {
-            foreach (var handle in _owned)
+            foreach (var handle in _ownedHandles)
             {
                 handle.Stop();
             }
 
-            _owned.Clear();
+            _ownedHandles.Clear();
         }
 
         /// <summary>停用时停止本组件仍持有的当前曲目和尾轨身份，不控制其他所有者的播放。</summary>

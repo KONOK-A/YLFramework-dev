@@ -9,9 +9,9 @@ namespace YLFramework.Audio
         internal AudioKit.PlaySoundModes DefaultPlaySoundMode = AudioKit.PlaySoundModes.EveryOne;
         internal int GlobalFrameCountForIgnoreSameSound = 5;
         internal int SoundFrameCountForIgnoreSameSound = 5;
-        private readonly Dictionary<int, AudioHandle> _global = new Dictionary<int, AudioHandle>();
+        private readonly Dictionary<int, AudioHandle> _globalHandles = new Dictionary<int, AudioHandle>();
         private readonly Dictionary<int, RecordData> _sounds = new Dictionary<int, RecordData>();
-        private readonly List<int> _expired = new List<int>();
+        private readonly List<int> _expiredClipIds = new List<int>();
         private int _globalFrame;
         private int _pruneFrame;
         /// <summary>保留单个 Clip 的接纳帧及原播放代次，供完成和回滚时精确匹配。</summary>
@@ -31,10 +31,12 @@ namespace YLFramework.Audio
         {
             if (mode == AudioKit.PlaySoundModes.IgnoreSameSoundInGlobalFrames)
             {
-                return frame < _globalFrame || frame - _globalFrame > GlobalFrameCountForIgnoreSameSound || !_global.ContainsKey(clipId);
+                return frame < _globalFrame || frame - _globalFrame > GlobalFrameCountForIgnoreSameSound ||
+                    !_globalHandles.ContainsKey(clipId);
             }
 
-            if (mode == AudioKit.PlaySoundModes.IgnoreSameSoundInSoundFrames && _sounds.TryGetValue(clipId, out var record))
+            if (mode == AudioKit.PlaySoundModes.IgnoreSameSoundInSoundFrames &&
+                _sounds.TryGetValue(clipId, out var record))
             {
                 return frame < record.Frame || frame - record.Frame > SoundFrameCountForIgnoreSameSound;
             }
@@ -49,9 +51,9 @@ namespace YLFramework.Audio
                 if (frame < _globalFrame || frame - _globalFrame > GlobalFrameCountForIgnoreSameSound)
                 {
                     _globalFrame = frame;
-                    _global.Clear();
+                    _globalHandles.Clear();
                 }
-                _global[clipId] = handle;
+                _globalHandles[clipId] = handle;
             }
             else if (mode == AudioKit.PlaySoundModes.IgnoreSameSoundInSoundFrames)
             {
@@ -61,7 +63,8 @@ namespace YLFramework.Audio
         /// <summary>自然完成时只移除匹配原代次的单 Clip 窗口记录，不清除全局窗口记录。</summary>
         internal void Finished(int clipId, AudioHandle handle)
         {
-            if (_sounds.TryGetValue(clipId, out var record) && ReferenceEquals(record.Handle.Voice, handle.Voice) && record.Handle.Generation == handle.Generation)
+            if (_sounds.TryGetValue(clipId, out var record) && ReferenceEquals(record.Handle.Voice, handle.Voice) &&
+                record.Handle.Generation == handle.Generation)
             {
                 _sounds.Remove(clipId);
             }
@@ -71,13 +74,15 @@ namespace YLFramework.Audio
         {
             if (mode == AudioKit.PlaySoundModes.IgnoreSameSoundInGlobalFrames)
             {
-                if (_global.TryGetValue(clipId, out var owner) && ReferenceEquals(owner.Voice, handle.Voice) && owner.Generation == handle.Generation)
+                if (_globalHandles.TryGetValue(clipId, out var owner) && ReferenceEquals(owner.Voice, handle.Voice) &&
+                    owner.Generation == handle.Generation)
                 {
-                    _global.Remove(clipId);
+                    _globalHandles.Remove(clipId);
                 }
             }
             else if (mode == AudioKit.PlaySoundModes.IgnoreSameSoundInSoundFrames &&
-                _sounds.TryGetValue(clipId, out var record) && ReferenceEquals(record.Handle.Voice, handle.Voice) && record.Handle.Generation == handle.Generation)
+                _sounds.TryGetValue(clipId, out var record) && ReferenceEquals(record.Handle.Voice, handle.Voice) &&
+                record.Handle.Generation == handle.Generation)
             {
                 _sounds.Remove(clipId);
             }
@@ -92,24 +97,24 @@ namespace YLFramework.Audio
             }
 
             _pruneFrame = frame;
-            _expired.Clear();
+            _expiredClipIds.Clear();
             foreach (var pair in _sounds)
             {
                 if (frame < pair.Value.Frame || frame - pair.Value.Frame > SoundFrameCountForIgnoreSameSound)
                 {
-                    _expired.Add(pair.Key);
+                    _expiredClipIds.Add(pair.Key);
                 }
             }
 
-            foreach (var key in _expired)
+            foreach (var key in _expiredClipIds)
             {
                 _sounds.Remove(key);
             }
 
-            _expired.Clear();
+            _expiredClipIds.Clear();
             if (frame < _globalFrame || frame - _globalFrame > GlobalFrameCountForIgnoreSameSound)
             {
-                _global.Clear();
+                _globalHandles.Clear();
             }
         }
     }

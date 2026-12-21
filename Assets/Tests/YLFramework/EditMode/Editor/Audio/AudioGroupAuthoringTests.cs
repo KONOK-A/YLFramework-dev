@@ -564,6 +564,29 @@ namespace YLFramework.Tests.Audio
         }
 
         [Test]
+        public void WeightedLibraryReportsLaterEntryProblemsInOrderEvenWithAValidCandidate()
+        {
+            var library = Library("WarningOrder");
+            library.groups.Add(new AudioClipGroup
+            {
+                name = "mixed",
+                selection = AudioClipSelectionMode.Weighted,
+                entries = new List<AudioClipEntry>
+                {
+                    new AudioClipEntry { source = AudioClipSource.ExternalProvider, key = "ui/click", weight = 1f },
+                    new AudioClipEntry { source = AudioClipSource.Resource, key = "ui/bad", projectId = "", weight = -1f }
+                }
+            });
+
+            Assert.That(AudioClipLibraryEditor.GetWarnings(library), Is.EqualTo(new[]
+            {
+                "素材组「mixed」所有权重均须为有限的非负数，包括被排除的条目。",
+                "素材组「mixed」需填写有效的 ProjectId 和逻辑地址。",
+                "素材组「mixed」条目缺少有效的音频片段或地址，将被跳过。"
+            }));
+        }
+
+        [Test]
         public void LibraryDiagnosticsIdentifyInvalidGroupsWithoutChangingAssetsOrRandom()
         {
             var library = Library("Invalid");
